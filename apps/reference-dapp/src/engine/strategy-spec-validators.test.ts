@@ -43,5 +43,9 @@ describe('lazily compiled strategy validators', () => {
     expect(() => invalid.check('')).toThrow(/schema is invalid/);
     expect(() => invalid.check('')).toThrow(/schema is invalid/);
     expect(() => invalid.issues('')).toThrow(/schema is invalid/);
+    // Kept per schema object, not per caller: the MCP adapters build a new compileSchema for the same schema on every request.
+    const sameSchema = Type.Unsafe({ type: 'string', maxLength: 1.5 });
+    expect(() => compileSchema(sameSchema).check('ab')).toThrow(/schema is invalid/);
+    expect(() => compileSchema(sameSchema).check('ab')).toThrow(/schema is invalid/);
   });
 });

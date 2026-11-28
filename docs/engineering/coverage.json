@@ -2118,6 +2118,10 @@
       "path": "apps/reference-dapp/src/accounts/privy-sdk-load.test.ts",
       "stage": "unit"
     },
+    "app.mcp.tool-schemas": {
+      "path": "apps/reference-dapp/src/mcp/tool-schemas.test.ts",
+      "stage": "unit"
+    },
     "app.mcp.batch-payment": {
       "path": "apps/reference-dapp/src/mcp/batch-payment.test.ts",
       "stage": "unit"
@@ -6160,6 +6164,7 @@
         "apps/reference-dapp/src/mcp/financial-display.ts"
       ],
       "suites": [
+        "app.mcp.tool-schemas",
         "app.mcp.automation-status",
         "app.mcp.deadline",
         "app.mcp.deadline.pg",

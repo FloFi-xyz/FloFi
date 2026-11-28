@@ -19,6 +19,11 @@ only when a Privy call is made, removing 391 KB of server JavaScript from every 
 - **Production evidence** (read-only): Vercel observability (`/v2/observability/query`), Vercel runtime errors, Neon project/endpoint
   metadata and read-only `EXPLAIN ANALYZE` / catalog statistics, Railway HTTP and resource metrics. No production setting, variable,
   database object or deployment was changed. No secret value was read or printed (environment variables were listed by name only).
+- **Production database reads** (Neon SQL tool, the project's owner role, authorized by this build's database audit workstream): one
+  `EXPLAIN (ANALYZE, BUFFERS)` of the account-session check (a single `SELECT`) with synthetic, non-existent ids (all-zero session and
+  account), `pg_stat_user_tables` row-count estimates and scan counters for 12 tables, and `pg_stat_activity` grouped by application
+  name, backend type, state and age (no query text, user name or address). No row content was read or kept. `pg_stat_statements` is not
+  installed and was not installed.
 - **Local evidence**: `next build` of this branch and of `origin/main` (separate worktree), served with `next start` (Node 24.21.0) against a
   disposable loopback PostgreSQL 16, through a TCP proxy adding 6 ms per direction (≈12 ms RTT, the iad1 → us-east-2 order of magnitude).
   The local database has no TLS (production uses TLS with full verification, adding round trips per new connection).
@@ -86,7 +91,7 @@ Privy server SDK with svix, HPKE and jose (406 KB).
 - **Database execution**: on production Neon the critical-path queries execute in < 0.1 ms (`EXPLAIN ANALYZE` of the session check: 0.037 ms;
   45 account sessions, 222 execution runs, 14 grants). Indexes are not a factor at this size. Latency is round trips and connection setup.
 - **Proxy / CSP nonce**: P50 7 ms.
-- **Neon suspension**: the production compute `ep-rapid-recipe-b4rvfjyv` is active with `suspend_timeout_seconds: 0`.
+- **Neon suspension**: the production read-write compute is active with `suspend_timeout_seconds: 0`.
 
 ## 5. Critical path, before and after
 
@@ -119,8 +124,8 @@ compatibility and tenant checks still run before platform state is served, and t
 | `packages/reference-linter/src/validation.ts` | Semantic-workflow validator compiles on first use | Same options and schema. |
 | `packages/action-registry/src/index.ts` | Registry structure validator compiles on first use | Same options and schema. |
 | `apps/reference-dapp/src/engine/strategy-spec.ts` | `compileSchema` compiles on the first `check`/`issues` | Same Ajv instance; every caller (union, branches, Batch Payment members, bindings, Developer API and console validators) inherits it. |
-| `apps/reference-dapp/src/accounts/privy-server.ts` | `@privy-io/node` is imported on the first Privy call; the client is still one per configuration | Every Privy call was already async. A load or construction failure is `PRIVY_SDK_UNAVAILABLE`: `verify` answers `PRIVY_UNAVAILABLE` (an outage, never a verdict on the token), `user`/`retirement`/`freeze`/`remove` answer `PRIVY_UNAVAILABLE` (never "already gone"), and the next call loads again. Session reads never needed the SDK. |
-| `apps/reference-dapp/src/server/platform-state-host.ts` | One structured log line per opened pool: `platform_state.ready` (`import_ms`, `connect_and_schema_ms`, `tenant_ms`, `total_ms`) or `platform_state.failed` (`stage`) | Durations and the pool purpose only: no URL, tenant, account or request data. Once per pool, not per request. A line that cannot be written never fails, closes or delays the pool. |
+| `apps/reference-dapp/src/accounts/privy-server.ts` | `@privy-io/node` is imported on the first Privy call; the client is still one per configuration | Every Privy call was already async. A load or construction failure is `PRIVY_SDK_UNAVAILABLE`: `verify` answers `PRIVY_UNAVAILABLE` (an outage, never a verdict on the token), `user`/`retirement`/`freeze`/`remove` answer `PRIVY_UNAVAILABLE` (never "already gone"), and the next call tries again (a failed construction recovers; a module that failed to evaluate may stay failed until the process restarts). Session reads never needed the SDK. |
+| `apps/reference-dapp/src/server/platform-state-host.ts` | One structured log line per opened pool: `platform_state.ready` (`import_ms`, `connect_and_schema_ms`, `tenant_ms`, `total_ms`) or `platform_state.failed` (`stage`) | Durations and the pool purpose only: no URL, tenant, account or request content (the shared logger may add the trace id of the request that opened the pool). Once per open attempt, not per request: a failed open is evicted, so during an outage each later attempt logs one `failed` line. A line that cannot be written never fails, closes or delays the pool. |
 
 **Fail-closed behaviour.** A schema Ajv refuses used to throw at import, so the function could not load for its whole life. It now throws at the
 first validation that needs it, and the compile error is kept and rethrown by every later validation (Ajv caches a schema before checking it
@@ -151,7 +156,9 @@ The new and the previously unmapped changed suites are registered in `docs/engin
 
 **Trade-off recorded from the flofi-wallet-execution review.** If a refused schema ever reached a long-lived worker, the failure would now
 surface per validation (inside existing error handling, which maps it to a refusal and, in the workflow runner, to a halted step) instead of
-as a process that cannot start. Every such path refuses and none signs. This needs a schema that CI's compile-every-kind suites would reject,
+as a process that cannot start. Every such path refuses and none signs anything new; the evidence-bundle kind, however, is first validated
+after a confirmed submission (`reference-reconciler/src/evidence.ts`), so a refused evidence schema would leave that run in reconciliation
+without evidence until the schema is fixed. This needs a schema that CI's compile-every-kind suites would reject,
 so it is not reachable through the normal release path; warming the validators at worker start-up would restore start-up failure there and is
 left as a follow-up rather than added to the backend entry points in this build.
 
@@ -193,7 +200,7 @@ interaction script); hydration duration is reflected by the "usable" and script-
 
 ## 8. PostgreSQL and connection analysis
 
-- Production Neon project `wandering-mode-28938220` (aws-us-east-2, PostgreSQL 18). Read-write compute active, autoscaling 0.25–8 CU,
+- Production Neon project (aws-us-east-2, PostgreSQL 18). Read-write compute active, autoscaling 0.25–8 CU,
   suspension disabled. Pooler endpoint available (`-pooler` host, transaction mode).
 - `pg_stat_activity` at the time of the audit: Railway worker sessions (`flofi-worker` ×3, ≈41 min old) and `flofi-finops-sync` connect with
   their application name (direct endpoint); `pgbouncer` server sessions exist; no `flofi-platform-state` session was visible, consistent with
@@ -219,11 +226,19 @@ interaction script); hydration duration is reflected by the "usable" and script-
 - Railway API: CPU average < 0.1% of its 8 vCPU limit, memory average 0.38 GB of 8 GB, no 5xx in 7 days (11,197 requests). It is
   over-provisioned for current load; any right-sizing is an owner decision outside this build.
 - This build adds no paid service, replica, machine size, cache product or keep-alive traffic. The new log line adds one line per opened
-  pool (on the order of the number of cold starts: the `pg` TLS warning that fires once per process appeared 145 times in the queried window).
+  pool, plus one per failed attempt during an outage (on the order of the number of cold starts: the `pg` TLS warning that fires once per process appeared 145 times in the queried window).
 
 ## 10. Security review
 
-Recorded in §14 after the specialist reviews.
+- Authorization, session, Flight, CSP and wallet-origin code paths are unchanged. The order of checks in `ProductLayout` is unchanged.
+- Validation stays fail-closed on every call: a refused compile is kept and rethrown; no caller treats a thrown validation as acceptance
+  (61 non-test caller files scanned for a nearby `catch` returning `true`, `[]` or `ok: true`: none).
+- Privy: identity still comes only from SDK-verified claims and Privy's user record. An SDK that cannot load or construct is an outage on
+  every call (`PRIVY_UNAVAILABLE`), never a verified token, an absent user or a completed freeze/delete.
+- Logging: durations, a closed `stage` value and a literal pool name (`flofi-platform-state`, `flofi-admin-web`); JSON-serialized by the
+  existing redacting logger; no URL, tenant, account or request content (only a trace id the logger may add); the exact field set is
+  asserted by `state-host.pg.test.ts`.
+- No secret was read: environment variables were listed by name only; no connection string was printed.
 
 ## 11. Remaining bottlenecks (measured, not changed here)
 
@@ -239,11 +254,15 @@ Recorded in §14 after the specialist reviews.
    run in sequential batches of 5; Vercel hot P50 508 ms. Batching attempts into the list response changes an internal API contract.
 6. **Anonymous `/app` (Flight `open`)** opens platform state only to read public Studio metadata; decoupling it changes when integrations
    appear in the interface.
+7. **Follow-ups from the reviews** (not part of this build): warm the validators at long-lived worker start-up (restores start-up failure
+   there); one closed-field warning per process when the Privy SDK cannot load (today it surfaces as `PRIVY_UNAVAILABLE` only); classify a
+   tool schema that fails to compile inside the MCP SDK's input validation in the `mcp.request` log; an explicit trace assertion in
+   `function_traces.py` that functions reaching `privy-server.ts` ship the SDK chunk.
 
 ## 12. Separate findings (out of scope, for a future build)
 
 - `/app` returned HTTP 500 for 250 invocations between 2026-11-16 and 11-28. Vercel's runtime errors for the last 7 days group the `/app`
-  errors as `BETA_WALLET_NOT_LINKED` (163, one user) and `BETA_SIGN_IN_REQUIRED` (1), thrown from Server Actions: a Flight refusal that
+  errors as `BETA_WALLET_NOT_LINKED` (163, concentrated on a single account) and `BETA_SIGN_IN_REQUIRED` (1), thrown from Server Actions: a Flight refusal that
   surfaces as HTTP 500. Not a performance issue.
 - `pg` warns that `sslmode=require` is treated as `verify-full` and will change meaning in `pg` 9; naming `sslmode=verify-full` explicitly in
   the owner's connection strings keeps today's behaviour.
@@ -272,4 +291,26 @@ database share of a cold start.
 
 ## 14. Specialist reviews, gates and certification
 
-Filled at delivery (see the pull request).
+Specialists (read-only, at most three at once; main ran every search and test they requested):
+
+| Specialist | First review | Corrections | Final |
+|---|---|---|---|
+| flofi-workflow (primary owner) | PASS, 2 minor, 3 nit: non-string kind coerced by `Object.hasOwn` (a regression: the base `Map` refused it); retry after a failed compile on a shared Ajv instance; logger placement; comment count | `typeof` guard; refused compile kept; logger before pool, non-fatal writes | PASS, no findings |
+| flofi-security (primary owner) | PASS, 2 minor, 1 nit: constructor failure stuck in the cache; SDK load failure reported as `PRIVY_TOKEN_INVALID` | `.then().catch()` reset; `PRIVY_SDK_UNAVAILABLE` → `PRIVY_UNAVAILABLE`; `privy-sdk-load.test.ts` | PASS, no findings |
+| flofi-wallet-execution | PASS, 2 minor, 1 nit: shared-instance retry (reproduced on ajv 8.20.0); compile fault now per request; Privy | refused compile kept; trade-off recorded in §6 | PASS, 1 documentation nit (applied in §6) |
+| flofi-infrastructure-ci | PASS, 2 minor, 3 nit: prove the SDK chunk ships with its callers; SDK-unavailable visibility; wording | Checked: the 95 functions that include `privy-server` all trace the SDK chunk (0 without); stdout parse filter; wording | (re-review below) |
+| flofi-data-privacy | CHANGES_REQUESTED, 2 minor, 3 nit: production Neon identifiers in this report; log test checked forbidden values instead of an exact field set; wording; undocumented production reads | identifiers replaced (they also appear in existing files on `main`); exact field sets asserted for both lines; §2 documents the reads | (re-review below) |
+| flofi-mcp | PASS, 1 minor, 2 nit: CI no longer proved every MCP tool input schema compiles; compile-error visibility; memo per closure, not per schema | `TOOL_INPUT_SCHEMAS` + `mcp/tool-schemas.test.ts` (38 schemas); memo per schema object (`WeakMap`) | (re-review below) |
+
+Not reviewed by a specialist (reason): flofi-admin-analytics, flofi-automations, flofi-bridge, flofi-channels, flofi-chat, flofi-developers,
+flofi-frontend-ux, flofi-lending, flofi-liquidity, flofi-payments-billing, flofi-protocol-integrations, flofi-swap, flofi-transfer-payments.
+They are selected as dependencies of the shared validation modules and of the `coverage.json` manifest; none of their sources changed, the
+validators' accept/reject results and issue paths are unchanged (flofi-workflow and flofi-mcp reviews), and their suites ran in `pnpm check`.
+
+Gates run locally on this branch:
+- `pnpm check`: typecheck, lint, build, schema drift, unit tests (11,035 passed, 2 pre-existing skips) at the final head.
+- `python3 scripts/governance_lite.py` and its 21 unittests; `agent_guard.py check`; `function_traces.py` (113 functions, largest 48.9 MB of 64).
+- PostgreSQL on local PG 16: 1114 of 1120. The 6 failures (`backend/database-privileges.pg.test.ts` ×5, `unrecognized privilege type
+  "MAINTAIN"`; `packages/cloud-runtime/test/forward-compatibility.pg.test.ts` ×1, catalog comparison) fail identically on `origin/main` with
+  PG 16. `MAINTAIN` exists from PostgreSQL 17; CI pins `postgres:18.6`. They are **not** passes here: CircleCI certifies them.
+- Browser certification and the full PostgreSQL 18 run: CircleCI on the pull request head (not run locally).

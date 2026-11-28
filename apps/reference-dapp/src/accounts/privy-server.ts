@@ -100,7 +100,8 @@ const clients = new Map<string, PrivyApi>();
  * The official SDK client for this configuration (one per app: it caches the app's JWKS). BUILD-FLOFI-PERFORMANCE-001: the SDK (with svix,
  * HPKE and jose) is loaded with this app's first Privy call instead of with every function that merely reads an account session (`accountHost`
  * builds this API on every request). Every call was already asynchronous and goes to the same single client. A load or construction that
- * fails is `PRIVY_SDK_UNAVAILABLE` (an outage: `verify` answers PRIVY_UNAVAILABLE, never a verdict on the token) and is retried by the next call.
+ * fails is `PRIVY_SDK_UNAVAILABLE` (an outage: `verify` answers PRIVY_UNAVAILABLE, never a verdict on the token); the next call tries again
+ * (a failed construction recovers; a module that failed to evaluate may stay failed until the process restarts).
  */
 export function officialPrivyApi(config: PrivyServerConfig, transport?: typeof fetch): PrivyApi {
   const cacheKey = `${config.appId}|${config.apiUrl}|${config.verificationKey ?? ''}|${config.appSecret}`;
