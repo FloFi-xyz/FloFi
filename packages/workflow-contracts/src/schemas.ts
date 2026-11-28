@@ -62,15 +62,21 @@ const ajv = new Ajv({
   ownProperties: true,
 });
 /**
- * BUILD-FLOFI-PERFORMANCE-001: each kind's validator is compiled on its first use and kept, instead of all eleven at import. Same Ajv
+ * BUILD-FLOFI-PERFORMANCE-001: each kind's validator is compiled on its first use and kept, instead of all ten at import. Same Ajv
  * instance, options and schema object, so validation is unchanged; importing the package (every server function does, through
- * cloud-runtime) no longer pays the code generation. An unknown kind still has no validator. A schema Ajv refuses still fails closed: at its
- * first validation, and in CI by test/contracts.test.ts, which compiles every kind.
+ * cloud-runtime) no longer pays the code generation. An unknown kind still has no validator. A schema Ajv refuses still fails closed, for
+ * the whole process as an import failure did: its compile error is kept and thrown by every later validation (Ajv caches a schema before
+ * checking it, so compiling it again could succeed). CI compiles every kind (test/contracts.test.ts).
  */
-const validators = new Map<ArtifactKind, ValidateFunction>();
+const validators = new Map<ArtifactKind, ValidateFunction | Error>();
 function validatorOf(kind: ArtifactKind): ValidateFunction | undefined {
   let validator = validators.get(kind);
-  if (!validator && Object.hasOwn(artifactSchemas, kind)) validators.set(kind, validator = ajv.compile(artifactSchemas[kind]));
+  // Only a string names a kind (`Object.hasOwn` would coerce `['execution-plan']`, and the kind-specific checks below compare strings).
+  if (validator === undefined && typeof kind === 'string' && Object.hasOwn(artifactSchemas, kind)) {
+    try { validator = ajv.compile(artifactSchemas[kind]); } catch (error) { validator = error instanceof Error ? error : new Error(String(error)); }
+    validators.set(kind, validator);
+  }
+  if (validator instanceof Error) throw validator;
   return validator;
 }
 

@@ -25,6 +25,10 @@ describe('lazily compiled strategy validators', () => {
     expect(strategyInputIssues({ version: 2, steps: [] })).toEqual([{ path: '/steps', rule: 'minItems' }]);
     expect(strategySpecIssues({ action: 'toString' })).toEqual([{ path: '/action', rule: 'enum' }]);
   });
+  it('compiles the workflow binding validator and reports against it', () => {
+    const issues = strategyInputIssues({ version: 2, steps: [{ action: 'swap' }], bindings: [{}] });
+    expect(issues.some(issue => issue.path.startsWith('/bindings/0'))).toBe(true);
+  });
   it('compiles a schema once, on its first check, and a refused schema fails closed at that check', () => {
     const subject = compileSchema<{ a: string }>(Type.Object({ a: Type.String() }, { additionalProperties: false }));
     expect(subject.check({ a: 'x' })).toBe(true);
@@ -34,5 +38,10 @@ describe('lazily compiled strategy validators', () => {
     const refused = compileSchema(Type.Unsafe({ type: 'object', notAKeyword: true }));
     expect(() => refused.check({})).toThrow(/strict mode/);
     expect(() => refused.issues({})).toThrow(/strict mode/);
+    // A schema only the meta-schema refuses: Ajv caches it before checking, so a second compile would succeed. The refusal is kept instead.
+    const invalid = compileSchema(Type.Unsafe({ type: 'string', minLength: -1 }));
+    expect(() => invalid.check('')).toThrow(/schema is invalid/);
+    expect(() => invalid.check('')).toThrow(/schema is invalid/);
+    expect(() => invalid.issues('')).toThrow(/schema is invalid/);
   });
 });

@@ -193,6 +193,10 @@ describe('BUILD-PLATFORM-STATE-001 direct durable state with remote flows', () =
       expect(events()).toEqual([expect.objectContaining({ event: 'platform_state.failed', severity: 'WARN', pool: 'flofi-platform-state', stage: 'schema' })]);
       expect(JSON.stringify(events())).not.toContain('platform-startup-refused');
     } finally { await behind.drop(); }
+    // Diagnostics never decide the outcome: a log line that cannot be written leaves the pool open and served.
+    vi.mocked(process.stdout.write).mockImplementation(() => { throw new Error('EPIPE'); });
+    const unlogged = await hostFor(remoteEnv('platform-startup-unlogged'));
+    expect((await unlogged.db.query('SELECT 1 AS ok')).rows).toEqual([{ ok: 1 }]);
   });
 
   it('fails closed on a behind schema without creating a tenant, closes failed pools, and retries after migration', async () => {

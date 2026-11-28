@@ -151,6 +151,17 @@ describe('digest schema validators', () => {
     expect(() => validateDigestInput(kind, {})).toThrow('SCHEMA_INVALID');
     expect(() => validateDigestInput(kind, {})).toThrow('SCHEMA_INVALID');
   });
+  it('keeps a refused compilation: every later validation of that kind fails the same way, without compiling again', async () => {
+    vi.resetModules();
+    const { Ajv } = await import('ajv');
+    const compile = vi.spyOn(Ajv.prototype, 'compile').mockImplementationOnce(() => { throw new Error('schema is invalid: injected'); });
+    try {
+      const fresh = await import('../src/artifact-digest.js');
+      expect(() => fresh.validateDigestInput('artifact-set', {})).toThrow('schema is invalid: injected');
+      expect(() => fresh.validateDigestInput('artifact-set', {})).toThrow('schema is invalid: injected');
+      expect(compile).toHaveBeenCalledTimes(1);
+    } finally { compile.mockRestore(); }
+  });
   it('compiles each kind independently of the order of first use', async () => {
     vi.resetModules();
     const fresh = await import('../src/artifact-digest.js');

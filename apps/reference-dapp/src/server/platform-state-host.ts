@@ -15,10 +15,12 @@ async function openHost(config: ReturnType<typeof serverlessPostgresConfig>, app
   const started = performance.now();
   const runtime = await import('@defi-workflow-engine/cloud-runtime');
   const imported = performance.now();
-  const db = runtime.createDatabase({ connectionString: config.databaseUrl, maxConnections: config.maxConnections, applicationName });
   // BUILD-FLOFI-PERFORMANCE-001: one line per pool this process opens (not per request): how long each startup stage took, so a cold start's
   // database share is measurable in the deployment's own logs. Durations and the pool's purpose only: never the URL, tenant or any request data.
+  // Diagnostics only: a line that cannot be written never fails, closes or delays the pool.
   const logger = runtime.createLogger({ service: 'flofi-web' }), ms = (from: number, to = performance.now()) => Math.round(to - from);
+  const record = (write: () => void) => { try { write(); } catch { /* diagnostics never decide the outcome */ } };
+  const db = runtime.createDatabase({ connectionString: config.databaseUrl, maxConnections: config.maxConnections, applicationName });
   let stage: 'schema' | 'tenant' = 'schema';
   try {
     // Bundled functions check shipped identities without reading migration files or applying migrations; a newer schema is served
@@ -27,11 +29,12 @@ async function openHost(config: ReturnType<typeof serverlessPostgresConfig>, app
     const checked = performance.now();
     stage = 'tenant';
     await runtime.ensureTenant(db, config.tenantId);
-    logger.info('platform_state.ready', { pool: applicationName, import_ms: ms(started, imported), connect_and_schema_ms: ms(imported, checked),
-      tenant_ms: ms(checked), total_ms: ms(started) });
+    const ready = performance.now();
+    record(() => logger.info('platform_state.ready', { pool: applicationName, import_ms: ms(started, imported),
+      connect_and_schema_ms: ms(imported, checked), tenant_ms: ms(checked, ready), total_ms: ms(started, ready) }));
     return { db, tenantId: config.tenantId };
   } catch (error) {
-    logger.warn('platform_state.failed', { pool: applicationName, stage, total_ms: ms(started) });
+    record(() => logger.warn('platform_state.failed', { pool: applicationName, stage, total_ms: ms(started) }));
     await db.close().catch(() => undefined); throw error;
   }
 }

@@ -24,7 +24,8 @@ import { isUniswapLiquidityNode, validateUniswapLiquidityWorkflow } from './unis
 import { isCatalogSwapNode, validateCatalogSwapWorkflow } from './catalog-swap.js';
 
 // BUILD-FLOFI-PERFORMANCE-001: compiled on first use and kept (not at import, which every server function reaching the linter paid). Same
-// options and schema; a schema Ajv refuses fails closed at the first validation, and test/validation.test.ts validates through it.
+// options and schema; a schema Ajv refuses fails closed at every validation (each attempt builds a fresh Ajv, which checks the schema again),
+// and test/validation.test.ts validates through it.
 let compiledSchemaValidator: ValidateFunction<SemanticWorkflow> | undefined;
 const schemaValidator = (input: unknown): input is SemanticWorkflow => (compiledSchemaValidator ??= new Ajv({ strict: true, allErrors: true, coerceTypes: false,
   removeAdditional: false, useDefaults: false, ownProperties: true }).compile<SemanticWorkflow>(workflowSchema))(input);

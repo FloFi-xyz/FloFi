@@ -99,8 +99,8 @@ const clients = new Map<string, PrivyApi>();
 /**
  * The official SDK client for this configuration (one per app: it caches the app's JWKS). BUILD-FLOFI-PERFORMANCE-001: the SDK (with svix,
  * HPKE and jose) is loaded with this app's first Privy call instead of with every function that merely reads an account session (`accountHost`
- * builds this API on every request). Every call was already asynchronous and goes to the same single client; a failed load is retried by
- * the next call instead of being kept.
+ * builds this API on every request). Every call was already asynchronous and goes to the same single client. A load or construction that
+ * fails is `PRIVY_SDK_UNAVAILABLE` (an outage: `verify` answers PRIVY_UNAVAILABLE, never a verdict on the token) and is retried by the next call.
  */
 export function officialPrivyApi(config: PrivyServerConfig, transport?: typeof fetch): PrivyApi {
   const cacheKey = `${config.appId}|${config.apiUrl}|${config.verificationKey ?? ''}|${config.appSecret}`;
@@ -109,7 +109,7 @@ export function officialPrivyApi(config: PrivyServerConfig, transport?: typeof f
   let loading: Promise<PrivyClient> | undefined;
   const sdk = () => loading ??= import('@privy-io/node').then(({ PrivyClient: Client }) => new Client({ appId: config.appId, appSecret: config.appSecret,
     apiUrl: config.apiUrl, timeout: 15_000, maxRetries: 1, ...config.verificationKey ? { jwtVerificationKey: config.verificationKey } : {},
-    ...transport ? { fetch: transport } : {} }), error => { loading = undefined; throw error; });
+    ...transport ? { fetch: transport } : {} })).catch((cause: unknown) => { loading = undefined; throw new Error('PRIVY_SDK_UNAVAILABLE', { cause }); });
   const api: PrivyApi = { verifyAccessToken: async token => (await sdk()).utils().auth().verifyAccessToken(token),
     getUser: async userId => (await sdk()).users()._get(userId), freezeUser: async userId => (await sdk()).users().freeze(userId),
     unfreezeUser: async userId => (await sdk()).users().unfreeze(userId), deleteUser: async userId => (await sdk()).users().delete(userId) };
@@ -184,8 +184,10 @@ export function createPrivyServer(config: PrivyServerConfig, api: PrivyApi = off
       try { claims = await api.verifyAccessToken(token); }
       catch (error) {
         const name = error instanceof Error ? `${error.name} ${error.message}` : '';
-        // A JWKS download that failed is an outage, not a bad token: the person may simply try again.
-        throw new Error(/fetch|network|timeout|ECONN|JWKS|aborted/i.test(name) && !/invalid|expired/i.test(name) ? 'PRIVY_UNAVAILABLE' : 'PRIVY_TOKEN_INVALID', { cause: error });
+        // A JWKS download that failed is an outage, not a bad token: the person may simply try again. So is an SDK that could not load.
+        const outage = (error instanceof Error && error.message === 'PRIVY_SDK_UNAVAILABLE')
+          || (/fetch|network|timeout|ECONN|JWKS|aborted/i.test(name) && !/invalid|expired/i.test(name));
+        throw new Error(outage ? 'PRIVY_UNAVAILABLE' : 'PRIVY_TOKEN_INVALID', { cause: error });
       }
       if (claims.app_id !== config.appId || typeof claims.user_id !== 'string' || !PRIVY_USER_ID.test(claims.user_id)
         || !(seconds(claims.expiration) * 1000 > now())) return fail('PRIVY_TOKEN_INVALID');

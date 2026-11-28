@@ -2114,6 +2114,10 @@
       "path": "apps/reference-dapp/src/platform/state-host.pg.test.ts",
       "stage": "postgres"
     },
+    "app.accounts.privy-sdk-load": {
+      "path": "apps/reference-dapp/src/accounts/privy-sdk-load.test.ts",
+      "stage": "unit"
+    },
     "app.mcp.batch-payment": {
       "path": "apps/reference-dapp/src/mcp/batch-payment.test.ts",
       "stage": "unit"
@@ -2679,6 +2683,7 @@
         "app.accounts.oidc",
         "app.accounts.privy-bridge",
         "app.accounts.privy-client",
+        "app.accounts.privy-sdk-load",
         "app.accounts.privy-server",
         "app.accounts.privy-zod",
         "app.accounts.recipient-store.pg",

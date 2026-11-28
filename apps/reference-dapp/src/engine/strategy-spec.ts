@@ -311,12 +311,17 @@ const unique = (issues: readonly SchemaIssue[]) => [...new Map(issues.map(i => [
 /**
  * One compiled validator per schema object, shared by the facade and the MCP tool adapters. BUILD-FLOFI-PERFORMANCE-001: compiled on its first
  * check and kept, not when this module loads (every page and function that imports the strategy facade paid every branch's code generation
- * on its cold start). Same Ajv instance, options and schema, so what it accepts and reports is unchanged; a schema Ajv refuses fails closed
- * at its first check (strategy-spec-validators.test.ts compiles every one).
+ * on its cold start). Same Ajv instance, options and schema, so what it accepts and reports is unchanged. A schema Ajv refuses fails closed
+ * at every check, as an import failure did: its compile error is kept and rethrown (Ajv caches a schema before checking it, so compiling it
+ * again could succeed). strategy-spec-validators.test.ts compiles every one.
  */
 export function compileSchema<T>(schema: TSchema): { readonly check: (value: unknown) => value is T; readonly issues: (value: unknown) => readonly SchemaIssue[] } {
-  let compiled: ValidateFunction<T> | undefined;
-  const validator = () => compiled ??= ajv.compile<T>(schema);
+  let compiled: ValidateFunction<T> | Error | undefined;
+  const validator = (): ValidateFunction<T> => {
+    if (compiled === undefined) try { compiled = ajv.compile<T>(schema); } catch (error) { compiled = error instanceof Error ? error : new Error(String(error)); }
+    if (compiled instanceof Error) throw compiled;
+    return compiled;
+  };
   return { check: (value): value is T => validator()(value),
     issues: value => { const validate = validator(); return validate(value) ? [] : unique((validate.errors ?? []).map(issueOf)); } };
 }

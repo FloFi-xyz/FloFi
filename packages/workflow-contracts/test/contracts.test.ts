@@ -28,6 +28,21 @@ describe('v1 artifact contracts at serialized ingress', () => {
     const fresh = await import('../src/schemas.js');
     for (const kind of (Object.keys(fresh.artifactSchemas) as ArtifactKind[]).reverse()) expect(() => fresh.validateArtifact(kind, {})).toThrow(/^Invalid artifact: /);
   });
+  it('refuses a kind that is not a string, even one that names a kind once coerced', () => {
+    for (const kind of [['semantic-workflow'], ['execution-journal'], null, 1]) expect(() => validateArtifact(kind as never, {})).toThrow('Invalid artifact: unknown artifact kind');
+  });
+  it('keeps a refused compilation: every later validation of that kind fails the same way, without compiling again', async () => {
+    vi.resetModules();
+    const { Ajv } = await import('ajv');
+    const compile = vi.spyOn(Ajv.prototype, 'compile').mockImplementationOnce(() => { throw new Error('schema is invalid: injected'); });
+    try {
+      const fresh = await import('../src/schemas.js');
+      expect(() => fresh.validateArtifact('execution-plan', {})).toThrow('schema is invalid: injected');
+      expect(() => fresh.validateArtifact('execution-plan', {})).toThrow('schema is invalid: injected');
+      expect(compile).toHaveBeenCalledTimes(1);
+      expect(() => fresh.validateArtifact('semantic-workflow', {})).toThrow(/^Invalid artifact: /);
+    } finally { compile.mockRestore(); }
+  });
   it.each(['unknown', 'toString', '__proto__', 'constructor'])('has no validator for the non-kind %s', kind => {
     expect(() => validateArtifact(kind as ArtifactKind, {})).toThrow('Invalid artifact: unknown artifact kind');
   });

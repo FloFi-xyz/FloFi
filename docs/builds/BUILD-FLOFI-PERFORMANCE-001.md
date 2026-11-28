@@ -6,7 +6,7 @@ Scope lock respected: no product, UX, financial, API-contract, schema, dependenc
 ## 1. Result in one paragraph
 
 The dominant, measurable cold-start cost of every Vercel function was not the database, the proxy or the Vercel platform: it was **eager
-Ajv schema compilation at module load**. Five modules compiled every strict validator they own (11 artifact schemas, 4 digest schemas, the
+Ajv schema compilation at module load**. Five modules compiled every strict validator they own (10 artifact schemas, 4 digest schemas, the
 semantic-workflow schema, the action-registry schema and every strategy branch) when they were imported, and almost every server function
 imports them (through `@defi-workflow-engine/cloud-runtime` → `reference-executor` → `reference-compiler`, the account session path, the
 strategy facade and the root layout). Validators now compile on their first use and are kept. In an interleaved A/B on one machine, the
@@ -114,23 +114,46 @@ compatibility and tenant checks still run before platform state is served, and t
 
 | File | Change | Why it is safe |
 |---|---|---|
-| `packages/workflow-contracts/src/schemas.ts` | Artifact validators compile per kind on first `validateArtifact`, memoized | Same Ajv instance, options and schema object. Unknown kinds (`toString`, `__proto__`) still have no validator (`Object.hasOwn`). |
+| `packages/workflow-contracts/src/schemas.ts` | Artifact validators compile per kind on first `validateArtifact`, memoized | Same Ajv instance, options and schema object. Only a string names a kind: `toString`, `__proto__`, `['execution-plan']`, `null` and numbers have no validator, as with the base `Map`. |
 | `packages/reference-linter/src/artifact-digest.ts` | Digest validators compile per kind on first use | `isDigestKind` still runs first; same instance/options/schemas. |
 | `packages/reference-linter/src/validation.ts` | Semantic-workflow validator compiles on first use | Same options and schema. |
 | `packages/action-registry/src/index.ts` | Registry structure validator compiles on first use | Same options and schema. |
-| `apps/reference-dapp/src/engine/strategy-spec.ts` | `compileSchema` compiles on the first `check`/`issues` | Same Ajv instance; every caller (union, branches, Developer API and console validators) inherits it. |
-| `apps/reference-dapp/src/accounts/privy-server.ts` | `@privy-io/node` is imported on the first Privy call; the client is still one per configuration | Every Privy call was already async; a failed load is retried, not cached. Session reads never needed the SDK. |
-| `apps/reference-dapp/src/server/platform-state-host.ts` | One structured log line per opened pool: `platform_state.ready` (`import_ms`, `connect_and_schema_ms`, `tenant_ms`, `total_ms`) or `platform_state.failed` (`stage`) | Durations and the pool purpose only: no URL, tenant, account or request data. Once per pool, not per request. Uses the existing stdout logger. |
+| `apps/reference-dapp/src/engine/strategy-spec.ts` | `compileSchema` compiles on the first `check`/`issues` | Same Ajv instance; every caller (union, branches, Batch Payment members, bindings, Developer API and console validators) inherits it. |
+| `apps/reference-dapp/src/accounts/privy-server.ts` | `@privy-io/node` is imported on the first Privy call; the client is still one per configuration | Every Privy call was already async. A load or construction failure is `PRIVY_SDK_UNAVAILABLE`: `verify` answers `PRIVY_UNAVAILABLE` (an outage, never a verdict on the token), `user`/`retirement`/`freeze`/`remove` answer `PRIVY_UNAVAILABLE` (never "already gone"), and the next call loads again. Session reads never needed the SDK. |
+| `apps/reference-dapp/src/server/platform-state-host.ts` | One structured log line per opened pool: `platform_state.ready` (`import_ms`, `connect_and_schema_ms`, `tenant_ms`, `total_ms`) or `platform_state.failed` (`stage`) | Durations and the pool purpose only: no URL, tenant, account or request data. Once per pool, not per request. A line that cannot be written never fails, closes or delays the pool. |
 
-**Fail-closed behaviour.** A schema Ajv refuses used to throw at import (the function failed to load); it now throws at the first validation
-that needs it, before anything is accepted. CI keeps proving that every schema compiles: each package's suite compiles every validator.
+**Fail-closed behaviour.** A schema Ajv refuses used to throw at import, so the function could not load for its whole life. It now throws at the
+first validation that needs it, and the compile error is kept and rethrown by every later validation (Ajv caches a schema before checking it
+against the meta-schema, so a second compile on the same instance could otherwise produce a validator: verified with `minLength: -1`).
+`validation.ts` and `action-registry` build a fresh Ajv on each attempt and refuse again by construction. CI keeps proving that every schema
+compiles: each package's suite compiles every validator, in key order and in reverse order.
 
-Tests added: `apps/reference-dapp/src/engine/import-cost.test.ts` (importing the four validation modules compiles nothing; first use compiles
-once; verified to fail when an eager compile is reintroduced), `apps/reference-dapp/src/engine/strategy-spec-validators.test.ts` (every
-branch, both Batch Payment members and the input union compile strictly; a refused schema fails closed at first check),
-`packages/workflow-contracts/test/contracts.test.ts` and `packages/reference-linter/test/artifact-digest.test.ts` (every kind compiles and
-refuses a non-artifact; non-kinds stay refused), `apps/reference-dapp/src/platform/state-host.pg.test.ts` (one timing line per pool, none for
-reuse, failure stage logged, no URL/host/tenant in the line). Both new suites are registered in `docs/engineering/coverage.json`.
+**Cost moved to first use** (fresh process, `validateArtifact(kind, {})`, ms for the first call / a later call): semantic-workflow 93 / 0.03
+(includes Ajv's own first-compile warm-up), quote-state-artifact 41 / 0.03, authorization-policy 40 / 0.04, evidence-bundle 27 / 0.05,
+simulation-bundle 24 / 0.02, strategy-manifest 17 / 0.03, enforcement-matrix 12 / 0.02, execution-plan 11 / 0.02, execution-journal 11 / 0.02,
+artifact-set 2 / 0.05. Before this build every cold start paid all of them at import; now a process pays only the kinds it validates, once.
+No freshness window found by the reviewers (quote expiry, Solana blockhash, EVM prepared TTL, Privy token expiry) is close to these values.
+
+Tests added or extended:
+- `apps/reference-dapp/src/engine/import-cost.test.ts`: importing the contracts, registry, linter and strategy facade compiles nothing; first
+  use compiles once. Verified to fail when an eager compile is reintroduced in the app module and in the built `workflow-contracts` package.
+- `apps/reference-dapp/src/engine/strategy-spec-validators.test.ts`: every branch, both Batch Payment members, the input union and the binding
+  validator compile strictly; a strict-mode or meta-schema refusal fails closed at every check.
+- `packages/workflow-contracts/test/contracts.test.ts`, `packages/reference-linter/test/artifact-digest.test.ts`: every kind compiles and
+  refuses a non-artifact, in either order; non-kinds and non-string kinds stay refused; a refused compile is kept (compiled once, refused
+  every time).
+- `apps/reference-dapp/src/accounts/privy-sdk-load.test.ts`: SDK load and constructor failures are outages on every Privy call, then recover;
+  one client per configuration shared by concurrent first calls.
+- `apps/reference-dapp/src/platform/state-host.pg.test.ts`: one timing line per pool and none for reuse, failure stage logged, no URL,
+  host:port or tenant in the line, and an unwritable log leaves the pool served.
+
+The new and the previously unmapped changed suites are registered in `docs/engineering/coverage.json`.
+
+**Trade-off recorded from the flofi-wallet-execution review.** If a refused schema ever reached a long-lived worker, the failure would now
+surface per validation (inside existing error handling, which maps it to a refusal and, in the workflow runner, to a halted step) instead of
+as a process that cannot start. Every such path refuses and none signs. This needs a schema that CI's compile-every-kind suites would reject,
+so it is not reachable through the normal release path; warming the validators at worker start-up would restore start-up failure there and is
+left as a follow-up rather than added to the backend entry points in this build.
 
 ## 7. Before/after benchmarks (local, interleaved A/B, n=10 cold and 30 warm per cell)
 

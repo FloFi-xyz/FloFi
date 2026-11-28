@@ -54,7 +54,8 @@ type DeepReadonly<T> = T extends readonly (infer Element)[]
 export type ImmutableActionRegistry = DeepReadonly<ActionRegistry>;
 
 // BUILD-FLOFI-PERFORMANCE-001: compiled on first use and kept, not at import (every server function reaching the registry paid it). Same
-// options and schema; a schema Ajv refuses fails closed at the first validation, and test/registry.test.ts validates through it.
+// options and schema; a schema Ajv refuses fails closed at every validation (each attempt builds a fresh Ajv, which checks the schema again),
+// and test/registry.test.ts validates through it.
 let compiledStructure: ValidateFunction<ActionRegistry> | undefined;
 const validateStructure = (value: unknown): value is ActionRegistry => (compiledStructure ??= new Ajv({
   strict: true,
