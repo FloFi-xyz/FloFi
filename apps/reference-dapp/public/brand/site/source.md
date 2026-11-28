@@ -16,3 +16,20 @@ embedded raster).
 | `mascot-check.svg` | `/_blob/06197a25c544a7f97000b8eb405d4167` | `183b1aa26ac82b3c309177cb317a2e9436f8f45ad8af9f4593c57ef31b8e0d74` |
 | `mascot-search.svg` | `/_blob/ada107ca3f0503190cbe8d06c9cf21f4` | `30bbed247cab400d9863f97b0eb9c8dd7ed2148d2835e2f7b2229ce40c788528` |
 | `mascot-cheer.svg` | `/_blob/a4a9dc28af8d01f444386aa7ba2ddcc2` | `7f3e333fb5e0238562637130b9a60abd0530b5f642b58e6cc17a7f584020e1ff` |
+
+## KAN-31 protocol marks (landing illustration)
+
+The animated illustration's Aave, Uniswap, Jupiter and Orca cards show each protocol's own mark, self-hosted. Logos and trademarks remain
+owned by their respective brands; they are not covered by the application's AGPL source license, and they identify illustrative
+scenarios, not partnerships. Retrieved 2026-11-28 and verified byte for byte on a second download.
+
+| Product asset | Source | SHA-256 |
+| --- | --- | --- |
+| `protocol-aave.svg` | `Aave Brand Assets/Aave Logo/Logomark Light.svg` in Aave's brand kit `https://aave.com/aave-brand-assets.zip` (linked from https://aave.com/brand; archive SHA-256 `8d98a8119ff1476a9e3f28e2739f757f52acab9c49cb3e07b644e9ef6525cf63`), unmodified | `025ee678cc531c0a818424d33d9a8bf061e22353858a5c34ae6373f5c94f1a28` |
+| `protocol-jupiter.svg` | `JupiterLogo/logo-bright.svg` in Jupiter's brand kit `https://github.com/jup-ag/docs/blob/main/static/files/brand-kit/jupiter-brand-kit.zip` (linked from https://developers.jup.ag/docs/resources/brand-kit; Git blob `1594222dc435f7e8ab3c446ba5defa6f0bd7d4c1`, archive SHA-256 `3a4bf9229af1806a8e59524f7b78c1a183ab961fb77fcd8c003c5d9320136de1`), unmodified | `f94a46d67790024d7878a5eb7715ed7773a916a640df9c87f1f77432d6376e08` |
+| `protocol-orca.png` | Orca's own site icon `https://www.orca.so/images/favicon.png` (32 × 32 PNG), unmodified | `157b6c282f0b5d788c99c137447fed735c245431bb6ded83ad9123207d2dcd70` |
+| Uniswap | reuses `../crypto/tokens/uni.svg` (the verified CC0 UNI mark recorded in `../crypto/sources.md`); no new file | — |
+
+Both SVGs were inspected before copying: `svg`, `g`, `path`, `defs`, `clipPath`, `linearGradient` and `stop` only, internal `url(#…)` fills, no
+script, event handler, `foreignObject`, DOCTYPE/entity or external reference. The existing token mark `../crypto/tokens/aave.svg` is AAVE's
+earlier token glyph, not Aave's current logomark, so it is not reused here.

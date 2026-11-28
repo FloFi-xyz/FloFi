@@ -8,7 +8,7 @@ import styles from './site.module.css';
 export type FaqItem = readonly [id: string, question: string, answer: string];
 type FaqId = (typeof SITE_COPY)['EN']['faq']['groups'][number]['items'][number][0];
 
-/** The approved answers by id, in the order asked (the home page previews four of them). */
+/** The approved answers by id, in the order asked on the home page. */
 export function faqItems(language: SiteLanguage, ids: readonly FaqId[]): FaqItem[] {
   const all = SITE_COPY[language].faq.groups.flatMap(group => group.items);
   return ids.map(id => { const item = all.find(([key]) => key === id); if (!item) throw new Error(`FAQ_ITEM_MISSING:${id}`); return item; });

@@ -6752,7 +6752,10 @@
         "apps/reference-dapp/public/brand/site/mascot-cheer.svg",
         "apps/reference-dapp/public/brand/site/mascot-coin.svg",
         "apps/reference-dapp/public/brand/site/mascot-search.svg",
-        "apps/reference-dapp/public/brand/site/mascot-wave.svg"
+        "apps/reference-dapp/public/brand/site/mascot-wave.svg",
+        "apps/reference-dapp/public/brand/site/protocol-aave.svg",
+        "apps/reference-dapp/public/brand/site/protocol-jupiter.svg",
+        "apps/reference-dapp/public/brand/site/protocol-orca.png"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",

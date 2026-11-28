@@ -104,9 +104,9 @@ for (const width of [320, 390, 768, 1024, 1440, 1920]) test(`Home in English by 
   await expect(page.locator('#hoje').getByRole('link', { name: /API and SDK/ })).toHaveAttribute('href', '/developers');
   // The chaos and the wallet prompt are illustrations: hidden from assistive technology, with no control inside.
   for (const illustration of ['#dor [aria-hidden="true"]', '#seguranca [aria-hidden="true"]']) await expect(page.locator(illustration).first().locator('a, button')).toHaveCount(0);
-  // Four approved answers, closed until asked; "See all" opens the FAQ.
+  // The remaining preview answers stay closed until asked; "See all" opens the FAQ.
   const preview = page.locator('#perguntas details');
-  await expect(preview.locator('summary')).toHaveText(['Do I need a wallet?+', 'How much does it cost?+', 'Has FloFi had a security audit?+', 'What if something gets stuck halfway?+']);
+  await expect(preview.locator('summary')).toHaveText(['Do I need a wallet?+', 'How much does it cost?+', 'What if something gets stuck halfway?+']);
   for (const item of await preview.all()) expect(await item.evaluate(node => (node as HTMLDetailsElement).open)).toBe(false);
   await expect(page.getByRole('link', { name: 'See all', exact: true })).toHaveAttribute('href', '/faq');
   const footer = page.getByRole('navigation', { name: 'Footer navigation' });
@@ -158,12 +158,16 @@ for (const width of [320, 390, 768, 1440]) test(`FAQ at ${width}px: the approved
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Frequently asked questions.');
   await expect(page.locator('main h2')).toHaveText(['About FloFi', 'Security', 'Using FloFi', 'For developers']);
   const items = page.locator('main details');
-  await expect(items).toHaveCount(14);
+  await expect(items).toHaveCount(13);
   // The first answer is open, as on the approved board; the rest open on request, with the keyboard too.
-  expect(await items.evaluateAll(nodes => nodes.map(node => (node as HTMLDetailsElement).open))).toEqual([true, ...Array(13).fill(false)]);
+  expect(await items.evaluateAll(nodes => nodes.map(node => (node as HTMLDetailsElement).open))).toEqual([true, ...Array(12).fill(false)]);
   await items.nth(3).locator('summary').focus();
   await page.keyboard.press('Enter');
   await expect(items.nth(3)).toContainText('No. Your keys and your funds stay in your wallet. Every transaction goes through it.');
+  await expect(page.locator('#faq-audit')).toHaveCount(0);
+  await page.locator('#faq-cost summary').click();
+  await expect(page.locator('#faq-cost p')).toContainText('0.80%');
+  await expect(page.locator('#faq-cost p')).toContainText('FloFi is not currently collecting this fee.');
   await expect(page.locator('main')).toContainText('Ethereum, Base, Arbitrum, Robinhood Chain and Solana.');
   await expect(page.getByRole('link', { name: 'Open Discord' })).toHaveAttribute('href', 'https://discord.gg/36rEhdUa');
   await expect(page.getByRole('navigation', { name: 'Footer navigation' }).getByRole('link', { name: 'FAQ' })).toHaveAttribute('aria-current', 'page');
@@ -173,6 +177,9 @@ for (const width of [320, 390, 768, 1440]) test(`FAQ at ${width}px: the approved
   await expect(page.locator('main h2')).toHaveText(['Sobre a FloFi', 'Segurança', 'Como usar', 'Para desenvolvedores']);
   await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
   await expect(page.getByRole('link', { name: 'Abrir o Discord' })).toBeVisible();
+  await expect(page.locator('#faq-audit')).toHaveCount(0);
+  await expect(page.locator('#faq-cost')).toContainText('0,80%');
+  await expect(page.locator('#faq-cost')).toContainText('No momento, a FloFi não cobra essa taxa.');
   await noOverflow(page);
 });
 
