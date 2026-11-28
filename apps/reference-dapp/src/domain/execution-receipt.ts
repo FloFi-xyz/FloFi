@@ -56,7 +56,7 @@ export type ExecutionReceipt = {
 const PROVENANCE: Readonly<Record<string, string>> = { MOCKED: 'Mocked local execution', FORK_REPRODUCED: 'Local fork', LOCAL: 'Local execution' };
 const TONE: Readonly<Record<DashboardStatus, ReceiptTone>> = {
   Completed: 'success', 'Completed with attention': 'attention', 'In progress': 'progress', 'Needs attention': 'attention', 'Partially completed': 'attention',
-  Failed: 'failed', Unresolved: 'attention', 'Transaction not submitted': 'neutral', 'Not started': 'neutral',
+  Failed: 'failed', Unresolved: 'attention', 'Transaction not submitted': 'neutral', 'Not started': 'neutral', Canceled: 'neutral', Expired: 'neutral', Refunded: 'neutral',
 };
 /**
  * The record's observed values, renamed for the receipt only where the label proves the owner's own movement of funds. Any other observed value

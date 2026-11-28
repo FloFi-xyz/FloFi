@@ -21,7 +21,7 @@ export type DashboardRunDetail = {
   record: unknown; evidenceUnavailable: boolean; recordUnavailable: boolean;
 };
 export type DashboardDetailResponse = { connection: DashboardConnection | 'NOT_FOUND'; account: string | null; detail: DashboardRunDetail | null };
-export type DashboardStatus = 'Completed' | 'Completed with attention' | 'In progress' | 'Needs attention' | 'Partially completed' | 'Failed' | 'Unresolved' | 'Transaction not submitted' | 'Not started';
+export type DashboardStatus = 'Completed' | 'Completed with attention' | 'In progress' | 'Needs attention' | 'Partially completed' | 'Failed' | 'Unresolved' | 'Transaction not submitted' | 'Not started' | 'Canceled' | 'Expired' | 'Refunded';
 export type DashboardRunView = {
   run: DashboardRun; title: string; status: DashboardStatus; message: string;
   attention: string[]; networks: string[]; completed: number | null; total: number | null;

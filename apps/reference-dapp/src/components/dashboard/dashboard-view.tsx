@@ -4,7 +4,6 @@
 import { useLocale } from '../../i18n/locale';
 // Activity/attention structure adapted from the delivery; the canonical shell owns all controls.
 import type { DashboardConnection, DashboardRunView } from '../../lib/dashboard/types';
-import { workflowRunId } from '../../lib/dashboard/run-mapping';
 import { DashboardStatusBadge } from './dashboard-status';
 import { HistoryActions, type HistoryChange } from '../history-actions';
 import { createContext, useContext, useEffect, useId, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
@@ -37,11 +36,6 @@ function openRunLink(openRun: (runId: string) => void, runId: string) {
   return (event: MouseEvent<HTMLAnchorElement>) => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); openRun(runId); } };
 }
 const runHref = (runId: string) => `/app/dashboard/runs/${encodeURIComponent(runId)}`;
-/**
- * BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 (History deletion): a listed single-card attempt (`wfr_`) has no Dashboard record page (its
- * detail is not found), so its row links to none; its Archive/Delete stay in the row. The current run keeps its own in-app view.
- */
-const hasRecordPage = (view: DashboardRunView) => view.current || !workflowRunId(view.run.runId);
 function runAction(flow: string) {
   return /crosschain|bridge/.test(flow) ? 'bridge' : /swap|jupiter|cow/.test(flow) ? 'swap'
     : /supply/.test(flow) ? 'supply' : /withdraw/.test(flow) ? 'withdraw' : /repay/.test(flow) ? 'repay'
@@ -77,8 +71,8 @@ function RunCard({ view, openRun, history, attention = false, inHistory = false,
       </button>}
       metadata={(facts.length > 0 || updated) && <>{facts.join(' · ')}{facts.length > 0 && updated ? ' · ' : ''}{updated && <time dateTime={view.run.updatedAt!}>{updated}</time>}</>}>
       <DashboardStatusBadge status={view.status}/>
-      {hasRecordPage(view) && <a className="ux-button" href={runHref(view.run.runId)} onClick={openRunLink(openRun, view.run.runId)}
-        aria-label={tr(view.current ? 'View current run: {0}' : 'Open record: {0}', label)}>{tr(view.current ? 'View current run' : 'Open')}</a>}
+      <a className="ux-button" href={`${runHref(view.run.runId)}${inHistory ? '#from-workflows' : ''}`} onClick={openRunLink(openRun, view.run.runId)}
+        aria-label={tr(view.current && !inHistory ? 'View current run: {0}' : 'Open record: {0}', label)}>{tr(view.current && !inHistory ? 'View current run' : 'Open')}</a>
       {history && <HistoryActions key={`${view.run.ownerAccount}:${view.run.runId}`} kind="execution" change={history.change(view.run.runId)} changed={disposition => history.changed(view.run.runId, disposition)}/>}
     </WorkflowRow>
     <div id={detailsId} className="ux-record-details" hidden={!expanded}>
@@ -113,7 +107,7 @@ function NeedsYouRow({ view, openRun }: { view: DashboardRunView; openRun(runId:
     <div className="ux-row-main"><h3 className="ux-row-name">{label}</h3>
       <p className="ux-row-meta">{tr(view.status)}{updated && <> · <time dateTime={view.run.updatedAt!}>{updated}</time></>}</p></div>
     {/* UX-01: in the row's actions, so it wraps beside or below the name like every other row action. */}
-    <div className="ux-row-actions">{hasRecordPage(view) && <a className="ux-button" href={runHref(view.run.runId)} onClick={openRunLink(openRun, view.run.runId)} aria-label={tr('See what to do: {0}', label)}>{tr('See what to do')}</a>}</div>
+    <div className="ux-row-actions"><a className="ux-button" href={runHref(view.run.runId)} onClick={openRunLink(openRun, view.run.runId)} aria-label={tr('See what to do: {0}', label)}>{tr('See what to do')}</a></div>
   </div>;
 }
 
@@ -133,7 +127,7 @@ export type Known = Readonly<Record<Exclude<WorkflowCategory, 'ALL'>, boolean>>;
  * list. `known`: whether the library was read, so a count is never claimed for an unread source. `refreshRecords`: the records' own re-read,
  * run by the page's Refresh.
  */
-export type WorkflowLibrary = { readonly saved: readonly WorkflowEntry[]; readonly executed: readonly WorkflowEntry[]; readonly known: boolean;
+export type WorkflowLibrary = { readonly saved: readonly WorkflowEntry[]; readonly executed: readonly WorkflowEntry[]; readonly known: boolean; readonly hasMore: boolean;
   readonly savedEmpty: ReactNode; readonly refreshRecords: RefObject<(() => void) | null> };
 export const WorkflowLibraryContext = createContext<WorkflowLibrary | null>(null);
 
@@ -143,11 +137,12 @@ const CATEGORIES: readonly (readonly [WorkflowCategory, string])[] = [['ALL', 'A
  * records that need attention first, then saved workflows, then executed ones.
  */
 /** The one list's model (pure): each chip's count — null until its source was read — and the rows the chosen filter shows, in order. */
-export function workflowListView<T>(groups: { readonly attention: readonly T[]; readonly saved: readonly T[]; readonly executed: readonly T[] }, known: Known, filter: WorkflowCategory) {
+export function workflowListView<T>(groups: { readonly attention: readonly T[]; readonly saved: readonly T[]; readonly executed: readonly T[]; readonly other?: readonly T[] }, known: Known, filter: WorkflowCategory) {
   const sizes = { ATTENTION: groups.attention.length, SAVED: groups.saved.length, EXECUTED: groups.executed.length };
-  const counts: Record<WorkflowCategory, number | null> = { ALL: known.ATTENTION && known.SAVED && known.EXECUTED ? sizes.ATTENTION + sizes.SAVED + sizes.EXECUTED : null,
+  const other = groups.other ?? [];
+  const counts: Record<WorkflowCategory, number | null> = { ALL: known.ATTENTION && known.SAVED && known.EXECUTED ? sizes.ATTENTION + sizes.SAVED + sizes.EXECUTED + other.length : null,
     ATTENTION: known.ATTENTION ? sizes.ATTENTION : null, SAVED: known.SAVED ? sizes.SAVED : null, EXECUTED: known.EXECUTED ? sizes.EXECUTED : null };
-  const shown = filter === 'ALL' ? [...groups.attention, ...groups.saved, ...groups.executed]
+  const shown = filter === 'ALL' ? [...groups.attention, ...groups.saved, ...groups.executed, ...other]
     : filter === 'ATTENTION' ? [...groups.attention] : filter === 'SAVED' ? [...groups.saved] : [...groups.executed];
   return { counts, shown };
 }
@@ -155,20 +150,21 @@ export function workflowListView<T>(groups: { readonly attention: readonly T[]; 
  * Filter chips with the count of what each one lists (a count only once its source was read; "+" while more records exist), then one list:
  * records that need attention first, then saved workflows, then executed ones.
  */
-export function WorkflowList({ attention, saved, executed, known, more = false, empty }: { attention: readonly WorkflowEntry[]; saved: readonly WorkflowEntry[];
-  executed: readonly WorkflowEntry[]; known: Known; more?: boolean; empty: Readonly<Record<WorkflowCategory, ReactNode>> }) {
+export function WorkflowList({ attention, saved, executed, other, known, more = false, libraryMore = false, empty }: { attention: readonly WorkflowEntry[]; saved: readonly WorkflowEntry[];
+  executed: readonly WorkflowEntry[]; other?: readonly WorkflowEntry[]; known: Known; more?: boolean; libraryMore?: boolean; empty: Readonly<Record<WorkflowCategory, ReactNode>> }) {
   const { t } = useLocale();
   const [filter, setFilter] = useState<WorkflowCategory>('ALL');
-  const { counts, shown } = workflowListView({ attention, saved, executed }, known, filter);
+  const { counts, shown } = workflowListView({ attention, saved, executed, ...(other ? { other } : {}) }, known, filter);
   const title = CATEGORIES.find(([id]) => id === filter)![1];
+  const incomplete = { ALL: more || libraryMore, ATTENTION: more, SAVED: libraryMore, EXECUTED: more || libraryMore };
   return <div className="ux-workflow-list">
     <div className="ux-chips" role="group" aria-label={t('Filter workflows')}>{CATEGORIES.map(([id, label]) => {
       const n = counts[id];
       return <button key={id} type="button" className="ux-chip" aria-pressed={filter === id} data-tone={id === 'ATTENTION' && n ? 'attention' : undefined} onClick={() => setFilter(id)}>
-        {t(label)}{n !== null && <span className="ux-chip-count">{n}{more && id !== 'SAVED' ? '+' : ''}</span>}</button>;
+        {t(label)}{n !== null && <span className="ux-chip-count">{n}{incomplete[id] ? '+' : ''}</span>}</button>;
     })}</div>
     {shown.length ? <ul className="ux-panel ux-list ux-workflow-rows" aria-label={t(title)}>{shown.map(entry => <li key={entry.key}>{entry.node}</li>)}</ul>
-      : <div className="ux-panel ux-list-empty">{empty[filter]}</div>}
+      : <div className="ux-panel ux-list-empty">{incomplete[filter] ? <p>{t('No matching workflows in the records loaded so far.')}</p> : empty[filter]}</div>}
   </div>;
 }
 
@@ -194,7 +190,8 @@ export function DashboardView({ account, restoring = false, connection, runs, ha
   });
   const attention = runs.filter(needsAttention);
   const current = runs.filter(run => run.current);
-  const executed = runs.filter(run => !needsAttention(run));
+  const withoutExecution = (view: DashboardRunView) => ['Not started', 'Expired', 'Canceled'].includes(view.status) && !view.landed && !view.run.hasEvidence;
+  const executed = runs.filter(run => !needsAttention(run) && !withoutExecution(run));
   // The Dashboard's verification signs with the connected EVM wallet; a Solana wallet proves itself in Your workflows.
   const evmAccount = Boolean(account && /^0x[0-9a-f]{40}$/i.test(account));
   const notices = <>
@@ -228,7 +225,8 @@ export function DashboardView({ account, restoring = false, connection, runs, ha
         ? <p className="muted workflows-records-pending" role="status">{tr('Your executed history and the records that need attention appear here once this wallet is verified above.')}</p>
         : account ? notices : null}
       <WorkflowList attention={attention.map(view => card(view, true))} saved={library?.saved ?? []} executed={[...executed.map(view => card(view)), ...libraryExecuted]}
-        known={{ ATTENTION: known, SAVED: Boolean(library?.known), EXECUTED: known && (!library || library.known) }} more={hasMore} empty={empty}/>
+        other={runs.filter(view => !needsAttention(view) && withoutExecution(view)).map(view => card(view))}
+        known={{ ATTENTION: known, SAVED: Boolean(library?.known), EXECUTED: known && (!library || library.known) }} more={hasMore} libraryMore={library?.hasMore === true} empty={empty}/>
       {(hasMore && loadMore || !library && known) && <div className="ux-list-footer">
         {hasMore && loadMore && <button type="button" className="ux-button ux-button-small" onClick={loadMore} disabled={loadingMore}>{tr(loadingMore ? 'Loading execution history…' : 'Load more history')}</button>}
         {!library && known && <button type="button" className="ux-button ux-button-small" onClick={refresh} disabled={loading}>{tr("Refresh history")}</button>}

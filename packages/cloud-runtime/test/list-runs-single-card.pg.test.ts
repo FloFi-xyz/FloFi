@@ -116,7 +116,7 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: single-card attempts in 
       'SELECT run_id, version::text, created_at, updated_at FROM workflow_runs')).rows.map(r => [r.run_id, r]));
     const byId = Object.fromEntries(page.items.map(item => [item.runId, item]));
     const expected = (runId: string, status: string, errorCode: string | null, attentionRequired: boolean): RunSummary => ({ runId, workflowId: '', flow: 'arbitrum-swap',
-      status, provenance: 'WORKFLOW_RUN', ownerAccount: owner, errorCode, needsObservation: false, attentionRequired, hasEvidence: false,
+      status, provenance: 'WORKFLOW_RUN', ownerAccount: owner, errorCode, needsObservation: status === 'PENDING', attentionRequired, hasEvidence: false,
       version: Number(rows[runId]!.version), createdAt: rows[runId]!.created_at.toISOString(), updatedAt: rows[runId]!.updated_at.toISOString() });
     expect(byId[pending]).toEqual(expected(pending, 'PENDING', null, false));
     expect(byId[cancelled]).toEqual(expected(cancelled, 'CANCELLED', 'OWNER_CANCELLED', false));
@@ -129,8 +129,11 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: single-card attempts in 
     // Unchanged: flow-scoped reads (composition reconciliation, MCP, the per-flow stores) and operator reads list execution records only.
     expect(ids((await queries.listRuns(null, 100, { owner, flow: 'base-swap', includeArchived: true })).items)).toEqual([record]);
     expect(ids((await queries.listRuns(null, 100, {})).items)).toEqual([record]);
-    // An attempt has no execution detail: getRun still reads execution records only (the API answers 404 for a wfr_ id).
+    // Normal execution reads see no workflow row. The owner history has a dedicated summary read with the same isolation as the list.
     expect(await queries.getRun(pending)).toBeNull();
+    expect(await queries.getOwnerWorkflowAttempt(pending, owner)).toEqual(byId[pending]);
+    for (const excluded of [multi, ...others, strangers, solana, foreign]) expect(await queries.getOwnerWorkflowAttempt(excluded, owner)).toBeNull();
+    expect(await queries.getOwnerWorkflowAttempt(pending, stranger)).toBeNull();
   });
 
   it('names the action only from the plan\'s single step; anything else is the fixed workflow-run', async () => {
@@ -156,6 +159,7 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: single-card attempts in 
     const before = (await t.db.query('SELECT * FROM workflow_runs WHERE run_id = $1', [archived])).rows;
     expect(await createOwnerHistory(t.db, 'default').change(owner, 'WORKFLOW_RUN', archived, 'ARCHIVE')).toEqual({ ok: true, disposition: 'ARCHIVED' });
     expect(ids((await queries.listRuns(null, 100, { owner })).items)).toEqual([kept]);
+    expect(await queries.getOwnerWorkflowAttempt(archived, owner)).toBeNull();
     expect(new Set(ids((await queries.listRuns(null, 100, { owner, includeArchived: true })).items))).toEqual(new Set([kept, archived]));
     // Archiving hides the entry only: the run row (and its append-only history) is untouched, and another owner's archive hides nothing here.
     expect((await t.db.query('SELECT * FROM workflow_runs WHERE run_id = $1', [archived])).rows).toEqual(before);

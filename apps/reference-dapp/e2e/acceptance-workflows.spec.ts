@@ -180,7 +180,7 @@ test('Save → Your workflows → exact Canvas restoration; grouped executions, 
   await chips.getByRole('button', { name: /^All/ }).click();
   await expandRecordedWorkflows(library);
   await expect(library.getByRole('button', { name: `Open workflow: ${name}`, exact: true })).toHaveCount(2);
-  await page.locator(`a[href="/app/dashboard/runs/${run1}"]`).click();
+  await page.locator(`a[href="/app/dashboard/runs/${run1}#from-workflows"]`).click();
   await expect(page.locator('main')).toContainText(run1);
   await expect(page.locator('main')).toContainText('Evidence');
   expect(run1).not.toBe(run2);
@@ -271,7 +271,7 @@ test('an owned execution record opens while every Server Action of the page is s
   // The history list is read the same way: this wallet's executed record is listed while every action is still held.
   const listed = Date.now();
   await page.goto('/app/workflows');
-  await expect(page.locator(`a[href="/app/dashboard/runs/${runId}"]`)).toHaveCount(1, { timeout: 8_000 });
+  await expect(page.locator(`a[href="/app/dashboard/runs/${runId}#from-workflows"]`)).toHaveCount(1, { timeout: 8_000 });
   test.info().annotations.push({ type: 'perf-01', description: `history list visible after ${Date.now() - listed} ms; list reads: ${reads.filter(view => view === 'list').length}` });
   expect(reads.filter(view => view === 'list')).toHaveLength(1);
 });

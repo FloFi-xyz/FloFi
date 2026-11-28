@@ -1415,12 +1415,13 @@
 .dashboard-workspace .dashboard-run-link{display:inline-flex;align-items:center;gap:10px;min-height:40px;text-decoration:none;font-size:13px;margin-left:auto;max-width:100%;padding:4px 8px;border-radius:6px}
 .dashboard-status{display:inline-flex;align-items:center;gap:7px;max-width:100%;font-size:12px;font-weight:600;line-height:1.5;padding:4px 8px;border:1px solid var(--neutral-line);border-radius:6px;background:var(--neutral-soft);color:var(--neutral-ink)}
 .dashboard-status-marker{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.dashboard-status-icon{flex:none}
 .dashboard-status-complete{background:var(--accent-quiet);border-color:var(--accent-line);color:var(--accent-ink)}
 .dashboard-status-complete .dashboard-status-marker{width:8px;height:5px;border-radius:0;background:transparent;border-left:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);margin-bottom:2px}
 .dashboard-status-progress{background:var(--blue-soft);border-color:var(--accent-line);color:var(--accent-ink)}
-.dashboard-status-progress .dashboard-status-marker{width:7px;height:7px;border:1.5px solid currentColor;background:transparent}
 .dashboard-status-attention{background:var(--amber-soft);border-color:var(--warning-line);color:var(--amber)}
 .dashboard-status-failed{background:var(--danger-soft);border-color:var(--danger-line);color:var(--red)}
+.dashboard-status-refund{background:var(--surface-raised);border-color:var(--line);color:var(--ink)}
 .dashboard-attention-heading{display:flex;align-items:center;gap:9px}
 .dashboard-attention-heading>.dashboard-icon{width:18px;height:18px;color:var(--muted)}
 .dashboard-attention-required{border-color:var(--warning-line)}

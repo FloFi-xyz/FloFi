@@ -7,6 +7,8 @@ export const portugueseApprovedUxPages: Readonly<Record<string, string>> = {
   // Shared: status tags and approved terms (board 16 §4).
   'Coming soon': 'Em breve', 'In testing': 'Em teste', 'Your workflows': 'Seus fluxos', 'Create workflow': 'Criar fluxo', 'Passkeys': 'Passkeys',
   'Saved': 'Salvo', 'Executed': 'Executado', 'All': 'Todos', 'Open': 'Abrir', 'Save': 'Salvar', 'Connect': 'Conectar', 'Disconnect': 'Desconectar',
+  'Execution recorded': 'Execução registrada', 'Canceled': 'Cancelado',
+  'No matching workflows in the records loaded so far.': 'Nenhum fluxo corresponde ao filtro nos registros carregados até agora.',
   'Copy address': 'Copiar endereço', 'Add wallet': 'Adicionar carteira', 'Advanced settings': 'Configurações avançadas',
   'FloFi could not complete this ({0}).': 'A FloFi não conseguiu concluir isto ({0}).',
 

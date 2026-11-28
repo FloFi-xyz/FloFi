@@ -16,8 +16,7 @@ export const sameOwner = (left: string | null | undefined, right: string | null 
   (/^0x[0-9a-f]{40}$/i.test(left) && /^0x[0-9a-f]{40}$/i.test(right) ? left.toLowerCase() === right.toLowerCase() : left === right));
 /**
  * BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 (History deletion): a single-card attempt the history lists is a workflow run (`wfr_…`, the same
- * prefix History's Archive/Delete routes to WORKFLOW_RUN in `app/dashboard-action.ts`). It has no execution record behind `/v1/runs/:id`: no
- * detail, attempts, evidence or Dashboard record page, so nothing reads one per run and its row offers no "Open".
+ * prefix History's Archive/Delete routes to WORKFLOW_RUN in `app/dashboard-action.ts`). It has its own owner-scoped run summary.
  */
 export const workflowRunId = (runId: string) => runId.startsWith('wfr_');
 
@@ -83,7 +82,7 @@ function notSubmittedWording(state: string, message: string): { chip: string; me
   if (state === 'NOT_SUBMITTED') return { chip: 'The request was not submitted', message };
   if (state === 'NOT_EXECUTED') return { chip: 'The request was not executed', message: 'This request was not executed. Earlier confirmed actions and costs remain recorded.' };
   if (state === 'EXPIRED') return { chip: 'The request expired without executing', message: 'This request expired without executing. Earlier confirmed actions and costs remain recorded.' };
-  if (state === 'CANCELLED') return { chip: 'The request was cancelled', message };
+  if (state === 'CANCELLED') return { chip: 'The request was cancelled', message: 'This request was cancelled. Earlier confirmed actions and costs remain recorded.' };
   return { chip: 'Wallet confirmation was declined', message };
 }
 const NOT_SUBMITTED_RUN = ['CANCELLED', 'REJECTED', 'NOT_SUBMITTED', 'NOT_EXECUTED', 'EXPIRED'];
@@ -106,22 +105,26 @@ export function dashboardRunTitle(run: Pick<DashboardRun, 'flow' | 'attempts'>):
  * - COMPLETED: the engine writes 0015's one completion fact only after every step (here: the one step) reconciled, so it is completed and
  *   reconciled; no evidence bundle is claimed.
  * - PENDING / RUNNING: in progress; ATTENTION / HALTED: the run needs its owner. Both are followed in the Editor's execution view.
- * - EXPIRED: 0015 lets a run expire only from PENDING, and the engine leaves PENDING at every start (a mode chosen, a delegated activation),
- *   so an expired run records no execution start. Nothing more is claimed ("nothing was sent" is not said).
- * - CANCELLED / FAILED: whether a wallet request was sent (a cancelled batch whose answer never arrived, a reverted transaction) is not
- *   knowable from this summary, so neither is called "not submitted": the final outcome is not established. Delete stays the server's decision.
+ * - EXPIRED / CANCELLED: show the recorded workflow state. Neither establishes whether a transaction was submitted.
+ * - FAILED with WORKFLOW_RUN_EXPIRED (KAN-31): the engine fails a run at its expiry only when nothing of it was signed or can still execute
+ *   (an unsigned group is blocked only once its validity passed; anything authorized is observed, never expired), so it expired without
+ *   executing. HALTED at expiry keeps "Needs attention" (an earlier step completed, or a wallet batch's answer is unknown).
+ * - FAILED: a failed workflow summary can still lack a final transaction outcome.
  * - Anything else: unresolved.
  */
 function projectWorkflowRunAttempt(run: DashboardRun, title: string, current: boolean): DashboardRunView {
-  const open = 'Check execution status in the Editor\'s execution view', unknown = 'FloFi has not established the final workflow outcome.';
+  const unknown = 'FloFi has not established the final workflow outcome.';
   const said = (status: DashboardStatus, message: string, attention: readonly string[] = []) => ({ status, message, attention: [...attention] });
   const issue = run.attentionRequired || Boolean(run.errorCode);
-  const { status, message, attention } = run.status === 'COMPLETED'
+  const { status, message, attention } = run.errorCode === 'WALLET_BATCH_OUTCOME_UNKNOWN'
+    ? said('Unresolved', 'Check your wallet activity for this request.', ['Execution status unresolved'])
+    : run.status === 'COMPLETED'
     ? said(issue ? 'Completed with attention' : 'Completed', 'The run records a reconciled outcome.', issue ? ['A recorded issue needs review'] : [])
-    : run.status === 'PENDING' || run.status === 'RUNNING' ? said('In progress', 'The recorded execution is still awaiting its final outcome.', [open])
-    : run.status === 'ATTENTION' || run.status === 'HALTED' ? said('Needs attention', unknown, ['This execution record needs attention', open])
-    : run.status === 'EXPIRED' ? said('Not started', 'The run has no recorded execution start.')
-    : run.status === 'CANCELLED' ? said('Needs attention', unknown, ['The request was cancelled'])
+    : run.status === 'PENDING' || run.status === 'RUNNING' ? said('In progress', 'The recorded execution is still awaiting its final outcome.')
+    : run.status === 'ATTENTION' || run.status === 'HALTED' ? said('Needs attention', unknown, ['This execution record needs attention'])
+    : run.status === 'EXPIRED' ? said('Expired', 'The run has no recorded execution start.')
+    : run.status === 'CANCELLED' ? said('Canceled', unknown)
+    : run.status === 'FAILED' && run.errorCode === 'WORKFLOW_RUN_EXPIRED' ? said('Expired', 'This request expired without executing.')
     : run.status === 'FAILED' ? said('Needs attention', unknown, ['Review the incomplete action'])
     : said('Unresolved', unknown, ['Execution status unresolved']);
   return { run, title, status, message, attention, landed: null, networks: [], completed: null, total: null, recovered: false,
@@ -193,10 +196,16 @@ export function projectDashboardRun(run: DashboardRun, progress: ExecutionLifecy
     // The latest request was declined or not submitted, but whether an earlier one (a token approval) landed could not be read (follow-up review).
     status = 'Unresolved'; message = 'The latest request was not submitted, but the earlier requests of this run could not be read, so an earlier confirmed action (such as a token approval) cannot be ruled out. Refresh history to check again.';
   }
+  if (!run.needsObservation && !unproven) {
+    if (status === 'Transaction not submitted' && (notSubmittedChip === 'The request expired without executing' ||
+      run.status === 'NOT_EXECUTED' && /_TRANSACTION_EXPIRED_NOT_EXECUTED$/.test(run.errorCode ?? ''))) status = 'Expired';
+    if (status === 'Transaction not submitted' && notSubmittedChip === 'The request was cancelled') status = 'Canceled';
+    if (run.status === 'REFUNDED' && (run.flow === 'crosschain-universal' || run.flow.startsWith('crosschain-router'))) { status = 'Refunded'; message = 'Refunded'; }
+    if (run.status === 'REVERTED' && status !== 'Partially completed' && canonicalRunLifecycle(run).status === 'REVERTED') status = 'Failed';
+  }
   if (run.flow === 'crosschain-universal') {
     if (run.needsObservation && (run.status === 'RECOVERY_REQUIRED' || run.attentionRequired)) status = 'Needs attention';
-    if (run.status === 'REFUNDED' && !run.needsObservation) message = 'Refunded';
-    else if (run.needsObservation && run.errorCode === 'UNIVERSAL_REFUND_NOT_OBSERVED') message = 'Refund pending verification';
+    if (run.needsObservation && run.errorCode === 'UNIVERSAL_REFUND_NOT_OBSERVED') message = 'Refund pending verification';
     else if (run.needsObservation && ['UNIVERSAL_DELIVERY_NOT_INDEPENDENTLY_VERIFIABLE', 'UNIVERSAL_DELIVERY_ORDER_NOT_BOUND'].includes(run.errorCode ?? ''))
       message = 'Provider reports delivery · awaiting independent verification';
   }
@@ -212,6 +221,9 @@ export function projectDashboardRun(run: DashboardRun, progress: ExecutionLifecy
   // BUILD-FLOFI-CHAT-E2E-FIX-002: a run that never made a wallet request has nothing to attend to on chain: its recorded issue (an expired quote,
   // a refused simulation) explains why it did not start, and is never presented as a pending execution that needs attention.
   if (status === 'Not started') { if (run.errorCode || run.attentionRequired) message = 'The simulation or Review recorded an issue before any wallet request, so nothing was sent.'; }
+  // KAN-31 (FIX-02): a cancelled or expired request's code is why it ended (a stale quote, an expired transaction), not an issue to review: it is
+  // never filed under "Needs attention" behind a neutral badge. Both are set above only when nothing needs observation and nothing landed.
+  else if (status === 'Canceled' || status === 'Expired') { /* its own neutral status says it all */ }
   else {
     if (run.attentionRequired && !attention.length) attention.push('This execution record needs attention');
     if (run.errorCode && !attention.length) attention.push('A recorded issue needs review');

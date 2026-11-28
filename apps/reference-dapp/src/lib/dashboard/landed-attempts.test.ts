@@ -71,22 +71,22 @@ describe('Issue #149: Dashboard landed-attempt truth', () => {
       .toMatchObject({ status: 'Partially completed', landed: 'Earlier actions confirmed onchain · a later action is not complete' });
   });
 
-  it('a request declined after a confirmed approval is partially completed; declined with nothing landed stays not submitted', () => {
+  it('a request declined after a confirmed approval is partially completed; cancellation with nothing landed keeps its recorded disposition', () => {
     expect(projectDashboardRun(run('base-aave', 'CANCELLED', [attempt('APPROVAL', 'CONFIRMED', { reconciled: true }), attempt('SUPPLY', 'CANCELLED')])))
       .toMatchObject({ status: 'Partially completed', landed: 'Approval confirmed · main action not submitted' });
-    expect(projectDashboardRun(run('base-aave', 'CANCELLED', [attempt('APPROVAL', 'CANCELLED')]))).toMatchObject({ status: 'Transaction not submitted', landed: null });
+    expect(projectDashboardRun(run('base-aave', 'CANCELLED', [attempt('APPROVAL', 'CANCELLED')]))).toMatchObject({ status: 'Canceled', landed: null });
     expect(projectDashboardRun(run('base-aave', 'AUTHORIZED', [attempt('APPROVAL', 'REFUSED')]))).toMatchObject({ status: 'Transaction not submitted', landed: null });
   });
 
   it('a "not submitted" proven only by the latest attempt takes that attempt\'s wording: never a wallet decline for an expired or refused request', () => {
     const chip = (state: string) => projectDashboardRun(run('base-swap', 'SIMULATED', [attempt('SWAP', state)]));
-    expect(chip('EXPIRED')).toMatchObject({ status: 'Transaction not submitted', attention: ['The request expired without executing'],
+    expect(chip('EXPIRED')).toMatchObject({ status: 'Expired', attention: [],
       message: 'This request expired without executing. Earlier confirmed actions and costs remain recorded.' });
     expect(chip('NOT_SUBMITTED')).toMatchObject({ status: 'Transaction not submitted', attention: ['The request was not submitted'] });
     expect(chip('NOT_EXECUTED').attention).toEqual(['The request was not executed']);
     expect(chip('REJECTED').attention).toEqual(['Wallet confirmation was declined']);
     // The run's own not-submitted status keeps deciding when it has one; a cancellation is said as such, never as a wallet decline.
-    expect(projectDashboardRun(run('base-swap', 'CANCELLED', [attempt('SWAP', 'EXPIRED')])).attention).toEqual(['The request was cancelled']);
+    expect(projectDashboardRun(run('base-swap', 'CANCELLED', [attempt('SWAP', 'EXPIRED')]))).toMatchObject({ status: 'Canceled', attention: [], message: 'This request was cancelled. Earlier confirmed actions and costs remain recorded.' });
     expect(projectDashboardRun(run('base-swap', 'REJECTED', [attempt('SWAP', 'REJECTED')])).attention).toEqual(['Wallet confirmation was declined']);
   });
 
@@ -129,7 +129,9 @@ describe('Issue #149: Dashboard landed-attempt truth', () => {
       expect(view.status === 'Not started', label).toBe(lifecycle.status === 'NOT_STARTED');
       expect(['Completed', 'Completed with attention'].includes(view.status), label).toBe(lifecycle.completed);
       if (lifecycle.status === 'PARTIALLY_COMPLETED') expect(view.status, label).toBe('Partially completed');
-      if (lifecycle.status === 'REJECTED') expect(view.status, label).toBe('Transaction not submitted');
+      if (lifecycle.status === 'REJECTED') {
+        expect(view.status, label).toBe(status === 'CANCELLED' && !needsObservation ? 'Canceled' : 'Transaction not submitted');
+      }
       if (['AUTHORIZATION_PENDING', 'SUBMITTED', 'HASH_KNOWN', 'SETTLEMENT_PENDING'].includes(lifecycle.status)) expect(view.status, label).toBe('In progress');
       if (lifecycle.status === 'INCONCLUSIVE') expect(['Unresolved', 'Needs attention'], label).toContain(view.status);
       // A landed attempt is always visible, and a landed approval alone is never the completed action.
