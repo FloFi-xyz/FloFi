@@ -1047,6 +1047,12 @@ const ApprovalSchemas = {
   list: Type.Object({ limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20, description: 'How many of the most recent approval requests (default 10).' })) }, strict),
 };
 /**
+ * BUILD-FLOFI-PERFORMANCE-001: every tool input schema of both network scopes and the approval tools. Validators now compile on a tool's first
+ * call, so building the server no longer proves they compile; mcp/tool-schemas.test.ts compiles each one under strict Ajv instead.
+ */
+export const TOOL_INPUT_SCHEMAS: readonly TSchema[] = Object.freeze([...Object.values(SCHEMAS.PUBLIC_MAINNET), ...Object.values(SCHEMAS.ENGINEERING),
+  ...Object.values(ApprovalSchemas)]);
+/**
  * An approval as a list shows it, without reading its runs: an APPLIED one, and a claimed multi-step one (its run starts at the claim and can sign
  * steps while the handoff still reads CLAIMED or later EXPIRED), is UNKNOWN there — get_approval_status reads the runs.
  */

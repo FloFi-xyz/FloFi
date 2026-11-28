@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { Ajv, type ValidateFunction } from 'ajv';
+import { Ajv, type AnySchema, type ValidateFunction } from 'ajv';
 import canonicalize from 'canonicalize';
 import workflowSchema from '@defi-workflow-engine/workflow-contracts/schemas/v1/semantic-workflow.schema.json' with { type: 'json' };
 import quoteSchema from '@defi-workflow-engine/workflow-contracts/schemas/v1/quote-state-artifact.schema.json' with { type: 'json' };
@@ -38,12 +38,28 @@ const ajv = new Ajv({
   strict: true, allErrors: true, coerceTypes: false, useDefaults: false,
   removeAdditional: false, validateFormats: false, ownProperties: true,
 });
-const validators: Readonly<Record<DigestKind, ValidateFunction>> = Object.freeze({
-  'semantic-workflow': ajv.compile(workflowSchema),
-  'quote-state-artifact': ajv.compile(quoteSchema),
-  'artifact-set': ajv.compile(setSchema),
-  'simulation-bundle': ajv.compile(simulationSchema),
+const schemas: Readonly<Record<DigestKind, AnySchema>> = Object.freeze({
+  'semantic-workflow': workflowSchema,
+  'quote-state-artifact': quoteSchema,
+  'artifact-set': setSchema,
+  'simulation-bundle': simulationSchema,
 });
+/**
+ * BUILD-FLOFI-PERFORMANCE-001: a kind's validator is compiled on its first use and kept, instead of all four at import (every server function
+ * that reaches the linter paid it). Same Ajv instance, options and schema. A schema Ajv refuses fails closed for the whole process, as an
+ * import failure did: its compile error is kept and thrown by every later validation (Ajv caches a schema before checking it, so compiling it
+ * again could succeed). test/artifact-digest.test.ts compiles every kind.
+ */
+const validators = new Map<DigestKind, ValidateFunction | Error>();
+function validatorOf(kind: DigestKind): ValidateFunction {
+  let validator = validators.get(kind);
+  if (validator === undefined) {
+    try { validator = ajv.compile(schemas[kind]); } catch (error) { validator = error instanceof Error ? error : new Error(String(error)); }
+    validators.set(kind, validator);
+  }
+  if (validator instanceof Error) throw validator;
+  return validator;
+}
 
 function fail(code: string): never { throw new Error(code); }
 
@@ -226,7 +242,7 @@ function isDigestKind(kind: unknown): kind is DigestKind {
 export function validateDigestInput(kind: DigestKind, value: unknown): void {
   if (!isDigestKind(kind)) fail('UNSUPPORTED_DIGEST_KIND');
   jsonIngress(value);
-  if (!validators[kind](value)) fail('SCHEMA_INVALID');
+  if (!validatorOf(kind)(value)) fail('SCHEMA_INVALID');
   sharedInvariants(value);
   if (kind === 'semantic-workflow') workflowInvariants(value as Workflow);
   if (kind === 'artifact-set') {

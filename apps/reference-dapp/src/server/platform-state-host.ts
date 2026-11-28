@@ -12,15 +12,32 @@ type Env = Readonly<Record<string, string | undefined>>;
 export type PlatformStateHost = { readonly db: Database; readonly tenantId: string };
 
 async function openHost(config: ReturnType<typeof serverlessPostgresConfig>, applicationName: string): Promise<PlatformStateHost> {
+  const started = performance.now();
   const runtime = await import('@defi-workflow-engine/cloud-runtime');
+  const imported = performance.now();
+  // BUILD-FLOFI-PERFORMANCE-001: one line per pool open attempt (not per request; a failed open is evicted and retried by a later request): how
+  // long each startup stage took, so a cold start's database share is measurable in the deployment's own logs. Durations and the pool's purpose
+  // only: never the URL, tenant or request content (the shared logger may add the opening request's trace id). Diagnostics only: a line that
+  // cannot be written never fails, closes or delays the pool.
+  const logger = runtime.createLogger({ service: 'flofi-web' }), ms = (from: number, to = performance.now()) => Math.round(to - from);
+  const record = (write: () => void) => { try { write(); } catch { /* diagnostics never decide the outcome */ } };
   const db = runtime.createDatabase({ connectionString: config.databaseUrl, maxConnections: config.maxConnections, applicationName });
+  let stage: 'schema' | 'tenant' = 'schema';
   try {
     // Bundled functions check shipped identities without reading migration files or applying migrations; a newer schema is served
-    // only under this build's forward-compatibility certificate (BUILD-DB-COMPAT-001).
+    // only under this build's forward-compatibility certificate (BUILD-DB-COMPAT-001). Its first query also opens the first connection.
     await runtime.assertSchemaCompatible(db, runtime.SHIPPED_MIGRATIONS);
+    const checked = performance.now();
+    stage = 'tenant';
     await runtime.ensureTenant(db, config.tenantId);
+    const ready = performance.now();
+    record(() => logger.info('platform_state.ready', { pool: applicationName, import_ms: ms(started, imported),
+      connect_and_schema_ms: ms(imported, checked), tenant_ms: ms(checked, ready), total_ms: ms(started, ready) }));
     return { db, tenantId: config.tenantId };
-  } catch (error) { await db.close().catch(() => undefined); throw error; }
+  } catch (error) {
+    record(() => logger.warn('platform_state.failed', { pool: applicationName, stage, total_ms: ms(started) }));
+    await db.close().catch(() => undefined); throw error;
+  }
 }
 
 const HOSTS = Symbol.for('flofi.platform-state');

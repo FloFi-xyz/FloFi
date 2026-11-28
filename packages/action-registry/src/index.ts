@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Ajv } from "ajv";
+import { Ajv, type ValidateFunction } from "ajv";
 import { parseJsonBytes } from "@defi-workflow-engine/workflow-contracts";
 import type {
   AuthorizationMode,
@@ -53,13 +53,17 @@ type DeepReadonly<T> = T extends readonly (infer Element)[]
 
 export type ImmutableActionRegistry = DeepReadonly<ActionRegistry>;
 
-const validateStructure = new Ajv({
+// BUILD-FLOFI-PERFORMANCE-001: compiled on first use and kept, not at import (every server function reaching the registry paid it). Same
+// options and schema; a schema Ajv refuses fails closed at every validation (each attempt builds a fresh Ajv, which checks the schema again),
+// and test/registry.test.ts validates through it.
+let compiledStructure: ValidateFunction<ActionRegistry> | undefined;
+const validateStructure = (value: unknown): value is ActionRegistry => (compiledStructure ??= new Ajv({
   strict: true,
   allErrors: true,
   coerceTypes: false,
   removeAdditional: false,
   useDefaults: false,
-}).compile<ActionRegistry>(actionRegistrySchema);
+}).compile<ActionRegistry>(actionRegistrySchema))(value);
 
 function uniqueNames(values: readonly { name: string }[]): boolean {
   return new Set(values.map((value) => value.name)).size === values.length;

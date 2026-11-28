@@ -10,7 +10,7 @@
  * FloFi re-derives the canonical Semantic Workflow IR from it each time.
  */
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
-import { Ajv, type ErrorObject } from 'ajv';
+import { Ajv, type ErrorObject, type ValidateFunction } from 'ajv';
 
 /** Networks by stable MCP identifier. Chain ids come from the registries (see `capability-catalog.ts`). */
 /** BUILD-RH-002: `robinhood` is Robinhood Chain mainnet (4663, real funds); its assets are the official catalog's (USDG, WETH, Stock Tokens).
@@ -308,10 +308,27 @@ function issueOf(error: ErrorObject): SchemaIssue {
   return { path: (error.instancePath || '') + (typeof key === 'string' && FIELD_NAME.test(key) ? `/${key}` : '') || '/', rule: error.keyword };
 }
 const unique = (issues: readonly SchemaIssue[]) => [...new Map(issues.map(i => [`${i.path}\0${i.rule}`, i])).values()];
-/** One compiled validator per schema object, shared by the facade and the MCP tool adapters. */
+/**
+ * One compiled validator per schema object, shared by the facade and the MCP tool adapters. BUILD-FLOFI-PERFORMANCE-001: compiled on its first
+ * check and kept, not when this module loads (every page and function that imports the strategy facade paid every branch's code generation
+ * on its cold start). Same Ajv instance, options and schema, so what it accepts and reports is unchanged. A schema Ajv refuses fails closed
+ * at every check, as an import failure did: its compile error is kept per schema object (not per caller: the MCP adapters build their own
+ * `compileSchema` on every request) and rethrown, because Ajv caches a schema before checking it and compiling it again could succeed.
+ * strategy-spec-validators.test.ts and mcp/tool-schemas.test.ts compile every one.
+ */
+const compiledSchemas = new WeakMap<TSchema, ValidateFunction | Error>();
 export function compileSchema<T>(schema: TSchema): { readonly check: (value: unknown) => value is T; readonly issues: (value: unknown) => readonly SchemaIssue[] } {
-  const validate = ajv.compile<T>(schema);
-  return { check: (value): value is T => validate(value), issues: value => validate(value) ? [] : unique((validate.errors ?? []).map(issueOf)) };
+  const validator = (): ValidateFunction<T> => {
+    let compiled = compiledSchemas.get(schema);
+    if (compiled === undefined) {
+      try { compiled = ajv.compile<T>(schema); } catch (error) { compiled = error instanceof Error ? error : new Error(String(error)); }
+      compiledSchemas.set(schema, compiled);
+    }
+    if (compiled instanceof Error) throw compiled;
+    return compiled as ValidateFunction<T>;
+  };
+  return { check: (value): value is T => validator()(value),
+    issues: value => { const validate = validator(); return validate(value) ? [] : unique((validate.errors ?? []).map(issueOf)); } };
 }
 const union = compileSchema<StrategySpec>(StrategySpecSchema);
 const inputUnion = compileSchema<StrategyInput>(StrategyInputSchema);

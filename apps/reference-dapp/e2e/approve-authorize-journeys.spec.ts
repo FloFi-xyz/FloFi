@@ -233,7 +233,7 @@ test('embedded chat: existing execution runtime completes after wallet confirmat
   expect(requested).toBe(1);
   await next.click(); await expect.poll(() => confirmations.length).toBe(1); confirmations.shift()!();
   await expect(signing.locator('.signing-status')).toContainText('Execution completed', { timeout: 45_000 });
-  await panel.getByRole('button', { name: 'Refresh status' }).click();
+  // The panel polls for completion and removes Refresh status when it shows the receipt.
   await expect(panel.getByRole('button', { name: 'View receipt', exact: true })).toBeVisible();
   const status = await client.tool('get_approval_status', { approvalId: result.structuredContent!.approvalId });
   const runs = status.runs as { reconciled: boolean; executionId: string; receiptUrl: string }[];

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { validateArtifact, artifactSchemas, type ArtifactKind } from '../src/schemas.js';
 import { parseArtifactBytes } from '../src/raw-json.js';
 import { hashArtifactBytes, hashJournalBytes } from '../src/index.js';
@@ -17,6 +17,36 @@ const fixture = (kind: string): Record<string, unknown> =>
 const clone = <T>(value: T): T => structuredClone(value);
 
 describe('v1 artifact contracts at serialized ingress', () => {
+  // BUILD-FLOFI-PERFORMANCE-001: validators compile on first use, so this proves every schema still compiles under strict Ajv (what importing
+  // the package used to prove) and that an unknown kind stays refused.
+  it.each(Object.keys(artifactSchemas) as ArtifactKind[])('compiles the strict %s validator on first use and refuses a non-artifact', kind => {
+    expect(() => validateArtifact(kind, {})).toThrow(/^Invalid artifact: /);
+    expect(() => validateArtifact(kind, {})).toThrow(/^Invalid artifact: /);
+  });
+  it('compiles each kind independently of the order of first use', async () => {
+    vi.resetModules();
+    const fresh = await import('../src/schemas.js');
+    for (const kind of (Object.keys(fresh.artifactSchemas) as ArtifactKind[]).reverse()) expect(() => fresh.validateArtifact(kind, {})).toThrow(/^Invalid artifact: /);
+  });
+  it('refuses a kind that is not a string, even one that names a kind once coerced', () => {
+    for (const kind of [['semantic-workflow'], ['execution-journal'], null, 1]) expect(() => validateArtifact(kind as never, {})).toThrow('Invalid artifact: unknown artifact kind');
+  });
+  it('keeps a refused compilation: every later validation of that kind fails the same way, without compiling again', async () => {
+    vi.resetModules();
+    const { Ajv } = await import('ajv');
+    const compile = vi.spyOn(Ajv.prototype, 'compile').mockImplementationOnce(() => { throw new Error('schema is invalid: injected'); });
+    try {
+      const fresh = await import('../src/schemas.js');
+      expect(() => fresh.validateArtifact('execution-plan', {})).toThrow('schema is invalid: injected');
+      expect(() => fresh.validateArtifact('execution-plan', {})).toThrow('schema is invalid: injected');
+      expect(compile).toHaveBeenCalledTimes(1);
+      expect(() => fresh.validateArtifact('semantic-workflow', {})).toThrow(/^Invalid artifact: /);
+    } finally { compile.mockRestore(); }
+  });
+  it.each(['unknown', 'toString', '__proto__', 'constructor'])('has no validator for the non-kind %s', kind => {
+    expect(() => validateArtifact(kind as ArtifactKind, {})).toThrow('Invalid artifact: unknown artifact kind');
+  });
+
   it.each(kinds)('validates the frozen %s fixture through raw ingress and Ajv', kind => {
     const bytes = fixtureBytes(kind);
     const parsed = parseArtifactBytes(bytes, kind);

@@ -2094,6 +2094,34 @@
       "path": "apps/reference-dapp/src/engine/batch-payment.test.ts",
       "stage": "unit"
     },
+    "app.engine.strategy-spec-validators": {
+      "path": "apps/reference-dapp/src/engine/strategy-spec-validators.test.ts",
+      "stage": "unit"
+    },
+    "app.engine.import-cost": {
+      "path": "apps/reference-dapp/src/engine/import-cost.test.ts",
+      "stage": "unit"
+    },
+    "workflow-contracts.contracts": {
+      "path": "packages/workflow-contracts/test/contracts.test.ts",
+      "stage": "unit"
+    },
+    "reference-linter.artifact-digest": {
+      "path": "packages/reference-linter/test/artifact-digest.test.ts",
+      "stage": "unit"
+    },
+    "app.platform.state-host.pg": {
+      "path": "apps/reference-dapp/src/platform/state-host.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.accounts.privy-sdk-load": {
+      "path": "apps/reference-dapp/src/accounts/privy-sdk-load.test.ts",
+      "stage": "unit"
+    },
+    "app.mcp.tool-schemas": {
+      "path": "apps/reference-dapp/src/mcp/tool-schemas.test.ts",
+      "stage": "unit"
+    },
     "app.mcp.batch-payment": {
       "path": "apps/reference-dapp/src/mcp/batch-payment.test.ts",
       "stage": "unit"
@@ -2659,6 +2687,7 @@
         "app.accounts.oidc",
         "app.accounts.privy-bridge",
         "app.accounts.privy-client",
+        "app.accounts.privy-sdk-load",
         "app.accounts.privy-server",
         "app.accounts.privy-zod",
         "app.accounts.recipient-store.pg",
@@ -5727,6 +5756,8 @@
       "suites": [
         "action-registry.engineering-regression",
         "app.engine.batch-payment",
+        "app.engine.import-cost",
+        "app.engine.strategy-spec-validators",
         "app.platform.engineering-continuity",
         "app.platform.parity",
         "reference-compiler.review",
@@ -6133,6 +6164,7 @@
         "apps/reference-dapp/src/mcp/financial-display.ts"
       ],
       "suites": [
+        "app.mcp.tool-schemas",
         "app.mcp.automation-status",
         "app.mcp.deadline",
         "app.mcp.deadline.pg",
@@ -7456,7 +7488,8 @@
         "app.delegation.adversarial.pg",
         "app.mcp.oauth.foundation",
         "app.state.review-authorization",
-        "cloud-runtime.tenancy.pg"
+        "cloud-runtime.tenancy.pg",
+        "reference-linter.artifact-digest"
       ],
       "gaps": [
         "Adversarial fixtures and isolation tests are not a penetration test or proof against all attacks."
@@ -8364,7 +8397,8 @@
         "reference-linter.composition",
         "reference-reconciler.evidence",
         "workflow-contracts.revision-state",
-        "app.server.build-estimate-latency"
+        "app.server.build-estimate-latency",
+        "app.platform.state-host.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -9358,6 +9392,7 @@
         "reference-executor.composition.fork",
         "reference-linter.composition",
         "reference-reconciler.evidence",
+        "workflow-contracts.contracts",
         "workflow-contracts.revision-state"
       ],
       "gaps": [
