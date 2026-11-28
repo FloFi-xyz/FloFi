@@ -111,6 +111,17 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
     const row = (await tx.query('SELECT * FROM workflow_runs WHERE tenant_id = $1 AND run_id = $2 FOR UPDATE', [tenantId, runId])).rows[0];
     return row ? runOf(row) : null;
   };
+  const runUpdate = async (tx: Queryable, runId: string, expected: { readonly version: number; readonly from: readonly RunState[] },
+    to: RunState, patch: RunPatch, kind: string): Promise<RunRecord | null> => {
+    const row = (await tx.query(`UPDATE workflow_runs SET state = $5, version = version + 1, current_step = COALESCE($6, current_step), mode = COALESCE($7, mode),
+        authorization_id = COALESCE($8, authorization_id), code = CASE WHEN $9::boolean THEN $10 ELSE code END, completed_at = COALESCE($11, completed_at)
+      WHERE tenant_id = $1 AND run_id = $2 AND version = $3 AND state = ANY($4::text[]) RETURNING *`,
+    [tenantId, runId, expected.version, [...expected.from], to, patch.currentStep ?? null, patch.mode ?? null, patch.authorizationId ?? null,
+      patch.code !== undefined, patch.code ?? null, patch.completedAt ?? null])).rows[0];
+    if (!row) return null;
+    await event(tx, runId, null, kind, patch.code ?? null, { state: to, ...patch.currentStep !== undefined ? { currentStep: patch.currentStep } : {} });
+    return runOf(row);
+  };
   /** One step's compare-and-set inside a transaction that already holds the run lock. */
   const stepUpdate = async (tx: Queryable, runId: string, stepIndex: number, from: readonly StepState[], to: StepState, patch: StepPatch, kind: string, claimHeld = false)
     : Promise<RunStepRecord | null> => {
@@ -222,16 +233,7 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
     /** Compare-and-set on the run: from one of `from` at exactly `version`. Null when the run moved on (re-read it). */
     async transition(runId: string, expected: { readonly version: number; readonly from: readonly RunState[] }, to: RunState, patch: RunPatch,
       kind = 'RUN_STATE'): Promise<RunRecord | null> {
-      return db.transaction(async tx => {
-        const row = (await tx.query(`UPDATE workflow_runs SET state = $5, version = version + 1, current_step = COALESCE($6, current_step), mode = COALESCE($7, mode),
-            authorization_id = COALESCE($8, authorization_id), code = CASE WHEN $9::boolean THEN $10 ELSE code END, completed_at = COALESCE($11, completed_at)
-          WHERE tenant_id = $1 AND run_id = $2 AND version = $3 AND state = ANY($4::text[]) RETURNING *`,
-        [tenantId, runId, expected.version, [...expected.from], to, patch.currentStep ?? null, patch.mode ?? null, patch.authorizationId ?? null,
-          patch.code !== undefined, patch.code ?? null, patch.completedAt ?? null])).rows[0];
-        if (!row) return null;
-        await event(tx, runId, null, kind, patch.code ?? null, { state: to, ...patch.currentStep !== undefined ? { currentStep: patch.currentStep } : {} });
-        return runOf(row);
-      });
+      return db.transaction(tx => runUpdate(tx, runId, expected, to, patch, kind));
     },
     /** Compare-and-set on one step: from one of `from`. Null when the step is elsewhere. */
     async stepTransition(runId: string, stepIndex: number, from: readonly StepState[], to: StepState, patch: StepPatch, kind = 'STEP_STATE'): Promise<RunStepRecord | null> {
@@ -464,6 +466,7 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
           if (!run || run.state === 'CANCELLED') return null;
           const scope: RunScope = {
             run,
+            transition: (expected, to, patch, kind = 'RUN_STATE') => runUpdate(tx, runId, expected, to, patch, kind),
             appendEvent: (kind, code, detail) => event(tx, runId, null, kind, code, detail).then(() => undefined),
             steps: async id => (await tx.query('SELECT * FROM workflow_run_steps WHERE tenant_id = $1 AND run_id = $2 ORDER BY step_index', [tenantId, id])).rows.map(stepOf),
             groups: async id => (await tx.query('SELECT * FROM workflow_run_groups WHERE tenant_id = $1 AND run_id = $2 ORDER BY group_index', [tenantId, id])).rows.map(groupOf),
@@ -484,11 +487,21 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
     advanceLater: (runId: string, delayMs = 0) => enqueue(db, runId, delayMs),
     /** BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: whether this database accepts a run of ONE step (migration 0032; `singleStepRunsSupported`). */
     singleStepRuns: () => singleStepRunsSupported(db),
+    /** KAN-31: when the run, a step or a group last changed (its latest append-only event), for the advance handler's no-progress pacing. */
+    async lastProgressAt(runId: string): Promise<Date | null> {
+      const row = (await db.query('SELECT at FROM workflow_run_events WHERE tenant_id = $1 AND run_id = $2 ORDER BY event_id DESC LIMIT 1', [tenantId, runId])).rows[0];
+      return row ? date(row.at) : null;
+    },
     /** Open runs whose advance item is missing (defense in depth; the sweep re-arms them). */
     async openWithoutWork(limit = 50): Promise<readonly string[]> {
-      return (await db.query(`SELECT r.run_id FROM workflow_runs r WHERE r.tenant_id = $1 AND r.state IN ('RUNNING', 'ATTENTION', 'PENDING')
+      return (await db.query(`SELECT r.run_id FROM workflow_runs r WHERE r.tenant_id = $1 AND r.state IN ('RUNNING', 'ATTENTION')
+          AND (r.mode IS DISTINCT FROM 'CONFIRM_EACH_STEP' OR r.expires_at <= now() OR EXISTS (
+            SELECT 1 FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id
+              AND s.step_index = r.current_step AND s.state <> 'PENDING'))
           AND NOT EXISTS (SELECT 1 FROM work_items w WHERE w.tenant_id = r.tenant_id AND w.kind = $2 AND w.dedupe_key = r.run_id AND w.state IN ('READY', 'LEASED'))
-        ORDER BY r.updated_at LIMIT $3`, [tenantId, WORKFLOW_RUN_ADVANCE_KIND, Math.min(Math.max(1, limit), 500)])).rows.map(r => String(r.run_id));
+        ORDER BY GREATEST(r.updated_at, COALESCE((SELECT max(w.updated_at) FROM work_items w
+          WHERE w.tenant_id = r.tenant_id AND w.kind = $2 AND w.dedupe_key = r.run_id), r.updated_at)), r.run_id
+        LIMIT $3`, [tenantId, WORKFLOW_RUN_ADVANCE_KIND, Math.min(Math.max(1, limit), 500)])).rows.map(r => String(r.run_id));
     },
   };
 }
@@ -524,6 +537,7 @@ export async function singleStepRunsSupported(db: Queryable): Promise<boolean> {
 /** What `WorkflowRunStore.atomically` hands its work: one run's reads and compare-and-sets, all inside one transaction under the run lock. */
 export type RunScope = {
   readonly run: RunRecord;
+  readonly transition: (expected: { readonly version: number; readonly from: readonly RunState[] }, to: RunState, patch: RunPatch, kind?: string) => Promise<RunRecord | null>;
   readonly appendEvent: (kind: string, code: string, detail: Readonly<Record<string, unknown>>) => Promise<void>;
   readonly steps: (runId: string) => Promise<readonly RunStepRecord[]>;
   readonly groups: (runId: string) => Promise<readonly GroupRecord[]>;

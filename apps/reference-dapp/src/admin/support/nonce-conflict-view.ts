@@ -89,7 +89,10 @@ function statusOf(row: NonceConflictRow, context: RunCheckContext | null): strin
   const check = context?.reconcile, open = check?.state === 'READY' || check?.state === 'LEASED';
   if (context && !context.needsObservation) return 'Investigation record kept for reference — the run is no longer observed';
   if (row.escalatedAt && open && check!.createdAt > row.escalatedAt) return 'Re-inspection queued — outcome still unknown';
-  if (row.escalatedAt) return 'Investigation complete and unchanged — escalated for operator review (outcome still unknown)';
+  // KAN-31: an approval conflict whose chain evidence never became readable is escalated too; it is never called a complete investigation.
+  if (row.escalatedAt) return row.classification === 'INSUFFICIENT_CHAIN_EVIDENCE'
+    ? 'Chain evidence unavailable and unchanged — escalated for operator review (outcome still unknown)'
+    : 'Investigation complete and unchanged — escalated for operator review (outcome still unknown)';
   if (context && check?.state === 'DEAD') return 'Automatic checks stopped — see Recovery (outcome still unknown)';
   if (open && externalNonceEvidencePending(row.lastCheckCode)) return 'Awaiting external evidence — check queued or running';
   return row.report.retryable || row.classification === 'INSUFFICIENT_CHAIN_EVIDENCE' ? 'Evidence gathering incomplete' : 'Investigation complete — outcome still unknown';

@@ -23,6 +23,29 @@ type Env = Readonly<Record<string, string | undefined>>;
 const RUN_ID = /^wfr_[a-z2-7]{26}$/;
 export const WORKFLOW_RUN_WORK_KINDS = Object.freeze([WORKFLOW_RUN_ADVANCE_KIND] as const);
 
+/**
+ * KAN-31 (FIX-01, production 2026-11-28): a pass that only waits — for the owner's signature, a delivery not readable yet, a read the chain or a
+ * provider cannot answer — keeps its own short cadence (15 s – 5 min) while the run is moving. Once nothing of the run (run, step or group) has
+ * changed for STALLED_AFTER_MS, the same wait is retried at least every STALLED_RETRY_MS instead: production re-ran four such waits 295–458
+ * times each, every 15–60 s for days, through re-armed work items. Observation never stops: an open run keeps its item and its expiry pass
+ * (the wait is never scheduled past the run's expiry), the first change makes it prompt again, and an owner action advances the run itself.
+ * Deliberately tight cadences (below 15 s: a submission in flight, a batch's chain proof inside its window) keep their own timing.
+ */
+export const STALLED_AFTER_MS = 60 * 60_000, STALLED_RETRY_MS = 10 * 60_000;
+export function stalledRetryMs(retryMs: number, facts: { readonly lastProgressAt: Date | null; readonly expiresAt: Date | null; readonly open: boolean }, now: Date): number {
+  if (retryMs < 15_000 || retryMs >= STALLED_RETRY_MS || !facts.lastProgressAt || now.getTime() - facts.lastProgressAt.getTime() < STALLED_AFTER_MS) return retryMs;
+  const untilExpiry = facts.open && facts.expiresAt && facts.expiresAt > now ? facts.expiresAt.getTime() - now.getTime() + 1_000 : Number.POSITIVE_INFINITY;
+  return Math.max(retryMs, Math.min(STALLED_RETRY_MS, untilExpiry));
+}
+export async function pacedRetryMs(deps: RunnerDeps, runId: string, retryMs: number): Promise<number> {
+  try {
+    const [run, lastProgressAt] = await Promise.all([deps.store.byId(runId), deps.store.lastProgressAt(runId)]);
+    if (!run) return retryMs;
+    const open = run.state === 'PENDING' || run.state === 'RUNNING' || run.state === 'ATTENTION';
+    return stalledRetryMs(retryMs, { lastProgressAt: lastProgressAt ?? run.updatedAt, expiresAt: run.expiresAt, open }, deps.now());
+  } catch { return retryMs; } // pacing is advisory: a failed read keeps the pass's own cadence
+}
+
 /** The advance handler: at-least-once, idempotent; a wait is a retry of the same item, an owner wait completes it (the owner's action re-arms). */
 export function workflowRunHandlers(deps: RunnerDeps): Record<(typeof WORKFLOW_RUN_WORK_KINDS)[number], WorkHandler> {
   return {
@@ -41,7 +64,11 @@ export function workflowRunHandlers(deps: RunnerDeps): Record<(typeof WORKFLOW_R
         return;
       }
       deps.log('workflow_run.advanced', { run: runId, state: result.state, code: result.code });
-      await settle(result.retryMs === null ? { outcome: 'DONE' } : { outcome: 'RETRY', delayMs: result.retryMs, reason: 'WORKFLOW_RUN_WAITING' });
+      if (result.retryMs === null) { await settle({ outcome: 'DONE' }); return; }
+      // `advanceRun` returns after a pass that made no progress; progress in this call appended an event, which keeps the cadence prompt.
+      const delayMs = await pacedRetryMs(deps, runId, result.retryMs);
+      if (delayMs !== result.retryMs) deps.log('workflow_run.stalled_wait', { run: runId, code: result.code, retry_ms: delayMs });
+      await settle({ outcome: 'RETRY', delayMs, reason: 'WORKFLOW_RUN_WAITING' });
     },
   };
 }

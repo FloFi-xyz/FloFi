@@ -413,6 +413,19 @@ describe('BUILD-ROUTER-001 asynchronous execution and destination reconciliation
     expect(done.destination).toMatchObject({ recipient: ROUTER_RECIPIENT });
     expect(h.arbUsdc[ROUTER_RECIPIENT]).toBe(BigInt(run.review.route.minimumOutput));
   });
+  it('KAN-31: a source block the RPC no longer serves is a temporary history gap, never a reorganization; the run reconciles once it is readable', async () => {
+    const { service, h, dir } = await setup(), w = workflow({ routing: 'ACROSS', recipient: ROUTER_RECIPIENT }), run = await reviewed(service, w);
+    await deposit(service, h, run.id, w);
+    // A pruned or lagging node answers null for an exact historical block (it serves only tags such as "safe" and "latest").
+    const pruned = createRouterService({ storage: createFileExecutionStorage(dir, 'ROUTER_BUSY'),
+      sourceRpc: async (method, params) => method === 'eth_getBlockByNumber' && /^0x/.test(String(params[0])) ? null : h.baseRpc(method, params),
+      destinationRpc: h.arbitrumRpc, providers: h.providers, provenance: 'MOCKED', executionEnabled: true, now: h.clock, mockedCodePins: ROUTER_MOCK_CODE_PINS });
+    let gap: RouterRecord | null = null;
+    for (let i = 0; i < 20 && !gap; i++) { h.advance(5); const r = await pruned.observe(run.id); if (r.observation?.reason === 'PUBLIC_RPC_HISTORY_UNAVAILABLE') gap = r; }
+    expect(gap).toMatchObject({ observation: { outcome: 'TEMPORARY_FAILURE', reason: 'PUBLIC_RPC_HISTORY_UNAVAILABLE' } });
+    expect(gap!.phase).not.toBe('RECONCILIATION_REQUIRED'); expect(gap!.verdict).not.toBe('DIVERGENT');
+    expect((await until(service, h, run.id, 'RECONCILED', 5)).phase).toBe('RECONCILED');
+  });
   it('source confirmed but destination absent is never success; waiting does not grow the log; a delayed fill later reconciles', async () => {
     const { service, h, dir } = await setup({ autoFillSeconds: null }), w = workflow(), run = await reviewed(service, w);
     await deposit(service, h, run.id, w);

@@ -156,7 +156,7 @@ export async function currentStep(deps: WorkflowRunDeps, run: RunRecord, wallets
   if (run.mode !== 'CONFIRM_EACH_STEP' && run.mode !== 'USER_FUNDED') return null;
   await advanceRun(runnerDeps(deps), run.runId);
   const fresh = (await deps.store.byId(run.runId))!;
-  if (isLiveDeveloperRun(fresh) && fresh.expiresAt <= deps.now()) return null;
+  if (fresh.expiresAt <= deps.now()) return null;
   if (fresh.state !== 'RUNNING' && fresh.state !== 'ATTENTION') return null;
   const steps = await deps.store.steps(run.runId);
   let step = steps[fresh.currentStep];
@@ -309,9 +309,14 @@ export async function resumeRun(deps: WorkflowRunDeps, run: RunRecord, wallets: 
   if (refusal) return refuse(refusal);
   if (at && !isOwnerStepGroup(at)) return resumeUserFunded(deps, run, at);
   const step = steps.find(s => s.stepIndex === run.currentStep)!;
-  if (!await deps.store.transition(run.runId, { version: run.version, from: ['HALTED'] }, 'RUNNING', { code: null }, 'RUN_RESUMED')) refuse('WORKFLOW_RUN_CHANGED');
-  // A step stopped before its resolution is re-gated from scratch; one stopped while READY keeps its resolved strategy and hash.
-  await deps.store.stepTransition(run.runId, step.stepIndex, ['BLOCKED'], step.strategy ? 'READY' : 'PENDING', { code: null }, 'STEP_RESUMED');
+  const resumed = await deps.store.atomically(run.runId, async scope => {
+    const running = await scope.transition({ version: run.version, from: ['HALTED'] }, 'RUNNING', { code: null }, 'RUN_RESUMED');
+    if (!running) return null;
+    // A step stopped before resolution is re-gated; a READY step keeps its resolved strategy and hash.
+    const next = await scope.stepTransition(run.runId, step.stepIndex, ['BLOCKED'], step.strategy ? 'READY' : 'PENDING', { code: null }, 'STEP_RESUMED');
+    return next ? running : null;
+  });
+  if (!resumed) refuse('WORKFLOW_RUN_CHANGED');
   await advanceRun(runnerDeps(deps), run.runId);
   return (await deps.store.byId(run.runId))!;
 }

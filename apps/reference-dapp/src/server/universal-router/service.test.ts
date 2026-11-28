@@ -19,7 +19,8 @@ import type { Workflow } from '../../domain/initial-workflow';
 import type { DashboardRunDetail } from '../../lib/dashboard/types';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-registry';
-import { applyMockedPhantomLighthouseGuards, compileMessageV0, parseMessageV0, decompileMessageV0, serializeMessageV0, RELAY_SOLANA_VAULT } from '@defi-workflow-engine/reference-compiler';
+import { applyMockedPhantomLighthouseGuards, compileMessageV0, parseMessageV0, decompileMessageV0, serializeMessageV0,
+  RELAY_SOLANA_VAULT, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { createUniversalBridgeNode, UNIVERSAL_DIRECTED_PAIRS, UNIVERSAL_NETWORKS, UNIVERSAL_QUOTE_SUBJECTS, type SemanticWorkflow, type UniversalAssetRef, type UniversalBridgeFields, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { createRelayProvider } from './relay-provider.ts';
 import { executionGasUsed } from './evm-chain.ts';
@@ -42,7 +43,8 @@ function workflow(fields: Partial<UniversalBridgeFields> & Pick<UniversalBridgeF
 }
 /** BUILD-FLOFI-MAINNET-EXEC-002: each network's pinned wrapped-native token (Base: WETH9; Arbitrum One: aeWETH) and how it logs a burn. */
 const WETH = { base: '0x4200000000000000000000000000000000000006', 'arbitrum-one': '0x82af49447d8a07e3bd95bd0d56f35241523fbab1' } as const;
-async function setup(options: { executionEnabled?: boolean; extraTokens?: Record<string, Record<string, number>>; wethPaidInNative?: boolean } = {}) {
+async function setup(options: { executionEnabled?: boolean; extraTokens?: Record<string, Record<string, number>>; wethPaidInNative?: boolean;
+  evmRpc?: (chain: string, rpc: EvmMock['rpc']) => EvmMock['rpc']; solanaRpc?: (rpc: SolanaRpc) => SolanaRpc } = {}) {
   let clock = T0;
   const now = () => clock;
   const D = mockedUniversalDeployment();
@@ -61,8 +63,10 @@ async function setup(options: { executionEnabled?: boolean; extraTokens?: Record
     symbol: (chainId, c) => c === '11111111111111111111111111111111' ? 'SOL' : c === '0x0000000000000000000000000000000000000000' ? 'ETH' : isWeth(c) ? 'WETH' : c === USDC.robinhood ? 'USDG' : 'USDC',
     ...options.wethPaidInNative ? { paidInNative: (_chainId: number, currency: string) => isWeth(currency) } : {} });
   const dir = await mkdtemp(join(tmpdir(), 'flofi-universal-'));
-  const restart = () => createUniversalRouterService({ storage: createFileExecutionStorage(dir, 'UNIVERSAL_BUSY'), evmRpcs: Object.fromEntries(Object.entries(evm).map(([c, m]) => [c, m.rpc])),
-    solanaRpc: solana.rpc, providers: { relay: createRelayProvider({ http: relayMock.http }) }, provenance: 'MOCKED', executionEnabled: options.executionEnabled ?? true,
+  const restart = () => createUniversalRouterService({ storage: createFileExecutionStorage(dir, 'UNIVERSAL_BUSY'),
+    evmRpcs: Object.fromEntries(Object.entries(evm).map(([c, m]) => [c, options.evmRpc?.(c, m.rpc) ?? m.rpc])),
+    solanaRpc: options.solanaRpc?.(solana.rpc) ?? solana.rpc, providers: { relay: createRelayProvider({ http: relayMock.http }) },
+    provenance: 'MOCKED', executionEnabled: options.executionEnabled ?? true,
     now: () => new Date(clock), mockedDeployment: D });
   const wallet = solanaTestWallet();
   solana.setLamports(wallet.publicKey, 2_000_000_000n);
@@ -264,6 +268,17 @@ describe('native contract settlement', () => {
     expect(await c.service.observe(confirmed.id)).toMatchObject({ phase: 'RECOVERY_REQUIRED', verdict: 'PENDING', refund: null });
     for (let i = 0; i < 3; i++) source.mine();
     expect(await c.service.observe(confirmed.id)).toMatchObject({ phase: 'REFUNDED', refund: { transactionHash: hash, token: 'native' }, destination: null, evidence: null });
+  });
+
+  it('KAN-31: keeps a reported refund hash when the provider status turns sparse before refund finality', async () => {
+    const { c, source, confirmed, route } = await inFlight();
+    const hash = source.deliver({ recipient: EVM_OWNER, token: null, amount: 499_000_000_000_000n, orderId: route.order.orderId, via: relayRouter });
+    c.relayMock.setStatus(route.quote.id, { status: 'refund', txHashes: [hash] });
+    expect(await c.service.observe(confirmed.id)).toMatchObject({ phase: 'RECOVERY_REQUIRED', verdict: 'PENDING', refund: null });
+    // The provider's next answer carries no hash: the durable candidate is still verified from the chain once final.
+    c.relayMock.setStatus(route.quote.id, { status: 'pending' });
+    for (let i = 0; i < 3; i++) source.mine();
+    expect(await c.restart().observe(confirmed.id)).toMatchObject({ phase: 'REFUNDED', refund: { transactionHash: hash, token: 'native' }, destination: null, evidence: null });
   });
 
   it('rechecks a previously safe destination if the source was waiting for finality', async () => {
@@ -558,6 +573,64 @@ describe('I–K: independent and identical bridges, duplicate clicks and retries
 describe('L: pending, delayed, reverted, expired and refunded bridges', () => {
   const sol = () => workflow({ sourceChain: UNIVERSAL_NETWORKS.solana.chain, destinationChain: UNIVERSAL_NETWORKS.base.chain, inputAsset: token('solana'), outputAsset: token('base'),
     amount: '10000000', recipient: EVM_RECIPIENT });
+  const toSolana = (c: Ctx) => workflow({ sourceChain: UNIVERSAL_NETWORKS.base.chain, destinationChain: UNIVERSAL_NETWORKS.solana.chain,
+    inputAsset: native('base'), outputAsset: token('solana'), amount: '1000000000000000', recipient: c.wallet.publicKey });
+  it('KAN-31: keeps a newly hinted destination hash when the chain RPC fails before the next status response', async () => {
+    let unavailable = false;
+    const c = await setup({ evmRpc: (chain, rpc) => async (method, params, context) => {
+      if (chain === UNIVERSAL_NETWORKS.base.chain && unavailable && method === 'eth_getTransactionReceipt') throw new Error('UNIVERSAL_RPC_UNAVAILABLE');
+      return rpc(method, params, context);
+    } });
+    const w = sol(), confirmed = await executeSolana(c, (await reviewed(c, w, c.wallet.publicKey)).id, w), route = confirmed.review.route;
+    const base = c.chainOf('base');
+    const delivery = base.deliver({ recipient: route.recipient, token: route.outputToken.address, amount: BigInt(route.expectedOutput), orderId: route.order.orderId });
+    for (let i = 0; i < 3; i++) base.mine();
+    c.relayMock.setStatus(route.quote.id, { status: 'success', txHashes: [delivery] });
+    unavailable = true;
+    expect(await c.service.observe(confirmed.id)).toMatchObject({ verdict: 'PENDING', lastHint: { destinationTxHashes: [delivery] },
+      observation: { outcome: 'TEMPORARY_FAILURE' } });
+    unavailable = false;
+    c.relayMock.setStatus(route.quote.id, { status: 'delayed' });
+    expect(await c.restart().observe(confirmed.id)).toMatchObject({ verdict: 'RECONCILED', destination: { transactionHash: delivery, final: true } });
+  });
+  it('KAN-31: an unreadable provider hash does not hide a later verified delivery hash', async () => {
+    const unreadable = '0x' + '5e'.repeat(32);
+    const c = await setup({ evmRpc: (chain, rpc) => async (method, params, context) => {
+      if (chain === UNIVERSAL_NETWORKS.base.chain && method === 'eth_getTransactionReceipt' && params[0] === unreadable) throw new Error('UNIVERSAL_RPC_UNAVAILABLE');
+      return rpc(method, params, context);
+    } });
+    const w = sol(), confirmed = await executeSolana(c, (await reviewed(c, w, c.wallet.publicKey)).id, w), route = confirmed.review.route;
+    const base = c.chainOf('base');
+    const delivery = base.deliver({ recipient: route.recipient, token: route.outputToken.address, amount: BigInt(route.expectedOutput), orderId: route.order.orderId });
+    for (let i = 0; i < 3; i++) base.mine();
+    c.relayMock.setStatus(route.quote.id, { status: 'success', txHashes: [unreadable, delivery] });
+    expect(await c.service.observe(confirmed.id)).toMatchObject({ verdict: 'RECONCILED', destination: { transactionHash: delivery, final: true } });
+  });
+  it('KAN-31: reconciles a finalized Solana deposit whose signature status the node no longer reports', async () => {
+    // A node may drop an old signature from its status index while still serving the finalized transaction itself.
+    const c = await setup({ solanaRpc: rpc => async (method, params) => method === 'getSignatureStatuses'
+      ? { context: { slot: 1 }, value: (params[0] as unknown[]).map(() => null) } : rpc(method, params) });
+    const w = sol(), confirmed = await executeSolana(c, (await reviewed(c, w, c.wallet.publicKey)).id, w);
+    // Before KAN-31 a missing status kept it UNIVERSAL_TRANSACTION_NOT_OBSERVED until expiry; the finalized transaction now settles the source.
+    expect(confirmed).toMatchObject({ phase: 'IN_FLIGHT', source: { transactionHash: confirmed.attempts.at(-1)!.transactionHash }, error: 'UNIVERSAL_DESTINATION_PENDING' });
+    expect(confirmed.attempts.at(-1)!.state).toBe('CONFIRMED');
+  });
+  it('KAN-31: recovers an unreported direct deposit by its exact nonce when the order log scan fails', async () => {
+    const c = await setup({ evmRpc: (chain, rpc) => async (method, params, context) => {
+      if (chain === UNIVERSAL_NETWORKS.base.chain && method === 'eth_getLogs') throw new Error('UNIVERSAL_RPC_UNAVAILABLE');
+      return rpc(method, params, context);
+    } });
+    const w = toSolana(c), source = c.chainOf('base'), run = await reviewed(c, w, EVM_OWNER);
+    const begun = await c.service.begin(run.id, EVM_OWNER, w);
+    if (begun.ecosystem !== 'EVM') throw new Error('expected EVM');
+    await c.service.handoff(run.id);
+    for (let i = 0; i < 3; i++) source.mine();
+    expect(await c.service.observe(run.id)).toMatchObject({ verdict: 'PENDING', source: null, observation: { outcome: 'TEMPORARY_FAILURE' } });
+    const { hash } = source.wallet.send(begun.transaction);
+    for (let i = 0; i < 3; i++) source.mine();
+    expect(await c.restart().observe(run.id)).toMatchObject({ verdict: 'PENDING', source: { transactionHash: hash }, authorization: null,
+      attempts: [{ step: 'DEPOSIT', state: 'CONFIRMED', transactionHash: hash }] });
+  });
   it('shows verified source debit, actual Solana cost and non-final destination amount without claiming reconciliation', async () => {
     const c = await setup(), w = sol(), confirmed = await executeSolana(c, (await reviewed(c, w, c.wallet.publicKey)).id, w);
     const pending = financialView(confirmed);

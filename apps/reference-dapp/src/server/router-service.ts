@@ -761,7 +761,8 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
       const safe = await safeHead(rpc);
       if (record.source!.blockNumber <= safe) {
         const block = await rpc('eth_getBlockByNumber', [tag(record.source!.blockNumber), false]);
-        if (!isObject(block) || hex(block.hash) !== record.source!.blockHash)
+        if (!isObject(block)) fail('PUBLIC_RPC_HISTORY_UNAVAILABLE');
+        if (hex(block.hash) !== record.source!.blockHash)
           return save({ ...transition(record, 'RECONCILIATION_REQUIRED'), verdict: 'DIVERGENT', error: 'ROUTER_SOURCE_REORGANIZED' });
         record = { ...record, source: { ...record.source!, safe: true }, ...record.phase === 'SOURCE_CONFIRMED' ? { phase: 'IN_FLIGHT' as const } : {} };
       }
@@ -832,7 +833,8 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
       const safe = await safeHead(drpc);
       if (record.destination.blockNumber <= safe) {
         const block = await drpc('eth_getBlockByNumber', [tag(record.destination.blockNumber), false]);
-        if (!isObject(block) || hex(block.hash) !== record.destination.blockHash)
+        if (!isObject(block)) fail('PUBLIC_RPC_HISTORY_UNAVAILABLE');
+        if (hex(block.hash) !== record.destination.blockHash)
           return save({ ...transition(record, 'RECONCILIATION_REQUIRED'), verdict: 'DIVERGENT', error: 'ROUTER_DESTINATION_REORGANIZED' });
         record = { ...record, destination: { ...record.destination, safe: true } };
       }

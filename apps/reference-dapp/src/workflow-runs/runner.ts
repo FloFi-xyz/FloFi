@@ -80,12 +80,9 @@ const settled = (run: RunRecord, retryMs: number | null = null, progressed = fal
 
 /** The run stops before step `k` (nothing of step k was submitted): HALTED after an earlier reconciled step, else FAILED. */
 async function stopBefore(deps: RunnerDeps, run: RunRecord, steps: readonly RunStepRecord[], k: number, code: string): Promise<Pass> {
-  const step = steps[k]!;
-  if (step.state !== 'BLOCKED') await deps.store.stepTransition(run.runId, k, ['PENDING', 'READY'], 'BLOCKED', { code });
-  const partial = steps.some(s => s.stepIndex < k && s.state === 'RECONCILED');
-  const moved = await deps.store.transition(run.runId, { version: run.version, from: ['RUNNING', 'ATTENTION'] }, partial ? 'HALTED' : 'FAILED', { code });
-  deps.log('workflow_run.stopped', { run: run.runId, step: k, code, partial });
-  return moved ? settled(moved) : { ...settled(run), progressed: true };
+  // A concurrent owner load may already have handed this step to the wallet. Stop only after the unsigned step was blocked.
+  if (!await deps.store.stepTransition(run.runId, k, ['PENDING', 'READY'], 'BLOCKED', { code })) return { ...settled(run), progressed: true };
+  return afterFailed(deps, run, steps, k, code);
 }
 
 async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
@@ -158,16 +155,19 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
     case 'AWAITING_OWNER': case 'UNCERTAIN': {
       const network = networkOf(step.strategy!), wallet = run.wallets[namespaceOf(network)];
       if (!wallet) return { ...settled(run, ADVANCE_RETRY_MS), code: 'WORKFLOW_RUN_WALLET_MISSING' };
-      const pinnedExecutionId = isLiveDeveloperRun(run) && step.outcome?.kind === 'OWNER_RUN' ? step.outcome.executionId : null;
+      const liveDeveloper = isLiveDeveloperRun(run);
+      const pinnedExecutionId = liveDeveloper && step.outcome?.kind === 'OWNER_RUN' ? step.outcome.executionId : null;
       const verdict = await observeOwnerStep(deps.runtime, { flow: step.flow!, wallet, workflowHash: step.workflowHash!, claimedAt: step.claimedAt!,
-        chain: NETWORK_CHAINS[network], now, ownerWallets: run.wallets, ...(pinnedExecutionId ? { pinnedExecutionId } : {}) });
+        chain: NETWORK_CHAINS[network], now, ownerWallets: run.wallets,
+        ...(pinnedExecutionId ? { pinnedExecutionId } : {}) });
       if ((verdict.verdict === 'OPEN' || verdict.verdict === 'UNAVAILABLE') && step.code === OWNER_EXECUTION_CLAIMED)
         return afterAttention(deps, run, OWNER_EXECUTION_CLAIMED);
       if (verdict.verdict === 'UNAVAILABLE') return { ...settled(run, ADVANCE_RETRY_MS), code: verdict.code };
       // Nothing submitted yet: the owner may still be reviewing or signing; look again a little later.
-      if (verdict.verdict === 'OPEN') return settled(run, OPEN_RECHECK_MS);
+      if (verdict.verdict === 'OPEN') return run.expiresAt <= now && run.code !== 'WORKFLOW_STEP_OUTCOME_UNKNOWN'
+        ? afterAttention(deps, run, 'WORKFLOW_STEP_OUTCOME_UNKNOWN') : settled(run, OPEN_RECHECK_MS);
       if (verdict.verdict === 'UNCERTAIN') {
-        if (isLiveDeveloperRun(run)) {
+        if (liveDeveloper) {
           const result = await deps.store.settleOwnerStep(run.runId, k, 'UNCERTAIN', verdict.outcome, verdict.code);
           if (result === 'MOVED') return { ...settled(run), progressed: true };
           return afterAttention(deps, run, result === 'CLAIMED' ? OWNER_EXECUTION_CLAIMED : verdict.code);
@@ -193,6 +193,7 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
       return afterAttention(deps, run, OWNER_EXECUTION_CLAIMED);
     }
     case 'RECONCILED': return afterReconciled(deps, run, k);
+    case 'BLOCKED': return afterFailed(deps, run, steps, k, step.code ?? 'WORKFLOW_RUN_FAILED');
     case 'FAILED': return afterFailed(deps, run, steps, k, step.code ?? 'WORKFLOW_RUN_FAILED');
     default: return settled(run);
   }

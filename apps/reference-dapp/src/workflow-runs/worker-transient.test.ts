@@ -6,7 +6,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { backoffMs, type WorkItem } from '@defi-workflow-engine/cloud-runtime';
-import { workflowRunHandlers } from './worker.ts';
+import { pacedRetryMs, STALLED_AFTER_MS, STALLED_RETRY_MS, stalledRetryMs, workflowRunHandlers } from './worker.ts';
 import { ADVANCE_TRANSIENT_RETRY_MS, ADVANCE_TRANSIENT_WINDOW_MS, WORKFLOW_RUN_ADVANCE_KIND } from './state-machine.ts';
 import type { RunnerDeps } from './runner.ts';
 
@@ -43,5 +43,38 @@ describe('workflow-run advance: transient failures inside the settlement window'
     const { handle } = handler(ADVANCE_TRANSIENT_WINDOW_MS, new Error('USER_FUNDED_RPC_UNAVAILABLE')), settle = vi.fn(async () => true);
     await expect(handle(item(12), settle, undefined as never)).rejects.toThrow('USER_FUNDED_RPC_UNAVAILABLE');
     expect(settle).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * KAN-31 (FIX-01): production on 2026-11-28 re-ran four waiting workflow jobs 295–458 times each (deliveries), every 15–60 s for days: an
+ * Ethereum batch whose reads failed (DELEGATION_RPC_UNAVAILABLE, 20 s), a bridge delivery not readable (BRIDGE_AWAITING_DELIVERY, 15 s), an owner
+ * step waiting for its signature (code null, 60 s) and a group waiting for the owner (OWNER_SIGNS_GROUP, 5 min). They stay observed, less often.
+ */
+describe('KAN-31: waits of a run that stopped changing are paced, never dropped', () => {
+  const now = new Date('2026-11-28T23:00:00Z'), quiet = new Date('2026-11-26T21:14:46Z'), expires = new Date('2026-12-02T14:07:43Z');
+  const facts = (lastProgressAt: Date | null, open = true, expiresAt: Date | null = expires) => ({ lastProgressAt, expiresAt, open });
+  it('backs the four production waits off to ten minutes once nothing changed for an hour', () => {
+    for (const retryMs of [20_000, 15_000, 60_000, 5 * 60_000]) expect(stalledRetryMs(retryMs, facts(quiet), now)).toBe(STALLED_RETRY_MS);
+  });
+  it('keeps every cadence while the run is moving, and the deliberately tight ones always', () => {
+    const recent = new Date(now.getTime() - STALLED_AFTER_MS + 1_000);
+    for (const retryMs of [15_000, 20_000, 60_000, 300_000]) expect(stalledRetryMs(retryMs, facts(recent), now)).toBe(retryMs);
+    for (const retryMs of [2_000, 10_000]) expect(stalledRetryMs(retryMs, facts(quiet), now)).toBe(retryMs);
+    expect(stalledRetryMs(12 * 3600_000, facts(quiet), now)).toBe(12 * 3600_000);
+    expect(stalledRetryMs(20_000, facts(null), now)).toBe(20_000);
+  });
+  it('never schedules an open run past its expiry (its expiry pass stays prompt), never below the pass\'s own cadence', () => {
+    expect(stalledRetryMs(20_000, facts(quiet, true, new Date(now.getTime() + 120_000)), now)).toBe(121_000);
+    expect(stalledRetryMs(60_000, facts(quiet, true, new Date(now.getTime() + 5_000)), now)).toBe(60_000);
+    expect(stalledRetryMs(20_000, facts(quiet, false, new Date(now.getTime() + 5_000)), now)).toBe(STALLED_RETRY_MS);
+  });
+  it('reads the latest run, step or group change; a failed read keeps the pass\'s own cadence', async () => {
+    const run = { state: 'ATTENTION', updatedAt: quiet, expiresAt: expires };
+    const deps = (lastProgressAt: () => Promise<Date | null>) => ({ store: { byId: async () => run, lastProgressAt }, now: () => now }) as unknown as RunnerDeps;
+    expect(await pacedRetryMs(deps(async () => quiet), RUN, 20_000)).toBe(STALLED_RETRY_MS);
+    // A group that moved a minute ago (its event) keeps the cadence even though the run row itself is two days old.
+    expect(await pacedRetryMs(deps(async () => new Date(now.getTime() - 60_000)), RUN, 15_000)).toBe(15_000);
+    expect(await pacedRetryMs(deps(async () => { throw new Error('DB down'); }), RUN, 15_000)).toBe(15_000);
   });
 });

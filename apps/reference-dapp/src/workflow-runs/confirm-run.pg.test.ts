@@ -17,10 +17,12 @@ import { approvalLinkScheme, approvalProgress, applyApproval, assembleApprovalSu
   workflowRunCancel, workflowRunContinue, workflowRunResume, workflowRunStatus } from '../platform/index.ts';
 import { advanceRun } from './runner.ts';
 import { loadedOwnerStepDeliveryRefusal } from './external-step.ts';
+import { currentStep, ensureForClaim, startConfirm } from './service.ts';
 import { baseAsset, baseCatalog } from '../server/base-mainnet.test-harness';
 import { createDurablePublicTestnetService } from '../server/public-testnet-service';
 import { createRobinhoodMockChain, mockCatalogRuntime } from '../server/robinhood-mainnet.test-harness';
 import { workflowRunHarness, type RunHarness } from './workflow-run.test-harness.ts';
+import { sweepWorkflowRuns } from './worker.ts';
 
 const BASE_SWAP = { action: 'swap', network: 'base-sepolia', inputAsset: 'USDC', outputAsset: 'WETH', amount: '10', slippageBps: 50 };
 const SOL_SWAP = { action: 'swap', network: 'solana-devnet', inputAsset: 'devUSDC', outputAsset: 'SOL', amount: '5', slippageBps: 50 };
@@ -247,7 +249,7 @@ describe('BUILD-CHAT-E2E-001 confirm-each-step workflow run (PostgreSQL)', () =>
     } finally { await t.drop(); }
   });
 
-  it('keeps a final native bridge pending until reconciled and shares both chain transactions and the actual delivery', async () => {
+  it('keeps observing a final-step native bridge after worker restart and shares both transactions and the actual delivery', async () => {
     const t = await createTestDatabase();
     try {
       const h = await workflowRunHarness(t.db, { flows: ['arbitrum-swap', 'crosschain-universal'], delegation: false,
@@ -264,10 +266,12 @@ describe('BUILD-CHAT-E2E-001 confirm-each-step workflow run (PostgreSQL)', () =>
       expect(second.view.workflowRun!.step).toMatchObject({ index: 1 });
       const pending = h.flows.ownerExecutes('crosschain-universal', h.evm.address, second.workflow, 'PENDING');
       const fill = '0x' + '76'.repeat(32), amount = '487592918967244';
+      pending.attempts = pending.attempts.map(attempt => ({ ...attempt, step: 'DEPOSIT' }));
       pending.status = 'IN_FLIGHT';
       pending.errorCode = 'UNIVERSAL_DESTINATION_PENDING';
       pending.recordExtras = { verdict: 'PENDING', lastHint: { status: 'FILLED', destinationTxHashes: [fill] } };
       await h.drain(run.runId);
+      expect((await h.store.steps(run.runId))[1]).toMatchObject({ state: 'UNCERTAIN', outcome: null });
       expect((await progressOf(h, approval.approvalId)).workflowRun).toMatchObject({ state: 'ATTENTION', steps: [
         { state: 'RECONCILED' }, { state: 'UNCERTAIN', code: 'UNIVERSAL_DESTINATION_PENDING', outcome: null }] });
       pending.errorCode = 'UNIVERSAL_DELIVERY_NOT_INDEPENDENTLY_VERIFIABLE';
@@ -281,7 +285,11 @@ describe('BUILD-CHAT-E2E-001 confirm-each-step workflow run (PostgreSQL)', () =>
       pending.errorCode = null;
       pending.recordExtras = { verdict: 'RECONCILED', destination: { chainId: 'eip155:8453', transactionHash: fill, final: true },
         receivedAmounts: [{ asset: 'eip155:8453/native:ETH', amount }] };
-      await h.drain(run.runId);
+      // A restarted worker's sweep restores a missing advance task; the worker must finish the run before any status read.
+      await t.db.query(`DELETE FROM work_items WHERE tenant_id = $1 AND kind = 'workflow-run.advance' AND dedupe_key = $2`, [h.d.tenantId, run.runId]);
+      expect(await sweepWorkflowRuns(h.store, t.db, h.d.tenantId, h.d.now())).toMatchObject({ rearmed: 1 });
+      expect(await h.drain()).toBeGreaterThan(0);
+      expect(await runOf(h, approval.approvalId)).toMatchObject({ state: 'COMPLETED' });
       const status = (await workflowRunStatus(h.surface, approval.approvalId, [h.evm, h.sol])).view.workflowRun!.run;
       expect(status).toMatchObject({ state: 'COMPLETED', steps: [{ state: 'RECONCILED' }, { state: 'RECONCILED', outcome: {
         submissions: [{ chain: 'eip155:42161', hash: pending.attempts[0]!.transactionHash }, { chain: 'eip155:8453', hash: fill }],
@@ -348,6 +356,43 @@ describe('BUILD-CHAT-E2E-001 confirm-each-step workflow run (PostgreSQL)', () =>
       expect(await runOf(h, approval.approvalId)).toMatchObject({ state: 'HALTED', code: 'SUBMISSION_REVERTED' });
       expect((await h.store.steps(run.runId)).map(s => s.state)).toEqual(['RECONCILED', 'FAILED']);
       expect((await h.store.events(run.runId)).filter(e => e.kind === 'RUN_STATE' && e.detail?.state === 'HALTED')).toHaveLength(1);
+    } finally { await t.drop(); }
+  });
+
+  it('observes an owner step when the wallet handoff wins the race with expiry', async () => {
+    const t = await createTestDatabase();
+    try {
+      const h = await workflowRunHarness(t.db, { delegation: false }), wallets = [h.evm, h.sol];
+      const approval = await h.request(MULTICHAIN);
+      const handoff = (await h.handoffs.forRequester(approval.approvalId, h.requester, h.d.now()))!;
+      const run = await startConfirm(h.runs, await ensureForClaim(h.runs, handoff, approval.composed, wallets), wallets);
+      const expired = new Date(run.expiresAt.getTime() + 1);
+      const store: typeof h.store = { ...h.store, stepTransition: async (...args) => {
+        if (args[3] === 'BLOCKED') {
+          // A load started inside the window reaches the durable step before the expiry pass can block it.
+          const proposal = await currentStep(h.runs, run, wallets);
+          expect(proposal).toMatchObject({ stepIndex: 0 });
+        }
+        return h.store.stepTransition(...args);
+      } };
+      await advanceRun({ store, runtime: h.flows.runtime, delegation: null, policyFor: () => null, now: () => expired, log: () => undefined }, run.runId);
+      expect(await runOf(h, approval.approvalId)).toMatchObject({ state: 'ATTENTION', currentStep: 0, code: 'WORKFLOW_STEP_OUTCOME_UNKNOWN' });
+      expect((await h.store.steps(run.runId))[0]!.state).toBe('AWAITING_OWNER');
+
+      h.d.set(expired);
+      const child = h.flows.ownerExecutes('base-sepolia-swap', h.evm.address, approval.composed.steps[0]!.workflow, 'RECONCILED');
+      await h.store.transition(run.runId, { version: (await h.store.byId(run.runId))!.version, from: ['ATTENTION'] }, 'RUNNING', {});
+      // Reconcile the child, then simulate a worker dying after it blocks the next unsigned step.
+      await advanceRun({ store: { ...h.store, transition: async (...args) => {
+        if (args[2] === 'HALTED') throw new Error('simulated worker stop');
+        return h.store.transition(...args);
+      } }, runtime: h.flows.runtime, delegation: null, policyFor: () => null, now: () => expired, log: () => undefined }, run.runId)
+        .then(() => { throw new Error('expected worker stop'); }, error => expect(error).toHaveProperty('message', 'simulated worker stop'));
+      await h.drain(run.runId);
+      expect(await runOf(h, approval.approvalId)).toMatchObject({ state: 'HALTED', currentStep: 1, code: 'WORKFLOW_RUN_EXPIRED' });
+      expect(await h.store.steps(run.runId)).toMatchObject([
+        { state: 'RECONCILED', outcome: { executionId: child.runId } }, { state: 'BLOCKED', code: 'WORKFLOW_RUN_EXPIRED' },
+      ]);
     } finally { await t.drop(); }
   });
 
