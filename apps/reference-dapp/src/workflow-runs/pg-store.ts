@@ -105,7 +105,9 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
       [tenantId, runId, stepIndex, kind, code, json(detail)]);
   const enqueue = (tx: Queryable, runId: string, delayMs = 0) => tx.query(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, available_at)
       VALUES ($1, $2, $3, NULL, $4::jsonb, 'READY', now() + make_interval(secs => $5::double precision / 1000))
-      ON CONFLICT (tenant_id, kind, dedupe_key) WHERE state IN ('READY', 'LEASED') DO NOTHING`,
+      ON CONFLICT (tenant_id, kind, dedupe_key) WHERE state IN ('READY', 'LEASED')
+        -- KAN-31: a paced wait never delays an owner action's sooner advance (only ever earlier; a leased item is left alone).
+        DO UPDATE SET available_at = LEAST(work_items.available_at, EXCLUDED.available_at) WHERE work_items.state = 'READY'`,
   [tenantId, WORKFLOW_RUN_ADVANCE_KIND, runId, JSON.stringify({ runId }), Math.max(0, Math.round(delayMs))]);
   const lockRun = async (tx: Queryable, runId: string) => {
     const row = (await tx.query('SELECT * FROM workflow_runs WHERE tenant_id = $1 AND run_id = $2 FOR UPDATE', [tenantId, runId])).rows[0];
@@ -493,15 +495,15 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
       return row ? date(row.at) : null;
     },
     /** Open runs whose advance item is missing (defense in depth; the sweep re-arms them). */
-    async openWithoutWork(limit = 50): Promise<readonly string[]> {
+    async openWithoutWork(limit = 50, now: Date = new Date()): Promise<readonly string[]> {
       return (await db.query(`SELECT r.run_id FROM workflow_runs r WHERE r.tenant_id = $1 AND r.state IN ('RUNNING', 'ATTENTION')
-          AND (r.mode IS DISTINCT FROM 'CONFIRM_EACH_STEP' OR r.expires_at <= now() OR EXISTS (
+          AND (r.mode IS DISTINCT FROM 'CONFIRM_EACH_STEP' OR r.expires_at <= $4 OR EXISTS (
             SELECT 1 FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id
               AND s.step_index = r.current_step AND s.state <> 'PENDING'))
           AND NOT EXISTS (SELECT 1 FROM work_items w WHERE w.tenant_id = r.tenant_id AND w.kind = $2 AND w.dedupe_key = r.run_id AND w.state IN ('READY', 'LEASED'))
         ORDER BY GREATEST(r.updated_at, COALESCE((SELECT max(w.updated_at) FROM work_items w
           WHERE w.tenant_id = r.tenant_id AND w.kind = $2 AND w.dedupe_key = r.run_id), r.updated_at)), r.run_id
-        LIMIT $3`, [tenantId, WORKFLOW_RUN_ADVANCE_KIND, Math.min(Math.max(1, limit), 500)])).rows.map(r => String(r.run_id));
+        LIMIT $3`, [tenantId, WORKFLOW_RUN_ADVANCE_KIND, Math.min(Math.max(1, limit), 500), now])).rows.map(r => String(r.run_id));
     },
   };
 }

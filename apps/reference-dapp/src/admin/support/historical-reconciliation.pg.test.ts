@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ensureTenant } from '@defi-workflow-engine/cloud-runtime';
 import { createTestDatabase, type TestDatabase } from '../../../../../packages/cloud-runtime/test/pg-harness.ts';
 import { runAdminCommand } from '../cli-commands.ts';
-import { historicalReconciliation } from './historical-reconciliation.ts';
+import { historicalReconciliation, readOnlySnapshot } from './historical-reconciliation.ts';
 import { createPgWorkflowRunStore } from '../../workflow-runs/pg-store.ts';
 
 let t: TestDatabase;
@@ -104,6 +104,23 @@ describe('historical settlement reconciliation', () => {
     expect((await t.db.query('SELECT count(*)::int AS n FROM work_items')).rows[0]!.n).toBe(items);
     // The apply below re-queues execution checks only: these workflow jobs are cleared so its counts stay exact.
     await t.db.query(`DELETE FROM work_items WHERE tenant_id = $1 AND kind = 'workflow-run.advance'`, [tenant]);
+  });
+
+  it('KAN-31: a dry run cannot write, even through a nested transaction, and an apply never covers a whole flow without codes or a run', async () => {
+    const write = `UPDATE execution_runs SET attention_required = NOT attention_required WHERE tenant_id = '${tenant}'`;
+    const before = await snapshot();
+    await expect(readOnlySnapshot(t.db, db => db.query(write))).rejects.toMatchObject({ code: '25006' });
+    await expect(readOnlySnapshot(t.db, db => db.transaction(tx => tx.query(write)))).rejects.toMatchObject({ code: '25006' });
+    await expect(readOnlySnapshot(t.db, db => db.close())).rejects.toThrow('HISTORICAL_RECONCILIATION_READ_ONLY');
+    // The whole dry run inside the snapshot reads what a plain dry run reads.
+    const plain = await historicalReconciliation({ db: t.db, tenantId: tenant }, { flow: null, limit: 50, now: NOW });
+    expect(await readOnlySnapshot(t.db, db => historicalReconciliation({ db, tenantId: tenant }, { flow: null, limit: 50, now: NOW }))).toEqual(plain);
+    expect(await snapshot()).toEqual(before);
+    const apply = { approvalRef: 'INC-2026-11-28', reason: 'Re-observe one flow', actor: 'cli' };
+    await expect(historicalReconciliation({ db: t.db, tenantId: tenant }, { flow: 'base-swap', limit: 50, now: NOW, apply }))
+      .rejects.toThrow('HISTORICAL_RECONCILIATION_RUN_REQUIRED');
+    await expect(historicalReconciliation({ db: t.db, tenantId: tenant }, { flow: null, limit: 50, now: NOW, apply }))
+      .rejects.toThrow('HISTORICAL_RECONCILIATION_RUN_REQUIRED');
   });
 
   it('apply requires an approval, re-queues only the reconcile task, and is idempotent', async () => {

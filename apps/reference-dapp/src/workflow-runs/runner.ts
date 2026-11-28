@@ -82,6 +82,7 @@ const settled = (run: RunRecord, retryMs: number | null = null, progressed = fal
 async function stopBefore(deps: RunnerDeps, run: RunRecord, steps: readonly RunStepRecord[], k: number, code: string): Promise<Pass> {
   // A concurrent owner load may already have handed this step to the wallet. Stop only after the unsigned step was blocked.
   if (!await deps.store.stepTransition(run.runId, k, ['PENDING', 'READY'], 'BLOCKED', { code })) return { ...settled(run), progressed: true };
+  deps.log('workflow_run.stopped', { run: run.runId, step: k, code, partial: steps.some(s => s.stepIndex < k && s.state === 'RECONCILED') });
   return afterFailed(deps, run, steps, k, code);
 }
 
@@ -164,8 +165,7 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
         return afterAttention(deps, run, OWNER_EXECUTION_CLAIMED);
       if (verdict.verdict === 'UNAVAILABLE') return { ...settled(run, ADVANCE_RETRY_MS), code: verdict.code };
       // Nothing submitted yet: the owner may still be reviewing or signing; look again a little later.
-      if (verdict.verdict === 'OPEN') return run.expiresAt <= now && run.code !== 'WORKFLOW_STEP_OUTCOME_UNKNOWN'
-        ? afterAttention(deps, run, 'WORKFLOW_STEP_OUTCOME_UNKNOWN') : settled(run, OPEN_RECHECK_MS);
+      if (verdict.verdict === 'OPEN') return settled(run, OPEN_RECHECK_MS);
       if (verdict.verdict === 'UNCERTAIN') {
         if (liveDeveloper) {
           const result = await deps.store.settleOwnerStep(run.runId, k, 'UNCERTAIN', verdict.outcome, verdict.code);
@@ -193,7 +193,9 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
       return afterAttention(deps, run, OWNER_EXECUTION_CLAIMED);
     }
     case 'RECONCILED': return afterReconciled(deps, run, k);
-    case 'BLOCKED': return afterFailed(deps, run, steps, k, step.code ?? 'WORKFLOW_RUN_FAILED');
+    // KAN-31: a confirm-mode step blocked before a crash stops its parent (Resume is one transaction there). A user-funded owner-step group is
+    // resumed in several writes and its own pass owns BLOCKED groups, so it is left exactly as before.
+    case 'BLOCKED': return run.mode === 'CONFIRM_EACH_STEP' ? afterFailed(deps, run, steps, k, step.code ?? 'WORKFLOW_RUN_FAILED') : settled(run);
     case 'FAILED': return afterFailed(deps, run, steps, k, step.code ?? 'WORKFLOW_RUN_FAILED');
     default: return settled(run);
   }

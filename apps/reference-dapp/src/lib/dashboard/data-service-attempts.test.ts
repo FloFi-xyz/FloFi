@@ -117,7 +117,7 @@ describe('single-card attempt summaries', () => {
   it('opens the owned reduced record with one read and refuses a record of another owner', async () => {
     const transport = setup({ [wfr]: attempt('COMPLETED') }, []);
     expect(await loadDashboardRunDetail(account, wfr)).toMatchObject({ account, detail: { run: { runId: wfr, status: 'COMPLETED' }, record: null, attempts: [], evidence: [] } });
-    expect(transport.mock.calls.map(([url]) => (url as URL).pathname)).toEqual([`/v1/runs/${wfr}`]);
+    expect(transport.mock.calls.map(([url]) => (url as URL).pathname + (url as URL).search)).toEqual([`/v1/runs/${wfr}?view=history`]);
     setup({ [wfr]: { ...attempt('COMPLETED'), ownerAccount: '0x' + 'f'.repeat(40) } }, []);
     expect(await loadDashboardRunDetail(account, wfr)).toEqual({ connection: 'NOT_FOUND', account, detail: null });
   });

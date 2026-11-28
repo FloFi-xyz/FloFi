@@ -156,7 +156,7 @@ export async function currentStep(deps: WorkflowRunDeps, run: RunRecord, wallets
   if (run.mode !== 'CONFIRM_EACH_STEP' && run.mode !== 'USER_FUNDED') return null;
   await advanceRun(runnerDeps(deps), run.runId);
   const fresh = (await deps.store.byId(run.runId))!;
-  if (fresh.expiresAt <= deps.now()) return null;
+  if (isLiveDeveloperRun(fresh) && fresh.expiresAt <= deps.now()) return null;
   if (fresh.state !== 'RUNNING' && fresh.state !== 'ATTENTION') return null;
   const steps = await deps.store.steps(run.runId);
   let step = steps[fresh.currentStep];

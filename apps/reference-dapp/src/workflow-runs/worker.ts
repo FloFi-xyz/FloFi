@@ -29,7 +29,9 @@ export const WORKFLOW_RUN_WORK_KINDS = Object.freeze([WORKFLOW_RUN_ADVANCE_KIND]
  * changed for STALLED_AFTER_MS, the same wait is retried at least every STALLED_RETRY_MS instead: production re-ran four such waits 295–458
  * times each, every 15–60 s for days, through re-armed work items. Observation never stops: an open run keeps its item and its expiry pass
  * (the wait is never scheduled past the run's expiry), the first change makes it prompt again, and an owner action advances the run itself.
- * Deliberately tight cadences (below 15 s: a submission in flight, a batch's chain proof inside its window) keep their own timing.
+ * Deliberately tight cadences (below 15 s: a Solana submission sending its next transaction, a Solana batch's chain proof inside its window)
+ * keep their own timing; 15 s waits (a submitted group's receipt, a bridge delivery, an operator pause) are paced like any other once stalled.
+ * An owner action re-arms the run's job sooner (`enqueue` only ever moves it earlier).
  */
 export const STALLED_AFTER_MS = 60 * 60_000, STALLED_RETRY_MS = 10 * 60_000;
 export function stalledRetryMs(retryMs: number, facts: { readonly lastProgressAt: Date | null; readonly expiresAt: Date | null; readonly open: boolean }, now: Date): number {
@@ -78,7 +80,7 @@ export async function sweepWorkflowRuns(store: WorkflowRunStore, db: Database, t
   const expired = (await db.query(`SELECT run_id, version FROM workflow_runs WHERE tenant_id = $1 AND state = 'PENDING' AND expires_at <= $2 LIMIT 100`, [tenantId, now])).rows;
   let n = 0;
   for (const row of expired) if (await store.transition(String(row.run_id), { version: Number(row.version), from: ['PENDING'] }, 'EXPIRED', { code: 'WORKFLOW_RUN_EXPIRED' })) n++;
-  const open = await store.openWithoutWork(100);
+  const open = await store.openWithoutWork(100, now);
   for (const runId of open) await store.advanceLater(runId);
   return { expired: n, rearmed: open.length };
 }

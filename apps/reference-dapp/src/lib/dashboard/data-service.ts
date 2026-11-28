@@ -94,7 +94,8 @@ export async function loadDashboardRunDetail(expectedAccount: string, runId: str
   if (!scope.base || !scope.account) return empty;
   if (!dashboardRunId(runId)) return { ...empty, connection: 'NOT_FOUND' };
   try {
-    const raw = await cloudGet(scope.base, `v1/runs/${encodeURIComponent(runId)}`, scope.account);
+    // KAN-31: a single-card run's summary is answered for the History view only (`view=history`).
+    const raw = await cloudGet(scope.base, `v1/runs/${encodeURIComponent(runId)}${workflowRunId(runId) ? '?view=history' : ''}`, scope.account);
     const run = toDashboardRun(raw, scope.account);
     if (!run || run.runId !== runId || !object(raw)) return { ...empty, connection: 'NOT_FOUND' };
     if (workflowRunId(runId)) return { ...empty, detail: { run, record: null, attempts: [], evidence: [], recordUnavailable: false, evidenceUnavailable: false } };

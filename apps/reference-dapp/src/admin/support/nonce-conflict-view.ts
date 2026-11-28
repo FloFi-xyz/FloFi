@@ -102,7 +102,7 @@ export function nonceConflictView(row: NonceConflictRow, context: RunCheckContex
   const proven = row.classification !== 'INSUFFICIENT_CHAIN_EVIDENCE' && !!conflict && conflict.final;
   const alt = r.alternateNonce;
   const stopped = context?.reconcile?.state === 'DEAD';
-  const nextAction = stopped && row.lastCheckCode === 'RPC_UNAVAILABLE' ? 'Restore access to finalized receipts and historical logs before resuming a read-only check.'
+  const nextAction = stopped && row.lastCheckCode === 'RPC_UNAVAILABLE' ? 'Restore an RPC that serves finalized receipts, historical logs and historical account state (archive) before resuming a read-only check.'
     : stopped && ['WAIT_FOR_FINALITY', 'WAIT_FOR_RPC', 'CONTINUE_SCAN', 'LET_FLOW_SETTLE', 'OPERATOR_REVIEW_PROTOCOL_WINDOW'].includes(r.safeNextAction)
       ? 'Review the missing evidence. Use Recovery to preview a read-only check when the evidence is available.' : NEXT_ACTION[r.safeNextAction];
   const alternate = alt.truncated ? 'Truncated — more same-spender approvals than recorded (incomplete)' : alt.status === 'NOT_EVALUATED'

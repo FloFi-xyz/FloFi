@@ -48,12 +48,14 @@ const RUN_COLUMNS = `${SUMMARY_COLUMNS}, namespace, log_name`;
  * the owner archived unless archived entries are asked for. Before 0032 no row has one step, so this branch is simply empty (it needs no 0033).
  * The summary and history listing use the same owner and archive checks.
  */
-const singleCardAttempts = (owner: string, archived: string) => `SELECT r.run_id, ''::text AS workflow_id,
+const singleCardAttempts = (owner: '$2' | '$5', archived: 'false' | '$7::boolean') => `SELECT r.run_id, ''::text AS workflow_id,
     CASE WHEN h.plan->'steps'->1 IS NULL AND (h.plan->'steps'->0->>'flow') ~ '^[a-z][a-z0-9-]{1,63}$' THEN h.plan->'steps'->0->>'flow' ELSE 'workflow-run' END AS flow,
     r.state AS status, 'WORKFLOW_RUN'::text AS provenance, r.owner_account,
     CASE WHEN s.code = 'WALLET_BATCH_OUTCOME_UNKNOWN' THEN s.code ELSE r.code END AS error_code,
     r.state IN ('PENDING', 'RUNNING', 'ATTENTION') AS needs_observation,
-    (r.state IN ('ATTENTION', 'HALTED') OR COALESCE(s.code = 'WALLET_BATCH_OUTCOME_UNKNOWN', false)) AS attention_required,
+    (r.state IN ('ATTENTION', 'HALTED') OR COALESCE(s.code = 'WALLET_BATCH_OUTCOME_UNKNOWN', false)
+      -- KAN-31: a run failed at its expiry reads "Expired" only when its step was provably blocked unsigned; anything else needs its owner.
+      OR (r.state = 'FAILED' AND r.code = 'WORKFLOW_RUN_EXPIRED' AND s.state IS DISTINCT FROM 'BLOCKED')) AS attention_required,
     false AS has_evidence, r.version::text AS log_version, r.created_at, r.updated_at,
     r.updated_at::text AS updated_cursor
   FROM workflow_runs r LEFT JOIN mcp_handoffs h ON h.tenant_id = r.tenant_id AND h.handoff_id = r.handoff_id

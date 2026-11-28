@@ -708,7 +708,11 @@ export function createBackend(options: BackendOptions) {
     { method: 'GET', name: 'run', pattern: /^\/v1\/runs\/([^/]+)$/, handler: wrap(async (request, match) => {
       const runId = runIdOf(match[1]);
       const principal = indexPrincipal(request);
-      const value = principal && runId.startsWith('wfr_') ? await queries(options.tenantId).getOwnerWorkflowAttempt(runId, principal) : await visibleRun(request, runId);
+      // KAN-31 (FIX-02): only the owner's History asks for its single-card run summaries (`view=history`). Every other caller of this route
+      // (MCP and Developer execution reads through `findOwnedRun`) keeps execution records only, exactly as before.
+      const history = request.query.get('view') === 'history';
+      const value = principal && history && runId.startsWith('wfr_') ? await queries(options.tenantId).getOwnerWorkflowAttempt(runId, principal)
+        : await visibleRun(request, runId);
       if (!value) throw new HttpError(404, 'RUN_NOT_FOUND');
       return { status: 200, body: { ok: true, value } };
     }) },

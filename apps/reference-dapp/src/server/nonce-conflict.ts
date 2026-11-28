@@ -331,11 +331,13 @@ function fingerprintOf(report: Omit<NonceConflictReport, 'evidenceFingerprint'>)
  *
  * KAN-31 (FIX-01): an APPROVAL conflict whose chain evidence has never been readable (the stored row is itself INSUFFICIENT_CHAIN_EVIDENCE, e.g.
  * an RPC without the historical state the comparison needs) stops for operator review under the same rule — unchanged for
- * STABLE_ESCALATION_OBSERVATIONS checks and STABLE_ESCALATION_MIN_AGE_MS, no later step open — instead of being re-observed forever across
- * re-armed work items (production: 1,366 identical checks of one approval conflict). Its outcome stays UNKNOWN; a re-inspection resumes it.
+ * STABLE_ESCALATION_OBSERVATIONS checks, no later step open, and for at least INSUFFICIENT_ESCALATION_MIN_AGE_MS since first investigated (a
+ * week: an RPC outage of a day or two never stops a fresh conflict) — instead of being re-observed forever across re-armed work items
+ * (production: 1,366 identical checks of one approval conflict). Its outcome stays UNKNOWN; a re-inspection resumes it.
  */
 export const STABLE_ESCALATION_OBSERVATIONS = 4, STABLE_ESCALATION_MIN_AGE_MS = 24 * 3600_000, STABLE_BACKOFF_BASE_MS = 15 * 60_000, STABLE_BACKOFF_MAX_MS = 12 * 3600_000;
 export const SCAN_PROGRESS_DELAY_MS = 30_000;
+export const INSUFFICIENT_ESCALATION_MIN_AGE_MS = 7 * 24 * 3600_000;
 export const STABLE_ESCALATION_CODE = 'NONCE_CONFLICT_STABLE_OPERATOR_REVIEW';
 export type NonceConflictPacing = { readonly delayMs: number | null; readonly escalate: boolean; readonly reason: string };
 export function nonceConflictPacing(report: Pick<NonceConflictReport, 'classification' | 'retryable' | 'proofComplete'> & { readonly laterAttempts?: NonceConflictReport['laterAttempts'];
@@ -343,11 +345,12 @@ export function nonceConflictPacing(report: Pick<NonceConflictReport, 'classific
   now: Date): NonceConflictPacing {
   // A step that may still be on the network keeps the whole run observed at the worker's normal cadence.
   const laterOpen = (report.laterAttempts ?? []).some(a => a.hashRecorded || a.state !== 'CANCELLED');
-  const settledLongEnough = Math.max(0, tracked.stableObservations) >= STABLE_ESCALATION_OBSERVATIONS
-    && now.getTime() - tracked.firstObservedAt.getTime() >= STABLE_ESCALATION_MIN_AGE_MS;
+  const stableFor = (minAgeMs: number) => Math.max(0, tracked.stableObservations) >= STABLE_ESCALATION_OBSERVATIONS
+    && now.getTime() - tracked.firstObservedAt.getTime() >= minAgeMs;
+  const settledLongEnough = stableFor(STABLE_ESCALATION_MIN_AGE_MS);
   if (report.classification === 'INSUFFICIENT_CHAIN_EVIDENCE') {
     const neverReadable = tracked.classification === 'INSUFFICIENT_CHAIN_EVIDENCE' && report.step === 'APPROVAL';
-    const escalate = neverReadable && !laterOpen && settledLongEnough;
+    const escalate = neverReadable && !laterOpen && stableFor(INSUFFICIENT_ESCALATION_MIN_AGE_MS);
     return { delayMs: null, escalate, reason: escalate ? STABLE_ESCALATION_CODE : 'NONCE_CONFLICT_EVIDENCE_UNAVAILABLE' };
   }
   if (report.classification === 'MATCHING_TRANSACTION_CONFIRMED') return { delayMs: null, escalate: false, reason: 'NONCE_CONFLICT_MATCH_AWAITING_FLOW' };

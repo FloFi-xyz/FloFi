@@ -151,6 +151,27 @@ export type UniversalRouterServiceInput = {
   readonly koraEnabled?: boolean;
 };
 
+/**
+ * KAN-31 (FIX-01): the provider hint observation keeps. A sparse response (no hashes: WAITING, PENDING, DELAYED, NOT_FOUND, UNKNOWN or an outage)
+ * keeps the earlier candidate hashes, which are only ever checked on chain; FAILED or the opposite settlement status supersedes them, so a refund
+ * hash is never checked as a fill nor a fill hash as a refund; a same-status response adds its hashes to the earlier ones.
+ */
+export const settlementHashes = (h: ProviderStatusHint | null) => h?.status === 'FILLED' ? h.destinationTxHashes : h?.status === 'REFUNDED' ? h.refundTxHashes : [];
+export function retainSettlementHint(prior: ProviderStatusHint | null, fresh: ProviderStatusHint | null): ProviderStatusHint | null {
+  if (!fresh) return prior;
+  const earlier = settlementHashes(prior);
+  if (!prior || !earlier.length) return fresh;
+  // Keep independently checkable candidates through weak responses. An explicit opposite settlement status supersedes the old
+  // classification; its hashes must never be interpreted as the other kind of settlement.
+  const terminal = fresh.status === 'FILLED' || fresh.status === 'REFUNDED';
+  if (fresh.status === 'FAILED' || terminal && fresh.status !== prior.status) return fresh;
+  const latest = settlementHashes(fresh);
+  if (!latest.length) return prior;
+  // The raw hash still identifies the latest provider response. Earlier hashes are retained only as verification candidates.
+  const combined = [...new Set([...latest, ...earlier])].slice(0, 8);
+  return fresh.status === 'FILLED' ? { ...fresh, destinationTxHashes: combined } : { ...fresh, refundTxHashes: combined };
+}
+
 export function createUniversalRouterService(input: UniversalRouterServiceInput) {
   const { log, leases } = input.storage, provenance = input.provenance;
   if (provenance !== 'MOCKED' && provenance !== 'PUBLIC_MAINNET') fail('UNIVERSAL_PROVENANCE_INVALID');
@@ -723,21 +744,6 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     try { return await relay.status(record.review.route); } catch { return null; } // a provider outage never blocks chain observation
   }
   const sameHint = (a: ProviderStatusHint | null, b: ProviderStatusHint | null) => canonical(a && { ...a, rawHash: null }) === canonical(b && { ...b, rawHash: null });
-  const settlementHashes = (h: ProviderStatusHint | null) => h?.status === 'FILLED' ? h.destinationTxHashes : h?.status === 'REFUNDED' ? h.refundTxHashes : [];
-  function retainSettlementHint(prior: ProviderStatusHint | null, fresh: ProviderStatusHint | null): ProviderStatusHint | null {
-    if (!fresh) return prior;
-    const earlier = settlementHashes(prior);
-    if (!prior || !earlier.length) return fresh;
-    // Keep independently checkable candidates through weak responses. An explicit opposite settlement status supersedes the old
-    // classification; its hashes must never be interpreted as the other kind of settlement.
-    const terminal = fresh.status === 'FILLED' || fresh.status === 'REFUNDED';
-    if (terminal && fresh.status !== prior.status) return fresh;
-    const latest = settlementHashes(fresh);
-    if (!latest.length) return prior;
-    // The raw hash still identifies the latest provider response. Earlier hashes are retained only as verification candidates.
-    const combined = [...new Set([...latest, ...earlier])].slice(0, 8);
-    return fresh.status === 'FILLED' ? { ...fresh, destinationTxHashes: combined } : { ...fresh, refundTxHashes: combined };
-  }
   type Credit = { ok: true; delivery: Omit<DestinationDelivery, 'discoveredBy' | 'final'>; final: boolean } | { ok: false; reason: string };
   async function verifyCredit(chain: string, hash: string, recipient: string, token: UniversalToken, minimum: bigint, order: UniversalRoute['order'],
     allowSettlementExecutor = false): Promise<Credit> {
@@ -767,13 +773,18 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     const n = universalNetworkOfChain(chain)!.native;
     return { chainId: chain, kind: 'NATIVE', address: null, decimals: n.decimals, symbol: n.symbol };
   };
-  async function findDelivery(record: UniversalRecord, h: ProviderStatusHint): Promise<{ delivery: DestinationDelivery } | { divergent: string } | { waiting: string }> {
+  /**
+   * `current`: the hashes of the latest provider response. A hash kept only from an earlier response (`retainSettlementHint`) may still prove the
+   * delivery, but never adds a wait or a read failure on top of what the latest response says (no endless temporary failure on a stale hash).
+   */
+  async function findDelivery(record: UniversalRecord, h: ProviderStatusHint, current: ReadonlySet<string>): Promise<{ delivery: DestinationDelivery } | { divergent: string } | { waiting: string }> {
     const route = record.review.route;
     let waiting: string | null = null, divergent: string | null = null, unreadable: { cause: unknown } | undefined;
     for (const hash of h.destinationTxHashes) {
       const check = await verifyCredit(route.destinationChain, hash, route.recipient, route.outputToken, BigInt(route.minimumOutput), route.order, true)
-        .catch(cause => { unreadable ??= { cause }; return null; });
+        .catch(cause => { if (current.has(hash)) unreadable ??= { cause }; return null; });
       if (!check) continue;
+      if (!check.ok && !current.has(hash)) continue;
       if (check.ok) {
         try { await claimSettlementTx('delivery', hash, record.id); }
         catch (cause) {
@@ -850,7 +861,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       if (h && !sameHint(h, record.lastHint)) record = await save({ ...record, lastHint: h });
       const late = now().getTime() - Date.parse(record.source!.confirmedAt) > D.deliveryAttentionSeconds * 1000;
       if (h?.status === 'FILLED') {
-        const found = await findDelivery(record, h);
+        const found = await findDelivery(record, h, new Set(settlementHashes(fresh)));
         if ('divergent' in found) return save(divergent(record, found.divergent));
         if ('delivery' in found) record = await save({ ...transition(record, 'DESTINATION_OBSERVED'), destination: found.delivery, received: found.delivery.amount, error: null });
         else return save({ ...late ? transition(record, 'RECOVERY_REQUIRED') : record, error: found.waiting });
@@ -1136,7 +1147,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
           reason: record.error ?? (record.destination ? 'UNIVERSAL_DESTINATION_OBSERVED' : record.source ? 'UNIVERSAL_SOURCE_CONFIRMED' : last?.note ?? 'UNIVERSAL_NOT_STARTED') } });
       } catch (cause) {
         const code = cause instanceof Error ? cause.message : '';
-        if (!/^(PUBLIC_RPC_|SOLANA_RPC_|UNIVERSAL_(RPC_|DISCOVERY_|WRONG_CHAIN)|EVM_OBSERVATION_)/.test(code)) throw cause;
+        if (!/^(PUBLIC_RPC_|SOLANA_RPC_(?!METHOD_DENIED)|UNIVERSAL_(RPC_|DISCOVERY_|WRONG_CHAIN)|EVM_OBSERVATION_)/.test(code)) throw cause;
         // Discovery may have saved a cursor or a hash before a later RPC failed. Reload that latest snapshot.
         record = await load(id);
         return save({ ...record, observation: { checkedAt: now().toISOString(), outcome: 'TEMPORARY_FAILURE', reason: code } });

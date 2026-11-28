@@ -108,7 +108,8 @@ export function dashboardRunTitle(run: Pick<DashboardRun, 'flow' | 'attempts'>):
  * - EXPIRED / CANCELLED: show the recorded workflow state. Neither establishes whether a transaction was submitted.
  * - FAILED with WORKFLOW_RUN_EXPIRED (KAN-31): the engine fails a run at its expiry only when nothing of it was signed or can still execute
  *   (an unsigned group is blocked only once its validity passed; anything authorized is observed, never expired), so it expired without
- *   executing. HALTED at expiry keeps "Needs attention" (an earlier step completed, or a wallet batch's answer is unknown).
+ *   executing — only when its summary proves the step was blocked unsigned (the history read flags attention otherwise). HALTED at expiry
+ *   keeps "Needs attention" (an earlier step completed, or a wallet batch's answer is unknown).
  * - FAILED: a failed workflow summary can still lack a final transaction outcome.
  * - Anything else: unresolved.
  */
@@ -124,7 +125,7 @@ function projectWorkflowRunAttempt(run: DashboardRun, title: string, current: bo
     : run.status === 'ATTENTION' || run.status === 'HALTED' ? said('Needs attention', unknown, ['This execution record needs attention'])
     : run.status === 'EXPIRED' ? said('Expired', 'The run has no recorded execution start.')
     : run.status === 'CANCELLED' ? said('Canceled', unknown)
-    : run.status === 'FAILED' && run.errorCode === 'WORKFLOW_RUN_EXPIRED' ? said('Expired', 'This request expired without executing.')
+    : run.status === 'FAILED' && run.errorCode === 'WORKFLOW_RUN_EXPIRED' && !run.attentionRequired ? said('Expired', 'This request expired without executing.')
     : run.status === 'FAILED' ? said('Needs attention', unknown, ['Review the incomplete action'])
     : said('Unresolved', unknown, ['Execution status unresolved']);
   return { run, title, status, message, attention, landed: null, networks: [], completed: null, total: null, recovered: false,

@@ -48,6 +48,7 @@ import { parseArgs } from 'node:util';
 import { assertSchemaCompatible, createDatabase, ensureTenant, SHIPPED_MIGRATIONS } from '@defi-workflow-engine/cloud-runtime';
 import { deploymentEnvironment, deploymentTenant } from '../src/server/deployment.ts';
 import { ADMIN_COMMANDS, runAdminCommand, type AdminCommand } from '../src/admin/cli-commands.ts';
+import { readOnlySnapshot } from '../src/admin/support/historical-reconciliation.ts';
 import { installSourceResolution } from './source-resolution.ts';
 import { adminConfig } from '../src/admin/config.ts';
 import { assertDedicatedPreviewDatabase } from './preview-migration.ts';
@@ -100,10 +101,7 @@ async function main(): Promise<void> {
     const run = (database: typeof db) => runAdminCommand(command as AdminCommand, values, database, tenantId,
       { env: process.env, adminKey, wallet: readWallet, now: () => new Date() });
     if (command !== 'reconcile-history') await ensureTenant(db, tenantId);
-    const out = readOnlyReconciliation ? await db.transaction(async tx => {
-      await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
-      return run({ ...db, query: tx.query });
-    }) : await run(db);
+    const out = readOnlyReconciliation ? await readOnlySnapshot(db, run) : await run(db);
     process.stdout.write(JSON.stringify({ tenantId, ...out }, null, 2) + '\n');
   } finally { await db.close(); }
 }

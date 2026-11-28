@@ -70,6 +70,17 @@ export async function openWorkflowRuns(db: Database, tenantId: string, now: Date
   });
 }
 
+/**
+ * KAN-31: a dry run reads ONE `REPEATABLE READ READ ONLY` snapshot. The database it hands `work` runs every query, and every nested
+ * transaction, inside that snapshot (a write fails with SQLSTATE 25006), and cannot close the pool.
+ */
+export function readOnlySnapshot<T>(db: Database, work: (snapshot: Database) => Promise<T>): Promise<T> {
+  return db.transaction(async tx => {
+    await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    return work({ query: tx.query, transaction: inner => inner(tx), close: async () => { throw new Error('HISTORICAL_RECONCILIATION_READ_ONLY'); } });
+  });
+}
+
 export async function historicalReconciliation(host: { readonly db: Database; readonly tenantId: string }, input: {
   readonly flow: string | null; readonly codes?: readonly string[]; readonly limit: number; readonly now: Date;
   readonly after?: string; readonly runId?: string;
@@ -81,7 +92,9 @@ export async function historicalReconciliation(host: { readonly db: Database; re
     throw new Error('HISTORICAL_RECONCILIATION_REQUEST_INVALID');
   const reason = input.apply ? freeText(input.apply.reason, 3, 200) : null;
   if (input.apply && (!APPROVAL.test(input.apply.approvalRef) || !reason)) throw new Error('HISTORICAL_RECONCILIATION_APPROVAL_REQUIRED');
-  if (input.apply && input.flow === null && !input.runId) throw new Error('HISTORICAL_RECONCILIATION_RUN_REQUIRED');
+  // An apply re-queues either the incident-class codes (the default for crosschain-universal), the codes named with --code, or one named run:
+  // never every observed run of a flow (or of all flows) at once.
+  if (input.apply && codes.length === 0 && !input.runId) throw new Error('HISTORICAL_RECONCILIATION_RUN_REQUIRED');
   // Only public mainnet runs that still ask for observation: a terminal run is never reopened by this procedure.
   const { rows } = await host.db.query<{ run_id: string; flow: string; status: string; error_code: string | null; attention_required: boolean }>(
     `SELECT run_id, flow, status, error_code, attention_required FROM execution_runs

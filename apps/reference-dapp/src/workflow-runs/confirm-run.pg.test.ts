@@ -266,7 +266,6 @@ describe('BUILD-CHAT-E2E-001 confirm-each-step workflow run (PostgreSQL)', () =>
       expect(second.view.workflowRun!.step).toMatchObject({ index: 1 });
       const pending = h.flows.ownerExecutes('crosschain-universal', h.evm.address, second.workflow, 'PENDING');
       const fill = '0x' + '76'.repeat(32), amount = '487592918967244';
-      pending.attempts = pending.attempts.map(attempt => ({ ...attempt, step: 'DEPOSIT' }));
       pending.status = 'IN_FLIGHT';
       pending.errorCode = 'UNIVERSAL_DESTINATION_PENDING';
       pending.recordExtras = { verdict: 'PENDING', lastHint: { status: 'FILLED', destinationTxHashes: [fill] } };
@@ -359,6 +358,35 @@ describe('BUILD-CHAT-E2E-001 confirm-each-step workflow run (PostgreSQL)', () =>
     } finally { await t.drop(); }
   });
 
+  it('KAN-31: the sweep re-arms a confirm run waiting for its owner only once it expired, and a paced job moves earlier on an owner action', async () => {
+    const t = await createTestDatabase();
+    try {
+      const h = await workflowRunHarness(t.db, { delegation: false }), wallets = [h.evm, h.sol];
+      const approval = await h.request(MULTICHAIN);
+      const handoff = (await h.handoffs.forRequester(approval.approvalId, h.requester, h.d.now()))!;
+      const run = await startConfirm(h.runs, await ensureForClaim(h.runs, handoff, approval.composed, wallets), wallets);
+      // Step 0 is loaded and reconciled through the owner's own flow; step 1 then waits PENDING for the owner to continue, which nothing else can do.
+      expect(await currentStep(h.runs, run, wallets)).toMatchObject({ stepIndex: 0 });
+      h.flows.ownerExecutes('base-sepolia-swap', h.evm.address, approval.composed.steps[0]!.workflow, 'RECONCILED');
+      await h.drain(run.runId);
+      expect(await runOf(h, approval.approvalId)).toMatchObject({ state: 'RUNNING', currentStep: 1 });
+      expect((await h.store.steps(run.runId))[1]!.state).toBe('PENDING');
+      await t.db.query(`DELETE FROM work_items WHERE tenant_id = $1 AND kind = 'workflow-run.advance' AND dedupe_key = $2`, [h.d.tenantId, run.runId]);
+      expect(await h.store.openWithoutWork(100, new Date(run.expiresAt.getTime() - 60_000))).not.toContain(run.runId);
+      expect(await h.store.openWithoutWork(100, new Date(run.expiresAt.getTime() + 1))).toContain(run.runId);
+      // A job paced ten minutes out is pulled forward by an owner action's sooner advance, never pushed back.
+      const job = async () => (await t.db.query(`SELECT available_at FROM work_items WHERE tenant_id = $1 AND kind = 'workflow-run.advance' AND dedupe_key = $2
+        AND state = 'READY'`, [h.d.tenantId, run.runId])).rows[0]!.available_at as Date;
+      await h.store.advanceLater(run.runId, 600_000);
+      const paced = await job();
+      await h.store.advanceLater(run.runId, 5_000);
+      const pulled = await job();
+      expect(pulled.getTime()).toBeLessThan(paced.getTime());
+      await h.store.advanceLater(run.runId, 900_000);
+      expect((await job()).getTime()).toBe(pulled.getTime());
+    } finally { await t.drop(); }
+  });
+
   it('observes an owner step when the wallet handoff wins the race with expiry', async () => {
     const t = await createTestDatabase();
     try {
@@ -376,12 +404,12 @@ describe('BUILD-CHAT-E2E-001 confirm-each-step workflow run (PostgreSQL)', () =>
         return h.store.stepTransition(...args);
       } };
       await advanceRun({ store, runtime: h.flows.runtime, delegation: null, policyFor: () => null, now: () => expired, log: () => undefined }, run.runId);
-      expect(await runOf(h, approval.approvalId)).toMatchObject({ state: 'ATTENTION', currentStep: 0, code: 'WORKFLOW_STEP_OUTCOME_UNKNOWN' });
+      // The step the owner loaded is never failed by the expiry pass that lost the race: the run stays open and keeps observing it.
+      expect(await runOf(h, approval.approvalId)).toMatchObject({ state: 'RUNNING', currentStep: 0 });
       expect((await h.store.steps(run.runId))[0]!.state).toBe('AWAITING_OWNER');
 
       h.d.set(expired);
       const child = h.flows.ownerExecutes('base-sepolia-swap', h.evm.address, approval.composed.steps[0]!.workflow, 'RECONCILED');
-      await h.store.transition(run.runId, { version: (await h.store.byId(run.runId))!.version, from: ['ATTENTION'] }, 'RUNNING', {});
       // Reconcile the child, then simulate a worker dying after it blocks the next unsigned step.
       await advanceRun({ store: { ...h.store, transition: async (...args) => {
         if (args[2] === 'HALTED') throw new Error('simulated worker stop');

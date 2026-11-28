@@ -43,7 +43,10 @@ describe('review fix R5: `resumable` is exactly the server\'s own Resume rule', 
   for (const [name, run, steps, groups, expected] of CASES) it(`${name}: ${expected ? 'resumable' : 'not resumable'}`, async () => {
     for (const outcomes of [true, false]) expect((await runView({ store: storeOf(steps, groups), now: () => NOW }, run, { outcomes })).resumable).toBe(expected);
     // The server itself: Resume passes every rule exactly when the view says so (here its compare-and-set then loses: WORKFLOW_RUN_CHANGED).
-    const deps = { store: { ...storeOf(steps, groups), transition: async () => null }, now: () => NOW } as unknown as WorkflowRunDeps;
+    // KAN-31: Resume moves the run and its step in one transaction (the store's atomic scope); the run's compare-and-set loses there too.
+    const lost = { transition: async () => null, stepTransition: async () => null };
+    const deps = { store: { ...storeOf(steps, groups), ...lost, atomically: async (_id: string, work: (scope: typeof lost) => Promise<unknown>) => work(lost) },
+      now: () => NOW } as unknown as WorkflowRunDeps;
     const refusal = await resumeRun(deps, run, [{ namespace: 'eip155', address: OWNER }]).then(() => 'ACCEPTED', (e: Error) => e.message);
     expect(refusal === 'WORKFLOW_RUN_CHANGED', refusal).toBe(expected);
   });

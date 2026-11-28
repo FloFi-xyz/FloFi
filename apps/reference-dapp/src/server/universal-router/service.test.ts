@@ -24,7 +24,8 @@ import { applyMockedPhantomLighthouseGuards, compileMessageV0, parseMessageV0, d
 import { createUniversalBridgeNode, UNIVERSAL_DIRECTED_PAIRS, UNIVERSAL_NETWORKS, UNIVERSAL_QUOTE_SUBJECTS, type SemanticWorkflow, type UniversalAssetRef, type UniversalBridgeFields, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { createRelayProvider } from './relay-provider.ts';
 import { executionGasUsed } from './evm-chain.ts';
-import { createUniversalRouterService, universalNeedsObservation, validateUniversalLog, type UniversalRecord } from './service.ts';
+import { createUniversalRouterService, retainSettlementHint, universalNeedsObservation, validateUniversalLog, type UniversalRecord } from './service.ts';
+import type { ProviderStatusHint } from './relay-provider.ts';
 import { createEvmMockChain, createRelayMock, createSolanaMock, mockedUniversalDeployment, solanaTestWallet, type EvmMock } from './universal.test-harness.ts';
 import { refreshBridgeAfterApproval } from '../../domain/bridge-review-recovery';
 
@@ -614,6 +615,73 @@ describe('L: pending, delayed, reverted, expired and refunded bridges', () => {
     // Before KAN-31 a missing status kept it UNIVERSAL_TRANSACTION_NOT_OBSERVED until expiry; the finalized transaction now settles the source.
     expect(confirmed).toMatchObject({ phase: 'IN_FLIGHT', source: { transactionHash: confirmed.attempts.at(-1)!.transactionHash }, error: 'UNIVERSAL_DESTINATION_PENDING' });
     expect(confirmed.attempts.at(-1)!.state).toBe('CONFIRMED');
+  });
+  it('KAN-31: a kept hint never turns a refund hash into a fill or a fill hash into a refund; FAILED supersedes; sparse answers keep candidates', () => {
+    const hint = (status: ProviderStatusHint['status'], destination: string[] = [], refund: string[] = []): ProviderStatusHint => ({ source: 'relay.status', status,
+      sourceTxHashes: [], destinationTxHashes: destination, refundTxHashes: refund, failReason: null, rawHash: status + destination.join() + refund.join() });
+    const X = '0x' + '0a'.repeat(32), Y = '0x' + '0b'.repeat(32), R = '0x' + '0c'.repeat(32);
+    expect(retainSettlementHint(hint('FILLED', [X]), hint('REFUNDED', [], [R]))).toEqual(hint('REFUNDED', [], [R]));
+    expect(retainSettlementHint(hint('REFUNDED', [], [R]), hint('FILLED', [Y]))).toEqual(hint('FILLED', [Y]));
+    expect(retainSettlementHint(hint('FILLED', [X]), hint('FAILED'))).toEqual(hint('FAILED'));
+    for (const sparse of ['PENDING', 'WAITING', 'DELAYED', 'UNKNOWN', 'NOT_FOUND'] as const)
+      expect(retainSettlementHint(hint('FILLED', [X]), hint(sparse))).toEqual(hint('FILLED', [X]));
+    expect(retainSettlementHint(hint('FILLED', [X]), null)).toEqual(hint('FILLED', [X]));
+    expect(retainSettlementHint(hint('FILLED', [X]), hint('FILLED', [Y]))).toMatchObject({ status: 'FILLED', destinationTxHashes: [Y, X], refundTxHashes: [] });
+    expect(retainSettlementHint(null, hint('FILLED', [Y]))).toEqual(hint('FILLED', [Y]));
+  });
+  it('KAN-31: a provider failure after an unproven fill moves the run to attention at once, as before', async () => {
+    const c = await setup(), w = sol(), confirmed = await executeSolana(c, (await reviewed(c, w, c.wallet.publicKey)).id, w), route = confirmed.review.route;
+    c.relayMock.setStatus(route.quote.id, { status: 'success', txHashes: ['0x' + '77'.repeat(32)] });
+    expect(await c.service.observe(confirmed.id)).toMatchObject({ verdict: 'PENDING', error: 'UNIVERSAL_DESTINATION_PENDING', lastHint: { status: 'FILLED' } });
+    c.relayMock.setStatus(route.quote.id, { status: 'failure' });
+    expect(await c.service.observe(confirmed.id)).toMatchObject({ phase: 'RECOVERY_REQUIRED', error: 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED',
+      lastHint: { status: 'FAILED' }, destination: null, evidence: null });
+  });
+  it('KAN-31: an unreadable hash beside a below-minimum fill in the same answer is a temporary failure, never a divergence', async () => {
+    const unreadable = '0x' + '5d'.repeat(32);
+    const c = await setup({ evmRpc: (chain, rpc) => async (method, params, context) => {
+      if (chain === UNIVERSAL_NETWORKS.base.chain && method === 'eth_getTransactionReceipt' && params[0] === unreadable) throw new Error('UNIVERSAL_RPC_UNAVAILABLE');
+      return rpc(method, params, context);
+    } });
+    const w = sol(), confirmed = await executeSolana(c, (await reviewed(c, w, c.wallet.publicKey)).id, w), route = confirmed.review.route, base = c.chainOf('base');
+    const short = base.deliver({ recipient: route.recipient, token: route.outputToken.address, amount: BigInt(route.minimumOutput) - 1n, orderId: route.order.orderId });
+    for (let i = 0; i < 3; i++) base.mine();
+    c.relayMock.setStatus(route.quote.id, { status: 'success', txHashes: [unreadable, short] });
+    expect(await c.service.observe(confirmed.id)).toMatchObject({ verdict: 'PENDING', observation: { outcome: 'TEMPORARY_FAILURE' }, destination: null });
+    // With every hash readable the same answer is the divergence it always was.
+    c.relayMock.setStatus(route.quote.id, { status: 'success', txHashes: [short] });
+    expect(await c.service.observe(confirmed.id)).toMatchObject({ verdict: 'DIVERGENT', error: 'UNIVERSAL_DELIVERY_BELOW_MINIMUM' });
+  });
+  it('KAN-31: a hash kept only from an earlier answer never loops on read failures; the run reaches attention after its window', async () => {
+    const stale = '0x' + '5c'.repeat(32);
+    const c = await setup({ evmRpc: (chain, rpc) => async (method, params, context) => {
+      if (chain === UNIVERSAL_NETWORKS.base.chain && method === 'eth_getTransactionReceipt' && params[0] === stale) throw new Error('UNIVERSAL_RPC_UNAVAILABLE');
+      return rpc(method, params, context);
+    } });
+    const w = sol(), confirmed = await executeSolana(c, (await reviewed(c, w, c.wallet.publicKey)).id, w), route = confirmed.review.route;
+    c.relayMock.setStatus(route.quote.id, { status: 'success', txHashes: [stale] });
+    expect(await c.service.observe(confirmed.id)).toMatchObject({ observation: { outcome: 'TEMPORARY_FAILURE' } });
+    c.relayMock.setStatus(route.quote.id, { status: 'pending' });
+    expect(await c.service.observe(confirmed.id)).toMatchObject({ verdict: 'PENDING', error: 'UNIVERSAL_DESTINATION_PENDING', lastHint: { destinationTxHashes: [stale] } });
+    c.tick(3_601_000);
+    expect(await c.service.observe(confirmed.id)).toMatchObject({ phase: 'RECOVERY_REQUIRED', verdict: 'PENDING', destination: null });
+  });
+  it('KAN-31: with the order log scan failing, a nonce consumed by another transaction is a temporary failure, never a recorded conflict', async () => {
+    const c = await setup({ evmRpc: (chain, rpc) => async (method, params, context) => {
+      if (chain === UNIVERSAL_NETWORKS.base.chain && method === 'eth_getLogs') throw new Error('UNIVERSAL_RPC_UNAVAILABLE');
+      return rpc(method, params, context);
+    } });
+    const w = toSolana(c), source = c.chainOf('base'), run = await reviewed(c, w, EVM_OWNER);
+    const begun = await c.service.begin(run.id, EVM_OWNER, w);
+    if (begun.ecosystem !== 'EVM') throw new Error('expected EVM');
+    await c.service.handoff(run.id);
+    // The owner's wallet spends that nonce on something else (a plain self-transfer).
+    source.wallet.send({ from: begun.transaction.from, to: begun.transaction.from, data: '0x', value: '0x0' });
+    for (let i = 0; i < 3; i++) source.mine();
+    const observed = await c.restart().observe(run.id);
+    expect(observed).toMatchObject({ verdict: 'PENDING', source: null, observation: { outcome: 'TEMPORARY_FAILURE' } });
+    expect(observed.attempts.at(-1)).not.toMatchObject({ state: 'SUBMISSION_RESULT_UNKNOWN' });
+    expect(observed.error).not.toBe('UNIVERSAL_NONCE_CONSUMED_BY_DIFFERENT_TRANSACTION');
   });
   it('KAN-31: recovers an unreported direct deposit by its exact nonce when the order log scan fails', async () => {
     const c = await setup({ evmRpc: (chain, rpc) => async (method, params, context) => {

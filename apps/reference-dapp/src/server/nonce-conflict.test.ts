@@ -241,7 +241,7 @@ describe('pacing of a stable conflict (case 14)', () => {
     expect(nonceConflictPacing(complete, { stableObservations: 9, firstObservedAt: first }, new Date('2026-11-10T02:00:00Z'))).toMatchObject({ delayMs: 12 * 3600_000, escalate: false });
     expect(nonceConflictPacing(complete, { stableObservations: 4, firstObservedAt: first }, new Date('2026-11-11T00:00:00Z'))).toMatchObject({ escalate: true, reason: STABLE_ESCALATION_CODE });
   });
-  it('never escalates an incomplete report, a scan in progress, a match, or missing evidence', () => {
+  it('never escalates an incomplete report, a scan in progress, a match, or missing evidence that was once readable or is not an approval\'s', () => {
     const late = new Date('2026-11-20T00:00:00Z'), tracked = { stableObservations: 50, firstObservedAt: first };
     expect(nonceConflictPacing({ ...complete, proofComplete: false }, tracked, late).escalate).toBe(false);
     expect(nonceConflictPacing({ ...complete, retryable: true }, tracked, late)).toEqual({ delayMs: 30_000, escalate: false, reason: 'NONCE_CONFLICT_SCAN_IN_PROGRESS' });
@@ -254,9 +254,10 @@ describe('pacing of a stable conflict (case 14)', () => {
     // Production 2026-11-28: one approval conflict re-checked 1,366 times with the same unreadable evidence, across re-armed work items.
     expect(nonceConflictPacing(unreadable, { ...never, stableObservations: 1366 }, new Date('2026-11-28T22:50:00Z')))
       .toEqual({ delayMs: null, escalate: true, reason: STABLE_ESCALATION_CODE });
-    // Not before the existing thresholds (4 unchanged checks and 24 h since the conflict was first investigated).
+    // Not before 4 unchanged checks, and not within a week of the first investigation (a day-long RPC outage never stops a fresh conflict).
     expect(nonceConflictPacing(unreadable, { ...never, stableObservations: 3 }, new Date('2026-11-20T00:00:00Z')).escalate).toBe(false);
-    expect(nonceConflictPacing(unreadable, { ...never, stableObservations: 40 }, new Date('2026-11-10T23:00:00Z')).escalate).toBe(false);
+    expect(nonceConflictPacing(unreadable, { ...never, stableObservations: 300 }, new Date('2026-11-16T23:59:00Z')).escalate).toBe(false);
+    expect(nonceConflictPacing(unreadable, { ...never, stableObservations: 4 }, new Date('2026-11-17T00:00:00Z')).escalate).toBe(true);
     // Never a conflict that was once readable (a failed read keeps that stored report), never a non-approval step, never with a later step open.
     expect(nonceConflictPacing(unreadable, { firstObservedAt: first, stableObservations: 40, classification: 'CONFLICTING_TRANSACTION_IDENTIFIED' },
       new Date('2026-11-20T00:00:00Z'))).toEqual({ delayMs: null, escalate: false, reason: 'NONCE_CONFLICT_EVIDENCE_UNAVAILABLE' });
