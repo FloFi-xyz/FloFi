@@ -314,3 +314,32 @@ Gates run locally on this branch:
   "MAINTAIN"`; `packages/cloud-runtime/test/forward-compatibility.pg.test.ts` ×1, catalog comparison) fail identically on `origin/main` with
   PG 16. `MAINTAIN` exists from PostgreSQL 17; CI pins `postgres:18.6`. They are **not** passes here: CircleCI certifies them.
 - Browser certification and the full PostgreSQL 18 run: CircleCI on the pull request head (not run locally).
+
+## 15. PR #264 certification recovery
+
+CircleCI pipeline 656 ran against the submitted revision `901b0fb2dad07aa0f80d9aa4cc63de346e1ce67e`. Twelve jobs passed, including
+`certification-checks` with all 1,120 PostgreSQL 18.6 tests and the offline fork gate. The only failure was `certification-browser-8`, where
+seven profiles passed and `approve-authorize-journeys` failed. Its two external signing journeys passed. The embedded chat journey timed
+out clicking **Refresh status** after the signing frame showed **Execution completed**. The captured page already showed **Completed**,
+`RECONCILED` and **View receipt** in the MCP panel. Automatic polling had read the reconciled result and removed the refresh control.
+The diagnostic trace rerun passed and the original job remained failed. The composition step and final certification ledger did not run.
+[Submitted workflow](https://app.circleci.com/workflow/12b64b29-6a7b-42eb-b2b6-007735abdd0c) ·
+[Browser shard 8, job 4866](https://app.circleci.com/workflow/12b64b29-6a7b-42eb-b2b6-007735abdd0c/job/ce7e0ae1-f354-4bcb-9648-97af80f048c6) ·
+[PostgreSQL and fork gate, job 4862](https://app.circleci.com/workflow/12b64b29-6a7b-42eb-b2b6-007735abdd0c/job/59f4a6a1-6406-4725-8b00-be917c14f027)
+
+The embedded journey now waits directly for **View receipt** within its existing assertion timeout. It still checks both wallet
+confirmations, exactly two mock sends, the single reconciled run and its receipt URL in model context, a single browser page and no
+unexpected traffic. The correction is confined to the browser spec. Read-only reviews from `flofi-infrastructure-ci`, `flofi-mcp` and
+`flofi-wallet-execution` found no issues. The CI specialist also reproduced the old click timing out after automatic polling rendered the
+receipt, using the actual panel in pinned Chromium with a mocked loopback host.
+
+Local recovery checks passed for all three `approve-authorize-journeys` cases, the composition step (three fork tests and one browser
+test), and the pinned Anvil and offline fork gate (36 passed, 42 skipped). The four focused PostgreSQL 18.6 suites passed all 38 tests,
+including the six cases that failed on local PostgreSQL 16 during the original build. `pnpm check` passed typecheck, lint, build, schema
+drift and unit tests (11,035 passed, 2 existing skips). The governance and CI Python suites passed 21 and 336 tests respectively.
+Ownership, whitespace and the function trace gate passed. Initial local build and loopback attempts hit sandbox subprocess and port-probe
+failures. The standard build passed with subprocess access, and the browser and fork gates passed in an isolated loopback network
+namespace.
+
+CircleCI publishes the recovery verdict under `ci/circleci: certification` on the current PR revision. The linked ledger job verifies the
+full commit SHA, every required stage and all planned browser profiles. [PR #264 checks](https://github.com/FloFi-xyz/FloFi/pull/264/checks)
