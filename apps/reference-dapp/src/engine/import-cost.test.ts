@@ -24,4 +24,9 @@ describe('import cost of the validation modules', () => {
     expect(isStrategySpec({ action: 'swap' })).toBe(false);
     expect(compile.mock.calls.length).toBe(calls);
   });
+  it('compiles each strategy branch independently of the order of first use', async () => {
+    vi.resetModules();
+    const { STRATEGY_ACTIONS, strategySpecIssues } = await import('./strategy-spec');
+    for (const action of [...STRATEGY_ACTIONS].reverse()) expect(strategySpecIssues({ action }).length).toBeGreaterThan(0);
+  });
 });

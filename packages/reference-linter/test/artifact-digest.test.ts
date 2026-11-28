@@ -151,6 +151,11 @@ describe('digest schema validators', () => {
     expect(() => validateDigestInput(kind, {})).toThrow('SCHEMA_INVALID');
     expect(() => validateDigestInput(kind, {})).toThrow('SCHEMA_INVALID');
   });
+  it('compiles each kind independently of the order of first use', async () => {
+    vi.resetModules();
+    const fresh = await import('../src/artifact-digest.js');
+    for (const kind of (Object.keys(fresh.DIGEST_FIELDS) as DigestKind[]).reverse()) expect(() => fresh.validateDigestInput(kind, {})).toThrow('SCHEMA_INVALID');
+  });
 });
 
 describe('digest self-check (R-3)', () => {

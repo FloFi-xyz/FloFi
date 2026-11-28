@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { validateArtifact, artifactSchemas, type ArtifactKind } from '../src/schemas.js';
 import { parseArtifactBytes } from '../src/raw-json.js';
 import { hashArtifactBytes, hashJournalBytes } from '../src/index.js';
@@ -22,6 +22,11 @@ describe('v1 artifact contracts at serialized ingress', () => {
   it.each(Object.keys(artifactSchemas) as ArtifactKind[])('compiles the strict %s validator on first use and refuses a non-artifact', kind => {
     expect(() => validateArtifact(kind, {})).toThrow(/^Invalid artifact: /);
     expect(() => validateArtifact(kind, {})).toThrow(/^Invalid artifact: /);
+  });
+  it('compiles each kind independently of the order of first use', async () => {
+    vi.resetModules();
+    const fresh = await import('../src/schemas.js');
+    for (const kind of (Object.keys(fresh.artifactSchemas) as ArtifactKind[]).reverse()) expect(() => fresh.validateArtifact(kind, {})).toThrow(/^Invalid artifact: /);
   });
   it.each(['unknown', 'toString', '__proto__', 'constructor'])('has no validator for the non-kind %s', kind => {
     expect(() => validateArtifact(kind as ArtifactKind, {})).toThrow('Invalid artifact: unknown artifact kind');
