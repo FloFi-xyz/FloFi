@@ -61,9 +61,17 @@ const ajv = new Ajv({
   validateFormats: false,
   ownProperties: true,
 });
+/**
+ * BUILD-FLOFI-PERFORMANCE-001: each kind's validator is compiled on its first use and kept, instead of all eleven at import. Same Ajv
+ * instance, options and schema object, so validation is unchanged; importing the package (every server function does, through
+ * cloud-runtime) no longer pays the code generation. An unknown kind still has no validator. A schema Ajv refuses still fails closed: at its
+ * first validation, and in CI by test/contracts.test.ts, which compiles every kind.
+ */
 const validators = new Map<ArtifactKind, ValidateFunction>();
-for (const kind of Object.keys(artifactSchemas) as ArtifactKind[]) {
-  validators.set(kind, ajv.compile(artifactSchemas[kind]));
+function validatorOf(kind: ArtifactKind): ValidateFunction | undefined {
+  let validator = validators.get(kind);
+  if (!validator && Object.hasOwn(artifactSchemas, kind)) validators.set(kind, validator = ajv.compile(artifactSchemas[kind]));
+  return validator;
 }
 
 function fail(message: string): never {
@@ -312,7 +320,7 @@ export function validateArtifact<K extends ArtifactKind>(
   kind: K,
   value: unknown,
 ): ArtifactByKind[K] {
-  const validator = validators.get(kind);
+  const validator = validatorOf(kind);
   if (!validator) fail('unknown artifact kind');
   if (!validator(value)) {
     fail(ajv.errorsText(validator.errors, { separator: '; ' }));

@@ -12,15 +12,28 @@ type Env = Readonly<Record<string, string | undefined>>;
 export type PlatformStateHost = { readonly db: Database; readonly tenantId: string };
 
 async function openHost(config: ReturnType<typeof serverlessPostgresConfig>, applicationName: string): Promise<PlatformStateHost> {
+  const started = performance.now();
   const runtime = await import('@defi-workflow-engine/cloud-runtime');
+  const imported = performance.now();
   const db = runtime.createDatabase({ connectionString: config.databaseUrl, maxConnections: config.maxConnections, applicationName });
+  // BUILD-FLOFI-PERFORMANCE-001: one line per pool this process opens (not per request): how long each startup stage took, so a cold start's
+  // database share is measurable in the deployment's own logs. Durations and the pool's purpose only: never the URL, tenant or any request data.
+  const logger = runtime.createLogger({ service: 'flofi-web' }), ms = (from: number, to = performance.now()) => Math.round(to - from);
+  let stage: 'schema' | 'tenant' = 'schema';
   try {
     // Bundled functions check shipped identities without reading migration files or applying migrations; a newer schema is served
-    // only under this build's forward-compatibility certificate (BUILD-DB-COMPAT-001).
+    // only under this build's forward-compatibility certificate (BUILD-DB-COMPAT-001). Its first query also opens the first connection.
     await runtime.assertSchemaCompatible(db, runtime.SHIPPED_MIGRATIONS);
+    const checked = performance.now();
+    stage = 'tenant';
     await runtime.ensureTenant(db, config.tenantId);
+    logger.info('platform_state.ready', { pool: applicationName, import_ms: ms(started, imported), connect_and_schema_ms: ms(imported, checked),
+      tenant_ms: ms(checked), total_ms: ms(started) });
     return { db, tenantId: config.tenantId };
-  } catch (error) { await db.close().catch(() => undefined); throw error; }
+  } catch (error) {
+    logger.warn('platform_state.failed', { pool: applicationName, stage, total_ms: ms(started) });
+    await db.close().catch(() => undefined); throw error;
+  }
 }
 
 const HOSTS = Symbol.for('flofi.platform-state');

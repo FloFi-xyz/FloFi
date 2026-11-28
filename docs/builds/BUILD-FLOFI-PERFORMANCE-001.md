@@ -1,0 +1,252 @@
+# BUILD-FLOFI-PERFORMANCE-001: production performance and cold-start optimization
+
+Status: implementation and local evidence complete; production effect **pending deployment** (no deployment was made).
+Scope lock respected: no product, UX, financial, API-contract, schema, dependency or infrastructure-configuration change.
+
+## 1. Result in one paragraph
+
+The dominant, measurable cold-start cost of every Vercel function was not the database, the proxy or the Vercel platform: it was **eager
+Ajv schema compilation at module load**. Five modules compiled every strict validator they own (11 artifact schemas, 4 digest schemas, the
+semantic-workflow schema, the action-registry schema and every strategy branch) when they were imported, and almost every server function
+imports them (through `@defi-workflow-engine/cloud-runtime` → `reference-executor` → `reference-compiler`, the account session path, the
+strategy facade and the root layout). Validators now compile on their first use and are kept. In an interleaved A/B on one machine, the
+first `/app` request of a fresh production server went from **2411 ms to 1217 ms (P50, n=10, -50%)**, the landing page from 1124 to 704 ms,
+and the session check `/api/account/presence` from 1094 to 661 ms. Warm requests are unchanged. A second change loads the Privy server SDK
+only when a Privy call is made, removing 391 KB of server JavaScript from every route that only reads an account session.
+
+## 2. Method and honesty notes
+
+- **Production evidence** (read-only): Vercel observability (`/v2/observability/query`), Vercel runtime errors, Neon project/endpoint
+  metadata and read-only `EXPLAIN ANALYZE` / catalog statistics, Railway HTTP and resource metrics. No production setting, variable,
+  database object or deployment was changed. No secret value was read or printed (environment variables were listed by name only).
+- **Local evidence**: `next build` of this branch and of `origin/main` (separate worktree), served with `next start` (Node 24.21.0) against a
+  disposable loopback PostgreSQL 16, through a TCP proxy adding 6 ms per direction (≈12 ms RTT, the iad1 → us-east-2 order of magnitude).
+  The local database has no TLS (production uses TLS with full verification, adding round trips per new connection).
+- **Cold sample** = the first request served by a freshly started server process (no route chunk loaded, no pool). This corresponds to
+  Vercel's "prewarmed" case (instance up, application not loaded) more than to a full VM cold start.
+- Base and candidate were alternated sample by sample (10 rounds × 5 scenarios × 2 sides) to cancel machine drift. One earlier, non-interleaved
+  run had a single 8.2 s outlier that coincided with a container restart (cold disk cache); it is excluded from the final table and
+  disclosed here. The rerun under the same conditions had max 1481 ms.
+- Localhost numbers are **not** production numbers. Production verification after a deployment is listed in §13.
+
+## 3. Production baseline (Vercel, project `flofi`, iad1)
+
+Request-level percentiles from the observability API (not averages of hourly P95s).
+
+| Window | Metric | hot | prewarmed | cold |
+|---|---|---:|---:|---:|
+| 2026-11-21 → 28, all functions | duration P95 | 1026 ms | 4026 ms | 3786 ms |
+| 2026-11-23 → 28, `GET /app` | TTFB P50 | 21 ms | 2119 ms | 2844 ms |
+| 2026-11-23 → 28, `GET /app` | TTFB P95 | 1968 ms | 4918 ms | 5569 ms |
+| 2026-11-23 → 28, `GET /` | TTFB P50 | n/a | 1293 ms | 2060 ms |
+| 2026-11-23 → 28, `GET /_not-found` | TTFB P50 | n/a | 1219 ms | 2005 ms |
+| 2026-11-23 → 28, `GET /api/account/presence` | TTFB P50 | n/a | 1494 ms | 2082 ms |
+
+- `GET /app` that week: 396 hot, 18 prewarmed, 50 cold invocations (14.6% of document loads paid an initialization). `/app` invocations are
+  94% `POST` (Server Actions: 8473 of 8998), so route-level `/app` latency mixes document renders and actions.
+- Hypothesis, not verified: part of the hot `GET /app` P95 (1968 ms) comes from instances that are hot for another route of the same
+  function bundle but load `/app`'s chunks for the first time (Next.js loads route modules lazily).
+- Prewarmed is as slow as cold: the cost is **in-process application initialization**, not VM boot.
+- Even trivial routes (`/_not-found`, presence) pay 1.2–1.5 s when prewarmed: the cost is shared by every function.
+- Proxy (`src/proxy.ts`, nonce CSP): middleware duration P50 7 ms, P95 47 ms. Not a bottleneck; unchanged.
+
+## 4. Root cause analysis
+
+### 4.1 CPU profile of a cold `/app` (origin/main build, `--cpu-prof`)
+
+Of 2.68 s of profiled CPU for the first request, **988 ms was inside Ajv's compiler** (`ajv/lib/core.ts` → `compile/*`), called from
+module bodies. Nearest non-Ajv caller frames (approximate: Turbopack scope-hoists module bodies, so a frame can name a neighbouring module):
+
+| Caller frame | Profiled ms |
+|---|---:|
+| `apps/reference-dapp/src/engine/strategy-spec.ts:312` (`compileSchema` for the union, input union and branches) | 249 |
+| `packages/reference-compiler/dist/profile.js` (module body reaching `workflow-contracts` validators) | 222 |
+| `packages/workflow-contracts/dist/raw-json.js` (module body reaching `schemas.ts`) | 215 |
+| `packages/reference-linter/dist/context.js` (module body reaching `validation.ts` / `artifact-digest.ts`) | 107 |
+| `apps/reference-dapp/src/wallet/evm-networks.ts` (module body in the same import chain) | 104 |
+| `packages/reference-linter/dist/uniswap-liquidity.js`, `action-registry/dist/uniswap-liquidity-profiles.js`, schema traversal | ≈90 |
+
+The compile calls themselves are the five module-level sites listed in §6. After the change, the same profile of a signed-in cold `/app`
+shows ≈30 ms of residual Ajv work from another compile site in the SSR graph (not one of the five; left as is), down from 988 ms.
+
+The remaining time was V8 compilation of the loaded chunks, Turbopack module instantiation, the Next.js runtime and React's first render.
+Profiling inflates compilation; measured without a profiler, `require()` of all 92 `/app` server chunks takes ≈105 ms, so after this build the
+remaining cold cost is diffuse module instantiation plus the Next.js floor (§11).
+
+### 4.2 Why every function paid it
+
+`@defi-workflow-engine/cloud-runtime` re-exports `reference-executor`, which re-exports `reference-compiler`, which imports
+`workflow-contracts`. `platformStateHost()`, the account session (`account-session.ts` → `wallet-session.ts` → `reference-compiler`,
+`reference-reconciler`) and the root layout's locale/strategy imports all reach these barrels. Source-map attribution of the presence route
+(a single session read) showed 1.79 MB of server JavaScript, including the whole workflow compiler with Ajv and TypeBox (828 KB) and the
+Privy server SDK with svix, HPKE and jose (406 KB).
+
+### 4.3 What it was not
+
+- **Database execution**: on production Neon the critical-path queries execute in < 0.1 ms (`EXPLAIN ANALYZE` of the session check: 0.037 ms;
+  45 account sessions, 222 execution runs, 14 grants). Indexes are not a factor at this size. Latency is round trips and connection setup.
+- **Proxy / CSP nonce**: P50 7 ms.
+- **Neon suspension**: the production compute `ep-rapid-recipe-b4rvfjyv` is active with `suspend_timeout_seconds: 0`.
+
+## 5. Critical path, before and after
+
+```mermaid
+flowchart LR
+  subgraph Before["origin/main: first request in a process"]
+    A1[Next.js runtime + route chunks] --> A2[module bodies run:<br/>compile ~40 Ajv validators]
+    A2 --> A3[Privy server SDK loads<br/>with every account read]
+    A3 --> A4[platform state: connect,<br/>schema ledger, tenant]
+    A4 --> A5[flight gate, session,<br/>account bootstrap]
+    A5 --> A6[SSR ProductWorkspace]
+  end
+  subgraph After["this build"]
+    B1[Next.js runtime + route chunks] --> B4[platform state: connect,<br/>schema ledger, tenant]
+    B4 --> B5[flight gate, session,<br/>account bootstrap]
+    B5 --> B6[SSR ProductWorkspace]
+    B7[validator compiles at first validation;<br/>Privy SDK loads at first Privy call] -.on demand.-> B5
+  end
+```
+
+The order and the semantics of the security checks are unchanged: the Flight gate still decides before any workspace data is read, schema
+compatibility and tenant checks still run before platform state is served, and the session is still verified against PostgreSQL.
+
+## 6. Changes
+
+| File | Change | Why it is safe |
+|---|---|---|
+| `packages/workflow-contracts/src/schemas.ts` | Artifact validators compile per kind on first `validateArtifact`, memoized | Same Ajv instance, options and schema object. Unknown kinds (`toString`, `__proto__`) still have no validator (`Object.hasOwn`). |
+| `packages/reference-linter/src/artifact-digest.ts` | Digest validators compile per kind on first use | `isDigestKind` still runs first; same instance/options/schemas. |
+| `packages/reference-linter/src/validation.ts` | Semantic-workflow validator compiles on first use | Same options and schema. |
+| `packages/action-registry/src/index.ts` | Registry structure validator compiles on first use | Same options and schema. |
+| `apps/reference-dapp/src/engine/strategy-spec.ts` | `compileSchema` compiles on the first `check`/`issues` | Same Ajv instance; every caller (union, branches, Developer API and console validators) inherits it. |
+| `apps/reference-dapp/src/accounts/privy-server.ts` | `@privy-io/node` is imported on the first Privy call; the client is still one per configuration | Every Privy call was already async; a failed load is retried, not cached. Session reads never needed the SDK. |
+| `apps/reference-dapp/src/server/platform-state-host.ts` | One structured log line per opened pool: `platform_state.ready` (`import_ms`, `connect_and_schema_ms`, `tenant_ms`, `total_ms`) or `platform_state.failed` (`stage`) | Durations and the pool purpose only: no URL, tenant, account or request data. Once per pool, not per request. Uses the existing stdout logger. |
+
+**Fail-closed behaviour.** A schema Ajv refuses used to throw at import (the function failed to load); it now throws at the first validation
+that needs it, before anything is accepted. CI keeps proving that every schema compiles: each package's suite compiles every validator.
+
+Tests added: `apps/reference-dapp/src/engine/import-cost.test.ts` (importing the four validation modules compiles nothing; first use compiles
+once; verified to fail when an eager compile is reintroduced), `apps/reference-dapp/src/engine/strategy-spec-validators.test.ts` (every
+branch, both Batch Payment members and the input union compile strictly; a refused schema fails closed at first check),
+`packages/workflow-contracts/test/contracts.test.ts` and `packages/reference-linter/test/artifact-digest.test.ts` (every kind compiles and
+refuses a non-artifact; non-kinds stay refused), `apps/reference-dapp/src/platform/state-host.pg.test.ts` (one timing line per pool, none for
+reuse, failure stage logged, no URL/host/tenant in the line). Both new suites are registered in `docs/engineering/coverage.json`.
+
+## 7. Before/after benchmarks (local, interleaved A/B, n=10 cold and 30 warm per cell)
+
+TTFB in ms. Base = `origin/main` (`ae2c789`), candidate = this branch.
+
+| Scenario | Base cold P50 | Cand cold P50 | Base cold P95 | Cand cold P95 | Base warm P50/P95 | Cand warm P50/P95 |
+|---|---:|---:|---:|---:|---:|---:|
+| `/app` anonymous | 2411 | **1217** (-50%) | 2491 | 1438 | 32 / 39 | 30 / 40 |
+| `/app` signed in | 2339 | **1223** (-48%) | 2476 | 1398 | 45 / 57 | 45 / 53 |
+| `/app` signed in, Flight `beta` (refusal path) | 1630 | **1057** (-35%) | 2175 | 1182 | 78 / 88 | 78 / 86 |
+| `/` landing | 1124 | **704** (-37%) | 1329 | 814 | 16 / 24 | 16 / 26 |
+| `/api/account/presence` signed in | 1094 | **661** (-40%) | 1314 | 829 | 21 / 28 | 21 / 25 |
+
+P99 equals the maximum at n=10 and is not reported separately. All responses were 200.
+
+Floor of the Next.js runtime on this machine (trivial routes, candidate build): 622 ms (`/api/automations/health`) and 678 ms (404 page).
+
+Server JavaScript loaded by the route entry:
+
+| Route | Base | Candidate |
+|---|---:|---:|
+| `/app` (92 → 91 chunks) | 5,147,999 B | 4,756,526 B |
+| `/api/account/presence` (24 chunks) | 1,787,868 B | 1,396,406 B |
+
+**Browser** (Playwright Chromium, 1440×900, CPU throttled 4×, fresh context per sample, server warm, all non-loopback hosts aborted, n=7):
+
+| Metric (P50) | Base | Candidate |
+|---|---:|---:|
+| LCP / FCP | 372 ms | 372 ms |
+| Workspace usable (`.app-shell` no longer `inert`) | 4089 ms | 4132 ms |
+| Main-thread script time | 3503 ms | 3734 ms |
+| Long tasks total | 3298 ms | 3507 ms |
+| JavaScript transferred | 2083 KB in 35 scripts | 2083 KB in 35 scripts |
+
+No client-side change was made and none is visible: the differences are within run-to-run variation. INP was not measured (no
+interaction script); hydration duration is reflected by the "usable" and script-time rows.
+
+## 8. PostgreSQL and connection analysis
+
+- Production Neon project `wandering-mode-28938220` (aws-us-east-2, PostgreSQL 18). Read-write compute active, autoscaling 0.25–8 CU,
+  suspension disabled. Pooler endpoint available (`-pooler` host, transaction mode).
+- `pg_stat_activity` at the time of the audit: Railway worker sessions (`flofi-worker` ×3, ≈41 min old) and `flofi-finops-sync` connect with
+  their application name (direct endpoint); `pgbouncer` server sessions exist; no `flofi-platform-state` session was visible, consistent with
+  the Vercel functions using the pooled endpoint (PgBouncer does not forward the application name). Which endpoint each service's
+  `DATABASE_URL` names was **not** read (secret value); confirming it requires the owner to check the host suffix.
+- `pg_stat_statements` is not installed on the production database; it was not installed (that writes to production).
+- Platform-state initialization per process: connection (TCP, TLS verify-full, SCRAM) + schema-ledger read + tenant read, sequential. The
+  startup promise is shared by concurrent requests and evicted on failure (covered by `state-host.pg.test.ts`). The new
+  `platform_state.ready` line measures this in production for the first time.
+- Pool: `max` 3 per serverless process (`DATABASE_POOL_MAX` default), `idleTimeoutMillis` 30 s. Under Fluid Compute an instance idle for
+  more than 30 s reconnects on its next request. Not changed: the effect on hot P95 is unmeasured; the new log line and a request-level timing
+  would be needed first.
+- `GET /app` for a signed-in account under the Flight gate performs about 9 sequential round trips (session verify twice, gate transaction,
+  Studio certification check and catalog). At ≈12 ms RTT this is ≈110 ms of the hot path; it is the next database lever (§11).
+
+## 9. Infrastructure and FinOps
+
+- Vercel Pro, usage $1.61 of the $20 credit, 89.4% of it build CPU (owner data). 18 of the last 20 deployments are Preview builds of one
+  feature branch, one per pushed commit, including documentation-only commits (for example `docs(build): completion record …`).
+- `apps/reference-dapp/vercel.json` has no `ignoreCommand`; every push builds. **Recommendation (not applied, needs owner approval):** an
+  Ignored Build Step that skips Preview builds when a commit changes only `docs/**` and `*.md`. Expected effect: one fewer Preview build per
+  documentation-only push. Cost: none. Rollback: remove the key. Previews for code changes are unaffected.
+- Railway API: CPU average < 0.1% of its 8 vCPU limit, memory average 0.38 GB of 8 GB, no 5xx in 7 days (11,197 requests). It is
+  over-provisioned for current load; any right-sizing is an owner decision outside this build.
+- This build adds no paid service, replica, machine size, cache product or keep-alive traffic. The new log line adds one line per opened
+  pool (on the order of the number of cold starts: the `pg` TLS warning that fires once per process appeared 145 times in the queried window).
+
+## 10. Security review
+
+Recorded in §14 after the specialist reviews.
+
+## 11. Remaining bottlenecks (measured, not changed here)
+
+1. **Client JavaScript for `/app`**: 2083 KB compressed in 35 scripts; the largest chunk (547 KB gzip, 1.9 MB raw) combines React Flow, Privy,
+   Solana and Turnkey code; at 4× CPU throttle the workspace becomes usable after ≈4.1 s with ≈3.5 s of script. Reducing it needs route- or
+   feature-level code splitting of components that are not visible at first paint, validated against the visual baselines. A separate build.
+2. **Next.js floor**: ≈620–680 ms locally for trivial routes; ≈1.2 s prewarmed in production. Mostly framework and runtime initialization.
+3. **`/app` server graph**: after this build, ≈550 ms above the floor locally; diffuse module instantiation (copilot server modules reached
+   through `copilotConfiguredMode`, Server Action modules, Privy's React SDK during SSR).
+4. **Duplicate session verification in `ProductLayout`**: `requireFlightProductAccess` and `currentAccountBootstrap` each build the account
+   host and verify the session (≈1 RTT). A request-scoped memo is possible but touches the authorization path; left for a reviewed change.
+5. **Dashboard history N+1**: `/api/dashboard/history` reads the run list from the Railway API (P50 22 ms there) and then each attempt-dependent
+   run in sequential batches of 5; Vercel hot P50 508 ms. Batching attempts into the list response changes an internal API contract.
+6. **Anonymous `/app` (Flight `open`)** opens platform state only to read public Studio metadata; decoupling it changes when integrations
+   appear in the interface.
+
+## 12. Separate findings (out of scope, for a future build)
+
+- `/app` returned HTTP 500 for 250 invocations between 2026-11-16 and 11-28. Vercel's runtime errors for the last 7 days group the `/app`
+  errors as `BETA_WALLET_NOT_LINKED` (163, one user) and `BETA_SIGN_IN_REQUIRED` (1), thrown from Server Actions: a Flight refusal that
+  surfaces as HTTP 500. Not a performance issue.
+- `pg` warns that `sslmode=require` is treated as `verify-full` and will change meaning in `pg` 9; naming `sslmode=verify-full` explicitly in
+  the owner's connection strings keeps today's behaviour.
+
+## 13. Rollback and post-deployment verification
+
+**Rollback**: revert the merge commit. Nothing persistent depends on this build (no schema, data, cache key, configuration or contract).
+
+**Verification after a deployment** (owner, read-only), comparing a full week before and after:
+
+```bash
+cat > /tmp/flofi-ttfb.json <<'EOF'
+{"metric":"vercel.function_invocation.ttfb_ms","aggregation":"p50","scope":{"type":"project","ownerId":"<team id>","projectIds":["<project id>"]},
+ "startTime":"<ISO start>","endTime":"<ISO end>","groupBy":["route","function_start_type"],
+ "filter":"(route eq '/' or route eq '/app' or route eq '/api/account/presence') and request_method eq 'GET'","granularity":{"weeks":1}}
+EOF
+```
+
+```bash
+vercel api /v2/observability/query --method POST --input /tmp/flofi-ttfb.json
+```
+
+Repeat with `"aggregation":"p95"` and with `vercel.function_invocation.function_duration_ms`. Expected direction: prewarmed and cold P50
+lower for every route; hot unchanged. The runtime logs should show one `platform_state.ready` line per new instance, whose `total_ms` is the
+database share of a cold start.
+
+## 14. Specialist reviews, gates and certification
+
+Filled at delivery (see the pull request).

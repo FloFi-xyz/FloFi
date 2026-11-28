@@ -10,7 +10,7 @@
  * The app secret authenticates FloFi to Privy's API only. FloFi's server holds no wallet key, no authorization key and no session signer:
  * it cannot sign with anyone's wallet, and nothing here adds a signer or delegates a permission.
  */
-import { PrivyClient } from '@privy-io/node';
+import type { PrivyClient } from '@privy-io/node';
 import { canonicalAddress, normalizeEmail, PRIVY_USER_ID, type SessionMethod } from './account-model.ts';
 import type { IdentityClaim } from './account-store.ts';
 import { isHostedDeployment } from '../server/deployment.ts';
@@ -96,15 +96,23 @@ export function privyBrowserConfig(env: Env): PrivyBrowserConfig | null {
 }
 
 const clients = new Map<string, PrivyApi>();
-/** The official SDK client for this configuration (one per app: it caches the app's JWKS). */
+/**
+ * The official SDK client for this configuration (one per app: it caches the app's JWKS). BUILD-FLOFI-PERFORMANCE-001: the SDK (with svix,
+ * HPKE and jose) is loaded with this app's first Privy call instead of with every function that merely reads an account session (`accountHost`
+ * builds this API on every request). Every call was already asynchronous and goes to the same single client; a failed load is retried by
+ * the next call instead of being kept.
+ */
 export function officialPrivyApi(config: PrivyServerConfig, transport?: typeof fetch): PrivyApi {
   const cacheKey = `${config.appId}|${config.apiUrl}|${config.verificationKey ?? ''}|${config.appSecret}`;
   const cached = transport ? undefined : clients.get(cacheKey);
   if (cached) return cached;
-  const client = new PrivyClient({ appId: config.appId, appSecret: config.appSecret, apiUrl: config.apiUrl, timeout: 15_000, maxRetries: 1,
-    ...config.verificationKey ? { jwtVerificationKey: config.verificationKey } : {}, ...transport ? { fetch: transport } : {} });
-  const api: PrivyApi = { verifyAccessToken: token => client.utils().auth().verifyAccessToken(token), getUser: userId => client.users()._get(userId),
-    freezeUser: userId => client.users().freeze(userId), unfreezeUser: userId => client.users().unfreeze(userId), deleteUser: userId => client.users().delete(userId) };
+  let loading: Promise<PrivyClient> | undefined;
+  const sdk = () => loading ??= import('@privy-io/node').then(({ PrivyClient: Client }) => new Client({ appId: config.appId, appSecret: config.appSecret,
+    apiUrl: config.apiUrl, timeout: 15_000, maxRetries: 1, ...config.verificationKey ? { jwtVerificationKey: config.verificationKey } : {},
+    ...transport ? { fetch: transport } : {} }), error => { loading = undefined; throw error; });
+  const api: PrivyApi = { verifyAccessToken: async token => (await sdk()).utils().auth().verifyAccessToken(token),
+    getUser: async userId => (await sdk()).users()._get(userId), freezeUser: async userId => (await sdk()).users().freeze(userId),
+    unfreezeUser: async userId => (await sdk()).users().unfreeze(userId), deleteUser: async userId => (await sdk()).users().delete(userId) };
   if (!transport) clients.set(cacheKey, api);
   return api;
 }

@@ -171,6 +171,30 @@ describe('BUILD-PLATFORM-STATE-001 direct durable state with remote flows', () =
     expect(await restartedStore.accountActive(String(account))).toBe(true);
   });
 
+  // BUILD-FLOFI-PERFORMANCE-001: one startup-timing line per pool opened (none for a request served by an open pool); durations only.
+  it('logs one privacy-preserving startup timing per opened pool and the failing stage of a refused one', async () => {
+    const lines: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation(chunk => { lines.push(String(chunk)); return true; });
+    const env = remoteEnv('platform-startup-timing');
+    await Promise.all(Array.from({ length: 4 }, () => hostFor(env)));
+    await hostFor(env);
+    const events = () => lines.flatMap(line => line.split('\n')).filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>)
+      .filter(record => String(record.event).startsWith('platform_state.'));
+    expect(events()).toHaveLength(1);
+    const [ready] = events();
+    expect(ready).toMatchObject({ event: 'platform_state.ready', severity: 'INFO', service: 'flofi-web', pool: 'flofi-platform-state' });
+    for (const field of ['import_ms', 'connect_and_schema_ms', 'tenant_ms', 'total_ms']) expect(Number.isSafeInteger(ready![field]) && (ready![field] as number) >= 0).toBe(true);
+    const text = JSON.stringify(ready);
+    for (const secret of [t.url, new URL(t.url).hostname + ':' + new URL(t.url).port, 'platform-startup-timing']) expect(text).not.toContain(secret);
+    const behind = await createTestDatabase({ migrated: false });
+    try {
+      lines.length = 0;
+      await expect(platformStateHost({ ...remoteEnv('platform-startup-refused'), DATABASE_URL: behind.url })).rejects.toThrow('SCHEMA_NOT_MIGRATED');
+      expect(events()).toEqual([expect.objectContaining({ event: 'platform_state.failed', severity: 'WARN', pool: 'flofi-platform-state', stage: 'schema' })]);
+      expect(JSON.stringify(events())).not.toContain('platform-startup-refused');
+    } finally { await behind.drop(); }
+  });
+
   it('fails closed on a behind schema without creating a tenant, closes failed pools, and retries after migration', async () => {
     const behind = await createTestDatabase({ migrated: false });
     await migrate(behind.db); // Exact shipped schema: this negative fixture must not inherit a certified-ahead test schema.

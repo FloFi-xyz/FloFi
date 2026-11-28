@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hashArtifactBytes, hashRawBytes } from '@defi-workflow-engine/workflow-contracts';
 import { baseAssetRegistry, referenceRegistry } from '@defi-workflow-engine/action-registry';
-import { DIGEST_FIELDS, digestArtifact, digestRawResponse, digestSelfCheck, type DigestKind } from '../src/artifact-digest.js';
+import { DIGEST_FIELDS, digestArtifact, digestRawResponse, digestSelfCheck, validateDigestInput, type DigestKind } from '../src/artifact-digest.js';
 import { createReviewContext } from '../src/index.js';
 import { editorReducer, templateEditor, type EditorState } from '../../../apps/reference-dapp/src/domain/editor';
 import type { Command } from '../../../apps/reference-dapp/src/domain/commands';
@@ -142,6 +142,14 @@ describe('browser-safe digest equivalence (R-4)', () => {
     const value = base('semantic-workflow');
     const frozen = JSON.parse(JSON.stringify(value), (_key, item) => (item && typeof item === 'object' ? Object.freeze(item) : item));
     expect(await digestArtifact('semantic-workflow', frozen)).toBe(hashArtifactBytes('semantic-workflow', bytes(value)));
+  });
+});
+
+// BUILD-FLOFI-PERFORMANCE-001: validators compile on first use; every kind still compiles under strict Ajv and refuses a non-artifact.
+describe('digest schema validators', () => {
+  it.each(Object.keys(DIGEST_FIELDS) as DigestKind[])('compiles the strict %s validator on first use', kind => {
+    expect(() => validateDigestInput(kind, {})).toThrow('SCHEMA_INVALID');
+    expect(() => validateDigestInput(kind, {})).toThrow('SCHEMA_INVALID');
   });
 });
 

@@ -17,6 +17,16 @@ const fixture = (kind: string): Record<string, unknown> =>
 const clone = <T>(value: T): T => structuredClone(value);
 
 describe('v1 artifact contracts at serialized ingress', () => {
+  // BUILD-FLOFI-PERFORMANCE-001: validators compile on first use, so this proves every schema still compiles under strict Ajv (what importing
+  // the package used to prove) and that an unknown kind stays refused.
+  it.each(Object.keys(artifactSchemas) as ArtifactKind[])('compiles the strict %s validator on first use and refuses a non-artifact', kind => {
+    expect(() => validateArtifact(kind, {})).toThrow(/^Invalid artifact: /);
+    expect(() => validateArtifact(kind, {})).toThrow(/^Invalid artifact: /);
+  });
+  it.each(['unknown', 'toString', '__proto__', 'constructor'])('has no validator for the non-kind %s', kind => {
+    expect(() => validateArtifact(kind as ArtifactKind, {})).toThrow('Invalid artifact: unknown artifact kind');
+  });
+
   it.each(kinds)('validates the frozen %s fixture through raw ingress and Ajv', kind => {
     const bytes = fixtureBytes(kind);
     const parsed = parseArtifactBytes(bytes, kind);
