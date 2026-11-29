@@ -105,8 +105,18 @@ is observe-only; nothing is ever resent; reconciliation needs no signature.
 - **Kamino** (FloFi-encoded V2 instructions from the official IDL): `[CU limit, CU price, ATA CreateIdempotent | wSOL wrap (create,
   transfer, SyncNative), init_user_metadata?, init_obligation(tag 0,id 0)?, init_obligation_farms_for_reserve?, refresh_reserve × (obligation
   reserves except action) , refresh_reserve(action), refresh_obligation, <deposit|borrow|repay|withdraw>_v2, CloseAccount(wSOL)?]` with the
-  market lookup table (contents read from chain). Withdraw takes cToken units (`ceil(liquidity × rate)`); `u64::MAX` = full repay /
-  withdraw-all. Obligations with an elevation group, a referrer, or fixed-term/hidden reserves are refused (`KAMINO_LEND_OBLIGATION_UNSUPPORTED`).
+  market lookup table (contents read from chain). Withdraw takes cToken units (`ceil(liquidity × rate)`); `u64::MAX` = withdraw-all.
+  **Deviation (reviewed):** a FULL repay passes the owner's ceiling, not `u64::MAX`: KLend `calculate_repay` settles `min(amount, debt)`, so the
+  whole debt is repaid and never more than the reviewed ceiling is taken (`KAMINO_LEND_REPAY_CEILING_BELOW_DEBT` when the refreshed debt
+  exceeds it). Supply takes `ceil(floor(amount·m/T)·T/m)` (amount or amount − 1); the reconciler accepts exactly that one-unit rounding,
+  never above the ceiling. Obligations with an elevation group, a referrer, or fixed-term/hidden reserves are shown read-only and never
+  managed. `DEFAULT` binds the owner's single vanilla Main Market obligation (ids 0..3, plus any other tag-0 obligation getProgramAccounts
+  lists); several ⇒ `KAMINO_LEND_POSITION_AMBIGUOUS`.
+- **KLend restricted programs (verified 2026-11-29, `programs/klend/src/utils/consts.rs` on Kamino-Finance/klend master):**
+  `RESTRICTED_PROGRAMS = [jupr81YtYssSyPt8jbnGuiWon5f6x9TcDEFxYe3Bdzi]` (Jupiter Lend Vaults) is checked by `repay_obligation_liquidity_v2`.
+  Lighthouse (Phantom's wallet guard) is not restricted, so a guarded repay lands; Kamino and Jupiter Lend vault instructions never share a
+  transaction (one transaction per operation, and the reconciler refuses the other protocol's programs). KLend also refuses an
+  advance-nonce instruction unless the market disables the nonce block; FloFi uses a recent blockhash only.
 - **Jupiter Lend Earn** (FloFi-encoded): `deposit(assets)` / `withdraw(amount)` / `redeem(shares)` (full exit = redeem of the exact share
   balance), 17/18 fixed accounts of deterministic PDAs, plus FloFi's own ATA/wSOL instructions.
 - **Jupiter Lend Vaults**: the official Jupiter Lend API `POST /lend/v1/borrow/operate-instructions` (existing `api.jup.ag` provider and
@@ -115,6 +125,10 @@ is observe-only; nothing is ever resent; reconciliation needs no signature.
   re-derived (vault config/state, position, position mint, position token account, reserves, rate models, vault supply/borrow positions,
   liquidity vault ATAs), oracle = VaultConfig.oracle, ALT = VaultMetadata.lookup_table, placeholder optionals = program id, then FloFi adds
   compute budget, ATAs and wSOL wrap/unwrap and simulates; the economic effect is proven by owner deltas and the position post-state.
+  `deposit`/`payback` round up by one base unit at the exchange price (`docs/borrow/cpi.md` §1): an EXACT vault supply or repay commits
+  `maximumSpend = amount + 1` and the reconciler accepts `amount` or `amount + 1`. An INIT-tick position (supply-only, or fully repaid)
+  uses tick id 0 as the official SDK does. Vault position discovery requires `getProgramAccounts` (Position by mint); the server RPC
+  allows exactly that filter shape; when the RPC refuses it, Earn positions are still shown and vault discovery is reported unavailable.
 
 ## 6. Risk policy (no fabricated health factor)
 
