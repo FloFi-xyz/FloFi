@@ -48,11 +48,11 @@ describe('workflow-run advance: transient failures inside the settlement window'
 
 /**
  * KAN-31 (FIX-01): production on 2026-11-28 re-ran four waiting workflow jobs 295–458 times each (deliveries), every 15–60 s for days: an
- * Ethereum batch whose reads failed (DELEGATION_RPC_UNAVAILABLE, 20 s), a bridge delivery not readable (BRIDGE_AWAITING_DELIVERY, 15 s), an owner
+ * batch whose chain reads failed (DELEGATION_RPC_UNAVAILABLE, 20 s), a bridge delivery not readable (BRIDGE_AWAITING_DELIVERY, 15 s), an owner
  * step waiting for its signature (code null, 60 s) and a group waiting for the owner (OWNER_SIGNS_GROUP, 5 min). They stay observed, less often.
  */
 describe('KAN-31: waits of a run that stopped changing are paced, never dropped', () => {
-  const now = new Date('2026-11-28T23:00:00Z'), quiet = new Date('2026-11-26T21:14:46Z'), expires = new Date('2026-12-02T14:07:43Z');
+  const now = new Date('2026-06-15T12:00:00Z'), quiet = new Date('2026-06-13T08:00:00Z'), expires = new Date('2026-06-19T08:00:00Z');
   const facts = (lastProgressAt: Date | null, open = true, expiresAt: Date | null = expires) => ({ lastProgressAt, expiresAt, open });
   it('backs the four production waits off to ten minutes once nothing changed for an hour', () => {
     for (const retryMs of [20_000, 15_000, 60_000, 5 * 60_000]) expect(stalledRetryMs(retryMs, facts(quiet), now)).toBe(STALLED_RETRY_MS);

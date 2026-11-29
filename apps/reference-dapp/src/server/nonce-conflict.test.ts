@@ -252,7 +252,7 @@ describe('pacing of a stable conflict (case 14)', () => {
     const unreadable = { classification: 'INSUFFICIENT_CHAIN_EVIDENCE' as const, retryable: true, proofComplete: false, step: 'APPROVAL' };
     const never = { firstObservedAt: first, classification: 'INSUFFICIENT_CHAIN_EVIDENCE' as const };
     // Production 2026-11-28: one approval conflict re-checked 1,366 times with the same unreadable evidence, across re-armed work items.
-    expect(nonceConflictPacing(unreadable, { ...never, stableObservations: 1366 }, new Date('2026-11-28T22:50:00Z')))
+    expect(nonceConflictPacing(unreadable, { ...never, stableObservations: 1366 }, new Date('2026-11-28T00:00:00Z')))
       .toEqual({ delayMs: null, escalate: true, reason: STABLE_ESCALATION_CODE });
     // Not before 4 unchanged checks, and not within a week of the first investigation (a day-long RPC outage never stops a fresh conflict).
     expect(nonceConflictPacing(unreadable, { ...never, stableObservations: 3 }, new Date('2026-11-20T00:00:00Z')).escalate).toBe(false);

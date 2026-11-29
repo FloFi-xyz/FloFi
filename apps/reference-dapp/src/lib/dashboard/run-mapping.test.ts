@@ -158,7 +158,7 @@ describe('single-card attempts (workflow runs) in History', () => {
     // Whether a wallet request was sent is not knowable from the summary: never "not submitted", never "declined".
     ['CANCELLED', { errorCode: 'OWNER_CANCELLED' }, { status: 'Canceled', message: 'This run was cancelled. FloFi sends nothing more for it.', attention: [] }],
     ['FAILED', { errorCode: 'SUBMISSION_REVERTED' }, { status: 'Needs attention', message: unknown, attention: ['Review the incomplete action'] }],
-    // KAN-31: an unsigned single card stopped at its run's expiry (production: two Nov 25 transfers waiting for their signature until Dec 2).
+    // KAN-31: an unsigned single card stopped at its run's expiry (production: transfers that waited for their signature until expiry).
     ['FAILED', { errorCode: 'WORKFLOW_RUN_EXPIRED' }, { status: 'Expired', message: 'This request expired without executing.', attention: [] }],
     // ...but not when the history read could not prove its step was blocked unsigned (an older row): it needs its owner.
     ['FAILED', { errorCode: 'WORKFLOW_RUN_EXPIRED', attentionRequired: true }, { status: 'Needs attention', message: unknown, attention: ['Review the incomplete action'] }],
