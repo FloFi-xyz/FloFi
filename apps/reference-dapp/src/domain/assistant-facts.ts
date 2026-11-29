@@ -41,6 +41,8 @@ function feeParts(workflow: Workflow, context: ReviewContext): Part[] {
       case 'UNIVERSAL_BRIDGE': parts.push({ action: 'bridge', nodes: [node(step)], recipient: d.input.recipient || null, symbols: [d.inputSymbol ?? d.input.inputAsset] }); break;
       case 'AAVE': parts.push({ action: d.operation.toLowerCase(), nodes: [node(step)], symbols: [d.input.asset] }); break;
       case 'AAVE_WITHDRAW': parts.push({ action: 'withdraw', nodes: [node(step)], symbols: [d.input.asset] }); break;
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend step is the same lending action (Supply FEEABLE; the others not).
+      case 'SOLANA_LENDING': parts.push({ action: d.input.action, nodes: [node(step)], symbols: [d.details.asset.symbol] }); break;
       case 'TRANSFER': parts.push({ action: 'transfer', nodes: [node(step)], symbols: [d.input.asset] }); break;
       // A Batch Payment spends its total, the sum its legs pay (the policy charges once on that principal).
       case 'BATCH_PAYMENT': parts.push({ action: 'transfer', nodes: [node(step)], symbols: [d.input.asset] }); break;

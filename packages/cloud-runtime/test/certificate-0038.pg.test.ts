@@ -64,8 +64,10 @@ const insert = (db: Database, runId: string, status: string, lines: string) => d
 
 describe('certificate 0038_platform_fee_authorizations', () => {
   it('pins 0038 in the base-28 certificate; the v28 build serves schema 38 only through it', async () => {
-    expect(CERTIFICATE.migrations.map(m => [m.version, m.name]).at(-1)).toEqual([38, 'platform_fee_authorizations']);
-    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#30-certificate-0038_platform_fee_authorizations');
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (intentional): the same certificate was extended with 0039 (its assessment anchor moved to §31, which
+    // keeps §30); 0038 keeps its exact identity and position (certificate-0039.pg.test.ts).
+    expect(CERTIFICATE.migrations.map(m => [m.version, m.name])[9]).toEqual([38, 'platform_fee_authorizations']);
+    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#31-certificate-0039_lending_history_purge');
     const { t, chain, m38 } = await schema37();
     const before = await catalog(t.db);
     expect(await migrate(t.db, [...chain, m38])).toEqual([38]);

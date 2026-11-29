@@ -50,7 +50,8 @@ describe('capabilities, assets, context and validation', () => {
     expect(arbitrum).toMatchObject({ category: 'CAPABILITY', outcome: 'OK', output: { ok: true, scope: 'PUBLIC_MAINNET', networks: [{ network: 'arbitrum-one', availability: 'PUBLIC', universalBridge: true }] } });
     expect((await runCopilotTool('get_capabilities', '{"network":"base-sepolia","action":null}', ctx())).outcome).toBe('TEST_NETWORK_NOT_AVAILABLE');
     const all = await runCopilotTool('get_capabilities', '{"network":null,"action":"supply"}', ctx());
-    expect((all.output.networks as { network: string; actions: unknown[] }[]).filter(item => item.actions.length).map(item => item.network)).toEqual(['base', 'arbitrum-one', 'ethereum']);
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana supplies through Kamino Lend and Jupiter Lend (intended change: Aave V3 stays on the three EVM mainnets).
+    expect((all.output.networks as { network: string; actions: unknown[] }[]).filter(item => item.actions.length).map(item => item.network)).toEqual(['base', 'arbitrum-one', 'ethereum', 'solana']);
     expect(JSON.stringify(all.output)).not.toMatch(ADDRESS);
   });
   it('resolve_asset gives identity without addresses, ambiguity, or a currency with its stablecoins', async () => {

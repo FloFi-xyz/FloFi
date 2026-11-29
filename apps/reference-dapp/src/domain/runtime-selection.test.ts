@@ -7,6 +7,7 @@ import { initialWorkflow, type Workflow } from './initial-workflow';
 import { recoveredRunAttaches, selectOwnerRuntime, type HeldRun, type OwnerRuntimeKind, type OwnerRuntimeSignals } from './runtime-selection';
 import { SEQUENCE_RUNTIMES, stepProjection } from './workflow-sequence';
 import { canvasWorkflowOfStrategy } from '../editor/workflow-strategy';
+import { createSolanaLendingWorkflowNode } from './solana-lending-authoring';
 
 const none: HeldRun = { recovered: false, workflow: null };
 const quiet = (baseReferenceServed = false, recoveryShell = true): OwnerRuntimeSignals => ({ recoveryShell, solanaTransfer: none, transfer: none, lending: none,
@@ -43,14 +44,16 @@ describe('BUILD-FLOFI-UNIVERSAL-E2E-001 owner-wallet runtime selection', () => {
     const kinds = Object.fromEntries(composed.map(({ id, workflow }) => [id, selectOwnerRuntime(workflow, quiet(true)).kind]));
     for (const [id, kind] of Object.entries(kinds)) {
       const action = STRATEGY_EXAMPLES.find(example => example.id === id)!.strategy.action;
-      const expected = { swap: id.includes('solana') ? 'solana-swap' : 'public', transfer: id.includes('solana') ? 'solana-transfer' : 'transfer',
+      const expected = ({ swap: id.includes('solana') ? 'solana-swap' : 'public', transfer: id.includes('solana') ? 'solana-transfer' : 'transfer',
         // P0 catalog reliability: the Solana ⇄ EVM directions are Universal Router rows, and (BUILD-FLOFI-POST-257-HOTFIX-001) so are the EVM bridges
         // with their own destination asset; every other bridge example is a certified Router route.
         bridge: id.includes('solana') || id.endsWith('-native-to-stable') ? 'universal' : 'router',
-        supply: 'supply', borrow: 'supply', repay: 'supply', withdraw: 'supply', add_liquidity: id.includes('solana') ? 'solana-pool' : 'uniswap-pool',
+        // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Kamino Lend / Jupiter Lend examples are served by their own runtime; Aave keeps the supply runtime.
+        ...Object.fromEntries((['supply', 'borrow', 'repay', 'withdraw'] as const).map(lending => [lending, id.includes('-solana-') ? 'solana-lending' : 'supply'])),
+        add_liquidity: id.includes('solana') ? 'solana-pool' : 'uniswap-pool',
         lending_composition: 'lending',
         // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: no browser runtime executes a Batch Payment card: only the whole-workflow run does (atomically).
-        batch_payment: null }[action];
+        batch_payment: null } as Readonly<Record<string, string | null>>)[action];
       expect([id, kind]).toEqual([id, expected]);
     }
   });
@@ -124,5 +127,38 @@ describe('KAN-20: a Solana Batch Payment step of a mixed workflow has no per-ste
     expect(SEQUENCE_RUNTIMES).toContain(bridgeKind);
     // A lone Solana batch card is the same: no per-card runtime (only the whole-workflow run executes it, atomically).
     expect(selectOwnerRuntime(workflowOf('batch-payment-solana'), quiet(true)).kind).toBeNull();
+  });
+});
+
+describe('BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana lending has its own runtime; Aave V3 keeps the supply runtime', () => {
+  const lendingWorkflow = (protocol: 'kamino-lend' | 'jupiter-lend', action: 'supply' | 'borrow' | 'repay' | 'withdraw', marketId: string): Workflow => ({ ...initialWorkflow(), revision: 1,
+    nodes: [createSolanaLendingWorkflowNode('node-002', { protocol, action, marketId, amount: action === 'withdraw' || action === 'supply' ? '1' : '10' })] } as Workflow);
+  const cases = [['kamino-lend', 'supply', 'kamino-main-sol'], ['kamino-lend', 'borrow', 'kamino-main-usdc'], ['kamino-lend', 'repay', 'kamino-main-usdc'],
+    ['kamino-lend', 'withdraw', 'kamino-main-sol'], ['jupiter-lend', 'supply', 'jupiter-lend-earn-usdc'], ['jupiter-lend', 'borrow', 'jupiter-lend-vault-1'],
+    ['jupiter-lend', 'repay', 'jupiter-lend-vault-2'], ['jupiter-lend', 'withdraw', 'jupiter-lend-vault-1']] as const;
+  it.each(cases)('%s %s (%s) is served by the solana-lending runtime, never the Aave EVM supply runtime', (protocol, action, market) => {
+    const runtime = selectOwnerRuntime(lendingWorkflow(protocol, action, market), quiet());
+    expect(runtime).toMatchObject({ kind: 'solana-lending', solanaLendingPath: true, supplyPath: false, borrowPath: false, repayPath: false, withdrawPath: false });
+    expect(SEQUENCE_RUNTIMES).toContain(runtime.kind);
+  });
+  it('every Aave example keeps its exact paths (supply runtime, no Solana lending path)', () => {
+    // The Kamino Lend / Jupiter Lend examples (`*-solana-*`) are the Solana lending runtime's (above); every other lending example is Aave's.
+    const aave = composed.map(example => example.id).filter(id => /^(supply|borrow|repay|withdraw)-/.test(id) && !id.includes('-solana-'));
+    expect(aave.length).toBeGreaterThanOrEqual(4);
+    for (const id of aave) {
+      const runtime = selectOwnerRuntime(workflowOf(id), quiet());
+      expect([id, runtime.kind, runtime.solanaLendingPath]).toEqual([id, 'supply', false]);
+      const action = workflowOf(id).nodes.find(n => !n.actionType.startsWith('mock-'))!.actionType;
+      expect(runtime[`${action}Path` as 'supplyPath']).toBe(true);
+    }
+  });
+  it('a recovered Solana lending run attaches only to the untouched draft or its own workflow', () => {
+    const own = lendingWorkflow('kamino-lend', 'supply', 'kamino-main-usdc');
+    const held = { ...quiet(), solanaLending: { recovered: true, workflow: own } };
+    expect(selectOwnerRuntime(initialWorkflow(), held).kind).toBe('solana-lending');
+    expect(selectOwnerRuntime(own, held).kind).toBe('solana-lending');
+    expect(selectOwnerRuntime(workflowOf('swap-base-sepolia'), held).kind).toBe('public');
+    // A recovered Aave run never claims a Solana lending workflow.
+    expect(selectOwnerRuntime(own, recovering('supply', workflowOf(composed.find(example => /^supply-/.test(example.id))!.id))).kind).toBe('solana-lending');
   });
 });

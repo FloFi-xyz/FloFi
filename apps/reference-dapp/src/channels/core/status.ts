@@ -12,7 +12,8 @@ import { composeWorkflowBound } from '../../engine/strategy-engine';
 import { batchPaymentViews, type HandoffRecord } from '../../platform/index.ts';
 import type { channelApprovalProgress } from './approval.ts';
 import type { ChannelLanguage } from './config.ts';
-import { channelCopy, runLandedKind, shorten, type RunFacts } from './copy.ts';
+import { channelCopy, runLandedKind, shorten, type RunFacts, type RunLine } from './copy.ts';
+import { solanaLendingMarketOption } from '../../domain/solana-lending-authoring';
 import type { ChannelReply } from './types.ts';
 
 type Progress = NonNullable<Awaited<ReturnType<typeof channelApprovalProgress>>>['progress'];
@@ -174,6 +175,17 @@ const OWNER_DECIDES_BATCH: Readonly<Record<ChannelLanguage, string>> = {
 /** The non-secret continuation link of a multi-step approval: only the run owner's proven wallet can open it. */
 export const continuationUrl = (origin: string, approvalId: string) => `${origin}/approve#${approvalId}`;
 
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the asset a Kamino Lend / Jupiter Lend repay approval repays (its stored strategy's registry market), so a
+ * reconciled run says whether debt is still owed in it; null for any other approval.
+ */
+function repaidAsset(handoff: HandoffRecord): RunLine['repaid'] {
+  const spec = handoff.strategy as { readonly action?: unknown; readonly network?: unknown; readonly market?: unknown } | null;
+  if (!spec || spec.action !== 'repay' || spec.network !== 'solana' || typeof spec.market !== 'string') return null;
+  const option = solanaLendingMarketOption(spec.market, 'repay');
+  return option ? { symbol: option.asset.symbol, decimals: option.asset.decimals } : null;
+}
+const runLine = <R extends RunLine>(handoff: HandoffRecord, run: R): R => { const repaid = repaidAsset(handoff); return repaid ? { ...run, repaid } : run; };
 /** The reply to STATUS for this conversation's most recent proposal. */
 export function statusReplies(language: ChannelLanguage, found: { readonly handoff: HandoffRecord; readonly progress: Progress } | null): ChannelReply[] {
   const m = channelCopy(language);
@@ -196,10 +208,10 @@ export function statusReplies(language: ChannelLanguage, found: { readonly hando
   if (progress.status === 'APPLIED') {
     if (!progress.runsVisible) lines.push(m.notShared);
     // BUILD-FLOFI-E2E-RELIABILITY-001: a failed run read is never "no record" — the runs read so far are listed, then the unknown remainder.
-    else if (progress.runsComplete === false) lines.push(...progress.runs.map(m.run), m.runsUnknown);
+    else if (progress.runsComplete === false) lines.push(...progress.runs.map(run => m.run(runLine(found.handoff, run))), m.runsUnknown);
     // Older runs of the wallet were not examined: no run found among the recent ones is never "no record".
     else if (!progress.runs.length) lines.push(progress.runsTruncated ? m.runsOlder : m.noRuns);
-    else lines.push(...progress.runs.map(m.run));
+    else lines.push(...progress.runs.map(run => m.run(runLine(found.handoff, run))));
   }
   return [text(lines.join('\n'))];
 }
@@ -232,8 +244,8 @@ export function plannedNotifications(language: ChannelLanguage, handoff: Handoff
     // A landed label keys its own notice by what it means (not sent, pending, failed, unresolved, …), so a later outcome under the same summary
     // status (e.g. Uniswap falling back to AUTHORIZED after a reverted mint) is still sent once, and never shadowed by an earlier notice.
     const landed = runLandedKind(run);
-    if (!run.terminal) due.push({ key: `notify:${handoff.handoffId}:run:${id}:state:${run.status.toLowerCase()}${landed ? `:landed:${landed}` : ''}`, text: shorten(m.run(run)) });
-    else due.push({ key: `notify:${handoff.handoffId}:run:${id}:${run.reconciled ? 'reconciled' : 'ended'}`, text: shorten(m.run(run)) });
+    if (!run.terminal) due.push({ key: `notify:${handoff.handoffId}:run:${id}:state:${run.status.toLowerCase()}${landed ? `:landed:${landed}` : ''}`, text: shorten(m.run(runLine(handoff, run))) });
+    else due.push({ key: `notify:${handoff.handoffId}:run:${id}:${run.reconciled ? 'reconciled' : 'ended'}`, text: shorten(m.run(runLine(handoff, run))) });
   }
   // An incomplete run read never ends the follow-up (an unread run may still be in flight).
   return { due, done: progress.runsComplete !== false && runs.length > 0 && runs.every(r => r.terminal) };

@@ -88,8 +88,12 @@ describe('the lending card selects any registered reserve of its market', () => 
     expect(cryptoSelectionOf(forged)).toBeNull();
   });
   it('the three mainnet markets list different reserve sets, each identified by its own chain and address', () => {
-    const markets = cryptoNetworks('supply', 'mainnet').map(profile => profile.network);
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (intentional change): Solana lending (Kamino Lend, Jupiter Lend) follows the three Aave markets; its
+    // catalog is the protocol's own markets (solana-lending-cards.test.ts), never an Aave reserve list.
+    const markets = cryptoNetworks('supply', 'mainnet').filter(profile => profile.chain.startsWith('eip155:')).map(profile => profile.network);
     expect(markets).toEqual(['Base', 'Arbitrum One', 'Ethereum']);
+    expect(cryptoNetworks('supply', 'mainnet').filter(profile => !profile.chain.startsWith('eip155:')).map(profile => [profile.network, profile.protocol]))
+      .toEqual([['Solana', 'kamino-lend'], ['Solana', 'jupiter-lend']]);
     const wethAddresses = markets.map(network => reserve(network, 'WETH').asset);
     expect(new Set(wethAddresses).size).toBe(3);
     for (const network of markets) {

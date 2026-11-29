@@ -75,6 +75,12 @@ export * from './erc4626-deposit.js';
 // BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001: owner account classification (standard, EIP-7702 delegated, contract).
 export * from './account-code.js';
 export * from './solana-transfer.js';
+export * from './solana-lending.js';
+export * from './kamino-lend.js';
+export * from './jupiter-lend.js';
+export * from './solana-lending-dispatch.js';
+export * from './kamino-lend-mock.js';
+export * from './jupiter-lend-mock.js';
 export * from './solana-transfer-mock.js';
 // KAN-20: Batch Payment on Solana mainnet-beta, one atomic owner-signed transaction of transfer legs.
 export * from './solana-batch-payment.js';

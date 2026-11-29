@@ -34,13 +34,14 @@ function resolveFile(file: string, specifier: string): string | null {
   }
   return null;
 }
-/** Every module reachable from `entry` through relative imports, and every package specifier on the way. */
-function closure(entry: string) {
+/** Every module reachable from `entry` through relative imports, and every package specifier on the way (`stops`: modules not traversed further). */
+function closure(entry: string, stops: ReadonlySet<string> = new Set()) {
   const files = new Set<string>(), packages = new Set<string>(), queue = [entry];
   while (queue.length) {
     const file = queue.pop()!;
     if (files.has(file)) continue;
     files.add(file);
+    if (stops.has(rel(file))) continue;
     for (const [, specifier] of importsOf(file)) {
       if (!specifier.startsWith('.')) { packages.add(specifier); continue; }
       const next = resolveFile(file, specifier);
@@ -48,6 +49,23 @@ function closure(entry: string) {
     }
   }
   return { files: [...files].map(rel), packages: [...packages] };
+}
+
+/** Like `closure`, through runtime imports only (`import type` / `export type` statements are erased and never load a module). */
+function runtimeClosure(entry: string, stops: ReadonlySet<string> = new Set()): string[] {
+  const files = new Set<string>(), queue = [entry];
+  while (queue.length) {
+    const file = queue.pop()!;
+    if (files.has(file)) continue;
+    files.add(file);
+    if (stops.has(rel(file))) continue;
+    for (const [statement, specifier] of importsOf(file)) {
+      if (!specifier.startsWith('.') || /^(?:import|export)\s+type\b/.test(statement)) continue;
+      const next = resolveFile(file, specifier);
+      if (next && /\.(?:ts|tsx)$/.test(next)) queue.push(next);
+    }
+  }
+  return [...files].map(rel);
 }
 
 const CORE = sourcesIn(join(here, 'core')), WHATSAPP = sourcesIn(join(here, 'whatsapp')), TELEGRAM = sourcesIn(join(here, 'telegram'));
@@ -106,9 +124,31 @@ describe('BUILD-CHANNELS-001 channel boundaries', () => {
     // Channel code reaches no execution service: only the copilot boundary, the runtime host, the deployment facts, (BUILD-WORKFLOW-
     // VISUAL-PRESENTATION-001) FloFi's shared workflow renderer, (BUILD-BASE-001) the read-only authoring catalogs and (BUILD-ADMIN-001)
     // the Copilot's runtime model-settings lookup, which the wiring passes to the interpreter (a read of `admin_settings_versions`; no flow).
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: plus the ONE shared read-only lending read module (`server/solana-lending-reads.ts`, reached only from the
+    // Telegram wiring `channels/lending.ts`): the deterministic Kamino Lend / Jupiter Lend market comparison (a chat reads no owner's positions), read
+    // through each protocol's own flow `markets` / `positions` methods (checked below). It never simulates, signs or sends.
     const servers = [...channelFiles].flatMap(file => importsOf(join(app, file)).map(([, s]) => s.startsWith('.') ? target(join(app, file), s) : s)).filter(t => t.startsWith('src/server/'));
     expect([...new Set(servers)].sort()).toEqual(['src/server/authoring-catalogs.ts', 'src/server/channel-copilot-toolkit.ts', 'src/server/copilot-metrics-store.ts', 'src/server/copilot-providers.ts', 'src/server/copilot-runtime.ts', 'src/server/copilot-service.ts',
-      'src/server/deployment.ts', 'src/server/platform-state-host.ts', 'src/server/workflow-visual-image.ts']);
+      'src/server/deployment.ts', 'src/server/platform-state-host.ts', 'src/server/solana-lending-reads.ts', 'src/server/workflow-visual-image.ts']);
+    // That read module is imported by the Telegram wiring only, and asks its flows for nothing but the read-only `markets` and `positions` methods.
+    expect([...channelFiles].filter(file => importsOf(join(app, file)).some(([, s]) => s.startsWith('.') && target(join(app, file), s) === 'src/server/solana-lending-reads.ts')))
+      .toEqual(['src/channels/lending.ts']);
+    const lendingReads = code(join(app, 'src/server/solana-lending-reads.ts'));
+    expect([...lendingReads.matchAll(/cloudFlow<[^>]*>\([^,]+,\s*'([a-z]+)'/g)].map(m => m[1]).sort()).toEqual(['markets', 'positions']);
+    expect(lendingReads).not.toMatch(/sendTransaction|eth_sendTransaction|signTransaction|signMessage|privateKey|createWalletClient|callFlow\(|\.(?:simulate|review|begin|submit|observe)\(/);
+    // Transitively, that read module reaches the deployment facts and the read transport only — never the execution coordinator
+    // (`solana-lending-service.ts`), the executor, the reconciler, native signing, a server action or the backend. Its cloud path is the flow
+    // client (`flow-runtime.ts`, restricted above to `markets` / `positions`), not traversed further.
+    const lendingClosure = closure(join(app, 'src/server/solana-lending-reads.ts'), new Set(['src/server/flow-runtime.ts']));
+    expect(lendingClosure.files).toContain('src/server/solana-lending-deployment.ts');
+    expect(lendingClosure.files.filter(f => /^backend\/|^src\/app\/|^src\/mcp\/|solana-lending-service|solana-transaction-claim|native-signing|wallet-session|session-principal|handoff|approval/.test(f))).toEqual([]);
+    expect(lendingClosure.packages.filter(p => /reference-executor|reference-reconciler|cloud-runtime/.test(p))).toEqual([]);
+    // ...and from EVERY channel entry, transitively through runtime imports, the lending execution path (the coordinator, its transaction claims,
+    // the lending server action, the client lending store) is reached only through the MCP runtime's flow registry (`backend/flows.ts`, which every
+    // flow's service — Solana transfer included — is registered in; channels use it for capability facts and the existing reviewed handoff, never
+    // a lending method call) — never through any other module (security review: the read module is not the only way in).
+    for (const entry of entries) expect(runtimeClosure(join(app, entry), new Set(['src/server/flow-runtime.ts', 'backend/flows.ts']))
+      .filter(f => /solana-lending-service|solana-transaction-claim|app\/solana-lending-action|state\/solana-lending-store/.test(f)), entry).toEqual([]);
     // Authenticated turn wiring can discover real routes without gaining a flow client, wallet principal or transaction path.
     const discovery = closure(join(app, 'src/server/channel-copilot-toolkit.ts')).files;
     expect(discovery.filter(f => /^backend\/|^src\/app\/|flow-runtime|cloud-api|wallet-session|session-principal/.test(f))).toEqual([]);

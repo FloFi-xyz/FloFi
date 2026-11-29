@@ -2,7 +2,8 @@
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { createLogger, type Database } from '@defi-workflow-engine/cloud-runtime';
 import { CROSSCHAIN_ROUTER_BASE_SEPOLIA_ARBITRUM_SEPOLIA as TESTNET } from '@defi-workflow-engine/action-registry';
-import { createMockedSolanaDevnetOrca, createMockedSolanaWallet } from '@defi-workflow-engine/reference-compiler';
+import { createMockedJupiterLendChain, createMockedKaminoChain, createMockedSolanaDevnetOrca, createMockedSolanaWallet } from '@defi-workflow-engine/reference-compiler';
+import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { createBackend } from '../../backend/app.ts';
 import type { FlowName, Rpc } from '../../backend/flows.ts';
 import { createRouterHarness, ROUTER_OWNER } from '../../e2e/router-harness.ts';
@@ -12,6 +13,7 @@ import { composeStrategy } from '../engine/strategy-engine';
 import { credential, gatewayEnv, session } from './gateway.test-harness';
 import { embeddedMcpRuntime, type McpRuntime } from './runtime';
 import { assertSafeOutput, previewPlan, projectSimulation } from './simulation';
+import { previewDisplay } from './financial-display';
 
 const quiet = createLogger({ service: 'test', sink: () => undefined });
 const SEND = ['eth_sendTransaction', 'eth_sendRawTransaction', 'sendTransaction'];
@@ -36,7 +38,7 @@ function secretsOf(raw: unknown): string[] {
   const out: string[] = [];
   const walk = (value: unknown, key = '') => {
     if (typeof value === 'string') {
-      if (/^(data|unsignedTransaction|message|commitment)$/.test(key) && value.length >= 10 || key === 'id' && /^(xroute|supply|unilp|orca|jupiter|lending|pub)-/.test(value)) out.push(value);
+      if (/^(data|unsignedTransaction|message|commitment)$/.test(key) && value.length >= 10 || key === 'id' && /^(xroute|supply|unilp|orca|jupiter|lending|pub|kamino|jlend)-/.test(value)) out.push(value);
       return;
     }
     if (Array.isArray(value)) { value.forEach(v => walk(v, key)); return; }
@@ -125,6 +127,38 @@ describe('BUILD-MCP-001 simulate_strategy: the flows\' own simulation as a read-
     expect((await simulate(client, strategy, ROUTER_OWNER)).output).toEqual({ ok: false, code: 'SIMULATION_SUBJECT_INVALID' });
   });
 
+  it.each([
+    ['kamino-lending', 'kamino', 'GRYLOO_KAMINO_LENDING_HARNESS', /^kamino-[a-f0-9]{32}$/],
+    ['jupiter-lend', 'jupiter-lend', 'GRYLOO_JUPITER_LEND_HARNESS', /^jlend-[a-f0-9]{32}$/],
+  ] as const)('BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: %s supply preview on its MOCKED chain: protocol-native facts only, nothing sendable, nothing sent', async (flow, protocol, gate, runId) => {
+    const wallet = createMockedSolanaWallet(), methods: string[] = [], USDC = SOLANA_MAINNET_TOKENS.USDC.mint;
+    const chain = flow === 'kamino-lending' ? createMockedKaminoChain() : createMockedJupiterLendChain({ nowSeconds: Math.floor(Date.now() / 1000) });
+    chain.fundWallet(wallet.owner, 5_000_000_000n);
+    chain.fundToken(wallet.owner, USDC, 100_000_000n);
+    const { backend, client } = previewRuntime({ [gate]: 'MOCKED_LOOPBACK_ONLY' }, { rpc: { [flow]: recording(chain.rpc as Rpc, methods) } });
+    const strategy = { action: 'supply', network: 'solana', protocol, asset: 'USDC', amount: '5', ...flow === 'jupiter-lend' ? { market: 'jupiter-lend-earn-usdc' } : {} };
+    const result = await simulate(client, strategy, wallet.owner);
+    expect(result.isError, result.text).toBe(false);
+    expect(result.output).toMatchObject({ ok: true, flow, kind: 'SOLANA_LENDING', provenance: 'MOCKED', preview: true, persisted: false, authorizable: false,
+      evidenceLevel: 'MOCKED_SIMULATION_PREVIEW', facts: { operation: 'supply', maximumSpend: '5000000', asset: { symbol: 'USDC' } } });
+    // The amounts as FloFi presents them (the most the wallet spends), MOCKED first.
+    const label = flow === 'kamino-lending' ? 'Kamino Lend' : 'Jupiter Lend';
+    expect(result.output.display).toEqual({ EN: ['Simulated with test data, not a live quote.', `Protocol: ${label}`, 'Spends at most: 5 USDC'],
+      PT: ['Simulado com dados de teste, não é uma cotação real.', `Protocolo: ${label}`, 'Gasta no máximo: 5 USDC'] });
+    expect(methods.filter(m => SEND.includes(m))).toEqual([]);
+    expect(chain.state.sent).toHaveLength(0);
+    // No executable material reaches the host: no message, unsigned transaction, commitment, lookup tables, blockhash, provider endpoint or run id.
+    expect(result.text).not.toMatch(/"(messageHash|unsignedTransaction|commitment|lookupTables|blockhash|message|endpoint)"/);
+    const composed = composeStrategy(strategy);
+    if (!composed.ok) throw new Error(composed.code);
+    const raw = await backend.previewFlow(flow, [composed.workflow, wallet.owner]);
+    if (!raw.ok) throw new Error(raw.code);
+    const record = raw.value as { id: string; review: { messageHash: string; blockhash: string; unsignedTransaction: string; commitment: string } };
+    expect(record.id).toMatch(runId);
+    for (const value of [record.id, record.review.messageHash, record.review.blockhash, record.review.unsignedTransaction, record.review.commitment, ...secretsOf(raw.value)])
+      expect(result.text).not.toContain(value);
+  });
+
   it('refuses what MCP cannot preview, stale hashes and non-cloud runtimes, without reaching any flow', async () => {
     const { client } = previewRuntime({}, {});
     // BUILD-BASE-001 (intentional change): a Base swap previews on its own flow, which this deployment has not enabled (was the fork-only refusal).
@@ -181,6 +215,16 @@ describe('BUILD-MCP-001 preview planning and the output guard', () => {
     expect(view).toMatchObject({ kind: 'SWAP_QUOTE', facts: { chainId: 'eip155:84532', amountIn: '1000000', minimumOut: '398000000000000' } });
     expect(JSON.stringify(view)).not.toMatch(/pub-|ababab|manifestHash/);
     expect(() => projectSimulation('robinhood-transfer' as FlowName, {})).toThrow('MCP_SIMULATION_PROJECTION_FAILED');
+  });
+
+  it('presents a Solana lending preview: supply/repay spend at most the ceiling (rounded up), borrow/withdraw the simulated amount and minimum (rounded down)', () => {
+    const facts = (operation: string, extra: Record<string, unknown>) => ({ operation, providerLabel: 'Jupiter Lend', asset: { symbol: 'USDC', decimals: 6 }, ...extra });
+    expect(previewDisplay('SOLANA_LENDING', facts('repay', { maximumSpend: '50100001' }))).toEqual({ EN: ['Protocol: Jupiter Lend', 'Spends at most: 50.1001 USDC'],
+      PT: ['Protocolo: Jupiter Lend', 'Gasta no máximo: 50,1001 USDC'] });
+    expect(previewDisplay('SOLANA_LENDING', facts('withdraw', { simulatedAmount: '1512345', minimumReceive: '1500000' }), 'MOCKED')!.EN)
+      .toEqual(['Simulated with test data, not a live quote.', 'Protocol: Jupiter Lend', 'You receive (simulated): 1.51234 USDC', 'Minimum received: 1.5 USDC']);
+    expect(previewDisplay('SOLANA_LENDING', facts('borrow', { simulatedAmount: '10' }))).toBeNull();
+    expect(previewDisplay('SOLANA_LENDING', { ...facts('supply', { maximumSpend: '1' }), providerLabel: 'Jupiter' })).toBeNull();
   });
 
   it('fails any output carrying executable material or secrets', () => {

@@ -50,6 +50,33 @@ describe.each(['EN', 'PT'] as const)('truthful channel lifecycle (%s)', language
     expect(channelCopy(language).loaded).not.toMatch(/Nothing is signed yet|Nada foi assinado ainda/);
   });
 
+  it('BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a reconciled Kamino Lend / Jupiter Lend repay says "repaid in full" only for FULLY_REPAID', () => {
+    const repay = { ...handoff, strategy: { version: 1, action: 'repay', network: 'solana', protocol: 'kamino', market: 'kamino-main-usdc', asset: 'USDC', amount: '50.1', mode: 'FULL' } } as HandoffRecord;
+    const reconciled = { ...run, flow: 'kamino-lending', status: 'RECONCILED', reconciled: true, terminal: true, evidenceEnvironment: 'MOCKED', evidenceOutcome: 'RECONCILED',
+      receiptUrl: 'https://flofi.test/app/dashboard/runs/kamino_test' };
+    const said = (fields: Record<string, unknown>) => {
+      const facts = { ...progress, runs: [{ ...reconciled, ...fields }] } as unknown as typeof progress;
+      const status = statusReplies(language, { handoff: repay, progress: facts })[0]!.text, notice = plannedNotifications(language, repay, facts).due.at(-1)!.text;
+      expect(notice).toBe(status.split('\n').slice(1).join('\n'));
+      return status;
+    };
+    const residual = said({ repayOutcome: 'RESIDUAL_DEBT', residualDebt: '1250000' });
+    expect(residual).toContain(language === 'EN' ? 'Not fully repaid: 1.25 USDC still owed.' : 'Não foi pago integralmente: ainda há 1.25 USDC devidos.');
+    expect(residual).not.toMatch(/Repaid in full|Pago integralmente/);
+    // The receipt line stays last.
+    expect(residual.split('\n').at(-1)).toMatch(/^(?:Receipt|Recibo): https:\/\/flofi\.test\//);
+    for (const outcome of ['NOT_CONFIRMED', null]) {
+      const unconfirmed = said({ repayOutcome: outcome, residualDebt: null });
+      expect(unconfirmed).toContain(language === 'EN' ? 'Repayment confirmed; remaining debt not yet confirmed.' : 'Pagamento confirmado; a dívida restante ainda não foi confirmada.');
+      expect(unconfirmed).not.toMatch(/Repaid in full|Pago integralmente/);
+    }
+    expect(said({ repayOutcome: 'FULLY_REPAID', residualDebt: null })).toContain(language === 'EN' ? 'Repaid in full.' : 'Pago integralmente.');
+    // Any other approval (a supply, an EVM run) has no repay line.
+    const supply = { ...handoff, strategy: { version: 1, action: 'supply', network: 'solana', protocol: 'kamino', market: 'kamino-main-usdc', asset: 'USDC', amount: '5' } } as HandoffRecord;
+    expect(statusReplies(language, { handoff: supply, progress: { ...progress, runs: [reconciled] } as unknown as typeof progress })[0]!.text)
+      .not.toMatch(/repaid|Pagamento|Pago/i);
+  });
+
   it('BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (§9.2): a bridge delivery found on the destination says it waits for network finality, never completed', () => {
     const observed: RunLine = { ...run, status: 'DESTINATION_OBSERVED', landed: 'Bridge deposit confirmed onchain' };
     const text = channelCopy(language).run(observed);

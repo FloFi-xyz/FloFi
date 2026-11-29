@@ -36,12 +36,14 @@ import { solanaTransferAsset } from '@defi-workflow-engine/action-registry';
 import { ROBINHOOD_LIQUIDITY_DEFAULT_FEE, ROBINHOOD_LIQUIDITY_DEFAULT_SLIPPAGE } from '../domain/robinhood-liquidity-authoring';
 import { createSolanaLiquidityNode, SOLANA_LIQUIDITY_DEFAULT_SLIPPAGE } from '../domain/solana-liquidity-authoring';
 import { createAuthoredBorrow, createAuthoredRepay, createAuthoredSupply, createAuthoredWithdraw, lendingProfileFor } from '../domain/supply-authoring';
+import { solanaLendingMarketFor, solanaLendingMarketOption, solanaLendingMarketOptions, type SolanaLendingProtocolId } from '../domain/solana-lending-authoring';
+import { DEFAULT_SLIPPAGE } from '../domain/slippage-policy';
 import { createSwapNode, type Direction } from '../domain/swap-authoring';
 import { DEFAULT_SLIPPAGE_BPS, defaultSlippageWithin, formatSlippage } from '../domain/slippage-policy';
 import { createUniswapLiquidityNode, uniswapLiquidityProfileFor, type UniswapLiquidityNetwork } from '../domain/uniswap-liquidity-authoring';
 import { workflowSteps, type WorkflowStep } from '../domain/workflow-steps';
 import { isStrategyInput, isStrategySpec, isStrategyWorkflow, MAX_WORKFLOW_STEPS, strategyInputIssues, strategySpecIssues, NETWORK_IDS, type NetworkId, type SchemaIssue, type StrategyInput,
-  type StrategySpec } from './strategy-spec';
+  type SolanaLendingStrategyProtocol, type StrategySpec } from './strategy-spec';
 import { canonicalBindings, validateBindings, type WorkflowBinding, type WorkflowBindingInput } from './workflow-bindings';
 
 /** The DApp's initial ReviewContext (`app/page.tsx`): Base mainnet assets from the reference registry. */
@@ -116,6 +118,39 @@ export function defaultSlippageBps(spec: StrategySpec): number | null {
     default: return null;
   }
 }
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a strategy's lending protocol (`kamino` / `jupiter-lend`) and the authoring module's protocol id, both ways.
+ * The strategy spelling is the published contract (BUILD naming table); the node's protocol is `kamino-lend` / `jupiter-lend`.
+ */
+export const SOLANA_LENDING_PROTOCOL_OF: Readonly<Record<SolanaLendingStrategyProtocol, SolanaLendingProtocolId>> = Object.freeze({ kamino: 'kamino-lend', 'jupiter-lend': 'jupiter-lend' });
+export const SOLANA_LENDING_STRATEGY_PROTOCOL_OF: Readonly<Record<SolanaLendingProtocolId, SolanaLendingStrategyProtocol>> = Object.freeze({ 'kamino-lend': 'kamino', 'jupiter-lend': 'jupiter-lend' });
+type LendingSpec = Extract<StrategySpec, { action: 'supply' | 'borrow' | 'repay' | 'withdraw' }>;
+export type SolanaLendingSpec = Extract<LendingSpec, { network: 'solana' }>;
+export const isSolanaLendingSpec = (spec: StrategySpec): spec is SolanaLendingSpec =>
+  (spec.action === 'supply' || spec.action === 'borrow' || spec.action === 'repay' || spec.action === 'withdraw') && spec.network === 'solana';
+/**
+ * The canonical Solana lending strategy: the registry market made explicit (resolved through the shared authoring module when only the asset was
+ * named), the amount mode and the position. A market the protocol does not have for this asset and action, or an asset several of its markets take,
+ * is refused with a closed code — never resolved to the nearest market.
+ */
+function normalizeSolanaLending(spec: SolanaLendingSpec, notes: string[]): SolanaLendingSpec {
+  const protocol = SOLANA_LENDING_PROTOCOL_OF[spec.protocol], wanted = spec as SolanaLendingSpec & { market?: string; mode?: 'EXACT' | 'FULL'; position?: string };
+  const option = wanted.market !== undefined ? solanaLendingMarketOption(wanted.market, spec.action) : solanaLendingMarketFor(protocol, spec.action, spec.asset);
+  if (!option) throw new Error(wanted.market !== undefined ? 'SOLANA_LENDING_MARKET_UNSUPPORTED'
+    : solanaLendingMarketOptions(protocol, spec.action).some(o => o.asset.symbol === spec.asset) ? 'SOLANA_LENDING_MARKET_REQUIRED' : 'SOLANA_LENDING_ASSET_UNSUPPORTED');
+  if (option.protocol !== protocol) throw new Error('SOLANA_LENDING_MARKET_PROTOCOL_MISMATCH');
+  if (option.asset.symbol !== spec.asset) throw new Error('SOLANA_LENDING_MARKET_ASSET_MISMATCH');
+  const mode = wanted.mode ?? 'EXACT', position = wanted.position ?? 'DEFAULT';
+  if (position !== 'DEFAULT' && option.product === 'JUPITER_EARN') throw new Error('SOLANA_LENDING_POSITION_UNSUPPORTED');
+  if (wanted.market === undefined) notes.push(`Market ${option.label} (${option.marketId}): the only ${option.providerLabel} market for ${spec.action} of ${spec.asset}.`);
+  if (position === 'DEFAULT' && option.product !== 'JUPITER_EARN') notes.push('Position: the signing wallet\'s single position in this market, bound at Review.');
+  if (mode === 'FULL') notes.push(spec.action === 'repay'
+    ? `Repay all: ${spec.amount} ${spec.asset} is the most the wallet spends; whether any debt is left is reported after the transaction lands.`
+    : `Withdraw all: ${spec.amount} ${spec.asset} is the expected amount; the protocol withdraws the whole position, only when it has no debt.`);
+  if (option.product === 'JUPITER_EARN' && spec.action === 'supply') notes.push('A Jupiter Lend Earn deposit earns yield and is never collateral for a loan.');
+  return { version: 1, action: spec.action, network: 'solana', protocol: spec.protocol, market: option.marketId, asset: spec.asset, amount: spec.amount,
+    ...spec.action === 'repay' || spec.action === 'withdraw' ? { mode } : {}, position } as SolanaLendingSpec;
+}
 /** Primary network of a spec (the bridge's source). */
 export const strategyNetwork = (spec: StrategySpec): NetworkId => spec.action === 'bridge' ? spec.sourceNetwork : spec.network;
 
@@ -165,9 +200,13 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
     }
     // BUILD AAVE-V3-EXPANSION-001: a lending asset is canonical as its Aave market's reserve label (exact identity, independent of whether the
     // network's token catalog is loaded); anything that is not a reserve keeps the catalog resolution and its refusals.
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend / Jupiter Lend on Solana are decided before (and never reach) the Aave reserve reading.
     case 'supply': case 'borrow': case 'repay':
+      if (spec.network === 'solana') return { notes, strategy: normalizeSolanaLending(spec, notes) };
       return { notes, strategy: { version: 1, action: spec.action, network: spec.network, asset: reserveSymbol(spec.network, spec.asset), amount: spec.amount, beneficiary: lower(spec.beneficiary) } };
-    case 'withdraw': return { notes, strategy: { version: 1, action: 'withdraw', network: spec.network, asset: reserveSymbol(spec.network, spec.asset), amount: spec.amount } };
+    case 'withdraw':
+      if (spec.network === 'solana') return { notes, strategy: normalizeSolanaLending(spec, notes) };
+      return { notes, strategy: { version: 1, action: 'withdraw', network: spec.network, asset: reserveSymbol(spec.network, spec.asset), amount: spec.amount } };
     case 'add_liquidity': {
       // BUILD-RH-002: a catalog-network position (Robinhood Chain, BUILD-BASE-001 Base) names its fee tier (default 0.3%); other networks have one pool each.
       const catalog = catalogNetworkName(spec.network) !== null;
@@ -245,6 +284,16 @@ const base = { source: 'CHAT', baseRevision: 0 } as const;
  */
 function build(spec: StrategySpec, context: ReviewContext): Built {
   const slippage = 'slippageBps' in spec ? String(spec.slippageBps) : '';
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Canvas card's own command (its protocol and registry market selection), so the chat, the Copilot,
+  // MCP, the channels and the Developer API author byte-identical IR (the normalized spec always names its market). Never an Aave command.
+  if (isSolanaLendingSpec(spec)) {
+    const s = spec as SolanaLendingSpec & { market?: string; mode?: 'EXACT' | 'FULL'; position?: string };
+    const market = s.market ?? refuse('SOLANA_LENDING_MARKET_REQUIRED');
+    const input: CryptoActionInput = { selection: { action: spec.action, network: 'Solana', from: spec.asset, protocol: SOLANA_LENDING_PROTOCOL_OF[spec.protocol], market },
+      amount: spec.amount, slippage: DEFAULT_SLIPPAGE, ...s.mode === 'FULL' ? { amountMode: 'FULL' as const } : {},
+      ...s.position !== undefined && s.position !== 'DEFAULT' ? { position: s.position } : {} };
+    return { command: { ...base, type: 'ADD_CRYPTO_ACTION', input }, check: () => createCryptoActionNode('node-preview', input) };
+  }
   switch (spec.action) {
     case 'bridge': {
       if (isUniversalBridgeSpec(spec)) {
@@ -542,7 +591,8 @@ export function reviewComposition(composed: Composition): StrategyReview {
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: every recipient of a Batch Payment is named, exactly like one transfer's.
   if (s.action === 'batch_payment') for (const line of s.recipients) findings.push({ level: 'WARNING', code: 'EXPLICIT_RECIPIENT', source: 'STRATEGY', nodeId: null,
     message: `${line.amount} ${s.asset} is delivered to ${line.recipient}, not necessarily the signing wallet. Confirm this address belongs to the intended recipient.` });
-  if ((s.action === 'supply' || s.action === 'borrow' || s.action === 'repay') && s.beneficiary) {
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend strategy has no beneficiary (the signing wallet owns the position).
+  if ((s.action === 'supply' || s.action === 'borrow' || s.action === 'repay') && s.network !== 'solana' && s.beneficiary) {
     // BUILD AAVE-V3-EXPANSION-001: Borrow and Repay always act for the signer, and every expansion reserve (and the Ethereum/Arbitrum USDC
     // profiles) credits only the signer: say so instead of "the signer may differ", so an approval is not claimed by another wallet in vain.
     let ownerOnly = s.action !== 'supply';

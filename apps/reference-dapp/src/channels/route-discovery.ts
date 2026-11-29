@@ -38,5 +38,7 @@ export function channelRouteToolkit(env: Env, ports: Ports = {}): CopilotToolkit
   if (mode === 'live') return channelCopilotToolkit(env, ports);
   const code = mode === 'off' ? 'UNIVERSAL_ROUTER_NOT_ENABLED' : 'ROUTE_DISCOVERY_UNAVAILABLE';
   const discover: NonNullable<CopilotToolPorts['discover']> = async () => ({ ok: false, code });
-  return copilotToolkitOf(scopeOfEnv(env), { discover, prepareCatalogs: ports.prepareCatalogs ?? authoringCatalogPreparer(env) });
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the lending comparison does not depend on the universal router's mode.
+  return copilotToolkitOf(scopeOfEnv(env), { discover, prepareCatalogs: ports.prepareCatalogs ?? authoringCatalogPreparer(env),
+    ...ports.lendingMarkets ? { lendingMarkets: ports.lendingMarkets } : {} });
 }

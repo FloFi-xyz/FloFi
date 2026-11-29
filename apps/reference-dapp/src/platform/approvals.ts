@@ -28,6 +28,7 @@ import type { McpRuntime as EngineRuntime } from '../mcp/runtime.ts';
 import { developerReturnTarget, mintApprovalSecret, type ApprovalLinkScheme } from './approval-links.ts';
 import { REQUESTER_REF, type ApprovalRequesterKind, type HandoffRecord, type HandoffStore, type RequesterScope, type WalletRef } from './handoff-store.ts';
 import { refuse } from './refusal.ts';
+import { lendingRepayFacts, SOLANA_LENDING_FLOWS, type LendingRepayFacts } from './executions.ts';
 import type { WorkflowRunClaim } from './workflow-run-approvals.ts';
 import type { WorkflowRunStore } from '../workflow-runs/pg-store.ts';
 import { runView, type RunView } from '../workflow-runs/service.ts';
@@ -302,6 +303,11 @@ export type ClaimedProposal = { readonly view: ApprovalView & { readonly workflo
 export type RunProgress = { readonly executionId: string; readonly flow: string; readonly status: string; readonly reconciled: boolean; readonly terminal: boolean;
   readonly errorCode: string | null; readonly evidenceEnvironment: string | null; readonly evidenceOutcome: string | null; readonly evidenceBundleHash: string | null;
   readonly updatedAt: string; readonly receiptUrl?: string | null;
+  /**
+   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: present on a Solana lending run only, from its reconciled evidence (`lendingRepayFacts`): "repaid in full"
+   * only for FULLY_REPAID; RESIDUAL_DEBT names the debt still owed; NOT_CONFIRMED / null never mean fully repaid.
+   */
+  readonly repayOutcome?: LendingRepayFacts['repayOutcome']; readonly residualDebt?: string | null;
   /** BUILD-FLOFI-UNIVERSAL-CHANNELS-001: present (true) only while FloFi still observes the run: a final-looking status can still change. */
   readonly observing?: true;
   /**
@@ -352,9 +358,11 @@ export async function sharedRunsRead(h: HandoffRecord, runtime: EngineRuntime, h
     if (!record.ok) { complete = false; continue; }
     if (!reviewedWorkflows(record.value).some(w => { try { return semanticWorkflowHash(w as Workflow) === h.workflowHash; } catch { return false; } })) continue;
     let evidence: { environment: string; outcome: string; bundleHash: string } | null = null;
+    let repay: LendingRepayFacts | null = SOLANA_LENDING_FLOWS.has(run.value.flow) ? { repayOutcome: null, residualDebt: null } : null;
     if (run.value.hasEvidence) {
       const e = await runtime.evidence(flow, runId, owner);
       if (e.ok && e.value) evidence = { environment: e.value.environment, outcome: e.value.outcome, bundleHash: e.value.bundleHash };
+      if (repay && e.ok && e.value) repay = lendingRepayFacts(e.value.content);
       // A run with evidence whose evidence could not be read is not "unreconciled": its outcome is unknown, and the read is incomplete.
       else if (!e.ok) complete = false;
     }
@@ -369,7 +377,7 @@ export async function sharedRunsRead(h: HandoffRecord, runtime: EngineRuntime, h
       terminal: !run.value.needsObservation && (reconciled || run.value.errorCode !== null),
       // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: FloFi still observes this run (its outcome can change); present only when true.
       ...run.value.needsObservation === true ? { observing: true as const } : {}, evidenceEnvironment: evidence?.environment ?? null,
-      evidenceOutcome: evidence?.outcome ?? null, evidenceBundleHash: evidence?.bundleHash ?? null, updatedAt: run.value.updatedAt });
+      evidenceOutcome: evidence?.outcome ?? null, evidenceBundleHash: evidence?.bundleHash ?? null, updatedAt: run.value.updatedAt, ...repay ?? {} });
   }
   const known = new Set(h.runIds), fresh = out.map(r => r.executionId).filter(id => !known.has(id));
   if (fresh.length) await handoffs.bindRuns(h.handoffId, fresh);

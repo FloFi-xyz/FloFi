@@ -20,6 +20,7 @@ import { uniswapPositionReviewAuthorizable, uniswapReviewAuthorizable } from '..
 import { useOptionalUniswapPosition } from './uniswap-position-store';
 import { useRobinhoodTransfer } from './robinhood-transfer-store';
 import { useSolanaTransfer } from './solana-transfer-store';
+import { useOptionalSolanaLending } from './solana-lending-store';
 import { useAcross } from './across-store';
 import { useBuild009Wallet } from './build009-wallet-store';
 import { useExecutionEnvironment } from './capability-store';
@@ -65,7 +66,7 @@ export function useReviewAuthorization(kind: SimulationSource['kind'], operation
   const modeA = useModeA(), modeB = useModeB(), composition = useComposition(), liquidity = useLiquidity();
   const supply = useSupply(), lending = useLending(), router = useRouter(), universal = useUniversalRouter(), publicSwap = usePublicTestnet();
   const jupiter = useJupiter(), solanaPool = useSolanaLiquidity(), uniswapPool = useUniswapLiquidity(), transfer = useRobinhoodTransfer(), across = useAcross();
-  const sharedWallet = useBuild009Wallet(), solanaComposition = useSolanaComposition(), solanaTransfer = useSolanaTransfer();
+  const sharedWallet = useBuild009Wallet(), solanaComposition = useSolanaComposition(), solanaTransfer = useSolanaTransfer(), solanaLending = useOptionalSolanaLending();
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: a staged (or attached) Uniswap position-management run is served by the position store.
   const uniswapPosition = useOptionalUniswapPosition();
   const { restorationEpoch } = useWorkflow();
@@ -117,6 +118,15 @@ export function useReviewAuthorization(kind: SimulationSource['kind'], operation
       const r = solanaTransfer.record, q = r?.review; if (!r || !q) break;
       attach(q.commitment, q.manifest, q.policy, r.authorization === q.commitment, solanaTransfer.review, !solanaTransfer.busy && !solanaTransfer.retired && !r.attempt && r.verdict === 'PENDING', q);
       if (q.asset.mint) authorization.tokens.push({ address: q.asset.mint, chain: q.chain, symbol: q.asset.symbol === 'SPL token' ? `${q.asset.mint.slice(0, 4)}…${q.asset.mint.slice(-4)}` : q.asset.symbol, decimals: q.asset.decimals });
+      break;
+    }
+    case 'solana-lending': {
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the exact Kamino Lend / Jupiter Lend Review (its manifest binds the owner, the cluster and the
+      // spend limit); approvable only before any attempt exists. Solana lending asks no token approval.
+      const r = solanaLending?.record, q = r?.review; if (!solanaLending || !r || !q) break;
+      attach(q.commitment, q.manifest, q.policy, r.authorization === q.commitment, solanaLending.review,
+        !solanaLending.busy && !solanaLending.retired && !r.attempt && r.verdict === 'PENDING', q);
+      authorization.tokens.push({ address: q.asset.mint, chain: q.chain, symbol: q.asset.symbol, decimals: q.asset.decimals });
       break;
     }
     case 'solana-pool': {

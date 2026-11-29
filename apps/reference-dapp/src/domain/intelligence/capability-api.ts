@@ -16,7 +16,7 @@
  */
 import { AAVE_V3_AMOUNT_POLICY } from '@defi-workflow-engine/action-registry';
 import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
-import { AUTHORING_CAPABILITIES, type AuthoringCapability, lendingOffers } from '../authoring-capabilities';
+import { AUTHORING_CAPABILITIES, type AuthoringCapability, lendingOffers, solanaLendingOffers } from '../authoring-capabilities';
 import { declaredNetworkSymbols, officialCatalogLoaded } from '../asset-catalogs';
 import { agentRolloutAllows, pendingAgentCapability } from '../agent-rollout';
 import { NETWORKS, networkIdentity, type NetworkIdentity } from '../network-registry';
@@ -41,6 +41,11 @@ export type ActionCapability = {
   /** Bridges: the destinations of certified Cross-chain Router routes from this network, with the route's source token. */
   readonly routes: readonly { readonly destination: string; readonly asset: string }[];
   readonly requiredParameters: readonly string[]; readonly eligibility: CapabilityEligibility; readonly limitations: readonly string[];
+  /**
+   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana lending only — each protocol the person may choose (strategy `protocol`), with the assets and the
+   * pinned registry markets it offers for this action. Absent everywhere else (Aave is implied by its network).
+   */
+  readonly protocols?: readonly { readonly protocol: string; readonly label: string; readonly assets: readonly string[]; readonly markets: readonly string[] }[];
 };
 export type NetworkCapabilityProfile = {
   readonly version: typeof CAPABILITY_API_VERSION; readonly key: string; readonly name: string; readonly environment: 'MAINNET' | 'TESTNET';
@@ -60,18 +65,33 @@ function rows(scope: NetworkScope): readonly CodeCapability[] {
 const familyOf = (network: NetworkIdentity): 'EVM' | 'SOLANA' => network.chain.startsWith('solana:') ? 'SOLANA' : 'EVM';
 const universalKeys = (): readonly string[] => Object.keys(UNIVERSAL_NETWORKS);
 const inScope = (scope: NetworkScope) => (network: NetworkIdentity | null) => !network || networkAllowed(network.key, scope);
+// A Solana lending row names its protocol: it needs that protocol's own rollout (never the either-protocol fallback of a network-level question).
 const scopedCapabilities = (scope: NetworkScope): readonly AuthoringCapability[] => AUTHORING_CAPABILITIES.filter(capability =>
-  inScope(scope)(capability.network) && inScope(scope)(capability.destination) && agentRolloutAllows(capability.action, capability.network.key));
+  inScope(scope)(capability.network) && inScope(scope)(capability.destination) &&
+  agentRolloutAllows(capability.action, capability.network.key, undefined, capability.protocol ?? undefined));
 
 function eligibility(scope: NetworkScope, action: StrategyAction, network: string): CapabilityEligibility {
-  const row = rows(scope).find(item => item.action === action && item.network === network);
-  return { author: true, simulate: Boolean(row?.supportedByCode.SIMULATE), review: Boolean(row?.supportedByCode.REVIEW),
-    execute: Boolean(row?.ownerWalletExecutionImplemented), demonstratedEvidence: row?.demonstratedEvidence ?? 'NONE_DEMONSTRATED', deployment: 'DECIDED_BY_RUNTIME_AT_REVIEW' };
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: two protocols share an action on Solana: a dimension holds only when every one of its rows holds it.
+  const matching = rows(scope).filter(item => item.action === action && item.network === network), row = matching[0];
+  const all = (pick: (item: CodeCapability) => boolean) => matching.length > 0 && matching.every(pick);
+  const evidence = matching.length > 1 && new Set(matching.map(item => item.demonstratedEvidence)).size > 1 ? null : row?.demonstratedEvidence ?? null;
+  return { author: true, simulate: all(item => Boolean(item.supportedByCode.SIMULATE)), review: all(item => Boolean(item.supportedByCode.REVIEW)),
+    execute: all(item => item.ownerWalletExecutionImplemented), demonstratedEvidence: evidence ?? 'NONE_DEMONSTRATED', deployment: 'DECIDED_BY_RUNTIME_AT_REVIEW' };
+}
+const solanaLending = (network: NetworkIdentity, action: StrategyAction) => network.chain.startsWith('solana:') &&
+  (action === 'supply' || action === 'borrow' || action === 'repay' || action === 'withdraw');
+/** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: each Solana lending protocol of an action (bounded: two protocols, at most eight markets). */
+function protocolsOf(network: NetworkIdentity, action: 'supply' | 'borrow' | 'repay' | 'withdraw'): NonNullable<ActionCapability['protocols']> {
+  const offers = solanaLendingOffers(action).filter(offer => offer.network === network), byProtocol = new Map<string, typeof offers[number][]>();
+  for (const offer of offers) byProtocol.set(offer.protocol, [...byProtocol.get(offer.protocol) ?? [], offer]);
+  return [...byProtocol].map(([protocol, list]) => ({ protocol, label: list[0]!.providerLabel, assets: [...new Set(list.map(offer => offer.asset))],
+    markets: list.map(offer => offer.marketId).slice(0, 8) }));
 }
 function assetsOf(scope: NetworkScope, network: NetworkIdentity, action: StrategyAction, capabilities: readonly AuthoringCapability[]): ActionAssets {
   // BUILD AAVE-V3-EXPANSION-001: Aave lists every registered reserve of the network's market, not only its canonical example's asset.
   if (action === 'supply' || action === 'borrow' || action === 'repay' || action === 'withdraw')
-    return { kind: 'LISTED', symbols: [...new Set(lendingOffers(action).filter(offer => offer.network === network).map(offer => offer.asset))] };
+    return { kind: 'LISTED', symbols: [...new Set((solanaLending(network, action) ? solanaLendingOffers(action) : lendingOffers(action)).filter(offer => offer.network === network)
+      .map(offer => offer.asset))] };
   // A Universal Router example's asset is an example, not the list of what that route takes: only certified routes bind a listed asset.
   const bound = [...new Set(capabilities.filter(capability => capability.asset !== null && (capability.action !== 'bridge' || capability.certifiedRoute)).map(capability => capability.asset!))];
   if (bound.length && action !== 'transfer') return { kind: 'LISTED', symbols: bound };
@@ -83,8 +103,11 @@ function assetsOf(scope: NetworkScope, network: NetworkIdentity, action: Strateg
 function limitationsOf(network: NetworkIdentity, action: StrategyAction): string[] {
   const out: string[] = [];
   if (network.environment === 'MAINNET') out.push('REAL_FUNDS');
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the partial-only amount rule is Aave V3's; on Solana the person names the protocol (never chosen for
+  // them) and, where the protocol has several markets for the asset, the market.
   const policy = (AAVE_V3_AMOUNT_POLICY as Readonly<Record<string, string>>)[action];
-  if (policy === 'PARTIAL_ONLY') out.push('PARTIAL_AMOUNTS_ONLY');
+  if (policy === 'PARTIAL_ONLY' && !solanaLending(network, action)) out.push('PARTIAL_AMOUNTS_ONLY');
+  if (solanaLending(network, action)) out.push('PROTOCOL_CHOSEN_BY_OWNER', 'MARKET_REQUIRED_WHEN_AMBIGUOUS');
   if (pendingAgentCapability(action, network.key) && !agentRolloutAllows(action, network.key)) out.push('AGENT_ROLLOUT_PENDING_OWNER_APPROVAL');
   if (network.catalog && (action === 'swap' || action === 'add_liquidity' || action === 'transfer')) out.push('ASSET_MUST_BE_IN_OFFICIAL_CATALOG');
   if (action === 'add_liquidity') out.push('NOT_A_SEQUENCE_STEP');
@@ -104,7 +127,8 @@ export function networkCapabilityProfiles(scope: NetworkScope): readonly Network
           // Certified Cross-chain Router routes only (as documented); the Universal Router's reach is `universalBridge` (P0 catalog reliability review).
           routes: action === 'bridge' ? ofAction.filter(capability => capability.destination && capability.certifiedRoute)
             .map(capability => ({ destination: capability.destination!.name, asset: capability.asset ?? '' })) : [],
-          requiredParameters: strategyRequiredFields(action), eligibility: eligibility(scope, action, network.key), limitations: limitationsOf(network, action) };
+          requiredParameters: strategyRequiredFields(action, network.key), eligibility: eligibility(scope, action, network.key), limitations: limitationsOf(network, action),
+          ...solanaLending(network, action) ? { protocols: protocolsOf(network, action as 'supply' | 'borrow' | 'repay' | 'withdraw') } : {} };
       });
       return { version: CAPABILITY_API_VERSION, key: network.key, name: network.name, environment: network.environment, family: familyOf(network),
         realFunds: network.environment === 'MAINNET', availability: network.environment === 'MAINNET' ? 'PUBLIC' : 'ENGINEERING_ONLY',

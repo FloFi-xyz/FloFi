@@ -75,8 +75,11 @@ export function fillField(text: string, field: TemplateField, value: string): { 
 const ACTIONS: Readonly<Record<BuildEntrySuggestion['id'], readonly CryptoAction[]>> = {
   swap: ['swap'], yield: ['supply'], liquidity: ['pool'], collateral: ['supply', 'borrow'], multi: ['swap'],
 };
-/** The public product suggests mainnets only (its test networks are never offered). */
-const mainnet = (action: CryptoAction) => cryptoProfiles(action).filter(profile => classifyWalletEnvironment(profile.chain) === 'mainnet');
+/**
+ * The public product suggests mainnets only (its test networks are never offered). BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Earn-yield and
+ * collateral templates name Aave ("Supply … to Aave on [network]"), so the Solana lending protocols' profiles are not suggested for them.
+ */
+const mainnet = (action: CryptoAction) => cryptoProfiles(action).filter(profile => classifyWalletEnvironment(profile.chain) === 'mainnet' && !profile.protocol);
 /** A catalog network's own ETH is a swap side of its own (native swap or wrap); it is suggested only where the picker itself accepts it. */
 function tokensOf(action: CryptoAction, network: string, profileTokens: readonly string[]): readonly string[] {
   const nativeSwap = action === 'swap' && profileTokens[0] !== undefined && validCryptoSelection({ action, network, from: 'ETH', to: profileTokens[0] });

@@ -75,6 +75,20 @@ if (devnetHarness) process.env.GRYLOO_ORCA_MAINNET_JOURNAL = orcaMainnetJournal;
 const orcaPositionsHarness = process.env.FLOFI_ORCA_POSITIONS_E2E === 'MOCKED_LOOPBACK_ONLY';
 if (process.env.FLOFI_ORCA_POSITIONS_E2E && !orcaPositionsHarness) throw new Error('Orca positions E2E permits only the MOCKED loopback harness');
 if (orcaPositionsHarness && !devnetHarness) throw new Error('Orca positions E2E runs on the MOCKED Solana loopback harness (GRYLOO_SOLANA_DEVNET_E2E=MOCKED_LOOPBACK_ONLY)');
+// BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend and Jupiter Lend on the same loopback harness (8552 `/kamino-rpc`, `/jupiter-lend-rpc` and the
+// Lend API loopback `/jupiter-lend-api`, all served from the compiler's MOCKED chains); each protocol's server runtime has its own journal. Never a
+// public network, the public Lend API or a broadcast; MOCKED evidence only.
+const solanaLendingHarness = process.env.FLOFI_SOLANA_LENDING_E2E === 'MOCKED_LOOPBACK_ONLY';
+if (process.env.FLOFI_SOLANA_LENDING_E2E && !solanaLendingHarness) throw new Error('Solana lending E2E permits only the MOCKED loopback harness');
+if (solanaLendingHarness && !devnetHarness) throw new Error('Solana lending E2E runs on the MOCKED Solana loopback harness (GRYLOO_SOLANA_DEVNET_E2E=MOCKED_LOOPBACK_ONLY)');
+const kaminoLendingJournal = process.env.GRYLOO_KAMINO_LENDING_JOURNAL ?? join(tmpdir(), 'gryloo-kamino-lending-' + Date.now() + '-' + process.pid);
+const jupiterLendJournal = process.env.GRYLOO_JUPITER_LEND_JOURNAL ?? join(tmpdir(), 'gryloo-jupiter-lend-' + Date.now() + '-' + process.pid);
+if (solanaLendingHarness) { process.env.GRYLOO_KAMINO_LENDING_JOURNAL = kaminoLendingJournal; process.env.GRYLOO_JUPITER_LEND_JOURNAL = jupiterLendJournal; }
+// No browser profile reaches public mainnet lending through an inherited environment (the server inherits it): the live flow gates, the owner-execution
+// approvals, a mainnet RPC override and the Jupiter API key are refused here, whichever profile runs.
+for (const key of ['GRYLOO_KAMINO_LENDING', 'GRYLOO_JUPITER_LEND']) if (process.env[key] === 'live') throw new Error(`Browser E2E refuses an inherited ${key}=live`);
+for (const key of ['GRYLOO_KAMINO_OWNER_EXECUTION', 'GRYLOO_JUPITER_LEND_OWNER_EXECUTION', 'GRYLOO_SOLANA_RPC_URL', 'JUPITER_API_KEY'])
+  if (process.env[key]) throw new Error(`Browser E2E refuses an inherited ${key}`);
 
 // RH-DEMO-001: Robinhood Testnet self-transfer browser tests use only the MOCKED loopback chain; never the public network or a broadcast.
 const robinhoodHarness = process.env.GRYLOO_ROBINHOOD_E2E === 'MOCKED_LOOPBACK_ONLY';
@@ -353,6 +367,8 @@ export default defineConfig({
       ...(jupiterHarness ? { GRYLOO_JUPITER_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_JUPITER_JOURNAL: jupiterJournal } : {}),
       ...(devnetHarness ? { GRYLOO_SOLANA_DEVNET_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_SOLANA_DEVNET_JOURNAL: devnetJournal,
         GRYLOO_ORCA_MAINNET_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_ORCA_MAINNET_JOURNAL: orcaMainnetJournal } : {}),
+      ...(solanaLendingHarness ? { GRYLOO_KAMINO_LENDING_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_KAMINO_LENDING_JOURNAL: kaminoLendingJournal,
+        GRYLOO_JUPITER_LEND_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_JUPITER_LEND_JOURNAL: jupiterLendJournal } : {}),
       ...(robinhoodHarness ? { GRYLOO_ROBINHOOD_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_ROBINHOOD_JOURNAL: robinhoodJournal } : {}),
       ...(robinhoodMainnetHarness ? { GRYLOO_ROBINHOOD_MAINNET_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_ROBINHOOD_JOURNAL: robinhoodMainnetJournal } : {}),
       ...(baseMainnetHarness ? { GRYLOO_BASE_MAINNET_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_BASE_JOURNAL: baseMainnetJournal } : {}),

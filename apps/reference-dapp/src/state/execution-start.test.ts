@@ -13,6 +13,8 @@ vi.mock('./router-store', () => ({ useRouter: () => f.stores.router }));
 vi.mock('./public-testnet-store', () => ({ usePublicTestnet: () => f.stores.public }));
 vi.mock('./jupiter-store', () => ({ useJupiter: () => f.stores.jupiter }));
 vi.mock('./solana-transfer-store', () => ({ useSolanaTransfer: () => f.stores.solanaTransfer ?? {} }));
+// BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Solana lending store is not mounted in this harness (idle: no lending run).
+vi.mock('./solana-lending-store', () => ({ useOptionalSolanaLending: () => f.stores.solanaLending ?? null }));
 vi.mock('./solana-liquidity-store', () => ({ useSolanaLiquidity: () => f.stores.solanaPool }));
 vi.mock('./solana-composition-store', () => ({ useSolanaComposition: () => ({ record: null, busy: false, error: null, retired: false, recovered: false, executionEnabled: false, signing: false, owner: null, authorized: false }) }));
 vi.mock('./universal-router-store', () => ({ useUniversalRouter: () => ({ record: null, busy: false, error: null, retired: false, executionEnabled: false, signing: false, review: () => undefined, execute: () => undefined, observe: () => undefined }) })); // BUILD-CROSSCHAIN-UNIVERSAL-001: idle
@@ -25,6 +27,24 @@ beforeEach(() => {
   f.stores = Object.fromEntries(['modeA', 'modeB', 'composition', 'liquidity', 'supply', 'lending', 'router', 'public', 'jupiter', 'solanaTransfer', 'solanaPool', 'uniswapPool', 'transfer'].map(key => [key, { record: null, run: null, prepared: null, status: null, info: null, busy: false, retired: false, execute: vi.fn(), connect: vi.fn(), requests: [], verified: {} }]));
 });
 const wallet = () => reviewFixture().wallet;
+describe('BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending step', () => {
+  it('binds only its own Execute, only under the accepted Review, with nothing attempted, and only where owner execution is enabled', () => {
+    const runtime = { record: { authorization: 'commitment', review: { commitment: 'commitment' }, verdict: 'PENDING', attempt: null }, retired: false, busy: false,
+      executionEnabled: true, execute: vi.fn(), observe: vi.fn() };
+    f.stores.solanaLending = runtime;
+    const result = useExecutionStart('solana-lending', wallet());
+    expect(result).toMatchObject({ ready: true, started: false, prompt: 'Sign the reviewed lending transaction in your wallet.' });
+    expect(result.start).toBe(runtime.execute); expect(result.check).toBe(runtime.observe); expect(runtime.execute).not.toHaveBeenCalled();
+    runtime.record.authorization = 'another'; expect(useExecutionStart('solana-lending', wallet()).ready).toBe(false);
+    runtime.record.authorization = 'commitment'; runtime.executionEnabled = false;
+    expect(useExecutionStart('solana-lending', wallet())).toMatchObject({ ready: false, reason: 'Execution is unavailable on this network.' });
+    runtime.executionEnabled = true; (runtime.record as { attempt: unknown }).attempt = { state: 'PENDING' };
+    expect(useExecutionStart('solana-lending', wallet())).toMatchObject({ ready: false, started: true });
+    // Without the store (a harness that does not mount it) nothing is startable.
+    delete f.stores.solanaLending;
+    expect(useExecutionStart('solana-lending', wallet())).toMatchObject({ ready: false, start: null, check: null });
+  });
+});
 describe('existing initial execution capabilities', () => {
   it.each(['supply', 'transfer', 'solana-swap', 'solana-transfer', 'solana-pool'] as const)('binds %s only to its existing explicit Execute handler', kind => {
     const key = { supply: 'supply', transfer: 'transfer', 'solana-swap': 'jupiter', 'solana-transfer': 'solanaTransfer', 'solana-pool': 'solanaPool' }[kind];

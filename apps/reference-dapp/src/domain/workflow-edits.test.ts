@@ -54,6 +54,30 @@ describe('edit commands for existing steps', () => {
     expect(command(plan)).toMatchObject({ type: 'AUTHOR_LENDING', input: { supply: '10', borrow: '3' } });
     expect(edit(workflow, 'lending-swap', FIXTURE.supply)).toEqual({ ok: false, code: 'STEP_KIND_MISMATCH' });
   });
+  it('a Kamino Lend / Jupiter Lend step stays in its protocol and market unless named, and keeps its FULL mode and explicit position when the edit omits them', () => {
+    const OBLIGATION = 'CtV2foUoy5uJaK5Wybz8Nf1xmC6TgDv93itdja7n9yvH';
+    const workflow = buildWorkflow([`repay all USDC to Kamino Lend market kamino-main-usdc on Solana at most 50.1 position ${OBLIGATION}`]);
+    const nodeId = workflow.nodes.find(node => !node.actionType.startsWith('mock-'))!.nodeId;
+    // The same protocol and market with only a new amount: still FULL (the new ceiling) and still bound to the explicit obligation.
+    const same = command(edit(workflow, nodeId, 'repay 60 USDC to Kamino Lend'));
+    expect(same).toMatchObject({ type: 'SET_CRYPTO_ACTION', nodeId, input: { selection: { protocol: 'kamino-lend', market: 'kamino-main-usdc' }, amount: '60', amountMode: 'FULL',
+      position: OBLIGATION } });
+    expect(applies(workflow, edit(workflow, nodeId, 'repay 60 USDC to Kamino Lend')).nodes.find(node => node.nodeId === nodeId)).toBeDefined();
+    // Another protocol or another market is never taken from a planner's default: refused with a closed code (nothing changes).
+    expect(edit(workflow, nodeId, 'repay all my USDC debt on Jupiter Lend vault SOL/USDC on Solana at most 12.5')).toEqual({ ok: false, code: 'LENDING_TARGET_FIXED' });
+    expect(edit(workflow, nodeId, 'repay 10 USDT to Kamino Lend')).toEqual({ ok: false, code: 'LENDING_TARGET_FIXED' });
+    // Named explicitly: the step moves there and its position (which belongs to the old market) is not carried; its FULL mode is.
+    const moved = command(editCommandFor(workflow, contextFor(workflow), nodeId, typed(workflow, 'repay 12.5 USDC to Jupiter Lend vault SOL/USDC'), { protocol: true, market: true }));
+    expect(moved).toMatchObject({ input: { selection: { protocol: 'jupiter-lend', market: 'jupiter-lend-vault-1' }, amountMode: 'FULL' } });
+    expect((moved as Extract<Command, { type: 'SET_CRYPTO_ACTION' }>).input.position).toBeUndefined();
+    // Another operation is still another kind of step.
+    expect(edit(workflow, nodeId, 'withdraw 2 USDT from Kamino Lend on Solana')).toEqual({ ok: false, code: 'STEP_KIND_MISMATCH' });
+    // An Aave edit command (same actionType) can never replace the Solana lending node.
+    const aave = typed(buildWorkflow([FIXTURE.repay]), FIXTURE.repay) as Extract<Command, { type: 'ADD_REPAY' }>;
+    const replaced = editorReducer({ workflow, error: null }, { ...aave, type: 'SET_REPAY', nodeId, baseRevision: workflow.revision }, contextFor(workflow));
+    expect(replaced).toMatchObject({ error: 'UNKNOWN_SUPPLY_NODE' });
+    expect(replaced.workflow).toBe(workflow);
+  });
   it('refuses templates, legacy steps and unknown nodes', () => {
     const workflow = buildWorkflow([FIXTURE.supply]);
     expect(edit(workflow, 'node-001', FIXTURE.supply)).toEqual({ ok: false, code: 'UNKNOWN_STEP' });

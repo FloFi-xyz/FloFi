@@ -73,6 +73,15 @@ const SENTENCES: Readonly<Record<string, string>> = {
       'borrow-ethereum': 'borrow 1 USDC from Aave on Ethereum beneficiary 0x0000000000000000000000000000000000000001',
       'repay-ethereum': 'repay 1 USDC to Aave on Ethereum beneficiary 0x0000000000000000000000000000000000000001',
       'withdraw-ethereum': 'withdraw 1 USDC from Aave on Ethereum',
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend and Jupiter Lend on Solana, as the chat's exact grammar writes them (no beneficiary).
+      'supply-solana-kamino': 'supply 1 USDC to Kamino Lend on Solana',
+      'borrow-solana-kamino': 'borrow 1 USDC from Kamino Lend on Solana',
+      'repay-solana-kamino': 'repay 1 USDC to Kamino Lend on Solana',
+      'withdraw-solana-kamino': 'withdraw 1 USDC from Kamino Lend on Solana',
+      'supply-solana-jupiter-lend': 'supply 1 USDC to Jupiter Lend Earn on Solana',
+      'borrow-solana-jupiter-lend': 'borrow 1 USDC from Jupiter Lend vault SOL/USDC',
+      'repay-solana-jupiter-lend': 'repay 1 USDC to Jupiter Lend vault SOL/USDC on Solana',
+      'withdraw-solana-jupiter-lend': 'withdraw 1 USDC from Jupiter Lend on Solana',
       'swap-ethereum': 'swap 10 USDC to WETH on Ethereum slippage 50 bps',
       'transfer-ethereum': 'transfer 5 USDC on Ethereum',
       'add-liquidity-ethereum': 'add liquidity 10 USDC and 0.003 WETH on Ethereum fee 0.05% slippage 100 bps',
@@ -164,5 +173,8 @@ describe('BUILD-CHANNELS-001 canonical strategy parity', () => {
     expect(intended('swap-base-sepolia')).toBeNull();
     expect(intended('bridge-base-sepolia-arbitrum-sepolia')).toBeNull();
     expect(intended('withdraw-base-sepolia')).toBeNull();
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the signing Solana wallet owns a Kamino Lend / Jupiter Lend position; it is bound by the Solana wallet
+    // proof at claim, never named as an eip155 wallet.
+    for (const id of ['supply-solana-kamino', 'borrow-solana-jupiter-lend', 'repay-solana-kamino', 'withdraw-solana-jupiter-lend']) expect(intended(id)).toBeNull();
   });
 });

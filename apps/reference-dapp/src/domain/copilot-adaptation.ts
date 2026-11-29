@@ -205,7 +205,7 @@ const named = (text: string, value: LexiconTarget): boolean => {
   if (asset) return ASSET_MENTION(asset).test(text);
   const operation = value.slice('operation:'.length);
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: "retirar liquidez" / "sacar da pool" names a removal from a liquidity position, not an Aave Withdraw.
-  if (operation === 'WITHDRAW' && LIQUIDITY_WORDS.test(text) && !/(?<![\p{L}])aave(?![\p{L}])/iu.test(text)) return false;
+  if (operation === 'WITHDRAW' && LIQUIDITY_WORDS.test(text) && !/(?<![\p{L}])(?:aave|kamino|klend|jupiter\s+lend(?:ing)?|jlend)(?![\p{L}])/iu.test(text)) return false;
   return OPERATION_MENTIONS[operation]?.test(text) ?? false;
 };
 /**

@@ -468,7 +468,7 @@ export const DOCS: Readonly<Record<SiteLanguage, { readonly pages: readonly DocP
            "Solana"
           ],
           [
-           "Trocas na Jupiter, liquidez SOL/USDC na Orca e transferências de SOL/SPL. Fundos reais; nenhuma execução em mainnet foi demonstrada ainda."
+           "Trocas na Jupiter, liquidez SOL/USDC na Orca, transferências de SOL/SPL e lending na Kamino Lend e na Jupiter Lend (fornecer, pegar emprestado, pagar e sacar SOL, USDC e USDT; verificado somente por leitura contra o estado real da mainnet; desligado até que a implantação o ative). Fundos reais; nenhuma execução em mainnet foi demonstrada ainda."
           ]
          ],
          [
@@ -2526,7 +2526,7 @@ export const DOCS: Readonly<Record<SiteLanguage, { readonly pages: readonly DocP
            "Solana"
           ],
           [
-           "Jupiter swaps, Orca SOL/USDC liquidity and SOL/SPL transfers. Real funds; no mainnet execution is demonstrated yet."
+           "Jupiter swaps, Orca SOL/USDC liquidity, SOL/SPL transfers, and Kamino Lend and Jupiter Lend lending (supply, borrow, repay and withdraw SOL, USDC and USDT; verified read-only against live mainnet state; off until the deployment enables it). Real funds; no mainnet execution is demonstrated yet."
           ]
          ],
          [

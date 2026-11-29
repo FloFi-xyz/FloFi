@@ -37,3 +37,4 @@ export * from './lending-composition.js';
 export * from './catalog-swap.js';
 
 export { validateWorkflowDraft } from './workflow-draft.js';
+export * from './solana-lending.js';

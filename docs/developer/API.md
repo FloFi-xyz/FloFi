@@ -85,6 +85,10 @@ Optional filters `network` (a public network ID such as `base`, or `base-sepolia
 `{available: false, reason: "OWNER_WALLET_IN_FLOFI_ONLY"}`, `availability {supportedByCode, enabledByDeployment, enabledByPolicy,
 demonstratedEvidence, mockedHarness}` and `exampleStrategy`. Internal flow names, adapters and editor commands are never exposed.
 
+On `solana`, each lending action (`supply`, `borrow`, `repay`, `withdraw`) has **two rows**, one per lending protocol: Kamino Lend and Jupiter
+Lend. They share `action` and `network`; tell them apart by `exampleStrategy.protocol` (`kamino` or `jupiter-lend`). Each row's facts are that
+protocol's own (its enablement on this deployment can differ). Ethereum, Base and Arbitrum One lending rows are Aave V3 and carry no `protocol`.
+
 Without filters, the list may also carry `publishedIntegrations`: Studio packages that an independent FloFi operator certified on a
 mainnet and published PUBLIC, or PRIVATE to this key's project. Each entry has `projectId` (the publisher's project), `slug`,
 `version`, `revision`, `manifestSha256`, `name`, `kind`, `architecture`, `chainRef` (CAIP-2), an optional `deploymentRef`,
@@ -112,6 +116,23 @@ enabledByDeployment, enabledByPolicy, demonstratedEvidence, mockedHarness}`, `su
   route quote); these are not blockers.
 - Unreferenced strategies are deleted after 90 days.
 
+#### Solana lending strategies (Kamino Lend, Jupiter Lend)
+
+`{ "action": "supply" | "borrow" | "repay" | "withdraw", "network": "solana", "protocol": "kamino" | "jupiter-lend", "asset": "SOL" | "USDC" | "USDT",
+"amount": "<decimal>", "market"?: "<registry market id>", "position"?: "DEFAULT" | "<base58 position>", "mode"?: "EXACT" | "FULL" }` (`mode` on
+`repay` and `withdraw` only). There is no `beneficiary`: the Solana wallet that signs owns the position. Name the protocol the person chose; FloFi
+never picks one. `market` is required when the protocol has several markets for the asset and action (Jupiter Lend SOL supply: `jupiter-lend-earn-sol`,
+`jupiter-lend-vault-1` or `jupiter-lend-vault-2`); the canonical strategy always names it. Solana lending is mainnet only (real funds), so a sandbox
+key cannot create these strategies (`403 MAINNET_DISABLED`, `SANDBOX_TEST_FUNDS_ONLY`).
+
+Refusals (`400 INVALID_STRATEGY`, the code as `reason`): `SOLANA_LENDING_MARKET_REQUIRED` (several markets take this asset: name one),
+`SOLANA_LENDING_MARKET_UNSUPPORTED` (not a registry market for this action), `SOLANA_LENDING_MARKET_PROTOCOL_MISMATCH` (the market belongs to the
+other protocol), `SOLANA_LENDING_MARKET_ASSET_MISMATCH` (the market does not take this asset), `SOLANA_LENDING_ASSET_UNSUPPORTED` (the protocol
+does not take this asset for this action), `SOLANA_LENDING_POSITION_UNSUPPORTED` (a Jupiter Lend Earn deposit has no position to name),
+`SOLANA_LENDING_AMOUNT_INVALID` (not a positive amount) and `SOLANA_LENDING_AMOUNT_PRECISION` (more decimals than the asset has). An explicit
+`position` is checked against the signing wallet and the market at Simulate, not at composition.
+A missing `protocol` or `network` is `STRATEGY_SCHEMA_INVALID` with its `issues`.
+
 ### `POST /strategies/{id}/validate`
 
 Body: `{}` or none. Re-composes the stored strategy with the current engine: `reproducible: true` and fresh `validation`,
@@ -126,6 +147,11 @@ The response carries `kind`, `provenance`, `observedAt`, `expiresAt`, `facts`, `
 constants `preview: true`, `persisted: false`, `authorizable: false`,
 `subjectRole: "SIMULATION_SUBJECT_ONLY_NOT_AN_OWNER_OR_AUTHORIZATION"`. One step at a time: a multi-step strategy is
 `422 CAPABILITY_NOT_SUPPORTED` (`SIMULATE_ONE_STEP_AT_A_TIME`). Never calldata, unsigned transactions or signatures.
+
+A Kamino Lend or Jupiter Lend step reads the position of one Solana wallet, so its preview needs a Solana subject: pass `simulationSubject`
+(a Solana public key) or `simulationSubjects.solana`. Without one, and with no Solana wallet linked to the caller, the preview is
+`400 INVALID_REQUEST` (`SOLANA_WALLET_REQUIRED`); an EVM address there is `SIMULATION_SUBJECT_INVALID`. The subject is only read: the wallet
+that later signs in FloFi owns the position, and FloFi simulates again with it before anything is authorized.
 
 ### `POST /strategies/{id}/simulate-workflow`
 
@@ -229,9 +255,9 @@ secrets.
 
 | HTTP | `code` | Typical `reason` |
 | --- | --- | --- |
-| 400 | `INVALID_REQUEST` | `SCHEMA_INVALID`, `MALFORMED_JSON`, `CONTENT_TYPE_NOT_JSON`, `QUERY_NOT_ALLOWED`, `BODY_NOT_ALLOWED`, `IDEMPOTENCY_KEY_REQUIRED`, `IDEMPOTENCY_KEY_INVALID`, `RETURN_TARGET_INVALID`, `SIMULATION_SUBJECT_INVALID`, `WEBHOOK_URL_*` |
+| 400 | `INVALID_REQUEST` | `SCHEMA_INVALID`, `MALFORMED_JSON`, `CONTENT_TYPE_NOT_JSON`, `QUERY_NOT_ALLOWED`, `BODY_NOT_ALLOWED`, `IDEMPOTENCY_KEY_REQUIRED`, `IDEMPOTENCY_KEY_INVALID`, `RETURN_TARGET_INVALID`, `SIMULATION_SUBJECT_INVALID`, `SOLANA_WALLET_REQUIRED`, `EVM_WALLET_REQUIRED`, `WEBHOOK_URL_*` |
 | 413 | `INVALID_REQUEST` | `REQUEST_TOO_LARGE` |
-| 400 | `INVALID_STRATEGY` | `STRATEGY_SCHEMA_INVALID`, engine refusal codes, `TEST_NETWORK_NOT_AVAILABLE` on a public deployment |
+| 400 | `INVALID_STRATEGY` | `STRATEGY_SCHEMA_INVALID`, engine refusal codes (for example the `SOLANA_LENDING_*` codes above), `TEST_NETWORK_NOT_AVAILABLE` on a public deployment |
 | 401 | `UNAUTHORIZED` | `API_KEY_REQUIRED`, `API_KEY_INVALID` |
 | 403 | `FORBIDDEN` | `BROWSER_ORIGIN_FORBIDDEN`, `INSUFFICIENT_SCOPE`, `LIVE_MODE_DISABLED`, `WEBHOOK_ENDPOINT_LIMIT` |
 | 403 | `MAINNET_DISABLED` | `SANDBOX_TEST_FUNDS_ONLY`, `MAINNET_HANDOFF_DISABLED_BY_POLICY` |
@@ -241,7 +267,7 @@ secrets.
 | 409 | `STRATEGY_STALE` | `STRATEGY_STALE` |
 | 409 | `IDEMPOTENCY_CONFLICT`, `IDEMPOTENCY_IN_PROGRESS` | — |
 | 410 | `APPROVAL_EXPIRED` | `APPROVAL_EXPIRED`, `APPROVAL_REVOKED`, `APPROVAL_STALE`, `APPROVAL_SUPERSEDED` |
-| 422 | `CAPABILITY_NOT_SUPPORTED` | `WORKFLOW_RUNS_NOT_ENABLED`, `DEPENDENT_AMOUNT_SOURCE_NOT_IMPLEMENTED`, `OWNER_EXECUTION_NOT_IMPLEMENTED`, `FLOW_NOT_ENABLED_IN_DEPLOYMENT`, `SIMULATE_ONE_STEP_AT_A_TIME`, `SIMULATION_LOCAL_FORK_ONLY` |
+| 422 | `CAPABILITY_NOT_SUPPORTED` | `WORKFLOW_RUNS_NOT_ENABLED`, `DEPENDENT_AMOUNT_SOURCE_NOT_IMPLEMENTED`, `OWNER_EXECUTION_NOT_IMPLEMENTED`, `FLOW_NOT_ENABLED_IN_DEPLOYMENT`, `SIMULATE_ONE_STEP_AT_A_TIME`, `SIMULATION_LOCAL_FORK_ONLY`, `AGENT_ROLLOUT_NOT_APPROVED` |
 | 422 | `REVIEW_BLOCKED` | `REVIEW_BLOCKED` (blockers in `issues`) |
 | 422 | `SIMULATION_FAILED` | the flow's classified code |
 | 429 | `RATE_LIMITED` | `REQUESTS_PER_MINUTE`, `SIMULATIONS_PER_HOUR`, `APPROVALS_PER_HOUR`, `PENDING_APPROVALS` |

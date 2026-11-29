@@ -89,10 +89,31 @@ const ethUp = (wei: bigint) => `${shortTokenDecimal({ units: wei, decimals: 18 }
 const ACTION_LABEL: ReadonlyMap<string, string> = new Map([['add_liquidity', 'Add liquidity'], ['transfer', 'Transfer']]);
 const SPENDER: ReadonlyMap<string, string> = new Map([['swap', 'Uniswap'], ['bridge', 'Across'], ['supply', 'Aave'], ['repay', 'Aave']]);
 
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend step's line names its own protocol (the Aave lines below are unchanged).
+ * One key per protocol, so no generic pattern can ever match (and re-word) an Aave line.
+ */
+const SOLANA_LENDING_LINES: Readonly<Record<string, Readonly<Record<'supply' | 'borrow' | 'repay' | 'withdraw', readonly [string, string]>>>> = {
+  'Kamino Lend': { supply: ['Supply {0} to Kamino Lend · {1}', 'Supply to Kamino Lend · {0}'], repay: ['Repay {0} to Kamino Lend · {1}', 'Repay to Kamino Lend · {0}'],
+    borrow: ['Borrow {0} from Kamino Lend · {1}', 'Borrow from Kamino Lend · {0}'], withdraw: ['Withdraw {0} from Kamino Lend · {1}', 'Withdraw from Kamino Lend · {0}'] },
+  'Jupiter Lend': { supply: ['Supply {0} to Jupiter Lend · {1}', 'Supply to Jupiter Lend · {0}'], repay: ['Repay {0} to Jupiter Lend · {1}', 'Repay to Jupiter Lend · {0}'],
+    borrow: ['Borrow {0} from Jupiter Lend · {1}', 'Borrow from Jupiter Lend · {0}'], withdraw: ['Withdraw {0} from Jupiter Lend · {1}', 'Withdraw from Jupiter Lend · {0}'] },
+};
+function solanaLendingLine(step: EditorExecutionReview['steps'][number]): ReviewBlockText | null {
+  const lines = step.provider ? SOLANA_LENDING_LINES[step.provider] : undefined;
+  if (!lines || !['supply', 'borrow', 'repay', 'withdraw'].includes(step.action)) return null;
+  const [withAmount, bare] = lines[step.action as 'supply' | 'borrow' | 'repay' | 'withdraw'];
+  // Supply and Repay spend (rounded UP: never understated); Borrow and Withdraw deliver exactly their amount (rounded DOWN).
+  const value = step.action === 'supply' || step.action === 'repay' ? step.spend : step.minimum ?? step.expected;
+  const mode = step.action === 'supply' || step.action === 'repay' ? 'up' : 'down';
+  return value ? text(withAmount, [amount(value, mode), step.network], fullOf([value], mode)) : text(bare, [step.network]);
+}
 /** One plain line per step: verb, amount, asset, network. */
 function stepLine(step: EditorExecutionReview['steps'][number]): ReviewBlockText {
   const spend = step.spend, out = step.minimum ?? step.expected;
   const spent = spend ? amount(spend, 'up') : null, full = fullOf([spend], 'up');
+  const lending = solanaLendingLine(step);
+  if (lending) return lending;
   switch (step.action) {
     case 'swap': return spent && out ? text('Swap {0} → {1} · {2}', [spent, out.symbol, step.network], full)
       : spent ? text('Swap {0} · {1}', [spent, step.network], full) : text('Swap · {0}', [step.network]);

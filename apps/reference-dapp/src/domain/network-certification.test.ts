@@ -47,13 +47,21 @@ function assetChains(value: unknown): string[] {
 describe('the selected environment resolves to the right chains and identities', () => {
   it.each(actions)('%s offers exactly its verified networks per environment, each classified to that environment', action => {
     for (const environment of ['testnet', 'mainnet'] as const) {
-      expect(cryptoNetworks(action, environment).map(p => [p.network, p.chain])).toEqual(MATRIX[action][environment]);
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (intentional change): the Solana lending protocols' profiles are certified by the next test.
+      expect(cryptoNetworks(action, environment).filter(p => !p.protocol).map(p => [p.network, p.chain])).toEqual(MATRIX[action][environment]);
       for (const [, chain] of MATRIX[action][environment]) {
         expect(classifyWalletEnvironment(chain)).toBe(environment);
         expect(networkIdentity(chain)?.environment).toBe(environment === 'mainnet' ? 'MAINNET' : 'TESTNET');
       }
     }
     expect(cryptoNetworks(action, 'unknown')).toEqual([]);
+  });
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Supply / Borrow / Repay / Withdraw on Solana mainnet-beta, one profile per protocol, never on a test network.
+  it.each(['supply', 'borrow', 'repay', 'withdraw'] as const)('%s on Solana offers Kamino Lend and Jupiter Lend on mainnet only', action => {
+    expect(cryptoNetworks(action, 'mainnet').filter(p => p.protocol).map(p => [p.network, p.chain, p.protocol]))
+      .toEqual([['Solana', JUPITER_SOLANA_MAINNET.chain, 'kamino-lend'], ['Solana', JUPITER_SOLANA_MAINNET.chain, 'jupiter-lend']]);
+    expect(cryptoNetworks(action, 'testnet').some(p => p.protocol || p.network.startsWith('Solana'))).toBe(false);
+    expect(classifyWalletEnvironment(JUPITER_SOLANA_MAINNET.chain)).toBe('mainnet');
   });
   it('binds every EVM wallet target to its chain id, and every mainnet catalog runtime to the same chain', () => {
     for (const network of EVM_WALLET_NETWORKS) {

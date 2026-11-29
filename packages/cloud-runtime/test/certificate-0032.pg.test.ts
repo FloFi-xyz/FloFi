@@ -107,8 +107,8 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: certificate for 0032 sin
     // anchor moved to §25, which keeps §24); 0029–0032 keep their exact identities and order (certificate-0033.pg.test.ts).
     expect(CERTIFICATE.migrations.map(m => [m.version, m.name])).toEqual([[29, 'finops_ledger'], [30, 'finops_sync'], [31, 'position_history_purge'],
       [32, 'single_step_runs'], [33, 'workflow_run_purge'], [34, 'developer_project_ownership'], [35, 'studio_integrations'], [36, 'studio_certification'], [37, 'execution_origins_platform_fees'],
-      [38, 'platform_fee_authorizations']]);
-    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#30-certificate-0038_platform_fee_authorizations');
+      [38, 'platform_fee_authorizations'], [39, 'lending_history_purge']]);
+    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#31-certificate-0039_lending_history_purge');
     expect((await fixture(32)).sha256).toBe('1f388788b8e788fcc412585b38569260acea1e1cb24ec2cab3f2208270e5d14c');
     // 0015, which created the constraint, is immutable and unchanged; 0032 is not shipped by this build.
     expect(SHIPPED_MIGRATIONS.find(m => m.version === 15)!.sha256).toBe('5dfefcf7465d874da5880ae5a082f7f47e28ede51adfdef46dbbe3e3f7ba945f');

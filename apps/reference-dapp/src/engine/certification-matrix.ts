@@ -120,7 +120,9 @@ export function certificationMatrix(ledger: Ledger, verification: LiveVerificati
     // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a Batch Payment has no per-card browser runtime; it runs only as one atomic user-funded group of the
     // shared workflow run (the Editor's whole-workflow Review and /approve).
     const webRuntime = strategy.action === 'batch_payment' ? 'per group' : selectOwnerRuntime(composed.workflow as Workflow, PRODUCTION_ROUTING).kind;
-    const agents = agentRolloutAllows(strategy.action, network), real = capability.funds === 'REAL_FUNDS';
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending row is gated by its own protocol's rollout.
+    const protocol = 'protocol' in strategy && typeof strategy.protocol === 'string' ? strategy.protocol : undefined;
+    const agents = agentRolloutAllows(strategy.action, network, undefined, protocol), real = capability.funds === 'REAL_FUNDS';
     const key = destination ? `${strategy.action}:${network}→${destination}` : `${strategy.action}:${network}`;
     const liveEvidence = verifiedEntries(ledger, verification, key, capability.adapters);
     const implemented = capability.ownerWalletExecutionImplemented;
@@ -133,7 +135,7 @@ export function certificationMatrix(ledger: Ledger, verification: LiveVerificati
       flow: strategy.action === 'batch_payment' ? 'workflow-run' : strategyFlow(strategy),
       webRuntime, ownerWalletExecutionImplemented: implemented,
       channels: { canvas: webRuntime !== null, approve: webRuntime !== null, copilot: agents, mcp: agents, telegram: agents, whatsapp: 'POLICY_BLOCKED', developerApi: !real && agents },
-      agentRollout: agents ? null : pendingAgentCapability(strategy.action, network), registryEvidence: capability.demonstratedEvidence, liveEvidence, status, reason };
+      agentRollout: agents ? null : pendingAgentCapability(strategy.action, network, protocol), registryEvidence: capability.demonstratedEvidence, liveEvidence, status, reason };
   });
   const others = OTHER_ROWS.map(({ implemented, why, ...row }): CertificationRow => {
     const liveEvidence = verifiedEntries(ledger, verification, `${row.action}:${row.network}`, row.protocols.length ? [row.protocols.join(' + ')] : []);

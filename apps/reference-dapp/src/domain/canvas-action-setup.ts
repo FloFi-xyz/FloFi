@@ -20,6 +20,7 @@ import { checkRecipient } from './recipient-address';
 import { checkDestinationAddress } from './destination-wallet';
 import { UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { DEFAULT_SLIPPAGE } from './slippage-policy';
+import { solanaLendingMarketOption } from './solana-lending-authoring';
 import { abbreviatedAssetReference, createUniversalBridgeFromInput, universalBridgeDetails, universalCanvasInput, universalCanvasPair, universalInputOf, resolveUniversalAsset, universalKeyOfCanvasLabel, UNIVERSAL_CANVAS_LABEL } from './universal-bridge-authoring';
 
 /** Required-field authoring only, never an executable node or alternate workflow. */
@@ -206,7 +207,7 @@ export function canvasAmountCommand(state: EditorState, setup: CanvasActionSetup
     const selection = cryptoSelections[id] ?? (own && legacyAmountOnly && !swapDetails(node, context) ? own.selection : null);
     const cryptoInput = selection ? own : null;
     if (own && !cryptoSelections[id] && selection) amountOnly = { before: node, input: own };
-    command = cryptoInput && selection ? { ...base, type: 'SET_CRYPTO_ACTION', input: { ...cryptoInput, selection, amount,
+    command = cryptoInput && selection ? { ...base, type: 'SET_CRYPTO_ACTION', input: { ...solanaLendingKept(cryptoInput, selection), selection, amount,
       ...(cryptoInput.selection.action === 'pool' && cryptoInput.selection.network !== selection.network ? defaultPoolRange(selection.network) : {}),
       ...(cryptoInput.selection.action === 'transfer' ? recipientEdit(selection.network, recipients[id]) : {}) } }
       : transfer ? { ...base, type: 'SET_RH_TRANSFER', input: { ...transfer, amount, ...recipientEdit(transfer.network, recipients[id]) } }
@@ -275,6 +276,36 @@ export function canvasAmountCommand(state: EditorState, setup: CanvasActionSetup
   return command;
 }
 
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending card re-pointed to another protocol or market keeps its amount mode (FULL repay /
+ * withdraw stays the owner's choice) but never an explicit position: a Kamino obligation or a Jupiter Lend vault position belongs to its own
+ * market, so the new market starts from the owner's DEFAULT position (resolved and bound at Simulate). A card moved off Solana lending (an Aave
+ * network) keeps neither: FULL and a position exist only on a Solana lending step, so carrying them would make the Aave edit fail.
+ */
+export function solanaLendingKept(input: CryptoActionInput, selection: CryptoSelection): CryptoActionInput {
+  const leaves = selection.protocol === undefined, moved = leaves || input.selection.protocol !== selection.protocol || input.selection.market !== selection.market;
+  if (!moved || (input.position === undefined && (!leaves || input.amountMode === undefined))) return input;
+  const kept: CryptoActionInput = { ...input };
+  delete kept.position;
+  if (leaves) delete kept.amountMode;
+  return kept;
+}
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending step's Settings change of its amount mode (`FULL`, or null for EXACT) or its
+ * position (an explicit base58 address, or null for the owner's DEFAULT position in that market), as the input of one ordinary SET_CRYPTO_ACTION.
+ * An address that is not base58 is refused here with a closed code the Settings form explains; ownership and market are checked at Simulate.
+ */
+export function solanaLendingSettingsInput(input: CryptoActionInput, change: { readonly amountMode: 'FULL' | null } | { readonly position: string | null }): CryptoActionInput {
+  const next: CryptoActionInput = { ...input };
+  if ('amountMode' in change) { if (change.amountMode) next.amountMode = change.amountMode; else delete next.amountMode; return next; }
+  const position = change.position?.trim() ?? '';
+  if (!position) { delete next.position; return next; }
+  if (!SOLANA_POSITION.test(position)) throw new Error('SOLANA_LENDING_POSITION_INVALID');
+  next.position = position;
+  return next;
+}
+const SOLANA_POSITION = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
 export const FOLLOW_ON_SELECTION_MESSAGES = {
   network: 'The previous step delivers to a network this action does not support. Choose a supported network.',
   asset: 'This action cannot use the previous step’s output asset. Choose a supported asset.',
@@ -321,6 +352,11 @@ export function canvasAmountMessage(cause: unknown, network?: string | null) {
   if (raw === 'DESTINATION_WRONG_ECOSYSTEM') return 'This address is for another kind of network. Enter an address of the destination network.';
   if (raw === 'DESTINATION_INVALID' || code === 'RECIPIENT_INVALID' || code === 'RECIPIENT_REQUIRED_ACROSS_ECOSYSTEMS') return 'Enter a valid address for the destination network.';
   if (code === 'TRANSFER_RECIPIENT_INVALID') return 'Enter a valid recipient address for this network.';
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend step's own closed codes.
+  if (code === 'SOLANA_LENDING_POSITION_INVALID') return 'Enter a valid Solana position address (a Kamino Lend obligation or a Jupiter Lend vault position).';
+  if (code === 'SOLANA_LENDING_POSITION_UNSUPPORTED') return 'A Jupiter Lend Earn deposit has no position to choose. Use your connected wallet’s Earn deposit.';
+  if (code === 'SOLANA_LENDING_FULL_UNSUPPORTED') return 'Only Repay and Withdraw can use the whole position. Enter an exact amount.';
+  if (code === 'SOLANA_LENDING_MARKET_UNSUPPORTED' || code === 'SOLANA_LENDING_OPERATION_UNSUPPORTED') return 'This market is not available for this action. Choose another market.';
   if (/AMOUNT|PRECISION/.test(code)) return 'Enter a valid amount greater than 0.';
   if (code === 'ACTION_SELECTION_LOCKED') return 'This step cannot change to another kind of action. Remove it and add the new action instead.';
   if (/LOCK|PROTECTED/.test(code)) return 'This amount is protected.';
@@ -356,7 +392,9 @@ export function setupSummary(setup: CanvasActionSetup, context: ReviewContext) {
     return { action: selection.action === 'pool' ? 'Pool / Liquidity' : selection.action === 'transfer' ? 'Send' : selection.action[0]!.toUpperCase() + selection.action.slice(1), provider: profile.provider, chain: selection.network,
       amount: `${setup.action === 'pool' ? setup.input.maxUsdc : setup.amount || '0'} ${selection.from}`,
       ...(setup.action === 'pool' ? { liquidityValues: [{ amount: setup.input.maxUsdc, token: selection.from }, { amount: setup.input.maxWeth, token: selection.to! }] } : {}),
-      detail: selection.action === 'swap' ? `${selection.from} → ${selection.to}` : undefined, bridgePair: undefined, linked: false, risk: undefined };
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a new Kamino Lend / Jupiter Lend card names its market (e.g. "Jupiter Lend Earn · SOL").
+      detail: selection.action === 'swap' ? `${selection.from} → ${selection.to}` : selection.market && setup.action !== 'pool' && setup.action !== 'bridge' && setup.action !== 'swap' && setup.action !== 'transfer'
+        ? solanaLendingMarketOption(selection.market, setup.action)?.label : undefined, bridgePair: undefined, linked: false, risk: undefined };
   }
   if (setup.action === 'pool') return { action: 'Pool / Liquidity', provider: 'Uniswap v3', chain: 'Base Sepolia',
     amount: `${setup.input.maxUsdc} USDC + ${setup.input.maxWeth} WETH`,

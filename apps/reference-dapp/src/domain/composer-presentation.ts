@@ -19,6 +19,7 @@ import { robinhoodLiquidityDetails } from './robinhood-liquidity-authoring';
 import { transferDetails } from './robinhood-transfer-authoring';
 import { catalogSwapDetails } from './catalog-swap-authoring';
 import { liquidityPositionSummaryOf, type LiquidityPositionSummary } from './liquidity-position-summary';
+import { solanaLendingDetails } from './solana-lending-authoring';
 
 /** Display projections only. No editable values, validation rules or execution states live here. */
 export function composerActions(workflow: Workflow) {
@@ -62,13 +63,32 @@ const providerLabels: Record<string, string> = {
   'evm.native-transfer': 'Wallet send', 'evm.token-transfer': 'Token transfer', 'evm.batch-payment': 'Wallet batch',
   // KAN-20: the Solana Batch Payment is the same card: one wallet, one atomic transaction.
   'solana.batch-payment': 'Wallet batch',
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the two Solana lending adapters (never "Jupiter" alone: that is the swap aggregator).
+  'kamino.klend': 'Kamino Lend', 'kamino-lend': 'Kamino Lend', 'jupiter.lend': 'Jupiter Lend', 'jupiter-lend': 'Jupiter Lend',
 };
 /** What a Canvas card, the Simulate panel, the Review and the chat say about one step (display only). */
 export type ComposerSummary = { action: string; provider: string; chain: string; amount: string; detail: string | undefined; bridgePair: string | undefined; linked: boolean;
   liquidityValues?: { amount: string; token: string }[];
   /** BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: the step manages an existing position (its management marker); it never deposits. */
   position?: LiquidityPositionSummary;
+  /**
+   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: what `amount` means when it is not the exact amount moved — a FULL repay's spending ceiling
+   * (`MAXIMUM`) or a FULL withdrawal's expected amount (`EXPECTED`, the protocol withdraws the whole position). Absent: exact.
+   */
+  amountKind?: 'MAXIMUM' | 'EXPECTED';
   risk: string | undefined };
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending step's detail line. An EXACT step names its market; a FULL repay says it repays the
+ * whole debt and spends at most its amount (the owner's ceiling, never "the" amount: whether any debt is left is confirmed after it lands); a
+ * FULL withdrawal says it withdraws everything and that its amount is only the expected one. `amount` is null while a card's amount is empty.
+ */
+export function solanaLendingDetailLine(step: { readonly action: string; readonly mode: 'EXACT' | 'FULL' }, amount: string | null, tail: string): string {
+  if (step.mode !== 'FULL' || (step.action !== 'repay' && step.action !== 'withdraw')) return tail;
+  if (step.action === 'repay') return amount ? `Repay all · spends at most ${amount} · ${tail}` : `Repay all · ${tail}`;
+  return amount ? `Withdraw all · expected ${amount} · ${tail}` : `Withdraw all · ${tail}`;
+}
+export const solanaLendingAmountKind = (step: { readonly action: string; readonly mode: 'EXACT' | 'FULL' }): ComposerSummary['amountKind'] =>
+  step.mode !== 'FULL' ? undefined : step.action === 'repay' ? 'MAXIMUM' : step.action === 'withdraw' ? 'EXPECTED' : undefined;
 export function composerSummary(workflow: Workflow, node: Workflow['nodes'][number], context: ReviewContext): ComposerSummary {
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: a position-management step names its operation and its position ("Remove 50% of liquidity · Uniswap v3
   // position #123"), never "Pool / Liquidity" with the node's descriptive maxima as if they were deposited (no deposit inputs, no pool editing).
@@ -91,6 +111,8 @@ export function composerSummary(workflow: Workflow, node: Workflow['nodes'][numb
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a Batch Payment states its exact total and how many recipients it pays.
   const batch = batchPaymentDetails(node as Parameters<typeof batchPaymentDetails>[0]);
   const money = supply ?? borrow ?? repay ?? withdraw;
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend step names its own asset amount and market (the Aave readers answer null).
+  const solanaLending = lending ? null : solanaLendingDetails(node);
   const providers = node.adapterConstraints.adapters.map(adapter => adapter.id);
   const protocols = node.adapterConstraints.protocols;
   const provider = solana ? solanaSwapLabels(solana.network).provider : uni?.provider ?? orca?.provider ?? rhPool?.provider ??
@@ -101,12 +123,12 @@ export function composerSummary(workflow: Workflow, node: Workflow['nodes'][numb
     ? `${shellChainLabel(node.chainId)} → ${shellChainLabel(destinationChain)}` : shellChainLabel(node.chainId);
   const linked = node.inputs.some(input => input.kind === 'OUTPUT_REFERENCE');
   const amount = lending ? `${node.actionType === 'supply' ? lending.supply : lending.borrow} USDC` : money ? `${money.amount} ${money.asset}` :
-    transfer ? `${transfer.amount} ${transfer.asset}` : batch ? `${batch.total} ${batch.asset}` : universal ? `${universal.amount} ${universal.inputSymbol}` : router ? `${router.amount} ${router.token}` : bridge ? `${bridge.amount} USDC` :
+    solanaLending ? `${solanaLending.amount} ${solanaLending.asset.symbol}` : transfer ? `${transfer.amount} ${transfer.asset}` : batch ? `${batch.total} ${batch.asset}` : universal ? `${universal.amount} ${universal.inputSymbol}` : router ? `${router.amount} ${router.token}` : bridge ? `${bridge.amount} USDC` :
     solana ? `${solana.amount} ${solana.from}` : swap ? `${swap.amount} ${swap.from}` : catalogSwap ? `${catalogSwap.amount} ${catalogSwap.from}` :
     uni ? `${uni.maxUsdc} USDC + ${uni.maxWeth} WETH` : rhPool ? `${rhPool.amountA} ${rhPool.tokenA} + ${rhPool.amountB} ${rhPool.tokenB}` : orca ? orcaAmount(orca) :
     position ? `${formatHumanAmount(position.amountWeth, 'WETH', context)} WETH + ${formatHumanAmount(position.amountUsdc, 'USDC', context)} USDC` :
     linked ? 'Amount from linked step' : 'Amount not available';
-  const detail = batch ? `${batch.payments.length} recipients` : solana ? `${solana.from} → ${solana.to}` : swap ? `${swap.from} → ${swap.to}` : catalogSwap ? `${catalogSwap.from} → ${catalogSwap.to}` :
+  const detail = batch ? `${batch.payments.length} recipients` : solanaLending ? solanaLendingDetailLine(solanaLending, `${solanaLending.amount} ${solanaLending.asset.symbol}`, solanaLending.label) : solana ? `${solana.from} → ${solana.to}` : swap ? `${swap.from} → ${swap.to}` : catalogSwap ? `${catalogSwap.from} → ${catalogSwap.to}` :
     lending && node.actionType === 'asset.swap.exact-input' ? 'Borrowed USDC → WETH' :
     uni ? 'USDC / WETH' : rhPool ? `${rhPool.tokenA} / ${rhPool.tokenB}` : orca ? `SOL / ${orca.tokenB}` : position ? 'WETH / USDC' : undefined;
   // The router pair names both assets (BUILD-RH-002: USDC → USDG into Robinhood Chain); legacy bridge readers describe USDC on both ends.
@@ -115,8 +137,10 @@ export function composerSummary(workflow: Workflow, node: Workflow['nodes'][numb
     : rhPool ? [{ amount: rhPool.amountA, token: rhPool.tokenA }, { amount: rhPool.amountB, token: rhPool.tokenB }]
     : orca ? [{ amount: orca.maxSol, token: 'SOL' }, { amount: orca.maxDevUsdc, token: orca.tokenB }]
     : position ? [{ amount: formatHumanAmount(position.amountWeth, 'WETH', context), token: 'WETH' }, { amount: formatHumanAmount(position.amountUsdc, 'USDC', context), token: 'USDC' }] : undefined;
-  return { action, provider, chain, amount, detail, bridgePair, linked, ...(liquidityValues ? { liquidityValues } : {}),
-    risk: node.actionType === 'borrow' ? 'Variable debt' : node.actionType === 'withdraw' ? 'Collateral change' : undefined };
+  // A Jupiter Lend Earn withdrawal changes no collateral (an Earn deposit is never collateral).
+  const risk = node.actionType === 'borrow' ? 'Variable debt' : node.actionType === 'withdraw' && (!solanaLending || solanaLending.collateralEligible) ? 'Collateral change' : undefined;
+  const amountKind = solanaLending ? solanaLendingAmountKind(solanaLending) : undefined;
+  return { action, provider, chain, amount, detail, bridgePair, linked, ...(liquidityValues ? { liquidityValues } : {}), ...(amountKind ? { amountKind } : {}), risk };
 }
 
 /** Existing lint findings distinguish authoring problems from later quote/simulation gates. */

@@ -61,8 +61,17 @@ export function strategyOfCommand(command: Command): StrategySpec | null {
     }
     // BUILD-RH-002: Robinhood Chain swaps and positions over the official catalog, and Robinhood Chain transfers (BUILD-BASE-001: and Base's).
     case 'ADD_CRYPTO_ACTION': {
-      const i = c.input as { selection: { action: string; network: string; from: string; to?: string }; amount: string; secondAmount?: string; slippage: string;
-        fee?: number; rangeUnit?: string; lower?: string; upper?: string };
+      const i = c.input as { selection: { action: string; network: string; from: string; to?: string; protocol?: string; market?: string }; amount: string; secondAmount?: string;
+        slippage: string; fee?: number; rangeUnit?: string; lower?: string; upper?: string; amountMode?: 'EXACT' | 'FULL'; position?: string };
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend card (its protocol and registry market) is the Solana lending strategy.
+      // The owner is the signing wallet (no beneficiary); the parity guard below still requires the platform to reproduce this exact command.
+      if (i.selection.protocol !== undefined) {
+        const protocol = i.selection.protocol === 'kamino-lend' ? 'kamino' : i.selection.protocol === 'jupiter-lend' ? 'jupiter-lend' : null;
+        if (!protocol || i.selection.network !== 'Solana' || !['supply', 'borrow', 'repay', 'withdraw'].includes(i.selection.action) || typeof i.selection.market !== 'string') return null;
+        const full = i.selection.action === 'repay' || i.selection.action === 'withdraw';
+        return { version: 1, action: i.selection.action, network: 'solana', protocol, market: i.selection.market, asset: i.selection.from, amount: i.amount,
+          ...full ? { mode: i.amountMode ?? 'EXACT' } : {}, position: i.position ?? 'DEFAULT' } as StrategySpec;
+      }
       const network = CATALOG_NETWORK[i.selection.network];
       if (!network || !i.selection.to) return null;
       if (i.selection.action === 'swap') return { version: 1, action: 'swap', network, inputAsset: i.selection.from, outputAsset: i.selection.to,
@@ -130,9 +139,12 @@ export const sameCommand = (a: Command, b: Command) => JSON.stringify(canonical(
 
 /**
  * The owner or beneficiary a strategy names and binds at claim. A bridge recipient does not identify the source signer.
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend strategy names no wallet (the signing Solana wallet owns the position; the
+ * handoff's Solana wallet proof binds it at claim), so it is null — never an eip155 reference.
  */
 export function intendedWalletOf(spec: StrategySpec): WalletRef | null {
   const s = spec as StrategySpec & { beneficiary?: string; owner?: string };
+  if ((s.action === 'supply' || s.action === 'borrow' || s.action === 'repay' || s.action === 'withdraw') && s.network === 'solana') return null;
   const address = s.action === 'lending_composition' ? s.owner : s.action === 'supply' || s.action === 'borrow' || s.action === 'repay'
     ? s.beneficiary : undefined;
   return address ? { namespace: 'eip155', address: address.toLowerCase() } : null;

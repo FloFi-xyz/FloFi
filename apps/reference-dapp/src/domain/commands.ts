@@ -22,7 +22,9 @@ import { createSolanaLiquidityNode, parseSolanaCompositionChat, parseSolanaLiqui
 import { createUniswapLiquidityNode, parseUniswapLiquidityChat, uniswapLiquidityDetails, type UniswapLiquidityInput } from './uniswap-liquidity-authoring';
 import { createRouterNode, parseRouterChat, routerDetails, ROUTER_ROUTING_LABEL, type RouterBridgeInput } from './router-authoring';
 import { createUniversalBridgeFromInput, parseUniversalChat, universalBridgeDetails, type UniversalBridgeInput } from './universal-bridge-authoring';
-import { createCryptoActionNode, type CryptoActionInput } from './crypto-action-picker';
+import { createCryptoActionNode, cryptoInputOf, type CryptoActionInput } from './crypto-action-picker';
+import { parseSolanaLendingChat } from './solana-lending-commands';
+import { solanaLendingDetails } from './solana-lending-authoring';
 import { DEFAULT_SLIPPAGE } from './slippage-policy';
 import { BASE_CHAIN, authoringAssetSymbol } from './asset-catalogs';
 import { catalogSwapDetails } from './catalog-swap-authoring';
@@ -161,6 +163,22 @@ export function parseLocalCommand(text: string, workflow: Workflow, context: Rev
   const input = text.trim();
   const lending=/^compose supply ([0-9]+(?:\.[0-9]+)?) USDC to Aave then borrow ([0-9]+(?:\.[0-9]+)?) USDC then swap borrowed USDC to WETH on Base Sepolia slippage ([0-9]+) bps(?: owner (0x[0-9a-fA-F]{40}))?$/i.exec(input);
   if(lending){const owner=lending[4]??defaultBeneficiary;if(!owner)throw Error('LENDING_OWNER_REQUIRED');const fields={supply:lending[1]!,borrow:lending[2]!,slippage:lending[3]!,owner};createAuthoredLending(workflow.workflowId,workflow.revision+1,fields);return {type:'AUTHOR_LENDING',input:fields,source:'CHAT',baseRevision:workflow.revision};}
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend / Jupiter Lend on Solana ("supply 100 USDC to Kamino Lend on Solana", "borrow 50 USDC from
+  // Jupiter Lend vault SOL/USDC", "repay all USDC to Kamino Lend at most 50.1"), read before the Aave sentences, whose asset reference is permissive.
+  const solanaLending = parseSolanaLendingChat(input);
+  if (solanaLending) { createCryptoActionNode('node-preview', solanaLending); return { type: 'ADD_CRYPTO_ACTION', input: solanaLending, source: 'CHAT', baseRevision: workflow.revision }; }
+  // "set node-002 amount 5" on a Kamino Lend / Jupiter Lend step: the same card command with only its amount changed (protocol, market, mode and
+  // position kept exactly: a "repay all" / "withdraw all" step stays FULL with 5 as its new ceiling / expected amount). "… amount 5 exact" makes it EXACT.
+  const lendingEdit = /^set (node-\d+) amount ([0-9]+(?:\.[0-9]+)?)( exact(?:ly)?)?$/i.exec(input);
+  const lendingNode = lendingEdit ? workflow.nodes.find(n => n.nodeId === lendingEdit[1]) : undefined;
+  if (lendingEdit && lendingNode && solanaLendingDetails(lendingNode)) {
+    const current = cryptoInputOf(lendingNode);
+    if (!current) throw new Error('SOLANA_LENDING_NODE_INVALID');
+    const updated: CryptoActionInput = { ...current, amount: lendingEdit[2]! };
+    if (lendingEdit[3]) delete updated.amountMode;
+    createCryptoActionNode(lendingNode.nodeId, updated);
+    return { type: 'SET_CRYPTO_ACTION', nodeId: lendingNode.nodeId, input: updated, source: 'CHAT', baseRevision: workflow.revision };
+  }
   // Aave V3: each network has exactly one verified asset (Base Sepolia USDC, Ethereum Sepolia WBTC; BUILD-BASE-001 Base mainnet USDC, real
   // funds). The pair is checked against the profile, so a symbol can never carry one network's asset onto another.
   const withdraw = new RegExp(String.raw`^withdraw ([0-9]+(?:\.[0-9]+)?) ${assetReference} from Aave on (${lendingChatNetworks})$`, 'i').exec(input);
@@ -636,6 +654,16 @@ export function summarize(workflow: Workflow, context?: ReviewContext): string {
     if(catalogSwap)return `${node.nodeId}: Swap ${catalogSwap.amount} ${catalogSwap.from} to ${catalogSwap.to} on ${catalogSwap.network} via Uniswap v3, ${catalogSwap.slippage} bps; real funds, quote required.`;
     const rhPool=robinhoodLiquidityDetails(node);
     if(rhPool)return `${node.nodeId}: Concentrated liquidity on ${rhPool.network} via ${rhPool.provider}, up to ${rhPool.amountA} ${rhPool.tokenA} and ${rhPool.amountB} ${rhPool.tokenB}, ${rhPool.fullRange?'full range':`${rhPool.lowerPrice}–${rhPool.upperPrice} ${rhPool.priceUnit}`} (ticks ${rhPool.tickLower} to ${rhPool.tickUpper}, fee ${rhPool.fee/10_000}%), ${rhPool.slippage} bps; real funds, simulation required.`;
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend step names its protocol, market, amount mode and position.
+    const lent = solanaLendingDetails(node);
+    if (lent) {
+      const verb = { supply: 'Supply', borrow: 'Borrow', repay: 'Repay', withdraw: 'Withdraw' }[lent.action], where = `${lent.providerLabel} (${lent.label}) on ${lent.network}`;
+      const amount = lent.mode === 'FULL' ? lent.action === 'repay' ? `all (spending at most ${lent.amount} ${lent.asset.symbol})` : `all (expected ${lent.amount} ${lent.asset.symbol})`
+        : `${lent.amount} ${lent.asset.symbol}`;
+      const position = lent.position === 'DEFAULT' ? lent.product === 'JUPITER_EARN' ? 'the connected owner\'s Earn deposit' : 'the connected owner\'s position in this market'
+        : `position ${lent.position}`;
+      return `${node.nodeId}: ${verb} ${amount} ${lent.action === 'supply' || lent.action === 'repay' ? 'to' : 'from'} ${where}, ${position}; real funds, simulation and review required.`;
+    }
     const withdrawn=withdrawDetails(node as Parameters<typeof withdrawDetails>[0]);
     if(withdrawn)return `${node.nodeId}: Withdraw ${withdrawn.amount} ${withdrawn.asset} from Aave V3 on ${withdrawn.network}, recipient connected owner at Review.`;
     const repaid=repayDetails(node as Parameters<typeof repayDetails>[0]);

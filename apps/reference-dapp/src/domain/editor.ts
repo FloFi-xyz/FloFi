@@ -14,7 +14,7 @@ import { createAcrossWorkflow } from './across-authoring';
 import { createCrossChainLiquidityWorkflow } from './cross-chain-liquidity';
 import { canDeleteCanvasEdge, planCanvasRemoval, type CanvasRemoval } from './canvas-keyboard';
 import { bindCompositionConsumer, compositionBindingFor, isBoundComposition, unbindCompositionConsumer } from '@defi-workflow-engine/action-registry';
-import { readConcentratedLiquiditySource, isLendingComposition, workflowDependencyOrder, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { readConcentratedLiquiditySource, isLendingComposition, isSolanaLendingNode, workflowDependencyOrder, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 
 import { createAuthoredSupply, createAuthoredBorrow, createAuthoredRepay, createAuthoredWithdraw } from './supply-authoring';
 import { ownDeclaration } from './node-declaration';
@@ -32,6 +32,7 @@ import { createUniswapLiquidityNode, uniswapLiquidityDetails } from './uniswap-l
 import { createRouterNode, routerDetails } from './router-authoring';
 import { createUniversalBridgeFromInput, universalBridgeDetails } from './universal-bridge-authoring';
 import { createCryptoActionNode, canSelectCryptoAssets, cryptoSelectionOf, cryptoReviewContext } from './crypto-action-picker';
+import { lendingProtocolOf } from './solana-lending-authoring';
 import { acknowledgeDependency, nextDependencyBases, type DependencyBases } from './dependency-consistency';
 
 export interface EditorState { readonly workflow: Workflow; readonly error: string | null;
@@ -108,7 +109,10 @@ function reduceEditor(state: EditorState, command: Command, context?: ReviewCont
       if (command.type === 'SET_CRYPTO_ACTION' && (!old || !canSelectCryptoAssets(old, current) || cryptoSelectionOf(old)?.action !== command.input.selection.action)) return reject('ACTION_SELECTION_LOCKED');
       const id = old?.nodeId ?? `node-${String(current.revision + 2).padStart(3, '0')}`;
       let replacement = createCryptoActionNode(id, command.input);
-      if (old?.chainId === replacement.chainId && old.actionType === replacement.actionType) {
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending node's adapter IS its protocol (Kamino Lend ⇄ Jupiter Lend on the same chain and
+      // action): its constraints always come from its own constructor, never from the node it replaces.
+      const solanaLending = isSolanaLendingNode(replacement) || Boolean(old && isSolanaLendingNode(old));
+      if (old?.chainId === replacement.chainId && old.actionType === replacement.actionType && !solanaLending) {
         // Keep existing provider constraints and legacy minimums when editing the same deployment.
         replacement = { ...replacement, adapterConstraints: old.adapterConstraints as typeof replacement.adapterConstraints };
         if (replacement.actionType === LIQUIDITY_ACTION) replacement = { ...replacement, inputs: replacement.inputs.map(input => ['amount0-min', 'amount1-min'].includes(input.name) ? old.inputs.find(previous => previous.name === input.name) as typeof input : input) };
@@ -154,7 +158,9 @@ function reduceEditor(state: EditorState, command: Command, context?: ReviewCont
     const borrowing=command.type==='ADD_BORROW'||command.type==='SET_BORROW';
     const editing=command.type==='SET_WITHDRAW'||command.type==='SET_REPAY'||command.type==='SET_SUPPLY'||command.type==='SET_BORROW';
     try {
-      if (editing && !current.nodes.some(n => n.nodeId === command.nodeId && n.actionType === (withdrawing?'withdraw':repaying?'repay':borrowing?'borrow':'supply'))) return reject('UNKNOWN_SUPPLY_NODE');
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: an Aave edit command replaces an Aave V3 node only, never a Kamino Lend / Jupiter Lend node (same actionType).
+      if (editing && !current.nodes.some(n => n.nodeId === command.nodeId && n.actionType === (withdrawing?'withdraw':repaying?'repay':borrowing?'borrow':'supply') &&
+        lendingProtocolOf(n) === 'aave-v3')) return reject('UNKNOWN_SUPPLY_NODE');
       const id = editing ? command.nodeId : `node-${String(current.revision + 2).padStart(3, '0')}`;
       let replacement = withdrawing ? createAuthoredWithdraw(id,command.input) : (repaying?createAuthoredRepay:borrowing?createAuthoredBorrow:createAuthoredSupply)(id, command.input);
       if (editing) replacement = { ...replacement, dependencies: [...current.nodes.find(n => n.nodeId === id)!.dependencies] };

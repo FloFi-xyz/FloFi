@@ -41,7 +41,7 @@ beforeAll(async () => {
   t = await createTestDatabase({ migrated: false }); db = t.db;
   const certificate = CERTIFIED_FORWARD_MIGRATIONS.find(c => c.base.version === 28)!;
   const forward = await Promise.all(certificate.migrations.map(async m => ({ ...m, sql: await readFile(forwardMigrationSqlUrl(m), 'utf8') })));
-  expect(await migrate(db, [...await loadMigrations(), ...forward])).toHaveLength(38);
+  expect(await migrate(db, [...await loadMigrations(), ...forward])).toHaveLength(39);
 });
 afterAll(async () => { await t?.drop(); });
 

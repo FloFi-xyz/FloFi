@@ -14,6 +14,8 @@ import { BRIDGE_ACTION, isBatchPaymentNode, isRouterBridgeNode, isSolanaBatchPay
 import { isLendingComposition } from '@defi-workflow-engine/workflow-contracts';
 import { validateLendingComposition } from './lending-composition.js';
 import { validateSupplyWorkflow } from './supply.js';
+import { isSolanaLendingNode } from '@defi-workflow-engine/workflow-contracts';
+import { validateSolanaLendingWorkflow } from './solana-lending.js';
 import { validateNativeTransferWorkflow } from './native-transfer.js';
 import { validateBatchPaymentWorkflow, validateSolanaBatchPaymentWorkflow } from './batch-payment.js';
 import { validateSolanaTransferWorkflow } from './solana-transfer.js';
@@ -114,6 +116,9 @@ export function validateAuthoringWorkflow(input: unknown, context: ReviewContext
     validateCompositionWorkflow(workflow, trusted);
     return workflow;
   }
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend / Jupiter Lend on the same lending actions, recognized by their single adapter before the
+  // Aave branch (which stays unchanged for every EVM lending node).
+  if (workflow.nodes.some(isSolanaLendingNode)) { validateSolanaLendingWorkflow(workflow); return workflow; }
   if (workflow.nodes.some(node => ['supply','borrow','repay','withdraw'].includes(node.actionType))) validateSupplyWorkflow(workflow);
   // BUILD-SOLANA-TRANSFER-UX-001: the same transfer action on Solana (System Program / SPL TransferChecked) has its own validator.
   if (workflow.nodes.some(isSolanaTransferNode)) { validateSolanaTransferWorkflow(workflow); return workflow; }

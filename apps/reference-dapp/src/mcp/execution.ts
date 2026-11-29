@@ -46,7 +46,9 @@ export const FLOWS_WITH_EXECUTION_SWITCH: readonly FlowName[] = Object.freeze(['
   // Orca liquidity on Solana mainnet-beta uses its existing real-funds execution switch.
   'orca-liquidity-mainnet',
   // BUILD-SOLANA-TRANSFER-UX-001: Solana transfers (mainnet real-funds opt-in; Devnet execution switch).
-  'solana-transfer', 'solana-devnet-transfer']);
+  'solana-transfer', 'solana-devnet-transfer',
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana lending, each protocol with its own real-funds owner-execution approval.
+  'kamino-lending', 'jupiter-lend']);
 
 /**
  * Review findings that are not defects but the owner's own pre-execution steps in FloFi: every executable flow quotes, simulates
@@ -55,7 +57,7 @@ export const FLOWS_WITH_EXECUTION_SWITCH: readonly FlowName[] = Object.freeze(['
  */
 export const OWNER_PRE_EXECUTION_FINDINGS: ReadonlySet<string> = new Set(['LINTER:ROUTER_ROUTE_REQUIRED', 'LINTER:BRIDGE_QUOTE_REQUIRED',
   'LINTER:SOLANA_SWAP_QUOTE_REQUIRED',
-  'LINTER:SUPPLY_SIMULATION_REQUIRED', 'LINTER:UNISWAP_LIQUIDITY_SIMULATION_REQUIRED', 'LINTER:SOLANA_LIQUIDITY_SIMULATION_REQUIRED',
+  'LINTER:SUPPLY_SIMULATION_REQUIRED', 'LINTER:SOLANA_LENDING_SIMULATION_REQUIRED', 'LINTER:UNISWAP_LIQUIDITY_SIMULATION_REQUIRED', 'LINTER:SOLANA_LIQUIDITY_SIMULATION_REQUIRED',
   'LINTER:UNQUOTED_EXECUTION_UNAVAILABLE', 'CAPABILITY:RUNTIME_UNAVAILABLE']);
 /** The review's BLOCK findings split into the owner's pre-execution steps and genuine blockers. */
 export function handoffFindings(composition: Composition) {
@@ -156,7 +158,9 @@ export function policyGate(plan: ExecutionPlan, policy: HandoffPolicy): Gates['e
   const facts = { fundsClass: plan.fundsClass, networks: plan.networks };
   if (!policy.ok) return { enabled: false, ...facts, reason: policy.code };
   // Audit A9: implemented agent capabilities stay unavailable to every handoff until the owner approves their rollout.
-  if (plan.steps.some(step => !agentRolloutAllows(step.action, step.network, policy.agentRollout)))
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend step needs its own protocol's rollout (its flow names the protocol).
+  if (plan.steps.some(step => !agentRolloutAllows(step.action, step.network, policy.agentRollout,
+    step.flow === 'kamino-lending' ? 'kamino' : step.flow === 'jupiter-lend' ? 'jupiter-lend' : undefined)))
     return { enabled: false, ...facts, reason: 'AGENT_ROLLOUT_NOT_APPROVED' };
   for (const network of plan.networks) {
     if (NETWORKS[network].class === 'MAINNET') { if (!policy.mainnetNetworks.includes(network)) return { enabled: false, ...facts, reason: 'MAINNET_HANDOFF_DISABLED_BY_POLICY' }; }

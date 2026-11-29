@@ -63,10 +63,16 @@ function naturalTurn(strategy: StrategySpec): { text: string; model: Record<stri
       : `Please move ${s.amount} ${s.asset} from ${on(s.sourceNetwork).name} over to ${on(s.destinationNetwork).name}`,
       model: intent.action(act.bridge({ sourceNetwork: on(s.sourceNetwork).copilot, destinationNetwork: on(s.destinationNetwork).copilot, asset: s.asset, amount: s.amount,
         ...s.outputAsset ? { outputAsset: s.outputAsset } : {} })) };
-    case 'supply': case 'borrow': case 'repay': return { text: `Please ${strategy.action} ${s.amount} ${s.asset} on Aave on ${on(s.network).name} for ${s.beneficiary}`,
-      model: intent.action(act.lending(strategy.action.toUpperCase(), { network: on(s.network).copilot, asset: s.asset, amount: s.amount, beneficiary: s.beneficiary })) };
-    case 'withdraw': return { text: `Please withdraw ${s.amount} ${s.asset} from Aave on ${on(s.network).name}`,
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend example names its protocol (the model reports it only because the user did).
+    case 'supply': case 'borrow': case 'repay': case 'withdraw': if (s.network === 'solana') {
+      const label = s.protocol === 'kamino' ? 'Kamino Lend' : 'Jupiter Lend', preposition = strategy.action === 'supply' || strategy.action === 'repay' ? 'to' : 'from';
+      return { text: `Please ${strategy.action} ${s.amount} ${s.asset} ${preposition} ${label} on Solana`,
+        model: intent.action(act.lending(strategy.action.toUpperCase(), { protocol: s.protocol === 'kamino' ? 'KAMINO_LEND' : 'JUPITER_LEND', network: 'SOLANA', asset: s.asset, amount: s.amount })) };
+    }
+    if (strategy.action === 'withdraw') return { text: `Please withdraw ${s.amount} ${s.asset} from Aave on ${on(s.network).name}`,
       model: intent.action(act.lending('WITHDRAW', { network: on(s.network).copilot, asset: s.asset, amount: s.amount })) };
+      return { text: `Please ${strategy.action} ${s.amount} ${s.asset} on Aave on ${on(s.network).name} for ${s.beneficiary}`,
+      model: intent.action(act.lending(strategy.action.toUpperCase(), { network: on(s.network).copilot, asset: s.asset, amount: s.amount, beneficiary: s.beneficiary })) };
     case 'add_liquidity': {
       const [[a, x], [b, y]] = Object.entries(s.maxAmounts as Record<string, string>) as [[string, string], [string, string]];
       const deposits = [{ asset: reported(a), maxAmount: x }, { asset: reported(b), maxAmount: y }], range = s.range as { unit: string; lower?: string; upper?: string };

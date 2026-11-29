@@ -4,6 +4,7 @@ import { WalletPendingNotice } from '../components/wallet-pending-notice';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { lendingProfileOfChain, supplyWalletNonce, supplyWalletTransaction, assertSupplyWalletTransaction } from '../domain/supply-authoring';
+import { lendingProtocolOf } from '../domain/solana-lending-authoring';
 import { useWorkflow } from './workflow-store';
 import { injected, useBuild009Wallet } from './build009-wallet-store';
 import { supplySimulate, supplyReview, supplyBegin, supplyReport, supplyObserve, supplyStatus, supplyInvalidate, supplyRecoverReview, supplyWalletFailure, supplyWalletTrace, supplyHandoff } from '../app/supply-action';
@@ -118,7 +119,8 @@ export function SupplyProvider({children}:{children:ReactNode}){
     // HOTFIX-WORKFLOW-CONCURRENCY-001: a pending transaction never blocks a new, separate simulation; the earlier run keeps being observed
     // server-side and stays listed in Dashboard.
     const authored=pristineRecovery?record!.review.workflow:workflow;
-    const node=authored.nodes.find(n=>['supply','borrow','repay','withdraw'].includes(n.actionType)),beneficiary=node?.inputs.find(p=>p.name==='beneficiary');
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Aave store simulates only an Aave V3 node; a Solana lending node never reaches supplySimulate.
+    const node=authored.nodes.find(n=>['supply','borrow','repay','withdraw'].includes(n.actionType)&&lendingProtocolOf(n)==='aave-v3'),beneficiary=node?.inputs.find(p=>p.name==='beneficiary');
     if(node?.actionType!=='withdraw'&&beneficiary?.kind!=='ACCOUNT')throw new Error('SUPPLY_BENEFICIARY_REQUIRED');
     const snapshot=latest.current;
     const result=record?.recoveryOf&&!retired&&!record.attempts.length?await supplyRecoverReview(record.recoveryOf):await supplySimulate(authored,wallet.account??(beneficiary?.kind==='ACCOUNT'?beneficiary.value.address:''));if(!result.ok)throw new Error(result.code);

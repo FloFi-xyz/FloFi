@@ -10,8 +10,11 @@ import { displayTokenAmount } from '../domain/token-amount-display';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLocale } from '../i18n/locale';
 import { TokenBrandIcon } from './brand-icon';
-import { RESERVE_REASON_TEXT, useAaveReserves } from './lending-reserve-status';
-import { hiddenCardReserves, lendingCardCatalog, visibleCardReserves, type CardReserveEntry, type CardReserveNote, type CardReserveReason, type LendingKind } from '../domain/lending-card-catalog';
+import { RESERVE_REASON_TEXT, SolanaLendingMarketFacts, solanaLendingPercent, useAaveReserves } from './lending-reserve-status';
+import { hiddenCardReserves, lendingCardCatalog, solanaLendingCardCatalog, visibleCardReserves, type CardReserveEntry, type CardReserveNote, type CardReserveReason, type LendingKind,
+  type SolanaCardMarketEntry, type SolanaCardMarketReason } from '../domain/lending-card-catalog';
+import { useSolanaLendingMarkets } from '../state/solana-lending-reads';
+import { solanaLendingProtocolLabel, type SolanaLendingProtocolId } from '../domain/solana-lending-authoring';
 
 /** The earlier step funding the card's saved step, with the saved step's own network and reserve label. */
 export type LendingPickerFunding = { readonly step: number; readonly symbol: string; readonly network: string };
@@ -19,7 +22,9 @@ export type LendingPickerData = { readonly kind: LendingKind; readonly account: 
   /** The card's market by its registry network name ("Base"), never the card's display label ("Base (8453)"). */ readonly network: string;
   /** The earlier step whose delivered output this card's committed step spends (Swap → Supply), if any. */ readonly funded?: LendingPickerFunding | null;
   /** Reserves (underlying addresses) whose position an earlier step of this workflow opens: Withdraw after its Supply, Repay after its Borrow. */
-  readonly opened?: readonly string[] };
+  readonly opened?: readonly string[];
+  /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending card's protocol and registry market id (absent on every Aave card). */
+  readonly protocol?: SolanaLendingProtocolId; readonly market?: string };
 
 const SHORT_REASON: Readonly<Record<CardReserveReason, string>> = Object.freeze({
   RESERVE_INACTIVE: 'Inactive', RESERVE_PAUSED: 'Paused', RESERVE_FROZEN: 'Frozen', SUPPLY_CAP_REACHED: 'Supply cap reached', BORROWING_DISABLED: 'Borrowing disabled',
@@ -60,7 +65,16 @@ function figures(entry: CardReserveEntry, kind: LendingKind, tr: (value: string,
   return shown.length ? shown.join(' · ') : null;
 }
 
-export function LendingReservePicker({ selected, data, onSelect }: { readonly selected: string; readonly data: LendingPickerData; onSelect(symbol: string): void }) {
+/**
+ * The lending card's catalog picker: the Aave market's reserves, or (BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001) a Solana lending card's
+ * protocol markets. A Solana card never reads the Aave market, and an Aave card never reads a Solana protocol.
+ */
+export function LendingReservePicker({ selected, data, onSelect, onSelectMarket }: { readonly selected: string; readonly data: LendingPickerData; onSelect(symbol: string): void;
+  /** Solana lending: one exact registry market id of the card's protocol. */ onSelectMarket?: ((market: string) => void) | undefined }) {
+  return data.protocol ? <SolanaLendingMarketPicker data={{ ...data, protocol: data.protocol }} onSelect={market => onSelectMarket?.(market)}/>
+    : <AaveReservePicker selected={selected} data={data} onSelect={onSelect}/>;
+}
+function AaveReservePicker({ selected, data, onSelect }: { readonly selected: string; readonly data: LendingPickerData; onSelect(symbol: string): void }) {
   const network = data.network;
   const { t: tr } = useLocale();
   const name = useId(), searchId = useId();
@@ -136,3 +150,66 @@ const RESERVE_TEXT: Readonly<Partial<Record<CardReserveReason, string>>> = Objec
   NO_DEBT: 'You have no debt in this reserve to repay.', NO_SUPPLY: 'You have no supplied position in this reserve to withdraw.',
   ACCOUNT_ISOLATION_MODE: 'Your Aave account is in isolation mode. Flofi does not borrow against isolated collateral yet.',
   SILOED_BORROWING_CONFLICT: 'This reserve uses siloed borrowing and cannot be combined with your other Aave debt.' });
+
+// ---------------------------------------------------------------------------------------------- BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001
+const SOLANA_REASON: Readonly<Record<SolanaCardMarketReason, string>> = Object.freeze({
+  MARKET_UNAVAILABLE: 'Market unavailable now', OPERATION_UNSUPPORTED: 'Not offered for this action', CAP_REACHED: 'Protocol cap reached',
+});
+/** Short market names: the Kamino Lend Main Market reserve, a Jupiter Lend Earn deposit, or a Jupiter Lend Borrow vault (its pair). */
+export function solanaMarketName(entry: Pick<SolanaCardMarketEntry, 'product' | 'pair'>, tr: (value: string, ...args: (string | number)[]) => string, short = false): string {
+  if (entry.product === 'JUPITER_VAULT' && entry.pair) return short ? `${entry.pair[0]}/${entry.pair[1]}` : tr('Borrow vault {0}/{1}', entry.pair[0], entry.pair[1]);
+  return short ? tr(entry.product === 'JUPITER_EARN' ? 'Earn' : 'Main Market') : tr(entry.product === 'JUPITER_EARN' ? 'Earn (not collateral)' : 'Main Market');
+}
+/**
+ * A Solana lending card's market list for its action and protocol (Kamino Lend: the Main Market reserves; Jupiter Lend: Earn and the Borrow
+ * vaults), each with its base APR read on chain, and the full facts of the selected market below it. A symbol with several markets (Jupiter
+ * Lend SOL: Earn, the SOL/USDC vault, the SOL/USDT vault) is several options, chosen explicitly. Choosing one only edits the card's draft.
+ */
+function SolanaLendingMarketPicker({ data, onSelect }: { readonly data: LendingPickerData & { readonly protocol: SolanaLendingProtocolId }; onSelect(market: string): void }) {
+  const { t: tr, language } = useLocale();
+  const name = useId();
+  // Opening the picker reads the protocol's markets afresh (never an earlier page's cached read); its facts say when they age past 2 minutes.
+  const live = useSolanaLendingMarkets(data.protocol, true, true);
+  const catalog = useMemo(() => solanaLendingCardCatalog(data.kind, data.protocol, live), [data.kind, data.protocol, live]);
+  const provider = solanaLendingProtocolLabel(data.protocol) ?? data.protocol;
+  const selected = catalog.entries.find(entry => entry.marketId === data.market) ?? null;
+  const retryable = !/_NOT_ENABLED$/.test(live?.code ?? '');
+  const funded = data.funded ?? null;
+  const list = useRef<HTMLFieldSetElement>(null);
+  useEffect(() => { list.current?.querySelector<HTMLInputElement>('input:checked')?.focus(); }, []);
+  return <div className="lending-card-picker solana-lending-picker" data-kind={data.kind} data-protocol={data.protocol} data-live={catalog.state} data-provenance={catalog.provenance ?? 'UNKNOWN'}>
+    <div className="lending-card-picker-status" role="status">
+      {catalog.state === 'LOADING' && <p>{tr('Reading the {0} markets…', provider)}</p>}
+      {catalog.state === 'UNAVAILABLE' && <p>{tr(/_NOT_ENABLED$/.test(live?.code ?? '') ? '{0} markets are not enabled on this deployment.' : 'Live {0} market data is unavailable right now. You can still choose a market; Simulate reads it on chain.', provider)}
+        {retryable && <>{' '}<button type="button" className="lending-card-picker-retry" onClick={() => live?.retry()}>{tr('Try again')}</button></>}</p>}
+      {catalog.state === 'LIVE' && catalog.provenance === 'MOCKED' && <p>{tr('Test fixture data (MOCKED): not a live market read.')}</p>}
+    </div>
+    {funded && <p className="lending-card-picker-funding">{selected?.symbol === funded.symbol && data.network === funded.network
+      ? tr('This step spends the {0} delivered by step {1}.', funded.symbol, funded.step)
+      : tr('Step {0} delivers {1} on {2}: with {3} on {4} this step is no longer funded by it and needs its own {3}. Review the change before applying it.',
+        funded.step, funded.symbol, funded.network, selected?.symbol ?? '', data.network)}</p>}
+    {catalog.entries.length ? <fieldset ref={list} className="composer-stock-options composer-token-options lending-card-options">
+      <legend className="sr-only">{tr('Choose a {0} market', provider)}</legend>
+      {catalog.entries.map(entry => {
+        const current = entry.marketId === data.market, disabled = !entry.selectable && !current, market = solanaMarketName(entry, tr);
+        const rate = solanaLendingPercent(entry.aprBps, language === 'PT' ? 'PT' : 'EN'), describedBy = `${name}-${entry.marketId}`;
+        const detail = [market, entry.rate === 'BORROW' ? tr('Borrow APR {0}', rate ?? tr('Unavailable')) : tr('Supply APR {0}', rate ?? tr('Unavailable')),
+          entry.reason ? tr(SOLANA_REASON[entry.reason]) : null].filter(Boolean).join(' · ');
+        return <label key={entry.marketId} className="composer-stock-option lending-card-option" data-selected={current || undefined} data-disabled={disabled || undefined}
+          data-market={entry.marketId} data-reason={entry.reason ?? undefined}>
+          <input className="sr-only" type="radio" name={name} value={entry.marketId} aria-label={`${entry.symbol} · ${market}`} aria-describedby={describedBy} checked={current} disabled={disabled}
+            onChange={() => { if (!disabled && !current) onSelect(entry.marketId); }}/>
+          <span className="composer-token-chip">
+            <span className="composer-token-avatar" data-token={entry.symbol}><TokenBrandIcon symbol={entry.symbol} network="Solana" address={entry.mint}/></span>
+            <span className="lending-card-option-text">
+              <span className="composer-amount-token">{entry.symbol}</span>
+              <span id={describedBy} className="lending-card-option-detail">{detail}</span>
+            </span>
+          </span>
+          <svg className="composer-stock-check" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg>
+        </label>;
+      })}
+    </fieldset> : <p className="muted lending-card-picker-empty">{tr('No market to show.')}</p>}
+    {selected && catalog.state !== 'LOADING' && <SolanaLendingMarketFacts entry={selected} onRefresh={live?.retry}/>}
+  </div>;
+}

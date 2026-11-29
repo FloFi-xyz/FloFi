@@ -12,6 +12,8 @@ import { chainReducer, checkChainAccess, initialChainState, type ChainState } fr
 import { generateMockedChain, generationEligibility, type Eligibility } from '../domain/mock-artifacts';
 import type { Command, LiquidityPositionPoolInput } from '../domain/commands';
 import { liquidityPositionChoiceValid, type LiquidityPositionChoice } from '../domain/liquidity-positions';
+import { lendingPositionCommandInput } from '../domain/solana-lending-positions';
+import type { SolanaLendingInput } from '../domain/solana-lending-authoring';
 import type { Direction } from '../domain/swap-authoring';
 import type { UniswapLiquidityInput } from '../domain/uniswap-liquidity-authoring';
 import type {SemanticWorkflow} from '@defi-workflow-engine/workflow-contracts';
@@ -32,6 +34,7 @@ import { supplyStatus } from '../app/supply-action';
 import { jupiterStatus } from '../app/jupiter-action';
 import { solanaDevnetStatus } from '../app/solana-devnet-action';
 import { solanaTransferStatus } from '../app/solana-transfer-action';
+import { solanaLendingCall } from '../app/solana-lending-action';
 import { transferStatus } from '../app/robinhood-transfer-action';
 import { solanaLiquidityStatus } from '../app/solana-liquidity-action';
 import { solanaMainnetLiquidityStatus } from '../app/solana-mainnet-liquidity-action';
@@ -49,7 +52,8 @@ type Store = { restorationEpoch: number; state: EditorState; dispatch: Dispatch<
   reviewCryptoPool(id: string, input: CryptoActionInput): string | null;
   actionSetup: CanvasActionSetup | null; amountInputs: CanvasAmountInputs; authoringIncomplete: boolean;
   bridgeNetworkInputs: CanvasBridgeNetworkInputs; editBridgeNetworks(id: string, patch: Partial<CanvasBridgeNetworks>): void;
-  startActionSetup(action: CanvasActionSetup['action'], position: { x: number; y: number }, beneficiary?: string, environment?: WalletEnvironment, inheritedAmount?: string, inheritedFrom?: string): string;
+  startActionSetup(action: CanvasActionSetup['action'], position: { x: number; y: number }, beneficiary?: string, environment?: WalletEnvironment, inheritedAmount?: string, inheritedFrom?: string,
+    /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (UX-M3): a Solana-only owner's lending card starts on this Solana lending selection. */ selection?: CryptoSelection): string;
   /** BUILD-RH-002: the Stocks card, a Robinhood Chain catalog swap (USDG → Stock Token). */
   startStocksSetup(position: { x: number; y: number }): string;
   editCanvasAmount(id: string, amount: string): void; cancelCanvasAmount(id: string): void;
@@ -117,6 +121,12 @@ type Store = { restorationEpoch: number; state: EditorState; dispatch: Dispatch<
    * Simulate. Preparation only: nothing is simulated, reviewed or signed; the owner still reviews and signs in their wallet.
    */
   stageLiquidityPosition(choice: LiquidityPositionChoice, pool: LiquidityPositionPoolInput): ChatCommit;
+  /**
+   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Dashboard's Kamino Lend / Jupiter Lend position actions — the owner's choice for one position
+   * (protocol, that position's market, amount, explicit position) committed as the same ADD_CRYPTO_ACTION a Solana lending card commits (same
+   * reducer, guards and undoable history). Preparation only: nothing is simulated, reviewed or signed.
+   */
+  stageLendingPosition(choice: SolanaLendingInput): ChatCommit;
   review: ReviewResult | null; reviewError: string | null;
   /**
    * BUILD-FLOFI-CHAT-E2E-FIX-002: a workflow of several independent owner-wallet actions runs as an ordered sequence of one-action steps
@@ -229,6 +239,13 @@ async function readSequenceRecord(kind: string, runKey: string, sourceChain?: st
   if (kind === 'universal') {
     // P0 hotfix (FIX 2): read as the wallet of the step's source ecosystem (that session is the run's owner; the server enforces it). Read-only.
     const result = await universalStatus(sourceChain?.startsWith('solana:') ? 'SOLANA' : 'EVM', runKey).catch(() => null);
+    return result?.ok ? result.value : null;
+  }
+  if (kind === 'solana-lending') {
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the run id names its protocol (`kamino-…` Kamino Lend, `jlend-…` Jupiter Lend). Read-only.
+    const protocol = /^kamino-[a-f0-9]{32}$/.test(runKey) ? 'kamino-lend' as const : /^jlend-[a-f0-9]{32}$/.test(runKey) ? 'jupiter-lend' as const : null;
+    if (!protocol) return null;
+    const result = await solanaLendingCall(protocol, 'status', [runKey]).catch(() => null);
     return result?.ok ? result.value : null;
   }
   const devnet = sourceChain === SOLANA_DEVNET_TRANSFER.chain;
@@ -589,6 +606,12 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     if (!liquidityPositionChoiceValid(choice)) return { ok: false, error: 'LIQUIDITY_POSITION_CHOICE_INVALID' };
     return commitCommand({ type: 'MANAGE_LIQUIDITY_POSITION', choice, pool, source: 'CANVAS', baseRevision: editorRef.current.workflow.revision });
   }, [commitCommand]);
+  const stageLendingPosition = useCallback((choice: SolanaLendingInput): ChatCommit => {
+    let input: ReturnType<typeof lendingPositionCommandInput>;
+    try { input = lendingPositionCommandInput(choice); }
+    catch (cause) { return { ok: false, error: cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : 'SOLANA_LENDING_POSITION_CHOICE_INVALID' }; }
+    return commitCommand({ type: 'ADD_CRYPTO_ACTION', input, source: 'CANVAS', baseRevision: editorRef.current.workflow.revision });
+  }, [commitCommand]);
   const clearStagedPosition = useCallback(() => setStagedPosition(null), [setStagedPosition]);
   const undoChatCommit = useCallback((commit: { readonly before: Workflow; readonly expected: Workflow }) => {
     const latest = historyRef.current, previous = latest.past.at(-1);
@@ -599,10 +622,12 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
   // F4 (WS02 review): ONE card is set up at a time. While the Batch Payment card is being set up, starting another card (or the Batch Payment card while
   // another card is being set up) starts nothing and answers the card already being set up, which the Canvas selects with its "Configure this
   // action before adding another." feedback.
-  function startActionSetup(action: CanvasActionSetup['action'], position: { x: number; y: number }, beneficiary?: string, environment?: WalletEnvironment, inheritedAmount?: string, inheritedFrom?: string) {
+  function startActionSetup(action: CanvasActionSetup['action'], position: { x: number; y: number }, beneficiary?: string, environment?: WalletEnvironment, inheritedAmount?: string, inheritedFrom?: string,
+    selection?: CryptoSelection) {
     if (history.actionSetup) return history.actionSetup.id;
     if (batchRef.current.setup) return batchRef.current.setup.id;
-    dispatchHistory({ type: 'START_ACTION_SETUP', action, position, ...(beneficiary ? { beneficiary } : {}), ...(environment ? { environment } : {}), ...(inheritedAmount ? { inheritedAmount, ...(inheritedFrom ? { inheritedFrom } : {}) } : {}) });
+    dispatchHistory({ type: 'START_ACTION_SETUP', action, position, ...(beneficiary ? { beneficiary } : {}), ...(environment ? { environment } : {}), ...(inheritedAmount ? { inheritedAmount, ...(inheritedFrom ? { inheritedFrom } : {}) } : {}),
+      ...(selection ? { selection } : {}) });
     return `action-setup-${history.setupSerial + 1}`;
   }
   function startStocksSetup(position: { x: number; y: number }) {
@@ -777,7 +802,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     batchSetup, batchDrafts, startBatchSetup, editBatchDraft, discardBatchDraft, applyBatchDraft,
     recipientInputs: history.recipientInputs, editCanvasRecipient,
     canRedo: history.future.length > 0, undo, redo, moveCanvasNodes, addCanvasCommand, duplicateCanvasNodes, readCanvasViewport, rememberCanvasViewport, forgetCanvasViewport,
-    pending, propose, applyProposal, dismissProposal: () => setPending(null), commitChatCommand, undoChatCommit, stagedPosition, clearStagedPosition, stageLiquidityPosition, ...reviewState, runtimeWorkflow, sequence: sequenceView, sequenceRestore, completeSequenceStep, recordExecutedAction, executedActions, executedNodeIds,
+    pending, propose, applyProposal, dismissProposal: () => setPending(null), commitChatCommand, undoChatCommit, stagedPosition, clearStagedPosition, stageLiquidityPosition, stageLendingPosition, ...reviewState, runtimeWorkflow, sequence: sequenceView, sequenceRestore, completeSequenceStep, recordExecutedAction, executedActions, executedNodeIds,
     chain, eligibility, generateArtifacts, refreshArtifacts, accessCheck }}>
     <BaseObservationProvider>{children}</BaseObservationProvider>
   </Context.Provider>;

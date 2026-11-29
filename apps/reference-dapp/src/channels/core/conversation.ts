@@ -29,6 +29,7 @@ import { turnMetrics, type TurnMetrics } from '../../domain/intelligence/turn-me
 import { closeSegment, emptyConversation, failureText, finishTurn, recordProposal, startTurn, type CopilotConversation, type CopilotEnvironment,
   type CopilotLearning, type CopilotReply, type CopilotRequestV2, type CopilotResultV2, type MemoryAction } from '../../domain/copilot-conversation';
 import { parseLexicon, type LexiconEntry } from '../../domain/copilot-lexicon';
+import { solanaLendingExactNotes, type CopilotLendingFacts, type CopilotLendingRead } from '../../domain/solana-lending-copilot';
 import { CONCEPT_IDS, CONCEPT_LEVELS, CONCEPT_PROTOCOLS } from '../../domain/intelligence/concepts';
 import { editorReducer, initialEditor } from '../../domain/editor';
 import type { Workflow } from '../../domain/initial-workflow';
@@ -91,7 +92,18 @@ export type TurnInput = { readonly content: TurnContent; readonly state: Channel
   /** BUILD-CHAT-LEARNING-001: the sender's learning context; absent = learning off (the turn behaves exactly as before). */
   readonly learning?: CopilotLearning | null;
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: which chat this is (a chat channel never applies a change; it links to the owner's FloFi page). */
-  readonly surface?: 'TELEGRAM' | 'WHATSAPP' };
+  readonly surface?: 'TELEGRAM' | 'WHATSAPP';
+  /**
+   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the read-only Kamino Lend / Jupiter Lend market comparison for this conversation (the shared server read,
+   * wired by the entry point), which FloFi answers deterministically. A chat channel knows no owner wallet: it never reads positions (FloFi says
+   * they are on the FloFi Dashboard and in its web chat with the wallet connected). Absent: FloFi says it cannot read lending data here.
+   */
+  readonly lending?: ChannelLendingReads | null };
+/** `read`: one public market read FloFi asked for, merged into the facts already read this turn. No owner, no positions; read-only. */
+export type ChannelLendingReads = { readonly read: (request: CopilotLendingRead, previous?: CopilotLendingFacts) => Promise<CopilotLendingFacts> };
+/** Reads one message may make before it is answered, counted once across the local answer and the interpreted one (the web chat's bound). */
+const LENDING_READS_PER_TURN = 2;
+type TurnLending = { readonly facts?: CopilotLendingFacts };
 
 const BASE: Workflow = initialEditor().workflow;
 const CONTEXT = dappReviewContext();
@@ -173,13 +185,16 @@ function decodeCopilot(raw: unknown, env: CopilotEnvironment): CopilotConversati
   }
   return conversation;
 }
-function environment(pending: Command | null, learning: CopilotLearning | null = null, surface: 'TELEGRAM' | 'WHATSAPP' = 'TELEGRAM'): CopilotEnvironment {
+function environment(pending: Command | null, learning: CopilotLearning | null = null, surface: 'TELEGRAM' | 'WHATSAPP' = 'TELEGRAM', lending: TurnLending | null = null): CopilotEnvironment {
   const before = { workflow: BASE, error: null };
   const visible = pending ? { command: pending, diff: describeProposal(before, editorReducer(before, pending, CONTEXT), pending, CONTEXT) } : null;
   // BUILD-FLOFI-UNIFIED-COPILOT-001: no account data reaches a channel conversation (no saved recipients, no save offers): a chat identity is not
   // a verified FloFi account here. Concepts, platform guidance and automation behaviour are the same FloFi answers as on the web.
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: with lending reads, FloFi reads on request (read-only) the public market comparison; no owner wallet is
+  // known here, so no position is ever read.
+  const verified = lending?.facts ? { verified: { orcaPrice: null, solanaOwner: null, orcaPositions: null, remaining: [], lending: lending.facts } } : {};
   return { workflow: BASE, context: CONTEXT, wallet: null, walletChainId: null, pending: visible, facts: buildCopilotFacts({ workflow: BASE, context: CONTEXT, pending: visible }),
-    ...learning ? { learning } : {}, surface };
+    ...learning ? { learning } : {}, surface, ...lending ? { lendingReads: true, ...verified } : {} };
 }
 /** BUILD-FLOFI-UNIFIED-COPILOT-001: the FloFi pages a channel reply may link to (relative; delivery resolves them against its trusted origin). */
 const CHANNEL_PAGES = new Set(['/app/automations', '/app/credentials', '/app/workflows', '/app/dashboard', '/app/agents', '/app/passkeys', '/app/privacy', '/connections']);
@@ -257,8 +272,11 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     return decision('WORKFLOW', kind === 'REMOVE' ? 'STEP_REMOVED' : 'STEP_MOVED', greet([]), { ...greeted, steps: next.slice(0, -1), pending: next.at(-1) ?? null, copilot: null },
       { command: next.at(-1) ?? null });
   }
-  const learning = input.learning ?? null;
-  const pending = state.pending, env = environment(pending, learning, input.surface ?? 'TELEGRAM'), conversation = decodeCopilot(state.copilot, env);
+  const learning = input.learning ?? null, surface = input.surface ?? 'TELEGRAM';
+  let lending: TurnLending | null = input.lending ? {} : null;
+  const pending = state.pending;
+  let env = environment(pending, learning, surface, lending);
+  const conversation = decodeCopilot(state.copilot, env);
   const openQuestion = conversation.draft !== null || state.choices.length > 0;
   if (!openQuestion && AUTHORIZATION.test(normalized)) return decision('REPLY', 'AUTHORIZATION_REFUSED', greet([text(m.authority)]), greeted);
   // Catalog-network symbols resolve only in validated catalogs, registered for the networks this request names (where the deployment enables them).
@@ -268,20 +286,36 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     const command = parseLocalCommand(raw, BASE, CONTEXT, null);
     if (AUTHORING.has(command.type)) {
       const next = withCopilot(greeted, recordProposal(closeSegment(conversation), environment(command, learning), command), environment(command, learning), { pending: command });
-      return decision('PROPOSE', 'PROPOSED_EXACT', greet([]), next, { command });
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: an exact Kamino Lend / Jupiter Lend proposal carries the same real-funds notice as the Copilot's.
+      const notes = solanaLendingExactNotes(command, PORTUGUESE.test(raw) ? 'PT' : state.language);
+      return decision('PROPOSE', 'PROPOSED_EXACT', greet([]), next, { command, ...notes.length ? { notes } : {} });
     }
   } catch (cause) {
     // Chat review C2: a `pay` request FloFi read and refused (a recipient that is not an explicit address or appears twice, two assets, an invalid
     // amount, a network or asset Batch Payment does not pay) says why, as in FloFi's own chat. It never reaches the interpreter, which could author
     // separate, non-atomic transfers, and nothing is proposed or kept.
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend sentence the grammar read and refused (Earn as collateral, a bound without
+    // "all", an asset the protocol does not take) says why the same way. "Name the market" is left to the conversation, which asks with each market.
     const code = cause instanceof Error ? cause.message : '';
-    if (/^BATCH_PAYMENT_[A-Z_]+$/.test(code))
+    if (/^BATCH_PAYMENT_[A-Z_]+$/.test(code) || /^SOLANA_LENDING_[A-Z_]+$/.test(code) && code !== 'SOLANA_LENDING_MARKET_REQUIRED')
       return decision('REPLY', code, greet([text(copilotRejection(code, PORTUGUESE.test(raw) ? 'PT' : state.language).message)]), greeted);
     /* otherwise not an exact authoring command: the interpreter decides */
   }
   if (!input.interpret) return decision('REPLY', 'NOT_UNDERSTOOD', greet([text(m.grammarOnly)]), greeted);
   const languageHint = PORTUGUESE.test(raw) ? 'PT' : state.language;
-  const start = startTurn(conversation.language === languageHint ? conversation : { ...conversation, language: languageHint }, raw, env);
+  const before = conversation.language === languageHint ? conversation : { ...conversation, language: languageHint };
+  // As the web chat: when FloFi needs a lending read for its answer, the read is made (read-only, this turn only) and the same message is answered again.
+  // One message makes at most LENDING_READS_PER_TURN reads in all (its local answer and its interpreted one share the bound).
+  let lendingReads = 0;
+  const readLending = async (request: CopilotLendingRead | undefined): Promise<boolean> => {
+    if (!request || !lending || !input.lending || lendingReads >= LENDING_READS_PER_TURN) return false;
+    lendingReads += 1;
+    lending = { facts: await input.lending.read(request, lending.facts) };
+    env = environment(pending, learning, surface, lending);
+    return true;
+  };
+  let start = startTurn(before, raw, env);
+  while (start.kind === 'LOCAL' && await readLending(start.reply.lendingRead)) start = startTurn(before, raw, env);
   let reply, next: CopilotConversation, interpreted: string | null = 'LOCAL';
   if (start.kind === 'LOCAL') ({ reply, next } = start);
   else {
@@ -290,6 +324,8 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     catch { result = { ok: false, code: 'COPILOT_UNAVAILABLE' }; }
     if (result.ok) await input.catalogs?.([...conversation.segment, raw].join('\n'), result.intent);
     ({ reply, next } = finishTurn(start.turn, result, env));
+    // The interpreter is never asked again: the same answer is resolved with the read.
+    while (await readLending(reply.lendingRead)) ({ reply, next } = finishTurn(start.turn, result, env));
     interpreted = result.ok ? String((result.intent as { kind?: unknown } | null)?.kind ?? '') || null : null;
   }
   const metrics = turnMetrics(conversation, reply, next, interpreted, 'CHANNEL');

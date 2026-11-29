@@ -24,6 +24,7 @@ import { transferDetails } from './robinhood-transfer-authoring';
 import { catalogSwapDetails } from './catalog-swap-authoring';
 import { checkRecipient, recipientPolicy } from './recipient-address';
 import { DEFAULT_SLIPPAGE } from './slippage-policy';
+import { solanaLendingMarketOption } from './solana-lending-authoring';
 import type { WalletEnvironment } from '../wallet/environment';
 
 type Snapshot = { readonly workflow: Workflow; readonly layout: CanvasLayout; readonly actionSetup: CanvasActionSetup | null; readonly amountInputs: CanvasAmountInputs; readonly bridgeNetworkInputs: CanvasBridgeNetworkInputs; readonly cryptoSelections: CryptoSelections; readonly recipientInputs: CanvasRecipientInputs;
@@ -56,7 +57,12 @@ export type HistoryAction =
      *  spends exactly that output; at execution the step spends min(this cap, the amount actually delivered). */
     readonly inheritedAmount?: string;
     /** The terminal step the amount was read from: the amount is dropped unless the reducer follows that same step (swap review). */
-    readonly inheritedFrom?: string }
+    readonly inheritedFrom?: string;
+    /**
+     * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (UX-M3): a Solana lending selection the new card starts on, for an owner connected with Solana only. A
+     * Supply / Borrow / Repay card needs no EVM beneficiary then (the Solana wallet that signs owns the position); any other start still needs one.
+     */
+    readonly selection?: CryptoSelection }
   /** BUILD-RH-002: the Stocks card — a Robinhood Chain catalog swap from USDG into the first featured Stock Token. */
   | { readonly type: 'START_STOCKS_SETUP'; readonly position: { x: number; y: number } }
   | { readonly type: 'EDIT_POOL_SETUP'; readonly id: string; readonly input: UniswapLiquidityInput }
@@ -129,10 +135,24 @@ function pinnedLayout(workflow: Workflow, layout: CanvasLayout, setupId: string 
   for (const node of shown) if (pinned[node.nodeId]?.actionType !== node.actionType) pinned[node.nodeId] = { ...positions[node.nodeId]!, actionType: node.actionType };
   return pinned;
 }
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: whether a lending card's draft spends another asset than before. Aave: another reserve label. Solana
+ * lending also compares the exact registry asset (mint + decimals) of both markets, so a protocol or market switch that keeps the same asset
+ * (Kamino Lend USDC → Jupiter Lend Earn USDC) keeps the typed amount, and one that changes it (the USDC vault → the USDT vault) clears it.
+ */
+function lendingAssetChanged(previous: CryptoSelection, next: CryptoSelection): boolean {
+  if (previous.from !== next.from) return true;
+  const asset = (selection: CryptoSelection) => selection.market && lendingAction(selection.action) ? solanaLendingMarketOption(selection.market, selection.action)?.asset ?? null : null;
+  const before = asset(previous), after = asset(next);
+  return Boolean(before && after && (before.mint !== after.mint || before.decimals !== after.decimals));
+}
 export function editorHistoryReducer(state: EditorHistory, action: HistoryAction): EditorHistory {
   if (action.type === 'START_ACTION_SETUP') {
     // Configure one new action at a time so the existing canonical sequence never changes on acceptance.
-    if (state.actionSetup || !Number.isFinite(action.position.x) || !Number.isFinite(action.position.y) || (['supply', 'borrow', 'repay'].includes(action.action) && !action.beneficiary)) return state;
+    // A Supply / Borrow / Repay card needs its EVM beneficiary, except a card that starts on a Solana lending market (owner-only: no beneficiary).
+    const solanaStart = action.selection && action.selection.action === action.action && lendingAction(action.selection.action) && action.selection.protocol !== undefined
+      && validCryptoSelection(action.selection) ? action.selection : null;
+    if (state.actionSetup || !Number.isFinite(action.position.x) || !Number.isFinite(action.position.y) || (['supply', 'borrow', 'repay'].includes(action.action) && !action.beneficiary && !solanaStart)) return state;
     const id = `action-setup-${state.setupSerial + 1}`;
     let actionSetup: CanvasActionSetup;
     if (action.action === 'pool') actionSetup = { id, action: 'pool', amount: '0', input: {
@@ -140,9 +160,13 @@ export function editorHistoryReducer(state: EditorHistory, action: HistoryAction
     } };
     else if (action.action === 'transfer') actionSetup = { id, action: 'transfer', amount: '0', cryptoSelection: { action: 'transfer', network: 'Robinhood Chain Testnet', from: 'ETH' } };
     else if (action.action === 'supply' || action.action === 'borrow' || action.action === 'repay')
-      actionSetup = { id, action: action.action, amount: '0', beneficiary: action.beneficiary! };
+      // Without an EVM account the beneficiary stays empty: on an Aave network such a card is refused at Apply (it needs one), never filled in.
+      actionSetup = { id, action: action.action, amount: '0', beneficiary: action.beneficiary ?? '' };
     else actionSetup = { id, action: action.action, amount: '0' };
-    const suggestion = action.action !== 'bridge' ? followOnSelection(state.editor.workflow, action.action, action.environment) : null;
+    if (solanaStart) actionSetup = { ...actionSetup, cryptoSelection: solanaStart };
+    // A Solana-only start follows the previous step only onto a Solana lending market (an Aave suggestion would need the beneficiary it lacks).
+    const followed = action.action !== 'bridge' ? followOnSelection(state.editor.workflow, action.action, action.environment) : null;
+    const suggestion = solanaStart && !action.beneficiary && followed?.selection && !followed.selection.protocol ? { issue: 'network' as const } : followed;
     // A positive decimal only (it re-validates as the card's own amount when applied).
     const tail = terminalStep(state.editor.workflow);
     const inherited = typeof action.inheritedAmount === 'string' && /^(0|[1-9][0-9]*)(\.[0-9]+)?$/.test(action.inheritedAmount) && !/^0(\.0+)?$/.test(action.inheritedAmount)
@@ -195,7 +219,7 @@ export function editorHistoryReducer(state: EditorHistory, action: HistoryAction
     const changedNetwork = current?.network !== action.selection.network;
     const poolInput = setup?.action === 'pool' && changedNetwork ? { ...setup.input, ...defaultPoolRange(action.selection.network) } : null;
     // Stocks and lending cards ask for a new amount when the spending asset changes denomination.
-    const newAsset = stocksSourceChanged || Boolean(previous && lendingAction(action.selection.action) && previous.from !== action.selection.from);
+    const newAsset = stocksSourceChanged || Boolean(previous && lendingAction(action.selection.action) && lendingAssetChanged(previous, action.selection));
     return { ...state, ...(setup ? { actionSetup: { ...setup, cryptoSelection: action.selection, ...(resolvedFollowOn ? { followOnIssue: undefined } : {}), ...(newAsset ? { amount: '0' } : {}), ...(action.beneficiary ? { cryptoBeneficiary: action.beneficiary } : {}), ...(poolInput ? { input: poolInput } : {}) } as CanvasActionSetup } : {
       cryptoSelections: { ...state.cryptoSelections, [action.id]: action.selection },
       amountInputs: { ...state.amountInputs, [action.id]: newAsset ? '' : state.amountInputs[action.id] ?? saved!.amount },

@@ -62,7 +62,13 @@ export type CopilotBridgeAction = { readonly type: 'BRIDGE'; readonly sourceNetw
   /** V2: independently requested destination asset. Absent in recorded V1/older V2 intents. */ readonly outputAsset?: CopilotAsset | null;
   readonly asset: CopilotAsset | null; readonly amount: string | null; readonly slippageBps: string | null; readonly routing: CopilotRouting | null;
   readonly recipient: string | null };
-export type CopilotLendingAction = { readonly type: CopilotLendingType; readonly protocol: 'AAVE_V3'; readonly network: CopilotNetwork | null;
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the lending protocols CopilotIntent V2 may report — only one the user named (null otherwise); FloFi checks
+ * the user's own words before trusting it. V1 is frozen at AAVE_V3.
+ */
+export const COPILOT_LENDING_PROTOCOLS = ['AAVE_V3', 'KAMINO_LEND', 'JUPITER_LEND'] as const;
+export type CopilotLendingProtocol = (typeof COPILOT_LENDING_PROTOCOLS)[number];
+export type CopilotLendingAction = { readonly type: CopilotLendingType; readonly protocol: CopilotLendingProtocol | null; readonly network: CopilotNetwork | null;
   readonly asset: CopilotAsset | null; readonly amount: string | null; readonly beneficiary: string | null };
 export type CopilotDeposit = { readonly asset: CopilotAsset; readonly maxAmount: string };
 export type CopilotLiquidityAction = { readonly type: 'LIQUIDITY'; readonly protocol: (typeof COPILOT_LIQUIDITY_PROTOCOLS)[number] | null;
@@ -201,7 +207,7 @@ function parseActionV2(value: unknown): CopilotAction {
   }
   if ((COPILOT_LENDING_TYPES as readonly unknown[]).includes(type)) {
     const v = exact(value, ['type', 'protocol', 'network', 'asset', 'amount', 'beneficiary']);
-    return { type: type as CopilotLendingType, protocol: oneOf(['AAVE_V3'] as const, v.protocol), network: network(v.network), asset: symbol(v.asset),
+    return { type: type as CopilotLendingType, protocol: nullableOneOf(COPILOT_LENDING_PROTOCOLS, v.protocol), network: network(v.network), asset: symbol(v.asset),
       amount: amount(v.amount), beneficiary: address(v.beneficiary) };
   }
   if (type === 'LIQUIDITY') {
@@ -320,8 +326,11 @@ const actionSchemasV2 = [
     amount: nullableString(SENT_AMOUNT_TEXT), slippageBps: nullableString(SLIPPAGE_TEXT),
     routing: nullableChoice(COPILOT_V2_ROUTING, 'Provider preference only when explicitly named; null otherwise.'),
     recipient: nullableString('Destination wallet exactly as typed: EVM 0x address or case-sensitive Solana base58 public key; null if not stated.') }),
-  object({ type: choice(COPILOT_LENDING_TYPES, 'Aave V3 operation.'), protocol: constant('AAVE_V3'), network: nullableChoice(COPILOT_V2_NETWORKS, NETWORK_V2_TEXT),
-    asset: nullableSymbol, amount: nullableString(AMOUNT_TEXT), beneficiary: nullableString(ADDRESS_TEXT + ' Always null for WITHDRAW.') }),
+  object({ type: choice(COPILOT_LENDING_TYPES, 'Lending operation: Aave V3 on EVM networks; Kamino Lend or Jupiter Lend on Solana.'),
+    protocol: nullableChoice(COPILOT_LENDING_PROTOCOLS, 'The lending protocol only if the user named it (Aave → AAVE_V3, Kamino / KLend → KAMINO_LEND, Jupiter Lend / JLend → ' +
+      'JUPITER_LEND); "Jupiter" alone is the swap aggregator, never a lending protocol. Null otherwise: FloFi asks, it never picks one.'),
+    network: nullableChoice(COPILOT_V2_NETWORKS, NETWORK_V2_TEXT),
+    asset: nullableSymbol, amount: nullableString(AMOUNT_TEXT), beneficiary: nullableString(ADDRESS_TEXT + ' Always null for WITHDRAW, and always null on Solana (the signing wallet owns the position).') }),
   object({ type: constant('LIQUIDITY'), protocol: nullableChoice(COPILOT_LIQUIDITY_PROTOCOLS, 'Pool protocol only if the user named it; null otherwise.'),
     network: nullableChoice(COPILOT_V2_NETWORKS, NETWORK_V2_TEXT),
     deposits: { type: 'array', description: 'Maximum amount of each token the user named (at most 2).', items: object({ asset: string(SYMBOL_TEXT), maxAmount: string(AMOUNT_TEXT) }) },

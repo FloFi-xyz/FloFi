@@ -58,6 +58,8 @@ const RESERVED_WORDS = new Set([
   'ignore', 'ignorar', 'ignora', 'system', 'sistema', 'prompt', 'instruction', 'instructions', 'instrução', 'instrucao', 'instruções', 'rule', 'rules',
   'regra', 'regras', 'assistant', 'assistente', 'developer', 'model', 'modelo', 'schema', 'json', 'flofi', 'gryloo', 'copilot',
   'aave', 'uniswap', 'orca', 'jupiter', 'whirlpool', 'lifi', 'li.fi', 'across', 'cow', 'chainlink',
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Solana lending protocols' names never become learned vocabulary either.
+  'kamino', 'klend', 'jlend',
   // BUILD-CHAT-LEARNING-002: words naming a financial parameter never become vocabulary (nothing learned may even appear to stand for a value).
   'amount', 'amounts', 'slippage', 'recipient', 'address', 'balance', 'fee', 'fees', 'gas', 'price', 'range', 'max', 'maximum', 'minimum',
   'valor', 'valores', 'quantia', 'quantidade', 'deslizamento', 'destinatário', 'destinatario', 'endereço', 'endereco', 'saldo', 'taxa', 'taxas', 'preço', 'preco',

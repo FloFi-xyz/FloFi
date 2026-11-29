@@ -9,6 +9,7 @@ import { liquidityPositionKey, liquidityPositionRefValid } from '../domain/liqui
 import type { PriceObservation } from '../automations/price-source';
 import { readWalletPositions, solanaPositionSource, valuePositionAmounts } from './defi-positions';
 import { ORCA_MAINNET_HARNESS_RPC } from './orca-mainnet-harness';
+import { positionScanCache } from './defi-positions-cache';
 import { aavePositions, uniswapPositions, UNISWAP_POSITION_DEPLOYMENTS, type ValuePositionAsset } from './defi-positions-evm';
 import { orcaPositions } from './defi-positions-solana';
 import type { Rpc } from './public-testnet-service';
@@ -263,7 +264,7 @@ describe('Orca positions on the MOCKED mainnet loopback harness', () => {
   it('the Dashboard reads a proven Solana wallet\'s positions from the loopback harness only, as MOCKED test data', async () => {
     const { env, owner, managed, delegated } = seeded();
     for (const key of ['API_BASE_URL', 'FLOFI_RUNTIME', 'DATABASE_URL', 'VERCEL', 'RAILWAY_PROJECT_ID', 'RAILWAY_ENVIRONMENT_ID', 'FLOFI_DEPLOYMENT', 'GRYLOO_ORCA_MAINNET',
-      'GRYLOO_SOLANA_RPC_URL']) vi.stubEnv(key, undefined);
+      'GRYLOO_SOLANA_RPC_URL', 'GRYLOO_KAMINO_LENDING', 'GRYLOO_KAMINO_LENDING_HARNESS', 'GRYLOO_JUPITER_LEND', 'GRYLOO_JUPITER_LEND_HARNESS']) vi.stubEnv(key, undefined);
     vi.stubEnv('GRYLOO_ORCA_MAINNET_HARNESS', 'MOCKED_LOOPBACK_ONLY');
     const urls = new Set<string>();
     vi.stubGlobal('fetch', async (url: string, init: { body: string }) => {
@@ -272,10 +273,15 @@ describe('Orca positions on the MOCKED mainnet loopback harness', () => {
       return new Response(JSON.stringify({ jsonrpc: '2.0', id: call.id, result: await env.rpc(call.method, call.params) }, (_, v) => typeof v === 'bigint' ? v.toString() : v));
     });
     const scans = await readWalletPositions({ namespace: 'solana', address: owner });
-    expect(scans).toMatchObject([{ protocol: 'Orca Whirlpools', network: 'Solana', provenance: 'MOCKED', status: 'COMPLETE' }]);
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (intentional change of this pin): the Kamino Lend and Jupiter Lend scans follow Orca; their flows are
+    // off here, so they read nothing (the loopback Orca harness stays the only address contacted).
+    expect(scans).toMatchObject([{ protocol: 'Orca Whirlpools', network: 'Solana', provenance: 'MOCKED', status: 'COMPLETE' },
+      { protocol: 'Kamino Lend', status: 'NETWORK_UNAVAILABLE', positions: [] }, { protocol: 'Jupiter Lend', status: 'NETWORK_UNAVAILABLE', positions: [] }]);
     expect(scans[0]!.positions.map(position => position.id).sort()).toEqual([managed, delegated].sort());
     // Test data is never valued with a price feed.
     expect(scans[0]!.positions.flatMap(position => position.assets).every(asset => asset.valuation === null)).toBe(true);
     expect([...urls]).toEqual([ORCA_MAINNET_HARNESS_RPC]);
+    // A lending flow switched off by the deployment is configuration, not a failed read: the complete Orca scan keeps its 30 s cache.
+    expect(positionScanCache.get(`solana:${owner}`)!.expires - Date.now()).toBeGreaterThan(20_000);
   });
 });

@@ -40,7 +40,10 @@ describe('new actions inherit the unique predecessor’s canonical output', () =
   it.each([['arbitrum-one', 'Arbitrum One'], ['solana', 'Solana']] as const)('uses the declared %s delivery, rather than the Base source', (destination, network) => {
     const bridge = createUniversalBridgeFromInput('bridge', { source: 'base', destination, inputAsset: 'USDC', outputAsset: 'USDC', amount: '1', recipient: '', slippage: '50', routing: 'BEST' });
     expect(followOnSelection(workflowWith(bridge), 'transfer', 'mainnet')).toEqual({ selection: { action: 'transfer', network, from: 'USDC' } });
-    if (destination === 'solana') expect(followOnSelection(workflowWith(bridge), 'supply', 'mainnet')).toEqual({ issue: 'network' });
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (intentional change): Supply exists on Solana now (Kamino Lend first), matched by the delivered
+    // USDC mint and decimals — before this build the follow-on Supply had no Solana network ({ issue: 'network' }).
+    if (destination === 'solana') expect(followOnSelection(workflowWith(bridge), 'supply', 'mainnet'))
+      .toEqual({ selection: { action: 'supply', network: 'Solana', from: 'USDC', protocol: 'kamino-lend', market: 'kamino-main-usdc' } });
     expect(followOnSelection(workflowWith(bridge, { ...bridge, nodeId: 'separate' }), 'transfer', 'mainnet')).toEqual({ issue: 'ambiguous' });
   });
 });
@@ -63,7 +66,11 @@ describe('one network per crypto action', () => {
   it.each(['supply', 'borrow', 'repay', 'withdraw'] as const)('%s exposes the pinned Aave deployments', action => {
     expect(cryptoNetworks(action, 'testnet').map(profile => [profile.network, profile.tokens])).toEqual([['Base Sepolia', ['USDC']], ['Ethereum Sepolia', ['WBTC']]]);
     // BUILD AAVE-V3-EXPANSION-001: each mainnet market lists every registered reserve, its original verified USDC first.
-    expect(cryptoNetworks(action, 'mainnet').map(profile => [profile.network, profile.tokens.length, profile.tokens[0]])).toEqual([['Base', 15, 'USDC'], ['Arbitrum One', 20, 'USDC'], ['Ethereum', 67, 'USDC']]);
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (intentional change): the Aave markets are the EVM profiles; Solana adds one profile per protocol after them.
+    const mainnet = cryptoNetworks(action, 'mainnet');
+    expect(mainnet.filter(profile => profile.chain.startsWith('eip155:')).map(profile => [profile.network, profile.tokens.length, profile.tokens[0]])).toEqual([['Base', 15, 'USDC'], ['Arbitrum One', 20, 'USDC'], ['Ethereum', 67, 'USDC']]);
+    expect(mainnet.filter(profile => !profile.chain.startsWith('eip155:')).map(profile => [profile.network, profile.provider, profile.protocol])).toEqual([['Solana', 'Kamino Lend', 'kamino-lend'], ['Solana', 'Jupiter Lend', 'jupiter-lend']]);
+    expect(mainnet.filter(profile => profile.chain.startsWith('eip155:')).every(profile => profile.provider === 'Aave V3' && !('protocol' in profile))).toBe(true);
     expect(cryptoNetworks(action, 'mainnet').find(profile => profile.network === 'Base')?.tokens).toEqual(expect.arrayContaining(['WETH', 'cbBTC', 'GHO', 'USDbC']));
     const base = createCryptoActionNode('base', input(action, 'Base'));
     expect(base.chainId).toBe('eip155:8453');

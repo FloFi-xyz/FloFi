@@ -16,7 +16,9 @@ export function projectDashboardRecord(detail: DashboardRunDetail, context: Revi
   const kinds: Record<string, ExecutionLifecycleSource['kind']> = { 'aave-supply': 'supply', 'base-sepolia-swap': 'public',
     'crosschain-router': 'router', 'crosschain-universal': 'universal', 'lending-composition': 'lending', 'crosschain-router-testnet': 'router', 'robinhood-transfer': 'transfer',
     'solana-devnet-swap': 'solana-swap', 'jupiter-swap': 'solana-swap', 'orca-liquidity': 'solana-pool', 'orca-liquidity-mainnet': 'solana-pool', 'uniswap-liquidity': 'uniswap-pool',
-    'solana-transfer': 'solana-transfer', 'solana-devnet-transfer': 'solana-transfer' };
+    'solana-transfer': 'solana-transfer', 'solana-devnet-transfer': 'solana-transfer',
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend (`kamino-…`) and Jupiter Lend (`jlend-…`) runs.
+    'kamino-lending': 'solana-lending', 'jupiter-lend': 'solana-lending' };
   const kind = kinds[detail.run.flow] ?? (detail.run.flow.startsWith('crosschain-router-') ? 'router'
     : /^(base|arbitrum|ethereum|robinhood)-swap$/.test(detail.run.flow) ? 'public'
     : /^(base|arbitrum|ethereum|robinhood)-mainnet-transfer$/.test(detail.run.flow) ? 'transfer'

@@ -5,6 +5,7 @@ import { parseLocalCommand, type Command } from './commands';
 import type { Workflow } from './initial-workflow';
 import { ROUTER_DEFAULT_SLIPPAGE, ROUTER_NETWORK_OPTIONS } from './router-authoring';
 import { formatTokenAmount } from './jupiter-authoring';
+import { displayTokenAmount } from './token-amount-display';
 import { DEFAULT_SLIPPAGE } from './slippage-policy';
 import { UNISWAP_LIQUIDITY_DEFAULT_SLIPPAGE } from './uniswap-liquidity-authoring';
 import { ROBINHOOD_LIQUIDITY_DEFAULT_SLIPPAGE } from './robinhood-liquidity-authoring';
@@ -21,7 +22,7 @@ import { AAVE_V3_AMOUNT_POLICY, assetDisplayName, ORCA_WHIRLPOOLS_MAINNET_LIQUID
 import { solanaTransferProfileFor } from './solana-transfer-authoring';
 import { copilotNetworksFor, lendingOffers, routeLabels, type StrategyAction } from './authoring-capabilities';
 import { lendingProfileFor, lendingReservesFor } from './supply-authoring';
-import type { PendingAgentCapability } from './agent-rollout';
+import { agentRolloutAllows, type PendingAgentCapability } from './agent-rollout';
 import { solanaDisplayCatalogLoaded } from './solana-asset-catalog';
 import { destinationAmounts, explicitInputAsset, explicitOutputAsset, groundExplicitAssets, withoutDestinationAmounts, type DestinationAmount } from './copilot-asset-intent';
 import { resolveAssetReference } from './asset-catalogs';
@@ -34,6 +35,12 @@ import { lexiconAssets, lexiconNamedNetworkIds, lexiconNetworks, targetEnvironme
 import { fiatCandidates, fiatReference, lookupAsset } from './intelligence/asset-resolution';
 import { activeNetworkScope, TEST_NETWORK_NOT_AVAILABLE } from './network-scope';
 import { intelligenceCopy } from './intelligence/copy';
+import { solanaLendingMarketOption, solanaLendingMarketOptions, solanaLendingSymbols, SOLANA_LENDING_PROTOCOL_IDS, SOLANA_LENDING_PROTOCOL_LABELS,
+  type SolanaLendingAction, type SolanaLendingMarketOption, type SolanaLendingProtocolId } from './solana-lending-authoring';
+import { solanaLendingSentence } from './solana-lending-commands';
+import { holdingAmount, holdingOption, lendingAmountForm, lendingAmountFormWritten, lendingCopy, lendingAssetsWritten, lendingExactWritten, lendingHoldings, lendingMarketWords, lendingProtocolsWritten, positionsFor,
+  solanaLendingCodeText, lendingFullRepayMinimum,
+  solCollateralPositions, type CopilotLendingFacts, type CopilotLendingRead, type LendingHolding } from './solana-lending-copilot';
 
 /**
  * BUILD-COPILOT-001: the deterministic boundary between an untrusted AI intent and the existing authoring path.
@@ -53,7 +60,9 @@ export type CopilotOutcome =
   | { readonly kind: 'CLARIFICATION'; readonly missing: readonly CopilotAuthoringMissing[]; readonly question: string; readonly options: readonly string[];
       /** PR B: the pool token whose maximum the question asks for, so a bare amount can answer it. */ readonly deposit?: string;
       /** BUILD-P1: a closed code for what is missing (analytics only), and the pool whose price FloFi must read before it can continue. */
-      readonly code?: string; readonly pool?: PoolRef }
+      readonly code?: string; readonly pool?: PoolRef;
+      /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the read FloFi needs first (the owner's lending positions), and the choices its buttons settle. */
+      readonly lendingRead?: CopilotLendingRead; readonly lendingChoices?: readonly { readonly label: string; readonly choice: LendingChoice }[] }
   | { readonly kind: 'UNSUPPORTED'; readonly message: string; readonly missing?: readonly CopilotAuthoringMissing[]; readonly code?: string }
   | { readonly kind: 'REJECTED'; readonly code: string; readonly message: string; readonly missing?: readonly CopilotAuthoringMissing[] };
 export type CopilotConversion = { readonly userText: string; readonly workflow: Workflow; readonly context: ReviewContext; readonly wallet: string | null };
@@ -89,6 +98,13 @@ export type CarriedField = 'network' | 'sourceNetwork' | 'destinationNetwork' | 
  * authored again with the position) or an existing swap step (the position links to it).
  */
 export type SwapSource = { readonly kind: 'NEW'; readonly input: SolanaSwapInput } | { readonly kind: 'STEP'; readonly nodeId: string; readonly input: SolanaSwapInput };
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: what the person settled by one of FloFi's own buttons for a Solana lending step (deterministic provenance):
+ * the protocol, the registry market and the explicit position (with the holding FloFi read, when the button named one).
+ */
+export type LendingChoice = { readonly protocol?: SolanaLendingProtocolId; readonly marketId?: string; readonly position?: string | null; readonly holding?: number;
+  /** The step being edited is a "repay all" / "withdraw all" (FULL): an edit keeps it unless the person asks for an exact amount. */ readonly mode?: 'FULL';
+  /** Which of "half" / "all" and a written amount the person meant, when the request wrote both (FloFi's button). */ readonly form?: 'HALF' | 'FULL' | 'EXACT' };
 export type Grounding = { readonly text: string; readonly carried: ReadonlySet<CarriedField>; readonly policy: PlanningPolicy;
   /** V2: the latest user message alone, so an explicit answer to Flofi's own question can settle a choice the request left open. */
   readonly latest?: string;
@@ -127,7 +143,17 @@ export type Grounding = { readonly text: string; readonly carried: ReadonlySet<C
    */
   readonly answeredPercent?: string;
   /** BUILD-P1: FloFi already asked this request for its range (COPILOT_RANGE_REQUIRED): only the answer decides whether a range was written. */
-  readonly rangeAsked?: boolean };
+  readonly rangeAsked?: boolean;
+  /**
+   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the connected Solana mainnet owner, the lending facts the surface read for it this turn, whether the
+   * surface can read them on request, the choice the person's button settled for this step, and the other actions of the same request (a Jupiter
+   * Lend vault deposit takes the vault of the debt its following borrow names).
+   */
+  readonly solanaOwner?: string | null; readonly lending?: CopilotLendingFacts; readonly lendingReads?: boolean; readonly lendingChoice?: LendingChoice;
+  readonly peers?: readonly CopilotAction[];
+  /** A chat channel (Telegram, WhatsApp): it knows no owner wallet and never reads positions. */ readonly lendingChat?: boolean;
+  /** The Solana lending steps already planned earlier in the same request (a "withdraw my collateral" after a repay keeps the repay's position). */
+  readonly lendingSteps?: readonly { readonly action: SolanaLendingAction; readonly marketId: string; readonly position: string | null }[] };
 const NOTHING_CARRIED: ReadonlySet<CarriedField> = new Set();
 const ORCA_WHIRLPOOLS_MAINNET_TICK_SPACING = ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY.pool.tickSpacing;
 
@@ -351,13 +377,17 @@ const nameNamed = (text: string, asset: CanonicalAsset) => {
 
 /** Explicit field: reachable from the plain-Node admin CLI (type stripping refuses parameter properties). */
 class Stop { readonly outcome: CopilotOutcome; constructor(outcome: CopilotOutcome) { this.outcome = outcome; } }
-const ask = (missing: CopilotAuthoringMissing[], question: string, options: readonly string[] = [], deposit?: string, extra: { readonly code?: string; readonly pool?: PoolRef } = {}): never => {
-  throw new Stop({ kind: 'CLARIFICATION', missing, question, options, ...deposit ? { deposit } : {}, ...extra.code ? { code: extra.code } : {}, ...extra.pool ? { pool: extra.pool } : {} });
+const ask = (missing: CopilotAuthoringMissing[], question: string, options: readonly string[] = [], deposit?: string, extra: { readonly code?: string; readonly pool?: PoolRef;
+  readonly lendingRead?: CopilotLendingRead; readonly lendingChoices?: readonly { readonly label: string; readonly choice: LendingChoice }[] } = {}): never => {
+  throw new Stop({ kind: 'CLARIFICATION', missing, question, options, ...deposit ? { deposit } : {}, ...extra.code ? { code: extra.code } : {}, ...extra.pool ? { pool: extra.pool } : {},
+    ...extra.lendingRead ? { lendingRead: extra.lendingRead } : {}, ...extra.lendingChoices ? { lendingChoices: extra.lendingChoices } : {} });
 };
 const refuse = (message: string, code?: string, missing?: CopilotAuthoringMissing[]): never => { throw new Stop({ kind: 'UNSUPPORTED', message, ...code ? { code } : {}, ...missing ? { missing } : {} }); };
 const reject = (code: string, message: string, missing?: CopilotAuthoringMissing[]): never => { throw new Stop({ kind: 'REJECTED', code, message, ...missing ? { missing } : {} }); };
 const labels = (networks: readonly Network[]) => networks.map(n => COPILOT_NETWORK_LABEL[n]);
 const copyOf = (g: Grounding): CopilotCopy => copilotCopy(g.policy.language);
+/** A decimal lending amount as the reader writes numbers (PT 1.234,567891), exact and never rounded; the authored value stays canonical. */
+const readerAmount = (g: Grounding, decimal: string): string => displayTokenAmount(decimal, { language: g.policy.language === 'PT' ? 'PT' : 'EN' })?.exactText ?? decimal;
 const stillNeeds = (m: CopilotCopy, missing: readonly CopilotAuthoringMissing[], subject: Subject) => m.stillNeeds(m.subject[subject], missing.map(field => m.field[field]));
 
 /** A network can only default when it is the action's single, test-token deployment and the user named no other network of that family. */
@@ -861,7 +891,268 @@ function aaveReserveNamed(value: CopilotAsset | null, network: Network, g: Groun
   if (!g.carried.has('asset') && !reserveLabelWritten(g.text, value) && !(legacyAsset(value) && assetNamed(g.text, value))) return null;
   try { return lendingProfileFor(COPILOT_NETWORK_LABEL[network], value).symbol; } catch { return null; }
 }
+// ── BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend and Jupiter Lend on Solana ─────────────────────────────────────────────────────────────
+const LENDING_ACTION: Readonly<Record<CopilotLendingAction['type'], SolanaLendingAction>> = { SUPPLY: 'supply', BORROW: 'borrow', REPAY: 'repay', WITHDRAW: 'withdraw' };
+const INTENT_PROTOCOL: Readonly<Partial<Record<string, SolanaLendingProtocolId>>> = { KAMINO_LEND: 'kamino-lend', JUPITER_LEND: 'jupiter-lend' };
+const EVM_NETWORK = (network: Network) => !networkOfCopilot(network as CopilotNetworkId).chain.startsWith('solana:');
+/** A lending action is a Solana lending request when the person (or the model, for a protocol they named) points at Kamino Lend, Jupiter Lend or Solana. */
+function solanaLendingRequest(a: CopilotLendingAction, g: Grounding): boolean {
+  if (g.policy.catalog !== true) return false;
+  const written = lendingProtocolsWritten(g.text), named = namedNetworks(g);
+  // Aave named and no Solana protocol: the Aave planner, unless the step itself is on Solana — or Solana is the only network the words name, where
+  // FloFi says Aave V3 is not on Solana ("Bridge 10 USDC from Solana to Base and supply 10 USDC on Aave" supplies on Aave).
+  if (written.aave && !written.protocols.length && a.network !== 'SOLANA' && (a.network !== null || !named.includes('SOLANA') || named.some(network => network !== 'SOLANA'))) return false;
+  // The request's other steps on Solana ("borrow USDC against my SOL and swap it on Solana"), or SOL named as the collateral ("against my SOL"). A
+  // bridge's funds end on its destination, so a bridge is "on Solana" only when it delivers there.
+  const peerOnSolana = (g.peers ?? []).some(peer => peer !== a && (peer.type === 'BRIDGE' ? peer.destinationNetwork : peer.network) === 'SOLANA');
+  return written.protocols.length > 0 || a.network === 'SOLANA' || (a.network === null && namedNetworks(g).includes('SOLANA')) || g.lendingChoice?.protocol !== undefined
+    || (a.protocol !== null && a.protocol !== 'AAVE_V3' && g.carried.has('protocol')) || (a.network === null && (peerOnSolana || SOL_COLLATERAL.test(g.text)));
+}
+const SOL_COLLATERAL = /(?<![\p{L}])(?:against|contra|com|using|usando)\s+(?:my\s+|meu\s+|minha\s+|o\s+)?SOL(?:\s+(?:collateral|colateral|como\s+garantia))?(?![\p{L}\p{N}])/iu;
+const lendingText = (g: Grounding, en: string, ...values: readonly string[]) => lendingCopy(g.policy.language, en, ...values);
+/** The lending positions FloFi read for the connected owner, or a read request / a question when they are needed and missing. */
+function lendingPositions(g: Grounding, purpose: 'amount' | 'protocol') {
+  const read = positionsFor(g.lending, g.solanaOwner ?? null);
+  if (read && 'positions' in read) return read;
+  // A chat channel knows no owner wallet: it never reads positions (they are on the FloFi Dashboard and in FloFi's web chat).
+  if (!g.solanaOwner && g.lendingChat) return ask([purpose === 'amount' ? 'amount' : 'protocol'], purpose === 'amount'
+    ? lendingText(g, 'This chat does not read your lending positions (see them on the FloFi Dashboard). Tell me the exact amount.')
+    : lendingText(g, 'This chat does not read your lending positions (see them on the FloFi Dashboard). Which protocol: Kamino Lend or Jupiter Lend?'), purpose === 'protocol' ? lendingProtocolOptions(rolledOut(g)) : []);
+  if (!g.solanaOwner) return ask([purpose === 'amount' ? 'amount' : 'protocol'], purpose === 'amount'
+    ? lendingText(g, 'Connect your Solana wallet so FloFi can read your position, or tell me the exact amount.')
+    : lendingText(g, 'Connect your Solana wallet so FloFi can read your positions, or name the protocol: Kamino Lend or Jupiter Lend.'), purpose === 'protocol' ? lendingProtocolOptions(rolledOut(g)) : []);
+  if (!read && g.lendingReads) return ask([purpose === 'amount' ? 'amount' : 'protocol'], lendingText(g, 'Reading your Kamino Lend and Jupiter Lend positions…'), [], undefined,
+    { code: 'COPILOT_LENDING_READ_REQUIRED', lendingRead: { kind: 'POSITIONS' } });
+  return ask([purpose === 'amount' ? 'amount' : 'protocol'], purpose === 'amount'
+    ? lendingText(g, 'FloFi could not read your lending position here. Tell me the exact amount.')
+    : lendingText(g, 'FloFi could not read your lending positions here. Which protocol: Kamino Lend or Jupiter Lend?'), purpose === 'protocol' ? lendingProtocolOptions(rolledOut(g)) : []);
+}
+/** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the agent rollout names each protocol (strategy spelling `kamino`, `jupiter-lend`). */
+const ROLLOUT_PROTOCOL: Readonly<Record<SolanaLendingProtocolId, string>> = { 'kamino-lend': 'kamino', 'jupiter-lend': 'jupiter-lend' };
+/** Whether the agent rollout approves this protocol's lending on Solana (the Copilot never authors a protocol it has not approved). */
+const rolloutAllows = (protocol: SolanaLendingProtocolId, g: Grounding, action: SolanaLendingAction = 'supply') =>
+  agentRolloutAllows(action, 'solana', g.policy.agentRollout, ROLLOUT_PROTOCOL[protocol]);
+const rolledOut = (g: Grounding, action: SolanaLendingAction = 'supply') => SOLANA_LENDING_PROTOCOL_IDS.filter(protocol => rolloutAllows(protocol, g, action));
+const lendingProtocolOptions = (protocols: readonly SolanaLendingProtocolId[] = SOLANA_LENDING_PROTOCOL_IDS) => protocols.map(protocol => SOLANA_LENDING_PROTOCOL_LABELS[protocol]);
+const askLending = (missing: CopilotAuthoringMissing[], question: string, choices: readonly { readonly label: string; readonly choice: LendingChoice }[], code: string): never =>
+  ask(missing, question, choices.map(choice => choice.label), undefined, { code, lendingChoices: choices });
+/**
+ * One Supply / Borrow / Repay / Withdraw on Kamino Lend or Jupiter Lend: the protocol and the market only as the person wrote them (or chose them
+ * with FloFi's buttons, or as their single existing position shows them); an amount only as written, or — for "all", "my debt", "half" — from the
+ * verified position. The canonical sentence names the protocol, the registry market and Solana, and is re-read by the exact grammar.
+ */
+/**
+ * "Repay half of my 100 USDC Kamino loan": the shared explicit-asset reading keeps everything after the amount ("USDC Kamino loan"). A lending asset
+ * followed only by the request's own lending words is that asset; anything else is kept as written (and refused as not offered).
+ */
+const LENDING_ASSET_PHRASE = /^(SOL|USDC|USDT)(?:\s+(?:on|in|at|na|no|da|do|de|em)?\s*(?:kamino(?:\s+lend)?|klend|jupiter\s+lend|jup\s+lend|jlend|lending|loans?|debts?|borrow(?:ed|ing)?|deposits?|positions?|collateral|d[íi]vidas?|empr[ée]stimos?|dep[óo]sitos?|posi[çc](?:[ãa]o|[õo]es)|colateral|garantia))+$/iu;
+const lendingAsset = (asset: CopilotLendingAction['asset']): CopilotLendingAction['asset'] => {
+  const phrase = asset ? LENDING_ASSET_PHRASE.exec(asset.trim()) : null;
+  return phrase ? phrase[1]!.toUpperCase() as CopilotLendingAction['asset'] : asset;
+};
+function planSolanaLending(written: CopilotLendingAction, g: Grounding): Plan {
+  const a: CopilotLendingAction = { ...written, asset: lendingAsset(written.asset) };
+  const m = copyOf(g), notes: string[] = [], action = LENDING_ACTION[a.type], latest = g.latest ?? g.text, choice = g.lendingChoice ?? {};
+  if (a.beneficiary !== null) refuse(lendingText(g, 'On Solana the wallet that signs owns the lending position: FloFi takes no beneficiary for Kamino Lend or Jupiter Lend.'));
+  if (testWording(g)) refuse(lendingText(g, 'Kamino Lend and Jupiter Lend run on Solana mainnet-beta only (real funds); FloFi offers no test network for them.'));
+  const named = namedNetworks(g), evm = named.filter(EVM_NETWORK);
+  // A planned goal step is on Solana because the protocol the person named is (FloFi's provenance): their other network is where the funds start.
+  if (evm.length && !named.includes('SOLANA') && !(a.network === 'SOLANA' && g.carried.has('network'))) refuse(lendingText(g, 'Kamino Lend and Jupiter Lend are on Solana only. On {0}, FloFi lends through Aave V3.', COPILOT_NETWORK_LABEL[evm[0]!]));
+  const words = lendingProtocolsWritten(latest).protocols.length ? lendingProtocolsWritten(latest) : lendingProtocolsWritten(g.text);
+  if (words.aave && !words.protocols.length && !choice.protocol)
+    refuse(lendingText(g, 'Aave V3 is not on Solana in FloFi. On Solana you can lend with Kamino Lend or Jupiter Lend; Aave V3 is on Ethereum, Base and Arbitrum One.'));
+  // The agent rollout (owner approval per protocol): a protocol it has not approved is never authored here, named or not.
+  const approved = rolledOut(g, action);
+  const unapproved = [...choice.protocol ? [choice.protocol] : [], ...words.protocols].find(protocol => !approved.includes(protocol));
+  if (unapproved) refuse(lendingText(g, '{0} is not offered in FloFi\'s chat yet. You can still use it from its card on the Canvas.', SOLANA_LENDING_PROTOCOL_LABELS[unapproved]),
+    'AGENT_ROLLOUT_NOT_APPROVED');
+  if (!approved.length) refuse(lendingText(g, 'Kamino Lend and Jupiter Lend are not offered in FloFi\'s chat yet. You can still use them from their cards on the Canvas.'), 'AGENT_ROLLOUT_NOT_APPROVED');
+  // The protocol: the person's own words (their latest words first), their button, or a protocol FloFi carried — never the model's guess.
+  const reported = a.protocol ? INTENT_PROTOCOL[a.protocol] ?? null : null;
+  let protocols: readonly SolanaLendingProtocolId[] = choice.protocol ? [choice.protocol] : words.protocols.length ? words.protocols
+    : reported && g.carried.has('protocol') && approved.includes(reported) ? [reported] : [];
+  const marketWords = lendingMarketWords(`${g.text}
+${latest}`);
+  // "Repay half of my 100 USDC loan": "half" / "all" and a written amount are two answers; FloFi asks which one is meant (never picks one).
+  const explicitForm = lendingAmountFormWritten(latest, action), writtenAmount = a.amount !== null && !g.carried.has('amount') && groundedAmount(g.text, a.amount);
+  if (explicitForm && writtenAmount && choice.form === undefined) {
+    // The asset shown with the amount: the lending asset the person wrote (SOL, USDC or USDT), never a phrase the model returned as an asset.
+    const writtenAsset = (a.asset ? lendingAssetsWritten(a.asset).find(symbol => symbol === a.asset!.toUpperCase()) : undefined) ?? lendingAssetsWritten(latest)[0];
+    const shown = `${canonicalDecimal(a.amount!)}${writtenAsset ? ` ${writtenAsset}` : ''}`;
+    askLending(['amount'], explicitForm === 'HALF' ? lendingText(g, 'You wrote half and also an amount ({0}). Which one should this {1} use?', shown, action)
+      : lendingText(g, 'You wrote all and also an amount ({0}). Which one should this {1} use?', shown, action),
+    [{ label: explicitForm === 'HALF' ? lendingText(g, 'Half of what FloFi reads in the position') : lendingText(g, 'All of what FloFi reads in the position'), choice: { form: explicitForm } },
+      { label: lendingText(g, 'Exact amount: {0}', shown), choice: { form: 'EXACT' } }], 'COPILOT_LENDING_AMOUNT_FORM_REQUIRED');
+  }
+  const form = choice.form === 'EXACT' ? null : choice.form ?? (a.amount !== null && (g.carried.has('amount') || groundedAmount(g.text, a.amount)) ? null
+    : lendingAmountForm(latest, action) ?? lendingAmountForm(g.text, action));
+  if (protocols.length > 1) askLending(['protocol'], lendingText(g, 'You named Kamino Lend and Jupiter Lend. Which one should this {0} use? FloFi does not choose for you.', action),
+    protocols.map(protocol => ({ label: SOLANA_LENDING_PROTOCOL_LABELS[protocol], choice: { protocol } })), 'COPILOT_LENDING_PROTOCOL_REQUIRED');
+  // A market FloFi's button settled fixes its asset (FloFi's provenance); otherwise the asset the person wrote (or FloFi carried). An edit or repeat
+  // whose latest words name another lending asset ("make it USDT") plans that asset from the words, never the carried one.
+  const chosenAsset = choice.marketId ? solanaLendingMarketOption(choice.marketId, action)?.asset.symbol ?? null : null;
+  const latestAssets = lendingAssetsWritten(latest);
+  const carriedOther = !chosenAsset && g.carried.has('asset') && a.asset !== null && latestAssets.length > 0 && !latestAssets.includes(a.asset.toUpperCase() as never);
+  if (carriedOther && latestAssets.length > 1) ask(['asset'], lendingText(g, 'Which asset should this {0} use: {1}?', action, latestAssets.join(', ')), latestAssets);
+  const assetWritten = chosenAsset ?? (carriedOther ? latestAssets[0]! : a.asset !== null && a.asset !== 'OTHER' && (g.carried.has('asset') || lendingAssetsWritten(g.text).includes(a.asset.toUpperCase() as never) || assetNamed(g.text, a.asset))
+    ? a.asset.toUpperCase() : null);
+  if (!chosenAsset && !carriedOther && a.asset !== null && a.asset !== 'OTHER' && !['SOL', 'USDC', 'USDT'].includes(a.asset.toUpperCase()) && (g.carried.has('asset') || assetNamed(g.text, a.asset) || symbolNamed(g.text, a.asset)))
+    refuse(lendingText(g, '{0} is not offered for Kamino Lend or Jupiter Lend in FloFi. On Solana they lend SOL, USDC and USDT.', assetLabel(a.asset, 'SOLANA')));
+  // "Borrow USDC against my SOL": with no protocol named, the person's existing SOL collateral position decides, only when there is exactly one.
+  let holding: LendingHolding | null = null, position: string | null = choice.position ?? null, marketId: string | null = choice.marketId ?? null;
+  if (!protocols.length && action === 'borrow' && marketWords.collateral || !protocols.length && action === 'borrow' && /(?<![\p{L}])(?:against|contra|com\s+(?:meu|minha))\s+(?:my\s+|meu\s+|minha\s+|o\s+)?SOL\b/iu.test(g.text)) {
+    const read = lendingPositions(g, 'protocol'), debt = assetWritten ?? 'USDC', found = solCollateralPositions(read, debt).filter(item => approved.includes(item.protocol));
+    if (found.length === 1) {
+      protocols = [found[0]!.protocol]; marketId = found[0]!.marketId; position = found[0]!.position;
+      notes.push(lendingText(g, 'Using your existing SOL collateral position: {0} ({1}), the only one FloFi found.', found[0]!.label, SOLANA_LENDING_PROTOCOL_LABELS[found[0]!.protocol]));
+    } else if (found.length > 1) askLending(['protocol'], lendingText(g, 'You have SOL collateral on more than one position. Which one should this borrow use?'),
+      found.map(item => ({ label: `${item.label} (${SOLANA_LENDING_PROTOCOL_LABELS[item.protocol]})`, choice: { protocol: item.protocol, marketId: item.marketId, position: item.position } })),
+      'COPILOT_LENDING_POSITION_REQUIRED');
+  }
+  // "Repay my loan" / "withdraw all": the person's own positions decide the protocol only when exactly one holds what they asked for.
+  if (!protocols.length && form && (action === 'repay' || action === 'withdraw')) {
+    const read = lendingPositions(g, 'protocol'), held = withdrawable(lendingHoldings(read, action, undefined, assetWritten ?? undefined), action, marketWords, g)
+      .filter(item => approved.includes(item.protocol));
+    const owners = [...new Set(held.map(item => item.protocol))];
+    if (owners.length === 1) protocols = owners;
+    else if (!held.length) refuse(action === 'repay' ? lendingText(g, 'FloFi found no Kamino Lend or Jupiter Lend debt to repay in your connected Solana wallet.')
+      : lendingText(g, 'FloFi found no Kamino Lend or Jupiter Lend deposit to withdraw in your connected Solana wallet.'));
+  }
+  if (!protocols.length) {
+    const offering = approved.filter(protocol => assetWritten === null || solanaLendingSymbols(protocol, action).includes(assetWritten));
+    askLending(['protocol'], lendingText(g, 'Which lending protocol on Solana: Kamino Lend or Jupiter Lend? FloFi does not choose for you; ask me to compare their rates first if you like.'),
+      offering.map(protocol => ({ label: SOLANA_LENDING_PROTOCOL_LABELS[protocol], choice: { protocol } })), 'COPILOT_LENDING_PROTOCOL_REQUIRED');
+  }
+  const protocol = protocols[0]!, label = SOLANA_LENDING_PROTOCOL_LABELS[protocol], offered = solanaLendingSymbols(protocol, action);
+  if (assetWritten && !offered.includes(assetWritten))
+    refuse(lendingText(g, '{0} does not {1} {2} in FloFi. It offers {3} for this; Kamino Lend lends SOL, USDC and USDT.', label, action, assetWritten, offered.join(', ')));
+  // The amount: as written; or the person's "half" / "all" read from the verified position (never estimated).
+  if (form && (action === 'repay' || action === 'withdraw')) {
+    const read = lendingPositions(g, 'amount');
+    let held = withdrawable(lendingHoldings(read, action, protocol, assetWritten ?? undefined), action, marketWords, g);
+    if (marketId) held = held.filter(item => item.marketId === marketId && (!position || item.position === position));
+    else if (marketWords.id || marketWords.earn || marketWords.vault) held = held.filter(item => marketMatches(solanaLendingMarketOption(item.marketId, action)!, marketWords));
+    if (choice.holding !== undefined && held[choice.holding]) held = [held[choice.holding]!];
+    if (!held.length) refuse(action === 'repay' ? lendingText(g, 'FloFi found no {0} debt to repay in your connected Solana wallet.', label)
+      : lendingText(g, 'FloFi found no {0} deposit to withdraw in your connected Solana wallet.', label));
+    if (held.length > 1) askLending(['amount'], action === 'repay' ? lendingText(g, 'You have more than one {0} debt. Which one?', label) : lendingText(g, 'You have more than one {0} deposit. Which one?', label),
+      held.map((item, index) => ({ label: holdingOption(item, action, g.policy.language), choice: { protocol, marketId: item.marketId, position: item.position, holding: index } })),
+      'COPILOT_LENDING_POSITION_REQUIRED');
+    holding = held[0]!; marketId = holding.marketId; position = holding.position;
+  }
+  const asset = holding?.symbol ?? assetWritten;
+  if (!asset) ask(['asset'], lendingText(g, 'Which asset should this {0} on {1} use?', action, label), offered);
+  // The market: the person's id, vault or Earn words, their button, a held position, or the protocol's only market for this asset.
+  const found = marketId ? solanaLendingMarketOption(marketId, action) : lendingMarket(protocol, action, asset!, marketWords, g);
+  const option = found && found.protocol === protocol && found.asset.symbol === asset ? found : refuse(lendingText(g, 'That market does not {0} {1} on {2}.', action, asset!, label));
+  if (marketWords.collateral && action === 'supply' && !option.collateralEligible)
+    refuse(lendingText(g, 'A Jupiter Lend Earn deposit is never collateral. To borrow against SOL on Jupiter Lend, supply it to a Borrow vault (SOL/USDC or SOL/USDT).'));
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: an edit of a "repay all" / "withdraw all" step keeps it whole — its new amount is the new ceiling (repay)
+  // or expected amount (withdraw) — unless the person explicitly asks for an exact amount; "half" / "all" again are read from the position as above.
+  const keptFull = choice.mode === 'FULL' && (action === 'repay' || action === 'withdraw') && !holding && !form && !lendingExactWritten(latest);
+  let amount: string;
+  try {
+    amount = holding ? holdingAmount(holding, action as 'repay' | 'withdraw', form!) : a.amount === null
+      // The choice FloFi made from the owner's single position is said with the question, so it is never silent.
+      ? ask(['amount'], [...notes, lendingText(g, 'How much {0} should this {1} on {2} use?', asset!, action, label)].join(' ')) : amountOf(a.amount, g, LENDING_SUBJECT[a.type]);
+  } catch (cause) {
+    // Half of a position too small to split is said as itself (never a generic conversion failure).
+    if (cause instanceof Error && cause.message === 'SOLANA_LENDING_AMOUNT_TOO_SMALL') reject(cause.message, solanaLendingCodeText(cause.message, g.policy.language)!, ['amount']);
+    throw cause;
+  }
+  notes.push(m.catalogFundsNote('Solana'), lendingText(g, '{0} on Solana: {1}.', label, option.label));
+  if (holding && form === 'FULL') notes.push(action === 'repay'
+    ? lendingText(g, 'Repay all: FloFi read a debt of {0} {1}; you authorize at most {2} {1} (room for interest until it lands). Whether any debt is left is reported after it lands.',
+      readerAmount(g, formatTokenAmount(holding.amount, holding.decimals)), holding.symbol, readerAmount(g, amount))
+    : lendingText(g, 'Withdraw all: expected {0} {1}, your whole deposit as read; it runs only when the position has no debt.', readerAmount(g, amount), holding.symbol));
+  if (keptFull) notes.push(action === 'repay'
+    ? lendingText(g, 'Still repay all: you authorize at most {0} {1}. Whether any debt is left is reported after it lands. Say "exactly" for an exact amount instead.', readerAmount(g, amount), asset!)
+    : lendingText(g, 'Still withdraw all: expected {0} {1}; it runs only when the position has no debt. Say "exactly" for an exact amount instead.', readerAmount(g, amount), asset!));
+  if (keptFull && action === 'repay') notes.push(...ceilingWarning(g, protocol, option.marketId, position, amount));
+  if (holding && form === 'HALF') notes.push(lendingText(g, 'Half of the {0} {1} FloFi read, rounded down: {2} {1}.', readerAmount(g, formatTokenAmount(holding.amount, holding.decimals)), holding.symbol, readerAmount(g, amount)));
+  if (option.product === 'JUPITER_EARN' && action === 'supply') notes.push(lendingText(g, 'A Jupiter Lend Earn deposit earns yield and is never collateral for a loan.'));
+  if (option.product !== 'JUPITER_EARN' && !position)
+    notes.push(lendingText(g, 'Position: your connected Solana wallet\'s single position in this market, bound at Review.'));
+  return { sentence: solanaLendingSentence({ protocol, action, marketId: option.marketId, amount, ...form === 'FULL' && holding || keptFull ? { mode: 'FULL' as const } : {},
+    ...position ? { position } : {} }), expect: 'ADD_CRYPTO_ACTION', notes };
+}
+/**
+ * "Withdraw my collateral": only deposits that back a loan (a Kamino Lend obligation deposit, a Jupiter Lend Borrow vault's collateral — never an Earn
+ * deposit); after a repay planned in the same request, the deposits of the position that repay pays first.
+ */
+function withdrawable(held: readonly LendingHolding[], action: SolanaLendingAction, words: ReturnType<typeof lendingMarketWords>, g: Grounding): readonly LendingHolding[] {
+  if (action !== 'withdraw' || !words.collateral) return held;
+  const collateral = held.filter(item => solanaLendingMarketOption(item.marketId, 'withdraw')?.collateralEligible === true);
+  const repaid = (g.lendingSteps ?? []).filter(step => step.action === 'repay' && step.position !== null).map(step => step.position);
+  const same = collateral.filter(item => item.position !== null && repaid.includes(item.position));
+  return same.length ? same : collateral;
+}
+/**
+ * The owner decision of 2026-11-29 (FULL edit): a "repay all" ceiling below what the protocol needs for the debt FloFi read is said in the chat (Review
+ * still refuses it), with FloFi's own proposed ceiling. Nothing is said without a position read.
+ */
+function ceilingWarning(g: Grounding, protocol: SolanaLendingProtocolId, marketId: string, position: string | null, amount: string): readonly string[] {
+  const read = positionsFor(g.lending, g.solanaOwner ?? null);
+  if (!read || !('positions' in read)) return [];
+  const debt = lendingHoldings(read, 'repay', protocol).find(item => item.marketId === marketId && (!position || item.position === position));
+  if (!debt) return [];
+  const raw = rawUnits(amount, debt.decimals), minimum = lendingFullRepayMinimum(protocol, BigInt(debt.amount));
+  if (raw === null || raw >= minimum) return [];
+  return [lendingText(g, 'This ceiling is below what a repay all needs: FloFi read a debt of {0} {1}, which needs at least {2} {1} (the debt plus room for interest). Review refuses a lower ceiling; FloFi proposes {3} {1}.',
+    readerAmount(g, formatTokenAmount(debt.amount, debt.decimals)), debt.symbol, readerAmount(g, formatTokenAmount(minimum.toString(), debt.decimals)), readerAmount(g, holdingAmount(debt, 'repay', 'FULL')))];
+}
+/** A canonical decimal amount in raw units of `decimals`, or null when it has more decimals or is not a decimal. */
+function rawUnits(amount: string, decimals: number): bigint | null {
+  const match = /^([0-9]+)(?:\.([0-9]+))?$/.exec(amount);
+  if (!match || (match[2]?.length ?? 0) > decimals) return null;
+  return BigInt(match[1]!) * 10n ** BigInt(decimals) + BigInt((match[2] ?? '').padEnd(decimals, '0') || '0');
+}
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: whether a Solana lending step's own protocol and market still hold for an edit or repeat — the latest words
+ * name no other protocol (`protocol`), and no other asset or market (`market`: its market, position and "all" too).
+ */
+export function lendingWordsKeep(latest: string, step: { readonly protocol: SolanaLendingProtocolId; readonly marketId: string; readonly action: SolanaLendingAction;
+  readonly symbol: string }): { readonly protocol: boolean; readonly market: boolean } {
+  const protocols = lendingProtocolsWritten(latest).protocols;
+  if (protocols.length > 0 && !(protocols.length === 1 && protocols[0] === step.protocol)) return { protocol: false, market: false };
+  const assets = lendingAssetsWritten(latest), words = lendingMarketWords(latest), option = solanaLendingMarketOption(step.marketId, step.action);
+  const otherAsset = assets.length > 0 && !assets.includes(step.symbol as never);
+  const otherMarket = (words.id !== null || words.earn || words.vault || words.debt !== null || words.vaultNumber !== null) && (!option || !marketMatches(option, words));
+  return { protocol: true, market: !otherAsset && !otherMarket };
+}
+/** Whether a market is what the person's market words say (a registry id, Earn, a vault and its debt or number). */
+function marketMatches(option: SolanaLendingMarketOption, words: ReturnType<typeof lendingMarketWords>): boolean {
+  if (words.id) return option.marketId === words.id;
+  if (words.earn && option.product !== 'JUPITER_EARN') return false;
+  if ((words.vault || words.debt || words.vaultNumber) && option.product !== 'JUPITER_VAULT') return false;
+  if (words.debt && option.debt?.symbol !== words.debt) return false;
+  if (words.vaultNumber && option.marketId !== `jupiter-lend-vault-${words.vaultNumber}`) return false;
+  return true;
+}
+/** The registry market for an asset: the person's words narrow the protocol's markets; several left is a question (with each market's button). */
+function lendingMarket(protocol: SolanaLendingProtocolId, action: SolanaLendingAction, asset: string, words: ReturnType<typeof lendingMarketWords>, g: Grounding): SolanaLendingMarketOption {
+  const all = solanaLendingMarketOptions(protocol, action).filter(option => option.asset.symbol === asset);
+  // A registry id the person wrote is checked by the caller (its protocol and asset must be the request's): never replaced by another market.
+  if (words.id) return solanaLendingMarketOption(words.id, action) ?? refuse(lendingText(g, 'That market does not {0} {1} on {2}.', action, asset, SOLANA_LENDING_PROTOCOL_LABELS[protocol]));
+  let options = all.filter(option => marketMatches(option, words));
+  // "Deposit SOL as collateral and borrow USDC on Jupiter Lend": the vault whose debt the request's own borrow (or repay) names.
+  if (options.length > 1 && (words.collateral || action === 'supply' || action === 'withdraw')) {
+    const debts = (g.peers ?? []).flatMap(peer => (peer.type === 'BORROW' || peer.type === 'REPAY') && peer.asset ? [peer.asset.toUpperCase()] : []);
+    const vaults = options.filter(option => option.product === 'JUPITER_VAULT' && debts.includes(option.debt?.symbol ?? ''));
+    if (vaults.length === 1) options = vaults;
+    else if (words.collateral) options = options.filter(option => option.collateralEligible);
+  }
+  if (options.length === 1) return options[0]!;
+  if (!options.length) return refuse(words.earn && action !== 'supply' && action !== 'withdraw'
+    ? lendingText(g, 'Jupiter Lend Earn only takes deposits and withdrawals; borrowing on Jupiter Lend uses a Borrow vault (SOL/USDC or SOL/USDT).')
+    : lendingText(g, 'That market does not {0} {1} on {2}.', action, asset, SOLANA_LENDING_PROTOCOL_LABELS[protocol]));
+  return askLending(['asset'], lendingText(g, '{0} has more than one market for {1} {2}. Which one? (A Jupiter Lend Earn deposit is never collateral.)', SOLANA_LENDING_PROTOCOL_LABELS[protocol], action, asset),
+    options.map(option => ({ label: option.label, choice: { protocol, marketId: option.marketId } })), 'COPILOT_LENDING_MARKET_REQUIRED');
+}
 function planLending(a: CopilotLendingAction, g: Grounding, wallet: string | null): Plan {
+  if (solanaLendingRequest(a, g)) return planSolanaLending(a, g);
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: words that name Kamino Lend or Jupiter Lend never become an Aave step (and nothing names Compound & co.).
+  if (lendingProtocolsWritten(g.text).protocols.length) refuse(lendingCopy(g.policy.language, 'Kamino Lend and Jupiter Lend are on Solana only; on Ethereum, Base and Arbitrum One FloFi lends through Aave V3.'));
   const m = copyOf(g), notes: string[] = [], subject = LENDING_SUBJECT[a.type];
   const amountPolicy = a.type === 'REPAY' ? AAVE_V3_AMOUNT_POLICY.repay : a.type === 'WITHDRAW' ? AAVE_V3_AMOUNT_POLICY.withdraw : null;
   if (amountPolicy === 'PARTIAL_ONLY' && /\b(?:all|full|max(?:imum)?|entire|tudo|todos?|total|integral|máximo|maximo)\b/i.test(g.latest ?? g.text))
@@ -1373,7 +1664,8 @@ const routerRanges = () => (publicScope() ? ['mainnet'] as const : ['testnet', '
 /** A closed rejection code with deterministic copy; unknown codes are named, never explained by the model. */
 export function copilotRejection(code: string, language: CopilotLanguage = 'EN'): Extract<CopilotOutcome, { kind: 'REJECTED' }> {
   const m = copilotCopy(language);
-  return { kind: 'REJECTED', code, message: m.rejection[code] ?? (code === 'ROUTER_AMOUNT_OUT_OF_RANGE' ? m.routerAmountRange(routerRanges()) : m.couldNotPrepare) };
+  return { kind: 'REJECTED', code, message: m.rejection[code] ?? solanaLendingCodeText(code, language)
+    ?? (code === 'ROUTER_AMOUNT_OUT_OF_RANGE' ? m.routerAmountRange(routerRanges()) : m.couldNotPrepare) };
 }
 
 const publicScope = () => activeNetworkScope() === 'PUBLIC_MAINNET';

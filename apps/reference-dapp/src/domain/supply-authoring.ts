@@ -5,6 +5,7 @@ import { AAVE_V3_BASE_SEPOLIA, AAVE_V3_LENDING_PROFILES, type AaveLendingProfile
 import type { SupplyReview } from '@defi-workflow-engine/reference-compiler';
 import { resolveAssetReference } from './asset-catalogs';
 import { networkIdentity } from './network-registry';
+import { lendingProtocolOf } from './solana-lending-authoring';
 /**
  * Aave V3 authoring for each registered lending profile: Base Sepolia USDC, Ethereum Sepolia WBTC and (BUILD AAVE-V3-EXPANSION-001) every
  * listed reserve of the Ethereum, Base and Arbitrum One mainnet markets. The named network selects the market; the asset selects one of
@@ -67,6 +68,11 @@ export function formatLendingAmount(units:string|bigint,decimals:number):string 
   const amount=BigInt(units),scale=10n**BigInt(decimals);
   return `${amount/scale}${amount%scale?'.'+(amount%scale).toString().padStart(decimals,'0').replace(/0+$/,''):''}`;
 }
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend and Jupiter Lend steps reuse the Supply / Borrow / Repay / Withdraw actions. Every Aave
+ * reader below answers null for them BEFORE decoding (an Aave decoder throws on a base58 mint), so no Aave card, form, panel or store reads one.
+ */
+const aaveNode=(node:SemanticWorkflow['nodes'][number])=>lendingProtocolOf(node)==='aave-v3';
 const assetOf=(profile:AaveLendingProfile)=>({chainId:profile.chain,address:profile.asset,decimals:profile.decimals});
 function details(fields:{chain:string;amount:string;asset:{address?:string}}):{network:LendingNetwork;asset:LendingAsset;amount:string}|null{
   // The node's own reserve (chain + address) supplies the label and decimals; never the market's first reserve.
@@ -79,7 +85,7 @@ export function createAuthoredSupply(nodeId:string,input:SupplyInput):SemanticWo
 }
 export function supplyDetails(node:SemanticWorkflow['nodes'][number]):SupplyInput|null{
   node = ownDeclaration(node);
-  if(node.actionType!=='supply')return null;
+  if(node.actionType!=='supply'||!aaveNode(node))return null;
   const fields=readSupplyNode(node),shown=details(fields);
   return shown&&{...shown,beneficiary:fields.beneficiary};
 }
@@ -113,7 +119,7 @@ export function createAuthoredBorrow(nodeId:string,input:SupplyInput):SemanticWo
 }
 export function borrowDetails(node:SemanticWorkflow['nodes'][number]):SupplyInput|null{
   node = ownDeclaration(node);
-  if(node.actionType!=='borrow')return null;
+  if(node.actionType!=='borrow'||!aaveNode(node))return null;
   // A composition Borrow (Supply → Borrow → Swap) is not a standalone declaration: it has no standalone details.
   let fields:ReturnType<typeof readBorrowNode>;try{fields=readBorrowNode(node);}catch{return null;}
   const shown=details(fields);
@@ -126,7 +132,7 @@ export function createAuthoredRepay(nodeId:string,input:SupplyInput):SemanticWor
 }
 export function repayDetails(node:SemanticWorkflow['nodes'][number]):SupplyInput|null{
   node = ownDeclaration(node);
-  if(node.actionType!=='repay')return null;
+  if(node.actionType!=='repay'||!aaveNode(node))return null;
   const fields=readRepayNode(node),shown=details(fields);
   return shown&&{...shown,beneficiary:fields.beneficiary};
 }
@@ -139,7 +145,7 @@ export function createAuthoredWithdraw(nodeId:string,input:WithdrawInput):Semant
 }
 export function withdrawDetails(node:SemanticWorkflow['nodes'][number]):WithdrawInput|null{
   node = ownDeclaration(node);
-  if(node.actionType!=='withdraw')return null;
+  if(node.actionType!=='withdraw'||!aaveNode(node))return null;
   const fields=readWithdrawNode(node),shown=details(fields);
   return shown&&{...shown,recipient:fields.recipient};
 }
@@ -169,6 +175,7 @@ export function lendingSelectable(network:string,reserve:{readonly symbol:string
 /** The reserve asset address of an authored lending node (null for any other node). */
 export function lendingNodeAsset(node:SemanticWorkflow['nodes'][number]):string|null{
   node = ownDeclaration(node);
+  if(!aaveNode(node))return null;
   try{
     const fields=node.actionType==='supply'?readSupplyNode(node):node.actionType==='borrow'?readBorrowNode(node):node.actionType==='repay'?readRepayNode(node):node.actionType==='withdraw'?readWithdrawNode(node):null;
     return fields?.asset.address??null;

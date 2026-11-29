@@ -19,7 +19,7 @@
  *  - Each network is isolated (one failure leaves the others), the whole read has a time budget, and results are cached briefly per wallet.
  */
 import { CATALOG_NETWORKS, type CatalogNetworkId } from './catalog-networks.ts';
-import { AAVE_V3_MARKETS, JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_TOKENS, underlyingShares, type AssetCatalog,
+import { AAVE_V3_MARKETS, JUPITER_LEND_MAINNET, JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_TOKENS, underlyingShares, type AssetCatalog,
   type CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import { decodeRpcAccount, decodeSplTokenAccount, readSolanaAccounts, verifySolanaCluster, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { isSolanaPublicKey } from '@defi-workflow-engine/workflow-contracts';
@@ -182,6 +182,11 @@ const ASSET_ORDER: Readonly<Record<CanonicalAsset['assetClass'], number>> = { NA
 /** Registered receipt and debt tokens are represented only in the separate DeFi positions scan. */
 const POSITION_TOKENS = new Set(AAVE_V3_MARKETS.flatMap(market => market.reserves.flatMap(reserve =>
   [`${market.chain}:${reserve.aToken}`, `${market.chain}:${reserve.variableDebtToken}`])));
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the pinned Jupiter Lend Earn share mints (jlTokens). A jlToken balance is an Earn deposit, shown (with its
+ * underlying amount) only in the separate DeFi positions scan as a Jupiter Lend Earn position — never as a liquid holding, never counted as unlisted.
+ */
+const SOLANA_POSITION_TOKENS: ReadonlySet<string> = new Set(JUPITER_LEND_MAINNET.markets.flatMap(market => market.product === 'JUPITER_EARN' ? [market.fTokenMint] : []));
 /** The listed ERC-20s, featured and base assets first (so a capped catalog still checks the common ones). */
 function listedTokens(catalog: AssetCatalog): CanonicalAsset[] {
   const featured = new Map(catalog.featured.map((id, i) => [id, i] as const));
@@ -338,6 +343,7 @@ async function readSolanaNetwork(mode: ReadMode, owner: string, env: Env, seams:
   if (lamports > 0n) holdings.push({ ...base, symbol: 'SOL', name: 'Solana', address: null, decimals: 9, ...raw(lamports.toString()), native: true, logo: null, priceAsset: 'SOL' });
   let unlisted = 0, unidentified = 0;
   for (const [mint, { amount }] of classic) {
+    if (SOLANA_POSITION_TOKENS.has(mint)) continue;
     // Wrapped SOL is the canonical SPL form of SOL; it keeps its own name so it never reads as native SOL twice.
     const asset = mint === WSOL_MINT ? { symbol: 'WSOL', name: 'Wrapped SOL', decimals: 9, logoUrl: verified.get(mint)?.logoUrl ?? null } : verified.get(mint);
     if (!listed.ok && mint !== WSOL_MINT) { unidentified++; continue; }

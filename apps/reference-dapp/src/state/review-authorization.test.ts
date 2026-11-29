@@ -30,6 +30,8 @@ vi.mock('./uniswap-position-store', () => ({ useOptionalUniswapPosition: () => f
 vi.mock('./robinhood-transfer-store', () => ({ useRobinhoodTransfer: () => f.stores.transfer }));
 // BUILD-SOLANA-TRANSFER-UX-001: the Solana transfer runtime is mounted too; none of these workflows is a Solana transfer, so it stays idle.
 vi.mock('./solana-transfer-store', () => ({ useSolanaTransfer: () => ({ record: null, busy: false, retired: false, recovered: false, error: null }) }));
+// BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Solana lending store is not mounted in this harness (idle: no lending run).
+vi.mock('./solana-lending-store', () => ({ useOptionalSolanaLending: () => null }));
 vi.mock('./across-store', () => ({ useAcross: () => f.stores.across }));
 vi.mock('./build009-wallet-store', () => ({ useBuild009Wallet: () => f.stores.wallet }));
 vi.mock('./capability-store', () => ({ useExecutionEnvironment: () => f.stores.environment }));

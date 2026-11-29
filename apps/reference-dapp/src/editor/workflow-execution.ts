@@ -115,7 +115,9 @@ const DELIVERS: ReadonlySet<string> = new Set(['borrow', 'withdraw']);
 /** The address a transfer pays: the authored recipient (EVM lower-cased), else the owner's own wallet (exactly as the call builder resolves it). */
 const recipientOf = (strategy: { readonly recipient?: unknown }, owner: string | null) =>
   typeof strategy.recipient === 'string' && strategy.recipient ? (/^0x[0-9a-fA-F]{40}$/.test(strategy.recipient) ? strategy.recipient.toLowerCase() : strategy.recipient) : owner;
-const PROVIDERS: Readonly<Record<string, string>> = { 'uniswap.v3': 'Uniswap V3', 'aave-v3': 'Aave V3', 'jupiter.swap-v2': 'Jupiter' };
+const PROVIDERS: Readonly<Record<string, string>> = { 'uniswap.v3': 'Uniswap V3', 'aave-v3': 'Aave V3', 'jupiter.swap-v2': 'Jupiter',
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Solana lending adapters, so a Review names Kamino Lend / Jupiter Lend (never "Aave", never plain "Jupiter").
+  'kamino.klend': 'Kamino Lend', 'jupiter.lend': 'Jupiter Lend' };
 function counts(groups: readonly ExecutionGroup[], prepared: ReadonlyMap<number, number>, networkSwitches: number, oneTimeSetup: readonly string[],
   tokenGas: ReadonlySet<number> = new Set(), solanaBatches: ReadonlySet<number> = new Set()): ReviewCounts {
   let walletPrompts = 0, signatures = 0, transactions = 0, batchedCalls = 0, atLeast = false;

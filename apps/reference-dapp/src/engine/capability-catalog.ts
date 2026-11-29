@@ -10,7 +10,7 @@
  */
 import { ETHEREUM_BASE_ASSETS, ARBITRUM_BASE_ASSETS, AAVE_V3_LENDING_PROFILES, executionCapabilityRegistry, LENDING_BASE_SEPOLIA, resolveNodeCapability, ROBINHOOD_BASE_ASSETS, BASE_BASE_ASSETS,
   resolveWorkflowCapability, SOLANA_DEVNET_CHAIN, SOLANA_DEVNET_TOKENS, SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS, SOLANA_MAINNET_TRANSFER, SOLANA_TRANSFER_PROFILES, UNISWAP_LIQUIDITY_PROFILES,
-  NATIVE_TRANSFER_PROFILES, ORCA_LIQUIDITY_PROFILES, ROBINHOOD_TESTNET_TRANSFER,
+  NATIVE_TRANSFER_PROFILES, ORCA_LIQUIDITY_PROFILES, ROBINHOOD_TESTNET_TRANSFER, SOLANA_LENDING_PROFILES, solanaLendingAssetOf,
   type CapabilityDimension, type EvidenceMaturity, type ExecutionEnvironment } from '@defi-workflow-engine/action-registry';
 import { createBaseSepoliaReviewContext, createEthereumSepoliaReviewContext } from '@defi-workflow-engine/reference-linter';
 import { ROUTER_PAIRS } from '@defi-workflow-engine/workflow-contracts';
@@ -59,6 +59,12 @@ function assetEntries(): Entry[] {
     out.push({ chain: t.chainId, symbol: t.symbol, address: t.address, decimals: t.decimals, action: 'bridge', source: `crosschain-router:${pair.id}` });
   for (const p of AAVE_V3_LENDING_PROFILES) for (const action of ['supply', 'borrow', 'repay', 'withdraw'] as const)
     out.push({ chain: p.chain, symbol: p.symbol, address: p.asset, decimals: p.decimals, action, source: `aave-v3:${p.network}` });
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the assets each pinned Kamino Lend / Jupiter Lend market moves for each of its operations (SOL is the
+  // wrapped-SOL mint; a vault supplies its collateral and borrows its debt asset).
+  for (const profile of SOLANA_LENDING_PROFILES) for (const market of profile.markets) for (const action of market.operations) {
+    const asset = solanaLendingAssetOf(market, action);
+    if (asset) out.push({ chain: profile.chain, symbol: asset.symbol, address: asset.mint, decimals: asset.decimals, action, source: `${profile.flow}:${profile.network}` });
+  }
   for (const [label, context] of [['Base', dappReviewContext()], ['Base Sepolia', createBaseSepoliaReviewContext()], ['Ethereum Sepolia', createEthereumSepoliaReviewContext()]] as const)
     for (const symbol of ['USDC', 'WETH'] as const) {
       const a = context.assets[symbol].asset as { chainId: string; address: string; decimals: number };

@@ -12,6 +12,9 @@ import type { AaveMarketCatalog, AaveReserveReason, AaveReserveStatus } from '@d
 import { useLocale } from '../i18n/locale';
 import { readAaveReserves, useAaveReadGeneration, type ReserveRead } from '../state/aave-reserve-reads';
 import { formatLendingAmount, lendingSelectable } from '../domain/supply-authoring';
+import { displayTokenAmount, type DisplayLanguage } from '../domain/token-amount-display';
+import { SOLANA_CARD_MARKET_NOTE_TEXT, type SolanaCardMarketEntry } from '../domain/lending-card-catalog';
+import { lendingPercentText } from '../domain/solana-lending-review';
 
 export type LendingKind = 'supply' | 'borrow' | 'repay' | 'withdraw';
 export const RESERVE_REASON_TEXT: Readonly<Record<AaveReserveReason, string>> = Object.freeze({
@@ -99,3 +102,70 @@ const UNAVAILABLE_SHORT: Readonly<Record<AaveReserveReason, string>> = Object.fr
   BORROW_CAP_REACHED: 'borrow cap reached', NO_LIQUIDITY: 'no liquidity', ORACLE_UNAVAILABLE: 'no oracle price', ISOLATED_RESERVE_UNSUPPORTED: 'isolated',
   RESERVE_IDENTITY_MISMATCH: 'unverified', NOT_LISTED_ON_CHAIN: 'not listed', ACCOUNT_EMODE_UNSUPPORTED: 'E-Mode account', ACCOUNT_STATE_UNKNOWN: 'account state unknown',
 });
+
+// ---------------------------------------------------------------------------------------------- BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001
+/** Basis points as a percentage with two decimals in the reader's separators ("5.20%" / "5,20%"), sign kept; null stays unavailable (never 0%). */
+export function solanaLendingPercent(value: number | null, language: DisplayLanguage = 'EN'): string | null {
+  return value === null || !Number.isFinite(value) ? null : lendingPercentText(value, language);
+}
+/** A market read older than this is labelled stale (the comparison's own threshold: such a market is never ranked). */
+export const SOLANA_LENDING_FACTS_STALE_MS = 120_000;
+/** Whether a market read at `observedAt` is older than the stale threshold at `now` (an absent or unreadable time is not claimed either way). */
+export function solanaLendingFactsStale(observedAt: string | null, now: number): boolean {
+  const at = observedAt ? Date.parse(observedAt) : Number.NaN;
+  return Number.isFinite(at) && now - at > SOLANA_LENDING_FACTS_STALE_MS;
+}
+/** The read time in UTC minutes ("2026-11-29 12:00 UTC"), or null when absent or unreadable. */
+export function solanaLendingObservedAt(value: string | null): string | null {
+  if (!value) return null;
+  const time = new Date(value);
+  return Number.isNaN(time.getTime()) ? null : `${time.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+}
+/**
+ * The protocol-native facts of one Kamino Lend / Jupiter Lend market for a card's action: the base APR read on chain (labelled APR), the APY
+ * derived from it (labelled as derived), incentives separately, utilization, the liquidity that bounds the action in its own asset, the collateral
+ * parameters (an Earn deposit is never collateral), and the slot and time the market was read. An unread fact says "Unavailable" — never 0 —
+ * and MOCKED data is labelled. Never a health factor: risk is checked in the protocol's own terms at Simulate and shown at Review.
+ */
+export function SolanaLendingMarketFacts({ entry, onRefresh }: { readonly entry: SolanaCardMarketEntry;
+  /** Reads the protocol's markets again (offered beside a stale read); absent where the caller has no read to repeat. */ readonly onRefresh?: (() => void) | undefined }) {
+  const { t: tr, language } = useLocale();
+  const lang: DisplayLanguage = language === 'PT' ? 'PT' : 'EN';
+  const unavailable = tr('Unavailable');
+  const percent = (bps: number | null) => solanaLendingPercent(bps, lang);
+  const amount = (units: string | null, decimals: number, symbol: string) => {
+    const shown = units === null ? null : displayTokenAmount({ units, decimals }, { rounding: 'down', language: lang })?.value;
+    return shown ? `${shown} ${symbol}` : unavailable;
+  };
+  // A facts panel left open keeps aging: the read is labelled stale past the comparison's threshold (checked every 15 s).
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(timer); }, []);
+  const stale = solanaLendingFactsStale(entry.observedAt, now);
+  const apr = percent(entry.aprBps), apy = percent(entry.apyBps), read = solanaLendingObservedAt(entry.observedAt);
+  // Kamino Lend's reserve limits are LTVs (as its Review and the Dashboard name them); a Jupiter Lend vault's is a liquidation threshold.
+  const limits = entry.product === 'KAMINO_RESERVE' ? 'Max LTV {0} · Liquidation LTV {1}' : 'Max LTV {0} · Liquidation threshold {1}';
+  return <div className="reserve-status solana-lending-facts" role="status" data-market={entry.marketId} data-live={entry.live || undefined} data-provenance={entry.provenance ?? 'UNKNOWN'}
+    data-stale={stale || undefined}>
+    {entry.provenance === 'MOCKED' && <p>{tr('Test fixture data (MOCKED): not a live market read.')}</p>}
+    {!entry.live && <p>{tr('Live market data is unavailable right now: nothing is shown as zero. Simulate reads this market on chain.')}</p>}
+    {/* "Read on chain" only for a rate that was read: an unread one is plainly unavailable. */}
+    <p>{apr === null ? tr(entry.rate === 'BORROW' ? 'Borrow APR {0}' : 'Supply APR {0}', unavailable)
+      : entry.rate === 'BORROW' ? tr('Borrow APR {0} (base rate read on chain, variable).', apr) : tr('Supply APR {0} (base rate read on chain, variable).', apr)}</p>
+    {apy && <p>{tr('APY {0}, derived from the APR (not a protocol figure, not a promise).', apy)}</p>}
+    {entry.incentives === 'INCLUDED_SEPARATELY' && <p>{tr('Rewards APR {0}, shown separately: not included in the rate above.', percent(entry.rewardsAprBps) ?? unavailable)}</p>}
+    {entry.incentives === 'NOT_INCLUDED' && <p>{tr('Protocol incentives are not included in these figures.')}</p>}
+    {entry.live && <p>{tr('Utilization {0}', percent(entry.utilizationBps) ?? unavailable)}</p>}
+    {/* A remaining deposit cap is read as null both when uncapped and when unread: it is shown only when it was read as a number. */}
+    {entry.liquidity && entry.live && (entry.liquidity.kind === 'AVAILABLE' || entry.liquidity.units !== null) && <p>{entry.liquidity.kind === 'DEPOSIT_CAP'
+      ? tr('Deposit cap remaining {0}', amount(entry.liquidity.units, entry.liquidity.decimals, entry.liquidity.symbol))
+      : tr('Available liquidity {0}', amount(entry.liquidity.units, entry.liquidity.decimals, entry.liquidity.symbol))}</p>}
+    {entry.live && entry.borrowCap && <p>{tr('Borrow cap remaining {0}', amount(entry.borrowCap.units, entry.borrowCap.decimals, entry.borrowCap.symbol))}</p>}
+    {entry.product === 'JUPITER_EARN' ? <p>{tr('Not collateral: a Jupiter Lend Earn deposit cannot back a loan.')}</p>
+      : entry.collateral && <p>{tr(limits, percent(entry.collateral.maxLtvBps) ?? unavailable, percent(entry.collateral.liquidationThresholdBps) ?? unavailable)}</p>}
+    {entry.product === 'JUPITER_VAULT' && entry.pair && <p>{tr('Isolated vault: {0} collateral, {1} debt.', entry.pair[0], entry.pair[1])}</p>}
+    {entry.notes.map(note => <p key={note} data-market-note={note}>{tr(SOLANA_CARD_MARKET_NOTE_TEXT[note])}</p>)}
+    {entry.slot !== null && <p className="muted">{tr('Read at slot {0} · {1}', String(entry.slot), read ?? unavailable)}</p>}
+    {stale && <p data-market-stale>{tr('This market read is more than 2 minutes old: rates and liquidity may have changed. Simulate reads the market again on chain.')}
+      {onRefresh && <>{' '}<button type="button" className="lending-card-picker-retry" onClick={onRefresh}>{tr('Refresh')}</button></>}</p>}
+  </div>;
+}

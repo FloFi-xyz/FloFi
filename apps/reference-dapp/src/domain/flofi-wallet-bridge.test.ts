@@ -42,4 +42,16 @@ describe('FloFi Wallet and bridges (BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001, inci
       expect(pt).toContain('FloFi Wallet');
     }
   });
+  it('BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: names a current or later Kamino Lend / Jupiter Lend step before step 1 when FloFi Wallet would sign', () => {
+    const lending = { kind: 'solana-lending', signerIsFloFiWallet: true, groupedRun: false, executing: false, ecosystem: 'solana' as const };
+    expect(floFiWalletBridgeIssue(lending)).toBe(FLOFI_WALLET_BRIDGE_ISSUE.lending);
+    // Swap (Jupiter, signable by FloFi Wallet) → Supply (Kamino Lend): named on the swap, before anything is signed.
+    expect(floFiWalletBridgeIssue({ ...lending, kind: 'solana-swap', laterSteps: [{ kind: 'solana-lending', chainId: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp' }] }))
+      .toBe(FLOFI_WALLET_BRIDGE_ISSUE.laterLending);
+    expect(floFiWalletBridgeIssue({ ...lending, kind: 'solana-swap' })).toBeNull();
+    // Another wallet, a grouped run or a step already executing: never.
+    expect(floFiWalletBridgeIssue({ ...lending, signerIsFloFiWallet: false })).toBeNull();
+    expect(floFiWalletBridgeIssue({ ...lending, executing: true })).toBeNull();
+    expect(floFiWalletBridgeIssue({ ...lending, groupedRun: true })).toBeNull();
+  });
 });

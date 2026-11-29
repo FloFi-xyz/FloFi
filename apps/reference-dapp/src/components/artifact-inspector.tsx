@@ -3,7 +3,12 @@
 import { useLocale } from '../i18n/locale';
 
 import { CryptoPoolForm } from './crypto-pool-form';
-import { cryptoInputOf, cryptoProfile, canSelectCryptoAssets, selectCryptoToken } from '../domain/crypto-action-picker';
+import { cryptoInputOf, cryptoProfile, canSelectCryptoAssets, lendingProtocols, selectCryptoMarket, selectCryptoProtocol, selectCryptoToken } from '../domain/crypto-action-picker';
+import { lendingProtocolOf, solanaLendingDetails, solanaLendingMarketOptions, solanaLendingProtocolLabel } from '../domain/solana-lending-authoring';
+import { solanaLendingCardCatalog } from '../domain/lending-card-catalog';
+import { useSolanaLendingMarkets } from '../state/solana-lending-reads';
+import { SolanaLendingMarketFacts } from './lending-reserve-status';
+import { solanaMarketName } from './lending-card-picker';
 import {LendingNodeEditor} from './lending-node-editor';
 import {isLendingComposition} from '@defi-workflow-engine/workflow-contracts';
 import { WithdrawAuthoringForm } from './withdraw-panel';
@@ -38,7 +43,7 @@ import { RouterForm } from './router-panel';
 import { UniversalBridgeForm } from './universal-bridge-panel';
 import { universalBridgeDetails } from '../domain/universal-bridge-authoring';
 import { routerDetails } from '../domain/router-authoring';
-import { canEditCanvasAmount, setupSummary } from '../domain/canvas-action-setup';
+import { canEditCanvasAmount, canvasAmountMessage, setupSummary, solanaLendingSettingsInput } from '../domain/canvas-action-setup';
 import { supplyReviewFormId, poolReviewFormId } from './composer-card';
 import { usePoolContributionInputs } from './canvas-card-inputs';
 import { StocksConfiguration } from './stocks-settings';
@@ -276,6 +281,9 @@ function CanonicalArtifactInspector({ selectedId, select }: InspectorProps) {
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Invalid composition'); }
   }
   const supply = node?.actionType === 'supply';
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Aave forms below edit Aave nodes only; a Kamino Lend / Jupiter Lend step has its own settings.
+  const aave = node ? lendingProtocolOf(node) === 'aave-v3' : false;
+  const solanaLending = node ? solanaLendingDetails(node) : null;
   const lendingDraft = node && !lending && ['supply', 'borrow', 'repay', 'withdraw'].includes(node.actionType) ? cryptoSelections[node.nodeId] : undefined;
   const solana = node ? solanaSwapDetails(node) : null;
   const jupiterSlippage = useJupiterSlippageChoices(solana, `${node?.nodeId ?? ''}:${state.workflow.revision}`);
@@ -321,11 +329,12 @@ function CanonicalArtifactInspector({ selectedId, select }: InspectorProps) {
         <p className="muted">{tr('{0} on {1}: enter the amount in {0} on the card and press Enter. A new Simulation and Review follow.', lendingDraft.from, lendingDraft.network)}</p>
         {error && <p role="alert">{tr(error)}</p>}
       </form>}
-      {!lendingDraft&&node.actionType==='withdraw'&&<WithdrawAuthoringForm key={node.nodeId+':'+state.workflow.revision} nodeId={node.nodeId} reviewFormId={supplyReviewFormId(node.nodeId)}/>}
-      {!lendingDraft&&node.actionType==='repay'&&<RepayAuthoringForm key={node.nodeId+':'+state.workflow.revision} nodeId={node.nodeId} reviewFormId={supplyReviewFormId(node.nodeId)}/>}
+      {solanaLending && <SolanaLendingSettings key={`${node.nodeId}:${state.workflow.revision}`} nodeId={node.nodeId}/>}
+      {!lendingDraft&&aave&&node.actionType==='withdraw'&&<WithdrawAuthoringForm key={node.nodeId+':'+state.workflow.revision} nodeId={node.nodeId} reviewFormId={supplyReviewFormId(node.nodeId)}/>}
+      {!lendingDraft&&aave&&node.actionType==='repay'&&<RepayAuthoringForm key={node.nodeId+':'+state.workflow.revision} nodeId={node.nodeId} reviewFormId={supplyReviewFormId(node.nodeId)}/>}
       {lending&&<LendingNodeEditor key={`${node.nodeId}:${state.workflow.revision}`} nodeId={node.nodeId} {...(supply || node.actionType === 'borrow' ? { reviewFormId: supplyReviewFormId(node.nodeId) } : {})}/>}
-      {!lending&&!lendingDraft&&node.actionType==='borrow'&&<BorrowAuthoringForm key={node.nodeId+':'+state.workflow.revision} nodeId={node.nodeId} reviewFormId={supplyReviewFormId(node.nodeId)}/>}
-      {!lending && !lendingDraft && supply && <SupplyAuthoringForm key={node.nodeId + ':' + state.workflow.revision} nodeId={node.nodeId} reviewFormId={supplyReviewFormId(node.nodeId)}/>}
+      {!lending&&!lendingDraft&&aave&&node.actionType==='borrow'&&<BorrowAuthoringForm key={node.nodeId+':'+state.workflow.revision} nodeId={node.nodeId} reviewFormId={supplyReviewFormId(node.nodeId)}/>}
+      {!lending && !lendingDraft && aave && supply && <SupplyAuthoringForm key={node.nodeId + ':' + state.workflow.revision} nodeId={node.nodeId} reviewFormId={supplyReviewFormId(node.nodeId)}/>}
       {solana && !cryptoSwap && <><p className="muted">{tr(solana.network)} {tr(solana.from)} → {tr(solana.to)}{tr(" via ")}{tr(solanaSwapLabels(solana.network).provider)}{tr(solanaSwapLabels(solana.network).testTokens ? ' · valueless test tokens' : '')}{tr(" · simulate for a live quote. Changes require review.")}</p><SolanaSwapForm key={settingsKeyOf(node)} nodeId={node.nodeId}/></>}
       {cryptoSwap && selection && <form className="inspector-form" aria-label={tr("Swap amount")} onSubmit={event => { event.preventDefault(); setError(commitCanvasAmount(node.nodeId) ?? ''); }}>
         <label>{tr("Input amount (")}{tr(selection.from)})<TokenAmountInput value={amountInputs[node.nodeId] ?? cryptoSwap.amount} aria-invalid={Boolean(error) || undefined} onValueChange={value => { setError(''); editCanvasAmount(node.nodeId, value); }}/></label>
@@ -359,7 +368,7 @@ function CanonicalArtifactInspector({ selectedId, select }: InspectorProps) {
         if (key === 'weth' || key === 'usdc') contributions.edit(key === 'weth' ? 0 : 1, event.target.value);
         setLiquidityInput(current => ({ ...current, [key]: event.target.value }));
       }}/></label>)}</form>}
-      {!lending && !cross && !swap && !bridge && !liquidity && !template && !supply && !solana && !uniPosition && !routed && !universalBridge && <p className="muted">{tr("This step is configured through its workflow review.")}</p>}
+      {!lending && !cross && !swap && !bridge && !liquidity && !template && !supply && !solana && !uniPosition && !routed && !universalBridge && !solanaLending && <p className="muted">{tr("This step is configured through its workflow review.")}</p>}
       {error && <p role="alert" className="form-error">{tr(error)}{tr(". Check the parameters and try again.")}</p>}
       <div className="inspector-actions">{(swap || template) && <button type="button" onClick={() => dispatch({ type: 'LOCK', nodeId: node.nodeId, locked: !locked, source: 'CANVAS', baseRevision: state.workflow.revision })}>{tr(locked ? 'Unlock amount' : 'Lock amount')}</button>}
         <button type="button" className="quiet" disabled={!deletable} onClick={() => { dispatch({ type: 'REMOVE', nodeId: node.nodeId, source: 'CANVAS', baseRevision: state.workflow.revision }); select(null); }}>{tr("Remove step")}</button></div>
@@ -377,5 +386,91 @@ function CanonicalArtifactInspector({ selectedId, select }: InspectorProps) {
       <button type="submit">{tr("Review ")}{tr(cross ? 'composition change' : 'cross-chain composition')}</button>
       <p className="muted">{tr("A destination ETH balance is required for gas. Split amounts are computed from the reconciled bridge output and observed pool state.")}</p>
     </form>}
+  </section>;
+}
+
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend step's own settings — its protocol and market (card drafts, applied like
+ * any card edit), its amount, FULL repay / withdraw and its position (the owner's DEFAULT position in that market, resolved and bound at Simulate,
+ * or an explicit one), with the market's protocol-native facts. Mode and position apply at once as one ordinary edit of the saved step (a new
+ * revision: earlier simulations and Reviews are retired); nothing here signs or sends. The Aave forms never open for these steps.
+ */
+function SolanaLendingSettings({ nodeId }: { nodeId: string }) {
+  const { t: tr } = useLocale();
+  const { state, context, dispatch, dismissProposal, amountInputs = {}, cryptoSelections = {}, editCanvasAmount, commitCanvasAmount, editCryptoSelection } = useWorkflow();
+  const node = state.workflow.nodes.find(item => item.nodeId === nodeId);
+  const saved = node ? solanaLendingDetails(node) : null, input = node ? cryptoInputOf(node) : null;
+  const selection = cryptoSelections[nodeId] ?? input?.selection;
+  // Opening the step's settings reads its protocol's markets afresh (as the card's picker does); the facts say when they age past 2 minutes.
+  const live = useSolanaLendingMarkets(selection?.protocol, true, true);
+  const savedPosition = saved && saved.position !== 'DEFAULT' ? saved.position : '';
+  const [explicit, setExplicit] = useState(Boolean(savedPosition));
+  const [position, setPosition] = useState(savedPosition);
+  const [error, setError] = useState('');
+  // The field the current error belongs to (amount or position), so that field is marked invalid and described by the error.
+  const [errorOn, setErrorOn] = useState<'amount' | 'position' | 'mode' | null>(null);
+  const errorId = useId();
+  if (!node || !saved || !input || !selection?.protocol || !selection.market) return null;
+  const protocol = selection.protocol, action = saved.action, marketId = selection.market;
+  const editable = canSelectCryptoAssets(node, state.workflow), drafted = Boolean(cryptoSelections[nodeId] || amountInputs[nodeId] !== undefined);
+  const options = solanaLendingMarketOptions(protocol, action), current = options.find(option => option.marketId === marketId) ?? null;
+  // One catalog for the facts below: while the first read is in flight nothing is claimed (neither facts nor "unavailable").
+  const catalog = solanaLendingCardCatalog(action, protocol, live), facts = catalog.entries.find(entry => entry.marketId === marketId) ?? null;
+  const full = saved.mode === 'FULL', earn = current?.product === 'JUPITER_EARN';
+  /** One ordinary edit of the saved step (mode or position), checked by the reducer first; a refused change keeps the step as it is. */
+  function apply(change: Parameters<typeof solanaLendingSettingsInput>[1]) {
+    try {
+      const command: Command = { type: 'SET_CRYPTO_ACTION', nodeId, input: solanaLendingSettingsInput(input!, change), source: 'CANVAS', baseRevision: state.workflow.revision };
+      const preview = editorReducer(state, command, context);
+      if (preview.error) throw new Error(preview.error);
+      dismissProposal(); dispatch(command); setError('');
+    } catch (cause) { setError(canvasAmountMessage(cause, saved!.network)); setErrorOn('position' in change ? 'position' : 'mode'); }
+  }
+  const invalid = (field: 'amount' | 'position') => error && errorOn === field ? { 'aria-invalid': true as const, 'aria-describedby': errorId } : {};
+  const choosePosition = (address: string | null) => apply({ position: address });
+  return <section className="inspector-form solana-lending-settings" aria-label={tr('Lending settings')}>
+    <fieldset className="inspector-fields">
+      <legend>{tr('Lending protocol')}</legend>
+      <div className="composer-pool-mode" role="group" aria-label={tr('Lending protocol')}>
+        {lendingProtocols(action, saved.network).map(option => <button key={option.id} type="button" aria-pressed={option.id === protocol} disabled={!editable}
+          onClick={() => { if (option.id !== protocol) { setError(''); editCryptoSelection(nodeId, selectCryptoProtocol(selection, option.id)); } }}>{tr(option.label)}</button>)}
+      </div>
+    </fieldset>
+    <label>{tr('Lending market')}
+      <select value={marketId} disabled={!editable} onChange={event => { setError(''); try { editCryptoSelection(nodeId, selectCryptoMarket(selection, event.target.value)); } catch { /* not a market of this protocol */ } }}>
+        {options.map(option => <option key={option.marketId} value={option.marketId}>{`${option.asset.symbol} · ${solanaMarketName({ product: option.product,
+          pair: option.collateral && option.debt ? [option.collateral.symbol, option.debt.symbol] : null }, tr)}`}</option>)}
+      </select>
+    </label>
+    <form className="inspector-form" aria-label={tr('Lending amount')} onSubmit={event => { event.preventDefault(); setError(commitCanvasAmount(nodeId) ?? ''); setErrorOn('amount'); }}>
+      <label htmlFor={`${nodeId}-solana-lending-amount`}>{full && action === 'repay' ? tr('Maximum to repay ({0})', selection.from) : full && action === 'withdraw' ? tr('Expected amount ({0})', selection.from)
+        : tr('Amount ({0})', selection.from)}</label>
+      <TokenAmountInput id={`${nodeId}-solana-lending-amount`} value={amountInputs[nodeId] ?? input.amount} maxLength={80} disabled={!editable} {...invalid('amount')}
+        onValueChange={value => { setError(''); editCanvasAmount(nodeId, value); }}/>
+      {drafted && <p className="muted">{tr('Press Enter to apply the change.')}</p>}
+    </form>
+    {(action === 'repay' || action === 'withdraw') && <label className="inspector-check">
+      <input type="checkbox" checked={full} disabled={!editable || drafted} onChange={event => apply({ amountMode: event.target.checked ? 'FULL' : null })}/>
+      {action === 'repay' ? tr('Repay the whole debt (the amount above is the most this step may spend)')
+        : tr('Withdraw everything (only when the position has no debt; the amount above is what you expect to receive)')}
+    </label>}
+    {earn ? <p className="muted">{tr('A Jupiter Lend Earn deposit has no position: it is held as Earn shares by the connected wallet.')}</p>
+      : <fieldset className="inspector-fields">
+        <legend>{tr('Position')}</legend>
+        <label className="inspector-check"><input type="radio" name={`${nodeId}-solana-lending-position`} checked={!explicit} disabled={!editable || drafted}
+          onChange={() => { setExplicit(false); setPosition(''); if (savedPosition) choosePosition(null); }}/>{tr('Your position in this market (found and bound at Simulate)')}</label>
+        <label className="inspector-check"><input type="radio" name={`${nodeId}-solana-lending-position`} checked={explicit} disabled={!editable || drafted}
+          onChange={() => setExplicit(true)}/>{tr('A specific position address')}</label>
+        {explicit && <form onSubmit={event => { event.preventDefault(); if (position.trim() && position.trim() !== savedPosition) choosePosition(position.trim()); }}>
+          <input type="text" aria-label={tr('Position address')} value={position} maxLength={44} autoComplete="off" spellCheck={false} disabled={!editable || drafted} {...invalid('position')}
+            onChange={event => { setError(''); setPosition(event.target.value); }}
+            onBlur={() => { if (position.trim() && position.trim() !== savedPosition) choosePosition(position.trim()); }}/>
+          <p className="muted">{tr('Simulate checks that this position belongs to the connected wallet and to this market.')}</p>
+        </form>}
+      </fieldset>}
+    {drafted && <p className="muted">{tr('Apply or cancel the card\u2019s change before changing the amount mode or the position.')}</p>}
+    {catalog.state === 'LOADING' ? <p className="muted" role="status">{tr('Reading the {0} markets…', solanaLendingProtocolLabel(protocol) ?? protocol)}</p>
+      : facts && <SolanaLendingMarketFacts entry={facts} onRefresh={live?.retry}/>}
+    {error && <p id={errorId} className="form-error" role="alert">{tr(error)}</p>}
   </section>;
 }

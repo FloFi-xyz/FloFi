@@ -15,6 +15,7 @@ import { isPristineDraft, type Workflow } from './initial-workflow';
 import { ownerWalletSwapServes } from './public-testnet-swap';
 import { routerDetails } from './router-authoring';
 import { universalBridgeDetails } from './universal-bridge-authoring';
+import { lendingProtocolOf } from './solana-lending-authoring';
 
 /** A run a store holds: `recovered` when it came from the browser's recovery pointer; `workflow` is the run's reviewed workflow (null: no run). */
 export type HeldRun = { readonly recovered: boolean; readonly workflow: unknown };
@@ -26,16 +27,20 @@ export type OwnerRuntimeSignals = {
   readonly solanaComposition: HeldRun; readonly solanaLiquidity: HeldRun; readonly jupiter: HeldRun;
   /** The Aave run, with the operation its Review is for. */
   readonly supply: HeldRun & { readonly operation: 'supply' | 'borrow' | 'repay' | 'withdraw' | null };
+  /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Kamino Lend / Jupiter Lend run (absent: no such store, e.g. older harnesses). */
+  readonly solanaLending?: HeldRun;
   /** The public owner-wallet swap: a run recovered for observation only, or a confirmed approval that continues into its swap. */
   readonly publicSwap: { readonly recoveryOnly: boolean; readonly workflow: unknown; readonly continuedApproval: boolean };
   /** Base USDC ⇄ WETH joins the owner-wallet swap only where Base mainnet swaps are served and no local fork runtime is available. */
   readonly baseReferenceServed: boolean;
 };
-export type OwnerRuntimeKind = 'universal' | 'router' | 'solana-transfer' | 'transfer' | 'lending' | 'supply' | 'uniswap-pool' | 'solana-composition' | 'solana-pool' | 'solana-swap' | 'public';
+export type OwnerRuntimeKind = 'universal' | 'router' | 'solana-transfer' | 'transfer' | 'lending' | 'solana-lending' | 'supply' | 'uniswap-pool' | 'solana-composition' | 'solana-pool' | 'solana-swap' | 'public';
 export type OwnerRuntime = {
   readonly kind: OwnerRuntimeKind | null;
   readonly universalPath: boolean; readonly routerPath: boolean; readonly solanaTransferPath: boolean; readonly transferPath: boolean; readonly lendingPath: boolean;
   readonly withdrawPath: boolean; readonly repayPath: boolean; readonly borrowPath: boolean; readonly supplyPath: boolean;
+  /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend step (its own runtime; never the Aave EVM supply runtime). */
+  readonly solanaLendingPath: boolean;
   readonly uniswapLiquidityPath: boolean; readonly solanaCompositionPath: boolean; readonly solanaLiquidityPath: boolean; readonly solanaPath: boolean;
   readonly publicPath: boolean;
 };
@@ -61,11 +66,16 @@ export function selectOwnerRuntime(workflow: Workflow, signals: OwnerRuntimeSign
   const solanaTransferPath = nodes.some(isSolanaTransferNode) || recovers(signals.solanaTransfer);
   const transferPath = !solanaTransferPath && (nodes.some(n => n.actionType === 'asset.transfer') || recovers(signals.transfer));
   const lendingPath = isLendingComposition(workflow) || recovers(signals.lending);
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Supply / Borrow / Repay / Withdraw on Solana (Kamino Lend, Jupiter Lend) have their own runtime; the
+  // Aave paths below take only Aave V3 nodes (Ethereum, Base, Arbitrum One), exactly as before for those, and never a Solana lending node.
+  const solanaLendingPath = nodes.some(n => { const protocol = lendingProtocolOf(n); return protocol === 'kamino-lend' || protocol === 'jupiter-lend'; }) ||
+    (signals.solanaLending ? recovers(signals.solanaLending) : false);
+  const aave = (n: Workflow['nodes'][number], action: string) => n.actionType === action && lendingProtocolOf(n) === 'aave-v3';
   const supplyRecovered = recovers(signals.supply), operation = supplyRecovered ? signals.supply.operation : null;
-  const withdrawPath = nodes.some(n => n.actionType === 'withdraw') || operation === 'withdraw';
-  const repayPath = nodes.some(n => n.actionType === 'repay') || operation === 'repay';
-  const borrowPath = nodes.some(n => n.actionType === 'borrow') || operation === 'borrow';
-  const supplyPath = nodes.some(n => n.actionType === 'supply') || supplyRecovered;
+  const withdrawPath = nodes.some(n => aave(n, 'withdraw')) || operation === 'withdraw';
+  const repayPath = nodes.some(n => aave(n, 'repay')) || operation === 'repay';
+  const borrowPath = nodes.some(n => aave(n, 'borrow')) || operation === 'borrow';
+  const supplyPath = nodes.some(n => aave(n, 'supply')) || supplyRecovered;
   const uniswapLiquidityPath = !supplyPath && (nodes.some(n => n.actionType === 'asset.liquidity.concentrated' && ownerPositionNetwork(n.chainId)) || recovers(signals.uniswapLiquidity));
   const universalPath = nodes.some(n => universalBridgeDetails(n as SemanticWorkflow['nodes'][number])) || (signals.universal ? recovers(signals.universal) : false);
   const routerPath = !universalPath && (nodes.some(n => routerDetails(n as SemanticWorkflow['nodes'][number])) || recovers(signals.router));
@@ -81,8 +91,8 @@ export function selectOwnerRuntime(workflow: Workflow, signals: OwnerRuntimeSign
   const publicRecovery = recovers({ recovered: signals.publicSwap.recoveryOnly, workflow: signals.publicSwap.workflow });
   const publicPath = testnetWorkflow || publicRecovery || signals.publicSwap.continuedApproval;
   const kind: OwnerRuntimeKind | null = universalPath ? 'universal' : routerPath ? 'router' : solanaTransferPath ? 'solana-transfer' : transferPath ? 'transfer' : lendingPath ? 'lending'
-    : supplyPath || borrowPath || repayPath || withdrawPath ? 'supply' : uniswapLiquidityPath ? 'uniswap-pool' : solanaCompositionPath ? 'solana-composition'
+    : solanaLendingPath ? 'solana-lending' : supplyPath || borrowPath || repayPath || withdrawPath ? 'supply' : uniswapLiquidityPath ? 'uniswap-pool' : solanaCompositionPath ? 'solana-composition'
     : solanaLiquidityPath ? 'solana-pool' : solanaPath ? 'solana-swap' : publicPath ? 'public' : null;
-  return { kind, universalPath, routerPath, solanaTransferPath, transferPath, lendingPath, withdrawPath, repayPath, borrowPath, supplyPath, uniswapLiquidityPath,
+  return { kind, universalPath, routerPath, solanaTransferPath, transferPath, lendingPath, withdrawPath, repayPath, borrowPath, supplyPath, solanaLendingPath, uniswapLiquidityPath,
     solanaCompositionPath, solanaLiquidityPath, solanaPath, publicPath };
 }

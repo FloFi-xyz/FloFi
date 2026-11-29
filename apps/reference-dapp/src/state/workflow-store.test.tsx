@@ -15,6 +15,7 @@ import { ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as ORCA } from '@defi-workflow-engine
 import type { LiquidityPositionChoice } from '../domain/liquidity-positions';
 import type { LiquidityPositionPoolInput } from '../domain/commands';
 import { STAGED_POSITION_KEY } from './workflow-store';
+import { solanaLendingDetails } from '../domain/solana-lending-authoring';
 
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 const initialContext = { registryId: referenceRegistry.registryId, capabilityId: referenceRegistry.capabilities[0]!.id, actionId: referenceRegistry.actions[0]!.id,
@@ -165,5 +166,26 @@ describe('BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: staged position choice', () => {
     // /approve and embedded signing never read it.
     host.unmount(); host = new HookHarness(); render(false);
     expect(store.stagedPosition).toBeNull();
+  });
+});
+
+/** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Dashboard's Kamino Lend / Jupiter Lend position action, committed exactly as a Solana lending card. */
+describe('BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Dashboard lending position action', () => {
+  const POSITION = 'Fm7mfcbKeHsUo2u8nDWjpcAfNudKk7XqzGu1QW8k6PJx';
+  it('authors one step bound to the position\'s protocol, market and address (undoable, nothing staged for a runtime); an invalid choice changes nothing', () => {
+    render(true);
+    const choice = { protocol: 'kamino-lend' as const, action: 'repay' as const, marketId: 'kamino-main-usdc', amount: '100.2', mode: 'FULL' as const, position: POSITION };
+    expect(store.stageLendingPosition(choice)).toMatchObject({ ok: true }); render(true);
+    const nodes = store.state.workflow.nodes.filter(node => !node.actionType.startsWith('mock-'));
+    expect(nodes).toHaveLength(1);
+    expect(solanaLendingDetails(nodes[0]!)).toMatchObject({ protocol: 'kamino-lend', marketId: 'kamino-main-usdc', action: 'repay', mode: 'FULL', units: '100200000', position: POSITION });
+    expect(store.stagedPosition).toBeNull();
+    const before = store.state.workflow;
+    for (const invalid of [{ ...choice, amount: '0' }, { ...choice, marketId: 'jupiter-lend-earn-usdc' }, { ...choice, position: '0x' + '1'.repeat(40) }])
+      expect(store.stageLendingPosition(invalid), JSON.stringify(invalid)).toMatchObject({ ok: false, error: expect.stringMatching(/^SOLANA_LENDING_[A-Z_]+$/) });
+    render(true);
+    expect(store.state.workflow).toBe(before);
+    store.undo(); render(true);
+    expect(store.state.workflow.nodes.filter(node => !node.actionType.startsWith('mock-'))).toHaveLength(0);
   });
 });

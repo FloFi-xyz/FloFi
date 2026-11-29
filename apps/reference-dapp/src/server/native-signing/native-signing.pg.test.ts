@@ -8,8 +8,9 @@
  * nothing sent; one approval is never sent twice; another account cannot drive the session.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { SOLANA_DEVNET_TRANSFER } from '@defi-workflow-engine/action-registry';
-import { appendMockedWalletGuards, createMockedSolanaTransferChain, createMockedSolanaWallet } from '@defi-workflow-engine/reference-compiler';
+import { SOLANA_DEVNET_TRANSFER, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { appendMockedWalletGuards, createMockedJupiterLendChain, createMockedKaminoChain, createMockedSolanaTransferChain, createMockedSolanaWallet,
+  type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { createTestDatabase, type TestDatabase } from '../../../../../packages/cloud-runtime/test/pg-harness.ts';
 import { createEmbeddedRuntime } from '../flow-runtime.ts';
 import { session } from '../../mcp/gateway.test-harness.ts';
@@ -388,6 +389,128 @@ describe('BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001: native wallet signing from a c
       const progress = (await c.tool('get_approval_status', { approvalId: c.approvalId })).output as { runs: { executionId: string; reconciled: boolean }[] };
       expect(progress.runs.map(r => r.executionId)).toEqual(expect.arrayContaining([ready.review!.runId, again.review!.runId]));
       expect(progress.runs.find(r => r.executionId === again.review!.runId)).toMatchObject({ reconciled: true });
+    } finally { await c.runtime.close(); }
+  });
+});
+
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (BUILD §11: the existing Solana wallet-direct approval experience): native in-conversation signing of an MCP
+ * approval for one Kamino Lend / Jupiter Lend step on the MOCKED in-memory Kamino Lend / Jupiter Lend chains (never a broadcast to a public network).
+ * The same guarantees as a Solana transfer: the wallet's proof and a fresh simulation before any transaction request, the lending Review (venue,
+ * amount bound, position, fee ceiling) in the conversation and on the signer's page, a confirmation bound to exactly that Review, FloFi broadcasts
+ * only the exact reviewed bytes, once; a rejection or bytes signed by another key send nothing; one approval is never sent twice.
+ */
+const LENDING_SOL = 1_000_000_000n, USDC = SOLANA_MAINNET_TOKENS.USDC.mint;
+type LendingFlow = 'kamino-lending' | 'jupiter-lend';
+type LendingChain = { readonly rpc: SolanaRpc; readonly state: { readonly sent: readonly string[] }; fundWallet(owner: string, lamports: bigint): void;
+  fundToken(owner: string, mint: string, amount: bigint): void };
+
+/** One MCP approval of a single Solana lending step on the MOCKED chain of its protocol (Kamino Lend: SOL supply; Jupiter Lend: Earn USDC supply). */
+async function lendingSetup(flow: LendingFlow) {
+  const chain: LendingChain = flow === 'kamino-lending' ? createMockedKaminoChain() : createMockedJupiterLendChain({ nowSeconds: Math.floor(Date.now() / 1000) });
+  const key = createMockedSolanaWallet();
+  chain.fundWallet(key.owner, 10n * LENDING_SOL); chain.fundToken(key.owner, USDC, 100_000_000n);
+  const harness = flow === 'kamino-lending' ? { GRYLOO_KAMINO_LENDING_HARNESS: 'MOCKED_LOOPBACK_ONLY' } : { GRYLOO_JUPITER_LEND_HARNESS: 'MOCKED_LOOPBACK_ONLY' };
+  const env = { FLOFI_RUNTIME: 'embedded', DATABASE_URL: t.url, VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'claude/native-channel-signing', FLOFI_MCP: 'enabled',
+    ...harness, FLOFI_SESSION_SECRET: 's'.repeat(40), ...oauthEnv({ FLOFI_MCP_HANDOFF_MAINNET_NETWORKS: 'solana' }) };
+  const runtime = await createEmbeddedRuntime(env, { rpc: { [flow]: chain.rpc }, busyRetries: 3 });
+  const tokens = await signIn(oauthClient({ env, store: createPgOAuthStore(runtime.db, runtime.tenantId) }), { scope: 'flofi.strategy flofi.approval flofi.runs' });
+  const { account_id: accountId } = (await runtime.db.query<{ account_id: string }>('SELECT account_id FROM mcp_oauth_grants ORDER BY created_at DESC LIMIT 1')).rows[0]!;
+  const state = stateOf({ db: runtime.db, tenantId: runtime.tenantId });
+  const tool = (name: string, args: unknown) => session({ env, token: tokens.access_token, runtime: embeddedMcpRuntime(runtime), state }).callTool(name, args);
+  const events: { event: NativeEvent; session: NativeSession; ref: string | null }[] = [];
+  const native = await nativeSigningService(env, { host: { db: runtime.db, tenantId: runtime.tenantId }, runtime: embeddedMcpRuntime(runtime),
+    flow: async (name, method, args, context) => runtime.backend.callFlow(name, method, args, undefined, context.principal) as never,
+    notify: async (s, event, ref) => { events.push({ event, session: s, ref }); } });
+  const strategy = flow === 'kamino-lending' ? { action: 'supply', network: 'solana', protocol: 'kamino', asset: 'SOL', amount: '1' }
+    : { action: 'supply', network: 'solana', protocol: 'jupiter-lend', market: 'jupiter-lend-earn-usdc', asset: 'USDC', amount: '10' };
+  const composed = (await tool('compose_strategy', { strategy })).output as { strategy: unknown; workflowHash: string };
+  const requested = (await tool('request_user_approval', { strategy: composed.strategy, workflowHash: composed.workflowHash })).output as
+    { approvalId: string; nativeSigning?: { wallets: string[] } };
+  const requester = { kind: 'MCP_ACCOUNT' as const, ref: accountId };
+  const deliver = (url: string) => { const p = callbackParts(url); return native.callback(p.handoffId, p.sessionId, p.tag, p.params); };
+  const ref = async () => (await native.view(requested.approvalId, requester))!.panel.reviewRef!;
+  const status = async (runId: string) => (await runtime.backend.callFlow(flow, 'status', [runId], undefined, key.owner) as
+    { value: { notSubmitted?: boolean; attempt: { state: string; signature?: string | null } | null; verdict: string; error: string | null } }).value;
+  const toReview = async (wallet: ReturnType<typeof deeplinkTestWallet>, start: { connectUrl: string }) => {
+    const proof = await deliver(wallet.approve(start.connectUrl)) as { url: string };
+    return await deliver(wallet.approve(proof.url)) as { page: string; code?: string | null; session: NativeSession };
+  };
+  return { flow, chain, key, runtime, tool, native, requester, approvalId: requested.approvalId, requested, events, deliver, ref, status, toReview };
+}
+
+describe('BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending approval is signed natively in the owner\'s wallet', () => {
+  it.each(['kamino-lending', 'jupiter-lend'] as const)('%s: proof → fresh simulation + claim → lending Review → bound confirmation → exact signature → one broadcast → reconciled',
+    async flow => {
+      const c = await lendingSetup(flow);
+      try {
+        // Offered exactly like a Solana transfer (a SINGLE_FLOW step on a native signing flow).
+        expect(c.requested.nativeSigning).toEqual({ wallets: ['phantom', 'solflare'] });
+        const wallet = deeplinkTestWallet('phantom', c.key);
+        const started = await c.native.start({ handoffId: c.approvalId, requester: c.requester, wallet: 'phantom', returnTo: 'CHATGPT', language: 'EN' });
+        expect(new URL(started.connectUrl).searchParams.get('cluster')).toBe('mainnet-beta');
+        const reviewed = await c.toReview(wallet, started);
+        expect(reviewed).toMatchObject({ page: 'REVIEW', session: { state: 'REVIEW_READY', owner: c.key.owner } });
+        const ready = reviewed.session;
+        const provider = flow === 'kamino-lending' ? 'Kamino Lend' : 'Jupiter Lend';
+        expect(ready.review).toMatchObject({ flow, action: 'supply', owner: c.key.owner, recipient: null, receive: null,
+          pay: flow === 'kamino-lending' ? { symbol: 'SOL', amount: '1000000000', decimals: 9 } : { symbol: 'USDC', amount: '10000000', decimals: 6 },
+          lending: { provider, mode: 'EXACT', risk: null } });
+        expect(ready.review!.runId).toMatch(flow === 'kamino-lending' ? /^kamino-[a-f0-9]{32}$/ : /^jlend-[a-f0-9]{32}$/);
+        expect(c.events.map(e => e.event)).toEqual(['REVIEW_READY']);
+        // The conversation's Review is the flow's own (venue, amount, fee ceiling); never a health factor.
+        const lines = (await c.native.view(c.approvalId, c.requester))!.panel.review!.lines.EN;
+        expect(lines).toEqual(expect.arrayContaining(['Review: supply on Solana', expect.stringMatching(new RegExp(`^Protocol: ${provider} · `)),
+          flow === 'kamino-lending' ? 'You supply: 1 SOL' : 'You supply: 10 USDC']));
+        expect(lines.join(' ')).not.toMatch(/health factor|\bsafe\b|guarantee/i);
+        const approval = (await c.tool('get_approval_status', { approvalId: c.approvalId })).output as { status: string; runs: { executionId: string; status: string }[] };
+        expect(approval).toMatchObject({ status: 'APPLIED', runs: [{ executionId: ready.review!.runId, status: 'SIMULATED' }] });
+        expect(c.chain.state.sent).toHaveLength(0);
+        expect(JSON.stringify(publicNativeSession(ready))).not.toContain(c.key.owner);
+
+        const signing = await c.native.confirm({ handoffId: c.approvalId, sessionId: ready.id, confirmRef: await c.ref(), requester: c.requester });
+        expect(signing.kind).toBe('WALLET');
+        const signUrl = (signing as { url: string }).url;
+        expect(wallet.read(signUrl).method).toBe('signTransaction');
+        // PREPARED before the wallet is asked; nothing sent.
+        expect(await c.status(ready.review!.runId)).toMatchObject({ attempt: { state: 'PREPARED', signature: null } });
+        expect(c.chain.state.sent).toHaveLength(0);
+
+        const sent = await c.deliver(wallet.approve(signUrl));
+        expect(sent).toMatchObject({ kind: 'PAGE', page: 'RETURN', session: { state: 'SUBMITTED' }, submitted: true });
+        expect(c.chain.state.sent).toHaveLength(1);
+        // A replayed answer only learns it was sent; never a second broadcast.
+        expect(await c.deliver(wallet.approve(signUrl))).toMatchObject({ kind: 'PAGE', page: 'RETURN' });
+        expect(await c.native.follow(c.approvalId, ready.id, { attempts: 3, sleep: async () => undefined })).toBe('RECONCILED');
+        expect(c.chain.state.sent).toHaveLength(1);
+        expect(await c.status(ready.review!.runId)).toMatchObject({ verdict: 'RECONCILED', attempt: { state: 'CONFIRMED' } });
+        const after = (await c.tool('get_approval_status', { approvalId: c.approvalId })).output;
+        expect(after).toMatchObject({ status: 'APPLIED', runs: [{ executionId: ready.review!.runId, reconciled: true }] });
+        // One approval is sent at most once.
+        await expect(c.native.start({ handoffId: c.approvalId, requester: c.requester, wallet: 'solflare', returnTo: 'NONE', language: 'EN' }))
+          .rejects.toThrow('NATIVE_SIGNING_ALREADY_SENT');
+      } finally { await c.runtime.close(); }
+    });
+
+  it('a rejection records that nothing was sent under the protocol\'s own wallet code; bytes signed by another key are never broadcast', async () => {
+    const c = await lendingSetup('kamino-lending');
+    try {
+      const wallet = deeplinkTestWallet('phantom', c.key);
+      const ready = (await c.toReview(wallet, await c.native.start({ handoffId: c.approvalId, requester: c.requester, wallet: 'phantom', returnTo: 'NONE', language: 'EN' }))).session;
+      const signing = await c.native.confirm({ handoffId: c.approvalId, sessionId: ready.id, confirmRef: await c.ref(), requester: c.requester }) as { url: string };
+      expect(await c.deliver(wallet.reject(signing.url))).toMatchObject({ kind: 'PAGE', page: 'ENDED', code: 'WALLET_REQUEST_REJECTED', session: { outcome: { afterSignature: false } } });
+      expect(await c.status(ready.review!.runId)).toMatchObject({ notSubmitted: true, attempt: { state: 'CANCELLED', signature: null }, error: 'KAMINO_LEND_WALLET_REJECTED' });
+      expect(await c.deliver(wallet.approve(signing.url))).toMatchObject({ page: 'ENDED' });
+      expect(c.chain.state.sent).toHaveLength(0);
+      // A new session on the same approval: a fresh Review; the answer carries a signature by another key over the reviewed bytes, so the flow
+      // refuses it (the owner's signature is verified before anything is persisted or sent) and nothing is broadcast.
+      const ready2 = (await c.toReview(wallet, await c.native.start({ handoffId: c.approvalId, requester: c.requester, wallet: 'phantom', returnTo: 'NONE', language: 'EN' }))).session;
+      expect(ready2.review!.runId).not.toBe(ready.review!.runId);
+      const signing2 = await c.native.confirm({ handoffId: c.approvalId, sessionId: ready2.id, confirmRef: await c.ref(), requester: c.requester }) as { url: string };
+      const missigned = await c.deliver(wallet.approve(signing2.url, { signer: createMockedSolanaWallet() }));
+      expect(missigned).toMatchObject({ kind: 'PAGE', page: 'ENDED', session: { state: 'ENDED', outcome: { afterSignature: false } } });
+      expect(await c.status(ready2.review!.runId)).toMatchObject({ notSubmitted: true, attempt: { state: 'CANCELLED', signature: null }, error: expect.stringMatching(/^KAMINO_LEND_/) });
+      expect(c.chain.state.sent).toHaveLength(0);
     } finally { await c.runtime.close(); }
   });
 });

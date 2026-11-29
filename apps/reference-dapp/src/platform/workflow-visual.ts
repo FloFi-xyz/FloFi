@@ -34,8 +34,11 @@ export type VisualStep = {
   readonly id: string; readonly index: number; readonly action: VisualAction;
   /** The provider the IR names (`Uniswap v3`, `Aave V3`, `LI.FI / Across`, …); null when it names none. */
   readonly provider: string | null; readonly chain: VisualChain; readonly network: string; readonly toNetwork: string | null;
-  /** EXACT: the amount the step moves. MAXIMUM: limits (a liquidity deposit never spends more). */
-  readonly amounts: readonly VisualAmount[]; readonly amountKind: 'EXACT' | 'MAXIMUM';
+  /**
+   * EXACT: the amount the step moves. MAXIMUM: limits (a liquidity deposit, a Solana lending "Repay all" ceiling, never spends more). EXPECTED: a
+   * Solana lending "Withdraw all" — the protocol withdraws the whole position; the amount is only what is expected, never exact.
+   */
+  readonly amounts: readonly VisualAmount[]; readonly amountKind: 'EXACT' | 'MAXIMUM' | 'EXPECTED';
   /** A swap's output asset: known as an asset only — the received amount comes from a quote, which the IR does not hold. */
   readonly toAsset: string | null;
   readonly slippageBps: number | null;
@@ -105,6 +108,12 @@ function project(s: WorkflowStep, node: Workflow['nodes'][number] | undefined): 
     case 'AAVE': return step({ action: d.operation, provider: 'Aave V3', network: d.input.network, amounts: [{ amount: d.input.amount, asset: d.input.asset }],
       account: { role: 'BENEFICIARY', address: short(d.input.beneficiary) }, testFunds });
     case 'AAVE_WITHDRAW': return step({ action: 'WITHDRAW', provider: 'Aave V3', network: d.input.network, amounts: [{ amount: d.input.amount, asset: d.input.asset }],
+      account: { role: 'CONNECTED_WALLET' }, testFunds });
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend step; a FULL repay's amount is its spending ceiling (MAXIMUM), and a FULL
+    // withdrawal's is only the amount expected (EXPECTED: the protocol withdraws the whole position). Neither is ever shown as an exact amount.
+    case 'SOLANA_LENDING': return step({ action: d.operation, provider: s.protocol, network: d.details.network, chain: 'SOLANA',
+      amounts: [{ amount: d.input.amount, asset: d.details.asset.symbol }],
+      amountKind: d.input.mode === 'FULL' ? d.operation === 'REPAY' ? 'MAXIMUM' : 'EXPECTED' : 'EXACT',
       account: { role: 'CONNECTED_WALLET' }, testFunds });
     case 'UNISWAP_LIQUIDITY': return step({ action: 'ADD_LIQUIDITY', provider: 'Uniswap v3', network: d.input.network, amountKind: 'MAXIMUM',
       amounts: [{ amount: d.input.maxUsdc, asset: 'USDC' }, { amount: d.input.maxWeth, asset: 'WETH' }], range: { lower: d.lowerPrice, upper: d.upperPrice, unit: 'USDC/WETH' },

@@ -94,6 +94,14 @@ export const MCP_INSTRUCTIONS = `FloFi's official production website is ${FLOFI_
   'person did not state. Native ETH swaps and bridges like any other asset. For an Aave supply goal without a beneficiary, plan_strategy returns the ' +
   'person\'s own linked wallets as options: ask which one Aave credits instead of asking them to type an address, and never choose for them. Never ' +
   'put a linked wallet into a recipient, beneficiary or simulationSubject the person did not choose. ' +
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana lending through the same strategy contract (no new tool).
+  'Solana lending (supply, borrow, repay, withdraw with network "solana") goes through Kamino Lend (protocol "kamino") or Jupiter Lend (protocol "jupiter-lend"): ' +
+  'the protocol is the person\'s explicit choice, never picked by you: ask which protocol they want, and never state, estimate or compare lending rates ' +
+  'yourself (no FloFi MCP tool returns them; the FloFi app and its web chat show the live comparison); the signing Solana wallet owns the position (no ' +
+  'beneficiary); name `market` when the protocol has several markets for the asset (Jupiter Lend SOL: Earn, or the Borrow vaults SOL/USDC and SOL/USDT). ' +
+  '"Repay all" is mode FULL with amount = the most the wallet spends; "withdraw all" is mode FULL with amount = the expected amount; FloFi reports whether ' +
+  'any debt is left only after the transaction lands ("Repaid in full" only when a position read shows no debt). Never call a lending market safe or its ' +
+  'rates guaranteed. ' +
   'Quote only the public nonsecret approvalUrl returned by that successful request_user_approval result, verbatim; never construct or rewrite it. ' +
   'Private approval capabilities and wallet links in tool-result _meta belong only to the approved FloFi UI; never quote them in chat. ' +
   'If a real tool call is unavailable or fails, disclose that and provide no approval CTA. Use actual simulation/status tool results for quotes and status. ' +
@@ -309,7 +317,7 @@ function schemasFor(scope: NetworkScope) {
     journalLimit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })) }, strict),
   evidence: Type.Object({ executionId: ExecutionId }, strict),
   // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: account reads. No input names a wallet: they read the account's own linked wallets only.
-  portfolio: Type.Object({ positions: Type.Optional(Type.Boolean({ description: 'Also read protocol positions (Aave, Uniswap, Orca). Default true.' })) }, strict),
+  portfolio: Type.Object({ positions: Type.Optional(Type.Boolean({ description: 'Also read protocol positions (Aave, Uniswap, Orca, and on Solana Kamino Lend and Jupiter Lend). Default true.' })) }, strict),
   // BUILD-FLOFI-INTELLIGENCE-001: an outcome in the user's own terms; FloFi plans the steps from its registries. Assets are symbols or whole names.
   plan: Type.Object({ goal: Type.Object({
     sourceNetwork: Type.Optional(NetworkFilter), sourceAsset: Type.Optional(Type.String({ minLength: 1, maxLength: 80, pattern: '^[A-Za-z0-9][A-Za-z0-9 .&\'-]*$',
@@ -744,7 +752,9 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
   register('plan_strategy', 'Plan strategy from a goal', 'FloFi\'s goal planner (the same one its own chat uses): from an outcome the user described — the asset and ' +
     'network they hold, the asset or network they want, and whether to hold, supply or provide liquidity — the ordered steps FloFi\'s registries can reach it ' +
     'with, why, and alternatives, composed into one strategy and workflowHash (a later step that spends an earlier step\'s output carries a binding). ' +
-    'Or the one field still missing, or why it is not reachable. Use only values the user gave. It authorizes nothing: compose/review/request approval as usual.',
+    'Or the one field still missing, or why it is not reachable. Use only values the user gave. It authorizes nothing: compose/review/request approval as usual. ' +
+    'A supply goal plans an Aave V3 supply only (Ethereum, Base, Arbitrum One); Solana lending (Kamino Lend, Jupiter Lend) is not planned here: compose its ' +
+    'strategy directly with the protocol the person named.',
   Schemas.plan, pure, async args => {
     const g = args.goal;
     const position = g.liquidity;
@@ -867,7 +877,10 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
       notes: ['FloFi\'s canonical durable state; a partner or agent display is only a projection of it.',
         // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (§9.2): the finality wait in words a host can quote (never a completion: see lifecycle.completed).
         ...view.status === 'DESTINATION_OBSERVED' ? ['The bridge delivery was found on the destination network and is waiting for network finality and reconciliation. ' +
-          'FloFi checks it automatically; no action or signature is needed. It is not completed until lifecycle.completed is true.'] : []] };
+          'FloFi checks it automatically; no action or signature is needed. It is not completed until lifecycle.completed is true.'] : [],
+        // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a lending repay is "repaid in full" only when FloFi's reconciled evidence says so.
+        ...'repayOutcome' in view ? ['Say a debt was repaid in full only when repayOutcome is FULLY_REPAID. RESIDUAL_DEBT: residualDebt (raw units of the repaid asset) ' +
+          'is still owed. NOT_CONFIRMED: the repayment landed but no position read confirmed the remaining debt. null: no repay outcome is stated yet.'] : []] };
   });
 
   register('get_evidence', 'Execution evidence', 'The reconciled Evidence Bundle of one FloFi execution with its own environment (MOCKED, TESTNET_EXECUTED, …) and outcome, ' +
@@ -941,7 +954,8 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
 
   register('get_portfolio', 'Portfolio and positions', 'Read-only balances of the account\'s linked wallets on the mainnets this deployment enables (validated token ' +
     'catalogs, USD only from FloFi\'s verified price source — an unpriced asset has no value, never an estimate), and, unless positions is false, their Aave, ' +
-    'Uniswap and Orca positions. Only linked wallets can be read (get_account); a network that could not be read is reported UNAVAILABLE, never as zero. ' +
+    'Uniswap, Orca, Kamino Lend and Jupiter Lend positions (lending risk in each protocol\'s own terms, never an Aave health factor for Solana). Only linked ' +
+    'wallets can be read (get_account); a network that could not be read is reported UNAVAILABLE, never as zero. ' +
     'Each figure carries its observedAt time; it is not a quote. Nothing is stored, signed or sent.', Schemas.portfolio, { readOnlyHint: true, destructiveHint: false,
     idempotentHint: false, openWorldHint: true }, async args => {
     const principal = ctx.principal, state = ctx.state, reads = portfolioReadState(principal);

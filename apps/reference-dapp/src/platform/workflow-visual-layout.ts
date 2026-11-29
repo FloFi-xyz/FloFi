@@ -33,7 +33,7 @@ const ACTIONS = {
 } as const;
 const WORDS = {
   EN: { eyebrow: 'FLOFI · WORKFLOW', test: 'Test funds', real: 'Real funds', steps: (n: number) => `${n} ${n === 1 ? 'step' : 'steps'}`,
-    many: (n: number) => `${n}-step workflow`, upTo: 'Up to', slippage: 'Max slippage', range: 'Price range', recipient: 'Recipient', beneficiary: 'On behalf of',
+    many: (n: number) => `${n}-step workflow`, upTo: 'Up to', all: 'All', expected: 'expected', slippage: 'Max slippage', range: 'Price range', recipient: 'Recipient', beneficiary: 'On behalf of',
     owner: 'Owner', connected: 'To your connected wallet', step: 'Step', on: 'on', via: 'via',
     total: 'Total', recipients: (n: number) => `${n} ${n === 1 ? 'recipient' : 'recipients'}`, allOrNothing: 'All or nothing: one wallet authorization',
     warnings: { REAL_FUNDS: 'Real funds: this workflow uses a mainnet', DEBT_REMAINS: 'Debt remains after the swap',
@@ -42,7 +42,7 @@ const WORDS = {
     } satisfies Record<VisualWarning, string>,
     footer: 'Review and sign in FloFi · nothing is authorized yet', reference: 'Workflow', alt: 'FloFi workflow' },
   PT: { eyebrow: 'FLOFI · FLUXO', test: 'Fundos de teste', real: 'Fundos reais', steps: (n: number) => `${n} ${n === 1 ? 'etapa' : 'etapas'}`,
-    many: (n: number) => `Fluxo de ${n} etapas`, upTo: 'Até', slippage: 'Desvio máximo', range: 'Faixa de preço', recipient: 'Destinatário', beneficiary: 'Em nome de',
+    many: (n: number) => `Fluxo de ${n} etapas`, upTo: 'Até', all: 'Tudo', expected: 'esperado', slippage: 'Desvio máximo', range: 'Faixa de preço', recipient: 'Destinatário', beneficiary: 'Em nome de',
     owner: 'Titular', connected: 'Para a sua carteira conectada', step: 'Etapa', on: 'na', via: 'via',
     total: 'Total', recipients: (n: number) => `${n} ${n === 1 ? 'destinatário' : 'destinatários'}`, allOrNothing: 'Tudo ou nada: uma só autorização da carteira',
     warnings: { REAL_FUNDS: 'Fundos reais: este fluxo usa uma mainnet', DEBT_REMAINS: 'A dívida continua após a troca',
@@ -62,6 +62,8 @@ const amountText = (s: VisualStep, language: VisualLanguage) => {
   if (!s.amounts.length) return '';
   const amounts = s.amounts.map(a => `${a.amount} ${a.asset}`).join(' + ');
   if (s.amountKind === 'MAXIMUM') return `${WORDS[language].upTo} ${amounts}`;
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a "Withdraw all" moves the whole position; its amount is only the one expected.
+  if (s.amountKind === 'EXPECTED') return `${WORDS[language].all} (${WORDS[language].expected} ${amounts})`;
   // A Batch Payment's amount is the exact total of its payments (each payment is its own fact).
   if (s.payments) return `${WORDS[language].total} ${amounts}`;
   return s.toAsset ? `${amounts} → ${s.toAsset}` : amounts;

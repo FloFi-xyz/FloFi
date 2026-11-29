@@ -19,6 +19,20 @@ import type { StrategySpec } from '../engine/strategy-spec';
 import { isUniversalBridgeSpec } from '../engine/strategy-engine';
 import { UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Supply / Borrow / Repay / Withdraw strategy on a Solana network previews on its own protocol's flow
+ * (strategy protocol `kamino` → `kamino-lending`, `jupiter-lend` → `jupiter-lend`), never on an Aave flow. A Solana lending protocol named on
+ * any other network is refused (never silently previewed on that network's Aave flow). Null for every other network.
+ */
+export function solanaLendingPreviewPlan(spec: StrategySpec): PreviewPlan | { readonly code: string } | null {
+  const { network, protocol } = spec as { readonly network?: unknown; readonly protocol?: unknown };
+  const solanaProtocol = protocol === 'kamino' || protocol === 'jupiter-lend';
+  if (typeof network !== 'string' || !network.startsWith('solana')) return solanaProtocol ? { code: 'SOLANA_LENDING_NETWORK_UNSUPPORTED' } : null;
+  if (network !== 'solana') return { code: 'SOLANA_LENDING_NETWORK_UNSUPPORTED' };
+  if (protocol === 'kamino') return { flow: 'kamino-lending', subject: 'SOLANA' };
+  if (protocol === 'jupiter-lend') return { flow: 'jupiter-lend', subject: 'SOLANA' };
+  return { code: 'SOLANA_LENDING_PROTOCOL_REQUIRED' };
+}
 export type PreviewPlan = { readonly flow: FlowName; readonly subject: 'EVM' | 'SOLANA' | 'NONE';
   /** A bridge simulation without an explicit recipient needs the destination ecosystem's wallet. */
   readonly destinationSubject?: 'EVM' | 'SOLANA' };
@@ -56,7 +70,9 @@ export function previewPlan(spec: StrategySpec): PreviewPlan | { readonly code: 
       if (spec.network === 'solana') return { flow: 'jupiter-swap', subject: 'SOLANA' };
       if (spec.network === 'solana-devnet') return { flow: 'solana-devnet-swap', subject: 'SOLANA' };
       return { flow: 'base-sepolia-swap', subject: 'NONE' };
-    case 'supply': case 'borrow': case 'repay': case 'withdraw': return { flow: catalogNetworkOfChain(networkIdentity(spec.network)?.chain)?.flows.lending ?? 'aave-supply', subject: 'EVM' };
+    case 'supply': case 'borrow': case 'repay': case 'withdraw':
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana lending is decided before the Aave flows (and their 'aave-supply' fallback) are considered.
+      return solanaLendingPreviewPlan(spec) ?? { flow: catalogNetworkOfChain(networkIdentity(spec.network)?.chain)?.flows.lending ?? 'aave-supply', subject: 'EVM' };
     // Orca positions need a position-mint key generated in the owner's browser; there is nothing to preview without it.
     case 'add_liquidity': return spec.network === 'solana-devnet' || spec.network === 'solana' ? { code: 'SIMULATION_REQUIRES_OWNER_BROWSER' }
       : { flow: spec.network === 'robinhood' ? 'robinhood-liquidity' : catalogNetworkOfChain(networkIdentity(spec.network)?.chain)?.flows.liquidity ?? 'uniswap-liquidity', subject: 'EVM' };
@@ -104,6 +120,17 @@ function canonicalArtifacts(source: unknown): Record<string, Json> | null {
   return Object.keys(out).length ? out : null;
 }
 
+/** A Solana lending position (Kamino obligation, Jupiter Lend vault position or Earn shares) as allowlisted scalars, in protocol-native terms. */
+function lendingPositionView(value: unknown): Record<string, Json> {
+  const v = obj(value), token = ['mint', 'symbol', 'decimals', 'amount'];
+  if (v.model === 'KAMINO_OBLIGATION') return { ...pick(v, ['model', 'obligation', 'exists', 'lendingMarket', 'tag', 'elevationGroup', 'depositedValueUsd', 'debtValueUsd',
+    'adjustedDebtValueUsd', 'borrowLimitUsd', 'liquidationLimitUsd', 'ltvBps', 'maxLtvBps', 'liquidationLtvBps', 'slot', 'source']),
+    deposits: list(v.deposits, [...token, 'reserve', 'collateralAmount', 'valueUsd']), borrows: list(v.borrows, [...token, 'reserve', 'valueUsd']) };
+  if (v.model === 'JUPITER_VAULT') return { ...pick(v, ['model', 'vaultId', 'position', 'nftId', 'positionMint', 'exists', 'oraclePrice', 'debtRatioBps', 'collateralFactorBps',
+    'liquidationThresholdBps', 'liquidationMaxLimitBps', 'slot', 'source']), collateral: pick(v.collateral, token), debt: pick(v.debt, token) };
+  if (v.model === 'JUPITER_EARN') return { ...pick(v, ['model', 'fTokenMint', 'shareAccount', 'shares', 'exchangePrice', 'slot', 'source']), underlying: pick(v.underlying, token) };
+  return fail();
+}
 export type SimulationView = { readonly kind: string; readonly provenance: string; readonly observedAt: string | null; readonly expiresAt: string | null;
   readonly facts: Record<string, Json>; readonly canonicalArtifacts: Record<string, Json> | null };
 /** Only economic facts from the dedicated market preview. It has no subject address or executable artifacts. */
@@ -207,6 +234,21 @@ export function projectSimulation(flow: FlowName, value: unknown): SimulationVie
             extensions: Array.isArray(obj(r.token).extensions) ? (obj(r.token).extensions as unknown[]).map(Number).slice(0, 32) : [] } : null,
           simulation: pick(simulation, ['slot', 'unitsConsumed', 'ownerLamportsBefore', 'ownerLamportsAfter', 'recipientLamportsBefore', 'recipientLamportsAfter',
             'sourceAmountBefore', 'sourceAmountAfter', 'destinationAmountBefore', 'destinationAmountAfter', 'accountCreationLamports', 'feeLamports']) },
+        canonicalArtifacts: canonicalArtifacts(r) };
+    }
+    case 'kamino-lending': case 'jupiter-lend': {
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: protocol-native facts only (no health factor is derived); no message, transaction or commitment.
+      const r = obj(record.review), simulation = obj(r.simulationResult);
+      return { kind: 'SOLANA_LENDING', provenance: String(record.provenance), observedAt: String(obj(obj(r.simulation).freshness).observedAt), expiresAt: String(r.expiresAt),
+        facts: { ...pick(r, ['chain', 'cluster', 'network', 'protocol', 'providerLabel', 'product', 'marketId', 'market', 'marketLabel', 'operation', 'mode', 'owner', 'amount',
+          'simulatedAmount', 'maximumSpend', 'minimumReceive', 'estimatedFeeLamports', 'accountCreationLamports', 'maximumNetworkCostLamports', 'computeUnitLimit', 'computeUnitPrice']),
+          asset: pick(r.asset, ['symbol', 'mint', 'decimals', 'program', 'native']), position: pick(r.position, ['kind', 'address', 'id', 'created']),
+          before: lendingPositionView(r.before), after: lendingPositionView(r.after),
+          risk: pick(r.risk, ['model', 'policy', 'applies', 'measuredBps', 'liquidationBps', 'limitBps', 'passed']),
+          setup: list(r.setup, ['kind', 'address', 'lamports', 'recoverable']), instructions: list(r.instructions, ['programId', 'name']),
+          provider: r.provider === null || r.provider === undefined ? null : pick(r.provider, ['kind', 'observedAt']),
+          simulation: { ...pick(simulation, ['slot', 'unitsConsumed', 'ownerLamportsBefore', 'ownerLamportsAfter']),
+            tokens: list(simulation.tokens, ['account', 'mint', 'decimals', 'role', 'before', 'after', 'closed']) } },
         canonicalArtifacts: canonicalArtifacts(r) };
     }
     case 'lending-composition': {

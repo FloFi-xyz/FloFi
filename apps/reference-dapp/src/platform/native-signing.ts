@@ -6,7 +6,11 @@
  */
 import type { HandoffRecord } from './handoff-store.ts';
 
-export const NATIVE_SIGNING_FLOWS = Object.freeze(['solana-transfer', 'solana-devnet-transfer', 'jupiter-swap'] as const);
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend (`kamino-lending`) and Jupiter Lend (`jupiter-lend`) steps have the same one-signature shape
+ * (FloFi's exact reviewed v0 transaction, verified and broadcast once by the flow, then observed), so their approvals are signed the same way.
+ */
+export const NATIVE_SIGNING_FLOWS = Object.freeze(['solana-transfer', 'solana-devnet-transfer', 'jupiter-swap', 'kamino-lending', 'jupiter-lend'] as const);
 export type NativeSigningFlow = (typeof NATIVE_SIGNING_FLOWS)[number];
 export const NATIVE_SIGNING_WALLETS = Object.freeze(['phantom', 'solflare'] as const);
 export type NativeSigningWallet = (typeof NATIVE_SIGNING_WALLETS)[number];

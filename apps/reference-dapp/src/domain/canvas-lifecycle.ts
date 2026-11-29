@@ -5,7 +5,7 @@ import type { ExecutionControlsState } from '../state/execution-controls';
 import type { ExecutionLifecycle } from './execution-lifecycle';
 import { isUniswapPositionRecord } from './simulation-presentation';
 
-const FRESH_SIMULATION_AFTER_NOTHING_SENT: readonly string[] = ['public', 'solana-swap', 'solana-pool', 'solana-composition', 'solana-transfer'];
+const FRESH_SIMULATION_AFTER_NOTHING_SENT: readonly string[] = ['public', 'solana-swap', 'solana-pool', 'solana-composition', 'solana-transfer', 'solana-lending'];
 /**
  * BUILD-P0-MAINNET-EXECUTION-RELIABILITY: bridges whose shell simulation re-quotes in place after a landed approval (`refreshBridgeAfterApproval`).
  * BUILD-FLOFI-LIQUIDITY-EXECUTION-UX-FIX-001 (EXEC-01): Uniswap liquidity refreshes the same run in place the same way (`uniswapRefreshInPlace`).

@@ -44,7 +44,9 @@ type Result<T> = { readonly ok: true; readonly value: T } | { readonly ok: false
 /** The native flows: one owner signature over FloFi's exact reviewed Solana transaction, broadcast by FloFi (`simulate/review/begin/submit/observe`). */
 export const NATIVE_FLOWS: Readonly<Record<NativeFlow, { readonly cluster: DeeplinkCluster; readonly prefix: string }>> = Object.freeze({
   'solana-transfer': { cluster: 'mainnet-beta', prefix: 'SOLANA_TRANSFER' }, 'solana-devnet-transfer': { cluster: 'devnet', prefix: 'SOLANA_TRANSFER' },
-  'jupiter-swap': { cluster: 'mainnet-beta', prefix: 'JUPITER' } });
+  'jupiter-swap': { cluster: 'mainnet-beta', prefix: 'JUPITER' },
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana mainnet-beta lending (each protocol's own closed wallet codes).
+  'kamino-lending': { cluster: 'mainnet-beta', prefix: 'KAMINO_LEND' }, 'jupiter-lend': { cluster: 'mainnet-beta', prefix: 'JUPITER_LEND' } });
 export const isNativeFlow = isNativeSigningFlow;
 /** Whether an approval can be signed natively: one step on a native flow (any other plan keeps FloFi's signing page). */
 export const nativeEligible = nativeSigningEligible;
@@ -56,12 +58,24 @@ export const MAX_SESSIONS_PER_APPROVAL = 16;
 const FRESH_MS = 45_000;
 /** A prepared wallet request this long past its Review's validity can no longer be broadcast by FloFi (the flow's submit refuses it; its blockhash lapsed). */
 const LAPSED_MS = 120_000;
-const sameAmount = (a: { symbol: string; amount: string; decimals: number }, b: { symbol: string; amount: string; decimals: number }) =>
-  a.symbol === b.symbol && a.amount === b.amount && a.decimals === b.decimals;
+const sameAmount = (a: { symbol: string; amount: string; decimals: number } | null, b: { symbol: string; amount: string; decimals: number } | null) =>
+  a === null || b === null ? a === b : a.symbol === b.symbol && a.amount === b.amount && a.decimals === b.decimals;
+/**
+ * A lending Review's terms that must not change at all (venue, amount mode, position), and its FloFi margin, which may only improve: the debt
+ * measure after the operation no higher, the protocol's liquidation limit no lower. Every other flow has no lending terms on either side.
+ */
+function lendingNoWorse(confirmed: NativeReview['lending'], fresh: NativeReview['lending']): boolean {
+  if (!confirmed || !fresh) return !confirmed && !fresh;
+  if (confirmed.provider !== fresh.provider || confirmed.market !== fresh.market || confirmed.mode !== fresh.mode || confirmed.position.created !== fresh.position.created
+    || confirmed.position.address !== fresh.position.address) return false;
+  if (!confirmed.risk || !fresh.risk) return !confirmed.risk && !fresh.risk;
+  return fresh.risk.measure === confirmed.risk.measure && fresh.risk.measuredBps <= confirmed.risk.measuredBps && fresh.risk.liquidationBps >= confirmed.risk.liquidationBps
+    && fresh.risk.limitBps >= confirmed.risk.limitBps;
+}
 /** Whether a fresh Review's terms are no worse for the owner than the confirmed one's. */
 export function noWorse(confirmed: NativeReview, fresh: NativeReview): boolean {
   if (fresh.flow !== confirmed.flow || fresh.action !== confirmed.action || fresh.owner !== confirmed.owner || fresh.network !== confirmed.network
-    || fresh.recipient !== confirmed.recipient || !sameAmount(fresh.pay, confirmed.pay)) return false;
+    || fresh.recipient !== confirmed.recipient || !sameAmount(fresh.pay, confirmed.pay) || !lendingNoWorse(confirmed.lending, fresh.lending)) return false;
   if (confirmed.receive) {
     const r = fresh.receive;
     if (!r || r.symbol !== confirmed.receive.symbol || r.decimals !== confirmed.receive.decimals) return false;
@@ -552,7 +566,7 @@ export function panelNativeSession(stored: NativeSession, now: Date = new Date()
   const r = shown ? s.review : null;
   return { sessionId: s.id, reviewRef: s.state === 'REVIEW_READY' ? reviewRef : null,
     review: r ? { executionId: r.runId, flow: r.flow, action: r.action, network: r.network, owner: r.owner, recipient: r.recipient, pay: r.pay, receive: r.receive,
-      maximumNetworkCostLamports: r.maximumNetworkCostLamports, feeToken: r.feeToken, expiresAt: r.expiresAt,
+      maximumNetworkCostLamports: r.maximumNetworkCostLamports, feeToken: r.feeToken, expiresAt: r.expiresAt, ...r.lending ? { lending: r.lending } : {},
       lines: { EN: nativeReviewLines(r, 'EN', { shortOwner: true }), PT: nativeReviewLines(r, 'PT', { shortOwner: true }) } } : null,
     transactionId: s.outcome?.signature ?? null };
 }

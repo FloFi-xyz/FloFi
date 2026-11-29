@@ -20,6 +20,8 @@ import { useSupply } from '../state/supply-store';
 import { useRobinhoodTransfer } from '../state/robinhood-transfer-store';
 import { useJupiter } from '../state/jupiter-store';
 import { useSolanaLiquidity } from '../state/solana-liquidity-store';
+import { useOptionalSolanaLending } from '../state/solana-lending-store';
+import { lendingProtocolOf } from '../domain/solana-lending-authoring';
 
 /**
  * `sections` (BUILD-FLOFI-CHAT-EDITOR-UX-001): Simulate and Execute are no longer top-level tabs. BUILD-FLOFI-BUILDER-UX-002: the Editor's
@@ -71,7 +73,12 @@ export function SummaryBar({ tab, setTab, simulationActionHost, reviewAvailable,
   const modeB = useModeB();
   const supply = useSupply(),lending=useLending();
   const lendingPath=isLendingComposition(state.workflow)||Boolean(lending.recovered&&lending.record&&!lending.retired);
-  const supplyPath = state.workflow.nodes.some(n => ['supply','borrow','repay','withdraw'].includes(n.actionType)) || Boolean(supply.recovered && supply.record);
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Aave V3 nodes only; a Kamino Lend / Jupiter Lend step reviews through its own store.
+  const supplyPath = state.workflow.nodes.some(n => ['supply','borrow','repay','withdraw'].includes(n.actionType) && lendingProtocolOf(n) === 'aave-v3') || Boolean(supply.recovered && supply.record);
+  const solanaLending = useOptionalSolanaLending();
+  const solanaLendingNode = state.workflow.nodes.find(n => { const protocol = lendingProtocolOf(n); return protocol === 'kamino-lend' || protocol === 'jupiter-lend'; });
+  const solanaLendingPath = !supplyPath && Boolean(solanaLendingNode || solanaLending?.recovered && solanaLending.record);
+  const solanaLendingOperation = solanaLendingNode?.actionType ?? solanaLending?.record?.review.operation ?? 'supply';
   const transfer = useRobinhoodTransfer(), transferPath = state.workflow.nodes.some(n => n.actionType === 'asset.transfer' && !isSolanaTransferNode(n));
   const jupiter = useJupiter();
   const solanaLiquidity = useSolanaLiquidity();
@@ -87,6 +94,8 @@ export function SummaryBar({ tab, setTab, simulationActionHost, reviewAvailable,
       : tab === 'Simulate' && lendingPath ? <button type="button" className="primary" onClick={focusReview} aria-controls="simulation-review" disabled={reviewAvailable === false || !lending.record||lending.retired}>{tr("Review lending composition")}</button>
       : lendingPath ? <button type="button" onClick={()=>setTab('Simulate')}>{tr("Back to simulation")}</button>
       : tab === 'Simulate' && supplyPath ? <button type="button" className="primary" onClick={focusReview} aria-controls="simulation-review" disabled={reviewAvailable === false || !supply.record || supply.retired}>{tr(state.workflow.nodes.some(n=>n.actionType==='withdraw')||supply.record?.review.withdraw?'Review Withdraw':state.workflow.nodes.some(n=>n.actionType==='repay')||supply.record?.review.repay?'Review Repay':state.workflow.nodes.some(n=>n.actionType==='borrow')||supply.record?.review.borrow?'Review Borrow':'Review Supply')}</button>
+      : tab === 'Simulate' && solanaLendingPath ? <button type="button" className="primary" onClick={focusReview} aria-controls="simulation-review" disabled={reviewAvailable === false || !solanaLending?.record || solanaLending.retired}>{tr(solanaLendingOperation === 'withdraw' ? 'Review Withdraw' : solanaLendingOperation === 'repay' ? 'Review Repay' : solanaLendingOperation === 'borrow' ? 'Review Borrow' : 'Review Supply')}</button>
+      : solanaLendingPath ? <button type="button" onClick={() => setTab('Simulate')}>{tr("Back to simulation")}</button>
       : tab === 'Simulate' && solanaLiquidityPath ? <button type="button" className="primary" onClick={focusReview} aria-controls="simulation-review" disabled={reviewAvailable === false || !solanaLiquidity.record || solanaLiquidity.retired}>{tr("Review position")}</button>
       : solanaLiquidityPath ? <button type="button" onClick={() => setTab('Simulate')}>{tr("Back to simulation")}</button>
       : tab === 'Simulate' && solanaPath ? <button type="button" className="primary" onClick={focusReview} aria-controls="simulation-review" disabled={reviewAvailable === false || !jupiter.record || jupiter.retired}>{tr("Review swap")}</button>
