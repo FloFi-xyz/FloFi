@@ -96,7 +96,7 @@ export function projectExecutionStepEvidence(source: ExecutionLifecycleSource, p
       for (const attempt of record?.attempts ?? []) add(attempt.step, attempt.reconciled);
       break;
     }
-    case 'solana-swap': case 'solana-pool': case 'solana-transfer': {
+    case 'solana-swap': case 'solana-pool': case 'solana-transfer': case 'solana-lending': {
       const record = source.state.record;
       add('transaction', Boolean(record?.attempt?.reconciled), journalRecovery(record?.journal));
       break;

@@ -12,6 +12,7 @@ import { resolveNetworkAsset } from './asset-catalogs';
 import { shellChainLabel } from './product-shell';
 import { solanaNotSubmittedReason } from './solana-refusal';
 import type { SolanaWalletChange } from '@defi-workflow-engine/reference-compiler';
+import { solanaLendingRepayOutcome, type SolanaLendingObservedFacts } from './solana-lending-review';
 
 export type EvidenceIdentifier = { label: string; value: string; kind: 'transaction' | 'order' | 'reference'; chain?: string; explorer?: string | null; status?: string;
   /** P0 hotfix: `{0}` of a status worded by its phase (a network name). */ statusArgs?: readonly string[] };
@@ -306,6 +307,29 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
         amount('transaction', 'Recipient received', observed.amountReceived, record.review.asset.decimals, symbol, record.review.amount);
         amount('transaction', 'Account creation cost', observed.accountCreationLamports, 9, 'SOL');
       } break;
+    }
+    case 'solana-lending': {
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: what the owner's wallet actually moved of the operation asset (reconciled, against the simulated
+      // amount), the SOL fee and account rent, and a repay's outcome exactly as the position read proves it (never inferred from Repay all).
+      const record = source.state.record; if (!record) break;
+      evidence.wallet = record.review.owner; bundle(record.evidence?.bundle, record.evidence?.bundleHash);
+      if (record.attempt) failure('transaction', record.attempt.state, record.attempt.signature, record.notSubmitted ? record.walletDiagnostic?.code : undefined);
+      refused('transaction', record);
+      const observed = (record.observations as readonly (SolanaLendingObservedFacts & { readonly signature?: string | null; readonly accountCreationLamports?: string | null })[])
+        ?.findLast(item => item.signature === record.attempt?.signature);
+      fee('transaction', record.review.chain, observed?.signature, observed?.feeLamports, 9, 'SOL');
+      if (record.attempt?.reconciled && observed?.verdict === 'RECONCILED') {
+        const q = record.review, spent = q.operation === 'supply' || q.operation === 'repay';
+        amount('transaction', spent ? 'Actually spent' : 'Actually received', observed.assetMoved, q.asset.decimals, q.asset.symbol, q.simulatedAmount);
+        amount('transaction', 'Account creation cost', observed.accountCreationLamports, 9, 'SOL');
+        const outcome = solanaLendingRepayOutcome(q, observed, 'EN');
+        if (outcome) { op('transaction').note = outcome.key; op('transaction').noteArgs = [...outcome.params]; }
+        if (observed.repayOutcome === 'RESIDUAL_DEBT') evidence.attention.push('Debt is still owed after this repayment. Check the position before preparing another repayment.');
+        if (observed.positionEffect === 'NOT_ISOLATED') evidence.limitations.push('The position changed after the transaction landed (interest or another operation), so only the transaction and the balances it moved are proven.');
+      }
+      detail('Protocol', record.review.providerLabel); detail('Market', record.review.marketLabel); detail('Market account', record.review.market, true);
+      if (record.review.position.address) detail('Position account', record.review.position.address, true);
+      break;
     }
     case 'solana-pool': {
       const record = source.state.record; if (!record) break;

@@ -50,6 +50,8 @@ const sequenceRecordFormat: Readonly<Record<string, string>> = {
   'solana-transfer': 'gryloo.solana-transfer-run.v1',
   'uniswap-pool': 'flofi.uniswap-liquidity-run.v1',
   'solana-pool': 'gryloo.orca-liquidity-run.v1',
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend run.
+  'solana-lending': 'gryloo.solana-lending-run.v1',
 };
 export function completedByRecord(kind: string, record: unknown, workflowId: string, nodeId: string): boolean {
   if (!isObject(record)) return false;
@@ -68,7 +70,7 @@ export function ownerByRecord(kind: string, record: unknown): string | null {
   const value = isObject(gasless) ? gasless.account
     : kind === 'public' && Array.isArray(record.attempts) && isObject(record.attempts.at(-1)) ? (record.attempts.at(-1) as Record<string, unknown>).account
     : (kind === 'supply' || kind === 'transfer') && isObject(record.review) ? record.review.account
-    : ['solana-swap', 'solana-pool', 'solana-transfer'].includes(kind) && isObject(record.review) ? record.review.owner
+    : ['solana-swap', 'solana-pool', 'solana-transfer', 'solana-lending'].includes(kind) && isObject(record.review) ? record.review.owner
     : kind === 'router' || kind === 'workflow-run' || kind === 'uniswap-pool' ? record.owner
     // A universal route's owner deposited on the source chain. Review (round 2): across ecosystems the funds land with the wallet the Review bound
     // as recipient (the owner's wallet of the other ecosystem, possibly resolved from the account or Credentials): a later step that spends that

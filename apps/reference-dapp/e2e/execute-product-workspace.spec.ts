@@ -36,6 +36,8 @@ test.beforeAll(async () => {
       '../state/solana-liquidity-store': fileURLToPath(new URL('../src/test-utils/execute-acceptance-workflow.tsx', import.meta.url)),
       '../state/asset-catalog-store': fileURLToPath(new URL('../src/test-utils/execute-acceptance-workflow.tsx', import.meta.url)),
       '../state/aave-reserve-reads': fileURLToPath(new URL('../src/test-utils/execute-acceptance-workflow.tsx', import.meta.url)),
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Solana lending cards' shared live market read (it calls a Next server action) stays unread.
+      '../state/solana-lending-reads': fileURLToPath(new URL('../src/test-utils/execute-acceptance-workflow.tsx', import.meta.url)),
       '../app/solana-asset-catalog-action': fileURLToPath(new URL('../src/test-utils/execute-acceptance-workflow.tsx', import.meta.url)),
       // The fee line's server action (collection off in this acceptance: it renders nothing).
       '../app/platform-fee-action': fileURLToPath(new URL('../src/test-utils/execute-acceptance-workflow.tsx', import.meta.url)),

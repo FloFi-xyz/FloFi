@@ -103,7 +103,7 @@ export function projectReview(workflow: Workflow, context: ReviewContext, source
     }
     limits.push({ label: 'Max slippage', value: `${(manifest.maximumSlippageBps / 100).toFixed(2)}%` });
     const providers = manifest.providers.kind === 'FIXED' ? [manifest.providers.providerId] : manifest.providers.providerIds;
-    const names: Record<string, string> = { 'aave-v3': 'Aave V3', 'uniswap.v3': 'Uniswap V3', 'uniswap-500': 'Uniswap V3', 'uniswap-v3.swap-router-02': 'Uniswap V3', 'uniswap-v3.position-manager': 'Uniswap V3', 'jupiter.swap-v2': 'Jupiter', 'orca.whirlpools-devnet': 'Orca Whirlpools', 'orca.whirlpools-devnet-liquidity': 'Orca Whirlpools', 'orca.whirlpools-mainnet-liquidity': 'Orca Whirlpools', 'evm.native-transfer': 'Wallet send' };
+    const names: Record<string, string> = { 'kamino.klend': 'Kamino Lend', 'jupiter.lend': 'Jupiter Lend', 'aave-v3': 'Aave V3', 'uniswap.v3': 'Uniswap V3', 'uniswap-500': 'Uniswap V3', 'uniswap-v3.swap-router-02': 'Uniswap V3', 'uniswap-v3.position-manager': 'Uniswap V3', 'jupiter.swap-v2': 'Jupiter', 'orca.whirlpools-devnet': 'Orca Whirlpools', 'orca.whirlpools-devnet-liquidity': 'Orca Whirlpools', 'orca.whirlpools-mainnet-liquidity': 'Orca Whirlpools', 'evm.native-transfer': 'Wallet send' };
     const labels = providers.map(id => simulationProvider(id) ?? names[id] ?? id.split(':').map(part => simulationProvider(part) ?? names[part]).filter(Boolean).join(' · ')).filter((name): name is string => Boolean(name));
     if (labels.length) limits.push({ label: 'Allowed providers', value: labels.join(' · ') });
     for (const [label, budgets] of [['Max network cost', manifest.gasBudgets], ['Max provider fees', manifest.feeBudgets]] as const) for (const budget of budgets) {
@@ -116,6 +116,9 @@ export function projectReview(workflow: Workflow, context: ReviewContext, source
     if (manifest?.spendLimits.length) limits.push({ label: 'Assets covered by spend limits', value: [...new Set(manifest.spendLimits.map(s => reviewToken(s.asset, tokens, context).symbol))].join(' · ') });
     if (policy.allowlists.recipients.length) limits.push({ label: 'Recipients', value: policy.allowlists.recipients.map(r => short(r.address)).join(' · ') });
     for (const risk of policy.accountRiskRules) {
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend policy states FloFi's 2x margin in protocol-native terms (the
+      // measured LTV or debt ratio stays at or below half the liquidation limit); it is never shown as a health factor.
+      if (source.kind === 'solana-lending') { limits.push({ label: 'FloFi limit (half of the liquidation limit)', value: `${(risk.maximumLtvBps / 100).toFixed(2)}%` }); continue; }
       limits.push({ label: 'Minimum health factor', value: `${risk.minimumHealthFactorNumerator} / ${risk.minimumHealthFactorDenominator}` });
       limits.push({ label: 'Max loan-to-value', value: `${(risk.maximumLtvBps / 100).toFixed(2)}%` });
     }

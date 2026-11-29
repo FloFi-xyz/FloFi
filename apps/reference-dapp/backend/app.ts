@@ -63,7 +63,14 @@ export function previewTransport(deps: FlowDeps, signal: AbortSignal): FlowDeps 
     evmRpcs: Object.fromEntries(Object.entries(deps.universal.evmRpcs).map(([chain, rpc]) => [chain, untilAborted(rpc, signal)])) } } : {};
   // Per-chain read clients (Aave supply, transfers, catalog liquidity) share the same paced transports (follow-up review).
   const chains = deps.chains ? { chains: { ...deps.chains, rpcs: Object.fromEntries(Object.entries(deps.chains.rpcs).map(([chain, rpc]) => [chain, untilAborted(rpc, signal)])) } } : {};
-  return { ...deps, ...router, ...universal, ...chains, rpc: untilAborted(deps.rpc, signal),
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Jupiter Lend API builder starts no request for an abandoned preview either.
+  const lendApi = deps.solanaLendingPorts?.jupiterLendApi;
+  const lending = lendApi ? { solanaLendingPorts: { ...deps.solanaLendingPorts, jupiterLendApi: async (path: string, body: Readonly<Record<string, unknown>>) => {
+    if (signal.aborted) throw new Error('CLOUD_PREVIEW_TIMEOUT');
+    return lendApi(path, body);
+  } } } : {};
+  const lendingReads = deps.solanaLendingReadRpc ? { solanaLendingReadRpc: untilAborted(deps.solanaLendingReadRpc, signal) } : {};
+  return { ...deps, ...router, ...universal, ...chains, ...lending, ...lendingReads, rpc: untilAborted(deps.rpc, signal),
     ...http ? { http: async query => {
       if (signal.aborted) throw new Error('CLOUD_PREVIEW_TIMEOUT');
       return http(query, signal);
@@ -90,6 +97,8 @@ export type BackendOptions = {
   readonly catalog?: FlowDeps['catalog'];
   /** Test seam (BUILD-CROSSCHAIN-UNIVERSAL-001): the MOCKED in-process chains (five networks) and provider transport of `crosschain-universal`. */
   readonly universal?: FlowDeps['universal'];
+  /** Test seam (BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001): the MOCKED Jupiter Lend API port used with `rpc['jupiter-lend']`. */
+  readonly solanaLendingPorts?: Partial<Record<FlowName, NonNullable<FlowDeps['solanaLendingPorts']>>>;
 };
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 const requestIdentity = (request: HttpRequest) => betaIdentityFrom({
@@ -196,14 +205,17 @@ export function createBackend(options: BackendOptions) {
       const router = options.routers?.[flow] ?? options.router;
       transport = flow === 'crosschain-universal' && options.universal ? { rpc: options.universal.evmRpcs['eip155:8453']!, universal: options.universal }
         : override ? { rpc: override, ...options.http ? { http: options.http } : {}, ...router ? { router } : {},
-          ...options.catalog ? { catalog: options.catalog } : {} } : FLOWS[flow].transport(mode, env);
+          ...options.catalog ? { catalog: options.catalog } : {}, ...options.solanaLendingPorts?.[flow] ? { solanaLendingPorts: options.solanaLendingPorts[flow] } : {} }
+          : FLOWS[flow].transport(mode, env);
       transports.set(flow, transport);
     }
     const router = transport.router && readOnly ? { router: { ...transport.router, destinationRpc: observeOnly(transport.router.destinationRpc) } } : {};
     // BUILD-CROSSCHAIN-UNIVERSAL-001: every chain client of the universal router (five networks, Solana included) is observe-only in a worker.
     const universal = transport.universal && readOnly ? { universal: { ...transport.universal, solanaRpc: observeOnly(transport.universal.solanaRpc),
       evmRpcs: Object.fromEntries(Object.entries(transport.universal.evmRpcs).map(([chain, rpc]) => [chain, observeOnly(rpc)])) } } : {};
-    return { ...transport, ...router, ...universal, mode, env, rpc: readOnly ? observeOnly(transport.rpc) : transport.rpc };
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a lending flow's separate discovery transport is observe-only in a worker as well.
+    const lendingReads = transport.solanaLendingReadRpc && readOnly ? { solanaLendingReadRpc: observeOnly(transport.solanaLendingReadRpc) } : {};
+    return { ...transport, ...router, ...universal, ...lendingReads, mode, env, rpc: readOnly ? observeOnly(transport.rpc) : transport.rpc };
   };
   function storage(flow: FlowName, tenantId: string): ExecutionStorage {
     const definition = FLOWS[flow], namespace = definition.namespace ?? flow;

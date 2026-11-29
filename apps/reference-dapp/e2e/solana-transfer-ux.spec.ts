@@ -10,7 +10,7 @@ import type { ExecutionControlsState } from '../src/state/execution-controls';
 let bundle: string, styles: string;
 test.beforeAll(async () => {
   const aliases: Record<string, string> = {}, compiled = '../node_modules/next/dist/compiled/';
-  for (const name of ['workflow-store', 'capability-store', 'uniswap-liquidity-store', 'solana-liquidity-store', 'asset-catalog-store', 'aave-reserve-reads'])
+  for (const name of ['workflow-store', 'capability-store', 'uniswap-liquidity-store', 'solana-liquidity-store', 'asset-catalog-store', 'aave-reserve-reads', 'solana-lending-reads'])
     aliases[`../state/${name}`] = fileURLToPath(new URL('../src/test-utils/execute-acceptance-workflow.tsx', import.meta.url));
   aliases['../app/solana-asset-catalog-action'] = fileURLToPath(new URL('../src/test-utils/execute-acceptance-workflow.tsx', import.meta.url));
   // The fee line's settlement hook signs through server actions (server-only modules): collection off in this acceptance, so it renders nothing.

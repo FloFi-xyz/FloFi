@@ -72,7 +72,9 @@ const titles: Record<string, string> = { 'aave-supply': 'Aave workflow', 'base-s
   'base-mainnet-transfer': 'Send', 'arbitrum-mainnet-transfer': 'Send', 'ethereum-mainnet-transfer': 'Send', 'robinhood-mainnet-transfer': 'Send',
   'robinhood-swap': 'Swap', 'base-liquidity': 'Liquidity workflow', 'arbitrum-liquidity': 'Liquidity workflow', 'ethereum-liquidity': 'Liquidity workflow', 'robinhood-liquidity': 'Liquidity workflow',
   'base-aave': 'Aave workflow', 'arbitrum-aave': 'Aave workflow', 'ethereum-aave': 'Aave workflow', 'lending-composition': 'Lending workflow',
-  'solana-devnet-composition': 'Swap + Liquidity workflow', 'pix-payment': 'Payment' };
+  'solana-devnet-composition': 'Swap + Liquidity workflow', 'pix-payment': 'Payment',
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: each Solana lending run is titled by its protocol (the operation is its attempt step).
+  'kamino-lending': 'Kamino Lend workflow', 'jupiter-lend': 'Jupiter Lend workflow' };
 
 /**
  * Only a wallet decline is "declined": a cancellation, a request FloFi refused before the wallet (NOT_SUBMITTED) or one that expired

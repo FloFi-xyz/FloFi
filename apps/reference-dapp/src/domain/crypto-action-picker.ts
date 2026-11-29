@@ -16,16 +16,26 @@ import { networkIdentity } from './network-registry';
 import { workflowPositionManagement } from './liquidity-positions';
 import { DEFAULT_SLIPPAGE, DEFAULT_SLIPPAGE_BPS } from './slippage-policy';
 import { CATALOG_LIQUIDITY_NETWORKS, createCatalogLiquidityNode, catalogLiquidityDetails, robinhoodFullRange, ROBINHOOD_LIQUIDITY_DEFAULT_FEE, type CatalogLiquidityNetwork } from './robinhood-liquidity-authoring';
+import { SOLANA_LENDING_PROFILES } from '@defi-workflow-engine/action-registry';
+import { SOLANA_LENDING_DEFAULT_POSITION, type SolanaLendingAmountMode } from '@defi-workflow-engine/workflow-contracts';
+import { createSolanaLendingWorkflowNode, isSolanaLendingProtocol, SOLANA_LENDING_NETWORK, solanaLendingDetails, solanaLendingMarketOption, solanaLendingMarketOptions, solanaLendingSymbols,
+  type SolanaLendingAction, type SolanaLendingMarketOption, type SolanaLendingProtocolId } from './solana-lending-authoring';
 
 export type CryptoAction = 'swap' | 'pool' | 'supply' | 'borrow' | 'repay' | 'withdraw' | 'transfer';
-/** One network for the entire action. Assets never carry separate network selections. */
-export type CryptoSelection = { action: CryptoAction; network: string; from: string; to?: string };
+/**
+ * One network for the entire action. Assets never carry separate network selections. BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending
+ * selection also names its protocol and its registry market id (`kamino-main-usdc`, `jupiter-lend-vault-1`), which fix the exact asset it moves;
+ * every other selection (Aave included) never has these keys.
+ */
+export type CryptoSelection = { action: CryptoAction; network: string; from: string; to?: string; protocol?: SolanaLendingProtocolId; market?: string };
 export type CryptoSelections = Readonly<Record<string, CryptoSelection>>;
 /**
  * `catalog`: the network's assets come from its official asset catalog (BUILD-RH-002 Robinhood Chain, BUILD-BASE-001 Base). `tokens` are
  * then the shortcuts shown as chips; any other catalog asset is reached through search and stays valid only while it resolves.
  */
-export type CryptoPickerProfile = { network: string; chain: string; provider: string; tokens: readonly string[]; pair?: readonly [string, string]; catalog?: true };
+export type CryptoPickerProfile = { network: string; chain: string; provider: string; tokens: readonly string[]; pair?: readonly [string, string]; catalog?: true;
+  /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending protocol (one profile per protocol on the same network); absent everywhere else. */
+  protocol?: SolanaLendingProtocolId };
 const mainnetContext = createReviewContext({ registryId: 'reference.registry', capabilityId: 'swap.direct-transaction', actionId: 'asset.swap.exact-input', assets: baseAssetRegistry });
 export function cryptoReviewContext(network: string) { return network === 'Base Sepolia' ? createBaseSepoliaReviewContext() : network === 'Ethereum Sepolia' ? createEthereumSepoliaReviewContext() : mainnetContext; }
 /** BUILD-BASE-001: Base is a catalog network — USDC and WETH are its shortcuts; search reaches the validated catalog. */
@@ -87,21 +97,60 @@ const lending: readonly CryptoPickerProfile[] = [...new Set(AAVE_V3_LENDING_PROF
   const reserves = AAVE_V3_LENDING_PROFILES.filter(profile => profile.network === network);
   return { network, chain: reserves[0]!.chain, provider: 'Aave V3', tokens: reserves.map(profile => profile.symbol) };
 });
-export function cryptoProfiles(action: CryptoAction): readonly CryptoPickerProfile[] { return action === 'swap' ? swaps : action === 'pool' ? pools : action === 'transfer' ? transfers : lending; }
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the same Supply / Borrow / Repay / Withdraw cards on Solana mainnet-beta, one profile per protocol
+ * (Kamino Lend, Jupiter Lend) after the unchanged Aave markets. A protocol lists the verified symbols it offers for that action (Jupiter Lend
+ * borrows only USDC / USDT against SOL); the market id in the selection, never the symbol alone, fixes the asset.
+ */
+const solanaLending = (action: SolanaLendingAction): readonly CryptoPickerProfile[] => SOLANA_LENDING_PROFILES.map(profile => ({ network: profile.network, chain: profile.chain,
+  provider: profile.providerLabel, protocol: profile.protocol, tokens: solanaLendingSymbols(profile.protocol, action) })).filter(profile => profile.tokens.length > 0);
+const lendingProfiles: Readonly<Record<SolanaLendingAction, readonly CryptoPickerProfile[]>> = {
+  supply: [...lending, ...solanaLending('supply')], borrow: [...lending, ...solanaLending('borrow')],
+  repay: [...lending, ...solanaLending('repay')], withdraw: [...lending, ...solanaLending('withdraw')] };
+export function cryptoProfiles(action: CryptoAction): readonly CryptoPickerProfile[] { return action === 'swap' ? swaps : action === 'pool' ? pools : action === 'transfer' ? transfers : lendingProfiles[action]; }
 export function cryptoNetworks(action: CryptoAction, environment: WalletEnvironment) {
   return cryptoProfiles(action).filter(profile => environment !== 'unknown' && classifyWalletEnvironment(profile.chain) === environment);
 }
-export function cryptoProfile(selection: CryptoSelection) { return cryptoProfiles(selection.action).find(profile => profile.network === selection.network); }
+/** The selection's profile: its network and (Solana lending) its protocol; a Solana lending network without a named protocol is its first protocol. */
+export function cryptoProfile(selection: CryptoSelection) {
+  const profiles = cryptoProfiles(selection.action).filter(profile => profile.network === selection.network);
+  return profiles.find(profile => profile.protocol === selection.protocol) ?? (selection.protocol === undefined ? profiles[0] : undefined);
+}
+/** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the lending protocols a network offers for an action (two on Solana; none on an Aave network). */
+export function lendingProtocols(action: CryptoAction, network: string): readonly { readonly id: SolanaLendingProtocolId; readonly label: string }[] {
+  return lendingAction(action) ? cryptoProfiles(action).filter(profile => profile.network === network && profile.protocol)
+    .map(profile => ({ id: profile.protocol!, label: profile.provider })) : [];
+}
+/** The registry markets a Solana lending selection's asset can use (Jupiter Lend SOL supply: Earn and two Borrow vaults), in registry order. */
+export function lendingMarketChoices(selection: CryptoSelection): readonly SolanaLendingMarketOption[] {
+  if (!lendingAction(selection.action) || !isSolanaLendingProtocol(selection.protocol)) return [];
+  return solanaLendingMarketOptions(selection.protocol, selection.action).filter(option => option.asset.symbol === selection.from);
+}
+const solanaSelection = (action: SolanaLendingAction, option: SolanaLendingMarketOption): CryptoSelection =>
+  ({ action, network: SOLANA_LENDING_NETWORK, from: option.asset.symbol, protocol: option.protocol, market: option.marketId });
+/** A Solana lending selection names one registry market of its protocol, for its action, whose moved asset is `from`; nothing else. */
+function validSolanaLendingSelection(profile: CryptoPickerProfile, selection: CryptoSelection): boolean {
+  if (!lendingAction(selection.action) || !profile.protocol || selection.protocol !== profile.protocol || selection.to !== undefined || typeof selection.market !== 'string') return false;
+  const option = solanaLendingMarketOption(selection.market, selection.action);
+  return Boolean(option && option.protocol === profile.protocol && option.asset.symbol === selection.from);
+}
 export function validCryptoSelection(selection: CryptoSelection): boolean {
-  if (!selection || !['swap', 'pool', 'supply', 'borrow', 'repay', 'withdraw', 'transfer'].includes(selection.action) || Object.keys(selection).some(key => !['action', 'network', 'from', 'to'].includes(key))) return false;
+  if (!selection || !['swap', 'pool', 'supply', 'borrow', 'repay', 'withdraw', 'transfer'].includes(selection.action) || Object.keys(selection).some(key => !['action', 'network', 'from', 'to', 'protocol', 'market'].includes(key))) return false;
   const profile = cryptoProfile(selection);
+  if (profile?.protocol) return validSolanaLendingSelection(profile, selection);
+  // Only a Solana lending selection carries a protocol or a market (an Aave or any other selection stays exactly {action, network, from, to?}).
+  if ('protocol' in selection || 'market' in selection) return false;
   if (!profile || !profileHasToken(profile, selection.from, selection.action)) return false;
   if (selection.action === 'pool' && profile.pair) return selection.from === profile.pair[0] && selection.to === profile.pair[1];
   return erc20Only(selection.action) ? Boolean(selection.to && selection.to !== selection.from && profileHasToken(profile, selection.to, 'swap')) : selection.to === undefined;
 }
 export function selectCryptoNetwork(action: CryptoAction, network: string, current?: CryptoSelection): CryptoSelection {
-  const profile = cryptoProfiles(action).find(entry => entry.network === network);
+  const candidates = cryptoProfiles(action).filter(entry => entry.network === network);
+  const profile = candidates.find(entry => current?.protocol !== undefined && entry.protocol === current.protocol) ?? candidates[0];
   if (!profile) throw new Error('ACTION_NETWORK_UNSUPPORTED');
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana lending starts on the current protocol (else the first), keeping the current asset — and its
+  // market when it is one of this protocol's — where the protocol offers it.
+  if (profile.protocol && lendingAction(action)) return solanaLendingSelectionFor(action, profile.protocol, current?.from, current?.market);
   const from = profile.pair?.[0] ?? (current && profile.tokens.includes(current.from) ? current.from : profile.tokens[0]!);
   // A Robinhood Chain pool starts as USDG against the first featured Stock Token (the live Stock Token / USDG pools), never USDG/WETH by accident;
   // a Base pool starts as USDC/WETH.
@@ -109,6 +158,30 @@ export function selectCryptoNetwork(action: CryptoAction, network: string, curre
     : (from === 'USDG' ? featuredStockSymbols()[0] : 'USDG') : undefined;
   const to = profile.pair?.[1] ?? (erc20Only(action) ? current?.to && current.to !== from && profile.tokens.includes(current.to) ? current.to : pooled ?? profile.tokens.find(token => token !== from) : undefined);
   return { action, network, from, ...(to ? { to } : {}) };
+}
+
+/** The Solana lending selection of a protocol: `market` when it is this protocol's market for `symbol`, else the first market of `symbol`, else the first. */
+function solanaLendingSelectionFor(action: SolanaLendingAction, protocol: SolanaLendingProtocolId, symbol?: string, market?: string): CryptoSelection {
+  const options = solanaLendingMarketOptions(protocol, action);
+  const option = options.find(item => item.marketId === market && item.asset.symbol === symbol) ?? options.find(item => item.asset.symbol === symbol) ?? options[0];
+  if (!option) throw new Error('ACTION_NETWORK_UNSUPPORTED');
+  return solanaSelection(action, option);
+}
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the card's protocol choice on Solana (Kamino Lend ⇄ Jupiter Lend). The asset is kept when the other
+ * protocol offers it for this action (its first market of that asset), else that protocol's first market. Only edits the card's draft.
+ */
+export function selectCryptoProtocol(selection: CryptoSelection, protocol: string): CryptoSelection {
+  if (!lendingAction(selection.action) || !isSolanaLendingProtocol(protocol) || !cryptoProfiles(selection.action).some(p => p.network === selection.network && p.protocol === protocol))
+    throw new Error('ACTION_PROTOCOL_UNSUPPORTED');
+  if (selection.protocol === protocol) return selection;
+  return solanaLendingSelectionFor(selection.action, protocol, selection.from);
+}
+/** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: one exact registry market of the selection's protocol (e.g. Jupiter Lend Earn SOL or the SOL/USDC vault). */
+export function selectCryptoMarket(selection: CryptoSelection, market: string): CryptoSelection {
+  const option = lendingAction(selection.action) ? solanaLendingMarketOption(market, selection.action) : null;
+  if (!option || option.protocol !== selection.protocol) throw new Error('ACTION_TOKEN_UNSUPPORTED');
+  return solanaSelection(selection.action as SolanaLendingAction, option);
 }
 
 export type FollowOnSelection = { selection: CryptoSelection; issue?: never } | { selection?: CryptoSelection; issue: 'network' | 'asset' | 'ambiguous' };
@@ -144,6 +217,14 @@ export function followOnSelectionFrom(predecessor: Workflow['nodes'][number], ac
 }
 
 function followOnAsset(action: CryptoAction, profile: CryptoPickerProfile, output: Asset, swapOutput: boolean): string | null {
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending market is matched by the delivered mint and decimals (Swap SOL → USDC → Supply USDC).
+  // SOL is lent from the owner's native balance (wrapped inside the reviewed transaction): only a swap's unwrapped SOL output, or native SOL, funds it.
+  if (lendingAction(action) && profile.protocol) {
+    const options = solanaLendingMarketOptions(profile.protocol, action);
+    const option = 'address' in output ? options.find(item => item.asset.mint === output.address && item.asset.decimals === output.decimals)
+      : output.nativeId === 'SOL' && output.decimals === 9 ? options.find(item => item.asset.native) : undefined;
+    return !option || (option.asset.native && 'address' in output && !swapOutput) ? null : option.asset.symbol;
+  }
   if (lendingAction(action)) {
     const reserve = 'address' in output && lendingProfileOfReserve(output.chainId, output.address);
     return reserve && reserve.decimals === output.decimals ? reserve.symbol : null;
@@ -198,6 +279,8 @@ export function invertCryptoSelection(selection: CryptoSelection): CryptoSelecti
 }
 export function cryptoTokenOptions(selection: CryptoSelection, side: 'source' | 'destination') {
   const profile = cryptoProfile(selection);
+  // A Solana lending card spends one asset: its protocol's symbols for this action (the market picker chooses among a symbol's markets).
+  if (profile?.protocol) return side === 'source' ? profile.tokens : [];
   if (selection.action === 'pool' && !profile?.catalog) return [side === 'source' ? profile?.pair?.[0] : profile?.pair?.[1]].filter((token): token is string => Boolean(token));
   const current = side === 'source' ? selection.from : selection.to;
   // A catalog asset chosen through search stays visible next to the shortcuts.
@@ -205,6 +288,15 @@ export function cryptoTokenOptions(selection: CryptoSelection, side: 'source' | 
 }
 export function selectCryptoToken(selection: CryptoSelection, side: 'source' | 'destination', token: string): CryptoSelection {
   const found = cryptoProfile(selection);
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending card picks an asset its protocol offers (its current market when that market moves this
+  // asset, else the asset's first market) or one exact market id of its protocol. Never another protocol's market, never the destination side.
+  if (found?.protocol && lendingAction(selection.action)) {
+    const options = solanaLendingMarketOptions(found.protocol, selection.action);
+    const option = side !== 'source' ? undefined : options.find(item => item.marketId === token) ?? options.find(item => item.marketId === selection.market && item.asset.symbol === token)
+      ?? options.find(item => item.asset.symbol === token);
+    if (!option) throw new Error('ACTION_TOKEN_UNSUPPORTED');
+    return solanaSelection(selection.action as SolanaLendingAction, option);
+  }
   if (found?.catalog) {
     try { token = authoringAssetSymbol(found.chain, token); }
     catch (cause) {
@@ -238,6 +330,9 @@ export function cryptoSelectionOf(node: Node): CryptoSelection | null {
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: a step that manages an existing position is that position's own node: its network, pair and range are the
   // position's, never re-picked on the Canvas (a pool selection would re-author it as a deposit). The owner changes it from the Dashboard or chat.
   if (workflowPositionManagement({ nodes: [node] })) return null;
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending step is its protocol and registry market (never an Aave reserve, never a symbol guess).
+  const solanaLending = solanaLendingDetails(node);
+  if (solanaLending) return solanaSelection(solanaLending.action, solanaLending);
   const network = [...swaps, ...pools, ...lending, ...transfers].find(profile => profile.chain === node.chainId)?.network;
   if (!network) return null;
   const transfer = transferDetails(node as Parameters<typeof transferDetails>[0]);
@@ -267,6 +362,8 @@ export function canSelectCryptoAssets(node: Node, workflow: Workflow) {
     !workflow.resourceEdges.some(edge => edge.fromNodeId === node.nodeId || edge.toNodeId === node.nodeId));
 }
 export type CryptoActionInput = { selection: CryptoSelection; amount: string; secondAmount?: string; beneficiary?: string; slippage: string;
+  /** Solana lending only (BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001): `FULL` repay / withdraw (absent: EXACT) and an explicit position (absent: the owner's DEFAULT). */
+  amountMode?: SolanaLendingAmountMode; position?: string;
   /** Catalog-network pools only (BUILD-RH-002 Robinhood Chain, BUILD-BASE-001 Base): the Uniswap v3 fee tier (0.3% when absent). */ fee?: number;
   /** Transfer only (BUILD-RH-002): an explicit recipient address; the connected owner when absent. */ recipient?: string;
   rangeUnit?: 'PRICE' | 'TICK'; lower?: string; upper?: string };
@@ -290,6 +387,10 @@ export function createCryptoActionNode(id: string, input: CryptoActionInput): Se
   const selection = identity?.catalog && !lendingAction(input.selection.action) ? { ...input.selection, from: authoringAssetSymbol(identity.chain, input.selection.from),
     ...input.selection.to === undefined ? {} : { to: authoringAssetSymbol(identity.chain, input.selection.to) } } : input.selection;
   if (!validCryptoSelection(selection)) throw new Error('ACTION_ASSETS_UNSUPPORTED');
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending selection authors the protocol's canonical node; its amount mode and position never
+  // reach (or are silently dropped by) any other action.
+  if (selection.protocol !== undefined) return solanaLendingActionNode(id, selection, input);
+  if (input.amountMode !== undefined || input.position !== undefined) throw new Error('ACTION_ASSETS_UNSUPPORTED');
   if (selection.action === 'swap') {
     if (selection.network === 'Solana' || selection.network === 'Solana Devnet') return createSolanaSwapNode(id, { network: selection.network, from: selection.from, to: selection.to, amount, slippage } as SolanaSwapInput);
     if (Object.hasOwn(CATALOG_SWAP_NETWORKS, selection.network) && !isBaseReferencePair(selection))
@@ -315,6 +416,24 @@ export function createCryptoActionNode(id: string, input: CryptoActionInput): Se
   const lendingInput = { network: profile.network, asset: profile.symbol, amount, beneficiary: input.beneficiary ?? '' };
   return selection.action === 'supply' ? createAuthoredSupply(id, lendingInput) : selection.action === 'borrow' ? createAuthoredBorrow(id, lendingInput) : selection.action === 'repay' ? createAuthoredRepay(id, lendingInput) : createAuthoredWithdraw(id, { network: profile.network, asset: profile.symbol, amount, recipient: 'CONNECTED_OWNER' });
 }
+const SOLANA_POSITION = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the canonical Kamino Lend / Jupiter Lend node of a validated Solana lending selection. The owner is
+ * always the connected wallet (session state): the Canvas's EVM `beneficiary` is not part of this node, and fields no lending node has (a
+ * recipient, a pool fee tier, a second amount, a price range) are refused rather than dropped. A position is the owner's DEFAULT position or an
+ * explicit base58 address; a Jupiter Lend Earn deposit has no position.
+ */
+function solanaLendingActionNode(id: string, selection: CryptoSelection, input: CryptoActionInput): SemanticWorkflow['nodes'][number] {
+  if (input.recipient !== undefined || input.fee !== undefined || input.secondAmount !== undefined || input.rangeUnit !== undefined || input.lower !== undefined || input.upper !== undefined)
+    throw new Error('SOLANA_LENDING_FIELDS_UNSUPPORTED');
+  const action = selection.action as SolanaLendingAction, position = input.position?.trim();
+  if (position && position !== SOLANA_LENDING_DEFAULT_POSITION) {
+    if (!SOLANA_POSITION.test(position)) throw new Error('SOLANA_LENDING_POSITION_INVALID');
+    if (solanaLendingMarketOption(selection.market!, action)?.product === 'JUPITER_EARN') throw new Error('SOLANA_LENDING_POSITION_UNSUPPORTED');
+  }
+  return createSolanaLendingWorkflowNode(id, { protocol: selection.protocol!, action, marketId: selection.market!, amount: input.amount,
+    ...input.amountMode ? { mode: input.amountMode } : {}, ...input.position !== undefined ? { position: input.position } : {} });
+}
 export function cryptoInputOf(node: Node): CryptoActionInput | null {
   const selection = cryptoSelectionOf(node);
   if (!selection) return null;
@@ -329,6 +448,9 @@ export function cryptoInputOf(node: Node): CryptoActionInput | null {
   if (uni || orca) return { selection, amount: uni?.maxUsdc ?? orca!.maxSol, secondAmount: uni?.maxWeth ?? orca!.maxDevUsdc, rangeUnit: 'TICK', lower: String((uni ?? orca)!.tickLower), upper: String((uni ?? orca)!.tickUpper), slippage: (uni ?? orca)!.slippage };
   const transfer = transferDetails(node as Parameters<typeof transferDetails>[0]);
   if (transfer) return { selection, amount: transfer.amount, slippage: DEFAULT_SLIPPAGE, ...transfer.recipient !== 'CONNECTED_OWNER' ? { recipient: transfer.recipient } : {} };
+  const solanaLending = solanaLendingDetails(node);
+  if (solanaLending) return { selection, amount: solanaLending.amount, slippage: DEFAULT_SLIPPAGE, ...solanaLending.mode === 'FULL' ? { amountMode: 'FULL' as const } : {},
+    ...solanaLending.position !== SOLANA_LENDING_DEFAULT_POSITION ? { position: solanaLending.position } : {} };
   const lending = supplyDetails(node as SemanticWorkflow['nodes'][number]) ?? borrowDetails(node as SemanticWorkflow['nodes'][number]) ?? repayDetails(node as SemanticWorkflow['nodes'][number]) ?? withdrawDetails(node as SemanticWorkflow['nodes'][number]);
   return lending ? { selection, amount: lending.amount, slippage: DEFAULT_SLIPPAGE, ...('beneficiary' in lending ? { beneficiary: lending.beneficiary } : {}) } : null;
 }

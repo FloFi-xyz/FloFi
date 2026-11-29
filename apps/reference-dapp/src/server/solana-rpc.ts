@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { SolanaRpc } from '@defi-workflow-engine/reference-compiler';
+import { JUPITER_LEND_PROGRAM, KAMINO_LEND_PROGRAM, KAMINO_MAIN_MARKET } from '@defi-workflow-engine/action-registry';
+import { solanaAddress, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { assertExecutionEnabled } from './execution-guard.ts';
 
 /**
@@ -10,6 +11,31 @@ import { assertExecutionEnabled } from './execution-guard.ts';
 const methods = new Set(['getGenesisHash', 'getSlot', 'getMultipleAccounts', 'getTokenAccountsByOwner', 'getLatestBlockhash', 'getBlockHeight', 'getFeeForMessage', 'simulateTransaction', 'getMinimumBalanceForRentExemption',
   'getSignatureStatuses', 'getTransaction', 'getSignaturesForAddress', 'getBlock', 'sendTransaction']);
 
+const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+const exactKeys = (value: unknown, keys: readonly string[]): value is Record<string, unknown> =>
+  isObject(value) && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+const isPublicKey = (value: unknown) => { try { solanaAddress(value); return true; } catch { return false; } };
+const dataSize = (value: unknown, size: number) => exactKeys(value, ['dataSize']) && value.dataSize === size;
+const memcmp = (value: unknown, offset: number, bytes: (value: unknown) => boolean) => exactKeys(value, ['memcmp']) &&
+  exactKeys(value.memcmp, ['offset', 'bytes']) && value.memcmp.offset === offset && bytes(value.memcmp.bytes);
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: `getProgramAccounts` is allowed for exactly two owner-scoped position lookups and nothing else, so no
+ * caller can turn the transport into an unbounded program scan:
+ *  - Kamino Lend: the owner's obligations in the Kamino Main Market (KLend program; filters dataSize 3,344, market at 32, owner at 64);
+ *  - Jupiter Lend: the one vault Position account of a position NFT mint (Vaults program; filters the Position size, the mint at 14).
+ * Exact key sets, encoding base64 and commitment confirmed; no data slice, context or other filter. Anything else is SOLANA_RPC_METHOD_DENIED.
+ */
+export function solanaProgramAccountsAllowed(params: readonly unknown[]): boolean {
+  if (!Array.isArray(params) || params.length !== 2 || !exactKeys(params[1], ['encoding', 'commitment', 'filters'])) return false;
+  const config = params[1], filters = config.filters;
+  if (config.encoding !== 'base64' || config.commitment !== 'confirmed' || !Array.isArray(filters)) return false;
+  if (params[0] === KAMINO_LEND_PROGRAM.klend) return filters.length === 3 && dataSize(filters[0], KAMINO_LEND_PROGRAM.accounts.obligation.size) &&
+    memcmp(filters[1], 32, value => value === KAMINO_MAIN_MARKET.address) && memcmp(filters[2], 64, isPublicKey);
+  if (params[0] === JUPITER_LEND_PROGRAM.vaults) return filters.length === 2 && dataSize(filters[0], JUPITER_LEND_PROGRAM.accounts.position.size) &&
+    memcmp(filters[1], 14, isPublicKey);
+  return false;
+}
+
 /** An owner-chosen HTTPS RPC may carry its own credential in its path; it is never logged or returned. */
 export function solanaRpcOverride(value: string | undefined, code: string): string | undefined {
   if (value && (() => { try { const url = new URL(value); return url.protocol !== 'https:' || Boolean(url.username || url.password); } catch { return true; } })()) throw new Error(code);
@@ -19,7 +45,7 @@ export function solanaRpcOverride(value: string | undefined, code: string): stri
 export function createSolanaRpc(endpoint: string, loopback: boolean): SolanaRpc {
   let queue: Promise<unknown> = Promise.resolve();
   const post = async (method: string, params: readonly unknown[]) => {
-    if (!methods.has(method)) throw new Error('SOLANA_RPC_METHOD_DENIED');
+    if (!methods.has(method) && !(method === 'getProgramAccounts' && solanaProgramAccountsAllowed(params))) throw new Error('SOLANA_RPC_METHOD_DENIED');
     for (let attempt = 0; attempt < 3; attempt++) {
       if (!loopback) await new Promise<void>(resolve => setTimeout(resolve, attempt === 0 ? 120 : 600 * attempt));
       // The queue and pacing can outlive an operator's pause; check at the actual network boundary.

@@ -16,6 +16,8 @@ import type { UniswapPositionRecord, UniswapPositionReview } from '../server/uni
 import type { DisplayRounding } from './token-amount-display';
 import type { useRobinhoodTransfer } from '../state/robinhood-transfer-store';
 import type { useSolanaTransfer } from '../state/solana-transfer-store';
+import type { useSolanaLending } from '../state/solana-lending-store';
+import { lendingPercent, SOLANA_LENDING_OPERATION_LABELS, SOLANA_LENDING_POSITION_KINDS } from './solana-lending-review';
 import type { useModeA } from '../state/mode-a-store';
 import type { useModeB } from '../state/mode-b-store';
 import type { useComposition } from '../state/composition-store';
@@ -55,6 +57,8 @@ export type SimulationSource =
   | { kind: 'uniswap-pool'; state: Snapshot<ReturnType<typeof useUniswapLiquidity>> | Snapshot<ReturnType<typeof useUniswapPosition>> }
   | { kind: 'transfer'; state: Snapshot<ReturnType<typeof useRobinhoodTransfer>> }
   | { kind: 'solana-transfer'; state: Snapshot<ReturnType<typeof useSolanaTransfer>> }
+  /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend step on Solana mainnet-beta. */
+  | { kind: 'solana-lending'; state: Snapshot<ReturnType<typeof useSolanaLending>> }
   | { kind: 'fork-swap'; state: Snapshot<ReturnType<typeof useModeA>> }
   | { kind: 'delegated-swap'; state: Snapshot<ReturnType<typeof useModeB>> }
   | { kind: 'composition'; state: Snapshot<ReturnType<typeof useComposition>> }
@@ -146,6 +150,8 @@ const providerNames: Record<string, string> = {
   'across-v3': 'Across', ACROSS: 'Across', UNISWAP_V3: 'Uniswap V3', 'uniswap-v3': 'Uniswap V3',
   'Uniswap V3': 'Uniswap V3', 'Orca Whirlpools': 'Orca Whirlpools', 'Orca Whirlpool': 'Orca Whirlpools', Orca: 'Orca',
   Raydium: 'Raydium', 'Raydium CLMM': 'Raydium CLMM', Meteora: 'Meteora', 'Meteora DLMM': 'Meteora DLMM', Phoenix: 'Phoenix', Lifinity: 'Lifinity',
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the lending adapters (never plain "Jupiter", which is the swap aggregator).
+  'kamino.klend': 'Kamino Lend', 'kamino-lend': 'Kamino Lend', 'jupiter.lend': 'Jupiter Lend', 'jupiter-lend': 'Jupiter Lend',
 };
 export const simulationProvider = (id: string) => providerNames[id] ?? null;
 /** Only known error meanings reach the primary UI; never echo provider responses or validation paths. */
@@ -187,6 +193,49 @@ export function destinationWalletMessage(error: string): string | null {
   if (error === 'UNIVERSAL_DESTINATION_WALLET_INVALID') return 'The destination wallet is not a valid address on the destination network. Check it on the Bridge card, then simulate again. Nothing was signed or sent.';
   return null;
 }
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend / Jupiter Lend refusals in protocol-native words (`KAMINO_LEND_*`, `JUPITER_LEND_*`, the
+ * shared `SOLANA_LENDING_*`), keyed by the code's suffix. Never a health factor, never "safe"; every one says that nothing was sent.
+ */
+const SOLANA_LENDING_REFUSALS: Readonly<Record<string, string>> = Object.freeze({
+  RISK_LIMIT_EXCEEDED: 'This action would leave more debt than FloFi allows: debt must stay at or below half of the protocol’s liquidation limit. Nothing was sent. Borrow or withdraw less, or repay first.',
+  POSITION_AMBIGUOUS: 'You have more than one position in this market. Choose the position on the card, then simulate again. Nothing was sent.',
+  POSITION_NOT_FOUND: 'No position of the connected wallet was found in this market, so nothing was sent. Supply first, or choose another market.',
+  POSITION_NOT_OWNED: 'The connected wallet does not own this position, so nothing was sent. Connect the position’s owner, or choose another position.',
+  POSITION_MARKET_MISMATCH: 'This position belongs to another market, so nothing was sent. Choose the position again on the card.',
+  POSITION_LIQUIDATED: 'This position was liquidated by the protocol, so nothing was sent. Check it in your positions before preparing another operation.',
+  OBLIGATION_UNSUPPORTED: 'This Kamino Lend position uses features FloFi does not manage (an elevation group, a referrer or fixed-term reserves). It is shown read-only; nothing was sent.',
+  OBLIGATION_FULL: 'This Kamino Lend position already holds the most reserves the protocol allows, so nothing was sent.',
+  REPAY_CEILING_BELOW_DEBT: 'Your debt is now above the most you authorized for Repay all, so nothing was sent. Raise the maximum to repay, then simulate again.',
+  REPAY_CEILING_INSUFFICIENT: 'Your debt is now above the most you authorized for Repay all, so nothing was sent. Raise the maximum to repay, then simulate again.',
+  FULL_WITHDRAW_WITH_DEBT: 'Withdraw all is only possible when the position has no debt. Repay the debt first, or withdraw an exact amount. Nothing was sent.',
+  NO_DEBT: 'This position has no debt to repay in this market, so nothing was sent.',
+  AMOUNT_EXCEEDS_DEBT: 'Your current debt is lower than this repayment. Reduce the amount, or choose Repay all, then simulate again.',
+  REPAY_EXCEEDS_DEBT: 'Your current debt is lower than this repayment. Reduce the amount, or choose Repay all, then simulate again.',
+  AMOUNT_EXCEEDS_DEPOSIT: 'This withdrawal is larger than what you supplied in this market. Reduce the amount, then simulate again.',
+  NO_DEPOSIT: 'You have nothing supplied in this market to withdraw, so nothing was sent.',
+  NO_COLLATERAL: 'This position has no collateral in this market to borrow against, so nothing was sent. Supply collateral first.',
+  MARKET_PAUSED: 'The protocol has paused this market right now, so nothing was sent. Try again later.',
+  MARKET_EMERGENCY_MODE: 'The protocol has paused this market right now, so nothing was sent. Try again later.',
+  RESERVE_NOT_ACTIVE: 'The protocol has paused this market right now, so nothing was sent. Try again later.',
+  BORROW_DISABLED: 'The protocol does not allow borrowing from this market right now, so nothing was sent.',
+  DEPOSIT_CAP_EXCEEDED: 'This amount is above the market’s remaining protocol cap, so nothing was sent. Try a smaller amount.',
+  BORROW_CAP_EXCEEDED: 'This amount is above the market’s remaining protocol cap, so nothing was sent. Try a smaller amount.',
+  UTILIZATION_CAP_EXCEEDED: 'This amount is above the market’s remaining protocol cap, so nothing was sent. Try a smaller amount.',
+  LIQUIDITY_INSUFFICIENT: 'The market does not have enough available liquidity for this amount right now, so nothing was sent. Try a smaller amount.',
+  INSUFFICIENT_LIQUIDITY: 'The market does not have enough available liquidity for this amount right now, so nothing was sent. Try a smaller amount.',
+  ORACLE_UNAVAILABLE: 'The protocol’s price oracle could not be read, so FloFi cannot check this position’s risk. Nothing was sent; try again shortly.',
+  WRAPPED_SOL_ACCOUNT_PRESENT: 'Your wallet holds a wrapped SOL account. Unwrap it in your wallet, then simulate again.',
+  TRANSACTION_TOO_LARGE: 'This operation does not fit in one Solana transaction for this position, so nothing was sent.',
+  PROVIDER_UNAVAILABLE: 'The Jupiter Lend API did not answer, so this vault operation could not be prepared. Nothing was sent; try again shortly.',
+  PROVIDER: 'The Jupiter Lend API answered with accounts or amounts FloFi could not verify, so nothing was sent. Try again later.',
+});
+/** A Solana lending refusal's message, or null (the general rules below apply). */
+export function solanaLendingRefusal(error: string): string | null {
+  const suffix = /^(?:KAMINO_LEND|JUPITER_LEND|SOLANA_LENDING)_([A-Z0-9_]+)$/.exec(error)?.[1];
+  if (!suffix) return null;
+  return SOLANA_LENDING_REFUSALS[suffix] ?? (suffix.startsWith('PROVIDER_') ? SOLANA_LENDING_REFUSALS.PROVIDER! : null);
+}
 export function simulationError(error: string, kind?: SimulationSource['kind']): string {
   // P0 (owner test 2026-11-12): a Flight Beta refusal (e.g. BETA_WALLET_NOT_LINKED) says what to do; it used to fall through to "Simulation failed".
   const refusal = flightRefusalMessage(error) ?? (kind === 'public' ? stockTradingRefusal(error) : null);
@@ -197,6 +246,9 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   // ADR-0010 §4: paying the Solana network fee in USDC/USDT through Pimlico (only offered when the wallet's SOL cannot pay it).
   const kora = /^KORA_/.test(error) || error === 'GAS_MECHANISM_CHANGED_REVIEW_REQUIRED' ? koraMessage(error) : null;
   if (kora) return kora;
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend refusal keeps its protocol-native sentence (before the broad rules).
+  const lending = solanaLendingRefusal(error);
+  if (lending) return lending;
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: a position operation's own refusals (Uniswap v3 and Orca), before the broad rules below.
   if (/^(?:UNISWAP|ORCA)_POSITION_NOTHING_TO_COLLECT$/.test(error)) return 'This position has nothing to collect right now, so nothing was simulated or sent.';
   if (/^(?:UNISWAP|ORCA)_POSITION_EMPTY$/.test(error)) return 'This position has no liquidity left to remove, so nothing was simulated or sent.';
@@ -846,6 +898,38 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       if (!q.asset.verified) warn('attention', 'This token is not on FloFi\'s verified list. Its mint, decimals and token program were checked on chain; confirm it is the token you intend to send.');
       if (q.token?.program === 'token-2022') warn('info', 'Token-2022 token: only extensions FloFi can verify were found, and the recipient receives exactly the amount sent.');
       warn('attention', 'Funds go to an address other than the signing wallet. Confirm it belongs to the intended recipient.');
+      break;
+    }
+    case 'solana-lending': {
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the exact operation, its owner-authorized bound, protocol-native risk (never a health factor), the
+      // SOL network fee ceiling and any one-time account rent. A MOCKED run (closed replay) is never presented as a result (`guard`).
+      const r = source.state.record; if (!r) break; const q = r.review;
+      if (!guard(same(q.workflow), r.provenance, iso(q.expiresAt), r.error)) break;
+      const s = step(), operation = SOLANA_LENDING_OPERATION_LABELS[q.operation], symbol = q.asset.symbol;
+      const spends = q.operation === 'supply' || q.operation === 'repay';
+      const moved = simulationAmount(q.simulatedAmount, q.asset.decimals, symbol), bound = spends ? simulationAmount(q.maximumSpend, q.asset.decimals, symbol)
+        : q.minimumReceive !== '0' ? simulationAmount(q.minimumReceive, q.asset.decimals, symbol) : null;
+      result(s, spends ? moved : null, moved ? `${operation} ${moved}` : null, q.providerLabel, spends ? null : bound);
+      if (s) {
+        s.resultLabel = 'Expected action';
+        s.details.push({ label: 'Market', value: q.marketLabel }, { label: 'Position', value: SOLANA_LENDING_POSITION_KINDS[q.position.kind] },
+          { label: q.position.created ? 'New position (created by this transaction)' : 'Existing position', value: q.position.address ?? '—' });
+        if (spends && bound) s.details.push({ label: 'Spends at most', value: bound, amount: 'up' });
+        const after = q.after;
+        if (after.model === 'KAMINO_OBLIGATION') s.details.push({ label: 'LTV after', value: lendingPercent(after.ltvBps) }, { label: 'Max LTV', value: lendingPercent(after.maxLtvBps) },
+          { label: 'Liquidation LTV', value: lendingPercent(after.liquidationLtvBps) });
+        else if (after.model === 'JUPITER_VAULT') s.details.push({ label: 'Debt ratio after', value: lendingPercent(after.debtRatioBps) },
+          { label: 'Max LTV (collateral factor)', value: lendingPercent(after.collateralFactorBps) }, { label: 'Liquidation threshold', value: lendingPercent(after.liquidationThresholdBps) });
+        if (q.risk.applies && q.risk.model !== 'NONE') s.details.push({ label: 'FloFi limit (half of the liquidation limit)', value: lendingPercent(q.risk.limitBps) });
+      }
+      fee('Estimated network fee', q.estimatedFeeLamports, 9, 'SOL', undefined, 'ADDITIONAL');
+      fee('Maximum network fee', q.maximumNetworkCostLamports, 9, 'SOL', 'Fee ceiling, not an additional charge.', 'CEILING');
+      if (BigInt(q.accountCreationLamports) > 0n) fee('Account deposits', q.accountCreationLamports, 9, 'SOL', 'One-time account rent, separate from network fees.', 'ADDITIONAL');
+      if (q.operation === 'borrow') warn('attention', 'Borrowing creates variable-rate debt and changes your collateral risk.');
+      if (q.risk.applies) warn('info', 'FloFi keeps debt at or below half of the protocol’s liquidation limit; the protocol re-checks its own limits on chain.');
+      if (q.product === 'JUPITER_EARN' && q.operation === 'supply') warn('info', 'Not collateral: a Jupiter Lend Earn deposit cannot back a loan.');
+      if (q.mode === 'FULL' && q.operation === 'repay') warn('info', 'Repay all spends at most the amount shown. Whether any debt is left is confirmed after the transaction lands.');
+      warn('info', 'Rates are variable and read on chain; they can change after this Review.');
       break;
     }
     case 'fork-swap': {

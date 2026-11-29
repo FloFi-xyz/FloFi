@@ -29,7 +29,7 @@ import { CANONICAL_TYPED_AMOUNT } from '../domain/canvas-action-setup';
 export const AUTO_APPLY_PAUSE_MS = 1_200;
 import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
 import { AssetSearch } from './asset-search';
-import { LendingReservePicker, type LendingPickerData } from './lending-card-picker';
+import { LendingReservePicker, solanaMarketName, type LendingPickerData } from './lending-card-picker';
 import { useRevealPanel } from './canvas-panel-reveal';
 import { ProposalReviewArtifact } from './proposal-review';
 import { usdAmount, usdLine, type UsdLine } from '../domain/usd-estimate';
@@ -241,9 +241,11 @@ function NetworkPicker({ network, options, unavailable = [], onSelect }: { netwo
   </fieldset>;
 }
 
-function AssetNetworkPicker({ id, side, symbol, network, tokens, networks, unavailable, onTokenChange, onNetworkChange, onCollapse, bridge = false, search, selectedReference, lending }: {
+function AssetNetworkPicker({ id, side, symbol, network, tokens, networks, unavailable, onTokenChange, onNetworkChange, onCollapse, bridge = false, search, selectedReference, lending, onMarketChange }: {
   id: string; side: 'source' | 'destination'; symbol: string; network: string; tokens: readonly string[]; networks: readonly string[]; unavailable?: readonly string[] | undefined;
   onTokenChange(symbol: string): void; onNetworkChange(network: string): void; onCollapse(): void;
+  /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending card's market pick (one registry market id of its protocol). */
+  onMarketChange?: ((market: string) => void) | undefined;
   bridge?: boolean; selectedReference?: string | undefined;
   /** BUILD AAVE-V3-CARD-CATALOG-FIX-001: an editable lending card lists its market's live Aave reserve catalog for its action, in the card itself. */
   lending?: LendingPickerData | undefined;
@@ -265,7 +267,7 @@ function AssetNetworkPicker({ id, side, symbol, network, tokens, networks, unava
     <div className="composer-bridge-picker-columns">
       <div className="composer-bridge-picker-column" role="region" aria-label={tr(`${sideLabel} token picker`)}>
         <span className="composer-bridge-picker-heading" aria-hidden="true">{tr("Tokens")}</span>
-        {!bridge && (lending ? <LendingReservePicker selected={symbol} data={lending} onSelect={token => { if (tokens.includes(token)) onTokenChange(token); }}/> : shortcuts)}
+        {!bridge && (lending ? <LendingReservePicker selected={symbol} data={lending} onSelect={token => { if (tokens.includes(token)) onTokenChange(token); }} onSelectMarket={onMarketChange}/> : shortcuts)}
         {search && network !== 'Solana' && <AssetSearch chain={search.chain} selected={selectedReference ?? symbol} accept={search.accept} onSelect={search.onSelect} onSelectAsset={search.identity ? asset => search.onSelect(asset.address ? `${asset.address}@${asset.decimals}` : asset.symbol) : undefined} copy={{
           heading: tr("Search assets"), searchLabel: tr("Search {0} tokens", network), placeholder: tr("Search by symbol or name…"),
           loading: tr("Loading {0} tokens…", network), unavailable: tr("{0} tokens are unavailable right now.", network), retry: tr("Try again"),
@@ -351,6 +353,28 @@ function PoolProviderSelector({ provider, chain }: { provider: string; chain: st
   return <div className="composer-pool-mode composer-pool-provider nodrag nopan" role="group" aria-label={tr("Liquidity provider")}
     onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
     {options.map(option => <button key={option} type="button" aria-pressed={choice === option} onClick={() => setChoice(option)}>{option}</button>)}
+  </div>;
+}
+
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending card's protocol (Kamino Lend / Jupiter Lend) and, when its asset has several markets
+ * (Jupiter Lend SOL: Earn or a Borrow vault), its market — rendered only on such a card (an Aave card has neither, so its DOM is unchanged).
+ * Each choice only edits the card's draft; applying it is the card's ordinary edit, followed by a fresh Simulation and Review.
+ */
+type LendingChoice = { readonly id: string; readonly label: string };
+function LendingProtocolSelector({ protocols, selected, onSelect }: { protocols: readonly LendingChoice[]; selected: string | undefined; onSelect(protocol: string): void }) {
+  const { t: tr } = useLocale();
+  return <div className="composer-pool-mode composer-lending-protocol nodrag nopan" role="group" aria-label={tr('Lending protocol')}
+    onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
+    {protocols.map(option => <button key={option.id} type="button" aria-pressed={option.id === selected} onClick={() => { if (option.id !== selected) onSelect(option.id); }}>{tr(option.label)}</button>)}
+  </div>;
+}
+type LendingMarketChoice = { readonly id: string; readonly product: 'KAMINO_RESERVE' | 'JUPITER_EARN' | 'JUPITER_VAULT'; readonly pair: readonly [string, string] | null };
+function LendingMarketSelector({ markets, selected, onSelect }: { markets: readonly LendingMarketChoice[]; selected: string | undefined; onSelect(market: string): void }) {
+  const { t: tr } = useLocale();
+  return <div className="composer-pool-mode composer-lending-market nodrag nopan" role="group" aria-label={tr('Lending market')}
+    onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
+    {markets.map(option => <button key={option.id} type="button" aria-pressed={option.id === selected} onClick={() => { if (option.id !== selected) onSelect(option.id); }}>{solanaMarketName(option, tr, true)}</button>)}
   </div>;
 }
 
@@ -548,9 +572,15 @@ export type ComposerCardData = {
     /** BUILD-SOLANA-MAINNET-001: exchanges From and To (Swap cards only; absent where the reversed pair is unavailable or the step is not editable). */
     onInvert?: () => void;
     /** BUILD AAVE-V3-CARD-CATALOG-FIX-001: a lending card's registry reserve (its exact address) and, when editable, its live catalog picker. */
-    assetAddress?: string; lending?: LendingPickerData };
+    assetAddress?: string; lending?: LendingPickerData;
+    /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (Solana lending cards only): the network's protocols (the selector shows when there are several), the
+     * markets of the selected asset (shown when there are several) and the exact-market pick of the card's own market picker. */
+    protocols?: readonly LendingChoice[]; onProtocol?: (protocol: string) => void;
+    markets?: readonly LendingMarketChoice[]; onMarket?: (market: string) => void };
   /** BUILD AAVE-V3-CARD-CATALOG-FIX-001: the earlier step whose delivered output this step spends (a sequence such as Swap → Supply). */
-  funding?: { readonly step: number; readonly symbol: string; readonly network: string; readonly changed: boolean };
+  funding?: { readonly step: number; readonly symbol: string; readonly network: string; readonly changed: boolean;
+    /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the draft moves the step to another Solana lending protocol or market that spends the same asset. */
+    readonly protocolChanged?: string };
   /** BUILD-FLOFI-BETA-UX-INTELLIGENCE-001 (WS04): what this step takes from the step it is connected to (catalog message, `{0}` = that step). */
   provenance?: { readonly step: number; readonly state: 'inherited' | 'mismatch'; readonly message: string };
   composer: true; step: number; selected: boolean; vertical: boolean;
@@ -705,7 +735,7 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
   // P0 workflow execution: a valid amount the owner stopped typing applies by itself after a short pause (no Enter needed), but only when
   // applying it cannot change what the field shows (`CANONICAL_TYPED_AMOUNT`): the owner's text and caret are kept and focus stays in place.
   // Never an edit that drops an earlier step's funding of this one (the card asks for Enter for that change, and says so).
-  const autoValue = directCommit && editor?.changed && editor.autoApply !== false && !card.recipient && !card.destination?.changed && !card.funding?.changed
+  const autoValue = directCommit && editor?.changed && editor.autoApply !== false && !card.recipient && !card.destination?.changed && !card.funding?.changed && !card.funding?.protocolChanged
     && CANONICAL_TYPED_AMOUNT.test(editor.value) ? editor.value : null;
   const commitRef = useRef(commitAmount); commitRef.current = commitAmount;
   useEffect(() => {
@@ -756,6 +786,10 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
       </span>}
       </div>
       {poolCard && <PoolProviderSelector provider={card.summary.provider} chain={card.summary.chain}/>}
+      {!card.inspection && card.actionSelection?.onProtocol && (card.actionSelection.protocols?.length ?? 0) > 1 && <LendingProtocolSelector protocols={card.actionSelection.protocols!}
+        selected={card.actionSelection.selection.protocol} onSelect={protocol => { setAmountError(null); card.actionSelection!.onProtocol!(protocol); }}/>}
+      {!card.inspection && card.actionSelection?.onMarket && (card.actionSelection.markets?.length ?? 0) > 1 && <LendingMarketSelector markets={card.actionSelection.markets!}
+        selected={card.actionSelection.selection.market} onSelect={market => { setAmountError(null); card.actionSelection!.onMarket!(market); }}/>}
       {!card.inspection && card.batchPayment ? <BatchPaymentFields batch={card.batchPayment}/> : card.inspection ? <>
         {card.summary.liquidityValues ? <ValuePair relationship="contribution">
           {card.summary.liquidityValues.map((value, index) => <ValueBox key={value.token} readOnly round source={index === 0} amount={value.amount} token={value.token} network={sourceNetwork}
@@ -826,10 +860,13 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
           picker={picker('destination')} editor={card.poolProposal ? { value: poolValues[1]!.amount, formId: card.poolProposal.formId, onChange: amount => poolContributions.edit(1, amount) } : undefined}/>
       </ValuePair> : !card.inspection && ['Supply', 'Borrow', 'Repay', 'Withdraw', 'Send'].includes(card.summary.action) && (amountParts || editor)
         ? (() => {
-          const fields = <><ValueBox source caption={['Borrow', 'Withdraw'].includes(card.summary.action) ? 'You receive' : 'You send'} fiatFirst={fiatFirst} onFiatFirstChange={setFiatFirst} usd={amountUsd(sourceNetwork, amountParts?.[2] ?? '', editor?.value ?? amountParts?.[1])} amount={amountParts?.[1]} token={amountParts?.[2] ?? 'USDC'} tokenAddress={card.actionSelection?.assetAddress} network={sourceNetwork} picker={picker('source')}
+          // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a FULL repay's amount is the most it may spend; a FULL withdrawal's is only the expected amount.
+          const fields = <><ValueBox source caption={card.summary.amountKind === 'MAXIMUM' ? 'You send at most' : card.summary.amountKind === 'EXPECTED' ? 'You receive everything (expected)'
+            : ['Borrow', 'Withdraw'].includes(card.summary.action) ? 'You receive' : 'You send'} fiatFirst={fiatFirst} onFiatFirstChange={setFiatFirst} usd={amountUsd(sourceNetwork, amountParts?.[2] ?? '', editor?.value ?? amountParts?.[1])} amount={amountParts?.[1]} token={amountParts?.[2] ?? 'USDC'} tokenAddress={card.actionSelection?.assetAddress} network={sourceNetwork} picker={picker('source')}
             editor={editor && directCommit && editor.changed && editor.onCancel ? { ...editor, onEscape: () => { setAmountError(null); editor.onCancel!(); } } : editor} invalid={directCommit && Boolean(amountError)} hint={editor ? 'Enter the source amount' : card.summary.amount}/>
-          {card.funding && <span className="composer-quote-note composer-funding-note" role="status" data-changed={card.funding.changed || undefined}>{card.funding.changed
+          {card.funding && <span className="composer-quote-note composer-funding-note" role="status" data-changed={card.funding.changed || card.funding.protocolChanged ? true : undefined}>{card.funding.changed
             ? tr('Step {0} delivers {1} on {2}: this step will no longer be funded by it. Press Enter to apply the change.', card.funding.step, card.funding.symbol, card.funding.network)
+            : card.funding.protocolChanged ? tr('Funded by step {0}: still spends the {1} it delivers, now on {2}. Press Enter to apply the change.', card.funding.step, card.funding.symbol, card.funding.protocolChanged)
             : tr('Funded by step {0}: spends the {1} it delivers.', card.funding.step, card.funding.symbol)}</span>}</>;
           // BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: an ordinary Aave amount edit has the card's own form, exactly like Swap and Bridge: Enter (or
           // leaving the step) applies it directly; a reviewed edit keeps the external review form and its Review button.
@@ -903,6 +940,7 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
       onSelect: (symbol: string) => card.actionSelection!.onToken(tokenPanel, symbol) } : undefined;
   const tokens = tokenPanel && tokenSymbol && <AssetNetworkPicker key={tokenPanel + tokenNetwork} id={tokenPanelId} side={tokenPanel} symbol={tokenSymbol} network={tokenNetwork}
     tokens={tokenOptions} networks={card.actionSelection?.networks ?? []} onCollapse={collapseTokens} search={tokenSearch} lending={tokenPanel === 'source' ? card.actionSelection?.lending : undefined}
+    onMarketChange={card.actionSelection?.onMarket ? market => { setAmountError(null); card.actionSelection!.onMarket!(market); } : undefined}
     onTokenChange={symbol => { if (card.actionSelection) card.actionSelection.onToken(tokenPanel, symbol); else card.tokenSelection?.onSelect(tokenPanel, symbol); }}
     onNetworkChange={network => { card.actionSelection?.onNetwork(network); setAmountError(null); if (poolCard) poolRange.reset(); }}/>;
   const bridgeKey = universalKeyOfCanvasLabel(bridgeNetwork);

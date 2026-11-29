@@ -28,6 +28,8 @@ import { WithdrawPanel } from './withdraw-panel';
 import { RobinhoodTransferPanel } from './robinhood-transfer-panel';
 import { SolanaTransferPanel } from './solana-transfer-panel';
 import { useSolanaTransfer } from '../state/solana-transfer-store';
+import { SolanaLendingPanel } from './solana-lending-panel';
+import { useSolanaLending } from '../state/solana-lending-store';
 import { useRobinhoodTransfer } from '../state/robinhood-transfer-store';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
@@ -303,6 +305,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const [workspaceToolboxMode, setWorkspaceToolboxMode] = useState<ToolboxMode>('top');
   const supply = useSupply();
   const transfer = useRobinhoodTransfer(), solanaTransfer = useSolanaTransfer(), lending = useLending(), jupiter = useJupiter();
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend / Jupiter Lend on Solana (its own runtime; Aave V3 keeps the EVM supply runtime).
+  const solanaLending = useSolanaLending();
   const solanaLiquidity = useSolanaLiquidity(), uniswapLiquidity = useUniswapLiquidity(), routerState = useRouter(), solanaComposition = useSolanaComposition();
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: a staged Uniswap position operation (or that store's own run of this workflow) is served by the position store.
   const uniswapPosition = useUniswapPosition();
@@ -319,6 +323,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const supplyReview = supply.record?.review;
   const runtimeSignals: OwnerRuntimeSignals = { recoveryShell,
     solanaTransfer: { recovered: solanaTransfer.recovered, workflow: solanaTransfer.record?.review.workflow ?? null },
+    solanaLending: { recovered: solanaLending.recovered, workflow: solanaLending.record?.review.workflow ?? null },
     // RH-DEMO-001: the transfer store has no recovery flag; its persisted run still attaches only to the untouched template.
     transfer: { recovered: Boolean(transfer.record), workflow: transfer.record?.review.workflow ?? null },
     lending: { recovered: lending.recovered, workflow: lending.record?.reviews[0]?.workflow ?? null },
@@ -365,7 +370,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     : sequenceFundingMessage(sequence, shown);
   const sequenceIssue = sequenceIssueIn(language === 'PT' ? 'PT' : 'EN');
   const { universalPath, routerPath, solanaTransferPath, transferPath, lendingPath, withdrawPath, repayPath, borrowPath, supplyPath, uniswapLiquidityPath,
-    solanaCompositionPath, solanaLiquidityPath, solanaPath, publicPath } = runtime;
+    solanaCompositionPath, solanaLiquidityPath, solanaPath, publicPath, solanaLendingPath } = runtime;
   const [selectedId, select] = useState<string | null>(null);
   // BUILD-FLOFI-CONVERSATIONAL-001: the bottom Advanced Settings inspector is gone. A card's own settings control opens that card's parameters in a
   // popover anchored to it (the same validated forms and commands); the chat edits the same canonical steps.
@@ -392,7 +397,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     cow.recoveryOnly || bridge.recoveryOnly || persistedBuild009Recovery || across.recovered);
   // The existing CoW loopback runtime is explicitly disabled on deployed environments.
   const localCowIntent = Boolean(cow.info?.enabled && cow.execution);
-  const executionSurface = universalPath || routerPath || solanaTransferPath || transferPath || lendingPath || withdrawPath || repayPath || borrowPath || supplyPath || uniswapLiquidityPath || solanaCompositionPath || solanaLiquidityPath || solanaPath || publicPath || recoveryPath || localCowIntent || (environment !== 'PUBLIC_TESTNET' && environment !== 'MAINNET' &&
+  const executionSurface = universalPath || routerPath || solanaTransferPath || transferPath || lendingPath || solanaLendingPath || withdrawPath || repayPath || borrowPath || supplyPath || uniswapLiquidityPath || solanaCompositionPath || solanaLiquidityPath || solanaPath || publicPath || recoveryPath || localCowIntent || (environment !== 'PUBLIC_TESTNET' && environment !== 'MAINNET' &&
     capability.executionSupported && forkExecution);
   // Select the same runtime as the existing Simulate surface; presentation never changes its gates.
   const restoredLocalKind = restoredLocalExecutionKind(runtimeWorkflow, recoveryShell ? { composition: composition.recoveryOnly, liquidity: liquidity.recoveryOnly, cow: cow.recoveryOnly } : { composition: false, liquidity: false, cow: false });
@@ -401,6 +406,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     : runtime.kind === 'solana-transfer' ? { kind: 'solana-transfer', state: solanaTransfer }
     : runtime.kind === 'transfer' ? { kind: 'transfer', state: transfer }
     : runtime.kind === 'lending' ? { kind: 'lending', state: lending }
+    : runtime.kind === 'solana-lending' ? { kind: 'solana-lending', state: solanaLending }
     : runtime.kind === 'supply' ? { kind: 'supply', state: supply }
     : runtime.kind === 'uniswap-pool' ? { kind: 'uniswap-pool', state: uniswapPosition.engaged ? uniswapPosition : uniswapLiquidity }
     : runtime.kind === 'solana-composition' ? { kind: 'solana-composition', state: solanaComposition }
@@ -464,7 +470,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const liveStep = currentExecution(executionProgress);
   const stepRecord: unknown = simulationSource.kind === 'public' ? publicTestnet.run : simulationSource.kind === 'universal' ? universal.record
     : simulationSource.kind === 'router' ? routerState.record : simulationSource.kind === 'solana-swap' ? jupiter.record
-    : simulationSource.kind === 'supply' ? supply.record : null;
+    : simulationSource.kind === 'supply' ? supply.record : simulationSource.kind === 'solana-lending' ? solanaLending.record : null;
   const stepDone = Boolean(sequence && !sequence.finished && !sequenceIssue && liveStep && liveStep.matchesWorkflow !== false && runReconciled(liveStep));
   const stepDelivered = stepDone && sequence ? deliveredByRecord(simulationSource.kind, stepRecord, sequence.current.output) : null;
   const awaitingDelivery = stepDone && Boolean(sequence?.steps.some(step => step.funding.some(f => f.fundedBy === sequence.cursor))) && DELIVERY_READABLE.includes(simulationSource.kind) && stepDelivered === null;
@@ -515,6 +521,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     : simulationSource.kind === 'solana-transfer' ? solanaTransfer.simulate
     : simulationSource.kind === 'transfer' ? transfer.simulate
     : simulationSource.kind === 'lending' ? lending.simulate
+    : simulationSource.kind === 'solana-lending' ? solanaLending.simulate
     : simulationSource.kind === 'supply' ? supply.simulate
     // EXEC-01: "Simulate again" of a started liquidity run (an approval landed, nothing pending) refreshes that same run in place: the
     // confirmed approval is kept and only the remaining requests are reviewed again. A run with nothing landed starts a new simulation.
@@ -1179,8 +1186,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // already refuses edits then; this makes it visible). Read from the execution records, never a timer.
   const stageContent = tab === 'Build' ? <><div className="build-grid"><WorkflowCanvas runActive={editingPaused} runStatus={canvasRunStatus} execution={canvasExecution} estimateOwner={solanaSession?.account.address} environment={authoringEnvironment(walletEnvironment)} selectedId={selectedId} select={selectAction} openSettings={openActionSettings} settingsId={settingsId} workflowName={workflowName} renameWorkflow={setWorkflowName} onNewWorkflow={startNewWorkflow} onAutomate={automationsReady ? () => { setAutomateCanvas(true); navigate?.('/app/automations'); } : undefined} onSave={() => void saveCurrentWorkflow()} onToolboxModeChange={setWorkspaceToolboxMode} overview={overview}/>{chat}</div>{verification}{saveNotice?.owner === ownerKey && <p role="status">{tr(saveNotice.message)}</p>}{library.busy && <p role="status">{tr('Saving workflow…')}</p>}{library.error && library.error !== 'WALLET_SESSION_REQUIRED' && <p role="alert">{tr(library.error === 'WORKFLOW_VERSION_CONFLICT' ? 'This workflow was updated in another session. Reopen it before saving.' : 'Workflow saving is unavailable. Try again.')}</p>}{selectedId && !editingPaused && <ActionSettingsPopover key={selectedId} selectedId={selectedId} select={selectAction} open={settingsId === selectedId} close={closeActionSettings}/>}
           {engineering && <EngineeringAuthoring selectedId={selectedId}><ReviewPanel/></EngineeringAuthoring>}</>
-        : tab === 'Simulate' && engineering ? universalPath ? <UniversalBridgePanel view="simulate"/> : routerPath ? <RouterPanel view="simulate"/> : solanaTransferPath ? <SolanaTransferPanel view="simulate"/> : transferPath ? <RobinhoodTransferPanel view="simulate"/> : lendingPath ? <LendingPanel view="simulate"/> : withdrawPath ? <WithdrawPanel view="simulate"/> : repayPath ? <RepayPanel view="simulate"/> : borrowPath ? <BorrowPanel view="simulate"/> : supplyPath ? <SupplyPanel view="simulate"/> : uniswapLiquidityPath ? <UniswapLiquidityPanel view="simulate"/> : solanaCompositionPath ? <SolanaCompositionPanel view="simulate"/> : solanaLiquidityPath ? <SolanaLiquidityPanel view="simulate"/> : solanaPath ? <JupiterPanel view="simulate"/> : publicPath ? <PublicTestnetPanel view="simulate"/> : crossChainWorkflow ? <CrossChainLiquidityPanel view="simulate"/> : acrossWorkflow || across.run ? <AcrossPanel view="simulate"/> : bridgeSwapWorkflow ? <BridgeSwapPanel view="simulate"/> : bridgeWorkflow ? <BridgePanel view="simulate"/> : <SimulatePanel engineeringOnly workflowName={workflowName}><ReviewWorkspace workflowName={workflowName} workflow={runtimeWorkflow} context={context} source={simulationSource} authorization={authorization} wallet={reviewBinding.wallet} invalidWorkflow={Boolean(reviewError)} backToBuild={() => setTab('Build')} simulateAgain={simulateAgain} actionSurface="canvas" showTechnicalDetails={false}/><ObservationPanel/><ForkSimulationPanel/><ModeBPanel view="simulate"/><CompositionPanel view="simulate"/><CowPanel view="simulate"/><LiquidityPanel view="simulate"/></SimulatePanel>
-        : executionSurface ? universalPath ? <UniversalBridgePanel view="execute"/> : routerPath ? <RouterPanel view="execute"/> : solanaTransferPath ? <SolanaTransferPanel view="execute"/> : transferPath ? <RobinhoodTransferPanel view="execute"/> : lendingPath ? <LendingPanel view="execute"/> : withdrawPath ? <WithdrawPanel view="execute"/> : repayPath ? <RepayPanel view="execute"/> : borrowPath ? <BorrowPanel view="execute"/> : supplyPath ? <SupplyPanel view="execute"/> : uniswapLiquidityPath ? <UniswapLiquidityPanel view="execute"/> : solanaCompositionPath ? <SolanaCompositionPanel view="execute"/> : solanaLiquidityPath ? <SolanaLiquidityPanel view="execute"/> : solanaPath ? <JupiterPanel view="execute"/> : publicPath ? <PublicTestnetPanel view="execute"/> : persistedBuild009Recovery ? <BridgeSwapPanel view="execute"/> : across.recovered ? <AcrossPanel view="execute"/> :
+        : tab === 'Simulate' && engineering ? universalPath ? <UniversalBridgePanel view="simulate"/> : routerPath ? <RouterPanel view="simulate"/> : solanaTransferPath ? <SolanaTransferPanel view="simulate"/> : transferPath ? <RobinhoodTransferPanel view="simulate"/> : lendingPath ? <LendingPanel view="simulate"/> : solanaLendingPath ? <SolanaLendingPanel view="simulate"/> : withdrawPath ? <WithdrawPanel view="simulate"/> : repayPath ? <RepayPanel view="simulate"/> : borrowPath ? <BorrowPanel view="simulate"/> : supplyPath ? <SupplyPanel view="simulate"/> : uniswapLiquidityPath ? <UniswapLiquidityPanel view="simulate"/> : solanaCompositionPath ? <SolanaCompositionPanel view="simulate"/> : solanaLiquidityPath ? <SolanaLiquidityPanel view="simulate"/> : solanaPath ? <JupiterPanel view="simulate"/> : publicPath ? <PublicTestnetPanel view="simulate"/> : crossChainWorkflow ? <CrossChainLiquidityPanel view="simulate"/> : acrossWorkflow || across.run ? <AcrossPanel view="simulate"/> : bridgeSwapWorkflow ? <BridgeSwapPanel view="simulate"/> : bridgeWorkflow ? <BridgePanel view="simulate"/> : <SimulatePanel engineeringOnly workflowName={workflowName}><ReviewWorkspace workflowName={workflowName} workflow={runtimeWorkflow} context={context} source={simulationSource} authorization={authorization} wallet={reviewBinding.wallet} invalidWorkflow={Boolean(reviewError)} backToBuild={() => setTab('Build')} simulateAgain={simulateAgain} actionSurface="canvas" showTechnicalDetails={false}/><ObservationPanel/><ForkSimulationPanel/><ModeBPanel view="simulate"/><CompositionPanel view="simulate"/><CowPanel view="simulate"/><LiquidityPanel view="simulate"/></SimulatePanel>
+        : executionSurface ? universalPath ? <UniversalBridgePanel view="execute"/> : routerPath ? <RouterPanel view="execute"/> : solanaTransferPath ? <SolanaTransferPanel view="execute"/> : transferPath ? <RobinhoodTransferPanel view="execute"/> : lendingPath ? <LendingPanel view="execute"/> : solanaLendingPath ? <SolanaLendingPanel view="execute"/> : withdrawPath ? <WithdrawPanel view="execute"/> : repayPath ? <RepayPanel view="execute"/> : borrowPath ? <BorrowPanel view="execute"/> : supplyPath ? <SupplyPanel view="execute"/> : uniswapLiquidityPath ? <UniswapLiquidityPanel view="execute"/> : solanaCompositionPath ? <SolanaCompositionPanel view="execute"/> : solanaLiquidityPath ? <SolanaLiquidityPanel view="execute"/> : solanaPath ? <JupiterPanel view="execute"/> : publicPath ? <PublicTestnetPanel view="execute"/> : persistedBuild009Recovery ? <BridgeSwapPanel view="execute"/> : across.recovered ? <AcrossPanel view="execute"/> :
           bridge.recoveryOnly ? <BridgePanel view="execute"/> : modeA.recoveryOnly || modeB.recoveryOnly ||
           composition.recoveryOnly || liquidity.recoveryOnly || cow.recoveryOnly ?
             <><ExecutionPanel/><ModeBPanel view="execute"/><CompositionPanel view="execute"/><CowPanel view="execute"/><LiquidityPanel view="execute"/></> :

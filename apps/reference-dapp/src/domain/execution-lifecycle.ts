@@ -22,6 +22,7 @@ import type { useUniswapLiquidity } from '../state/uniswap-liquidity-store';
 import type { useUniswapPosition } from '../state/uniswap-position-store';
 import type { useRobinhoodTransfer } from '../state/robinhood-transfer-store';
 import type { useSolanaTransfer } from '../state/solana-transfer-store';
+import type { useSolanaLending } from '../state/solana-lending-store';
 import type { useModeA } from '../state/mode-a-store';
 import type { useModeB } from '../state/mode-b-store';
 import type { useComposition } from '../state/composition-store';
@@ -32,6 +33,8 @@ import { gaslessLifecycleState } from './gas-payment';
 import { quoteDecimals } from './public-testnet-swap';
 import { transferDetails } from './robinhood-transfer-authoring';
 
+/** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend transaction is titled by its operation. */
+const LENDING_TITLES: Readonly<Record<'supply' | 'borrow' | 'repay' | 'withdraw', string>> = { supply: 'Supply', borrow: 'Borrow', repay: 'Repay', withdraw: 'Withdraw' };
 /** A send step's configured recipient, when the node states one (display only; never a destination FloFi chose). */
 function configuredRecipient(node: Workflow['nodes'][number]): { recipient?: string } {
   try { const recipient = transferDetails(node as Parameters<typeof transferDetails>[0])?.recipient; return recipient ? { recipient } : {}; }
@@ -52,6 +55,8 @@ export type ExecutionLifecycleSource =
   | { kind: 'uniswap-pool'; state: ReadonlyStore<ReturnType<typeof useUniswapLiquidity>> | ReadonlyStore<ReturnType<typeof useUniswapPosition>> }
   | { kind: 'transfer'; state: ReadonlyStore<ReturnType<typeof useRobinhoodTransfer>> }
   | { kind: 'solana-transfer'; state: ReadonlyStore<ReturnType<typeof useSolanaTransfer>> }
+  /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: one owner-signed Kamino Lend / Jupiter Lend transaction. */
+  | { kind: 'solana-lending'; state: ReadonlyStore<ReturnType<typeof useSolanaLending>> }
   | { kind: 'fork-swap'; state: ReadonlyStore<ReturnType<typeof useModeA>> }
   | { kind: 'fork-pool'; state: ReadonlyStore<ReturnType<typeof useLiquidity>> }
   | { kind: 'delegated-swap'; state: ReadonlyStore<ReturnType<typeof useModeB>> }
@@ -317,10 +322,11 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
         notSubmittedReason(operations.at(-1)!, expiredBeforeHandoff ? { ...a, note: 'UNISWAP_REVIEW_EXPIRED' } : a);
       } break;
     }
-    case 'solana-swap': case 'solana-pool': case 'solana-transfer': {
+    case 'solana-swap': case 'solana-pool': case 'solana-transfer': case 'solana-lending': {
       const r = source.state.record; if (!r) break;
       select(r.review.workflow, r.id, r.provenance, source.state.recovered);
-      const title = source.kind === 'solana-swap' ? 'Swap' : source.kind === 'solana-transfer' ? 'Send' : 'Liquidity transaction';
+      const title = source.kind === 'solana-swap' ? 'Swap' : source.kind === 'solana-transfer' ? 'Send'
+        : source.kind === 'solana-lending' ? LENDING_TITLES[source.state.record!.review.operation] : 'Liquidity transaction';
       const a = r.attempt; add('transaction', composerActions(workflow)[0]?.nodeId ?? '', title, r.review.chain, a?.state ?? null, a?.signature ?? null, Boolean(a?.reconciled));
       if (a && r.verdict === 'NOT_EXECUTED') { const op = operations.at(-1)!; op.state = 'expired'; op.label = labels.expired; }
       if (a?.state === 'SUBMITTING' && a.signature) { const op = operations.at(-1)!; op.state = 'submitting'; op.label = labels.submitting; }

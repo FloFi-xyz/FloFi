@@ -19,10 +19,11 @@ import { createRobinhoodTransferService, type TransferRecord, type TransferWalle
 import { createSupplyService, type SupplyRecord, type SupplyWalletDiagnostic } from '../src/server/supply-service.ts';
 import { createDurablePublicTestnetService, createPublicSwapQuoteReader, type PublicRun } from '../src/server/public-testnet-service.ts';
 import { gaslessNeedsObservation } from '../src/server/zeroex-gasless/swap.ts';
-import { JUPITER_SOLANA_MAINNET, ORCA_WHIRLPOOLS_DEVNET, ORCA_WHIRLPOOLS_DEVNET_LIQUIDITY, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY, SOLANA_DEVNET_TRANSFER, SOLANA_MAINNET_TRANSFER,
-  type AssetCatalog, type OrcaLiquidityProfile, type SolanaTransferProfile } from '@defi-workflow-engine/action-registry';
+import { JUPITER_LEND_MAINNET, JUPITER_SOLANA_MAINNET, KAMINO_LEND_MAINNET, ORCA_WHIRLPOOLS_DEVNET, ORCA_WHIRLPOOLS_DEVNET_LIQUIDITY, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY,
+  SOLANA_DEVNET_TRANSFER, SOLANA_MAINNET_TRANSFER, type AssetCatalog, type OrcaLiquidityProfile, type SolanaLendingProfile,
+  type SolanaTransferProfile } from '@defi-workflow-engine/action-registry';
 import { CATALOG_NETWORKS, type CatalogNetworkRuntime } from '../src/server/catalog-networks.ts';
-import type { JupiterHttp } from '@defi-workflow-engine/reference-compiler';
+import type { JupiterHttp, SolanaLendingPorts } from '@defi-workflow-engine/reference-compiler';
 import { nativeTransferEnabledNetworks, nativeTransferReadRpcs } from '../src/server/robinhood-rpc.ts';
 import { createCatalogLendingReadRpc, createLendingReadRpcs } from '../src/server/supply-rpc.ts';
 import { baseSepoliaSwapRpc, ethereumSepoliaSwapRpc } from '../src/server/public-testnet-rpc.ts';
@@ -33,6 +34,8 @@ import { createSolanaTransferService, type SolanaTransferRecord, type SolanaTran
 import { koraGasForFlow } from '../src/gas-abstraction/kora/runtime.ts';
 import { readKoraGasConfig } from '../src/gas-abstraction/config.ts';
 import { createOrcaLiquidityService, type OrcaLiquidityRecord, type OrcaLiquidityWalletDiagnostic } from '../src/server/orca-liquidity-service.ts';
+import { createSolanaLendingService, solanaLendingConfiguredMode, solanaLendingExecutionEnabled, solanaLendingTransport, SOLANA_LENDING_DEPLOYMENT,
+  type SolanaLendingRecord, type SolanaLendingWalletDiagnostic } from '../src/server/solana-lending-service.ts';
 import { createSolanaCompositionService, type SolanaCompositionDiagnostic, type SolanaCompositionRecord } from '../src/server/solana-composition-service.ts';
 import { createUniswapLiquidityService, uniswapRunNeedsObservation, type UniswapLiquidityRecord,
   type UniswapWalletDiagnostic } from '../src/server/uniswap-liquidity-service.ts';
@@ -71,7 +74,9 @@ export type FlowName = `crosschain-router-${EthereumRouterNetwork}` | 'robinhood
   /** BUILD-CROSSCHAIN-UNIVERSAL-001: the universal Cross-chain Router across the five mainnets (Relay Depository, verified). */
   | 'crosschain-universal'
   /** BUILD-FLOFI-AUTH-WALLETS-001: FloFi Wallet's EVM reads and attempt-bound broadcast on the four catalog mainnets (no runs of its own). */
-  | 'managed-wallet-evm';
+  | 'managed-wallet-evm'
+  /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana mainnet-beta lending, one flow per independent protocol adapter (Kamino Lend, Jupiter Lend). */
+  | 'kamino-lending' | 'jupiter-lend';
 export type Rpc = (method: string, params: readonly unknown[], context?: { readonly signal?: AbortSignal }) => Promise<unknown>;
 /** Network transport for one flow. Built from configuration in production; replaced by MOCKED chains in tests. */
 export type FlowDeps = { readonly rpc: Rpc; readonly mode: 'live' | 'harness'; readonly env: Readonly<Record<string, string | undefined>>; readonly http?: JupiterHttp;
@@ -83,7 +88,14 @@ export type FlowDeps = { readonly rpc: Rpc; readonly mode: 'live' | 'harness'; r
   /** BUILD-RH-002: the official asset catalog of a catalog network (fails closed when the registry is unavailable or malformed). */
   readonly catalog?: (chain: string) => Promise<AssetCatalog>;
   /** BUILD-CROSSCHAIN-UNIVERSAL-001: the universal router's chains (EVM read clients and Solana) and its provider transport. */
-  readonly universal?: UniversalRouterTransport };
+  readonly universal?: UniversalRouterTransport;
+  /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: read-only provider ports of a Solana lending flow (Jupiter Lend: the official Lend API builder). */
+  readonly solanaLendingPorts?: SolanaLendingPorts;
+  /**
+   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending flow's separate transport for its read-only `markets` / `positions` discovery, so
+   * discovery never queues ahead of an owner's Simulate, submit or observe on `rpc`. The service never broadcasts through it.
+   */
+  readonly solanaLendingReadRpc?: Rpc };
 export type FlowMode = 'live' | 'harness' | 'off';
 type Args = readonly unknown[];
 export type FlowService = { readonly call: (method: string, args: Args) => Promise<unknown>; readonly load: (runId: string) => Promise<unknown>;
@@ -618,6 +630,44 @@ const orcaLiquidityFlow = (name: 'orca-liquidity' | 'orca-liquidity-mainnet', pr
 });
 const orcaLiquidity = orcaLiquidityFlow('orca-liquidity', ORCA_WHIRLPOOLS_DEVNET_LIQUIDITY);
 
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana mainnet-beta lending, one flow per protocol adapter (`kamino-lending`: Kamino Lend; `jupiter-lend`:
+ * Jupiter Lend Earn and Borrow vaults), each with its own gates, run prefix, storage and evidence. The strict Solana method surface (the owner's
+ * wallet signs in the browser; `submit` verifies the exact reviewed bytes and signature and broadcasts once) plus two read-only reads: the pinned
+ * markets as the chain shows them, and the owner's positions. `live` enables only read-only Simulate / Review / reads; real-funds owner execution
+ * additionally needs the protocol's explicit owner-execution approval. Workers only observe by signature and never touch PREPARED attempts.
+ */
+const solanaLendingFlow = (name: 'kamino-lending' | 'jupiter-lend', profile: SolanaLendingProfile): FlowDefinition => {
+  const idPattern = new RegExp(`^${profile.idPrefix}-[a-f0-9]{32}$`), X = profile.codePrefix, protocol = profile.protocol;
+  if (SOLANA_LENDING_DEPLOYMENT[protocol].flow !== name || profile.flow !== name) throw new Error('SOLANA_LENDING_FLOW_INVALID');
+  return {
+    name, busyCode: `${X}_BUSY`, runId: idPattern, unavailableCode: `${X}_SERVICE_UNAVAILABLE`,
+    methods: { ...solanaSwapMethods(idPattern), markets: { mutates: false, validate: shape() }, positions: { mutates: false, validate: shape(solanaOwner) } },
+    transport: (mode, env) => { const t = solanaLendingTransport(protocol, mode, env); return { rpc: t.rpc, solanaLendingReadRpc: t.readRpc, solanaLendingPorts: t.ports }; },
+    create(storage, { rpc, mode, env, solanaLendingPorts, solanaLendingReadRpc }) {
+      const s = createSolanaLendingService({ storage, rpc, ...solanaLendingReadRpc ? { readRpc: solanaLendingReadRpc } : {}, profile,
+        provenance: mode === 'harness' ? 'MOCKED' : profile.provenance, executionEnabled: solanaLendingExecutionEnabled(protocol, mode, env), ports: solanaLendingPorts ?? {} });
+      const table: Record<string, (args: Args) => Promise<unknown>> = {
+        info: async () => ({ executionEnabled: s.executionEnabled }),
+        markets: () => s.markets(),
+        positions: ([o]) => s.positions(o as string),
+        simulate: ([w, o]) => s.simulate(w, o as string),
+        review: ([i, c, w]) => s.review(i as string, c as string, w as SemanticWorkflow),
+        invalidate: ([i]) => s.invalidate(i as string),
+        begin: ([i, o, w]) => s.begin(i as string, o as string, w as SemanticWorkflow),
+        walletFailure: ([i, d]) => s.walletFailure(i as string, d as SolanaLendingWalletDiagnostic),
+        submit: ([i, t]) => s.submit(i as string, t as string),
+        observe: ([i]) => s.observe(i as string),
+        status: ([i]) => s.load(i as string),
+      };
+      return { call: (method, args) => table[method]!(args), load: runId => s.load(runId), observe: runId => s.observe(runId) };
+    },
+    needsObservation: solanaNeedsObservation,
+    projector: solanaProjector(name, record => (record as unknown as SolanaLendingRecord).operation.toUpperCase()),
+    evidence: record => evidenceOf(record as SolanaLendingRecord),
+  };
+};
+
 const SOLANA_COMPOSITION_ID = /^solcomp-[a-f0-9]{32}$/;
 const positionMint = (value: unknown) => typeof value === 'string' && SOLANA_ADDRESS.test(value);
 const compositionDiagnostic = (value: unknown) => isObject(value) && Object.keys(value).length === 2 && ['SWAP', 'LIQUIDITY'].includes(String(value.step)) &&
@@ -1134,7 +1184,8 @@ export const FLOWS: Readonly<Record<FlowName, FlowDefinition>> = Object.freeze({
   'crosschain-router-robinhood-to-ethereum': routerFlow('crosschain-router-robinhood-to-ethereum', 'robinhood-to-ethereum'),
   'crosschain-router-arbitrum-to-base': routerFlow('crosschain-router-arbitrum-to-base', 'arbitrum-to-base'), 'solana-devnet-composition': solanaComposition,
   'solana-transfer': solanaTransferFlow('solana-transfer', SOLANA_MAINNET_TRANSFER), 'solana-devnet-transfer': solanaTransferFlow('solana-devnet-transfer', SOLANA_DEVNET_TRANSFER),
-  'crosschain-universal': crosschainUniversal, 'managed-wallet-evm': managedWalletEvm });
+  'crosschain-universal': crosschainUniversal, 'managed-wallet-evm': managedWalletEvm,
+  'kamino-lending': solanaLendingFlow('kamino-lending', KAMINO_LEND_MAINNET), 'jupiter-lend': solanaLendingFlow('jupiter-lend', JUPITER_LEND_MAINNET) });
 export const isFlowName = (value: string): value is FlowName => Object.hasOwn(FLOWS, value);
 
 /**
@@ -1163,6 +1214,10 @@ function configuredFlowMode(flow: FlowName, env: Readonly<Record<string, string 
   // BUILD-SOLANA-MAINNET-001 Orca mainnet-beta liquidity: `live` enables read-only Simulate/Review; real-funds execution additionally needs
   // GRYLOO_ORCA_MAINNET_OWNER_EXECUTION. The MOCKED loopback harness wins.
   if (flow === 'orca-liquidity-mainnet') return env.GRYLOO_ORCA_MAINNET_HARNESS === 'MOCKED_LOOPBACK_ONLY' ? 'harness' : env.GRYLOO_ORCA_MAINNET === 'live' ? 'live' : 'off';
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: `GRYLOO_KAMINO_LENDING=live` / `GRYLOO_JUPITER_LEND=live` enable read-only Simulate / Review / reads; owner
+  // execution additionally needs GRYLOO_KAMINO_OWNER_EXECUTION / GRYLOO_JUPITER_LEND_OWNER_EXECUTION. The MOCKED loopback harness wins.
+  if (flow === 'kamino-lending') return solanaLendingConfiguredMode('kamino-lend', env);
+  if (flow === 'jupiter-lend') return solanaLendingConfiguredMode('jupiter-lend', env);
   // Base Sepolia Uniswap v3 liquidity (test tokens): explicit backend enablement; the MOCKED loopback harness wins.
   if (flow === 'uniswap-liquidity')
     return env.GRYLOO_UNISWAP_LIQUIDITY_HARNESS === 'MOCKED_LOOPBACK_ONLY' ? 'harness' : env.GRYLOO_UNISWAP_LIQUIDITY_TESTNET === 'live' ? 'live' : 'off';
@@ -1226,5 +1281,6 @@ const DISABLED: Readonly<Record<FlowName, string>> = { 'robinhood-transfer': 'TR
   'base-aave': 'BASE_MAINNET_NOT_ENABLED', 'arbitrum-aave': 'ARBITRUM_MAINNET_NOT_ENABLED', 'crosschain-router-arbitrum-to-base': 'ROUTER_NOT_ENABLED',
   'solana-devnet-composition': 'SOLANA_COMPOSITION_PUBLIC_DEVNET_NOT_ENABLED',
   'solana-transfer': 'SOLANA_TRANSFER_PUBLIC_MAINNET_NOT_ENABLED', 'solana-devnet-transfer': 'SOLANA_TRANSFER_PUBLIC_DEVNET_NOT_ENABLED',
-  'crosschain-universal': 'UNIVERSAL_ROUTER_NOT_ENABLED', 'managed-wallet-evm': 'FLOFI_WALLET_NETWORK_UNSUPPORTED' };
+  'crosschain-universal': 'UNIVERSAL_ROUTER_NOT_ENABLED', 'managed-wallet-evm': 'FLOFI_WALLET_NETWORK_UNSUPPORTED',
+  'kamino-lending': SOLANA_LENDING_DEPLOYMENT['kamino-lend'].disabledCode, 'jupiter-lend': SOLANA_LENDING_DEPLOYMENT['jupiter-lend'].disabledCode };
 export const disabledCode = (flow: FlowName) => DISABLED[flow];

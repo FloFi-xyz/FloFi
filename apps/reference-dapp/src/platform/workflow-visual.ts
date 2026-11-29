@@ -106,6 +106,12 @@ function project(s: WorkflowStep, node: Workflow['nodes'][number] | undefined): 
       account: { role: 'BENEFICIARY', address: short(d.input.beneficiary) }, testFunds });
     case 'AAVE_WITHDRAW': return step({ action: 'WITHDRAW', provider: 'Aave V3', network: d.input.network, amounts: [{ amount: d.input.amount, asset: d.input.asset }],
       account: { role: 'CONNECTED_WALLET' }, testFunds });
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (cards area, minimal): a Kamino Lend / Jupiter Lend step; a FULL repay's amount is its spending ceiling,
+    // and a FULL withdrawal states no amount (the protocol withdraws the whole position: its authored amount is only an expectation, never exact).
+    case 'SOLANA_LENDING': return step({ action: d.operation, provider: s.protocol, network: d.details.network, chain: 'SOLANA',
+      amounts: d.input.mode === 'FULL' && d.operation === 'WITHDRAW' ? [] : [{ amount: d.input.amount, asset: d.details.asset.symbol }],
+      amountKind: d.input.mode === 'FULL' && d.operation === 'REPAY' ? 'MAXIMUM' : 'EXACT',
+      account: { role: 'CONNECTED_WALLET' }, testFunds });
     case 'UNISWAP_LIQUIDITY': return step({ action: 'ADD_LIQUIDITY', provider: 'Uniswap v3', network: d.input.network, amountKind: 'MAXIMUM',
       amounts: [{ amount: d.input.maxUsdc, asset: 'USDC' }, { amount: d.input.maxWeth, asset: 'WETH' }], range: { lower: d.lowerPrice, upper: d.upperPrice, unit: 'USDC/WETH' },
       slippageBps: bps(d.input.slippage), testFunds });

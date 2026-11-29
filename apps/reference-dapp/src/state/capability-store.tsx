@@ -23,6 +23,8 @@ import { useRobinhoodTransfer } from './robinhood-transfer-store';
 import { useJupiter } from './jupiter-store';
 import { useSolanaLiquidity } from './solana-liquidity-store';
 import { useSolanaTransfer } from './solana-transfer-store';
+import { useOptionalSolanaLending } from './solana-lending-store';
+import { lendingProtocolOf } from '../domain/solana-lending-authoring';
 
 export function useExecutionEnvironment(operationChain?: string | null) {
   const wallet = useBuild009Wallet(), jupiter = useJupiter();
@@ -57,16 +59,19 @@ export function useWorkflowCapability() {
   const { environment, walletEnvironment } = useExecutionEnvironment();
   const modeA = useModeA(), modeB = useModeB(), liquidity = useLiquidity(), composition = useComposition();
   const lending=useLending(),lendingPath=isLendingComposition(state.workflow);
-  const supply = useSupply(), supplyPath = state.workflow.nodes.some(n => ['supply','borrow','repay','withdraw'].includes(n.actionType));
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Aave path is Aave V3 nodes only; a Kamino Lend / Jupiter Lend node is a Solana path with its own record.
+  const supply = useSupply(), supplyPath = state.workflow.nodes.some(n => ['supply','borrow','repay','withdraw'].includes(n.actionType) && lendingProtocolOf(n) === 'aave-v3');
+  const solanaLending = useOptionalSolanaLending();
+  const solanaLendingPath = state.workflow.nodes.some(n => { const protocol = lendingProtocolOf(n); return protocol === 'kamino-lend' || protocol === 'jupiter-lend'; });
   // BUILD-SOLANA-TRANSFER-UX-001: a Solana transfer is a Solana path (shared Solana session, its own reviewed record), never the EVM transfer path.
   const solanaTransferPath = state.workflow.nodes.some(isSolanaTransferNode), solanaTransfer = useSolanaTransfer();
   const transfer = useRobinhoodTransfer(), transferPath = !solanaTransferPath && state.workflow.nodes.some(n => n.actionType === 'asset.transfer');
   const jupiter = useJupiter(), orca = useSolanaLiquidity();
   const positionPath = state.workflow.nodes.some(n => n.actionType === 'asset.liquidity.concentrated' && orcaLiquidityProfile(n.chainId) !== null);
-  const solanaPath = solanaTransferPath || positionPath || state.workflow.nodes.some(n => n.actionType === 'asset.swap.exact-input' && n.chainId.startsWith('solana:'));
+  const solanaPath = solanaTransferPath || solanaLendingPath || positionPath || state.workflow.nodes.some(n => n.actionType === 'asset.swap.exact-input' && n.chainId.startsWith('solana:'));
   // The Solana liquidity flow has its own reviewed record; the wallet session is shared with the Solana swap.
-  const solanaRecord = solanaTransferPath ? solanaTransfer.record : positionPath ? orca.record : jupiter.record;
-  const solanaRetired = solanaTransferPath ? solanaTransfer.retired : positionPath ? orca.retired : jupiter.retired;
+  const solanaRecord = solanaTransferPath ? solanaTransfer.record : solanaLendingPath ? solanaLending?.record ?? null : positionPath ? orca.record : jupiter.record;
+  const solanaRetired = solanaTransferPath ? solanaTransfer.retired : solanaLendingPath ? solanaLending?.retired ?? false : positionPath ? orca.retired : jupiter.retired;
   const cow = useCow(), wallet = useBuild009Wallet(), publicTestnet = usePublicTestnet();
   const forkAvailable = Boolean(modeA.info?.available || modeB.info?.available || liquidity.info?.available || composition.info?.available);
   const forkEvidence = modeA.info?.available ? modeA.info.environment : liquidity.info?.available ? liquidity.info.environment :

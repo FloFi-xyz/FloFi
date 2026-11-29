@@ -61,6 +61,9 @@ export const PREVIEW_METHODS: Readonly<Partial<Record<FlowName, 'simulate' | 'pr
   'solana-transfer': 'simulate', 'solana-devnet-transfer': 'simulate',
   // BUILD-CROSSCHAIN-UNIVERSAL-001: the universal router's preview is its unchanged read-only simulation (nothing persisted, signed or sent).
   'crosschain-universal': 'simulate',
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend and Jupiter Lend previews are the same read-only simulations against the owner's public
+  // accounts (subject SOLANA); the owner re-simulates with the signing wallet before any Review.
+  'kamino-lending': 'simulate', 'jupiter-lend': 'simulate',
   ...Object.fromEntries(ETHEREUM_ROUTER_NETWORKS.map(route => [`crosschain-router-${route}`, 'simulate' as const])),
 });
 

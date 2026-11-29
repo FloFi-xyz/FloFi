@@ -20,6 +20,14 @@ export async function ensureNetworkCatalog() { return undefined; }
 export async function readAaveReserves() { return { catalog: null, failed: true, code: null }; }
 export function forgetAaveReserves() { return undefined; }
 export function useAaveReadGeneration() { return 0; }
+// BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Solana lending cards' shared live market read (it calls a Next server action) stays unread too.
+export async function readSolanaLendingMarkets() { return { markets: null, failed: true, code: null }; }
+export function solanaLendingMarketsOf() { return { markets: null, failed: true, code: null }; }
+export function forgetSolanaLendingMarkets() { return undefined; }
+export function useSolanaLendingReadGeneration() { return 0; }
+export function useSolanaLendingMarkets(protocol?: string | null) {
+  return protocol === 'kamino-lend' || protocol === 'jupiter-lend' ? { markets: null, failed: true, code: null, loading: false, retry: () => undefined } : null;
+}
 // This standalone Vite bundle does not run Next's server-action transform or call live asset catalogs.
 export async function loadSolanaAssetCatalog() { return { ok: false as const, code: 'SOLANA_TOKEN_CATALOG_UNAVAILABLE' }; }
 /** The platform fee server actions in this acceptance: collection is off, so the fee line renders nothing. */

@@ -14,7 +14,7 @@ import { createAcrossWorkflow } from './across-authoring';
 import { createCrossChainLiquidityWorkflow } from './cross-chain-liquidity';
 import { canDeleteCanvasEdge, planCanvasRemoval, type CanvasRemoval } from './canvas-keyboard';
 import { bindCompositionConsumer, compositionBindingFor, isBoundComposition, unbindCompositionConsumer } from '@defi-workflow-engine/action-registry';
-import { readConcentratedLiquiditySource, isLendingComposition, workflowDependencyOrder, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { readConcentratedLiquiditySource, isLendingComposition, isSolanaLendingNode, workflowDependencyOrder, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 
 import { createAuthoredSupply, createAuthoredBorrow, createAuthoredRepay, createAuthoredWithdraw } from './supply-authoring';
 import { ownDeclaration } from './node-declaration';
@@ -108,7 +108,10 @@ function reduceEditor(state: EditorState, command: Command, context?: ReviewCont
       if (command.type === 'SET_CRYPTO_ACTION' && (!old || !canSelectCryptoAssets(old, current) || cryptoSelectionOf(old)?.action !== command.input.selection.action)) return reject('ACTION_SELECTION_LOCKED');
       const id = old?.nodeId ?? `node-${String(current.revision + 2).padStart(3, '0')}`;
       let replacement = createCryptoActionNode(id, command.input);
-      if (old?.chainId === replacement.chainId && old.actionType === replacement.actionType) {
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending node's adapter IS its protocol (Kamino Lend ⇄ Jupiter Lend on the same chain and
+      // action): its constraints always come from its own constructor, never from the node it replaces.
+      const solanaLending = isSolanaLendingNode(replacement) || Boolean(old && isSolanaLendingNode(old));
+      if (old?.chainId === replacement.chainId && old.actionType === replacement.actionType && !solanaLending) {
         // Keep existing provider constraints and legacy minimums when editing the same deployment.
         replacement = { ...replacement, adapterConstraints: old.adapterConstraints as typeof replacement.adapterConstraints };
         if (replacement.actionType === LIQUIDITY_ACTION) replacement = { ...replacement, inputs: replacement.inputs.map(input => ['amount0-min', 'amount1-min'].includes(input.name) ? old.inputs.find(previous => previous.name === input.name) as typeof input : input) };

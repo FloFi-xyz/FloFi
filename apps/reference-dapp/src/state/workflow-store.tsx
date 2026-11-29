@@ -32,6 +32,7 @@ import { supplyStatus } from '../app/supply-action';
 import { jupiterStatus } from '../app/jupiter-action';
 import { solanaDevnetStatus } from '../app/solana-devnet-action';
 import { solanaTransferStatus } from '../app/solana-transfer-action';
+import { solanaLendingCall } from '../app/solana-lending-action';
 import { transferStatus } from '../app/robinhood-transfer-action';
 import { solanaLiquidityStatus } from '../app/solana-liquidity-action';
 import { solanaMainnetLiquidityStatus } from '../app/solana-mainnet-liquidity-action';
@@ -229,6 +230,13 @@ async function readSequenceRecord(kind: string, runKey: string, sourceChain?: st
   if (kind === 'universal') {
     // P0 hotfix (FIX 2): read as the wallet of the step's source ecosystem (that session is the run's owner; the server enforces it). Read-only.
     const result = await universalStatus(sourceChain?.startsWith('solana:') ? 'SOLANA' : 'EVM', runKey).catch(() => null);
+    return result?.ok ? result.value : null;
+  }
+  if (kind === 'solana-lending') {
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the run id names its protocol (`kamino-…` Kamino Lend, `jlend-…` Jupiter Lend). Read-only.
+    const protocol = /^kamino-[a-f0-9]{32}$/.test(runKey) ? 'kamino-lend' as const : /^jlend-[a-f0-9]{32}$/.test(runKey) ? 'jupiter-lend' as const : null;
+    if (!protocol) return null;
+    const result = await solanaLendingCall(protocol, 'status', [runKey]).catch(() => null);
     return result?.ok ? result.value : null;
   }
   const devnet = sourceChain === SOLANA_DEVNET_TRANSFER.chain;

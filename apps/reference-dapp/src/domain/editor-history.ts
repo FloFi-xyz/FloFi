@@ -24,6 +24,7 @@ import { transferDetails } from './robinhood-transfer-authoring';
 import { catalogSwapDetails } from './catalog-swap-authoring';
 import { checkRecipient, recipientPolicy } from './recipient-address';
 import { DEFAULT_SLIPPAGE } from './slippage-policy';
+import { solanaLendingMarketOption } from './solana-lending-authoring';
 import type { WalletEnvironment } from '../wallet/environment';
 
 type Snapshot = { readonly workflow: Workflow; readonly layout: CanvasLayout; readonly actionSetup: CanvasActionSetup | null; readonly amountInputs: CanvasAmountInputs; readonly bridgeNetworkInputs: CanvasBridgeNetworkInputs; readonly cryptoSelections: CryptoSelections; readonly recipientInputs: CanvasRecipientInputs;
@@ -129,6 +130,17 @@ function pinnedLayout(workflow: Workflow, layout: CanvasLayout, setupId: string 
   for (const node of shown) if (pinned[node.nodeId]?.actionType !== node.actionType) pinned[node.nodeId] = { ...positions[node.nodeId]!, actionType: node.actionType };
   return pinned;
 }
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: whether a lending card's draft spends another asset than before. Aave: another reserve label. Solana
+ * lending also compares the exact registry asset (mint + decimals) of both markets, so a protocol or market switch that keeps the same asset
+ * (Kamino Lend USDC → Jupiter Lend Earn USDC) keeps the typed amount, and one that changes it (the USDC vault → the USDT vault) clears it.
+ */
+function lendingAssetChanged(previous: CryptoSelection, next: CryptoSelection): boolean {
+  if (previous.from !== next.from) return true;
+  const asset = (selection: CryptoSelection) => selection.market && lendingAction(selection.action) ? solanaLendingMarketOption(selection.market, selection.action)?.asset ?? null : null;
+  const before = asset(previous), after = asset(next);
+  return Boolean(before && after && (before.mint !== after.mint || before.decimals !== after.decimals));
+}
 export function editorHistoryReducer(state: EditorHistory, action: HistoryAction): EditorHistory {
   if (action.type === 'START_ACTION_SETUP') {
     // Configure one new action at a time so the existing canonical sequence never changes on acceptance.
@@ -195,7 +207,7 @@ export function editorHistoryReducer(state: EditorHistory, action: HistoryAction
     const changedNetwork = current?.network !== action.selection.network;
     const poolInput = setup?.action === 'pool' && changedNetwork ? { ...setup.input, ...defaultPoolRange(action.selection.network) } : null;
     // Stocks and lending cards ask for a new amount when the spending asset changes denomination.
-    const newAsset = stocksSourceChanged || Boolean(previous && lendingAction(action.selection.action) && previous.from !== action.selection.from);
+    const newAsset = stocksSourceChanged || Boolean(previous && lendingAction(action.selection.action) && lendingAssetChanged(previous, action.selection));
     return { ...state, ...(setup ? { actionSetup: { ...setup, cryptoSelection: action.selection, ...(resolvedFollowOn ? { followOnIssue: undefined } : {}), ...(newAsset ? { amount: '0' } : {}), ...(action.beneficiary ? { cryptoBeneficiary: action.beneficiary } : {}), ...(poolInput ? { input: poolInput } : {}) } as CanvasActionSetup } : {
       cryptoSelections: { ...state.cryptoSelections, [action.id]: action.selection },
       amountInputs: { ...state.amountInputs, [action.id]: newAsset ? '' : state.amountInputs[action.id] ?? saved!.amount },

@@ -46,7 +46,9 @@ export const FLOWS_WITH_EXECUTION_SWITCH: readonly FlowName[] = Object.freeze(['
   // Orca liquidity on Solana mainnet-beta uses its existing real-funds execution switch.
   'orca-liquidity-mainnet',
   // BUILD-SOLANA-TRANSFER-UX-001: Solana transfers (mainnet real-funds opt-in; Devnet execution switch).
-  'solana-transfer', 'solana-devnet-transfer']);
+  'solana-transfer', 'solana-devnet-transfer',
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana lending, each protocol with its own real-funds owner-execution approval.
+  'kamino-lending', 'jupiter-lend']);
 
 /**
  * Review findings that are not defects but the owner's own pre-execution steps in FloFi: every executable flow quotes, simulates
@@ -55,7 +57,7 @@ export const FLOWS_WITH_EXECUTION_SWITCH: readonly FlowName[] = Object.freeze(['
  */
 export const OWNER_PRE_EXECUTION_FINDINGS: ReadonlySet<string> = new Set(['LINTER:ROUTER_ROUTE_REQUIRED', 'LINTER:BRIDGE_QUOTE_REQUIRED',
   'LINTER:SOLANA_SWAP_QUOTE_REQUIRED',
-  'LINTER:SUPPLY_SIMULATION_REQUIRED', 'LINTER:UNISWAP_LIQUIDITY_SIMULATION_REQUIRED', 'LINTER:SOLANA_LIQUIDITY_SIMULATION_REQUIRED',
+  'LINTER:SUPPLY_SIMULATION_REQUIRED', 'LINTER:SOLANA_LENDING_SIMULATION_REQUIRED', 'LINTER:UNISWAP_LIQUIDITY_SIMULATION_REQUIRED', 'LINTER:SOLANA_LIQUIDITY_SIMULATION_REQUIRED',
   'LINTER:UNQUOTED_EXECUTION_UNAVAILABLE', 'CAPABILITY:RUNTIME_UNAVAILABLE']);
 /** The review's BLOCK findings split into the owner's pre-execution steps and genuine blockers. */
 export function handoffFindings(composition: Composition) {

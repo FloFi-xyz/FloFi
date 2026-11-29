@@ -116,7 +116,9 @@ export function workflowSequence(workflow: Workflow, lint: (workflow: Workflow) 
  * The owner-wallet runtimes a sequence step may use: each one reads its workflow from the store's `runtimeWorkflow`, so it serves the current step
  * alone. Others (positions, the Solana composition, fork and engineering paths) are not offered in a sequence: the owner is told which step.
  */
-export const SEQUENCE_RUNTIMES: readonly string[] = Object.freeze(['public', 'router', 'universal', 'solana-swap', 'solana-transfer', 'transfer', 'supply', 'uniswap-pool', 'solana-pool']);
+export const SEQUENCE_RUNTIMES: readonly string[] = Object.freeze(['public', 'router', 'universal', 'solana-swap', 'solana-transfer', 'transfer', 'supply', 'uniswap-pool', 'solana-pool',
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend step (one owner-signed transaction, its own Simulate / Review / Execute).
+  'solana-lending']);
 /**
  * BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: the owner-wallet runtimes of a SINGLE EVM card whose action FloFi's user-funded execution groups
  * build (`workflow-runs/execution-groups.ts` USER_FUNDED_BUILDABLE eip155): a catalog swap, a certified Router bridge, a transfer, an Aave supply /
@@ -159,7 +161,7 @@ export function singleCardFallsBack(run: { readonly started: boolean; readonly r
     : run.stepByStep || run.error !== null && run.error !== 'EVM_WALLET_REQUIRED';
 }
 /** Runtimes whose reconciled record proves the delivered amount a funded later step spends (`deliveredByRecord`). */
-export const DELIVERY_READABLE: readonly string[] = Object.freeze(['public', 'router', 'universal', 'solana-swap', 'supply', 'workflow-run']);
+export const DELIVERY_READABLE: readonly string[] = Object.freeze(['public', 'router', 'universal', 'solana-swap', 'supply', 'workflow-run', 'solana-lending']);
 /** The canonical form of a node, to prove an executed step is still exactly what the workflow holds. */
 export const stepNodeKey = (node: Node) => JSON.stringify(node);
 /**
@@ -299,6 +301,16 @@ export function deliveredByRecord(kind: string, record: unknown, output: Sequenc
   if (kind === 'workflow-run' && record.verdict === 'RECONCILED' && Array.isArray(record.received))
     return deliveredByRun(record.received.filter((item): item is { asset: string; amount: string } => isObject(item) && typeof item.asset === 'string'
       && typeof item.amount === 'string'), output);
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a reconciled Kamino Lend / Jupiter Lend Borrow or Withdraw states what the owner's wallet actually
+  // received (`receivedAmounts`, the reconciled operation asset only, keyed `<chain>/token:<mint>`; SOL is the wSOL mint). Supply and Repay
+  // deliver nothing to the wallet, so they never fund a later step.
+  if (kind === 'solana-lending' && record.verdict === 'RECONCILED' && isObject(record.review) && isObject(record.review.asset) && Array.isArray(record.receivedAmounts)) {
+    const asset = record.review.asset, chain = record.review.chain;
+    if (typeof chain !== 'string' || typeof asset.mint !== 'string' || asset.decimals !== output.decimals || !same(chain, asset.mint)) return null;
+    const key = `${chain}/token:${asset.mint}`;
+    const hits = record.receivedAmounts.filter((item): item is { asset: string; amount: unknown } => isObject(item) && item.asset === key);
+    return hits.length === 1 && typeof hits[0]!.amount === 'string' && UNITS.test(hits[0]!.amount) ? hits[0]!.amount : null;
+  }
   if (kind === 'supply' && record.verdict === 'RECONCILED' && isObject(record.review) && (record.review.borrow || record.review.withdraw) && Array.isArray(record.observations)) {
     const observation = record.observations.at(-1), units = isObject(observation) && observation.verdict === 'RECONCILED' ? observation.walletDelta : null;
     return same(record.review.chain, record.review.asset) && typeof units === 'string' && UNITS.test(units) ? units : null;

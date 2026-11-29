@@ -17,6 +17,7 @@ import { catalogSwapDetails, type CatalogSwapNetwork } from './catalog-swap-auth
 import { robinhoodLiquidityDetails, robinhoodLiquidityInputOf, type RobinhoodLiquidityInput } from './robinhood-liquidity-authoring';
 import { transferDetails, type RobinhoodTransferInput } from './robinhood-transfer-authoring';
 import { networkIdentity } from './network-registry';
+import { solanaLendingDetails, type SolanaLendingDetails, type SolanaLendingInput } from './solana-lending-authoring';
 
 /**
  * BUILD-COPILOT-002: ordered, typed descriptions of the canonical workflow's steps, read only from the IR through the
@@ -32,6 +33,11 @@ export type StepDetail =
   | { readonly type: 'UNIVERSAL_BRIDGE'; readonly input: UniversalBridgeInput; readonly inputSymbol?: string; readonly outputSymbol?: string }
   | { readonly type: 'AAVE'; readonly operation: 'SUPPLY' | 'BORROW' | 'REPAY'; readonly input: SupplyInput }
   | { readonly type: 'AAVE_WITHDRAW'; readonly input: WithdrawInput }
+  /**
+   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend or Jupiter Lend step (Solana mainnet-beta, real funds). `input` re-authors exactly this
+   * step (`createSolanaLendingWorkflowNode`); `details` are its display facts (protocol, registry market, exact asset, amount mode, position).
+   */
+  | { readonly type: 'SOLANA_LENDING'; readonly operation: 'SUPPLY' | 'BORROW' | 'REPAY' | 'WITHDRAW'; readonly input: SolanaLendingInput; readonly details: SolanaLendingDetails }
   | { readonly type: 'UNISWAP_LIQUIDITY'; readonly input: UniswapLiquidityInput; readonly lowerPrice: string; readonly upperPrice: string }
   | { readonly type: 'ORCA_LIQUIDITY'; readonly input: SolanaLiquidityInput; readonly lowerPrice: string; readonly upperPrice: string }
   /** BUILD-RH-002: a catalog-network swap (Robinhood Chain: USDG, WETH, Stock Tokens; BUILD-BASE-001 Base: its validated catalog). */
@@ -94,6 +100,15 @@ function describe(node: Node, workflow: Workflow, context: ReviewContext): Descr
     // A label the token list resolves differently never crashes the step list; the network alone says whether funds are real.
     try { return aaveEnvironment(lendingProfileFor(input.network, input.asset)) !== 'MAINNET'; } catch { return /Sepolia/i.test(input.network); }
   };
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend / Jupiter Lend steps (the Aave readers below answer null for them).
+  const solanaLending = solanaLendingDetails(node);
+  if (solanaLending) {
+    const operation = solanaLending.action.toUpperCase() as 'SUPPLY' | 'BORROW' | 'REPAY' | 'WITHDRAW';
+    const input: SolanaLendingInput = { protocol: solanaLending.protocol, action: solanaLending.action, marketId: solanaLending.marketId, amount: solanaLending.amount,
+      mode: solanaLending.mode, position: solanaLending.position };
+    return { kind: operation, detail: { type: 'SOLANA_LENDING', operation, input, details: solanaLending }, protocol: solanaLending.providerLabel,
+      network: solanaLending.network, testFunds: false };
+  }
   const withdrawn = read(() => withdrawDetails(node as Parameters<typeof withdrawDetails>[0]));
   if (withdrawn) return { kind: 'WITHDRAW', detail: { type: 'AAVE_WITHDRAW', input: withdrawn }, protocol: 'Aave V3', network: withdrawn.network, testFunds: lendingTestFunds(withdrawn) };
   for (const [operation, reader] of [['REPAY', repayDetails], ['BORROW', borrowDetails], ['SUPPLY', supplyDetails]] as const) {

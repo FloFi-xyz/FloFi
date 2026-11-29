@@ -33,6 +33,8 @@ test.beforeAll(async () => {
       '../state/solana-liquidity-store': fileURLToPath(new URL('../src/test-utils/execute-acceptance-workflow.tsx', import.meta.url)),
       '../state/asset-catalog-store': fileURLToPath(new URL('../src/test-utils/execute-acceptance-workflow.tsx', import.meta.url)),
       '../state/aave-reserve-reads': fileURLToPath(new URL('../src/test-utils/execute-acceptance-workflow.tsx', import.meta.url)),
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Solana lending cards' shared live market read (it calls a Next server action) stays unread.
+      '../state/solana-lending-reads': fileURLToPath(new URL('../src/test-utils/execute-acceptance-workflow.tsx', import.meta.url)),
       '../app/solana-asset-catalog-action': fileURLToPath(new URL('../src/test-utils/execute-acceptance-workflow.tsx', import.meta.url)),
       'node:crypto': fileURLToPath(new URL('../node_modules/next/dist/compiled/crypto-browserify/index.js', import.meta.url)),
       buffer: fileURLToPath(new URL('../node_modules/next/dist/compiled/buffer/index.js', import.meta.url)),

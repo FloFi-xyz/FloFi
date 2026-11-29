@@ -33,7 +33,9 @@ const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 const code = (error: unknown, fallback: string) => error instanceof Error && CODE.test(error.message) ? error.message : fallback;
 export const READINESS_FLOWS: readonly FlowName[] = Object.freeze(['base-sepolia-swap', 'uniswap-liquidity', 'aave-supply', 'robinhood-transfer',
   'crosschain-router-testnet', 'solana-devnet-swap', 'orca-liquidity', 'lending-composition', 'crosschain-router', 'jupiter-swap', 'orca-liquidity-mainnet',
-  'solana-transfer', 'solana-devnet-transfer']);
+  'solana-transfer', 'solana-devnet-transfer',
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana lending (Kamino Lend, Jupiter Lend), each with its own enablement.
+  'kamino-lending', 'jupiter-lend']);
 
 /**
  * Whether an EVM endpoint answers `eth_simulateV1` (read-only, one empty call at the latest block). SUPPORTED: it simulated; UNSUPPORTED: the

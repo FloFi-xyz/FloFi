@@ -71,6 +71,24 @@ export function buildCopilotFacts(input: CopilotFactsInput): CopilotFacts {
 /** The Orca pool's quote token on the step's own network: USDC on Solana, devUSDC only on the Solana Devnet engineering pool. */
 const orcaQuote = (network: string) => network === 'Solana Devnet' ? 'devUSDC' : 'USDC';
 const recipientOf = (value: string, pt: boolean) => value === '' || value === 'CONNECTED_OWNER' ? (pt ? 'sua carteira conectada' : 'your connected wallet') : value;
+const SOLANA_LENDING_VERB = { SUPPLY: 'Supply', BORROW: 'Borrow', REPAY: 'Repay', WITHDRAW: 'Withdraw' } as const;
+const SOLANA_LENDING_SENTENCE_VERB = { SUPPLY: 'Supplies', BORROW: 'Borrows', REPAY: 'Repays', WITHDRAW: 'Withdraws' } as const;
+const SOLANA_LENDING_VERB_PT = { SUPPLY: 'Faz supply de', BORROW: 'Pega emprestado', REPAY: 'Paga', WITHDRAW: 'Retira' } as const;
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a FULL repay's amount is the owner's spending ceiling (never "the" amount repaid: whether any debt is
+ * left is confirmed after it lands) and a FULL withdrawal's amount is only the expected one (the protocol withdraws the whole position).
+ */
+const solanaLendingFullSummary = (d: Extract<WorkflowStep['detail'], { type: 'SOLANA_LENDING' }>, pt: boolean) => {
+  const amount = `${d.input.amount} ${d.details.asset.symbol}`;
+  return d.operation === 'REPAY' ? (pt ? `Pagar tudo (no máximo ${amount})` : `Repay all (at most ${amount})`) : (pt ? `Retirar tudo (esperado ${amount})` : `Withdraw all (expected ${amount})`);
+};
+function solanaLendingFullSentence(d: Extract<WorkflowStep['detail'], { type: 'SOLANA_LENDING' }>, pt: boolean): string {
+  const amount = `${d.input.amount} ${d.details.asset.symbol}`, where = `${d.details.providerLabel} (${d.details.label})`;
+  if (d.operation === 'REPAY') return pt ? `Paga toda a dívida na ${where} na ${d.details.network}, gastando no máximo ${amount}, com sua carteira conectada. Se ainda restar dívida, isso é informado depois que a transação for confirmada.`
+    : `Repays the whole debt on ${where} on ${d.details.network}, spending at most ${amount}, with your connected wallet. Any debt still left is reported after the transaction lands.`;
+  return pt ? `Retira tudo da ${where} na ${d.details.network} (esperado ${amount}; somente quando a posição não tem dívida) para sua carteira conectada.`
+    : `Withdraws everything from ${where} on ${d.details.network} (expected ${amount}; only when the position has no debt) to your connected wallet.`;
+}
 /** One short line per step, used in lists and in the step buttons of a clarification. */
 export function stepSummary(step: WorkflowStep, language: CopilotLanguage): string {
   const pt = language === 'PT', d = step.detail;
@@ -83,6 +101,8 @@ export function stepSummary(step: WorkflowStep, language: CopilotLanguage): stri
     case 'CATALOG_LIQUIDITY': return `${pt ? 'Liquidez' : 'Liquidity'} ≤ ${d.input.amountA} ${d.input.tokenA} + ${d.input.amountB} ${d.input.tokenB} · Uniswap v3 · ${d.input.network}`;
     case 'AAVE': return `${d.operation === 'SUPPLY' ? 'Supply' : d.operation === 'BORROW' ? 'Borrow' : 'Repay'} ${d.input.amount} ${d.input.asset} · Aave V3 · ${d.input.network}`;
     case 'AAVE_WITHDRAW': return `Withdraw ${d.input.amount} ${d.input.asset} · Aave V3 · ${d.input.network}`;
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (cards area, minimal): a Kamino Lend / Jupiter Lend step names its protocol and market.
+    case 'SOLANA_LENDING': return `${d.input.mode === 'FULL' ? solanaLendingFullSummary(d, pt) : `${SOLANA_LENDING_VERB[d.operation]} ${d.input.amount} ${d.details.asset.symbol}`} · ${d.details.providerLabel} (${d.details.label}) · ${d.details.network}`;
     case 'UNISWAP_LIQUIDITY': return `${pt ? 'Liquidez' : 'Liquidity'} ≤ ${d.input.maxUsdc} USDC + ${d.input.maxWeth} WETH · Uniswap v3 · ${d.input.network}`;
     // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: the step's own network and quote token (Orca on Solana is SOL/USDC; only Devnet is SOL/devUSDC).
     case 'ORCA_LIQUIDITY': return `${pt ? 'Liquidez' : 'Liquidity'} ≤ ${d.input.maxSol} SOL + ${d.input.maxDevUsdc} ${orcaQuote(d.input.network)} · Orca · ${d.input.network}`;
@@ -128,6 +148,8 @@ export function stepSentence(step: WorkflowStep, language: CopilotLanguage): str
         : `Repays ${amount} ${asset} of variable debt to Aave V3 on ${network} on behalf of ${beneficiary}.`); }
     case 'AAVE_WITHDRAW': return pt ? `Retira ${d.input.amount} ${d.input.asset} da Aave V3 na ${d.input.network} para sua carteira conectada.`
       : `Withdraws ${d.input.amount} ${d.input.asset} from Aave V3 on ${d.input.network} to your connected wallet.`;
+    case 'SOLANA_LENDING': return d.input.mode === 'FULL' ? solanaLendingFullSentence(d, pt) : pt ? `${SOLANA_LENDING_VERB_PT[d.operation]} ${d.input.amount} ${d.details.asset.symbol} na ${d.details.providerLabel} (${d.details.label}) na ${d.details.network}, com sua carteira conectada.`
+      : `${SOLANA_LENDING_SENTENCE_VERB[d.operation]} ${d.input.amount} ${d.details.asset.symbol} on ${d.details.providerLabel} (${d.details.label}) on ${d.details.network}, with your connected wallet.`;
     case 'UNISWAP_LIQUIDITY': { const pool = `${d.input.network}, USDC/WETH ${uniswapLiquidityProfileFor(d.input.network).feeTier / 10_000}%`;
       return pt ? `Adiciona liquidez concentrada na Uniswap v3 (${pool}): até ${d.input.maxUsdc} USDC e ${d.input.maxWeth} WETH entre ${d.lowerPrice} e ${d.upperPrice} USDC por WETH, com slippage máximo de ${d.input.slippage} bps.`
       : `Adds concentrated liquidity on Uniswap v3 (${pool}): up to ${d.input.maxUsdc} USDC and ${d.input.maxWeth} WETH between ${d.lowerPrice} and ${d.upperPrice} USDC per WETH, with at most ${d.input.slippage} bps slippage.`; }
@@ -170,6 +192,8 @@ function approvalLine(step: WorkflowStep, pt: boolean): string {
       : (pt ? `${d.operation === 'SUPPLY' ? 'Supply' : 'Repay'}: a Aave precisa de permissão para mover seu ${d.input.asset}, então o fluxo inclui uma transação de approval de ${d.input.asset} antes, mostrada na Review.`
         : `${d.operation === 'SUPPLY' ? 'Supply' : 'Repay'}: Aave needs permission to move your ${d.input.asset}, so the flow includes a ${d.input.asset} approval transaction first, shown in Review.`);
     case 'AAVE_WITHDRAW': return pt ? 'Withdraw: a Review lista cada transação deste passo antes de sua carteira assinar.' : 'Withdraw: Review lists every transaction of this step before your wallet signs.';
+    case 'SOLANA_LENDING': return pt ? `${d.details.providerLabel}: uma única transação na Solana, mostrada na Review e assinada pela sua carteira; nenhum approval.`
+      : `${d.details.providerLabel}: a single Solana transaction, shown in Review and signed by your wallet; no approval.`;
     case 'ROUTER': return pt ? `Bridge: um approval exato de ${d.input.token} (nunca ilimitado) para o spender da rota, depois o depósito na ${ROUTER_NETWORK_OPTIONS[d.network].sourceLabel}.`
       : `Bridge: an exact ${d.input.token} approval (never unlimited) to the route's spender, then the deposit on ${ROUTER_NETWORK_OPTIONS[d.network].sourceLabel}.`;
     case 'UNIVERSAL_BRIDGE': return UNIVERSAL_NETWORKS[d.input.source].ecosystem === 'SOLANA'
