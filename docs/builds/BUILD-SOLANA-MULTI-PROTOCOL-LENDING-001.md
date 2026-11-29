@@ -323,3 +323,5 @@ case for a Jupiter vault "repay all" (§5).
 Aave V3 contracts, linter and compiler (zero-line diff), swap, bridge, transfer, liquidity, Orca, Raydium and Jupiter Swap execution, fee policy,
 billing, authentication, wallets and accounts, navigation, CI providers and dependencies are unchanged. Aave readers only gained guards that return
 null for Solana lending nodes; a few pinned tests changed because the capability truth, migration chain or tool count grew (each stated in its commit).
+One unrelated test fix: `e2e/privacy-notice.spec.ts` polls the privacy-notice cookie instead of reading it once, because the page's
+`document.cookie` write reaches the browser cookie store asynchronously (a pre-existing CI flake, seen on main 47f142ec and on this PR).

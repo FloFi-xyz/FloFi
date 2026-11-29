@@ -8,6 +8,8 @@ import { test, expect } from './fixtures';
 import { PRIVACY_NOTICE_COOKIE, PRIVACY_NOTICE_VERSION } from '../src/domain/privacy-notice';
 
 const notice = (page: import('@playwright/test').Page) => page.getByRole('dialog', { name: 'Privacy & Memory', exact: true });
+// The page's `document.cookie` write reaches the browser cookie store that `context.cookies()` reads asynchronously (renderer → network
+// service), so a read right after the notice closes can race it: every answer is polled until it lands (still the exact value).
 const answer = async (context: import('@playwright/test').BrowserContext) => (await context.cookies()).find(cookie => cookie.name === PRIVACY_NOTICE_COOKIE)?.value ?? null;
 test.beforeEach(async ({ context }) => { await context.clearCookies({ name: PRIVACY_NOTICE_COOKIE }); });
 
@@ -30,7 +32,7 @@ test('first access to /app: a centered notice over a dimmed page; Continue needs
   await dialog.getByRole('checkbox', { name: 'I agree', exact: true }).check();
   await proceed.click();
   await expect(dialog).toHaveCount(0);
-  expect(await answer(context)).toBe(`${PRIVACY_NOTICE_VERSION}.AGREED`);
+  await expect.poll(() => answer(context)).toBe(`${PRIVACY_NOTICE_VERSION}.AGREED`);
   for (const path of ['/app', '/app/dashboard', '/app/workflows']) {
     await page.goto(path); await expect(page.locator('.top-bar')).toBeVisible();
     await expect(notice(page)).toHaveCount(0);
@@ -42,13 +44,13 @@ test('"Not now" and Escape close the notice without any agreement, and it does n
   await page.goto('/app/dashboard');
   await notice(page).getByRole('button', { name: 'Not now', exact: true }).click();
   await expect(notice(page)).toHaveCount(0);
-  expect(await answer(context)).toBe(`${PRIVACY_NOTICE_VERSION}.NOT_NOW`);
+  await expect.poll(() => answer(context)).toBe(`${PRIVACY_NOTICE_VERSION}.NOT_NOW`);
   await page.reload(); await expect(page.locator('.top-bar')).toBeVisible(); await expect(notice(page)).toHaveCount(0);
   await context.clearCookies({ name: PRIVACY_NOTICE_COOKIE });
   await page.goto('/app'); await expect(notice(page)).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(notice(page)).toHaveCount(0);
-  expect(await answer(context)).toBe(`${PRIVACY_NOTICE_VERSION}.NOT_NOW`);
+  await expect.poll(() => answer(context)).toBe(`${PRIVACY_NOTICE_VERSION}.NOT_NOW`);
 });
 
 test('Privacy & memory: on a deployment without Copilot learning nothing is kept, and no wallet proof is asked', async ({ page }) => {
