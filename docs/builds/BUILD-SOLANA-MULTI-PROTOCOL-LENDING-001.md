@@ -243,3 +243,83 @@ reconciliation), of which this document is the engineering contract.
   (fails closed as unavailable); live lending needs an RPC that serves the two allowlisted `getProgramAccounts` shapes, otherwise Kamino DEFAULT
   Simulate fails closed (`KAMINO_LEND_POSITION_DISCOVERY_UNAVAILABLE`, an explicit position still works), Kamino discovery is limited to vanilla ids
   0..3 and Jupiter vault discovery reports unavailable.
+
+## 12. Final report (2026-11-29)
+
+The pull request, its exact head commit and the CircleCI certification run are recorded in the PR description (this document cannot name its own
+commit). Program IDs, markets and official sources: §1–§2.
+
+### Implemented capabilities
+
+| Protocol | Market (registry id) | Supply | Borrow | Repay | Withdraw |
+| --- | --- | --- | --- | --- | --- |
+| Kamino Lend (KLend V2) | Main Market SOL / USDC / USDT (`kamino-main-*`) | exact | exact | exact, all (owner ceiling) | exact, all |
+| Jupiter Lend Earn | SOL / USDC / USDT (`jupiter-lend-earn-*`; never collateral) | exact | — | — | exact, all (redeem) |
+| Jupiter Lend Borrow vaults | vault 1 SOL/USDC, vault 2 SOL/USDT (`jupiter-lend-vault-1/2`) | collateral, exact | exact | exact, all (owner ceiling) | collateral, exact, all |
+
+Surfaces: Supply / Borrow / Repay / Withdraw cards with a protocol and market choice on Solana (EVM cards unchanged); deterministic comparison
+(§7); reviewed sequences for the BUILD §8 compositions; FloFi Chat / Copilot (EN, PT) for the eight BUILD §9 requests; Dashboard position
+discovery (positions opened outside FloFi included) with protocol-native risk and contextual Add supply / Borrow / Repay / Withdraw; MCP
+(ChatGPT, Claude), Telegram (authoring, comparison, Review, wallet-direct native signing; positions not read there, §11) and the Developer API
+through the existing capability, strategy, simulation and handoff contracts (no new endpoint, OAuth or authentication).
+
+### Evidence levels
+
+- **Implemented:** both protocols, every operation above.
+- **Tested with deterministic fixtures:** MOCKED closed-replay chains and loopback harness; PUBLIC_READ_ONLY mainnet account and transcript
+  fixtures replayed offline (`solana-lending-mainnet-replay.test.ts`, strict request matching, exact Review incl. `messageHash`).
+- **Verified against live Mainnet state (read-only, 2026-11-29):** live market reads of all pinned markets and the comparison (supply USDC:
+  Kamino 4.08% base APR ranked over Jupiter Lend Earn 3.95% with its 0.26% incentive shown separately; borrow USDC against SOL: Jupiter Lend vault 1
+  4.99% over Kamino 5.62%); `simulateTransaction` (sigVerify off, nothing signed or sent) of FloFi-built transactions for public funded owners
+  accepted by the live programs: Kamino USDC borrow against an obligation opened outside FloFi (90,746 CU), Kamino SOL supply opening an obligation
+  (slot 475,357,434) and with an existing empty wSOL account (475,357,459), Jupiter Lend Earn SOL supply (75,118 CU), Jupiter Lend vault 1 SOL
+  supply opening a position (475,357,478) and withdraw from an existing position (475,357,510); correct refusals for an ambiguous owner, a position
+  beyond FloFi's 2× margin and insufficient balance. Three adapter defects found this way were fixed and re-verified (§5).
+- **Mainnet transaction execution verified:** **no.** No real transaction was signed or sent by this build.
+- **Awaiting wallet-owner acceptance:** an owner-executed, reconciled mainnet run per protocol through the reviewed wallet flow with real funds
+  (registry `evidenceMaturity` stays `null` until then).
+
+### Certification (local, on the final commits; CircleCI is the authority)
+
+`pnpm check` (typecheck, lint, build, schema drift, unit tests: 903 files / 11,832 tests, on 86c70907); governance-lite and its unit tests; 336 CI script tests;
+`agent_guard.py check`; dependency security (no dependency change); PostgreSQL suites on a disposable loopback PostgreSQL 18 (1,135/1,136, the one
+pinned tool count updated for the new read-only Copilot tool, then 5/5); browser profiles in an isolated loopback namespace: solana-lending-cards
+(new), solana-transfer-ux, review-execute-recovery-components, solana-wallet-refusal, supply-provenance, canvas-corrections,
+unsafe-lending-simulations, copilot-solana passed; copilot-learning and mcp-in-chat need PostgreSQL on 5432 inside the namespace and were left to CI.
+
+### Specialist reviews
+
+flofi-lending, flofi-security, flofi-wallet-execution, flofi-workflow, flofi-protocol-integrations, flofi-infrastructure-ci, flofi-chat,
+flofi-mcp, flofi-channels, flofi-developers, flofi-frontend-ux, flofi-data-privacy, flofi-admin-analytics: no blocker; every confirmed finding was
+fixed (or documented where noted). flofi-security, flofi-wallet-execution, flofi-workflow, flofi-data-privacy and flofi-admin-analytics re-reviewed
+the final code (their last findings fixed in the last two commits); the others reviewed earlier commits and their findings are fixed and covered by
+tests. Not invoked, owning no changed file: flofi-automations, flofi-bridge, flofi-liquidity, flofi-payments-billing, flofi-swap,
+flofi-transfer-payments. Once, four reviewers ran at the same time (the limit is three).
+
+### Database
+
+No shipped migration. Optional operator migration **0039** (`lending_history_purge`, §10) lets an owner delete never-authorized lending
+simulations; applied by no deployment.
+
+### Owner decisions and actions
+
+1. Approve or revert the agent-rollout entries (§11) — merging approves agent handoffs of real-funds lending once the flags are set.
+2. Telegram position reads stay off unless the owner approves a dedicated consent for the notification link (§11).
+3. Kamino "repay all" passes the owner's ceiling (approved 2026-11-29); Jupiter vault deposits / exact paybacks ask amount − 1 (owner rule).
+4. Activation (§10): every consumer on this build → 0039 rehearsal and application → least-privilege policy → `GRYLOO_KAMINO_LENDING` /
+   `GRYLOO_JUPITER_LEND=live` → separately the owner-execution opt-ins. Live lending needs an RPC that serves the two allowlisted
+   `getProgramAccounts` shapes and a history-complete ledger.
+5. LGPD/GDPR acceptance for the public fixture addresses and the lending-record erasure path (§9).
+6. Owner-executed mainnet acceptance runs (above).
+
+### Limitations (documented, not silent)
+
+Kamino farm incentives not read; MCP `plan_strategy` supply goals stay Aave V3; FloFi Wallet cannot sign lending; a FULL withdraw tolerates at most
+1 bp of chain-clock lag; absence of a dropped transaction relies on the RPC's signature history (§5 security notes); the theoretical cluster-halt
+case for a Jupiter vault "repay all" (§5).
+
+### Unrelated functionality
+
+Aave V3 contracts, linter and compiler (zero-line diff), swap, bridge, transfer, liquidity, Orca, Raydium and Jupiter Swap execution, fee policy,
+billing, authentication, wallets and accounts, navigation, CI providers and dependencies are unchanged. Aave readers only gained guards that return
+null for Solana lending nodes; a few pinned tests changed because the capability truth, migration chain or tool count grew (each stated in its commit).
