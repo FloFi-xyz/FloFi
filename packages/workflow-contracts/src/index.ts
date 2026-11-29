@@ -54,6 +54,7 @@ export * from './lending-composition.js';
 export * from './native-transfer.js';
 export * from './batch-payment.js';
 export * from './solana-transfer.js';
+export * from './solana-lending.js';
 export * from './pix.js';
 export * from './boleto.js';
 export * from './payment.js';
