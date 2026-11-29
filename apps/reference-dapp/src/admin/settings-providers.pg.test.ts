@@ -147,12 +147,13 @@ describe('BUILD-ADMIN-AI-PROVIDERS-001 provider-aware settings (PostgreSQL)', ()
       const probed = await settings(operator, { action: 'probe', settings: { ...claude, reasoningEffort: effort } }, { env: both, fetch: enforcing });
       expect(probed.body).toMatchObject({ ok: true, probe: { ok: true, code: null, upstream: null, intentKind: 'ACTION',
         scope: 'WEB', toolsOffered: true,
-        structure: { output: 'PROMPTED', toolsStrict: true, strictTools: 9, optionalParameters: 0, limits: { unionParameters: 16 } } } });
+        // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the read-only compare_lending_markets tool is the 10th strict tool (within the documented limits).
+        structure: { output: 'PROMPTED', toolsStrict: true, strictTools: 10, optionalParameters: 0, limits: { unionParameters: 16 } } } });
     }
     // The probe meets the provider's limits exactly as a live turn does: the output contract is prompted, the live tool definitions stay strict,
     // and no tool may run (tool_choice none).
     expect(sent.every(body => !(body.output_config as { format?: unknown } | undefined)?.format)).toBe(true);
-    expect(sent.every(body => (body.tools as unknown[]).length === 9 && (body.tool_choice as { type: string }).type === 'none')).toBe(true);
+    expect(sent.every(body => (body.tools as unknown[]).length === 10 && (body.tool_choice as { type: string }).type === 'none')).toBe(true);
     expect(await settings(operator, { action: 'probe', settings: claude, scope: 'TELEGRAM' }, { env: both, fetch: enforcing })).toMatchObject({ status: 200,
       body: { probe: { ok: true, scope: 'TELEGRAM' } } });
     expect(await settings(operator, { action: 'probe', settings: claude, scope: 'EMAIL' }, { env: both, fetch: enforcing })).toEqual({ status: 400,
