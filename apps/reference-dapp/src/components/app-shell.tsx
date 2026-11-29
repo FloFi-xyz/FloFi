@@ -6,6 +6,8 @@ import { uniswapPositionRefreshInPlace, uniswapRefreshInPlace } from '../domain/
 import { positionPreparationRefusal } from '../domain/liquidity-position-summary';
 import { orcaPositionRequestOf, orcaPositionRequestOfMarker, workflowPositionManagement, type LiquidityPositionChoice } from '../domain/liquidity-positions';
 import type { LiquidityPositionPoolInput } from '../domain/commands';
+import { lendingPositionPreparationRefusal } from '../domain/solana-lending-positions';
+import type { SolanaLendingInput } from '../domain/solana-lending-authoring';
 import { flightWalletAccess } from '../app/flight-wallet-action';
 import { FLIGHT_REFUSAL_HREF, flightRefusal } from '../domain/flight-refusal';
 import { selectOwnerRuntime, type OwnerRuntimeSignals } from '../domain/runtime-selection';
@@ -229,7 +231,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   useEffect(() => { setInteractive(true); }, []);
   const { state, context, reviewError, authoringIncomplete, restoreWorkflow, restorationEpoch, propose, createNewWorkflow, newWorkflow, runtimeWorkflow, sequence, sequenceRestore, completeSequenceStep,
     recordExecutedAction, executedActions, amountInputs, actionSetup, commitCanvasAmount, cancelCanvasAmount, removeActionSetup, pending: proposal, canvasRestoring,
-    review: workflowReview, cryptoSelections = {}, bridgeNetworkInputs = {}, recipientInputs = {}, stagedPosition = null, clearStagedPosition, stageLiquidityPosition,
+    review: workflowReview, cryptoSelections = {}, bridgeNetworkInputs = {}, recipientInputs = {}, stagedPosition = null, clearStagedPosition, stageLiquidityPosition, stageLendingPosition,
     batchSetup = null, batchDrafts = {}, applyBatchDraft, discardBatchDraft } = useWorkflow();
   // BUILD-FLOFI-CHAT-E2E-FIX-002: every runtime path below serves `runtimeWorkflow` — the canonical workflow, or the current step of a sequence of
   // independent owner-wallet actions (Swap → Bridge). The Canvas, chat and saving keep the canonical `state.workflow`.
@@ -864,6 +866,27 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     if (stageLiquidityPosition(queuedPosition.choice, queuedPosition.pool).ok) setTab('Build');
   }, [queuedPosition, state.workflow.workflowId]);
   /**
+   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Dashboard's Kamino Lend / Jupiter Lend position actions, exactly as the liquidity ones: the owner's
+   * choice (bound to that position's protocol, market and address) is authored as one step on the Canvas and the Editor opens; nothing is
+   * simulated, reviewed or signed here. A workflow being executed is never changed, and one with other steps only after the owner starts a new one.
+   */
+  const [queuedLending, setQueuedLending] = useState<{ readonly choice: SolanaLendingInput; readonly from: string } | null>(null);
+  function prepareLendingPosition(choice: SolanaLendingInput, fresh = false): string | null {
+    if (!stageLendingPosition) return 'LENDING_POSITION_UNAVAILABLE';
+    if (fresh) { setQueuedLending({ choice, from: state.workflow.workflowId }); resetForNewWorkflow(); return null; }
+    const refusal = lendingPositionPreparationRefusal(state.workflow, editingPaused);
+    if (refusal) return refusal;
+    const result = stageLendingPosition(choice);
+    if (!result.ok) return result.error;
+    setTab('Build');
+    return null;
+  }
+  useEffect(() => {
+    if (!queuedLending || state.workflow.workflowId === queuedLending.from || !stageLendingPosition) return;
+    setQueuedLending(null);
+    if (stageLendingPosition(queuedLending.choice).ok) setTab('Build');
+  }, [queuedLending, state.workflow.workflowId]);
+  /**
    * BUILD-P0-MAINNET-EXECUTION-RELIABILITY (Incident F): the sidebar's and the Dashboard's "New workflow". The same clean start as "Create new
    * workflow" (new identity; Canvas, selection, proposal, Review binding and Copilot conversation reset; wallet connection and sign-in kept),
    * opening on Chat with an empty request. It cancels nothing: a run already submitted keeps being observed and stays in the Dashboard/History.
@@ -1144,7 +1167,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   if (tab === 'Dashboard') return <div className="app-shell" inert={!interactive}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a><TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow}/>{betaNotice}
     <main id="workspace" className="main" tabIndex={-1} aria-label={tr("Dashboard")}><DashboardWorkspace workflowName={workflowName} progress={executionProgress} recovery={executionProgress.recovery} wallet={reviewBinding.wallet} historyOwner={owner?.address ?? null} context={context} restoring={walletRestoring}
       workflowProgress={workflowProgress} runId={dashboardRoute?.runId ?? null} portfolio={<PortfolioWidget evm={connectedWallet.account} solana={solanaSession?.account.address ?? null}/>}
-      positions={<DefiPositions evm={connectedWallet.account} solana={solanaSession?.account.address ?? null} prepare={prepareLiquidityPosition}/>}
+      positions={<DefiPositions evm={connectedWallet.account} solana={solanaSession?.account.address ?? null} prepare={prepareLiquidityPosition} prepareLending={prepareLendingPosition}/>}
       build={() => setTab('Build')} execute={() => setTab('Execute')} navigate={navigate ?? (() => undefined)} create={entry ? startNewChatWorkflow : undefined}/></main>
   </div>;
   // BUILD0-UX-001: Build 0 has no Canvas, chat panel or summary bar; its request continues in the same conversation, shown in Build 1.

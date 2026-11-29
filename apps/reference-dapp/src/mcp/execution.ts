@@ -158,7 +158,9 @@ export function policyGate(plan: ExecutionPlan, policy: HandoffPolicy): Gates['e
   const facts = { fundsClass: plan.fundsClass, networks: plan.networks };
   if (!policy.ok) return { enabled: false, ...facts, reason: policy.code };
   // Audit A9: implemented agent capabilities stay unavailable to every handoff until the owner approves their rollout.
-  if (plan.steps.some(step => !agentRolloutAllows(step.action, step.network, policy.agentRollout)))
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend step needs its own protocol's rollout (its flow names the protocol).
+  if (plan.steps.some(step => !agentRolloutAllows(step.action, step.network, policy.agentRollout,
+    step.flow === 'kamino-lending' ? 'kamino' : step.flow === 'jupiter-lend' ? 'jupiter-lend' : undefined)))
     return { enabled: false, ...facts, reason: 'AGENT_ROLLOUT_NOT_APPROVED' };
   for (const network of plan.networks) {
     if (NETWORKS[network].class === 'MAINNET') { if (!policy.mainnetNetworks.includes(network)) return { enabled: false, ...facts, reason: 'MAINNET_HANDOFF_DISABLED_BY_POLICY' }; }

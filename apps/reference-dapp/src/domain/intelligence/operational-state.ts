@@ -21,6 +21,7 @@ import { networkIdentity } from '../network-registry';
 import { redactPositionIds } from '../copilot-positions';
 import { officialCatalogLoaded } from '../asset-catalogs';
 import { validatedDraftFields } from '../copilot-draft';
+import { formatTokenAmount } from '../jupiter-authoring';
 
 export const CONTEXT_CARD_VERSION = 1;
 export const CONTEXT_CARD_LIMITS = Object.freeze({ maxSteps: 8, maxSummaryLength: 160, maxFields: 24, maxValueLength: 60, maxBytes: 6_000 });
@@ -33,7 +34,15 @@ export type OperationalState = {
     readonly missing: readonly string[]; readonly asked: Readonly<Record<string, number>>; readonly repeatedQuestions: number; readonly clarifications: number };
   readonly pending: { readonly summary: string } | null;
   readonly steps: readonly { readonly index: number; readonly kind: string; readonly network: string | null; readonly summary: string }[];
-  readonly wallet: { readonly evm: { readonly connected: boolean; readonly network: string | null }; readonly solana: { readonly connected: boolean } };
+  readonly wallet: { readonly evm: { readonly connected: boolean; readonly network: string | null }; readonly solana: { readonly connected: boolean;
+    /**
+     * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the connected Solana owner's Kamino Lend / Jupiter Lend positions when FloFi read them this turn —
+     * protocol, market label, supplied and borrowed amounts and the protocol's own risk measure in the Dashboard's terms (Kamino LTV vs max and
+     * liquidation LTV; a Jupiter Lend vault's debt ratio vs collateral factor and liquidation threshold; Earn none); never an Aave health factor;
+     * a value FloFi could not read is null, never zero. No address or identifier. Absent: not read.
+     */
+    readonly lending?: readonly { readonly protocol: string; readonly market: string; readonly supplied: readonly string[]; readonly borrowed: readonly string[];
+      readonly risk: LendingCardRisk }[] } };
   readonly proposalsShown: number;
   /**
    * BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (A05): the simulation of exactly this revision, as FloFi verified it — its status, and only while it is
@@ -94,10 +103,31 @@ export function operationalState(conversation: CopilotConversation, env: Copilot
       operations: [...new Set(actions.map(action => OPERATION[action.type] ?? action.type.toLowerCase()))], fields, missing,
       asked, repeatedQuestions: conversation.ledger?.repeats ?? 0, clarifications: conversation.clarifications },
     pending: env.pending ? { summary: redactCard(pending?.sentence ?? env.pending.command.type) } : null,
-    steps, wallet: { evm: { connected: Boolean(env.wallet), network: env.wallet ? evmNetwork : null }, solana: { connected: Boolean(env.verified?.solanaOwner) } },
+    steps, wallet: { evm: { connected: Boolean(env.wallet), network: env.wallet ? evmNetwork : null },
+      solana: { connected: Boolean(env.verified?.solanaOwner), ...lendingCard(env) } },
     proposalsShown: conversation.referents.length, ...simulation ? { simulation } : {} };
 }
 
+/** The Dashboard's protocol-native risk shape (`domain/solana-lending-positions.ts` LendingPositionRisk) as the context card states it. */
+type LendingCardRisk = { readonly model: 'KAMINO_LTV'; readonly ltvBps: number | null; readonly maxLtvBps: number | null; readonly liquidationLtvBps: number | null }
+  | { readonly model: 'JUPITER_VAULT_RATIO'; readonly debtRatioBps: number | null; readonly collateralFactorBps: number | null; readonly liquidationThresholdBps: number | null }
+  | { readonly model: 'NONE' };
+const riskBps = (value: unknown): number | null => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+/** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the lending positions FloFi read for the connected Solana owner, as amounts and labels only (at most 6). */
+function lendingCard(env: CopilotEnvironment): { readonly lending?: NonNullable<OperationalState['wallet']['solana']['lending']> } {
+  const owner = env.verified?.solanaOwner ?? null, read = owner && env.verified?.lending?.owner === owner ? env.verified.lending.positions : undefined;
+  if (!read || !('positions' in read)) return {};
+  const amount = (token: { readonly amount: string; readonly decimals: number; readonly symbol: string | null }) => `${formatTokenAmount(token.amount, token.decimals)} ${token.symbol ?? ''}`.trim();
+  return { lending: read.positions.slice(0, 6).map(fact => {
+    const v = fact.view, label = fact.protocol === 'kamino-lend' ? 'Kamino Lend' : 'Jupiter Lend';
+    if (v.model === 'KAMINO_OBLIGATION') return { protocol: label, market: 'Kamino Main Market', supplied: v.deposits.map(amount), borrowed: v.borrows.map(amount),
+      risk: { model: 'KAMINO_LTV' as const, ltvBps: riskBps(v.ltvBps), maxLtvBps: riskBps(v.maxLtvBps), liquidationLtvBps: riskBps(v.liquidationLtvBps) } };
+    if (v.model === 'JUPITER_VAULT') return { protocol: label, market: fact.marketId ?? `vault ${v.vaultId}`, supplied: [amount(v.collateral)], borrowed: [amount(v.debt)],
+      risk: { model: 'JUPITER_VAULT_RATIO' as const, debtRatioBps: riskBps(v.debtRatioBps), collateralFactorBps: riskBps(v.collateralFactorBps),
+        liquidationThresholdBps: riskBps(v.liquidationThresholdBps) } };
+    return { protocol: label, market: fact.marketId ?? 'Earn', supplied: [amount(v.underlying)], borrowed: [], risk: { model: 'NONE' as const } };
+  }) };
+}
 /** The sanitized context a model may read through `get_workflow_context` / `get_wallet_context`: the operational state minus counters. */
 export type CopilotContextCard = Pick<OperationalState, 'version' | 'revision' | 'pending' | 'steps' | 'wallet' | 'simulation'> & {
   readonly request: Pick<OperationalState['request'], 'open' | 'kind' | 'operations' | 'fields' | 'missing'> };

@@ -10,7 +10,8 @@ import type { WalletPortfolio } from '../domain/wallet-portfolio';
 import type { PositionScan } from '../domain/defi-positions';
 import type { HandoffRecord, HandoffStatus } from '../platform/handoff-store';
 import type { McpWalletOwner } from './config';
-import type { PortfolioReadPort } from './account';
+import { positionsView, type PortfolioReadPort } from './account';
+import type { LendingPositionView } from '../domain/solana-lending-positions';
 import { session } from './gateway.test-harness';
 import { credentialDigest, newCredential } from './oauth/crypto';
 import { readOAuthConfig, type McpScope, type OAuthConfig } from './oauth/config';
@@ -346,5 +347,45 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 P0: the consent instan
     expect(logger.lines.some(l => l.event === 'mcp.portfolio_consent_before_disclosure')).toBe(true);
     const logged = JSON.stringify(logger.lines).toLowerCase();
     for (const address of [A, S]) expect(logged).not.toContain(address.toLowerCase());
+  });
+});
+
+describe('BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: get_portfolio positions carry the Dashboard\'s protocol-native lending view', () => {
+  const OBLIGATION = 'CtV2foUoy5uJaK5Wybz8Nf1xmC6TgDv93itdja7n9yvH', SOL_MINT = 'So11111111111111111111111111111111111111112', USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const view: LendingPositionView = { ref: { protocol: 'kamino-lend', chain: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', kind: 'KAMINO_OBLIGATION', positionId: OBLIGATION, owner: S },
+    marketId: null, label: 'Kamino Main Market', identifiers: [{ kind: 'OBLIGATION', value: OBLIGATION }],
+    supplied: [{ marketId: 'kamino-main-sol', symbol: 'SOL', mint: SOL_MINT, decimals: 9, units: '3000000000', valueUsd: '450.000000', aprBps: 512, rewardsAprBps: null,
+      withdrawableUnits: null, repayAllUnits: null }],
+    borrowed: [{ marketId: 'kamino-main-usdc', symbol: 'USDC', mint: USDC_MINT, decimals: 6, units: '100000000', valueUsd: '100.000000', aprBps: null, rewardsAprBps: null,
+      withdrawableUnits: null, repayAllUnits: '100200000' }],
+    collateralValue: { kind: 'USD', amount: '450.000000' }, debtValue: { kind: 'USD', amount: '100.000000' }, borrowCapacity: null,
+    risk: { model: 'KAMINO_LTV', ltvBps: 2222, maxLtvBps: 7500, liquidationLtvBps: null }, manageable: true, readOnly: null, slot: 470_000_000,
+    ratesObservedAt: '2026-11-29T11:59:50.000Z', ratesSlot: 470_000_001 };
+  const scan: PositionScan = { protocol: 'Kamino Lend', network: 'Solana', chain: view.ref.chain, status: 'PARTIAL', observedAt: '2026-11-29T12:00:00.000Z', provenance: 'PUBLIC_MAINNET',
+    positions: [{ id: 'a:SUPPLIED', type: 'SUPPLIED', collateralEnabled: true, assets: [{ address: SOL_MINT, symbol: 'SOL', decimals: 9, units: '3000000000', valuation: null }], lending: view },
+      { id: 'a:VARIABLE_DEBT', type: 'VARIABLE_DEBT', assets: [{ address: USDC_MINT, symbol: 'USDC', decimals: 6, units: '100000000', valuation: null }], lending: view }],
+    notices: [{ code: 'KAMINO_LEND_DISCOVERY_VANILLA_IDS_ONLY', position: null }] };
+  it('lists each position once with its risk in the protocol\'s own terms, keeps unread values null and never states a health factor or position address', () => {
+    const [out] = positionsView([scan]);
+    expect(out).toMatchObject({ protocol: 'Kamino Lend', status: 'PARTIAL', count: 2, notices: [{ code: 'KAMINO_LEND_DISCOVERY_VANILLA_IDS_ONLY' }],
+      positions: [{ type: 'SUPPLIED', lendingPosition: 0 }, { type: 'VARIABLE_DEBT', lendingPosition: 0 }] });
+    expect(out!.lending).toEqual([{ protocol: 'kamino-lend', kind: 'KAMINO_OBLIGATION', marketId: null, market: 'Kamino Main Market',
+      supplied: [{ symbol: 'SOL', tokenAddress: SOL_MINT, decimals: 9, units: '3000000000', valueUsd: '450.000000', supplyAprBps: 512, rewardsAprBps: null, withdrawableUnits: null }],
+      borrowed: [{ symbol: 'USDC', tokenAddress: USDC_MINT, decimals: 6, units: '100000000', valueUsd: '100.000000', borrowAprBps: null }],
+      collateralValue: { kind: 'USD', amount: '450.000000' }, debtValue: { kind: 'USD', amount: '100.000000' }, borrowCapacity: null,
+      risk: { model: 'KAMINO_LTV', ltvBps: 2222, maxLtvBps: 7500, liquidationLtvBps: null }, healthFactor: 'NOT_APPLICABLE', manageable: true, readOnly: null,
+      slot: 470_000_000, ratesObservedAt: '2026-11-29T11:59:50.000Z', ratesSlot: 470_000_001 }]);
+    expect(out).not.toHaveProperty('risk');
+    const text = JSON.stringify(out);
+    expect(text).not.toContain(OBLIGATION);
+    expect(text).not.toContain('100200000');
+    expect(text).not.toMatch(/"healthFactor":"\d/);
+  });
+  it('an Aave scan is unchanged (no lending field, its own health factor)', () => {
+    const [out] = positionsView([SCAN]);
+    expect(out).not.toHaveProperty('lending');
+    expect(out).not.toHaveProperty('notices');
+    expect(out!.positions[0]).not.toHaveProperty('lendingPosition');
+    expect(out).toMatchObject({ risk: { healthFactor: '3.1000' } });
   });
 });

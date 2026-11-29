@@ -27,8 +27,9 @@ const { SolanaLendingPanel } = await import('./solana-lending-panel');
 const NOW = Date.parse('2026-11-29T04:00:00.000Z'), USDC = SOLANA_MAINNET_TOKENS.USDC.mint;
 const workflowOf = (input: SolanaLendingInput): SemanticWorkflow =>
   ({ schemaVersion: '1.0.0', workflowId: 'workflow-lending-panel', revision: 1, resourceEdges: [], nodes: [createSolanaLendingWorkflowNode('node-001', input)] });
-const idle = { owner: null, protocol: null, network: 'Solana', walletChain: 'solana:mainnet', busy: false, error: null, retired: false, recovered: false, executionEnabled: true,
-  signing: false, connect: vi.fn(), simulate: vi.fn(), review: vi.fn(), execute: vi.fn(), observe: vi.fn() };
+const idle = { owner: null, protocol: null, network: 'Solana', walletChain: 'solana:mainnet', busy: false, error: null as string | null, retired: false, recovered: false,
+  executionEnabled: true, signing: false, submitAttempted: false, requiredCeiling: null as { code: string; units: string; decimals: number; symbol: string } | null,
+  connect: vi.fn(), simulate: vi.fn(), review: vi.fn(), execute: vi.fn(), observe: vi.fn() };
 const html = (record: SolanaLendingRecord, view: 'simulate' | 'execute' = 'execute', over: Partial<typeof idle> = {}) => {
   f.workflow = record.review.workflow; f.store = { ...idle, owner: record.review.owner, protocol: record.protocol, record, ...over };
   return renderToStaticMarkup(<SolanaLendingPanel view={view}/>);
@@ -57,7 +58,7 @@ describe('Solana lending panel: the Review', () => {
   it('Kamino Lend supply: protocol, market, operation, exact amount and its bound, new position, accounts with rent, SOL fee ceiling, validity and the MOCKED label', () => {
     const shown = html(kaminoSupply, 'simulate');
     for (const text of ['Kamino Lend', 'Kamino Main Market · USDC', 'Supply', '10 USDC', 'Spends at most', 'Kamino Lend obligation', 'New position (created by this transaction)',
-      'Kamino Lend user account', 'One-time account rent', 'Network fee, at most', 'SOL', 'Valid for 59s', 'MOCKED: a closed-replay test run', 'LTV', 'Deposits'])
+      'Kamino Lend user account', 'One-time account rent', 'Network fee and account rent, at most', 'SOL', 'Valid for 59s', 'MOCKED: a closed-replay test run', 'LTV', 'Deposits'])
       expect(shown, text).toContain(text);
     expect(shown).toContain('This operation adds no debt');
     expect(shown).not.toContain('FloFi keeps debt at or below half');
@@ -101,6 +102,13 @@ describe('Solana lending panel: the Review', () => {
     expect(repay.summary).toEqual(expect.arrayContaining([{ label: 'Repay all, at most', value: '20.02 USDC' }, { label: 'Spends at most', value: '20.02 USDC' }]));
     expect(repay.mocked).toBe(false);
   });
+
+  it('Withdraw all: what Simulate measured is the amount expected; the authored amount is what the wallet receives at least', () => {
+    const withdraw = solanaLendingReviewView({ ...kaminoSupply.review, operation: 'withdraw', mode: 'FULL', amount: '10000000', simulatedAmount: '10004000', maximumSpend: '0',
+      minimumReceive: '10000000' }, 'PUBLIC_MAINNET', 'EN');
+    expect(withdraw.summary).toEqual(expect.arrayContaining([{ label: 'Withdraw all, expected', value: '10.004 USDC' }, { label: 'Receives at least', value: '10 USDC' }]));
+    expect(withdraw.summary.some(row => row.label === 'Spends at most')).toBe(false);
+  });
 });
 
 describe('Solana lending panel: Execute and the result', () => {
@@ -131,6 +139,35 @@ describe('Solana lending panel: Execute and the result', () => {
     expect(residual).toContain('Not fully repaid: 0.5 USDC still owed'); expect(residual).not.toContain('Repaid in full');
     const unknown = html(settled(repay, { assetMoved: '20000000', repayOutcome: 'NOT_CONFIRMED' }));
     expect(unknown).toContain('Repayment confirmed; remaining debt not yet confirmed'); expect(unknown).not.toContain('Repaid in full');
+  });
+
+  it('while the wallet is asked to sign, Simulate, Accept and Execute are disabled', () => {
+    const accepted = { ...kaminoSupply, authorization: kaminoSupply.review.commitment };
+    const buttons = (markup: string) => [...markup.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map(match => ({ text: match[1], disabled: /disabled=""/.test(match[0]) }));
+    for (const [record, view, label] of [[kaminoSupply, 'simulate', 'Simulate lending'], [kaminoSupply, 'execute', 'Accept Supply review'], [accepted, 'execute', 'Execute']] as const) {
+      expect(buttons(html(record, view)).find(button => button.text === label), label).toMatchObject({ disabled: false });
+      expect(buttons(html(record, view, { signing: true })).find(button => button.text === label), label).toMatchObject({ disabled: true });
+    }
+  });
+
+  it('a submit whose answer never arrived is never shown as merely prepared: its state is unknown and only Observe is offered', () => {
+    const prepared: SolanaLendingRecord = { ...kaminoSupply, authorization: kaminoSupply.review.commitment,
+      attempt: { state: 'PREPARED', preparedAtBlockHeight: 1, messageHash: kaminoSupply.review.messageHash, signature: null, transaction: null, reconciled: false } as SolanaLendingRecord['attempt'] };
+    const plain = html(prepared);
+    expect(plain).toContain('Supply: prepared'); expect(plain).not.toContain('Observe existing transaction');
+    const attempted = html(prepared, 'execute', { submitAttempted: true });
+    expect(attempted).toContain('Supply: submission result unknown'); expect(attempted).not.toContain('Supply: prepared');
+    expect(attempted).toContain('Observe existing transaction'); expect(attempted).not.toContain('>Execute<');
+  });
+
+  it('closed codes after the core fix are shown in protocol-native words; a refused Repay all names the ceiling to authorize', () => {
+    expect(html(kaminoSupply, 'execute', { error: 'KAMINO_LEND_RPC_UNAVAILABLE' })).toContain('FloFi could not reach the Solana network right now.');
+    expect(html(kaminoSupply, 'execute', { error: 'KAMINO_LEND_ABSENCE_PROOF_UNAVAILABLE' })).toContain('Still confirming');
+    const repay = withReview(kaminoSupply, { operation: 'repay', mode: 'FULL' });
+    const named = html(repay, 'execute', { error: 'JUPITER_LEND_REPAY_CEILING_INSUFFICIENT',
+      requiredCeiling: { code: 'JUPITER_LEND_REPAY_CEILING_INSUFFICIENT', units: '20123457', decimals: 6, symbol: 'USDC' } });
+    expect(named).toContain('Raise the maximum to repay to at least 20.1235 USDC, then simulate again.');
+    expect(html(repay, 'execute', { error: 'JUPITER_LEND_REPAY_CEILING_INSUFFICIENT' })).toContain('Raise the maximum to repay, then simulate again.');
   });
 
   it('the evidence text is honest: MOCKED is never a public execution; a borrow names what the wallet received', () => {

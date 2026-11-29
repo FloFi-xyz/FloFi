@@ -78,7 +78,8 @@ describe('Issue #149: Channel Core route discovery gate', () => {
   it('both authenticated channel entry points (webhook turns and dispatched turns) build their toolkit through the gate', () => {
     for (const file of ['http.ts', 'dispatch-http.ts']) {
       const source = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8');
-      expect(source, file).toContain('toolkit: channelRouteToolkit(env)');
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Telegram turns pass the read-only lending comparison port (`channels/lending.ts`) through the same gate.
+      expect(source, file).toMatch(/toolkit: channelRouteToolkit\(env(?:, [^)]*\{ lendingMarkets: channelLendingMarkets\(env\) \} : \{\})?\)/);
       expect(source, file).not.toMatch(/channelCopilotToolkit\(/);
     }
   });

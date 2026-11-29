@@ -118,6 +118,13 @@ const definitions = [
   // a 50% withdrawal then an exit that closes, and a fees-only collect in Portuguese. MOCKED evidence only; nothing is broadcast.
   ['orca-position-management', ['orca-position-management.spec.ts'], { GRYLOO_SOLANA_DEVNET_E2E: 'MOCKED_LOOPBACK_ONLY', FLOFI_E2E_NETWORK_SCOPE: 'PUBLIC_MAINNET',
     FLOFI_ORCA_POSITIONS_E2E: 'MOCKED_LOOPBACK_ONLY' }],
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend and Jupiter Lend on the same Supply / Borrow cards, on the MOCKED loopback chains of the
+  // 8552 harness (`/kamino-rpc`, `/jupiter-lend-rpc`, the Lend API loopback `/jupiter-lend-api`): Solana → protocol → market → amount on the card,
+  // Simulate on the real server actions, the Review's protocol-native risk lines and MOCKED label (never an Aave health factor), the owner's one
+  // signature by the MOCKED Wallet Standard double (its disposable key lives in the test process), one loopback send and the reconciled result: a
+  // Kamino Lend USDC supply and a Jupiter Lend vault borrow against SOL collateral. MOCKED evidence only; nothing reaches a public network.
+  ['solana-lending-cards', ['solana-lending-cards.spec.ts'], { GRYLOO_SOLANA_DEVNET_E2E: 'MOCKED_LOOPBACK_ONLY', FLOFI_E2E_NETWORK_SCOPE: 'PUBLIC_MAINNET',
+    FLOFI_SOLANA_LENDING_E2E: 'MOCKED_LOOPBACK_ONLY' }],
   ['router-provenance', [boundary], { FLOFI_RELEASE_PROVENANCE_PROFILE: 'router', GRYLOO_ROUTER_E2E: 'MOCKED_LOOPBACK_ONLY' }],
   ['journey-provenance', [boundary], { FLOFI_RELEASE_PROVENANCE_PROFILE: 'journey', GRYLOO_ROUTER_TESTNET_E2E: 'MOCKED_LOOPBACK_ONLY' }],
   // BUILD-ADMIN-001: the private Admin console (sign-in refusal and grant, dashboards, AI settings) on a disposable loopback database.
@@ -314,6 +321,8 @@ for (const [index, name] of selection.entries()) {
     'FLOFI_FLIGHT_TEAM_E2E', 'FLOFI_FLIGHT_TEAM_CLOCK', 'FLOFI_FLIGHT_TEAM_ACCOUNTS', 'FLOFI_ADMIN_E2E', 'FLOFI_LEARNING_E2E', 'GRYLOO_MCP_E2E', 'GRYLOO_CHANNEL_E2E', 'FLOFI_E2E_DATABASE_URL', 'FLOFI_WORKFLOW_RUNS', 'FLOFI_E2E_NETWORK_SCOPE', 'FLOFI_NETWORK_SCOPE',
     'FLOFI_USER_FUNDED_E2E', 'FLOFI_E2E_SINGLE_CARD', 'FLOFI_E2E_DEVELOPER_CONSOLE', 'FLOFI_CANDIDATE_BASELINES', 'FLOFI_LIQUIDITY_POSITIONS_E2E', 'GRYLOO_BASE_JOURNAL', 'FLOFI_ORCA_POSITIONS_E2E',
     'GRYLOO_ORCA_MAINNET_JOURNAL',
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Solana lending harness switch and its two journals never leak into another profile.
+    'FLOFI_SOLANA_LENDING_E2E', 'GRYLOO_KAMINO_LENDING_JOURNAL', 'GRYLOO_JUPITER_LEND_JOURNAL',
     // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001: local visual-evidence switches never reach a certifying profile.
     'FLOFI_UX_EVIDENCE_DIR', 'FLOFI_UX_EVIDENCE_LANG', 'FLOFI_UX_EVIDENCE_PREFIX']) delete env[key];
   Object.assign(env, settings);

@@ -207,12 +207,22 @@ const SOLANA_LENDING_REFUSALS: Readonly<Record<string, string>> = Object.freeze(
   OBLIGATION_UNSUPPORTED: 'This Kamino Lend position uses features FloFi does not manage (an elevation group, a referrer or fixed-term reserves). It is shown read-only; nothing was sent.',
   OBLIGATION_FULL: 'This Kamino Lend position already holds the most reserves the protocol allows, so nothing was sent.',
   REPAY_CEILING_BELOW_DEBT: 'Your debt is now above the most you authorized for Repay all, so nothing was sent. Raise the maximum to repay, then simulate again.',
-  REPAY_CEILING_INSUFFICIENT: 'Your debt is now above the most you authorized for Repay all, so nothing was sent. Raise the maximum to repay, then simulate again.',
+  // Jupiter Lend vault Repay all: the ceiling must also cover the interest that can accrue before landing (the panel names the ceiling it needs).
+  REPAY_CEILING_INSUFFICIENT: 'The most you authorized for Repay all does not cover your debt plus the interest that can accrue before the transaction lands, so nothing was sent. Raise the maximum to repay, then simulate again.',
   FULL_WITHDRAW_WITH_DEBT: 'Withdraw all is only possible when the position has no debt. Repay the debt first, or withdraw an exact amount. Nothing was sent.',
   NO_DEBT: 'This position has no debt to repay in this market, so nothing was sent.',
   AMOUNT_EXCEEDS_DEBT: 'Your current debt is lower than this repayment. Reduce the amount, or choose Repay all, then simulate again.',
   REPAY_EXCEEDS_DEBT: 'Your current debt is lower than this repayment. Reduce the amount, or choose Repay all, then simulate again.',
   AMOUNT_EXCEEDS_DEPOSIT: 'This withdrawal is larger than what you supplied in this market. Reduce the amount, then simulate again.',
+  AMOUNT_TOO_SMALL: 'This amount is too small for the protocol to process (it rounds to nothing at the protocol’s exchange rate), so nothing was sent. Enter a larger amount, then simulate again.',
+  // Kamino Lend DEFAULT binding: the owner's obligations could not be listed, so FloFi never guesses one.
+  POSITION_DISCOVERY_UNAVAILABLE: 'FloFi could not list your positions in this market right now, so it did not choose one for you. Choose the position explicitly from your positions, or try again shortly. Nothing was sent.',
+  BORROW_FEE_UNSUPPORTED: 'This reserve charges a borrow fee that FloFi does not include in its Review, so borrowing here is not offered. Nothing was sent.',
+  // The Solana RPC could not answer (Simulate, the wallet request, the submission check or an observation): never a wrong-cluster or changed-bytes claim.
+  RPC_UNAVAILABLE: 'FloFi could not reach the Solana network right now. Nothing new was sent; a transaction already submitted keeps being checked and is never resent. Try again shortly.',
+  // Observation only (re-observable, never a verdict): the proof or the transaction details are not available from the network yet.
+  ABSENCE_PROOF_UNAVAILABLE: 'Still confirming: the network cannot yet prove whether this transaction can still land. Observe again shortly; nothing is resent.',
+  INNER_INSTRUCTIONS_UNAVAILABLE: 'Still confirming: the network has not yet returned the transaction details FloFi needs to verify it. Observe again shortly; nothing is resent.',
   NO_DEPOSIT: 'You have nothing supplied in this market to withdraw, so nothing was sent.',
   NO_COLLATERAL: 'This position has no collateral in this market to borrow against, so nothing was sent. Supply collateral first.',
   MARKET_PAUSED: 'The protocol has paused this market right now, so nothing was sent. Try again later.',
@@ -923,7 +933,8 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
         if (q.risk.applies && q.risk.model !== 'NONE') s.details.push({ label: 'FloFi limit (half of the liquidation limit)', value: lendingPercent(q.risk.limitBps) });
       }
       fee('Estimated network fee', q.estimatedFeeLamports, 9, 'SOL', undefined, 'ADDITIONAL');
-      fee('Maximum network fee', q.maximumNetworkCostLamports, 9, 'SOL', 'Fee ceiling, not an additional charge.', 'CEILING');
+      // The Review's ceiling covers the network fee and the one-time account rent together.
+      fee('Maximum network fee and account rent', q.maximumNetworkCostLamports, 9, 'SOL', 'Ceiling for the fee and any one-time account rent, not an additional charge.', 'CEILING');
       if (BigInt(q.accountCreationLamports) > 0n) fee('Account deposits', q.accountCreationLamports, 9, 'SOL', 'One-time account rent, separate from network fees.', 'ADDITIONAL');
       if (q.operation === 'borrow') warn('attention', 'Borrowing creates variable-rate debt and changes your collateral risk.');
       if (q.risk.applies) warn('info', 'FloFi keeps debt at or below half of the protocol’s liquidation limit; the protocol re-checks its own limits on chain.');

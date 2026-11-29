@@ -7,7 +7,8 @@
  */
 import { COPILOT_FEE_TIERS } from '../domain/copilot-intent';
 import { COPILOT_POOLS } from '../domain/copilot-authoring';
-import { AUTHORING_CAPABILITIES, bridgeOffers, universalNames, catalogCapabilityNetworks, copilotCapabilityNetworks, lendingAmountScopeText, lendingOffers } from '../domain/authoring-capabilities';
+import { AUTHORING_CAPABILITIES, bridgeOffers, universalNames, catalogCapabilityNetworks, copilotCapabilityNetworks, lendingAmountScopeText, lendingOffers,
+  solanaLendingOffers } from '../domain/authoring-capabilities';
 import { declaredNetworkSymbols } from '../domain/asset-catalogs';
 import { COPILOT_NETWORK_IDS, networkIdentity, networkOfCopilot, type NetworkIdentity } from '../domain/network-registry';
 import { ROUTER_NETWORK_OPTIONS } from '../domain/router-authoring';
@@ -47,6 +48,24 @@ export const copilotNetworkRule = (scope: NetworkScope = networkScope()): string
 /** The transfer networks, for the UNSUPPORTED rule. */
 export const copilotTransferScope = (scope: NetworkScope = networkScope()): string => names(scoped(scope, 'transfer'));
 
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend and Jupiter Lend on Solana, one market list per protocol (registry ids and labels), with the
+ * protocol vocabulary of the intent (KAMINO_LEND / JUPITER_LEND only when the user named it; "Jupiter" alone is the swap aggregator).
+ */
+function solanaLendingLine(scope: NetworkScope): string[] {
+  const offers = (['supply', 'borrow', 'repay', 'withdraw'] as const).flatMap(action => solanaLendingOffers(action).filter(offer => inScope(scope)(offer.network))
+    .map(offer => ({ ...offer, action })));
+  if (!offers.length) return [];
+  const protocols = [...new Set(offers.map(offer => offer.providerLabel))].map(label => {
+    const markets = [...new Map(offers.filter(offer => offer.providerLabel === label).map(offer => [offer.marketId, offer])).values()]
+      .map(offer => `${offer.label} [${[...new Set(offers.filter(o => o.marketId === offer.marketId).map(o => o.action.toUpperCase()))].join('/')}]`);
+    return `${label}: ${markets.join(', ')}`;
+  });
+  return [`- SOLANA LENDING: SUPPLY, BORROW, REPAY, WITHDRAW on Solana (network SOLANA, real funds) with protocol KAMINO_LEND (Kamino Lend) or JUPITER_LEND (Jupiter Lend), ` +
+    `only when the user named that protocol (null otherwise: FloFi asks or compares, never picks): ${protocols.join('; ')}. A Jupiter Lend Earn deposit is never ` +
+    'collateral; a Jupiter Lend Borrow vault takes SOL collateral and lends its own debt asset. "Repay all" / "withdraw all" (or half) of a position are read by ' +
+    'FloFi from the verified position; leave amount null for them. beneficiary is always null on Solana (the signing wallet owns the position).'];
+}
 /** "What Flofi supports": one line per action, every network and route from the capability truth. */
 export function copilotSupportsSection(scope: NetworkScope = networkScope()): string {
   const catalog = catalogCapabilityNetworks().filter(inScope(scope)), plain = (action: StrategyAction) => scoped(scope, action).filter(network => !network.catalog);
@@ -78,6 +97,7 @@ export function copilotSupportsSection(scope: NetworkScope = networkScope()): st
       'Recipient: an explicit 0x address for an EVM destination; for a Solana destination use the exact case-sensitive base58 public key if stated; null otherwise.',
     `- SUPPLY, BORROW, REPAY, WITHDRAW on Aave V3 (asset = one listed reserve of that network's market, by its symbol): ${[...lending].map(([network, assets]) => `${network.name}: ${assets.join(', ')}`).join('; ')}; nothing else. ` +
       `Native ETH is not a reserve (WETH is). Availability (frozen, paused, caps, liquidity, collateral, health factor) is checked on chain at Simulate. ${lendingAmountScopeText('EN')}`,
+    ...solanaLendingLine(scope),
     `- LIQUIDITY: ${[...pools, catalogPools].join('; ')}.`,
     // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: managing the owner's existing positions, from the runtime registries (catalog Uniswap v3 deployments, the Orca pool).
     `- POSITION (the user's existing liquidity positions, read and selected by FloFi from the connected wallets): list or inspect them, collect fees and owed tokens, ` +

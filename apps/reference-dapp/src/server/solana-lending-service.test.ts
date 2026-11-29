@@ -472,6 +472,108 @@ describe('Solana lending operator pause and observation journal growth', () => {
   }, 120_000);
 });
 
+describe('Solana lending coordinator: RPC unavailability, absence proof and invalidation (BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 fixes)', () => {
+  /** A Kamino Lend service over an RPC the test can break per method (`fail`: a non-coded transport error; `answer`: a substituted answer). */
+  async function broken(options: MockedKaminoOptions = {}) {
+    const chain = createMockedKaminoChain(options), wallet = createMockedSolanaWallet();
+    chain.fundWallet(wallet.owner, 5n * SOL);
+    const fail = new Set<string>(), answer = new Map<string, (params: readonly unknown[]) => unknown>(), calls: [string, unknown][] = [];
+    const rpc = async (method: string, params: readonly unknown[]) => {
+      calls.push([method, params[0]]);
+      if (fail.has(method)) throw new TypeError('fetch failed');
+      const substitute = answer.get(method);
+      return substitute ? substitute(params) : chain.rpc(method, params);
+    };
+    const service = createSolanaLendingService({ profile: KAMINO_LEND_MAINNET, rpc, journalDir: await mkdtemp(join(tmpdir(), 'flofi-kamino-broken-')), provenance: 'MOCKED',
+      executionEnabled: true, now: () => NOW });
+    return { chain, wallet, owner: wallet.owner, service, fail, answer, calls };
+  }
+
+  it('an RPC that cannot answer the cluster check is unavailability, never a wrong cluster; a different genesis still is', async () => {
+    const s = await broken(), w = kaminoWorkflow('supply', 'kamino-main-sol', '1');
+    const record = await reviewed(s, w);
+    s.fail.add('getGenesisHash');
+    await expect(s.service.begin(record.id, s.owner, w)).rejects.toThrow('KAMINO_LEND_RPC_UNAVAILABLE');
+    expect((await s.service.load(record.id)).attempt).toBeNull();
+    s.fail.delete('getGenesisHash'); s.answer.set('getGenesisHash', () => 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG');
+    await expect(s.service.begin(record.id, s.owner, w)).rejects.toThrow('KAMINO_LEND_WRONG_CLUSTER');
+    expect(s.chain.state.sent).toHaveLength(0);
+  });
+
+  it('submit: an RPC failure after the signed bytes verified is KAMINO_LEND_RPC_UNAVAILABLE (cancelled, nothing sent, no wallet "change"); changed bytes stay TRANSACTION_CHANGED', async () => {
+    for (const method of ['getGenesisHash', 'getBlockHeight']) {
+      const s = await broken(), w = kaminoWorkflow('supply', 'kamino-main-sol', '1');
+      const record = await reviewed(s, w), begin = await s.service.begin(record.id, s.owner, w);
+      s.fail.add(method);
+      const refused = await s.service.submit(record.id, s.wallet.sign(begin.unsignedTransaction));
+      expect(refused, method).toMatchObject({ attempt: { state: 'CANCELLED', signature: null }, notSubmitted: true, authorization: null, error: 'KAMINO_LEND_RPC_UNAVAILABLE',
+        submissionError: 'KAMINO_LEND_RPC_UNAVAILABLE', walletDiagnostic: { code: 'KAMINO_LEND_RPC_UNAVAILABLE' } });
+      expect(refused.walletDiagnostic?.change, method).toBeUndefined();
+      expect(s.calls.some(([m]) => m === 'sendTransaction'), method).toBe(false);
+      expect(s.chain.state.sent, method).toHaveLength(0);
+    }
+    // A coded RPC refusal after verification is unavailability too (never a claim about the wallet's bytes).
+    const coded = await broken(), w = kaminoWorkflow('supply', 'kamino-main-sol', '1');
+    const record = await reviewed(coded, w), begin = await coded.service.begin(record.id, coded.owner, w);
+    coded.answer.set('getBlockHeight', () => { throw new Error('SOLANA_RPC_RATE_LIMITED'); });
+    expect(await coded.service.submit(record.id, coded.wallet.sign(begin.unsignedTransaction))).toMatchObject({ attempt: { state: 'CANCELLED' }, error: 'KAMINO_LEND_RPC_UNAVAILABLE' });
+    // Bytes that fail verification are still described as a wallet change, whatever the RPC does.
+    const changed = await broken();
+    const a = await reviewed(changed, w), beginA = await changed.service.begin(a.id, changed.owner, w);
+    changed.chain.advance(1);
+    const other = await reviewed(changed, w);
+    changed.fail.add('getGenesisHash');
+    expect(await changed.service.submit(a.id, changed.wallet.sign(other.review.unsignedTransaction))).toMatchObject({ attempt: { state: 'CANCELLED' },
+      error: 'KAMINO_LEND_TRANSACTION_CHANGED', walletDiagnostic: { change: expect.any(Object) } });
+    expect(beginA.record.attempt?.state).toBe('PREPARED');
+    expect(changed.chain.state.sent).toHaveLength(0);
+  });
+
+  it('NOT_EXECUTED only on the absence proof at the status answer\'s own context slot: never from a separately read block height, never while that block is unavailable', async () => {
+    const s = await broken({ send: 'DROPPED' }), w = kaminoWorkflow('supply', 'kamino-main-sol', '1');
+    const run = await execute(s, w);
+    expect(run.observed).toMatchObject({ verdict: 'PENDING', attempt: { state: 'PENDING' }, error: 'KAMINO_LEND_TRANSACTION_NOT_OBSERVED' });
+    // Another (further-ahead) node answering getBlockHeight past validity proves nothing: the context-slot block is still within validity.
+    s.answer.set('getBlockHeight', () => run.record.review.lastValidBlockHeight + 1_000);
+    s.calls.length = 0;
+    expect(await s.service.observe(run.record.id)).toMatchObject({ verdict: 'PENDING', attempt: { state: 'PENDING' }, error: 'KAMINO_LEND_TRANSACTION_NOT_OBSERVED' });
+    expect(s.calls.filter(([m]) => m === 'getBlockHeight')).toEqual([]);
+    s.answer.delete('getBlockHeight');
+    // Past validity, but the finalized block at the status answer's context slot is not available: still confirming, observe again.
+    s.chain.advance(200);
+    s.answer.set('getBlock', () => null);
+    expect(await s.service.observe(run.record.id)).toMatchObject({ verdict: 'PENDING', attempt: { state: 'PENDING' }, error: 'KAMINO_LEND_ABSENCE_PROOF_UNAVAILABLE' });
+    s.answer.delete('getBlock');
+    s.calls.length = 0;
+    expect(await s.service.observe(run.record.id)).toMatchObject({ verdict: 'NOT_EXECUTED', attempt: { state: 'EXPIRED' }, error: 'KAMINO_LEND_TRANSACTION_EXPIRED_NOT_EXECUTED' });
+    // The proof is the block at the status answer's own context slot (finalized), not a block height read on its own.
+    expect(s.calls.map(([m]) => m)).toContain('getBlock');
+    expect(s.calls.filter(([m]) => m === 'getBlockHeight')).toEqual([]);
+    expect(s.chain.state.sent).toHaveLength(1);
+  });
+
+  it('a semantic edit invalidates only while nothing can have been sent: never a submitted, observed or settled run', async () => {
+    const s = await kamino(), w = kaminoWorkflow('supply', 'kamino-main-sol', '1');
+    // No attempt yet, and a PREPARED attempt (the wallet was asked, no bytes reached FloFi): the authorization is withdrawn.
+    const open = await reviewed(s, w);
+    expect(await s.service.invalidate(open.id)).toMatchObject({ authorization: null, error: 'KAMINO_LEND_SEMANTIC_EDIT_REQUIRES_REVIEW' });
+    s.chain.advance(1);
+    const prepared = await reviewed(s, w);
+    await s.service.begin(prepared.id, s.owner, w);
+    expect(await s.service.invalidate(prepared.id)).toMatchObject({ authorization: null, error: 'KAMINO_LEND_SEMANTIC_EDIT_REQUIRES_REVIEW', attempt: { state: 'PREPARED' } });
+    // A reconciled run keeps its verdict, authorization and (absent) error untouched.
+    s.chain.advance(1);
+    const done = await execute(s, w);
+    expect(done.observed.verdict).toBe('RECONCILED');
+    expect(await s.service.invalidate(done.record.id)).toEqual(done.observed);
+    // A submitted run that is still pending keeps being observed as it is.
+    const lost = await kamino({ send: 'DROPPED' }), pending = await execute(lost, w);
+    expect(pending.observed).toMatchObject({ verdict: 'PENDING', attempt: { state: 'PENDING' } });
+    expect(await lost.service.invalidate(pending.record.id)).toEqual(await lost.service.load(pending.record.id));
+    expect((await lost.service.load(pending.record.id)).error).toBe('KAMINO_LEND_TRANSACTION_NOT_OBSERVED');
+  });
+});
+
 describe('Solana lending discovery transport', () => {
   it('reads markets and positions on the separate read transport only, sharing one chain read between concurrent identical requests', async () => {
     const chain = createMockedKaminoChain(), owner = createMockedSolanaWallet().owner;

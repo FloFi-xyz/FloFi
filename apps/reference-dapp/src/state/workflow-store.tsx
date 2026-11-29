@@ -12,6 +12,8 @@ import { chainReducer, checkChainAccess, initialChainState, type ChainState } fr
 import { generateMockedChain, generationEligibility, type Eligibility } from '../domain/mock-artifacts';
 import type { Command, LiquidityPositionPoolInput } from '../domain/commands';
 import { liquidityPositionChoiceValid, type LiquidityPositionChoice } from '../domain/liquidity-positions';
+import { lendingPositionCommandInput } from '../domain/solana-lending-positions';
+import type { SolanaLendingInput } from '../domain/solana-lending-authoring';
 import type { Direction } from '../domain/swap-authoring';
 import type { UniswapLiquidityInput } from '../domain/uniswap-liquidity-authoring';
 import type {SemanticWorkflow} from '@defi-workflow-engine/workflow-contracts';
@@ -118,6 +120,12 @@ type Store = { restorationEpoch: number; state: EditorState; dispatch: Dispatch<
    * Simulate. Preparation only: nothing is simulated, reviewed or signed; the owner still reviews and signs in their wallet.
    */
   stageLiquidityPosition(choice: LiquidityPositionChoice, pool: LiquidityPositionPoolInput): ChatCommit;
+  /**
+   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Dashboard's Kamino Lend / Jupiter Lend position actions — the owner's choice for one position
+   * (protocol, that position's market, amount, explicit position) committed as the same ADD_CRYPTO_ACTION a Solana lending card commits (same
+   * reducer, guards and undoable history). Preparation only: nothing is simulated, reviewed or signed.
+   */
+  stageLendingPosition(choice: SolanaLendingInput): ChatCommit;
   review: ReviewResult | null; reviewError: string | null;
   /**
    * BUILD-FLOFI-CHAT-E2E-FIX-002: a workflow of several independent owner-wallet actions runs as an ordered sequence of one-action steps
@@ -597,6 +605,12 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     if (!liquidityPositionChoiceValid(choice)) return { ok: false, error: 'LIQUIDITY_POSITION_CHOICE_INVALID' };
     return commitCommand({ type: 'MANAGE_LIQUIDITY_POSITION', choice, pool, source: 'CANVAS', baseRevision: editorRef.current.workflow.revision });
   }, [commitCommand]);
+  const stageLendingPosition = useCallback((choice: SolanaLendingInput): ChatCommit => {
+    let input: ReturnType<typeof lendingPositionCommandInput>;
+    try { input = lendingPositionCommandInput(choice); }
+    catch (cause) { return { ok: false, error: cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : 'SOLANA_LENDING_POSITION_CHOICE_INVALID' }; }
+    return commitCommand({ type: 'ADD_CRYPTO_ACTION', input, source: 'CANVAS', baseRevision: editorRef.current.workflow.revision });
+  }, [commitCommand]);
   const clearStagedPosition = useCallback(() => setStagedPosition(null), [setStagedPosition]);
   const undoChatCommit = useCallback((commit: { readonly before: Workflow; readonly expected: Workflow }) => {
     const latest = historyRef.current, previous = latest.past.at(-1);
@@ -785,7 +799,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     batchSetup, batchDrafts, startBatchSetup, editBatchDraft, discardBatchDraft, applyBatchDraft,
     recipientInputs: history.recipientInputs, editCanvasRecipient,
     canRedo: history.future.length > 0, undo, redo, moveCanvasNodes, addCanvasCommand, duplicateCanvasNodes, readCanvasViewport, rememberCanvasViewport, forgetCanvasViewport,
-    pending, propose, applyProposal, dismissProposal: () => setPending(null), commitChatCommand, undoChatCommit, stagedPosition, clearStagedPosition, stageLiquidityPosition, ...reviewState, runtimeWorkflow, sequence: sequenceView, sequenceRestore, completeSequenceStep, recordExecutedAction, executedActions, executedNodeIds,
+    pending, propose, applyProposal, dismissProposal: () => setPending(null), commitChatCommand, undoChatCommit, stagedPosition, clearStagedPosition, stageLiquidityPosition, stageLendingPosition, ...reviewState, runtimeWorkflow, sequence: sequenceView, sequenceRestore, completeSequenceStep, recordExecutedAction, executedActions, executedNodeIds,
     chain, eligibility, generateArtifacts, refreshArtifacts, accessCheck }}>
     <BaseObservationProvider>{children}</BaseObservationProvider>
   </Context.Provider>;

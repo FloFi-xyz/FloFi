@@ -94,6 +94,13 @@ export const MCP_INSTRUCTIONS = `FloFi's official production website is ${FLOFI_
   'person did not state. Native ETH swaps and bridges like any other asset. For an Aave supply goal without a beneficiary, plan_strategy returns the ' +
   'person\'s own linked wallets as options: ask which one Aave credits instead of asking them to type an address, and never choose for them. Never ' +
   'put a linked wallet into a recipient, beneficiary or simulationSubject the person did not choose. ' +
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana lending through the same strategy contract (no new tool).
+  'Solana lending (supply, borrow, repay, withdraw with network "solana") goes through Kamino Lend (protocol "kamino") or Jupiter Lend (protocol "jupiter-lend"): ' +
+  'the protocol is the person\'s explicit choice, never picked by you (ask, or offer a read-only comparison); the signing Solana wallet owns the position (no ' +
+  'beneficiary); name `market` when the protocol has several markets for the asset (Jupiter Lend SOL: Earn, or the Borrow vaults SOL/USDC and SOL/USDT). ' +
+  '"Repay all" is mode FULL with amount = the most the wallet spends; "withdraw all" is mode FULL with amount = the expected amount; FloFi reports whether ' +
+  'any debt is left only after the transaction lands ("Repaid in full" only when a position read shows no debt). Never call a lending market safe or its ' +
+  'rates guaranteed. ' +
   'Quote only the public nonsecret approvalUrl returned by that successful request_user_approval result, verbatim; never construct or rewrite it. ' +
   'Private approval capabilities and wallet links in tool-result _meta belong only to the approved FloFi UI; never quote them in chat. ' +
   'If a real tool call is unavailable or fails, disclose that and provide no approval CTA. Use actual simulation/status tool results for quotes and status. ' +

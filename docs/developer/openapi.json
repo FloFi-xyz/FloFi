@@ -2752,228 +2752,742 @@
                 }
               },
               {
-                "additionalProperties": false,
-                "type": "object",
-                "required": [
-                  "action",
-                  "network",
-                  "asset",
-                  "amount",
-                  "beneficiary"
-                ],
-                "properties": {
-                  "version": {
-                    "description": "Strategy contract version. Omit or 1.",
-                    "const": 1,
-                    "type": "number"
-                  },
-                  "action": {
-                    "const": "supply",
-                    "type": "string"
-                  },
-                  "network": {
-                    "description": "Aave V3 network (real funds): every listed reserve of the Aave V3 Core market on base, arbitrum-one and ethereum (asset by its reserve symbol; availability checked on chain at Simulate).",
-                    "anyOf": [
-                      {
-                        "const": "base",
+                "description": "A lending action: Aave V3 on an EVM network (with its beneficiary), or Kamino Lend / Jupiter Lend on solana (with the chosen protocol).",
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "action",
+                      "network",
+                      "asset",
+                      "amount",
+                      "beneficiary"
+                    ],
+                    "properties": {
+                      "version": {
+                        "description": "Strategy contract version. Omit or 1.",
+                        "const": 1,
+                        "type": "number"
+                      },
+                      "action": {
+                        "const": "supply",
                         "type": "string"
                       },
-                      {
-                        "const": "arbitrum-one",
+                      "network": {
+                        "description": "Aave V3 network (real funds): every listed reserve of the Aave V3 Core market on base, arbitrum-one and ethereum (asset by its reserve symbol; availability checked on chain at Simulate).",
+                        "anyOf": [
+                          {
+                            "const": "base",
+                            "type": "string"
+                          },
+                          {
+                            "const": "arbitrum-one",
+                            "type": "string"
+                          },
+                          {
+                            "const": "ethereum",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "asset": {
+                        "pattern": "^(?!0[xX][0-9a-fA-F])[^\\x00-\\x1f\\x7f]{1,160}$",
+                        "maxLength": 160,
+                        "description": "A symbol or whole name of the selected network's validated official catalog, matched case-insensitively; unknown, ambiguous and foreign-chain references are refused. Never a contract address.",
                         "type": "string"
                       },
-                      {
-                        "const": "ethereum",
+                      "amount": {
+                        "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
+                        "maxLength": 48,
+                        "description": "Amount as a decimal string.",
+                        "type": "string"
+                      },
+                      "beneficiary": {
+                        "pattern": "^0x[0-9a-fA-F]{40}$",
+                        "minLength": 42,
+                        "maxLength": 42,
+                        "description": "Account credited with the supplied position.",
                         "type": "string"
                       }
-                    ]
+                    }
                   },
-                  "asset": {
-                    "pattern": "^(?!0[xX][0-9a-fA-F])[^\\x00-\\x1f\\x7f]{1,160}$",
-                    "maxLength": 160,
-                    "description": "A symbol or whole name of the selected network's validated official catalog, matched case-insensitively; unknown, ambiguous and foreign-chain references are refused. Never a contract address.",
-                    "type": "string"
-                  },
-                  "amount": {
-                    "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
-                    "maxLength": 48,
-                    "description": "Amount as a decimal string.",
-                    "type": "string"
-                  },
-                  "beneficiary": {
-                    "pattern": "^0x[0-9a-fA-F]{40}$",
-                    "minLength": 42,
-                    "maxLength": 42,
-                    "description": "Account credited with the supplied position.",
-                    "type": "string"
+                  {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "action",
+                      "network",
+                      "protocol",
+                      "asset",
+                      "amount"
+                    ],
+                    "properties": {
+                      "version": {
+                        "description": "Strategy contract version. Omit or 1.",
+                        "const": 1,
+                        "type": "number"
+                      },
+                      "action": {
+                        "const": "supply",
+                        "type": "string"
+                      },
+                      "network": {
+                        "description": "Solana mainnet-beta (real funds): Kamino Lend or Jupiter Lend. Ethereum, Base and Arbitrum One lend through Aave V3 (no protocol field).",
+                        "const": "solana",
+                        "type": "string"
+                      },
+                      "protocol": {
+                        "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask (a read-only rate comparison may help them choose).",
+                        "anyOf": [
+                          {
+                            "const": "kamino",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "asset": {
+                        "description": "The supplied asset (SOL, USDC or USDT; SOL is lent as wrapped SOL from and back to the wallet's native balance).",
+                        "anyOf": [
+                          {
+                            "const": "SOL",
+                            "type": "string"
+                          },
+                          {
+                            "const": "USDC",
+                            "type": "string"
+                          },
+                          {
+                            "const": "USDT",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "market": {
+                        "description": "The registry market. Omit when the protocol has exactly one market for this asset and action; required otherwise (Jupiter Lend SOL: jupiter-lend-earn-sol, or the Borrow vault jupiter-lend-vault-1 SOL/USDC or jupiter-lend-vault-2 SOL/USDT). An ambiguous request is refused, never resolved to a market.",
+                        "anyOf": [
+                          {
+                            "const": "kamino-main-sol",
+                            "type": "string"
+                          },
+                          {
+                            "const": "kamino-main-usdc",
+                            "type": "string"
+                          },
+                          {
+                            "const": "kamino-main-usdt",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend-earn-sol",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend-earn-usdc",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend-earn-usdt",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend-vault-1",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend-vault-2",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "amount": {
+                        "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
+                        "maxLength": 48,
+                        "description": "Amount as a decimal string.",
+                        "type": "string"
+                      },
+                      "position": {
+                        "description": "Which of the signing wallet's positions; omit for its single position in this market. There is no beneficiary: the wallet that signs owns the position.",
+                        "anyOf": [
+                          {
+                            "description": "The signing wallet's single position in this market, bound at Review (default).",
+                            "const": "DEFAULT",
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$",
+                            "minLength": 32,
+                            "maxLength": 44,
+                            "description": "An existing position of the signing wallet: a Kamino Lend obligation or a Jupiter Lend vault position (Earn has none).",
+                            "type": "string"
+                          }
+                        ]
+                      }
+                    }
                   }
-                }
+                ]
               },
               {
-                "additionalProperties": false,
-                "type": "object",
-                "required": [
-                  "action",
-                  "network",
-                  "asset",
-                  "amount",
-                  "beneficiary"
-                ],
-                "properties": {
-                  "version": {
-                    "description": "Strategy contract version. Omit or 1.",
-                    "const": 1,
-                    "type": "number"
-                  },
-                  "action": {
-                    "const": "borrow",
-                    "type": "string"
-                  },
-                  "network": {
-                    "description": "Aave V3 network (real funds): every listed reserve of the Aave V3 Core market on base, arbitrum-one and ethereum (asset by its reserve symbol; availability checked on chain at Simulate).",
-                    "anyOf": [
-                      {
-                        "const": "base",
+                "description": "A lending action: Aave V3 on an EVM network (with its beneficiary), or Kamino Lend / Jupiter Lend on solana (with the chosen protocol).",
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "action",
+                      "network",
+                      "asset",
+                      "amount",
+                      "beneficiary"
+                    ],
+                    "properties": {
+                      "version": {
+                        "description": "Strategy contract version. Omit or 1.",
+                        "const": 1,
+                        "type": "number"
+                      },
+                      "action": {
+                        "const": "borrow",
                         "type": "string"
                       },
-                      {
-                        "const": "arbitrum-one",
+                      "network": {
+                        "description": "Aave V3 network (real funds): every listed reserve of the Aave V3 Core market on base, arbitrum-one and ethereum (asset by its reserve symbol; availability checked on chain at Simulate).",
+                        "anyOf": [
+                          {
+                            "const": "base",
+                            "type": "string"
+                          },
+                          {
+                            "const": "arbitrum-one",
+                            "type": "string"
+                          },
+                          {
+                            "const": "ethereum",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "asset": {
+                        "pattern": "^(?!0[xX][0-9a-fA-F])[^\\x00-\\x1f\\x7f]{1,160}$",
+                        "maxLength": 160,
+                        "description": "A symbol or whole name of the selected network's validated official catalog, matched case-insensitively; unknown, ambiguous and foreign-chain references are refused. Never a contract address.",
                         "type": "string"
                       },
-                      {
-                        "const": "ethereum",
+                      "amount": {
+                        "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
+                        "maxLength": 48,
+                        "description": "Amount as a decimal string.",
+                        "type": "string"
+                      },
+                      "beneficiary": {
+                        "pattern": "^0x[0-9a-fA-F]{40}$",
+                        "minLength": 42,
+                        "maxLength": 42,
+                        "description": "Account whose debt the borrow creates (onBehalfOf).",
                         "type": "string"
                       }
-                    ]
+                    }
                   },
-                  "asset": {
-                    "pattern": "^(?!0[xX][0-9a-fA-F])[^\\x00-\\x1f\\x7f]{1,160}$",
-                    "maxLength": 160,
-                    "description": "A symbol or whole name of the selected network's validated official catalog, matched case-insensitively; unknown, ambiguous and foreign-chain references are refused. Never a contract address.",
-                    "type": "string"
-                  },
-                  "amount": {
-                    "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
-                    "maxLength": 48,
-                    "description": "Amount as a decimal string.",
-                    "type": "string"
-                  },
-                  "beneficiary": {
-                    "pattern": "^0x[0-9a-fA-F]{40}$",
-                    "minLength": 42,
-                    "maxLength": 42,
-                    "description": "Account whose debt the borrow creates (onBehalfOf).",
-                    "type": "string"
+                  {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "action",
+                      "network",
+                      "protocol",
+                      "asset",
+                      "amount"
+                    ],
+                    "properties": {
+                      "version": {
+                        "description": "Strategy contract version. Omit or 1.",
+                        "const": 1,
+                        "type": "number"
+                      },
+                      "action": {
+                        "const": "borrow",
+                        "type": "string"
+                      },
+                      "network": {
+                        "description": "Solana mainnet-beta (real funds): Kamino Lend or Jupiter Lend. Ethereum, Base and Arbitrum One lend through Aave V3 (no protocol field).",
+                        "const": "solana",
+                        "type": "string"
+                      },
+                      "protocol": {
+                        "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask (a read-only rate comparison may help them choose).",
+                        "anyOf": [
+                          {
+                            "const": "kamino",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "asset": {
+                        "description": "The borrowed asset (SOL, USDC or USDT; a Jupiter Lend vault borrows USDC or USDT).",
+                        "anyOf": [
+                          {
+                            "const": "SOL",
+                            "type": "string"
+                          },
+                          {
+                            "const": "USDC",
+                            "type": "string"
+                          },
+                          {
+                            "const": "USDT",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "market": {
+                        "description": "The registry market. Omit when the protocol has exactly one market for this asset and action; required otherwise (Jupiter Lend SOL: jupiter-lend-earn-sol, or the Borrow vault jupiter-lend-vault-1 SOL/USDC or jupiter-lend-vault-2 SOL/USDT). An ambiguous request is refused, never resolved to a market.",
+                        "anyOf": [
+                          {
+                            "const": "kamino-main-sol",
+                            "type": "string"
+                          },
+                          {
+                            "const": "kamino-main-usdc",
+                            "type": "string"
+                          },
+                          {
+                            "const": "kamino-main-usdt",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend-earn-sol",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend-earn-usdc",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend-earn-usdt",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend-vault-1",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend-vault-2",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "amount": {
+                        "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
+                        "maxLength": 48,
+                        "description": "Amount as a decimal string.",
+                        "type": "string"
+                      },
+                      "position": {
+                        "description": "Which of the signing wallet's positions; omit for its single position in this market. There is no beneficiary: the wallet that signs owns the position.",
+                        "anyOf": [
+                          {
+                            "description": "The signing wallet's single position in this market, bound at Review (default).",
+                            "const": "DEFAULT",
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$",
+                            "minLength": 32,
+                            "maxLength": 44,
+                            "description": "An existing position of the signing wallet: a Kamino Lend obligation or a Jupiter Lend vault position (Earn has none).",
+                            "type": "string"
+                          }
+                        ]
+                      }
+                    }
                   }
-                }
+                ]
               },
               {
-                "additionalProperties": false,
-                "type": "object",
-                "required": [
-                  "action",
-                  "network",
-                  "asset",
-                  "amount",
-                  "beneficiary"
-                ],
-                "properties": {
-                  "version": {
-                    "description": "Strategy contract version. Omit or 1.",
-                    "const": 1,
-                    "type": "number"
-                  },
-                  "action": {
-                    "const": "repay",
-                    "type": "string"
-                  },
-                  "network": {
-                    "description": "Aave V3 network (real funds): every listed reserve of the Aave V3 Core market on base, arbitrum-one and ethereum (asset by its reserve symbol; availability checked on chain at Simulate).",
-                    "anyOf": [
-                      {
-                        "const": "base",
+                "description": "A lending action: Aave V3 on an EVM network (with its beneficiary), or Kamino Lend / Jupiter Lend on solana (with the chosen protocol).",
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "action",
+                      "network",
+                      "asset",
+                      "amount",
+                      "beneficiary"
+                    ],
+                    "properties": {
+                      "version": {
+                        "description": "Strategy contract version. Omit or 1.",
+                        "const": 1,
+                        "type": "number"
+                      },
+                      "action": {
+                        "const": "repay",
                         "type": "string"
                       },
-                      {
-                        "const": "arbitrum-one",
+                      "network": {
+                        "description": "Aave V3 network (real funds): every listed reserve of the Aave V3 Core market on base, arbitrum-one and ethereum (asset by its reserve symbol; availability checked on chain at Simulate).",
+                        "anyOf": [
+                          {
+                            "const": "base",
+                            "type": "string"
+                          },
+                          {
+                            "const": "arbitrum-one",
+                            "type": "string"
+                          },
+                          {
+                            "const": "ethereum",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "asset": {
+                        "pattern": "^(?!0[xX][0-9a-fA-F])[^\\x00-\\x1f\\x7f]{1,160}$",
+                        "maxLength": 160,
+                        "description": "A symbol or whole name of the selected network's validated official catalog, matched case-insensitively; unknown, ambiguous and foreign-chain references are refused. Never a contract address.",
                         "type": "string"
                       },
-                      {
-                        "const": "ethereum",
+                      "amount": {
+                        "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
+                        "maxLength": 48,
+                        "description": "Amount as a decimal string.",
+                        "type": "string"
+                      },
+                      "beneficiary": {
+                        "pattern": "^0x[0-9a-fA-F]{40}$",
+                        "minLength": 42,
+                        "maxLength": 42,
+                        "description": "Account whose debt is repaid (onBehalfOf).",
                         "type": "string"
                       }
-                    ]
+                    }
                   },
-                  "asset": {
-                    "pattern": "^(?!0[xX][0-9a-fA-F])[^\\x00-\\x1f\\x7f]{1,160}$",
-                    "maxLength": 160,
-                    "description": "A symbol or whole name of the selected network's validated official catalog, matched case-insensitively; unknown, ambiguous and foreign-chain references are refused. Never a contract address.",
-                    "type": "string"
-                  },
-                  "amount": {
-                    "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
-                    "maxLength": 48,
-                    "description": "Amount as a decimal string.",
-                    "type": "string"
-                  },
-                  "beneficiary": {
-                    "pattern": "^0x[0-9a-fA-F]{40}$",
-                    "minLength": 42,
-                    "maxLength": 42,
-                    "description": "Account whose debt is repaid (onBehalfOf).",
-                    "type": "string"
+                  {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "action",
+                      "network",
+                      "protocol",
+                      "asset",
+                      "amount"
+                    ],
+                    "properties": {
+                      "version": {
+                        "description": "Strategy contract version. Omit or 1.",
+                        "const": 1,
+                        "type": "number"
+                      },
+                      "action": {
+                        "const": "repay",
+                        "type": "string"
+                      },
+                      "network": {
+                        "description": "Solana mainnet-beta (real funds): Kamino Lend or Jupiter Lend. Ethereum, Base and Arbitrum One lend through Aave V3 (no protocol field).",
+                        "const": "solana",
+                        "type": "string"
+                      },
+                      "protocol": {
+                        "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask (a read-only rate comparison may help them choose).",
+                        "anyOf": [
+                          {
+                            "const": "kamino",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "asset": {
+                        "description": "The borrowed asset (SOL, USDC or USDT; a Jupiter Lend vault borrows USDC or USDT).",
+                        "anyOf": [
+                          {
+                            "const": "SOL",
+                            "type": "string"
+                          },
+                          {
+                            "const": "USDC",
+                            "type": "string"
+                          },
+                          {
+                            "const": "USDT",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "market": {
+                        "description": "The registry market. Omit when the protocol has exactly one market for this asset and action; required otherwise (Jupiter Lend SOL: jupiter-lend-earn-sol, or the Borrow vault jupiter-lend-vault-1 SOL/USDC or jupiter-lend-vault-2 SOL/USDT). An ambiguous request is refused, never resolved to a market.",
+                        "anyOf": [
+                          {
+                            "const": "kamino-main-sol",
+                            "type": "string"
+                          },
+                          {
+                            "const": "kamino-main-usdc",
+                            "type": "string"
+                          },
+                          {
+                            "const": "kamino-main-usdt",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend-earn-sol",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend-earn-usdc",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend-earn-usdt",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend-vault-1",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend-vault-2",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "amount": {
+                        "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
+                        "maxLength": 48,
+                        "description": "Amount as a decimal string. With mode FULL: the most the wallet spends (the protocol repays the whole debt, never more than this).",
+                        "type": "string"
+                      },
+                      "position": {
+                        "description": "Which of the signing wallet's positions; omit for its single position in this market. There is no beneficiary: the wallet that signs owns the position.",
+                        "anyOf": [
+                          {
+                            "description": "The signing wallet's single position in this market, bound at Review (default).",
+                            "const": "DEFAULT",
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$",
+                            "minLength": 32,
+                            "maxLength": 44,
+                            "description": "An existing position of the signing wallet: a Kamino Lend obligation or a Jupiter Lend vault position (Earn has none).",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "mode": {
+                        "description": "EXACT (default): repay exactly amount. FULL: repay the whole debt, spending at most amount; any debt still left is reported after it lands.",
+                        "anyOf": [
+                          {
+                            "const": "EXACT",
+                            "type": "string"
+                          },
+                          {
+                            "const": "FULL",
+                            "type": "string"
+                          }
+                        ]
+                      }
+                    }
                   }
-                }
+                ]
               },
               {
-                "additionalProperties": false,
-                "type": "object",
-                "required": [
-                  "action",
-                  "network",
-                  "asset",
-                  "amount"
-                ],
-                "properties": {
-                  "version": {
-                    "description": "Strategy contract version. Omit or 1.",
-                    "const": 1,
-                    "type": "number"
-                  },
-                  "action": {
-                    "const": "withdraw",
-                    "type": "string"
-                  },
-                  "network": {
-                    "description": "Aave V3 network (real funds).",
-                    "anyOf": [
-                      {
-                        "const": "base",
+                "description": "A lending action: Aave V3 on an EVM network (with its beneficiary), or Kamino Lend / Jupiter Lend on solana (with the chosen protocol).",
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "action",
+                      "network",
+                      "asset",
+                      "amount"
+                    ],
+                    "properties": {
+                      "version": {
+                        "description": "Strategy contract version. Omit or 1.",
+                        "const": 1,
+                        "type": "number"
+                      },
+                      "action": {
+                        "const": "withdraw",
                         "type": "string"
                       },
-                      {
-                        "const": "arbitrum-one",
+                      "network": {
+                        "description": "Aave V3 network (real funds).",
+                        "anyOf": [
+                          {
+                            "const": "base",
+                            "type": "string"
+                          },
+                          {
+                            "const": "arbitrum-one",
+                            "type": "string"
+                          },
+                          {
+                            "const": "ethereum",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "asset": {
+                        "pattern": "^(?!0[xX][0-9a-fA-F])[^\\x00-\\x1f\\x7f]{1,160}$",
+                        "maxLength": 160,
+                        "description": "A symbol or whole name of the selected network's validated official catalog, matched case-insensitively; unknown, ambiguous and foreign-chain references are refused. Never a contract address.",
                         "type": "string"
                       },
-                      {
-                        "const": "ethereum",
+                      "amount": {
+                        "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
+                        "maxLength": 48,
+                        "description": "Amount as a decimal string. The recipient is always the wallet that signs.",
                         "type": "string"
                       }
-                    ]
+                    }
                   },
-                  "asset": {
-                    "pattern": "^(?!0[xX][0-9a-fA-F])[^\\x00-\\x1f\\x7f]{1,160}$",
-                    "maxLength": 160,
-                    "description": "A symbol or whole name of the selected network's validated official catalog, matched case-insensitively; unknown, ambiguous and foreign-chain references are refused. Never a contract address.",
-                    "type": "string"
-                  },
-                  "amount": {
-                    "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
-                    "maxLength": 48,
-                    "description": "Amount as a decimal string. The recipient is always the wallet that signs.",
-                    "type": "string"
+                  {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "action",
+                      "network",
+                      "protocol",
+                      "asset",
+                      "amount"
+                    ],
+                    "properties": {
+                      "version": {
+                        "description": "Strategy contract version. Omit or 1.",
+                        "const": 1,
+                        "type": "number"
+                      },
+                      "action": {
+                        "const": "withdraw",
+                        "type": "string"
+                      },
+                      "network": {
+                        "description": "Solana mainnet-beta (real funds): Kamino Lend or Jupiter Lend. Ethereum, Base and Arbitrum One lend through Aave V3 (no protocol field).",
+                        "const": "solana",
+                        "type": "string"
+                      },
+                      "protocol": {
+                        "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask (a read-only rate comparison may help them choose).",
+                        "anyOf": [
+                          {
+                            "const": "kamino",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "asset": {
+                        "description": "The supplied asset (SOL, USDC or USDT; SOL is lent as wrapped SOL from and back to the wallet's native balance).",
+                        "anyOf": [
+                          {
+                            "const": "SOL",
+                            "type": "string"
+                          },
+                          {
+                            "const": "USDC",
+                            "type": "string"
+                          },
+                          {
+                            "const": "USDT",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "market": {
+                        "description": "The registry market. Omit when the protocol has exactly one market for this asset and action; required otherwise (Jupiter Lend SOL: jupiter-lend-earn-sol, or the Borrow vault jupiter-lend-vault-1 SOL/USDC or jupiter-lend-vault-2 SOL/USDT). An ambiguous request is refused, never resolved to a market.",
+                        "anyOf": [
+                          {
+                            "const": "kamino-main-sol",
+                            "type": "string"
+                          },
+                          {
+                            "const": "kamino-main-usdc",
+                            "type": "string"
+                          },
+                          {
+                            "const": "kamino-main-usdt",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend-earn-sol",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend-earn-usdc",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend-earn-usdt",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend-vault-1",
+                            "type": "string"
+                          },
+                          {
+                            "const": "jupiter-lend-vault-2",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "amount": {
+                        "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
+                        "maxLength": 48,
+                        "description": "Amount as a decimal string. With mode FULL: the amount expected (the protocol withdraws the whole position; only when it has no debt).",
+                        "type": "string"
+                      },
+                      "position": {
+                        "description": "Which of the signing wallet's positions; omit for its single position in this market. There is no beneficiary: the wallet that signs owns the position.",
+                        "anyOf": [
+                          {
+                            "description": "The signing wallet's single position in this market, bound at Review (default).",
+                            "const": "DEFAULT",
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$",
+                            "minLength": 32,
+                            "maxLength": 44,
+                            "description": "An existing position of the signing wallet: a Kamino Lend obligation or a Jupiter Lend vault position (Earn has none).",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "mode": {
+                        "description": "EXACT (default): withdraw exactly amount. FULL: withdraw the whole position (amount is the expected amount).",
+                        "anyOf": [
+                          {
+                            "const": "EXACT",
+                            "type": "string"
+                          },
+                          {
+                            "const": "FULL",
+                            "type": "string"
+                          }
+                        ]
+                      }
+                    }
                   }
-                }
+                ]
               },
               {
                 "additionalProperties": false,
@@ -3702,228 +4216,742 @@
                           }
                         },
                         {
-                          "additionalProperties": false,
-                          "type": "object",
-                          "required": [
-                            "action",
-                            "network",
-                            "asset",
-                            "amount",
-                            "beneficiary"
-                          ],
-                          "properties": {
-                            "version": {
-                              "description": "Strategy contract version. Omit or 1.",
-                              "const": 1,
-                              "type": "number"
-                            },
-                            "action": {
-                              "const": "supply",
-                              "type": "string"
-                            },
-                            "network": {
-                              "description": "Aave V3 network (real funds): every listed reserve of the Aave V3 Core market on base, arbitrum-one and ethereum (asset by its reserve symbol; availability checked on chain at Simulate).",
-                              "anyOf": [
-                                {
-                                  "const": "base",
+                          "description": "A lending action: Aave V3 on an EVM network (with its beneficiary), or Kamino Lend / Jupiter Lend on solana (with the chosen protocol).",
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "type": "object",
+                              "required": [
+                                "action",
+                                "network",
+                                "asset",
+                                "amount",
+                                "beneficiary"
+                              ],
+                              "properties": {
+                                "version": {
+                                  "description": "Strategy contract version. Omit or 1.",
+                                  "const": 1,
+                                  "type": "number"
+                                },
+                                "action": {
+                                  "const": "supply",
                                   "type": "string"
                                 },
-                                {
-                                  "const": "arbitrum-one",
+                                "network": {
+                                  "description": "Aave V3 network (real funds): every listed reserve of the Aave V3 Core market on base, arbitrum-one and ethereum (asset by its reserve symbol; availability checked on chain at Simulate).",
+                                  "anyOf": [
+                                    {
+                                      "const": "base",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "arbitrum-one",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "ethereum",
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "asset": {
+                                  "pattern": "^(?!0[xX][0-9a-fA-F])[^\\x00-\\x1f\\x7f]{1,160}$",
+                                  "maxLength": 160,
+                                  "description": "A symbol or whole name of the selected network's validated official catalog, matched case-insensitively; unknown, ambiguous and foreign-chain references are refused. Never a contract address.",
                                   "type": "string"
                                 },
-                                {
-                                  "const": "ethereum",
+                                "amount": {
+                                  "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
+                                  "maxLength": 48,
+                                  "description": "Amount as a decimal string.",
+                                  "type": "string"
+                                },
+                                "beneficiary": {
+                                  "pattern": "^0x[0-9a-fA-F]{40}$",
+                                  "minLength": 42,
+                                  "maxLength": 42,
+                                  "description": "Account credited with the supplied position.",
                                   "type": "string"
                                 }
-                              ]
+                              }
                             },
-                            "asset": {
-                              "pattern": "^(?!0[xX][0-9a-fA-F])[^\\x00-\\x1f\\x7f]{1,160}$",
-                              "maxLength": 160,
-                              "description": "A symbol or whole name of the selected network's validated official catalog, matched case-insensitively; unknown, ambiguous and foreign-chain references are refused. Never a contract address.",
-                              "type": "string"
-                            },
-                            "amount": {
-                              "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
-                              "maxLength": 48,
-                              "description": "Amount as a decimal string.",
-                              "type": "string"
-                            },
-                            "beneficiary": {
-                              "pattern": "^0x[0-9a-fA-F]{40}$",
-                              "minLength": 42,
-                              "maxLength": 42,
-                              "description": "Account credited with the supplied position.",
-                              "type": "string"
+                            {
+                              "additionalProperties": false,
+                              "type": "object",
+                              "required": [
+                                "action",
+                                "network",
+                                "protocol",
+                                "asset",
+                                "amount"
+                              ],
+                              "properties": {
+                                "version": {
+                                  "description": "Strategy contract version. Omit or 1.",
+                                  "const": 1,
+                                  "type": "number"
+                                },
+                                "action": {
+                                  "const": "supply",
+                                  "type": "string"
+                                },
+                                "network": {
+                                  "description": "Solana mainnet-beta (real funds): Kamino Lend or Jupiter Lend. Ethereum, Base and Arbitrum One lend through Aave V3 (no protocol field).",
+                                  "const": "solana",
+                                  "type": "string"
+                                },
+                                "protocol": {
+                                  "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask (a read-only rate comparison may help them choose).",
+                                  "anyOf": [
+                                    {
+                                      "const": "kamino",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend",
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "asset": {
+                                  "description": "The supplied asset (SOL, USDC or USDT; SOL is lent as wrapped SOL from and back to the wallet's native balance).",
+                                  "anyOf": [
+                                    {
+                                      "const": "SOL",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "USDC",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "USDT",
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "market": {
+                                  "description": "The registry market. Omit when the protocol has exactly one market for this asset and action; required otherwise (Jupiter Lend SOL: jupiter-lend-earn-sol, or the Borrow vault jupiter-lend-vault-1 SOL/USDC or jupiter-lend-vault-2 SOL/USDT). An ambiguous request is refused, never resolved to a market.",
+                                  "anyOf": [
+                                    {
+                                      "const": "kamino-main-sol",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "kamino-main-usdc",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "kamino-main-usdt",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend-earn-sol",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend-earn-usdc",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend-earn-usdt",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend-vault-1",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend-vault-2",
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "amount": {
+                                  "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
+                                  "maxLength": 48,
+                                  "description": "Amount as a decimal string.",
+                                  "type": "string"
+                                },
+                                "position": {
+                                  "description": "Which of the signing wallet's positions; omit for its single position in this market. There is no beneficiary: the wallet that signs owns the position.",
+                                  "anyOf": [
+                                    {
+                                      "description": "The signing wallet's single position in this market, bound at Review (default).",
+                                      "const": "DEFAULT",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$",
+                                      "minLength": 32,
+                                      "maxLength": 44,
+                                      "description": "An existing position of the signing wallet: a Kamino Lend obligation or a Jupiter Lend vault position (Earn has none).",
+                                      "type": "string"
+                                    }
+                                  ]
+                                }
+                              }
                             }
-                          }
+                          ]
                         },
                         {
-                          "additionalProperties": false,
-                          "type": "object",
-                          "required": [
-                            "action",
-                            "network",
-                            "asset",
-                            "amount",
-                            "beneficiary"
-                          ],
-                          "properties": {
-                            "version": {
-                              "description": "Strategy contract version. Omit or 1.",
-                              "const": 1,
-                              "type": "number"
-                            },
-                            "action": {
-                              "const": "borrow",
-                              "type": "string"
-                            },
-                            "network": {
-                              "description": "Aave V3 network (real funds): every listed reserve of the Aave V3 Core market on base, arbitrum-one and ethereum (asset by its reserve symbol; availability checked on chain at Simulate).",
-                              "anyOf": [
-                                {
-                                  "const": "base",
+                          "description": "A lending action: Aave V3 on an EVM network (with its beneficiary), or Kamino Lend / Jupiter Lend on solana (with the chosen protocol).",
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "type": "object",
+                              "required": [
+                                "action",
+                                "network",
+                                "asset",
+                                "amount",
+                                "beneficiary"
+                              ],
+                              "properties": {
+                                "version": {
+                                  "description": "Strategy contract version. Omit or 1.",
+                                  "const": 1,
+                                  "type": "number"
+                                },
+                                "action": {
+                                  "const": "borrow",
                                   "type": "string"
                                 },
-                                {
-                                  "const": "arbitrum-one",
+                                "network": {
+                                  "description": "Aave V3 network (real funds): every listed reserve of the Aave V3 Core market on base, arbitrum-one and ethereum (asset by its reserve symbol; availability checked on chain at Simulate).",
+                                  "anyOf": [
+                                    {
+                                      "const": "base",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "arbitrum-one",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "ethereum",
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "asset": {
+                                  "pattern": "^(?!0[xX][0-9a-fA-F])[^\\x00-\\x1f\\x7f]{1,160}$",
+                                  "maxLength": 160,
+                                  "description": "A symbol or whole name of the selected network's validated official catalog, matched case-insensitively; unknown, ambiguous and foreign-chain references are refused. Never a contract address.",
                                   "type": "string"
                                 },
-                                {
-                                  "const": "ethereum",
+                                "amount": {
+                                  "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
+                                  "maxLength": 48,
+                                  "description": "Amount as a decimal string.",
+                                  "type": "string"
+                                },
+                                "beneficiary": {
+                                  "pattern": "^0x[0-9a-fA-F]{40}$",
+                                  "minLength": 42,
+                                  "maxLength": 42,
+                                  "description": "Account whose debt the borrow creates (onBehalfOf).",
                                   "type": "string"
                                 }
-                              ]
+                              }
                             },
-                            "asset": {
-                              "pattern": "^(?!0[xX][0-9a-fA-F])[^\\x00-\\x1f\\x7f]{1,160}$",
-                              "maxLength": 160,
-                              "description": "A symbol or whole name of the selected network's validated official catalog, matched case-insensitively; unknown, ambiguous and foreign-chain references are refused. Never a contract address.",
-                              "type": "string"
-                            },
-                            "amount": {
-                              "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
-                              "maxLength": 48,
-                              "description": "Amount as a decimal string.",
-                              "type": "string"
-                            },
-                            "beneficiary": {
-                              "pattern": "^0x[0-9a-fA-F]{40}$",
-                              "minLength": 42,
-                              "maxLength": 42,
-                              "description": "Account whose debt the borrow creates (onBehalfOf).",
-                              "type": "string"
+                            {
+                              "additionalProperties": false,
+                              "type": "object",
+                              "required": [
+                                "action",
+                                "network",
+                                "protocol",
+                                "asset",
+                                "amount"
+                              ],
+                              "properties": {
+                                "version": {
+                                  "description": "Strategy contract version. Omit or 1.",
+                                  "const": 1,
+                                  "type": "number"
+                                },
+                                "action": {
+                                  "const": "borrow",
+                                  "type": "string"
+                                },
+                                "network": {
+                                  "description": "Solana mainnet-beta (real funds): Kamino Lend or Jupiter Lend. Ethereum, Base and Arbitrum One lend through Aave V3 (no protocol field).",
+                                  "const": "solana",
+                                  "type": "string"
+                                },
+                                "protocol": {
+                                  "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask (a read-only rate comparison may help them choose).",
+                                  "anyOf": [
+                                    {
+                                      "const": "kamino",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend",
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "asset": {
+                                  "description": "The borrowed asset (SOL, USDC or USDT; a Jupiter Lend vault borrows USDC or USDT).",
+                                  "anyOf": [
+                                    {
+                                      "const": "SOL",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "USDC",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "USDT",
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "market": {
+                                  "description": "The registry market. Omit when the protocol has exactly one market for this asset and action; required otherwise (Jupiter Lend SOL: jupiter-lend-earn-sol, or the Borrow vault jupiter-lend-vault-1 SOL/USDC or jupiter-lend-vault-2 SOL/USDT). An ambiguous request is refused, never resolved to a market.",
+                                  "anyOf": [
+                                    {
+                                      "const": "kamino-main-sol",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "kamino-main-usdc",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "kamino-main-usdt",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend-earn-sol",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend-earn-usdc",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend-earn-usdt",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend-vault-1",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend-vault-2",
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "amount": {
+                                  "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
+                                  "maxLength": 48,
+                                  "description": "Amount as a decimal string.",
+                                  "type": "string"
+                                },
+                                "position": {
+                                  "description": "Which of the signing wallet's positions; omit for its single position in this market. There is no beneficiary: the wallet that signs owns the position.",
+                                  "anyOf": [
+                                    {
+                                      "description": "The signing wallet's single position in this market, bound at Review (default).",
+                                      "const": "DEFAULT",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$",
+                                      "minLength": 32,
+                                      "maxLength": 44,
+                                      "description": "An existing position of the signing wallet: a Kamino Lend obligation or a Jupiter Lend vault position (Earn has none).",
+                                      "type": "string"
+                                    }
+                                  ]
+                                }
+                              }
                             }
-                          }
+                          ]
                         },
                         {
-                          "additionalProperties": false,
-                          "type": "object",
-                          "required": [
-                            "action",
-                            "network",
-                            "asset",
-                            "amount",
-                            "beneficiary"
-                          ],
-                          "properties": {
-                            "version": {
-                              "description": "Strategy contract version. Omit or 1.",
-                              "const": 1,
-                              "type": "number"
-                            },
-                            "action": {
-                              "const": "repay",
-                              "type": "string"
-                            },
-                            "network": {
-                              "description": "Aave V3 network (real funds): every listed reserve of the Aave V3 Core market on base, arbitrum-one and ethereum (asset by its reserve symbol; availability checked on chain at Simulate).",
-                              "anyOf": [
-                                {
-                                  "const": "base",
+                          "description": "A lending action: Aave V3 on an EVM network (with its beneficiary), or Kamino Lend / Jupiter Lend on solana (with the chosen protocol).",
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "type": "object",
+                              "required": [
+                                "action",
+                                "network",
+                                "asset",
+                                "amount",
+                                "beneficiary"
+                              ],
+                              "properties": {
+                                "version": {
+                                  "description": "Strategy contract version. Omit or 1.",
+                                  "const": 1,
+                                  "type": "number"
+                                },
+                                "action": {
+                                  "const": "repay",
                                   "type": "string"
                                 },
-                                {
-                                  "const": "arbitrum-one",
+                                "network": {
+                                  "description": "Aave V3 network (real funds): every listed reserve of the Aave V3 Core market on base, arbitrum-one and ethereum (asset by its reserve symbol; availability checked on chain at Simulate).",
+                                  "anyOf": [
+                                    {
+                                      "const": "base",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "arbitrum-one",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "ethereum",
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "asset": {
+                                  "pattern": "^(?!0[xX][0-9a-fA-F])[^\\x00-\\x1f\\x7f]{1,160}$",
+                                  "maxLength": 160,
+                                  "description": "A symbol or whole name of the selected network's validated official catalog, matched case-insensitively; unknown, ambiguous and foreign-chain references are refused. Never a contract address.",
                                   "type": "string"
                                 },
-                                {
-                                  "const": "ethereum",
+                                "amount": {
+                                  "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
+                                  "maxLength": 48,
+                                  "description": "Amount as a decimal string.",
+                                  "type": "string"
+                                },
+                                "beneficiary": {
+                                  "pattern": "^0x[0-9a-fA-F]{40}$",
+                                  "minLength": 42,
+                                  "maxLength": 42,
+                                  "description": "Account whose debt is repaid (onBehalfOf).",
                                   "type": "string"
                                 }
-                              ]
+                              }
                             },
-                            "asset": {
-                              "pattern": "^(?!0[xX][0-9a-fA-F])[^\\x00-\\x1f\\x7f]{1,160}$",
-                              "maxLength": 160,
-                              "description": "A symbol or whole name of the selected network's validated official catalog, matched case-insensitively; unknown, ambiguous and foreign-chain references are refused. Never a contract address.",
-                              "type": "string"
-                            },
-                            "amount": {
-                              "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
-                              "maxLength": 48,
-                              "description": "Amount as a decimal string.",
-                              "type": "string"
-                            },
-                            "beneficiary": {
-                              "pattern": "^0x[0-9a-fA-F]{40}$",
-                              "minLength": 42,
-                              "maxLength": 42,
-                              "description": "Account whose debt is repaid (onBehalfOf).",
-                              "type": "string"
+                            {
+                              "additionalProperties": false,
+                              "type": "object",
+                              "required": [
+                                "action",
+                                "network",
+                                "protocol",
+                                "asset",
+                                "amount"
+                              ],
+                              "properties": {
+                                "version": {
+                                  "description": "Strategy contract version. Omit or 1.",
+                                  "const": 1,
+                                  "type": "number"
+                                },
+                                "action": {
+                                  "const": "repay",
+                                  "type": "string"
+                                },
+                                "network": {
+                                  "description": "Solana mainnet-beta (real funds): Kamino Lend or Jupiter Lend. Ethereum, Base and Arbitrum One lend through Aave V3 (no protocol field).",
+                                  "const": "solana",
+                                  "type": "string"
+                                },
+                                "protocol": {
+                                  "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask (a read-only rate comparison may help them choose).",
+                                  "anyOf": [
+                                    {
+                                      "const": "kamino",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend",
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "asset": {
+                                  "description": "The borrowed asset (SOL, USDC or USDT; a Jupiter Lend vault borrows USDC or USDT).",
+                                  "anyOf": [
+                                    {
+                                      "const": "SOL",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "USDC",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "USDT",
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "market": {
+                                  "description": "The registry market. Omit when the protocol has exactly one market for this asset and action; required otherwise (Jupiter Lend SOL: jupiter-lend-earn-sol, or the Borrow vault jupiter-lend-vault-1 SOL/USDC or jupiter-lend-vault-2 SOL/USDT). An ambiguous request is refused, never resolved to a market.",
+                                  "anyOf": [
+                                    {
+                                      "const": "kamino-main-sol",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "kamino-main-usdc",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "kamino-main-usdt",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend-earn-sol",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend-earn-usdc",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend-earn-usdt",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend-vault-1",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend-vault-2",
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "amount": {
+                                  "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
+                                  "maxLength": 48,
+                                  "description": "Amount as a decimal string. With mode FULL: the most the wallet spends (the protocol repays the whole debt, never more than this).",
+                                  "type": "string"
+                                },
+                                "position": {
+                                  "description": "Which of the signing wallet's positions; omit for its single position in this market. There is no beneficiary: the wallet that signs owns the position.",
+                                  "anyOf": [
+                                    {
+                                      "description": "The signing wallet's single position in this market, bound at Review (default).",
+                                      "const": "DEFAULT",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$",
+                                      "minLength": 32,
+                                      "maxLength": 44,
+                                      "description": "An existing position of the signing wallet: a Kamino Lend obligation or a Jupiter Lend vault position (Earn has none).",
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "mode": {
+                                  "description": "EXACT (default): repay exactly amount. FULL: repay the whole debt, spending at most amount; any debt still left is reported after it lands.",
+                                  "anyOf": [
+                                    {
+                                      "const": "EXACT",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "FULL",
+                                      "type": "string"
+                                    }
+                                  ]
+                                }
+                              }
                             }
-                          }
+                          ]
                         },
                         {
-                          "additionalProperties": false,
-                          "type": "object",
-                          "required": [
-                            "action",
-                            "network",
-                            "asset",
-                            "amount"
-                          ],
-                          "properties": {
-                            "version": {
-                              "description": "Strategy contract version. Omit or 1.",
-                              "const": 1,
-                              "type": "number"
-                            },
-                            "action": {
-                              "const": "withdraw",
-                              "type": "string"
-                            },
-                            "network": {
-                              "description": "Aave V3 network (real funds).",
-                              "anyOf": [
-                                {
-                                  "const": "base",
+                          "description": "A lending action: Aave V3 on an EVM network (with its beneficiary), or Kamino Lend / Jupiter Lend on solana (with the chosen protocol).",
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "type": "object",
+                              "required": [
+                                "action",
+                                "network",
+                                "asset",
+                                "amount"
+                              ],
+                              "properties": {
+                                "version": {
+                                  "description": "Strategy contract version. Omit or 1.",
+                                  "const": 1,
+                                  "type": "number"
+                                },
+                                "action": {
+                                  "const": "withdraw",
                                   "type": "string"
                                 },
-                                {
-                                  "const": "arbitrum-one",
+                                "network": {
+                                  "description": "Aave V3 network (real funds).",
+                                  "anyOf": [
+                                    {
+                                      "const": "base",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "arbitrum-one",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "ethereum",
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "asset": {
+                                  "pattern": "^(?!0[xX][0-9a-fA-F])[^\\x00-\\x1f\\x7f]{1,160}$",
+                                  "maxLength": 160,
+                                  "description": "A symbol or whole name of the selected network's validated official catalog, matched case-insensitively; unknown, ambiguous and foreign-chain references are refused. Never a contract address.",
                                   "type": "string"
                                 },
-                                {
-                                  "const": "ethereum",
+                                "amount": {
+                                  "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
+                                  "maxLength": 48,
+                                  "description": "Amount as a decimal string. The recipient is always the wallet that signs.",
                                   "type": "string"
                                 }
-                              ]
+                              }
                             },
-                            "asset": {
-                              "pattern": "^(?!0[xX][0-9a-fA-F])[^\\x00-\\x1f\\x7f]{1,160}$",
-                              "maxLength": 160,
-                              "description": "A symbol or whole name of the selected network's validated official catalog, matched case-insensitively; unknown, ambiguous and foreign-chain references are refused. Never a contract address.",
-                              "type": "string"
-                            },
-                            "amount": {
-                              "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
-                              "maxLength": 48,
-                              "description": "Amount as a decimal string. The recipient is always the wallet that signs.",
-                              "type": "string"
+                            {
+                              "additionalProperties": false,
+                              "type": "object",
+                              "required": [
+                                "action",
+                                "network",
+                                "protocol",
+                                "asset",
+                                "amount"
+                              ],
+                              "properties": {
+                                "version": {
+                                  "description": "Strategy contract version. Omit or 1.",
+                                  "const": 1,
+                                  "type": "number"
+                                },
+                                "action": {
+                                  "const": "withdraw",
+                                  "type": "string"
+                                },
+                                "network": {
+                                  "description": "Solana mainnet-beta (real funds): Kamino Lend or Jupiter Lend. Ethereum, Base and Arbitrum One lend through Aave V3 (no protocol field).",
+                                  "const": "solana",
+                                  "type": "string"
+                                },
+                                "protocol": {
+                                  "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask (a read-only rate comparison may help them choose).",
+                                  "anyOf": [
+                                    {
+                                      "const": "kamino",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend",
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "asset": {
+                                  "description": "The supplied asset (SOL, USDC or USDT; SOL is lent as wrapped SOL from and back to the wallet's native balance).",
+                                  "anyOf": [
+                                    {
+                                      "const": "SOL",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "USDC",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "USDT",
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "market": {
+                                  "description": "The registry market. Omit when the protocol has exactly one market for this asset and action; required otherwise (Jupiter Lend SOL: jupiter-lend-earn-sol, or the Borrow vault jupiter-lend-vault-1 SOL/USDC or jupiter-lend-vault-2 SOL/USDT). An ambiguous request is refused, never resolved to a market.",
+                                  "anyOf": [
+                                    {
+                                      "const": "kamino-main-sol",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "kamino-main-usdc",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "kamino-main-usdt",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend-earn-sol",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend-earn-usdc",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend-earn-usdt",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend-vault-1",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "jupiter-lend-vault-2",
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "amount": {
+                                  "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
+                                  "maxLength": 48,
+                                  "description": "Amount as a decimal string. With mode FULL: the amount expected (the protocol withdraws the whole position; only when it has no debt).",
+                                  "type": "string"
+                                },
+                                "position": {
+                                  "description": "Which of the signing wallet's positions; omit for its single position in this market. There is no beneficiary: the wallet that signs owns the position.",
+                                  "anyOf": [
+                                    {
+                                      "description": "The signing wallet's single position in this market, bound at Review (default).",
+                                      "const": "DEFAULT",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$",
+                                      "minLength": 32,
+                                      "maxLength": 44,
+                                      "description": "An existing position of the signing wallet: a Kamino Lend obligation or a Jupiter Lend vault position (Earn has none).",
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "mode": {
+                                  "description": "EXACT (default): withdraw exactly amount. FULL: withdraw the whole position (amount is the expected amount).",
+                                  "anyOf": [
+                                    {
+                                      "const": "EXACT",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "FULL",
+                                      "type": "string"
+                                    }
+                                  ]
+                                }
+                              }
                             }
-                          }
+                          ]
                         },
                         {
                           "additionalProperties": false,

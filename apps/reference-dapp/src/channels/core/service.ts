@@ -24,7 +24,7 @@ import { nativeSigningEligible, PlatformRefusal, previewPlan, simulatePreview, s
 import { channelRequester, conversationScope, createChannelApproval, endChannelApproval, inSigningFlow, revokeChannelApproval, channelApprovalProgress, type ChannelPlatform } from './approval.ts';
 import { nativeStartLinks } from './native-start.ts';
 import type { ChannelCoreConfig, ChannelLanguage } from './config.ts';
-import { decideTurn, parseState, type ChannelInterpreter, type ChannelState, type TurnContent, type TurnDecision, type TurnInterpreter } from './conversation.ts';
+import { decideTurn, parseState, type ChannelInterpreter, type ChannelLendingReads, type ChannelState, type TurnContent, type TurnDecision, type TurnInterpreter } from './conversation.ts';
 import { learningCopy } from '../../domain/copilot-learning-copy.ts';
 import type { ChannelLearning, ChannelLearningPrincipal, ChannelLearningSession } from './learning.ts';
 import { channelLearningCopy } from './learning-copy.ts';
@@ -81,7 +81,13 @@ export type ChannelContext = { readonly core: ChannelCoreConfig; readonly store:
    * handoff after Flight revocation. `null`/absent = open rollout (no channel Flight gate).
    */
   readonly authorizePrivate?: ChannelPrivateAuthorizer | null;
-  /** Awaited content-free server metrics, attached by the authenticated entry point. */ readonly metrics?: (record: TurnMetrics) => Promise<void> };
+  /** Awaited content-free server metrics, attached by the authenticated entry point. */ readonly metrics?: (record: TurnMetrics) => Promise<void>;
+  /**
+   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: read-only Kamino Lend / Jupiter Lend reads (the shared server reads), wired by the entry point for Telegram:
+   * `owner` resolves the Solana wallet linked to the conversation (binding proof only), `read` performs the read FloFi asks for. None = not offered.
+   */
+  readonly lending?: ChannelLendingPort | null };
+export type ChannelLendingPort = { readonly owner: (conversationId: string, now: Date) => Promise<string | null>; readonly read: ChannelLendingReads['read'] };
 export const LEASE_SECONDS = 300;
 export const LIMITS = Object.freeze({ inbound: [20, 600] as const, model: [30, 3_600] as const, modelDaily: [100, 86_400] as const, preview: [10, 3_600] as const });
 const MAX_EVENT_ATTEMPTS = 3;
@@ -254,8 +260,11 @@ export function createChannelService(ctx: ChannelContext) {
     // Closed beta: resolve Flight access before the model/catalog path. Public commands (HELP/STOP/link/STATUS/CANCEL) stay available.
     const privateAccess = ctx.authorizePrivate ? await ctx.authorizePrivate(conversationId, now) : { ok: true as const };
     const interpretForTurn = privateAccess.ok ? interpret : null;
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: lending reads only for a private turn the deployment admits (as the model and the catalogs).
+    const lendingPort = privateAccess.ok ? ctx.lending ?? null : null;
+    const lending = lendingPort ? { owner: () => lendingPort.owner(conversationId, now), read: lendingPort.read } : null;
     let decision = await decideTurn({ content: payload.content, state, optedOut: !active, interpret: interpretForTurn, support: core.supportContact, privacy: core.privacyUrl,
-      catalogs: privateAccess.ok ? ctx.catalogs ?? null : null, surface: ctx.adapter.channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM',
+      catalogs: privateAccess.ok ? ctx.catalogs ?? null : null, surface: ctx.adapter.channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM', ...lending ? { lending } : {},
       ...session && privateAccess.ok && session.learning.memory !== 'UNAVAILABLE' ? { learning: session.learning } : {} });
     if (session && privateAccess.ok) decision = await learn(decision, principal!, session, conversationId);
     // BUILD-FLOFI-INTELLIGENCE-001: the turn's content-free record, under the Copilot's own telemetry switch.

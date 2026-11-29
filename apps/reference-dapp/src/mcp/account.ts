@@ -14,6 +14,7 @@
  */
 import { canonicalRunLifecycle } from '../domain/canonical-execution-status.ts';
 import type { PositionScan } from '../domain/defi-positions.ts';
+import type { LendingPositionAmount, LendingPositionView } from '../domain/solana-lending-positions.ts';
 import { shortAddress, type WalletPortfolio } from '../domain/wallet-portfolio.ts';
 import { conversationState, executionState } from '../platform/conversation-state.ts';
 import { principalOwners, principalScopes, type McpPrincipal, type McpWalletOwner } from './config.ts';
@@ -140,15 +141,39 @@ function wad(value: string): string | null {
   const raw = BigInt(value), whole = raw / 10n ** 18n, fraction = (raw % 10n ** 18n) / 10n ** 14n;
   return `${whole}.${fraction.toString().padStart(4, '0')}`;
 }
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: one Kamino Lend obligation, Jupiter Lend Borrow vault position or Jupiter Lend Earn deposit as the Dashboard
+ * models it (`domain/solana-lending-positions.ts`), reduced to public facts: market, supplied and borrowed amounts with the protocol's own USD values,
+ * base APR and Earn rewards apart, what can be withdrawn now, the protocol's own limits and risk ratio (never an Aave health factor) and freshness.
+ * A value FloFi could not read stays null ("unavailable", never zero). No position address, identifier or prepared operation (a Repay all ceiling).
+ */
+const lendingKey = (view: LendingPositionView) => `${view.ref.chain}:${view.ref.protocol}:${view.ref.kind}:${view.ref.positionId}`;
+function lendingFacts(view: LendingPositionView) {
+  const amount = (entry: LendingPositionAmount, supplied: boolean) => ({ symbol: entry.symbol, tokenAddress: entry.mint, decimals: entry.decimals, units: entry.units,
+    valueUsd: entry.valueUsd, [supplied ? 'supplyAprBps' : 'borrowAprBps']: entry.aprBps, ...supplied ? { rewardsAprBps: entry.rewardsAprBps, withdrawableUnits: entry.withdrawableUnits } : {} });
+  return { protocol: view.ref.protocol, kind: view.ref.kind, marketId: view.marketId, market: view.label, supplied: view.supplied.map(entry => amount(entry, true)),
+    borrowed: view.borrowed.map(entry => amount(entry, false)), collateralValue: view.collateralValue, debtValue: view.debtValue, borrowCapacity: view.borrowCapacity,
+    risk: view.risk, healthFactor: 'NOT_APPLICABLE' as const, manageable: view.manageable, readOnly: view.readOnly, slot: view.slot, ratesObservedAt: view.ratesObservedAt,
+    ratesSlot: view.ratesSlot };
+}
 export function positionsView(scans: readonly PositionScan[]) {
-  return scans.map(scan => ({ protocol: scan.protocol, network: scan.network, status: scan.status, observedAt: scan.observedAt, provenance: scan.provenance,
-    ...scan.risk ? { risk: { healthFactor: wad(scan.risk.healthFactor), healthFactorWad: scan.risk.healthFactor, liquidationThresholdBps: scan.risk.liquidationThresholdBps } } : {},
-    count: scan.positions.length,
-    // An explicit allowlist of public facts: what the position holds and its range state; never prepared operations or position internals.
-    positions: scan.positions.slice(0, 20).map(p => ({ type: p.type, ...p.collateralEnabled != null ? { collateralEnabled: p.collateralEnabled } : {},
-      assets: p.assets.map(a => ({ symbol: a.symbol, tokenAddress: a.address, decimals: a.decimals, units: a.units, valueUsd: a.valuation?.usd ?? null })),
-      ...p.liquidity ? { liquidity: { feeTier: p.liquidity.feeTier, rangeState: p.liquidity.rangeState, status: p.liquidity.status, lowerPrice: p.liquidity.lowerPrice,
-        upperPrice: p.liquidity.upperPrice, currentPrice: p.liquidity.currentPrice, priceUnit: `${p.liquidity.price.quote}/${p.liquidity.price.base}` } } : {} })) }));
+  return scans.map(scan => {
+    // A lending position's SUPPLIED and VARIABLE_DEBT rows carry the same view: listed once per position, and each row names its index.
+    const lending: LendingPositionView[] = [], keys: string[] = [];
+    for (const p of scan.positions) if (p.lending && !keys.includes(lendingKey(p.lending))) { keys.push(lendingKey(p.lending)); lending.push(p.lending); }
+    return { protocol: scan.protocol, network: scan.network, status: scan.status, observedAt: scan.observedAt, provenance: scan.provenance,
+      ...scan.risk ? { risk: { healthFactor: wad(scan.risk.healthFactor), healthFactorWad: scan.risk.healthFactor, liquidationThresholdBps: scan.risk.liquidationThresholdBps } } : {},
+      count: scan.positions.length,
+      // An explicit allowlist of public facts: what the position holds and its range state; never prepared operations or position internals.
+      positions: scan.positions.slice(0, 20).map(p => ({ type: p.type, ...p.collateralEnabled != null ? { collateralEnabled: p.collateralEnabled } : {},
+        assets: p.assets.map(a => ({ symbol: a.symbol, tokenAddress: a.address, decimals: a.decimals, units: a.units, valueUsd: a.valuation?.usd ?? null })),
+        ...p.liquidity ? { liquidity: { feeTier: p.liquidity.feeTier, rangeState: p.liquidity.rangeState, status: p.liquidity.status, lowerPrice: p.liquidity.lowerPrice,
+          upperPrice: p.liquidity.upperPrice, currentPrice: p.liquidity.currentPrice, priceUnit: `${p.liquidity.price.quote}/${p.liquidity.price.base}` } } : {},
+        ...p.lending ? { lendingPosition: keys.indexOf(lendingKey(p.lending)) } : {} })),
+      ...lending.length ? { lending: lending.slice(0, 20).map(lendingFacts) } : {},
+      // What a lending scan could not cover or read (closed codes), never silence.
+      ...scan.notices?.length ? { notices: scan.notices.slice(0, 10).map(notice => ({ code: notice.code })) } : {} };
+  });
 }
 
 /** Recent runs of the linked wallets, newest first, with each run's canonical lifecycle and conversational state. A failed read is INCOMPLETE. */

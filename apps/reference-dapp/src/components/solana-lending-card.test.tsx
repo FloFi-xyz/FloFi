@@ -146,4 +146,47 @@ describe('the Solana lending step settings', () => {
     expect(html).toContain('A Jupiter Lend Earn deposit has no position');
     expect(html).not.toContain('A specific position address');
   });
+  // Cards review follow-up: the first read claims nothing; a drafted card change locks the mode and position controls until it is applied.
+  it('while the first market read is in flight it says it is reading — never "unavailable" — and shows no facts', () => {
+    fixture.read = { markets: null, failed: false, code: null, loading: true, retry: vi.fn() };
+    const id = setStore({ action: 'repay', network: 'Solana', from: 'USDC', protocol: 'kamino-lend', market: 'kamino-main-usdc' }, '3');
+    const html = renderToStaticMarkup(createElement(ActionSettingsContent, { selectedId: id, select: vi.fn() }));
+    expect(html).toContain('Reading the Kamino Lend markets…');
+    expect(html).not.toContain('unavailable right now');
+    expect(html).not.toContain('Borrow APR');
+  });
+  it('a drafted card change (amount or selection) disables the FULL toggle and the position choice until it is applied or cancelled', () => {
+    fixture.read = { markets: null, failed: true, code: null, loading: false, retry: vi.fn() };
+    const id = setStore({ action: 'repay', network: 'Solana', from: 'USDC', protocol: 'kamino-lend', market: 'kamino-main-usdc' }, '3');
+    const store = fixture.store as Record<string, unknown>;
+    const clean = renderToStaticMarkup(createElement(ActionSettingsContent, { selectedId: id, select: vi.fn() }));
+    expect(clean).not.toMatch(/<input type="checkbox"[^>]*disabled/);
+    expect(clean).not.toContain('Apply or cancel the card’s change');
+    fixture.store = { ...store, amountInputs: { [id]: '4' } };
+    const drafted = renderToStaticMarkup(createElement(ActionSettingsContent, { selectedId: id, select: vi.fn() }));
+    expect(drafted).toMatch(/<input type="checkbox"[^>]*disabled=""/);
+    expect(drafted.match(/<input type="radio"[^>]*disabled=""/g)).toHaveLength(2);
+    expect(drafted).toContain('Apply or cancel the card’s change before changing the amount mode or the position.');
+    expect(drafted).toContain('Press Enter to apply the change.');
+  });
+
+  it('the market facts show a negative APR read on chain signed (never "Unavailable") and why a Borrow card does not offer a market', async () => {
+    const { SolanaLendingMarketFacts } = await import('./lending-reserve-status');
+    const { solanaLendingCardCatalog } = await import('../domain/lending-card-catalog');
+    const { solanaLendingMarketOption } = await import('../domain/solana-lending-authoring');
+    const option = solanaLendingMarketOption('kamino-main-usdc', 'borrow')!;
+    const view = { protocol: 'kamino-lend', providerLabel: 'Kamino Lend', product: 'KAMINO_RESERVE', marketId: option.marketId, market: option.market, label: option.label,
+      status: 'ACTIVE', asset: { mint: option.asset.mint, symbol: 'USDC', decimals: 6, amount: '0' }, debt: null, operations: ['supply', 'repay', 'withdraw'], supplyAprBps: -125,
+      borrowAprBps: -40, rewardsAprBps: null, incentives: 'NONE', utilizationBps: 9900, totalSupply: '1', totalBorrow: '1', availableLiquidity: '0', depositCapRemaining: null,
+      borrowCapRemaining: null, maxLtvBps: 8000, liquidationThresholdBps: 8500, liquidationMaxLimitBps: null, borrowFactorPct: 100, liquidationPenaltyBps: 100,
+      collateralEligible: true, price: '1', priceQuote: 'USD', slot: 7, observedAt: '2026-11-29T04:00:00.000Z', provenance: 'MOCKED',
+      notes: ['BORROW_FEE_UNSUPPORTED', 'UTILIZATION_BORROW_BLOCKED'] } as unknown as SolanaLendingMarketView;
+    const entry = solanaLendingCardCatalog('borrow', 'kamino-lend', { markets: [view], failed: false, loading: false }).entries.find(e => e.marketId === 'kamino-main-usdc')!;
+    const shown = renderToStaticMarkup(createElement(SolanaLendingMarketFacts, { entry }));
+    expect(shown).toContain('Borrow APR -0.40% (base rate read on chain, variable).');
+    expect(shown).not.toContain('Borrow APR Unavailable');
+    expect(shown).toContain('the reserve charges a borrow fee that FloFi does not include in its Review.');
+    expect(shown).toContain('its utilization is at the protocol’s borrowing limit.');
+    expect(shown).not.toMatch(/health factor|\bsafe\b|guarantee/i);
+  });
 });

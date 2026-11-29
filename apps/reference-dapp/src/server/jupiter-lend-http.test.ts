@@ -36,6 +36,30 @@ describe('BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 Jupiter Lend API port', () => 
     await expect(answer(() => new Response('<html>'))).rejects.toThrow('JUPITER_LEND_API_RESPONSE_INVALID');
   });
 
+  it('enforces the 1 MiB cap while reading: a larger declared length is refused unread; an undeclared stream stops (cancelled) past the cap', async () => {
+    let pulled = 0, cancelled = 0;
+    const endless = () => new ReadableStream<Uint8Array>({
+      pull(controller) { pulled += 1; controller.enqueue(new Uint8Array(65_536).fill(0x20)); },
+      cancel() { cancelled += 1; } });
+    const declared = vi.fn(async () => new Response(endless(), { headers: { 'content-length': '1048577' } }));
+    vi.stubGlobal('fetch', declared);
+    await expect(createJupiterLendHttp(BASE, undefined)(PATH, BODY)).rejects.toThrow('JUPITER_LEND_API_RESPONSE_TOO_LARGE');
+    expect(declared).toHaveBeenCalledTimes(1);
+    expect(pulled).toBeLessThanOrEqual(1); expect(cancelled).toBe(1);
+    // No length declared (or a smaller lie): the running byte count stops the stream right after the cap; never retried, never read further.
+    pulled = 0; cancelled = 0;
+    for (const headers of [{}, { 'content-length': '10' }]) {
+      const stream = vi.fn(async () => new Response(endless(), { headers }));
+      vi.stubGlobal('fetch', stream);
+      await expect(createJupiterLendHttp(BASE, undefined)(PATH, BODY)).rejects.toThrow('JUPITER_LEND_API_RESPONSE_TOO_LARGE');
+      expect(stream).toHaveBeenCalledTimes(1);
+    }
+    expect(pulled).toBeLessThanOrEqual(2 * (Math.ceil(1_048_576 / 65_536) + 3)); expect(cancelled).toBe(2);
+    // Exactly at the cap is still read.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ pad: 'x'.repeat(1_048_576 - 10) }))));
+    await expect(createJupiterLendHttp(BASE, undefined)(PATH, BODY)).resolves.toMatchObject({ pad: expect.any(String) });
+  });
+
   it('retries once on a short Retry-After and gives up after the second temporary failure', async () => {
     vi.useFakeTimers();
     const once = vi.fn().mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': '1' } })).mockResolvedValueOnce(Response.json({ ok: 1 }));

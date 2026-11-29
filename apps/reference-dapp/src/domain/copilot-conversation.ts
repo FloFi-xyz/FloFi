@@ -39,6 +39,9 @@ import { ecosystemOfAddress, maskSavedRecipients, matchSavedRecipients, recipien
   type SavedRecipient, type SavedRecipientEcosystem } from './saved-recipients';
 import { copilotNetworksMentioned, type CopilotNetworkId } from './network-registry';
 import type { PendingAgentCapability } from './agent-rollout';
+import { lendingComparisonAnswer, lendingCopy, lendingLinkRequiredText, lendingLocalTurn, lendingOwnerRequiredText, lendingPositionsAnswer, lendingProtocolsWritten, lendingQueryKey, lendingReadUnavailableText,
+  lendingUnsupportedText, positionsFor, solanaLendingTalk, type CopilotLendingFacts, type CopilotLendingRead, type LendingLocalTurn } from './solana-lending-copilot';
+import type { LendingChoice } from './copilot-authoring';
 import { lexiconAssets, lexiconNetworks, lexiconSuggestions, LEXICON_LIMITS, mergeLexicon, parseLexicon, parseMemoryStatement, statedSource, type LexiconEntry,
   type LexiconTarget, type MemoryStatement } from './copilot-lexicon';
 import { learningCopy, MEMORY_NO, MEMORY_YES, refusalFor, suggestionNote, targetLabel, usedNote } from './copilot-learning-copy';
@@ -49,7 +52,7 @@ import { lookupAsset } from './intelligence/asset-resolution';
 import type { AwaitingAmount } from './amount-shortcuts';
 import { intelligenceCopy } from './intelligence/copy';
 import { planGoal, type Goal, type GoalField, type GoalPlan, type GoalStep } from './intelligence/goal-planner';
-import { copilotNetworksFor, lendingOffers } from './authoring-capabilities';
+import { copilotNetworksFor, lendingOffers, solanaLendingOffers } from './authoring-capabilities';
 import { followOnSelection, type CryptoAction } from './crypto-action-picker';
 import { formatAssetAmount } from '@defi-workflow-engine/action-registry';
 import { BATCH_PAYMENT_MAX_RECIPIENTS, BATCH_PAYMENT_MIN_RECIPIENTS, BATCH_PAYMENT_NETWORKS, BATCH_PAYMENT_SOLANA_NETWORK, batchPaymentChain, createAuthoredBatchPayment,
@@ -140,7 +143,12 @@ type Extras = { readonly carried?: readonly CarriedField[]; readonly swap?: Swap
    * (the saved recipient they picked, the address they gave for a name that is not saved, the reading of an ambiguous amount), by written recipient.
    */
   readonly batch?: BatchAnswers;
-  /** The written recipient whose address FloFi asked for (a bare address answers it). */ readonly batchAsked?: string };
+  /** The written recipient whose address FloFi asked for (a bare address answers it). */ readonly batchAsked?: string;
+  /**
+   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: what the person settled with FloFi's buttons for a Solana lending step (protocol, market, position), by
+   * the 0-based step of the request; and the step FloFi's latest lending question was about. Only FloFi sets them.
+   */
+  readonly lending?: Readonly<Record<number, LendingChoice>>; readonly lendingStep?: number };
 export type CopilotConversation = {
   readonly transcript: readonly TranscriptEntry[]; readonly segment: readonly string[]; readonly clarifications: number;
   readonly draft: Draft | null; readonly referents: readonly CopilotReferent[]; readonly language: CopilotLanguage;
@@ -240,6 +248,11 @@ export type CopilotEnvironment = {
    * turn with the read in `verified.pools`; a surface without it gets FloFi's explanation of what it could not confirm instead.
    */
   readonly poolReads?: boolean;
+  /**
+   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the surface reads Kamino Lend / Jupiter Lend data on request (the owner's positions, a rate comparison).
+   * A reply whose `lendingRead` is set asks it to read (read-only) and answer the same message again with the read in `verified.lending`.
+   */
+  readonly lendingReads?: boolean;
   /** Tests only: the time pool reads are judged fresh against (default: now). */
   readonly now?: number;
 };
@@ -263,6 +276,8 @@ export type CopilotVerified = {
    * Solana), read by the surface through FloFi's discovery route for the current owners. Absent: not read here (a channel, or not loaded yet).
    */
   readonly liquidity?: CopilotLiquidityFacts;
+  /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend / Jupiter Lend facts the surface read for the connected Solana owner this turn. */
+  readonly lending?: CopilotLendingFacts;
 };
 export type CopilotReply = {
   readonly code?: string; readonly kind: 'PROPOSAL' | 'AUTOMATION_PROPOSAL' | 'AUTOMATION_MANAGE' | 'ANSWER' | 'CLARIFICATION' | 'UNSUPPORTED' | 'FAILED' | 'MEMORY';
@@ -281,6 +296,8 @@ export type CopilotReply = {
   readonly options: readonly string[]; readonly automation?: AutomationInput; readonly command?: Command; readonly sentence?: string; readonly topic?: CopilotQuestionTopic;
   /** BUILD-P1: the pool whose current price FloFi needs before it can continue (read-only; see `CopilotEnvironment.poolReads`). */
   readonly pool?: PoolRef;
+  /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the lending read FloFi needs before it can answer (read-only; see `CopilotEnvironment.lendingReads`). */
+  readonly lendingRead?: CopilotLendingRead;
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: the options are the user's own saved names, shown and sent exactly as saved (never translated). */ readonly verbatimOptions?: true;
   /** BUILD-CHAT-LEARNING-001: a memory change for the caller to perform (only after the user's own click or explicit statement). */
   readonly memory?: MemoryAction;
@@ -393,7 +410,7 @@ function question(state: CopilotConversation, m: CopilotCopy, text: string, opti
   extra: Partial<CopilotReply> = {}): Result {
   // BUILD-P1: FloFi's own request to read a pool (the surface reads it and answers the same message again) is not a question to the person: it
   // neither counts against nor is stopped by the clarification budget.
-  const internal = extra.code === 'COPILOT_POOL_PRICE_REQUIRED';
+  const internal = extra.code === 'COPILOT_POOL_PRICE_REQUIRED' || extra.code === LENDING_READ_CODE;
   if (!internal && state.clarifications >= COPILOT_V2_LIMITS.maxClarifications) return failedWith(state, m, m.tooManyClarifications, 'COPILOT_CLARIFICATION_LIMIT');
   const slots = draft ? [...new Set([...state.slots ?? [], ...draftSlots(draft.intent)])] : state.slots;
   return { reply: reply('CLARIFICATION', text, { options, ...notes.length ? { notes } : {}, ...extra }),
@@ -725,6 +742,9 @@ function stepAction(step: WorkflowStep): Base | null {
       amount: d.input.amount, beneficiary: d.input.beneficiary.toLowerCase() }] };
     case 'AAVE_WITHDRAW': return { composition: false, role: null, actions: [{ type: 'WITHDRAW', protocol: 'AAVE_V3', network: lendingNetworkOf(d.input.network), asset: d.input.asset,
       amount: d.input.amount, beneficiary: null }] };
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend step (its market and position are carried as the step's own choice).
+    case 'SOLANA_LENDING': return { composition: false, role: null, actions: [{ type: d.operation, protocol: d.input.protocol === 'kamino-lend' ? 'KAMINO_LEND' : 'JUPITER_LEND',
+      network: 'SOLANA', asset: d.details.asset.symbol, amount: d.input.amount, beneficiary: null }] };
     // BUILD-BASE-001: catalog networks (Base, Robinhood Chain): swaps, positions and transfers re-authored through the same exact grammar.
     case 'CATALOG_SWAP': if (unresolved(d.from, d.to)) return null;
       return { composition: false, role: null, actions: [{ type: 'SWAP', network: lendingNetworkOf(d.network), inputAsset: d.from, outputAsset: d.to, amount: d.amount,
@@ -760,6 +780,8 @@ function allFields(base: Base): Set<CarriedField> {
   if (action.type === 'TRANSFER') return new Set(TRANSFER_FIELDS);
   if (action.type === 'LIQUIDITY') return new Set<CarriedField>(['protocol', 'network', 'range', 'slippage', ...action.feeTier !== undefined ? ['feeTier' as const] : [],
     ...action.deposits.map(d => `deposit:${poolSymbol(action, d.asset)}` as CarriedField)]);
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending step carries its protocol too (never asked again for an edit).
+  if (action.protocol === 'KAMINO_LEND' || action.protocol === 'JUPITER_LEND') return new Set<CarriedField>([...LENDING_FIELDS, 'protocol']);
   return new Set(LENDING_FIELDS);
 }
 /** A deposit's pool token: the fixed test pools map their aliases; a catalog pool (BUILD-BASE-001) takes the catalog's own spelling. */
@@ -1180,6 +1202,42 @@ const conceptMenu = (language: CopilotLanguage): { readonly text: string; readon
   const names = conceptCatalog(language).map(entry => entry.name);
   return { text: ASSIST_COPY[language].conceptMenu(names.slice(0, 8)), notes: [], options: [] };
 };
+// ── BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: deterministic lending answers ───────────────────────────────────────────────────────────────
+const LENDING_READ_CODE = 'COPILOT_LENDING_READ_REQUIRED';
+/** The connected Solana mainnet owner the surface reads lending facts for (null: none connected). */
+const lendingOwner = (env: CopilotEnvironment) => env.verified?.solanaOwner ?? null;
+/** FloFi's own answer to a lending question: from the facts read for this turn, or a read request the surface performs before answering again. */
+function lendingAnswer(turn: Exclude<LendingLocalTurn, { kind: 'UNSUPPORTED' }>, env: CopilotEnvironment, language: CopilotLanguage):
+  { readonly text: string; readonly read?: CopilotLendingRead } {
+  const facts = env.verified?.lending;
+  if (turn.kind === 'POSITIONS') {
+    const owner = lendingOwner(env);
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a chat channel has no connected wallet, only the one the owner linked to the conversation.
+    const chat = env.surface === 'TELEGRAM' || env.surface === 'WHATSAPP';
+    if (!owner) return { text: !chat ? lendingOwnerRequiredText(language) : env.lendingReads ? lendingLinkRequiredText(language) : lendingReadUnavailableText(language) };
+    const read = positionsFor(facts, owner);
+    if (read) return { text: 'positions' in read ? lendingPositionsAnswer(read, language) : lendingReadUnavailableText(language) };
+    return env.lendingReads ? { text: '', read: { kind: 'POSITIONS' } } : { text: lendingReadUnavailableText(language) };
+  }
+  const found = turn.queries.map(query => facts?.comparisons?.find(item => item.key === lendingQueryKey(query)));
+  if (found.every(Boolean)) {
+    const texts = found.map(item => item!.comparison ? lendingComparisonAnswer(item!.comparison, language) : lendingReadUnavailableText(language));
+    return { text: [...new Set(texts)].join('\n\n') };
+  }
+  return env.lendingReads ? { text: '', read: { kind: 'COMPARE', queries: turn.queries } } : { text: lendingReadUnavailableText(language) };
+}
+function lendingTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, language: CopilotLanguage): TurnStart | null {
+  const turn = lendingLocalTurn(text);
+  if (!turn) return null;
+  const m = copilotCopy(language);
+  if (turn.kind === 'UNSUPPORTED') return { kind: 'LOCAL', ...refused(withUser(state, text), m, lendingUnsupportedText(turn.reason, language)) };
+  const answer = lendingAnswer(turn, env, language);
+  // The surface reads (read-only) and answers this same message again; the open request, if any, is untouched.
+  if (answer.read) return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: LENDING_READ_CODE, lendingRead: answer.read }), next: state };
+  const summary = turn.kind === 'POSITIONS' ? 'Flofi listed the owner\'s Solana lending positions.' : 'Flofi compared Solana lending markets.';
+  const value = withDraftReminder(reply('ANSWER', answer.text, { topic: 'MARKET_DATA' }), state, language);
+  return { kind: 'LOCAL', reply: value, next: state.draft ? aside(state, text, summary) : { ...closeSegment(state), transcript: bounded([...state.transcript, { role: 'user', text }, { role: 'assistant', text: summary }]) } };
+}
 function assistTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, language: CopilotLanguage): TurnStart | null {
   const a = ASSIST_COPY[language], draft = state.draft;
   // "Ok, vamos continuar": FloFi's own open question again, with its buttons. It answers nothing and is not counted as a new question.
@@ -1327,6 +1385,12 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
     // The conversation continues in the language FloFi just answered in ("mais detalhes" after a Portuguese explanation stays Portuguese).
     if (assisted) return assisted.kind === 'LOCAL' && !state.languageSet ? { ...assisted, next: { ...assisted.next, language: assistLanguage } } : assisted;
     if (state.concept) state = { ...state, concept: null };
+  }
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend rate comparison, the owner's lending positions, or a lending request FloFi does
+  // not offer (leverage, migration, automation) is answered by FloFi itself, from reads it makes on request; never by a model.
+  if (!answered) {
+    const lending = lendingTurn(state, text, env, assistLanguage);
+    if (lending) return lending;
   }
   const draft = state.draft, picked = answered ? answered.pick : text;
   if (draft) {
@@ -1592,6 +1656,14 @@ function resolveIntentCore(intent: CopilotIntentV2, state: CopilotConversation, 
         if (state.draft) return { reply: value, next: { ...state, segment: state.segment.slice(0, -1), transcript: bounded([...state.transcript, { role: 'assistant', text: summary }]) } };
         return terminal(state, value, summary);
       }
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a lending rate or position question the local reading missed is answered from FloFi's own reads.
+      const lendingQuestion = ['MARKET_DATA', 'OTHER', 'PROTOCOLS'].includes(intent.topic) ? lendingLocalTurn(latest) : null;
+      if (lendingQuestion && lendingQuestion.kind !== 'UNSUPPORTED') {
+        const answered = lendingAnswer(lendingQuestion, env, language);
+        if (answered.read) return { reply: reply('ANSWER', '', { code: LENDING_READ_CODE, lendingRead: answered.read }), next: state };
+        return terminal(state, withDraftReminder(reply('ANSWER', answered.text, { topic: intent.topic }), state, language), m.answered(intent.topic));
+      }
+      if (lendingQuestion?.kind === 'UNSUPPORTED') return refused(state, m, lendingUnsupportedText(lendingQuestion.reason, language));
       const answer = (intent.topic === 'CAPABILITIES' || intent.topic === 'NETWORKS' ? scopedCapabilities(latest, language) : null)
         ?? (intent.topic === 'CONCEPT' ? conceptMenu(language) : null)
         ?? simulationAnswer(intent.topic, latest, env, language)
@@ -1627,7 +1699,10 @@ function resolveIntentCore(intent: CopilotIntentV2, state: CopilotConversation, 
       if (intent.kind === 'COMPOSITION' && actions.length > 1 && actions.some(action => {
         const network = action.type === 'BRIDGE' ? action.sourceNetwork : action.network;
         return network && network !== 'OTHER' && networkOfCopilot(network).environment === 'MAINNET';
-      } ) || intent.kind === 'COMPOSITION' && actions.length > 1 && activeNetworkScope() === 'PUBLIC_MAINNET' && actions.every(action =>
+      } ) ||
+        // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a request with a Kamino Lend / Jupiter Lend step is a mainnet sequence (each step its own reviewed transaction).
+        intent.kind === 'COMPOSITION' && actions.length > 1 && actions.some(action => action.type === 'SUPPLY' || action.type === 'BORROW' || action.type === 'REPAY' || action.type === 'WITHDRAW')
+          && solanaLendingTalk(segmentText(state)) || intent.kind === 'COMPOSITION' && actions.length > 1 && activeNetworkScope() === 'PUBLIC_MAINNET' && actions.every(action =>
         (action.type === 'BRIDGE' ? action.sourceNetwork : action.network) === null))
         return authorSequence(intent, null, actions, state, env, [], extras);
       const carried = new Set<CarriedField>(extras.carried ?? []);
@@ -1765,10 +1840,47 @@ function stepCopilotAction(step: GoalStep, recipient: string | null): CopilotAct
     case 'swap': return { type: 'SWAP', network: COPILOT_ID_OF_KEY(step.network), inputAsset: step.inputAsset, outputAsset: step.outputAsset, amount: step.amount, slippageBps: null };
     case 'bridge': return { type: 'BRIDGE', sourceNetwork: COPILOT_ID_OF_KEY(step.network), destinationNetwork: COPILOT_ID_OF_KEY(step.destinationNetwork!), asset: step.inputAsset,
       outputAsset: step.outputAsset, amount: step.amount, slippageBps: null, routing: step.routing, recipient };
-    case 'supply': return { type: 'SUPPLY', protocol: 'AAVE_V3', network: COPILOT_ID_OF_KEY(step.network), asset: step.inputAsset, amount: step.amount, beneficiary: recipient };
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a supply on the Solana lending protocol the goal named (authored through solana-lending-authoring), never Aave.
+    case 'supply': return { type: 'SUPPLY', protocol: step.lendingProtocol ? GOAL_LENDING_PROTOCOL[step.lendingProtocol] ?? null : 'AAVE_V3', network: COPILOT_ID_OF_KEY(step.network),
+      asset: step.inputAsset, amount: step.amount, beneficiary: recipient };
     case 'add_liquidity': return { ...step.liquidity!, type: 'LIQUIDITY', network: COPILOT_ID_OF_KEY(step.network), funding: null };
   }
 }
+const GOAL_LENDING_PROTOCOL: Readonly<Partial<Record<string, CopilotLendingAction['protocol']>>> = { 'kamino-lend': 'KAMINO_LEND', 'jupiter-lend': 'JUPITER_LEND' };
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 §9 ("supply my USDC on Kamino" read as a goal): a supply goal whose words name Kamino Lend or Jupiter Lend is
+ * that protocol's Solana lending step, never an Aave V3 one, and the protocol or market is never changed silently:
+ *  - the goal ends on Solana (the only network they are on); another named destination is refused with the valid alternatives;
+ *  - the asset already on Solana (or no network named) is the same single step a typed request authors (`planSolanaLending`, which asks for the
+ *    amount, the protocol when both are named, and the market when the protocol has several for the asset);
+ *  - anything else is FloFi's goal plan with that protocol's markets (a swap or bridge first, then the protocol's supply funded by it).
+ * Null: not a Solana lending goal (Aave V3 and every other goal are planned exactly as before).
+ */
+type LendingGoal = { readonly kind: 'REFUSED'; readonly text: string } | { readonly kind: 'STEP'; readonly action: CopilotLendingAction }
+  | { readonly kind: 'PLAN'; readonly protocol: string };
+function solanaLendingGoal(goal: CopilotGoal, text: string, latest: string, language: CopilotLanguage, droppedTarget: boolean): LendingGoal | null {
+  if (goal.target.use !== 'SUPPLY') return null;
+  const written = lendingProtocolsWritten(latest).protocols.length ? lendingProtocolsWritten(latest) : lendingProtocolsWritten(text);
+  if (!written.protocols.length) return null;
+  const target = goal.target.network, source = goal.source.network;
+  if (target !== null && target !== 'SOLANA') {
+    const network = target === 'OTHER' ? null : networkOfCopilot(target);
+    return { kind: 'REFUSED', text: network?.environment === 'TESTNET'
+      ? lendingCopy(language, 'Kamino Lend and Jupiter Lend run on Solana mainnet-beta only (real funds); FloFi offers no test network for them.')
+      : lendingCopy(language, 'Kamino Lend and Jupiter Lend are on Solana only. On {0}, FloFi lends through Aave V3; to use {1}, supply on Solana (bridge there first if your funds are elsewhere).',
+        network?.name ?? (language === 'PT' ? 'essa rede' : 'that network'), written.protocols.map(protocol => SOLANA_LENDING_PROTOCOL_NAMES[protocol]).join(language === 'PT' ? ' ou ' : ' or ')) };
+  }
+  const asset = goal.target.asset ?? goal.source.asset;
+  const sameAsset = goal.target.asset === null || goal.source.asset === null || goal.target.asset.toUpperCase() === goal.source.asset.toUpperCase();
+  // A target asset the model named but the words do not ground is asked for (below), never replaced by the asset held.
+  if ((source === null || source === 'SOLANA') && sameAsset && !droppedTarget) return { kind: 'STEP', action: { type: 'SUPPLY',
+    protocol: written.protocols.length === 1 ? GOAL_LENDING_PROTOCOL[written.protocols[0]!] ?? null : null, network: source ?? target, asset, amount: goal.source.amount,
+    beneficiary: goal.recipient ?? null } };
+  if (written.protocols.length > 1) return { kind: 'REFUSED', text: lendingCopy(language,
+    'You named Kamino Lend and Jupiter Lend. Name one protocol for this supply; FloFi does not choose for you (ask me to compare their rates first if you like).') };
+  return { kind: 'PLAN', protocol: written.protocols[0]! };
+}
+const SOLANA_LENDING_PROTOCOL_NAMES: Readonly<Record<string, string>> = { 'kamino-lend': 'Kamino Lend', 'jupiter-lend': 'Jupiter Lend' };
 const GOAL_DRAFT_FIELD: Readonly<Record<GoalField, DraftField>> = { sourceAsset: 'inputAsset', sourceNetwork: 'sourceNetwork', amount: 'amount', targetNetwork: 'destinationNetwork',
   targetAsset: 'outputAsset', cap: 'amount', deposits: 'deposits', range: 'range' };
 /** Option buttons of a goal question: each one sets that goal field (a network by its registry label, an asset by symbol). */
@@ -1797,13 +1909,21 @@ function resolveGoal(intent: Extract<CopilotIntentV2, { kind: 'GOAL' }>, state: 
   const language = intent.language, m = copilotCopy(language), c = intelligenceCopy(language), text = segmentText(state);
   const carried = new Set<string>((extras.carried ?? []).map(String));
   const goal = groundedGoal(intent.goal, text, carried), grounded: Extract<CopilotIntentV2, { kind: 'GOAL' }> = { ...intent, goal };
+  const prose = intent.answer ? publicText(safeCopilotProse(intent.answer)) : null, explained = prose ? [c.explanation(prose)] : [];
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 §9: a supply goal naming Kamino Lend or Jupiter Lend is that protocol's step (see `solanaLendingGoal`).
   // BUILD AAVE-V3-EXPANSION-001: a reserve to supply that the model named but the user's words do not ground (for example a full token name)
   // is asked for — never replaced by the asset the user already holds.
   const droppedTarget = goal.target.use === 'SUPPLY' && intent.goal.target.asset !== null && goal.target.asset === null;
-  const plan: GoalPlan = droppedTarget ? { kind: 'NEEDS', field: 'targetAsset', options: [...new Set(lendingOffers()
-    .filter(offer => goal.target.network === null || offer.network.copilot === goal.target.network).map(offer => offer.asset))].slice(0, COPILOT_LIMITS.maxOptions) }
-    : planGoal(plannerGoal(goal), activeNetworkScope());
-  const prose = intent.answer ? publicText(safeCopilotProse(intent.answer)) : null, explained = prose ? [c.explanation(prose)] : [];
+  const lending = solanaLendingGoal(goal, text, state.segment.at(-1) ?? text, language, droppedTarget);
+  if (lending?.kind === 'REFUSED') return refused(state, m, lending.text);
+  if (lending?.kind === 'STEP') return author({ version: '2', language, kind: 'ACTION', action: lending.action, reuse: null }, [lending.action], false, new Set(), state, env, explained,
+    sentence => m.interpreted(sentence), m.subject.request);
+  const lendingProtocol = lending?.kind === 'PLAN' ? lending.protocol : null;
+  const supplyAssets = lendingProtocol ? solanaLendingOffers('supply').filter(offer => (offer.protocol === 'kamino' ? 'kamino-lend' : offer.protocol) === lendingProtocol)
+    .map(offer => offer.asset) : lendingOffers().filter(offer => goal.target.network === null || offer.network.copilot === goal.target.network)
+    .map(offer => offer.asset);
+  const plan: GoalPlan = droppedTarget ? { kind: 'NEEDS', field: 'targetAsset', options: [...new Set(supplyAssets)].slice(0, COPILOT_LIMITS.maxOptions) }
+    : planGoal({ ...plannerGoal(goal), ...lendingProtocol ? { lendingProtocol } : {} }, activeNetworkScope());
   switch (plan.kind) {
     case 'NEEDS': {
       const expected = [plan.field === 'cap' ? 'cap' : GOAL_DRAFT_FIELD[plan.field]] as DraftField[];
@@ -2058,7 +2178,8 @@ function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind:
     latest: masked(state.segment.at(-1) ?? ''), solana: { price: env.verified?.orcaPrice?.price ?? null, swap: null }, explicitAssets: false,
     ...saved.addresses.length ? { saved: saved.addresses } : {},
     // BUILD-P1: a liquidity step of a sequence reads its pool exactly as a single position does.
-    ...env.verified?.pools?.length ? { pools: env.verified.pools } : {}, ...env.poolReads ? { poolReads: true } : {}, now: env.now ?? Date.now() };
+    ...env.verified?.pools?.length ? { pools: env.verified.pools } : {}, ...env.poolReads ? { poolReads: true } : {}, now: env.now ?? Date.now(),
+    ...lendingGrounding(env, actions, undefined) };
   let workflow = env.workflow;
   const steps: Command[] = [], sentences: string[] = [], stepNotes: string[] = [];
   // BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001: a step the user described as spending what the earlier step of the same request delivers.
@@ -2072,16 +2193,24 @@ function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind:
     // A funded step's cap is the user's own amount (or the cap they stated): FloFi's provenance, grounded in the same words.
     const carried: CarriedField[] = plan && plan.steps[index]!.fundedBy !== null || binding?.copiedCap ? ['amount'] : [];
     if (binding?.inherited) carried.push(action.type === 'BRIDGE' ? 'sourceNetwork' : 'network');
-    const planned = planCopilotActions([action], false, { ...grounding, carried: new Set(carried) }, env.wallet);
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a planned Kamino Lend / Jupiter Lend supply is on Solana because the protocol the person named is (FloFi's
+    // provenance), and so is the move there that funds it.
+    const lendingStep = plan?.steps.find(step => step.lendingProtocol);
+    if (plan?.steps[index]?.lendingProtocol) carried.push('network');
+    else if (lendingStep && plan?.steps[index]?.action === 'bridge' && plan.steps[index]!.destinationNetwork === lendingStep.network) carried.push('destinationNetwork');
+    const choice = lendingChoiceOf(extras, index);
+    const planned = planCopilotActions([action], false, { ...grounding, carried: new Set(carried), ...choice ? { lendingChoice: choice } : {} }, env.wallet);
     if (planned.kind === 'CLARIFICATION' && binding && !binding.copiedCap && planned.missing.includes('amount')) {
       // The delivered amount is only known after the earlier step settles: the user states the most this step may spend (never guessed).
       const asset = inputAssetOf(action) ?? '';
       return question(state, m, c.dependentCap(index + 1, index, displayAsset(asset)), [], { intent, expected: ['amount'], validated: validatedDraftFields(intent, segmentText(state)),
         options: [], amountFill: true, snapshot: snapshotOf(env), extras: { ...extras, capStep: index } });
     }
-    if (planned.kind !== 'PLAN') return stopped(planned, intent, state, env, m);
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the lending choices the person already made stay with the request; a new lending question names its step.
+    const lendingKept: Extras = { ...extras.lending ? { lending: extras.lending } : {}, ...planned.kind === 'CLARIFICATION' && planned.lendingChoices ? { lendingStep: index } : {} };
+    if (planned.kind !== 'PLAN') return stopped(planned, intent, state, env, m, lendingKept);
     const outcome = proposalFromPlan(planned.plan, { workflow, context: env.context, wallet: env.wallet }, language);
-    if (outcome.kind !== 'PROPOSAL') return stopped(outcome, intent, state, env, m);
+    if (outcome.kind !== 'PROPOSAL') return stopped(outcome, intent, state, env, m, lendingKept);
     if (!SEQUENCE_STEP_COMMANDS.includes(outcome.command.type)) return refused(state, m, m.compositionUnsupported);
     const next = editorReducer({ workflow, error: null }, outcome.command, env.context);
     if (next.error) return failed(state, m, copilotRejection(next.error.split(':')[0]!.trim(), language).message);
@@ -2699,6 +2828,21 @@ function resolveDevnetPosition(intent: PositionIntent & { readonly operation: 'D
   return propose(state, env, command, sentence, m.positionProposal(exit, portion, chosen.positionMint), notes, m.positionWhich);
 }
 
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the lending part of a step's grounding — the connected Solana owner, the facts read for it, whether the
+ * surface reads on request, the person's button choice for the step and the request's other actions.
+ */
+function lendingGrounding(env: CopilotEnvironment, actions: readonly CopilotAction[], choice: LendingChoice | undefined): Partial<Grounding> {
+  return { solanaOwner: env.verified?.solanaOwner ?? null, ...env.verified?.lending ? { lending: env.verified.lending } : {}, ...env.lendingReads ? { lendingReads: true } : {},
+    ...choice ? { lendingChoice: choice } : {}, peers: actions };
+}
+/** The step's choice: FloFi's buttons, or the Solana lending step an edit or repeat re-authors (its protocol, market and position stay its own). */
+function lendingChoiceOf(extras: Extras, step: number): LendingChoice | undefined {
+  const chosen = extras.lending?.[step], detail = extras.target?.step.detail;
+  if (detail?.type !== 'SOLANA_LENDING') return chosen;
+  return { protocol: detail.input.protocol, marketId: detail.input.marketId, ...detail.input.position && detail.input.position !== 'DEFAULT' ? { position: detail.input.position } : {},
+    ...detail.input.mode === 'FULL' ? { mode: 'FULL' as const } : {}, ...chosen };
+}
 /** Planners → exact grammar → (for an existing step) the typed edit command → editor preview → proposal. */
 function author(intent: CopilotIntentV2, actions: readonly CopilotAction[], composition: boolean, carriedIn: ReadonlySet<CarriedField>, state: CopilotConversation,
   env: CopilotEnvironment, notes: readonly string[], describe: (sentence: string) => string, label: string, editNodeId: string | null = null,
@@ -2742,7 +2886,8 @@ function author(intent: CopilotIntentV2, actions: readonly CopilotAction[], comp
     ...env.verified?.pools?.length ? { pools: env.verified.pools } : {}, ...env.poolReads ? { poolReads: true } : {}, now: env.now ?? Date.now(),
     // BUILD-FLOFI-UX-FIX-003: only a new single action reads "to 1 USDC" as an amount to receive; an edit's "to 4 USDC" is its new amount.
     ...intent.kind === 'ACTION' && !composition ? { receiving: true } : {}, ...saved.addresses.length ? { saved: saved.addresses } : {},
-    ...extras.answeredPercent ? { answeredPercent: extras.answeredPercent } : {}, ...extras.rangeAsked ? { rangeAsked: true } : {} };
+    ...extras.answeredPercent ? { answeredPercent: extras.answeredPercent } : {}, ...extras.rangeAsked ? { rangeAsked: true } : {},
+    ...lendingGrounding(env, actions, lendingChoiceOf(extras, 0)) };
   if (!composition && !extras.planned) actions = actions.map(a => groundExplicitAssets(a, grounding.latest ?? grounding.text, lexicon, grounding.receiving === true));
   // The stored draft never holds a saved address: it keeps the recipient's id, so the next turn resolves (and re-checks) it again.
   const open = (list: readonly CopilotAction[]) => saved.id ? list.map(action => (action.type === 'TRANSFER' || action.type === 'BRIDGE') && action.recipient !== null
@@ -2804,7 +2949,12 @@ function stopped(outcome: Exclude<CopilotOutcome, { kind: 'PROPOSAL' }>, intent:
   const retry: Draft['options'] = suggested.options.includes(m.retryOption) ? [{ label: m.retryOption, fill: { kind: 'EXTRAS', extras: {} } }] : [];
   // BUILD-P1: once FloFi has asked for the range, the answer alone decides it (see `Grounding.rangeAsked`).
   const kept: Extras = outcome.code === 'COPILOT_RANGE_REQUIRED' ? { ...extras, rangeAsked: true } : extras;
-  const draft: Draft = { intent, expected: outcome.missing, validated: validatedDraftFields(intent, segmentText(state)), options: [...actionFills(intent, outcome.missing, suggested.options), ...retry], snapshot: snapshotOf(env), extras: kept,
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: each lending button settles its choice for the step it is about (never a value the model writes).
+  const step = extras.lendingStep ?? 0;
+  const lendingFills: Draft['options'] = (outcome.lendingChoices ?? []).map(item => ({ label: item.label,
+    fill: { kind: 'EXTRAS', extras: { ...kept, lending: { ...kept.lending, [step]: { ...kept.lending?.[step], ...item.choice } } } } }));
+  const draft: Draft = { intent, expected: outcome.missing, validated: validatedDraftFields(intent, segmentText(state)),
+    options: [...lendingFills, ...actionFills(intent, outcome.missing, suggested.options).filter(fill => !lendingFills.some(item => item.label === fill.label)), ...retry], snapshot: snapshotOf(env), extras: kept,
     amountFill: intent.kind === 'ACTION' && outcome.missing.includes('amount') && intent.action.type !== 'LIQUIDITY',
     // The relative amount must be about the very token FloFi asks the amount of ("todo o USDC" for a USDC question; never "toda a Base").
     // The newest user turn that states one wins ("metade do meu USDC", then "não, todo o USDC": all of it).
@@ -2812,7 +2962,7 @@ function stopped(outcome: Exclude<CopilotOutcome, { kind: 'PROPOSAL' }>, intent:
       ? { relative: newestRelative(state, inputAssetOf(intent.action))! } : {},
     ...otherToken && outcome.missing.includes('amount') ? { depositFill: otherToken } : {}, ...suggested.suggestion ? { suggestion: suggested.suggestion } : {} };
   return question(state, m, outcome.question, suggested.options, draft, [...readNotes, ...suggested.notes, ...followOn ? [followOn.note] : []],
-    { ...outcome.code ? { code: outcome.code } : {}, ...outcome.pool ? { pool: outcome.pool } : {} });
+    { ...outcome.code ? { code: outcome.code } : {}, ...outcome.pool ? { pool: outcome.pool } : {}, ...outcome.lendingRead ? { lendingRead: outcome.lendingRead } : {} });
 }
 
 function followOnClarification(action: CopilotAction, language: CopilotLanguage, env: CopilotEnvironment) {

@@ -13,7 +13,7 @@ import { useLocale } from '../i18n/locale';
 import { readAaveReserves, useAaveReadGeneration, type ReserveRead } from '../state/aave-reserve-reads';
 import { formatLendingAmount, lendingSelectable } from '../domain/supply-authoring';
 import { displayTokenAmount } from '../domain/token-amount-display';
-import type { SolanaCardMarketEntry } from '../domain/lending-card-catalog';
+import { SOLANA_CARD_MARKET_NOTE_TEXT, type SolanaCardMarketEntry } from '../domain/lending-card-catalog';
 
 export type LendingKind = 'supply' | 'borrow' | 'repay' | 'withdraw';
 export const RESERVE_REASON_TEXT: Readonly<Record<AaveReserveReason, string>> = Object.freeze({
@@ -141,6 +141,7 @@ export function SolanaLendingMarketFacts({ entry }: { readonly entry: SolanaCard
     {entry.product === 'JUPITER_EARN' ? <p>{tr('Not collateral: a Jupiter Lend Earn deposit cannot back a loan.')}</p>
       : entry.collateral && <p>{tr('Max LTV {0} · Liquidation threshold {1}', solanaLendingPercent(entry.collateral.maxLtvBps) ?? unavailable, solanaLendingPercent(entry.collateral.liquidationThresholdBps) ?? unavailable)}</p>}
     {entry.product === 'JUPITER_VAULT' && entry.pair && <p>{tr('Isolated vault: {0} collateral, {1} debt.', entry.pair[0], entry.pair[1])}</p>}
+    {entry.notes.map(note => <p key={note} data-market-note={note}>{tr(SOLANA_CARD_MARKET_NOTE_TEXT[note])}</p>)}
     {entry.slot !== null && <p className="muted">{tr('Read at slot {0} · {1}', String(entry.slot), read ?? unavailable)}</p>}
   </div>;
 }

@@ -11,6 +11,7 @@
  *   validate_strategy   the deterministic validation of a typed strategy (the MCP contract), with its workflow hash
  *   plan_goal           FloFi's goal planner (registry-driven steps, reasons and alternatives) composed by the engine
  *   explain_failure     FloFi's own explanation of a closed failure code
+ *   compare_lending_markets  BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the deterministic Kamino Lend / Jupiter Lend comparison (shared server read)
  *
  * Every name is allowlisted, every argument object is validated strictly here (exact keys, closed vocabularies, bounded strings) whatever the
  * model sent, every output is bounded and carries no secret, no wallet address and no executable data. Nothing here can author, simulate,
@@ -32,6 +33,7 @@ import { goalStrategy } from '../domain/intelligence/goal-strategy';
 import { COPILOT_V1_PARTS, type CopilotLiquidityAction } from '../domain/copilot-intent';
 import type { CopilotContextCard } from '../domain/intelligence/operational-state';
 import { validateStrategy } from './strategy';
+import { SOLANA_LENDING_ASSETS } from '@defi-workflow-engine/action-registry';
 
 /** The fields of the platform's universal discovery result the tools read (`server/universal-router/discovery.ts` produces it). */
 export type RouteDiscovery = { readonly observedAt: string; readonly status: string; readonly quoteSubjects: string; readonly recommended: number | null;
@@ -42,11 +44,12 @@ export type RouteDiscovery = { readonly observedAt: string; readonly status: str
   readonly completeness?: 'COMPLETE' | 'PARTIAL'; readonly pendingProviders?: readonly string[] };
 
 export const COPILOT_TOOL_NAMES = ['get_capabilities', 'resolve_asset', 'find_routes', 'get_quote', 'get_workflow_context', 'get_wallet_context', 'validate_strategy',
-  'plan_goal', 'explain_failure'] as const;
+  'plan_goal', 'explain_failure', 'compare_lending_markets'] as const;
 export type CopilotToolName = (typeof COPILOT_TOOL_NAMES)[number];
-export type ToolCategory = 'CAPABILITY' | 'ASSET' | 'ROUTE' | 'QUOTE' | 'WORKFLOW' | 'WALLET' | 'VALIDATION' | 'PLANNING' | 'EXPLANATION';
+export type ToolCategory = 'CAPABILITY' | 'ASSET' | 'ROUTE' | 'QUOTE' | 'WORKFLOW' | 'WALLET' | 'VALIDATION' | 'PLANNING' | 'EXPLANATION' | 'MARKET';
 export const TOOL_CATEGORY: Readonly<Record<CopilotToolName, ToolCategory>> = Object.freeze({ get_capabilities: 'CAPABILITY', resolve_asset: 'ASSET', find_routes: 'ROUTE',
-  get_quote: 'QUOTE', get_workflow_context: 'WORKFLOW', get_wallet_context: 'WALLET', validate_strategy: 'VALIDATION', plan_goal: 'PLANNING', explain_failure: 'EXPLANATION' });
+  get_quote: 'QUOTE', get_workflow_context: 'WORKFLOW', get_wallet_context: 'WALLET', validate_strategy: 'VALIDATION', plan_goal: 'PLANNING', explain_failure: 'EXPLANATION',
+  compare_lending_markets: 'MARKET' });
 export const COPILOT_TOOL_LIMITS = Object.freeze({ maxArgumentBytes: 4_096, maxOutputBytes: 8_192, timeoutMs: 8_000, maxCandidates: 6 });
 
 /** Read-only platform ports. Absent: that tool answers with a closed `*_UNAVAILABLE` code (never a substitute). */
@@ -55,6 +58,12 @@ export type CopilotToolPorts = {
   readonly discover?: (request: unknown) => Promise<{ readonly ok: true; readonly value: RouteDiscovery } | { readonly ok: false; readonly code: string }>;
   /** Registers the validated official catalogs a request names (`authoringCatalogPreparer`); never throws. */
   readonly prepareCatalogs?: (text: string, intent?: unknown) => Promise<void>;
+  /**
+   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the shared, read-only lending comparison (`solanaLendingComparisonRead`: each protocol through its own flow
+   * and mode, bounded, cached). Absent: `compare_lending_markets` answers LENDING_MARKETS_UNAVAILABLE.
+   */
+  readonly lendingMarkets?: (query: { readonly operation: 'supply' | 'borrow'; readonly mint: string; readonly collateralMint?: string }) =>
+    Promise<{ readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly code: string }>;
 };
 export type CopilotToolContext = { readonly scope: NetworkScope; readonly card: CopilotContextCard | null; readonly ports: CopilotToolPorts; readonly language: 'EN' | 'PT' };
 export type ToolRun = { readonly name: CopilotToolName | null; readonly category: ToolCategory | null; readonly outcome: string; readonly output: Record<string, unknown> };
@@ -100,6 +109,13 @@ export const COPILOT_TOOL_DEFINITIONS: readonly Record<string, unknown>[] = Obje
         description: 'The user-stated LIQUIDITY action as JSON, or null for other goals.' } }) },
   { type: 'function', name: 'explain_failure', strict: true, description: 'FloFi\'s own explanation of a closed failure code returned by FloFi (for example NO_ROUTE, ASSET_UNKNOWN).',
     parameters: object({ code: SCHEMA_STRING('The code exactly as FloFi returned it.', 80) }) },
+  { type: 'function', name: 'compare_lending_markets', strict: true, description: 'Read-only, deterministic comparison of Kamino Lend and Jupiter Lend markets on Solana for one ' +
+    'operation and asset, read from chain now: one stated rule (supply: highest base supply APR; borrow: lowest base borrow APR), ranked eligible markets, base APR and ' +
+    'derived APY, incentives listed separately (never ranked), utilization, liquidity, LTV limits, slot and age, and the markets or protocols that could not be ranked with ' +
+    'why. A snapshot, never a promise; never call a market safe. It never chooses for the person, and its numbers never fill an amount.',
+    parameters: object({ operation: { type: 'string', enum: ['supply', 'borrow'], description: 'supply (deposit to earn) or borrow.' },
+      asset: { type: 'string', enum: ['SOL', 'USDC', 'USDT'], description: 'The asset supplied or borrowed.' },
+      collateralAsset: { anyOf: [{ type: 'string', enum: ['SOL', 'USDC', 'USDT'] }, { type: 'null' }], description: 'Borrow only: the collateral the person named (SOL for a Jupiter Lend vault); null otherwise.' } }) },
 ]);
 
 class ToolInputError extends Error {}
@@ -193,6 +209,20 @@ export const COPILOT_TOOL_NOTES: Readonly<Record<'EN' | 'PT', { readonly native:
     authoring: 'A FloFi monta cada passo com a própria gramática depois do seu pedido; esta ferramenta não cria nada.' },
 });
 
+const pctOf = (bps: unknown) => typeof bps === 'number' && Number.isFinite(bps) ? Number((bps / 100).toFixed(2)) : null;
+/** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a comparison for the model — labels and figures only (no account address), bounded. */
+function lendingView(value: unknown, asset: { readonly symbol: string; readonly decimals: number }): Record<string, unknown> {
+  const c = (value ?? {}) as { rule?: unknown; candidates?: unknown; notes?: unknown };
+  const candidates = Array.isArray(c.candidates) ? c.candidates.slice(0, 8) as Record<string, unknown>[] : [];
+  return { provenance: 'FLOFI_SOLANA_LENDING_READS', rule: typeof c.rule === 'string' ? c.rule : null, asset: asset.symbol,
+    candidates: candidates.map(item => ({ protocol: item.providerLabel, market: item.label, marketId: item.marketId, product: item.product, rank: item.rank ?? null, eligible: item.eligible === true,
+      reasons: Array.isArray(item.reasons) ? item.reasons.slice(0, 6) : [], baseAprPercent: pctOf(item.aprBps), derivedApyPercent: pctOf(item.apyBps),
+      incentivesAprPercent: pctOf(item.rewardsAprBps), incentives: item.incentives, utilizationPercent: pctOf(item.utilizationBps),
+      availableLiquidity: typeof item.availableLiquidity === 'string' ? display(item.availableLiquidity, asset.decimals) : null, collateralEligible: item.collateralEligible === true,
+      maxLtvPercent: pctOf(item.maxLtvBps), liquidationThresholdPercent: pctOf(item.liquidationThresholdBps), slot: item.slot, observedAt: item.observedAt, ageSeconds: item.ageSeconds,
+      provenance: item.provenance })), notes: Array.isArray(c.notes) ? c.notes.slice(0, 8) : [],
+    guidance: 'APR is the base rate read on chain; APY is derived. Incentives never change the order. Rates are variable. FloFi never chooses the protocol for the person.' };
+}
 /** Runs one tool call. Never throws; every failure is a closed code in `outcome` and `output`. */
 export async function runCopilotTool(name: string, rawArguments: string, ctx: CopilotToolContext): Promise<ToolRun> {
   const known = (COPILOT_TOOL_NAMES as readonly string[]).includes(name) ? name as CopilotToolName : null;
@@ -293,6 +323,18 @@ export async function runCopilotTool(name: string, rawArguments: string, ctx: Co
           ({ action, network: from, destinationNetwork, inputAsset, outputAsset, amount: value, fundedBy, routing })), reasons: plan.reasons, alternatives: plan.alternatives,
           composition: composed ? composed.ok ? { valid: true, workflowHash: composed.workflowHash } : { valid: false, code: composed.code } : { valid: false, code: 'GOAL_BENEFICIARY_REQUIRED' },
           authoring: COPILOT_TOOL_NOTES[ctx.language].authoring });
+      }
+      case 'compare_lending_markets': {
+        const args = exactArgs(rawArguments, ['operation', 'asset', 'collateralAsset']), operation = choice(['supply', 'borrow'] as const, args.operation);
+        const asset = SOLANA_LENDING_ASSETS.find(item => item.symbol === choice(['SOL', 'USDC', 'USDT'] as const, args.asset))!;
+        const collateral = args.collateralAsset === null ? null : SOLANA_LENDING_ASSETS.find(item => item.symbol === choice(['SOL', 'USDC', 'USDT'] as const, args.collateralAsset))!;
+        if (collateral && operation !== 'borrow') return done({ ok: false, code: 'LENDING_COLLATERAL_ONLY_FOR_BORROW' });
+        if (!networkAllowed('solana', ctx.scope)) return done({ ok: false, code: 'NETWORK_NOT_IN_SCOPE' });
+        if (!ctx.ports.lendingMarkets) return done({ ok: false, code: 'LENDING_MARKETS_UNAVAILABLE' });
+        const result = await withTimeout(ctx.ports.lendingMarkets({ operation, mint: asset.mint, ...collateral ? { collateralMint: collateral.mint } : {} }), COPILOT_TOOL_LIMITS.timeoutMs + 6_000);
+        if (result === 'TIMEOUT') return done({ ok: false, code: 'LENDING_MARKETS_TIMEOUT' });
+        if (!result.ok) return done({ ok: false, code: KNOWN_CODE.test(result.code) ? result.code : 'LENDING_MARKETS_FAILED' });
+        return done({ ok: true, operation, ...collateral ? { collateral: collateral.symbol } : {}, ...lendingView(result.value, asset) });
       }
       case 'explain_failure': {
         const args = exactArgs(rawArguments, ['code']), code = str(args.code, 80);

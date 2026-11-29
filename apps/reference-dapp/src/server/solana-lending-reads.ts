@@ -22,7 +22,12 @@ type Env = Readonly<Record<string, string | undefined>>;
 type ReadProvenance = 'PUBLIC_READ_ONLY' | 'MOCKED';
 export type SolanaLendingPositionsDiscovery = SolanaLendingDiscovery & {
   /** How each protocol that answered was read: a public mainnet-beta read, or the MOCKED loopback harness. */
-  readonly provenance: Readonly<Partial<Record<SolanaLendingProtocol, ReadProvenance>>> };
+  readonly provenance: Readonly<Partial<Record<SolanaLendingProtocol, ReadProvenance>>>;
+  /**
+   * When each protocol that answered was read (ISO time; the read may be served from the shared cache for up to 30 s, so a surface states this
+   * time, never its own clock). Present only when at least one protocol answered.
+   */
+  readonly observedAt?: Readonly<Partial<Record<SolanaLendingProtocol, string>>> };
 export type SolanaLendingComparisonRequest = { readonly operation: 'supply' | 'borrow'; readonly mint: string; readonly collateralMint?: string;
   /** Raw units of the asset the owner intends to supply or borrow, as a decimal string (or bigint). */
   readonly amount?: string | bigint; readonly maxAgeSeconds?: number; readonly protocols?: readonly SolanaLendingProtocol[] };
@@ -131,15 +136,16 @@ export async function solanaLendingMarketsRead(env: Env = process.env, protocols
 
 // ---------------------------------------------------------------------------------------------------------------- positions
 type ProtocolPositions = { readonly positions: readonly SolanaLendingDiscoveredPosition[]; readonly notices: readonly SolanaLendingDiscoveryNotice[];
-  readonly provenance: ReadProvenance | null };
+  readonly provenance: ReadProvenance | null; readonly observedAt?: string };
 function positionsOf(protocol: SolanaLendingProtocol, value: unknown, fallback: ReadProvenance | null): ProtocolPositions {
   if (!isObject(value) || !Array.isArray(value.positions) || !Array.isArray(value.notices))
     return { positions: [], notices: [{ protocol, reason: 'SOLANA_LENDING_READ_INVALID', position: null }], provenance: null };
+  const observedAt = new Date().toISOString();
   const positions = (value.positions as unknown[]).filter((p): p is SolanaLendingDiscoveredPosition => isObject(p) && p.protocol === protocol && isObject(p.view));
   const notices = (value.notices as unknown[]).filter(isObject).filter(n => n.protocol === protocol)
     .map(n => ({ protocol, reason: closed(n.reason), position: typeof n.position === 'string' ? n.position : null }));
   const provenance = value.provenance === 'MOCKED' || value.provenance === 'PUBLIC_READ_ONLY' ? value.provenance : fallback;
-  return solanaLendingJson({ positions, notices, provenance });
+  return solanaLendingJson({ positions, notices, provenance, observedAt });
 }
 function protocolPositions(protocol: SolanaLendingProtocol, env: Env, owner: string): Promise<ProtocolPositions> {
   const source = sourceOf(protocol, env);
@@ -163,10 +169,11 @@ export async function solanaLendingPositionsRead(env: Env, ownerInput: string, p
   let owner: string;
   try { owner = solanaAddress(ownerInput); } catch { throw new Error('SOLANA_LENDING_OWNER_INVALID'); }
   const list = wanted(protocols), reads = await Promise.all(list.map(protocol => protocolPositions(protocol, env, owner)));
-  const provenance: Partial<Record<SolanaLendingProtocol, ReadProvenance>> = {};
-  reads.forEach((r, i) => { if (r.provenance) provenance[list[i]!] = r.provenance; });
+  const provenance: Partial<Record<SolanaLendingProtocol, ReadProvenance>> = {}, observedAt: Partial<Record<SolanaLendingProtocol, string>> = {};
+  reads.forEach((r, i) => { if (r.provenance) provenance[list[i]!] = r.provenance; if (r.observedAt) observedAt[list[i]!] = r.observedAt; });
   const notices = reads.flatMap(r => r.notices);
-  return solanaLendingJson({ positions: reads.flatMap(r => r.positions), notices, complete: notices.length === 0, provenance });
+  return solanaLendingJson({ positions: reads.flatMap(r => r.positions), notices, complete: notices.length === 0, provenance,
+    ...Object.keys(observedAt).length ? { observedAt } : {} });
 }
 
 // ---------------------------------------------------------------------------------------------------------------- comparison

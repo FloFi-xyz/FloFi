@@ -2,7 +2,8 @@
 
 FloFi Web supports owner-authorized mainnet workflows on Base, Arbitrum One, Ethereum, Solana and Robinhood Chain. The
 [supported networks guide](https://flofi.xyz/docs/supported-networks) covers registered swaps, bridges, transfers, Aave V3
-lending and Uniswap V3 and Orca liquidity. Route, wallet and deployment policy determine which operations, fee options and
+lending, Kamino Lend and Jupiter Lend lending on Solana (verified read-only on mainnet; mainnet execution not verified yet) and
+Uniswap V3 and Orca liquidity. Route, wallet and deployment policy determine which operations, fee options and
 step groupings are available.
 
 Use FloFi from a third-party server to discover deployment capabilities, create and preview a strategy, and give the user a

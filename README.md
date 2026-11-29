@@ -54,7 +54,9 @@ FloFi Web resolves eligible actions and protocol paths on five mainnets. A deplo
 | **Base** | Uniswap v3 | ✓ | ✓ | Aave V3 registered reserves | Uniswap v3 |
 | **Arbitrum One** | Uniswap v3 | ✓ | ✓ | Aave V3 registered reserves | Uniswap v3 |
 | **Robinhood Chain** | Uniswap v3, including stock tokens | ✓ | ✓ | — | Uniswap v3 |
-| **Solana** | Jupiter | ✓ | SOL and SPL tokens | — | Orca Whirlpools (SOL/USDC) |
+| **Solana** | Jupiter | ✓ | SOL and SPL tokens | Kamino Lend and Jupiter Lend (SOL, USDC, USDT)¹ | Orca Whirlpools (SOL/USDC) |
+
+¹ **Kamino Lend and Jupiter Lend on Solana Mainnet** (Supply, Borrow, Repay and Withdraw on the same lending cards; Kamino Main Market reserves, Jupiter Lend Earn and the SOL/USDC and SOL/USDT Borrow vaults). They are implemented, tested with deterministic MOCKED fixtures and verified read-only against live Solana mainnet state. Mainnet transaction execution is **not** verified yet: it needs the wallet owner's explicit action through the reviewed flow. Each protocol is off until a deployment enables it. See [BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001](docs/builds/BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001.md).
 
 **Bridges** connect any of the five networks — including EVM ↔ Solana — through FloFi's cross-chain router, which shows the provider, its fees and the guaranteed minimum you receive before you sign. Supported assets differ per network and protocol; the app offers only the combinations it can execute and explains anything it refuses.
 

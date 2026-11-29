@@ -7,7 +7,8 @@
  * account, amount and program of the answer before it is ever simulated or shown for Review (reference-compiler `jupiter-lend.ts`).
  *
  * Same budget as the swap build transport: 8 s per attempt, one retry for a transient answer whose Retry-After fits 1.5 s, a 1 MiB response cap
- * and closed error codes. Nothing is logged: neither the key, the owner (the request's `signer`) nor the provider's text.
+ * enforced while the body streams in (a declared larger length is refused before reading; nothing past the cap is ever buffered) and closed
+ * error codes. Nothing is logged: neither the key, the owner (the request's `signer`) nor the provider's text.
  */
 import type { SolanaLendingPorts } from '@defi-workflow-engine/reference-compiler';
 
@@ -26,6 +27,29 @@ function retryDelay(retryAfter: string | null): number {
 }
 const plainObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
   !!value && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+/**
+ * The body as text with the cap enforced while reading, or null for an answer above it (never retried, never read further): a `content-length`
+ * above the cap is refused before any byte is read, and the running byte count stops the stream (and cancels it) the moment it passes the cap,
+ * so an oversized or endless answer is never held in memory.
+ */
+async function boundedText(response: Response): Promise<string | null> {
+  const declared = response.headers.get('content-length');
+  if (declared !== null && /^\d+$/.test(declared.trim()) && Number(declared.trim()) > RESPONSE_LIMIT) {
+    await response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  if (!response.body) return '';
+  const reader = response.body.getReader(), chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > RESPONSE_LIMIT) { await reader.cancel().catch(() => undefined); return null; }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
 
 /**
  * `base`: the Lend API base (`JUPITER_LEND_PROGRAM.api`, or the MOCKED loopback `http://127.0.0.1:8552/jupiter-lend-api` in the harness).
@@ -50,11 +74,11 @@ export function createJupiterLendHttp(base: string, apiKey: string | undefined, 
       const timeout = AbortSignal.timeout(ATTEMPT_TIMEOUT_MS);
       const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
       let response: Response;
-      let text: string;
+      let text: string | null;
       try {
         response = await fetch(base + path, { method: 'POST', cache: 'no-store', redirect: 'error', signal: combined,
           headers: { 'content-type': 'application/json', ...apiKey ? { 'x-api-key': apiKey } : {} }, body: payload });
-        text = await response.text();
+        text = await boundedText(response);
       } catch {
         cancelled();
         if (attempt) throw new Error(timeout.aborted ? 'JUPITER_LEND_API_TIMEOUT' : 'JUPITER_LEND_API_UNAVAILABLE');
@@ -62,7 +86,7 @@ export function createJupiterLendHttp(base: string, apiKey: string | undefined, 
         continue;
       }
       cancelled();
-      if (text.length > RESPONSE_LIMIT) throw new Error('JUPITER_LEND_API_RESPONSE_TOO_LARGE');
+      if (text === null) throw new Error('JUPITER_LEND_API_RESPONSE_TOO_LARGE');
       const transient = [429, 502, 503, 504].includes(response.status);
       if (!attempt && transient) {
         const ms = retryDelay(response.headers.get('retry-after'));

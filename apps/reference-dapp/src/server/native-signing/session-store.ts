@@ -22,13 +22,24 @@ export type NativeReturn = 'TELEGRAM' | 'CHATGPT' | 'CLAUDE' | 'NONE';
 /** What the in-channel Review shows, from the flow's own fresh simulation (public facts; amounts as base-unit strings with their decimals). */
 export type NativeReview = {
   readonly flow: NativeFlow; readonly runId: string; readonly commitment: string; readonly expiresAt: string; readonly owner: string; readonly network: string;
-  readonly action: 'transfer' | 'swap';
-  readonly pay: { readonly symbol: string; readonly amount: string; readonly decimals: number };
+  readonly action: 'transfer' | 'swap' | NativeLendingAction;
+  /** What the owner's wallet spends (a transfer, a swap's input, a lending supply or repay: at most this); null when it spends nothing but fees (borrow, withdraw). */
+  readonly pay: { readonly symbol: string; readonly amount: string; readonly decimals: number } | null;
   readonly receive: { readonly symbol: string; readonly amount: string; readonly decimals: number; readonly minimum: string | null } | null;
   readonly recipient: string | null;
   /** The most the owner pays in network fees and any account deposit (lamports), or a token fee when a fee payer fronts SOL. */
   readonly maximumNetworkCostLamports: string | null;
-  readonly feeToken: { readonly symbol: string; readonly amount: string; readonly decimals: number } | null };
+  readonly feeToken: { readonly symbol: string; readonly amount: string; readonly decimals: number } | null;
+  /**
+   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (Kamino Lend / Jupiter Lend runs only): the venue, the amount mode (Repay all: `pay` is the ceiling; Withdraw
+   * all: `receive.amount` is what Simulate measured and `receive.minimum` the authored floor), the position and FloFi's liquidation margin where it
+   * applies, all from the flow's own Review (never an Aave health factor).
+   */
+  readonly lending?: NativeLendingTerms };
+export type NativeLendingAction = 'supply' | 'borrow' | 'repay' | 'withdraw';
+export type NativeLendingTerms = { readonly provider: 'Kamino Lend' | 'Jupiter Lend'; readonly market: string; readonly mode: 'EXACT' | 'FULL';
+  readonly position: { readonly created: boolean; readonly address: string | null };
+  readonly risk: { readonly measure: 'LTV' | 'DEBT_RATIO'; readonly measuredBps: number; readonly limitBps: number; readonly liquidationBps: number } | null };
 export type NativeSession = {
   readonly v: 1; readonly id: string; readonly wallet: DeeplinkWallet; readonly handoffId: string;
   readonly requester: { readonly kind: 'MCP_ACCOUNT' | 'CHANNEL_CONVERSATION'; readonly ref: string };

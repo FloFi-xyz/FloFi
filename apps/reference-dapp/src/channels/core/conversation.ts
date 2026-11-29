@@ -29,6 +29,7 @@ import { turnMetrics, type TurnMetrics } from '../../domain/intelligence/turn-me
 import { closeSegment, emptyConversation, failureText, finishTurn, recordProposal, startTurn, type CopilotConversation, type CopilotEnvironment,
   type CopilotLearning, type CopilotReply, type CopilotRequestV2, type CopilotResultV2, type MemoryAction } from '../../domain/copilot-conversation';
 import { parseLexicon, type LexiconEntry } from '../../domain/copilot-lexicon';
+import type { CopilotLendingFacts, CopilotLendingRead } from '../../domain/solana-lending-copilot';
 import { CONCEPT_IDS, CONCEPT_LEVELS, CONCEPT_PROTOCOLS } from '../../domain/intelligence/concepts';
 import { editorReducer, initialEditor } from '../../domain/editor';
 import type { Workflow } from '../../domain/initial-workflow';
@@ -91,7 +92,22 @@ export type TurnInput = { readonly content: TurnContent; readonly state: Channel
   /** BUILD-CHAT-LEARNING-001: the sender's learning context; absent = learning off (the turn behaves exactly as before). */
   readonly learning?: CopilotLearning | null;
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: which chat this is (a chat channel never applies a change; it links to the owner's FloFi page). */
-  readonly surface?: 'TELEGRAM' | 'WHATSAPP' };
+  readonly surface?: 'TELEGRAM' | 'WHATSAPP';
+  /**
+   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: read-only Kamino Lend / Jupiter Lend reads for this conversation (the shared server reads, wired by the
+   * entry point): the comparison FloFi answers deterministically, and — for the conversation's linked Solana wallet only — its positions.
+   * Absent: FloFi says it cannot read lending data here (as before).
+   */
+  readonly lending?: ChannelLendingReads | null };
+/**
+ * `owner`: the Solana wallet this conversation is linked to (resolved only when a turn reaches the Copilot engine; null: none linked). `read`: one
+ * read FloFi asked for, merged into the facts already read this turn (positions need the owner; a comparison needs none). Read-only.
+ */
+export type ChannelLendingReads = { readonly owner: () => Promise<string | null>;
+  readonly read: (request: CopilotLendingRead, owner: string | null, previous?: CopilotLendingFacts) => Promise<CopilotLendingFacts> };
+/** Reads one message may make before it is answered (the web chat's bound: positions, then one comparison request). */
+const LENDING_READS_PER_TURN = 2;
+type TurnLending = { readonly owner: string | null; readonly facts?: CopilotLendingFacts };
 
 const BASE: Workflow = initialEditor().workflow;
 const CONTEXT = dappReviewContext();
@@ -141,12 +157,14 @@ const PORTUGUESE = /\b(?:coloca|quero|faz|fazer|empresta|emprestar|troca|trocar|
 // ── The Copilot conversation, persisted ────────────────────────────────────────────────────────────────────────────────
 // The engine compares context snapshots by identity. Persisted drafts reference the channel's two context objects by marker and are
 // rehydrated to the live objects; anything that no longer matches becomes a fresh object, which the engine treats as stale.
-const BASE_MARK = '$flofi:base', PENDING_MARK = '$flofi:pending', STALE_MARK = '$flofi:stale';
+const BASE_MARK = '$flofi:base', PENDING_MARK = '$flofi:pending', STALE_MARK = '$flofi:stale', OWNER_MARK = '$flofi:owner';
 function encodeCopilot(conversation: CopilotConversation, env: CopilotEnvironment): unknown {
   return JSON.parse(JSON.stringify(conversation, (key, value: unknown) => {
     if (key !== 'snapshot' || !value || typeof value !== 'object') return value;
-    const s = value as { workflow: unknown; pending: unknown };
-    return { ...s, workflow: s.workflow === env.workflow ? BASE_MARK : STALE_MARK, pending: s.pending === null ? null : s.pending === env.pending ? PENDING_MARK : STALE_MARK };
+    const s = value as { workflow: unknown; pending: unknown; solanaOwner?: unknown };
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the linked Solana wallet is re-read from its link every turn, never kept in the conversation state.
+    const owner = s.solanaOwner === undefined || s.solanaOwner === null ? {} : { solanaOwner: s.solanaOwner === env.verified?.solanaOwner ? OWNER_MARK : STALE_MARK };
+    return { ...s, workflow: s.workflow === env.workflow ? BASE_MARK : STALE_MARK, pending: s.pending === null ? null : s.pending === env.pending ? PENDING_MARK : STALE_MARK, ...owner };
   }));
 }
 function decodeCopilot(raw: unknown, env: CopilotEnvironment): CopilotConversation {
@@ -170,16 +188,23 @@ function decodeCopilot(raw: unknown, env: CopilotEnvironment): CopilotConversati
   if (snapshot) {
     snapshot.workflow = snapshot.workflow === BASE_MARK ? env.workflow : { stale: true };
     snapshot.pending = snapshot.pending === null ? null : snapshot.pending === PENDING_MARK && env.pending ? env.pending : { stale: true };
+    // A draft asked for another (or no longer) linked wallet is stale: the engine sees the wallet change and starts over.
+    if (snapshot.solanaOwner !== undefined && snapshot.solanaOwner !== null)
+      snapshot.solanaOwner = snapshot.solanaOwner === OWNER_MARK && env.verified?.solanaOwner ? env.verified.solanaOwner : STALE_MARK;
   }
   return conversation;
 }
-function environment(pending: Command | null, learning: CopilotLearning | null = null, surface: 'TELEGRAM' | 'WHATSAPP' = 'TELEGRAM'): CopilotEnvironment {
+function environment(pending: Command | null, learning: CopilotLearning | null = null, surface: 'TELEGRAM' | 'WHATSAPP' = 'TELEGRAM', lending: TurnLending | null = null): CopilotEnvironment {
   const before = { workflow: BASE, error: null };
   const visible = pending ? { command: pending, diff: describeProposal(before, editorReducer(before, pending, CONTEXT), pending, CONTEXT) } : null;
   // BUILD-FLOFI-UNIFIED-COPILOT-001: no account data reaches a channel conversation (no saved recipients, no save offers): a chat identity is not
   // a verified FloFi account here. Concepts, platform guidance and automation behaviour are the same FloFi answers as on the web.
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: with lending reads, FloFi reads on request (read-only) the comparison and the positions of the Solana
+  // wallet the owner linked to this conversation; nothing else about the owner is known here.
+  const verified = lending && (lending.owner || lending.facts)
+    ? { verified: { orcaPrice: null, solanaOwner: lending.owner, orcaPositions: null, remaining: [], ...lending.facts ? { lending: lending.facts } : {} } } : {};
   return { workflow: BASE, context: CONTEXT, wallet: null, walletChainId: null, pending: visible, facts: buildCopilotFacts({ workflow: BASE, context: CONTEXT, pending: visible }),
-    ...learning ? { learning } : {}, surface };
+    ...learning ? { learning } : {}, surface, ...lending ? { lendingReads: true, ...verified } : {} };
 }
 /** BUILD-FLOFI-UNIFIED-COPILOT-001: the FloFi pages a channel reply may link to (relative; delivery resolves them against its trusted origin). */
 const CHANNEL_PAGES = new Set(['/app/automations', '/app/credentials', '/app/workflows', '/app/dashboard', '/app/agents', '/app/passkeys', '/app/privacy', '/connections']);
@@ -257,8 +282,12 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     return decision('WORKFLOW', kind === 'REMOVE' ? 'STEP_REMOVED' : 'STEP_MOVED', greet([]), { ...greeted, steps: next.slice(0, -1), pending: next.at(-1) ?? null, copilot: null },
       { command: next.at(-1) ?? null });
   }
-  const learning = input.learning ?? null;
-  const pending = state.pending, env = environment(pending, learning, input.surface ?? 'TELEGRAM'), conversation = decodeCopilot(state.copilot, env);
+  const learning = input.learning ?? null, surface = input.surface ?? 'TELEGRAM';
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the linked Solana wallet is resolved only for a turn that reaches the conversation (never for a local command).
+  let lending: TurnLending | null = input.lending ? { owner: await input.lending.owner().catch(() => null) } : null;
+  const pending = state.pending;
+  let env = environment(pending, learning, surface, lending);
+  const conversation = decodeCopilot(state.copilot, env);
   const openQuestion = conversation.draft !== null || state.choices.length > 0;
   if (!openQuestion && AUTHORIZATION.test(normalized)) return decision('REPLY', 'AUTHORIZATION_REFUSED', greet([text(m.authority)]), greeted);
   // Catalog-network symbols resolve only in validated catalogs, registered for the networks this request names (where the deployment enables them).
@@ -281,7 +310,16 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   }
   if (!input.interpret) return decision('REPLY', 'NOT_UNDERSTOOD', greet([text(m.grammarOnly)]), greeted);
   const languageHint = PORTUGUESE.test(raw) ? 'PT' : state.language;
-  const start = startTurn(conversation.language === languageHint ? conversation : { ...conversation, language: languageHint }, raw, env);
+  const before = conversation.language === languageHint ? conversation : { ...conversation, language: languageHint };
+  // As the web chat: when FloFi needs a lending read for its answer, the read is made (read-only, this turn only) and the same message is answered again.
+  const readLending = async (request: CopilotLendingRead | undefined): Promise<boolean> => {
+    if (!request || !lending || !input.lending) return false;
+    lending = { owner: lending.owner, facts: await input.lending.read(request, lending.owner, lending.facts) };
+    env = environment(pending, learning, surface, lending);
+    return true;
+  };
+  let start = startTurn(before, raw, env);
+  for (let count = 0; start.kind === 'LOCAL' && count < LENDING_READS_PER_TURN && await readLending(start.reply.lendingRead); count++) start = startTurn(before, raw, env);
   let reply, next: CopilotConversation, interpreted: string | null = 'LOCAL';
   if (start.kind === 'LOCAL') ({ reply, next } = start);
   else {
@@ -290,6 +328,8 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     catch { result = { ok: false, code: 'COPILOT_UNAVAILABLE' }; }
     if (result.ok) await input.catalogs?.([...conversation.segment, raw].join('\n'), result.intent);
     ({ reply, next } = finishTurn(start.turn, result, env));
+    // The interpreter is never asked again: the same answer is resolved with the read.
+    for (let count = 0; count < LENDING_READS_PER_TURN && await readLending(reply.lendingRead); count++) ({ reply, next } = finishTurn(start.turn, result, env));
     interpreted = result.ok ? String((result.intent as { kind?: unknown } | null)?.kind ?? '') || null : null;
   }
   const metrics = turnMetrics(conversation, reply, next, interpreted, 'CHANNEL');

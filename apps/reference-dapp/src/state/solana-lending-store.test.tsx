@@ -21,14 +21,18 @@ import { createSolanaLendingService, type SolanaLendingService } from '../server
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 type Wallet = ReturnType<typeof createMockedSolanaWallet>;
 const f = vi.hoisted(() => ({ workflow: null as unknown, session: null as unknown, services: {} as Record<string, unknown>, enabled: true, calls: [] as [string, string][],
-  signed: [] as { prefix: string; unsigned: string }[], wallet: null as unknown, reject: false, forgotten: 0 }));
+  signed: [] as { prefix: string; unsigned: string }[], wallet: null as unknown, reject: false, forgotten: 0,
+  /** `lost`: the server processed the submit but its answer never arrived; `unreached`: the call failed before the server saw it. */
+  submit: 'normal' as 'normal' | 'lost' | 'unreached', signError: null as Error | null, gate: null as Promise<void> | null, floFi: null as unknown }));
 vi.mock('./workflow-store', () => ({ useWorkflow: () => ({ runtimeWorkflow: f.workflow, state: { workflow: f.workflow } }) }));
 vi.mock('./jupiter-store', () => ({ useJupiter: () => ({ session: f.session, connect: async () => f.session }) }));
 vi.mock('./solana-lending-reads', () => ({ forgetSolanaLendingMarkets: () => { f.forgotten += 1; } }));
-vi.mock('../wallet/flofi-wallet-channel', () => ({ bindFloFiSigning: () => undefined }));
+vi.mock('../wallet/flofi-wallet-channel', () => ({ bindFloFiSigning: () => undefined, isFloFiSigningTarget: (target: unknown) => target !== null && target === f.floFi }));
 vi.mock('../wallet/solana-wallet', () => ({
   signWithSolanaWallet: async (_session: unknown, unsigned: string, prefix: string, assertCurrent?: () => void) => {
     f.signed.push({ prefix, unsigned }); assertCurrent?.();
+    if (f.gate) await f.gate;
+    if (f.signError) throw f.signError;
     if (f.reject) throw Object.assign(new Error('User rejected the request'), { code: 4001 });
     return (f.wallet as Wallet).sign(unsigned);
   } }));
@@ -39,15 +43,22 @@ vi.mock('../app/solana-lending-action', () => ({
     const service = f.services[protocol] as SolanaLendingService | undefined;
     if (!service) return { ok: false, code: `${protocol === 'kamino-lend' ? 'KAMINO_LEND' : 'JUPITER_LEND'}_SERVICE_UNAVAILABLE` };
     const a = args as [string, string, SemanticWorkflow];
+    if (method === 'submit' && f.submit === 'unreached') throw new Error('fetch failed');
     try {
       const value = method === 'simulate' ? await service.simulate(a[0], a[1]) : method === 'review' ? await service.review(a[0], a[1], a[2])
         : method === 'invalidate' ? await service.invalidate(a[0]) : method === 'begin' ? await service.begin(a[0], a[1], a[2])
         : method === 'walletFailure' ? await service.walletFailure(a[0], a[1] as never) : method === 'submit' ? await service.submit(a[0], a[1])
         : method === 'observe' ? await service.observe(a[0]) : method === 'status' ? await service.load(a[0]) : null;
+      if (method === 'submit' && f.submit === 'lost') return { ok: false, code: 'CLOUD_RUNTIME_UNAVAILABLE' };
       return { ok: true, value };
     } catch (cause) { return { ok: false, code: (cause as Error).message }; }
   },
-  readSolanaLendingMarketsAction: async () => ({ ok: false, code: 'UNUSED' }) }));
+  readSolanaLendingMarketsAction: async () => ({ ok: false, code: 'UNUSED' }),
+  readSolanaLendingPositionsAction: async (owner: string) => {
+    f.calls.push(['*', 'positions']);
+    const service = (f.services['jupiter-lend'] ?? f.services['kamino-lend']) as SolanaLendingService | undefined;
+    return service ? { ok: true, value: await service.positions(owner) } : { ok: false, code: 'UNUSED' };
+  } }));
 const { SolanaLendingProvider, useSolanaLending, solanaLendingProtocolOfRun } = await import('./solana-lending-store');
 
 const NOW = Date.parse('2026-11-29T04:00:00.000Z'), USDC = SOLANA_MAINNET_TOKENS.USDC.mint;
@@ -58,6 +69,12 @@ function Probe() { store = useSolanaLending(); return null; }
 const read = () => host.render(() => renderToStaticMarkup(<SolanaLendingProvider><Probe/></SolanaLendingProvider>));
 async function settle() { for (let i = 0; i < 30; i++) { await new Promise(resolve => setTimeout(resolve, 0)); read(); } }
 async function act(action: () => Promise<void>) { const done = action(); await settle(); await done; await settle(); }
+/** Waits (bounded) for an effect-driven or not-awaited change to show, so a loaded machine never turns a slow file journal into a failure. */
+async function until(condition: () => boolean, ms = 10_000) {
+  const deadline = Date.now() + ms;
+  while (!condition() && Date.now() < deadline) { await new Promise(resolve => setTimeout(resolve, 5)); read(); }
+  await settle();
+}
 async function kamino() {
   const chain = createMockedKaminoChain(), wallet = createMockedSolanaWallet();
   chain.fundWallet(wallet.owner, 5_000_000_000n); chain.fundToken(wallet.owner, USDC, 100_000_000n);
@@ -69,6 +86,7 @@ const sessionOf = (wallet: Wallet, chain = 'solana:mainnet') => ({ chain, wallet
 
 beforeEach(() => {
   host = new HookHarness(); storage = new Map(); f.services = {}; f.calls = []; f.signed = []; f.reject = false; f.enabled = true; f.forgotten = 0;
+  f.submit = 'normal'; f.signError = null; f.gate = null; f.floFi = null;
   vi.stubGlobal('window', { localStorage: { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => { storage.set(k, v); } } });
 });
 afterEach(() => { host.unmount(); vi.unstubAllGlobals(); });
@@ -153,7 +171,7 @@ describe('Solana lending store (MOCKED closed replay)', () => {
     read(); await settle();
     await act(() => store.simulate()); await act(() => store.review());
     f.workflow = workflowOf({ protocol: 'kamino-lend', action: 'supply', marketId: 'kamino-main-usdc', amount: '6' }, 2);
-    read(); await settle();
+    read(); await until(() => store.record?.authorization === null);
     expect(store.retired).toBe(true);
     expect(f.calls.some(([, method]) => method === 'invalidate')).toBe(true);
     expect(store.record!.authorization).toBeNull();
@@ -174,6 +192,126 @@ describe('Solana lending store (MOCKED closed replay)', () => {
     expect(f.signed.map(entry => entry.prefix)).toEqual(['JUPITER_LEND']);
     expect(store.record).toMatchObject({ verdict: 'RECONCILED', evidenceClass: 'MOCKED' });
     expect(new Set(f.calls.filter(([, method]) => method !== 'info').map(([protocol]) => protocol))).toEqual(new Set(['jupiter-lend']));
+  });
+
+  it('a submit whose answer was lost: the durable record is adopted and observed until it settles; never shown as PREPARED, never resent', async () => {
+    const { chain, wallet } = await kamino();
+    f.wallet = wallet; f.session = sessionOf(wallet); f.submit = 'lost';
+    f.workflow = workflowOf({ protocol: 'kamino-lend', action: 'supply', marketId: 'kamino-main-usdc', amount: '5' });
+    read(); await settle();
+    await act(() => store.simulate()); await act(() => store.review()); await act(() => store.execute());
+    expect(store.error).toBe('CLOUD_RUNTIME_UNAVAILABLE');
+    expect(store.record).toMatchObject({ verdict: 'RECONCILED', attempt: { state: 'CONFIRMED' } });
+    expect(f.calls.filter(([, method]) => method !== 'info').map(([, method]) => method)).toEqual(['simulate', 'review', 'begin', 'submit', 'status', 'observe']);
+    expect(chain.state.sent).toHaveLength(1); expect(f.signed).toHaveLength(1);
+  });
+
+  it('a submit that never reached the server: the PREPARED attempt is closed as not submitted (observed once), so nothing is ever sent from it', async () => {
+    const { chain, wallet } = await kamino();
+    f.wallet = wallet; f.session = sessionOf(wallet); f.submit = 'unreached';
+    f.workflow = workflowOf({ protocol: 'kamino-lend', action: 'supply', marketId: 'kamino-main-usdc', amount: '5' });
+    read(); await settle();
+    await act(() => store.simulate()); await act(() => store.review()); await act(() => store.execute());
+    expect(store.error).toBe('SOLANA_LENDING_OPERATION_FAILED');
+    expect(store.record).toMatchObject({ notSubmitted: true, attempt: { state: 'CANCELLED', signature: null }, error: 'KAMINO_LEND_WALLET_NOT_SUBMITTED' });
+    expect(store.submitAttempted).toBe(false);
+    expect(f.calls.filter(([, method]) => method !== 'info').map(([, method]) => method)).toEqual(['simulate', 'review', 'begin', 'submit', 'status', 'observe']);
+    // A late copy of that submit is refused: the attempt is no longer PREPARED.
+    f.submit = 'normal';
+    await expect((f.services['kamino-lend'] as SolanaLendingService).submit(store.record!.id, wallet.sign(store.record!.review.unsignedTransaction)))
+      .rejects.toThrow('KAMINO_LEND_WALLET_HANDOFF_NOT_AUTHORIZED');
+    expect(chain.state.sent).toHaveLength(0);
+  });
+
+  it('a submit with no server answer at all (status and observe unreachable) is shown as attempted, never as merely prepared', async () => {
+    const { chain, wallet } = await kamino();
+    f.wallet = wallet; f.session = sessionOf(wallet); f.submit = 'unreached';
+    f.workflow = workflowOf({ protocol: 'kamino-lend', action: 'supply', marketId: 'kamino-main-usdc', amount: '5' });
+    read(); await settle();
+    await act(() => store.simulate()); await act(() => store.review());
+    const service = f.services['kamino-lend'] as SolanaLendingService;
+    // The server becomes unreachable right after the wallet answered.
+    f.services['kamino-lend'] = { ...service, submit: service.submit, load: () => Promise.reject(new Error('fetch failed')), observe: () => Promise.reject(new Error('fetch failed')) };
+    await act(() => store.execute());
+    expect(store.record!.attempt?.state).toBe('PREPARED');
+    expect(store.submitAttempted).toBe(true);
+    // Once the server answers again, Observe settles it from the durable record (closed as not submitted: nothing was sent).
+    f.services['kamino-lend'] = service;
+    await act(() => store.observe());
+    expect(store.record).toMatchObject({ notSubmitted: true, attempt: { state: 'CANCELLED' } });
+    expect(store.submitAttempted).toBe(false);
+    expect(chain.state.sent).toHaveLength(0);
+  });
+
+  it('FloFi Wallet is refused by name before any attempt exists; a FloFi Wallet refusal while signing keeps its own code', async () => {
+    const { chain, wallet } = await kamino();
+    f.wallet = wallet; f.session = sessionOf(wallet); f.floFi = (f.session as { wallet: unknown }).wallet;
+    f.workflow = workflowOf({ protocol: 'kamino-lend', action: 'supply', marketId: 'kamino-main-usdc', amount: '5' });
+    read(); await settle();
+    await act(() => store.simulate()); await act(() => store.review()); await act(() => store.execute());
+    expect(store.error).toBe('FLOFI_WALLET_FLOW_NOT_SUPPORTED');
+    expect(f.calls.some(([, method]) => method === 'begin')).toBe(false);
+    expect(f.signed).toHaveLength(0); expect(store.record!.attempt).toBeNull();
+    // Another wallet that answers with a FloFi Wallet code: the owner sees that code's sentence; the flow records its own closed wallet code.
+    f.floFi = null; f.signError = new Error('FLOFI_WALLET_LOCKED');
+    await act(() => store.execute());
+    expect(store.error).toBe('FLOFI_WALLET_LOCKED');
+    expect(store.record).toMatchObject({ notSubmitted: true, attempt: { state: 'CANCELLED' }, walletDiagnostic: { code: 'KAMINO_LEND_WALLET_SIGN_FAILED' } });
+    expect(chain.state.sent).toHaveLength(0);
+  });
+
+  it('nothing financial starts while the wallet is asked to sign (Simulate, Review and Execute wait); a reconciled run is never invalidated', async () => {
+    const { chain, wallet } = await kamino();
+    let release!: () => void;
+    f.wallet = wallet; f.session = sessionOf(wallet); f.gate = new Promise<void>(resolve => { release = resolve; });
+    f.workflow = workflowOf({ protocol: 'kamino-lend', action: 'supply', marketId: 'kamino-main-usdc', amount: '5' });
+    read(); await settle();
+    await act(() => store.simulate()); await act(() => store.review());
+    const executing = store.execute(); await until(() => store.signing);
+    expect(store.signing).toBe(true);
+    const before = f.calls.length;
+    await store.simulate(); await store.review(); await store.execute(); await settle();
+    expect(f.calls.slice(before)).toEqual([]);
+    release(); await executing; await until(() => store.record?.verdict === 'RECONCILED');
+    expect(store.record).toMatchObject({ verdict: 'RECONCILED' });
+    expect(chain.state.sent).toHaveLength(1);
+    // A later edit of the workflow retires the reconciled run on this page but never writes to it.
+    f.workflow = workflowOf({ protocol: 'kamino-lend', action: 'supply', marketId: 'kamino-main-usdc', amount: '6' }, 2);
+    read(); await until(() => store.retired); await new Promise(resolve => setTimeout(resolve, 50)); await settle();
+    expect(store.retired).toBe(true);
+    expect(f.calls.some(([, method]) => method === 'invalidate')).toBe(false);
+    expect(store.record!.error).toBeNull();
+  });
+
+  it('Repay all refused for its ceiling names the ceiling the owner\'s current debt needs (read-only position read)', async () => {
+    const chain = createMockedJupiterLendChain({ nowSeconds: Math.floor(NOW / 1000) }), wallet = createMockedSolanaWallet();
+    chain.fundWallet(wallet.owner, 10_000_000_000n); chain.fundToken(wallet.owner, USDC, 100_000_000n);
+    const dir = await mkdtemp(join(tmpdir(), 'flofi-lending-store-ceiling-'));
+    const service = createSolanaLendingService({ profile: JUPITER_LEND_MAINNET, rpc: chain.rpc, journalDir: dir, provenance: 'MOCKED', executionEnabled: true,
+      ports: chain.ports, now: () => Number(chain.state.now) * 1000 });
+    f.services['jupiter-lend'] = service;
+    // An open vault position with USDC debt (supply SOL collateral, then borrow), executed directly on the coordinator.
+    for (const input of [{ action: 'supply', amount: '1' }, { action: 'borrow', amount: '20' }] as const) {
+      const w = workflowOf({ protocol: 'jupiter-lend', action: input.action, marketId: 'jupiter-lend-vault-1', amount: input.amount });
+      const simulated = await service.simulate(w, wallet.owner), accepted = await service.review(simulated.id, simulated.review.commitment, w);
+      const begin = await service.begin(accepted.id, wallet.owner, w);
+      await service.submit(accepted.id, wallet.sign(begin.unsignedTransaction)); expect((await service.observe(accepted.id)).verdict).toBe('RECONCILED');
+    }
+    f.wallet = wallet; f.session = sessionOf(wallet);
+    f.workflow = workflowOf({ protocol: 'jupiter-lend', action: 'repay', marketId: 'jupiter-lend-vault-1', amount: '20', mode: 'FULL' });
+    read(); await settle();
+    await act(() => store.simulate());
+    expect(store.error).toBe('JUPITER_LEND_REPAY_CEILING_INSUFFICIENT');
+    expect(store.requiredCeiling).toMatchObject({ code: 'JUPITER_LEND_REPAY_CEILING_INSUFFICIENT', decimals: 6, symbol: 'USDC', units: expect.stringMatching(/^\d+$/) });
+    expect(BigInt(store.requiredCeiling!.units)).toBeGreaterThan(20_000_000n);
+    expect(f.calls.some(([, method]) => method === 'positions')).toBe(true);
+    // The proposed ceiling is accepted by Simulate (nothing else changes).
+    const raised = (Number(store.requiredCeiling!.units) / 1e6).toFixed(6);
+    f.workflow = workflowOf({ protocol: 'jupiter-lend', action: 'repay', marketId: 'jupiter-lend-vault-1', amount: raised, mode: 'FULL' }, 2);
+    read(); await settle();
+    await act(() => store.simulate());
+    expect(store.error).toBeNull(); expect(store.requiredCeiling).toBeNull();
+    expect(store.record).toMatchObject({ operation: 'repay', review: { mode: 'FULL', maximumSpend: store.record!.review.amount } });
   });
 
   it('recovers the last run of this browser read-only from its pointer (status only, never observe or begin)', async () => {

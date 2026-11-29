@@ -106,9 +106,18 @@ describe('BUILD-CHANNELS-001 channel boundaries', () => {
     // Channel code reaches no execution service: only the copilot boundary, the runtime host, the deployment facts, (BUILD-WORKFLOW-
     // VISUAL-PRESENTATION-001) FloFi's shared workflow renderer, (BUILD-BASE-001) the read-only authoring catalogs and (BUILD-ADMIN-001)
     // the Copilot's runtime model-settings lookup, which the wiring passes to the interpreter (a read of `admin_settings_versions`; no flow).
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: plus the ONE shared read-only lending read module (`server/solana-lending-reads.ts`, reached only from the
+    // Telegram wiring `channels/lending.ts`): the deterministic Kamino Lend / Jupiter Lend comparison and the linked Solana wallet's positions, read
+    // through each protocol's own flow `markets` / `positions` methods (checked below). It never simulates, signs or sends.
     const servers = [...channelFiles].flatMap(file => importsOf(join(app, file)).map(([, s]) => s.startsWith('.') ? target(join(app, file), s) : s)).filter(t => t.startsWith('src/server/'));
     expect([...new Set(servers)].sort()).toEqual(['src/server/authoring-catalogs.ts', 'src/server/channel-copilot-toolkit.ts', 'src/server/copilot-metrics-store.ts', 'src/server/copilot-providers.ts', 'src/server/copilot-runtime.ts', 'src/server/copilot-service.ts',
-      'src/server/deployment.ts', 'src/server/platform-state-host.ts', 'src/server/workflow-visual-image.ts']);
+      'src/server/deployment.ts', 'src/server/platform-state-host.ts', 'src/server/solana-lending-reads.ts', 'src/server/workflow-visual-image.ts']);
+    // That read module is imported by the Telegram wiring only, and asks its flows for nothing but the read-only `markets` and `positions` methods.
+    expect([...channelFiles].filter(file => importsOf(join(app, file)).some(([, s]) => s.startsWith('.') && target(join(app, file), s) === 'src/server/solana-lending-reads.ts')))
+      .toEqual(['src/channels/lending.ts']);
+    const lendingReads = code(join(app, 'src/server/solana-lending-reads.ts'));
+    expect([...lendingReads.matchAll(/cloudFlow<[^>]*>\([^,]+,\s*'([a-z]+)'/g)].map(m => m[1]).sort()).toEqual(['markets', 'positions']);
+    expect(lendingReads).not.toMatch(/sendTransaction|eth_sendTransaction|signTransaction|signMessage|privateKey|createWalletClient|callFlow\(|\.(?:simulate|review|begin|submit|observe)\(/);
     // Authenticated turn wiring can discover real routes without gaining a flow client, wallet principal or transaction path.
     const discovery = closure(join(app, 'src/server/channel-copilot-toolkit.ts')).files;
     expect(discovery.filter(f => /^backend\/|^src\/app\/|flow-runtime|cloud-api|wallet-session|session-principal/.test(f))).toEqual([]);

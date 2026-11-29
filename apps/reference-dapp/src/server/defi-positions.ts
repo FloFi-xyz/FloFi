@@ -12,6 +12,7 @@ import { createAdmissionLimiter } from './admission-limiter';
 import { isHostedDeployment } from './deployment';
 import { aavePositions, POSITION_EVM_METHODS, uniswapPositions, UNISWAP_POSITION_DEPLOYMENTS, type ValuePositionAsset } from './defi-positions-evm';
 import { orcaPositions } from './defi-positions-solana';
+import { SOLANA_LENDING_POSITION_PROTOCOLS, SOLANA_LENDING_POSITION_SETUP, solanaLendingScan } from './defi-positions-solana-lending';
 import { cloudFlowMode } from './flow-runtime';
 import { createSolanaRpc, solanaRpcOverride } from './solana-rpc';
 import { ORCA_MAINNET_HARNESS_RPC } from './orca-mainnet-harness';
@@ -142,10 +143,12 @@ async function solanaScan(owner: string, now: Date, signal: AbortSignal): Promis
   return { ...SOLANA_SETUP, ...await orcaPositions(rpc, owner, now, unvalued), provenance: source.provenance };
 }
 
+/** Lending scans are not liquidity: they never count as liquidity discovery telemetry (BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001). */
+const LENDING_PROTOCOLS: ReadonlySet<PositionScan['protocol']> = new Set(['Aave V3', 'Kamino Lend', 'Jupiter Lend']);
 /** BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: content-free discovery outcomes per liquidity network (bucketed counts; no address or position id). */
 function discoveryOutcomes(scans: readonly PositionScan[]): void {
   for (const scan of scans) {
-    if (scan.protocol === 'Aave V3' || scan.status === 'UNSUPPORTED' || scan.status === 'NETWORK_UNAVAILABLE') continue;
+    if (LENDING_PROTOCOLS.has(scan.protocol) || scan.status === 'UNSUPPORTED' || scan.status === 'NETWORK_UNAVAILABLE') continue;
     const protocol = scan.protocol === 'Orca Whirlpools' ? 'ORCA' as const : 'UNISWAP_V3' as const, provenance = scan.provenance ?? 'UNKNOWN';
     if (scan.status !== 'UNAVAILABLE')
       recordLiquidityOutcome({ outcome: 'POSITIONS_DISCOVERED', protocol, network: scan.network, count: scan.positions.filter(position => position.liquidity).length, provenance });
@@ -155,8 +158,12 @@ function discoveryOutcomes(scans: readonly PositionScan[]): void {
 async function readPositions(owner: PositionWallet): Promise<readonly PositionScan[]> {
   const started = new Date();
   const signal = AbortSignal.timeout(BUDGET_MS);
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana wallet is also scanned for its Kamino Lend and Jupiter Lend positions, one scan per protocol,
+  // through the shared lending reads (their own flow gates, transports, budget and cache), under the same 12 s budget.
   const scans = await Promise.all(owner.namespace === 'eip155' ? evmScans(owner.address, started, signal)
-    : [scanOne(SOLANA_SETUP, signal, () => solanaScan(owner.address, started, signal))]);
+    : [scanOne(SOLANA_SETUP, signal, () => solanaScan(owner.address, started, signal)),
+      ...SOLANA_LENDING_POSITION_PROTOCOLS.map(protocol => scanOne(SOLANA_LENDING_POSITION_SETUP[protocol], signal,
+        () => solanaLendingScan(protocol, owner.address, process.env, started)))]);
   discoveryOutcomes(scans);
   const requested = new Set<PriceFeedAsset>();
   for (const scan of scans) {
@@ -173,6 +180,12 @@ async function readPositions(owner: PositionWallet): Promise<readonly PositionSc
 }
 
 /**
+ * A scan that will not change by reading again soon: complete, unsupported, or (BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001) a Kamino Lend / Jupiter
+ * Lend scan whose flow this deployment switched off — configuration, not a failed read, so it never shortens the wallet's cache to 5 s.
+ */
+const settledScan = (scan: PositionScan) => scan.status === 'COMPLETE' || scan.status === 'UNSUPPORTED' ||
+  (scan.status === 'NETWORK_UNAVAILABLE' && (scan.protocol === 'Kamino Lend' || scan.protocol === 'Jupiter Lend'));
+/**
  * Callers check ownership first: the Dashboard's owner-checked route, and (BUILD-FLOFI-UNIVERSAL-CHANNELS-001) MCP `get_portfolio` for wallets an
  * OAuth account linked after `/connections` disclosed position reads. Short, bounded, wallet-scoped cache, including inflight deduplication.
  */
@@ -185,7 +198,7 @@ export function readWalletPositions(owner: PositionWallet): Promise<readonly Pos
   const entry = { read, startedAt: now, expires: now + BUDGET_MS };
   cache.set(key, entry);
   void read.then(scans => {
-    entry.expires = Date.now() + (scans.every(scan => scan.status === 'COMPLETE' || scan.status === 'UNSUPPORTED') ? COMPLETE_TTL_MS : PARTIAL_TTL_MS);
+    entry.expires = Date.now() + (scans.every(settledScan) ? COMPLETE_TTL_MS : PARTIAL_TTL_MS);
   }, () => { if (cache.get(key) === entry) cache.delete(key); });
   while (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value!);
   return read;

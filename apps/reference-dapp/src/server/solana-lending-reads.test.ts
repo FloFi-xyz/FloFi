@@ -189,7 +189,9 @@ describe('Solana lending shared reads on a cloud runtime (the flow\'s own gates 
       '/v1/flows/jupiter-lend/positions': { ok: true, value: { positions: 'all of them' } },
     });
     const read = await solanaLendingPositionsRead(CLOUD, owner);
-    expect(read).toEqual({ positions: [position], complete: false, provenance: { 'kamino-lend': 'PUBLIC_READ_ONLY' }, notices: [
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (dashboard, intentional addition): the read states when each protocol that answered was read.
+    expect(read).toEqual({ positions: [position], complete: false, provenance: { 'kamino-lend': 'PUBLIC_READ_ONLY' },
+      observedAt: { 'kamino-lend': expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/) }, notices: [
       { protocol: 'kamino-lend', reason: 'KAMINO_LEND_POSITION_READ_ONLY', position: 'x' }, { protocol: 'jupiter-lend', reason: 'SOLANA_LENDING_READ_INVALID', position: null }] });
     expect(requests.map(r => r.path)).toEqual(['/v1/flows/kamino-lending/positions', '/v1/flows/jupiter-lend/positions']);
     expect(requests.every(r => JSON.stringify(r.args) === JSON.stringify([owner]) && !r.path.includes(owner))).toBe(true);

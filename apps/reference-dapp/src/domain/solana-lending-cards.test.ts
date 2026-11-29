@@ -15,7 +15,7 @@ import { editorHistoryReducer, initialEditorHistory, type EditorHistory } from '
 import { actionReviewValue, canEditCanvasAmount, canvasAmountCommand, setupSummary } from './canvas-action-setup';
 import { borrowDetails, lendingAmountLabel, lendingNodeAsset, repayDetails, supplyDetails, withdrawDetails } from './supply-authoring';
 import { composerSummary } from './composer-presentation';
-import { lendingCardFunding, solanaLendingCardApyBps, solanaLendingCardCatalog, solanaLiveMarket } from './lending-card-catalog';
+import { lendingCardFunding, SOLANA_CARD_MARKET_NOTE_TEXT, solanaLendingCardApyBps, solanaLendingCardCatalog, solanaLiveMarket } from './lending-card-catalog';
 import { solanaLendingDetails, solanaLendingMarketOption, solanaLendingMarketFor } from './solana-lending-authoring';
 import { workflowSteps } from './workflow-steps';
 import { solanaLendingMarketsOf } from '../state/solana-lending-reads';
@@ -271,6 +271,28 @@ describe('the Solana lending card catalog (MOCKED chain reads)', () => {
     const closed = solanaLendingCardCatalog('supply', 'kamino-lend', { markets: [view({ status: 'UNAVAILABLE' })], failed: false, loading: false })
       .entries.find(entry => entry.marketId === 'kamino-main-usdc')!;
     expect(closed).toMatchObject({ selectable: false, reason: 'MARKET_UNAVAILABLE' });
+  });
+  it('a negative APR read on chain is shown signed (never "unavailable"); a Borrow card states why borrowing is not offered (closed market notes)', () => {
+    const option = solanaLendingMarketOption('jupiter-lend-vault-1', 'supply')!, kamino = solanaLendingMarketOption('kamino-main-usdc', 'borrow')!;
+    const view = (base: NonNullable<ReturnType<typeof solanaLendingMarketOption>>, overrides: Partial<SolanaLendingMarketView>): SolanaLendingMarketView => ({
+      protocol: base.protocol, providerLabel: base.providerLabel as SolanaLendingMarketView['providerLabel'], product: base.product, marketId: base.marketId, market: base.market, label: base.label, status: 'ACTIVE',
+      asset: { mint: (base.collateral ?? base.asset).mint, symbol: (base.collateral ?? base.asset).symbol, decimals: (base.collateral ?? base.asset).decimals, amount: '0' },
+      debt: base.debt ? { mint: base.debt.mint, symbol: base.debt.symbol, decimals: base.debt.decimals, amount: '0' } : null,
+      operations: ['supply', 'borrow', 'repay', 'withdraw'], supplyAprBps: 100, borrowAprBps: 700, rewardsAprBps: null, incentives: 'NONE', utilizationBps: 5000,
+      totalSupply: '1', totalBorrow: '0', availableLiquidity: '1', depositCapRemaining: null, borrowCapRemaining: null, maxLtvBps: 8000, liquidationThresholdBps: 8500,
+      liquidationMaxLimitBps: 9000, borrowFactorPct: 100, liquidationPenaltyBps: 100, collateralEligible: true, price: '1', priceQuote: 'USD', slot: 1,
+      observedAt: '2026-11-29T04:00:00.000Z', provenance: 'MOCKED', notes: [], ...overrides });
+    const negative = solanaLendingCardCatalog('supply', 'jupiter-lend', { markets: [view(option, { supplyAprBps: -125 })], failed: false, loading: false })
+      .entries.find(entry => entry.marketId === 'jupiter-lend-vault-1')!;
+    expect(negative).toMatchObject({ live: true, aprBps: -125, apyBps: null, notes: [] });
+    const blocked = solanaLendingCardCatalog('borrow', 'kamino-lend', { markets: [view(kamino, { operations: ['supply', 'repay', 'withdraw'],
+      notes: ['INCENTIVES_NOT_INCLUDED', 'UTILIZATION_BORROW_BLOCKED', 'BORROW_FEE_UNSUPPORTED'] })], failed: false, loading: false })
+      .entries.find(entry => entry.marketId === 'kamino-main-usdc')!;
+    expect(blocked).toMatchObject({ selectable: false, reason: 'OPERATION_UNSUPPORTED', notes: ['BORROW_FEE_UNSUPPORTED', 'UTILIZATION_BORROW_BLOCKED'] });
+    expect(SOLANA_CARD_MARKET_NOTE_TEXT.BORROW_FEE_UNSUPPORTED).toMatch(/borrow fee that FloFi does not include/);
+    // A Supply card never carries the borrow notes.
+    expect(solanaLendingCardCatalog('supply', 'kamino-lend', { markets: [view(solanaLendingMarketOption('kamino-main-usdc', 'supply')!, { notes: ['BORROW_FEE_UNSUPPORTED'] })],
+      failed: false, loading: false }).entries.find(entry => entry.marketId === 'kamino-main-usdc')!.notes).toEqual([]);
   });
   it('the card read accepts the shared server read only for its own protocol, and a disabled flow is a failure with its code', () => {
     const kaminoView = { protocol: 'kamino-lend', marketId: 'kamino-main-usdc', market: 'x', asset: { mint: 'm', decimals: 6 }, operations: [], status: 'ACTIVE', provenance: 'MOCKED' };

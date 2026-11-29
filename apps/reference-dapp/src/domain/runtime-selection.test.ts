@@ -44,14 +44,16 @@ describe('BUILD-FLOFI-UNIVERSAL-E2E-001 owner-wallet runtime selection', () => {
     const kinds = Object.fromEntries(composed.map(({ id, workflow }) => [id, selectOwnerRuntime(workflow, quiet(true)).kind]));
     for (const [id, kind] of Object.entries(kinds)) {
       const action = STRATEGY_EXAMPLES.find(example => example.id === id)!.strategy.action;
-      const expected = { swap: id.includes('solana') ? 'solana-swap' : 'public', transfer: id.includes('solana') ? 'solana-transfer' : 'transfer',
+      const expected = ({ swap: id.includes('solana') ? 'solana-swap' : 'public', transfer: id.includes('solana') ? 'solana-transfer' : 'transfer',
         // P0 catalog reliability: the Solana ⇄ EVM directions are Universal Router rows, and (BUILD-FLOFI-POST-257-HOTFIX-001) so are the EVM bridges
         // with their own destination asset; every other bridge example is a certified Router route.
         bridge: id.includes('solana') || id.endsWith('-native-to-stable') ? 'universal' : 'router',
-        supply: 'supply', borrow: 'supply', repay: 'supply', withdraw: 'supply', add_liquidity: id.includes('solana') ? 'solana-pool' : 'uniswap-pool',
+        // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Kamino Lend / Jupiter Lend examples are served by their own runtime; Aave keeps the supply runtime.
+        ...Object.fromEntries((['supply', 'borrow', 'repay', 'withdraw'] as const).map(lending => [lending, id.includes('-solana-') ? 'solana-lending' : 'supply'])),
+        add_liquidity: id.includes('solana') ? 'solana-pool' : 'uniswap-pool',
         lending_composition: 'lending',
         // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: no browser runtime executes a Batch Payment card: only the whole-workflow run does (atomically).
-        batch_payment: null }[action];
+        batch_payment: null } as Readonly<Record<string, string | null>>)[action];
       expect([id, kind]).toEqual([id, expected]);
     }
   });
@@ -140,7 +142,8 @@ describe('BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana lending has its own ru
     expect(SEQUENCE_RUNTIMES).toContain(runtime.kind);
   });
   it('every Aave example keeps its exact paths (supply runtime, no Solana lending path)', () => {
-    const aave = composed.map(example => example.id).filter(id => /^(supply|borrow|repay|withdraw)-/.test(id));
+    // The Kamino Lend / Jupiter Lend examples (`*-solana-*`) are the Solana lending runtime's (above); every other lending example is Aave's.
+    const aave = composed.map(example => example.id).filter(id => /^(supply|borrow|repay|withdraw)-/.test(id) && !id.includes('-solana-'));
     expect(aave.length).toBeGreaterThanOrEqual(4);
     for (const id of aave) {
       const runtime = selectOwnerRuntime(workflowOf(id), quiet());

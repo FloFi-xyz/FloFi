@@ -17,7 +17,7 @@
  * the owner and signed by the owner's wallet. Pure; no quotes, balances or network access (live quotes come from the read-only route tools).
  */
 import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
-import { bridgeOffers, lendingOffers } from '../authoring-capabilities';
+import { bridgeOffers, lendingOffers, solanaLendingOffers } from '../authoring-capabilities';
 import { networkIdentity, type NetworkIdentity } from '../network-registry';
 import { networkAllowed, type NetworkScope } from '../network-scope';
 import { capabilityGap, networkCapabilityProfiles } from './capability-api';
@@ -34,6 +34,11 @@ export type Goal = {
   /** The most a funded later step may spend when it is a different asset than the user's own amount (stated by the user). */
   readonly cap: string | null;
   readonly liquidity?: CopilotLiquidityAction | null;
+  /**
+   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Solana lending protocol the person named for a SUPPLY goal (`kamino-lend` | `jupiter-lend`). Its
+   * markets replace Aave V3's (they are on Solana only, so the goal ends on Solana) and the supply step is that protocol's. Absent or null: Aave V3.
+   */
+  readonly lendingProtocol?: string | null;
 };
 export type GoalField = 'sourceAsset' | 'sourceNetwork' | 'amount' | 'targetNetwork' | 'targetAsset' | 'cap' | 'deposits' | 'range';
 export type GoalStepAction = 'swap' | 'bridge' | 'supply' | 'add_liquidity';
@@ -44,6 +49,8 @@ export type GoalStep = {
   /** Bridges: BEST asks the universal router for every provider's guaranteed amount; null lets FloFi use a certified route when one exists. */
   readonly routing: 'BEST' | null;
   readonly liquidity?: CopilotLiquidityAction;
+  /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a supply step on the Solana lending protocol the goal named (`kamino-lend` | `jupiter-lend`); absent: Aave V3. */
+  readonly lendingProtocol?: string;
 };
 export type GoalReason = 'SAME_NETWORK_SWAP' | 'CERTIFIED_ROUTE' | 'UNIVERSAL_ROUTE' | 'CONVERTS_IN_ROUTE' | 'LOWEST_COST_AT_REVIEW' | 'FASTEST_NOT_SELECTABLE'
   | 'FUNDED_BY_PREVIOUS_STEP' | 'CAP_IS_YOUR_AMOUNT' | 'EACH_STEP_REVIEWED' | 'REAL_FUNDS';
@@ -65,6 +72,10 @@ const universal = (key: string) => Object.keys(UNIVERSAL_NETWORKS).includes(key)
 const certifiedRoute = (scope: NetworkScope, from: string, to: string, asset: string) => bridgeOffers().some(route =>
   route.source.key === from && route.destination.key === to && same(route.asset, asset) && networkAllowed(route.source.key, scope) && networkAllowed(route.destination.key, scope));
 const lendingOn = (scope: NetworkScope) => lendingOffers().filter(offer => networkAllowed(offer.network.key, scope));
+/** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the named Solana lending protocol's supply offers in scope (one per asset; the strategy id `kamino` is `kamino-lend`). */
+const solanaLendingOn = (scope: NetworkScope, protocol: string) => solanaLendingOffers('supply')
+  .filter(offer => (offer.protocol === 'kamino' ? 'kamino-lend' : offer.protocol) === protocol && networkAllowed(offer.network.key, scope))
+  .filter((offer, index, all) => all.findIndex(other => same(other.asset, offer.asset)) === index).map(offer => ({ network: offer.network, asset: offer.asset }));
 /** Public networks a source asset can start from: every network with a swap, bridge or supply in scope. */
 const startNetworks = (scope: NetworkScope) => networkCapabilityProfiles(scope).filter(profile => profile.actions.some(action => ['swap', 'bridge', 'supply'].includes(action.action)) || profile.universalBridge)
   .map(profile => profile.name);
@@ -80,7 +91,9 @@ function known(scope: NetworkScope, key: string | null): { ok: true; network: Ne
 export function planGoal(goal: Goal, scope: NetworkScope): GoalPlan {
   for (const asset of [goal.source.asset, goal.target.asset])
     if (asset && fiatReference(asset)) return { kind: 'UNSUPPORTED', code: 'FIAT_NOT_AN_ASSET', network: null, options: [], alternatives: [] };
-  const from = known(scope, goal.source.network), to = known(scope, goal.target.network);
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a supply on Kamino Lend or Jupiter Lend ends on Solana, the only network they are on.
+  const lendingProtocol = goal.target.use === 'SUPPLY' ? goal.lendingProtocol ?? null : null;
+  const from = known(scope, goal.source.network), to = known(scope, goal.target.network ?? (lendingProtocol ? 'solana' : null));
   if (from && !from.ok) return from.plan;
   if (to && !to.ok) return to.plan;
   if (goal.target.use === 'LIQUIDITY') {
@@ -106,8 +119,8 @@ export function planGoal(goal: Goal, scope: NetworkScope): GoalPlan {
       ...fundedBy !== null ? ['FUNDED_BY_PREVIOUS_STEP', 'EACH_STEP_REVIEWED'] as const : [], ...network.environment === 'MAINNET' ? ['REAL_FUNDS'] as const : []])],
       alternatives: conversion.kind === 'PLAN' ? conversion.alternatives : [] };
   }
-  if (!goal.source.asset) return { kind: 'NEEDS', field: 'sourceAsset', options: goal.target.use === 'SUPPLY' ? [...new Set(lendingOn(scope).map(offer => offer.asset))] : [] };
-  const lending = lendingOn(scope);
+  const lending = lendingProtocol ? solanaLendingOn(scope, lendingProtocol) : lendingOn(scope);
+  if (!goal.source.asset) return { kind: 'NEEDS', field: 'sourceAsset', options: goal.target.use === 'SUPPLY' ? [...new Set(lending.map(offer => offer.asset))] : [] };
   // Supplying: where the market is comes first (its options are Aave V3's own networks for that asset); then where the user holds the asset.
   if (goal.target.use === 'SUPPLY' && !to && !from) {
     const offers = lending.filter(offer => same(offer.asset, goal.target.asset ?? goal.source.asset));
@@ -164,7 +177,7 @@ export function planGoal(goal: Goal, scope: NetworkScope): GoalPlan {
     const sameAsset = same(targetAsset, goal.source.asset);
     if (funded !== null && !sameAsset && !goal.cap) return { kind: 'NEEDS', field: 'cap', options: [], step: steps.length, asset: targetAsset! };
     steps.push({ action: 'supply', network: target.key, destinationNetwork: null, inputAsset: targetAsset!, outputAsset: null, amount: funded === null || sameAsset ? amount : goal.cap!,
-      fundedBy: funded, routing: null });
+      fundedBy: funded, routing: null, ...lendingProtocol ? { lendingProtocol } : {} });
     if (funded !== null) reasons.push('FUNDED_BY_PREVIOUS_STEP', ...sameAsset ? ['CAP_IS_YOUR_AMOUNT' as const] : []);
   }
   if (steps.length > 1) reasons.push('EACH_STEP_REVIEWED');

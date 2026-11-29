@@ -4,8 +4,9 @@
  * protocol profile, each on its own storage). It never holds a key, never signs and broadcasts only the owner's exact reviewed bytes, once:
  *   simulate (read-only) → Review (owner acceptance of exactly this commitment) → begin (fresh checks, the reviewed message claimed, durable PREPARED
  *   before the wallet is asked) → submit (exact bytes or reviewed bytes plus verified Lighthouse assertions, owner signature, expiry; signature and
- *   bytes durable, then one `sendTransaction`) → observe (finalized height first; absence past the last valid block height is NOT_EXECUTED; else
- *   independent reconciliation of the owner's balance movements and the position read after landing) → Evidence Bundle.
+ *   bytes durable, then one `sendTransaction`) → observe (NOT_EXECUTED only on the reconciler's absence proof: an absent signature at the status
+ *   answer's own context slot whose finalized block is past the last valid block height; else independent reconciliation of the owner's balance
+ *   movements and the position read after landing) → Evidence Bundle.
  * A refused or failed wallet request records that nothing was sent; an unknown submission is only ever observed by its signature and never resent.
  * Mainnet owner execution is a separate explicit deployment opt-in; Simulate, Review, markets and positions stay read-only without it.
  *
@@ -21,9 +22,9 @@ import { createBaseSepoliaReviewContext, validateAuthoringWorkflow } from '@defi
 import { assertSolanaLendingReview, describeSolanaWalletChange, discoverSolanaLendingPositions, readSolanaLendingMarkets, readSolanaLendingPositionAfter,
   simulateSolanaLending, solanaAddress, verifySignedSolanaLending, verifySolanaCluster, type SignedSolanaTransaction, type SolanaLendingDiscovery,
   type SolanaLendingMarketsRead, type SolanaLendingPorts, type SolanaLendingReview, type SolanaRpc, type SolanaWalletChange } from '@defi-workflow-engine/reference-compiler';
-import { createFileExecutionStorage, createSolanaLendingRun, logMissing, prepareSolanaLendingAttempt, recordSolanaLendingSignature, solanaLendingObservationDecision,
+import { createFileExecutionStorage, createSolanaLendingRun, logMissing, prepareSolanaLendingAttempt, recordSolanaLendingSignature,
   solanaLendingTransition, utf8, validateSolanaLendingRun, type ExecutionStorage, type SolanaLendingProvenance, type SolanaLendingRun } from '@defi-workflow-engine/reference-executor';
-import { buildSolanaLendingEvidence, classifySolanaLendingEvidence, reconcileSolanaLendingAttempt, type SolanaLendingEvidenceClass,
+import { buildSolanaLendingEvidence, classifySolanaLendingEvidence, reconcileSolanaLendingAttempt, solanaLendingAbsenceDecision, type SolanaLendingEvidenceClass,
   type SolanaLendingObservation } from '@defi-workflow-engine/reference-reconciler';
 import { isSolanaLendingNode, solanaLendingProtocolOf, type SemanticWorkflow, type SolanaLendingProtocol } from '@defi-workflow-engine/workflow-contracts';
 import { assertExecutionEnabled } from './execution-guard.ts';
@@ -129,7 +130,10 @@ export function createSolanaLendingService(input: { profile: SolanaLendingProfil
   const idPattern = new RegExp(`^${profile.idPrefix}-[a-f0-9]{32}$`);
   const idCheck = (id: string) => { if (typeof id !== 'string' || !idPattern.test(id)) throw new Error(`${X}_ID_INVALID`); return id; };
   const now = input.now ?? Date.now;
-  const assertCluster = () => verifySolanaCluster(input.rpc, profile.genesisHash).catch((cause: unknown) => { throw new Error(`${X}_WRONG_CLUSTER`, { cause }); });
+  // Only a genesis hash that differs is another cluster; an RPC that could not answer is unavailability (still fail closed: nothing is sent).
+  const assertCluster = () => verifySolanaCluster(input.rpc, profile.genesisHash).catch((cause: unknown) => {
+    throw new Error(cause instanceof Error && cause.message === 'SOLANA_WRONG_CLUSTER' ? `${X}_WRONG_CLUSTER` : `${X}_RPC_UNAVAILABLE`, { cause });
+  });
   const path = (id: string) => idCheck(id) + '.jsonl';
   const classify = (record: Pick<SolanaLendingRecord, 'provenance' | 'ownerInitiated' | 'observations'>) =>
     classifySolanaLendingEvidence({ provenance: record.provenance, ownerInitiated: record.ownerInitiated, observation: record.observations.at(-1) ?? null });
@@ -182,6 +186,8 @@ export function createSolanaLendingService(input: { profile: SolanaLendingProfil
     if (JSON.stringify({ ...next, error: stored.error }) === before && ((await log.read(path(stored.id)))?.length ?? 0) > OBSERVE_DIAGNOSTIC_LIMIT) return stored;
     return save(record);
   };
+  /** A failure after the signed bytes verified: this protocol's own refusal stays itself; an RPC failure (coded or not) is unavailability. */
+  const rpcFailure = (cause: unknown) => { const value = code(cause, `${X}_RPC_UNAVAILABLE`); return value.startsWith(`${X}_`) ? value : `${X}_RPC_UNAVAILABLE`; };
   // Cross-process exclusive section: a PID lock directory locally, a fenced lease in shared storage.
   const locked = <T,>(key: string, action: () => Promise<T>): Promise<T> => leases.hold(key, action);
   const blockHeight = async (commitment: 'confirmed' | 'finalized') => {
@@ -244,9 +250,15 @@ export function createSolanaLendingService(input: { profile: SolanaLendingProfil
       assertSolanaLendingReview(record.review, workflow, record.review.owner, await blockHeight('confirmed'), now());
       return save({ ...record, authorization: commitment, error: null });
     }); },
+    /**
+     * A semantic edit after Review withdraws the authorization, but only while nothing can have been sent: the run is still PENDING and has no
+     * attempt, or only a PREPARED one (the wallet was asked; no signed bytes reached FloFi). A submitted, observed or settled run keeps its state and
+     * diagnostic untouched (its transaction stays observable).
+     */
     async invalidate(id: string): Promise<SolanaLendingRecord> { return locked(idCheck(id), async () => {
       const record = await load(id);
-      return record.authorization ? save({ ...record, authorization: null, error: `${X}_SEMANTIC_EDIT_REQUIRES_REVIEW` }) : record;
+      const open = record.verdict === 'PENDING' && (!record.attempt || record.attempt.state === 'PREPARED');
+      return record.authorization && open ? save({ ...record, authorization: null, error: `${X}_SEMANTIC_EDIT_REQUIRES_REVIEW` }) : record;
     }); },
     async begin(id: string, owner: string, workflow: SemanticWorkflow): Promise<SolanaLendingBegin> { return locked(idCheck(id), async () => {
       if (!input.executionEnabled) throw new Error(`${X}_MAINNET_EXECUTION_NOT_ENABLED`);
@@ -278,7 +290,7 @@ export function createSolanaLendingService(input: { profile: SolanaLendingProfil
       if (!input.executionEnabled) throw new Error(`${X}_MAINNET_EXECUTION_NOT_ENABLED`);
       const record = await load(id);
       if (record.attempt?.state !== 'PREPARED' || record.authorization !== record.review.commitment) throw new Error(`${X}_WALLET_HANDOFF_NOT_AUTHORIZED`);
-      let signed: SignedSolanaTransaction;
+      let signed: SignedSolanaTransaction | null = null;
       try {
         // The reviewed bytes, or the reviewed bytes plus only verified Lighthouse assertions the wallet appended (HOTFIX-PHANTOM-LIGHTHOUSE-001).
         signed = verifySignedSolanaLending(record.review, signedTransaction);
@@ -286,20 +298,21 @@ export function createSolanaLendingService(input: { profile: SolanaLendingProfil
         if (now() >= Date.parse(record.review.expiresAt) || await blockHeight('confirmed') >= record.review.lastValidBlockHeight) throw new Error(`${X}_REVIEW_EXPIRED`);
         await claimTransaction('signature', signed.signature, id);
       } catch (cause) {
-        const failure = code(cause, `${X}_TRANSACTION_CHANGED`);
-        // FloFi never broadcasts unverified, mis-signed or stale bytes; the refusal keeps a description of what the wallet changed (never the bytes).
+        // Only bytes that failed verification are "changed" (with a description of what the wallet altered, never the bytes); once they verified,
+        // an RPC that could not answer is unavailability. Either way FloFi never broadcasts unverified, mis-signed or stale bytes: nothing is sent.
+        const failure = signed === null ? code(cause, `${X}_TRANSACTION_CHANGED`) : rpcFailure(cause);
         let change: SolanaWalletChange | undefined;
-        if (failure === `${X}_TRANSACTION_CHANGED`) try { change = describeSolanaWalletChange(record.review.message, signedTransaction, record.review.lookupTables); } catch { change = undefined; }
+        if (signed === null && failure === `${X}_TRANSACTION_CHANGED`) try { change = describeSolanaWalletChange(record.review.message, signedTransaction, record.review.lookupTables); } catch { change = undefined; }
         return save({ ...record, ...solanaLendingTransition(record, 'CANCELLED', {}, now()), authorization: null, notSubmitted: true, error: failure, submissionError: failure,
           walletDiagnostic: { stage: 'SIGN', code: failure, error: { message: failure }, ...change ? { change } : {} } });
       }
       // Durable BEFORE any broadcast: the owner's signature (the transaction identity) and the exact signed bytes.
-      const submitting = await save({ ...record, ...recordSolanaLendingSignature(record, signed, now()), error: null });
+      const submitting = await save({ ...record, ...recordSolanaLendingSignature(record, signed!, now()), error: null });
       try {
         assertExecutionEnabled();
         // FloFi broadcasts the exact verified bytes itself: one transaction, at most once.
-        const result = await input.rpc('sendTransaction', [signed.transaction, { encoding: 'base64', preflightCommitment: 'confirmed', maxRetries: 10 }]);
-        if (result !== signed.signature) throw new Error(`${X}_SUBMISSION_RESULT_MISMATCH`);
+        const result = await input.rpc('sendTransaction', [signed!.transaction, { encoding: 'base64', preflightCommitment: 'confirmed', maxRetries: 10 }]);
+        if (result !== signed!.signature) throw new Error(`${X}_SUBMISSION_RESULT_MISMATCH`);
         return save({ ...submitting, ...solanaLendingTransition(submitting, 'PENDING', {}, now()) });
       } catch (cause) {
         // The signature is already durable. Observation by signature resolves this; there is never a second transaction.
@@ -317,14 +330,13 @@ export function createSolanaLendingService(input: { profile: SolanaLendingProfil
         return save({ ...record, ...solanaLendingTransition(record, 'CANCELLED', {}, now()), authorization: null, notSubmitted: true, walletDiagnostic: diagnostic, error: diagnostic.code });
       }
       if (attempt.state === 'CANCELLED') return record;
-      // Height before status: if finalized height is past validity and the signature is still unknown, it can never land.
-      const finalizedHeight = await blockHeight('finalized');
       const observation = await reconcileSolanaLendingAttempt(input.rpc, { review: record.review, attempt },
         { readPositionAfter: (rpc, review, minContextSlot) => readSolanaLendingPositionAfter(rpc, review, minContextSlot, now()) });
-      // An unavailable, malformed or wrong-cluster response proves nothing about whether a submitted transaction landed.
+      // EXPIRED only on the reconciler's proof: the signature absent at the status answer's own context slot, whose finalized block is past the last
+      // valid block height (never a separately read block height, which another, further-ahead node could answer). An unavailable, malformed or
+      // wrong-cluster response, or an absence whose block is not available yet, proves nothing: WAIT and observe again.
       // (These waiting / inconclusive branches append only what changed: a stuck run's repeated checks never grow its journal.)
-      if (!observation.found && !observation.absenceVerified) return settle(stored, { ...record, error: observation.reason === 'TRANSACTION_NOT_OBSERVED' ? `${X}_TRANSACTION_NOT_OBSERVED` : observation.reason });
-      const decision = solanaLendingObservationDecision(observation.found, finalizedHeight, record.review.lastValidBlockHeight);
+      const decision = solanaLendingAbsenceDecision(observation, record.review.lastValidBlockHeight);
       if (decision === 'WAIT') return settle(stored, { ...record, error: observation.reason === 'TRANSACTION_NOT_OBSERVED' ? `${X}_TRANSACTION_NOT_OBSERVED` : observation.reason });
       if (decision === 'EXPIRED') {
         let next: SolanaLendingRun = record;

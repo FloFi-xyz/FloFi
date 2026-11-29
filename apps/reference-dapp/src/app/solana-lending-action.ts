@@ -7,6 +7,7 @@ import { cloudFlow, withFlightFlowAccess } from './cloud-flow';
 import { createSolanaLendingService, SOLANA_LENDING_DEPLOYMENT, solanaLendingExecutionEnabled, solanaLendingMode, solanaLendingTransport,
   type SolanaLendingService, type SolanaLendingWalletDiagnostic } from '../server/solana-lending-service';
 import { solanaLendingComparisonRead, solanaLendingMarketsRead, solanaLendingPositionsRead, type SolanaLendingComparisonRequest } from '../server/solana-lending-reads';
+import { forgetSolanaLendingPositionsAfter } from '../server/defi-positions-solana-lending';
 
 /**
  * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the browser's only path to the Solana lending flows (`kamino-lending`: Kamino Lend; `jupiter-lend`:
@@ -64,11 +65,12 @@ function dispatch(service: SolanaLendingService, method: string, args: readonly 
 async function run(protocol: Protocol, method: string, args: readonly unknown[]): Promise<SolanaLendingActionResult> {
   // Cloud deployment: the remote FloFi API (BUILD-CLOUD-001) or the embedded PostgreSQL runtime (BUILD-CLOUD-PARITY-001).
   const cloud = await cloudFlow<unknown>(SOLANA_LENDING_DEPLOYMENT[protocol].flow, method, args);
-  if (cloud) return cloud;
+  if (cloud) return forgetSolanaLendingPositionsAfter(protocol, method, cloud);
   const prefix = solanaLendingProfile(protocol)?.codePrefix ?? 'SOLANA_LENDING';
-  try { return { ok: true, value: await dispatch(current(protocol), method, args) }; }
+  try { return forgetSolanaLendingPositionsAfter(protocol, method, { ok: true, value: await dispatch(current(protocol), method, args) }); }
   catch (cause) { return { ok: false, code: closed(cause, `${prefix}_SERVICE_UNAVAILABLE`) }; }
 }
+
 
 /**
  * One call of a Solana lending flow method (`info`, `simulate`, `review`, `invalidate`, `begin`, `walletFailure`, `submit`, `observe`, `status`).

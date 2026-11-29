@@ -212,7 +212,10 @@ export type SolanaCardMarketEntry = {
   /** Borrow vaults: [collateral, debt] symbols. */ readonly pair: readonly [string, string] | null; readonly collateralEligible: boolean;
   /** The live view matched this market exactly (otherwise nothing about it is claimed). */ readonly live: boolean;
   readonly selectable: boolean; readonly reason: SolanaCardMarketReason | null;
-  /** Base rate read on chain for this action: supply APR (Supply / Withdraw) or borrow APR (Borrow / Repay), basis points; null when unread. */
+  /**
+   * Base rate read on chain for this action: supply APR (Supply / Withdraw) or borrow APR (Borrow / Repay), basis points; null when unread. A read
+   * rate keeps its sign (a Jupiter Lend vault's supply magnifier can make it negative): it is shown signed, never as unavailable.
+   */
   readonly rate: 'SUPPLY' | 'BORROW'; readonly aprBps: number | null;
   /** Derived from the APR (e^APR − 1), labelled as such; never the protocol's own figure. */ readonly apyBps: number | null;
   /** Incentives are never part of the rate: shown separately (Jupiter Lend Earn rewards) or stated as not included (Kamino farms). */
@@ -225,7 +228,16 @@ export type SolanaCardMarketEntry = {
   /** Collateral parameters where they apply (Kamino Supply/Withdraw collateral, every Borrow vault operation); null when unread or not applicable. */
   readonly collateral: { readonly maxLtvBps: number | null; readonly liquidationThresholdBps: number | null } | null;
   readonly slot: number | null; readonly observedAt: string | null; readonly provenance: SolanaLendingMarketView['provenance'] | null;
+  /** Borrow cards: the closed market notes that explain why borrowing is not offered here (`SOLANA_CARD_MARKET_NOTES`), in the read's order. */
+  readonly notes: readonly SolanaCardMarketNote[];
 };
+/** The market notes a Borrow card states (from the chain read; Simulate refuses the same conditions). */
+export const SOLANA_CARD_MARKET_NOTES = Object.freeze(['BORROW_FEE_UNSUPPORTED', 'UTILIZATION_BORROW_BLOCKED'] as const);
+export type SolanaCardMarketNote = (typeof SOLANA_CARD_MARKET_NOTES)[number];
+/** What each note tells the owner on the card (catalog keys; never "safe", never a health factor). */
+export const SOLANA_CARD_MARKET_NOTE_TEXT: Readonly<Record<SolanaCardMarketNote, string>> = Object.freeze({
+  BORROW_FEE_UNSUPPORTED: 'Borrowing is not offered in this market: the reserve charges a borrow fee that FloFi does not include in its Review.',
+  UTILIZATION_BORROW_BLOCKED: 'Borrowing is not offered in this market right now: its utilization is at the protocol’s borrowing limit.' });
 export type SolanaLendingCardRead = { readonly markets: readonly SolanaLendingMarketView[] | null; readonly failed: boolean; readonly loading: boolean } | null;
 export type SolanaLendingCardCatalog = { readonly kind: LendingKind; readonly protocol: SolanaLendingProtocolId; readonly entries: readonly SolanaCardMarketEntry[];
   readonly state: 'LIVE' | 'LOADING' | 'UNAVAILABLE'; readonly provenance: SolanaLendingMarketView['provenance'] | null };
@@ -235,6 +247,8 @@ export function solanaLendingCardApyBps(aprBps: number | null): number | null {
   return aprBps === null || !Number.isFinite(aprBps) || aprBps < 0 ? null : Math.floor(Math.expm1(aprBps / 10_000) * 10_000 + 1e-9);
 }
 const bps = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+/** A rate read on chain, sign kept (an unread or non-numeric value is null). */
+const signedBps = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null;
 const units = (value: unknown): string | null => typeof value === 'string' && /^[0-9]+$/.test(value) ? value : null;
 /** The live view of exactly this registry market (protocol, id, address, asset and — vaults — debt mint), or null. */
 export function solanaLiveMarket(markets: readonly SolanaLendingMarketView[] | null | undefined, option: SolanaLendingMarketOption): SolanaLendingMarketView | null {
@@ -248,7 +262,9 @@ function solanaEntryOf(kind: LendingKind, option: SolanaLendingMarketOption, vie
   const cap = view ? units(kind === 'supply' ? view.depositCapRemaining : kind === 'borrow' ? view.borrowCapRemaining : null) : null;
   const reason: SolanaCardMarketReason | null = !view ? null : view.status !== 'ACTIVE' ? 'MARKET_UNAVAILABLE' : !view.operations.includes(kind) ? 'OPERATION_UNSUPPORTED'
     : cap !== null && BigInt(cap) === 0n ? 'CAP_REACHED' : null;
-  const aprBps = view ? bps(rate === 'BORROW' ? view.borrowAprBps : view.supplyAprBps) : null;
+  const aprBps = view ? signedBps(rate === 'BORROW' ? view.borrowAprBps : view.supplyAprBps) : null;
+  const notes = kind === 'borrow' && view && Array.isArray(view.notes)
+    ? SOLANA_CARD_MARKET_NOTES.filter(note => view.notes.includes(note)) : [];
   // Liquidity is shown only in the asset it counts: a vault's available liquidity is its debt asset (Borrow), never its SOL collateral.
   const liquidity = kind === 'supply' ? { kind: 'DEPOSIT_CAP' as const, units: view ? units(view.depositCapRemaining) : null }
     : kind === 'borrow' || (kind === 'withdraw' && !vault) ? { kind: 'AVAILABLE' as const, units: view ? units(view.availableLiquidity) : null } : null;
@@ -262,7 +278,8 @@ function solanaEntryOf(kind: LendingKind, option: SolanaLendingMarketOption, vie
     liquidity: liquidity && { ...liquidity, symbol: option.asset.symbol, decimals: option.asset.decimals },
     borrowCap: kind === 'borrow' && cap !== null ? { units: cap, symbol: option.asset.symbol, decimals: option.asset.decimals } : null,
     collateral: collateralShown ? { maxLtvBps: view ? bps(view.maxLtvBps) : null, liquidationThresholdBps: view ? bps(view.liquidationThresholdBps) : null } : null,
-    slot: view && Number.isSafeInteger(view.slot) ? view.slot : null, observedAt: view && typeof view.observedAt === 'string' ? view.observedAt : null, provenance: view?.provenance ?? null };
+    slot: view && Number.isSafeInteger(view.slot) ? view.slot : null, observedAt: view && typeof view.observedAt === 'string' ? view.observedAt : null, provenance: view?.provenance ?? null,
+    notes };
 }
 export function solanaLendingCardCatalog(kind: LendingKind, protocol: SolanaLendingProtocolId, live: SolanaLendingCardRead): SolanaLendingCardCatalog {
   const markets = live && !live.loading && !live.failed ? live.markets : null;

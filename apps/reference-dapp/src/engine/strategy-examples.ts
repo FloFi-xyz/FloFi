@@ -80,6 +80,11 @@ export const STRATEGY_EXAMPLES: readonly { readonly id: string; readonly strateg
   ...(['supply', 'borrow', 'repay'] as const).map(action =>
     ({ id: `${action}-ethereum`, strategy: { action, network: 'ethereum', asset: 'USDC', amount: '1', beneficiary: EXAMPLE_ACCOUNT } as StrategySpec })),
   { id: 'withdraw-ethereum', strategy: { action: 'withdraw', network: 'ethereum', asset: 'USDC', amount: '1' } },
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend (Main Market USDC reserve) and Jupiter Lend (Earn USDC for supply/withdraw; the Borrow vault
+  // SOL/USDC for borrow/repay) on Solana mainnet-beta, real funds. Each names only its asset: the market is the protocol's one market for that asset and
+  // action, made explicit by the canonical strategy. The signing wallet owns the position (no beneficiary).
+  ...(['kamino', 'jupiter-lend'] as const).flatMap(protocol => (['supply', 'borrow', 'repay', 'withdraw'] as const).map(action =>
+    ({ id: `${action}-solana-${protocol}`, strategy: { action, network: 'solana', protocol, asset: 'USDC', amount: '1' } as StrategySpec }))),
   { id: 'swap-ethereum', strategy: { action: 'swap', network: 'ethereum', inputAsset: 'USDC', outputAsset: 'WETH', amount: '10', slippageBps: 50 } },
   { id: 'transfer-ethereum', strategy: { action: 'transfer', network: 'ethereum', asset: 'USDC', amount: '5' } },
   { id: 'batch-payment-ethereum', strategy: batch('ethereum', 'USDC', ['5', '10']) },

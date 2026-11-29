@@ -18,6 +18,7 @@ import { channelLogger, type ChannelLogSink } from './core/log.ts';
 import { createChannelService } from './core/service.ts';
 import type { ChannelVisualRenderer } from './core/types.ts';
 import { channelPrivateAuthorizer } from './flight-gate.ts';
+import { channelLendingMarkets, channelLendingReads } from './lending.ts';
 import { channelSubscriptions } from './subscriptions.ts';
 import { channelProviders, type ProviderSeams } from './providers.ts';
 import { channelProviderStatus, readChannelDeployment } from './registry.ts';
@@ -61,7 +62,7 @@ export async function handleChannelDispatch(request: Request, options: ChannelOp
   const interpreterFor = (channel: string) => options.interpreter !== undefined ? options.interpreter
     : channelInterpreter(env, { enabled: core.copilot, live: channelLiveCopilot(env, channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM', host),
       billingSurface: channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM',
-      toolkit: channelRouteToolkit(env), metrics: async record => {
+      toolkit: channelRouteToolkit(env, channel === 'TELEGRAM' ? { lendingMarkets: channelLendingMarkets(env) } : {}), metrics: async record => {
         if (!copilotMetricsEnabled(env, record.mode)) return;
         const at = now();
         await Promise.all([recordCopilotMetrics(() => persistCopilotInterpretation(host, record, at)),
@@ -74,6 +75,7 @@ export async function handleChannelDispatch(request: Request, options: ChannelOp
       if (copilotMetricsEnabled(env, mode)) await recordCopilotMetrics(() => persistCopilotTurn(host, mode, record, 'SERVER', now()));
     },
     previewTimeoutMs: 30_000, subscriptions: channelSubscriptions(env, host), authorizePrivate: channelPrivateAuthorizer(env, host, adapter.channel),
+    lending: channelLendingReads(env, host, adapter.channel),
     visuals: options.visuals !== undefined ? options.visuals : channelVisualRenderer,
     catalogs: authoringCatalogPreparer(env), learning: channelLearning(env, host, adapter.channel),
     ...options.sleep ? { sleep: options.sleep } : {}, ...options.random ? { random: options.random } : {} })]));

@@ -18,6 +18,21 @@ type Settlement = { readonly proof: string; readonly finality: string; readonly 
 const SWAP_SUITES = [S + 'base-swap.test.ts', S + 'robinhood-swap.test.ts'];
 const AAVE: Settlement = { proof: 'Aave receipt events of the reviewed call and the exact owner wallet balance change (a third-party transfer in the same block fails closed)',
   finality: 'Receipt two blocks deep, canonical hash re-checked', suites: [S + 'ethereum-lending.test.ts', S + 'base-lending.test.ts', S + 'arbitrum-lending.test.ts', S + 'supply-service.test.ts'] };
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend operation settles only as its one owner-signed reviewed transaction, reconciled
+ * from finalized meta and the protocol position read at or after the landed slot (shared executor, reconciler and compiler suites; per-protocol suites).
+ */
+const SOLANA_LENDING_SUITES = ['packages/reference-executor/test/solana-lending.test.ts', 'packages/reference-reconciler/test/solana-lending.test.ts',
+  'packages/reference-compiler/test/solana-lending-dispatch.test.ts', S + 'solana-lending-service.test.ts', S + 'solana-lending-flow.test.ts'];
+const solanaLending = (protocolSuites: readonly string[]): Settlement => ({ proof: 'One owner-signed v0 transaction with exactly the reviewed program set and message ' +
+  '(or it plus only a verified Lighthouse wallet guard); finalized meta: the owner\'s delta of the reviewed asset within the authorized bound (Supply and EXACT Repay ' +
+  'never above the authored amount; FULL Repay never above the reviewed ceiling; Borrow / Withdraw at least the reviewed minimum) and the protocol position read at ' +
+  'or after the landed slot (Kamino obligation deposit/borrow, Jupiter Lend vault collateral/debt, Earn shares). A FULL Repay is "repaid in full" only with a ' +
+  'verified zero-debt read (otherwise RESIDUAL_DEBT with the amount, or NOT_CONFIRMED); a failed transaction settles nothing; nothing is ever resent',
+  finality: 'Finalized commitment; absent after lastValidBlockHeight is NOT_EXECUTED', suites: [...protocolSuites, ...SOLANA_LENDING_SUITES] });
+const KAMINO_LEND = solanaLending(['packages/reference-compiler/test/kamino-lend.test.ts', 'packages/reference-compiler/test/kamino-lend-simulate.test.ts']);
+const JUPITER_LEND = solanaLending(['packages/reference-compiler/test/jupiter-lend.test.ts', 'packages/reference-compiler/test/jupiter-lend-flows.test.ts',
+  'packages/reference-compiler/test/jupiter-lend-positions.test.ts']);
 /** Keyed by `actionType|adapterId`. */
 const SETTLEMENT: Readonly<Record<string, Settlement>> = {
   'asset.swap.exact-input|uniswap.v3': { proof: 'Reviewed calldata; owner Transfer of the exact input, pool and router WETH movements, WETH9 Withdrawal for native ETH out; balance lower bound when the window is the owner\'s alone; EIP-7702 shapes verified; 0x Gasless settlements from the trade\'s own logs and Permit2 nonce',
@@ -31,6 +46,8 @@ const SETTLEMENT: Readonly<Record<string, Settlement>> = {
   'asset.transfer|evm.token-transfer': { proof: 'Exact ERC-20 Transfer logs and both balances', finality: 'Profile minimumConfirmations, reorg re-check',
     suites: [S + 'robinhood-transfer-mainnet.test.ts', S + 'robinhood-transfer-service.test.ts'] },
   'supply|aave-v3': AAVE, 'borrow|aave-v3': AAVE, 'repay|aave-v3': AAVE, 'withdraw|aave-v3': AAVE,
+  'supply|kamino.klend': KAMINO_LEND, 'borrow|kamino.klend': KAMINO_LEND, 'repay|kamino.klend': KAMINO_LEND, 'withdraw|kamino.klend': KAMINO_LEND,
+  'supply|jupiter.lend': JUPITER_LEND, 'borrow|jupiter.lend': JUPITER_LEND, 'repay|jupiter.lend': JUPITER_LEND, 'withdraw|jupiter.lend': JUPITER_LEND,
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a Batch Payment settles only as its one atomic owner-wallet batch of transfer legs.
   'asset.transfer.batch|evm.batch-payment': { proof: 'One atomic owner-wallet batch (EIP-5792 atomicRequired, or the owner\'s own smart-account operation) carrying exactly the ' +
     'prepared transfer calls: every receipt from the owner, nothing mined before the prepared block, each ERC-20 leg attributed to its own recipient\'s Transfer log; ' +

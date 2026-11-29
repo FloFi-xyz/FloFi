@@ -96,9 +96,10 @@ export function solanaLendingReviewView(review: SolanaLendingReview, provenance:
   const full = review.mode === 'FULL';
   const summary: SolanaLendingRow[] = [{ label: 'Operation', value: operation, translate: true }, { label: 'Protocol', value: review.providerLabel },
     { label: 'Market', value: review.marketLabel },
-    // A FULL repay's amount is the owner's spending ceiling; a FULL withdraw's is the amount expected back (the protocol withdraws everything).
+    // A FULL repay's amount is the owner's spending ceiling. A FULL withdraw takes everything: what Simulate measured is the amount expected back,
+    // and the authored amount is the floor the owner receives at least (`minimumReceive`, below).
     full && review.operation === 'repay' ? { label: 'Repay all, at most', value: amount(review.amount, 'up') }
-      : full && review.operation === 'withdraw' ? { label: 'Withdraw all, expected', value: amount(review.amount, 'down') }
+      : full && review.operation === 'withdraw' ? { label: 'Withdraw all, expected', value: amount(UNITS.test(review.simulatedAmount) ? review.simulatedAmount : review.amount, 'down') }
       : { label: 'Amount', value: amount(review.amount, review.operation === 'supply' || review.operation === 'repay' ? 'up' : 'down') }];
   if (UNITS.test(review.maximumSpend) && review.maximumSpend !== '0') summary.push({ label: 'Spends at most', value: amount(review.maximumSpend, 'up') });
   if (UNITS.test(review.minimumReceive) && review.minimumReceive !== '0') summary.push({ label: 'Receives at least', value: amount(review.minimumReceive, 'down') });
@@ -106,11 +107,24 @@ export function solanaLendingReviewView(review: SolanaLendingReview, provenance:
     { label: review.position.created ? 'New position (created by this transaction)' : 'Existing position', value: review.position.address ?? '—' });
   const setup: SolanaLendingRow[] = review.setup.map(account => ({ label: SOLANA_LENDING_SETUP_LABELS[account.kind] ?? 'Account', value: account.address }));
   const costs: SolanaLendingRow[] = [{ label: 'Estimated network fee', value: lendingSol(review.estimatedFeeLamports, language, 'up') },
-    { label: 'Network fee, at most', value: lendingSol(review.maximumNetworkCostLamports, language, 'up') }];
+    { label: 'Network fee and account rent, at most', value: lendingSol(review.maximumNetworkCostLamports, language, 'up') }];
   if (UNITS.test(review.accountCreationLamports) && review.accountCreationLamports !== '0')
     costs.push({ label: 'One-time account rent', value: lendingSol(review.accountCreationLamports, language, 'up') });
   return { protocol: review.providerLabel, market: review.marketLabel, operation, summary, position: solanaLendingPositionChanges(review.before, review.after, language),
     risk: solanaLendingRisk(review), setup, costs, expiresAt: Date.parse(review.expiresAt), mocked: provenance === 'MOCKED' };
+}
+
+/**
+ * A refused Repay all whose ceiling FloFi could name from the owner's current debt: the refusal with the ceiling to authorize (rounded up), or null.
+ * The ceiling is FloFi's proposed one (`solanaLendingFullRepayCeiling`: the debt plus twice the protocol's minimum headroom), shown as the most the
+ * owner would authorize; nothing is prepared until the owner changes the step and simulates again.
+ */
+export function solanaLendingRequiredCeilingText(code: string | null | undefined, required: { readonly code: string; readonly units: string; readonly decimals: number;
+  readonly symbol: string } | null | undefined, language: DisplayLanguage): SolanaLendingText | null {
+  if (!code || !required || required.code !== code || !/_REPAY_CEILING_(?:INSUFFICIENT|BELOW_DEBT)$/.test(code)) return null;
+  const value = lendingAmount(required.units, required.decimals, required.symbol, language, 'up');
+  return value === '—' ? null : { key: 'The most you authorized for Repay all does not cover your debt plus the interest that can accrue before the transaction lands, so nothing was sent. Raise the maximum to repay to at least {0}, then simulate again.',
+    params: [value] };
 }
 
 /** The reconciled observation fields the panel reads (the reconciler's observation is a structural superset of the run's stored record). */

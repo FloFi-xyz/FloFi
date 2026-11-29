@@ -106,11 +106,17 @@ describe('P0-D: a network named the way discovery names it composes to the same 
     expect(refused.text).toContain(`one of: ${swapNetworks.filter(n => n.actions.includes('swap')).map(n => n.id).join(', ')}`);
     expect(refused.text.match(/one of:/g)).toHaveLength(1);
     expect(refused.text).not.toContain('"eth"');
-    // The hint names the networks of the refused field's own action: Aave is not on Solana, so Solana is not offered for a supply.
+    // The hint names the networks of the refused field's own action. BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (intended change): Solana now supplies
+    // through Kamino Lend / Jupiter Lend, so a supply on an unknown network names solana too, and an Aave-shaped supply on Solana is judged against the
+    // Solana lending member (it needs the chosen protocol and takes no beneficiary) — never composed as Aave.
+    const unknown = await client.callTool('compose_strategy', { strategy: { action: 'supply', network: 'eth', asset: 'USDC', amount: '1', beneficiary: '0x' + '1'.repeat(40) } });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.text).toMatch(/one of: [^)]*ethereum/);
+    expect(unknown.text).toMatch(/one of: [^)]*solana/);
     const supply = await client.callTool('compose_strategy', { strategy: { action: 'supply', network: 'solana', asset: 'USDC', amount: '1', beneficiary: '0x' + '1'.repeat(40) } });
     expect(supply.isError).toBe(true);
-    expect(supply.text).toMatch(/one of: [^)]*ethereum/);
-    expect(supply.text).not.toMatch(/one of: [^)]*solana/);
+    expect(supply.text).toMatch(/\/strategy\/protocol required/);
+    expect(supply.text).toMatch(/\/strategy\/beneficiary additionalProperties/);
   });
 });
 

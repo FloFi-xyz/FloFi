@@ -6,8 +6,8 @@ import type { DisplayLanguage } from '../domain/token-amount-display';
 import { useWorkflow } from '../state/workflow-store';
 import { solanaLendingUnresolved, useSolanaLending } from '../state/solana-lending-store';
 import { solanaLendingDetails } from '../domain/solana-lending-authoring';
-import { lendingSol, solanaLendingMoved, solanaLendingRepayOutcome, solanaLendingReviewView, SOLANA_LENDING_EVIDENCE, SOLANA_LENDING_OPERATION_LABELS,
-  SOLANA_LENDING_VERDICTS, type SolanaLendingObservedFacts } from '../domain/solana-lending-review';
+import { lendingSol, solanaLendingMoved, solanaLendingRepayOutcome, solanaLendingRequiredCeilingText, solanaLendingReviewView, SOLANA_LENDING_EVIDENCE,
+  SOLANA_LENDING_OPERATION_LABELS, SOLANA_LENDING_VERDICTS, type SolanaLendingObservedFacts } from '../domain/solana-lending-review';
 import { simulationError } from '../domain/simulation-presentation';
 import { PendingExecutionNote, SolanaWalletGuardNote } from './execution-concurrency-notes';
 
@@ -31,11 +31,15 @@ export function SolanaLendingPanel({ view }: { view: 'simulate' | 'execute' }) {
   const shown = review && !lending.retired ? solanaLendingReviewView(review, record!.provenance, lang) : null;
   const fresh = shown ? Math.max(0, Math.round((shown.expiresAt - clock) / 1000)) : 0;
   const observation = record?.observations.at(-1) as SolanaLendingObservedFacts | undefined;
-  const pending = solanaLendingUnresolved(record);
+  // A submit whose answer never arrived is observed, never shown as merely prepared (it may have been sent).
+  const pending = solanaLendingUnresolved(record) || lending.submitAttempted;
   const accepted = Boolean(record && review && record.authorization === review.commitment);
   const canAccept = Boolean(record && review && !record.authorization && !attempt && !lending.retired && record.verdict === 'PENDING' && fresh > 0);
   const canExecute = Boolean(accepted && !lending.retired && !attempt && record?.verdict === 'PENDING' && fresh > 0 && lending.executionEnabled);
-  const info = lending.error ?? record?.error ?? null;
+  // While the wallet is asked to sign, nothing else financial can start (Simulate, Accept and Execute wait for the wallet's answer).
+  const locked = lending.busy || lending.signing;
+  const info = lending.error ?? record?.error ?? null, ceiling = solanaLendingRequiredCeilingText(info, lending.requiredCeiling, lang);
+  const attemptState = attempt ? record?.notSubmitted ? 'not submitted' : lending.submitAttempted ? 'submission result unknown' : attempt.state.toLowerCase().replaceAll('_', ' ') : null;
   const operation = review ? SOLANA_LENDING_OPERATION_LABELS[review.operation] : fields ? SOLANA_LENDING_OPERATION_LABELS[fields.action] : 'Supply';
   const explorer = observation?.explorer ?? null, outcome = review ? solanaLendingRepayOutcome(review, observation, lang) : null;
   const moved = review ? solanaLendingMoved(review, observation, lang) : null;
@@ -47,7 +51,7 @@ export function SolanaLendingPanel({ view }: { view: 'simulate' | 'execute' }) {
     {lending.retired && <p role="alert">{tr('The workflow changed. Prior authorization is invalid. Simulate the current lending step again.')}</p>}
     {!lending.owner && <button type="button" disabled={lending.busy} onClick={() => void lending.connect()}>{tr('Connect Solana wallet')}</button>}
     {lending.owner && <p>{tr('Wallet connected')}: <span>{lending.owner}</span></p>}
-    {view === 'simulate' && <button type="button" disabled={lending.busy || !lending.owner} onClick={() => void lending.simulate()}>{tr('Simulate lending')}</button>}
+    {view === 'simulate' && <button type="button" disabled={locked || !lending.owner} onClick={() => void lending.simulate()}>{tr('Simulate lending')}</button>}
     {shown && <>
       <dl className="swap-summary" aria-label={tr('Lending review')}>
         {shown.summary.map(row => <div key={row.label}><dt>{tr(row.label)}</dt><dd>{row.translate ? tr(row.value) : row.label === 'Existing position' || row.label.startsWith('New position') ? <code>{row.value}</code> : row.value}</dd></div>)}
@@ -71,11 +75,11 @@ export function SolanaLendingPanel({ view }: { view: 'simulate' | 'execute' }) {
     </>}
     {view === 'execute' && <>
       {review && !attempt && !lending.retired && record?.provenance === 'PUBLIC_MAINNET' && <p role="note">{tr('This uses real funds on Solana mainnet. Your wallet will ask you to sign one exact transaction; FloFi never signs for you.')}</p>}
-      {canAccept && <button type="button" disabled={lending.busy} onClick={() => void lending.review()}>{tr(operation === 'Borrow' ? 'Accept Borrow review' : operation === 'Repay' ? 'Accept Repay review'
+      {canAccept && <button type="button" disabled={locked} onClick={() => void lending.review()}>{tr(operation === 'Borrow' ? 'Accept Borrow review' : operation === 'Repay' ? 'Accept Repay review'
         : operation === 'Withdraw' ? 'Accept Withdraw review' : 'Accept Supply review')}</button>}
       {accepted && !attempt && !lending.executionEnabled && <p role="status">{tr(simulationError(`${review!.protocol === 'kamino-lend' ? 'KAMINO_LEND' : 'JUPITER_LEND'}_MAINNET_EXECUTION_NOT_ENABLED`))}</p>}
-      {canExecute && <button type="button" className="primary" disabled={lending.busy} onClick={() => void lending.execute()}>{tr('Execute')}</button>}
-      {attempt && !record?.evidence && <p>{tr('{0}: {1}', tr(operation), tr(record?.notSubmitted ? 'not submitted' : attempt.state.toLowerCase().replaceAll('_', ' ')))} {explorer && <a href={explorer} target="_blank" rel="noreferrer">{tr('View transaction')}</a>}</p>}
+      {canExecute && <button type="button" className="primary" disabled={locked} onClick={() => void lending.execute()}>{tr('Execute')}</button>}
+      {attempt && attemptState && !record?.evidence && <p>{tr('{0}: {1}', tr(operation), tr(attemptState))} {explorer && <a href={explorer} target="_blank" rel="noreferrer">{tr('View transaction')}</a>}</p>}
       {pending && <button type="button" disabled={lending.busy} onClick={() => void lending.observe()}>{tr('Observe existing transaction')}</button>}
       <PendingExecutionNote pending={pending}/><SolanaWalletGuardNote guard={attempt?.walletGuard}/>
       {record && record.verdict !== 'PENDING' && <section aria-label={tr('Lending result')} className="swap-result">
@@ -93,7 +97,7 @@ export function SolanaLendingPanel({ view }: { view: 'simulate' | 'execute' }) {
       </section>}
       {record && attempt && !record.evidence && <a download={`flofi-${record.protocol}-execution-record.json`} href={'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(record, null, 2))}>{tr('Download execution record')}</a>}
     </>}
-    {info && <p role="status">{tr(simulationError(info, 'solana-lending'))}</p>}
+    {info && <p role="status">{ceiling ? tr(ceiling.key, ...ceiling.params) : tr(simulationError(info, 'solana-lending'))}</p>}
     <details><summary>{tr('Show technical details')}</summary><pre>{JSON.stringify({ error: info, evidenceClass: record?.evidenceClass, submissionError: record?.submissionError,
       walletDiagnostic: record?.walletDiagnostic, protocol: review?.protocol, marketId: review?.marketId, market: review?.market, instructions: review?.instructions,
       provider: review?.provider, messageHash: review?.messageHash, blockhash: review?.blockhash, lastValidBlockHeight: review?.lastValidBlockHeight,

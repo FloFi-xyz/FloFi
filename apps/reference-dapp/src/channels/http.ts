@@ -21,6 +21,7 @@ import { channelLogger, type ChannelLogSink } from './core/log.ts';
 import { createChannelService } from './core/service.ts';
 import type { ChannelVisualRenderer } from './core/types.ts';
 import { channelPrivateAuthorizer } from './flight-gate.ts';
+import { channelLendingMarkets, channelLendingReads } from './lending.ts';
 import { channelSubscriptions } from './subscriptions.ts';
 import { channelProviders, type ProviderSeams } from './providers.ts';
 import { readChannelDeployment, type ChannelRoute } from './registry.ts';
@@ -116,12 +117,12 @@ export async function handleChannelWebhook(route: ChannelRoute, request: Request
     interpreter: options.interpreter !== undefined ? options.interpreter
       : channelInterpreter(env, { enabled: core.copilot, live: channelLiveCopilot(env, route === 'whatsapp' ? 'WHATSAPP' : 'TELEGRAM', host),
         billingSurface: route === 'whatsapp' ? 'WHATSAPP' : 'TELEGRAM',
-        toolkit: channelRouteToolkit(env), metrics: async record => {
+        toolkit: channelRouteToolkit(env, route === 'telegram' ? { lendingMarkets: channelLendingMarkets(env) } : {}), metrics: async record => {
           if (!copilotMetricsEnabled(env, record.mode)) return;
           const at = now();
           await Promise.all([recordCopilotMetrics(() => persistCopilotInterpretation(host, record, at)),
             recordCopilotMetrics(() => persistCopilotBilling(host, record, at))]);
-        } }), subscriptions: channelSubscriptions(env, host), authorizePrivate,
+        } }), subscriptions: channelSubscriptions(env, host), authorizePrivate, lending: channelLendingReads(env, host, provider.adapter.channel),
     metrics: async record => {
       const mode = env.FLOFI_COPILOT === 'live' ? 'live' : 'replay';
       if (copilotMetricsEnabled(env, mode)) await recordCopilotMetrics(() => persistCopilotTurn(host, mode, record, 'SERVER', now()));

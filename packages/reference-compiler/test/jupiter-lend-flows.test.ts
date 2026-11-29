@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { JUPITER_LEND_MAINNET as P, JUPITER_LEND_PROGRAM as JL, SOLANA_LENDING_SYSTEM as S, type JupiterEarnMarket, type JupiterVaultMarket } from '@defi-workflow-engine/action-registry';
 import { createSolanaLendingNode, type SemanticWorkflow, type SolanaLendingAmountMode, type SolanaLendingOperation } from '@defi-workflow-engine/workflow-contracts';
-import { decodeJupiterLending, decodeJupiterPosition, decodeJupiterUserBorrowPosition, decodeJupiterUserSupplyPosition, decodeJupiterVaultConfig, jupiterEarnAccounts,
+import { decodeJupiterLending, decodeJupiterPosition, discoverJupiterLendPositionsReport, decodeJupiterUserBorrowPosition, decodeJupiterUserSupplyPosition, decodeJupiterVaultConfig, jupiterEarnAccounts,
   jupiterLendFullRepayCeiling, jupiterLendPda, readJupiterLendPositionAfter, simulateJupiterLending, JUPITER_LEND_MAX_BORROW_APR_BPS, JUPITER_LEND_TICKS } from '../src/jupiter-lend.js';
 import { solanaLendingFullRepayCeiling } from '../src/solana-lending-dispatch.js';
 import { createMockedJupiterLendChain, encodeMockedLending, encodeMockedUserBorrowPosition, encodeMockedUserSupplyPosition, encodeMockedVaultConfig,
@@ -77,6 +77,20 @@ describe('Jupiter Lend Earn end to end (MOCKED, real mainnet market bytes)', () 
     expect(balance - env.lamports()).toBe(fee(review) + 2_039_280n);
     const after = await readJupiterLendPositionAfter(env.chain.rpc, review, env.chain.state.slot, env.now());
     expect(after).toMatchObject({ model: 'JUPITER_EARN', shares: (review.after as { shares: string }).shares, source: 'CHAIN_RECOMPUTED' });
+  });
+  it('accepts a FULL withdraw whose expected amount was projected to a server clock ahead of the chain (shortfall at most 1 bp), reviewing what it simulates', async () => {
+    const env = setup(), m = earn('USDC');
+    await env.run(workflow(m.address, 'supply', 10n * ONE_USD));
+    // The Dashboard / Chat expected amount is discovery's projection at the server clock, here 10 minutes ahead of the chain.
+    const ahead = env.now() + 600_000;
+    const view = (await discoverJupiterLendPositionsReport(env.chain.rpc, P, env.wallet.owner, ahead)).positions.find(p => p.model === 'JUPITER_EARN')!;
+    const expected = BigInt((view as { underlying: { amount: string } }).underlying.amount);
+    const review = await simulateJupiterLending(workflow(m.address, 'withdraw', expected, 'FULL'), env.wallet.owner, env.chain.rpc, env.chain.ports, ahead);
+    expect(BigInt(review.simulatedAmount)).toBeLessThan(expected);
+    expect(review.minimumReceive).toBe(review.simulatedAmount);
+    // A larger shortfall than 1 bp is still refused.
+    await expect(simulateJupiterLending(workflow(m.address, 'withdraw', expected + expected / 5_000n, 'FULL'), env.wallet.owner, env.chain.rpc, env.chain.ports, ahead))
+      .rejects.toThrow(/^JUPITER_LEND_/);
   });
   it('withdraws USDC exactly (shares burned, rounded up) and then fully (redeem of the exact share balance)', async () => {
     const env = setup(), m = earn('USDC');

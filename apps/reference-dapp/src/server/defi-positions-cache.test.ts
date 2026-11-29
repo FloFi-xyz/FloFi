@@ -15,7 +15,11 @@ describe('the wallet-scoped position scan cache after a position operation', () 
   it('drops the owner\'s scan that predates the operation, keeps a newer one and other wallets\' scans', async () => {
     const before = Date.now();
     const first = readWalletPositions(SOLANA), other = readWalletPositions(OTHER);
-    expect(await first).toEqual([expect.objectContaining({ protocol: 'Orca Whirlpools', status: 'NETWORK_UNAVAILABLE', positions: [] })]);
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (intentional change of this pin): a Solana wallet is now scanned for Orca, Kamino Lend and Jupiter
+    // Lend; offline, every one of the three flows is off and answers NETWORK_UNAVAILABLE without any read.
+    expect(await first).toEqual([expect.objectContaining({ protocol: 'Orca Whirlpools', status: 'NETWORK_UNAVAILABLE', positions: [] }),
+      expect.objectContaining({ protocol: 'Kamino Lend', status: 'NETWORK_UNAVAILABLE', positions: [] }),
+      expect.objectContaining({ protocol: 'Jupiter Lend', status: 'NETWORK_UNAVAILABLE', positions: [] })]);
     await other;
     // Cached: the same read is served again.
     expect(readWalletPositions(SOLANA)).toBe(first);

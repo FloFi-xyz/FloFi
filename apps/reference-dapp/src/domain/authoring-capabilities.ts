@@ -13,7 +13,7 @@
  * section from here, so a network or action added to the registries (and its canonical example) is described everywhere at once. Nothing
  * here grants authority or decides deployment enablement: the owner's Review and wallet signature remain the only way anything executes.
  */
-import { AAVE_V3_AMOUNT_POLICY, AAVE_V3_LENDING_PROFILES } from '@defi-workflow-engine/action-registry';
+import { AAVE_V3_AMOUNT_POLICY, AAVE_V3_LENDING_PROFILES, SOLANA_LENDING_PROFILES, solanaLendingAssetOf } from '@defi-workflow-engine/action-registry';
 import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
 import type { StrategyAction, StrategySpec } from '../engine/strategy-spec';
 export type { StrategyAction };
@@ -26,14 +26,16 @@ export type AuthoringCapability = { readonly action: StrategyAction; readonly ne
   /** The example's asset where the action binds one (lending, bridge, transfer, composition); null where any supported pair may be used. */
   readonly asset: string | null; readonly outputAsset: string | null;
   /** A bridge on the certified Cross-chain Router (its example routes `auto`); the Universal Router's other directions (Solana ⇄ EVM) are not. */
-  readonly certifiedRoute: boolean };
+  readonly certifiedRoute: boolean;
+  /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending example's protocol (`kamino`, `jupiter-lend`); null for every other capability. */
+  readonly protocol: string | null };
 
 const identity = (key: string): NetworkIdentity => networkIdentity(key) ?? (() => { throw new Error(`CAPABILITY_NETWORK_UNKNOWN ${key}`); })();
 function capabilityOf(strategy: StrategySpec): AuthoringCapability {
-  const s = strategy as StrategySpec & { network?: string; sourceNetwork?: string; destinationNetwork?: string; asset?: string; outputAsset?: string; routing?: string };
+  const s = strategy as StrategySpec & { network?: string; sourceNetwork?: string; destinationNetwork?: string; asset?: string; outputAsset?: string; routing?: string; protocol?: string };
   return Object.freeze({ action: strategy.action, network: identity(s.network ?? s.sourceNetwork!), destination: s.destinationNetwork ? identity(s.destinationNetwork) : null,
     asset: strategy.action === 'swap' || strategy.action === 'add_liquidity' ? null : s.asset ?? null, outputAsset: strategy.action === 'lending_composition' ? s.outputAsset ?? null : null,
-    certifiedRoute: strategy.action === 'bridge' && s.routing === 'auto' });
+    certifiedRoute: strategy.action === 'bridge' && s.routing === 'auto', protocol: typeof s.protocol === 'string' ? s.protocol : null });
 }
 /** Every supported action × network (× destination), in the canonical examples' order. */
 export const AUTHORING_CAPABILITIES: readonly AuthoringCapability[] = Object.freeze(STRATEGY_EXAMPLES.map(example => capabilityOf(example.strategy)));
@@ -58,9 +60,34 @@ export const copilotNetworksFor = (action: StrategyAction, approved?: readonly P
 export const lendingOffers = (action: 'supply' | 'borrow' | 'repay' | 'withdraw' = 'supply'): readonly { readonly network: NetworkIdentity; readonly asset: string }[] => {
   // BUILD AAVE-V3-EXPANSION-001: every registered reserve of each in-scope Aave network (its market), in registry order. Live availability
   // (frozen, paused, caps, liquidity) is read at Simulate and shown by the reserve catalog, never assumed from this list.
-  const networks = scopedCapabilities().filter(capability => capability.action === action && capability.asset !== null).map(capability => capability.network);
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Aave only (a Solana lending capability names its protocol; see `solanaLendingOffers`).
+  const networks = scopedCapabilities().filter(capability => capability.action === action && capability.asset !== null && capability.protocol === null).map(capability => capability.network);
   return AAVE_V3_LENDING_PROFILES.flatMap(profile => { const network = networks.find(item => item.chain === profile.chain); return network ? [{ network, asset: profile.symbol }] : []; });
 };
+export type SolanaLendingOffer = { readonly network: NetworkIdentity; readonly protocol: string; readonly providerLabel: string; readonly asset: string;
+  readonly marketId: string; readonly label: string; readonly product: string };
+/** The registry profile of a strategy protocol (`kamino`, `jupiter-lend`). */
+const lendingProfileOfStrategy = (protocol: string) => SOLANA_LENDING_PROFILES.find(profile => profile.protocol === (protocol === 'kamino' ? 'kamino-lend' : protocol)) ?? null;
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Kamino Lend / Jupiter Lend markets of an action whose capability is in scope and whose agent rollout
+ * is approved (`approved`: tests only; default `AGENT_ROLLOUT_APPROVED`), one offer per pinned market and the asset it moves for the action, in registry order.
+ */
+export const solanaLendingOffers = (action: 'supply' | 'borrow' | 'repay' | 'withdraw' = 'supply', approved?: readonly PendingAgentCapability[]): readonly SolanaLendingOffer[] =>
+  scopedCapabilities().filter(capability => capability.action === action && capability.protocol !== null &&
+    agentRolloutAllows(action, capability.network.key, approved, capability.protocol)).flatMap(capability => {
+    const profile = lendingProfileOfStrategy(capability.protocol!);
+    return profile ? profile.markets.flatMap(market => {
+      const asset = market.operations.includes(action) ? solanaLendingAssetOf(market, action) : null;
+      return asset ? [{ network: capability.network, protocol: capability.protocol!, providerLabel: profile.providerLabel, asset: asset.symbol, marketId: market.id,
+        label: market.label, product: market.product }] : [];
+    }) : [];
+  });
+/** The Solana lending protocols in scope, by label, each with the assets it offers for an action ("Kamino Lend (SOL, USDC, USDT)"). */
+function solanaLendingText(language: Language): string {
+  const byProtocol = new Map<string, string[]>();
+  for (const offer of solanaLendingOffers('supply')) byProtocol.set(offer.providerLabel, unique([...byProtocol.get(offer.providerLabel) ?? [], offer.asset]));
+  return join([...byProtocol].map(([label, assets]) => `${label} (${join(assets, language)})`), language);
+}
 /** Cross-chain Router routes with their source token. */
 export const bridgeOffers = (): readonly { readonly source: NetworkIdentity; readonly destination: NetworkIdentity; readonly asset: string }[] =>
   scopedCapabilities().filter(capability => capability.action === 'bridge' && capability.certifiedRoute)
@@ -121,11 +148,11 @@ export function capabilityText(language: Language): string {
   const catalog = catalogCapabilityNetworks();
   const composed = (language: Language) => compositionText(language) ? `; ${language === 'PT' ? 'e' : 'and'} ${compositionText(language)}` : '';
   if (language === 'PT') return `O Flofi Copilot pode criar: swaps na ${names(copilotCapabilityNetworks('swap'), 'PT')}; transferências na ${names(copilotCapabilityNetworks('transfer'), 'PT')}; ` +
-    `bridges pelo Cross-chain Router ${join(routes(), 'PT')}; bridges universais de qualquer ativo conhecido entre ${universalNames('PT')} (a rota é escolhida em tempo real e mostrada na Review); Supply, Borrow, Repay e Withdraw na Aave V3 de ${lendingText('PT')}; liquidez na ` +
+    `bridges pelo Cross-chain Router ${join(routes(), 'PT')}; bridges universais de qualquer ativo conhecido entre ${universalNames('PT')} (a rota é escolhida em tempo real e mostrada na Review); Supply, Borrow, Repay e Withdraw na Aave V3 de ${lendingText('PT')}${solanaLendingCapability('PT')}; liquidez na ` +
     `${names(copilotCapabilityNetworks('add_liquidity'), 'PT')}${composed('PT')}. ${lendingAmountScopeText('PT')} Na ${names(catalog, 'PT')}, swaps, transferências e liquidez aceitam qualquer token ` +
     `do catálogo oficial da rede, pelo símbolo ou pelo nome. Usam fundos reais: ${names(realFunds(), 'PT')}.`;
   return `Flofi Copilot can author: swaps on ${names(copilotCapabilityNetworks('swap'), 'EN')}; transfers on ${names(copilotCapabilityNetworks('transfer'), 'EN')}; ` +
-    `Cross-chain Router bridges ${join(routes(), 'EN')}; universal bridges of any known asset between ${universalNames('EN')} (the route is chosen live and shown at Review); Aave V3 Supply, Borrow, Repay and Withdraw of ${lendingText('EN')}; liquidity on ` +
+    `Cross-chain Router bridges ${join(routes(), 'EN')}; universal bridges of any known asset between ${universalNames('EN')} (the route is chosen live and shown at Review); Aave V3 Supply, Borrow, Repay and Withdraw of ${lendingText('EN')}${solanaLendingCapability('EN')}; liquidity on ` +
     `${names(copilotCapabilityNetworks('add_liquidity'), 'EN')}${composed('EN')}. ${lendingAmountScopeText('EN')} On ${names(catalog, 'EN')}, swaps, transfers and liquidity take any token ` +
     `of the network's official catalog, by symbol or name. Real funds: ${names(realFunds(), 'EN')}.`;
 }
@@ -137,8 +164,19 @@ export function lendingOnlyText(language: Language, mainnets: boolean): string {
 /** Amount variants come from the existing Aave engine policy, never an independent support list. */
 export function lendingAmountScopeText(language: Language): string {
   const operations = Object.entries(AAVE_V3_AMOUNT_POLICY).filter(([, policy]) => policy === 'PARTIAL_ONLY').map(([action]) => action);
-  return language === 'PT' ? `Apenas valores parciais para ${join(operations, language)}; operações totais ou máximas não estão disponíveis.`
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the partial-only rule is Aave V3's; Kamino Lend and Jupiter Lend can repay or withdraw a whole position.
+  const solana = solanaLendingText(language);
+  if (!solana) return language === 'PT' ? `Apenas valores parciais para ${join(operations, language)}; operações totais ou máximas não estão disponíveis.`
     : `Partial amounts only for ${join(operations, language)}; full or maximum operations are unavailable.`;
+  return language === 'PT' ? `Na Aave V3, apenas valores parciais para ${join(operations, language)}; na Solana, ${solana} também podem pagar toda a dívida (com o máximo que a carteira gasta) ou retirar toda a posição.`
+    : `On Aave V3, partial amounts only for ${join(operations, language)}; on Solana, ${solana} can also repay a whole debt (with the most the wallet spends) or withdraw a whole position.`;
+}
+/** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Solana lending protocols in the capability answer, after the Aave markets. */
+function solanaLendingCapability(language: Language): string {
+  const solana = solanaLendingText(language);
+  if (!solana) return '';
+  return language === 'PT' ? `; Supply, Borrow, Repay e Withdraw na Solana pelo protocolo que você escolher: ${solana} (um depósito no Jupiter Lend Earn nunca é colateral)`
+    : `; Supply, Borrow, Repay and Withdraw on Solana with the protocol you choose: ${solana} (a Jupiter Lend Earn deposit is never collateral)`;
 }
 /** Every Router route, for the bridge refusal. */
 export const routeLabels = (): readonly string[] => bridgeOffers().map(route => `${route.source.name} → ${route.destination.name}`);

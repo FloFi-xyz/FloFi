@@ -266,7 +266,9 @@ const REMOVAL_WORD = /(?<![\p{L}])(?:retir\p{L}*|sac\p{L}*|remov\p{L}*|tir\p{L}*
  * "Retirar liquidez", "retira metade da minha liquidez", "withdraw my liquidity", "sacar da pool": a removal from the user's liquidity positions,
  * never an Aave Withdraw. A request that names Aave ("sacar meu USDC da Aave") is an Aave Withdraw as before.
  */
-export const liquidityRemovalNamed = (text: string) => POOL_WORD.test(text) && REMOVAL_WORD.test(text) && !/(?<![\p{L}])aave(?![\p{L}])/iu.test(text);
+// BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a withdrawal that names a lending protocol (Aave, Kamino Lend, Jupiter Lend) is that protocol's Withdraw.
+export const liquidityRemovalNamed = (text: string) => POOL_WORD.test(text) && REMOVAL_WORD.test(text)
+  && !/(?<![\p{L}])(?:aave|kamino|klend|jupiter\s+lend(?:ing)?|jup\s+lend|jlend)(?![\p{L}])/iu.test(text);
 /** "Which of my pools are in range?" / "quais estão fora da faixa?": the range filter of a list. */
 export function rangeFilterNamed(text: string): 'IN' | 'OUT' | null {
   const t = fold(text);

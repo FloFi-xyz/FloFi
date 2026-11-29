@@ -11,6 +11,7 @@
  */
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { Ajv, type ErrorObject, type ValidateFunction } from 'ajv';
+import { SOLANA_LENDING_PROFILES } from '@defi-workflow-engine/action-registry';
 
 /** Networks by stable MCP identifier. Chain ids come from the registries (see `capability-catalog.ts`). */
 /** BUILD-RH-002: `robinhood` is Robinhood Chain mainnet (4663, real funds); its assets are the official catalog's (USDG, WETH, Stock Tokens).
@@ -91,6 +92,45 @@ const Withdraw = Type.Object({
   network: enumOf(['base-sepolia', 'ethereum-sepolia', 'base', 'arbitrum-one', 'ethereum'] as const, 'Aave V3 network (base and arbitrum-one: real funds).'), asset: CatalogSymbol,
   amount: Decimal('Amount as a decimal string. The recipient is always the wallet that signs.'),
 }, strict);
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Supply / Borrow / Repay / Withdraw on Solana mainnet-beta through the protocol the person chose
+ * (`kamino` = Kamino Lend Main Market, `jupiter-lend` = Jupiter Lend Earn and Borrow vaults). It composes through the one shared authoring module
+ * (`domain/solana-lending-authoring.ts`), exactly as the Canvas card and the chat author it. The signing wallet owns the position (there is no
+ * beneficiary); a market is a pinned registry id; FULL is only a Repay (amount = the most the wallet spends) or a Withdraw (amount = expected).
+ */
+export const SOLANA_LENDING_STRATEGY_PROTOCOLS = ['kamino', 'jupiter-lend'] as const;
+export type SolanaLendingStrategyProtocol = (typeof SOLANA_LENDING_STRATEGY_PROTOCOLS)[number];
+export const SOLANA_LENDING_STRATEGY_ASSETS = ['SOL', 'USDC', 'USDT'] as const;
+/** The pinned registry markets (action-registry `SOLANA_LENDING_PROFILES`), in registry order. */
+export const SOLANA_LENDING_MARKET_IDS: readonly string[] = Object.freeze(SOLANA_LENDING_PROFILES.flatMap(profile => profile.markets.map(market => market.id)));
+const SOLANA_LENDING_MARKET = Type.Optional(enumOf(SOLANA_LENDING_MARKET_IDS as readonly string[], 'The registry market. Omit when the protocol has exactly one market ' +
+  'for this asset and action; required otherwise (Jupiter Lend SOL: jupiter-lend-earn-sol, or the Borrow vault jupiter-lend-vault-1 SOL/USDC or ' +
+  'jupiter-lend-vault-2 SOL/USDT). An ambiguous request is refused, never resolved to a market.'));
+const SOLANA_LENDING_POSITION = Type.Optional(Type.Union([Type.Literal('DEFAULT', { description: 'The signing wallet\'s single position in this market, bound at Review (default).' }),
+  SolanaAddress('An existing position of the signing wallet: a Kamino Lend obligation or a Jupiter Lend vault position (Earn has none).')],
+{ description: 'Which of the signing wallet\'s positions; omit for its single position in this market. There is no beneficiary: the wallet that signs owns the position.' }));
+const solanaLendingFields = (action: 'supply' | 'borrow' | 'repay' | 'withdraw') => ({
+  version: Type.Optional(Version), action: Type.Literal(action),
+  network: Type.Literal('solana', { description: 'Solana mainnet-beta (real funds): Kamino Lend or Jupiter Lend. Ethereum, Base and Arbitrum One lend through Aave V3 (no protocol field).' }),
+  protocol: enumOf(SOLANA_LENDING_STRATEGY_PROTOCOLS, 'The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or ' +
+    'jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one ' +
+    'for the person: when they named none, ask (a read-only rate comparison may help them choose).'),
+  asset: enumOf(SOLANA_LENDING_STRATEGY_ASSETS, action === 'borrow' || action === 'repay' ? 'The borrowed asset (SOL, USDC or USDT; a Jupiter Lend vault borrows USDC or USDT).'
+    : 'The supplied asset (SOL, USDC or USDT; SOL is lent as wrapped SOL from and back to the wallet\'s native balance).'),
+  market: SOLANA_LENDING_MARKET,
+  amount: Decimal(action === 'repay' ? 'Amount as a decimal string. With mode FULL: the most the wallet spends (the protocol repays the whole debt, never more than this).'
+    : action === 'withdraw' ? 'Amount as a decimal string. With mode FULL: the amount expected (the protocol withdraws the whole position; only when it has no debt).'
+    : 'Amount as a decimal string.'),
+  position: SOLANA_LENDING_POSITION,
+});
+/** Supply and Borrow always move an exact amount. */
+const SolanaLending = (action: 'supply' | 'borrow') => Type.Object(solanaLendingFields(action), strict);
+/** Repay and Withdraw may take the whole position (`mode: FULL`). */
+const SolanaLendingFull = (action: 'repay' | 'withdraw') => Type.Object({ ...solanaLendingFields(action),
+  mode: Type.Optional(enumOf(['EXACT', 'FULL'] as const, action === 'repay'
+    ? 'EXACT (default): repay exactly amount. FULL: repay the whole debt, spending at most amount; any debt still left is reported after it lands.'
+    : 'EXACT (default): withdraw exactly amount. FULL: withdraw the whole position (amount is the expected amount).')) }, strict);
+const SOLANA_LENDING_BRANCH_TEXT = 'A lending action: Aave V3 on an EVM network (with its beneficiary), or Kamino Lend / Jupiter Lend on solana (with the chosen protocol).';
 const Bound = Type.String({ pattern: '^-?(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$', maxLength: 48 });
 const Liquidity = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('add_liquidity'),
@@ -171,9 +211,15 @@ const SolanaBatchPayment = Type.Object({
 }, strict);
 const BatchPayments = Type.Union([BatchPayment, SolanaBatchPayment], { description: 'One Batch Payment: one source wallet, one network, one asset, 2 to 8 recipients, ' +
   'executed only as one atomic authorization of the owner\'s own wallet.' });
-const BRANCHES = Object.freeze({ bridge: Bridge, swap: Swap, supply: Lending('supply', 'Account credited with the supplied position.'),
-  borrow: Lending('borrow', 'Account whose debt the borrow creates (onBehalfOf).'), repay: Lending('repay', 'Account whose debt is repaid (onBehalfOf).'),
-  withdraw: Withdraw, add_liquidity: Liquidity, lending_composition: LendingComposition, transfer: Transfer, batch_payment: BatchPayments }) satisfies Readonly<Record<StrategyAction, TSchema>>;
+// BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: each lending action is the unchanged Aave member or the Solana lending member (as Batch Payment is).
+const lendingBranch = <E extends TSchema, S extends TSchema>(evm: E, solana: S) => Type.Union([evm, solana], { description: SOLANA_LENDING_BRANCH_TEXT });
+const AAVE_MEMBERS = Object.freeze({ supply: Lending('supply', 'Account credited with the supplied position.'),
+  borrow: Lending('borrow', 'Account whose debt the borrow creates (onBehalfOf).'), repay: Lending('repay', 'Account whose debt is repaid (onBehalfOf).'), withdraw: Withdraw });
+const SOLANA_LENDING_MEMBERS = Object.freeze({ supply: SolanaLending('supply'), borrow: SolanaLending('borrow'), repay: SolanaLendingFull('repay'), withdraw: SolanaLendingFull('withdraw') });
+const BRANCHES = Object.freeze({ bridge: Bridge, swap: Swap, supply: lendingBranch(AAVE_MEMBERS.supply, SOLANA_LENDING_MEMBERS.supply),
+  borrow: lendingBranch(AAVE_MEMBERS.borrow, SOLANA_LENDING_MEMBERS.borrow), repay: lendingBranch(AAVE_MEMBERS.repay, SOLANA_LENDING_MEMBERS.repay),
+  withdraw: lendingBranch(AAVE_MEMBERS.withdraw, SOLANA_LENDING_MEMBERS.withdraw), add_liquidity: Liquidity, lending_composition: LendingComposition, transfer: Transfer,
+  batch_payment: BatchPayments }) satisfies Readonly<Record<StrategyAction, TSchema>>;
 export const StrategySpecSchema = Type.Union(Object.values(BRANCHES), { description: 'A FloFi strategy: structured intent only. FloFi maps it to registered profiles.' });
 export type StrategySpec = Static<typeof StrategySpecSchema>;
 
@@ -271,18 +317,30 @@ const PublicTransfer = Type.Object({
   decimals: Type.Optional(Type.Integer({ minimum: 0, maximum: 18, description: 'Solana SPL mint transfers only: the token\'s decimals (verified on chain).' })),
   tokenProgram: Type.Optional(enumOf(['spl-token', 'token-2022'] as const, 'Solana SPL mint transfers only: the token program (verified on chain).')),
 }, strict);
-const PUBLIC_BRANCHES = Object.freeze({ bridge: PublicBridge, swap: PublicSwap, supply: PublicLending('supply', 'Account credited with the supplied position.'),
-  borrow: PublicLending('borrow', 'Account whose debt the borrow creates (onBehalfOf).'), repay: PublicLending('repay', 'Account whose debt is repaid (onBehalfOf).'),
-  withdraw: PublicWithdraw, add_liquidity: PublicLiquidity, transfer: PublicTransfer, batch_payment: BatchPayments });
+const PUBLIC_BRANCHES = Object.freeze({ bridge: PublicBridge, swap: PublicSwap,
+  supply: lendingBranch(PublicLending('supply', 'Account credited with the supplied position.'), SOLANA_LENDING_MEMBERS.supply),
+  borrow: lendingBranch(PublicLending('borrow', 'Account whose debt the borrow creates (onBehalfOf).'), SOLANA_LENDING_MEMBERS.borrow),
+  repay: lendingBranch(PublicLending('repay', 'Account whose debt is repaid (onBehalfOf).'), SOLANA_LENDING_MEMBERS.repay),
+  withdraw: lendingBranch(PublicWithdraw, SOLANA_LENDING_MEMBERS.withdraw), add_liquidity: PublicLiquidity, transfer: PublicTransfer, batch_payment: BatchPayments });
+type SchemaMember = { readonly required?: readonly string[]; readonly properties?: Readonly<Record<string, { readonly const?: unknown; readonly anyOf?: readonly { readonly const?: unknown }[] }>> };
+/** The networks a schema member names (its `network` literal or enum). */
+const memberNetworks = (member: SchemaMember): readonly unknown[] => {
+  const network = member.properties?.network;
+  return network ? network.anyOf ? network.anyOf.map(item => item.const) : [network.const] : [];
+};
 /**
  * BUILD-FLOFI-INTELLIGENCE-001: the fields a strategy of `action` must carry, read from the canonical schema branch (the public contract when the
  * action is public, else the engineering one) — the Capability API's "required parameters" are never a separate hand-written list.
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: with a `network`, the member that network selects (Aave on Base needs a beneficiary; Kamino Lend on
+ * Solana needs the protocol); without one, what every member requires.
  */
-export function strategyRequiredFields(action: StrategyAction): readonly string[] {
+export function strategyRequiredFields(action: StrategyAction, network?: string): readonly string[] {
   const branch = (PUBLIC_BRANCHES as Readonly<Record<string, TSchema>>)[action] ?? BRANCHES[action];
   // KAN-20: a branch that is a union of objects (the EVM and the Solana Batch Payment) requires what every member requires.
-  const members = (branch as { anyOf?: readonly { required?: readonly string[] }[] }).anyOf ?? [branch as { required?: readonly string[] }];
-  const required = members.map(member => member.required ?? []).reduce((all, next) => all.filter(field => next.includes(field)));
+  const all = (branch as { anyOf?: readonly SchemaMember[] }).anyOf ?? [branch as SchemaMember];
+  const selected = network === undefined ? [] : all.filter(member => memberNetworks(member).includes(network));
+  const members = selected.length ? selected : all;
+  const required = members.map(member => member.required ?? []).reduce((every, next) => every.filter(field => next.includes(field)));
   return Object.freeze(required.filter(field => field !== 'action' && field !== 'version'));
 }
 export const PublicStrategyWorkflowSchema = Type.Object({
@@ -339,6 +397,10 @@ const branches = Object.fromEntries(Object.entries(BRANCHES).map(([action, schem
  * other member's errors and its `anyOf`, so an EVM batch keeps exactly its own issues and a Solana batch gets only the Solana member's.
  */
 const batchPaymentMembers = { evm: compileSchema<StrategySpec>(BatchPayment), solana: compileSchema<StrategySpec>(SolanaBatchPayment) } as const;
+/** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: likewise a lending action is reported against the Solana lending member on `solana`, else the Aave one. */
+const lendingMembers = Object.fromEntries((['supply', 'borrow', 'repay', 'withdraw'] as const).map(action => [action,
+  { evm: compileSchema<StrategySpec>(AAVE_MEMBERS[action]), solana: compileSchema<StrategySpec>(SOLANA_LENDING_MEMBERS[action]) }])) as
+  Readonly<Record<'supply' | 'borrow' | 'repay' | 'withdraw', { readonly evm: ReturnType<typeof compileSchema<StrategySpec>>; readonly solana: ReturnType<typeof compileSchema<StrategySpec>> }>>;
 export const isStrategySpec = union.check;
 /** Every violation of a strategy spec, reported against its own action's schema (not the whole union). */
 export function strategySpecIssues(value: unknown): readonly SchemaIssue[] {
@@ -346,6 +408,8 @@ export function strategySpecIssues(value: unknown): readonly SchemaIssue[] {
   const action = value && typeof value === 'object' && !Array.isArray(value) ? (value as { action?: unknown }).action : undefined;
   if (typeof action !== 'string' || !Object.hasOwn(branches, action)) return [{ path: '/action', rule: 'enum' }];
   if (action === 'batch_payment') return batchPaymentMembers[(value as { network?: unknown }).network === 'solana' ? 'solana' : 'evm'].issues(value);
+  if (action === 'supply' || action === 'borrow' || action === 'repay' || action === 'withdraw')
+    return lendingMembers[action][(value as { network?: unknown }).network === 'solana' ? 'solana' : 'evm'].issues(value);
   return branches[action as StrategyAction].issues(value);
 }
 

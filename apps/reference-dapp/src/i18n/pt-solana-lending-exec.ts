@@ -50,7 +50,9 @@ export const portugueseSolanaLendingExec: Readonly<Record<string, string>> = Obj
   'Jupiter Lend Earn holds no debt and backs no loan, so it has no liquidation limit to show.':
     'O Jupiter Lend Earn não tem dívida e não garante empréstimo, então não há limite de liquidação a mostrar.',
   'This operation adds no debt; the protocol re-checks its own limits on chain.': 'Esta operação não adiciona dívida; o protocolo verifica de novo os próprios limites on-chain.',
-  'Network fee, at most': 'Taxa de rede, no máximo',
+  'Network fee and account rent, at most': 'Taxa de rede e aluguel de contas, no máximo',
+  'Maximum network fee and account rent': 'Taxa máxima da rede e aluguel de contas',
+  'Ceiling for the fee and any one-time account rent, not an additional charge.': 'Teto para a taxa e qualquer aluguel único de contas, não uma cobrança adicional.',
   'One-time account rent': 'Aluguel único de contas',
   'Token account': 'Conta de token',
   'Temporary wrapped SOL account': 'Conta temporária de SOL embrulhado',
@@ -138,6 +140,29 @@ export const portugueseSolanaLendingExec: Readonly<Record<string, string>> = Obj
     'A API do Jupiter Lend não respondeu, então esta operação no cofre não pôde ser preparada. Nada foi enviado; tente novamente em instantes.',
   'The Jupiter Lend API answered with accounts or amounts FloFi could not verify, so nothing was sent. Try again later.':
     'A API do Jupiter Lend respondeu com contas ou valores que a FloFi não conseguiu verificar, então nada foi enviado. Tente novamente mais tarde.',
+  // Closed codes after the core fix (Simulate, the wallet request, submission checks and observation).
+  'The most you authorized for Repay all does not cover your debt plus the interest that can accrue before the transaction lands, so nothing was sent. Raise the maximum to repay, then simulate again.':
+    'O máximo que você autorizou para Pagar tudo não cobre a sua dívida mais os juros que podem acumular antes de a transação entrar na rede, então nada foi enviado. Aumente o máximo a pagar e simule novamente.',
+  'The most you authorized for Repay all does not cover your debt plus the interest that can accrue before the transaction lands, so nothing was sent. Raise the maximum to repay to at least {0}, then simulate again.':
+    'O máximo que você autorizou para Pagar tudo não cobre a sua dívida mais os juros que podem acumular antes de a transação entrar na rede, então nada foi enviado. Aumente o máximo a pagar para pelo menos {0} e simule novamente.',
+  'This amount is too small for the protocol to process (it rounds to nothing at the protocol’s exchange rate), so nothing was sent. Enter a larger amount, then simulate again.':
+    'Este valor é pequeno demais para o protocolo processar (ele arredonda para nada na taxa de câmbio do protocolo), então nada foi enviado. Informe um valor maior e simule novamente.',
+  'FloFi could not list your positions in this market right now, so it did not choose one for you. Choose the position explicitly from your positions, or try again shortly. Nothing was sent.':
+    'A FloFi não conseguiu listar as suas posições neste mercado agora, então não escolheu uma por você. Escolha a posição explicitamente nas suas posições ou tente novamente em instantes. Nada foi enviado.',
+  'This reserve charges a borrow fee that FloFi does not include in its Review, so borrowing here is not offered. Nothing was sent.':
+    'Esta reserva cobra uma taxa de empréstimo que a FloFi não inclui na revisão, então tomar emprestado aqui não é oferecido. Nada foi enviado.',
+  'FloFi could not reach the Solana network right now. Nothing new was sent; a transaction already submitted keeps being checked and is never resent. Try again shortly.':
+    'A FloFi não conseguiu acessar a rede Solana agora. Nada novo foi enviado; uma transação já enviada continua sendo verificada e nunca é reenviada. Tente novamente em instantes.',
+  'Still confirming: the network cannot yet prove whether this transaction can still land. Observe again shortly; nothing is resent.':
+    'Ainda confirmando: a rede ainda não consegue comprovar se esta transação ainda pode entrar. Observe novamente em instantes; nada é reenviado.',
+  'Still confirming: the network has not yet returned the transaction details FloFi needs to verify it. Observe again shortly; nothing is resent.':
+    'Ainda confirmando: a rede ainda não devolveu os detalhes da transação de que a FloFi precisa para verificá-la. Observe novamente em instantes; nada é reenviado.',
+  'submission result unknown': 'resultado do envio desconhecido',
+  // Card facts: why a Borrow card does not offer a market (closed market notes read on chain).
+  'Borrowing is not offered in this market: the reserve charges a borrow fee that FloFi does not include in its Review.':
+    'Tomar emprestado não é oferecido neste mercado: a reserva cobra uma taxa de empréstimo que a FloFi não inclui na revisão.',
+  'Borrowing is not offered in this market right now: its utilization is at the protocol’s borrowing limit.':
+    'Tomar emprestado não é oferecido neste mercado agora: a utilização dele está no limite de empréstimo do protocolo.',
   // Whole-workflow Review lines (one key per protocol; the Aave lines are unchanged).
   'Supply {0} to Kamino Lend · {1}': 'Supply de {0} no Kamino Lend · {1}',
   'Supply to Kamino Lend · {0}': 'Supply no Kamino Lend · {0}',

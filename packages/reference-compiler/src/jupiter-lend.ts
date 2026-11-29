@@ -46,6 +46,12 @@ export const JUPITER_LEND_VAULT_ACCOUNTS = Object.freeze({ tick: Object.freeze({
   tickHasDebtArray: Object.freeze({ discriminator: '5be83c1d7c6731fc', size: 267 }) });
 /** The official SDK's read-only simulation fee payer (`@jup-ag/lend`), used only to price an oracle when no owner is connected. Never signs. */
 export const JUPITER_LEND_READ_SIMULATION_PAYER = 'HEyJLdMfZhhQ7FHCtjD5DWDFNFQhaeAVAsHeWqoY6dSD';
+/**
+ * A FULL withdraw's authored amount is the expected amount, projected to the server clock by discovery; the simulation runs at the chain's clock,
+ * which may lag, so the redeemed amount may fall short of it by the interest of that lag. FloFi accepts at most 1 bp (+2 units) of shortfall —
+ * about 50 minutes at 10% APR — and then reviews the simulated amount as the minimum received (minimumReceive = min(authored, simulated)).
+ */
+const fullWithdrawShortfall = (expected: bigint) => expected / 10_000n + 2n;
 /** Seconds of interest a FULL repay ceiling must still cover beyond the simulated debt (Review TTL plus blockhash lifetime, with slack). */
 export const JUPITER_LEND_REPAY_ACCRUAL_SECONDS = 600n;
 /**
@@ -1073,7 +1079,8 @@ async function simulateEarn(intent: SolanaLendingIntent, market: JupiterEarnMark
   const vaultBefore = e.liquidityBalance, vaultAfter = tokenAmountOf(post.get(market.liquidityVault) ?? null, jupiterLendPda.liquidity(), market.asset.mint, 'LiquidityVault');
   if (vaultAfter === null) fail('SIMULATED_DELTA_MISMATCH', { account: 'LIQUIDITY' });
   const moved = op === 'supply' ? vaultAfter! - vaultBefore : vaultBefore - vaultAfter!;
-  if (moved <= 0n || fields.mode === 'EXACT' && moved !== amount || fields.mode === 'FULL' && moved < amount) fail('SIMULATED_DELTA_MISMATCH', { account: 'LIQUIDITY', moved: moved.toString() });
+  if (moved <= 0n || fields.mode === 'EXACT' && moved !== amount || fields.mode === 'FULL' && moved + fullWithdrawShortfall(amount) < amount)
+    fail('SIMULATED_DELTA_MISMATCH', { account: 'LIQUIDITY', moved: moved.toString() });
   const sharesAfter = tokenAmountOf(post.get(a.shareAccount) ?? null, owner, market.fTokenMint, 'ShareAccount') ?? 0n;
   // Shares only get dearer: at most floor(amount / stored price) minted; at most ceil(amount / stored price) burned; a redeem burns exactly the balance.
   const stored = e.lending.tokenExchangePrice, sharesDelta = sharesAfter - (sharesBefore ?? 0n);
@@ -1286,7 +1293,7 @@ async function simulateVault(intent: SolanaLendingIntent, market: JupiterVaultMa
   const supplyDelta = sAfter - sBefore, borrowDelta = bAfter - bBefore;
   let moved: bigint;
   if (op === 'supply') { moved = supplyDelta; if (borrowDelta !== 0n || moved !== amount - 1n && moved !== amount) fail('SIMULATED_DELTA_MISMATCH', { account: 'LIQUIDITY' }); }
-  else if (op === 'withdraw') { moved = -supplyDelta; if (borrowDelta !== 0n || moved <= 0n || !full && moved !== amount || full && moved < amount) fail('SIMULATED_DELTA_MISMATCH', { account: 'LIQUIDITY' }); }
+  else if (op === 'withdraw') { moved = -supplyDelta; if (borrowDelta !== 0n || moved <= 0n || !full && moved !== amount || full && moved + fullWithdrawShortfall(amount) < amount) fail('SIMULATED_DELTA_MISMATCH', { account: 'LIQUIDITY' }); }
   else if (op === 'borrow') { moved = -borrowDelta; if (supplyDelta !== 0n || moved !== amount) fail('SIMULATED_DELTA_MISMATCH', { account: 'LIQUIDITY' }); }
   else { moved = borrowDelta; if (supplyDelta !== 0n || moved <= 0n || !full && moved !== amount - 1n && moved !== amount || full && moved > amount) fail('SIMULATED_DELTA_MISMATCH', { account: 'LIQUIDITY' }); }
   const createdSetup = setupOf(watched, accounts, post), created = createdSetup.paid;

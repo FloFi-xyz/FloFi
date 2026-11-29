@@ -299,6 +299,17 @@ describe('wallet portfolio: Solana reads the owner and its token accounts', () =
       ['USDC', USDC_MINT, '50000000', null], ['WSOL', WSOL_MINT, '1000000000', '150.00']]);
     expect(portfolio).toMatchObject({ unlisted: 1, pricedTotalUsd: '450.00', unpricedCount: 1, priceSource: 'CHAINLINK', mocked: false });
   });
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Jupiter Lend Earn share (jlToken) is an Earn deposit, shown only in the DeFi positions scan.
+  it('keeps Jupiter Lend Earn share tokens (jlTokens) out of liquid holdings — even when the verified list names them — and never counts them as unlisted', async () => {
+    const JL_USDC = '9BEcn9aPEmhSPbPQeFGjidRiEKki46fVQDyPpSQXPA2D', JL_SOL = '2uQsyo1fXXQkDtcpXnLofWy88PxcvnfH2L8FPSE62FVU';
+    const listed: SolanaAssetCatalog = { ...solanaCatalog(), assets: [...solanaCatalog().assets, { symbol: 'jlUSDC', name: 'Jupiter Lend USDC', mint: JL_USDC, decimals: 6,
+      native: false, logoUrl: null }] };
+    const portfolio = await readWalletPortfolio({ evm: null, solana: SOL_OWNER }, {}, seams({ modes: { solana: 'live' }, solanaCatalog: listed, solana: solanaRpc({ lamports: 5,
+      classic: [rpcAccount(TOKEN_PROGRAM, tokenAccount(USDC_MINT, SOL_OWNER, 1n)), rpcAccount(TOKEN_PROGRAM, tokenAccount(JL_USDC, SOL_OWNER, 2_000_000n)),
+        rpcAccount(TOKEN_PROGRAM, tokenAccount(JL_SOL, SOL_OWNER, 3n))] }) }));
+    expect(portfolio.holdings.map(h => h.address)).toEqual([null, USDC_MINT]);
+    expect(portfolio.unlisted).toBe(0);
+  });
   // BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001 (owner decision): a listed Token-2022 mint is shown by its own on-chain rules, read with the
   // cluster clock in one call; the raw amount stays separate; a mint FloFi cannot interpret is listed as unavailable, alone.
   it('shows listed Token-2022 balances — standard, Scaled UI Amount and Interest-Bearing — by their mint rules at the cluster time, raw amounts kept', async () => {

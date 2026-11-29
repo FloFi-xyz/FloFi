@@ -52,7 +52,7 @@ describe('Simulate presentation of a Solana lending step', () => {
     expect(view.steps[0]).toMatchObject({ provider: 'Kamino Lend', result: 'Supply 10 USDC', resultLabel: 'Expected action' });
     expect(view.steps[0]!.details).toEqual(expect.arrayContaining([{ label: 'Market', value: 'Kamino Main Market · USDC' }, { label: 'Spends at most', value: '10 USDC', amount: 'up' }]));
     expect(view.steps[0]!.details.map(d => d.label)).toEqual(expect.arrayContaining(['LTV after', 'Max LTV', 'Liquidation LTV']));
-    expect(view.fees.map(fee => [fee.label, fee.treatment])).toEqual(expect.arrayContaining([['Estimated network fee', 'ADDITIONAL'], ['Maximum network fee', 'CEILING'], ['Account deposits', 'ADDITIONAL']]));
+    expect(view.fees.map(fee => [fee.label, fee.treatment])).toEqual(expect.arrayContaining([['Estimated network fee', 'ADDITIONAL'], ['Maximum network fee and account rent', 'CEILING'], ['Account deposits', 'ADDITIONAL']]));
     expect(view.fees.every(fee => fee.value.endsWith(' SOL'))).toBe(true);
     expect(JSON.stringify(view)).not.toMatch(FORBIDDEN);
   });
@@ -80,6 +80,18 @@ describe('closed-code refusals in protocol-native words', () => {
     ['JUPITER_LEND_PROVIDER_UNAVAILABLE', /Jupiter Lend API did not answer/],
     ['JUPITER_LEND_PROVIDER_ACCOUNT_FOREIGN', /could not verify/],
     ['KAMINO_LEND_WRAPPED_SOL_ACCOUNT_PRESENT', /Unwrap it/],
+    // Closed codes of the core fix: choose a position explicitly; still confirming (observe again); RPC unavailability (never a wrong cluster).
+    ['KAMINO_LEND_POSITION_DISCOVERY_UNAVAILABLE', /Choose the position explicitly/],
+    ['KAMINO_LEND_ABSENCE_PROOF_UNAVAILABLE', /^Still confirming: .*Observe again shortly; nothing is resent\.$/],
+    ['JUPITER_LEND_ABSENCE_PROOF_UNAVAILABLE', /^Still confirming: .*Observe again shortly; nothing is resent\.$/],
+    ['KAMINO_LEND_INNER_INSTRUCTIONS_UNAVAILABLE', /^Still confirming: .*Observe again shortly; nothing is resent\.$/],
+    ['JUPITER_LEND_INNER_INSTRUCTIONS_UNAVAILABLE', /^Still confirming: .*Observe again shortly; nothing is resent\.$/],
+    ['KAMINO_LEND_RPC_UNAVAILABLE', /could not reach the Solana network.*never resent/],
+    ['JUPITER_LEND_RPC_UNAVAILABLE', /could not reach the Solana network.*never resent/],
+    ['KAMINO_LEND_AMOUNT_EXCEEDS_DEPOSIT', /larger than what you supplied/],
+    ['JUPITER_LEND_AMOUNT_TOO_SMALL', /too small for the protocol to process/],
+    ['JUPITER_LEND_REPAY_CEILING_INSUFFICIENT', /interest that can accrue before the transaction lands/],
+    ['KAMINO_LEND_BORROW_FEE_UNSUPPORTED', /borrow fee that FloFi does not include/],
   ])('%s', (code, expected) => {
     const message = simulationError(code, 'solana-lending');
     expect(message).toMatch(expected); expect(message).not.toMatch(FORBIDDEN);
@@ -130,6 +142,15 @@ describe('execution lifecycle, recovery, evidence and Dashboard mapping of a len
     attempt: { state: 'CONFIRMED', preparedAtBlockHeight: 1, messageHash: record.review.messageHash, signature: '5'.repeat(88), transaction: 'AA==', reconciled: true },
     observations: [{ verdict: 'RECONCILED', reason: 'OK', found: true, signature: '5'.repeat(88), slot: 42, feeLamports: '5000', assetMoved: '9999999', accountCreationLamports: '0',
       ...repayOutcome ? { repayOutcome, residualDebt: repayOutcome === 'RESIDUAL_DEBT' ? '1000000' : '0' } : {} }] as unknown as SolanaLendingRecord['observations'] });
+  it('a submit whose answer never arrived reads as uncertain (observed, never resent), not as a request being prepared', () => {
+    const prepared = { ...record, authorization: record.review.commitment,
+      attempt: { state: 'PREPARED', preparedAtBlockHeight: 1, messageHash: record.review.messageHash, signature: null, transaction: null, reconciled: false } } as unknown as SolanaLendingRecord;
+    const plain = projectExecutionLifecycle(workflow as unknown as Workflow, context, source(prepared)).steps[0]!.operations[0]!;
+    expect(plain.state).toBe('preparing');
+    const attempted = projectExecutionLifecycle(workflow as unknown as Workflow, context, source(prepared, { submitAttempted: true })).steps[0]!.operations[0]!;
+    expect(attempted.state).toBe('uncertain');
+  });
+
   it('one wallet transaction titled by its operation; pending is observed, never resent', () => {
     const pending = { ...record, authorization: record.review.commitment,
       attempt: { state: 'PENDING', preparedAtBlockHeight: 1, messageHash: record.review.messageHash, signature: '5'.repeat(88), transaction: 'AA==', reconciled: false } } as SolanaLendingRecord;

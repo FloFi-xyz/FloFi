@@ -13,7 +13,11 @@ import { createUniversalHttp, type UniversalHttp } from './universal-router/http
 import { parseDiscoveryRequest } from './universal-router/requests.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
-type ReadOnlyPorts = { readonly http?: UniversalHttp; readonly prepareCatalogs?: CopilotToolPorts['prepareCatalogs'] };
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: `lendingMarkets` is injected by the channel wiring (`channels/lending.ts`, over the shared read-only
+ * lending reads), so this module itself still holds no flow runtime; absent, `compare_lending_markets` answers LENDING_MARKETS_UNAVAILABLE.
+ */
+type ReadOnlyPorts = { readonly http?: UniversalHttp; readonly prepareCatalogs?: CopilotToolPorts['prepareCatalogs']; readonly lendingMarkets?: CopilotToolPorts['lendingMarkets'] };
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 
 export function channelCopilotToolkit(env: Env, ports: ReadOnlyPorts = {}): CopilotToolkit | null {
@@ -28,5 +32,6 @@ export function channelCopilotToolkit(env: Env, ports: ReadOnlyPorts = {}): Copi
       return { ok: true, value: await discovery.discover(parsed, parsed.providers) };
     } catch (cause) { return { ok: false, code: cause instanceof Error && CODE.test(cause.message) ? cause.message : 'ROUTE_DISCOVERY_FAILED' }; }
   };
-  return copilotToolkitOf(networkScope(env), { discover, prepareCatalogs: ports.prepareCatalogs ?? authoringCatalogPreparer(env) });
+  return copilotToolkitOf(networkScope(env), { discover, prepareCatalogs: ports.prepareCatalogs ?? authoringCatalogPreparer(env),
+    ...ports.lendingMarkets ? { lendingMarkets: ports.lendingMarkets } : {} });
 }

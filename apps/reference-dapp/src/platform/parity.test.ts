@@ -94,7 +94,9 @@ describe('BUILD-DEVELOPER-001 platform parity: MCP ≡ platform ≡ engine', () 
           .toEqual([platform.steps[0]!.summary, platform.steps[0]!.findings, platform.steps[0]!.capability, platform.steps[0]!.environment]);
       }
     }
-  });
+      // Every example × three hashes through two MCP tools and the platform (BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 added the 8 Kamino Lend / Jupiter Lend
+    // examples): a budget for the enumeration, not a weaker check.
+  }, 30_000);
 
   it('reports the same capability facts on embedded and local runtimes, for every filter', async () => {
     const policy = readHandoffPolicy({});

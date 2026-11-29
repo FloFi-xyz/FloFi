@@ -24,6 +24,9 @@ import { solanaMainnetLiquidityPrice } from '../app/solana-mainnet-liquidity-act
 import { catalogLiquidityPrice } from '../app/uniswap-liquidity-action';
 import { POOL_READS_PER_TURN, type PoolPriceRead } from '../domain/pool-range';
 import { POOL_READ_TIMEOUT_MS, poolReader } from '../state/copilot-pool-reads';
+import { LENDING_READS_PER_TURN, lendingReader } from '../state/copilot-lending-reads';
+import { compareSolanaLendingAction, readSolanaLendingPositionsAction } from '../app/solana-lending-action';
+import type { CopilotLendingFacts } from '../domain/solana-lending-copilot';
 import { activeNetworkScope } from '../domain/network-scope';
 import { reconciledRemaining } from '../domain/copilot-reconciled-context';
 import { liquidityRemovalNamed, mergeLiquidityFacts, positionOwnersKey, positionScanFacts, POSITION_FACT_LIMITS, type CopilotLiquidityFacts,
@@ -206,7 +209,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     const view = learningView.current;
     const interfaceLanguage = interfaceLanguageRef.current, replyLanguage = replyLanguageRef.current;
     return { ...interfaceLanguage ? { interfaceLanguage } : {}, ...replyLanguage ? { replyLanguage } : {}, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, workflow: current, context: store.context, wallet: now.wallet.account, walletChainId: now.wallet.chainId, pending: store.pending, facts,
-      verified, ...view?.enabled ? { learning: view.learning } : {}, surface: 'WEB', poolReads: true };
+      verified, ...view?.enabled ? { learning: view.learning } : {}, surface: 'WEB', poolReads: true, lendingReads: true };
   }, []);
   const environmentNow = useCallback((): CopilotEnvironment => ({ ...contextNow(), ...recipientsNow() }), [contextNow, recipientsNow]);
   /** BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: reads the current owners' verified positions (bounded); fresh facts are reused, a stale or foreign read is dropped. */
@@ -402,6 +405,14 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         // Answered against the context as it is now: a wallet, workflow or proposal change during the read ends the request (never a stale answer).
         start = startTurn(before, text, withPoolReads({ ...contextNow(), ...recipientsNow() }, reads));
       }
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: FloFi needs a Kamino Lend / Jupiter Lend read (the owner's positions, a rate comparison) for this answer:
+      // read it (read-only, this turn only) and answer the same message again with it.
+      let lending: CopilotLendingFacts | undefined;
+      for (let count = 0; start.kind === 'LOCAL' && start.reply.lendingRead && count < LENDING_READS_PER_TURN; count++) {
+        lending = await readLending(start.reply.lendingRead, contextNow().verified?.solanaOwner ?? null, lending);
+        if (ended()) return dropped;
+        start = startTurn(before, text, withLendingReads(withPoolReads({ ...contextNow(), ...recipientsNow() }, reads), lending));
+      }
       // BUILD-FLOFI-INTELLIGENCE-001: one content-free turn record (counters and codes only), best effort and never awaited by the chat.
       const measure = (reply: CopilotReply, next: CopilotConversation, interpreted: string | null) =>
         void copilotTurnReport(turnMetrics(before, reply, next, interpreted, 'WEB')).catch(() => undefined);
@@ -423,6 +434,12 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         later.push(await readPool(finished.reply.pool));
         if (ended()) return dropped;
         finished = finishTurn(start.turn, result, withPoolReads(environmentNow(), later));
+      }
+      let lendingLater: CopilotLendingFacts | undefined;
+      for (let count = 0; finished.reply.lendingRead && count < LENDING_READS_PER_TURN; count++) {
+        lendingLater = await readLending(finished.reply.lendingRead, contextNow().verified?.solanaOwner ?? null, lendingLater);
+        if (ended()) return dropped;
+        finished = finishTurn(start.turn, result, withLendingReads(withPoolReads(environmentNow(), later), lendingLater));
       }
       if (ended()) return dropped;
       conversation.current = finished.next;
@@ -472,6 +489,10 @@ async function readWalletPositions(wallet: Pick<CopilotPositionWallet, 'namespac
 }
 /** BUILD-P1: the web chat's pool reads, through the existing read-only server actions (see `state/copilot-pool-reads.ts`). */
 const readPool = poolReader({ orca: solanaMainnetLiquidityPrice, catalog: catalogLiquidityPrice });
+/** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the web chat's lending reads, through the existing read-only server actions. */
+const readLending = lendingReader({ positions: readSolanaLendingPositionsAction, compare: compareSolanaLendingAction });
+const withLendingReads = (env: CopilotEnvironment, lending: CopilotLendingFacts | undefined): CopilotEnvironment => !lending ? env
+  : ({ ...env, verified: { orcaPrice: null, solanaOwner: null, orcaPositions: null, remaining: [], ...env.verified, lending } });
 const withPoolReads = (env: CopilotEnvironment, reads: readonly PoolPriceRead[]): CopilotEnvironment =>
   ({ ...env, verified: { orcaPrice: null, solanaOwner: null, orcaPositions: null, remaining: [], ...env.verified, pools: [...env.verified?.pools ?? [], ...reads] } });
 /** BUILD-FLOFI-MAINNET-PRODUCT-001: the example names a mainnet (the public product never suggests a test network). */

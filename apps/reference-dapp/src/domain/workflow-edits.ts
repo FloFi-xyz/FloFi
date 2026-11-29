@@ -45,6 +45,9 @@ export function editCommandFor(workflow: Workflow, context: ReviewContext, nodeI
       ? { ok: true, command: { ...base, type: 'SET_CRYPTO_ACTION', nodeId, input: authoring.input } } : refuse('STEP_KIND_MISMATCH');
     case 'TRANSFER': return authoring.type === 'ADD_RH_TRANSFER' ? { ok: true, command: { ...base, type: 'SET_RH_TRANSFER', nodeId, input: authoring.input } }
       : refuse('STEP_KIND_MISMATCH');
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend step takes the Canvas card's own edit, for the same operation only.
+    case 'SOLANA_LENDING': return authoring.type === 'ADD_CRYPTO_ACTION' && authoring.input.selection.action === detail.input.action && authoring.input.selection.protocol !== undefined
+      ? { ok: true, command: { ...base, type: 'SET_CRYPTO_ACTION', nodeId, input: authoring.input } } : refuse('STEP_KIND_MISMATCH');
     default: return refuse('STEP_NOT_EDITABLE');
   }
 }

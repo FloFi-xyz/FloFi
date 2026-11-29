@@ -49,7 +49,8 @@ describe('Capability API: one registry-driven view per network', () => {
     expect(networkCapabilityProfile('PUBLIC_MAINNET', 'base-sepolia')).toBeNull();
     expect(capabilityGap('PUBLIC_MAINNET', 'swap', 'Base Sepolia')).toBe('TEST_NETWORK_NOT_AVAILABLE');
     expect(capabilityGap('PUBLIC_MAINNET', 'swap', 'Optimism')).toBe('NETWORK_UNKNOWN');
-    expect(capabilityGap('PUBLIC_MAINNET', 'supply', 'solana')).toBe('ACTION_NOT_ON_NETWORK');
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (intended change): Solana supplies through Kamino Lend and Jupiter Lend.
+    expect(capabilityGap('PUBLIC_MAINNET', 'supply', 'solana')).toBeNull();
     expect(capabilityGap('PUBLIC_MAINNET', 'add_liquidity', 'solana')).toBeNull();
     expect(capabilityGap('PUBLIC_MAINNET', 'supply', 'Arbitrum One')).toBeNull();
   });
@@ -61,7 +62,14 @@ describe('Capability API: one registry-driven view per network', () => {
     expect(lendingReservesFor('Base').map(reserve => reserve.symbol).slice(0, 2)).toEqual(['USDC', 'WETH']);
     expect(base.actions.find(action => action.action === 'supply')!.requiredParameters).toEqual(['network', 'asset', 'amount', 'beneficiary']);
     expect(base.actions.find(action => action.action === 'repay')!.limitations).toContain('PARTIAL_AMOUNTS_ONLY');
-    expect(networksWith('PUBLIC_MAINNET', 'supply')).toEqual(['Base', 'Arbitrum One', 'Ethereum']);
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (intended change): Solana lends through Kamino Lend / Jupiter Lend; its supply names the protocol, not a
+    // beneficiary, and lists its own assets and protocols (the partial-only amount rule is Aave V3's).
+    expect(networksWith('PUBLIC_MAINNET', 'supply')).toEqual(['Base', 'Arbitrum One', 'Ethereum', 'Solana']);
+    const solana = networkCapabilityProfile('PUBLIC_MAINNET', 'solana')!.actions.find(action => action.action === 'supply')!;
+    expect(solana.requiredParameters).toEqual(['network', 'protocol', 'asset', 'amount']);
+    expect(solana.assets).toEqual({ kind: 'LISTED', symbols: ['SOL', 'USDC', 'USDT'] });
+    expect(solana.protocols?.map(item => [item.protocol, item.label, item.assets])).toEqual([['kamino', 'Kamino Lend', ['SOL', 'USDC', 'USDT']], ['jupiter-lend', 'Jupiter Lend', ['SOL', 'USDC', 'USDT']]]);
+    expect(networkCapabilityProfile('PUBLIC_MAINNET', 'solana')!.actions.find(action => action.action === 'repay')!.limitations).not.toContain('PARTIAL_AMOUNTS_ONLY');
   });
   it('a network is discoverable exactly when the registries give it a certified example (no list is maintained here)', () => {
     const fromRegistry = NETWORKS.filter(network => network.environment === 'MAINNET' && AUTHORING_CAPABILITIES.some(capability => capability.network === network || capability.destination === network))

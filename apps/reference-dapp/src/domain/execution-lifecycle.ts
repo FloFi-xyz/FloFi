@@ -327,7 +327,12 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
       select(r.review.workflow, r.id, r.provenance, source.state.recovered);
       const title = source.kind === 'solana-swap' ? 'Swap' : source.kind === 'solana-transfer' ? 'Send'
         : source.kind === 'solana-lending' ? LENDING_TITLES[source.state.record!.review.operation] : 'Liquidity transaction';
-      const a = r.attempt; add('transaction', composerActions(workflow)[0]?.nodeId ?? '', title, r.review.chain, a?.state ?? null, a?.signature ?? null, Boolean(a?.reconciled));
+      const a = r.attempt;
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a lending submit whose answer never arrived may have been sent: its PREPARED attempt reads as
+      // uncertain (observed, never resent) until the durable record answers, never as a request still being prepared.
+      const attempted = source.kind === 'solana-lending' && source.state.submitAttempted && a?.state === 'PREPARED';
+      add('transaction', composerActions(workflow)[0]?.nodeId ?? '', title, r.review.chain, attempted ? 'SUBMISSION_RESULT_UNKNOWN' : a?.state ?? null, a?.signature ?? null,
+        Boolean(a?.reconciled));
       if (a && r.verdict === 'NOT_EXECUTED') { const op = operations.at(-1)!; op.state = 'expired'; op.label = labels.expired; }
       if (a?.state === 'SUBMITTING' && a.signature) { const op = operations.at(-1)!; op.state = 'submitting'; op.label = labels.submitting; }
       // Refused before any broadcast (declined, wallet error, changed or stale bytes): no transaction exists for this attempt.
