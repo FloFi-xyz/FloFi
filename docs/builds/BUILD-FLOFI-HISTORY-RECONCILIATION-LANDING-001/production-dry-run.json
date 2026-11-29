@@ -1,0 +1,117 @@
+{
+  "capturedOn": "2026-11-29",
+  "cliCommit": "671fdfb2",
+  "productionCommit": "70fe3afde668",
+  "command": "node apps/reference-dapp/backend/admin-cli.ts reconcile-history --tenant default --all-flows --limit 100",
+  "database": "production, operator role DATABASE_ADMIN_OPERATIONS_URL, one REPEATABLE READ READ ONLY transaction (dry run; nothing written)",
+  "redaction": "Run identifiers are replaced by labels and timestamps are omitted (idle hours only): with this little mainnet volume, exact times and routes could link a record to a wallet on chain. The label map is kept out of the repository.",
+  "mode": "DRY_RUN",
+  "flow": "all",
+  "queued": 0,
+  "remaining": 1,
+  "next": null,
+  "excludedRunIds": 0,
+  "candidates": [
+    {
+      "label": "E1",
+      "flow": "crosschain-router-arbitrum-to-base",
+      "status": "SUBMISSION_RESULT_UNKNOWN",
+      "errorCode": "ROUTER_NONCE_CONSUMED_BY_DIFFERENT_TRANSACTION",
+      "attentionRequired": true,
+      "disposition": "ELIGIBLE",
+      "code": null
+    },
+    {
+      "label": "E2",
+      "flow": "crosschain-universal",
+      "status": "SUBMISSION_RESULT_UNKNOWN",
+      "errorCode": "UNIVERSAL_NONCE_CONSUMED_BY_DIFFERENT_TRANSACTION",
+      "attentionRequired": false,
+      "disposition": "ALREADY_OBSERVING",
+      "code": "SUPPORT_ALREADY_SCHEDULED"
+    },
+    {
+      "label": "E3",
+      "flow": "crosschain-universal",
+      "status": "DESTINATION_OBSERVED",
+      "errorCode": "UNIVERSAL_DELIVERY_NOT_INDEPENDENTLY_VERIFIABLE",
+      "attentionRequired": false,
+      "disposition": "ALREADY_OBSERVING",
+      "code": "SUPPORT_ALREADY_SCHEDULED"
+    }
+  ],
+  "workflowRuns": [
+    {
+      "label": "W1",
+      "requesterKind": "EDITOR_SESSION",
+      "mode": "USER_FUNDED",
+      "state": "ATTENTION",
+      "storedCode": "DELEGATION_RPC_UNAVAILABLE",
+      "idleHours": 56,
+      "job": {
+        "state": "READY",
+        "deliveries": 107
+      },
+      "classification": "ATTENTION_OBSERVED",
+      "nextStep": "Something of it may be in flight: the worker keeps observing it and never expires it. Operator: inspect its groups and steps in Support & Recovery."
+    },
+    {
+      "label": "W2",
+      "requesterKind": "EDITOR_SESSION",
+      "mode": "USER_FUNDED",
+      "state": "ATTENTION",
+      "storedCode": "DELEGATION_RPC_UNAVAILABLE",
+      "idleHours": 51,
+      "job": {
+        "state": "READY",
+        "deliveries": 89
+      },
+      "classification": "ATTENTION_OBSERVED",
+      "nextStep": "Something of it may be in flight: the worker keeps observing it and never expires it. Operator: inspect its groups and steps in Support & Recovery."
+    },
+    {
+      "label": "W3",
+      "requesterKind": "EDITOR_SESSION",
+      "mode": "USER_FUNDED",
+      "state": "RUNNING",
+      "storedCode": null,
+      "idleHours": 82,
+      "job": {
+        "state": "READY",
+        "deliveries": 480
+      },
+      "classification": "OPEN_UNTIL_EXPIRY",
+      "nextStep": "In progress, observed by the worker. At expiry a step not yet handed to the wallet is blocked; a step or wallet batch already handed to the owner stays observed (confirm each step) or halts with its outcome unknown (wallet batch). Inspect its steps before concluding."
+    },
+    {
+      "label": "W4",
+      "requesterKind": "EDITOR_SESSION",
+      "mode": "USER_FUNDED",
+      "state": "RUNNING",
+      "storedCode": null,
+      "idleHours": 82,
+      "job": {
+        "state": "READY",
+        "deliveries": 478
+      },
+      "classification": "OPEN_UNTIL_EXPIRY",
+      "nextStep": "In progress, observed by the worker. At expiry a step not yet handed to the wallet is blocked; a step or wallet batch already handed to the owner stays observed (confirm each step) or halts with its outcome unknown (wallet batch). Inspect its steps before concluding."
+    },
+    {
+      "label": "W5",
+      "requesterKind": "MCP_ACCOUNT",
+      "mode": "CONFIRM_EACH_STEP",
+      "state": "RUNNING",
+      "storedCode": null,
+      "idleHours": 53,
+      "job": {
+        "state": "READY",
+        "deliveries": 6
+      },
+      "classification": "OPEN_UNTIL_EXPIRY",
+      "nextStep": "In progress, observed by the worker. At expiry a step not yet handed to the wallet is blocked; a step or wallet batch already handed to the owner stays observed (confirm each step) or halts with its outcome unknown (wallet batch). Inspect its steps before concluding."
+    }
+  ],
+  "workflowRunsTruncated": false,
+  "note": "Eligibility is permission to re-observe, not an on-chain outcome. The canonical worker records changes from verified evidence. Remaining counts this page only. If an apply page has remaining records, repeat it before following a cursor. A dry run reads only durable records. A recovery queues reads; it never prepares, signs, submits or replays a transaction."
+}
