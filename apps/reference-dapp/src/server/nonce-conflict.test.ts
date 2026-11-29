@@ -249,7 +249,8 @@ describe('pacing of a stable conflict (case 14)', () => {
     expect(nonceConflictPacing({ classification: 'INSUFFICIENT_CHAIN_EVIDENCE', retryable: true, proofComplete: false }, tracked, late)).toMatchObject({ delayMs: null, escalate: false });
   });
   it('KAN-31: an approval conflict whose evidence was never readable stops for operator review under the same stability rule', () => {
-    const unreadable = { classification: 'INSUFFICIENT_CHAIN_EVIDENCE' as const, retryable: true, proofComplete: false, step: 'APPROVAL' };
+    const unreadable = { classification: 'INSUFFICIENT_CHAIN_EVIDENCE' as const, retryable: true, proofComplete: false, step: 'APPROVAL',
+      comparison: { approvalSpender: 'UNKNOWN' } };
     const never = { firstObservedAt: first, classification: 'INSUFFICIENT_CHAIN_EVIDENCE' as const };
     // Production 2026-11-28: one approval conflict re-checked 1,366 times with the same unreadable evidence, across re-armed work items.
     expect(nonceConflictPacing(unreadable, { ...never, stableObservations: 1366 }, new Date('2026-11-28T00:00:00Z')))
@@ -262,6 +263,15 @@ describe('pacing of a stable conflict (case 14)', () => {
     expect(nonceConflictPacing(unreadable, { firstObservedAt: first, stableObservations: 40, classification: 'CONFLICTING_TRANSACTION_IDENTIFIED' },
       new Date('2026-11-20T00:00:00Z'))).toEqual({ delayMs: null, escalate: false, reason: 'NONCE_CONFLICT_EVIDENCE_UNAVAILABLE' });
     expect(nonceConflictPacing({ ...unreadable, step: 'DEPOSIT' }, { ...never, stableObservations: 40 }, new Date('2026-11-20T00:00:00Z')).escalate).toBe(false);
+    // wallet-execution review: never by label alone (the reviewed payload must be an approve), never while the attempt's own hash is watched,
+    // and a cancelled later attempt without any hash does not hold it back.
+    expect(nonceConflictPacing({ ...unreadable, comparison: { approvalSpender: 'NOT_APPLICABLE' } }, { ...never, stableObservations: 40 }, new Date('2026-11-20T00:00:00Z')).escalate).toBe(false);
+    expect(nonceConflictPacing({ ...unreadable, comparison: undefined }, { ...never, stableObservations: 40 }, new Date('2026-11-20T00:00:00Z')).escalate).toBe(false);
+    expect(nonceConflictPacing({ ...unreadable, ownHashRecorded: true }, { ...never, stableObservations: 40 }, new Date('2026-11-20T00:00:00Z')).escalate).toBe(false);
+    expect(nonceConflictPacing({ ...unreadable, laterAttempts: [{ step: 'DEPOSIT', state: 'CANCELLED', hashRecorded: false }] }, { ...never, stableObservations: 40 },
+      new Date('2026-11-20T00:00:00Z')).escalate).toBe(true);
+    expect(nonceConflictPacing({ ...unreadable, laterAttempts: [{ step: 'DEPOSIT', state: 'CANCELLED', hashRecorded: true }] }, { ...never, stableObservations: 40 },
+      new Date('2026-11-20T00:00:00Z')).escalate).toBe(false);
     expect(nonceConflictPacing({ ...unreadable, laterAttempts: [{ step: 'DEPOSIT', state: 'PENDING', hashRecorded: false }] }, { ...never, stableObservations: 40 },
       new Date('2026-11-20T00:00:00Z')).escalate).toBe(false);
   });

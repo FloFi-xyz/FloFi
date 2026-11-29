@@ -770,8 +770,8 @@ export function createBackend(options: BackendOptions) {
       const tracked = await recordNonceConflict(db, tenantId, subject, report, at);
       // A failed read keeps the stored report, but paces like the failure it was (the worker's normal backoff).
       const effective = report.classification === 'INSUFFICIENT_CHAIN_EVIDENCE' ? report : tracked.report;
-      const pacing = nonceConflictPacing(effective, { stableObservations: tracked.stableObservations, firstObservedAt: tracked.firstObservedAt,
-        classification: tracked.classification }, at);
+      const pacing = nonceConflictPacing({ ...effective, ownHashRecorded: subject.ownHashRecorded === true }, { stableObservations: tracked.stableObservations,
+        firstObservedAt: tracked.firstObservedAt, classification: tracked.classification }, at);
       log.info('reconcile.nonce_conflict', { flow, run_id: subject.runId, attempt_id: subject.attemptId, classification: report.classification,
         stored_classification: tracked.classification, proof_complete: tracked.report.proofComplete, stable_observations: tracked.stableObservations,
         evidence_fingerprint: tracked.report.evidenceFingerprint.slice(0, 16), next_delay_ms: pacing.delayMs, escalate: pacing.escalate });

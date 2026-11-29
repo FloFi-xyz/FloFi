@@ -46,6 +46,8 @@ export type NonceConflictSubject = {
   readonly conflictingTransactionHash: string | null;
   /** Attempts the run recorded AFTER the conflicted one (step, state, whether a hash is recorded): what FloFi asked the wallet to do next. */
   readonly laterAttempts: readonly { readonly step: string; readonly state: string; readonly hashRecorded: boolean }[];
+  /** KAN-31: the conflicted attempt itself carries a wallet-reported hash (or replacement): its own receipt is still being watched. */
+  readonly ownHashRecorded?: boolean;
 };
 /** Another FloFi attempt of the same tenant and sender with the same nonce (any chain: the database does not record one per attempt). */
 export type PeerAttempt = { readonly runId: string; readonly flow: string; readonly step: string; readonly state: string; readonly transactionHash: string | null };
@@ -125,7 +127,8 @@ export function nonceConflictSubject(flow: string, record: unknown): NonceConfli
     return { flow, runId: record.id, attemptId: a.attemptId, step: a.step, chainId, sender: from, nonce: a.nonce, preparedAtBlock: a.preparedAtBlock as number,
       reviewed: { to, data, value }, conflictingTransactionHash: hash && HASH.test(hash) ? hash : null,
       laterAttempts: attempts.slice(index + 1).filter(isObject).map(later => ({ step: String(later.step).slice(0, 32), state: String(later.state).slice(0, 40),
-        hashRecorded: typeof later.transactionHash === 'string' })) };
+        hashRecorded: typeof later.transactionHash === 'string' || typeof later.replacementHash === 'string' })),
+      ownHashRecorded: typeof a.transactionHash === 'string' || typeof a.replacementHash === 'string' };
   }
   return null;
 }
@@ -341,7 +344,7 @@ export const INSUFFICIENT_ESCALATION_MIN_AGE_MS = 7 * 24 * 3600_000;
 export const STABLE_ESCALATION_CODE = 'NONCE_CONFLICT_STABLE_OPERATOR_REVIEW';
 export type NonceConflictPacing = { readonly delayMs: number | null; readonly escalate: boolean; readonly reason: string };
 export function nonceConflictPacing(report: Pick<NonceConflictReport, 'classification' | 'retryable' | 'proofComplete'> & { readonly laterAttempts?: NonceConflictReport['laterAttempts'];
-  readonly step?: string }, tracked: { readonly stableObservations: number; readonly firstObservedAt: Date; readonly classification?: NonceConflictClassification },
+  readonly step?: string; readonly comparison?: { readonly approvalSpender: string }; readonly ownHashRecorded?: boolean }, tracked: { readonly stableObservations: number; readonly firstObservedAt: Date; readonly classification?: NonceConflictClassification },
   now: Date): NonceConflictPacing {
   // A step that may still be on the network keeps the whole run observed at the worker's normal cadence.
   const laterOpen = (report.laterAttempts ?? []).some(a => a.hashRecorded || a.state !== 'CANCELLED');
@@ -349,7 +352,9 @@ export function nonceConflictPacing(report: Pick<NonceConflictReport, 'classific
     && now.getTime() - tracked.firstObservedAt.getTime() >= minAgeMs;
   const settledLongEnough = stableFor(STABLE_ESCALATION_MIN_AGE_MS);
   if (report.classification === 'INSUFFICIENT_CHAIN_EVIDENCE') {
-    const neverReadable = tracked.classification === 'INSUFFICIENT_CHAIN_EVIDENCE' && report.step === 'APPROVAL';
+    // An ERC-20 approve by payload (not only by label), whose own wallet-reported hash is not still being watched.
+    const approve = report.step === 'APPROVAL' && report.comparison !== undefined && report.comparison.approvalSpender !== 'NOT_APPLICABLE';
+    const neverReadable = tracked.classification === 'INSUFFICIENT_CHAIN_EVIDENCE' && approve && report.ownHashRecorded !== true;
     const escalate = neverReadable && !laterOpen && stableFor(INSUFFICIENT_ESCALATION_MIN_AGE_MS);
     return { delayMs: null, escalate, reason: escalate ? STABLE_ESCALATION_CODE : 'NONCE_CONFLICT_EVIDENCE_UNAVAILABLE' };
   }
