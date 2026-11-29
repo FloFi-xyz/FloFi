@@ -14,7 +14,7 @@ import { lendingProtocolOf, isSolanaLendingProtocol, solanaLendingDetails, solan
 import type { SolanaLendingBegin, SolanaLendingRecord, SolanaLendingWalletDiagnostic } from '../server/solana-lending-service';
 import { bindFloFiSigning, isFloFiSigningTarget } from '../wallet/flofi-wallet-channel';
 import { floFiWalletMessage, signingContextOf } from '../wallet/flofi-signing';
-import { observeUntilSettled } from '../domain/observation-schedule';
+import { OBSERVATION_TIMEOUT_MS, observeUntilSettled } from '../domain/observation-schedule';
 import { forgetSolanaLendingMarkets } from './solana-lending-reads';
 
 /**
@@ -160,11 +160,12 @@ export function SolanaLendingProvider({ children }: { children: ReactNode }) {
       const observed = unwrap<SolanaLendingRecord>(await solanaLendingCall(own, 'observe', [id]));
       if (mounted.current) accept(observed);
       return observed;
-    }, value => !solanaLendingUnresolved(value), { active: () => mounted.current && followToken.current === token });
+    }, value => !solanaLendingUnresolved(value), { active: () => mounted.current && followToken.current === token, timeoutMs: OBSERVATION_TIMEOUT_MS });
     // The owner's own lending transaction changed its position and the markets: every card read is refreshed (advisory reads only).
     if (outcome.value?.verdict === 'RECONCILED') forgetSolanaLendingMarkets();
   }
-  async function simulate() { await operation(async () => {
+  // A new Simulate ends any older run's follow poll, so its observations never overwrite the new run.
+  async function simulate() { ++followToken.current; await operation(async () => {
     // HOTFIX-WORKFLOW-CONCURRENCY-001: a pending transaction never blocks a new, separate simulation; the earlier run keeps being observed server-side.
     const snapshot = latest.current, node = solanaLendingNodes(snapshot)[0], own = node ? lendingProtocolOf(node) : null;
     if (!isSolanaLendingProtocol(own)) throw new Error('SOLANA_LENDING_DECLARATION_INVALID');
@@ -222,6 +223,8 @@ export function SolanaLendingProvider({ children }: { children: ReactNode }) {
       if (recorded?.ok) accept(recorded.value as SolanaLendingRecord);
       throw new Error(floFi ?? failure, { cause });
     } finally { signingRef.current = false; setSigning(false); }
+    // Busy again until the submit answers and the follow starts: no other action may start between the signature and its durable submission.
+    busyRef.current = true; setBusy(true);
     let submitted: SolanaLendingRecord;
     try { submitted = unwrap<SolanaLendingRecord>(await solanaLendingCall(own, 'submit', [record.id, signed])); }
     catch (cause) {

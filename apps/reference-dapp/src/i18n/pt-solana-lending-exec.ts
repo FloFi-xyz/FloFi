@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (exec): Portuguese for Kamino Lend / Jupiter Lend (new keys only). */
 export const portugueseSolanaLendingExec: Readonly<Record<string, string>> = Object.freeze({
+  'FloFi Wallet can’t sign Kamino Lend or Jupiter Lend yet. Use Phantom, Solflare or another Solana wallet for this step.':
+    'A FloFi Wallet ainda não assina o Kamino Lend nem o Jupiter Lend. Use a Phantom, a Solflare ou outra carteira Solana nesta etapa.',
+  'This workflow includes a Kamino Lend or Jupiter Lend step, and FloFi Wallet can’t sign it yet. Use Phantom, Solflare or another Solana wallet for this workflow.':
+    'Este fluxo inclui uma etapa do Kamino Lend ou do Jupiter Lend, e a FloFi Wallet ainda não a assina. Use a Phantom, a Solflare ou outra carteira Solana neste fluxo.',
   // Execution panel.
   'Solana lending': 'Empréstimo na Solana',
   'Simulate lending': 'Simular empréstimo',

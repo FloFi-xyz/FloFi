@@ -4,8 +4,8 @@
  * protocol profile, each on its own storage). It never holds a key, never signs and broadcasts only the owner's exact reviewed bytes, once:
  *   simulate (read-only) → Review (owner acceptance of exactly this commitment) → begin (fresh checks, the reviewed message claimed, durable PREPARED
  *   before the wallet is asked) → submit (exact bytes or reviewed bytes plus verified Lighthouse assertions, owner signature, expiry; signature and
- *   bytes durable, then one `sendTransaction`) → observe (NOT_EXECUTED only on the reconciler's absence proof: an absent signature at the status
- *   answer's own context slot whose finalized block is past the last valid block height; else independent reconciliation of the owner's balance
+ *   bytes durable, then one `sendTransaction`) → observe (NOT_EXECUTED only on the reconciler's absence proof: an absent signature in a status
+ *   answer at slot S ≥ the finalized slot F, and F's finalized block past the last valid block height; else independent reconciliation of the owner's balance
  *   movements and the position read after landing) → Evidence Bundle.
  * A refused or failed wallet request records that nothing was sent; an unknown submission is only ever observed by its signature and never resent.
  * Mainnet owner execution is a separate explicit deployment opt-in; Simulate, Review, markets and positions stay read-only without it.
@@ -308,8 +308,8 @@ export function createSolanaLendingService(input: { profile: SolanaLendingProfil
       if (attempt.state === 'CANCELLED') return record;
       const observation = await reconcileSolanaLendingAttempt(input.rpc, { review: record.review, attempt },
         { readPositionAfter: (rpc, review, minContextSlot) => readSolanaLendingPositionAfter(rpc, review, minContextSlot, now()) });
-      // EXPIRED only on the reconciler's proof: the signature absent at the status answer's own context slot, whose finalized block is past the last
-      // valid block height (never a separately read block height, which another, further-ahead node could answer). An unavailable, malformed or
+      // EXPIRED only on the reconciler's proof: the signature absent in a status answer at slot S ≥ the finalized slot F, and F's finalized block past
+      // the last valid block height (never a separately read block height, which another, further-ahead node could answer). An unavailable, malformed or
       // wrong-cluster response, or an absence whose block is not available yet, proves nothing: WAIT and observe again.
       // (These waiting / inconclusive branches append only what changed: a stuck run's repeated checks never grow its journal.)
       const decision = solanaLendingAbsenceDecision(observation, record.review.lastValidBlockHeight);
@@ -318,7 +318,9 @@ export function createSolanaLendingService(input: { profile: SolanaLendingProfil
         let next: SolanaLendingRun = record;
         if (attempt.state === 'SUBMITTING') next = solanaLendingTransition(next, 'SUBMISSION_RESULT_UNKNOWN', {}, now());
         next = solanaLendingTransition(next, next.attempt!.state === 'PENDING' ? 'EXPIRED' : 'NOT_FOUND', {}, now());
-        return save({ ...record, ...next, verdict: 'NOT_EXECUTED', authorization: null, error: `${X}_TRANSACTION_EXPIRED_NOT_EXECUTED` });
+        // The proving observation (slot and block height of the absence proof) is kept with the verdict, so "nothing moved" rests on chain facts.
+        return save({ ...record, ...next, observations: [...record.observations, observation], verdict: 'NOT_EXECUTED', authorization: null,
+          error: `${X}_TRANSACTION_EXPIRED_NOT_EXECUTED` });
       }
       if (attempt.state === 'SUBMITTING' || attempt.state === 'SUBMISSION_RESULT_UNKNOWN') record = { ...record, ...solanaLendingTransition(record, 'PENDING', {}, now()) };
       if (observation.verdict === 'INCONCLUSIVE') return settle(stored, { ...record, error: observation.reason });

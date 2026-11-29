@@ -22,11 +22,11 @@ import { walletGuardLimitation } from './jupiter.js';
 export type SolanaLendingObservedToken = { account: string; mint: string; role: SolanaLendingTokenDelta['role']; before: string; after: string };
 export type SolanaLendingObservation = { verdict: 'RECONCILED' | 'DIVERGENT' | 'INCONCLUSIVE'; reason: string; found: boolean;
   /**
-   * True only when the expected cluster returned an explicit null status with history search at context slot S, no finalized transaction, and the
-   * finalized block at that same slot S is past the reviewed `lastValidBlockHeight` (`absenceProof`): the transaction can never land.
+   * True only when the expected cluster returned an explicit null status with history search at a context slot S ≥ the finalized slot F, no
+   * finalized transaction, and a finalized block at or below F is past the reviewed `lastValidBlockHeight` (`absenceProof`): it can never land.
    */
   absenceVerified: boolean;
-  /** The finalized block that proves (or not yet) the absence: the status answer's own context slot and its block height. */
+  /** The finalized block that proves (or not yet) the absence: a finalized slot ≤ F ≤ S and its block height. */
   absenceProof?: SolanaLendingAbsenceProof | null; signature: string | null; confirmation: string | null; slot: number | null; blockTime: number | null; feeLamports: string | null;
   /** The transaction landed and failed (`meta.err`): the attempt is REVERTED; only the fee was charged. */
   transactionFailed: boolean;
@@ -200,8 +200,8 @@ function positionShowsEffect(review: SolanaLendingReview, view: SolanaLendingPos
 /**
  * Reconcile the run's single attempt. Codes: `<PREFIX>_*` mismatches and `SOLANA_WRONG_CLUSTER` are DIVERGENT (a failed landed transaction is
  * DIVERGENT with `<PREFIX>_TRANSACTION_FAILED`, `transactionFailed: true`); RPC failures, an unsupported transaction version, a stale status
- * index, a transaction answer without inner instructions (`<PREFIX>_INNER_INSTRUCTIONS_UNAVAILABLE`), an absence whose context-slot block is not
- * available yet (`<PREFIX>_ABSENCE_PROOF_UNAVAILABLE`) and a position read not yet at the landed slot (`POSITION_NOT_YET_VISIBLE`) are INCONCLUSIVE
+ * index, a transaction answer without inner instructions (`<PREFIX>_INNER_INSTRUCTIONS_UNAVAILABLE`), an absence whose finalized block could not be
+ * read (`<PREFIX>_ABSENCE_PROOF_UNAVAILABLE`) and a position read not yet at the landed slot (`POSITION_NOT_YET_VISIBLE`) are INCONCLUSIVE
  * and re-observable. An absent signature is `absenceVerified` only with `absenceProof.expired` (see `solanaLendingAbsenceProof`). RECONCILED reasons:
  * `<PREFIX>_TRANSACTION_AND_BALANCES_VERIFIED` (no reader), `<PREFIX>_TRANSACTION_AND_POSITION_VERIFIED` and `<PREFIX>_POSITION_EFFECT_NOT_ISOLATED`.
  */
@@ -241,7 +241,10 @@ export async function reconcileSolanaLendingAttempt(rpc: SolanaRpc, run: { reado
       // finalized slot, whose block a finalized getBlock cannot return yet.
       const transaction = await getTransaction();
       if (transaction !== null) return { ...base, found: true, reason: 'AWAITING_STATUS_INDEX' };
-      const proof = await solanaLendingAbsenceProof(rpc, finalizedSlot as number, review.lastValidBlockHeight);
+      // A load-balanced RPC node one or two slots behind cannot return F's block yet: any finalized slot F' ≤ F proves the same (the absence covers
+      // every slot up to S ≥ F), so a few earlier slots are tried (also skipping a skipped slot) before nothing is proven this time.
+      let proof: SolanaLendingAbsenceProof | null = null;
+      for (let back = 0; back < 4 && !proof; back++) proof = await solanaLendingAbsenceProof(rpc, (finalizedSlot as number) - back, review.lastValidBlockHeight);
       if (!proof) return { ...base, absenceProof: null, reason: `${X}_ABSENCE_PROOF_UNAVAILABLE` };
       return { ...base, absenceProof: proof, absenceVerified: proof.expired };
     }

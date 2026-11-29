@@ -362,7 +362,12 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const stepServed = (kind: string | null, chain: string, step?: SequenceStep) => !stepKnown(kind, step) || (kind === 'public' ? publicTestnet.chainAvailable(chain)
     : kind === 'universal' ? universal.available : kind === 'router' ? routerState.available
     : kind === 'solana-lending' ? lendingServed(step) : true);
-  const unservedStep = sequence && !unsupportedStep ? sequence.steps.find((step, index) => index >= sequence.cursor && !stepServed(sequenceKinds[index] ?? null, step.chainId, step)) ?? null : null;
+  // A current lending step whose own run already has an attempt (submitted, pending or settled) is observation-only: it is never re-gated as "cannot
+  // run on this deployment" (e.g. while an operator removes the owner-execution opt-in to roll back, or after one unreadable `info`).
+  const lendingInFlight = (index: number) => sequence !== null && index === sequence.cursor && sequenceKinds[index] === 'solana-lending' &&
+    Boolean(solanaLending.record?.attempt) && !solanaLending.retired;
+  const unservedStep = sequence && !unsupportedStep ? sequence.steps.find((step, index) => index >= sequence.cursor && !lendingInFlight(index) &&
+    !stepServed(sequenceKinds[index] ?? null, step.chainId, step)) ?? null : null;
   const runtimeChecking = sequence ? sequence.steps.some((step, index) => index >= sequence.cursor && !stepKnown(sequenceKinds[index] ?? null, step)) : !stepKnown(runtime.kind);
   // BUILD AAVE-V3-EXPANSION-001: after a refresh, a step whose earlier run is still being re-proven (or whose record could not be read) is never
   // offered as new; and a step that spends an earlier step's delivery continues only with the wallet that received it (its record's owner).

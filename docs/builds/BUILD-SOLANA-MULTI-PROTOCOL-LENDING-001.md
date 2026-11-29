@@ -181,7 +181,7 @@ reasons and never ranked; a Jupiter Lend vault deposit is collateral, listed but
 | app server | `server/solana-lending-service.ts`, `server/defi-positions-solana-lending.ts`, flows in `backend/flows.ts`, `backend/preview.ts` |
 | app client | `app/solana-lending-action.ts`, `state/solana-lending-store.tsx`, `state/solana-lending-reads.ts`, `components/solana-lending-panel.tsx` |
 | domain / cards | `domain/solana-lending-authoring.ts`, protocol selector in `crypto-action-picker.ts` / `composer-card.tsx`, guards in Aave readers, runtime selection |
-| chat | `commands.ts` (`ADD_SOLANA_LENDING`/`SET_SOLANA_LENDING`), Copilot V2 protocol enum, planner, comparison tool |
+| chat | `solana-lending-commands.ts` + `commands.ts` (exact EN/PT grammar, authored through the Canvas card's `ADD_CRYPTO_ACTION` / `SET_CRYPTO_ACTION`), Copilot V2 protocol enum, `planSolanaLending`, `compare_lending_markets` tool |
 | surfaces | `engine/strategy-spec.ts` Solana member, `strategy-examples.ts`, MCP `simulation.ts`/`execution.ts`, channels `strategy.ts`, `workflow-visual.ts`, agent rollout |
 | dashboard | `PositionProtocol`, per-position `lending` view, contextual actions |
 | i18n | `i18n/pt-solana-lending.ts`, preserved values |
@@ -219,7 +219,7 @@ minimization (LGPD/GDPR) for these public pseudonymous fixture addresses, and fo
 
 ## 11. Delivery decisions and surface scope
 
-References written "BUILD §n" in code comments and tests point to the owner's BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 specification (§7
+References written "BUILD §n" or "BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 §n" in code comments and tests point to the owner's BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 specification, not to this document's section numbers (§7
 comparison, §8 composition, §9 Chat/Copilot, §10 Dashboard, §11 MCP/Telegram/Developer API, §12 integrity, §13 Solana security, §14
 reconciliation), of which this document is the engineering contract.
 
