@@ -39,6 +39,7 @@ export type MockedKaminoOptions = {
   /** A wrong RPC cluster (genesis hash) for wrong-network tests. */ readonly genesisHash?: string;
   readonly send?: 'OK' | 'RPC_ERROR_AFTER_LANDING' | 'RPC_ERROR_DROPPED' | 'DROPPED'; readonly confirmationDelay?: number;
   /** simulateTransaction reports a program failure (landing is unaffected). */ readonly failSimulation?: boolean;
+  /** getBlock answers as for a skipped (or not yet finalized) slot: no absence can be proven. */ readonly blocksUnavailable?: boolean;
   /** The simulator does not debit the fee from the payer (some RPCs). */ readonly simulateWithoutFee?: boolean;
   /** Interest (bps of every reserve's cumulative borrow rate) accrued once, between Review and landing. */ readonly accrueBeforeLandingBps?: bigint;
   /** Interest (bps) a reserve accrues at its first refresh_reserve in a slot, as the program accrues since the last update (simulations included). */
@@ -468,7 +469,11 @@ export function createMockedKaminoChain(options: MockedKaminoOptions = {}) {
         if (!d.instructions) return value({ err: 'AddressLookupTableNotFound', logs: [], unitsConsumed: 0, accounts: null });
         const s = clone(state.accounts), result = execute(s, d.instructions, d.parsed.staticKeys[0]!, !options.simulateWithoutFee, d.parsed.header[0]);
         const err = options.failSimulation ? { InstructionError: [0, { Custom: 6000 }] } : result.err;
-        const out = { addresses, accounts: addresses.map(k => encoded(s, k)) };
+        // Like mainnet-beta (2026-11-29, a Main Market SOL deposit): an account of the transaction that does not exist after it (the closed temporary
+        // wSOL account, or one never created) comes back as a lamport-free, data-less System account, never null.
+        const { keys } = keysOf(d.parsed, d.tables!), txKeys = new Set(keys);
+        const posted = (k: string) => encoded(s, k) ?? (txKeys.has(k) ? { lamports: 0, owner: S.system, data: ['', 'base64'], executable: false, rentEpoch: 0, space: 0 } : null);
+        const out = { addresses, accounts: addresses.map(posted) };
         options.tamperSimulation?.(out);
         return value({ err, logs: ['Program log: MOCKED Kamino Lend simulation', ...result.logs], unitsConsumed: Math.max(1, result.units), accounts: out.accounts });
       }
@@ -490,9 +495,12 @@ export function createMockedKaminoChain(options: MockedKaminoOptions = {}) {
             loadedAddresses: t.loaded, innerInstructions: [], logMessages: ['Program log: MOCKED Kamino Lend', ...t.logs], computeUnitsConsumed: t.units } };
       }
       case 'getBlock': {
-        const t = [...state.transactions.values()].find(x => x.slot === Number(params[0]));
-        if (!t) throw Object.assign(new Error('Slot was skipped, or missing in long-term storage'), { rpc: -32007 });
-        return { blockHeight: t.height, blockTime: 1_795_920_000 + t.slot % 1000, parentSlot: t.slot - 1, blockhash: t.signature.slice(0, 44), previousBlockhash: t.signature.slice(0, 44) };
+        // Instant finality: every slot up to the current one has a block (its height from a landed transaction, else counted back from the tip).
+        const slot = Number(params[0]), t = [...state.transactions.values()].find(x => x.slot === slot);
+        if (options.blocksUnavailable || !Number.isSafeInteger(slot) || slot > state.slot || !t && state.blockHeight - (state.slot - slot) < 0)
+          throw Object.assign(new Error('Slot was skipped, or missing in long-term storage'), { rpc: -32007 });
+        const height = t ? t.height : state.blockHeight - (state.slot - slot);
+        return { blockHeight: height, blockTime: 1_795_920_000 + slot % 1000, parentSlot: slot - 1, blockhash: blockhashOf(height), previousBlockhash: blockhashOf(Math.max(0, height - 1)) };
       }
       case 'getSignaturesForAddress': {
         const config = (params[1] ?? {}) as { limit?: number; before?: string; until?: string }, limit = Math.min(1_000, Number(config.limit ?? 1_000));

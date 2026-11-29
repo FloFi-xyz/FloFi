@@ -353,7 +353,10 @@ describe('Jupiter Lend vault operate: FloFi never trusts the provider', () => {
     refuse(r => { operate(r).accounts[17]!.pubkey = otherBranch; }, 'JUPITER_LEND_PROVIDER_ACCOUNT_FOREIGN');
     refuse(r => { operate(r).accounts[36]!.pubkey = otherBranch; }, 'JUPITER_LEND_PROVIDER_ACCOUNT_FOREIGN');
     refuse(r => { operate(r).accounts[37]!.pubkey = jupiterLendPda.tickHasDebt(2, 9); }, 'JUPITER_LEND_PROVIDER_ACCOUNT_FOREIGN');
-    refuse(r => { operate(r).accounts[38]!.pubkey = operate(r).accounts[37]!.pubkey; }, 'JUPITER_LEND_PROVIDER_ACCOUNT_FOREIGN');
+    // The official API repeats a shared bitmap array (final and current tick in the same array): a repeat of a derived array is not foreign.
+    const repeated = clone(); operate(repeated).accounts[38]!.pubkey = operate(repeated).accounts[37]!.pubkey;
+    expect(inspectJupiterLendOperate(repeated, expectation()).names).toEqual(['init-position', 'operate']);
+    refuse(r => { operate(r).accounts[38]!.isWritable = false; }, 'JUPITER_LEND_PROVIDER_ACCOUNT_FOREIGN');
     // A tick created by a helper must be this operate's own final/current tick.
     refuse(r => { r.instructions.splice(1, 0, { programId: JL.vaults, data: toBase64(Uint8Array.from([...Buffer.from(JL.instructions.initTick, 'hex'), 1, 0, 0x10, 0, 0, 0])),
       accounts: [{ pubkey: OFFICIAL.signer, isSigner: true, isWritable: true }, { pubkey: vault(1).vaultConfig, isSigner: false, isWritable: false },

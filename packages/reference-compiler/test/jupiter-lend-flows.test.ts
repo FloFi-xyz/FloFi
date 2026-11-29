@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { JUPITER_LEND_MAINNET as P, JUPITER_LEND_PROGRAM as JL, SOLANA_LENDING_SYSTEM as S, type JupiterEarnMarket, type JupiterVaultMarket } from '@defi-workflow-engine/action-registry';
 import { createSolanaLendingNode, type SemanticWorkflow, type SolanaLendingAmountMode, type SolanaLendingOperation } from '@defi-workflow-engine/workflow-contracts';
 import { decodeJupiterLending, decodeJupiterPosition, decodeJupiterUserBorrowPosition, decodeJupiterUserSupplyPosition, decodeJupiterVaultConfig, jupiterEarnAccounts,
-  jupiterLendPda, readJupiterLendPositionAfter, simulateJupiterLending, JUPITER_LEND_TICKS } from '../src/jupiter-lend.js';
+  jupiterLendFullRepayCeiling, jupiterLendPda, readJupiterLendPositionAfter, simulateJupiterLending, JUPITER_LEND_MAX_BORROW_APR_BPS, JUPITER_LEND_TICKS } from '../src/jupiter-lend.js';
+import { solanaLendingFullRepayCeiling } from '../src/solana-lending-dispatch.js';
 import { createMockedJupiterLendChain, encodeMockedLending, encodeMockedUserBorrowPosition, encodeMockedUserSupplyPosition, encodeMockedVaultConfig,
   type MockedJupiterLendOptions } from '../src/jupiter-lend-mock.js';
 import { createMockedSolanaWallet } from '../src/jupiter-mock.js';
@@ -87,7 +88,8 @@ describe('Jupiter Lend Earn end to end (MOCKED, real mainnet market bytes)', () 
     const full = await env.run(workflow(m.address, 'withdraw', 5n * ONE_USD, 'FULL'));
     expect(full.instructions.map(i => i.name)).toContain('redeem');
     expect(BigInt(full.simulatedAmount)).toBeGreaterThanOrEqual(5n * ONE_USD);
-    expect(full.minimumReceive).toBe(full.simulatedAmount);
+    // The reviewed minimum of a FULL exit is the authored expected amount (never above it), though the redeem pays the accrued value.
+    expect(full.minimumReceive).toBe('5000000');
     expect(full.after).toMatchObject({ shares: '0' });
     expect(env.chain.tokenAmount(jupiterEarnAccounts(m, env.wallet.owner).shareAccount)).toBe(0n);
     expect(env.usdc()).toBe(94n * ONE_USD + BigInt(full.simulatedAmount));
@@ -165,6 +167,7 @@ describe('Jupiter Lend Borrow vault end to end (provider-built operate, FloFi-ve
     expect(decodeJupiterPosition(env.chain.account(jupiterLendPda.position(1, 11162))!.data)).toMatchObject({ isSupplyOnly: true, tick: JUPITER_LEND_TICKS.init });
     const lamports = env.lamports(), exit = await env.run(workflow(m.address, 'withdraw', 1_700_000_000n, 'FULL'));
     expect(BigInt(exit.simulatedAmount)).toBeGreaterThanOrEqual(1_700_000_000n);
+    expect(exit.minimumReceive).toBe('1700000000');
     expect(exit.after).toMatchObject({ collateral: { amount: '0' } });
     expect(env.lamports() - lamports).toBe(BigInt(exit.simulatedAmount) - fee(exit));
   });
@@ -199,6 +202,89 @@ describe('Jupiter Lend Borrow vault end to end (provider-built operate, FloFi-ve
     env.chain.advanceTime(45);
     await env.land(full, workflow(m.address, 'repay', 21n * ONE_USD, 'FULL'));
     expect(decodeJupiterPosition(env.chain.account(jupiterLendPda.position(1, 11162))!.data).isSupplyOnly).toBe(true);
+  });
+});
+
+describe('Jupiter Lend pre-funded addresses (anyone can send lamports to a derivable address) never block the owner', () => {
+  const dust = (lamports: bigint) => ({ lamports, owner: S.system, data: new Uint8Array() });
+  it('creates the jlToken ATA over a pre-funded address and wraps SOL through a pre-funded wSOL address, paying only the shortfall', async () => {
+    const env = setup(), m = earn('USDC'), share = jupiterEarnAccounts(m, env.wallet.owner).shareAccount;
+    env.chain.setAccount(share, dust(1_000_000n));
+    const before = env.lamports(), review = await env.run(workflow(m.address, 'supply', 10n * ONE_USD));
+    expect(review.position).toMatchObject({ address: share, created: true });
+    expect(review.setup).toEqual([{ kind: 'ASSOCIATED_TOKEN_ACCOUNT', address: share, lamports: '2039280', recoverable: true }]);
+    expect(review.accountCreationLamports).toBe('1039280');
+    expect(review.simulationResult.tokens.find(t => t.role === 'SHARES')).toMatchObject({ before: '0', closed: false });
+    expect(before - env.lamports()).toBe(fee(review) + 1_039_280n);
+    const sol = setup(), wsol = sol.chain.ata(sol.wallet.owner, WSOL);
+    sol.chain.setAccount(wsol, dust(3_000_000n));
+    const ahead = sol.lamports(), supply = await sol.run(workflow(earn('SOL').address, 'supply', SOL));
+    expect(sol.chain.account(wsol)).toBeNull();
+    // The wSOL address's pre-funded lamports come back to the owner when the account closes.
+    expect(ahead - sol.lamports()).toBe(SOL + fee(supply) + BigInt(supply.accountCreationLamports) - 3_000_000n);
+  });
+  it('opens a vault position over pre-funded position, mint, NFT account and metadata addresses and creates the debt ATA over a pre-funded one', async () => {
+    const env = setup({}, { sol: 10n * SOL }), m = vault(1), owner = env.wallet.owner, nft = 11162;
+    const position = jupiterLendPda.position(1, nft), mint = jupiterLendPda.positionMint(1, nft), nftAccount = env.chain.ata(owner, mint), metadata = jupiterLendPda.metadata(mint);
+    const usdcAta = env.chain.ata(owner, USDC), funded = [position, mint, nftAccount, metadata, usdcAta];
+    for (const address of funded) env.chain.setAccount(address, dust(1_000_000n));
+    const before = env.lamports(), w = workflow(m.address, 'supply', 2n * SOL), review = await env.simulate(w);
+    expect(review.position).toMatchObject({ address: position, id: String(nft), created: true });
+    expect(review.setup.map(x => x.address).sort()).toEqual([...funded].sort());
+    const deposits = review.setup.reduce((sum, x) => sum + BigInt(x.lamports), 0n);
+    expect(BigInt(review.accountCreationLamports)).toBe(deposits - 5n * 1_000_000n);
+    await env.land(review, w);
+    expect(before - env.lamports()).toBe(2n * SOL + fee(review) + BigInt(review.accountCreationLamports));
+    expect(env.chain.tokenAmount(nftAccount)).toBe(1n);
+    // A pre-funded address is not a position: an explicit one is not found.
+    const other = setup(), empty = jupiterLendPda.position(1, 4242);
+    other.chain.setAccount(empty, dust(5_000_000n));
+    await expect(other.simulate(workflow(m.address, 'borrow', ONE_USD, 'EXACT', empty))).rejects.toThrow('JUPITER_LEND_POSITION_NOT_FOUND');
+  });
+  it('initializes a final tick over a pre-funded tick address (the official builder\'s init_tick), paying only its shortfall', async () => {
+    const probe = setup(), m = vault(1);
+    await probe.run(workflow(m.address, 'supply', 2n * SOL));
+    const first = await probe.simulate(workflow(m.address, 'borrow', 40n * ONE_USD));
+    const tick = first.setup.find(x => x.kind === 'TICK' && probe.chain.account(x.address) === null && first.instructions.some(i => i.name === 'init-tick'));
+    expect(tick).toBeDefined();
+    probe.chain.setAccount(tick!.address, dust(1_000_000n));
+    const w = workflow(m.address, 'borrow', 40n * ONE_USD), review = await probe.simulate(w);
+    expect(review.instructions.map(i => i.name)).toContain('init-tick');
+    expect(review.setup.find(x => x.address === tick!.address)).toMatchObject({ kind: 'TICK', lamports: tick!.lamports, recoverable: false });
+    expect(BigInt(review.accountCreationLamports)).toBe(BigInt(first.accountCreationLamports) - 1_000_000n);
+    await probe.land(review, w);
+    expect(probe.chain.account(tick!.address)).toMatchObject({ owner: JL.vaults, lamports: BigInt(tick!.lamports) });
+  });
+});
+
+describe('Jupiter Lend vault post-state pricing and FULL repay bound', () => {
+  it('prices the simulated position like the chain read: operate does not store the vault exchange prices', async () => {
+    // VaultState bytes 83..115 hold the four stored exchange prices and 119..127 their timestamp (115..119 is next_position_id, which init_position moves).
+    const env = setup(), m = vault(1), stateKey = jupiterLendPda.vaultState(1), data = () => env.chain.account(stateKey)!.data;
+    const stored = () => Buffer.concat([data().subarray(83, 115), data().subarray(119, 127)]).toString('hex');
+    const pricesBefore = stored(), w = workflow(m.address, 'supply', 2n * SOL), review = await env.simulate(w);
+    await env.land(review, w);
+    expect(stored()).toBe(pricesBefore);
+    // The Review's simulated after-state equals the position as read back from chain after landing (same clock), to the base unit.
+    const after = await readJupiterLendPositionAfter(env.chain.rpc, review, env.chain.state.slot, env.now());
+    expect((after as { collateral: { amount: string } }).collateral.amount).toBe((review.after as { collateral: { amount: string } }).collateral.amount);
+  });
+  it('requires a FULL repay ceiling covering the protocol\'s maximum storable rate (u16 + the i16 magnifier maximum), not the vault\'s current magnifier', async () => {
+    const env = setup(), m = vault(1);
+    await env.run(workflow(m.address, 'supply', 2n * SOL));
+    await env.run(workflow(m.address, 'borrow', 20n * ONE_USD));
+    const read = await env.simulate(workflow(m.address, 'repay', 30n * ONE_USD, 'FULL')), debt = BigInt((read.before as { debt: { amount: string } }).debt.amount);
+    const magnifier = decodeJupiterVaultConfig(env.chain.account(m.vaultConfig)!.data).borrowRateMagnifier;
+    expect(magnifier).toBeLessThan(32_767);
+    const current = jupiterLendFullRepayCeiling(debt, magnifier), maximum = jupiterLendFullRepayCeiling(debt);
+    expect(maximum).toBeGreaterThan(current);
+    await expect(env.simulate(workflow(m.address, 'repay', current, 'FULL'))).rejects.toThrow('JUPITER_LEND_REPAY_CEILING_INSUFFICIENT');
+    await expect(env.simulate(workflow(m.address, 'repay', maximum - 1n, 'FULL'))).rejects.toThrow('JUPITER_LEND_REPAY_CEILING_INSUFFICIENT');
+    await expect(env.simulate(workflow(m.address, 'repay', maximum, 'FULL'))).resolves.toMatchObject({ maximumSpend: maximum.toString() });
+    // The surfaces' proposal is twice that headroom, so it always passes.
+    expect(solanaLendingFullRepayCeiling('jupiter-lend', debt)).toBe(debt + 2n * (maximum - debt));
+    // 983.02% APR: the u16 Liquidity rate plus the i16 magnifier maximum.
+    expect(JUPITER_LEND_MAX_BORROW_APR_BPS).toBe(98_302n);
   });
 });
 

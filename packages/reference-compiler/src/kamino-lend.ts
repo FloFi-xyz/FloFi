@@ -22,7 +22,7 @@
  * simulated reserve's exchange rate; the shared reserve totals other users move between the read and the simulation are never the measure. A FULL
  * repay passes the owner's ceiling (KLend settles min(amount, debt)), so the program can never take more than the reviewed maximum spend; the
  * contract's u64::MAX sentinel is used only for withdraw-all. `DEFAULT` binds the owner's single vanilla Main Market obligation (ids 0..3, plus any
- * other tag-0 obligation getProgramAccounts lists when the RPC serves it) and refuses several. A System-owned data-less account at a PDA FloFi
+ * other tag-0 obligation getProgramAccounts lists; fails closed without that list) and refuses several. A System-owned data-less account at a PDA FloFi
  * creates (pre-funded by anyone) is treated as not yet created: Anchor `init` and the ATA program keep its lamports and charge only the shortfall.
  */
 import { KAMINO_LEND_MAINNET, KAMINO_LEND_PROGRAM, KAMINO_MAIN_MARKET, SOLANA_LENDING_SYSTEM, type KaminoReserveMarket, type SolanaLendingOperationId,
@@ -458,6 +458,11 @@ async function readAccounts(rpc: SolanaRpc, keys: readonly string[], minContextS
 const unallocated = (account: RawSolanaAccount | undefined): boolean => !!account && account.owner === S.system && account.data.length === 0;
 const allocated = (account: RawSolanaAccount | undefined): account is NonNullable<RawSolanaAccount> => !!account && !unallocated(account);
 const prefundedLamports = (account: RawSolanaAccount | undefined): bigint => account && unallocated(account) ? account.lamports : 0n;
+/**
+ * A post-state with no account: `simulateTransaction` reports an account the transaction closed (the temporary wSOL account) as a lamport-free,
+ * data-less System account, never as null (mainnet-beta, verified 2026-11-29 on a Main Market SOL deposit). Anything else is still an account.
+ */
+const closedOrAbsent = (account: RawSolanaAccount | undefined): boolean => !account || account.lamports === 0n && account.data.length === 0 && account.owner === S.system;
 const kaminoData = (account: RawSolanaAccount | undefined, code: string): Uint8Array => !account || account.owner !== KLEND ? fail(code) : account.data;
 function decodeReserveAccount(account: RawSolanaAccount | undefined, code = 'RESERVE_UNREADABLE'): DecodedKaminoReserve {
   const data = kaminoData(account, code);
@@ -509,8 +514,14 @@ export async function readKaminoMarkets(rpc: SolanaRpc, profile: SolanaLendingPr
     const remaining = (limit: bigint, used: bigint) => limit === U64_MAX ? null : (limit > used ? limit - used : 0n);
     const reserveCap = remaining(c.borrowLimit, borrowed), outsideCap = remaining(c.borrowLimitOutsideElevationGroup, r.borrowedAmountOutsideElevationGroup);
     const borrowCap = reserveCap === null ? outsideCap : outsideCap === null ? reserveCap : reserveCap < outsideCap ? reserveCap : outsideCap;
-    const operations = pin.operations.filter(op => op !== 'borrow' || !market.borrowDisabled && c.borrowLimit > 0n);
+    // Borrow is offered only where Simulate would accept one: a market-wide borrow switch, an origination fee FloFi does not model and the reserve's
+    // utilization block (no amount can be borrowed once utilization is at or above it) refuse it there, so they remove it here, with a closed note.
+    const borrowFee = c.originationFeeSf !== 0n, utilizationCap = BigInt(c.utilizationLimitBlockBorrowingAbovePct);
+    const utilizationBlocked = utilizationCap > 0n && (r.liquidity.borrowedAmountSf + ONE) * 100n > utilizationCap * kaminoReserveTotalSupplySf(r);
+    const operations = pin.operations.filter(op => op !== 'borrow' || !market.borrowDisabled && c.borrowLimit > 0n && !borrowFee && !utilizationBlocked);
     if (market.borrowDisabled) notes.push('MARKET_BORROW_DISABLED');
+    if (borrowFee) notes.push('BORROW_FEE_UNSUPPORTED');
+    if (utilizationBlocked) notes.push('UTILIZATION_BORROW_BLOCKED');
     if (r.queuedCollateralAmount > 0n) notes.push('WITHDRAW_QUEUE_PENDING');
     const collateralEligible = c.loanToValuePct > 0 && !c.disableUsageAsCollOutsideEmode;
     return { ...base, status: 'ACTIVE', asset: { ...asset, amount: total.toString() }, operations, supplyAprBps: rates?.supplyAprBps ?? null, borrowAprBps: rates?.borrowAprBps ?? null,
@@ -531,8 +542,9 @@ const ownedObligation = (owner: string, market: string, address: string, account
   return { address, obligation };
 };
 /**
- * Every obligation of `owner` in `market` by getProgramAccounts (dataSize 3,344, market at 32, owner at 64), or null when the call itself fails: FloFi's
- * allowlisted transport denies the method. A malformed or foreign answer is refused, never ignored.
+ * Every obligation of `owner` in `market` by getProgramAccounts (dataSize 3,344, market at 32, owner at 64), or null when the call itself fails for any
+ * reason (a transport that denies the method, an RPC that refuses or times out). A malformed or foreign answer is refused, never ignored. Simulate's
+ * DEFAULT binding fails closed on null (`POSITION_DISCOVERY_UNAVAILABLE`); only discovery falls back to the vanilla ids.
  */
 async function listKaminoObligations(rpc: SolanaRpc, owner: string, market: string): Promise<ListedObligation[] | null> {
   const listed: unknown = await Promise.resolve().then(() => rpc('getProgramAccounts', [KLEND, { encoding: 'base64', commitment: 'confirmed', filters: [{ dataSize: K.accounts.obligation.size },
@@ -667,9 +679,11 @@ export async function simulateKaminoLending(workflow: SemanticWorkflow, ownerInp
   if (marketAddress !== KAMINO_MAIN_MARKET.address || kaminoMarketAuthority(marketAddress) !== KAMINO_MAIN_MARKET.authority) fail('MARKET_MISMATCH');
   await verifySolanaCluster(rpc, profile.genesisHash).catch((cause: unknown) => fail('WRONG_CLUSTER', cause));
   const metadataAddress = kaminoUserMetadataAddress(owner), ownerAta = ownerTokenAccount(owner, asset), farmKind = op === 'supply' || op === 'withdraw' ? 'COLLATERAL' : 'DEBT';
-  // DEFAULT is the owner's single vanilla Main Market obligation: the vanilla ids 0..3, plus any other tag-0 obligation getProgramAccounts lists when served.
+  // DEFAULT is the owner's single vanilla Main Market obligation: the vanilla ids 0..3 plus every other tag-0 obligation getProgramAccounts lists. Binding
+  // DEFAULT needs that complete list: when the call fails for any reason, Simulate fails closed (an explicit position address still works); only the
+  // Dashboard's discovery falls back to the vanilla ids, with its DISCOVERY_VANILLA_IDS_ONLY notice.
   const vanilla = Array.from({ length: KAMINO_VANILLA_IDS }, (_, id) => kaminoObligationAddress(owner, marketAddress, id));
-  const listed = intent.position !== null ? [] : ((await listKaminoObligations(rpc, owner, marketAddress)) ?? [])
+  const listed = intent.position !== null ? [] : ((await listKaminoObligations(rpc, owner, marketAddress)) ?? fail('POSITION_DISCOVERY_UNAVAILABLE'))
     .filter(e => e.obligation.tag === 0n && !vanilla.includes(e.address)).map(e => e.address).sort();
   const candidates = intent.position !== null ? [intent.position] : [...vanilla, ...listed];
   const fixed = [owner, marketAddress, reserveAddress, metadataAddress, ownerAta, KAMINO_MAIN_MARKET.lookupTable], base = [...fixed, ...candidates];
@@ -731,11 +745,13 @@ export async function simulateKaminoLending(workflow: SemanticWorkflow, ownerInp
   const reserves = new Map<string, DecodedKaminoReserve>([[reserveAddress, reserve], ...otherReserves.map(o => [o.address, o.reserve] as const)]);
   if (obligation && (id === null || !kaminoObligationManageable(obligation, reserves) || obligation.numOfObsoleteDepositReserves || obligation.numOfObsoleteBorrowReserves))
     fail('OBLIGATION_UNSUPPORTED');
-  // Token accounts: the owner's ATA of the asset (for SOL the temporary wSOL ATA, which must not exist: closing it would unwrap the owner's own wSOL).
+  // Token accounts: the owner's ATA of the asset. For SOL it is the wSOL ATA this transaction wraps into and closes: an existing one is accepted only
+  // when its wSOL balance is zero (closing unwraps the whole balance, so the owner's own wrapped SOL is never touched: refused), and every lamport it
+  // holds comes back to the owner when it closes (as Jupiter Lend does).
   let ataBefore: bigint | null = null;
   if (allocated(ataAccount)) {
-    if (asset.native) fail('WRAPPED_SOL_ACCOUNT_PRESENT');
     ataBefore = tokenAccountAmount(ataAccount, owner, asset.mint, 'TOKEN_ACCOUNT_MISMATCH');
+    if (asset.native && ataBefore !== 0n) fail('WRAPPED_SOL_ACCOUNT_PRESENT');
   }
   if (!tableAccount || tableAccount.owner !== S.addressLookupTable) fail('LOOKUP_TABLE_UNVERIFIED');
   let table: ReturnType<typeof decodeLookupTable>;
@@ -773,12 +789,15 @@ export async function simulateKaminoLending(workflow: SemanticWorkflow, ownerInp
     actionAmount = amount;
   } else if (op === 'repay') {
     if (!borrow) fail('NO_DEBT');
-    const debt = ceilDiv(kaminoDebtSf(borrow!, reserve), ONE);
+    const debt = ceilDiv(kaminoDebtSf(borrow!, reserve), ONE), covered = debt + kaminoRepayBuffer(debt);
     if (mode === 'EXACT') { if (amount > debt) fail('AMOUNT_EXCEEDS_DEBT'); }
-    else if (amount < debt + kaminoRepayBuffer(debt)) fail('REPAY_CEILING_BELOW_DEBT');
+    else if (amount < covered) fail('REPAY_CEILING_BELOW_DEBT');
     // FULL passes the owner's ceiling, not u64::MAX: KLend settles min(amount, debt), so the whole debt is repaid and never more than the ceiling is taken.
-    if (!asset.native && (ataBefore ?? 0n) < amount) fail('INSUFFICIENT_BALANCE');
-    actionAmount = amount; wrap = amount;
+    // The wallet needs only what KLend can take: the debt as read plus the accrual buffer (capped by the ceiling). SOL wraps exactly that and the
+    // instruction still names the ceiling; interest beyond the buffer at landing makes the transfer fail, it never takes more than was wrapped.
+    const needed = mode === 'FULL' && covered < amount ? covered : amount;
+    if (!asset.native && (ataBefore ?? 0n) < needed) fail('INSUFFICIENT_BALANCE');
+    actionAmount = amount; wrap = needed;
   } else {
     if (!deposit) fail('NO_DEPOSIT');
     const liquidity = kaminoLiquidityForCollateralSf(reserve, deposit!.depositedAmount) >> 60n;
@@ -788,6 +807,8 @@ export async function simulateKaminoLending(workflow: SemanticWorkflow, ownerInp
       if (actionAmount > deposit!.depositedAmount) fail('AMOUNT_EXCEEDS_DEPOSIT');
     } else {
       if (obligation!.borrows.length) fail('FULL_WITHDRAW_WITH_DEBT');
+      // The authored amount is the owner's expected minimum: a deposit worth less is refused (as Jupiter Lend Earn and vault FULL withdrawals are).
+      if (liquidity < amount) fail('AMOUNT_EXCEEDS_DEPOSIT', { available: liquidity.toString() });
       actionAmount = U64_MAX; expected = liquidity;
     }
     if (expected > free) fail('INSUFFICIENT_LIQUIDITY');
@@ -805,7 +826,9 @@ export async function simulateKaminoLending(workflow: SemanticWorkflow, ownerInp
   const metadataPrefunded = prefundedLamports(metadataAccount), obligationPrefunded = prefundedLamports(obligationAccount), farmPrefunded = prefundedLamports(farmAccount);
   const ataPrefunded = prefundedLamports(ataAccount);
   const plannedRent = owed(metadataRent, metadataPrefunded) + owed(obligationRent, obligationPrefunded) + owed(farmRent, farmPrefunded) + (createAta ? owed(tokenRent, ataPrefunded) : 0n);
-  const ownerBefore = ownerAccount!.lamports, nativeSpend = asset.native ? wrap : 0n, temporary = asset.native ? owed(tokenRent, ataPrefunded) : 0n;
+  // SOL: the wSOL account's rent is paid only while it is temporarily created; CloseAccount returns all its lamports (rent, pre-funded or pre-existing).
+  const wrappedRefund = asset.native ? lamportsOf(ataAccount) : 0n;
+  const ownerBefore = ownerAccount!.lamports, nativeSpend = asset.native ? wrap : 0n, temporary = asset.native && !allocated(ataAccount) ? owed(tokenRent, ataPrefunded) : 0n;
   const affordable = (fee: bigint) => ownerBefore >= nativeSpend + plannedRent + fee + temporary && ownerBefore - nativeSpend - plannedRent - fee >= rentMinimum;
   const shortfall = asset.native && (op === 'supply' || op === 'repay') ? 'INSUFFICIENT_BALANCE' : 'INSUFFICIENT_SOL';
   if (!affordable(BigInt(profile.baseFeeLamports))) fail(shortfall);
@@ -862,10 +885,10 @@ export async function simulateKaminoLending(workflow: SemanticWorkflow, ownerInp
   const ownerAfter = lamportsOf(ownerPost), ownerDelta = ownerAfter - ownerBefore, sign = op === 'supply' || op === 'repay' ? -1n : 1n;
   let ataAfter: bigint | null = null, moved: bigint[];
   if (asset.native) {
-    // The temporary wSOL account is closed to the owner (with any lamports someone had pre-funded at its address). The simulator may or may not debit
-    // the fee from the payer: both readings are candidates and the obligation's exact change below selects exactly one.
-    if (ataPost) fail('SIMULATED_AMOUNT_MISMATCH');
-    const net = ownerDelta + rentPaid - ataPrefunded;
+    // The wSOL account is closed to the owner (with any lamports it held before: pre-funded at its address, or an existing empty account's rent). The
+    // simulator may or may not debit the fee from the payer: both readings are candidates and the obligation's exact change below selects exactly one.
+    if (!closedOrAbsent(ataPost)) fail('SIMULATED_AMOUNT_MISMATCH');
+    const net = ownerDelta + rentPaid - wrappedRefund;
     moved = [sign * net, sign * (net + fee)];
   } else {
     ataAfter = tokenAccountAmount(ataPost, owner, asset.mint, 'SIMULATED_AMOUNT_MISMATCH');
@@ -898,7 +921,7 @@ export async function simulateKaminoLending(workflow: SemanticWorkflow, ownerInp
     // KLend burns exactly the cTokens (all of them for u64::MAX) and pays floor(cTokens x total / supply) at the rate before the withdrawal.
     const burned = deposit!.depositedAmount - (depositAfter?.depositedAmount ?? 0n);
     if (burned !== (mode === 'FULL' ? deposit!.depositedAmount : actionAmount) || mode === 'FULL' && depositAfter) fail('SIMULATED_POSITION_MISMATCH');
-    effect = x => near(x, burned * (tPost + (x << 60n)) / ((mPost + burned) * ONE)) && (mode === 'FULL' || x >= amount);
+    effect = x => near(x, burned * (tPost + (x << 60n)) / ((mPost + burned) * ONE)) && x >= amount;
   }
   const matched = moved.filter(x => x > 0n && effect(x));
   if (matched.length !== 1) fail('SIMULATED_AMOUNT_MISMATCH', { candidates: moved.map(String) });
@@ -908,7 +931,10 @@ export async function simulateKaminoLending(workflow: SemanticWorkflow, ownerInp
 
   const expiresAt = new Date(now + profile.reviewTtlSeconds * 1000).toISOString(), observedAt = new Date(now).toISOString();
   const message = toBase64(messageBytes), messageHash = sha256Hex(messageBytes), maximumNetworkCost = fee + rentPaid;
-  const maximumSpend = op === 'supply' || op === 'repay' ? amount : 0n, minimumReceive = op === 'borrow' ? amount : op === 'withdraw' ? mode === 'EXACT' ? amount : simulated : 0n;
+  // A FULL withdraw must deliver at least the authored expected amount, never more than the simulation showed (min of both; the simulation already
+  // proved it is at least the authored amount): the reconciler's minimum is what the owner authorized, not interest the protocol may not credit.
+  const maximumSpend = op === 'supply' || op === 'repay' ? amount : 0n;
+  const minimumReceive = op === 'borrow' ? amount : op === 'withdraw' ? mode === 'EXACT' || simulated > amount ? amount : simulated : 0n;
   const tokens: SolanaLendingTokenDelta[] = [lendingTokenDelta(ownerAta, asset.mint, asset.decimals, asset.native ? 'WRAPPED_SOL' : 'ASSET', ataBefore, ataAfter)];
   const instructions = instructionsAt(units, price).map(ix => ({ programId: ix.programId, name: kaminoInstructionName(ix) }));
   const position = { kind: 'KAMINO_OBLIGATION' as const, address: obligationAddress, id: String(id), created: createObligation };

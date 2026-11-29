@@ -158,7 +158,11 @@ export function recordSolanaLendingSignature(run: SolanaLendingRun, signed: Sign
   return move(run, 'SUBMITTING', { signature: verified.signature, transaction: verified.transaction, ...verified.walletGuard ? { walletGuard: verified.walletGuard } : {} }, now);
 }
 export type SolanaLendingObservationDecision = 'FOUND' | 'WAIT' | 'EXPIRED';
-/** Absence is conclusive only after the finalized block height has passed the reviewed blockhash validity. */
+/**
+ * Absence is conclusive only after the finalized block height has passed the reviewed blockhash validity. `finalizedBlockHeight` must be the height
+ * of the block at the absence answer's own context slot (the reconciler's `absenceProof.blockHeight`, or use its `solanaLendingAbsenceDecision`),
+ * never a height read separately from another RPC node, which could be ahead of the node that answered the status.
+ */
 export function solanaLendingObservationDecision(found: boolean, finalizedBlockHeight: number, lastValidBlockHeight: number): SolanaLendingObservationDecision {
   if (found) return 'FOUND';
   if (!Number.isSafeInteger(finalizedBlockHeight) || !Number.isSafeInteger(lastValidBlockHeight)) fail('SOLANA_LENDING_RPC_INVALID');

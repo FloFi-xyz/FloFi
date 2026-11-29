@@ -94,6 +94,20 @@ describe('Solana lending market comparison', () => {
     ]), { operation: 'borrow', mint: USDC, amount: 101n, now: NOW });
     expect(borrow.candidates.map(c => [c.marketId, c.reasons])).toEqual([['jupiter-lend-vault-1', ['CAP_EXCEEDED']], ['kamino-main-usdc', ['NOT_A_CHAIN_READ', 'LIQUIDITY_INSUFFICIENT']]]);
   });
+  it('never ranks a market whose cap has nothing left, or a borrow market with no liquidity, even without an amount', () => {
+    const supply = compareSolanaLendingMarkets(read([market('kamino-main-usdc', { depositCapRemaining: '0' }), market('jupiter-lend-earn-usdc')]),
+      { operation: 'supply', mint: USDC, now: NOW });
+    expect(supply.candidates.map(c => [c.marketId, c.rank, c.reasons])).toEqual([['jupiter-lend-earn-usdc', 1, []], ['kamino-main-usdc', null, ['CAP_EXCEEDED']]]);
+    const borrow = compareSolanaLendingMarkets(read([market('kamino-main-usdc', { availableLiquidity: '0' }), market('jupiter-lend-vault-1', { borrowCapRemaining: '0' })]),
+      { operation: 'borrow', mint: USDC, now: NOW });
+    expect(borrow.candidates.map(c => [c.marketId, c.rank, c.reasons])).toEqual([['jupiter-lend-vault-1', null, ['CAP_EXCEEDED']], ['kamino-main-usdc', null, ['LIQUIDITY_INSUFFICIENT']]]);
+    expect([borrow.leader, borrow.notes[0]]).toEqual([null, 'NO_ELIGIBLE_MARKET']);
+    // An unread (null) cap or liquidity is not "nothing left": it ranks without an amount, and an amount still needs a known liquidity to borrow.
+    const unread = compareSolanaLendingMarkets(read([market('kamino-main-usdc', { availableLiquidity: null, borrowCapRemaining: null })]), { operation: 'borrow', mint: USDC, now: NOW });
+    expect(unread.leader).toBe('kamino-main-usdc');
+    expect(compareSolanaLendingMarkets(read([market('kamino-main-usdc', { availableLiquidity: null })]), { operation: 'borrow', mint: USDC, amount: 1n, now: NOW }).candidates[0]!.reasons)
+      .toEqual(['LIQUIDITY_INSUFFICIENT']);
+  });
   it('treats a vault deposit as collateral, listed with its rate but not ranked against yield deposits', () => {
     const result = compareSolanaLendingMarkets(read([market('kamino-main-sol'), market('jupiter-lend-earn-sol'), market('jupiter-lend-vault-1')]),
       { operation: 'supply', mint: SOL, now: NOW });

@@ -57,6 +57,10 @@ export type MockedJupiterLendOptions = {
    * `setOperateRounding` switches it between a Review's simulation and the landing.
    */
   operateRounding?: 'UP' | 'EXACT';
+  /** operate also stores the vault exchange prices it computed (not what the mainnet program does; default false). */
+  storeVaultPrices?: boolean;
+  /** getBlock answers as for a skipped (or not yet finalized) slot: no absence can be proven. */
+  blocksUnavailable?: boolean;
   /** Mutate the Position operate writes, after the token movements (a program whose position effect differs from its transfers). */
   tamperPostPosition?: (position: { isSupplyOnly: boolean; tick: number; tickId: number; supplyAmount: bigint; dustDebtAmount: bigint }, operate: { newCol: bigint; newDebt: bigint }) => void;
 };
@@ -316,12 +320,19 @@ export function createMockedJupiterLendChain(options: MockedJupiterLendOptions =
     w64(f!.account.data, 64, f!.amount - amount); w64(t!.account.data, 64, t!.amount + amount);
     if (f!.mint === WSOL) { f!.account.lamports -= amount; t!.account.lamports += amount; }
   }
+  /**
+   * Anchor `init` / the ATA program / Metaplex: create the account, or for a pre-funded System address with no data (anyone can send lamports to a
+   * derivable address) transfer only the shortfall to the rent-exempt minimum, keep its lamports, then allocate and assign.
+   */
   function createAccount(store: Store, payer: string, key: string, owner: string, data: Uint8Array, index: number) {
-    if (store.get(key)) fault(index, ERR.accountExists);
-    const p = store.get(payer)!, rent = RENT(data.length);
-    if (p.lamports < rent) fault(index, ERR.insufficientFunds);
-    p.lamports -= rent; store.set(key, { lamports: rent, owner, data, executable: false });
+    const existing = store.get(key);
+    if (existing && (existing.owner !== S.system || existing.data.length || existing.executable)) fault(index, ERR.accountExists);
+    const p = store.get(payer)!, rent = RENT(data.length), prior = existing?.lamports ?? 0n, shortfall = prior >= rent ? 0n : rent - prior;
+    if (p.lamports < shortfall) fault(index, ERR.insufficientFunds);
+    p.lamports -= shortfall; store.set(key, { lamports: prior + shortfall, owner, data, executable: false });
   }
+  /** What the official builder's `program.account.<type>.fetch` sees: a System-owned, data-less (pre-funded) address is no account. */
+  const programAccount = (store: Store, key: string) => { const a = store.get(key); return a && !(a.owner === S.system && a.data.length === 0) ? a : undefined; };
 
   // ---------------------------------------------------------------- Earn
   function earn(store: Store, ix: SolanaInstruction, index: number): { units: number; returned: Uint8Array } {
@@ -470,9 +481,11 @@ export function createMockedJupiterLendChain(options: MockedJupiterLendOptions =
     positionAccount!.data = encodeMockedPosition({ vaultId: id, nftId: position.nftId, positionMint: position.positionMint, ...written });
     const before = jupiterPositionAmounts(position, ctx.prices, m.collateral.decimals, m.debt.decimals);
     const fresh = decodeJupiterVaultState(store.get(jupiterLendPda.vaultState(id))!.data);
+    // Like the program on mainnet-beta (2026-11-29: VaultState's prices and timestamp unchanged by operate, two hours old): operate prices the position in
+    // memory and stores only the vault totals, never the vault exchange prices (`storeVaultPrices` restores the old synthetic behaviour for tests).
     writeVaultState(store, m, { ...fresh, totalSupply: fresh.totalSupply + result.colRaw - before.colRaw, totalBorrow: fresh.totalBorrow + result.netDebtRaw - before.netDebtRaw,
-      liquiditySupplyExchangePrice: ctx.prices.liquiditySupplyExchangePrice, liquidityBorrowExchangePrice: ctx.prices.liquidityBorrowExchangePrice,
-      vaultSupplyExchangePrice: ctx.prices.vaultSupplyExchangePrice, vaultBorrowExchangePrice: ctx.prices.vaultBorrowExchangePrice, lastUpdateTimestamp: state.now });
+      ...options.storeVaultPrices ? { liquiditySupplyExchangePrice: ctx.prices.liquiditySupplyExchangePrice, liquidityBorrowExchangePrice: ctx.prices.liquidityBorrowExchangePrice,
+        vaultSupplyExchangePrice: ctx.prices.vaultSupplyExchangePrice, vaultBorrowExchangePrice: ctx.prices.vaultBorrowExchangePrice, lastUpdateTimestamp: state.now } : {} });
     return { units: 152_000, returned: Uint8Array.from([...u32Bytes(position.nftId), ...i128Bytes(result.colIn - result.colOut), ...i128Bytes(result.debtOut - result.debtIn)]) };
   }
   const isSupplyOnlyTick = (tick: number, supplyOnly: boolean) => supplyOnly || tick === JUPITER_LEND_TICKS.init;
@@ -515,7 +528,7 @@ export function createMockedJupiterLendChain(options: MockedJupiterLendOptions =
           if (ix.data.length > 1 || ix.data.length === 1 && ix.data[0] !== 1 || program !== S.token || associatedTokenAddress(wallet!, mint!, program!, S.associatedToken) !== account) fault(index, ERR.invalidAccount);
           const existing = token(store, account!);
           if (existing) { if (existing.owner !== wallet || existing.mint !== mint) fault(index, ERR.invalidAccount); units += 3_000; return; }
-          if (store.get(account!)) fault(index, ERR.invalidAccount);
+          if (programAccount(store, account!)) fault(index, ERR.invalidAccount);
           if (!store.get(mint!)) fault(index, ERR.invalidAccount);
           createAccount(store, payerKey!, account!, S.token, encodeMockedTokenAccount(mint!, wallet!, 0n), index);
           units += 22_000; return;
@@ -609,20 +622,21 @@ export function createMockedJupiterLendChain(options: MockedJupiterLendOptions =
     if (!position) out.push(ix([meta(signer, true, true), meta(jupiterLendPda.vaultAdmin(), false, false), meta(jupiterLendPda.vaultState(id), false, true), meta(positionKey, false, true),
       meta(mint, false, true), meta(ata(signer, mint), false, true), meta(jupiterLendPda.metadata(mint), false, true), meta(S.token, false, false), meta(S.associatedToken, false, false),
       meta(S.system, false, false), meta(S.instructions, false, false), meta(S.metadata, false, false), meta(S.rent, false, false)], [...disc('initPosition'), ...u16(id), ...u32Bytes(nftId)]));
-    const finalTickKey = jupiterLendPda.tick(id, finalTick), finalTickAccount = state.store.get(finalTickKey);
+    const finalTickKey = jupiterLendPda.tick(id, finalTick), finalTickAccount = programAccount(state.store, finalTickKey);
     if (!finalTickAccount && finalTick !== JUPITER_LEND_TICKS.min) {
       out.push(ix([meta(signer, true, true), meta(m.vaultConfig, false, false), meta(finalTickKey, false, true), meta(S.system, false, false)], [...disc('initTick'), ...u16(id), ...i32(finalTick)]));
       if (finalTick !== currentTick) out.push(ix([meta(signer, true, true), meta(finalTickKey, false, false), meta(jupiterLendPda.tickIdLiquidation(id, finalTick, 0), false, true),
         meta(S.system, false, false)], [...disc('initTickIdLiquidation'), ...u16(id), ...i32(finalTick), ...u32Bytes(0)]));
     }
     const branchId = ctx.state.branchLiquidated ? ctx.state.totalBranchId + 1 : ctx.state.currentBranchId, branch = jupiterLendPda.branch(id, branchId);
-    if (!state.store.get(branch)) out.push(ix([meta(signer, true, true), meta(m.vaultConfig, false, false), meta(branch, false, true), meta(S.system, false, false)],
+    if (!programAccount(state.store, branch)) out.push(ix([meta(signer, true, true), meta(m.vaultConfig, false, false), meta(branch, false, true), meta(S.system, false, false)],
       [...disc('initBranch'), ...u16(id), ...u32Bytes(branchId)]));
     const totalIds = finalTickAccount ? decodeJupiterTick(finalTickAccount.data).totalIds : 0, oracle = decodeJupiterOracle(state.store.get(ctx.config.oracle)!.data);
-    // loadRelevantTicksHasDebtArrays: {final, current}; a position on the topmost tick also needs the arrays up to the one above the top tick.
+    // loadRelevantTicksHasDebtArrays: [final, current]; a position on the topmost tick also needs the arrays up to the one above the top tick. Like
+    // the official API on mainnet-beta (2026-11-29), [final, current] is not de-duplicated: the same array appears twice when both ticks share it.
     const arrayOf = (tick: number) => Math.floor((tick + 16383) / 2048), topmost = currentTick === ctx.state.topmostTick;
-    const tickHasDebt = [...new Set([arrayOf(finalTick), ...topmost ? Array.from({ length: Math.min(15, arrayOf(currentTick) + 1) - arrayOf(currentTick) + 1 }, (_, i) => arrayOf(currentTick) + i)
-      : [arrayOf(currentTick)]])].map(i => jupiterLendPda.tickHasDebt(id, i));
+    const tickHasDebt = (topmost ? [...new Set([arrayOf(finalTick), ...Array.from({ length: Math.min(15, arrayOf(currentTick) + 1) - arrayOf(currentTick) + 1 }, (_, i) => arrayOf(currentTick) + i)])]
+      : [arrayOf(finalTick), arrayOf(currentTick)]).map(i => jupiterLendPda.tickHasDebt(id, i));
     const liquidity = jupiterLendPda.liquidity(), c = m.collateral.mint, d = m.debt.mint, branches = ctx.state.currentBranchId > 0 ? [branch] : [];
     const accounts = [meta(signer, true, true), meta(ata(signer, c), false, true), meta(borrowAta, false, true), meta(JL.vaults, false, false), meta(JL.vaults, false, false),
       meta(JL.vaults, false, false), meta(m.vaultConfig, false, false), meta(jupiterLendPda.vaultState(id), false, true), meta(c, false, false), meta(d, false, false),
@@ -667,9 +681,12 @@ export function createMockedJupiterLendChain(options: MockedJupiterLendOptions =
       case 'getBlockHeight': return state.blockHeight;
       case 'getSlot': return state.slot;
       case 'getBlock': {
-        const t = [...state.transactions.values()].find(x => x.slot === Number(params[0]));
-        if (!t) throw Object.assign(new Error('Slot was skipped, or missing in long-term storage'), { rpc: -32007 });
-        return { blockHeight: t.height, blockTime: Number(state.now), parentSlot: t.slot - 1, blockhash: t.signature.slice(0, 44), previousBlockhash: t.signature.slice(0, 44) };
+        // Instant finality: every slot up to the current one has a block (its height from a landed transaction, else counted back from the tip).
+        const slot = Number(params[0]), t = [...state.transactions.values()].find(x => x.slot === slot);
+        if (options.blocksUnavailable || !Number.isSafeInteger(slot) || slot > state.slot || !t && state.blockHeight - (state.slot - slot) < 0)
+          throw Object.assign(new Error('Slot was skipped, or missing in long-term storage'), { rpc: -32007 });
+        const height = t ? t.height : state.blockHeight - (state.slot - slot);
+        return { blockHeight: height, blockTime: Number(state.now), parentSlot: slot - 1, blockhash: blockhash(height), previousBlockhash: blockhash(Math.max(0, height - 1)) };
       }
       case 'getFeeForMessage': {
         const message = parseMessageV0(fromBase64(params[0]));
@@ -684,7 +701,10 @@ export function createMockedJupiterLendChain(options: MockedJupiterLendOptions =
         if (failing(d.instructions)) return value({ err: { InstructionError: [d.instructions.length - 1, { Custom: 6099 }] }, logs: ['Program log: MOCKED forced failure'],
           unitsConsumed: 40_000, accounts: null, returnData: null });
         const s = clone(state.store), result = execute(s, d.instructions, d.parsed.staticKeys[0]!, d.parsed.header[0]);
-        return value({ err: result.err, logs: result.logs, unitsConsumed: result.units, accounts: result.err ? null : addresses.map(k => accountValue(s, k)),
+        // Like mainnet-beta: an account of the transaction that does not exist after it (closed, or never created) is a lamport-free System account.
+        const txKeys = new Set([...d.parsed.staticKeys, ...d.parsed.lookups.flatMap(l => [...l.writable, ...l.readonly].map(i => d.tables[l.table]![i]!))]);
+        const posted = (k: string) => accountValue(s, k) ?? (txKeys.has(k) ? { lamports: 0, owner: S.system, data: ['', 'base64'], executable: false, rentEpoch: 0, space: 0 } : null);
+        return value({ err: result.err, logs: result.logs, unitsConsumed: result.units, accounts: result.err ? null : addresses.map(posted),
           returnData: result.returnData ? { programId: result.returnData.programId, data: [toBase64(result.returnData.data), 'base64'] } : null });
       }
       case 'sendTransaction': {

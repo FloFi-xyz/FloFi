@@ -169,8 +169,10 @@ export function compareSolanaLendingMarkets(read: SolanaLendingMarketsRead, quer
     if (!Number.isFinite(Date.parse(m.observedAt)) || ageSeconds > maxAge) reasons.push('STALE');
     if (operation === 'supply' && vault) reasons.push('COLLATERAL_ONLY');
     if (aprBps === null && !(operation === 'supply' && vault)) reasons.push('RATE_UNAVAILABLE');
-    if (amount !== null && capRemaining !== null && bigOrNull(capRemaining) !== null && amount > bigOrNull(capRemaining)!) reasons.push('CAP_EXCEEDED');
-    if (amount !== null && operation === 'borrow' && (liquidity === null || amount > liquidity)) reasons.push('LIQUIDITY_INSUFFICIENT');
+    // A cap with nothing left, or a borrow market with no liquidity, takes no amount at all: ineligible whether or not an amount was asked.
+    const cap = capRemaining === null ? null : bigOrNull(capRemaining);
+    if (cap !== null && (cap === 0n || amount !== null && amount > cap)) reasons.push('CAP_EXCEEDED');
+    if (operation === 'borrow' && (liquidity === 0n || amount !== null && (liquidity === null || amount > liquidity))) reasons.push('LIQUIDITY_INSUFFICIENT');
     return { protocol: m.protocol, providerLabel: m.providerLabel, product: m.product, marketId: m.marketId, label: m.label, rank: null as number | null,
       eligible: reasons.length === 0, reasons, aprBps, apyBps: solanaLendingApyBps(aprBps), rewardsAprBps: m.rewardsAprBps, incentives: m.incentives,
       utilizationBps: m.utilizationBps, availableLiquidity: m.availableLiquidity, capRemaining,

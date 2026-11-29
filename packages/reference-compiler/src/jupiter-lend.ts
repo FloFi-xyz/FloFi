@@ -238,9 +238,17 @@ export function decodeJupiterOracle(data: Uint8Array): JupiterOracle {
     return s; });
   return { nonce: r16(d, 8), sources };
 }
-/** SPL Token (classic) account: mint, owner, amount (165 bytes). */
+/**
+ * A System-owned, data-less account where FloFi expects a token or program account: anyone can send lamports to a derivable address (an ATA, a
+ * position, tick or branch PDA), and simulation reports an account the transaction closed as a lamport-free System account. It is not created:
+ * the ATA program, Anchor `init` and Metaplex keep its lamports and charge the payer only the shortfall (as Kamino Lend treats it).
+ */
+const unallocated = (raw: RawSolanaAccount | undefined): boolean => !!raw && raw.owner === S.system && raw.data.length === 0;
+const allocated = (raw: RawSolanaAccount | undefined): raw is NonNullable<RawSolanaAccount> => !!raw && !unallocated(raw);
+const prefundedLamports = (raw: RawSolanaAccount | undefined): bigint => raw && unallocated(raw) ? raw.lamports : 0n;
+/** SPL Token (classic) account: mint, owner, amount (165 bytes); null when absent, closed or only pre-funded. */
 function splTokenAccount(raw: RawSolanaAccount, name: string): { mint: string; owner: string; amount: bigint; state: number } | null {
-  if (!raw || raw.lamports === 0n && raw.data.length === 0) return null;
+  if (!raw || raw.lamports === 0n && raw.data.length === 0 || unallocated(raw)) return null;
   if (raw.owner !== S.token || raw.data.length !== 165) fail('ACCOUNT_INVALID', { account: name });
   return { mint: key(raw.data, 0), owner: key(raw.data, 32), amount: r64(raw.data, 64), state: raw.data[108]! };
 }
@@ -448,7 +456,8 @@ export function jupiterPositionAmounts(position: Pick<JupiterPosition, 'isSupply
   const dustRaw = supplyOnly ? 0n : position.dustDebtAmount, netDebtRaw = debtRaw > dustRaw ? debtRaw - dustRaw : 0n;
   const sScale = scale9(supplyDecimals), bScale = scale9(borrowDecimals);
   return { colRaw, debtRaw, dustRaw: netDebtRaw === 0n ? 0n : dustRaw, netDebtRaw, supplyOnly, collateral: colRaw * prices.vaultSupplyExchangePrice / E12 / sScale,
-    debt: netDebtRaw * prices.vaultBorrowExchangePrice / E12 / bScale, dust: (netDebtRaw === 0n ? 0n : dustRaw) * prices.vaultBorrowExchangePrice / E12 / bScale };
+    // Owed debt rounds up (as Kamino's view does): a sub-unit residual is still debt, never shown as 0 (and never read as fully repaid).
+    debt: ceilDiv(netDebtRaw * prices.vaultBorrowExchangePrice, E12 * bScale), dust: (netDebtRaw === 0n ? 0n : dustRaw) * prices.vaultBorrowExchangePrice / E12 / bScale };
 }
 /** Debt ratio (bps) = debt / (collateral × price) with both sides normalized to 9 decimals; price is the oracle's 1e15 debt-per-collateral. */
 export function jupiterDebtRatioBps(collateral: bigint, debt: bigint, supplyDecimals: number, borrowDecimals: number, oraclePrice: bigint): number | null {
@@ -786,10 +795,13 @@ function expectAccounts(ix: SolanaInstruction, expected: readonly (readonly [str
     if (a.pubkey !== pubkey || a.isSigner !== signer || a.isWritable !== writable) fail(code, { reason, index: i }); });
 }
 /**
- * FloFi never trusts the provider: exactly `[init_tick | init_tick_id_liquidation | init_branch]* , init_position?, ..., operate` from the vaults
- * program (plus, at most, the official API's ATA creation for the owner's own supply/borrow ATA, which FloFi replaces with its own), exact
- * discriminators and data, the intent's signed amounts and the reviewed position, every deterministic account re-derived, every tick/branch
- * account proven to be a vaults-program PDA of this vault, oracle = VaultConfig.oracle with Oracle.sources in order, ALT = VaultMetadata.lookup_table.
+ * FloFi never trusts the provider. The official order (@jup-ag/lend 1.0.0 `getOperateIx`: `[initPositionIx, ...preIxs, ...wrapIxs, ...otherIxs,
+ * operateIx]`) is enforced as exactly `init_position?, [init_tick | init_tick_id_liquidation | init_branch]*, operate` from the vaults program, plus
+ * at most the official API's ATA creation for the owner's own supply/borrow ATA anywhere before `operate` (FloFi drops it and creates both ATAs
+ * itself, idempotently, ahead of these instructions). Exact discriminators and data, the intent's signed amounts and the reviewed position, every
+ * deterministic account re-derived, every tick/branch account proven to be a vaults-program PDA of this vault (on chain, or created by a helper
+ * here), every tick_has_debt account one of this vault's bitmap PDAs, oracle = VaultConfig.oracle with Oracle.sources in order, ALT =
+ * VaultMetadata.lookup_table.
  */
 export function inspectJupiterLendOperate(value: unknown, expected: JupiterLendOperateExpectation): JupiterLendOperateInspection {
   const parsed = parseJupiterLendOperateResponse(value), { owner, market, config, state, metadata, oracle } = expected, id = market.vaultId, V = JL.vaults;
@@ -860,7 +872,7 @@ export function inspectJupiterLendOperate(value: unknown, expected: JupiterLendO
   if (data[40] !== 1 || data[41] !== 1 || r32(data, 42) !== 3) unexpected('OPERATE_ARGS');
   const [n0, n1, n2] = [data[46]!, data[47]!, data[48]!];
   if (n0 !== oracle.sources.length) fail('PROVIDER_ORACLE_MISMATCH', { sources: n0 });
-  if (n1 > 16 || n2 < 1 || n2 > 16 || operate.accounts.length !== OPERATE_FIXED_ACCOUNTS + n0 + n1 + n2) unexpected('OPERATE_REMAINING');
+  if (n1 > 16 || n2 < 1 || n2 > 32 || operate.accounts.length !== OPERATE_FIXED_ACCOUNTS + n0 + n1 + n2) unexpected('OPERATE_REMAINING');
   // The official builder (@jup-ag/lend 1.0.0 getOperateContext): a new position, or one whose tick is INIT (supply only, including one that had
   // debt and was fully repaid, whose stored tick_id is then non-zero), operates from MIN_TICK with tick id 0; otherwise its own tick and tick_id.
   const fromInit = !expected.position.exists || expected.position.tick === JUPITER_LEND_TICKS.init;
@@ -870,8 +882,9 @@ export function inspectJupiterLendOperate(value: unknown, expected: JupiterLendO
     const helper = helperTicks.get(address);
     if (helper !== undefined) return { tick: helper, totalIds: 0 };
     const raw = chain(address);
-    if (raw) {
-      try { const t = decodeJupiterTick(owned(raw, V, 'Tick')); return t.vaultId === id && jupiterLendPda.tick(id, t.tick) === address ? { tick: t.tick, totalIds: t.totalIds } : null; }
+    // Lamports pre-funded at a tick PDA (anyone can send them) do not make it a tick: such an address is read like an absent one.
+    if (allocated(raw ?? undefined)) {
+      try { const t = decodeJupiterTick(owned(raw!, V, 'Tick')); return t.vaultId === id && jupiterLendPda.tick(id, t.tick) === address ? { tick: t.tick, totalIds: t.totalIds } : null; }
       catch { return null; }
     }
     return address === jupiterLendPda.tick(id, JUPITER_LEND_TICKS.min) ? { tick: JUPITER_LEND_TICKS.min, totalIds: 0 } : null;
@@ -887,8 +900,8 @@ export function inspectJupiterLendOperate(value: unknown, expected: JupiterLendO
   const branchOk = (address: string) => {
     if (helperBranches.has(address)) return true;
     const raw = chain(address);
-    if (!raw) return false;
-    try { const b = decodeJupiterBranch(owned(raw, V, 'Branch')); return b.vaultId === id && jupiterLendPda.branch(id, b.branchId) === address; } catch { return false; }
+    if (!allocated(raw ?? undefined)) return false;
+    try { const b = decodeJupiterBranch(owned(raw!, V, 'Branch')); return b.vaultId === id && jupiterLendPda.branch(id, b.branchId) === address; } catch { return false; }
   };
   if ([...helperBranches.entries()].some(([address, value]) => address !== branch || value !== branchId)) fail('PROVIDER_ACCOUNT_FOREIGN', { reason: 'BRANCH_HELPER' });
   if (!branchOk(branch)) fail('PROVIDER_ACCOUNT_FOREIGN', { index: 17 });
@@ -913,8 +926,11 @@ export function inspectJupiterLendOperate(value: unknown, expected: JupiterLendO
     if (a.pubkey !== s.source || a.isSigner || a.isWritable) fail('PROVIDER_ORACLE_MISMATCH', { reason: 'SOURCE', index: i }); });
   const branches = remaining.slice(n0, n0 + n1), tickHasDebt = remaining.slice(n0 + n1);
   if (branches.some(a => !a.isWritable || !branchOk(a.pubkey)) || new Set(branches.map(a => a.pubkey)).size !== branches.length) fail('PROVIDER_ACCOUNT_FOREIGN', { reason: 'BRANCH' });
+  // Every tick_has_debt account is one of this vault's 16 bitmap PDAs, writable. The official API lists the final tick's array and the current
+  // tick's array without de-duplicating them (mainnet-beta 2026-11-29: a new supply-only position and an existing one both carry the index-0
+  // array twice; the program accepts the repeat), so a repeated derived array is accepted; anything not derived here is foreign.
   const debtArrays = new Set(Array.from({ length: 16 }, (_, i) => jupiterLendPda.tickHasDebt(id, i)));
-  if (tickHasDebt.some(a => !a.isWritable || !debtArrays.has(a.pubkey)) || new Set(tickHasDebt.map(a => a.pubkey)).size !== tickHasDebt.length) fail('PROVIDER_ACCOUNT_FOREIGN', { reason: 'TICK_HAS_DEBT' });
+  if (tickHasDebt.some(a => !a.isWritable || a.isSigner || !debtArrays.has(a.pubkey))) fail('PROVIDER_ACCOUNT_FOREIGN', { reason: 'TICK_HAS_DEBT' });
   kept.push(operate); names.push('operate');
   return { nftId, position, positionMint, positionTokenAccount, initPosition, instructions: kept, names, lookupTable: metadata.lookupTable, newCol, newDebt, currentTick,
     finalTick: final!.tick, created, replacedSetup };
@@ -966,16 +982,32 @@ function ownerWallet(raw: RawSolanaAccount | undefined): bigint {
   if (raw.owner !== S.system || raw.data.length > 0) fail('OWNER_NOT_WALLET');
   return raw.lamports;
 }
-/** A pre-existing wSOL ATA is only accepted empty: closing it would otherwise unwrap the owner's own wrapped SOL inside this transaction. */
+/**
+ * A pre-existing wSOL ATA is only accepted empty: closing it would otherwise unwrap the owner's own wrapped SOL inside this transaction. Every lamport
+ * at that address before the transaction (an empty account's rent, or lamports pre-funded at a not yet created address) comes back to the owner when
+ * the account closes.
+ */
 function wrappedSolBefore(raw: RawSolanaAccount | undefined, owner: string): { exists: boolean; lamports: bigint } {
   const amount = tokenAmountOf(raw ?? null, owner, WSOL, 'WrappedSolAccount');
-  if (amount === null) return { exists: false, lamports: 0n };
+  if (amount === null) return { exists: false, lamports: prefundedLamports(raw) };
   if (amount > 0n) fail('WRAPPED_SOL_ACCOUNT_PRESENT');
   return { exists: true, lamports: raw!.lamports };
 }
-function setupOf(watched: readonly Watched[], pre: Map<string, RawSolanaAccount>, post: Map<string, RawSolanaAccount>): SolanaLendingSetupAccount[] {
-  return watched.filter(w => w.kind && !pre.get(w.address) && post.get(w.address)).map(w => ({ kind: w.kind!, address: w.address,
-    lamports: post.get(w.address)!.lamports.toString(), recoverable: w.recoverable ?? false }));
+/**
+ * Accounts this transaction creates and keeps: absent (or only pre-funded) before, allocated after. `lamports` is the balance the account holds once
+ * created (its rent-exempt minimum, plus Metaplex's creation fee for a position's metadata); a pre-funded address keeps its lamports, so the owner
+ * pays only the difference (`paid`, the reviewed account-creation cost).
+ */
+function setupOf(watched: readonly Watched[], pre: Map<string, RawSolanaAccount>, post: Map<string, RawSolanaAccount>): { setup: SolanaLendingSetupAccount[]; paid: bigint } {
+  const rows = watched.filter(w => w.kind && !allocated(pre.get(w.address) ?? undefined) && allocated(post.get(w.address) ?? undefined));
+  let paid = 0n;
+  const setup = rows.map(w => {
+    const lamports = post.get(w.address)!.lamports, prefunded = prefundedLamports(pre.get(w.address) ?? undefined);
+    if (lamports < prefunded) fail('SIMULATED_DELTA_MISMATCH', { account: w.address });
+    paid += lamports - prefunded;
+    return { kind: w.kind!, address: w.address, lamports: lamports.toString(), recoverable: w.recoverable ?? false };
+  });
+  return { setup, paid };
 }
 function deltasOf(watched: readonly Watched[], owner: string, pre: Map<string, RawSolanaAccount>, post: Map<string, RawSolanaAccount>): SolanaLendingTokenDelta[] {
   return watched.filter(w => w.mint && (w.role === 'ASSET' || w.role === 'SHARES' || w.role === 'POSITION_NFT' || w.role === 'WRAPPED_SOL' || w.role === 'DEBT')).map(w => {
@@ -1047,7 +1079,7 @@ async function simulateEarn(intent: SolanaLendingIntent, market: JupiterEarnMark
   const stored = e.lending.tokenExchangePrice, sharesDelta = sharesAfter - (sharesBefore ?? 0n);
   if (op === 'supply' ? sharesDelta <= 0n || sharesDelta > jupiterEarnDepositShares(amount, stored)
     : expectedShares !== null ? sharesAfter !== 0n : -sharesDelta <= 0n || -sharesDelta > jupiterEarnWithdrawShares(amount, stored)) fail('SIMULATED_DELTA_MISMATCH', { account: 'SHARES' });
-  const setup = setupOf(watched, pre, post), created = setup.reduce((sum, s) => sum + BigInt(s.lamports), 0n);
+  const { setup, paid: created } = setupOf(watched, pre, post);
   if (native) {
     if (tokenAmountOf(post.get(a.assetAccount) ?? null, owner, WSOL, 'WrappedSolAccount') !== null) fail('SIMULATED_DELTA_MISMATCH', { account: 'WRAPPED_SOL' });
     assertOwnerLamports(ownerLamports, post.get(owner)?.lamports ?? 0n, (op === 'supply' ? -moved : moved) - created + wsol.lamports, sim.fee);
@@ -1080,7 +1112,10 @@ function finish(intent: SolanaLendingIntent, workflow: SemanticWorkflow, input: 
   const { sim, now } = input, profile = intent.profile, op = intent.fields.operation, spends = op === 'supply' || op === 'repay';
   const expiresAt = new Date(now + profile.reviewTtlSeconds * 1000).toISOString(), observedAt = new Date(now).toISOString();
   const message = toBase64(sim.messageBytes), messageHash = sha256Hex(sim.messageBytes), maximumNetworkCost = sim.fee + input.created;
-  const maximumSpend = spends ? input.maximumSpend ?? input.moved : 0n, minimumReceive = spends ? 0n : input.moved;
+  // A FULL withdraw must deliver at least the authored expected amount, never more than the simulation showed (min of both; the simulation already
+  // proved it is at least the authored amount), so the reconciler's minimum is what the owner authorized, not yield the protocol may not credit.
+  const maximumSpend = spends ? input.maximumSpend ?? input.moved : 0n;
+  const minimumReceive = spends ? 0n : intent.fields.mode === 'FULL' && input.moved > intent.amount ? intent.amount : input.moved;
   const artifacts = buildSolanaLendingArtifacts({ intent, workflow, stateArtifact: { ...input.stateArtifact as Record<string, unknown>, before: input.before, after: input.after,
     risk: input.risk }, messageHash, programs: input.programs, maximumSpend, minimumReceive, maximumNetworkCostLamports: maximumNetworkCost,
     lastValidBlockHeight: input.lastValidBlockHeight, observedAt, expiresAt, risk: input.risk });
@@ -1110,7 +1145,7 @@ async function bindPosition(rpc: SolanaRpc, intent: SolanaLendingIntent, market:
   if (intent.position !== null) {
     const { accounts } = await readAccounts(rpc, [intent.position]);
     const raw = accounts.get(intent.position);
-    if (!raw) fail('POSITION_NOT_FOUND');
+    if (!allocated(raw ?? undefined)) fail('POSITION_NOT_FOUND');
     if (raw!.owner !== JL.vaults) fail('POSITION_INVALID');
     let decoded: JupiterPosition;
     try { decoded = decodeJupiterPosition(raw!.data); } catch (cause) { return fail('POSITION_INVALID', cause); }
@@ -1190,11 +1225,12 @@ async function simulateVault(intent: SolanaLendingIntent, market: JupiterVaultMa
   } else {
     if (amounts.debt === 0n) fail('NO_DEBT');
     if (full) {
-      // Interest accrues until landing: the ceiling must cover the debt plus the +1 rounding and the accrual bound at the protocol's maximum rate,
-      // so the payback can never take more than the ceiling. The wallet needs the debt plus accrual at the current rate (a shortfall at landing
-      // makes the transaction fail; it never takes more).
-      repayBuffer = jupiterLendRepayAccrualBound(amounts.debt, v.config.borrowRateMagnifier);
-      const required = jupiterLendFullRepayCeiling(amounts.debt, v.config.borrowRateMagnifier);
+      // Interest accrues until landing: the ceiling must cover the debt plus the +1 rounding and the accrual bound at the protocol's maximum storable
+      // rate (u16 Liquidity rate + the i16 magnifier's maximum, 983.02% APR: the vault's own magnifier can change before landing), the same bound
+      // `solanaLendingFullRepayCeiling` proposes, so the payback can never take more than the ceiling. The wallet needs the debt plus accrual at the
+      // current rate (a shortfall at landing makes the transaction fail; it never takes more).
+      repayBuffer = jupiterLendRepayAccrualBound(amounts.debt);
+      const required = jupiterLendFullRepayCeiling(amounts.debt);
       if (amount < required) fail('REPAY_CEILING_INSUFFICIENT', { required: required.toString() });
       if ((debtBalanceBefore ?? 0n) < amounts.debt + 1n + accrualOf(amounts.debt)) fail('INSUFFICIENT_BALANCE');
       newDebt = JUPITER_LEND_I128_MIN; debtAfter = 0n;
@@ -1218,6 +1254,14 @@ async function simulateVault(intent: SolanaLendingIntent, market: JupiterVaultMa
   const inspection = inspectJupiterLendOperate(response, { owner, market, config: v.config, state: v.state, metadata: v.metadata, oracle,
     position: { exists: bound.exists, nftId: bound.nftId, tick: bound.decoded?.tick ?? JUPITER_LEND_TICKS.init, tickId: bound.decoded?.tickId ?? 0 }, newCol, newDebt, accounts: dynamic });
   if (inspection.position !== bound.address || inspection.positionTokenAccount !== bound.tokenAccount) fail('PROVIDER_POSITION_MISMATCH');
+  // The accounts the provider's helpers create (position, its mint, NFT account and metadata; ticks, tick ids, branch) as they are before: absent or
+  // only pre-funded (then the owner pays just the shortfall); one that already exists would make its init fail, so it is refused here.
+  const createdBefore = await readAccounts(rpc, inspection.created.map(x => x.address));
+  for (const x of inspection.created) {
+    const raw = createdBefore.accounts.get(x.address) ?? null;
+    if (allocated(raw ?? undefined)) fail('PROVIDER_INSTRUCTION_UNEXPECTED', { reason: 'CREATES_EXISTING_ACCOUNT', account: x.address });
+    accounts.set(x.address, raw);
+  }
   const tables = await verifyJupiterLendLookupTable(rpc, inspection.lookupTable);
   // FloFi's own setup: both owner ATAs exist (operate names them), SOL collateral is wrapped (+1 for the protocol's rounding) and unwrapped after.
   const setupIx: SolanaInstruction[] = [];
@@ -1232,7 +1276,7 @@ async function simulateVault(intent: SolanaLendingIntent, market: JupiterVaultMa
     { address: ownerBorrow, role: 'DEBT', mint: d.mint, decimals: d.decimals, kind: 'ASSOCIATED_TOKEN_ACCOUNT', recoverable: true },
     { address: supplyVault, role: 'LIQUIDITY' }, { address: borrowVault, role: 'LIQUIDITY' }, { address: bound.address, role: 'POSITION', ...createdKinds.has(bound.address) ? { kind: 'POSITION' } : {} },
     { address: bound.tokenAccount, role: 'POSITION_NFT', mint: bound.positionMint, decimals: 0, ...createdKinds.has(bound.tokenAccount) ? { kind: 'POSITION' } : {} },
-    { address: jupiterLendPda.vaultState(market.vaultId), role: 'STATE' },
+    { address: jupiterLendPda.vaultState(market.vaultId), role: 'STATE' }, { address: keys[3]!, role: 'STATE' }, { address: keys[4]!, role: 'STATE' },
     ...inspection.created.filter(x => x.address !== bound.address && x.address !== bound.tokenAccount).map(x => ({ address: x.address, role: 'CREATED' as const, kind: x.kind }))];
   const sim = await compileAndSimulate(rpc, profile, owner, instructions, latest.blockhash, tables, watched.map(w => w.address));
   const post = sim.post, liquidityOwner = jupiterLendPda.liquidity();
@@ -1245,8 +1289,8 @@ async function simulateVault(intent: SolanaLendingIntent, market: JupiterVaultMa
   else if (op === 'withdraw') { moved = -supplyDelta; if (borrowDelta !== 0n || moved <= 0n || !full && moved !== amount || full && moved < amount) fail('SIMULATED_DELTA_MISMATCH', { account: 'LIQUIDITY' }); }
   else if (op === 'borrow') { moved = -borrowDelta; if (supplyDelta !== 0n || moved !== amount) fail('SIMULATED_DELTA_MISMATCH', { account: 'LIQUIDITY' }); }
   else { moved = borrowDelta; if (supplyDelta !== 0n || moved <= 0n || !full && moved !== amount - 1n && moved !== amount || full && moved > amount) fail('SIMULATED_DELTA_MISMATCH', { account: 'LIQUIDITY' }); }
-  const setup = setupOf(watched, accounts, post).map(s => s.kind === 'POSITION' || s.kind === 'TICK' || s.kind === 'BRANCH' ? { ...s, recoverable: false } : s);
-  const created = setup.reduce((sum, s) => sum + BigInt(s.lamports), 0n);
+  const createdSetup = setupOf(watched, accounts, post), created = createdSetup.paid;
+  const setup = createdSetup.setup.map(s => s.kind === 'POSITION' || s.kind === 'TICK' || s.kind === 'BRANCH' ? { ...s, recoverable: false } : s);
   // Owner token accounts move exactly as the Liquidity vaults do; nothing else of the owner's moves.
   const debtAfterBalance = amountAt(post, ownerBorrow, d.mint, owner, 'BorrowAccount') ?? 0n, debtBalanceDelta = debtAfterBalance - (debtBalanceBefore ?? 0n);
   if (debtBalanceDelta !== (op === 'borrow' ? moved : op === 'repay' ? -moved : 0n)) fail('SIMULATED_DELTA_MISMATCH', { account: 'DEBT' });
@@ -1260,12 +1304,18 @@ async function simulateVault(intent: SolanaLendingIntent, market: JupiterVaultMa
   }
   // The wrap funds exactly the authorized amount whatever the rounding (any leftover lamport comes back when the wSOL account closes).
   await assertSpendable(rpc, ownerLamports, (c.native && op === 'supply' ? amount : 0n) + created + sim.fee);
-  // The position after, from the simulated Position and VaultState (exchange prices updated by operate), at the operate oracle price.
+  // The position after, from the simulated Position, VaultState and Liquidity reserves, at the operate oracle price. `operate` prices the position
+  // in memory and does not store the vault exchange prices (mainnet-beta 2026-11-29: VaultState unchanged, its prices two hours old), so the
+  // post-state is priced exactly like the pre-state: the stored vault prices accrued to now through the (simulated) Liquidity reserves.
   const postPosition = decodeJupiterPosition(owned(post.get(bound.address) ?? undefined, JL.vaults, 'Position'));
   if (postPosition.vaultId !== market.vaultId || postPosition.nftId !== bound.nftId || postPosition.positionMint !== bound.positionMint) fail('SIMULATED_DELTA_MISMATCH', { account: 'POSITION' });
   if (amountAt(post, bound.tokenAccount, bound.positionMint, owner, 'PositionTokenAccount') !== 1n) fail('SIMULATED_DELTA_MISMATCH', { account: 'POSITION_NFT' });
   const postState = decodeJupiterVaultState(owned(post.get(jupiterLendPda.vaultState(market.vaultId)) ?? undefined, JL.vaults, 'VaultState'));
-  const afterAmounts = jupiterPositionAmounts(postPosition, postState, c.decimals, d.decimals);
+  const postSupplyReserve = decodeJupiterTokenReserve(owned(post.get(keys[3]!) ?? undefined, JL.liquidity, 'TokenReserve'));
+  const postBorrowReserve = decodeJupiterTokenReserve(owned(post.get(keys[4]!) ?? undefined, JL.liquidity, 'TokenReserve'));
+  if (postState.vaultId !== market.vaultId || postSupplyReserve.mint !== c.mint || postBorrowReserve.mint !== d.mint) fail('SIMULATED_DELTA_MISMATCH', { account: 'STATE' });
+  const postTime = max(nowSeconds, max(postSupplyReserve.lastUpdateTimestamp, postBorrowReserve.lastUpdateTimestamp));
+  const afterAmounts = jupiterPositionAmounts(postPosition, jupiterVaultExchangePrices(v.config, postState, postSupplyReserve, postBorrowReserve, postTime), c.decimals, d.decimals);
   // The economic effect on the position, both sides (native units, 2 units of rounding, debt interest up to the accrual bound): the operated side
   // moved by the amount, the other side stayed put. Debt operations never touch the raw collateral (it does not accrue; the program keeps it).
   const accrual = accrualOf(amounts.debt), colRawBefore = bound.decoded?.supplyAmount ?? 0n;
@@ -1345,6 +1395,9 @@ export async function readJupiterLendMarkets(rpc: SolanaRpc, profile: SolanaLend
         totalBorrow: (v.state.totalBorrow * v.prices.vaultBorrowExchangePrice / E12 / dScale).toString(), availableLiquidity: borrowable.toString(),
         depositCapRemaining: null, borrowCapRemaining: ceilingRemaining.toString(), maxLtvBps: bps(v.config.collateralFactor),
         liquidationThresholdBps: bps(v.config.liquidationThreshold), liquidationMaxLimitBps: bps(v.config.liquidationMaxLimit), borrowFactorPct: null,
+        // Units differ inside VaultConfig: CF/LT/LML are per mille (800 = 80%, ×10 → bps) while liquidation_penalty is already in bps (1e4 = 100%):
+        // the official docs list the USDe/PYUSD vault at "94% LTV, 95% Liquidation Threshold, 1% Liquidation Penalty" with raw 940 / 950 / 100,
+        // and the official REST /borrow/vaults reports vault 1 (SOL/USDC) at liquidationPenalty "100" = 1%.
         liquidationPenaltyBps: v.config.liquidationPenalty, collateralEligible: true, price: price === null ? null : decimal(price, E15), priceQuote: price === null ? null : 'DEBT_TOKEN',
         notes });
     } catch (cause) {
@@ -1421,7 +1474,7 @@ export async function readJupiterLendPositionAfter(rpc: SolanaRpc, review: Solan
   if (market.product !== 'JUPITER_VAULT' || review.position.kind !== 'JUPITER_VAULT_POSITION') return fail('POSITION_INVALID');
   const { slot, accounts } = await readAccounts(rpc, [address, ...vaultKeys(market)], minContextSlot);
   const v = vaultState(market, slot, accounts, nowSeconds), raw = accounts.get(address);
-  if (!raw) return vaultView(market, v, { address, nftId: Number(review.position.id), positionMint: null, exists: false }, { collateral: 0n, debt: 0n }, null, slot, 'CHAIN_RECOMPUTED');
+  if (!allocated(raw ?? undefined)) return vaultView(market, v, { address, nftId: Number(review.position.id), positionMint: null, exists: false }, { collateral: 0n, debt: 0n }, null, slot, 'CHAIN_RECOMPUTED');
   const p = decodeJupiterPosition(owned(raw, JL.vaults, 'Position'));
   if (p.vaultId !== market.vaultId || jupiterLendPda.position(p.vaultId, p.nftId) !== address) fail('POSITION_INVALID');
   const price = await (async () => readJupiterLendOraclePrice(rpc, v.config.oracle, await vaultOracle(rpc, v), review.owner, (await latestBlockhash(rpc)).blockhash))().catch(() => null);

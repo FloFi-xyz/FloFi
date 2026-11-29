@@ -21,8 +21,13 @@ import { walletGuardLimitation } from './jupiter.js';
  */
 export type SolanaLendingObservedToken = { account: string; mint: string; role: SolanaLendingTokenDelta['role']; before: string; after: string };
 export type SolanaLendingObservation = { verdict: 'RECONCILED' | 'DIVERGENT' | 'INCONCLUSIVE'; reason: string; found: boolean;
-  /** True only after the expected cluster successfully returned an explicit null status with history search and no finalized transaction. */
-  absenceVerified: boolean; signature: string | null; confirmation: string | null; slot: number | null; blockTime: number | null; feeLamports: string | null;
+  /**
+   * True only when the expected cluster returned an explicit null status with history search at context slot S, no finalized transaction, and the
+   * finalized block at that same slot S is past the reviewed `lastValidBlockHeight` (`absenceProof`): the transaction can never land.
+   */
+  absenceVerified: boolean;
+  /** The finalized block that proves (or not yet) the absence: the status answer's own context slot and its block height. */
+  absenceProof?: SolanaLendingAbsenceProof | null; signature: string | null; confirmation: string | null; slot: number | null; blockTime: number | null; feeLamports: string | null;
   /** The transaction landed and failed (`meta.err`): the attempt is REVERTED; only the fee was charged. */
   transactionFailed: boolean;
   owner: { lamportsBefore: string; lamportsAfter: string } | null;
@@ -48,6 +53,36 @@ export type SolanaLendingObservation = { verdict: 'RECONCILED' | 'DIVERGENT' | '
   residualDebt?: string | null;
   /** The wallet guard re-verified against the Review for this exact signed transaction (only when the wallet appended one). */
   walletGuard?: SolanaWalletGuard };
+/** The block at the status answer's context slot (finalized commitment) and whether its height is past the reviewed blockhash validity. */
+export type SolanaLendingAbsenceProof = { readonly slot: number; readonly blockHeight: number; readonly expired: boolean };
+/**
+ * Expiry proven at the very slot of an absence answer: `getSignatureStatuses` is answered at its context slot S, and the finalized block at S
+ * (`getBlock`, no transactions, no rewards) gives S's block height, so the absence and the height are about one slot of the finalized chain
+ * whatever node answered each call (a node's own `getBlockHeight` could be a different, further-ahead node). `expired` iff that height is past
+ * `lastValidBlockHeight` (the blockhash can then never land at S or later). null when that block is not available at finalized commitment (a
+ * skipped slot, one not finalized yet, an RPC failure or a malformed answer): nothing is proven; observe again later.
+ */
+export async function solanaLendingAbsenceProof(rpc: SolanaRpc, contextSlot: number, lastValidBlockHeight: number): Promise<SolanaLendingAbsenceProof | null> {
+  if (!Number.isSafeInteger(contextSlot) || contextSlot < 0 || !Number.isSafeInteger(lastValidBlockHeight)) return null;
+  let block: unknown;
+  try { block = await rpc('getBlock', [contextSlot, { commitment: 'finalized', transactionDetails: 'none', rewards: false, maxSupportedTransactionVersion: 0 }]); }
+  catch { return null; }
+  if (!block || typeof block !== 'object' || Array.isArray(block)) return null;
+  const blockHeight = (block as Record<string, unknown>).blockHeight;
+  if (!Number.isSafeInteger(blockHeight) || (blockHeight as number) < 0) return null;
+  return { slot: contextSlot, blockHeight: blockHeight as number, expired: (blockHeight as number) > lastValidBlockHeight };
+}
+/**
+ * The service's decision from one observation: FOUND when the signature was seen; EXPIRED only with a verified absence proof (never from a separately
+ * read block height); otherwise WAIT (not yet past validity, or nothing proven yet).
+ */
+export function solanaLendingAbsenceDecision(observation: Pick<SolanaLendingObservation, 'found' | 'absenceVerified' | 'absenceProof'>, lastValidBlockHeight: number):
+  'FOUND' | 'EXPIRED' | 'WAIT' {
+  if (observation.found) return 'FOUND';
+  const proof = observation.absenceProof;
+  return observation.absenceVerified === true && !!proof && proof.expired === true && Number.isSafeInteger(proof.blockHeight) && proof.blockHeight > lastValidBlockHeight
+    ? 'EXPIRED' : 'WAIT';
+}
 export type SolanaLendingChainAttempt = { signature: string | null; transaction: string | null; walletGuard?: SolanaWalletGuard };
 export type SolanaLendingReconcileOptions = {
   /** Read-only position read at `minContextSlot` (the landed slot) or later; protocol-specific (Kamino obligation, Jupiter vault position, Earn shares). */
@@ -165,7 +200,9 @@ function positionShowsEffect(review: SolanaLendingReview, view: SolanaLendingPos
 /**
  * Reconcile the run's single attempt. Codes: `<PREFIX>_*` mismatches and `SOLANA_WRONG_CLUSTER` are DIVERGENT (a failed landed transaction is
  * DIVERGENT with `<PREFIX>_TRANSACTION_FAILED`, `transactionFailed: true`); RPC failures, an unsupported transaction version, a stale status
- * index and a position read not yet at the landed slot (`POSITION_NOT_YET_VISIBLE`) are INCONCLUSIVE and re-observable. RECONCILED reasons:
+ * index, a transaction answer without inner instructions (`<PREFIX>_INNER_INSTRUCTIONS_UNAVAILABLE`), an absence whose context-slot block is not
+ * available yet (`<PREFIX>_ABSENCE_PROOF_UNAVAILABLE`) and a position read not yet at the landed slot (`POSITION_NOT_YET_VISIBLE`) are INCONCLUSIVE
+ * and re-observable. An absent signature is `absenceVerified` only with `absenceProof.expired` (see `solanaLendingAbsenceProof`). RECONCILED reasons:
  * `<PREFIX>_TRANSACTION_AND_BALANCES_VERIFIED` (no reader), `<PREFIX>_TRANSACTION_AND_POSITION_VERIFIED` and `<PREFIX>_POSITION_EFFECT_NOT_ISOLATED`.
  */
 export async function reconcileSolanaLendingAttempt(rpc: SolanaRpc, run: { readonly review: SolanaLendingReview; readonly attempt: SolanaLendingChainAttempt | null },
@@ -197,9 +234,13 @@ export async function reconcileSolanaLendingAttempt(rpc: SolanaRpc, run: { reado
       fail('SOLANA_RPC_STALE_STATUS');
     const status = Array.isArray(statuses.value) && statuses.value.length === 1 ? statuses.value[0] : fail('SOLANA_RPC_INVALID');
     if (status === null) {
-      // A history lookup and a finalized transaction lookup must both establish absence; a lagging status index is not a retry grant.
+      // A history lookup and a finalized transaction lookup must both establish absence; a lagging status index is not a retry grant. Expiry is
+      // proven only at the status answer's own context slot (its finalized block's height), never from another call's block height.
       const transaction = await getTransaction();
-      return transaction === null ? { ...base, absenceVerified: true } : { ...base, found: true, reason: 'AWAITING_STATUS_INDEX' };
+      if (transaction !== null) return { ...base, found: true, reason: 'AWAITING_STATUS_INDEX' };
+      const proof = await solanaLendingAbsenceProof(rpc, statusContext.slot as number, review.lastValidBlockHeight);
+      if (!proof) return { ...base, absenceProof: null, reason: `${X}_ABSENCE_PROOF_UNAVAILABLE` };
+      return { ...base, absenceProof: proof, absenceVerified: proof.expired };
     }
     const s = record(status);
     base.found = true; base.confirmation = typeof s.confirmationStatus === 'string' ? s.confirmationStatus : null;
@@ -227,18 +268,25 @@ export async function reconcileSolanaLendingAttempt(rpc: SolanaRpc, run: { reado
     const all = decompileMessageV0(message, tables), guard = attempt.walletGuard?.instructions.length ?? 0;
     const reviewed = all.slice(0, all.length - guard), appended = all.slice(all.length - guard);
     base.programs = [...new Set(all.map(i => i.programId))];
-    base.innerPrograms = Array.isArray(meta.innerInstructions) ? [...new Set((meta.innerInstructions as unknown[]).flatMap(group =>
-      Array.isArray(record(group).instructions) ? (record(group).instructions as unknown[]).map(i => keys[record(i).programIdIndex as number] ?? fail('SOLANA_RPC_INVALID')) : []))] : [];
+    // Inner (CPI) programs come only from recorded inner instructions. A provider answer without them (not an array, or a group without its
+    // instruction list) proves nothing about CPIs: the inner and foreign-program checks never pass vacuously (inconclusive, observe again).
+    const inner = Array.isArray(meta.innerInstructions) && (meta.innerInstructions as unknown[]).every(group => Array.isArray(record(group).instructions))
+      ? [...new Set((meta.innerInstructions as unknown[]).flatMap(group => (record(group).instructions as unknown[]).map(i =>
+        keys[record(i).programIdIndex as number] ?? fail('SOLANA_RPC_INVALID'))))] : null;
+    base.innerPrograms = inner ?? [];
     // The reviewed instruction list in order; a verified guard only appends Lighthouse assertions after it.
     if (JSON.stringify(reviewed.map(i => i.programId)) !== JSON.stringify(review.instructions.map(i => i.programId)) || appended.some(i => i.programId !== LIGHTHOUSE_PROGRAM))
       diverge('INSTRUCTION_MISMATCH');
     // Cross-protocol isolation: the product's own program at top level, and no program of the other protocol anywhere (top level or CPI).
     const product = market.product, protocolProgram = PROTOCOL_PROGRAM[product];
-    if (!base.programs.includes(protocolProgram) || [...base.programs, ...base.innerPrograms].some(p => FOREIGN[review.protocol].includes(p))) diverge('PROGRAM_MISMATCH');
+    if (!base.programs.includes(protocolProgram) || base.programs.some(p => FOREIGN[review.protocol].includes(p))) diverge('PROGRAM_MISMATCH');
     // Independent of the Review's own list (which could only repeat a builder's omission): FloFi's frozen top-level programs, the product's inner
     // programs, FloFi's frozen top-level instruction kinds, and exactly one operation instruction of the reviewed operation.
     const top = new Set<string>([S.computeBudget, S.associatedToken, S.system, S.token, protocolProgram]);
-    if (base.programs.some(p => !top.has(p) && !(guard && p === LIGHTHOUSE_PROGRAM)) || base.innerPrograms.some(p => !INNER_PROGRAMS[product].includes(p))) diverge('UNEXPECTED_PROGRAM');
+    if (base.programs.some(p => !top.has(p) && !(guard && p === LIGHTHOUSE_PROGRAM))) diverge('UNEXPECTED_PROGRAM');
+    if (inner === null) fail(`${X}_INNER_INSTRUCTIONS_UNAVAILABLE`);
+    if (inner!.some(p => FOREIGN[review.protocol].includes(p))) diverge('PROGRAM_MISMATCH');
+    if (inner!.some(p => !INNER_PROGRAMS[product].includes(p))) diverge('UNEXPECTED_PROGRAM');
     const action = PROTOCOL_INSTRUCTIONS[product].action(review.operation, review.mode === 'FULL');
     if (action === null || reviewed.some(ix => !topLevelAllowed(ix, product, action)) || reviewed.filter(ix => ix.programId === protocolProgram && hex8(ix.data) === action).length !== 1)
       diverge('UNEXPECTED_INSTRUCTION');
@@ -337,10 +385,11 @@ export async function reconcileSolanaLendingAttempt(rpc: SolanaRpc, run: { reado
         repayOutcome: review.mode === 'FULL' ? 'NOT_CONFIRMED' : 'PARTIAL', residualDebt: null };
       if (review.mode === 'FULL' && residual > 0n) return { ...base, positionAfter: view, positionEffect: 'RESIDUAL_DEBT', verdict: 'RECONCILED',
         reason: `${X}_REPAID_WITH_RESIDUAL_DEBT`, repayOutcome: 'RESIDUAL_DEBT', residualDebt: residual.toString() };
+      // Fully repaid needs a VERIFIED effect: a zero read that cannot isolate this operation is NOT_CONFIRMED, never FULLY_REPAID.
       const shown = positionShowsEffect(review, view);
       return { ...base, positionAfter: view, positionEffect: shown ? 'VERIFIED' : 'NOT_ISOLATED', verdict: 'RECONCILED',
         reason: shown ? `${X}_TRANSACTION_AND_POSITION_VERIFIED` : `${X}_POSITION_EFFECT_NOT_ISOLATED`,
-        repayOutcome: review.mode === 'FULL' ? 'FULLY_REPAID' : 'PARTIAL', residualDebt: residual.toString() };
+        repayOutcome: review.mode === 'FULL' ? shown ? 'FULLY_REPAID' : 'NOT_CONFIRMED' : 'PARTIAL', residualDebt: residual.toString() };
     }
     // A chain read at or after the landed slot already includes this transaction: it is never lag. Without the operation's effect against the
     // reviewed before-state (interest accrued since Review, or the owner's later activity), it cannot isolate this operation, which then rests on
@@ -417,7 +466,7 @@ export function buildSolanaLendingEvidence(input: { id: string; review: SolanaLe
       'this evidence proves the transaction and its balance movements only.'] : [],
     ...repayOutcome === 'RESIDUAL_DEBT' ? [`A debt of ${o.residualDebt} base units of ${review.asset.symbol ?? review.asset.mint} remained in this position after landing ` +
       '(interest accrued after Review beyond the authorized ceiling, or a later borrow): the position was not fully repaid.'] : [],
-    ...repayOutcome === 'NOT_CONFIRMED' ? ['No position read showed the debt remaining after this full repay: this evidence does not show the position as fully repaid.'] : [],
+    ...repayOutcome === 'NOT_CONFIRMED' ? ['No position read verified that no debt remained after this full repay: this evidence does not show the position as fully repaid.'] : [],
     ...market.product === 'JUPITER_EARN' ? ['Jupiter Lend Earn shares are not collateral and carry no debt.'] : [],
     ...review.risk.applies ? [`FloFi liquidation margin (debt at most half the protocol liquidation limit) was checked at Review in ${review.providerLabel}'s own terms; ` +
       'the protocol re-checks its own limits on chain. No health factor is derived.'] : [],

@@ -185,6 +185,76 @@ describe('Kamino pre-funded PDAs (anyone can send lamports to a derivable addres
   });
 });
 
+describe('Kamino SOL through an existing empty wSOL account (as Jupiter Lend accepts it)', () => {
+  it('wraps into it and closes it, returning its rent to the owner, for supply and withdraw; a wSOL balance is never touched', async () => {
+    const { chain, wallet, owner } = setup(), wsol = chain.fundToken(owner, SOL.asset.mint, 0n), held = chain.lamports(wsol);
+    chain.seedObligation(owner, { deposits: [{ reserve: USDC.reserve, liquidity: 500n * USDC_UNIT }] });
+    const supply = await simulateKaminoLending(workflow('supply', SOL, SOL_UNIT), owner, chain.rpc, NOW);
+    expect(names(supply).slice(2, 5)).toEqual(['CreateIdempotent', 'Transfer', 'SyncNative']);
+    expect(names(supply).at(-1)).toBe('CloseAccount');
+    expect(supply.simulationResult.tokens).toEqual([{ account: wsol, mint: SOL.asset.mint, decimals: 9, role: 'WRAPPED_SOL', before: '0', after: '0', closed: true }]);
+    expect(supply.setup.map(s => s.address)).not.toContain(wsol);
+    const spent = BigInt(supply.simulatedAmount), before = chain.lamports(owner);
+    expect(spent === SOL_UNIT || spent === SOL_UNIT - 1n).toBe(true);
+    expect((await land(chain, wallet, supply)).err).toBeNull();
+    // The owner spends the deposit, the fee and the farm state's rent, and gets the existing account's rent back when it closes.
+    expect(before - chain.lamports(owner)).toBe(spent + BigInt(supply.estimatedFeeLamports) + BigInt(supply.accountCreationLamports) - held);
+    expect(chain.account(wsol)).toBeNull();
+    chain.fundToken(owner, SOL.asset.mint, 0n);
+    const withdraw = await simulateKaminoLending(workflow('withdraw', SOL, SOL_UNIT / 2n), owner, chain.rpc, NOW);
+    expect(withdraw.simulationResult.tokens[0]).toMatchObject({ account: wsol, before: '0', after: '0', closed: true });
+    const ahead = chain.lamports(owner);
+    expect((await land(chain, wallet, withdraw)).err).toBeNull();
+    expect(chain.lamports(owner) - ahead).toBe(BigInt(withdraw.simulatedAmount) - BigInt(withdraw.estimatedFeeLamports) + held);
+    expect(chain.account(wsol)).toBeNull();
+    // One wrapped lamport is the owner's own wSOL: closing the account would unwrap it, so it is refused for every operation.
+    chain.fundToken(owner, SOL.asset.mint, 1n);
+    for (const op of ['supply', 'withdraw'] as const)
+      await expect(simulateKaminoLending(workflow(op, SOL, SOL_UNIT / 4n), owner, chain.rpc, NOW)).rejects.toThrow('KAMINO_LEND_WRAPPED_SOL_ACCOUNT_PRESENT');
+  });
+  it('reports the closed temporary wSOL account as simulation does on mainnet (a lamport-free System account) and still proves the amount', async () => {
+    const { chain, owner } = setup();
+    chain.seedObligation(owner, { deposits: [{ reserve: USDC.reserve, liquidity: 500n * USDC_UNIT }] });
+    const wsol = chain.ata(owner, SOL.asset.mint);
+    let posted: unknown = undefined;
+    const spy: typeof chain.rpc = async (method, params) => {
+      const result = await chain.rpc(method, params);
+      if (method === 'simulateTransaction') { const v = (result as { value: { accounts: unknown[] } }).value; posted = v.accounts[1]; }
+      return result;
+    };
+    const review = await simulateKaminoLending(workflow('supply', SOL, SOL_UNIT), owner, spy, NOW);
+    expect(posted).toEqual({ lamports: 0, owner: SYSTEM, data: ['', 'base64'], executable: false, rentEpoch: 0, space: 0 });
+    expect(review.simulationResult.tokens).toEqual([expect.objectContaining({ account: wsol, before: '0', after: '0', closed: false })]);
+    // An account still there after the transaction (not closed) is a mismatch, never read as closed.
+    const left = setup({ tamperSimulation: out => { out.accounts[1] = { lamports: 1, owner: SYSTEM, data: ['', 'base64'], executable: false, rentEpoch: 0, space: 0 }; } });
+    left.chain.seedObligation(left.owner, { deposits: [{ reserve: USDC.reserve, liquidity: 500n * USDC_UNIT }] });
+    await expect(simulateKaminoLending(workflow('supply', SOL, SOL_UNIT), left.owner, left.chain.rpc, NOW)).rejects.toThrow('KAMINO_LEND_SIMULATED_AMOUNT_MISMATCH');
+  });
+});
+
+describe('Kamino market reads offer borrow only where Simulate accepts one', () => {
+  it('removes borrow with a closed note when the reserve charges an origination fee or its utilization block is reached', async () => {
+    const { chain, owner } = setup();
+    chain.seedObligation(owner, { deposits: [{ reserve: SOL.reserve, liquidity: 10n * SOL_UNIT }] });
+    const usdcOf = async () => (await readKaminoMarkets(chain.rpc, KAMINO_LEND_MAINNET, NOW, { provenance: 'MOCKED' })).find(m => m.marketId === 'kamino-main-usdc')!;
+    expect((await usdcOf()).operations).toContain('borrow');
+    chain.patchReserve(USDC.reserve, (_, dv) => dv.setBigUint64(4896, 1n, true));
+    expect(await usdcOf()).toMatchObject({ status: 'ACTIVE', operations: ['supply', 'repay', 'withdraw'] });
+    expect((await usdcOf()).notes).toContain('BORROW_FEE_UNSUPPORTED');
+    await expect(simulateKaminoLending(workflow('borrow', USDC, USDC_UNIT), owner, chain.rpc, NOW)).rejects.toThrow('KAMINO_LEND_BORROW_FEE_UNSUPPORTED');
+    chain.patchReserve(USDC.reserve, (_, dv) => dv.setBigUint64(4896, 0n, true));
+    // A utilization block at or below the current utilization: no amount can be borrowed (Simulate refuses even one base unit).
+    const utilization = (await usdcOf()).utilizationBps!;
+    chain.patchReserve(USDC.reserve, d => { d[5501] = Math.floor(utilization / 100); });
+    expect((await usdcOf()).operations).not.toContain('borrow');
+    expect((await usdcOf()).notes).toContain('UTILIZATION_BORROW_BLOCKED');
+    await expect(simulateKaminoLending(workflow('borrow', USDC, 1n), owner, chain.rpc, NOW)).rejects.toThrow('KAMINO_LEND_UTILIZATION_CAP_EXCEEDED');
+    chain.patchReserve(USDC.reserve, d => { d[5501] = 100; });
+    expect((await usdcOf()).operations).toContain('borrow');
+    expect((await usdcOf()).notes).not.toContain('UTILIZATION_BORROW_BLOCKED');
+  });
+});
+
 describe('Kamino FULL repay passes the owner\'s ceiling: the program can never take more than the reviewed maximum spend', () => {
   it('pays at most the ceiling when interest outruns it before landing (PoC C), leaving the residual debt for reconciliation', async () => {
     const { chain, wallet, owner } = setup({ accrueBeforeLandingBps: 300n }), ata = chain.fundToken(owner, USDC.asset.mint, 150n * USDC_UNIT);
@@ -238,11 +308,18 @@ describe('Kamino DEFAULT binds the owner\'s single vanilla Main Market obligatio
     const id9 = served.chain.seedObligation(served.owner, { id: 9, deposits: [{ reserve: USDC.reserve, liquidity: 50n * USDC_UNIT }] });
     served.chain.seedObligation(served.owner, { tag: 2, address: createMockedSolanaWallet().owner, deposits: [{ reserve: SOL.reserve, liquidity: SOL_UNIT }] });
     await expect(simulateKaminoLending(workflow('supply', USDC, USDC_UNIT), served.owner, served.chain.rpc, NOW)).resolves.toMatchObject({ position: { address: id9, id: '9', created: false } });
-    // FloFi's allowlisted transport denies getProgramAccounts: an id beyond 0..3 is then invisible and DEFAULT opens id 0 (documented limitation).
+    // Without getProgramAccounts an id beyond 0..3 would be invisible and DEFAULT would open a second obligation: binding DEFAULT fails closed
+    // instead, whatever made the call fail; an explicit position address still simulates (it needs no listing).
     const denied = setup({ programAccounts: 'DENIED' });
     denied.chain.fundToken(denied.owner, USDC.asset.mint, 100n * USDC_UNIT);
-    denied.chain.seedObligation(denied.owner, { id: 9, deposits: [{ reserve: USDC.reserve, liquidity: 50n * USDC_UNIT }] });
-    await expect(simulateKaminoLending(workflow('supply', USDC, USDC_UNIT), denied.owner, denied.chain.rpc, NOW)).resolves.toMatchObject({ position: { id: '0', created: true } });
+    const deniedId9 = denied.chain.seedObligation(denied.owner, { id: 9, deposits: [{ reserve: USDC.reserve, liquidity: 50n * USDC_UNIT }] });
+    await expect(simulateKaminoLending(workflow('supply', USDC, USDC_UNIT), denied.owner, denied.chain.rpc, NOW)).rejects.toThrow('KAMINO_LEND_POSITION_DISCOVERY_UNAVAILABLE');
+    await expect(simulateKaminoLending(workflow('supply', USDC, USDC_UNIT, 'EXACT', deniedId9), denied.owner, denied.chain.rpc, NOW))
+      .resolves.toMatchObject({ position: { address: deniedId9, id: '9', created: false } });
+    const failing = setup();
+    failing.chain.fundToken(failing.owner, USDC.asset.mint, 100n * USDC_UNIT);
+    const flaky: typeof failing.chain.rpc = (method, params) => method === 'getProgramAccounts' ? Promise.reject(new Error('Request timed out')) : failing.chain.rpc(method, params);
+    await expect(simulateKaminoLending(workflow('supply', USDC, USDC_UNIT), failing.owner, flaky, NOW)).rejects.toThrow('KAMINO_LEND_POSITION_DISCOVERY_UNAVAILABLE');
     const multiply = setup();
     multiply.chain.fundToken(multiply.owner, USDC.asset.mint, 100n * USDC_UNIT);
     multiply.chain.seedObligation(multiply.owner, { tag: 2, address: createMockedSolanaWallet().owner, deposits: [{ reserve: SOL.reserve, liquidity: SOL_UNIT }] });
@@ -294,7 +371,7 @@ describe('Kamino Review with interest accrued by refresh_reserve inside the simu
     expect(BigInt(view(borrow.after).borrows[0]!.amount)).toBe(ceil(60_500_000n * 10_050n, 10_000n) + 10n * USDC_UNIT);
     expect((await land(chain, wallet, borrow)).err).toBeNull();
   });
-  it('withdraws exactly (receiving at least the amount at the higher rate) and fully (the minimum is the simulated amount), and supplies at the new rate', async () => {
+  it('withdraws exactly (receiving at least the amount at the higher rate) and fully (the minimum is the authored amount), and supplies at the new rate', async () => {
     const { chain, wallet, owner } = setup({ accrueOnRefreshBps: ACCRUAL }), ata = chain.fundToken(owner, USDC.asset.mint, 0n);
     const obligation = chain.seedObligation(owner, { deposits: [{ reserve: USDC.reserve, liquidity: 1_000n * USDC_UNIT }] });
     const exact = await simulateKaminoLending(workflow('withdraw', USDC, 400n * USDC_UNIT), owner, chain.rpc, NOW);
@@ -302,9 +379,10 @@ describe('Kamino Review with interest accrued by refresh_reserve inside the simu
     expect(exact.minimumReceive).toBe('400000000');
     expect((await land(chain, wallet, exact)).err).toBeNull();
     expect(chain.tokenBalance(ata)).toBe(BigInt(exact.simulatedAmount));
-    const full = await simulateKaminoLending(workflow('withdraw', USDC, 600n * USDC_UNIT, 'FULL'), owner, chain.rpc, NOW);
-    expect(BigInt(full.minimumReceive)).toBeGreaterThan(BigInt(view(full.before).deposits[0]!.amount));
-    expect(full.minimumReceive).toBe(full.simulatedAmount);
+    const full = await simulateKaminoLending(workflow('withdraw', USDC, 599n * USDC_UNIT, 'FULL'), owner, chain.rpc, NOW);
+    // The simulation credits the accrued interest, but the reviewed minimum stays the authored amount (never above what the owner expected).
+    expect(BigInt(full.simulatedAmount)).toBeGreaterThan(BigInt(view(full.before).deposits[0]!.amount));
+    expect(full.minimumReceive).toBe('599000000');
     expect((await land(chain, wallet, full)).err).toBeNull();
     expect(chain.obligation(obligation)!.deposits).toEqual([]);
     const supply = await simulateKaminoLending(workflow('supply', USDC, 100n * USDC_UNIT), owner, chain.rpc, NOW);

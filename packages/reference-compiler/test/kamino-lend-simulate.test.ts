@@ -223,24 +223,35 @@ describe('Kamino Lend repay', () => {
     expect(chain.obligation(obligation)!.borrows).toEqual([]);
     await expect(simulateKaminoLending(workflow('repay', USDC, 300n * USDC_UNIT, 'FULL'), owner, chain.rpc, NOW)).rejects.toThrow('KAMINO_LEND_NO_DEBT');
   });
-  it('repays native SOL in full: wraps the ceiling, repays the debt and unwraps the remainder', async () => {
+  it('repays native SOL in full: wraps the debt plus the accrual buffer, names the ceiling, repays the debt and unwraps the remainder', async () => {
     const { chain, wallet, owner } = setup({}, 4n * SOL_UNIT);
     chain.seedObligation(owner, { deposits: [{ reserve: USDC.reserve, liquidity: 1_000n * USDC_UNIT }], borrows: [{ reserve: SOL.reserve, amount: SOL_UNIT }] });
     const review = await simulateKaminoLending(workflow('repay', SOL, 1_010_000_000n, 'FULL'), owner, chain.rpc, NOW);
     expect(names(review).slice(2, 5)).toEqual(['CreateIdempotent', 'Transfer', 'SyncNative']);
     expect(names(review).at(-1)).toBe('CloseAccount');
-    expect(Buffer.from(instructionsOf(review)[3]!.data).toString('hex')).toBe('02000000' + Buffer.from(new BigUint64Array([1_010_000_000n]).buffer).toString('hex'));
+    // The wallet funds only what KLend can take (debt + max(10, 0.1%)); the repay instruction still names the owner's ceiling (KLend settles min).
+    const u64 = (value: bigint) => Buffer.from(new BigUint64Array([value]).buffer).toString('hex');
+    expect(Buffer.from(instructionsOf(review)[3]!.data).toString('hex')).toBe('02000000' + u64(1_001_000_000n));
+    expect(Buffer.from(instructionsOf(review).at(-2)!.data).toString('hex')).toBe('74aed54cb435d290' + u64(1_010_000_000n));
+    expect(review.maximumSpend).toBe('1010000000');
     expect(review.simulatedAmount).toBe(SOL_UNIT.toString());
     const before = chain.lamports(owner);
     await land(chain, wallet, review);
     expect(before - chain.lamports(owner)).toBe(SOL_UNIT + BigInt(review.estimatedFeeLamports));
     await expect(simulateKaminoLending(workflow('repay', SOL, 9n * SOL_UNIT, 'FULL'), owner, chain.rpc, NOW)).rejects.toThrow('KAMINO_LEND_NO_DEBT');
   });
-  it('refuses a token ceiling the wallet cannot cover', async () => {
-    const { chain, owner } = setup();
-    chain.fundToken(owner, USDC.asset.mint, 100n * USDC_UNIT);
-    chain.seedObligation(owner, { deposits: [{ reserve: SOL.reserve, liquidity: 10n * SOL_UNIT }], borrows: [{ reserve: USDC.reserve, amount: 100n * USDC_UNIT }] });
-    await expect(simulateKaminoLending(workflow('repay', USDC, 101n * USDC_UNIT, 'FULL'), owner, chain.rpc, NOW)).rejects.toThrow('KAMINO_LEND_INSUFFICIENT_BALANCE');
+  it('needs a balance of the debt plus the accrual buffer for a FULL repay, not the whole ceiling', async () => {
+    const short = setup();
+    short.chain.fundToken(short.owner, USDC.asset.mint, 100_099_999n);
+    short.chain.seedObligation(short.owner, { deposits: [{ reserve: SOL.reserve, liquidity: 10n * SOL_UNIT }], borrows: [{ reserve: USDC.reserve, amount: 100n * USDC_UNIT }] });
+    await expect(simulateKaminoLending(workflow('repay', USDC, 150n * USDC_UNIT, 'FULL'), short.owner, short.chain.rpc, NOW)).rejects.toThrow('KAMINO_LEND_INSUFFICIENT_BALANCE');
+    const { chain, wallet, owner } = setup(), ata = chain.fundToken(owner, USDC.asset.mint, 100_100_000n);
+    const obligation = chain.seedObligation(owner, { deposits: [{ reserve: SOL.reserve, liquidity: 10n * SOL_UNIT }], borrows: [{ reserve: USDC.reserve, amount: 100n * USDC_UNIT }] });
+    const review = await simulateKaminoLending(workflow('repay', USDC, 150n * USDC_UNIT, 'FULL'), owner, chain.rpc, NOW);
+    expect(review).toMatchObject({ simulatedAmount: '100000000', maximumSpend: '150000000' });
+    expect((await land(chain, wallet, review)).status.err).toBeNull();
+    expect(chain.tokenBalance(ata)).toBe(100_000n);
+    expect(chain.obligation(obligation)!.borrows).toEqual([]);
   });
 });
 
@@ -254,9 +265,12 @@ describe('Kamino Lend withdraw', () => {
     expect(review).toMatchObject({ minimumReceive: '400000000', maximumSpend: '0', risk: { applies: false } });
     await land(chain, wallet, review);
     expect(chain.tokenBalance(chain.ata(owner, USDC.asset.mint))).toBe(BigInt(review.simulatedAmount));
-    const full = await simulateKaminoLending(workflow('withdraw', USDC, 600n * USDC_UNIT, 'FULL'), owner, chain.rpc, NOW);
+    // FULL: the authored amount is the owner's expected minimum; a deposit worth less (here 599.999997 USDC after the cToken roundings) is refused.
+    await expect(simulateKaminoLending(workflow('withdraw', USDC, 600n * USDC_UNIT, 'FULL'), owner, chain.rpc, NOW)).rejects.toThrow('KAMINO_LEND_AMOUNT_EXCEEDS_DEPOSIT');
+    const full = await simulateKaminoLending(workflow('withdraw', USDC, 599n * USDC_UNIT, 'FULL'), owner, chain.rpc, NOW);
     expect(Buffer.from(instructionsOf(full).at(-1)!.data).toString('hex')).toBe('eb34779895c51407' + 'ff'.repeat(8));
-    expect(full.minimumReceive).toBe(full.simulatedAmount);
+    expect(BigInt(full.simulatedAmount)).toBeGreaterThanOrEqual(599n * USDC_UNIT);
+    expect(full.minimumReceive).toBe('599000000');
     expect(view(full.after).deposits).toEqual([]);
     await land(chain, wallet, full);
     expect(chain.obligation(obligation)!.deposits).toEqual([]);
@@ -278,9 +292,9 @@ describe('Kamino Lend withdraw', () => {
   it('withdraws all native SOL collateral of a debt-free obligation with u64::MAX', async () => {
     const { chain, wallet, owner } = setup();
     const obligation = chain.seedObligation(owner, { deposits: [{ reserve: SOL.reserve, liquidity: 2n * SOL_UNIT }] });
-    const review = await simulateKaminoLending(workflow('withdraw', SOL, 2n * SOL_UNIT, 'FULL'), owner, chain.rpc, NOW);
+    const review = await simulateKaminoLending(workflow('withdraw', SOL, 2n * SOL_UNIT - 10n, 'FULL'), owner, chain.rpc, NOW);
     expect(BigInt(review.simulatedAmount)).toBeGreaterThanOrEqual(2n * SOL_UNIT - 10n); // two floor roundings (cTokens in, liquidity out)
-    expect(review.minimumReceive).toBe(review.simulatedAmount);
+    expect(review.minimumReceive).toBe((2n * SOL_UNIT - 10n).toString());
     const before = chain.lamports(owner);
     await land(chain, wallet, review);
     expect(chain.lamports(owner) - before).toBe(BigInt(review.simulatedAmount) - BigInt(review.estimatedFeeLamports));

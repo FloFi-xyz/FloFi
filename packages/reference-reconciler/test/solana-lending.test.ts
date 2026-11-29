@@ -15,7 +15,8 @@ import { LIGHTHOUSE_PROGRAM, applyMockedPhantomLighthouseGuards, associatedToken
   type SolanaLendingReview, type SolanaLendingRiskCheck, type SolanaLendingSetupAccount, type SolanaLendingTokenDelta, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { createSolanaLendingRun, prepareSolanaLendingAttempt, recordSolanaLendingSignature, solanaLendingObservationDecision, solanaLendingTransition,
   validateSolanaLendingRun } from '../../reference-executor/src/solana-lending.js';
-import { buildSolanaLendingEvidence, classifySolanaLendingEvidence, reconcileSolanaLendingAttempt, type SolanaLendingObservation } from '../src/solana-lending.js';
+import { buildSolanaLendingEvidence, classifySolanaLendingEvidence, reconcileSolanaLendingAttempt, solanaLendingAbsenceDecision, solanaLendingAbsenceProof,
+  type SolanaLendingObservation } from '../src/solana-lending.js';
 
 type Op = 'supply' | 'borrow' | 'repay' | 'withdraw';
 const NOW = Date.parse('2026-11-29T03:00:00.000Z'), SLOT = 475_200_000, LANDED = SLOT + 7, HEIGHT = 453_000_000, LVBH = HEIGHT + 150;
@@ -111,7 +112,8 @@ function lendingReview(owner: string, spec: Spec): SolanaLendingReview {
   const message = toBase64(bytes), messageHash = sha256Hex(bytes), observedAt = new Date(NOW).toISOString(), expiresAt = new Date(NOW + 60_000).toISOString();
   const created = setup.reduce((sum, s) => sum + BigInt(s.lamports), 0n);
   const maximumSpend = spends ? spec.maximumSpend ?? spec.amount : 0n;
-  const minimumReceive = spends ? 0n : spec.minimumReceive ?? (op === 'withdraw' && mode === 'EXACT' ? spec.amount : simulated);
+  // As the adapters review it: a withdrawal's minimum is the authored amount (a FULL one: min(authored expected, simulated)); a borrow's is its amount.
+  const minimumReceive = spends ? 0n : spec.minimumReceive ?? (op === 'withdraw' && simulated > spec.amount ? spec.amount : simulated);
   const risk: SolanaLendingRiskCheck = op === 'borrow' ? { model: market.product === 'KAMINO_RESERVE' ? 'KAMINO_LTV' : 'JUPITER_VAULT_RATIO', policy: 'FLOFI_LIQUIDATION_MULTIPLE_2',
     applies: true, measuredBps: 2500, liquidationBps: 8000, limitBps: 4000, passed: true } : { model: 'NONE', policy: 'FLOFI_LIQUIDATION_MULTIPLE_2', applies: false, measuredBps: null,
     liquidationBps: null, limitBps: null, passed: true };
@@ -132,7 +134,9 @@ type Chain = { tokens: Record<string, TokenOverride>; extraTokens: { account: st
   lamports: Record<string, { pre?: bigint; post?: bigint }>; err: unknown; fee: bigint; version: unknown; slot: number; loaded: unknown; onChainBytes: string; status: unknown;
   statusErr: unknown; confirmation: string; genesis: string; failing: Record<string, string>; transaction: null; statusContextSlot: number;
   /** Programs the protocol instruction invokes internally (each must be one of the transaction's keys); `omitLoaded` drops `meta.loadedAddresses`. */
-  inner: string[]; omitLoaded: boolean };
+  inner: string[]; omitLoaded: boolean;
+  /** `meta.innerInstructions` as the provider returns it (default: the scripted groups); `blocks` answers getBlock by slot (absent: skipped slot). */
+  innerInstructions: unknown; blocks: Record<number, unknown> };
 /** A scripted finalized-transaction RPC for exactly these signed bytes: by default the chain did what the Review simulated. */
 function scripted(review: SolanaLendingReview, signed: string, c: Partial<Chain> = {}) {
   const parsed = parseMessageV0(parseTransaction(fromBase64(signed, 2048)).message);
@@ -162,7 +166,8 @@ function scripted(review: SolanaLendingReview, signed: string, c: Partial<Chain>
   const innerInstructions = c.inner ? [{ index: protocolIndex, instructions: c.inner.map(p => ({ programIdIndex: keys.indexOf(p), accounts: [], data: '', stackHeight: 2 })) }] : [];
   const tx = { slot, blockTime: 1_795_000_000, version: c.version === undefined ? 0 : c.version, transaction: [c.onChainBytes ?? signed, 'base64'], meta: { err, fee: Number(fee),
     preBalances: lamports.map(l => Number(l.pre)), postBalances: lamports.map(l => Number(l.post)), preTokenBalances: preTokens, postTokenBalances: postTokens,
-    ...c.omitLoaded ? {} : { loadedAddresses: c.loaded ?? { writable, readonly } }, innerInstructions, logMessages: [], computeUnitsConsumed: 300_000 } };
+    ...c.omitLoaded ? {} : { loadedAddresses: c.loaded ?? { writable, readonly } }, innerInstructions: 'innerInstructions' in c ? c.innerInstructions : innerInstructions,
+    logMessages: [], computeUnitsConsumed: 300_000 } };
   const calls: { method: string; params: readonly unknown[] }[] = [];
   const rpc: SolanaRpc = async (method, params) => {
     calls.push({ method, params });
@@ -172,6 +177,11 @@ function scripted(review: SolanaLendingReview, signed: string, c: Partial<Chain>
     if (method === 'getSignatureStatuses') return { context: { slot: c.statusContextSlot ?? LANDED + 40 }, value: [c.status !== undefined ? c.status
       : { slot, confirmations: null, err: c.statusErr !== undefined ? c.statusErr : err, confirmationStatus: c.confirmation ?? 'finalized' }] };
     if (method === 'getTransaction') return c.transaction === null ? null : tx;
+    if (method === 'getBlock') {
+      const block = c.blocks?.[params[0] as number];
+      if (block === undefined) throw new Error('Slot was skipped, or missing in long-term storage');
+      return block;
+    }
     throw new Error('SOLANA_RPC_METHOD_DENIED');
   };
   return { rpc, calls, keys };
@@ -233,6 +243,23 @@ describe('Solana lending reconciliation (MOCKED chain)', () => {
     expect(await reconcileSolanaLendingAttempt(more.rpc, withdraw.run)).toMatchObject({ verdict: 'RECONCILED', assetMoved: '400000003' });
     const less = scripted(withdraw.review, withdraw.signed.transaction, { ownerExtra: -1n });
     expect(await reconcileSolanaLendingAttempt(less.rpc, withdraw.run)).toMatchObject({ verdict: 'DIVERGENT', reason: 'KAMINO_LEND_MINIMUM_RECEIVE_VIOLATED' });
+  });
+  it('reconciles SOL through an existing empty wSOL account (closed, its rent back to the owner) and refuses one that held wrapped SOL', async () => {
+    const spec: Spec = { marketId: 'kamino-main-sol', operation: 'supply', amount: 1_000_000_000n };
+    const a = executed(spec), wsol = a.review.simulationResult.tokens.find(t => t.role === 'WRAPPED_SOL')!.account, rent = 2_039_280n;
+    const existing = scripted(a.review, a.signed.transaction, { lamports: { [wsol]: { pre: rent, post: 0n } }, tokens: { [wsol]: { pre: 0n, post: null } }, ownerExtra: rent });
+    expect(await reconcileSolanaLendingAttempt(existing.rpc, a.run)).toMatchObject({ verdict: 'RECONCILED', assetMoved: '1000000000', accountCreationLamports: '0' });
+    const held = scripted(a.review, a.signed.transaction, { lamports: { [wsol]: { pre: rent + 1n, post: 0n } }, tokens: { [wsol]: { pre: 1n, post: null } }, ownerExtra: rent + 1n });
+    expect(await reconcileSolanaLendingAttempt(held.rpc, a.run)).toMatchObject({ verdict: 'DIVERGENT', reason: 'KAMINO_LEND_TOKEN_DELTA_MISMATCH' });
+  });
+  it('accepts a FULL withdraw that delivers the authored expected amount, even below the simulated (accrued) amount, and nothing less', async () => {
+    const full = executed({ marketId: 'kamino-main-usdc', operation: 'withdraw', mode: 'FULL', amount: 100_000_000n, simulated: 100_000_017n });
+    expect(full.review.minimumReceive).toBe('100000000');
+    const account = full.review.simulationResult.tokens[0]!.account;
+    const fewer = scripted(full.review, full.signed.transaction, { tokens: { [account]: { post: 50_000_000n + 100_000_000n } } });
+    expect(await reconcileSolanaLendingAttempt(fewer.rpc, full.run)).toMatchObject({ verdict: 'RECONCILED', assetMoved: '100000000' });
+    const short = scripted(full.review, full.signed.transaction, { tokens: { [account]: { post: 50_000_000n + 99_999_999n } } });
+    expect(await reconcileSolanaLendingAttempt(short.rpc, full.run)).toMatchObject({ verdict: 'DIVERGENT', reason: 'KAMINO_LEND_MINIMUM_RECEIVE_VIOLATED' });
   });
   it('bounds a Jupiter vault full repay by the owner ceiling, not the simulated payback', async () => {
     // The adapter's FULL repay: i128::MIN payback rounds up by one base unit; maximumSpend is the node's ceiling (accrual between Review and landing).
@@ -409,6 +436,18 @@ describe('Solana lending reconciliation: divergence', () => {
     const reverse = executed({ marketId: 'jupiter-lend-vault-1', operation: 'borrow', amount: 7_000_000n, accounts: [KAMINO_LEND_PROGRAM.farms] }, { inner: [KAMINO_LEND_PROGRAM.farms] });
     expect(await reconcileSolanaLendingAttempt(reverse.rpc, reverse.run)).toMatchObject({ verdict: 'DIVERGENT', reason: 'JUPITER_LEND_PROGRAM_MISMATCH' });
   });
+  it('never passes the inner or foreign-program checks without recorded inner instructions (inconclusive, observe again)', async () => {
+    for (const innerInstructions of [null, undefined, 'none', {}, [{ index: 3 }], [{ index: 3, instructions: null }]]) {
+      const missing = executed(kamino, { innerInstructions });
+      expect(await reconcileSolanaLendingAttempt(missing.rpc, missing.run)).toMatchObject({ verdict: 'INCONCLUSIVE', reason: 'KAMINO_LEND_INNER_INSTRUCTIONS_UNAVAILABLE',
+        found: true, positionAfter: null });
+    }
+    // An empty list is a recorded answer (no CPI), and a top-level divergence is still reported as divergent first.
+    const none = executed(kamino, { innerInstructions: [] });
+    expect(await reconcileSolanaLendingAttempt(none.rpc, none.run)).toMatchObject({ verdict: 'RECONCILED', innerPrograms: [] });
+    const foreignTop = executed({ ...kamino, extra: { programId: JUPITER_LEND_PROGRAM.lending, accounts: [], data: new Uint8Array(8) } }, { innerInstructions: null });
+    expect(await reconcileSolanaLendingAttempt(foreignTop.rpc, foreignTop.run)).toMatchObject({ verdict: 'DIVERGENT', reason: 'KAMINO_LEND_PROGRAM_MISMATCH' });
+  });
   it('fails closed on a fee above the review, changed bytes, replayed bytes, a signature mismatch and other lookups', async () => {
     const a = executed(kamino);
     const fee = scripted(a.review, a.signed.transaction, { fee: FEE + 1n });
@@ -483,10 +522,35 @@ describe('Solana lending reconciliation: inconclusive and absent', () => {
     const index = executed(kamino, { status: null });
     expect(await reconcileSolanaLendingAttempt(index.rpc, index.run)).toMatchObject({ verdict: 'INCONCLUSIVE', reason: 'AWAITING_STATUS_INDEX', found: true, absenceVerified: false });
   });
-  it('proves absence only with a null status and no finalized transaction; expiry is decided by block height', async () => {
-    const absent = executed(kamino, { status: null, transaction: null });
+  it('proves absence only with a null status, no finalized transaction and the finalized block at the status answer\'s own slot past validity', async () => {
+    const statusSlot = LANDED + 40, block = (blockHeight: number) => ({ [statusSlot]: { blockHeight, blockTime: 1_795_000_000, parentSlot: statusSlot - 1, blockhash: BLOCKHASH } });
+    const absent = executed(kamino, { status: null, transaction: null, blocks: block(LVBH + 1) });
     const o = await reconcileSolanaLendingAttempt(absent.rpc, absent.run);
-    expect(o).toMatchObject({ verdict: 'INCONCLUSIVE', reason: 'TRANSACTION_NOT_OBSERVED', found: false, absenceVerified: true });
+    expect(o).toMatchObject({ verdict: 'INCONCLUSIVE', reason: 'TRANSACTION_NOT_OBSERVED', found: false, absenceVerified: true,
+      absenceProof: { slot: statusSlot, blockHeight: LVBH + 1, expired: true } });
+    // The height comes from the block at the status answer's context slot (finalized, no transactions), never from another call's block height.
+    expect(absent.calls.find(c => c.method === 'getBlock')?.params).toEqual([statusSlot, { commitment: 'finalized', transactionDetails: 'none', rewards: false,
+      maxSupportedTransactionVersion: 0 }]);
+    expect(absent.calls.some(c => c.method === 'getBlockHeight')).toBe(false);
+    expect(solanaLendingAbsenceDecision(o, LVBH)).toBe('EXPIRED');
+    // At or before the last valid height the blockhash can still land: absence is not verified and the service waits.
+    const early = executed(kamino, { status: null, transaction: null, blocks: block(LVBH) });
+    const pending = await reconcileSolanaLendingAttempt(early.rpc, early.run);
+    expect(pending).toMatchObject({ verdict: 'INCONCLUSIVE', reason: 'TRANSACTION_NOT_OBSERVED', absenceVerified: false, absenceProof: { blockHeight: LVBH, expired: false } });
+    expect(solanaLendingAbsenceDecision(pending, LVBH)).toBe('WAIT');
+    // A skipped (or not yet finalized) context slot, or a malformed block, proves nothing: observe again later.
+    for (const blocks of [{}, { [statusSlot]: { blockHeight: null } }, { [statusSlot]: null }]) {
+      const skipped = executed(kamino, { status: null, transaction: null, blocks });
+      const unproven = await reconcileSolanaLendingAttempt(skipped.rpc, skipped.run);
+      expect(unproven).toMatchObject({ verdict: 'INCONCLUSIVE', reason: 'KAMINO_LEND_ABSENCE_PROOF_UNAVAILABLE', found: false, absenceVerified: false, absenceProof: null });
+      expect(solanaLendingAbsenceDecision(unproven, LVBH)).toBe('WAIT');
+    }
+    // A forged observation cannot expire a run: the decision re-checks the proof against the reviewed validity.
+    expect(solanaLendingAbsenceDecision({ found: false, absenceVerified: true, absenceProof: { slot: statusSlot, blockHeight: LVBH, expired: true } }, LVBH)).toBe('WAIT');
+    expect(solanaLendingAbsenceDecision({ found: false, absenceVerified: true }, LVBH)).toBe('WAIT');
+    expect(solanaLendingAbsenceDecision({ found: true, absenceVerified: false }, LVBH)).toBe('FOUND');
+    expect(await solanaLendingAbsenceProof(absent.rpc, statusSlot, LVBH)).toEqual({ slot: statusSlot, blockHeight: LVBH + 1, expired: true });
+    expect(await solanaLendingAbsenceProof(absent.rpc, -1, LVBH)).toBeNull();
     expect(solanaLendingObservationDecision(o.found, LVBH, LVBH)).toBe('WAIT');
     expect(solanaLendingObservationDecision(o.found, LVBH + 1, LVBH)).toBe('EXPIRED');
     // No signature yet: nothing to observe and no RPC call.
@@ -606,6 +670,13 @@ describe('Solana lending reconciliation: repay outcome and residual debt', () =>
     const left = await reconcileSolanaLendingAttempt(vault.rpc, vault.run, { readPositionAfter: async (_rpc, review) => reread(review, {
       debt: { ...(review.after as Extract<SolanaLendingPositionView, { model: 'JUPITER_VAULT' }>).debt, amount: '12' } }) });
     expect(left).toMatchObject({ reason: 'JUPITER_LEND_REPAID_WITH_RESIDUAL_DEBT', repayOutcome: 'RESIDUAL_DEBT', residualDebt: '12' });
+    // A zero-debt read that cannot isolate this operation (here the reviewed before-state is unreadable) is NOT_CONFIRMED, never FULLY_REPAID.
+    const vaultBefore = vault.review.before as Extract<SolanaLendingPositionView, { model: 'JUPITER_VAULT' }>;
+    const opaque = { ...vault.run, review: { ...vault.review, before: { ...vaultBefore, debt: { ...vaultBefore.debt, amount: 'unknown' } } } };
+    const unisolated = await reconcileSolanaLendingAttempt(vault.rpc, opaque, { readPositionAfter: async (_rpc, review) => reread(review, {
+      debt: { ...(review.after as Extract<SolanaLendingPositionView, { model: 'JUPITER_VAULT' }>).debt, amount: '0' } }) });
+    expect(unisolated).toMatchObject({ verdict: 'RECONCILED', reason: 'JUPITER_LEND_POSITION_EFFECT_NOT_ISOLATED', positionEffect: 'NOT_ISOLATED', repayOutcome: 'NOT_CONFIRMED',
+      residualDebt: '0' });
   });
   it('reports an EXACT repay as partial with the debt that remains', async () => {
     const repay = executed({ marketId: 'kamino-main-usdt', operation: 'repay', amount: 5_000_000n });
