@@ -127,6 +127,10 @@ export const preservedValues = new Set<string>([
   "Jupiter",
   "Orca",
   "Raydium",
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana lending protocol names.
+  "Kamino Lend",
+  "Kamino",
+  "Jupiter Lend",
   "Meteora",
   "Phoenix",
   "Lifinity",

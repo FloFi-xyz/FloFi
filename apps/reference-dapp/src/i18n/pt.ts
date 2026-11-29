@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { portugueseFinancialExecution } from './pt-financial-execution';
+import { portugueseSolanaLendingExec } from './pt-solana-lending-exec';
+import { portugueseSolanaLendingCards } from './pt-solana-lending-cards';
+import { portugueseSolanaLendingChat } from './pt-solana-lending-chat';
+import { portugueseSolanaLendingSurfaces } from './pt-solana-lending-surfaces';
+import { portugueseSolanaLendingDashboard } from './pt-solana-lending-dashboard';
 import { portugueseCrossChain } from './pt-cross-chain';
 import { portugueseLocalRuntime } from './pt-local-runtime';
 import { portugueseBridges } from './pt-bridges';
@@ -78,6 +83,12 @@ import { portugueseBatchPayment } from './pt-batch-payment';
 import { portugueseSolanaBatchPayment } from './pt-solana-batch-payment';
 /** English source messages are stable presentation keys. Technical identifiers never enter this catalog. */
 export const portuguese: Readonly<Record<string, string>> = {
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend / Jupiter Lend (new keys only), first so every existing translation of a shared word still wins.
+  ...portugueseSolanaLendingExec,
+  ...portugueseSolanaLendingCards,
+  ...portugueseSolanaLendingChat,
+  ...portugueseSolanaLendingSurfaces,
+  ...portugueseSolanaLendingDashboard,
   // BUILD-FLOFI-UNIFIED-COPILOT-001: Saved recipients (new keys only), first so every existing translation of a shared word still wins.
   ...portugueseSavedRecipients,
   ...portugueseBatchPayment,
