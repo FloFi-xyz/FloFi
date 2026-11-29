@@ -51,6 +51,23 @@ function closure(entry: string, stops: ReadonlySet<string> = new Set()) {
   return { files: [...files].map(rel), packages: [...packages] };
 }
 
+/** Like `closure`, through runtime imports only (`import type` / `export type` statements are erased and never load a module). */
+function runtimeClosure(entry: string, stops: ReadonlySet<string> = new Set()): string[] {
+  const files = new Set<string>(), queue = [entry];
+  while (queue.length) {
+    const file = queue.pop()!;
+    if (files.has(file)) continue;
+    files.add(file);
+    if (stops.has(rel(file))) continue;
+    for (const [statement, specifier] of importsOf(file)) {
+      if (!specifier.startsWith('.') || /^(?:import|export)\s+type\b/.test(statement)) continue;
+      const next = resolveFile(file, specifier);
+      if (next && /\.(?:ts|tsx)$/.test(next)) queue.push(next);
+    }
+  }
+  return [...files].map(rel);
+}
+
 const CORE = sourcesIn(join(here, 'core')), WHATSAPP = sourcesIn(join(here, 'whatsapp')), TELEGRAM = sourcesIn(join(here, 'telegram'));
 const WIRING = sourcesIn(here);
 const PACKAGES = /^(?:node:|@defi-workflow-engine\/)/;
@@ -126,6 +143,12 @@ describe('BUILD-CHANNELS-001 channel boundaries', () => {
     expect(lendingClosure.files).toContain('src/server/solana-lending-deployment.ts');
     expect(lendingClosure.files.filter(f => /^backend\/|^src\/app\/|^src\/mcp\/|solana-lending-service|solana-transaction-claim|native-signing|wallet-session|session-principal|handoff|approval/.test(f))).toEqual([]);
     expect(lendingClosure.packages.filter(p => /reference-executor|reference-reconciler|cloud-runtime/.test(p))).toEqual([]);
+    // ...and from EVERY channel entry, transitively through runtime imports, the lending execution path (the coordinator, its transaction claims,
+    // the lending server action, the client lending store) is reached only through the MCP runtime's flow registry (`backend/flows.ts`, which every
+    // flow's service — Solana transfer included — is registered in; channels use it for capability facts and the existing reviewed handoff, never
+    // a lending method call) — never through any other module (security review: the read module is not the only way in).
+    for (const entry of entries) expect(runtimeClosure(join(app, entry), new Set(['src/server/flow-runtime.ts', 'backend/flows.ts']))
+      .filter(f => /solana-lending-service|solana-transaction-claim|app\/solana-lending-action|state\/solana-lending-store/.test(f)), entry).toEqual([]);
     // Authenticated turn wiring can discover real routes without gaining a flow client, wallet principal or transaction path.
     const discovery = closure(join(app, 'src/server/channel-copilot-toolkit.ts')).files;
     expect(discovery.filter(f => /^backend\/|^src\/app\/|flow-runtime|cloud-api|wallet-session|session-principal/.test(f))).toEqual([]);

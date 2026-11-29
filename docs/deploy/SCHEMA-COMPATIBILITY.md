@@ -1430,5 +1430,5 @@ authorized-then-invalidated, prepared-then-refused and reconciled runs kept.
 
 **Activation, rollout and rollback**: [RELEASE-LENDING-PURGE-0039.md](./RELEASE-LENDING-PURGE-0039.md). Not applied anywhere by this build.
 Once 0039 is active, a build carrying only the §30 certificate (0029–0038) refuses the database: the rollback targets become builds carrying this
-certificate. Emergency reversal (0039 as head only): `RELEASE-LENDING-PURGE-0039.reversal.sql` restores 0031's predicate byte for byte and removes
-only the 0039 ledger row; lending runs deleted meanwhile stay deleted.
+certificate. Emergency reversal (0039 as head only; turn the lending flags off first): `RELEASE-LENDING-PURGE-0039.reversal.sql` restores 0031's
+predicate byte for byte and removes only the 0039 ledger row; lending runs deleted meanwhile stay deleted.

@@ -522,13 +522,28 @@ describe('Solana lending reconciliation: inconclusive and absent', () => {
     const index = executed(kamino, { status: null });
     expect(await reconcileSolanaLendingAttempt(index.rpc, index.run)).toMatchObject({ verdict: 'INCONCLUSIVE', reason: 'AWAITING_STATUS_INDEX', found: true, absenceVerified: false });
   });
-  it('proves absence only with a null status, no finalized transaction and the finalized block at the status answer\'s own slot past validity', async () => {
+  it('proves absence at the finalized slot even when the status answer comes from a processed slot whose block is not finalized yet', async () => {
+    // An RPC may answer statuses from its processed bank (S = F + 32): a finalized getBlock(S) fails until S finalizes. The proof is anchored at
+    // the finalized slot F (S ≥ F is required), so a dropped transaction still expires instead of waiting forever.
+    const finalized = LANDED + 40, processed = finalized + 32;
+    const dropped = executed(kamino, { status: null, transaction: null, statusContextSlot: processed,
+      blocks: { [finalized]: { blockHeight: LVBH + 1, blockTime: 1_795_000_000, parentSlot: finalized - 1, blockhash: BLOCKHASH } } });
+    const o = await reconcileSolanaLendingAttempt(dropped.rpc, dropped.run);
+    expect(o).toMatchObject({ verdict: 'INCONCLUSIVE', reason: 'TRANSACTION_NOT_OBSERVED', found: false, absenceVerified: true,
+      absenceProof: { slot: finalized, blockHeight: LVBH + 1, expired: true } });
+    expect(dropped.calls.filter(c => c.method === 'getBlock').map(c => c.params[0])).toEqual([finalized]);
+    expect(solanaLendingAbsenceDecision(o, LVBH)).toBe('EXPIRED');
+    // A status answer behind the finalized slot is stale and proves nothing.
+    const stale = executed(kamino, { status: null, transaction: null, statusContextSlot: finalized - 1 });
+    expect(await reconcileSolanaLendingAttempt(stale.rpc, stale.run)).toMatchObject({ verdict: 'INCONCLUSIVE', reason: 'SOLANA_RPC_STALE_STATUS' });
+  });
+  it('proves absence only with a null status, no finalized transaction and the finalized block past validity', async () => {
     const statusSlot = LANDED + 40, block = (blockHeight: number) => ({ [statusSlot]: { blockHeight, blockTime: 1_795_000_000, parentSlot: statusSlot - 1, blockhash: BLOCKHASH } });
     const absent = executed(kamino, { status: null, transaction: null, blocks: block(LVBH + 1) });
     const o = await reconcileSolanaLendingAttempt(absent.rpc, absent.run);
     expect(o).toMatchObject({ verdict: 'INCONCLUSIVE', reason: 'TRANSACTION_NOT_OBSERVED', found: false, absenceVerified: true,
       absenceProof: { slot: statusSlot, blockHeight: LVBH + 1, expired: true } });
-    // The height comes from the block at the status answer's context slot (finalized, no transactions), never from another call's block height.
+    // The height comes from the block at the finalized slot (no transactions), never from another call's block height.
     expect(absent.calls.find(c => c.method === 'getBlock')?.params).toEqual([statusSlot, { commitment: 'finalized', transactionDetails: 'none', rewards: false,
       maxSupportedTransactionVersion: 0 }]);
     expect(absent.calls.some(c => c.method === 'getBlockHeight')).toBe(false);

@@ -202,7 +202,9 @@ owners are synthetic keys (`createMockedSolanaWallet`: a random disposable ed255
 wallet"). Checked on 2026-11-29: none of the fixture wallet addresses appears anywhere under `apps/reference-dapp/e2e` (`rg -a` over every file,
 binaries included), and this build adds no lending PNG baseline there. Removal path: rewrite the fixture (re-record the affected account bytes or
 scenario with another public funded owner, or a MOCKED chain seeded with a synthetic owner), update the tests that name the address
-(`kamino-lend.test.ts`, the replay suite) and commit the rewritten file; no other copy exists in the repository.
+(`kamino-lend.test.ts`, the replay suite) and commit the rewritten file. A rewrite removes the addresses from HEAD only: Git history and pushed
+PR refs keep the original bytes, and erasing them from history is a separate owner decision. **Owner acceptance item:** the legal basis and
+minimization (LGPD/GDPR) for these public pseudonymous fixture addresses, and for the erasure path of lending records via migration 0039.
 
 ## 10. Activation notes (owner/operator actions; nothing here is done by this build)
 
@@ -213,9 +215,7 @@ scenario with another public funded owner, or a MOCKED chain seeded with a synth
 - **Release order.** Enable lending only after the API, the worker and the web all run this build. Before a rollback to a build without these
   flows, turn lending off in this order: remove the owner-execution opt-ins (nothing new is signed or sent; observation continues), let every
   SUBMITTING / SUBMISSION_RESULT_UNKNOWN / PENDING lending run settle, then set the flow flags off (with a flow off the worker only postpones its
-  observation) and roll back. After a roll-forward, an operator re-queues any DEAD `reconcile` work items of `kamino-lending` / `jupiter-lend` with
-  Admin Support's "Resume transaction check" (`execution.resume-observation`), because a build that does not know a flow dead-letters its items
-  and marks the run as needing attention. Details: [ENVIRONMENT.md](../deploy/ENVIRONMENT.md) (lending rows and release order).
+  observation) and roll back. A build that does not know a flow dead-letters its `reconcile` items (`WORK_PAYLOAD_INVALID`), which neither the sweep nor Admin Support's "Resume transaction check" re-arms (that stop reason is classed as needing an engineering fix), so never leave unsettled lending runs while any component runs such a build; if it happens anyway, the owner re-opening the run in FloFi re-checks the signature read-only (nothing is resent). Details: [ENVIRONMENT.md](../deploy/ENVIRONMENT.md) (lending rows and release order).
 
 ## 11. Delivery decisions and surface scope
 

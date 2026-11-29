@@ -80,7 +80,8 @@ export function featureOf(name: string): Feature {
   if (/(^flight|email)/.test(name)) return 'email';
   if (/composition/.test(name)) return 'composition';
   if (/(crosschain|router|bridge|across)/.test(name)) return 'bridge';
-  if (/(aave|supply|lending)/.test(name)) return 'lending';
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: kamino-lending and jupiter-lend are lending flows too.
+  if (/(aave|supply|lending|(^|-)lend$)/.test(name)) return 'lending';
   if (/liquidity/.test(name)) return 'liquidity';
   if (/transfer/.test(name)) return 'transfer';
   if (/swap/.test(name)) return 'swap';

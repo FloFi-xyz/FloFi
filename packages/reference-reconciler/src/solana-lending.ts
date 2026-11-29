@@ -53,14 +53,14 @@ export type SolanaLendingObservation = { verdict: 'RECONCILED' | 'DIVERGENT' | '
   residualDebt?: string | null;
   /** The wallet guard re-verified against the Review for this exact signed transaction (only when the wallet appended one). */
   walletGuard?: SolanaWalletGuard };
-/** The block at the status answer's context slot (finalized commitment) and whether its height is past the reviewed blockhash validity. */
+/** The block at the finalized slot (finalized commitment) and whether its height is past the reviewed blockhash validity. */
 export type SolanaLendingAbsenceProof = { readonly slot: number; readonly blockHeight: number; readonly expired: boolean };
 /**
- * Expiry proven at the very slot of an absence answer: `getSignatureStatuses` is answered at its context slot S, and the finalized block at S
- * (`getBlock`, no transactions, no rewards) gives S's block height, so the absence and the height are about one slot of the finalized chain
- * whatever node answered each call (a node's own `getBlockHeight` could be a different, further-ahead node). `expired` iff that height is past
- * `lastValidBlockHeight` (the blockhash can then never land at S or later). null when that block is not available at finalized commitment (a
- * skipped slot, one not finalized yet, an RPC failure or a malformed answer): nothing is proven; observe again later.
+ * Expiry proven at one finalized slot F: the reconciler requires the absence answer's context slot S ≥ F, so the transaction is absent through F,
+ * and the finalized block at F (`getBlock`, no transactions, no rewards) gives F's block height — a chain fact whichever node answers — so the
+ * absence and the height are about the same finalized chain (a node's own `getBlockHeight` could be a different, further-ahead node). `expired` iff
+ * that height is past `lastValidBlockHeight` (the blockhash can then never land at F or later). null when that block is not available at
+ * finalized commitment (an RPC failure or a malformed answer): nothing is proven; observe again later.
  */
 export async function solanaLendingAbsenceProof(rpc: SolanaRpc, contextSlot: number, lastValidBlockHeight: number): Promise<SolanaLendingAbsenceProof | null> {
   if (!Number.isSafeInteger(contextSlot) || contextSlot < 0 || !Number.isSafeInteger(lastValidBlockHeight)) return null;
@@ -235,10 +235,13 @@ export async function reconcileSolanaLendingAttempt(rpc: SolanaRpc, run: { reado
     const status = Array.isArray(statuses.value) && statuses.value.length === 1 ? statuses.value[0] : fail('SOLANA_RPC_INVALID');
     if (status === null) {
       // A history lookup and a finalized transaction lookup must both establish absence; a lagging status index is not a retry grant. Expiry is
-      // proven only at the status answer's own context slot (its finalized block's height), never from another call's block height.
+      // proven at the finalized slot F read above (its block's height, a chain fact whichever node answers), never from a separately read block
+      // height: the status answer comes from a node at slot S ≥ F (checked above), so the transaction is absent through F, and a height at F past
+      // lastValidBlockHeight means it can never land. F is used rather than S because an RPC may answer statuses from a processed, not yet
+      // finalized slot, whose block a finalized getBlock cannot return yet.
       const transaction = await getTransaction();
       if (transaction !== null) return { ...base, found: true, reason: 'AWAITING_STATUS_INDEX' };
-      const proof = await solanaLendingAbsenceProof(rpc, statusContext.slot as number, review.lastValidBlockHeight);
+      const proof = await solanaLendingAbsenceProof(rpc, finalizedSlot as number, review.lastValidBlockHeight);
       if (!proof) return { ...base, absenceProof: null, reason: `${X}_ABSENCE_PROOF_UNAVAILABLE` };
       return { ...base, absenceProof: proof, absenceVerified: proof.expired };
     }

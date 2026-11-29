@@ -56,7 +56,9 @@ worker may still observe. Tombstones stay immutable and a purged identity can ne
      Neon version and compare production against those; any difference stops the activation;
    - apply the schema-39 least-privilege policy ([DATABASE-LEAST-PRIVILEGE.md](./DATABASE-LEAST-PRIVILEGE.md)) if the branch uses it;
    - on that branch only, with the lending flag `live` there, delete one never-authorized lending simulation from History (expect `DELETED`) and
-     attempt one authorized run (expect `RUN_DELETE_REFUSED`); restart the API and worker against the branch and confirm they start.
+     attempt one authorized run (expect `RUN_DELETE_REFUSED`); restart the API and worker against the branch and confirm they start;
+   - delete the rehearsal branch once verified: it is a copy of production personal data (including History records owners later delete in
+     production) and must not outlive the rehearsal.
 4. **Production activation (owner decision, not authorized by this build).** Precondition: production is at exactly schema 38. Take a Neon
    restore point or branch, then from the reviewed checkout with the direct production `DATABASE_MIGRATION_URL` (never committed, never pasted
    into chat or logs) run `node apps/reference-dapp/backend/admin-cli.ts lending-purge-migrate --tenant default` and verify with the stage-3
@@ -75,10 +77,12 @@ worker may still observe. Tombstones stay immutable and a purged identity can ne
   let SUBMITTING / PENDING lending runs settle (see ENVIRONMENT.md); financial observation and reconciliation continue throughout.
 - **Stop new deletions without touching the schema:** set the existing `FLOFI_OWNER_HISTORY=read-only` (deletions and archives answer
   `HISTORY_READ_ONLY`; no record changes). This build changes no environment variable; this is the existing switch.
-- **Emergency reversal (owner decision, last resort):** run `RELEASE-LENDING-PURGE-0039.reversal.sql` in one transaction with the migration
+- **Emergency reversal (owner decision, last resort):** first turn `GRYLOO_KAMINO_LENDING` / `GRYLOO_JUPITER_LEND` off (without 0039 a new
+  never-authorized lending simulation could not be deleted by its owner), then run `RELEASE-LENDING-PURGE-0039.reversal.sql` in one transaction with the migration
   connection. It takes the migration runner's advisory lock, refuses unless 0039 (exact identity) is the newest migration, restores 0031's
   predicate byte for byte and removes only the 0039 ledger row, after which the 0038-era certificate serves the database again; then re-apply the
-  schema-38 least-privilege policy of the previous release. Lending runs deleted while 0039 was active stay deleted (their tombstones are
+  schema-38 least-privilege policy of the previous release (`git show 47f142ec:docs/deploy/database-privileges/policy.sql`; this build's policy is
+  pinned to the schema-39 ledger). Lending runs deleted while 0039 was active stay deleted (their tombstones are
   immutable); nothing else is touched. Proven on disposable PostgreSQL by `certificate-0039.pg.test.ts`.
 - Never restore deleted runs, edit the audit, or run ad hoc DDL.
 

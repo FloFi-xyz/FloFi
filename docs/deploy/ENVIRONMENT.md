@@ -102,9 +102,10 @@ answers `*_NOT_ENABLED`.
 3. Before a rollback to a build without these flows: remove the two owner-execution opt-ins first (nothing new is signed or sent; the flows stay
    live, so the worker keeps observing), let every SUBMITTING / SUBMISSION_RESULT_UNKNOWN / PENDING lending run settle, and only then turn
    `GRYLOO_KAMINO_LENDING` / `GRYLOO_JUPITER_LEND` off (with a flow off the worker only postpones its observation) and roll back.
-4. After a roll-forward, an operator re-queues any DEAD `reconcile` work items of the `kamino-lending` / `jupiter-lend` flows with Admin
-   Support's "Resume transaction check" (`execution.resume-observation`: audited, read-only re-observation by signature, no transaction). A
-   build that does not know a flow dead-letters its items and marks the run as needing attention, so the sweep does not re-arm them by itself.
+4. Never leave unsettled lending runs while any component runs a build without these flows: a build that does not know a flow dead-letters
+   its `reconcile` items (`WORK_PAYLOAD_INVALID`, attention required), the sweep does not re-arm them, and Admin Support's "Resume transaction
+   check" refuses that stop reason (it is classed as needing an engineering fix). Steps 2 and 3 prevent it; if it happens anyway, the run is
+   recovered by the owner re-opening it in FloFi (its Observe / status read re-checks the signature read-only; nothing is ever resent).
 
 ## 4. RPC endpoints and provider keys (optional; all HTTPS, no credentials in the userinfo part)
 

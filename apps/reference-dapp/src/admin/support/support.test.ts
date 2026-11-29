@@ -184,6 +184,8 @@ describe('incident classification', () => {
     expect(sortIncidents([a, b]).map(i => i.id)).toEqual(['work:2', 'work:1']);
     expect(['crosschain-router-base-to-robinhood', 'base-aave', 'uniswap-liquidity', 'base-mainnet-transfer', 'jupiter-swap', 'pix-payment', 'workflow-run.advance']
       .map(featureOf)).toEqual(['bridge', 'lending', 'liquidity', 'transfer', 'swap', 'payment', 'workflow-run']);
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: both Solana lending flows are lending incidents (never "other").
+    expect(['kamino-lending', 'jupiter-lend'].map(featureOf)).toEqual(['lending', 'lending']);
   });
 });
 
