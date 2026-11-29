@@ -9,10 +9,16 @@ import { describe, expect, it } from 'vitest';
 import { parseLocalCommand } from '../domain/commands';
 import { initialEditor } from '../domain/editor';
 import { canonicalStrategy } from '../channels/core/strategy';
-import { composeWorkflow, dappReviewContext } from '../engine/strategy-engine';
+import { composeStrategy, composeWorkflow, dappReviewContext, semanticWorkflowHash } from '../engine/strategy-engine';
 import { executionPlan, policyGate, readHandoffPolicy } from '../mcp/execution';
 import { previewPlan, strategyFlow } from '../mcp/simulation';
-import { planNamespace } from './approvals';
+import { planNamespace, sharedRunsRead } from './approvals';
+import { executionStatusView, lendingRepayFacts } from './executions.ts';
+import { MCP_INSTRUCTIONS } from '../mcp/tools';
+import { PublicStrategyInputSchema } from '../engine/strategy-spec';
+import type { McpRuntime } from '../mcp/runtime';
+import type { CloudRun } from '../server/flow-runtime';
+import type { HandoffRecord } from './handoff-store.ts';
 import { workflowVisualModel } from './workflow-visual';
 import { workflowVisualText } from './workflow-visual-layout';
 import { composeWorkflowOrRefuse, validateStrategy, type EngineRuntime, type HandoffStore } from './index.ts';
@@ -111,5 +117,56 @@ describe('BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: one Solana lending strategy o
       .toEqual(['jupiter-lend', 'kamino']);
     const rows = (await listCapabilities(developer('production'), { network: 'solana', action: 'supply' })).data as unknown as { exampleStrategy: { protocol?: string } }[];
     expect(rows.map(row => row.exampleStrategy.protocol).sort()).toEqual(['jupiter-lend', 'kamino']);
+  });
+});
+
+describe('BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: MCP never promises a rate comparison and never claims "repaid in full" on its own', () => {
+  it('tells the host to ask which protocol, never to state or compare rates (no FloFi MCP tool serves them)', () => {
+    const texts = [MCP_INSTRUCTIONS, JSON.stringify(PublicStrategyInputSchema)];
+    for (const text of texts) {
+      expect(text).not.toMatch(/offer a read-only comparison|rate comparison may help/i);
+      expect(text).toMatch(/never (state, estimate or compare lending rates|state or compare rates) yourself/i);
+    }
+    expect(MCP_INSTRUCTIONS).toMatch(/ask which protocol they want/);
+  });
+
+  const OWNER = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', RUN_ID = 'kamino-' + 'c'.repeat(32);
+  const run = (flow: string, hasEvidence = true): CloudRun => ({ runId: RUN_ID, workflowId: 'w', flow, status: 'RECONCILED', provenance: 'MOCKED', ownerAccount: OWNER, errorCode: null,
+    needsObservation: false, attentionRequired: false, hasEvidence, createdAt: '2026-11-29T04:00:00.000Z', updatedAt: '2026-11-29T04:01:00.000Z', attempts: [] });
+  const runtimeWith = (publicExecution: unknown, current: CloudRun = run('kamino-lending')): McpRuntime => ({ kind: 'embedded', mode: async () => 'harness', info: async () => ({ executionEnabled: true }),
+    preview: async () => ({ ok: false, code: 'UNUSED' }), run: async () => ({ ok: true, value: current }),
+    journal: async () => ({ ok: true, value: { items: [], next: null } }),
+    evidence: async () => ({ ok: true, value: { bundleHash: '0x' + 'a'.repeat(64), environment: 'MOCKED', outcome: 'RECONCILED', content: { bundle: {}, publicExecution } } }) }) as unknown as McpRuntime;
+
+  it('states the reconciled repay outcome of a lending run, allowlisted (RESIDUAL_DEBT names the debt; NOT_CONFIRMED is never "in full")', async () => {
+    for (const [publicExecution, expected] of [
+      [{ operation: 'repay', repayOutcome: 'FULLY_REPAID', residualDebt: '0' }, { repayOutcome: 'FULLY_REPAID', residualDebt: '0' }],
+      [{ operation: 'repay', repayOutcome: 'RESIDUAL_DEBT', residualDebt: '1250' }, { repayOutcome: 'RESIDUAL_DEBT', residualDebt: '1250' }],
+      [{ operation: 'repay', repayOutcome: 'NOT_CONFIRMED', residualDebt: null }, { repayOutcome: 'NOT_CONFIRMED', residualDebt: null }],
+      [{ operation: 'supply', repayOutcome: null }, { repayOutcome: null, residualDebt: null }],
+      // Anything outside the allowlist is never passed through.
+      [{ operation: 'repay', repayOutcome: 'REPAID_IN_FULL', residualDebt: 'lots' }, { repayOutcome: null, residualDebt: null }],
+    ] as const) {
+      const runtime = runtimeWith(publicExecution), view = await executionStatusView(runtime, { run: run('kamino-lending'), owner: OWNER }, RUN_ID, 'OPERATOR_GRANTED_WALLET');
+      expect({ repayOutcome: view.repayOutcome, residualDebt: view.residualDebt }).toEqual(expected);
+      expect(lendingRepayFacts({ publicExecution })).toEqual(expected);
+    }
+    // Before its evidence exists a lending run states no outcome (null, never "repaid"); a run of another flow carries no repay fields at all.
+    const pending = await executionStatusView(runtimeWith({ repayOutcome: 'FULLY_REPAID' }), { run: run('jupiter-lend', false), owner: OWNER }, RUN_ID, 'OPERATOR_GRANTED_WALLET');
+    expect([pending.repayOutcome, pending.residualDebt]).toEqual([null, null]);
+    const other = await executionStatusView(runtimeWith({ repayOutcome: 'FULLY_REPAID' }), { run: run('jupiter-swap'), owner: OWNER }, RUN_ID, 'OPERATOR_GRANTED_WALLET');
+    expect('repayOutcome' in other).toBe(false);
+  });
+
+  it('a shared single-flow approval run of a lending flow carries the same allowlisted repay facts', async () => {
+    const current = run('kamino-lending'), workflow = composeStrategy(KAMINO_SUPPLY);
+    if (!workflow.ok) throw new Error(workflow.code);
+    const runtime = { ...runtimeWith({ operation: 'repay', repayOutcome: 'RESIDUAL_DEBT', residualDebt: '42' }, current),
+      runs: async () => ({ ok: true, value: [{ runId: RUN_ID, updatedAt: current.updatedAt }] }),
+      record: async () => ({ ok: true, value: { review: { workflow: workflow.workflow } } }) } as unknown as McpRuntime;
+    const h = { status: 'APPLIED', shareStatus: true, claimed: { namespace: 'solana', address: OWNER }, claimedAt: new Date('2026-11-29T03:59:00.000Z'),
+      plan: { kind: 'SINGLE_FLOW', flow: 'kamino-lending' }, runIds: [RUN_ID], workflowHash: semanticWorkflowHash(workflow.workflow), handoffId: 'h' } as unknown as HandoffRecord;
+    const read = await sharedRunsRead(h, runtime as never, { bindRuns: async () => undefined } as never);
+    expect(read?.runs.map(r => [r.executionId, r.repayOutcome, r.residualDebt])).toEqual([[RUN_ID, 'RESIDUAL_DEBT', '42']]);
   });
 });

@@ -3,10 +3,10 @@
 
 import { TokenAmountText, TokenUnitsText } from '../token-amount-text';
 import { displayTokenAmount } from '../../domain/token-amount-display';
-import { createContext, useContext, useEffect, useId, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type Ref } from 'react';
 import { positionsWalletKey, type DefiPosition, type PositionAsset, type PositionScan, type PositionScanNotice, type PositionWallet } from '../../domain/defi-positions';
 import { lendingPositionActions, lendingPositionChoice, lendingPositionKey, lendingPositionTargets, type LendingPositionAction, type LendingPositionAmount,
-  type LendingPositionValue, type LendingPositionView } from '../../domain/solana-lending-positions';
+  type LendingPositionTarget, type LendingPositionValue, type LendingPositionView } from '../../domain/solana-lending-positions';
 import type { SolanaLendingInput } from '../../domain/solana-lending-authoring';
 import { liquidityPositionChoiceValid, type LiquidityPositionChoice, type LiquidityPositionView } from '../../domain/liquidity-positions';
 import type { LiquidityPositionPoolInput } from '../../domain/commands';
@@ -233,7 +233,8 @@ function ScanNotice({ notice, scan }: { notice: PositionScanNotice; scan: Positi
 /** A percentage from basis points ("Unavailable" when it was not read). */
 function useLendingFormat() {
   const { t, language } = useLocale();
-  const percent = (value: number | null) => value === null ? t('Unavailable') : `${formatTokenAmount(String(value), 2, language)}%`;
+  // Sign kept: a Jupiter Lend vault's negative rate magnifier is a real negative rate.
+  const percent = (value: number | null) => value === null ? t('Unavailable') : `${value < 0 ? '−' : ''}${formatTokenAmount(String(Math.abs(value)), 2, language)}%`;
   const usd = (amount: string, up: boolean) => {
     const match = /^([0-9]+)\.([0-9]{6})$/.exec(amount);
     if (!match) return t('Unavailable');
@@ -248,9 +249,9 @@ function useLendingFormat() {
     : <TokenUnitsText units={units} decimals={entry.decimals} symbol={entry.symbol}/>;
   return { t, language, percent, value, amount };
 }
-const lendingIdentifierLabel = { OBLIGATION: 'Obligation', LENDING_MARKET: 'Lending market', VAULT: 'Vault', POSITION: 'Position', POSITION_NFT: 'Position NFT',
+export const lendingIdentifierLabel = { OBLIGATION: 'Obligation', LENDING_MARKET: 'Lending market', VAULT: 'Vault', POSITION: 'Position', POSITION_NFT: 'Position NFT',
   POSITION_MINT: 'Position NFT mint', SHARE_MINT: 'Share token (jlToken)', SHARE_ACCOUNT: 'Share account', SHARES: 'Shares', ELEVATION_GROUP: 'Elevation group' } as const;
-const lendingReadOnly = {
+export const lendingReadOnly = {
   ELEVATION_GROUP: 'Read-only: this obligation uses an elevation group (for example Multiply or a correlated-asset mode), which FloFi does not manage.',
   OBLIGATION_TYPE: 'Read-only: this is not a standard Kamino Lend obligation (for example Multiply or leverage), which FloFi does not manage.',
   RESERVE_NOT_SUPPORTED: 'Read-only: this obligation uses reserves outside FloFi’s registered SOL, USDC and USDT markets.',
@@ -258,7 +259,7 @@ const lendingReadOnly = {
   POSITION_UNIDENTIFIED: 'Read-only: this position’s address could not be identified.',
   NOT_MANAGEABLE: 'Read-only: FloFi cannot prepare actions for this position.',
 } as const;
-const lendingActionLabel = { SUPPLY: 'Add supply', BORROW: 'Borrow', REPAY: 'Repay', WITHDRAW: 'Withdraw', REPAY_ALL: 'Repay all', WITHDRAW_ALL: 'Withdraw all' } as const;
+export const lendingActionLabel = { SUPPLY: 'Add supply', BORROW: 'Borrow', REPAY: 'Repay', WITHDRAW: 'Withdraw', REPAY_ALL: 'Repay all', WITHDRAW_ALL: 'Withdraw all' } as const;
 
 /**
  * One Kamino Lend obligation, Jupiter Lend Borrow vault position or Earn deposit: its supplied and borrowed rows, then its facts with protocol-native
@@ -312,6 +313,8 @@ function LendingPositionFacts({ view, prepare }: { view: LendingPositionView; pr
       <div><dt>{t('Position read')}</dt><dd>{t('At slot {0}', String(view.slot))}</dd></div>
       <div><dt>{t('Rates read')}</dt><dd>{rates && view.ratesSlot !== null ? t('{0} (slot {1})', rates, String(view.ratesSlot)) : t('Unavailable')}</dd></div>
     </dl>
+    {/* BUILD §7: Kamino farm incentives are not read, so the rates above never include them (as the card's market facts say). */}
+    {kamino && <p className={styles.note}>{t('Protocol incentives are not included in these figures.')}</p>}
     {!earn && <p className={styles.note}>{t('Risk uses the protocol’s own measures and oracle prices at the read slot, not an Aave health factor. FloFi’s Review refuses a borrow or withdrawal that would leave debt above half of the protocol’s liquidation limit.')}</p>}
     {view.readOnly && <p className={styles.note}>{t(lendingReadOnly[view.readOnly])}</p>}
     {view.manageable && prepare && <LendingPositionActions view={view} prepare={prepare}/>}
@@ -323,9 +326,12 @@ function LendingPositionFacts({ view, prepare }: { view: LendingPositionView; pr
  * authorizes), Withdraw all what the position holds now. Nothing is simulated, signed or sent here.
  */
 function LendingPositionActions({ view, prepare }: { view: LendingPositionView; prepare: PrepareLendingPosition }) {
-  const { t, amount } = useLendingFormat();
+  const { t } = useLocale();
   const [open, setOpen] = useState<LendingPositionAction | null>(null), [market, setMarket] = useState(''), [typed, setTyped] = useState('');
   const [error, setError] = useState<'AMOUNT' | 'FAILED' | null>(null), [refusal, setRefusal] = useState<{ readonly code: string; readonly choice: SolanaLendingInput } | null>(null);
+  const formId = useId(), form = useRef<HTMLFormElement>(null);
+  // An opened action form takes the focus (its first field, else its submit button), so keyboard and screen-reader users land in it.
+  useEffect(() => { if (open) form.current?.querySelector<HTMLElement>('select, input, button')?.focus(); }, [open]);
   const actions = lendingPositionActions(view);
   if (!actions.length) return null;
   const targets = open ? lendingPositionTargets(view).filter(target => target.action === open) : [];
@@ -344,27 +350,49 @@ function LendingPositionActions({ view, prepare }: { view: LendingPositionView; 
   };
   return <>
     <div className={styles.actions} role="group" aria-label={t('Position actions')}>
-      {actions.map(action => <button key={action} type="button" className="ux-button ux-button-small" aria-expanded={open === action} onClick={() => choose(action)}>
-        {t(lendingActionLabel[action])}</button>)}
+      {actions.map(action => <button key={action} type="button" className="ux-button ux-button-small" aria-expanded={open === action}
+        aria-controls={open === action && target ? formId : undefined} onClick={() => choose(action)}>{t(lendingActionLabel[action])}</button>)}
     </div>
-    {open && target && <form className={styles.actions} aria-label={t(lendingActionLabel[open])} onSubmit={event => { event.preventDefault(); submit(); }}>
-      {targets.length > 1 ? <label>{t('Market')}
-        <select value={target.marketId} onChange={event => { setMarket(event.target.value); setError(null); }}>
-          {targets.map(entry => <option key={entry.marketId} value={entry.marketId}>{entry.label}</option>)}
-        </select>
-      </label> : <span>{target.label}</span>}
-      {target.current !== null && <small>{t(target.operation === 'repay' || target.operation === 'borrow' ? 'Owed now' : 'Held now')} · {amount(target, target.current)}</small>}
-      {target.mode === 'EXACT' ? <label>{t('Amount ({0})', target.symbol)}
-        <input inputMode="decimal" autoComplete="off" value={typed} onChange={event => { setTyped(event.target.value); setError(null); }}/>
-      </label> : <small>{t(open === 'REPAY_ALL' ? 'Repays the whole debt. Spends at most {0} {1}, the maximum you authorize; the protocol takes only what is owed when it lands.'
-        : 'Withdraws everything this position holds: about {0} {1} expected.', target.amount ?? '', target.symbol)}</small>}
-      <button type="submit" className="ux-button ux-button-small">{t('Prepare in the Editor')}</button>
-    </form>}
-    {error && <p role="alert">{error === 'AMOUNT' ? t('Enter a valid amount greater than 0.')
-      : t('This position could not be prepared. Nothing was simulated or sent. Refresh the positions and try again.')}</p>}
+    {open && target && <LendingActionForm ref={form} id={formId} action={open} targets={targets} target={target} typed={typed} error={error}
+      onMarket={value => { setMarket(value); setError(null); }} onTyped={value => { setTyped(value); setError(null); }} onSubmit={submit}/>}
+    {error === 'FAILED' && <p role="alert">{t('This position could not be prepared. Nothing was simulated or sent. Refresh the positions and try again.')}</p>}
     <p className={styles.note}>{t('These actions prepare the workflow only. You review it and confirm in your wallet; nothing is executed here.')}</p>
     {refusal && <PreparationRefusal code={refusal.code} startNew={() => run(refusal.choice, true)}/>}
   </>;
+}
+
+/**
+ * The exact amount a FULL action authors (Repay all: the ceiling the owner authorizes; Withdraw all: what the position holds), in the reader's separators
+ * with every recorded digit ("2.125" reads "2,125" in Portuguese, never "2.125"): never rounded, since it is the amount the owner authorizes.
+ */
+export function lendingTargetAmountText(target: Pick<LendingPositionTarget, 'amount'>, language: 'EN' | 'PT'): string {
+  return target.amount === null ? '—' : displayTokenAmount(target.amount, { language })?.exactText ?? '—';
+}
+/**
+ * One open position action: its market (a choice when several), what the position owes or holds there now, the amount (typed; or for Repay all /
+ * Withdraw all the exact amount it authors) and Prepare. An invalid amount marks its field and is described by the message beside it.
+ */
+export function LendingActionForm({ ref, id, action, targets, target, typed, error, onMarket, onTyped, onSubmit }: { ref?: Ref<HTMLFormElement> | undefined; id: string;
+  action: LendingPositionAction; targets: readonly LendingPositionTarget[]; target: LendingPositionTarget; typed: string; error: 'AMOUNT' | 'FAILED' | null;
+  onMarket(market: string): void; onTyped(amount: string): void; onSubmit(): void }) {
+  const { t, language, amount } = useLendingFormat();
+  const errorId = `${id}-error`, invalid = error === 'AMOUNT';
+  const exact = lendingTargetAmountText(target, language === 'PT' ? 'PT' : 'EN');
+  return <form ref={ref} id={id} className={styles.actions} aria-label={t(lendingActionLabel[action])} onSubmit={event => { event.preventDefault(); onSubmit(); }}>
+    {targets.length > 1 ? <label>{t('Market')}
+      <select value={target.marketId} onChange={event => onMarket(event.target.value)}>
+        {targets.map(entry => <option key={entry.marketId} value={entry.marketId}>{entry.label}</option>)}
+      </select>
+    </label> : <span>{target.label}</span>}
+    {target.current !== null && <small>{t(target.operation === 'repay' || target.operation === 'borrow' ? 'Owed now' : 'Held now')} · {amount(target, target.current)}</small>}
+    {target.mode === 'EXACT' ? <label>{t('Amount ({0})', target.symbol)}
+      <input inputMode="decimal" autoComplete="off" value={typed} onChange={event => onTyped(event.target.value)}
+        {...invalid ? { 'aria-invalid': true, 'aria-describedby': errorId } : {}}/>
+    </label> : <small>{t(action === 'REPAY_ALL' ? 'Repays the whole debt. Spends at most {0} {1}, the maximum you authorize; the protocol takes only what is owed when it lands.'
+      : 'Withdraws everything this position holds: about {0} {1} expected.', exact, target.symbol)}</small>}
+    <button type="submit" className="ux-button ux-button-small">{t('Prepare in the Editor')}</button>
+    {invalid && <p id={errorId} role="alert">{t('Enter a valid amount greater than 0.')}</p>}
+  </form>;
 }
 
 /** The Dashboard's three position actions; each is offered only when the verified view lists its operation. */

@@ -18,9 +18,9 @@ import { createSolanaLendingWorkflowNode, type SolanaLendingInput } from '../dom
 import { createSolanaLendingService, type SolanaLendingRecord } from '../server/solana-lending-service';
 import { solanaLendingReviewView } from '../domain/solana-lending-review';
 
-const f = vi.hoisted(() => ({ store: null as unknown, workflow: null as unknown }));
+const f = vi.hoisted(() => ({ store: null as unknown, workflow: null as unknown, runtime: null as unknown }));
 vi.mock('../i18n/locale', () => ({ useLocale: () => ({ language: 'EN', t: (text: string, ...params: unknown[]) => text.replace(/\{(\d+)\}/g, (_, i: string) => String(params[Number(i)])) }) }));
-vi.mock('../state/workflow-store', () => ({ useWorkflow: () => ({ state: { workflow: f.workflow } }) }));
+vi.mock('../state/workflow-store', () => ({ useWorkflow: () => ({ state: { workflow: f.workflow }, runtimeWorkflow: f.runtime ?? f.workflow }) }));
 vi.mock('../state/solana-lending-store', async original => ({ ...await original<typeof import('../state/solana-lending-store')>(), useSolanaLending: () => f.store }));
 const { SolanaLendingPanel } = await import('./solana-lending-panel');
 
@@ -30,8 +30,8 @@ const workflowOf = (input: SolanaLendingInput): SemanticWorkflow =>
 const idle = { owner: null, protocol: null, network: 'Solana', walletChain: 'solana:mainnet', busy: false, error: null as string | null, retired: false, recovered: false,
   executionEnabled: true, signing: false, submitAttempted: false, requiredCeiling: null as { code: string; units: string; decimals: number; symbol: string } | null,
   connect: vi.fn(), simulate: vi.fn(), review: vi.fn(), execute: vi.fn(), observe: vi.fn() };
-const html = (record: SolanaLendingRecord, view: 'simulate' | 'execute' = 'execute', over: Partial<typeof idle> = {}) => {
-  f.workflow = record.review.workflow; f.store = { ...idle, owner: record.review.owner, protocol: record.protocol, record, ...over };
+const html = (record: SolanaLendingRecord, view: 'simulate' | 'execute' = 'execute', over: Partial<typeof idle> = {}, runtime: SemanticWorkflow | null = null) => {
+  f.workflow = record.review.workflow; f.runtime = runtime; f.store = { ...idle, owner: record.review.owner, protocol: record.protocol, record, ...over };
   return renderToStaticMarkup(<SolanaLendingPanel view={view}/>);
 };
 let kaminoSupply: SolanaLendingRecord, earnSupply: SolanaLendingRecord, vaultSupply: SolanaLendingRecord;
@@ -168,6 +168,52 @@ describe('Solana lending panel: Execute and the result', () => {
       requiredCeiling: { code: 'JUPITER_LEND_REPAY_CEILING_INSUFFICIENT', units: '20123457', decimals: 6, symbol: 'USDC' } });
     expect(named).toContain('Raise the maximum to repay to at least 20.1235 USDC, then simulate again.');
     expect(html(repay, 'execute', { error: 'JUPITER_LEND_REPAY_CEILING_INSUFFICIENT' })).toContain('Raise the maximum to repay, then simulate again.');
+  });
+
+  // UX-M1 (final review): a semantic edit after Review withdraws only a Review nothing was sent for; a submitted, pending or settled run keeps its
+  // Review, observation and outcome (an earlier step of a sequence keeps its own result).
+  const attempted = (record: SolanaLendingRecord, state: string): SolanaLendingRecord => ({ ...record, authorization: record.review.commitment,
+    attempt: { state, preparedAtBlockHeight: 1, messageHash: record.review.messageHash, signature: state === 'PREPARED' ? null : '5'.repeat(88),
+      transaction: state === 'PREPARED' ? null : 'AA==', reconciled: false } as SolanaLendingRecord['attempt'] });
+  const ALERT = 'The workflow changed. Prior authorization is invalid. Simulate the current lending step again.';
+  it('retired without an attempt (or with a PREPARED one): the Review is withdrawn and the owner is told to simulate again', () => {
+    const plain = html(kaminoSupply, 'execute', { retired: true });
+    expect(plain).toContain(ALERT); expect(plain).not.toContain('aria-label="Lending review"'); expect(plain).not.toContain('Accept Supply review');
+    const prepared = html(attempted(kaminoSupply, 'PREPARED'), 'execute', { retired: true });
+    expect(prepared).toContain(ALERT); expect(prepared).toContain('Supply: prepared'); expect(prepared).not.toContain('>Execute<');
+  });
+  it('retired with a submitted attempt (PENDING, SUBMISSION_RESULT_UNKNOWN) keeps its Review and its observation, never the "simulate again" alert', () => {
+    for (const state of ['PENDING', 'SUBMISSION_RESULT_UNKNOWN', 'SUBMITTING']) {
+      const shown = html(attempted(kaminoSupply, state), 'execute', { retired: true });
+      expect(shown, state).not.toContain(ALERT);
+      expect(shown, state).toContain('aria-label="Lending review"'); expect(shown, state).toContain('Spends at most');
+      expect(shown, state).toContain('Observe existing transaction'); expect(shown, state).not.toContain('>Execute<');
+    }
+    expect(html(attempted(kaminoSupply, 'SUBMISSION_RESULT_UNKNOWN'), 'execute', { retired: true })).toContain('Supply: submission result unknown');
+  });
+  it('retired after it reconciled (step 1 of Supply → Borrow): the Review and the reconciled result stay, no alert; the header names the runtime step', () => {
+    const reconciled = settled(kaminoSupply, { assetMoved: '10000000' });
+    const borrowStep = workflowOf({ protocol: 'kamino-lend', action: 'borrow', marketId: 'kamino-main-usdc', amount: '4' });
+    const shown = html(reconciled, 'execute', { retired: true }, borrowStep);
+    expect(shown).not.toContain(ALERT);
+    expect(shown).toContain('aria-label="Lending review"'); expect(shown).toContain('Independently reconciled'); expect(shown).toContain('Your wallet spent 10 USDC');
+    expect(shown).toContain('<p>Borrow 4 USDC · Kamino Lend · Kamino Main Market · USDC</p>');
+  });
+  it('the header honours FULL: "Repay all, at most" with the ceiling, "Withdraw all, expected" with the expected amount', () => {
+    const repayAll = workflowOf({ protocol: 'kamino-lend', action: 'repay', marketId: 'kamino-main-usdc', amount: '20.02', mode: 'FULL' });
+    expect(html(kaminoSupply, 'simulate', {}, repayAll)).toContain('<p>Repay all, at most 20.02 USDC · Kamino Lend · Kamino Main Market · USDC</p>');
+    const withdrawAll = workflowOf({ protocol: 'kamino-lend', action: 'withdraw', marketId: 'kamino-main-usdc', amount: '10', mode: 'FULL' });
+    expect(html(kaminoSupply, 'simulate', {}, withdrawAll)).toContain('<p>Withdraw all, expected 10 USDC · Kamino Lend · Kamino Main Market · USDC</p>');
+  });
+  it('a reconciled result whose position effect is not isolated says only the transaction and the balances it moved are proven', () => {
+    const note = 'The position changed after the transaction landed (interest or another operation), so only the transaction and the balances it moved are proven.';
+    expect(html(settled(kaminoSupply, { assetMoved: '10000000', positionEffect: 'NOT_ISOLATED' }))).toContain(note);
+    expect(html(settled(kaminoSupply, { assetMoved: '10000000', positionEffect: 'VERIFIED' }))).not.toContain(note);
+  });
+  it('every definition list groups each term with its value (one div per pair)', () => {
+    const shown = html(settled(kaminoSupply, { assetMoved: '10000000' }));
+    for (const list of shown.match(/<dl[^>]*>.*?<\/dl>/g) ?? []) expect(list, list).not.toMatch(/<dl[^>]*><dt>|<\/dd><dt>/);
+    expect(html(kaminoSupply, 'simulate')).toMatch(/<div><dt>Review validity<\/dt><dd>Valid for 59s<\/dd><\/div>/);
   });
 
   it('the evidence text is honest: MOCKED is never a public execution; a borrow names what the wallet received', () => {

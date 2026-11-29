@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createBaseSepoliaReviewContext, type ReviewContext } from '@defi-workflow-engine/reference-linter';
+import { SOLANA_LENDING_DEFAULT_POSITION } from '@defi-workflow-engine/workflow-contracts';
 import type { Command } from './commands';
+import type { CryptoActionInput } from './crypto-action-picker';
 import type { Workflow } from './initial-workflow';
 import { parseHumanAmount } from './swap-authoring';
 import { workflowSteps, type WorkflowStep } from './workflow-steps';
@@ -12,12 +14,19 @@ import { workflowSteps, type WorkflowStep } from './workflow-steps';
  * every IR change, and nothing changes until the user applies the resulting proposal.
  */
 export type EditRefusal = 'UNKNOWN_STEP' | 'STEP_NOT_EDITABLE' | 'STEP_KIND_MISMATCH' | 'SWAP_TOKENS_OR_NETWORK_FIXED' | 'ONE_CHANGE_AT_A_TIME' | 'NO_CHANGE'
-  | 'FIRST_STEP_PROTECTED' | 'LAST_STEP_PROTECTED' | 'COMPOSITION_STEP_PROTECTED' | 'STEP_HAS_DEPENDANTS' | 'STEP_LOCKED';
+  | 'FIRST_STEP_PROTECTED' | 'LAST_STEP_PROTECTED' | 'COMPOSITION_STEP_PROTECTED' | 'STEP_HAS_DEPENDANTS' | 'STEP_LOCKED'
+  /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: an edit of a Kamino Lend / Jupiter Lend step that would move it to another protocol or market unasked. */
+  | 'LENDING_TARGET_FIXED';
+/**
+ * What the authoring explicitly named (the request's own words, never a default filled in by a planner). Only a named protocol or market may move a
+ * Solana lending step there; everything else keeps the step's own protocol and market.
+ */
+export type EditNamed = { readonly protocol?: boolean; readonly market?: boolean };
 export type EditPlan = { readonly ok: true; readonly command: Command } | { readonly ok: false; readonly code: EditRefusal };
 const refuse = (code: EditRefusal): EditPlan => ({ ok: false, code });
 
 /** The edit command (or AUTHOR_LENDING re-authoring) that applies `authoring`'s validated input to step `nodeId`. */
-export function editCommandFor(workflow: Workflow, context: ReviewContext, nodeId: string, authoring: Command): EditPlan {
+export function editCommandFor(workflow: Workflow, context: ReviewContext, nodeId: string, authoring: Command, named: EditNamed = {}): EditPlan {
   const step = workflowSteps(workflow, context).find(item => item.nodeId === nodeId);
   if (!step) return refuse('UNKNOWN_STEP');
   const base = { source: authoring.source, baseRevision: authoring.baseRevision };
@@ -46,10 +55,29 @@ export function editCommandFor(workflow: Workflow, context: ReviewContext, nodeI
     case 'TRANSFER': return authoring.type === 'ADD_RH_TRANSFER' ? { ok: true, command: { ...base, type: 'SET_RH_TRANSFER', nodeId, input: authoring.input } }
       : refuse('STEP_KIND_MISMATCH');
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend step takes the Canvas card's own edit, for the same operation only.
-    case 'SOLANA_LENDING': return authoring.type === 'ADD_CRYPTO_ACTION' && authoring.input.selection.action === detail.input.action && authoring.input.selection.protocol !== undefined
-      ? { ok: true, command: { ...base, type: 'SET_CRYPTO_ACTION', nodeId, input: authoring.input } } : refuse('STEP_KIND_MISMATCH');
+    case 'SOLANA_LENDING': return solanaLendingEdit(nodeId, detail, authoring, base, named);
     default: return refuse('STEP_NOT_EDITABLE');
   }
+}
+
+/**
+ * A Kamino Lend / Jupiter Lend step edited through the card's own command, for the same operation. It stays in its protocol and market unless the
+ * authoring explicitly names another one (`LENDING_TARGET_FIXED` otherwise: a planner's default never re-points a Repay or Withdraw elsewhere), and
+ * what the edit does not mention is the step's own: a FULL repay / withdraw stays FULL, and an explicit position stays bound while the market is the
+ * same (a position belongs to its own market, so a step moved to another market starts from the owner's DEFAULT position unless one is named).
+ */
+function solanaLendingEdit(nodeId: string, detail: Extract<WorkflowStep['detail'], { type: 'SOLANA_LENDING' }>, authoring: Command,
+  base: Pick<Command, 'source' | 'baseRevision'>, named: EditNamed): EditPlan {
+  if (authoring.type !== 'ADD_CRYPTO_ACTION' || authoring.input.selection.action !== detail.input.action || authoring.input.selection.protocol === undefined)
+    return refuse('STEP_KIND_MISMATCH');
+  const input = authoring.input, current = detail.input;
+  const protocolChanged = input.selection.protocol !== current.protocol, marketChanged = input.selection.market !== current.marketId;
+  if (protocolChanged && !named.protocol || marketChanged && !named.market) return refuse('LENDING_TARGET_FIXED');
+  const kept: CryptoActionInput = { ...input };
+  if (kept.amountMode === undefined && current.mode === 'FULL') kept.amountMode = 'FULL';
+  if (kept.position === undefined && !protocolChanged && !marketChanged && current.position !== undefined && current.position !== SOLANA_LENDING_DEFAULT_POSITION)
+    kept.position = current.position;
+  return { ok: true, command: { ...base, type: 'SET_CRYPTO_ACTION', nodeId, input: kept } };
 }
 
 /** A Base or Base Sepolia swap node can change its amount or its slippage, one per proposal; never its tokens or network. */

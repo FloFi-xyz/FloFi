@@ -242,9 +242,14 @@ export type SolanaLendingCardRead = { readonly markets: readonly SolanaLendingMa
 export type SolanaLendingCardCatalog = { readonly kind: LendingKind; readonly protocol: SolanaLendingProtocolId; readonly entries: readonly SolanaCardMarketEntry[];
   readonly state: 'LIVE' | 'LOADING' | 'UNAVAILABLE'; readonly provenance: SolanaLendingMarketView['provenance'] | null };
 
-/** e^APR − 1 in basis points, rounded down: the same derivation as the compiler's `solanaLendingApyBps` (a test binds the two). */
+/**
+ * e^APR − 1 in basis points, rounded toward zero, sign kept (a Jupiter Lend vault's negative rate magnifier is a real negative rate): the same
+ * derivation as the compiler's `solanaLendingApyBps` (a test binds the two).
+ */
 export function solanaLendingCardApyBps(aprBps: number | null): number | null {
-  return aprBps === null || !Number.isFinite(aprBps) || aprBps < 0 ? null : Math.floor(Math.expm1(aprBps / 10_000) * 10_000 + 1e-9);
+  if (aprBps === null || !Number.isFinite(aprBps)) return null;
+  const apy = Math.expm1(aprBps / 10_000) * 10_000;
+  return apy >= 0 ? Math.floor(apy + 1e-9) : 0 - Math.floor(-apy + 1e-9);
 }
 const bps = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 /** A rate read on chain, sign kept (an unread or non-numeric value is null). */

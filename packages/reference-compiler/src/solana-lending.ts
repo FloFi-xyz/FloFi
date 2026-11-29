@@ -14,7 +14,7 @@ import { isSolanaLendingNode, readSolanaLendingNode, SOLANA_LENDING_DEFAULT_POSI
   type SemanticWorkflow, type SimulationBundle, type SolanaLendingFields, type StrategyManifest } from '@defi-workflow-engine/workflow-contracts';
 import { associatedTokenAddress, compileMessageV0, fromBase64, serializeMessageV0, sha256Hex, solanaAddress, toBase64, u64Bytes, type LookupTables,
   type SolanaInstruction } from './solana.js';
-import { solanaSwapArtifactHash, solanaSwapHash, verifySignedSolanaSwap, type SignedSolanaTransaction, type SolanaRpc } from './solana-swap.js';
+import { solanaSwapArtifactHash, solanaSwapHash, verifySignedSolanaSwap, verifySolanaCluster, type SignedSolanaTransaction, type SolanaRpc } from './solana-swap.js';
 import { unsignedTransactionBytes } from './kora.js';
 
 export const SOLANA_LENDING_CODE = 'SOLANA_LENDING';
@@ -22,6 +22,15 @@ const fail = (code: string, cause?: unknown): never => { throw new Error(`${SOLA
 /** Bytes kept free for a wallet's appended Lighthouse assertions (Phantom appends about 93–96; the batch compiler reserves 96). */
 export const SOLANA_LENDING_WALLET_HEADROOM_BYTES = 96;
 const PACKET = 1232;
+
+/**
+ * The cluster check every lending adapter read starts with. Only a genesis hash that differs is another cluster (`<prefix>_WRONG_CLUSTER`); an RPC
+ * that could not answer (rate limited, refused, timed out, unreachable) is unavailability (`<prefix>_RPC_UNAVAILABLE`). Both fail closed.
+ */
+export async function verifySolanaLendingCluster(rpc: SolanaRpc, genesisHash: string, prefix: string): Promise<void> {
+  try { await verifySolanaCluster(rpc, genesisHash); }
+  catch (cause) { throw new Error(`${prefix}_${cause instanceof Error && cause.message === 'SOLANA_WRONG_CLUSTER' ? 'WRONG_CLUSTER' : 'RPC_UNAVAILABLE'}`, { cause }); }
+}
 
 export type SolanaLendingIntent = { readonly nodeId: string; readonly profile: SolanaLendingProfile; readonly market: SolanaLendingMarket;
   readonly fields: SolanaLendingFields; readonly asset: SolanaLendingAsset; readonly owner: string; readonly amount: bigint;

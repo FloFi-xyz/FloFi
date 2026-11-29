@@ -31,9 +31,9 @@ import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts'
 import { associatedTokenAddress, base58Encode, decodeLookupTable, findProgramAddress, publicKeyBytes, readU16, readU64, sha256Hex, solanaAddress, toBase64, u64Bytes,
   type LookupTables, type SolanaAccountMeta, type SolanaInstruction } from './solana.js';
 import { assertMessageRoundTrip, decodeRpcAccount, rpcContextValue, setComputeUnitLimit, setComputeUnitPrice, simulateSolanaMessage, solanaRecord,
-  verifySolanaCluster, type RawSolanaAccount, type SolanaRpc } from './solana-swap.js';
+  type RawSolanaAccount, type SolanaRpc } from './solana-swap.js';
 import { buildSolanaLendingArtifacts, closeWrappedSolInstruction, compileSolanaLendingMessage, createAtaIdempotent, finishSolanaLendingReview, lendingTokenDelta,
-  ownerTokenAccount, ratioBps, fixedToDecimal, solanaLendingIntent, wrapSolInstructions, SOLANA_LENDING_PROGRAM_VERSION, type KaminoObligationView,
+  ownerTokenAccount, ratioBps, fixedToDecimal, solanaLendingIntent, verifySolanaLendingCluster, wrapSolInstructions, SOLANA_LENDING_PROGRAM_VERSION, type KaminoObligationView,
   type SolanaLendingMarketView, type SolanaLendingReview, type SolanaLendingRiskCheck, type SolanaLendingSetupAccount, type SolanaLendingTokenDelta } from './solana-lending.js';
 import { unsignedTransactionBytes } from './kora.js';
 
@@ -440,16 +440,28 @@ export function kaminoObligationManageable(input: DecodedKaminoObligation | Kami
 
 // ---------------------------------------------------------------------------------------------------------------- chain reads
 type Read = { slot: number; accounts: RawSolanaAccount[] };
+/** `getMultipleAccounts` takes at most 100 keys per request (the RPC refuses more). */
+const ACCOUNTS_PER_REQUEST = 100;
+/**
+ * The accounts of `keys`, in order. Up to 100 keys are one request at one slot (every read FloFi makes of the Main Market and an obligation's
+ * reserves fits); a longer list (discovery of many obligations) is read in batches of 100, each at or after the first batch's slot, and `slot` is
+ * the newest batch's slot.
+ */
 async function readAccounts(rpc: SolanaRpc, keys: readonly string[], minContextSlot?: number): Promise<Read> {
-  const config = { encoding: 'base64', commitment: 'confirmed', ...minContextSlot === undefined ? {} : { minContextSlot } };
-  let result: Record<string, unknown>;
-  try { result = solanaRecord(await rpc('getMultipleAccounts', [keys, config]), 'SOLANA_RPC_INVALID'); } catch (cause) { return fail('RPC_UNAVAILABLE', cause); }
-  const context = result.context && typeof result.context === 'object' ? result.context as Record<string, unknown> : {};
-  if (!Array.isArray(result.value) || result.value.length !== keys.length || !Number.isSafeInteger(context.slot)) fail('RPC_INVALID');
-  let accounts: RawSolanaAccount[];
-  try { accounts = (result.value as unknown[]).map(decodeRpcAccount); } catch (cause) { return fail('RPC_INVALID', cause); }
-  if (minContextSlot !== undefined && (context.slot as number) < minContextSlot) fail('RPC_INVALID');
-  return { slot: context.slot as number, accounts };
+  let slot = -1, floor = minContextSlot;
+  const accounts: RawSolanaAccount[] = [];
+  for (let i = 0; i < keys.length || i === 0; i += ACCOUNTS_PER_REQUEST) {
+    const batch = keys.slice(i, i + ACCOUNTS_PER_REQUEST);
+    const config = { encoding: 'base64', commitment: 'confirmed', ...floor === undefined ? {} : { minContextSlot: floor } };
+    let result: Record<string, unknown>;
+    try { result = solanaRecord(await rpc('getMultipleAccounts', [batch, config]), 'SOLANA_RPC_INVALID'); } catch (cause) { return fail('RPC_UNAVAILABLE', cause); }
+    const context = result.context && typeof result.context === 'object' ? result.context as Record<string, unknown> : {};
+    if (!Array.isArray(result.value) || result.value.length !== batch.length || !Number.isSafeInteger(context.slot)) fail('RPC_INVALID');
+    try { accounts.push(...(result.value as unknown[]).map(decodeRpcAccount)); } catch (cause) { return fail('RPC_INVALID', cause); }
+    if (floor !== undefined && (context.slot as number) < floor) fail('RPC_INVALID');
+    slot = Math.max(slot, context.slot as number); floor = Math.max(floor ?? 0, context.slot as number);
+  }
+  return { slot, accounts };
 }
 /**
  * A System-owned, data-less account where FloFi expects a program account: anyone can send rent-exempt lamports to a derivable address. It is not yet
@@ -483,7 +495,7 @@ const kaminoProfile = (profile: SolanaLendingProfile) => profile.protocol === 'k
 export async function readKaminoMarkets(rpc: SolanaRpc, profile: SolanaLendingProfile = KAMINO_LEND_MAINNET, now = Date.now(),
   options: { readonly provenance?: 'PUBLIC_READ_ONLY' | 'MOCKED' } = {}): Promise<SolanaLendingMarketView[]> {
   kaminoProfile(profile);
-  await verifySolanaCluster(rpc, profile.genesisHash).catch((cause: unknown) => fail('WRONG_CLUSTER', cause));
+  await verifySolanaLendingCluster(rpc, profile.genesisHash, X);
   const pins = profile.markets.filter((m): m is KaminoReserveMarket => m.product === 'KAMINO_RESERVE');
   const read = await readAccounts(rpc, [KAMINO_MAIN_MARKET.address, ...pins.map(m => m.reserve)]);
   let market: DecodedKaminoLendingMarket;
@@ -577,7 +589,7 @@ export async function discoverKaminoPositions(rpc: SolanaRpc, profile: SolanaLen
   kaminoProfile(profile);
   let owner: string;
   try { owner = solanaAddress(ownerInput); } catch { return fail('OWNER_INVALID'); }
-  await verifySolanaCluster(rpc, profile.genesisHash).catch((cause: unknown) => fail('WRONG_CLUSTER', cause));
+  await verifySolanaLendingCluster(rpc, profile.genesisHash, X);
   const market = KAMINO_MAIN_MARKET.address, skip = (obligation: string, reason: string) => { options.skipped?.push({ obligation, reason }); };
   let found = await listKaminoObligations(rpc, owner, market);
   if (found === null) {
@@ -677,7 +689,7 @@ export async function simulateKaminoLending(workflow: SemanticWorkflow, ownerInp
   if (profile.protocol !== 'kamino-lend' || intent.market.product !== 'KAMINO_RESERVE') fail('PROTOCOL_MISMATCH');
   const pin = intent.market as KaminoReserveMarket, marketAddress = pin.lendingMarket, reserveAddress = pin.reserve;
   if (marketAddress !== KAMINO_MAIN_MARKET.address || kaminoMarketAuthority(marketAddress) !== KAMINO_MAIN_MARKET.authority) fail('MARKET_MISMATCH');
-  await verifySolanaCluster(rpc, profile.genesisHash).catch((cause: unknown) => fail('WRONG_CLUSTER', cause));
+  await verifySolanaLendingCluster(rpc, profile.genesisHash, X);
   const metadataAddress = kaminoUserMetadataAddress(owner), ownerAta = ownerTokenAccount(owner, asset), farmKind = op === 'supply' || op === 'withdraw' ? 'COLLATERAL' : 'DEBT';
   // DEFAULT is the owner's single vanilla Main Market obligation: the vanilla ids 0..3 plus every other tag-0 obligation getProgramAccounts lists. Binding
   // DEFAULT needs that complete list: when the call fails for any reason, Simulate fails closed (an explicit position address still works); only the

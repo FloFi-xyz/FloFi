@@ -26,10 +26,10 @@ import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts'
 import { associatedTokenAddress, base58Encode, compileMessageV0, decodeLookupTable, findProgramAddress, fromBase64, publicKeyBytes, serializeMessageV0,
   sha256Hex, solanaAddress, toBase64, u32Bytes, u64Bytes, type LookupTables, type SolanaInstruction } from './solana.js';
 import { assertMessageRoundTrip, decodeRpcAccount, rpcContextValue, setComputeUnitLimit, setComputeUnitPrice, simulateSolanaMessage, solanaRecord,
-  solanaSwapHash, verifySolanaCluster, type RawSolanaAccount, type SolanaRpc } from './solana-swap.js';
+  solanaSwapHash, type RawSolanaAccount, type SolanaRpc } from './solana-swap.js';
 import { unsignedTransactionBytes } from './kora.js';
 import { buildSolanaLendingArtifacts, closeWrappedSolInstruction, compileSolanaLendingMessage, createAtaIdempotent, finishSolanaLendingReview, ratioBps,
-  solanaLendingIntent, tokenProgramOf, wrapSolInstructions, type JupiterEarnPositionView, type JupiterVaultPositionView, type SolanaLendingIntent,
+  solanaLendingIntent, tokenProgramOf, verifySolanaLendingCluster, wrapSolInstructions, type JupiterEarnPositionView, type JupiterVaultPositionView, type SolanaLendingIntent,
   type SolanaLendingMarketView, type SolanaLendingPorts, type SolanaLendingReview, type SolanaLendingRiskCheck, type SolanaLendingSetupAccount,
   type SolanaLendingTokenDelta } from './solana-lending.js';
 
@@ -537,14 +537,23 @@ export async function readJupiterLendOraclePrice(rpc: SolanaRpc, oracleAddress: 
 }
 
 // ---------------------------------------------------------------------------------------------------------------- RPC reads
+/**
+ * One RPC request. A transport that could not answer (refused, rate limited, timed out, a method the transport denies) is unavailability:
+ * `JUPITER_LEND_RPC_UNAVAILABLE`, or the caller's own closed code. The answer's shape is checked by the caller (`JUPITER_LEND_RPC_INVALID`).
+ */
+async function request(rpc: SolanaRpc, method: string, params: readonly unknown[], unavailable = 'RPC_UNAVAILABLE'): Promise<unknown> {
+  try { return await rpc(method, params); } catch (cause) { return fail(unavailable, cause); }
+}
+/** The same transport with every rejection classified as `request` does (for the shared helpers that call the RPC themselves). */
+const answering = (rpc: SolanaRpc): SolanaRpc => (method, params) => request(rpc, method, params);
 async function readAccounts(rpc: SolanaRpc, keys: readonly string[], minContextSlot?: number): Promise<{ slot: number; accounts: Map<string, RawSolanaAccount> }> {
   const unique = [...new Set(keys)], out = new Map<string, RawSolanaAccount>();
   let slot = 0;
   for (let i = 0; i < unique.length; i += 100) {
     const batch = unique.slice(i, i + 100);
+    const answer = await request(rpc, 'getMultipleAccounts', [batch, { encoding: 'base64', commitment: 'confirmed', ...minContextSlot === undefined ? {} : { minContextSlot } }]);
     let result: Record<string, unknown>;
-    try { result = solanaRecord(await rpc('getMultipleAccounts', [batch, { encoding: 'base64', commitment: 'confirmed', ...minContextSlot === undefined ? {} : { minContextSlot } }]), 'X'); }
-    catch (cause) { return fail('RPC_INVALID', cause); }
+    try { result = solanaRecord(answer, 'X'); } catch (cause) { return fail('RPC_INVALID', cause); }
     const context = result.context && typeof result.context === 'object' ? result.context as Record<string, unknown> : null;
     if (!context || !Number.isSafeInteger(context.slot) || !Array.isArray(result.value) || result.value.length !== batch.length) fail('RPC_INVALID');
     if (minContextSlot !== undefined && (context!.slot as number) < minContextSlot) fail('RPC_STALE');
@@ -555,18 +564,22 @@ async function readAccounts(rpc: SolanaRpc, keys: readonly string[], minContextS
 }
 async function latestBlockhash(rpc: SolanaRpc): Promise<{ blockhash: string; lastValidBlockHeight: number }> {
   let latest: Record<string, unknown>;
-  try { latest = rpcContextValue(await rpc('getLatestBlockhash', [{ commitment: 'confirmed' }])); } catch (cause) { return fail('RPC_INVALID', cause); }
+  const answer = await request(rpc, 'getLatestBlockhash', [{ commitment: 'confirmed' }]);
+  try { latest = rpcContextValue(answer); } catch (cause) { return fail('RPC_INVALID', cause); }
   let blockhash: string;
   try { blockhash = solanaAddress(latest.blockhash); } catch (cause) { return fail('RPC_INVALID', cause); }
   if (!Number.isSafeInteger(latest.lastValidBlockHeight)) fail('RPC_INVALID');
   return { blockhash, lastValidBlockHeight: latest.lastValidBlockHeight as number };
 }
-/** Shared helpers raise their own closed codes; anything not under this adapter's prefix (transport, shape) is an RPC failure here. */
+/**
+ * Shared helpers raise their own closed codes; given an `answering` transport, a transport failure is already `JUPITER_LEND_RPC_UNAVAILABLE`, so
+ * anything else not under this adapter's prefix is a malformed answer (`JUPITER_LEND_RPC_INVALID`).
+ */
 async function closed<T>(promise: Promise<T>): Promise<T> {
   try { return await promise; } catch (cause) { return (cause as Error)?.message?.startsWith(`${JUPITER_LEND_CODE}_`) ? Promise.reject(cause) : fail('RPC_INVALID', cause); }
 }
 async function rentExempt(rpc: SolanaRpc, size: number): Promise<bigint> {
-  const value = await closed(rpc('getMinimumBalanceForRentExemption', [size, { commitment: 'confirmed' }]));
+  const value = await request(rpc, 'getMinimumBalanceForRentExemption', [size, { commitment: 'confirmed' }]);
   if (!Number.isSafeInteger(value) || (value as number) <= 0) fail('RPC_INVALID');
   return BigInt(value as number);
 }
@@ -582,9 +595,9 @@ export async function verifyJupiterLendLookupTable(rpc: SolanaRpc, address: stri
 }
 type TokenAccountRow = { address: string; mint: string; owner: string; amount: bigint };
 async function ownerTokenAccounts(rpc: SolanaRpc, owner: string, filter: { mint: string } | { programId: string }): Promise<TokenAccountRow[]> {
+  const answer = await request(rpc, 'getTokenAccountsByOwner', [owner, filter, { encoding: 'base64', commitment: 'confirmed' }]);
   let listed: Record<string, unknown>;
-  try { listed = solanaRecord(await rpc('getTokenAccountsByOwner', [owner, filter, { encoding: 'base64', commitment: 'confirmed' }]), 'X'); }
-  catch (cause) { return fail('RPC_INVALID', cause); }
+  try { listed = solanaRecord(answer, 'X'); } catch (cause) { return fail('RPC_INVALID', cause); }
   if (!Array.isArray(listed.value)) fail('RPC_INVALID');
   return (listed.value as unknown[]).map(item => {
     let address: string, raw: RawSolanaAccount;
@@ -627,9 +640,9 @@ async function positionNfts(rpc: SolanaRpc, profile: SolanaLendingProfile, owner
   // Only mints that can still be position NFTs count toward the bound on getProgramAccounts lookups (an explicit position address needs none).
   if (nfts.length > POSITION_DISCOVERY_LIMIT) fail('POSITION_DISCOVERY_LIMIT', { candidates: nfts.length });
   const found = await Promise.all(nfts.map(async c => {
-    let listed: unknown;
-    try { listed = await rpc('getProgramAccounts', [JL.vaults, { encoding: 'base64', commitment: 'confirmed', filters: [{ dataSize: A.position.size }, { memcmp: { offset: 14, bytes: c.mint } }] }]); }
-    catch (cause) { return fail('RPC_INVALID', cause); }
+    // An RPC that refuses (or fails) the owner-scoped lookup leaves the vault positions undiscovered: never "no position" (DEFAULT fails closed).
+    const listed = await request(rpc, 'getProgramAccounts', [JL.vaults, { encoding: 'base64', commitment: 'confirmed', filters: [{ dataSize: A.position.size },
+      { memcmp: { offset: 14, bytes: c.mint } }] }], 'POSITION_DISCOVERY_UNAVAILABLE');
     const list = Array.isArray(listed) ? listed : listed && typeof listed === 'object' && Array.isArray((listed as Record<string, unknown>).value) ? (listed as { value: unknown[] }).value : fail('RPC_INVALID');
     if (list.length > 1) fail('RPC_INVALID', { reason: 'POSITION_MINT_DUPLICATE' });
     if (!list.length) return null;
@@ -962,13 +975,14 @@ async function compileAndSimulate(rpc: SolanaRpc, profile: SolanaLendingProfile,
   };
   const addresses = [...new Set(watched)];
   // The compute probe carries no priority fee; the final message carries the profile's reviewed price.
-  const probe = await closed(simulateSolanaMessage(rpc, compile(profile.maximumComputeUnits, '0'), addresses, JUPITER_LEND_CODE));
+  const probe = await closed(simulateSolanaMessage(answering(rpc), compile(profile.maximumComputeUnits, '0'), addresses, JUPITER_LEND_CODE));
   const units = Math.min(profile.maximumComputeUnits, Math.ceil(probe.unitsConsumed * 1.2) + 10_000);
   const messageBytes = compile(units);
   assertMessageRoundTrip(messageBytes, body(units), owner, tables, JUPITER_LEND_CODE);
-  const final = await closed(simulateSolanaMessage(rpc, messageBytes, addresses, JUPITER_LEND_CODE));
+  const final = await closed(simulateSolanaMessage(answering(rpc), messageBytes, addresses, JUPITER_LEND_CODE));
+  const feeAnswer = await request(rpc, 'getFeeForMessage', [toBase64(messageBytes), { commitment: 'confirmed' }]);
   let priced: Record<string, unknown>;
-  try { priced = solanaRecord(await rpc('getFeeForMessage', [toBase64(messageBytes), { commitment: 'confirmed' }]), 'X'); } catch (cause) { return fail('FEE_UNAVAILABLE', cause); }
+  try { priced = solanaRecord(feeAnswer, 'X'); } catch (cause) { return fail('FEE_UNAVAILABLE', cause); }
   if (!Number.isSafeInteger(priced.value) || (priced.value as number) <= 0) fail('FEE_UNAVAILABLE');
   return { messageBytes, units, fee: BigInt(priced.value as number), final, post: new Map(addresses.map((k, i) => [k, final.accounts[i] ?? null])) };
 }
@@ -1028,7 +1042,7 @@ const computeBudget = (profile: SolanaLendingProfile) => (units: number, price =
 export async function simulateJupiterLending(workflow: SemanticWorkflow, ownerInput: string, rpc: SolanaRpc, ports: SolanaLendingPorts, now = Date.now()): Promise<SolanaLendingReview> {
   const intent = solanaLendingIntent(workflow, ownerInput);
   if (intent.profile.protocol !== 'jupiter-lend' || intent.market.protocol !== 'jupiter-lend') fail('PROTOCOL_MISMATCH');
-  await verifySolanaCluster(rpc, intent.profile.genesisHash).catch((cause: unknown) => fail('WRONG_CLUSTER', cause));
+  await verifySolanaLendingCluster(rpc, intent.profile.genesisHash, JUPITER_LEND_CODE);
   if (intent.market.product === 'JUPITER_EARN') return simulateEarn(intent, intent.market, workflow, rpc, now);
   if (intent.market.product === 'JUPITER_VAULT') return simulateVault(intent, intent.market, workflow, rpc, ports, now);
   return fail('PRODUCT_UNSUPPORTED');
@@ -1256,7 +1270,11 @@ async function simulateVault(intent: SolanaLendingIntent, market: JupiterVaultMa
   let response: unknown;
   try { response = await ports.jupiterLendApi!(JL.operateInstructions, { vaultId: market.vaultId, positionId: bound.exists ? bound.nftId : 0, signer: owner,
     colAmount: jupiterLendApiAmount(newCol), debtAmount: jupiterLendApiAmount(newDebt) }); }
-  catch (cause) { return fail('PROVIDER_UNAVAILABLE', cause); }
+  catch (cause) {
+    // The Lend API port's own closed answer (refused, rate limited, timed out, too large, malformed) stays itself; anything else is unavailability.
+    if (cause instanceof Error && /^JUPITER_LEND_API_[A-Z0-9_]{2,60}$/.test(cause.message)) throw cause;
+    return fail('PROVIDER_UNAVAILABLE', cause);
+  }
   const { accounts: dynamic } = await readAccounts(rpc, jupiterLendOperateReadSet(response));
   const inspection = inspectJupiterLendOperate(response, { owner, market, config: v.config, state: v.state, metadata: v.metadata, oracle,
     position: { exists: bound.exists, nftId: bound.nftId, tick: bound.decoded?.tick ?? JUPITER_LEND_TICKS.init, tickId: bound.decoded?.tickId ?? 0 }, newCol, newDebt, accounts: dynamic });
@@ -1363,7 +1381,7 @@ export type JupiterLendMarketOptions = { readonly feePayer?: string; readonly pr
 export async function readJupiterLendMarkets(rpc: SolanaRpc, profile: SolanaLendingProfile = JUPITER_LEND_MAINNET, now = Date.now(),
   options: JupiterLendMarketOptions = {}): Promise<SolanaLendingMarketView[]> {
   if (profile.protocol !== 'jupiter-lend') fail('PROTOCOL_MISMATCH');
-  await verifySolanaCluster(rpc, profile.genesisHash).catch((cause: unknown) => fail('WRONG_CLUSTER', cause));
+  await verifySolanaLendingCluster(rpc, profile.genesisHash, JUPITER_LEND_CODE);
   const nowSeconds = BigInt(Math.floor(now / 1000)), observedAt = new Date(now).toISOString(), provenance = options.provenance ?? 'PUBLIC_READ_ONLY';
   const keys = profile.markets.flatMap(m => m.product === 'JUPITER_EARN' ? earnKeys(m) : m.product === 'JUPITER_VAULT' ? vaultKeys(m) : []);
   const { slot, accounts } = await readAccounts(rpc, keys);
@@ -1420,9 +1438,8 @@ const amountOf = (asset: SolanaLendingAsset, amount: bigint | null) => ({ mint: 
 const closedCode = (cause: unknown) => { const message = cause instanceof Error ? cause.message : ''; return /^[A-Z][A-Z0-9_]{2,80}$/.test(message) ? message : `${JUPITER_LEND_CODE}_READ_FAILED`; };
 
 /**
- * The owner's Jupiter Lend positions in pinned markets: Earn jlToken balances (every classic SPL account of the pinned jlToken mints, summed)
- * and vault positions of the pinned vaults (NFT discovery). Liquidated positions and positions in other vaults are never returned as views;
- * `discoverJupiterLendVaultPositionNfts` lists every NFT with its `manageable` flag.
+ * The owner's Jupiter Lend positions in pinned markets (Earn jlToken shares and pinned vault positions), including the read-only ones; what was
+ * found but not shown is listed in the report's `skipped` (see `discoverJupiterLendPositionsReport`).
  */
 export async function discoverJupiterLendPositions(rpc: SolanaRpc, profile: SolanaLendingProfile, ownerInput: string, now = Date.now()): Promise<(JupiterEarnPositionView | JupiterVaultPositionView)[]> {
   const report = await discoverJupiterLendPositionsReport(rpc, profile, ownerInput, now);
@@ -1431,28 +1448,54 @@ export async function discoverJupiterLendPositions(rpc: SolanaRpc, profile: Sola
   return report.positions;
 }
 export type JupiterLendDiscoveryReport = { readonly positions: (JupiterEarnPositionView | JupiterVaultPositionView)[];
+  /** Shown positions FloFi cannot prepare an operation on (identity: the view objects of `positions`): Simulate would refuse them. */
+  readonly readOnly: ReadonlySet<JupiterEarnPositionView | JupiterVaultPositionView>;
+  /** Found but not shown, each with its closed reason and address (a vault Position PDA, or a jlToken account). Never silence. */
+  readonly skipped: readonly { readonly position: string; readonly reason: string }[];
   readonly vaultDiscovery: { readonly status: 'COMPLETE' } | { readonly status: 'UNAVAILABLE'; readonly reason: string } };
 /**
  * Like `discoverJupiterLendPositions`, with Earn independent of vault NFT discovery: when the vault positions cannot be discovered (for example
- * more candidate position NFTs than the lookup bound), the Earn views are still returned and `vaultDiscovery` carries the closed reason.
+ * more candidate position NFTs than the lookup bound, or an RPC that refuses the owner-scoped lookup), the Earn views are still returned and
+ * `vaultDiscovery` carries the closed reason.
+ *
+ * What FloFi can manage is exactly what Simulate accepts:
+ *  - Earn: Simulate reads only the owner's canonical jlToken ATA. Shares there are one manageable view (that balance, never a sum with other
+ *    accounts); shares in any other account are `skipped` (`JUPITER_LEND_SHARES_NOT_IN_OWNER_ATA`, one per account). Without shares in the ATA,
+ *    the other accounts' total is one read-only view.
+ *  - Vault: a position of a pinned vault, not liquidated, whose NFT sits in the owner's ATA is manageable; with its NFT in another account it is
+ *    shown read-only. Positions of other vaults (`JUPITER_LEND_VAULT_NOT_SUPPORTED`), liquidated ones (`JUPITER_LEND_POSITION_LIQUIDATED`) and
+ *    ones whose liquidation state could not be read (`JUPITER_LEND_LIQUIDATION_STATE_UNKNOWN`) are `skipped`: their amounts would be misleading.
  */
 export async function discoverJupiterLendPositionsReport(rpc: SolanaRpc, profile: SolanaLendingProfile, ownerInput: string, now = Date.now()): Promise<JupiterLendDiscoveryReport> {
   if (profile.protocol !== 'jupiter-lend') fail('PROTOCOL_MISMATCH');
-  const owner = solanaAddress(ownerInput), nowSeconds = BigInt(Math.floor(now / 1000));
-  await verifySolanaCluster(rpc, profile.genesisHash).catch((cause: unknown) => fail('WRONG_CLUSTER', cause));
+  const owner = solanaAddress(ownerInput), nowSeconds = BigInt(Math.floor(now / 1000)), X = JUPITER_LEND_CODE;
+  await verifySolanaLendingCluster(rpc, profile.genesisHash, JUPITER_LEND_CODE);
   const rows = await ownerTokenAccounts(rpc, owner, { programId: S.token });
   const earnMarkets = profile.markets.filter((m): m is JupiterEarnMarket => m.product === 'JUPITER_EARN');
   const vaultMarkets = profile.markets.filter((m): m is JupiterVaultMarket => m.product === 'JUPITER_VAULT');
+  const skipped: { position: string; reason: string }[] = [], readOnly = new Set<JupiterEarnPositionView | JupiterVaultPositionView>();
   let nfts: JupiterLendPositionNft[] = [], vaultDiscovery: JupiterLendDiscoveryReport['vaultDiscovery'] = { status: 'COMPLETE' };
-  try { nfts = (await positionNfts(rpc, profile, owner, rows)).filter(p => p.manageable); } catch (cause) { vaultDiscovery = { status: 'UNAVAILABLE', reason: closedCode(cause) }; }
+  try {
+    nfts = (await positionNfts(rpc, profile, owner, rows)).filter(p => {
+      const reason = !p.pinned ? 'VAULT_NOT_SUPPORTED' : p.liquidated === null ? 'LIQUIDATION_STATE_UNKNOWN' : p.liquidated ? 'POSITION_LIQUIDATED' : null;
+      if (reason) skipped.push({ position: p.position, reason: `${X}_${reason}` });
+      return reason === null;
+    });
+  } catch (cause) { vaultDiscovery = { status: 'UNAVAILABLE', reason: closedCode(cause) }; }
   const keys = [...earnMarkets.flatMap(earnKeys), ...vaultMarkets.filter(m => nfts.some(p => p.vaultId === m.vaultId)).flatMap(vaultKeys)];
   const { slot, accounts } = await readAccounts(rpc, keys);
   const views: (JupiterEarnPositionView | JupiterVaultPositionView)[] = [];
   for (const market of earnMarkets) {
-    const held = rows.filter(r => r.mint === market.fTokenMint), shares = held.reduce((sum, r) => sum + r.amount, 0n);
-    if (shares === 0n) continue;
-    const e = earnState(market, slot, accounts, nowSeconds), ata = jupiterEarnAccounts(market, owner).shareAccount;
-    views.push(earnView(market, held.some(r => r.address === ata && r.amount > 0n) ? ata : held.length === 1 ? held[0]!.address : null, shares, e.exchangePrice, slot, 'CHAIN_RECOMPUTED'));
+    const held = rows.filter(r => r.mint === market.fTokenMint && r.amount > 0n);
+    if (!held.length) continue;
+    const e = earnState(market, slot, accounts, nowSeconds), ata = jupiterEarnAccounts(market, owner).shareAccount, inAta = held.find(r => r.address === ata);
+    if (inAta) {
+      views.push(earnView(market, ata, inAta.amount, e.exchangePrice, slot, 'CHAIN_RECOMPUTED'));
+      for (const r of held) if (r !== inAta) skipped.push({ position: r.address, reason: `${X}_SHARES_NOT_IN_OWNER_ATA` });
+    } else {
+      const view = earnView(market, held.length === 1 ? held[0]!.address : null, held.reduce((sum, r) => sum + r.amount, 0n), e.exchangePrice, slot, 'CHAIN_RECOMPUTED');
+      views.push(view); readOnly.add(view);
+    }
   }
   let blockhash: string | null = null;
   for (const market of vaultMarkets) {
@@ -1461,10 +1504,14 @@ export async function discoverJupiterLendPositionsReport(rpc: SolanaRpc, profile
     const v = vaultState(market, slot, accounts, nowSeconds);
     const price = await (async () => { blockhash ??= (await latestBlockhash(rpc)).blockhash;
       return readJupiterLendOraclePrice(rpc, v.config.oracle, await vaultOracle(rpc, v), owner, blockhash); })().catch(() => null);
-    for (const p of held) views.push(vaultView(market, v, { address: p.position, nftId: p.nftId, positionMint: p.positionMint, exists: true },
-      jupiterPositionAmounts(p.decoded, v.prices, market.collateral.decimals, market.debt.decimals), price, slot, 'CHAIN_RECOMPUTED'));
+    for (const p of held) {
+      const view = vaultView(market, v, { address: p.position, nftId: p.nftId, positionMint: p.positionMint, exists: true },
+        jupiterPositionAmounts(p.decoded, v.prices, market.collateral.decimals, market.debt.decimals), price, slot, 'CHAIN_RECOMPUTED');
+      views.push(view);
+      if (!p.manageable) readOnly.add(view);
+    }
   }
-  return { positions: views, vaultDiscovery };
+  return { positions: views, readOnly, skipped, vaultDiscovery };
 }
 
 /** The reviewed position as the chain reports it after landing (at or after `minContextSlot`), recomputed with FloFi's formulas. */

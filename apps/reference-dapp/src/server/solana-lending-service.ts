@@ -17,7 +17,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { isAbsolute } from 'node:path';
-import { JUPITER_LEND_PROGRAM, SOLANA_LENDING_PROFILES, type SolanaLendingProfile } from '@defi-workflow-engine/action-registry';
+import { SOLANA_LENDING_PROFILES, type SolanaLendingProfile } from '@defi-workflow-engine/action-registry';
 import { createBaseSepoliaReviewContext, validateAuthoringWorkflow } from '@defi-workflow-engine/reference-linter';
 import { assertSolanaLendingReview, describeSolanaWalletChange, discoverSolanaLendingPositions, readSolanaLendingMarkets, readSolanaLendingPositionAfter,
   simulateSolanaLending, solanaAddress, verifySignedSolanaLending, verifySolanaCluster, type SignedSolanaTransaction, type SolanaLendingDiscovery,
@@ -26,66 +26,14 @@ import { createFileExecutionStorage, createSolanaLendingRun, logMissing, prepare
   solanaLendingTransition, utf8, validateSolanaLendingRun, type ExecutionStorage, type SolanaLendingProvenance, type SolanaLendingRun } from '@defi-workflow-engine/reference-executor';
 import { buildSolanaLendingEvidence, classifySolanaLendingEvidence, reconcileSolanaLendingAttempt, solanaLendingAbsenceDecision, type SolanaLendingEvidenceClass,
   type SolanaLendingObservation } from '@defi-workflow-engine/reference-reconciler';
-import { isSolanaLendingNode, solanaLendingProtocolOf, type SemanticWorkflow, type SolanaLendingProtocol } from '@defi-workflow-engine/workflow-contracts';
+import { isSolanaLendingNode, solanaLendingProtocolOf, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { assertExecutionEnabled } from './execution-guard.ts';
 import { solanaTransactionClaim } from './solana-transaction-claim.ts';
-import { createSolanaRpc, solanaRpcOverride } from './solana-rpc.ts';
-import { createJupiterLendHttp } from './jupiter-lend-http.ts';
-import { isHostedDeployment } from './deployment.ts';
 
-type Env = Readonly<Record<string, string | undefined>>;
 // ---------------------------------------------------------------------------------------------------------------- deployment configuration
-/** The MOCKED closed-replay loopback (e2e/solana-devnet-harness.mjs); never a public network, never mainnet evidence. */
-export const SOLANA_LENDING_HARNESS = 'http://127.0.0.1:8552';
-export type SolanaLendingFlowName = 'kamino-lending' | 'jupiter-lend';
-/**
- * Per-protocol deployment switches (everything off by default; production configuration is not changed by this build):
- * `live` enables read-only Simulate / Review / markets / positions on mainnet-beta; owner execution additionally needs `ownerExecution`;
- * the MOCKED loopback harness wins (and is never used by a hosted deployment).
- */
-export const SOLANA_LENDING_DEPLOYMENT: Readonly<Record<SolanaLendingProtocol, { readonly flow: SolanaLendingFlowName; readonly live: string; readonly harness: string;
-  readonly ownerExecution: string; readonly journal: string; readonly rpcPath: string; readonly apiPath: string | null; readonly disabledCode: string }>> = Object.freeze({
-  'kamino-lend': Object.freeze({ flow: 'kamino-lending', live: 'GRYLOO_KAMINO_LENDING', harness: 'GRYLOO_KAMINO_LENDING_HARNESS', ownerExecution: 'GRYLOO_KAMINO_OWNER_EXECUTION',
-    journal: 'GRYLOO_KAMINO_LENDING_JOURNAL', rpcPath: '/kamino-rpc', apiPath: null, disabledCode: 'KAMINO_LENDING_PUBLIC_MAINNET_NOT_ENABLED' }),
-  'jupiter-lend': Object.freeze({ flow: 'jupiter-lend', live: 'GRYLOO_JUPITER_LEND', harness: 'GRYLOO_JUPITER_LEND_HARNESS', ownerExecution: 'GRYLOO_JUPITER_LEND_OWNER_EXECUTION',
-    journal: 'GRYLOO_JUPITER_LEND_JOURNAL', rpcPath: '/jupiter-lend-rpc', apiPath: '/jupiter-lend-api', disabledCode: 'JUPITER_LEND_PUBLIC_MAINNET_NOT_ENABLED' }),
-});
-const profileOf = (protocol: SolanaLendingProtocol): SolanaLendingProfile => {
-  const profile = SOLANA_LENDING_PROFILES.find(p => p.protocol === protocol);
-  if (!profile) throw new Error('SOLANA_LENDING_PROTOCOL_UNSUPPORTED');
-  return profile;
-};
-/** The protocol of a backend flow name (`kamino-lending` → `kamino-lend`), or null. */
-export const solanaLendingProtocolOfFlow = (flow: string): SolanaLendingProtocol | null =>
-  flow === 'kamino-lending' ? 'kamino-lend' : flow === 'jupiter-lend' ? 'jupiter-lend' : null;
-/** The configured mode: the MOCKED loopback harness wins, then `live`; anything else is off (fail closed). */
-export function solanaLendingConfiguredMode(protocol: SolanaLendingProtocol, env: Env): 'live' | 'harness' | 'off' {
-  const d = SOLANA_LENDING_DEPLOYMENT[protocol];
-  return env[d.harness] === 'MOCKED_LOOPBACK_ONLY' ? 'harness' : env[d.live] === 'live' ? 'live' : 'off';
-}
-/** The effective mode: a hosted deployment never talks to a loopback harness (a harness gate set there by mistake leaves the flow off). */
-export function solanaLendingMode(protocol: SolanaLendingProtocol, env: Env): 'live' | 'harness' | 'off' {
-  const mode = solanaLendingConfiguredMode(protocol, env);
-  return mode === 'harness' && isHostedDeployment(env) ? 'off' : mode;
-}
-/** Real-funds owner execution: the harness (MOCKED), or the deployment's explicit owner approval. */
-export const solanaLendingExecutionEnabled = (protocol: SolanaLendingProtocol, mode: 'live' | 'harness', env: Env): boolean =>
-  mode === 'harness' || env[SOLANA_LENDING_DEPLOYMENT[protocol].ownerExecution] === 'MAINNET_OWNER_APPROVED';
-/**
- * The network transport of one protocol: the allowlisted Solana RPC (harness loopback, or `GRYLOO_SOLANA_RPC_URL` / the profile's public RPC) and,
- * for Jupiter Lend, the official Lend API port (harness loopback, or the existing api.jup.ag gateway with the existing `JUPITER_API_KEY`).
- * `readRpc` is a second, independent transport to the same endpoint for the read-only market and position discovery (`markets` / `positions`,
- * including the owner-scoped `getProgramAccounts` lookups), so a slow discovery never queues ahead of an owner's Simulate, submit or observe.
- */
-export function solanaLendingTransport(protocol: SolanaLendingProtocol, mode: 'live' | 'harness', env: Env):
-  { readonly rpc: SolanaRpc; readonly readRpc: SolanaRpc; readonly ports: SolanaLendingPorts } {
-  const profile = profileOf(protocol), d = SOLANA_LENDING_DEPLOYMENT[protocol], harness = mode === 'harness';
-  const endpoint = harness ? SOLANA_LENDING_HARNESS + d.rpcPath
-    : solanaRpcOverride(env.GRYLOO_SOLANA_RPC_URL, `${profile.codePrefix}_RPC_CONFIGURATION_INVALID`) ?? profile.rpc;
-  const ports: SolanaLendingPorts = d.apiPath === null ? {} : { jupiterLendApi: createJupiterLendHttp(harness ? SOLANA_LENDING_HARNESS + d.apiPath : JUPITER_LEND_PROGRAM.api,
-    harness ? undefined : env.JUPITER_API_KEY) };
-  return { rpc: createSolanaRpc(endpoint, harness), readRpc: createSolanaRpc(endpoint, harness), ports };
-}
+// The deployment facts live apart from this coordinator (`solana-lending-deployment.ts`) so the read-only surfaces never import it; re-exported here.
+export { SOLANA_LENDING_DEPLOYMENT, SOLANA_LENDING_HARNESS, solanaLendingConfiguredMode, solanaLendingExecutionEnabled, solanaLendingMode, solanaLendingProtocolOfFlow,
+  solanaLendingTransport, type SolanaLendingFlowName } from './solana-lending-deployment.ts';
 
 // ---------------------------------------------------------------------------------------------------------------- records
 /** `change`: what the wallet altered in a refused transaction (public keys, counts and hashes only; never its bytes or signatures). */
@@ -99,7 +47,12 @@ export type SolanaLendingBegin = { record: SolanaLendingRecord; unsignedTransact
 export type SolanaLendingPositionsRead = SolanaLendingDiscovery & { readonly provenance: 'PUBLIC_READ_ONLY' | 'MOCKED' };
 const code = (cause: unknown, fallback: string) => cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : fallback;
 const UNITS = /^(0|[1-9][0-9]{0,77})$/;
-/** The binding / fee-cap facts of a reconciled observation, keyed like every other Solana amount fact (`<chain>/token:<mint>`; SOL is the wSOL mint). */
+/**
+ * The binding / fee-cap facts of a reconciled observation, keyed like every other Solana amount fact (`<chain>/token:<mint>`; SOL is the wSOL mint).
+ * Native SOL is the reconciler's gross operation leg (the network fee and the reviewed account deposits added back), the same convention as the
+ * Jupiter swap's native `outputReceived` / `inputSpent`, so a Borrow / Withdraw of SOL funds a later SOL-spending step exactly as a swap's SOL
+ * output would; that step's own fee and rent are paid from the wallet and checked by its own Simulate.
+ */
 function amountFacts(review: SolanaLendingReview, observation: Pick<SolanaLendingObservation, 'assetMoved'>) {
   const moved = observation.assetMoved !== null && UNITS.test(observation.assetMoved) && observation.assetMoved !== '0'
     ? [{ asset: `${review.chain}/token:${review.asset.mint}`, amount: observation.assetMoved }] : [];
@@ -113,13 +66,21 @@ function amountFacts(review: SolanaLendingReview, observation: Pick<SolanaLendin
  */
 const OBSERVE_DIAGNOSTIC_LIMIT = 8_388_608;
 const SHARED_READ_LIMIT = 200;
+/**
+ * The server-side deadline of one read-only `markets` / `positions` computation: under the BFF's cloud call (9.5 s of the shared reads' 10 s
+ * budget), so the runtime answers a closed `SOLANA_LENDING_READ_TIMEOUT` while the caller still waits, and stops reading for nobody.
+ */
+export const SOLANA_LENDING_READ_DEADLINE_MS = 8_000;
+/** The paced transport's optional per-call context (`createSolanaRpc`, `untilAborted`): a call whose signal has aborted is dropped when its turn comes. */
+type PacedRpc = (method: string, params: readonly unknown[], context?: { readonly signal?: AbortSignal }) => Promise<unknown>;
 
 /**
  * One coordinator per protocol profile (Kamino Lend or Jupiter Lend on mainnet-beta). `readRpc` (optional; `rpc` otherwise) carries only the
- * read-only market and position discovery; it can never broadcast.
+ * read-only position discovery and `marketsRpc` (optional; `readRpc`, then `rpc` otherwise) only the market reads; neither can ever broadcast.
+ * Both reads are bounded by `readDeadlineMs` (default `SOLANA_LENDING_READ_DEADLINE_MS`).
  */
-export function createSolanaLendingService(input: { profile: SolanaLendingProfile; rpc: SolanaRpc; readRpc?: SolanaRpc; journalDir?: string; storage?: ExecutionStorage;
-  provenance: SolanaLendingProvenance; executionEnabled: boolean; ports?: SolanaLendingPorts; now?: () => number }) {
+export function createSolanaLendingService(input: { profile: SolanaLendingProfile; rpc: SolanaRpc; readRpc?: SolanaRpc; marketsRpc?: SolanaRpc; journalDir?: string;
+  storage?: ExecutionStorage; provenance: SolanaLendingProvenance; executionEnabled: boolean; ports?: SolanaLendingPorts; now?: () => number; readDeadlineMs?: number }) {
   const { profile } = input;
   if (!SOLANA_LENDING_PROFILES.includes(profile)) throw new Error('SOLANA_LENDING_PROFILE_INVALID');
   const X = profile.codePrefix, ports = input.ports ?? {};
@@ -204,9 +165,23 @@ export function createSolanaLendingService(input: { profile: SolanaLendingProfil
   const claimTransaction = (kind: 'message' | 'signature', value: string, id: string) => solanaTransactionClaim(storage, `${value.replace(/^0x/, '')}.${profile.idPrefix}-${kind}`, id,
     kind === 'message' ? `${X}_DUPLICATE_TRANSACTION_SIMULATE_AGAIN` : `${X}_DUPLICATE_SIGNATURE_NOT_SUBMITTED`, kind === 'message' ? neverSigned : undefined);
   const readProvenance = input.provenance === 'MOCKED' ? 'MOCKED' as const : 'PUBLIC_READ_ONLY' as const;
-  // Discovery has its own transport (never queued ahead of an owner's operation) and can never broadcast, whichever transport it was given.
-  const discoveryRpc: SolanaRpc = (method, params) => method === 'sendTransaction' ? Promise.reject(new Error('SOLANA_RPC_METHOD_DENIED'))
-    : (input.readRpc ?? input.rpc)(method, params);
+  // Discovery has its own transports (never queued ahead of an owner's operation, markets never behind a position discovery) and can never
+  // broadcast, whichever transport it was given. A caller's context (a preview's abort signal) travels with each call.
+  const readOnly = (transport: SolanaRpc): PacedRpc => (method, params, context) => method === 'sendTransaction' ? Promise.reject(new Error('SOLANA_RPC_METHOD_DENIED'))
+    : (transport as PacedRpc)(method, params, context);
+  const positionsRpc = readOnly(input.readRpc ?? input.rpc), marketsRpc = readOnly(input.marketsRpc ?? input.readRpc ?? input.rpc);
+  const readDeadlineMs = input.readDeadlineMs ?? SOLANA_LENDING_READ_DEADLINE_MS;
+  /**
+   * One read within its deadline: every call carries the deadline's signal (a call still queued on the paced transport when it passes is dropped,
+   * never sent; no call starts after it), and the read itself rejects `SOLANA_LENDING_READ_TIMEOUT` at the deadline whatever is still in flight.
+   */
+  const deadlined = <T,>(transport: PacedRpc, read: (rpc: SolanaRpc) => Promise<T>): Promise<T> => {
+    const stop = new AbortController();
+    const rpc: SolanaRpc = (method, params) => stop.signal.aborted ? Promise.reject(new Error('SOLANA_LENDING_READ_TIMEOUT')) : transport(method, params, { signal: stop.signal });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { stop.abort(); reject(new Error('SOLANA_LENDING_READ_TIMEOUT')); }, readDeadlineMs); });
+    return Promise.race([read(rpc), deadline]).finally(() => { clearTimeout(timer); stop.abort(); });
+  };
   // Concurrent identical reads share one chain read (nothing is kept after it settles: freshness stays the caller's cache policy).
   const inflight = new Map<string, Promise<unknown>>();
   const shared = <T,>(key: string, read: () => Promise<T>): Promise<T> => {
@@ -225,12 +200,13 @@ export function createSolanaLendingService(input: { profile: SolanaLendingProfil
     executionEnabled: input.executionEnabled,
     /** Read-only: every pinned market of this protocol as the chain shows it now (display, comparison and pickers; Simulate re-reads everything). */
     async markets(): Promise<SolanaLendingMarketsRead> {
-      return shared('markets', () => readSolanaLendingMarkets(discoveryRpc, [profile.protocol], now(), { provenance: readProvenance }));
+      return shared('markets', () => deadlined(marketsRpc, rpc => readSolanaLendingMarkets(rpc, [profile.protocol], now(), { provenance: readProvenance })));
     },
     /** Read-only: the owner's positions in this protocol's pinned markets, whether or not FloFi opened them; coverage limits are notices. */
     async positions(ownerInput: string): Promise<SolanaLendingPositionsRead> {
       const owner = solanaAddress(ownerInput);
-      return shared(`positions\0${owner}`, async () => ({ ...await discoverSolanaLendingPositions(discoveryRpc, owner, [profile.protocol], now()), provenance: readProvenance }));
+      return shared(`positions\0${owner}`, () => deadlined(positionsRpc, async rpc => ({ ...await discoverSolanaLendingPositions(rpc, owner, [profile.protocol], now()),
+        provenance: readProvenance })));
     },
     /** Read-only: chain facts, the exact message and its simulation. Nothing is signed or sent. */
     async simulate(workflowInput: unknown, owner: string): Promise<SolanaLendingRecord> {

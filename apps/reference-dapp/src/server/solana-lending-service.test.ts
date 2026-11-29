@@ -363,6 +363,9 @@ describe('Solana lending deployment switches', () => {
     const transport = solanaLendingTransport('kamino-lend', 'live', {});
     expect(transport.readRpc).toBeTypeOf('function');
     expect(transport.readRpc).not.toBe(transport.rpc);
+    // Market reads have a third queue: never behind a wallet's long position discovery.
+    expect(transport.marketsRpc).toBeTypeOf('function');
+    expect(new Set([transport.rpc, transport.readRpc, transport.marketsRpc]).size).toBe(3);
     expect(typeof solanaLendingTransport('jupiter-lend', 'harness', {}).ports.jupiterLendApi).toBe('function');
   });
 });
@@ -593,5 +596,36 @@ describe('Solana lending discovery transport', () => {
     expect((await service.markets()).markets).toHaveLength(3);
     expect(main).toEqual([]);
     await expect(service.positions('0x' + '1'.repeat(40))).rejects.toThrow();
+  });
+  it('serves markets on their own transport (never queued behind positions) and bounds both reads by a server-side deadline that drops queued calls', async () => {
+    const chain = createMockedKaminoChain(), owner = createMockedSolanaWallet().owner;
+    const positions: string[] = [], markets: string[] = [], contexts: (AbortSignal | undefined)[] = [];
+    const base = { profile: KAMINO_LEND_MAINNET, journalDir: await mkdtemp(join(tmpdir(), 'flofi-kamino-deadline-')), provenance: 'MOCKED' as const, executionEnabled: true, now: () => NOW,
+      rpc: async () => { throw new Error('operation transport used'); } };
+    const service = createSolanaLendingService({ ...base,
+      readRpc: async (method, params) => { positions.push(method); return chain.rpc(method, params); },
+      marketsRpc: (async (method: string, params: readonly unknown[], context?: { signal?: AbortSignal }) => { markets.push(method); contexts.push(context?.signal);
+        return chain.rpc(method, params); }) as typeof chain.rpc });
+    expect((await service.markets()).markets).toHaveLength(3);
+    await service.positions(owner);
+    expect(markets).toEqual(['getGenesisHash', 'getMultipleAccounts']);
+    expect(positions).toContain('getProgramAccounts');
+    // Every call carries the read's deadline signal (the paced transport drops a call whose signal aborted before its turn).
+    expect(contexts.every(signal => signal instanceof AbortSignal)).toBe(true);
+    // A read that hangs past the deadline answers a closed timeout, and its later calls are never made.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const seen: string[] = [];
+      let release: () => void = () => undefined;
+      const slow = createSolanaLendingService({ ...base, readDeadlineMs: 1_000,
+        readRpc: async (method, params) => { seen.push(method); if (method === 'getProgramAccounts') await new Promise<void>(resolve => { release = resolve; }); return chain.rpc(method, params); } });
+      const pending = slow.positions(owner).then(() => 'resolved', (e: Error) => e.message);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await pending).toBe('SOLANA_LENDING_READ_TIMEOUT');
+      const before = seen.length;
+      release();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(seen).toHaveLength(before);
+    } finally { vi.useRealTimers(); }
   });
 });

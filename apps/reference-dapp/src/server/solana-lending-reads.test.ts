@@ -118,7 +118,7 @@ describe('Solana lending shared reads', () => {
     }
   });
 
-  it('keeps a read within its 12 s budget (closed timeout code) and caches a partial answer 5 s and a complete one 30 s', async () => {
+  it('keeps a read within its 10 s budget (closed timeout code, under the Dashboard\'s 12 s) and caches a partial answer 5 s and a complete one 30 s', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     vi.setSystemTime(Date.parse('2026-11-29T04:00:00.000Z'));
     const kamino = createMockedKaminoChain();
@@ -131,7 +131,7 @@ describe('Solana lending shared reads', () => {
       return new Response(json({ jsonrpc: '2.0', id: request.id, result: await kamino.rpc(request.method, request.params ?? []) }));
     }));
     const pending = solanaLendingMarketsRead(BOTH);
-    await vi.advanceTimersByTimeAsync(12_000);
+    await vi.advanceTimersByTimeAsync(10_000);
     const read = await pending;
     expect(read.markets.map(m => m.protocol)).toEqual(['kamino-lend', 'kamino-lend', 'kamino-lend']);
     expect(read.unavailable).toEqual([{ protocol: 'jupiter-lend', reason: 'SOLANA_LENDING_READ_TIMEOUT' }]);
@@ -149,9 +149,35 @@ describe('Solana lending shared reads', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect((await solanaLendingMarketsRead(BOTH, ['kamino-lend'])).markets).toEqual(read.markets);
     expect(rpcCalls).toBe(calls);
-    await vi.advanceTimersByTimeAsync(3_000);
+    await vi.advanceTimersByTimeAsync(5_000);
     await solanaLendingMarketsRead(BOTH, ['kamino-lend']);
     expect(rpcCalls).toBeGreaterThan(calls);
+  });
+});
+
+describe('Solana lending shared reads: an abandoned local read leaves nothing queued', () => {
+  it('passes the budget signal with each call, so calls still queued on the paced transport when the budget is spent are never sent', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    vi.setSystemTime(Date.parse('2026-11-29T04:00:00.000Z'));
+    const owner = createMockedSolanaWallet().owner, jupiter = createMockedJupiterLendChain({ nowSeconds: NOW_S }), sent: string[] = [];
+    jupiter.fundWallet(owner, SOL);
+    // Two position NFTs: discovery issues both Position lookups at once, so the second waits in the transport's queue behind the first.
+    jupiter.createPosition(owner, 1, { collateral: SOL });
+    jupiter.createPosition(owner, 2, { collateral: SOL });
+    let release: () => void = () => undefined;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      const request = JSON.parse(String(init.body)) as { id: number; method: string; params: unknown[] };
+      sent.push(request.method);
+      if (request.method === 'getProgramAccounts' && sent.filter(m => m === 'getProgramAccounts').length === 1) await new Promise<void>(resolve => { release = resolve; });
+      return new Response(json({ jsonrpc: '2.0', id: request.id, result: await jupiter.rpc(request.method, request.params ?? []) }));
+    }));
+    const pending = solanaLendingPositionsRead({ GRYLOO_JUPITER_LEND_HARNESS: 'MOCKED_LOOPBACK_ONLY' }, owner, ['jupiter-lend']);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect((await pending).notices).toEqual([{ protocol: 'jupiter-lend', reason: 'SOLANA_LENDING_READ_TIMEOUT', position: null }]);
+    // The first lookup answers only after the budget: the queued second one reaches its turn with an aborted signal and is dropped, never sent.
+    release();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sent.filter(m => m === 'getProgramAccounts')).toHaveLength(1);
   });
 });
 
@@ -181,6 +207,28 @@ describe('Solana lending shared reads on a cloud runtime (the flow\'s own gates 
       ['/v1/flows/jupiter-lend/markets', [], 'Bearer test-bearer']]);
   });
 
+  it('remembers a disabled protocol (the runtime\'s DISABLED code, or FLOW_NOT_FOUND from an API predating this build) for 60 s, for markets and positions', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.parse('2026-11-29T04:00:00.000Z'));
+    const owner = createMockedSolanaWallet().owner;
+    const requests = api({ '/v1/flows/kamino-lending/markets': { ok: false, code: 'KAMINO_LENDING_PUBLIC_MAINNET_NOT_ENABLED' } });
+    const first = await solanaLendingMarketsRead(CLOUD);
+    // jupiter-lend is unknown to this (older) API: FLOW_NOT_FOUND reads as the flow being off, never as a failed read.
+    expect(first).toEqual({ markets: [], unavailable: [{ protocol: 'kamino-lend', reason: 'KAMINO_LENDING_PUBLIC_MAINNET_NOT_ENABLED' },
+      { protocol: 'jupiter-lend', reason: 'JUPITER_LEND_PUBLIC_MAINNET_NOT_ENABLED' }] });
+    expect(requests).toHaveLength(2);
+    // Neither markets (after their own 5 s cache) nor any owner's positions ask the runtime again within 60 s.
+    vi.setSystemTime(Date.parse('2026-11-29T04:00:30.000Z'));
+    expect(await solanaLendingMarketsRead(CLOUD)).toEqual(first);
+    expect(await solanaLendingPositionsRead(CLOUD, owner)).toEqual({ positions: [], complete: false, provenance: {}, notices: [
+      { protocol: 'kamino-lend', reason: 'KAMINO_LENDING_PUBLIC_MAINNET_NOT_ENABLED', position: null },
+      { protocol: 'jupiter-lend', reason: 'JUPITER_LEND_PUBLIC_MAINNET_NOT_ENABLED', position: null }] });
+    expect(requests).toHaveLength(2);
+    vi.setSystemTime(Date.parse('2026-11-29T04:01:01.000Z'));
+    await solanaLendingMarketsRead(CLOUD);
+    expect(requests).toHaveLength(4);
+  });
+
   it('reads positions through each flow with the owner in the body only; a malformed or failed answer is a closed notice, never a position', async () => {
     const owner = createMockedSolanaWallet().owner, position = { protocol: 'kamino-lend', marketId: 'kamino-main-sol', manageable: true, view: { model: 'KAMINO_OBLIGATION' } };
     const requests = api({
@@ -200,5 +248,37 @@ describe('Solana lending shared reads on a cloud runtime (the flow\'s own gates 
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed'); }));
     const down = await solanaLendingPositionsRead(CLOUD, owner, ['kamino-lend']);
     expect(down).toEqual({ positions: [], complete: false, provenance: {}, notices: [{ protocol: 'kamino-lend', reason: 'CLOUD_API_UNAVAILABLE', position: null }] });
+  });
+});
+
+describe('Solana lending positions cache on a cloud runtime: shared only within the caller\'s beta account', () => {
+  const CLOUD = { API_BASE_URL: 'https://api.flofi.test', API_AUTH_TOKEN: 'test-bearer' };
+  it('never hands one account\'s cached read (or refusal) of an owner to another account; forgetting the owner drops every account\'s entry', async () => {
+    const { withBetaIdentity } = await import('../flight/beta-context');
+    const owner = createMockedSolanaWallet().owner, position = { protocol: 'kamino-lend', marketId: 'kamino-main-sol', manageable: true, view: { model: 'KAMINO_OBLIGATION' } };
+    const accounts: (string | null)[] = [];
+    // The runtime applies its wallet binding check per beta account: account A is bound to the owner, account B is not.
+    vi.stubGlobal('fetch', vi.fn(async (_url: URL | string, init: RequestInit) => {
+      const account = new Headers(init.headers).get('x-flofi-beta-account');
+      accounts.push(account);
+      return Response.json(account === 'acct-a' ? { ok: true, value: { positions: [position], notices: [], provenance: 'PUBLIC_READ_ONLY' } }
+        : { ok: false, code: 'BETA_WALLET_NOT_LINKED' });
+    }));
+    const as = (accountId: string) => withBetaIdentity({ accountId, sessionId: 'session-' + accountId }, () => solanaLendingPositionsRead(CLOUD, owner, ['kamino-lend']));
+    const a = await as('acct-a');
+    expect(a.positions).toEqual([position]);
+    expect(await as('acct-a')).toEqual(a); // A's own read is cached (30 s) ...
+    expect(accounts).toEqual(['acct-a']);
+    // ... but B asks the runtime itself and gets its own refusal, never A's cached positions.
+    const b = await as('acct-b');
+    expect(b).toEqual({ positions: [], complete: false, provenance: {}, notices: [{ protocol: 'kamino-lend', reason: 'BETA_WALLET_NOT_LINKED', position: null }] });
+    expect(accounts).toEqual(['acct-a', 'acct-b']);
+    // A caller without an account (open mode) has its own entry too.
+    await solanaLendingPositionsRead(CLOUD, owner, ['kamino-lend']);
+    expect(accounts).toEqual(['acct-a', 'acct-b', null]);
+    // After an operation settles, forgetting the owner drops every account's cached read of it.
+    forgetSolanaLendingReads(owner);
+    await as('acct-a'); await as('acct-b');
+    expect(accounts).toEqual(['acct-a', 'acct-b', null, 'acct-a', 'acct-b']);
   });
 });

@@ -2,7 +2,7 @@
 /**
  * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (Dashboard): the connected Solana wallet's Kamino Lend and Jupiter Lend positions as Dashboard scans
  * (one per protocol), including positions opened outside FloFi. Read ONLY through the shared server reads (`solanaLendingPositionsRead` for the
- * positions, `solanaLendingMarketsRead` for the current rates): their flow gates, transports, 12 s budget and 30 s / 5 s cache — the Dashboard,
+ * positions, `solanaLendingMarketsRead` for the current rates): their flow gates, transports, 10 s budget (inside the Dashboard's 12 s) and 30 s / 5 s cache — the Dashboard,
  * card pickers and Chat never discover the same positions twice. Read-only: nothing here simulates, signs or sends.
  *
  * Nothing is invented: an unread amount, rate or risk value is null ("Unavailable"), never zero; a partial discovery is PARTIAL with its closed
@@ -34,6 +34,8 @@ const COVERAGE_CODES: ReadonlySet<string> = new Set(['KAMINO_LEND_DISCOVERY_VANI
 const UNITS = /^[0-9]{1,40}$/, USD = /^([0-9]{1,30})\.([0-9]{6})$/;
 const units = (value: unknown): string | null => typeof value === 'string' && UNITS.test(value) ? BigInt(value).toString() : null;
 const bps = (value: unknown): number | null => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+/** A rate as read on chain, sign kept: a Jupiter Lend vault's negative rate magnifier is a real negative APR, never "unavailable". */
+const rateBps = (value: unknown): number | null => typeof value === 'number' && Number.isSafeInteger(value) ? value : null;
 const usd = (value: unknown): string | null => typeof value === 'string' && USD.test(value) ? value : null;
 const microUsd = (value: string) => { const m = USD.exec(value)!; return BigInt(m[1]!) * 1_000_000n + BigInt(m[2]!); };
 const fromMicro = (value: bigint) => `${value / 1_000_000n}.${(value % 1_000_000n).toString().padStart(6, '0')}`;
@@ -60,12 +62,12 @@ function kaminoView(found: SolanaLendingDiscoveredPosition, view: KaminoObligati
   const supplied = view.deposits.map(d => {
     const market = marketOf(d.reserve), rate = market ? rates.byMarket.get(market.id) : undefined, held = units(d.amount);
     return amount({ marketId: market?.id ?? null, symbol: d.symbol ?? shortMint(d.mint), mint: d.mint, decimals: d.decimals, units: held, valueUsd: usd(d.valueUsd),
-      aprBps: rate ? bps(rate.supplyAprBps) : null, withdrawableUnits: noDebt && rate ? minUnits(held, units(rate.availableLiquidity)) : null });
+      aprBps: rate ? rateBps(rate.supplyAprBps) : null, withdrawableUnits: noDebt && rate ? minUnits(held, units(rate.availableLiquidity)) : null });
   });
   const borrowed = view.borrows.map(b => {
     const market = marketOf(b.reserve), rate = market ? rates.byMarket.get(market.id) : undefined, owed = units(b.amount);
     return amount({ marketId: market?.id ?? null, symbol: b.symbol ?? shortMint(b.mint), mint: b.mint, decimals: b.decimals, units: owed, valueUsd: usd(b.valueUsd),
-      aprBps: rate ? bps(rate.borrowAprBps) : null, repayAllUnits: market ? repayAll('kamino-lend', owed) : null });
+      aprBps: rate ? rateBps(rate.borrowAprBps) : null, repayAllUnits: market ? repayAll('kamino-lend', owed) : null });
   });
   const limit = usd(view.borrowLimitUsd), adjusted = usd(view.adjustedDebtValueUsd);
   const capacity = limit !== null && adjusted !== null ? fromMicro(microUsd(limit) > microUsd(adjusted) ? microUsd(limit) - microUsd(adjusted) : 0n) : null;
@@ -101,9 +103,9 @@ function vaultView(found: SolanaLendingDiscoveredPosition, view: JupiterVaultPos
   return { ref: { protocol: 'jupiter-lend', chain: JUPITER_LEND_MAINNET.chain, kind: 'JUPITER_VAULT', positionId: positionId ?? `vault-${view.vaultId}`, owner },
     marketId: market?.id ?? null, label: market?.label ?? `Jupiter Lend Borrow · vault ${view.vaultId}`, identifiers,
     supplied: [amount({ marketId: market?.id ?? null, symbol: view.collateral.symbol ?? shortMint(view.collateral.mint), mint: view.collateral.mint, decimals: view.collateral.decimals,
-      units: collateral, valueUsd: null, aprBps: rate ? bps(rate.supplyAprBps) : null })],
+      units: collateral, valueUsd: null, aprBps: rate ? rateBps(rate.supplyAprBps) : null })],
     borrowed: [amount({ marketId: market?.id ?? null, symbol: view.debt.symbol ?? shortMint(view.debt.mint), mint: view.debt.mint, decimals: view.debt.decimals, units: debt,
-      valueUsd: null, aprBps: rate ? bps(rate.borrowAprBps) : null, repayAllUnits: market ? repayAll('jupiter-lend', debt) : null })],
+      valueUsd: null, aprBps: rate ? rateBps(rate.borrowAprBps) : null, repayAllUnits: market ? repayAll('jupiter-lend', debt) : null })],
     collateralValue: token(worth), debtValue: token(debt), borrowCapacity: token(capacity),
     risk: { model: 'JUPITER_VAULT_RATIO', debtRatioBps: bps(view.debtRatioBps), collateralFactorBps: cf, liquidationThresholdBps: bps(view.liquidationThresholdBps),
       liquidationMaxLimitBps: bps(view.liquidationMaxLimitBps) },
@@ -118,7 +120,7 @@ function earnView(found: SolanaLendingDiscoveredPosition, view: JupiterEarnPosit
   return { ref: { protocol: 'jupiter-lend', chain: JUPITER_LEND_MAINNET.chain, kind: 'JUPITER_EARN', positionId: view.fTokenMint, owner }, marketId: market?.id ?? null,
     label: market?.label ?? 'Jupiter Lend Earn', identifiers,
     supplied: [amount({ marketId: market?.id ?? null, symbol: view.underlying.symbol ?? shortMint(view.underlying.mint), mint: view.underlying.mint, decimals: view.underlying.decimals,
-      units: held, valueUsd: null, aprBps: rate ? bps(rate.supplyAprBps) : null,
+      units: held, valueUsd: null, aprBps: rate ? rateBps(rate.supplyAprBps) : null,
       rewardsAprBps: rate && rate.incentives === 'INCLUDED_SEPARATELY' ? bps(rate.rewardsAprBps) : null,
       withdrawableUnits: rate ? minUnits(held, units(rate.availableLiquidity)) : null })],
     borrowed: [], collateralValue: null, debtValue: null, borrowCapacity: null, risk: { model: 'NONE' },

@@ -92,10 +92,12 @@ export type FlowDeps = { readonly rpc: Rpc; readonly mode: 'live' | 'harness'; r
   /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: read-only provider ports of a Solana lending flow (Jupiter Lend: the official Lend API builder). */
   readonly solanaLendingPorts?: SolanaLendingPorts;
   /**
-   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending flow's separate transport for its read-only `markets` / `positions` discovery, so
-   * discovery never queues ahead of an owner's Simulate, submit or observe on `rpc`. The service never broadcasts through it.
+   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending flow's separate transport for its read-only `positions` discovery, so discovery never
+   * queues ahead of an owner's Simulate, submit or observe on `rpc`. The service never broadcasts through it.
    */
-  readonly solanaLendingReadRpc?: Rpc };
+  readonly solanaLendingReadRpc?: Rpc;
+  /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a third transport for the read-only `markets` reads, never queued behind a position discovery. */
+  readonly solanaLendingMarketsRpc?: Rpc };
 export type FlowMode = 'live' | 'harness' | 'off';
 type Args = readonly unknown[];
 export type FlowService = { readonly call: (method: string, args: Args) => Promise<unknown>; readonly load: (runId: string) => Promise<unknown>;
@@ -643,9 +645,11 @@ const solanaLendingFlow = (name: 'kamino-lending' | 'jupiter-lend', profile: Sol
   return {
     name, busyCode: `${X}_BUSY`, runId: idPattern, unavailableCode: `${X}_SERVICE_UNAVAILABLE`,
     methods: { ...solanaSwapMethods(idPattern), markets: { mutates: false, validate: shape() }, positions: { mutates: false, validate: shape(solanaOwner) } },
-    transport: (mode, env) => { const t = solanaLendingTransport(protocol, mode, env); return { rpc: t.rpc, solanaLendingReadRpc: t.readRpc, solanaLendingPorts: t.ports }; },
-    create(storage, { rpc, mode, env, solanaLendingPorts, solanaLendingReadRpc }) {
-      const s = createSolanaLendingService({ storage, rpc, ...solanaLendingReadRpc ? { readRpc: solanaLendingReadRpc } : {}, profile,
+    transport: (mode, env) => { const t = solanaLendingTransport(protocol, mode, env);
+      return { rpc: t.rpc, solanaLendingReadRpc: t.readRpc, solanaLendingMarketsRpc: t.marketsRpc, solanaLendingPorts: t.ports }; },
+    create(storage, { rpc, mode, env, solanaLendingPorts, solanaLendingReadRpc, solanaLendingMarketsRpc }) {
+      const s = createSolanaLendingService({ storage, rpc, ...solanaLendingReadRpc ? { readRpc: solanaLendingReadRpc } : {},
+        ...solanaLendingMarketsRpc ? { marketsRpc: solanaLendingMarketsRpc } : {}, profile,
         provenance: mode === 'harness' ? 'MOCKED' : profile.provenance, executionEnabled: solanaLendingExecutionEnabled(protocol, mode, env), ports: solanaLendingPorts ?? {} });
       const table: Record<string, (args: Args) => Promise<unknown>> = {
         info: async () => ({ executionEnabled: s.executionEnabled }),

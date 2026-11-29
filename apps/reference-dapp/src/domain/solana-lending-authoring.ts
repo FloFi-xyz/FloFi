@@ -80,7 +80,7 @@ export function createSolanaLendingWorkflowNode(nodeId: string, input: SolanaLen
   if (mode === 'FULL' && input.action !== 'repay' && input.action !== 'withdraw') throw new Error('SOLANA_LENDING_FULL_UNSUPPORTED');
   let amount: string;
   try { amount = parseTokenAmount(input.amount.trim(), asset.decimals); } catch (cause) {
-    throw new Error(cause instanceof Error && cause.message === 'AMOUNT_PRECISION' ? 'SOLANA_LENDING_AMOUNT_PRECISION' : 'SOLANA_LENDING_AMOUNT_INVALID');
+    throw new Error(cause instanceof Error && cause.message === 'AMOUNT_PRECISION' ? 'SOLANA_LENDING_AMOUNT_PRECISION' : 'SOLANA_LENDING_AMOUNT_INVALID', { cause });
   }
   const position = input.position?.trim() || SOLANA_LENDING_DEFAULT_POSITION;
   return createSolanaLendingNode(nodeId, { chain: found.profile.chain, protocol: input.protocol, operation: input.action, market: found.market.address,
@@ -116,3 +116,8 @@ export function lendingProtocolOf(node: NodeLike): 'aave-v3' | SolanaLendingProt
 export const isSolanaLendingWorkflowNode = (node: NodeLike): boolean => solanaLendingDetails(node) !== null;
 /** The workflow's Solana lending steps (in order), for sequence planning and runtime routing. */
 export const solanaLendingNodes = (workflow: Pick<SemanticWorkflow, 'nodes'>) => workflow.nodes.filter(node => isSolanaLendingNode(node));
+/** The protocol of a workflow's single Solana lending node (e.g. one sequence step's projection), or null (none, several, or not a lending node). */
+export function solanaLendingProtocolOfWorkflow(workflow: Pick<SemanticWorkflow, 'nodes'>): SolanaLendingProtocolId | null {
+  const nodes = solanaLendingNodes(workflow), protocol = nodes.length === 1 ? lendingProtocolOf(nodes[0]!) : null;
+  return isSolanaLendingProtocol(protocol) ? protocol : null;
+}

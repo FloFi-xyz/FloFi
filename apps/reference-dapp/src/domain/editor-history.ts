@@ -57,7 +57,12 @@ export type HistoryAction =
      *  spends exactly that output; at execution the step spends min(this cap, the amount actually delivered). */
     readonly inheritedAmount?: string;
     /** The terminal step the amount was read from: the amount is dropped unless the reducer follows that same step (swap review). */
-    readonly inheritedFrom?: string }
+    readonly inheritedFrom?: string;
+    /**
+     * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (UX-M3): a Solana lending selection the new card starts on, for an owner connected with Solana only. A
+     * Supply / Borrow / Repay card needs no EVM beneficiary then (the Solana wallet that signs owns the position); any other start still needs one.
+     */
+    readonly selection?: CryptoSelection }
   /** BUILD-RH-002: the Stocks card — a Robinhood Chain catalog swap from USDG into the first featured Stock Token. */
   | { readonly type: 'START_STOCKS_SETUP'; readonly position: { x: number; y: number } }
   | { readonly type: 'EDIT_POOL_SETUP'; readonly id: string; readonly input: UniswapLiquidityInput }
@@ -144,7 +149,10 @@ function lendingAssetChanged(previous: CryptoSelection, next: CryptoSelection): 
 export function editorHistoryReducer(state: EditorHistory, action: HistoryAction): EditorHistory {
   if (action.type === 'START_ACTION_SETUP') {
     // Configure one new action at a time so the existing canonical sequence never changes on acceptance.
-    if (state.actionSetup || !Number.isFinite(action.position.x) || !Number.isFinite(action.position.y) || (['supply', 'borrow', 'repay'].includes(action.action) && !action.beneficiary)) return state;
+    // A Supply / Borrow / Repay card needs its EVM beneficiary, except a card that starts on a Solana lending market (owner-only: no beneficiary).
+    const solanaStart = action.selection && action.selection.action === action.action && lendingAction(action.selection.action) && action.selection.protocol !== undefined
+      && validCryptoSelection(action.selection) ? action.selection : null;
+    if (state.actionSetup || !Number.isFinite(action.position.x) || !Number.isFinite(action.position.y) || (['supply', 'borrow', 'repay'].includes(action.action) && !action.beneficiary && !solanaStart)) return state;
     const id = `action-setup-${state.setupSerial + 1}`;
     let actionSetup: CanvasActionSetup;
     if (action.action === 'pool') actionSetup = { id, action: 'pool', amount: '0', input: {
@@ -152,9 +160,13 @@ export function editorHistoryReducer(state: EditorHistory, action: HistoryAction
     } };
     else if (action.action === 'transfer') actionSetup = { id, action: 'transfer', amount: '0', cryptoSelection: { action: 'transfer', network: 'Robinhood Chain Testnet', from: 'ETH' } };
     else if (action.action === 'supply' || action.action === 'borrow' || action.action === 'repay')
-      actionSetup = { id, action: action.action, amount: '0', beneficiary: action.beneficiary! };
+      // Without an EVM account the beneficiary stays empty: on an Aave network such a card is refused at Apply (it needs one), never filled in.
+      actionSetup = { id, action: action.action, amount: '0', beneficiary: action.beneficiary ?? '' };
     else actionSetup = { id, action: action.action, amount: '0' };
-    const suggestion = action.action !== 'bridge' ? followOnSelection(state.editor.workflow, action.action, action.environment) : null;
+    if (solanaStart) actionSetup = { ...actionSetup, cryptoSelection: solanaStart };
+    // A Solana-only start follows the previous step only onto a Solana lending market (an Aave suggestion would need the beneficiary it lacks).
+    const followed = action.action !== 'bridge' ? followOnSelection(state.editor.workflow, action.action, action.environment) : null;
+    const suggestion = solanaStart && !action.beneficiary && followed?.selection && !followed.selection.protocol ? { issue: 'network' as const } : followed;
     // A positive decimal only (it re-validates as the card's own amount when applied).
     const tail = terminalStep(state.editor.workflow);
     const inherited = typeof action.inheritedAmount === 'string' && /^(0|[1-9][0-9]*)(\.[0-9]+)?$/.test(action.inheritedAmount) && !/^0(\.0+)?$/.test(action.inheritedAmount)

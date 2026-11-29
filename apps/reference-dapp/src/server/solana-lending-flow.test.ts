@@ -84,6 +84,9 @@ describe('Solana lending cloud flows', () => {
       const transport = FLOWS[name].transport('live', {});
       expect(transport.solanaLendingReadRpc).toBeTypeOf('function');
       expect(transport.solanaLendingReadRpc).not.toBe(transport.rpc);
+      // Market reads have their own queue as well: never behind a wallet's long position discovery.
+      expect(transport.solanaLendingMarketsRpc).toBeTypeOf('function');
+      expect(new Set([transport.rpc, transport.solanaLendingReadRpc, transport.solanaLendingMarketsRpc]).size).toBe(3);
     }
   });
 
@@ -96,6 +99,16 @@ describe('Solana lending cloud flows', () => {
     expect(await service.call('positions', [owner])).toMatchObject({ positions: [], provenance: 'MOCKED' });
     expect(discovery).toContain('getProgramAccounts');
     expect(operation).toEqual([]);
+    // With its own markets transport, markets are read there and positions on the discovery transport.
+    const marketReads: string[] = [], positionReads: string[] = [];
+    const split = FLOWS['kamino-lending'].create(previewStorage(), { mode: 'harness', env: {}, rpc: async () => { throw new Error('operation transport used'); },
+      solanaLendingReadRpc: async (method, params) => { positionReads.push(method); return chain.rpc(method, params); },
+      solanaLendingMarketsRpc: async (method, params) => { marketReads.push(method); return chain.rpc(method, params); } });
+    await split.call('markets', []);
+    await split.call('positions', [owner]);
+    expect(marketReads).toEqual(['getGenesisHash', 'getMultipleAccounts']);
+    expect(positionReads).toContain('getProgramAccounts');
+    expect(marketReads).not.toContain('getProgramAccounts');
   });
 
   it('runs a Kamino Lend supply through the flow and projects its run, attempt, journal and MOCKED evidence', async () => {
@@ -214,13 +227,16 @@ describe('MCP routing of Solana lending', () => {
     // The preview transport: once abandoned, neither the Lend API builder nor the discovery transport starts a request.
     const calls: string[] = [], abandoned = new AbortController();
     const deps = previewTransport({ rpc: chain.rpc, mode: 'harness', env: {}, solanaLendingReadRpc: async method => { calls.push(method); return null; },
+      solanaLendingMarketsRpc: async method => { calls.push(`markets:${method}`); return null; },
       solanaLendingPorts: { jupiterLendApi: async path => { calls.push(path); return {}; } } }, abandoned.signal);
     await deps.solanaLendingPorts!.jupiterLendApi!('/borrow/operate-instructions', {});
     await deps.solanaLendingReadRpc!('getSlot', []);
-    expect(calls).toEqual(['/borrow/operate-instructions', 'getSlot']);
+    await deps.solanaLendingMarketsRpc!('getSlot', []);
+    expect(calls).toEqual(['/borrow/operate-instructions', 'getSlot', 'markets:getSlot']);
     abandoned.abort();
     await expect(deps.solanaLendingPorts!.jupiterLendApi!('/borrow/operate-instructions', {})).rejects.toThrow('CLOUD_PREVIEW_TIMEOUT');
     await expect(deps.solanaLendingReadRpc!('getSlot', [])).rejects.toThrow('CLOUD_PREVIEW_TIMEOUT');
-    expect(calls).toHaveLength(2);
+    await expect(deps.solanaLendingMarketsRpc!('getSlot', [])).rejects.toThrow('CLOUD_PREVIEW_TIMEOUT');
+    expect(calls).toHaveLength(3);
   });
 });

@@ -6,7 +6,7 @@ import { JUPITER_LEND_MAINNET as P, JUPITER_LEND_PROGRAM as JL, KAMINO_LEND_MAIN
   type JupiterVaultMarket } from '@defi-workflow-engine/action-registry';
 import { decodeJupiterBranch, decodeJupiterLending, decodeJupiterOracle, decodeJupiterPosition, decodeJupiterRateModel, decodeJupiterRewardsRateModel, decodeJupiterTick,
   decodeJupiterTokenReserve, decodeJupiterUserBorrowPosition, decodeJupiterUserSupplyPosition, decodeJupiterVaultConfig, decodeJupiterVaultMetadata, decodeJupiterVaultState,
-  discoverJupiterLendPositions, discoverJupiterLendVaultPositionNfts, i128Bytes, inspectJupiterLendOperate, jupiterBorrowLimit, jupiterDebtRatioBps, jupiterEarnAccounts,
+  discoverJupiterLendPositions, discoverJupiterLendPositionsReport, discoverJupiterLendVaultPositionNfts, i128Bytes, inspectJupiterLendOperate, jupiterBorrowLimit, jupiterDebtRatioBps, jupiterEarnAccounts,
   jupiterEarnDepositInstruction, jupiterEarnDepositShares, jupiterEarnExchangePrice, jupiterEarnRedeemAssets, jupiterEarnRedeemInstruction, jupiterEarnRewardsAprBps,
   jupiterEarnWithdrawInstruction, jupiterEarnWithdrawShares, jupiterFinalTick, jupiterLendOperateReadSet, jupiterLendPda, jupiterLiquidityExchangePrices,
   jupiterLiquiditySupplyRateBps, jupiterPositionAmounts, jupiterRateModelBorrowRateBps, jupiterRatioAtTick, jupiterRewardsRates, jupiterTickAtRatio, jupiterVaultExchangePrices,
@@ -15,6 +15,7 @@ import { decodeJupiterBranch, decodeJupiterLending, decodeJupiterOracle, decodeJ
 import { createMockedJupiterLendChain, encodeMockedMint, encodeMockedPosition, encodeMockedTokenAccount, encodeMockedTokenReserve } from '../src/jupiter-lend-mock.js';
 import { associatedTokenAddress, base58Encode, decodeLookupTable, fromBase64, toBase64 } from '../src/solana.js';
 import type { RawSolanaAccount } from '../src/solana-swap.js';
+import { discoverSolanaLendingPositions } from '../src/solana-lending-dispatch.js';
 
 /**
  * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Jupiter Lend adapter units against REAL mainnet account bytes and recorded official outputs
@@ -454,11 +455,12 @@ describe('Jupiter Lend oracle and market reads (MOCKED chain seeded from real by
     tampered.setAccount(earn('SOL').tokenReserve, { lamports: 1n, owner: JL.liquidity, data: encodeMockedTokenReserve({ ...reserve, vault: attacker }) });
     expect((await readJupiterLendMarkets(tampered.rpc, P, NOW))[0]).toMatchObject({ status: 'UNAVAILABLE', notes: ['JUPITER_LEND_MARKET_MISMATCH'] });
   });
-  it('discovers Earn shares (summed over accounts) and pinned vault positions; other vaults and liquidated ones are never manageable', async () => {
+  it('discovers Earn shares in the owner ATA and pinned vault positions; other vaults, liquidated ones and other share accounts are reported, never silent', async () => {
     const chain = seeded(), owner = base58Encode(createHash('sha256').update('discovery-owner').digest());
     chain.fundWallet(owner, 1_000_000_000n);
     chain.fundToken(owner, earn('USDC').fTokenMint, 1_000_000n);
-    chain.fundToken(owner, earn('USDC').fTokenMint, 500_000n, base58Encode(createHash('sha256').update('second-share-account').digest()));
+    const second = base58Encode(createHash('sha256').update('second-share-account').digest());
+    chain.fundToken(owner, earn('USDC').fTokenMint, 500_000n, second);
     const kept = chain.createPosition(owner, 1, { collateral: 1_000_000_000n, debt: 10_000_000n });
     const liquidated = chain.createPosition(owner, 2, { collateral: 1_000_000_000n, debt: 20_000_000n, liquidated: true });
     // A position NFT of vault 8 (not pinned): a real-shaped Position PDA, its 1-of-1 mint and the owner's ATA.
@@ -473,11 +475,54 @@ describe('Jupiter Lend oracle and market reads (MOCKED chain seeded from real by
     const views = await discoverJupiterLendPositions(chain.rpc, P, owner, NOW);
     expect(views).toHaveLength(2);
     const [earnView, vaultView] = views as [Extract<typeof views[number], { model: 'JUPITER_EARN' }>, Extract<typeof views[number], { model: 'JUPITER_VAULT' }>];
-    expect([earnView.model, earnView.shares, earnView.shareAccount]).toEqual(['JUPITER_EARN', '1500000', jupiterEarnAccounts(earn('USDC'), owner).shareAccount]);
-    expect(BigInt(earnView.underlying.amount)).toBeGreaterThan(1_500_000n);
+    // Simulate reads only the owner's ATA: the manageable Earn view is that balance (never a sum with the second account, which is reported).
+    expect([earnView.model, earnView.shares, earnView.shareAccount]).toEqual(['JUPITER_EARN', '1000000', jupiterEarnAccounts(earn('USDC'), owner).shareAccount]);
+    expect(BigInt(earnView.underlying.amount)).toBeGreaterThan(1_000_000n);
+    const report = await discoverJupiterLendPositionsReport(chain.rpc, P, owner, NOW);
+    expect(report.readOnly.size).toBe(0);
+    expect(report.skipped).toEqual([{ position: liquidated.position, reason: 'JUPITER_LEND_POSITION_LIQUIDATED' },
+      { position: jupiterLendPda.position(8, 77), reason: 'JUPITER_LEND_VAULT_NOT_SUPPORTED' }, { position: second, reason: 'JUPITER_LEND_SHARES_NOT_IN_OWNER_ATA' }]);
+    const discovery = await discoverSolanaLendingPositions(chain.rpc, owner, ['jupiter-lend'], NOW);
+    expect(discovery.complete).toBe(false);
+    expect(discovery.positions.map(p => p.manageable)).toEqual([true, true]);
+    expect(discovery.notices).toEqual(report.skipped.map(n => ({ protocol: 'jupiter-lend', reason: n.reason, position: n.position })));
     expect(vaultView).toMatchObject({ model: 'JUPITER_VAULT', vaultId: 1, position: kept.position, exists: true, oraclePrice: '70384627670000000', collateralFactorBps: 8000 });
     expect(BigInt(vaultView.debt.amount)).toBeGreaterThanOrEqual(9_999_999n);
     expect(vaultView.debtRatioBps).toBeGreaterThan(1000);
+  });
+  it('shows a pinned vault position whose NFT is outside the owner ATA, and shares only outside it, read-only (manageable false), and reports an unreadable tick', async () => {
+    const chain = seeded(), owner = base58Encode(createHash('sha256').update('read-only-owner').digest());
+    chain.fundWallet(owner, 1_000_000_000n);
+    const holder = base58Encode(createHash('sha256').update('nft-holder-account').digest()), shares = base58Encode(createHash('sha256').update('other-share-account').digest());
+    const away = chain.createPosition(owner, 1, { collateral: 1_000_000_000n, debt: 10_000_000n, holderAccount: holder });
+    const unread = chain.createPosition(owner, 2, { collateral: 1_000_000_000n, debt: 20_000_000n });
+    chain.fundToken(owner, earn('USDT').fTokenMint, 700_000n, shares);
+    chain.deleteAccount(jupiterLendPda.tick(2, decodeJupiterPosition(chain.account(unread.position)!.data).tick));
+    const report = await discoverJupiterLendPositionsReport(chain.rpc, P, owner, NOW);
+    expect(report.positions.map(v => [v.model, v.model === 'JUPITER_VAULT' ? v.position : v.shareAccount])).toEqual([['JUPITER_EARN', shares], ['JUPITER_VAULT', away.position]]);
+    expect(report.positions.every(v => report.readOnly.has(v))).toBe(true);
+    expect(report.skipped).toEqual([{ position: unread.position, reason: 'JUPITER_LEND_LIQUIDATION_STATE_UNKNOWN' }]);
+    const discovery = await discoverSolanaLendingPositions(chain.rpc, owner, ['jupiter-lend'], NOW);
+    expect(discovery.positions.map(p => [p.marketId, p.manageable])).toEqual([['jupiter-lend-earn-usdt', false], ['jupiter-lend-vault-1', false]]);
+    expect(discovery.notices).toEqual([{ protocol: 'jupiter-lend', reason: 'JUPITER_LEND_LIQUIDATION_STATE_UNKNOWN', position: unread.position }]);
+  });
+  it('classifies RPC failures: the cluster check and a dropped read are RPC_UNAVAILABLE, a refused position lookup POSITION_DISCOVERY_UNAVAILABLE, a malformed answer RPC_INVALID', async () => {
+    const chain = seeded(), owner = base58Encode(createHash('sha256').update('rpc-failure-owner').digest());
+    chain.fundWallet(owner, 1_000_000_000n);
+    chain.createPosition(owner, 1, { collateral: 1_000_000_000n });
+    chain.fundToken(owner, earn('USDC').fTokenMint, 1_000_000n);
+    const failing = (method: string, error = 'SOLANA_RPC_RATE_LIMITED') => (m: string, params: readonly unknown[]) => m === method ? Promise.reject(new Error(error)) : chain.rpc(m, params);
+    const codeOf = (promise: Promise<unknown>) => promise.then(() => null, (e: unknown) => (e as Error).message);
+    expect(await codeOf(readJupiterLendMarkets(failing('getGenesisHash'), P, NOW))).toBe('JUPITER_LEND_RPC_UNAVAILABLE');
+    expect(await codeOf(discoverJupiterLendPositionsReport(failing('getGenesisHash'), P, owner, NOW))).toBe('JUPITER_LEND_RPC_UNAVAILABLE');
+    expect(await codeOf(readJupiterLendMarkets(failing('getMultipleAccounts'), P, NOW))).toBe('JUPITER_LEND_RPC_UNAVAILABLE');
+    expect(await codeOf(discoverJupiterLendPositionsReport(failing('getTokenAccountsByOwner'), P, owner, NOW))).toBe('JUPITER_LEND_RPC_UNAVAILABLE');
+    // The owner-scoped Position lookup refused (as a transport without that allowlisted filter would): Earn is still shown, vault discovery says why.
+    const refused = await discoverJupiterLendPositionsReport(failing('getProgramAccounts', 'SOLANA_RPC_METHOD_DENIED'), P, owner, NOW);
+    expect(refused.vaultDiscovery).toEqual({ status: 'UNAVAILABLE', reason: 'JUPITER_LEND_POSITION_DISCOVERY_UNAVAILABLE' });
+    expect(refused.positions.map(v => v.model)).toEqual(['JUPITER_EARN']);
+    const malformed = (m: string, params: readonly unknown[]) => m === 'getTokenAccountsByOwner' ? Promise.resolve({ value: 'not-a-list' }) : chain.rpc(m, params);
+    expect(await codeOf(discoverJupiterLendPositionsReport(malformed, P, owner, NOW))).toBe('JUPITER_LEND_RPC_INVALID');
   });
 });
 

@@ -3,7 +3,7 @@
 import { useLocale } from '../i18n/locale';
 
 import { CryptoPoolForm } from './crypto-pool-form';
-import { cryptoInputOf, cryptoProfile, canSelectCryptoAssets, lendingProtocols, selectCryptoMarket, selectCryptoProtocol, selectCryptoToken, type CryptoActionInput } from '../domain/crypto-action-picker';
+import { cryptoInputOf, cryptoProfile, canSelectCryptoAssets, lendingProtocols, selectCryptoMarket, selectCryptoProtocol, selectCryptoToken } from '../domain/crypto-action-picker';
 import { lendingProtocolOf, solanaLendingDetails, solanaLendingMarketOptions, solanaLendingProtocolLabel } from '../domain/solana-lending-authoring';
 import { solanaLendingCardCatalog } from '../domain/lending-card-catalog';
 import { useSolanaLendingMarkets } from '../state/solana-lending-reads';
@@ -401,11 +401,15 @@ function SolanaLendingSettings({ nodeId }: { nodeId: string }) {
   const node = state.workflow.nodes.find(item => item.nodeId === nodeId);
   const saved = node ? solanaLendingDetails(node) : null, input = node ? cryptoInputOf(node) : null;
   const selection = cryptoSelections[nodeId] ?? input?.selection;
-  const live = useSolanaLendingMarkets(selection?.protocol);
+  // Opening the step's settings reads its protocol's markets afresh (as the card's picker does); the facts say when they age past 2 minutes.
+  const live = useSolanaLendingMarkets(selection?.protocol, true, true);
   const savedPosition = saved && saved.position !== 'DEFAULT' ? saved.position : '';
   const [explicit, setExplicit] = useState(Boolean(savedPosition));
   const [position, setPosition] = useState(savedPosition);
   const [error, setError] = useState('');
+  // The field the current error belongs to (amount or position), so that field is marked invalid and described by the error.
+  const [errorOn, setErrorOn] = useState<'amount' | 'position' | 'mode' | null>(null);
+  const errorId = useId();
   if (!node || !saved || !input || !selection?.protocol || !selection.market) return null;
   const protocol = selection.protocol, action = saved.action, marketId = selection.market;
   const editable = canSelectCryptoAssets(node, state.workflow), drafted = Boolean(cryptoSelections[nodeId] || amountInputs[nodeId] !== undefined);
@@ -420,8 +424,9 @@ function SolanaLendingSettings({ nodeId }: { nodeId: string }) {
       const preview = editorReducer(state, command, context);
       if (preview.error) throw new Error(preview.error);
       dismissProposal(); dispatch(command); setError('');
-    } catch (cause) { setError(canvasAmountMessage(cause, saved!.network)); }
+    } catch (cause) { setError(canvasAmountMessage(cause, saved!.network)); setErrorOn('position' in change ? 'position' : 'mode'); }
   }
+  const invalid = (field: 'amount' | 'position') => error && errorOn === field ? { 'aria-invalid': true as const, 'aria-describedby': errorId } : {};
   const choosePosition = (address: string | null) => apply({ position: address });
   return <section className="inspector-form solana-lending-settings" aria-label={tr('Lending settings')}>
     <fieldset className="inspector-fields">
@@ -437,10 +442,10 @@ function SolanaLendingSettings({ nodeId }: { nodeId: string }) {
           pair: option.collateral && option.debt ? [option.collateral.symbol, option.debt.symbol] : null }, tr)}`}</option>)}
       </select>
     </label>
-    <form className="inspector-form" aria-label={tr('Lending amount')} onSubmit={event => { event.preventDefault(); setError(commitCanvasAmount(nodeId) ?? ''); }}>
+    <form className="inspector-form" aria-label={tr('Lending amount')} onSubmit={event => { event.preventDefault(); setError(commitCanvasAmount(nodeId) ?? ''); setErrorOn('amount'); }}>
       <label htmlFor={`${nodeId}-solana-lending-amount`}>{full && action === 'repay' ? tr('Maximum to repay ({0})', selection.from) : full && action === 'withdraw' ? tr('Expected amount ({0})', selection.from)
         : tr('Amount ({0})', selection.from)}</label>
-      <TokenAmountInput id={`${nodeId}-solana-lending-amount`} value={amountInputs[nodeId] ?? input.amount} maxLength={80} disabled={!editable} aria-invalid={Boolean(error) || undefined}
+      <TokenAmountInput id={`${nodeId}-solana-lending-amount`} value={amountInputs[nodeId] ?? input.amount} maxLength={80} disabled={!editable} {...invalid('amount')}
         onValueChange={value => { setError(''); editCanvasAmount(nodeId, value); }}/>
       {drafted && <p className="muted">{tr('Press Enter to apply the change.')}</p>}
     </form>
@@ -457,7 +462,7 @@ function SolanaLendingSettings({ nodeId }: { nodeId: string }) {
         <label className="inspector-check"><input type="radio" name={`${nodeId}-solana-lending-position`} checked={explicit} disabled={!editable || drafted}
           onChange={() => setExplicit(true)}/>{tr('A specific position address')}</label>
         {explicit && <form onSubmit={event => { event.preventDefault(); if (position.trim() && position.trim() !== savedPosition) choosePosition(position.trim()); }}>
-          <input type="text" aria-label={tr('Position address')} value={position} maxLength={44} autoComplete="off" spellCheck={false} disabled={!editable || drafted}
+          <input type="text" aria-label={tr('Position address')} value={position} maxLength={44} autoComplete="off" spellCheck={false} disabled={!editable || drafted} {...invalid('position')}
             onChange={event => { setError(''); setPosition(event.target.value); }}
             onBlur={() => { if (position.trim() && position.trim() !== savedPosition) choosePosition(position.trim()); }}/>
           <p className="muted">{tr('Simulate checks that this position belongs to the connected wallet and to this market.')}</p>
@@ -465,7 +470,7 @@ function SolanaLendingSettings({ nodeId }: { nodeId: string }) {
       </fieldset>}
     {drafted && <p className="muted">{tr('Apply or cancel the card\u2019s change before changing the amount mode or the position.')}</p>}
     {catalog.state === 'LOADING' ? <p className="muted" role="status">{tr('Reading the {0} markets…', solanaLendingProtocolLabel(protocol) ?? protocol)}</p>
-      : facts && <SolanaLendingMarketFacts entry={facts}/>}
-    {error && <p className="form-error" role="alert">{tr(error)}</p>}
+      : facts && <SolanaLendingMarketFacts entry={facts} onRefresh={live?.retry}/>}
+    {error && <p id={errorId} className="form-error" role="alert">{tr(error)}</p>}
   </section>;
 }

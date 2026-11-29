@@ -191,3 +191,55 @@ reasons and never ranked; a Jupiter Lend vault deposit is collateral, listed but
 Implemented; tested with deterministic MOCKED fixtures; verified against live Mainnet state (read-only); mainnet transaction execution
 **not** verified (requires the wallet owner's explicit action through the reviewed flow with real funds); registry `evidenceMaturity` stays
 `null` until a reconciled owner-executed run exists.
+
+**Fixture addresses (data privacy).** The PUBLIC_READ_ONLY fixtures (`packages/reference-compiler/test/fixtures/kamino-mainnet-*.json`,
+`jupiter-lend-mainnet-*.json`, `jupiter-lend-official-instructions.json`, `solana-lending-mainnet-replays.json`) hold public on-chain data only:
+program, market, reserve, vault and PDA accounts, and a handful of public third-party mainnet wallet addresses (owners of existing Kamino
+obligations, signers of finalized public transactions, the replay owners and the official Jupiter Lend SDK's public simulation payer). Those wallets
+were chosen only as funded public owners so read-only simulations and decoders have real state to read; no off-chain identity is linked to them,
+nothing about them is inferred or recorded beyond the public account bytes, and nothing was ever signed or sent for them. MOCKED and browser
+owners are synthetic keys (`createMockedSolanaWallet`: a random disposable ed25519 key per test process; the e2e wallet "Gryloo MOCKED Solana
+wallet"). Checked on 2026-11-29: none of the fixture wallet addresses appears anywhere under `apps/reference-dapp/e2e` (`rg -a` over every file,
+binaries included), and this build adds no lending PNG baseline there. Removal path: rewrite the fixture (re-record the affected account bytes or
+scenario with another public funded owner, or a MOCKED chain seeded with a synthetic owner), update the tests that name the address
+(`kamino-lend.test.ts`, the replay suite) and commit the rewritten file; no other copy exists in the repository.
+
+## 10. Activation notes (owner/operator actions; nothing here is done by this build)
+
+- **Owner deletion of lending runs needs migration 0039.** Until it is applied, a never-authorized Kamino Lend / Jupiter Lend simulation cannot
+  be deleted from History (`RUN_DELETE_REFUSED`, its Review data kept). Hosted activation of `GRYLOO_KAMINO_LENDING` / `GRYLOO_JUPITER_LEND`
+  therefore requires 0039 applied first: `lending-purge-migrate` on exact schema 38, then the schema-39 least-privilege policy
+  ([RELEASE-LENDING-PURGE-0039.md](../deploy/RELEASE-LENDING-PURGE-0039.md), [SCHEMA-COMPATIBILITY.md §31](../deploy/SCHEMA-COMPATIBILITY.md#31-certificate-0039_lending_history_purge)).
+- **Release order.** Enable lending only after the API, the worker and the web all run this build. Before a rollback to a build without these
+  flows, turn lending off in this order: remove the owner-execution opt-ins (nothing new is signed or sent; observation continues), let every
+  SUBMITTING / SUBMISSION_RESULT_UNKNOWN / PENDING lending run settle, then set the flow flags off (with a flow off the worker only postpones its
+  observation) and roll back. After a roll-forward, an operator re-queues any DEAD `reconcile` work items of `kamino-lending` / `jupiter-lend` with
+  Admin Support's "Resume transaction check" (`execution.resume-observation`), because a build that does not know a flow dead-letters its items
+  and marks the run as needing attention. Details: [ENVIRONMENT.md](../deploy/ENVIRONMENT.md) (lending rows and release order).
+
+## 11. Delivery decisions and surface scope
+
+References written "BUILD §n" in code comments and tests point to the owner's BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 specification (§7
+comparison, §8 composition, §9 Chat/Copilot, §10 Dashboard, §11 MCP/Telegram/Developer API, §12 integrity, §13 Solana security, §14
+reconciliation), of which this document is the engineering contract.
+
+- **Agent surfaces (BUILD §11 instruction).** `kamino-lending-mainnet` and `jupiter-lend-mainnet` are in `PENDING_AGENT_CAPABILITIES` and
+  `AGENT_ROLLOUT_APPROVED` (`domain/agent-rollout.ts`), exactly as the Orca mainnet entry, so MCP, Telegram and the Developer API can author,
+  simulate and hand off Solana lending once a deployment enables the flows. Removing an entry withdraws that protocol from every agent surface;
+  the Canvas is unaffected. **Owner review:** merging approves agent handoffs of real-funds lending while `evidenceMaturity` is still null; the
+  flows stay off until the deployment flags are set.
+- **Telegram scope (lead decision, reversible).** Telegram supports lending authoring, Review, the existing wallet-direct native signing and the
+  lending **comparison** (public market data). Wallet-specific **position** reads are not offered in Telegram: the only available owner binding
+  there is the automation-notification link, which was consented for notifications only; positions stay in FloFi Chat and the Dashboard. WhatsApp
+  and Discord gain nothing.
+- **Naming the protocol implies Solana Mainnet.** "Supply 100 USDC on Kamino" authors a Solana mainnet-beta step (Kamino Lend and Jupiter Lend
+  exist only there in FloFi); test-network wording or another named network is refused, and every proposal and Review states Solana and real funds.
+- **In-chat wallet signing.** `kamino-lending` / `jupiter-lend` are native-signing flows (the Solana transfer pattern): a single-step lending
+  handoff can be approved directly in Phantom / Solflare with the same exact-bytes, claim, single-send and observation guarantees.
+- **FloFi Wallet** is refused for lending before any attempt is prepared (`FLOFI_WALLET_FLOW_NOT_SUPPORTED`); enabling it is a separate decision.
+- **Known limitations.** Kamino farm incentives are not read ("not included"); MCP `plan_strategy` supply goals stay Aave V3 (single lending steps
+  and the Copilot goal planner support both protocols); a Telegram proposal previews only after a Solana wallet is connected (the Review happens in
+  the native signing session or in FloFi); the Jupiter vault oracle price in market reads is simulated with the official SDK's public payer
+  (fails closed as unavailable); live lending needs an RPC that serves the two allowlisted `getProgramAccounts` shapes, otherwise Kamino DEFAULT
+  Simulate fails closed (`KAMINO_LEND_POSITION_DISCOVERY_UNAVAILABLE`, an explicit position still works), Kamino discovery is limited to vanilla ids
+  0..3 and Jupiter vault discovery reports unavailable.

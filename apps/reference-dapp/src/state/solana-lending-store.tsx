@@ -48,6 +48,16 @@ type Store = { record: SolanaLendingRecord | null; owner: string | null; protoco
   submitAttempted: boolean;
   /** The ceiling a refused Repay all needs (from the owner's current debt), or null. */
   requiredCeiling: SolanaLendingRequiredCeiling | null;
+  /**
+   * Whether this deployment's answer about a protocol's flow (`info`) has arrived; until then its availability is unknown, never "not available".
+   * A sequence waits for it before its first step is simulated.
+   */
+  availabilityKnown(protocol: SolanaLendingProtocolId): boolean;
+  /**
+   * Whether this deployment serves an owner-executed operation of the protocol: its flow is on (not `off`) AND owner execution is enabled. A flow that
+   * is off, read-only (live without the owner-execution approval) or whose `info` could not be read is not served (fail closed).
+   */
+  served(protocol: SolanaLendingProtocolId): boolean;
   connect(): Promise<void>; simulate(): Promise<void>; review(): Promise<void>; execute(): Promise<void>; observe(): Promise<void> };
 const Context = createContext<Store | null>(null);
 /** An attempt that may still land: only observed (by its signature), never resent. */
@@ -92,6 +102,7 @@ export function SolanaLendingProvider({ children }: { children: ReactNode }) {
   const [recovered, setRecovered] = useState(false), [signing, setSigning] = useState(false), [recovering, setRecovering] = useState(true);
   const [attemptedSubmit, setAttemptedSubmit] = useState<string | null>(null), [requiredCeiling, setRequiredCeiling] = useState<SolanaLendingRequiredCeiling | null>(null);
   const [enabled, setEnabled] = useState<Record<SolanaLendingProtocolId, boolean>>({ 'kamino-lend': false, 'jupiter-lend': false });
+  const [answered, setAnswered] = useState<Record<SolanaLendingProtocolId, boolean>>({ 'kamino-lend': false, 'jupiter-lend': false });
   const workflow = runtimeWorkflow as unknown as SemanticWorkflow;
   const latest = useRef(workflow); latest.current = workflow;
   const latestSession = useRef(solana.session); latestSession.current = solana.session;
@@ -109,9 +120,10 @@ export function SolanaLendingProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     mounted.current = true;
     let recovery: Promise<void> = Promise.resolve();
+    // A refusal (the flow is off: its DISABLED code) or an unreadable answer leaves the protocol not served; either way its availability is known.
     for (const name of ['kamino-lend', 'jupiter-lend'] as const)
       solanaLendingCall(name, 'info', []).then(result => { if (mounted.current && result.ok) setEnabled(current => ({ ...current, [name]: (result.value as { executionEnabled?: unknown }).executionEnabled === true })); })
-        .catch(() => undefined);
+        .catch(() => undefined).finally(() => { if (mounted.current) setAnswered(current => ({ ...current, [name]: true })); });
     try {
       const pointer = JSON.parse(window.localStorage.getItem(key) ?? 'null') as { id?: unknown } | null;
       const own = pointer && typeof pointer.id === 'string' ? solanaLendingProtocolOfRun(pointer.id) : null;
@@ -246,6 +258,7 @@ export function SolanaLendingProvider({ children }: { children: ReactNode }) {
     busy: busy || recovering, error, retired, recovered, executionEnabled: shownProtocol ? enabled[shownProtocol] : false, signing,
     submitAttempted: Boolean(record && attemptedSubmit === record.id && record.verdict === 'PENDING' && record.attempt?.state === 'PREPARED'),
     requiredCeiling: requiredCeiling && requiredCeiling.code === error ? requiredCeiling : null,
+    availabilityKnown: name => answered[name] === true, served: name => answered[name] === true && enabled[name] === true,
     connect: async () => { await solana.connect(WALLET_CHAIN); }, simulate, review, execute, observe }}>
     {/* No wrapper element: the provider adds nothing to the page's layout (only the wallet notice while the wallet is asked). */}
     {signing && <WalletPendingNotice/>}{children}</Context.Provider>;

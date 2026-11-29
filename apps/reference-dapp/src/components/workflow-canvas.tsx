@@ -49,7 +49,7 @@ import { ensureNetworkCatalog, useNetworkCatalog } from '../state/asset-catalog-
 import { CATALOG_NETWORK_IDENTITIES } from '../domain/network-registry';
 import { bridgeNetworksFor, inheritedAmount, pairProvenance, PROVENANCE_MESSAGES, reusableOutput, stepProvenance, terminalStep } from '../domain/workflow-propagation';
 import { knownLiveEstimate } from '../state/build-estimate';
-import { counterpartSelection, invertCryptoSelection, cryptoInputOf, followOnSelectionFrom, cryptoNetworks, cryptoSelectionOf, cryptoProfile, cryptoTokenOptions, selectCryptoNetwork, selectCryptoToken, canSelectCryptoAssets, lendingAction, lendingMarketChoices, lendingProtocols, selectCryptoMarket, selectCryptoProtocol, type CryptoSelection, type CryptoAction } from '../domain/crypto-action-picker';
+import { counterpartSelection, invertCryptoSelection, cryptoInputOf, followOnSelectionFrom, cryptoNetworks, newCardProfile, solanaOnlyLendingStart, cryptoSelectionOf, cryptoProfile, cryptoTokenOptions, selectCryptoNetwork, selectCryptoToken, canSelectCryptoAssets, lendingAction, lendingMarketChoices, lendingProtocols, selectCryptoMarket, selectCryptoProtocol, type CryptoSelection, type CryptoAction } from '../domain/crypto-action-picker';
 import { solanaLendingDetails, solanaLendingMarketOption } from '../domain/solana-lending-authoring';
 import { actionReviewValue, amountEditNeedsReview, FOLLOW_ON_SELECTION_MESSAGES, keptBridgeRecipient } from '../domain/canvas-action-setup';
 import { EDGE_STROKE, SimulateWorkflowCanvas } from './simulate-workflow-canvas';
@@ -458,6 +458,8 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   // BUILD-FLOFI-MAINNET-EXEC-002: the owner's wallets a bridge can deliver to (session, account, Credentials), for each card's destination wallet.
   const destinations = useDestinationWallets(wallet);
   const solanaWallets = useOptionalJupiter();
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (UX-M3): the owner's Solana mainnet session (the only one Kamino Lend / Jupiter Lend sign with).
+  const solanaMainnet = solanaWallets?.session?.chain === 'solana:mainnet';
   // BUILD-RH-002: catalog-network assets resolve from the official catalog; load it whenever the Canvas shows an action on that network
   // (BUILD-BASE-001: Robinhood Chain and Base). The hook re-renders the Canvas when any catalog registers.
   const catalog = useNetworkCatalog();
@@ -664,8 +666,9 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     if (actionSetup && actionSetup.action !== 'bridge' && !(actionSetup.action === 'swap' && actionSetup.stocks)) {
       const available = cryptoNetworks(actionSetup.action, environment);
       const selection = actionSetup.cryptoSelection;
-      // A new card starts on the network the connected EVM wallet is already on when it serves the action (FloFi never moves the wallet).
-      const walletChain = walletChainRef(wallet.chainId), preferred = available.find(profile => profile.chain === walletChain) ?? available[0];
+      // A new card starts on the network the connected EVM wallet is already on when it serves the action (FloFi never moves the wallet); a lending
+      // card of an owner connected with Solana only starts on Solana (`newCardProfile`).
+      const preferred = newCardProfile(actionSetup.action, environment, { evmAccount: wallet.account, evmChain: walletChainRef(wallet.chainId), solanaMainnet });
       const next = !available.length || available.some(profile => profile.network === selection?.network) ? null
         : selection ? counterpartSelection(selection, environment) : selectCryptoNetwork(actionSetup.action, preferred!.network);
       if (next) editCryptoSelection(actionSetup.id, next, wallet.account ?? undefined, true);
@@ -677,7 +680,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       const next = counterpartSelection(selection, environment);
       if (next && next !== selection) editCryptoSelection(node.nodeId, next, wallet.account ?? undefined);
     }
-  }, [environment, actionSetup, workflow, cryptoSelections, editCryptoSelection, wallet.account, wallet.chainId, context]);
+  }, [environment, actionSetup, workflow, cryptoSelections, editCryptoSelection, wallet.account, wallet.chainId, context, solanaMainnet]);
   useEffect(() => {
     if (environment !== 'mainnet' && environment !== 'testnet') return;
     const transition = routeTransitions.current !== environmentTransitions.current;
@@ -1100,7 +1103,10 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       return;
     }
     if (action === 'pool' || action === 'swap' || action === 'bridge' || action === 'supply' || action === 'borrow' || action === 'repay' || action === 'withdraw' || action === 'transfer') {
-      if (['supply', 'borrow', 'repay'].includes(action) && !wallet.account) { setFeedback('Connect your wallet to set the beneficiary before adding this action.'); return; }
+      // An owner connected with Solana only starts a lending card on Solana, where the signing wallet owns the position (no EVM beneficiary to set).
+      const solanaStart = environment && ['supply', 'borrow', 'repay', 'withdraw'].includes(action)
+        ? solanaOnlyLendingStart(action as CryptoAction, environment, { evmAccount: wallet.account, solanaMainnet }) : null;
+      if (['supply', 'borrow', 'repay'].includes(action) && !wallet.account && !solanaStart) { setFeedback('Connect your wallet to set the beneficiary before adding this action.'); return; }
       let slot = composerActions(workflow).length;
       let position = defaultCanvasPosition(slot);
       while (nodes.some(node => Math.abs(node.position.x - position.x) < CANVAS_CLEARANCE.x && Math.abs(node.position.y - position.y) < CANVAS_CLEARANCE.y)) position = defaultCanvasPosition(++slot);
@@ -1110,7 +1116,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       const tail = terminalStep(workflow), source = tail && 'node' in tail && tail.output.kind === 'asset' && !hasCanvasDraft({ amountInputs, cryptoSelections, bridgeNetworkInputs, recipientInputs }, tail.node.nodeId) ? tail : null;
       const estimate = source && source.output.kind === 'asset' ? knownLiveEstimate(workflow, source.node.nodeId) : null;
       const inherited = source && source.output.kind === 'asset' ? inheritedAmount(estimate, source.output.asset.decimals, source.output.asset.address === null) : null;
-      const id = startActionSetup(action, position, wallet.account ?? undefined, environment, inherited ?? undefined, source?.node.nodeId);
+      const id = startActionSetup(action, position, wallet.account ?? undefined, environment, inherited ?? undefined, source?.node.nodeId, solanaStart ?? undefined);
       selectNodes([id], id); setFeedback(''); setLastAdded(action); return;
     }
     let command;

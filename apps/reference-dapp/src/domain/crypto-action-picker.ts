@@ -111,6 +111,26 @@ export function cryptoProfiles(action: CryptoAction): readonly CryptoPickerProfi
 export function cryptoNetworks(action: CryptoAction, environment: WalletEnvironment) {
   return cryptoProfiles(action).filter(profile => environment !== 'unknown' && classifyWalletEnvironment(profile.chain) === environment);
 }
+/**
+ * The network a new card starts on (an authoring default only; the owner can change it): the network the connected EVM wallet is on when it serves
+ * the action, else the environment's first network. BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (final UX review UX-M3): a lending card of an owner
+ * connected with a Solana mainnet wallet and no EVM account starts on Solana (its first protocol) — the only lending its wallet can sign — instead of
+ * an Aave network. An owner with an EVM account keeps exactly the previous default.
+ */
+export function newCardProfile(action: CryptoAction, environment: WalletEnvironment, wallets: { readonly evmAccount: string | null | undefined;
+  readonly evmChain: string | null | undefined; readonly solanaMainnet: boolean }): CryptoPickerProfile | null {
+  const available = cryptoNetworks(action, environment);
+  const solanaOnly = !wallets.evmAccount && wallets.solanaMainnet && lendingAction(action);
+  const solana = solanaOnly ? available.find(profile => profile.network === SOLANA_LENDING_NETWORK && profile.protocol) : undefined;
+  return solana ?? available.find(profile => profile.chain === wallets.evmChain) ?? available[0] ?? null;
+}
+/** The setup selection a Solana-only owner's new lending card starts with (`newCardProfile`), or null when the owner has an EVM account or none applies. */
+export function solanaOnlyLendingStart(action: CryptoAction, environment: WalletEnvironment, wallets: { readonly evmAccount: string | null | undefined;
+  readonly solanaMainnet: boolean }): CryptoSelection | null {
+  if (wallets.evmAccount || !wallets.solanaMainnet || !lendingAction(action)) return null;
+  const profile = newCardProfile(action, environment, { ...wallets, evmChain: null });
+  return profile?.protocol ? selectCryptoNetwork(action, profile.network) : null;
+}
 /** The selection's profile: its network and (Solana lending) its protocol; a Solana lending network without a named protocol is its first protocol. */
 export function cryptoProfile(selection: CryptoSelection) {
   const profiles = cryptoProfiles(selection.action).filter(profile => profile.network === selection.network);

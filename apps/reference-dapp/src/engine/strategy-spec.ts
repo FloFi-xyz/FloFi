@@ -114,7 +114,7 @@ const solanaLendingFields = (action: 'supply' | 'borrow' | 'repay' | 'withdraw')
   network: Type.Literal('solana', { description: 'Solana mainnet-beta (real funds): Kamino Lend or Jupiter Lend. Ethereum, Base and Arbitrum One lend through Aave V3 (no protocol field).' }),
   protocol: enumOf(SOLANA_LENDING_STRATEGY_PROTOCOLS, 'The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or ' +
     'jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one ' +
-    'for the person: when they named none, ask (a read-only rate comparison may help them choose).'),
+    'for the person: when they named none, ask which one. Never state or compare rates yourself: the FloFi app and its web chat show the live comparison.'),
   asset: enumOf(SOLANA_LENDING_STRATEGY_ASSETS, action === 'borrow' || action === 'repay' ? 'The borrowed asset (SOL, USDC or USDT; a Jupiter Lend vault borrows USDC or USDT).'
     : 'The supplied asset (SOL, USDC or USDT; SOL is lent as wrapped SOL from and back to the wallet\'s native balance).'),
   market: SOLANA_LENDING_MARKET,
@@ -332,13 +332,16 @@ const memberNetworks = (member: SchemaMember): readonly unknown[] => {
  * BUILD-FLOFI-INTELLIGENCE-001: the fields a strategy of `action` must carry, read from the canonical schema branch (the public contract when the
  * action is public, else the engineering one) — the Capability API's "required parameters" are never a separate hand-written list.
  * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: with a `network`, the member that network selects (Aave on Base needs a beneficiary; Kamino Lend on
- * Solana needs the protocol); without one, what every member requires.
+ * Solana needs the protocol); without one, what every member requires. A network only the engineering contract names (an engineering test
+ * network such as base-sepolia) selects its member there, before intersecting, so Aave lending on it keeps its `beneficiary`.
  */
 export function strategyRequiredFields(action: StrategyAction, network?: string): readonly string[] {
+  const membersOf = (branch: TSchema) => (branch as { anyOf?: readonly SchemaMember[] }).anyOf ?? [branch as SchemaMember];
+  const select = (members: readonly SchemaMember[]) => network === undefined ? [] : members.filter(member => memberNetworks(member).includes(network));
   const branch = (PUBLIC_BRANCHES as Readonly<Record<string, TSchema>>)[action] ?? BRANCHES[action];
   // KAN-20: a branch that is a union of objects (the EVM and the Solana Batch Payment) requires what every member requires.
-  const all = (branch as { anyOf?: readonly SchemaMember[] }).anyOf ?? [branch as SchemaMember];
-  const selected = network === undefined ? [] : all.filter(member => memberNetworks(member).includes(network));
+  const all = membersOf(branch), engineering = select(membersOf(BRANCHES[action]));
+  const selected = select(all).length ? select(all) : engineering;
   const members = selected.length ? selected : all;
   const required = members.map(member => member.required ?? []).reduce((every, next) => every.filter(field => next.includes(field)));
   return Object.freeze(required.filter(field => field !== 'action' && field !== 'version'));
@@ -397,7 +400,10 @@ const branches = Object.fromEntries(Object.entries(BRANCHES).map(([action, schem
  * other member's errors and its `anyOf`, so an EVM batch keeps exactly its own issues and a Solana batch gets only the Solana member's.
  */
 const batchPaymentMembers = { evm: compileSchema<StrategySpec>(BatchPayment), solana: compileSchema<StrategySpec>(SolanaBatchPayment) } as const;
-/** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: likewise a lending action is reported against the Solana lending member on `solana`, else the Aave one. */
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: likewise a lending action is reported against the Solana lending member on `solana` — or when it names a
+ * `protocol` and no network, or a network that is not an Aave one (a protocol is only a Solana lending field) — else against the Aave one.
+ */
 const lendingMembers = Object.fromEntries((['supply', 'borrow', 'repay', 'withdraw'] as const).map(action => [action,
   { evm: compileSchema<StrategySpec>(AAVE_MEMBERS[action]), solana: compileSchema<StrategySpec>(SOLANA_LENDING_MEMBERS[action]) }])) as
   Readonly<Record<'supply' | 'borrow' | 'repay' | 'withdraw', { readonly evm: ReturnType<typeof compileSchema<StrategySpec>>; readonly solana: ReturnType<typeof compileSchema<StrategySpec>> }>>;
@@ -408,8 +414,11 @@ export function strategySpecIssues(value: unknown): readonly SchemaIssue[] {
   const action = value && typeof value === 'object' && !Array.isArray(value) ? (value as { action?: unknown }).action : undefined;
   if (typeof action !== 'string' || !Object.hasOwn(branches, action)) return [{ path: '/action', rule: 'enum' }];
   if (action === 'batch_payment') return batchPaymentMembers[(value as { network?: unknown }).network === 'solana' ? 'solana' : 'evm'].issues(value);
-  if (action === 'supply' || action === 'borrow' || action === 'repay' || action === 'withdraw')
-    return lendingMembers[action][(value as { network?: unknown }).network === 'solana' ? 'solana' : 'evm'].issues(value);
+  if (action === 'supply' || action === 'borrow' || action === 'repay' || action === 'withdraw') {
+    const { network } = value as { network?: unknown }, protocol = Object.hasOwn(value as object, 'protocol');
+    const aave = memberNetworks(AAVE_MEMBERS[action] as SchemaMember).includes(network);
+    return lendingMembers[action][network === 'solana' || protocol && !aave ? 'solana' : 'evm'].issues(value);
+  }
   return branches[action as StrategyAction].issues(value);
 }
 

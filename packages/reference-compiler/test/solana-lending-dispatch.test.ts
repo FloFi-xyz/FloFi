@@ -65,7 +65,9 @@ describe('Solana lending market comparison', () => {
     expect(solanaLendingApyBps(0)).toBe(0);
     expect(solanaLendingApyBps(500)).toBe(512);
     expect(solanaLendingApyBps(null)).toBeNull();
-    expect(solanaLendingApyBps(-1)).toBeNull();
+    // A negative APR (a vault's negative rate magnifier) keeps its sign, rounded toward zero.
+    expect(solanaLendingApyBps(-1)).toBe(0);
+    expect(solanaLendingApyBps(-500)).toBe(-487);
   });
   it('ranks borrow by the lowest base APR across Kamino reserves and Jupiter vault debt, and lists vault collateral', () => {
     const result = compareSolanaLendingMarkets(read([
@@ -79,6 +81,13 @@ describe('Solana lending market comparison', () => {
     const filtered = compareSolanaLendingMarkets(read([market('jupiter-lend-vault-1')]), { operation: 'borrow', mint: USDC, collateralMint: USDC, now: NOW });
     expect(filtered.candidates).toEqual([]);
     expect(filtered.notes[0]).toBe('NO_ELIGIBLE_MARKET');
+  });
+  it('ranks a negative vault borrow APR (negative rate magnifier) by the same signed value it shows, with a signed APY', () => {
+    const result = compareSolanaLendingMarkets(read([market('kamino-main-usdc', { borrowAprBps: 640 }), market('jupiter-lend-vault-1', { borrowAprBps: -120 })]),
+      { operation: 'borrow', mint: USDC, now: NOW });
+    expect(result.candidates.map(c => [c.marketId, c.rank, c.aprBps, c.apyBps])).toEqual([['jupiter-lend-vault-1', 1, -120, solanaLendingApyBps(-120)],
+      ['kamino-main-usdc', 2, 640, solanaLendingApyBps(640)]]);
+    expect(result.candidates[0]!.apyBps).toBeLessThan(0);
   });
   it('lists stale, unavailable, mocked, capped and illiquid markets with closed reasons and never ranks them', () => {
     const result = compareSolanaLendingMarkets(read([

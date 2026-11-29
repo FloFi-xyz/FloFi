@@ -13,7 +13,7 @@ import { createCryptoActionNode, type CryptoSelection } from './crypto-action-pi
 import { initialEditor } from './editor';
 import type { Workflow } from './initial-workflow';
 import { selectOwnerRuntime, type HeldRun, type OwnerRuntimeSignals } from './runtime-selection';
-import { solanaLendingDetails, solanaLendingMarketOption } from './solana-lending-authoring';
+import { solanaLendingDetails, solanaLendingMarketOption, solanaLendingProtocolOfWorkflow } from './solana-lending-authoring';
 import { boundAmount, deliveredByRecord, DELIVERY_READABLE, SEQUENCE_RUNTIMES, stepRuntimeWorkflow, workflowSequence, type CompletedStep } from './workflow-sequence';
 import { completedByRecord, ownerByRecord, RESTORABLE_RUNTIMES } from './sequence-restore';
 
@@ -107,6 +107,13 @@ describe('Solana lending steps in a reviewed sequence', () => {
     expect(selectOwnerRuntime(bound.workflow!, quiet).kind).toBe('solana-lending');
     // Nothing delivered: the step cannot run (never spends unrelated wallet balance).
     expect(stepRuntimeWorkflow(supply, [{ ...before[0]!, received: '0' }], context).workflow).toBeNull();
+  });
+
+  it('each lending step names its own protocol (the availability gate asks exactly that flow before step 1 runs)', () => {
+    const flow = workflowOf(swap('node-001', 'SOL', 'USDC', '1'), lend('node-002', 'supply', 'kamino-main-usdc', '50'), lend('node-003', 'supply', 'jupiter-lend-earn-usdc', '5'));
+    const sequence = workflowSequence(flow, lint)!;
+    expect(sequence.steps.map(step => solanaLendingProtocolOfWorkflow(step.projection as never))).toEqual([null, 'kamino-lend', 'jupiter-lend']);
+    expect(solanaLendingProtocolOfWorkflow(flow as never)).toBeNull();
   });
 
   it('Swap → Repay and Supply → Borrow → Swap keep their own steps and funding', () => {

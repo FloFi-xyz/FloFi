@@ -166,9 +166,10 @@ export function solanaMarketName(entry: Pick<SolanaCardMarketEntry, 'product' | 
  * Lend SOL: Earn, the SOL/USDC vault, the SOL/USDT vault) is several options, chosen explicitly. Choosing one only edits the card's draft.
  */
 function SolanaLendingMarketPicker({ data, onSelect }: { readonly data: LendingPickerData & { readonly protocol: SolanaLendingProtocolId }; onSelect(market: string): void }) {
-  const { t: tr } = useLocale();
+  const { t: tr, language } = useLocale();
   const name = useId();
-  const live = useSolanaLendingMarkets(data.protocol);
+  // Opening the picker reads the protocol's markets afresh (never an earlier page's cached read); its facts say when they age past 2 minutes.
+  const live = useSolanaLendingMarkets(data.protocol, true, true);
   const catalog = useMemo(() => solanaLendingCardCatalog(data.kind, data.protocol, live), [data.kind, data.protocol, live]);
   const provider = solanaLendingProtocolLabel(data.protocol) ?? data.protocol;
   const selected = catalog.entries.find(entry => entry.marketId === data.market) ?? null;
@@ -191,7 +192,7 @@ function SolanaLendingMarketPicker({ data, onSelect }: { readonly data: LendingP
       <legend className="sr-only">{tr('Choose a {0} market', provider)}</legend>
       {catalog.entries.map(entry => {
         const current = entry.marketId === data.market, disabled = !entry.selectable && !current, market = solanaMarketName(entry, tr);
-        const rate = solanaLendingPercent(entry.aprBps), describedBy = `${name}-${entry.marketId}`;
+        const rate = solanaLendingPercent(entry.aprBps, language === 'PT' ? 'PT' : 'EN'), describedBy = `${name}-${entry.marketId}`;
         const detail = [market, entry.rate === 'BORROW' ? tr('Borrow APR {0}', rate ?? tr('Unavailable')) : tr('Supply APR {0}', rate ?? tr('Unavailable')),
           entry.reason ? tr(SOLANA_REASON[entry.reason]) : null].filter(Boolean).join(' · ');
         return <label key={entry.marketId} className="composer-stock-option lending-card-option" data-selected={current || undefined} data-disabled={disabled || undefined}
@@ -209,6 +210,6 @@ function SolanaLendingMarketPicker({ data, onSelect }: { readonly data: LendingP
         </label>;
       })}
     </fieldset> : <p className="muted lending-card-picker-empty">{tr('No market to show.')}</p>}
-    {selected && catalog.state !== 'LOADING' && <SolanaLendingMarketFacts entry={selected}/>}
+    {selected && catalog.state !== 'LOADING' && <SolanaLendingMarketFacts entry={selected} onRefresh={live?.retry}/>}
   </div>;
 }

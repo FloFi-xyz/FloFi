@@ -65,8 +65,10 @@ function rows(scope: NetworkScope): readonly CodeCapability[] {
 const familyOf = (network: NetworkIdentity): 'EVM' | 'SOLANA' => network.chain.startsWith('solana:') ? 'SOLANA' : 'EVM';
 const universalKeys = (): readonly string[] => Object.keys(UNIVERSAL_NETWORKS);
 const inScope = (scope: NetworkScope) => (network: NetworkIdentity | null) => !network || networkAllowed(network.key, scope);
+// A Solana lending row names its protocol: it needs that protocol's own rollout (never the either-protocol fallback of a network-level question).
 const scopedCapabilities = (scope: NetworkScope): readonly AuthoringCapability[] => AUTHORING_CAPABILITIES.filter(capability =>
-  inScope(scope)(capability.network) && inScope(scope)(capability.destination) && agentRolloutAllows(capability.action, capability.network.key));
+  inScope(scope)(capability.network) && inScope(scope)(capability.destination) &&
+  agentRolloutAllows(capability.action, capability.network.key, undefined, capability.protocol ?? undefined));
 
 function eligibility(scope: NetworkScope, action: StrategyAction, network: string): CapabilityEligibility {
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: two protocols share an action on Solana: a dimension holds only when every one of its rows holds it.

@@ -75,7 +75,7 @@ export async function handleChannelDispatch(request: Request, options: ChannelOp
       if (copilotMetricsEnabled(env, mode)) await recordCopilotMetrics(() => persistCopilotTurn(host, mode, record, 'SERVER', now()));
     },
     previewTimeoutMs: 30_000, subscriptions: channelSubscriptions(env, host), authorizePrivate: channelPrivateAuthorizer(env, host, adapter.channel),
-    lending: channelLendingReads(env, host, adapter.channel),
+    lending: channelLendingReads(env, adapter.channel),
     visuals: options.visuals !== undefined ? options.visuals : channelVisualRenderer,
     catalogs: authoringCatalogPreparer(env), learning: channelLearning(env, host, adapter.channel),
     ...options.sleep ? { sleep: options.sleep } : {}, ...options.random ? { random: options.random } : {} })]));

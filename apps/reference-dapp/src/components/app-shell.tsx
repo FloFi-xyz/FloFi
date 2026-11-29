@@ -7,11 +7,12 @@ import { positionPreparationRefusal } from '../domain/liquidity-position-summary
 import { orcaPositionRequestOf, orcaPositionRequestOfMarker, workflowPositionManagement, type LiquidityPositionChoice } from '../domain/liquidity-positions';
 import type { LiquidityPositionPoolInput } from '../domain/commands';
 import { lendingPositionPreparationRefusal } from '../domain/solana-lending-positions';
-import type { SolanaLendingInput } from '../domain/solana-lending-authoring';
+import { solanaLendingProtocolOfWorkflow, type SolanaLendingInput } from '../domain/solana-lending-authoring';
 import { flightWalletAccess } from '../app/flight-wallet-action';
 import { FLIGHT_REFUSAL_HREF, flightRefusal } from '../domain/flight-refusal';
 import { selectOwnerRuntime, type OwnerRuntimeSignals } from '../domain/runtime-selection';
-import { compositionWorkflow, deliveredByRun, DELIVERY_READABLE, deliveredByRecord, localExecutionHolds, SEQUENCE_RUNTIMES, SINGLE_CARD_RUNTIMES, singleCardFallsBack, sequenceOrder, stepAssets } from '../domain/workflow-sequence';
+import { compositionWorkflow, deliveredByRun, DELIVERY_READABLE, deliveredByRecord, localExecutionHolds, SEQUENCE_RUNTIMES, SINGLE_CARD_RUNTIMES, singleCardFallsBack, sequenceOrder, stepAssets,
+  type SequenceStep } from '../domain/workflow-sequence';
 import { universalBridgeDetails } from '../domain/universal-bridge-authoring';
 import { routerDetails } from '../domain/router-authoring';
 import { ownerByRecord } from '../domain/sequence-restore';
@@ -350,12 +351,19 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const unsupportedStep = sequence ? sequence.steps.find((_, index) => !SEQUENCE_RUNTIMES.includes(sequenceKinds[index] ?? '')) ?? null : null;
   // A step whose runtime this deployment does not serve (its provider is off here) is named before anything runs, never discovered after step 1.
   // Until a runtime's availability has answered it is unknown, never "not available": the chat waits for it (`runtimeChecking`).
-  const stepKnown = (kind: string | null) => kind === 'public' ? publicTestnet.availabilityKnown : kind === 'universal' ? universal.availabilityKnown
-    : kind === 'router' ? routerState.availabilityKnown : true;
-  const stepServed = (kind: string | null, chain: string) => !stepKnown(kind) || (kind === 'public' ? publicTestnet.chainAvailable(chain) : kind === 'universal' ? universal.available
-    : kind === 'router' ? routerState.available : true);
-  const unservedStep = sequence && !unsupportedStep ? sequence.steps.find((step, index) => index >= sequence.cursor && !stepServed(sequenceKinds[index] ?? null, step.chainId)) ?? null : null;
-  const runtimeChecking = sequence ? sequence.steps.some((_, index) => index >= sequence.cursor && !stepKnown(sequenceKinds[index] ?? null)) : !stepKnown(runtime.kind);
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend step is served only where its own protocol's flow is on with owner execution
+  // enabled (the flow's `info`): a Swap → Supply sequence never executes the swap on a deployment that cannot then run the lending step.
+  const lendingProtocolOfStep = (step: SequenceStep | undefined) => step ? solanaLendingProtocolOfWorkflow(step.projection as unknown as SemanticWorkflow) : null;
+  const lendingKnown = (step?: SequenceStep) => { const protocol = lendingProtocolOfStep(step); return protocol === null || solanaLending.availabilityKnown(protocol); };
+  const lendingServed = (step?: SequenceStep) => { const protocol = lendingProtocolOfStep(step); return protocol !== null && solanaLending.served(protocol); };
+  const stepKnown = (kind: string | null, step?: SequenceStep) => kind === 'public' ? publicTestnet.availabilityKnown : kind === 'universal' ? universal.availabilityKnown
+    : kind === 'router' ? routerState.availabilityKnown
+    : kind === 'solana-lending' ? lendingKnown(step) : true;
+  const stepServed = (kind: string | null, chain: string, step?: SequenceStep) => !stepKnown(kind, step) || (kind === 'public' ? publicTestnet.chainAvailable(chain)
+    : kind === 'universal' ? universal.available : kind === 'router' ? routerState.available
+    : kind === 'solana-lending' ? lendingServed(step) : true);
+  const unservedStep = sequence && !unsupportedStep ? sequence.steps.find((step, index) => index >= sequence.cursor && !stepServed(sequenceKinds[index] ?? null, step.chainId, step)) ?? null : null;
+  const runtimeChecking = sequence ? sequence.steps.some((step, index) => index >= sequence.cursor && !stepKnown(sequenceKinds[index] ?? null, step)) : !stepKnown(runtime.kind);
   // BUILD AAVE-V3-EXPANSION-001: after a refresh, a step whose earlier run is still being re-proven (or whose record could not be read) is never
   // offered as new; and a step that spends an earlier step's delivery continues only with the wallet that received it (its record's owner).
   const fundingOwner = sequence && !sequence.finished ? sequence.current.funding.map(funding => sequence.completed[funding.fundedBy]?.owner).find(Boolean) ?? null : null;

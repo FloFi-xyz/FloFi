@@ -22,6 +22,7 @@ import { copilotHelp, useCopilotInterpreter } from '../components/copilot-ai';
 import { blockerExplanation, isExplainRequest, type ActiveBlocker } from '../domain/approved-ux';
 import { FLOFI_WELCOME_COMMANDS } from '../domain/assistant-welcome';
 import { copilotRejection } from '../domain/copilot-authoring';
+import { solanaLendingExactNotes } from '../domain/solana-lending-copilot';
 import { composerActions } from '../domain/composer-presentation';
 import { projectCanvasAction } from '../domain/canvas-lifecycle';
 import { currentExecution, isFinalExecutionResult } from '../domain/execution-result';
@@ -1236,7 +1237,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       copilot.reset();
       // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (chat review L1): a Batch Payment's confirmation lists every recipient and amount and its
       // all-or-nothing rule before Review.
-      if (direct) { commit(scope, command, { exact: true, role: 'flofi', language, notes: [], ...batchOf(command, 0) }); return; }
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: an exact Kamino Lend / Jupiter Lend proposal carries the same real-funds notice as the Copilot's.
+      if (direct) { commit(scope, command, { exact: true, role: 'flofi', language, notes: solanaLendingExactNotes(command, language), ...batchOf(command, 0) }); return; }
       propose(command);
       // A catalog message with its values (never an English sentence with the request spliced in).
       append(scope, { role: 'system', text: 'Proposal: {0}. Review against revision {1} before applying.', params: [request, String(command.baseRevision)] });
@@ -1251,7 +1253,10 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       // a name, and anything else is refused as before.
       const savedNames = cause instanceof Error && cause.message === 'BATCH_PAYMENT_RECIPIENT_INVALID' && copilot.mayInterpret
         && matchSavedRecipients(request, copilot.savedRecipients?.() ?? []).kind !== 'NONE';
-      if (cause instanceof Error && !savedNames && (['SWAP_NATIVE_ASSET_UNSUPPORTED', 'WRAP_NETWORK_REQUIRED', 'SWAP_AMOUNT_REQUIRED'].includes(cause.message) || /^BATCH_PAYMENT_[A-Z_]+$/.test(cause.message))) {
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend sentence the grammar read and refused says why (EN/PT); "name the market" is
+      // left to the Copilot, which asks with each market's button.
+      if (cause instanceof Error && !savedNames && (['SWAP_NATIVE_ASSET_UNSUPPORTED', 'WRAP_NETWORK_REQUIRED', 'SWAP_AMOUNT_REQUIRED'].includes(cause.message) || /^BATCH_PAYMENT_[A-Z_]+$/.test(cause.message)
+        || /^SOLANA_LENDING_[A-Z_]+$/.test(cause.message) && cause.message !== 'SOLANA_LENDING_MARKET_REQUIRED')) {
         const code = cause.message;
         dismissProposal(); say(scope, language, language => copilotRejection(code, language).message, 'system'); return;
       }

@@ -99,7 +99,10 @@ export async function discoverSolanaLendingPositions(rpc: SolanaRpc, owner: stri
   };
   const jupiter = async () => {
     const report = await discoverJupiterLendPositionsReport(rpc, profileOf('jupiter-lend'), owner, now);
-    for (const view of report.positions) positions.push({ protocol: 'jupiter-lend', marketId: marketIdOf('jupiter-lend', view), view, manageable: true });
+    // Manageable exactly when Simulate would accept it (an Earn balance in the owner's ATA; a pinned, unliquidated vault position whose NFT is in the
+    // owner's ATA); every position found but not shown is a notice with its address.
+    for (const view of report.positions) positions.push({ protocol: 'jupiter-lend', marketId: marketIdOf('jupiter-lend', view), view, manageable: !report.readOnly.has(view) });
+    for (const s of report.skipped) notices.push({ protocol: 'jupiter-lend', reason: s.reason, position: s.position });
     if (report.vaultDiscovery.status !== 'COMPLETE') notices.push({ protocol: 'jupiter-lend', reason: report.vaultDiscovery.reason, position: null });
   };
   const wanted = SOLANA_LENDING_PROTOCOLS.filter(p => protocols.includes(p));
@@ -139,9 +142,16 @@ export type SolanaLendingComparison = { readonly query: { readonly operation: 's
   /** Closed codes: `NO_ELIGIBLE_MARKET`, `PROTOCOL_UNAVAILABLE:<protocol>:<reason>`, `INCENTIVES_EXCLUDED_FROM_RANKING`, `RATES_ARE_VARIABLE`, `EARN_NOT_COLLATERAL`. */
   readonly notes: readonly string[] };
 
-/** APY from an APR in bps by continuous compounding (both protocols accrue per second): e^APR − 1, rounded down to a bps. */
-export const solanaLendingApyBps = (aprBps: number | null): number | null =>
-  aprBps === null || !Number.isFinite(aprBps) || aprBps < 0 ? null : Math.floor((Math.expm1(aprBps / 10_000)) * 10_000 + 1e-9);
+/**
+ * APY from an APR in bps by continuous compounding (both protocols accrue per second): e^APR − 1, rounded toward zero to a bps. A negative APR is
+ * real (a Jupiter Lend vault's negative rate magnifier makes its borrow exchange price fall: the debt shrinks), so it keeps its sign here and ranks by
+ * the same signed value; it is never nulled or floored at zero.
+ */
+export const solanaLendingApyBps = (aprBps: number | null): number | null => {
+  if (aprBps === null || !Number.isFinite(aprBps)) return null;
+  const apy = Math.expm1(aprBps / 10_000) * 10_000;
+  return apy >= 0 ? Math.floor(apy + 1e-9) : 0 - Math.floor(-apy + 1e-9);
+};
 const bigOrNull = (value: string | null) => value === null || !/^[0-9]+$/.test(value) ? null : BigInt(value);
 
 /**
@@ -181,6 +191,7 @@ export function compareSolanaLendingMarkets(read: SolanaLendingMarketsRead, quer
       slot: m.slot, observedAt: m.observedAt, ageSeconds, provenance: m.provenance, notes: m.notes } satisfies SolanaLendingComparisonCandidate;
   });
   const liquidityOf = (c: SolanaLendingComparisonCandidate) => bigOrNull(c.availableLiquidity) ?? -1n;
+  // Signed base APR, the one value both the order and the shown APY derive from (a negative borrow APR is the cheapest, and says so).
   const ranked = candidates.filter(c => c.eligible).sort((a, b) => {
     const rate = operation === 'supply' ? b.aprBps! - a.aprBps! : a.aprBps! - b.aprBps!;
     if (rate !== 0) return rate;

@@ -381,6 +381,35 @@ describe('Kamino Lend positions and markets', () => {
 });
 
 describe('Kamino Lend refusals: cluster, market, reserve, simulation, Review, replay and protocol isolation', () => {
+  it('an RPC that cannot answer the cluster check is unavailability (RPC_UNAVAILABLE), never a wrong cluster', async () => {
+    const c = setup();
+    c.chain.fundToken(c.owner, USDC.asset.mint, 10n * USDC_UNIT);
+    const limited: typeof c.chain.rpc = (method, params) => method === 'getGenesisHash' ? Promise.reject(new Error('SOLANA_RPC_RATE_LIMITED')) : c.chain.rpc(method, params);
+    for (const read of [() => simulateKaminoLending(workflow('supply', USDC, USDC_UNIT), c.owner, limited, NOW), () => readKaminoMarkets(limited, KAMINO_LEND_MAINNET, NOW),
+      () => discoverKaminoPositions(limited, KAMINO_LEND_MAINNET, c.owner)]) {
+      const error = await read().then(() => null, (e: unknown) => e as Error);
+      expect(error?.message).toBe('KAMINO_LEND_RPC_UNAVAILABLE');
+      expect((error?.cause as Error).message).toBe('SOLANA_RPC_RATE_LIMITED');
+    }
+  });
+  it('reads more than 100 accounts in getMultipleAccounts batches of at most 100 (vanilla-id discovery fallback)', async () => {
+    const c = setup({ programAccounts: 'DENIED' });
+    const id120 = c.chain.seedObligation(c.owner, { id: 120, deposits: [{ reserve: USDC.reserve, liquidity: 5n * USDC_UNIT }] });
+    const batches: { size: number; minContextSlot: unknown }[] = [];
+    const rpc: typeof c.chain.rpc = (method, params) => {
+      if (method === 'getMultipleAccounts') batches.push({ size: (params[0] as unknown[]).length, minContextSlot: (params[1] as { minContextSlot?: unknown }).minContextSlot });
+      return c.chain.rpc(method, params);
+    };
+    const skipped: { obligation: string; reason: string }[] = [];
+    const views = await discoverKaminoPositions(rpc, KAMINO_LEND_MAINNET, c.owner, { vanillaIds: 150, skipped });
+    expect(views.map(v => v.obligation)).toEqual([id120]);
+    expect(skipped).toEqual([{ obligation: '*', reason: 'DISCOVERY_VANILLA_IDS_ONLY' }]);
+    // 150 derived ids: one request of 100 and one of 50 at or after the first batch's slot; the obligation, market and reserve then in one request.
+    expect(batches.map(b => b.size)).toEqual([100, 50, 3]);
+    expect(batches[0]!.minContextSlot).toBeUndefined();
+    expect(batches[1]!.minContextSlot).toBe(c.chain.state.slot);
+    expect(batches[2]!.minContextSlot).toBeUndefined();
+  });
   it('refuses a wrong cluster, an emergency market, disabled borrowing, a reserve that differs from its pins or is not Active', async () => {
     const wrong = setup({ genesisHash: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG' });
     await expect(simulateKaminoLending(workflow('supply', USDC, USDC_UNIT), wrong.owner, wrong.chain.rpc, NOW)).rejects.toThrow('KAMINO_LEND_WRONG_CLUSTER');

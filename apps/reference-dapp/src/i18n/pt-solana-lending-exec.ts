@@ -31,7 +31,7 @@ export const portugueseSolanaLendingExec: Readonly<Record<string, string>> = Obj
   'Receives at least': 'Recebe no mínimo',
   'New position (created by this transaction)': 'Nova posição (criada por esta transação)',
   'Existing position': 'Posição existente',
-  'Kamino Lend obligation': 'Obligation do Kamino Lend',
+  'Kamino Lend obligation': 'Obrigação do Kamino Lend',
   'Jupiter Lend vault position': 'Posição no cofre do Jupiter Lend',
   'Jupiter Lend Earn shares': 'Cotas do Jupiter Lend Earn',
   'Deposits': 'Depósitos',
@@ -42,14 +42,14 @@ export const portugueseSolanaLendingExec: Readonly<Record<string, string>> = Obj
   'Underlying value': 'Valor subjacente',
   'Max LTV': 'LTV máximo',
   'Liquidation LTV': 'LTV de liquidação',
-  'Max LTV (collateral factor)': 'LTV máximo (fator de colateral)',
+  'Max LTV (collateral factor)': 'LTV máximo (fator de garantia)',
   'Liquidation threshold': 'Limite de liquidação',
   'Liquidation max limit': 'Limite máximo de liquidação',
   'FloFi keeps debt at or below half of the liquidation limit: {0} {1} · FloFi limit {2} · liquidation {3}':
     'A FloFi mantém a dívida em no máximo metade do limite de liquidação: {0} {1} · limite da FloFi {2} · liquidação {3}',
   'Jupiter Lend Earn holds no debt and backs no loan, so it has no liquidation limit to show.':
     'O Jupiter Lend Earn não tem dívida e não garante empréstimo, então não há limite de liquidação a mostrar.',
-  'This operation adds no debt; the protocol re-checks its own limits on chain.': 'Esta operação não adiciona dívida; o protocolo verifica de novo os próprios limites on-chain.',
+  'This operation adds no debt; the protocol re-checks its own limits on chain.': 'Esta operação não adiciona dívida; o protocolo verifica de novo os próprios limites na rede.',
   'Network fee and account rent, at most': 'Taxa de rede e aluguel de contas, no máximo',
   'Maximum network fee and account rent': 'Taxa máxima da rede e aluguel de contas',
   'Ceiling for the fee and any one-time account rent, not an additional charge.': 'Teto para a taxa e qualquer aluguel único de contas, não uma cobrança adicional.',
@@ -57,7 +57,7 @@ export const portugueseSolanaLendingExec: Readonly<Record<string, string>> = Obj
   'Token account': 'Conta de token',
   'Temporary wrapped SOL account': 'Conta temporária de SOL embrulhado',
   'Kamino Lend user account': 'Conta de usuário do Kamino Lend',
-  'Kamino Lend position (obligation)': 'Posição no Kamino Lend (obligation)',
+  'Kamino Lend position (obligation)': 'Posição no Kamino Lend (obrigação)',
   'Kamino Lend rewards account': 'Conta de recompensas do Kamino Lend',
   'Jupiter Lend vault tick account': 'Conta de tick do cofre do Jupiter Lend',
   'Jupiter Lend vault branch account': 'Conta de branch do cofre do Jupiter Lend',
@@ -91,17 +91,17 @@ export const portugueseSolanaLendingExec: Readonly<Record<string, string>> = Obj
   'FloFi limit (half of the liquidation limit)': 'Limite da FloFi (metade do limite de liquidação)',
   'One-time account rent, separate from network fees.': 'Aluguel único de contas, separado das taxas de rede.',
   'FloFi keeps debt at or below half of the protocol’s liquidation limit; the protocol re-checks its own limits on chain.':
-    'A FloFi mantém a dívida em no máximo metade do limite de liquidação do protocolo; o protocolo verifica de novo os próprios limites on-chain.',
+    'A FloFi mantém a dívida em no máximo metade do limite de liquidação do protocolo; o protocolo verifica de novo os próprios limites na rede.',
   'Repay all spends at most the amount shown. Whether any debt is left is confirmed after the transaction lands.':
     'Pagar tudo gasta no máximo o valor mostrado. Se ainda resta alguma dívida é confirmado depois que a transação entrar na rede.',
-  'Rates are variable and read on chain; they can change after this Review.': 'As taxas são variáveis e lidas on-chain; podem mudar depois desta revisão.',
+  'Rates are variable and read on chain; they can change after this Review.': 'As taxas são variáveis e lidas na rede; podem mudar depois desta revisão.',
   // Simulation refusals (protocol-native).
   'This action would leave more debt than FloFi allows: debt must stay at or below half of the protocol’s liquidation limit. Nothing was sent. Borrow or withdraw less, or repay first.':
     'Esta ação deixaria mais dívida do que a FloFi permite: a dívida deve ficar em no máximo metade do limite de liquidação do protocolo. Nada foi enviado. Tome ou retire menos, ou pague antes.',
   'You have more than one position in this market. Choose the position on the card, then simulate again. Nothing was sent.':
     'Você tem mais de uma posição neste mercado. Escolha a posição no cartão e simule novamente. Nada foi enviado.',
   'No position of the connected wallet was found in this market, so nothing was sent. Supply first, or choose another market.':
-    'Nenhuma posição da carteira conectada foi encontrada neste mercado, então nada foi enviado. Faça um supply antes ou escolha outro mercado.',
+    'Nenhuma posição da carteira conectada foi encontrada neste mercado, então nada foi enviado. Faça um depósito antes ou escolha outro mercado.',
   'The connected wallet does not own this position, so nothing was sent. Connect the position’s owner, or choose another position.':
     'A carteira conectada não é dona desta posição, então nada foi enviado. Conecte o titular da posição ou escolha outra posição.',
   'This position belongs to another market, so nothing was sent. Choose the position again on the card.':
@@ -109,7 +109,7 @@ export const portugueseSolanaLendingExec: Readonly<Record<string, string>> = Obj
   'This position was liquidated by the protocol, so nothing was sent. Check it in your positions before preparing another operation.':
     'Esta posição foi liquidada pelo protocolo, então nada foi enviado. Verifique-a nas suas posições antes de preparar outra operação.',
   'This Kamino Lend position uses features FloFi does not manage (an elevation group, a referrer or fixed-term reserves). It is shown read-only; nothing was sent.':
-    'Esta posição do Kamino Lend usa recursos que a FloFi não gerencia (um elevation group, um referrer ou reservas de prazo fixo). Ela é mostrada somente para leitura; nada foi enviado.',
+    'Esta posição do Kamino Lend usa recursos que a FloFi não gerencia (um grupo de elevação, um referrer ou reservas de prazo fixo). Ela é mostrada somente para leitura; nada foi enviado.',
   'This Kamino Lend position already holds the most reserves the protocol allows, so nothing was sent.':
     'Esta posição do Kamino Lend já tem o máximo de reservas que o protocolo permite, então nada foi enviado.',
   'Your debt is now above the most you authorized for Repay all, so nothing was sent. Raise the maximum to repay, then simulate again.':
@@ -123,7 +123,7 @@ export const portugueseSolanaLendingExec: Readonly<Record<string, string>> = Obj
     'Esta retirada é maior do que o que você depositou neste mercado. Reduza o valor e simule novamente.',
   'You have nothing supplied in this market to withdraw, so nothing was sent.': 'Você não tem nada depositado neste mercado para retirar, então nada foi enviado.',
   'This position has no collateral in this market to borrow against, so nothing was sent. Supply collateral first.':
-    'Esta posição não tem colateral neste mercado para tomar empréstimo, então nada foi enviado. Deposite colateral antes.',
+    'Esta posição não tem garantia neste mercado para tomar empréstimo, então nada foi enviado. Deposite uma garantia antes.',
   'The protocol has paused this market right now, so nothing was sent. Try again later.': 'O protocolo pausou este mercado agora, então nada foi enviado. Tente novamente mais tarde.',
   'The protocol does not allow borrowing from this market right now, so nothing was sent.': 'O protocolo não permite tomar empréstimo neste mercado agora, então nada foi enviado.',
   'This amount is above the market’s remaining protocol cap, so nothing was sent. Try a smaller amount.':
@@ -164,23 +164,35 @@ export const portugueseSolanaLendingExec: Readonly<Record<string, string>> = Obj
   'Borrowing is not offered in this market right now: its utilization is at the protocol’s borrowing limit.':
     'Tomar emprestado não é oferecido neste mercado agora: a utilização dele está no limite de empréstimo do protocolo.',
   // Whole-workflow Review lines (one key per protocol; the Aave lines are unchanged).
-  'Supply {0} to Kamino Lend · {1}': 'Supply de {0} no Kamino Lend · {1}',
-  'Supply to Kamino Lend · {0}': 'Supply no Kamino Lend · {0}',
+  'Supply {0} to Kamino Lend · {1}': 'Depositar {0} no Kamino Lend · {1}',
+  'Supply to Kamino Lend · {0}': 'Depositar no Kamino Lend · {0}',
   'Repay {0} to Kamino Lend · {1}': 'Pagar {0} ao Kamino Lend · {1}',
   'Repay to Kamino Lend · {0}': 'Pagar ao Kamino Lend · {0}',
   'Borrow {0} from Kamino Lend · {1}': 'Tomar {0} emprestado do Kamino Lend · {1}',
   'Borrow from Kamino Lend · {0}': 'Tomar emprestado do Kamino Lend · {0}',
   'Withdraw {0} from Kamino Lend · {1}': 'Retirar {0} do Kamino Lend · {1}',
   'Withdraw from Kamino Lend · {0}': 'Retirar do Kamino Lend · {0}',
-  'Supply {0} to Jupiter Lend · {1}': 'Supply de {0} no Jupiter Lend · {1}',
-  'Supply to Jupiter Lend · {0}': 'Supply no Jupiter Lend · {0}',
+  'Supply {0} to Jupiter Lend · {1}': 'Depositar {0} no Jupiter Lend · {1}',
+  'Supply to Jupiter Lend · {0}': 'Depositar no Jupiter Lend · {0}',
   'Repay {0} to Jupiter Lend · {1}': 'Pagar {0} ao Jupiter Lend · {1}',
   'Repay to Jupiter Lend · {0}': 'Pagar ao Jupiter Lend · {0}',
   'Borrow {0} from Jupiter Lend · {1}': 'Tomar {0} emprestado do Jupiter Lend · {1}',
   'Borrow from Jupiter Lend · {0}': 'Tomar emprestado do Jupiter Lend · {0}',
   'Withdraw {0} from Jupiter Lend · {1}': 'Retirar {0} do Jupiter Lend · {1}',
   'Withdraw from Jupiter Lend · {0}': 'Retirar do Jupiter Lend · {0}',
+  // Attempt states (`SOLANA_LENDING_ATTEMPT_STATES`; {0} is the operation): the transaction's state, never a raw code.
+  '{0}: prepared': '{0}: transação preparada',
+  '{0}: cancelled': '{0}: transação cancelada',
+  '{0}: submitting': '{0}: enviando a transação',
+  '{0}: submission result unknown': '{0}: resultado do envio desconhecido',
+  '{0}: pending': '{0}: transação pendente',
+  '{0}: confirmed': '{0}: transação confirmada',
+  '{0}: reverted': '{0}: transação revertida',
+  '{0}: expired': '{0}: transação expirada',
+  '{0}: not found': '{0}: transação não encontrada',
+  '{0}: reconciliation required': '{0}: conciliação necessária',
+  '{0}: not submitted': '{0}: transação não enviada',
   // Dashboard run titles.
-  'Kamino Lend workflow': 'Fluxo Kamino Lend',
-  'Jupiter Lend workflow': 'Fluxo Jupiter Lend',
+  'Kamino Lend workflow': 'Fluxo do Kamino Lend',
+  'Jupiter Lend workflow': 'Fluxo do Jupiter Lend',
 });

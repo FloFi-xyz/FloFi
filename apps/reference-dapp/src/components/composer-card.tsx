@@ -374,7 +374,9 @@ function LendingMarketSelector({ markets, selected, onSelect }: { markets: reado
   const { t: tr } = useLocale();
   return <div className="composer-pool-mode composer-lending-market nodrag nopan" role="group" aria-label={tr('Lending market')}
     onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
-    {markets.map(option => <button key={option.id} type="button" aria-pressed={option.id === selected} onClick={() => { if (option.id !== selected) onSelect(option.id); }}>{solanaMarketName(option, tr, true)}</button>)}
+    {/* The short label ("Earn", "SOL/USDC") is named in full for assistive technology and on hover ("Earn (not collateral)", "Borrow vault SOL/USDC"). */}
+    {markets.map(option => <button key={option.id} type="button" aria-label={solanaMarketName(option, tr)} title={solanaMarketName(option, tr)} aria-pressed={option.id === selected}
+      onClick={() => { if (option.id !== selected) onSelect(option.id); }}>{solanaMarketName(option, tr, true)}</button>)}
   </div>;
 }
 

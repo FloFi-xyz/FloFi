@@ -170,7 +170,9 @@ async function lendingReview(page: Page) {
   await expect(panel(page).getByRole('button', { name: /^(Accept .* review|Execute)$/ })).toHaveCount(0);
   return review;
 }
-const row = (list: Locator, label: string) => list.locator('div').filter({ has: list.page().locator('dt', { hasText: new RegExp(`^${label.replace(/[()]/g, '\\$&')}$`) }) }).locator('dd');
+/** The value of one term of a description list: only the list's own term/value pairs (direct children), never a nested list's row. */
+const exactText = (label: string) => new RegExp('^' + label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$');
+const row = (list: Locator, label: string) => list.locator(':scope > div').filter({ has: list.page().locator(':scope > dt', { hasText: exactText(label) }) }).locator(':scope > dd');
 /**
  * After a new page load the browser recovers the run from FloFi (its pointer): Execute shows it completed and reconciled as a local (MOCKED
  * loopback) execution with what the wallet actually moved, and the opted-in diagnostics show the run's recorded evidence (protocol and market).
@@ -208,8 +210,9 @@ test.beforeEach(async ({ page }) => {
 test.afterEach(async ({ page }) => { expect(pageErrors.get(page)).toEqual([]); });
 /**
  * A fresh MOCKED chain and owner. The page's Wallet Standard double connects on mainnet-beta and refuses any transaction request (the owner signs
- * through the runtime below). The Canvas toolbar adds a Supply / Borrow card only with an EVM account present (its default network is an Aave
- * market): the existing passive authoring identity answers eth_accounts / eth_chainId only and refuses every other request (asserted at the end).
+ * through the runtime below). The Canvas toolbar adds a Supply / Borrow card only with an EVM account or an already connected Solana mainnet session
+ * (then it starts on Solana); these specs connect Solana only at Simulate, so the existing passive authoring identity is kept: it answers
+ * eth_accounts / eth_chainId only and refuses every other request (asserted at the end), and the card starts on its Aave default network.
  */
 async function setup(page: Page, protocol: Protocol, funding: Record<string, string>): Promise<Wallet> {
   const wallet = createMockedSolanaWallet();

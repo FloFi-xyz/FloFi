@@ -46,9 +46,29 @@ export const SOLANA_LENDING_EVIDENCE: Readonly<Record<string, string>> = Object.
   PUBLIC_READ_ONLY: 'Read-only evidence: no executed transaction is claimed.',
   PUBLIC_EXECUTED: 'Owner-signed on Solana mainnet and independently reconciled from finalized chain data.' });
 
+/**
+ * The words an attempt's state is shown with ("Supply: prepared"), one catalog key per state (`{0}` is the operation): never the raw state code, and
+ * never a shared one-word key whose Portuguese belongs to another sentence.
+ */
+export const SOLANA_LENDING_ATTEMPT_STATES: Readonly<Record<string, string>> = Object.freeze({
+  PREPARED: '{0}: prepared', CANCELLED: '{0}: cancelled', SUBMITTING: '{0}: submitting', SUBMISSION_RESULT_UNKNOWN: '{0}: submission result unknown',
+  PENDING: '{0}: pending', CONFIRMED: '{0}: confirmed', REVERTED: '{0}: reverted', EXPIRED: '{0}: expired', NOT_FOUND: '{0}: not found',
+  RECONCILIATION_REQUIRED: '{0}: reconciliation required', NOT_SUBMITTED: '{0}: not submitted' });
+
 const UNITS = /^(0|[1-9][0-9]{0,77})$/;
-/** Basis points as a percent with two decimals (exact: a basis point is 0.01%); null stays "—". */
-export const lendingPercent = (bps: number | null | undefined): string => typeof bps === 'number' && Number.isSafeInteger(bps) && bps >= 0 ? `${(bps / 100).toFixed(2)}%` : '—';
+/**
+ * A signed basis-point figure as a percent with two decimals in the reader's separators ("21.50%" / "21,50%", "-0.40%" / "-0,40%"): exact, since a
+ * basis point is 0.01%. English keeps exactly the `toFixed(2)` text it always had; Portuguese uses a decimal comma and groups thousands.
+ */
+export function lendingPercentText(bps: number, language: DisplayLanguage = 'EN'): string {
+  const fixed = (Math.abs(bps) / 100).toFixed(2), sign = bps < 0 ? '-' : '';
+  if (language !== 'PT') return `${sign}${fixed}%`;
+  const [whole, fraction] = fixed.split('.');
+  return `${sign}${whole!.replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${fraction}%`;
+}
+/** Basis points as a percent with two decimals (exact: a basis point is 0.01%) in the reader's separators; null stays "—". */
+export const lendingPercent = (bps: number | null | undefined, language: DisplayLanguage = 'EN'): string =>
+  typeof bps === 'number' && Number.isSafeInteger(bps) && bps >= 0 ? lendingPercentText(bps, language) : '—';
 export function lendingAmount(units: string | null | undefined, decimals: number, symbol: string | null, language: DisplayLanguage, rounding: DisplayRounding = 'nearest'): string {
   return typeof units === 'string' && UNITS.test(units) ? formatDisplayTokenAmount({ units, decimals }, { rounding, language, symbol: symbol ?? null, unavailable: '—' }) : '—';
 }
@@ -63,11 +83,11 @@ export function solanaLendingPositionChanges(before: SolanaLendingPositionView, 
   if (before.model === 'KAMINO_OBLIGATION' && after.model === 'KAMINO_OBLIGATION') return [
     { label: 'Deposits', before: holdings(before.deposits, language), after: holdings(after.deposits, language) },
     { label: 'Borrows', before: holdings(before.borrows, language), after: holdings(after.borrows, language) },
-    { label: 'LTV', before: lendingPercent(before.ltvBps), after: lendingPercent(after.ltvBps) }];
+    { label: 'LTV', before: lendingPercent(before.ltvBps, language), after: lendingPercent(after.ltvBps, language) }];
   if (before.model === 'JUPITER_VAULT' && after.model === 'JUPITER_VAULT') return [
     { label: 'Collateral', before: token(before.collateral, language), after: token(after.collateral, language) },
     { label: 'Debt', before: token(before.debt, language, 'up'), after: token(after.debt, language, 'up') },
-    { label: 'Debt ratio', before: lendingPercent(before.debtRatioBps), after: lendingPercent(after.debtRatioBps) }];
+    { label: 'Debt ratio', before: lendingPercent(before.debtRatioBps, language), after: lendingPercent(after.debtRatioBps, language) }];
   if (before.model === 'JUPITER_EARN' && after.model === 'JUPITER_EARN') return [
     // jlToken shares carry the underlying asset's decimals (verified on chain at Simulate); they are shares, not the asset itself.
     { label: 'Earn shares', before: lendingAmount(before.shares, before.underlying.decimals, null, language), after: lendingAmount(after.shares, after.underlying.decimals, null, language) },
@@ -75,16 +95,16 @@ export function solanaLendingPositionChanges(before: SolanaLendingPositionView, 
   return [];
 }
 /** The protocol's limits and FloFi's policy line (`risk.applies`), never an Aave health factor, never "safe". */
-export function solanaLendingRisk(review: Pick<SolanaLendingReview, 'risk' | 'after'>): SolanaLendingRiskView {
-  const { risk, after } = review;
-  const limits: SolanaLendingRow[] = after.model === 'KAMINO_OBLIGATION' ? [{ label: 'Max LTV', value: lendingPercent(after.maxLtvBps) },
-      { label: 'Liquidation LTV', value: lendingPercent(after.liquidationLtvBps) }]
-    : after.model === 'JUPITER_VAULT' ? [{ label: 'Max LTV (collateral factor)', value: lendingPercent(after.collateralFactorBps) },
-      { label: 'Liquidation threshold', value: lendingPercent(after.liquidationThresholdBps) }, { label: 'Liquidation max limit', value: lendingPercent(after.liquidationMaxLimitBps) }]
+export function solanaLendingRisk(review: Pick<SolanaLendingReview, 'risk' | 'after'>, language: DisplayLanguage = 'EN'): SolanaLendingRiskView {
+  const { risk, after } = review, percent = (bps: number | null | undefined) => lendingPercent(bps, language);
+  const limits: SolanaLendingRow[] = after.model === 'KAMINO_OBLIGATION' ? [{ label: 'Max LTV', value: percent(after.maxLtvBps) },
+      { label: 'Liquidation LTV', value: percent(after.liquidationLtvBps) }]
+    : after.model === 'JUPITER_VAULT' ? [{ label: 'Max LTV (collateral factor)', value: percent(after.collateralFactorBps) },
+      { label: 'Liquidation threshold', value: percent(after.liquidationThresholdBps) }, { label: 'Liquidation max limit', value: percent(after.liquidationMaxLimitBps) }]
     : [];
   const measured = risk.model === 'KAMINO_LTV' ? 'LTV' : 'Debt ratio';
   const policy = risk.applies && risk.model !== 'NONE' ? { key: 'FloFi keeps debt at or below half of the liquidation limit: {0} {1} · FloFi limit {2} · liquidation {3}',
-    params: [measured, lendingPercent(risk.measuredBps), lendingPercent(risk.limitBps), lendingPercent(risk.liquidationBps)] } : null;
+    params: [measured, percent(risk.measuredBps), percent(risk.limitBps), percent(risk.liquidationBps)] } : null;
   const note = after.model === 'JUPITER_EARN' ? { key: 'Jupiter Lend Earn holds no debt and backs no loan, so it has no liquidation limit to show.', params: [] }
     : policy ? null : { key: 'This operation adds no debt; the protocol re-checks its own limits on chain.', params: [] };
   return { model: risk.model, limits, policy, note };
@@ -111,7 +131,28 @@ export function solanaLendingReviewView(review: SolanaLendingReview, provenance:
   if (UNITS.test(review.accountCreationLamports) && review.accountCreationLamports !== '0')
     costs.push({ label: 'One-time account rent', value: lendingSol(review.accountCreationLamports, language, 'up') });
   return { protocol: review.providerLabel, market: review.marketLabel, operation, summary, position: solanaLendingPositionChanges(review.before, review.after, language),
-    risk: solanaLendingRisk(review), setup, costs, expiresAt: Date.parse(review.expiresAt), mocked: provenance === 'MOCKED' };
+    risk: solanaLendingRisk(review, language), setup, costs, expiresAt: Date.parse(review.expiresAt), mocked: provenance === 'MOCKED' };
+}
+/**
+ * The step a panel describes before any Review exists (the runtime step's own authored fields): its operation — "Repay all, at most" for a FULL repay
+ * (the amount is the owner's ceiling), "Withdraw all, expected" for a FULL withdraw — and the amount in the reader's separators, rounded by purpose
+ * like the Review (what the wallet spends up, what it receives down).
+ */
+export function solanaLendingStepLine(step: { readonly action: SolanaLendingReview['operation']; readonly mode: 'EXACT' | 'FULL'; readonly units: string;
+  readonly asset: { readonly decimals: number; readonly symbol: string } }, language: DisplayLanguage): SolanaLendingText {
+  const full = step.mode === 'FULL' && (step.action === 'repay' || step.action === 'withdraw');
+  const label = full ? step.action === 'repay' ? 'Repay all, at most' : 'Withdraw all, expected' : SOLANA_LENDING_OPERATION_LABELS[step.action];
+  const rounding: DisplayRounding = step.action === 'supply' || step.action === 'repay' ? 'up' : 'down';
+  return { key: label, params: [lendingAmount(step.units, step.asset.decimals, step.asset.symbol, language, rounding)] };
+}
+/**
+ * What a reconciled observation could not isolate: the position read after the landed slot also moved for another reason (interest or another
+ * operation), so only the transaction and the balances it moved are proven. Null otherwise.
+ */
+export function solanaLendingPositionNote(observation: SolanaLendingObservedFacts | null | undefined): SolanaLendingText | null {
+  return observation?.verdict === 'RECONCILED' && observation.positionEffect === 'NOT_ISOLATED'
+    ? { key: 'The position changed after the transaction landed (interest or another operation), so only the transaction and the balances it moved are proven.', params: [] }
+    : null;
 }
 
 /**

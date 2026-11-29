@@ -59,8 +59,11 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 /** The current read generation: it changes whenever the shared reads are forgotten. */
 export function useSolanaLendingReadGeneration(): number { return useSyncExternalStore(subscribe, () => generation, () => 0); }
 export type SolanaLendingMarketsState = SolanaLendingMarketsRead & { readonly loading: boolean; retry(): void };
-/** The live markets of one Solana lending protocol (null for anything that is not a Solana lending protocol: an Aave card never reads here). */
-export function useSolanaLendingMarkets(protocol: string | null | undefined, enabled = true): SolanaLendingMarketsState | null {
+/**
+ * The live markets of one Solana lending protocol (null for anything that is not a Solana lending protocol: an Aave card never reads here). `fresh`:
+ * the first read of this mount bypasses the shared 30 s reuse (a picker the owner just opened), and the answer is shared with every other reader.
+ */
+export function useSolanaLendingMarkets(protocol: string | null | undefined, enabled = true, fresh = false): SolanaLendingMarketsState | null {
   const known = isSolanaLendingProtocol(protocol) ? protocol : null;
   const [state, setState] = useState<{ key: string; round: string } & SolanaLendingMarketsRead | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -68,9 +71,9 @@ export function useSolanaLendingMarkets(protocol: string | null | undefined, ena
   useEffect(() => {
     if (!known || !enabled) return;
     let live = true;
-    readSolanaLendingMarkets(known, attempt > 0).then(result => { if (live) setState({ key: known, round, ...result }); });
+    readSolanaLendingMarkets(known, fresh || attempt > 0).then(result => { if (live) setState({ key: known, round, ...result }); });
     return () => { live = false; };
-  }, [known, enabled, attempt, round]);
+  }, [known, enabled, attempt, round, fresh]);
   if (!known) return null;
   const current = state?.key === known && state.round === round ? state : null;
   return { markets: current?.markets ?? null, failed: current?.failed ?? false, code: current?.code ?? null, loading: !current, retry: () => setAttempt(value => value + 1) };

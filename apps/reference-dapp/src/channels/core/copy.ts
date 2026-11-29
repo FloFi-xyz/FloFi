@@ -45,7 +45,30 @@ export type ReadyFacts = { readonly lines: readonly string[]; readonly networks:
 export type RunLine = { readonly status: string; readonly reconciled: boolean; readonly terminal: boolean; readonly errorCode: string | null;
   readonly evidenceEnvironment: string | null; readonly evidenceOutcome: string | null; readonly evidenceBundleHash: string | null; readonly receiptUrl?: string | null;
   /** BUILD-FLOFI-E2E-RELIABILITY-001: what of this run is confirmed onchain while it is not reconciled (the label of what landed). */
-  readonly landed?: string | null };
+  readonly landed?: string | null;
+  /**
+   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend repay run's reconciled outcome (`platform/approvals.ts` RunProgress, from its
+   * evidence) and the asset it repays (from the approval's strategy). "Repaid in full" only for FULLY_REPAID; any other outcome never says it.
+   */
+  readonly repayOutcome?: 'FULLY_REPAID' | 'RESIDUAL_DEBT' | 'PARTIAL' | 'NOT_CONFIRMED' | null; readonly residualDebt?: string | null;
+  readonly repaid?: { readonly symbol: string; readonly decimals: number } | null };
+/** Raw units as an exact decimal (never rounded: a debt still owed is never understated). */
+function exactUnits(raw: string, decimals: number): string {
+  if (!/^(0|[1-9][0-9]*)$/.test(raw) || decimals === 0) return raw;
+  const padded = raw.padStart(decimals + 1, '0'), fraction = padded.slice(-decimals).replace(/0+$/, '');
+  return `${padded.slice(0, -decimals)}${fraction ? `.${fraction}` : ''}`;
+}
+/** The repay outcome line of a reconciled Solana lending repay run ('' for any other run). */
+function repayLine(r: RunLine, language: ChannelLanguage): string {
+  if (!r.reconciled || !r.repaid) return '';
+  const pt = language === 'PT';
+  if (r.repayOutcome === 'FULLY_REPAID') return pt ? '\nPago integralmente.' : '\nRepaid in full.';
+  if ((r.repayOutcome === 'RESIDUAL_DEBT' || r.repayOutcome === 'PARTIAL') && r.residualDebt) {
+    const owed = `${exactUnits(r.residualDebt, r.repaid.decimals)} ${r.repaid.symbol}`;
+    return pt ? `\nNão foi pago integralmente: ainda há ${owed} devidos.` : `\nNot fully repaid: ${owed} still owed.`;
+  }
+  return pt ? '\nPagamento confirmado; a dívida restante ainda não foi confirmada.' : '\nRepayment confirmed; remaining debt not yet confirmed.';
+}
 
 /** Run statuses where something may be in flight or its outcome is not known: a landed label never says "not sent" over them. */
 const MAY_BE_IN_FLIGHT = new Set(['RESERVED', 'SUBMITTING', 'SUBMITTED', 'PENDING', 'HASH', 'SUBMISSION_RESULT_UNKNOWN', 'UNKNOWN', 'RECONCILIATION_REQUIRED',
@@ -135,7 +158,7 @@ const EN = {
   noRuns: 'No simulation or execution record is available from this proposal yet.',
   runsOlder: 'No run of this proposal is among the wallet\'s most recent runs; older runs were not checked here. Open FloFi to see all your runs.',
   runsUnknown: 'Some run records of this proposal could not be read right now, so their status is unknown — this is not evidence that nothing was sent. Send STATUS again in a moment.',
-  run: (r: RunLine) => r.reconciled ? `Execution reconciled ✅ · evidence: ${r.evidenceEnvironment ?? 'unknown'} · outcome: ${r.evidenceOutcome ?? 'unknown'}${r.evidenceBundleHash ? ` · bundle ${shorten(r.evidenceBundleHash)}` : ''}${r.receiptUrl ? `\nReceipt: ${r.receiptUrl}` : ''}`
+  run: (r: RunLine) => r.reconciled ? `Execution reconciled ✅ · evidence: ${r.evidenceEnvironment ?? 'unknown'} · outcome: ${r.evidenceOutcome ?? 'unknown'}${r.evidenceBundleHash ? ` · bundle ${shorten(r.evidenceBundleHash)}` : ''}${repayLine(r, 'EN')}${r.receiptUrl ? `\nReceipt: ${r.receiptUrl}` : ''}`
     // A terminal run keeps its terminal sentence (never "continue"); the landed label only says what is confirmed onchain.
     : r.terminal ? `${r.landed ? `${r.landed}. ` : ''}Workflow ended without verified execution (${r.errorCode ?? r.status}). See FloFi for details.`
     // §9.2: the finality wait is said as such, before what landed at the source (the delivery is already found on the destination).
@@ -279,7 +302,7 @@ const PT: Copy = {
   noRuns: 'Ainda não há registro de simulação ou execução disponível para esta proposta.',
   runsOlder: 'Nenhuma execução desta proposta está entre as execuções mais recentes da carteira; as mais antigas não foram verificadas aqui. Abra o FloFi para ver todas as suas execuções.',
   runsUnknown: 'Alguns registros de execução desta proposta não puderam ser lidos agora, então o status deles é desconhecido — isso não é prova de que nada foi enviado. Envie ESTADO de novo em instantes.',
-  run: r => r.reconciled ? `Execução reconciliada ✅ · evidência: ${r.evidenceEnvironment ?? 'desconhecida'} · resultado: ${r.evidenceOutcome ?? 'desconhecido'}${r.evidenceBundleHash ? ` · bundle ${shorten(r.evidenceBundleHash)}` : ''}${r.receiptUrl ? `\nRecibo: ${r.receiptUrl}` : ''}`
+  run: r => r.reconciled ? `Execução reconciliada ✅ · evidência: ${r.evidenceEnvironment ?? 'desconhecida'} · resultado: ${r.evidenceOutcome ?? 'desconhecido'}${r.evidenceBundleHash ? ` · bundle ${shorten(r.evidenceBundleHash)}` : ''}${repayLine(r, 'PT')}${r.receiptUrl ? `\nRecibo: ${r.receiptUrl}` : ''}`
     : r.terminal ? `${r.landed ? `${LANDED_LABELS_PT[r.landed] ?? r.landed}. ` : ''}Workflow terminou sem execução verificada (${r.errorCode ?? r.status}). Veja os detalhes no FloFi.`
     : r.status === 'DESTINATION_OBSERVED' ? RUN_PT.DESTINATION_OBSERVED!
     : r.landed ? `${LANDED_LABELS_PT[r.landed] ?? r.landed}. ${LANDED_PT[runLandedKind(r)!]}`

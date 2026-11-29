@@ -182,6 +182,32 @@ describe('goal planner: registry-driven steps, reasons and honest refusals', () 
   });
 });
 
+describe('BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a goal that names a Solana lending protocol composes that protocol\'s supply (never Aave)', () => {
+  const scope = 'PUBLIC_MAINNET' as const;
+  it('builds the Kamino Lend / Jupiter Lend supply step (no beneficiary) and never picks a market where the protocol has several for the asset', () => {
+    const kamino = planGoal(goal({ network: 'base', asset: 'USDC', amount: '25' }, { use: 'SUPPLY' }, { lendingProtocol: 'kamino-lend' }), scope);
+    if (kamino.kind !== 'PLAN') throw new Error(kamino.kind);
+    expect(kamino.steps.at(-1)).toMatchObject({ action: 'supply', network: 'solana', lendingProtocol: 'kamino-lend' });
+    const strategy = goalStrategy(kamino.steps, null);
+    if (!strategy.ok) throw new Error(strategy.code);
+    const steps = strategy.strategy.version === 2 ? strategy.strategy.steps : [strategy.strategy];
+    expect(steps.at(-1)).toMatchObject({ action: 'supply', network: 'solana', protocol: 'kamino', asset: 'USDC', market: 'kamino-main-usdc' });
+    expect(steps.at(-1)).not.toHaveProperty('beneficiary');
+    expect(composeWorkflow(strategy.strategy).ok).toBe(true);
+    // Jupiter Lend USDC has one supply market (Earn); SOL has Earn and two Borrow vaults' collateral: none is chosen, the composition refuses it.
+    const earn = planGoal(goal({ network: 'solana', asset: 'USDC', amount: '5' }, { network: 'solana', use: 'SUPPLY' }, { lendingProtocol: 'jupiter-lend' }), scope);
+    if (earn.kind !== 'PLAN') throw new Error(earn.kind);
+    const earnStrategy = goalStrategy(earn.steps, null);
+    expect(earnStrategy.ok && earnStrategy.strategy).toMatchObject({ action: 'supply', protocol: 'jupiter-lend', market: 'jupiter-lend-earn-usdc' });
+    const sol = planGoal(goal({ network: 'solana', asset: 'SOL', amount: '1' }, { network: 'solana', use: 'SUPPLY' }, { lendingProtocol: 'jupiter-lend' }), scope);
+    if (sol.kind !== 'PLAN') throw new Error(sol.kind);
+    const solStrategy = goalStrategy(sol.steps, null);
+    if (!solStrategy.ok) throw new Error(solStrategy.code);
+    expect(solStrategy.strategy).not.toHaveProperty('market');
+    expect(composeWorkflow(solStrategy.strategy).ok).toBe(false);
+  });
+});
+
 describe('grounded prose: every number must be a fact', () => {
   const facts = ['{"expectedOutput":"24.81","fees":[{"amount":"0.12","symbol":"USDC"}],"estimatedDurationSeconds":30}', 'bridge 25 USDC from Base to Solana', '{"slippageBps":100}'];
   it('keeps prose whose numbers are tool facts or the user\'s words (bps and percentages interchangeable, step structure ignored)', () => {

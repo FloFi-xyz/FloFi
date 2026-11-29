@@ -9,7 +9,8 @@ import { describe, expect, it } from 'vitest';
 import { createMockedJupiterLendChain, createMockedKaminoChain, readSolanaLendingMarkets, solanaLendingApyBps, type SolanaLendingMarketView } from '@defi-workflow-engine/reference-compiler';
 import { readSupplyNode } from '@defi-workflow-engine/workflow-contracts';
 import { createCryptoActionNode, cryptoInputOf, cryptoNetworks, cryptoProfile, cryptoReviewContext, cryptoSelectionOf, cryptoTokenOptions, followOnSelection, lendingMarketChoices,
-  lendingProtocols, selectCryptoMarket, selectCryptoNetwork, selectCryptoProtocol, selectCryptoToken, validCryptoSelection, type CryptoSelection } from './crypto-action-picker';
+  lendingProtocols, newCardProfile, selectCryptoMarket, selectCryptoNetwork, selectCryptoProtocol, selectCryptoToken, solanaOnlyLendingStart, validCryptoSelection,
+  type CryptoSelection } from './crypto-action-picker';
 import { editorReducer, initialEditor } from './editor';
 import { editorHistoryReducer, initialEditorHistory, type EditorHistory } from './editor-history';
 import { actionReviewValue, canEditCanvasAmount, canvasAmountCommand, setupSummary } from './canvas-action-setup';
@@ -256,7 +257,8 @@ describe('the Solana lending card catalog (MOCKED chain reads)', () => {
       liquidationMaxLimitBps: null, borrowFactorPct: 100, liquidationPenaltyBps: 500, collateralEligible: true, price: '1', priceQuote: 'USD', slot: 1, observedAt: '2026-11-29T04:00:00.000Z',
       provenance: 'MOCKED', notes: [], ...overrides });
     expect(solanaLendingCardApyBps(520)).toBe(solanaLendingApyBps(520));
-    expect([0, 1, 999, 10_000, 25_000].every(bps => solanaLendingCardApyBps(bps) === solanaLendingApyBps(bps))).toBe(true);
+    expect([0, 1, 999, 10_000, 25_000, -1, -120, -500].every(bps => solanaLendingCardApyBps(bps) === solanaLendingApyBps(bps))).toBe(true);
+    expect(solanaLendingCardApyBps(-500)).toBeLessThan(0);
     expect(solanaLendingCardApyBps(null)).toBeNull();
     // Another market's view (same symbol, other address) never lends its facts.
     expect(solanaLiveMarket([view({ market: 'D6q6wuQSrifJKZYpR1M8R4YawnLDtDsMmWM1NbBmgJ5a' })], option)).toBeNull();
@@ -284,7 +286,9 @@ describe('the Solana lending card catalog (MOCKED chain reads)', () => {
       observedAt: '2026-11-29T04:00:00.000Z', provenance: 'MOCKED', notes: [], ...overrides });
     const negative = solanaLendingCardCatalog('supply', 'jupiter-lend', { markets: [view(option, { supplyAprBps: -125 })], failed: false, loading: false })
       .entries.find(entry => entry.marketId === 'jupiter-lend-vault-1')!;
-    expect(negative).toMatchObject({ live: true, aprBps: -125, apyBps: null, notes: [] });
+    // The derived APY keeps the APR's sign (the same derivation as the compiler's comparison, which ranks by the same signed value).
+    expect(negative).toMatchObject({ live: true, aprBps: -125, apyBps: solanaLendingCardApyBps(-125), notes: [] });
+    expect(negative.apyBps).toBe(-124);
     const blocked = solanaLendingCardCatalog('borrow', 'kamino-lend', { markets: [view(kamino, { operations: ['supply', 'repay', 'withdraw'],
       notes: ['INCENTIVES_NOT_INCLUDED', 'UTILIZATION_BORROW_BLOCKED', 'BORROW_FEE_UNSUPPORTED'] })], failed: false, loading: false })
       .entries.find(entry => entry.marketId === 'kamino-main-usdc')!;
@@ -302,5 +306,49 @@ describe('the Solana lending card catalog (MOCKED chain reads)', () => {
       .toEqual({ markets: null, failed: true, code: 'JUPITER_LEND_PUBLIC_MAINNET_NOT_ENABLED' });
     expect(solanaLendingMarketsOf({ ok: false, code: 'KAMINO_LEND_SERVICE_UNAVAILABLE' }, 'kamino-lend')).toEqual({ markets: null, failed: true, code: 'KAMINO_LEND_SERVICE_UNAVAILABLE' });
     expect(solanaLendingMarketsOf('nonsense', 'kamino-lend')).toEqual({ markets: null, failed: true, code: null });
+  });
+});
+
+// Final UX review UX-M3: an owner connected with a Solana mainnet wallet and no EVM account gets a new lending card on Solana (its first protocol),
+// not on an Aave network; an owner with an EVM account keeps exactly the previous default.
+describe('a new lending card of an owner connected with Solana only', () => {
+  const BASE = 'eip155:8453';
+  it('starts on Solana (Kamino Lend first) only without an EVM account and with a Solana mainnet session; every other default is unchanged', () => {
+    for (const action of ['supply', 'borrow', 'repay', 'withdraw'] as const) {
+      expect(newCardProfile(action, 'mainnet', { evmAccount: null, evmChain: null, solanaMainnet: true }), action).toMatchObject({ network: 'Solana', protocol: 'kamino-lend' });
+      // An EVM owner: the wallet's own network when it serves the action, else the environment's first network (as before).
+      expect(newCardProfile(action, 'mainnet', { evmAccount: OWNER, evmChain: BASE, solanaMainnet: true })?.chain, action).toBe(BASE);
+      expect(newCardProfile(action, 'mainnet', { evmAccount: OWNER, evmChain: null, solanaMainnet: true }), action).toEqual(cryptoNetworks(action, 'mainnet')[0]);
+      // No wallet at all: the environment's first network.
+      expect(newCardProfile(action, 'mainnet', { evmAccount: null, evmChain: null, solanaMainnet: false }), action).toEqual(cryptoNetworks(action, 'mainnet')[0]);
+    }
+    expect(cryptoNetworks('supply', 'mainnet')[0]!.network).not.toBe('Solana');
+    // Not a lending card: unchanged.
+    expect(newCardProfile('swap', 'mainnet', { evmAccount: null, evmChain: null, solanaMainnet: true })).toEqual(cryptoNetworks('swap', 'mainnet')[0]);
+    expect(solanaOnlyLendingStart('supply', 'mainnet', { evmAccount: OWNER, solanaMainnet: true })).toBeNull();
+    expect(solanaOnlyLendingStart('supply', 'mainnet', { evmAccount: null, solanaMainnet: false })).toBeNull();
+    expect(solanaOnlyLendingStart('swap', 'mainnet', { evmAccount: null, solanaMainnet: true })).toBeNull();
+  });
+  it('a Supply / Borrow / Repay card starts on that Solana market without an EVM beneficiary and authors the owner-only node; any other start still needs one', () => {
+    const selection = solanaOnlyLendingStart('supply', 'mainnet', { evmAccount: null, solanaMainnet: true })!;
+    expect(selection).toMatchObject({ action: 'supply', network: 'Solana', protocol: 'kamino-lend' });
+    const position = { x: 90, y: 90 };
+    let state = editorHistoryReducer(initialEditorHistory(), { type: 'START_ACTION_SETUP', action: 'supply', position, environment: 'mainnet', selection });
+    expect(state.actionSetup).toMatchObject({ action: 'supply', cryptoSelection: selection, beneficiary: '' });
+    const id = state.actionSetup!.id;
+    state = editorHistoryReducer(state, { type: 'EDIT_CANVAS_AMOUNT', id, amount: '5', context });
+    const command = canvasAmountCommand(state.editor, state.actionSetup, state.amountInputs, id, context, state.bridgeNetworkInputs, state.cryptoSelections, state.recipientInputs);
+    state = editorHistoryReducer(state, { type: 'COMMAND', command, context, authoringId: id,
+      authoringAmount: actionReviewValue(state.actionSetup, id, state.amountInputs[id], undefined, state.cryptoSelections[id], state.recipientInputs[id])! });
+    const authored = state.editor.workflow.nodes.find(item => item.actionType === 'supply')!;
+    expect(solanaLendingDetails(authored)).toMatchObject({ protocol: 'kamino-lend', marketId: selection.market, amount: '5', position: 'DEFAULT' });
+    // Without a Solana lending start (or with an Aave one), a Supply / Borrow / Repay card still needs its EVM beneficiary.
+    for (const refused of [undefined, selectCryptoNetwork('supply', 'Base')]) {
+      const initial = initialEditorHistory();
+      expect(editorHistoryReducer(initial, { type: 'START_ACTION_SETUP', action: 'supply', position, ...refused ? { selection: refused } : {} })).toBe(initial);
+    }
+    // A selection of another action is never a start.
+    const initial = initialEditorHistory();
+    expect(editorHistoryReducer(initial, { type: 'START_ACTION_SETUP', action: 'borrow', position, selection })).toBe(initial);
   });
 });

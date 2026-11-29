@@ -143,8 +143,8 @@ describe('BUILD §9 (3) and (4): deterministic comparisons, never "safe", never 
       expect(reply.text).toContain('not a promise of returns');
       expect(reply.text).toContain('FloFi does not choose for you');
     } else {
-      expect(lines[0]).toBe('Supply de USDC na Solana, ordenado pelo maior APR base de supply:');
-      expect(reply.text).toContain('APR base de supply 5.12% (APY 5.25%, derivado)');
+      expect(lines[0]).toBe('Depósito de USDC na Solana, ordenado pelo maior APR base de depósito:');
+      expect(reply.text).toContain('APR base de depósito 5,12% (APY 5,25%, derivado)');
       expect(reply.text).toContain('não uma promessa de rendimento');
     }
     expect(reply.text).not.toMatch(FORBIDDEN);
@@ -179,7 +179,7 @@ describe('BUILD §9 (3) and (4): deterministic comparisons, never "safe", never 
         expect(reply.text).toMatch(/2\. Kamino Main Market · USDC \(Kamino Lend\) · base borrow APR 7\.10%/);
         expect(reply.text).toContain('Borrowing USDT against SOL collateral on Solana');
         expect(reply.text).toContain('a Jupiter Lend vault is isolated (one collateral, one debt)');
-      } else expect(reply.text).toContain('Empréstimo de USDC com colateral de SOL na Solana, ordenado pelo menor APR base de empréstimo:');
+      } else expect(reply.text).toContain('Empréstimo de USDC com garantia em SOL na Solana, ordenado pelo menor APR base de empréstimo:');
       expect(reply.text).not.toMatch(FORBIDDEN);
     });
 });
@@ -241,10 +241,11 @@ describe('BUILD §9 (7) "Borrow USDC against my SOL and swap the borrowed USDC":
     expect(reply.kind).toBe('CLARIFICATION');
     expect(reply.options).toEqual(['Kamino Main Market · USDC (Kamino Lend)', 'Jupiter Lend Borrow · SOL/USDC (Jupiter Lend)']);
     const picked = s.say('Jupiter Lend Borrow · SOL/USDC (Jupiter Lend)')!;
-    // The borrow now names the vault and the position; the swap that spends the borrowed USDC asks for its cap (the delivery is known only after).
-    expect(['CLARIFICATION', 'PROPOSAL']).toContain(picked.kind);
-    if (picked.kind === 'PROPOSAL') expect(stepsOf(picked.command)[0]).toMatchObject({ selection: { market: 'jupiter-lend-vault-1' }, position: VAULT_POSITION, amount: '50' });
-    else expect(picked.text).not.toMatch(/Which one should this borrow use/);
+    // The borrow now names the vault and the position; the swap spends exactly the borrowed USDC (capped by the borrow): one exact proposal.
+    expect(picked, picked.text).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SEQUENCE' } });
+    expect(stepsOf(picked.command)[0]).toMatchObject({ selection: { market: 'jupiter-lend-vault-1' }, position: VAULT_POSITION, amount: '50' });
+    expect(picked.notes).toEqual(expect.arrayContaining(['The later step spends what the earlier step actually delivers, up to its cap, and runs only after the earlier step settled.',
+      'Its cap is the amount you borrow: a borrow delivers exactly that amount to your wallet.']));
   });
 });
 
@@ -277,7 +278,7 @@ describe('Unsupported lending requests are refused with the valid alternatives',
     ['Use leverage on Kamino to multiply my SOL', 'FloFi does not offer leveraged lending'],
     ['Move my Kamino loan to Jupiter Lend', 'FloFi does not move or refinance a position between lending protocols'],
     ['Supply 10 USDC to Kamino every week', 'Lending on Kamino Lend and Jupiter Lend is not automated in FloFi'],
-    ['Migre meu empréstimo da Kamino para a Jupiter Lend', 'O FloFi não move nem refinancia'],
+    ['Migre meu empréstimo da Kamino para a Jupiter Lend', 'A FloFi não move nem refinancia'],
   ])('%s', (text, expected) => {
     const s = session();
     if (/^Migre/.test(text)) s.interfaceLanguage = 'PT';
@@ -330,7 +331,7 @@ describe('BUILD §9: a GOAL that names Kamino Lend or Jupiter Lend plans that pr
     const pt = session();
     pt.interfaceLanguage = 'PT';
     expect(pt.say('Aplique 5 USDC na Kamino na Base', intent.goal({ asset: 'USDC', amount: '5' }, { use: 'SUPPLY', network: 'BASE' }, {}, 'PT')))
-      .toMatchObject({ kind: 'UNSUPPORTED', text: expect.stringContaining('A Kamino Lend e a Jupiter Lend estão só na Solana. Na Base, o FloFi faz empréstimos pela Aave V3; para usar a Kamino Lend') });
+      .toMatchObject({ kind: 'UNSUPPORTED', text: expect.stringContaining('O Kamino Lend e o Jupiter Lend estão só na Solana. Na Base, a FloFi faz empréstimos pela Aave V3; para usar o Kamino Lend') });
     expect(session().say('Supply 3 WETH on Kamino', intent.goal({ asset: 'WETH', amount: '3' }, { use: 'SUPPLY' })))
       .toMatchObject({ kind: 'UNSUPPORTED', text: expect.stringContaining('On Solana they lend SOL, USDC and USDT') });
     expect(session().say('I have 10 USDC on Base and want to supply it on Kamino or Jupiter Lend', intent.goal({ network: 'BASE', asset: 'USDC', amount: '10' }, { use: 'SUPPLY' })))
@@ -396,7 +397,10 @@ describe('An edit of a "repay all" / "withdraw all" step keeps it whole unless t
     exact.apply();
     const reply = exact.say('Withdraw exactly 15 instead', intent.edit({ amount: '15' }))!;
     expect(reply, reply.text).toMatchObject({ kind: 'PROPOSAL', sentence: 'withdraw 15 USDC from Jupiter Lend market jupiter-lend-earn-usdc on Solana' });
-    expect((reply.command as Extract<Command, { type: 'SET_CRYPTO_ACTION' }>).input.amountMode).toBeUndefined();
+    // The edit states EXACT (the step edit keeps a FULL step FULL unless the authoring says otherwise), and the applied step is an exact withdrawal.
+    expect((reply.command as Extract<Command, { type: 'SET_CRYPTO_ACTION' }>).input.amountMode).toBe('EXACT');
+    exact.apply();
+    expect(lent(exact)).toMatchObject({ mode: 'EXACT', amount: '15' });
   });
 });
 
@@ -415,5 +419,186 @@ describe('Copilot facts (get_wallet_context): lending positions in the Dashboard
     expect(text).not.toMatch(/healthFactor|health factor/i);
     expect(text).not.toContain(OBLIGATION);
     expect(text).not.toContain(VAULT_POSITION);
+  });
+});
+
+describe('Conversational review fixes (flofi-chat)', () => {
+  const applied = (sentence: string, s = session()) => { expect(s.say(sentence)).toBeNull(); s.apply(); return s; };
+  const lent = (s: CopilotSession) => solanaLendingDetails(s.workflow.nodes.find(node => solanaLendingDetails(node))!)!;
+  const SUPPLY_KAMINO = 'supply 100 USDC to Kamino Lend market kamino-main-usdc on Solana';
+  it.each([['Do the same on Jupiter Lend', 'EN'], ['Faça o mesmo na Jupiter Lend', 'PT']] as const)(
+    'C-M1 a repeat whose words name another protocol plans that protocol from the words: %s', (text, language) => {
+      const s = applied(SUPPLY_KAMINO);
+      const reply = s.say(text, intent.repeat({}, {}, language))!;
+      expect(reply, reply.text).toMatchObject({ kind: 'PROPOSAL', sentence: 'supply 100 USDC to Jupiter Lend market jupiter-lend-earn-usdc on Solana' });
+      // Words that name the step's own protocol (or none) keep its protocol and market.
+      expect(applied(SUPPLY_KAMINO).say('Do the same again', intent.repeat())).toMatchObject({ kind: 'PROPOSAL', sentence: SUPPLY_KAMINO });
+    });
+  it.each([['Move it to Jupiter Lend, still 100 USDC', 'EN'], ['Mude para a Jupiter Lend, ainda 100 USDC', 'PT']] as const)(
+    'C-M1 an edit whose words name another protocol re-points the step there (the edit names it, so the step edit allows it): %s', (text, language) => {
+      const s = applied(SUPPLY_KAMINO);
+      s.interfaceLanguage = language;
+      const reply = s.say(text, intent.edit({ amount: '100' }, {}, language))!;
+      expect(reply, reply.text).toMatchObject({ kind: 'PROPOSAL', command: { type: 'SET_CRYPTO_ACTION',
+        input: { selection: { protocol: 'jupiter-lend', market: 'jupiter-lend-earn-usdc', from: 'USDC' }, amount: '100' } } });
+      s.apply();
+      expect(lent(s)).toMatchObject({ protocol: 'jupiter-lend', marketId: 'jupiter-lend-earn-usdc', amount: '100' });
+    });
+  it.each([['Make it USDT', 'EN'], ['Troque para USDT', 'PT']] as const)('C-M1 an edit whose words name another asset re-plans its market: %s', (text, language) => {
+    const s = applied(SUPPLY_KAMINO);
+    const reply = s.say(text, intent.edit({ inputAsset: 'USDT' }, {}, language))!;
+    expect(reply, reply.text).toMatchObject({ kind: 'PROPOSAL', command: { type: 'SET_CRYPTO_ACTION', input: { selection: { protocol: 'kamino-lend', market: 'kamino-main-usdt', from: 'USDT' } } } });
+  });
+  it('C-M1 "use the SOL/USDT vault" moves a vault step to that vault; a market the words leave ambiguous is asked for', () => {
+    // The model can only restate a field (there is no market field): the words name the vault.
+    const s = applied('supply 1 SOL to Jupiter Lend market jupiter-lend-vault-1 on Solana');
+    const moved = s.say('Use the SOL/USDT vault instead, still 1 SOL', intent.edit({ amount: '1' }))!;
+    expect(moved, moved.text).toMatchObject({ kind: 'PROPOSAL', command: { type: 'SET_CRYPTO_ACTION', input: { selection: { market: 'jupiter-lend-vault-2' } } } });
+    // A repeat of a Kamino Lend SOL supply on Jupiter Lend: three SOL markets there, so FloFi asks with each market's button (never picks one).
+    const asked = applied('supply 1 SOL to Kamino Lend market kamino-main-sol on Solana').say('Do the same on Jupiter Lend', intent.repeat())!;
+    expect(asked).toMatchObject({ kind: 'CLARIFICATION', options: ['Jupiter Lend Earn · SOL', 'Jupiter Lend Borrow · SOL/USDC', 'Jupiter Lend Borrow · SOL/USDT'] });
+  });
+  it('C-M2 the agent rollout gates each protocol: an unapproved protocol is refused, and only approved ones are offered', () => {
+    const none = session();
+    none.agentRollout = ['orca-liquidity-mainnet'];
+    expect(none.say('Please supply 100 USDC on Kamino', intent.action(lend('SUPPLY', { protocol: 'KAMINO_LEND', asset: 'USDC', amount: '100' }))))
+      .toMatchObject({ kind: 'UNSUPPORTED', text: expect.stringContaining('Kamino Lend is not offered in FloFi\'s chat yet') });
+    const kamino = session();
+    kamino.agentRollout = ['kamino-lending-mainnet'];
+    expect(kamino.say('Please supply 100 USDC on Jupiter Lend', intent.action(lend('SUPPLY', { protocol: 'JUPITER_LEND', asset: 'USDC', amount: '100' }))))
+      .toMatchObject({ kind: 'UNSUPPORTED', text: expect.stringContaining('Jupiter Lend is not offered in FloFi\'s chat yet') });
+    expect(session().say('Please supply 10 USDC on Solana', intent.action(lend('SUPPLY', { network: 'SOLANA', asset: 'USDC', amount: '10' })))).toMatchObject({ options: ['Kamino Lend', 'Jupiter Lend'] });
+    const only = session();
+    only.agentRollout = ['kamino-lending-mainnet'];
+    expect(only.say('Please supply 10 USDC on Solana', intent.action(lend('SUPPLY', { network: 'SOLANA', asset: 'USDC', amount: '10' })))).toMatchObject({ kind: 'CLARIFICATION', options: ['Kamino Lend'] });
+  });
+  it('C-M3 an Aave supply after a bridge from Solana stays an Aave supply (never refused as Solana lending); Aave on Solana alone is still refused', () => {
+    const reply = session().say('Bridge 10 USDC from Solana to Base and supply 10 USDC on Aave', intent.composition([
+      act.bridge({ sourceNetwork: 'SOLANA', destinationNetwork: 'BASE', asset: 'USDC', amount: '10' }), lend('SUPPLY', { protocol: 'AAVE_V3', asset: 'USDC', amount: '10' })]))!;
+    // The Aave planner takes it (here it asks for the Aave beneficiary: this session has no EVM wallet), never the Solana lending refusal.
+    expect(reply.text).not.toContain('Aave V3 is not on Solana');
+    expect(reply).toMatchObject({ kind: 'CLARIFICATION', text: expect.stringContaining('To prepare this Aave Supply') });
+    expect(session().say('Please supply 10 USDC to Aave on Solana', intent.action(lend('SUPPLY', { protocol: 'AAVE_V3', asset: 'USDC', amount: '10' }))))
+      .toMatchObject({ kind: 'UNSUPPORTED', text: expect.stringContaining('Aave V3 is not on Solana') });
+  });
+  it.each([['Borrow USDC against my SOL and swap the borrowed USDC', 'EN', 'Which lending protocol on Solana: Kamino Lend or Jupiter Lend?'],
+    ['Pegue USDC emprestado contra meu SOL e troque o USDC emprestado', 'PT', 'Qual protocolo de empréstimo na Solana: Kamino Lend ou Jupiter Lend?']] as const)(
+    'C-M4 "%s" with no SOL collateral position: exactly the protocol question', (text, language, question) => {
+      const s = session(positions([]));
+      s.interfaceLanguage = language;
+      const reply = s.say(text, intent.composition([lend('BORROW', { asset: 'USDC' }), act.swap({ network: 'SOLANA', inputAsset: 'USDC' })], language))!;
+      expect(reply).toMatchObject({ kind: 'CLARIFICATION', options: ['Kamino Lend', 'Jupiter Lend'] });
+      expect(reply.text).toContain(question);
+    });
+  it.each([['Borrow 50 USDC against my SOL and swap the borrowed USDC to SOL', 'EN'], ['Pegue 50 USDC emprestado contra meu SOL e troque o USDC emprestado por SOL', 'PT']] as const)(
+    'C-M4 "%s": the swap spends exactly the borrow\'s delivery (one exact proposal)', (text, language) => {
+      const s = session(positions([kamino([['SOL', '3000000000']], []), vault('2000000000', '0')]));
+      s.interfaceLanguage = language;
+      const asked = s.say(text, intent.composition([lend('BORROW', { asset: 'USDC', amount: '50' }), act.swap({ network: 'SOLANA', inputAsset: 'USDC', outputAsset: 'SOL' })], language))!;
+      expect(asked.options).toEqual(['Kamino Main Market · USDC (Kamino Lend)', 'Jupiter Lend Borrow · SOL/USDC (Jupiter Lend)']);
+      const picked = s.say('Jupiter Lend Borrow · SOL/USDC (Jupiter Lend)')!;
+      expect(picked, picked.text).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SEQUENCE' } });
+      const steps = (picked.command as Extract<Command, { type: 'ADD_SEQUENCE' }>).steps;
+      expect(lendingInput(steps[0])).toMatchObject({ selection: { action: 'borrow', market: 'jupiter-lend-vault-1' }, position: VAULT_POSITION, amount: '50' });
+      // The swap's cap is the borrowed amount (a borrow delivers exactly what it borrows), and the sequence funds it from the borrow.
+      expect(steps[1]).toMatchObject({ type: 'ADD_SOLANA_SWAP', input: { amount: '50', from: 'USDC', to: 'SOL' } });
+    });
+  it.each([['Repay half of my 100 USDC Kamino loan', 'EN'], ['Pague metade do meu empréstimo de 100 USDC na Kamino', 'PT']] as const)(
+    'C-1 "%s": half and a written amount are two answers — FloFi asks which, and each button settles it', (text, language) => {
+      const read = positions([kamino([['SOL', '3000000000']], [['USDC', '100000001']])]);
+      const s = session(read);
+      s.interfaceLanguage = language;
+      const asked = s.say(text, intent.action(lend('REPAY', { protocol: 'KAMINO_LEND', asset: 'USDC', amount: '100' }), language))!;
+      expect(asked).toMatchObject({ kind: 'CLARIFICATION', options: language === 'EN' ? ['Half of what FloFi reads in the position', 'Exact amount: 100 USDC']
+        : ['Metade do que a FloFi ler na posição', 'Valor exato: 100 USDC'] });
+      expect(s.say(asked.options[0]!)).toMatchObject({ kind: 'PROPOSAL', sentence: `repay 50 USDC to Kamino Lend market kamino-main-usdc on Solana position ${OBLIGATION}` });
+      const exact = session(read);
+      exact.interfaceLanguage = language;
+      const again = exact.say(text, intent.action(lend('REPAY', { protocol: 'KAMINO_LEND', asset: 'USDC', amount: '100' }), language))!;
+      expect(exact.say(again.options[1]!)).toMatchObject({ kind: 'PROPOSAL', sentence: 'repay 100 USDC to Kamino Lend market kamino-main-usdc on Solana' });
+    });
+  it('C-2 a named protocol is listed first (its overall rank kept); a named Aave is said to be outside the comparison', () => {
+    const jup = session().say('Which has the best rate on Jupiter Lend for depositing USDC?')!;
+    expect(jup.text).toContain('Listed with Jupiter Lend first, as you named it; each number is its overall rank by the base rate.');
+    expect(jup.text.indexOf('2. Jupiter Lend Earn · USDC')).toBeLessThan(jup.text.indexOf('1. Kamino Main Market · USDC'));
+    const aave = session().say('Compare Kamino and Aave for depositing USDC')!;
+    expect(aave.text).toContain('Aave V3 is not part of this comparison');
+    const pt = session();
+    pt.interfaceLanguage = 'PT';
+    expect(pt.say('Compare a Kamino e a Aave para depositar USDC')!.text).toContain('A Aave V3 não faz parte desta comparação');
+  });
+  it.each([['compare their rates', 'EN'], ['compare as taxas delas', 'PT']] as const)('C-3 "%s" while the protocol question is open compares that question, which stays open', (text, language) => {
+    const s = session();
+    s.interfaceLanguage = language;
+    const asked = s.say('Please supply 10 USDC on Solana', intent.action(lend('SUPPLY', { network: 'SOLANA', asset: 'USDC', amount: '10' }), language))!;
+    expect(asked.kind).toBe('CLARIFICATION');
+    const compared = s.say(text)!;
+    expect(s.lendingRequests).toEqual([{ kind: 'COMPARE', queries: [{ operation: 'supply', mint: asset('USDC').mint }] }]);
+    expect(compared.kind).toBe('ANSWER');
+    expect(compared.text).toContain(language === 'EN' ? 'Supplying USDC on Solana' : 'Depósito de USDC na Solana');
+    expect(s.say('Kamino Lend')).toMatchObject({ kind: 'PROPOSAL', sentence: 'supply 10 USDC to Kamino Lend market kamino-main-usdc on Solana' });
+  });
+  it('C-4 "withdraw my collateral" never offers an Earn deposit, and after a repay takes the deposit of the position it repays', () => {
+    const earn = { protocol: 'jupiter-lend' as const, marketId: 'jupiter-lend-earn-usdc', manageable: true,
+      view: { model: 'JUPITER_EARN' as const, fTokenMint: 'jlUSDC', shares: '5000000', underlying: token('USDC', '5000000'), slot: 470_000_002 } };
+    const s = session(positions([vault('2000000000', '100000000'), earn]));
+    const reply = s.say('Repay my Jupiter Lend debt and withdraw my collateral', intent.composition([lend('REPAY', { protocol: 'JUPITER_LEND' }), lend('WITHDRAW', { protocol: 'JUPITER_LEND' })]))!;
+    expect(reply, reply.text).toMatchObject({ kind: 'PROPOSAL' });
+    expect(stepsOf(reply.command)[1]).toMatchObject({ selection: { action: 'withdraw', market: 'jupiter-lend-vault-1', from: 'SOL' }, amountMode: 'FULL', position: VAULT_POSITION });
+    const alone = session(positions([vault('2000000000', '0'), earn])).say('Withdraw my collateral from Jupiter Lend', intent.action(lend('WITHDRAW', { protocol: 'JUPITER_LEND' })))!;
+    expect(alone, alone.text).toMatchObject({ kind: 'PROPOSAL', sentence: `withdraw all SOL from Jupiter Lend market jupiter-lend-vault-1 on Solana expected 2 position ${VAULT_POSITION}` });
+  });
+  it('C-5 a model\'s lending prose never says "safe" or "guaranteed" (EN/PT); "garantia" (collateral) is kept', () => {
+    const s = session();
+    const reply = s.say('What do you think of Kamino Lend for my USDC?', { ...intent.question('PROTOCOLS'), answer: 'Kamino Lend is a lending protocol on Solana. It is completely safe and your yield is guaranteed.' })!;
+    const said = [reply.text, ...reply.notes].join(' ');
+    expect(said).toContain('Kamino Lend is a lending protocol on Solana.');
+    expect(said).not.toMatch(FORBIDDEN);
+    const pt = session();
+    pt.interfaceLanguage = 'PT';
+    const answer = pt.say('O que você acha da Kamino Lend para o meu USDC?', { ...intent.question('PROTOCOLS', null, 'PT'), answer: 'A Kamino Lend aceita SOL como garantia. É um investimento seguro e garantido.' })!;
+    const ptSaid = [answer.text, ...answer.notes].join(' ');
+    expect(ptSaid).toContain('A Kamino Lend aceita SOL como garantia.');
+    expect(ptSaid).not.toMatch(FORBIDDEN);
+  });
+  it('C-6 a read that failed for a connected owner keeps its closed code (never "connect your wallet")', () => {
+    const failed = session({ unavailable: 'KAMINO_LEND_SERVICE_UNAVAILABLE' }).say('Show my lending positions on Solana')!;
+    expect(failed.text).toBe('FloFi could not read your Kamino Lend and Jupiter Lend positions just now (KAMINO_LEND_SERVICE_UNAVAILABLE). Nothing is estimated; try again in a moment, or see them on the FloFi Dashboard.');
+    const s = session();
+    s.lendingReader = request => ({ owner: OWNER, comparisons: request.kind === 'COMPARE' ? request.queries.map(query => ({ key: lendingQueryKey(query), comparison: null, unavailable: 'SOLANA_LENDING_READ_TIMEOUT' })) : [] });
+    s.interfaceLanguage = 'PT';
+    expect(s.say('Compare a Kamino e a Jupiter Lend para depositar USDC')!.text).toContain('A FloFi não conseguiu ler agora os dados de mercado do Kamino Lend e do Jupiter Lend (SOLANA_LENDING_READ_TIMEOUT)');
+  });
+  it('C-8 half of a position too small to split is said as itself', () => {
+    const reply = session(positions([kamino([['SOL', '3000000000']], [['USDC', '1']])])).say('Repay half of my Kamino loan', intent.action(lend('REPAY', { protocol: 'KAMINO_LEND' })))!;
+    expect(reply.code).toBe('SOLANA_LENDING_AMOUNT_TOO_SMALL');
+    expect(reply.text).toContain('Half of that position rounds down to nothing');
+  });
+  it('C-9 rate questions are not automations or leverage, and a refused lending request keeps FloFi\'s open question open', () => {
+    expect(lendingLocalTurn('Compare daily supply rates on Kamino and Jupiter Lend for USDC')).toMatchObject({ kind: 'COMPARE' });
+    expect(lendingLocalTurn('Keep me in the loop about Kamino lending rates')).not.toMatchObject({ kind: 'UNSUPPORTED' });
+    expect(lendingLocalTurn('Supply 10 USDC to Kamino every week')).toEqual({ kind: 'UNSUPPORTED', reason: 'AUTOMATION' });
+    expect(lendingLocalTurn('Loop my SOL on Kamino')).toEqual({ kind: 'UNSUPPORTED', reason: 'LEVERAGE' });
+    const s = session();
+    expect(s.say('Please supply 10 USDC on Solana', intent.action(lend('SUPPLY', { network: 'SOLANA', asset: 'USDC', amount: '10' })))!.kind).toBe('CLARIFICATION');
+    expect(s.say('Use leverage on Kamino to multiply my SOL')).toMatchObject({ kind: 'UNSUPPORTED', text: expect.stringContaining('FloFi does not offer leveraged lending') });
+    expect(s.say('Kamino Lend')).toMatchObject({ kind: 'PROPOSAL', sentence: 'supply 10 USDC to Kamino Lend market kamino-main-usdc on Solana' });
+  });
+  it('C-10 lending reads use the Solana mainnet session owner, never an engineering Devnet owner', () => {
+    const s = session(positions([kamino([['SOL', '3000000000']], [['USDC', '100000000']])]));
+    s.verified = { orcaPrice: null, solanaOwner: 'DevnetOwner1111111111111111111111111111111', lendingOwner: OWNER, orcaPositions: null, remaining: [] };
+    expect(s.say('Show my lending positions on Solana')!.text).toContain('Kamino Lend obligation CtV2…9yvH');
+    const devnetOnly = session();
+    devnetOnly.verified = { orcaPrice: null, solanaOwner: 'DevnetOwner1111111111111111111111111111111', lendingOwner: null, orcaPositions: null, remaining: [] };
+    expect(devnetOnly.say('Show my lending positions on Solana')!.text).toBe('Connect your Solana wallet to read your Kamino Lend and Jupiter Lend positions.');
+    expect(devnetOnly.lendingRequests).toEqual([]);
+  });
+  it('owner decision: a "repay all" edit whose ceiling is below what the debt read needs is warned in the chat (Review still refuses it)', () => {
+    const s = applied(`repay all USDC to Kamino Lend market kamino-main-usdc on Solana at most 50.1 position ${OBLIGATION}`,
+      session(positions([kamino([['SOL', '3000000000']], [['USDC', '100000000']])])));
+    s.lending = { owner: OWNER, positions: positions([kamino([['SOL', '3000000000']], [['USDC', '100000000']])]) };
+    const reply = s.say('Change the amount to 100', intent.edit({ amount: '100' }))!;
+    expect(reply, reply.text).toMatchObject({ kind: 'PROPOSAL', command: { input: { amount: '100', amountMode: 'FULL' } } });
+    expect(reply.notes.join(' ')).toContain('This ceiling is below what a repay all needs: FloFi read a debt of 100 USDC');
   });
 });

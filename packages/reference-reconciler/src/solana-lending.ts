@@ -349,6 +349,9 @@ export async function reconcileSolanaLendingAttempt(rpc: SolanaRpc, run: { reado
     const ownerPre = pre[0]!, ownerPost = post[0]!;
     base.owner = { lamportsBefore: ownerPre.toString(), lamportsAfter: ownerPost.toString() };
     const wrappedDelta = wrapped.reduce((sum, o) => o.index < 0 ? sum : sum + post[o.index]! - pre[o.index]!, 0n);
+    // The native leg is the operation's own SOL, gross of the network fee and the reviewed account deposits (both added back): the same convention
+    // as the Jupiter swap's native `outputReceived` / `inputSpent` (post − pre + fee + created), so a SOL amount delivered here and spent by a later
+    // step is measured the same way on both sides (the later step pays its own fee and rent from the wallet, and Simulate checks that it can).
     const nativeLeg = ownerPost - ownerPre + fee + created + wrappedDelta;
     base.accountCreationLamports = created.toString();
     if (!native && nativeLeg !== 0n) diverge('UNRELATED_ASSET_MOVEMENT');

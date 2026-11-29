@@ -79,6 +79,12 @@ describe('closed-code refusals in protocol-native words', () => {
     ['KAMINO_LEND_OBLIGATION_UNSUPPORTED', /read-only/],
     ['JUPITER_LEND_PROVIDER_UNAVAILABLE', /Jupiter Lend API did not answer/],
     ['JUPITER_LEND_PROVIDER_ACCOUNT_FOREIGN', /could not verify/],
+    // The Lend API port's own closed codes keep a provider sentence (no usable answer / an answer FloFi could not use).
+    ['JUPITER_LEND_API_RATE_LIMITED', /Jupiter Lend API did not answer/],
+    ['JUPITER_LEND_API_TIMEOUT', /Jupiter Lend API did not answer/],
+    ['JUPITER_LEND_API_REFUSED', /Jupiter Lend API did not answer/],
+    ['JUPITER_LEND_API_RESPONSE_TOO_LARGE', /could not verify/],
+    ['JUPITER_LEND_POSITION_DISCOVERY_UNAVAILABLE', /could not list your positions/],
     ['KAMINO_LEND_WRAPPED_SOL_ACCOUNT_PRESENT', /Unwrap it/],
     // Closed codes of the core fix: choose a position explicitly; still confirming (observe again); RPC unavailability (never a wrong cluster).
     ['KAMINO_LEND_POSITION_DISCOVERY_UNAVAILABLE', /Choose the position explicitly/],

@@ -4,10 +4,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PositionScan } from '../../domain/defi-positions';
 import { LocaleProvider } from '../../i18n/locale';
-import { DefiPositions, liquidityPositionActions, liquidityPositionChoiceFor, liquidityPositionPoolOf, PositionResults, PreparationRefusal } from './defi-positions';
+import { DefiPositions, LendingActionForm, lendingTargetAmountText, liquidityPositionActions, liquidityPositionChoiceFor, liquidityPositionPoolOf, PositionResults,
+  PreparationRefusal } from './defi-positions';
 import { readFileSync } from 'node:fs';
 import { liquidityPositionChoiceValid, type LiquidityPositionView } from '../../domain/liquidity-positions';
-import type { LendingPositionAmount, LendingPositionView } from '../../domain/solana-lending-positions';
+import { lendingPositionTargets, type LendingPositionAmount, type LendingPositionView } from '../../domain/solana-lending-positions';
 
 const scan = (status: PositionScan['status']): PositionScan => ({ protocol: 'Aave V3', network: 'Ethereum', chain: 'eip155:1',
   status, observedAt: null, provenance: 'PUBLIC_MAINNET', positions: [] });
@@ -201,8 +202,9 @@ describe('Dashboard Solana lending positions', () => {
     expect(html).not.toMatch(/Health factor/);
     expect(html).not.toContain('</button>');
     const pt = renderToStaticMarkup(<LocaleProvider initialLanguage="PT"><PositionResults scans={lendingScan('Kamino Lend', [kamino()])} prepareLending={prepareLending}/></LocaleProvider>);
-    for (const text of ['Dados de teste (MOCKED)', 'Fornecido como garantia', 'Emprestado (taxa variável)', 'Taxa de depósito (APR) · SOL', 'Valor da garantia',
-      'Dívida em aberto', 'Relação empréstimo/valor (LTV)', 'LTV máximo (limite de empréstimo)', 'LTV de liquidação', 'Adicionar depósito', 'Reembolsar tudo'])
+    for (const text of ['Dados de teste (MOCKED)', 'Depositado como garantia', 'Tomado emprestado (taxa variável)', 'Taxa de depósito (APR) · SOL', 'Valor da garantia',
+      'Dívida em aberto', 'Relação empréstimo/valor (LTV)', 'LTV máximo (limite de empréstimo)', 'LTV de liquidação', 'Adicionar depósito', 'Pagar tudo', 'Obrigação',
+      'Os incentivos do protocolo não estão incluídos nestes números.'])
       expect(pt, text).toContain(text);
     expect(pt).not.toMatch(/Fator de saúde|Health factor/);
   });
@@ -256,6 +258,44 @@ describe('Dashboard Solana lending positions', () => {
     expect(skipped).toContain('uses a reserve that could not be read');
     expect(skipped).toContain('Current rates could not be read; they are shown as unavailable.');
     expect(renderToStaticMarkup(<PositionResults scans={lendingScan('Jupiter Lend', [])}/>)).toContain('No positions found in this scan.');
+  });
+
+  // Final UX review UX-m7: Kamino farm incentives are not read (BUILD §7), so a Kamino position says its rates exclude them, as the card does.
+  it('a Kamino Lend position says protocol incentives are not included; Jupiter Lend positions do not claim it', () => {
+    const note = 'Protocol incentives are not included in these figures.';
+    expect(renderToStaticMarkup(<PositionResults scans={lendingScan('Kamino Lend', [kamino()])}/>)).toContain(note);
+    expect(renderToStaticMarkup(<PositionResults scans={lendingScan('Jupiter Lend', [vault(), earn()])}/>)).not.toContain(note);
+  });
+  // Final UX review UX-M2 and UX-m8: Repay all / Withdraw all show the exact amount they author in the reader's separators (Portuguese reads "2.125 SOL"
+  // as 2125); the action toggles name the form they open; an invalid amount marks its field and is described by its message.
+  it('Repay all / Withdraw all show the exact authorized amount, localized (PT: 2,125 SOL), never the canonical decimal', () => {
+    const owed = vault({ borrowed: [amount({ marketId: 'jupiter-lend-vault-1', symbol: 'USDC', mint: USDC, decimals: 6, units: '1234500000', repayAllUnits: '1234567891' })] });
+    const repayAll = lendingPositionTargets(owed).find(target => target.action === 'REPAY_ALL')!;
+    expect(repayAll.amount).toBe('1234.567891');
+    expect(lendingTargetAmountText(repayAll, 'EN')).toBe('1,234.567891');
+    expect(lendingTargetAmountText(repayAll, 'PT')).toBe('1.234,567891');
+    const held = earn({ supplied: [amount({ marketId: 'jupiter-lend-earn-sol', symbol: 'SOL', mint: WSOL, decimals: 9, units: '2125000000', aprBps: 510 })] });
+    const withdrawAll = lendingPositionTargets(held).find(target => target.action === 'WITHDRAW_ALL')!;
+    const form = (language: 'EN' | 'PT', target = withdrawAll, action: 'WITHDRAW_ALL' | 'REPAY_ALL' = 'WITHDRAW_ALL') => renderToStaticMarkup(<LocaleProvider initialLanguage={language}>
+      <LendingActionForm id="form-1" action={action} targets={[target]} target={target} typed="" error={null} onMarket={vi.fn()} onTyped={vi.fn()} onSubmit={vi.fn()}/></LocaleProvider>);
+    expect(form('PT')).toContain('Retira tudo o que esta posição mantém: cerca de 2,125 SOL esperados.');
+    expect(form('PT')).not.toContain('2.125 SOL');
+    expect(form('EN')).toContain('Withdraws everything this position holds: about 2.125 SOL expected.');
+    expect(form('PT', repayAll, 'REPAY_ALL')).toContain('Paga a dívida inteira. Gasta no máximo 1.234,567891 USDC, o máximo que você autoriza');
+    expect(form('EN', repayAll, 'REPAY_ALL')).toContain('Spends at most 1,234.567891 USDC, the maximum you authorize');
+  });
+  it('an invalid typed amount marks its field and is described by the message; the form carries the id its toggle controls', () => {
+    const repay = lendingPositionTargets(kamino()).find(target => target.action === 'REPAY')!;
+    const shown = renderToStaticMarkup(<LendingActionForm id="form-2" action="REPAY" targets={[repay]} target={repay} typed="abc" error="AMOUNT" onMarket={vi.fn()}
+      onTyped={vi.fn()} onSubmit={vi.fn()}/>);
+    expect(shown).toContain('<form id="form-2"');
+    expect(shown).toMatch(/<input[^>]*aria-invalid="true"[^>]*aria-describedby="form-2-error"/);
+    expect(shown).toContain('<p id="form-2-error" role="alert">Enter a valid amount greater than 0.</p>');
+    const clean = renderToStaticMarkup(<LendingActionForm id="form-2" action="REPAY" targets={[repay]} target={repay} typed="1" error={null} onMarket={vi.fn()}
+      onTyped={vi.fn()} onSubmit={vi.fn()}/>);
+    expect(clean).not.toContain('aria-invalid'); expect(clean).not.toContain('role="alert"');
+    // The toggles are rendered collapsed (no form yet): aria-controls appears only with the form it names.
+    expect(renderToStaticMarkup(<PositionResults scans={lendingScan('Kamino Lend', [kamino()])} prepareLending={prepareLending}/>)).not.toContain('aria-controls');
   });
 
   it('the coverage note names both protocols\' scope, and the only health factor the component reads is the Aave scan\'s own', () => {

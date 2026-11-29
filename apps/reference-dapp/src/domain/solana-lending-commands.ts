@@ -58,7 +58,11 @@ function marketOf(protocol: SolanaLendingProtocolId, action: SolanaLendingAction
   } else if (earn) chosen = options.find(option => option.product === 'JUPITER_EARN' && option.asset.symbol === symbol);
   else {
     chosen = solanaLendingMarketFor(protocol, action, symbol, collateral && protocol === 'jupiter-lend' ? 'JUPITER_VAULT' : undefined);
-    if (!chosen) throw new Error(options.some(option => option.asset.symbol === symbol) ? 'SOLANA_LENDING_MARKET_REQUIRED' : 'SOLANA_LENDING_ASSET_UNSUPPORTED');
+    // "Supply 100 USDC to Jupiter Lend as collateral": no market of that asset can back a loan there (only its Earn deposit takes it), so the
+    // request is refused as such — never "name the market", which no market answers.
+    const forAsset = options.filter(option => option.asset.symbol === symbol);
+    if (!chosen) throw new Error(!forAsset.length ? 'SOLANA_LENDING_ASSET_UNSUPPORTED'
+      : collateral && !forAsset.some(option => option.collateralEligible) ? 'SOLANA_LENDING_EARN_NOT_COLLATERAL' : 'SOLANA_LENDING_MARKET_REQUIRED');
   }
   if (!chosen || chosen.protocol !== protocol) throw new Error('SOLANA_LENDING_MARKET_UNSUPPORTED');
   if (chosen.asset.symbol !== symbol) throw new Error('SOLANA_LENDING_MARKET_ASSET_MISMATCH');

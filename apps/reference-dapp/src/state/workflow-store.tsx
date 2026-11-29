@@ -52,7 +52,8 @@ type Store = { restorationEpoch: number; state: EditorState; dispatch: Dispatch<
   reviewCryptoPool(id: string, input: CryptoActionInput): string | null;
   actionSetup: CanvasActionSetup | null; amountInputs: CanvasAmountInputs; authoringIncomplete: boolean;
   bridgeNetworkInputs: CanvasBridgeNetworkInputs; editBridgeNetworks(id: string, patch: Partial<CanvasBridgeNetworks>): void;
-  startActionSetup(action: CanvasActionSetup['action'], position: { x: number; y: number }, beneficiary?: string, environment?: WalletEnvironment, inheritedAmount?: string, inheritedFrom?: string): string;
+  startActionSetup(action: CanvasActionSetup['action'], position: { x: number; y: number }, beneficiary?: string, environment?: WalletEnvironment, inheritedAmount?: string, inheritedFrom?: string,
+    /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (UX-M3): a Solana-only owner's lending card starts on this Solana lending selection. */ selection?: CryptoSelection): string;
   /** BUILD-RH-002: the Stocks card, a Robinhood Chain catalog swap (USDG → Stock Token). */
   startStocksSetup(position: { x: number; y: number }): string;
   editCanvasAmount(id: string, amount: string): void; cancelCanvasAmount(id: string): void;
@@ -621,10 +622,12 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
   // F4 (WS02 review): ONE card is set up at a time. While the Batch Payment card is being set up, starting another card (or the Batch Payment card while
   // another card is being set up) starts nothing and answers the card already being set up, which the Canvas selects with its "Configure this
   // action before adding another." feedback.
-  function startActionSetup(action: CanvasActionSetup['action'], position: { x: number; y: number }, beneficiary?: string, environment?: WalletEnvironment, inheritedAmount?: string, inheritedFrom?: string) {
+  function startActionSetup(action: CanvasActionSetup['action'], position: { x: number; y: number }, beneficiary?: string, environment?: WalletEnvironment, inheritedAmount?: string, inheritedFrom?: string,
+    selection?: CryptoSelection) {
     if (history.actionSetup) return history.actionSetup.id;
     if (batchRef.current.setup) return batchRef.current.setup.id;
-    dispatchHistory({ type: 'START_ACTION_SETUP', action, position, ...(beneficiary ? { beneficiary } : {}), ...(environment ? { environment } : {}), ...(inheritedAmount ? { inheritedAmount, ...(inheritedFrom ? { inheritedFrom } : {}) } : {}) });
+    dispatchHistory({ type: 'START_ACTION_SETUP', action, position, ...(beneficiary ? { beneficiary } : {}), ...(environment ? { environment } : {}), ...(inheritedAmount ? { inheritedAmount, ...(inheritedFrom ? { inheritedFrom } : {}) } : {}),
+      ...(selection ? { selection } : {}) });
     return `action-setup-${history.setupSerial + 1}`;
   }
   function startStocksSetup(position: { x: number; y: number }) {

@@ -24,6 +24,8 @@ export const preservedValues = new Set<string>([
   "USDC →",
   "{0} →",
   "{0} → {1}",
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a value-only join (the read time and its slot), never a catalog template that could match other messages.
+  "{0} (slot {1})",
   "{0}%",
   "Uniswap v3 {0}/{1}",
   "(",

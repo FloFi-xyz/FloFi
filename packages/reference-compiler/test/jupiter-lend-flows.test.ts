@@ -424,6 +424,20 @@ describe('Jupiter Lend refusals (closed codes)', () => {
     await expect(setup().simulate(workflow(vault(1).address, 'supply', SOL), undefined, {})).rejects.toThrow('JUPITER_LEND_PROVIDER_UNAVAILABLE');
     await expect(setup().simulate(workflow(vault(1).address, 'supply', SOL), undefined, { jupiterLendApi: async () => { throw new Error('HTTP 503'); } }))
       .rejects.toThrow('JUPITER_LEND_PROVIDER_UNAVAILABLE');
+    // The Lend API port's own closed answer stays itself (refused, rate limited, timed out, too large), never flattened to PROVIDER_UNAVAILABLE.
+    for (const code of ['JUPITER_LEND_API_REFUSED', 'JUPITER_LEND_API_RATE_LIMITED', 'JUPITER_LEND_API_TIMEOUT', 'JUPITER_LEND_API_RESPONSE_TOO_LARGE']) {
+      const env = setup();
+      await expect(env.simulate(workflow(vault(1).address, 'supply', SOL), undefined, { jupiterLendApi: async () => { throw new Error(code); } })).rejects.toThrow(code);
+      expect(env.chain.state.sent).toEqual([]);
+    }
+  });
+  it('a DEFAULT vault Simulate whose position lookup the RPC refuses fails closed (POSITION_DISCOVERY_UNAVAILABLE); an explicit position still works', async () => {
+    const env = setup(), mine = env.chain.createPosition(env.wallet.owner, 1, { collateral: 2n * SOL });
+    const refusing = (method: string, params: readonly unknown[]) => method === 'getProgramAccounts' ? Promise.reject(new Error('SOLANA_RPC_METHOD_DENIED')) : env.chain.rpc(method, params);
+    await expect(simulateJupiterLending(workflow(vault(1).address, 'borrow', 10n * ONE_USD), env.wallet.owner, refusing, env.chain.ports, env.now()))
+      .rejects.toThrow('JUPITER_LEND_POSITION_DISCOVERY_UNAVAILABLE');
+    const review = await simulateJupiterLending(workflow(vault(1).address, 'borrow', 10n * ONE_USD, 'EXACT', mine.position), env.wallet.owner, refusing, env.chain.ports, env.now());
+    expect(review.position).toMatchObject({ address: mine.position, created: false });
   });
   it('fails closed on an unreadable oracle, a failed simulation, changed market state and a non-wallet owner', async () => {
     await expect(setup({ oracleWithoutReturnData: true }).simulate(workflow(vault(1).address, 'supply', SOL))).rejects.toThrow('JUPITER_LEND_ORACLE_UNAVAILABLE');
@@ -476,7 +490,7 @@ describe('Jupiter Lend refusals (closed codes)', () => {
     expect(tx.meta.err).toBeNull();
     expect(tx.meta.loadedAddresses.writable.length).toBeGreaterThan(0);
     expect(await readJupiterLendPositionAfter(lost.chain.rpc, review, lost.chain.state.slot, lost.now())).toMatchObject({ exists: true, nftId: 11162 });
-    await expect(readJupiterLendPositionAfter(lost.chain.rpc, review, lost.chain.state.slot + 10, lost.now())).rejects.toThrow('JUPITER_LEND_RPC_INVALID');
+    await expect(readJupiterLendPositionAfter(lost.chain.rpc, review, lost.chain.state.slot + 10, lost.now())).rejects.toThrow('JUPITER_LEND_RPC_UNAVAILABLE');
     const dropped = setup({ send: 'DROPPED' }), again = await dropped.simulate(w), sig = verifySignedSolanaLending(again, dropped.wallet.sign(again.unsignedTransaction));
     expect(await dropped.chain.rpc('sendTransaction', [sig.transaction, { encoding: 'base64' }])).toBe(sig.signature);
     expect(((await dropped.chain.rpc('getSignatureStatuses', [[sig.signature]])) as { value: unknown[] }).value[0]).toBeNull();

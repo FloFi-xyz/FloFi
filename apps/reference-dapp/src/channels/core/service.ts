@@ -83,11 +83,11 @@ export type ChannelContext = { readonly core: ChannelCoreConfig; readonly store:
   readonly authorizePrivate?: ChannelPrivateAuthorizer | null;
   /** Awaited content-free server metrics, attached by the authenticated entry point. */ readonly metrics?: (record: TurnMetrics) => Promise<void>;
   /**
-   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: read-only Kamino Lend / Jupiter Lend reads (the shared server reads), wired by the entry point for Telegram:
-   * `owner` resolves the Solana wallet linked to the conversation (binding proof only), `read` performs the read FloFi asks for. None = not offered.
+   * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the read-only Kamino Lend / Jupiter Lend market comparison (the shared server read), wired by the entry
+   * point for Telegram: `read` performs the public market read FloFi asks for. No owner is resolved and no position is read. None = not offered.
    */
   readonly lending?: ChannelLendingPort | null };
-export type ChannelLendingPort = { readonly owner: (conversationId: string, now: Date) => Promise<string | null>; readonly read: ChannelLendingReads['read'] };
+export type ChannelLendingPort = { readonly read: ChannelLendingReads['read'] };
 export const LEASE_SECONDS = 300;
 export const LIMITS = Object.freeze({ inbound: [20, 600] as const, model: [30, 3_600] as const, modelDaily: [100, 86_400] as const, preview: [10, 3_600] as const });
 const MAX_EVENT_ATTEMPTS = 3;
@@ -262,7 +262,7 @@ export function createChannelService(ctx: ChannelContext) {
     const interpretForTurn = privateAccess.ok ? interpret : null;
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: lending reads only for a private turn the deployment admits (as the model and the catalogs).
     const lendingPort = privateAccess.ok ? ctx.lending ?? null : null;
-    const lending = lendingPort ? { owner: () => lendingPort.owner(conversationId, now), read: lendingPort.read } : null;
+    const lending = lendingPort ? { read: lendingPort.read } : null;
     let decision = await decideTurn({ content: payload.content, state, optedOut: !active, interpret: interpretForTurn, support: core.supportContact, privacy: core.privacyUrl,
       catalogs: privateAccess.ok ? ctx.catalogs ?? null : null, surface: ctx.adapter.channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM', ...lending ? { lending } : {},
       ...session && privateAccess.ok && session.learning.memory !== 'UNAVAILABLE' ? { learning: session.learning } : {} });

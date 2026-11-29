@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { commandIsValid, parseLocalCommand, summarize, SEQUENCE_STEP_COMMANDS, type Command } from './commands';
 import { createCryptoActionNode } from './crypto-action-picker';
@@ -6,6 +7,8 @@ import { editorReducer, initialEditor } from './editor';
 import { parseSolanaLendingChat, solanaLendingProtocolOfName, solanaLendingSentence } from './solana-lending-commands';
 import { solanaLendingDetails } from './solana-lending-authoring';
 import { dappReviewContext } from '../engine/strategy-engine';
+import { copilotRejection } from './copilot-authoring';
+import { solanaLendingCodeText } from './solana-lending-copilot';
 
 /**
  * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the exact chat grammar of Kamino Lend / Jupiter Lend (EN and PT). It authors the Canvas card's own
@@ -87,6 +90,31 @@ describe('Solana lending exact chat grammar', () => {
     expect(solanaLendingProtocolOfName('Jupiter')).toBeNull();
     expect(parseSolanaLendingChat('supply 1 USDC to Jupiter on Solana')).toBeNull();
     expect(chat('supply 1 USDC to Aave on Base beneficiary 0x0000000000000000000000000000000000000001').type).toBe('ADD_SUPPLY');
+  });
+  it('"as collateral" with an asset no market there can back a loan with is that refusal, never "name the market"; every grammar code has EN/PT words', () => {
+    // Jupiter Lend takes USDC only in Earn (never collateral); Kamino Lend has no USDX at all.
+    expect(() => chat('supply 100 USDC to Jupiter Lend as collateral')).toThrow('SOLANA_LENDING_EARN_NOT_COLLATERAL');
+    expect(() => chat('deposite 100 USDC na Jupiter Lend como colateral')).toThrow('SOLANA_LENDING_EARN_NOT_COLLATERAL');
+    expect(() => chat('supply 1 SOL to Jupiter Lend on Solana')).toThrow('SOLANA_LENDING_MARKET_REQUIRED');
+    // Every SOLANA_LENDING_* code this grammar (and the shared authoring it calls) throws is worded in both languages, never the generic failure.
+    const thrown = new Set<string>();
+    for (const text of ['supply 1 SOL to Jupiter Lend on Solana', 'supply 100 USDC to Jupiter Lend as collateral', 'borrow 1 USDC from Jupiter Lend Earn',
+      'withdraw 1 USDC from Jupiter Lend vault SOL/USDC', 'borrow 1 SOL from Jupiter Lend on Solana', 'repay 5 USDC to Kamino Lend at most 6',
+      'repay all USDC to Kamino Lend expected 6', 'supply all USDC to Kamino Lend at most 6', 'supply 0.0000001 USDC to Kamino Lend', 'borrow 1 USDC from Kamino Lend as collateral',
+      'supply 1 USDC to Jupiter Lend Earn position CtV2foUoy5uJaK5Wybz8Nf1xmC6TgDv93itdja7n9yvH']) {
+      try { chat(text); } catch (cause) { thrown.add((cause as Error).message); }
+    }
+    expect([...thrown].sort()).toEqual(['SOLANA_LENDING_AMOUNT_PRECISION', 'SOLANA_LENDING_ASSET_UNSUPPORTED', 'SOLANA_LENDING_BOUND_UNEXPECTED', 'SOLANA_LENDING_COLLATERAL_UNEXPECTED',
+      'SOLANA_LENDING_EARN_NOT_COLLATERAL', 'SOLANA_LENDING_FULL_BOUND_INVALID', 'SOLANA_LENDING_FULL_UNSUPPORTED', 'SOLANA_LENDING_MARKET_ASSET_MISMATCH',
+      'SOLANA_LENDING_MARKET_REQUIRED', 'SOLANA_LENDING_MARKET_UNSUPPORTED', 'SOLANA_LENDING_POSITION_UNSUPPORTED']);
+    const grammar = readFileSync(new URL('./solana-lending-commands.ts', import.meta.url), 'utf8') + readFileSync(new URL('./solana-lending-authoring.ts', import.meta.url), 'utf8')
+      + readFileSync(new URL('./crypto-action-picker.ts', import.meta.url), 'utf8') + readFileSync(new URL('./commands.ts', import.meta.url), 'utf8');
+    for (const code of new Set([...grammar.matchAll(/'(SOLANA_LENDING_[A-Z_]+)'/g)].map(match => match[1]!))) {
+      const en = copilotRejection(code, 'EN').message, pt = copilotRejection(code, 'PT').message;
+      expect(en, code).toBe(solanaLendingCodeText(code, 'EN'));
+      expect(pt, code).not.toBe(en);
+      expect(en).not.toBe(copilotRejection('UNKNOWN_CODE', 'EN').message);
+    }
   });
   it('edits a Solana lending step amount with the card command and describes it', () => {
     const command = chat('borrow 50 USDC from Jupiter Lend vault SOL/USDC');

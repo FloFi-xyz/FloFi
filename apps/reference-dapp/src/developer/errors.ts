@@ -60,6 +60,9 @@ const BY_REASON: Readonly<Record<string, PublicCode>> = Object.freeze({
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (review DEV-BP-1): a Batch Payment that cannot run as one atomic owner-wallet authorization here is a
   // capability of this deployment, never an internal error (a production key's approval of a batch was a 500).
   BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE: 'CAPABILITY_NOT_SUPPORTED', BATCH_PAYMENT_REQUIRES_ATOMIC_EXECUTION: 'CAPABILITY_NOT_SUPPORTED',
+  // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (developers review DEV-3): an action the agent rollout has not approved for handoff on this deployment is a
+  // capability of the deployment (422), never an internal error.
+  AGENT_ROLLOUT_NOT_APPROVED: 'CAPABILITY_NOT_SUPPORTED',
   MAINNET_HANDOFF_DISABLED_BY_POLICY: 'MAINNET_DISABLED', SANDBOX_TEST_FUNDS_ONLY: 'MAINNET_DISABLED',
   CLOUD_RUNTIME_REQUIRED: 'SERVICE_UNAVAILABLE', CLOUD_RUNTIME_NOT_CONFIGURED: 'SERVICE_UNAVAILABLE', CLOUD_RUNTIME_UNAVAILABLE: 'SERVICE_UNAVAILABLE',
   // BUILD-FLOFI-E2E-RELIABILITY-001 (developers review): an API outage or a preview that ran out of time is not a failure of the strategy

@@ -32,6 +32,7 @@ import { createUniswapLiquidityNode, uniswapLiquidityDetails } from './uniswap-l
 import { createRouterNode, routerDetails } from './router-authoring';
 import { createUniversalBridgeFromInput, universalBridgeDetails } from './universal-bridge-authoring';
 import { createCryptoActionNode, canSelectCryptoAssets, cryptoSelectionOf, cryptoReviewContext } from './crypto-action-picker';
+import { lendingProtocolOf } from './solana-lending-authoring';
 import { acknowledgeDependency, nextDependencyBases, type DependencyBases } from './dependency-consistency';
 
 export interface EditorState { readonly workflow: Workflow; readonly error: string | null;
@@ -157,7 +158,9 @@ function reduceEditor(state: EditorState, command: Command, context?: ReviewCont
     const borrowing=command.type==='ADD_BORROW'||command.type==='SET_BORROW';
     const editing=command.type==='SET_WITHDRAW'||command.type==='SET_REPAY'||command.type==='SET_SUPPLY'||command.type==='SET_BORROW';
     try {
-      if (editing && !current.nodes.some(n => n.nodeId === command.nodeId && n.actionType === (withdrawing?'withdraw':repaying?'repay':borrowing?'borrow':'supply'))) return reject('UNKNOWN_SUPPLY_NODE');
+      // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: an Aave edit command replaces an Aave V3 node only, never a Kamino Lend / Jupiter Lend node (same actionType).
+      if (editing && !current.nodes.some(n => n.nodeId === command.nodeId && n.actionType === (withdrawing?'withdraw':repaying?'repay':borrowing?'borrow':'supply') &&
+        lendingProtocolOf(n) === 'aave-v3')) return reject('UNKNOWN_SUPPLY_NODE');
       const id = editing ? command.nodeId : `node-${String(current.revision + 2).padStart(3, '0')}`;
       let replacement = withdrawing ? createAuthoredWithdraw(id,command.input) : (repaying?createAuthoredRepay:borrowing?createAuthoredBorrow:createAuthoredSupply)(id, command.input);
       if (editing) replacement = { ...replacement, dependencies: [...current.nodes.find(n => n.nodeId === id)!.dependencies] };

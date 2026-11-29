@@ -82,6 +82,9 @@ describe('the Solana lending card on the Build Canvas', () => {
     expect(shown).toContain('aria-pressed="false">Earn</button>');
     expect(shown).toContain('aria-pressed="true">SOL/USDC</button>');
     expect(shown).toContain('aria-pressed="false">SOL/USDT</button>');
+    // The short labels are named in full (final UX review UX-m5): Earn is never collateral; a vault is a Borrow vault.
+    expect(shown).toContain('aria-label="Earn (not collateral)" title="Earn (not collateral)" aria-pressed="false">Earn</button>');
+    expect(shown).toContain('aria-label="Borrow vault SOL/USDC" title="Borrow vault SOL/USDC" aria-pressed="true">SOL/USDC</button>');
     expect(shown).toContain('Jupiter Lend Borrow · SOL/USDC');
   });
 });
@@ -188,5 +191,33 @@ describe('the Solana lending step settings', () => {
     expect(shown).toContain('the reserve charges a borrow fee that FloFi does not include in its Review.');
     expect(shown).toContain('its utilization is at the protocol’s borrowing limit.');
     expect(shown).not.toMatch(/health factor|\bsafe\b|guarantee/i);
+    // Kamino Lend names its limits as LTVs, as its Review and the Dashboard do (final UX review UX-m6): a Supply card shows its collateral parameters.
+    const supply = solanaLendingCardCatalog('supply', 'kamino-lend', { markets: [{ ...view, operations: ['supply', 'borrow', 'repay', 'withdraw'] } as SolanaLendingMarketView],
+      failed: false, loading: false }).entries.find(e => e.marketId === 'kamino-main-usdc')!;
+    const facts = renderToStaticMarkup(createElement(SolanaLendingMarketFacts, { entry: supply }));
+    expect(facts).toContain('Max LTV 80.00% · Liquidation LTV 85.00%');
+    expect(facts).not.toContain('Liquidation threshold');
+  });
+  it('an unread market never claims its rate was read on chain; the facts are localized in Portuguese; a read older than 2 minutes is labelled stale', async () => {
+    const { SolanaLendingMarketFacts } = await import('./lending-reserve-status');
+    const { solanaLendingCardCatalog } = await import('../domain/lending-card-catalog');
+    const { LocaleProvider } = await import('../i18n/locale');
+    const unread = solanaLendingCardCatalog('supply', 'jupiter-lend', { markets: null, failed: true, loading: false }).entries.find(e => e.marketId === 'jupiter-lend-earn-usdc')!;
+    const off = renderToStaticMarkup(createElement(SolanaLendingMarketFacts, { entry: unread }));
+    expect(off).toContain('Supply APR Unavailable'); expect(off).not.toContain('base rate read on chain');
+    const live = solanaLendingCardCatalog('supply', 'jupiter-lend', { markets, failed: false, loading: false }).entries.find(e => e.marketId === 'jupiter-lend-earn-usdc')!;
+    vi.useFakeTimers(); vi.setSystemTime(Date.parse(live.observedAt!) + 60_000);
+    try {
+      const fresh = renderToStaticMarkup(createElement(SolanaLendingMarketFacts, { entry: live, onRefresh: vi.fn() }));
+      expect(fresh).not.toContain('data-stale'); expect(fresh).not.toContain('more than 2 minutes old');
+      const pt = renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: 'PT', children: createElement(SolanaLendingMarketFacts, { entry: live }) }));
+      expect(pt).toMatch(/APR de depósito \d+,\d{2}% \(taxa base lida na rede, variável\)\./);
+      expect(pt).not.toMatch(/\d\.\d{2}%/);
+      vi.setSystemTime(Date.parse(live.observedAt!) + 121_000);
+      const stale = renderToStaticMarkup(createElement(SolanaLendingMarketFacts, { entry: live, onRefresh: vi.fn() }));
+      expect(stale).toContain('data-stale="true"');
+      expect(stale).toContain('This market read is more than 2 minutes old: rates and liquidity may have changed. Simulate reads the market again on chain.');
+      expect(stale).toContain('>Refresh</button>');
+    } finally { vi.useRealTimers(); }
   });
 });

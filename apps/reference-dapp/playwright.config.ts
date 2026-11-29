@@ -84,6 +84,11 @@ if (solanaLendingHarness && !devnetHarness) throw new Error('Solana lending E2E 
 const kaminoLendingJournal = process.env.GRYLOO_KAMINO_LENDING_JOURNAL ?? join(tmpdir(), 'gryloo-kamino-lending-' + Date.now() + '-' + process.pid);
 const jupiterLendJournal = process.env.GRYLOO_JUPITER_LEND_JOURNAL ?? join(tmpdir(), 'gryloo-jupiter-lend-' + Date.now() + '-' + process.pid);
 if (solanaLendingHarness) { process.env.GRYLOO_KAMINO_LENDING_JOURNAL = kaminoLendingJournal; process.env.GRYLOO_JUPITER_LEND_JOURNAL = jupiterLendJournal; }
+// No browser profile reaches public mainnet lending through an inherited environment (the server inherits it): the live flow gates, the owner-execution
+// approvals, a mainnet RPC override and the Jupiter API key are refused here, whichever profile runs.
+for (const key of ['GRYLOO_KAMINO_LENDING', 'GRYLOO_JUPITER_LEND']) if (process.env[key] === 'live') throw new Error(`Browser E2E refuses an inherited ${key}=live`);
+for (const key of ['GRYLOO_KAMINO_OWNER_EXECUTION', 'GRYLOO_JUPITER_LEND_OWNER_EXECUTION', 'GRYLOO_SOLANA_RPC_URL', 'JUPITER_API_KEY'])
+  if (process.env[key]) throw new Error(`Browser E2E refuses an inherited ${key}`);
 
 // RH-DEMO-001: Robinhood Testnet self-transfer browser tests use only the MOCKED loopback chain; never the public network or a broadcast.
 const robinhoodHarness = process.env.GRYLOO_ROBINHOOD_E2E === 'MOCKED_LOOPBACK_ONLY';

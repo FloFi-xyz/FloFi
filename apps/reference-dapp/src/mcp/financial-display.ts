@@ -44,6 +44,29 @@ function amountsOf(kind: string, facts: Facts): Amounts | null {
 }
 
 const MOCKED = { EN: 'Simulated with test data, not a live quote.', PT: 'Simulado com dados de teste, não é uma cotação real.' } as const;
+const LENDING_LABELS = {
+  EN: { protocol: 'Protocol', spends: 'Spends at most', receives: 'You receive (simulated)', minimum: 'Minimum received' },
+  PT: { protocol: 'Protocolo', spends: 'Gasta no máximo', receives: 'Você recebe (simulado)', minimum: 'Mínimo recebido' },
+} as const;
+const LENDING_PROTOCOLS: ReadonlySet<unknown> = new Set(['Kamino Lend', 'Jupiter Lend']);
+/**
+ * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend preview. Supply and repay state the most the wallet spends (`maximumSpend`, the
+ * authorization ceiling, rounded up so it never reads lower than it is; a "Repay all" ceiling as well); borrow and withdraw state the simulated amount
+ * received and the reviewed minimum (rounded down). Null when the facts are not of this shape.
+ */
+function lendingLines(facts: Facts, language: DisplayLanguage): readonly string[] | null {
+  const asset = obj(facts.asset), assetDecimals = decimals(asset.decimals), assetSymbol = symbol(asset.symbol), label = LENDING_LABELS[language];
+  const operation = facts.operation, protocol = LENDING_PROTOCOLS.has(facts.providerLabel) ? facts.providerLabel as string : null;
+  if (assetDecimals === null || !assetSymbol || !protocol || !['supply', 'borrow', 'repay', 'withdraw'].includes(operation as string)) return null;
+  const amount = (value: unknown, rounding: 'up' | 'down') => { const raw = units(value);
+    return raw === null ? null : formatDisplayTokenAmount({ units: raw, decimals: assetDecimals }, { rounding, language, symbol: assetSymbol, marker: false }); };
+  if (operation === 'supply' || operation === 'repay') {
+    const spends = amount(facts.maximumSpend, 'up');
+    return spends ? [`${label.protocol}: ${protocol}`, `${label.spends}: ${spends}`] : null;
+  }
+  const received = amount(facts.simulatedAmount, 'down'), minimum = amount(facts.minimumReceive, 'down');
+  return received && minimum ? [`${label.protocol}: ${protocol}`, `${label.receives}: ${received}`, `${label.minimum}: ${minimum}`] : null;
+}
 /**
  * The lines a host shows for a preview, in EN and PT, or null when the preview carries no amounts of this shape. A host quotes the person's language
  * verbatim instead of converting base units itself. A mocked preview says so first (honest provenance on harness deployments).
@@ -54,6 +77,7 @@ export function previewDisplay(kind: string, facts: unknown, provenance?: string
   return provenance === 'MOCKED' ? { EN: [MOCKED.EN, ...en], PT: [MOCKED.PT, ...pt] } : { EN: en, PT: pt };
 }
 function previewLines(kind: string, facts: unknown, language: DisplayLanguage): readonly string[] | null {
+  if (kind === 'SOLANA_LENDING') return lendingLines(obj(facts), language);
   const amounts = amountsOf(kind, obj(facts));
   if (!amounts) return null;
   const label = LABELS[language], out = (value: string | null, rounding: 'nearest' | 'down') => value === null ? null

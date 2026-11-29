@@ -22,6 +22,7 @@ import { redactPositionIds } from '../copilot-positions';
 import { officialCatalogLoaded } from '../asset-catalogs';
 import { validatedDraftFields } from '../copilot-draft';
 import { formatTokenAmount } from '../jupiter-authoring';
+import { copilotLendingOwner } from '../solana-lending-copilot';
 
 export const CONTEXT_CARD_VERSION = 1;
 export const CONTEXT_CARD_LIMITS = Object.freeze({ maxSteps: 8, maxSummaryLength: 160, maxFields: 24, maxValueLength: 60, maxBytes: 6_000 });
@@ -115,7 +116,8 @@ type LendingCardRisk = { readonly model: 'KAMINO_LTV'; readonly ltvBps: number |
 const riskBps = (value: unknown): number | null => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the lending positions FloFi read for the connected Solana owner, as amounts and labels only (at most 6). */
 function lendingCard(env: CopilotEnvironment): { readonly lending?: NonNullable<OperationalState['wallet']['solana']['lending']> } {
-  const owner = env.verified?.solanaOwner ?? null, read = owner && env.verified?.lending?.owner === owner ? env.verified.lending.positions : undefined;
+  // Read for the Solana mainnet session owner (never an engineering Devnet owner).
+  const owner = copilotLendingOwner(env.verified), read = owner && env.verified?.lending?.owner === owner ? env.verified.lending.positions : undefined;
   if (!read || !('positions' in read)) return {};
   const amount = (token: { readonly amount: string; readonly decimals: number; readonly symbol: string | null }) => `${formatTokenAmount(token.amount, token.decimals)} ${token.symbol ?? ''}`.trim();
   return { lending: read.positions.slice(0, 6).map(fact => {

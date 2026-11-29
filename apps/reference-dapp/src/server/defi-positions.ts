@@ -159,7 +159,7 @@ async function readPositions(owner: PositionWallet): Promise<readonly PositionSc
   const started = new Date();
   const signal = AbortSignal.timeout(BUDGET_MS);
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana wallet is also scanned for its Kamino Lend and Jupiter Lend positions, one scan per protocol,
-  // through the shared lending reads (their own flow gates, transports, budget and cache), under the same 12 s budget.
+  // through the shared lending reads (their own flow gates, transports, 10 s budget and cache), within this scan's 12 s budget.
   const scans = await Promise.all(owner.namespace === 'eip155' ? evmScans(owner.address, started, signal)
     : [scanOne(SOLANA_SETUP, signal, () => solanaScan(owner.address, started, signal)),
       ...SOLANA_LENDING_POSITION_PROTOCOLS.map(protocol => scanOne(SOLANA_LENDING_POSITION_SETUP[protocol], signal,

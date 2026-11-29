@@ -1376,3 +1376,59 @@ before the reversal can no longer be collected (fail closed).
 **Retention.** Same class of data as the fee ledger (per-asset decimal amounts
 and token identities, no address or label). It follows its execution's
 lifecycle; the fee ledger's retention decision (LGPD/GDPR) covers it.
+
+## 31. Certificate 0039_lending_history_purge
+
+| Base history | Certified forward migration | SHA-256 |
+| --- | --- | --- |
+| 0028 `saved_recipients` plus certified 0029–0038 | 0039 `lending_history_purge` | `41e7f8e0c981a69ffe1ab3513a6069e8a2386eac107ba81a9c935beb1fa9e916` |
+
+BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 adds Kamino Lend and Jupiter Lend runs (`gryloo.solana-lending-run.v1`, flows `kamino-lending` and
+`jupiter-lend`). The owner-history purge retains every snapshot shape it does not know, so an owner cannot delete even a never-authorized lending
+simulation (`RUN_DELETE_REFUSED`, fail-safe) and its Review data would be kept indefinitely, unlike a Solana transfer or Jupiter swap simulation.
+0039 closes that gap and changes nothing else:
+
+- It **redefines only `disposable_execution_snapshot(jsonb,text,text)`** (`CREATE OR REPLACE`, same signature, `IMMUTABLE`, not SECURITY
+  DEFINER, still no `PUBLIC` privilege): its latest definition (0031's, which is 0016's plus the position branch) byte for byte, plus one branch
+  for `gryloo.solana-lending-run.v1` that requires all and only the keys the coordinator stores after Simulate (`format`, `id`, `protocol`,
+  `operation`, `workflow`, `review`, `provenance`, `authorization`, `attempt`, `journal`, `verdict`, `ownerInitiated`, `createdAt`,
+  `observations`, `evidence`, `error`, `evidenceClass`; a snapshot lacking one, or carrying a wallet diagnostic, a submission error or
+  reconciled amounts, is retained), a `protocol` of `kamino-lend` or `jupiter-lend`, and an evidence class of `MOCKED` or `PUBLIC_READ_ONLY`
+  (never `PUBLIC_EXECUTED`). A test proves the body equals 0031's plus exactly this branch. Every historic snapshot of the run must still pass
+  the shared rules: no authorization (an authorized-then-invalidated run is kept), no attempt at all (a PREPARED attempt — the owner was asked to
+  sign — or a CANCELLED one is kept), `ownerInitiated` false, no observation, no evidence, verdict `PENDING`, only pre-attempt journal states, and
+  none of 0016's signature/submission/receipt keys anywhere.
+- Every other check of `purge_unstarted_execution` is unchanged and still applies: tenant and owner (the Review's Solana owner), run status
+  (`SIMULATED` only for these flows' projections), `has_evidence`, `needs_observation`, `attention_required`, recovery links, attempts, evidence
+  objects, live leases, queued or shared work items, idempotency, MCP handoffs, workflow-run steps, automations, delegated steps, INTENT logs
+  naming the run, and journals. Tombstones, the immutable audit, the append-only protections and the resurrection guards are untouched.
+- Migrations 0016 and 0031 are immutable and unchanged; no table, column, index, trigger, row or privilege changes. `SET LOCAL lock_timeout =
+  '5s'`: replacing the function waits at most 5 s for a session altering it, then the migration rolls back completely (proven).
+
+**Compatibility.** A v28 build carrying this certificate serves schema 39; a build carrying the certificate as it stood at 0038 (`main` before
+this build) refuses it with `MIGRATION_HISTORY_MISMATCH`, so this build must serve every database consumer before 0039 is applied. For every
+other format the predicate is byte-identical (proven on the same snapshots before and after), so other runs' purge behaviour does not change.
+The v28 runner never changes a database ahead of it, and the ordinary deployment migration still ships schema 28. Applied only by
+`lending-purge-migrate` on exact schema 38 (`LENDING_PURGE_REQUIRES_SCHEMA_38` below it; a rerun on 39 applies nothing); never by default.
+
+**Privileges.** None change. The least-privilege policy pins the schema-39 ledger (`docs/deploy/database-privileges/policy.sql`,
+`ledger_sha256` `11d4e77730d0d1593027c3b337aae497ab69c3493d0e4cf993685e110a3745ac`); the history-guard fingerprint (SECURITY DEFINER routines and
+their triggers) is unchanged because the predicate is not SECURITY DEFINER. Apply 0039, then the policy.
+
+**Evidence** (disposable PostgreSQL 18 locally): `packages/cloud-runtime/test/certificate-0039.pg.test.ts` — exact bytes and certificate,
+schema 39 served only through it, a catalog diff of exactly one redefined function with unchanged privileges, rows and log bytes surviving, which
+synthetic lending snapshots become deletable (an unstarted Kamino Lend, Jupiter Lend or public-read-only simulation) and which stay protected
+(authorized, invalidated after authorization, prepared, cancelled after the wallet refused, submitted, uncertain, reconciled, not executed,
+observation- or evidence-bearing, executed evidence class, owner-initiated, advanced journal, signed, wallet diagnostic, extra or missing key,
+wrong or null protocol, wrong id or owner, other tenant, observed or evidenced projections, a live lease, an INTENT naming the run, a queued work
+item), every other format (Solana transfer, Uniswap position, legacy, a misnamed lending shape) deciding identically before and after, a failing
+0039 and a lock timeout rolling back completely, and the emergency reversal restoring the exact schema-38 catalog.
+`apps/reference-dapp/backend/solana-lending-purge.pg.test.ts` — real lending runs from the production coordinator on the backend's PostgreSQL
+storage (MOCKED chains, a synthetic key): refused at schema 28 and 38, the operator command refusing schemas below 38 and never applying 0029–0038
+itself, then only the never-authorized Kamino Lend and Jupiter Lend simulations deleted through the authenticated owner-history route;
+authorized-then-invalidated, prepared-then-refused and reconciled runs kept.
+
+**Activation, rollout and rollback**: [RELEASE-LENDING-PURGE-0039.md](./RELEASE-LENDING-PURGE-0039.md). Not applied anywhere by this build.
+Once 0039 is active, a build carrying only the §30 certificate (0029–0038) refuses the database: the rollback targets become builds carrying this
+certificate. Emergency reversal (0039 as head only): `RELEASE-LENDING-PURGE-0039.reversal.sql` restores 0031's predicate byte for byte and removes
+only the 0039 ledger row; lending runs deleted meanwhile stay deleted.

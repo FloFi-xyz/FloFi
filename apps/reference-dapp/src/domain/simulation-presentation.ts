@@ -244,6 +244,8 @@ const SOLANA_LENDING_REFUSALS: Readonly<Record<string, string>> = Object.freeze(
 export function solanaLendingRefusal(error: string): string | null {
   const suffix = /^(?:KAMINO_LEND|JUPITER_LEND|SOLANA_LENDING)_([A-Z0-9_]+)$/.exec(error)?.[1];
   if (!suffix) return null;
+  // The Jupiter Lend API port's own closed codes (JUPITER_LEND_API_*): an answer FloFi could not use, or no usable answer at all.
+  if (suffix.startsWith('API_')) return /^API_RESPONSE_/.test(suffix) ? SOLANA_LENDING_REFUSALS.PROVIDER! : SOLANA_LENDING_REFUSALS.PROVIDER_UNAVAILABLE!;
   return SOLANA_LENDING_REFUSALS[suffix] ?? (suffix.startsWith('PROVIDER_') ? SOLANA_LENDING_REFUSALS.PROVIDER! : null);
 }
 export function simulationError(error: string, kind?: SimulationSource['kind']): string {

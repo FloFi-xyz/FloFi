@@ -21,6 +21,7 @@ import { createSolanaLendingService, type SolanaLendingService } from '../server
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 type Wallet = ReturnType<typeof createMockedSolanaWallet>;
 const f = vi.hoisted(() => ({ workflow: null as unknown, session: null as unknown, services: {} as Record<string, unknown>, enabled: true, calls: [] as [string, string][],
+  /** Protocols whose flow is off on this deployment (`info` refused with the DISABLED code). */ off: [] as string[],
   signed: [] as { prefix: string; unsigned: string }[], wallet: null as unknown, reject: false, forgotten: 0,
   /** `lost`: the server processed the submit but its answer never arrived; `unreached`: the call failed before the server saw it. */
   submit: 'normal' as 'normal' | 'lost' | 'unreached', signError: null as Error | null, gate: null as Promise<void> | null, floFi: null as unknown }));
@@ -39,7 +40,8 @@ vi.mock('../wallet/solana-wallet', () => ({
 vi.mock('../app/solana-lending-action', () => ({
   solanaLendingCall: async (protocol: string, method: string, args: unknown[]) => {
     f.calls.push([protocol, method]);
-    if (method === 'info') return { ok: true, value: { executionEnabled: f.enabled } };
+    if (method === 'info') return f.off.includes(protocol) ? { ok: false, code: protocol === 'kamino-lend' ? 'KAMINO_LENDING_PUBLIC_MAINNET_NOT_ENABLED' : 'JUPITER_LEND_PUBLIC_MAINNET_NOT_ENABLED' }
+      : { ok: true, value: { executionEnabled: f.enabled } };
     const service = f.services[protocol] as SolanaLendingService | undefined;
     if (!service) return { ok: false, code: `${protocol === 'kamino-lend' ? 'KAMINO_LEND' : 'JUPITER_LEND'}_SERVICE_UNAVAILABLE` };
     const a = args as [string, string, SemanticWorkflow];
@@ -85,7 +87,7 @@ async function kamino() {
 const sessionOf = (wallet: Wallet, chain = 'solana:mainnet') => ({ chain, wallet: { name: 'Mocked' }, account: { address: wallet.owner, chains: [chain], features: [] } });
 
 beforeEach(() => {
-  host = new HookHarness(); storage = new Map(); f.services = {}; f.calls = []; f.signed = []; f.reject = false; f.enabled = true; f.forgotten = 0;
+  host = new HookHarness(); storage = new Map(); f.services = {}; f.calls = []; f.signed = []; f.reject = false; f.enabled = true; f.forgotten = 0; f.off = [];
   f.submit = 'normal'; f.signError = null; f.gate = null; f.floFi = null;
   vi.stubGlobal('window', { localStorage: { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => { storage.set(k, v); } } });
 });
@@ -152,6 +154,24 @@ describe('Solana lending store (MOCKED closed replay)', () => {
     expect(store.error).toBe('KAMINO_LEND_WALLET_REJECTED');
     expect(store.record).toMatchObject({ notSubmitted: true, attempt: { state: 'CANCELLED', signature: null }, walletDiagnostic: { stage: 'SIGN', code: 'KAMINO_LEND_WALLET_REJECTED' } });
     expect(chain.state.sent).toHaveLength(0); expect(f.signed).toHaveLength(1);
+  });
+
+  it('per-protocol availability for a sequence: unknown until the flow answers; a flow that is off, or live without owner execution, is not served', async () => {
+    f.workflow = workflowOf({ protocol: 'kamino-lend', action: 'supply', marketId: 'kamino-main-usdc', amount: '5' });
+    f.off = ['jupiter-lend'];
+    read();
+    // Before `info` answers, availability is unknown (a sequence waits), never "not available".
+    expect([store.availabilityKnown('kamino-lend'), store.availabilityKnown('jupiter-lend')]).toEqual([false, false]);
+    expect([store.served('kamino-lend'), store.served('jupiter-lend')]).toEqual([false, false]);
+    await settle();
+    expect([store.availabilityKnown('kamino-lend'), store.availabilityKnown('jupiter-lend')]).toEqual([true, true]);
+    // Kamino Lend on with owner execution: served. Jupiter Lend off here (its DISABLED code): known, not served.
+    expect([store.served('kamino-lend'), store.served('jupiter-lend')]).toEqual([true, false]);
+    // Live without the owner-execution approval (read-only Simulate / Review): not served for a sequence either.
+    host.unmount(); host = new HookHarness(); f.off = []; f.enabled = false;
+    read(); await settle();
+    expect([store.availabilityKnown('kamino-lend'), store.served('kamino-lend'), store.served('jupiter-lend')]).toEqual([true, false, false]);
+    expect(f.calls.filter(([, method]) => method !== 'info')).toEqual([]);
   });
 
   it('owner execution off on this deployment: Execute refuses before begin; the Review stays read-only', async () => {

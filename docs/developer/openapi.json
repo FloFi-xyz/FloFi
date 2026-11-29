@@ -2838,7 +2838,7 @@
                         "type": "string"
                       },
                       "protocol": {
-                        "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask (a read-only rate comparison may help them choose).",
+                        "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask which one. Never state or compare rates yourself: the FloFi app and its web chat show the live comparison.",
                         "anyOf": [
                           {
                             "const": "kamino",
@@ -3018,7 +3018,7 @@
                         "type": "string"
                       },
                       "protocol": {
-                        "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask (a read-only rate comparison may help them choose).",
+                        "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask which one. Never state or compare rates yourself: the FloFi app and its web chat show the live comparison.",
                         "anyOf": [
                           {
                             "const": "kamino",
@@ -3198,7 +3198,7 @@
                         "type": "string"
                       },
                       "protocol": {
-                        "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask (a read-only rate comparison may help them choose).",
+                        "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask which one. Never state or compare rates yourself: the FloFi app and its web chat show the live comparison.",
                         "anyOf": [
                           {
                             "const": "kamino",
@@ -3383,7 +3383,7 @@
                         "type": "string"
                       },
                       "protocol": {
-                        "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask (a read-only rate comparison may help them choose).",
+                        "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask which one. Never state or compare rates yourself: the FloFi app and its web chat show the live comparison.",
                         "anyOf": [
                           {
                             "const": "kamino",
@@ -4302,7 +4302,7 @@
                                   "type": "string"
                                 },
                                 "protocol": {
-                                  "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask (a read-only rate comparison may help them choose).",
+                                  "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask which one. Never state or compare rates yourself: the FloFi app and its web chat show the live comparison.",
                                   "anyOf": [
                                     {
                                       "const": "kamino",
@@ -4482,7 +4482,7 @@
                                   "type": "string"
                                 },
                                 "protocol": {
-                                  "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask (a read-only rate comparison may help them choose).",
+                                  "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask which one. Never state or compare rates yourself: the FloFi app and its web chat show the live comparison.",
                                   "anyOf": [
                                     {
                                       "const": "kamino",
@@ -4662,7 +4662,7 @@
                                   "type": "string"
                                 },
                                 "protocol": {
-                                  "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask (a read-only rate comparison may help them choose).",
+                                  "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask which one. Never state or compare rates yourself: the FloFi app and its web chat show the live comparison.",
                                   "anyOf": [
                                     {
                                       "const": "kamino",
@@ -4847,7 +4847,7 @@
                                   "type": "string"
                                 },
                                 "protocol": {
-                                  "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask (a read-only rate comparison may help them choose).",
+                                  "description": "The lending protocol the person explicitly chose: kamino (Kamino Lend Main Market reserves SOL, USDC, USDT) or jupiter-lend (Jupiter Lend Earn deposits of SOL, USDC, USDT — never collateral — and Borrow vaults: SOL collateral with USDC or USDT debt). Never pick one for the person: when they named none, ask which one. Never state or compare rates yourself: the FloFi app and its web chat show the live comparison.",
                                   "anyOf": [
                                     {
                                       "const": "kamino",

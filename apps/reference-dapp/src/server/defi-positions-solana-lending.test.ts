@@ -113,7 +113,7 @@ describe('Dashboard lending scans (Kamino Lend, Jupiter Lend)', () => {
     jupiter.createPosition(owner, 1, { collateral: SOL, debt: 10_000_000n });
     const jupiterScan = await solanaLendingScan('jupiter-lend', owner, JUPITER, NOW);
     expect(jupiterScan.status).toBe('PARTIAL');
-    expect(jupiterScan.notices).toEqual([{ code: expect.stringMatching(/^JUPITER_LEND_[A-Z_]+$/), position: null }]);
+    expect(jupiterScan.notices).toEqual([{ code: 'JUPITER_LEND_POSITION_DISCOVERY_UNAVAILABLE', position: null }]);
     expect(viewsOf(jupiterScan).map(v => v.ref.kind)).toEqual(['JUPITER_EARN']);
   });
 
@@ -152,6 +152,20 @@ describe('Dashboard lending scans (Kamino Lend, Jupiter Lend)', () => {
     const vault = viewsOf(solanaLendingPositionScan('jupiter-lend', owner, unpriced, null, { now: NOW, hosted: false }))[0]!;
     expect(vault).toMatchObject({ marketId: 'jupiter-lend-vault-2', collateralValue: null, borrowCapacity: null, risk: { debtRatioBps: null } });
     expect(vault.debtValue).toMatchObject({ kind: 'TOKEN', symbol: 'USDT' });
+  });
+
+  it('a negative vault rate stays signed (never "unavailable"); a vault NFT outside the owner ATA is read-only; a liquidated position is a notice with its address', async () => {
+    const { jupiter } = loopback(), owner = createMockedSolanaWallet().owner;
+    jupiter.fundWallet(owner, SOL);
+    const away = jupiter.createPosition(owner, 1, { collateral: SOL, debt: 10_000_000n, holderAccount: createMockedSolanaWallet().owner });
+    const liquidated = jupiter.createPosition(owner, 2, { collateral: SOL, debt: 20_000_000n, liquidated: true });
+    const read = await solanaLendingPositionsRead(JUPITER, owner, ['jupiter-lend']);
+    const markets = await solanaLendingMarketsRead(JUPITER, ['jupiter-lend']);
+    const negative = { ...markets, markets: markets.markets.map(m => m.marketId === 'jupiter-lend-vault-1' ? { ...m, borrowAprBps: -120 } : m) };
+    const scan = solanaLendingPositionScan('jupiter-lend', owner, read, negative, { now: NOW, hosted: false });
+    expect(scan).toMatchObject({ status: 'PARTIAL', notices: [{ code: 'JUPITER_LEND_POSITION_LIQUIDATED', position: liquidated.position }] });
+    const [vault] = viewsOf(scan) as [LendingPositionView];
+    expect(vault).toMatchObject({ ref: { positionId: away.position }, manageable: false, readOnly: 'NOT_MANAGEABLE', borrowed: [{ aprBps: -120 }] });
   });
 
   it('"Withdraw all" from the Dashboard and from Chat expects exactly the deposit as read (rounded down), never more, and Simulate accepts that amount', async () => {

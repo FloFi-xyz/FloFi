@@ -203,7 +203,9 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     const solanaOwner = engineering ? now.orca.owner : owners.solana, cached = positionFacts.current;
     const liquidity = devnetPositions(now) ? undefined : !owners.evm && !owners.solana ? { wallets: [], positions: [] }
       : cached && cached.key === positionOwnersKey(owners) ? cached.facts : undefined;
-    const verified: CopilotVerified = { orcaPrice: engineering ? loaded.price : null, solanaOwner,
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend / Jupiter Lend are mainnet only: their reads use the Solana mainnet session owner, never the
+    // engineering Devnet owner above.
+    const verified: CopilotVerified = { orcaPrice: engineering ? loaded.price : null, solanaOwner, lendingOwner: owners.solana,
       orcaPositions: engineering && solanaOwner && loaded.owner === solanaOwner ? loaded.positions : null,
       remaining: engineering ? reconciledRemaining(solanaOwner, now.jupiter.record, now.composition.record) : [], ...liquidity ? { liquidity } : {} };
     const view = learningView.current;
@@ -407,9 +409,10 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       }
       // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: FloFi needs a Kamino Lend / Jupiter Lend read (the owner's positions, a rate comparison) for this answer:
       // read it (read-only, this turn only) and answer the same message again with it.
-      let lending: CopilotLendingFacts | undefined;
-      for (let count = 0; start.kind === 'LOCAL' && start.reply.lendingRead && count < LENDING_READS_PER_TURN; count++) {
-        lending = await readLending(start.reply.lendingRead, contextNow().verified?.solanaOwner ?? null, lending);
+      // One message makes at most LENDING_READS_PER_TURN reads in all: the local answer and the interpreted one share the bound and the facts read.
+      let lending: CopilotLendingFacts | undefined, lendingReads = 0;
+      for (; start.kind === 'LOCAL' && start.reply.lendingRead && lendingReads < LENDING_READS_PER_TURN; lendingReads++) {
+        lending = await readLending(start.reply.lendingRead, contextNow().verified?.lendingOwner ?? null, lending);
         if (ended()) return dropped;
         start = startTurn(before, text, withLendingReads(withPoolReads({ ...contextNow(), ...recipientsNow() }, reads), lending));
       }
@@ -435,9 +438,10 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         if (ended()) return dropped;
         finished = finishTurn(start.turn, result, withPoolReads(environmentNow(), later));
       }
-      let lendingLater: CopilotLendingFacts | undefined;
-      for (let count = 0; finished.reply.lendingRead && count < LENDING_READS_PER_TURN; count++) {
-        lendingLater = await readLending(finished.reply.lendingRead, contextNow().verified?.solanaOwner ?? null, lendingLater);
+      let lendingLater = lending;
+      if (lendingLater) finished = finishTurn(start.turn, result, withLendingReads(withPoolReads(environmentNow(), later), lendingLater));
+      for (; finished.reply.lendingRead && lendingReads < LENDING_READS_PER_TURN; lendingReads++) {
+        lendingLater = await readLending(finished.reply.lendingRead, contextNow().verified?.lendingOwner ?? null, lendingLater);
         if (ended()) return dropped;
         finished = finishTurn(start.turn, result, withLendingReads(withPoolReads(environmentNow(), later), lendingLater));
       }

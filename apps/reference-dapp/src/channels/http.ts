@@ -122,7 +122,7 @@ export async function handleChannelWebhook(route: ChannelRoute, request: Request
           const at = now();
           await Promise.all([recordCopilotMetrics(() => persistCopilotInterpretation(host, record, at)),
             recordCopilotMetrics(() => persistCopilotBilling(host, record, at))]);
-        } }), subscriptions: channelSubscriptions(env, host), authorizePrivate, lending: channelLendingReads(env, host, provider.adapter.channel),
+        } }), subscriptions: channelSubscriptions(env, host), authorizePrivate, lending: channelLendingReads(env, provider.adapter.channel),
     metrics: async record => {
       const mode = env.FLOFI_COPILOT === 'live' ? 'live' : 'replay';
       if (copilotMetricsEnabled(env, mode)) await recordCopilotMetrics(() => persistCopilotTurn(host, mode, record, 'SERVER', now()));

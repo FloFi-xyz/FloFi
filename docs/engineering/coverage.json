@@ -1818,6 +1818,10 @@
       "path": "apps/reference-dapp/backend/uniswap-position-purge.pg.test.ts",
       "stage": "postgres"
     },
+    "app.backend.solana-lending-purge.pg": {
+      "path": "apps/reference-dapp/backend/solana-lending-purge.pg.test.ts",
+      "stage": "postgres"
+    },
     "cloud-runtime.certificate-0032.pg": {
       "path": "packages/cloud-runtime/test/certificate-0032.pg.test.ts",
       "stage": "postgres"
@@ -2306,6 +2310,10 @@
       "path": "packages/cloud-runtime/test/certificate-0038.pg.test.ts",
       "stage": "postgres"
     },
+    "cloud-runtime.certificate-0039.pg": {
+      "path": "packages/cloud-runtime/test/certificate-0039.pg.test.ts",
+      "stage": "postgres"
+    },
     "app.domain.conversation-fee": {
       "path": "apps/reference-dapp/src/domain/conversation-fee.test.ts",
       "stage": "unit"
@@ -2456,6 +2464,10 @@
     },
     "app.channels.core.conversation-lending": {
       "path": "apps/reference-dapp/src/channels/core/conversation-lending.test.ts",
+      "stage": "unit"
+    },
+    "app.channels.lending": {
+      "path": "apps/reference-dapp/src/channels/lending.test.ts",
       "stage": "unit"
     }
   },
@@ -2693,7 +2705,25 @@
     "app.server.solana-lending-service",
     "app.server.solana-lending-flow",
     "app.server.solana-lending-reads",
-    "app.server.solana-rpc"
+    "app.server.solana-rpc",
+    "app.state.solana-lending-store",
+    "app.state.solana-lending-reads",
+    "app.server.jupiter-lend-http",
+    "app.server.defi-positions-solana-lending",
+    "app.platform.solana-lending-surfaces",
+    "app.platform.copilot-lending-tool",
+    "app.components.solana-lending-panel",
+    "app.components.solana-lending-card",
+    "app.domain.solana-lending-authoring",
+    "app.domain.solana-lending-cards",
+    "app.domain.solana-lending-card-settings",
+    "app.domain.solana-lending-presentation",
+    "app.domain.solana-lending-sequence",
+    "app.domain.solana-lending-positions",
+    "app.domain.solana-lending-commands",
+    "app.domain.solana-lending-copilot",
+    "app.channels.core.conversation-lending",
+    "app.channels.lending"
   ],
   "modules": [
     {
@@ -3241,6 +3271,7 @@
         "app.e2e.admin-console",
         "app.backend.plain-node-closure",
         "app.backend.uniswap-position-purge.pg",
+        "app.backend.solana-lending-purge.pg",
         "app.backend.single-step-runs-migrate.pg",
         "app.backend.workflow-run-purge-migrate.pg",
         "app.admin.analytics.channels",
@@ -4298,6 +4329,7 @@
         "apps/reference-dapp/src/channels/lending.ts"
       ],
       "suites": [
+        "app.channels.lending",
         "app.platform.solana-lending-surfaces",
         "app.platform.copilot-lending-tool",
         "app.server.solana-lending-reads",
@@ -4305,7 +4337,6 @@
         "app.channels.core.conversation-lending"
       ],
       "gaps": [
-        "No deterministic suite imports the Telegram lending read wiring itself (channels/lending.ts); the mapped suites cover the shared reads, the Copilot comparison tool and the cross-surface strategy contract it uses.",
         "Kamino Lend and Jupiter Lend on Solana mainnet-beta are implemented, tested on MOCKED closed replay only (compiler mocks and the 127.0.0.1:8552 loopback harness) and verified against live mainnet state read-only; no owner-executed mainnet transaction has been reconciled (registry evidenceMaturity null), so mainnet execution awaits the wallet owner's explicit acceptance through the reviewed flow."
       ]
     },
@@ -4347,6 +4378,8 @@
         "packages/cloud-runtime/src/owner-history.ts",
         "packages/cloud-runtime/migrations/0027_reconciliation_privacy.sql",
         "docs/deploy/RELEASE-POSITION-PURGE-0031.reversal.sql",
+        "packages/cloud-runtime/optional-migrations/0039_lending_history_purge.sql",
+        "docs/deploy/RELEASE-LENDING-PURGE-0039.reversal.sql",
         "docs/deploy/RELEASE-WORKFLOW-RUN-PURGE-0033.reversal.sql",
         "docs/deploy/RELEASE-WORKFLOW-RUN-PURGE-0033.runtime-privileges.sql",
         "docs/deploy/SECURITY-0016-RUNTIME-PRIVILEGES.sql",
@@ -4372,7 +4405,9 @@
         "app.admin.support-privacy.pg",
         "app.backend.nonce-conflict-cloud.pg",
         "cloud-runtime.certificate-0031.pg",
+        "cloud-runtime.certificate-0039.pg",
         "app.backend.uniswap-position-purge.pg",
+        "app.backend.solana-lending-purge.pg",
         "cloud-runtime.certificate-0032.pg",
         "app.backend.single-step-runs-migrate.pg",
         "cloud-runtime.certificate-0033.pg",
@@ -4463,6 +4498,7 @@
         "reference-reconciler.evidence",
         "workflow-contracts.revision-state",
         "cloud-runtime.certificate-0031.pg",
+        "cloud-runtime.certificate-0039.pg",
         "cloud-runtime.certificate-0032.pg",
         "cloud-runtime.certificate-0033.pg",
         "cloud-runtime.list-runs-single-card.pg"
@@ -8375,6 +8411,7 @@
         "apps/reference-dapp/src/server/supply-service.ts",
         "apps/reference-dapp/src/server/defi-positions-evm.ts",
         "apps/reference-dapp/src/server/solana-lending-service.ts",
+        "apps/reference-dapp/src/server/solana-lending-deployment.ts",
         "apps/reference-dapp/src/server/solana-lending-reads.ts",
         "apps/reference-dapp/src/server/jupiter-lend-http.ts",
         "apps/reference-dapp/src/server/defi-positions-solana-lending.ts"
@@ -8388,6 +8425,7 @@
         "app.server.supply-service",
         "app.server.defi-positions",
         "app.server.solana-lending-service",
+        "app.backend.solana-lending-purge.pg",
         "app.server.solana-lending-flow",
         "app.server.solana-lending-reads",
         "app.server.jupiter-lend-http",
@@ -10234,6 +10272,7 @@
     "app.admin.support.historical-reconciliation.pg",
     "cloud-runtime.certificate-0031.pg",
     "app.backend.uniswap-position-purge.pg",
+    "app.backend.solana-lending-purge.pg",
     "cloud-runtime.certificate-0032.pg",
     "app.backend.single-step-runs-migrate.pg",
     "app.editor.single-card-run.pg",
@@ -10256,6 +10295,7 @@
     "cloud-runtime.certificate-0037.pg",
     "app.backend.execution-origins-cloud.pg",
     "app.platform-fee.settlement.pg",
-    "cloud-runtime.certificate-0038.pg"
+    "cloud-runtime.certificate-0038.pg",
+    "cloud-runtime.certificate-0039.pg"
   ]
 }

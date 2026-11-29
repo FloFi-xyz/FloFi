@@ -35,6 +35,30 @@ export const pickRow = (value: unknown, keys: readonly string[]): Row => {
 };
 
 export type JournalPageRequest = { readonly after?: number | undefined; readonly limit?: number | undefined };
+
+/** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Solana lending flows (Kamino Lend, Jupiter Lend), whose repay runs state a repay outcome. */
+export const SOLANA_LENDING_FLOWS: ReadonlySet<string> = new Set(['kamino-lending', 'jupiter-lend']);
+const REPAY_OUTCOMES: ReadonlySet<unknown> = new Set(['FULLY_REPAID', 'RESIDUAL_DEBT', 'PARTIAL', 'NOT_CONFIRMED']);
+export type LendingRepayFacts = { readonly repayOutcome: 'FULLY_REPAID' | 'RESIDUAL_DEBT' | 'PARTIAL' | 'NOT_CONFIRMED' | null; readonly residualDebt: string | null };
+/**
+ * The repay outcome a Solana lending run's reconciled evidence states, allowlisted (`publicExecution.repayOutcome` / `residualDebt`, raw units of the
+ * repaid asset). Only `FULLY_REPAID` means no debt was left (a position read after landing showed none); `RESIDUAL_DEBT` names the debt still owed;
+ * `NOT_CONFIRMED` is a repayment whose remaining debt was not verified. Null: nothing stated (not a repay, not reconciled yet, or unreadable) —
+ * never "repaid in full".
+ */
+export function lendingRepayFacts(content: unknown): LendingRepayFacts {
+  const execution = content && typeof content === 'object' ? (content as Row).publicExecution : null;
+  const facts = execution && typeof execution === 'object' ? execution as Row : {};
+  const repayOutcome = REPAY_OUTCOMES.has(facts.repayOutcome) ? facts.repayOutcome as NonNullable<LendingRepayFacts['repayOutcome']> : null;
+  const residualDebt = repayOutcome && typeof facts.residualDebt === 'string' && /^(0|[1-9][0-9]{0,77})$/.test(facts.residualDebt) ? facts.residualDebt : null;
+  return { repayOutcome, residualDebt };
+}
+/** The repay facts of an owned Solana lending run (null facts until its evidence exists, or when it cannot be read now). */
+async function lendingRepayFactsOf(runtime: EngineRuntime, run: CloudRun, executionId: string, owner: string): Promise<LendingRepayFacts> {
+  if (!run.hasEvidence) return { repayOutcome: null, residualDebt: null };
+  const evidence = await runtime.evidence(run.flow as Parameters<EngineRuntime['evidence']>[0], executionId, owner);
+  return evidence.ok && evidence.value ? lendingRepayFacts(evidence.value.content) : { repayOutcome: null, residualDebt: null };
+}
 /** Status, attempts and one journal page of an owned run, as FloFi's durable state records them. */
 export async function executionStatusView(runtime: EngineRuntime, found: OwnedRun, executionId: string, accessBasis: string, journal: JournalPageRequest = {}) {
   const { run, owner } = found;
@@ -42,8 +66,10 @@ export async function executionStatusView(runtime: EngineRuntime, found: OwnedRu
   if (!page.ok) return refuse(page.code);
   // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the canonical lifecycle (domain/canonical-execution-status.ts) beside the flow's own status, so a client
   // never has to infer completion from a hash or a provider answer; `completed` is true only for a reconciled outcome.
+  // A Solana lending run also states its repay outcome (allowlisted), so no surface says "repaid in full" unless the evidence does.
+  const lending = SOLANA_LENDING_FLOWS.has(run.flow) ? await lendingRepayFactsOf(runtime, run, executionId, owner) : null;
   return { executionId: run.runId, flow: run.flow, status: run.status, lifecycle: canonicalRunLifecycle(run), provenance: run.provenance, owner, accessBasis,
-    ...pickRow(run, ['errorCode', 'needsObservation', 'attentionRequired', 'hasEvidence', 'createdAt', 'updatedAt']),
+    ...pickRow(run, ['errorCode', 'needsObservation', 'attentionRequired', 'hasEvidence', 'createdAt', 'updatedAt']), ...lending ?? {},
     attempts: (Array.isArray(run.attempts) ? run.attempts : []).slice(0, 64).map(a => pickRow(a, ['attemptId', 'step', 'state', 'transactionHash', 'reconciled', 'preparedAtBlock', 'updatedAt'])),
     journal: { items: (page.value?.items ?? []).map(e => pickRow(e, ['sequence', 'entryHash', 'level', 'entityId', 'attemptId', 'fromState', 'toState', 'recordedAt'])),
       next: page.value?.next ?? null } };
