@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { createSolanaLendingNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { solanaLendingMarketById, solanaLendingAssetOf } from '@defi-workflow-engine/action-registry';
-import { compareSolanaLendingMarkets, simulateSolanaLending, solanaLendingApyBps, solanaLendingReasonOf, type SolanaLendingMarketView, type SolanaLendingMarketsRead } from '../src/index.js';
+import { compareSolanaLendingMarkets, kaminoFullRepayCeiling, jupiterLendFullRepayCeiling, simulateSolanaLending, solanaLendingApyBps, solanaLendingFullRepayCeiling, solanaLendingReasonOf, type SolanaLendingMarketView, type SolanaLendingMarketsRead } from '../src/index.js';
 
 const NOW = Date.parse('2026-11-29T03:00:00.000Z');
 const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', SOL = 'So11111111111111111111111111111111111111112', OWNER = '7CC4PvqjhJUEnhqfwvsLtcMpMBGsDCEJeRZHxW8TBEKD';
@@ -33,6 +33,14 @@ describe('Solana lending dispatch', () => {
     const max = createSolanaLendingNode('a', { chain: profile.chain, protocol: 'kamino-lend', operation: 'supply', market: m.address,
       asset: { mint: USDC, decimals: 6, program: 'spl-token' }, amount: '18446744073709551615', mode: 'EXACT', position: 'DEFAULT' });
     await expect(simulateSolanaLending({ ...empty, nodes: [max] }, OWNER, rpc)).rejects.toThrow('SOLANA_LENDING_AMOUNT_OUT_OF_RANGE');
+  });
+  it('proposes a Repay all ceiling with twice the adapter minimum headroom', () => {
+    expect(kaminoFullRepayCeiling(20_000_000n)).toBe(20_020_000n);
+    expect(solanaLendingFullRepayCeiling('kamino-lend', 20_000_000n)).toBe(20_040_000n);
+    expect(solanaLendingFullRepayCeiling('kamino-lend', 1_000n)).toBe(1_020n);
+    const jupiter = solanaLendingFullRepayCeiling('jupiter-lend', 30_000_000n);
+    expect(jupiter - 30_000_000n).toBe(2n * (jupiterLendFullRepayCeiling(30_000_000n) - 30_000_000n));
+    expect(() => solanaLendingFullRepayCeiling('kamino-lend', 0n)).toThrow('SOLANA_LENDING_NO_DEBT');
   });
   it('reports closed reason codes only', () => {
     expect(solanaLendingReasonOf(new Error('KAMINO_LEND_RPC_INVALID'))).toBe('KAMINO_LEND_RPC_INVALID');

@@ -125,10 +125,22 @@ is observe-only; nothing is ever resent; reconciliation needs no signature.
   re-derived (vault config/state, position, position mint, position token account, reserves, rate models, vault supply/borrow positions,
   liquidity vault ATAs), oracle = VaultConfig.oracle, ALT = VaultMetadata.lookup_table, placeholder optionals = program id, then FloFi adds
   compute budget, ATAs and wSOL wrap/unwrap and simulates; the economic effect is proven by owner deltas and the position post-state.
-  `deposit`/`payback` round up by one base unit at the exchange price (`docs/borrow/cpi.md` §1): an EXACT vault supply or repay commits
-  `maximumSpend = amount + 1` and the reconciler accepts `amount` or `amount + 1`. An INIT-tick position (supply-only, or fully repaid)
+  `deposit`/`payback` round up by one base unit at the exchange price (`docs/borrow/cpi.md` §1): an EXACT vault supply or repay asks the
+  program for `amount − 1`, so the owner spends `amount − 1` or `amount` and `maximumSpend = amount` (owner decision 2026-11-29: rounding
+  tolerance exists only in reconciliation and never permits spending above the authorized amount). A FULL vault repay (`i128::MIN`) needs a
+  ceiling ≥ debt + 1 + interest at the protocol's maximum storable borrow rate (u16 rate + i16 magnifier, 983.02% APR) over 600 s, so the
+  payback cannot exceed the ceiling within the transaction's validity; otherwise `JUPITER_LEND_REPAY_CEILING_INSUFFICIENT`. An INIT-tick position (supply-only, or fully repaid)
   uses tick id 0 as the official SDK does. Vault position discovery requires `getProgramAccounts` (Position by mint); the server RPC
   allows exactly that filter shape; when the RPC refuses it, Earn positions are still shown and vault discovery is reported unavailable.
+
+### Repay outcome (owner decision 2026-11-29)
+
+A FULL repay is reported as fully repaid only when a position read at or after the landed slot shows no debt left in the repaid
+reserve or vault (`repayOutcome: FULLY_REPAID`). Debt still owed (interest accrued past the ceiling, or a later borrow) is reconciled as
+executed and reported with the residual amount (`<X>_REPAID_WITH_RESIDUAL_DEBT`, `repayOutcome: RESIDUAL_DEBT`); without such a read the
+outcome is `NOT_CONFIRMED`. The evidence bundle states either limitation, and a "fully repaid" observation without a verified zero-debt
+read is refused. Surfaces propose "Repay all" with `solanaLendingFullRepayCeiling` (twice the adapter's minimum headroom), shown as the
+maximum the owner authorizes.
 
 ## 6. Risk policy (no fabricated health factor)
 
@@ -151,6 +163,11 @@ Earn rewards stream separately) and shown as **APR** (normalized base) with the 
 deterministic chat answer) is deterministic and explainable: eligible markets for the asked asset/operation only, ordered by the user's
 stated objective (highest supply APR, lowest borrow APR, named protocol), with protocol differences (Earn is not collateral, isolated vault
 vs cross-collateral obligation) stated, never "safe" or guaranteed. Unverified data is disclosed, never synthesized.
+
+Implemented as `compareSolanaLendingMarkets` (compiler): supply ranks eligible markets by the highest base supply APR, borrow by the lowest
+base borrow APR (ties: larger available liquidity, then market id); incentives are reported beside the base rate and never change the order;
+APY is derived (e^APR − 1) and labelled as such; stale (> 120 s), unavailable, non-chain, capped or illiquid markets are listed with closed
+reasons and never ranked; a Jupiter Lend vault deposit is collateral, listed but not ranked against yield deposits.
 
 ## 8. Layers and files
 

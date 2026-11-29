@@ -7,7 +7,7 @@ import { createSolanaLendingNode, type SemanticWorkflow, type SolanaLendingAmoun
 import { decodeJupiterOracle, decodeJupiterPosition, decodeJupiterTick, decodeJupiterTokenReserve, decodeJupiterVaultConfig, decodeJupiterVaultMetadata, decodeJupiterVaultState,
   discoverJupiterLendPositions, discoverJupiterLendPositionsReport, discoverJupiterLendVaultPositionNfts, i128Bytes, inspectJupiterLendOperate, jupiterFinalTick, jupiterLendPda,
   jupiterLendPositionMetadataAllows, jupiterLendPositionMintShape, jupiterLendPositionTokenAccount, jupiterPositionAmounts, jupiterVaultExchangePrices, simulateJupiterLending,
-  JUPITER_LEND_TICKS, type JupiterLendOperateExpectation, type JupiterPosition } from '../src/jupiter-lend.js';
+  JUPITER_LEND_MAX_BORROW_APR_BPS, JUPITER_LEND_TICKS, jupiterLendFullRepayCeiling, jupiterLendRepayAccrualBound, type JupiterLendOperateExpectation, type JupiterPosition } from '../src/jupiter-lend.js';
 import { createMockedJupiterLendChain, encodeMockedMint, encodeMockedPosition, encodeMockedPositionMetadata, encodeMockedTick, encodeMockedTokenAccount,
   type MockedJupiterLendOptions, type MockedOperateResponse } from '../src/jupiter-lend-mock.js';
 import { createMockedSolanaWallet } from '../src/jupiter-mock.js';
@@ -179,36 +179,58 @@ describe('supply-only positions whose tick is INIT and tick_id is not 0 (real ma
 });
 
 describe('deposit and payback rounding that differs between the Review and the landing', () => {
-  it('commits amount + 1 as the maximum spend for an EXACT supply however the simulation rounded, and a landing either way stays inside it', async () => {
+  it('commits the authorized amount as the maximum spend for an EXACT supply however the simulation rounded, and a landing either way stays inside it', async () => {
     const exact = setup({ operateRounding: 'EXACT' }), w = workflow(vault(1), 'supply', SOL);
     const review = await exact.simulate(w);
-    expect([review.simulatedAmount, review.maximumSpend, review.policy.spendLimits[0]?.maximumAmount]).toEqual(['1000000000', '1000000001', '1000000001']);
+    expect([review.simulatedAmount, review.maximumSpend, review.policy.spendLimits[0]?.maximumAmount]).toEqual(['999999999', '1000000000', '1000000000']);
     exact.chain.setOperateRounding('UP');
     const before = exact.lamports();
     await exact.land(review, w);
-    expect(before - exact.lamports()).toBe(SOL + 1n + fee(review) + BigInt(review.accountCreationLamports));
+    expect(before - exact.lamports()).toBe(SOL + fee(review) + BigInt(review.accountCreationLamports));
     const up = setup(), again = await up.simulate(w);
-    expect([again.simulatedAmount, again.maximumSpend]).toEqual(['1000000001', '1000000001']);
+    expect([again.simulatedAmount, again.maximumSpend]).toEqual(['1000000000', '1000000000']);
     up.chain.setOperateRounding('EXACT');
     const start = up.lamports();
     await up.land(again, w);
-    // The wrap funded amount + 1; the unspent lamport comes back when the temporary wSOL account closes.
-    expect(start - up.lamports()).toBe(SOL + fee(again) + BigInt(again.accountCreationLamports));
+    // The wrap funded exactly the amount; the unspent lamport comes back when the temporary wSOL account closes.
+    expect(start - up.lamports()).toBe(SOL - 1n + fee(again) + BigInt(again.accountCreationLamports));
   });
-  it('commits amount + 1 for an EXACT repay and the ceiling for a FULL repay', async () => {
+  it('commits the authorized amount for an EXACT repay and the ceiling for a FULL repay', async () => {
     const env = setup(), m = vault(1);
     await env.run(workflow(m, 'supply', 2n * SOL));
     await env.run(workflow(m, 'borrow', 30n * ONE_USD));
     env.chain.setOperateRounding('EXACT');
     const w = workflow(m, 'repay', 10n * ONE_USD), review = await env.simulate(w);
-    expect([review.simulatedAmount, review.maximumSpend]).toEqual(['10000000', '10000001']);
+    expect([review.simulatedAmount, review.maximumSpend]).toEqual(['9999999', '10000000']);
     env.chain.setOperateRounding('UP');
     const before = env.usdc();
     await env.land(review, w);
-    expect(before - env.usdc()).toBe(10n * ONE_USD + 1n);
+    expect(before - env.usdc()).toBe(10n * ONE_USD);
     const full = await env.simulate(workflow(m, 'repay', 25n * ONE_USD, 'FULL'));
     expect(full.maximumSpend).toBe('25000000');
     expect(BigInt(full.simulatedAmount)).toBeLessThan(25n * ONE_USD);
+  });
+});
+
+describe('FULL repay ceiling bound', () => {
+  it('requires a ceiling covering interest at the protocol maximum rate over the validity window, so the payback can never exceed it', async () => {
+    // u16 borrow rate (655.35% APR) + i16 magnifier (327.67%) over 600 s, rounded up, + 2 units; + 1 for the payback rounding.
+    expect(JUPITER_LEND_MAX_BORROW_APR_BPS).toBe(98_302n);
+    expect(jupiterLendRepayAccrualBound(30_000_000n, 0)).toBe(3_743n);
+    expect(jupiterLendFullRepayCeiling(30_000_000n, 0)).toBe(30_003_744n);
+    expect(jupiterLendFullRepayCeiling(30_000_000n)).toBeGreaterThan(jupiterLendFullRepayCeiling(30_000_000n, 0));
+    const env = setup(), m = vault(1);
+    await env.run(workflow(m, 'supply', 2n * SOL));
+    await env.run(workflow(m, 'borrow', 30n * ONE_USD));
+    const tight = workflow(m, 'repay', 30_000_100n, 'FULL');
+    await expect(env.simulate(tight)).rejects.toThrow('JUPITER_LEND_REPAY_CEILING_INSUFFICIENT');
+    const enough = await env.simulate(workflow(m, 'repay', 30_100_000n, 'FULL'));
+    expect(BigInt(enough.simulatedAmount)).toBeLessThanOrEqual(BigInt(enough.maximumSpend));
+    expect(enough.maximumSpend).toBe('30100000');
+  });
+  it('refuses an amount of one base unit for an EXACT vault supply or repay (it cannot be asked for as amount − 1)', async () => {
+    const env = setup(), m = vault(1);
+    await expect(env.simulate(workflow(m, 'supply', 1n))).rejects.toThrow('JUPITER_LEND_AMOUNT_TOO_SMALL');
   });
 });
 

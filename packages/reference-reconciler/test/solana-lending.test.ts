@@ -198,7 +198,8 @@ const HAPPY: [string, Spec, Partial<Chain>?][] = [
   ['Jupiter Earn SOL full withdraw (redeem)', { marketId: 'jupiter-lend-earn-sol', operation: 'withdraw', mode: 'FULL', amount: 111_000_000n, simulated: 111_111_111n }],
   ['Jupiter vault 1 SOL collateral opening a position', { marketId: 'jupiter-lend-vault-1', operation: 'supply', amount: 1_500_000_000n, firstUse: true }],
   ['Jupiter vault 1 USDC borrow', { marketId: 'jupiter-lend-vault-1', operation: 'borrow', amount: 7_000_000n }],
-  ['Jupiter vault 2 USDT exact repay (+1 base unit)', { marketId: 'jupiter-lend-vault-2', operation: 'repay', amount: 3_000_000n, simulated: 3_000_001n, maximumSpend: 3_000_001n }],
+  ['Jupiter vault 2 USDT exact repay (asked amount − 1, took the amount)', { marketId: 'jupiter-lend-vault-2', operation: 'repay', amount: 3_000_000n, simulated: 3_000_000n, maximumSpend: 3_000_000n }],
+  ['Jupiter vault 2 USDT exact repay (asked amount − 1, took amount − 1)', { marketId: 'jupiter-lend-vault-2', operation: 'repay', amount: 3_000_000n, simulated: 2_999_999n, maximumSpend: 3_000_000n }],
   ['Jupiter vault 2 SOL full withdraw', { marketId: 'jupiter-lend-vault-2', operation: 'withdraw', mode: 'FULL', amount: 2_000_000_000n, simulated: 2_000_000_000n }],
   ['Jupiter vault 1 USDC full repay (i128::MIN payback +1, owner ceiling)', { marketId: 'jupiter-lend-vault-1', operation: 'repay', mode: 'FULL', amount: 25_000_000n,
     simulated: 20_000_001n, maximumSpend: 25_000_000n }],
@@ -299,21 +300,18 @@ describe('Solana lending reconciliation: divergence', () => {
     const mint = scripted(a.review, a.signed.transaction, { tokens: { [account]: { mint: key('other-mint') } } });
     expect(await reconcileSolanaLendingAttempt(mint.rpc, a.run)).toMatchObject({ verdict: 'DIVERGENT', reason: 'KAMINO_LEND_TOKEN_ACCOUNT_MISMATCH' });
   });
-  it('accepts the Jupiter vault one-unit payback rounding either way, and nothing else', async () => {
-    // Simulated without the rounding unit, landed with it (and the reverse): both within the Review's maximumSpend = amount + 1.
-    for (const simulated of [3_000_000n, 3_000_001n]) {
-      const repay = executed({ marketId: 'jupiter-lend-vault-2', operation: 'repay', amount: 3_000_000n, simulated, maximumSpend: 3_000_001n });
+  it('accepts the Jupiter vault one-unit payback rounding either way, never above the authorized amount', async () => {
+    // FloFi asked for amount − 1: simulated with or without the rounding unit, a landing either way stays within maximumSpend = the amount.
+    for (const simulated of [2_999_999n, 3_000_000n]) {
+      const repay = executed({ marketId: 'jupiter-lend-vault-2', operation: 'repay', amount: 3_000_000n, simulated, maximumSpend: 3_000_000n });
       const usdt = repay.review.simulationResult.tokens.find(t => t.role === 'ASSET')!.account;
-      for (const [moved, verdict, reason] of [[3_000_000n, 'RECONCILED', 'JUPITER_LEND_TRANSACTION_AND_BALANCES_VERIFIED'],
-        [3_000_001n, 'RECONCILED', 'JUPITER_LEND_TRANSACTION_AND_BALANCES_VERIFIED'], [3_000_002n, 'DIVERGENT', 'JUPITER_LEND_MAXIMUM_SPEND_EXCEEDED']] as const) {
+      for (const [moved, verdict, reason] of [[2_999_999n, 'RECONCILED', 'JUPITER_LEND_TRANSACTION_AND_BALANCES_VERIFIED'],
+        [3_000_000n, 'RECONCILED', 'JUPITER_LEND_TRANSACTION_AND_BALANCES_VERIFIED'], [3_000_001n, 'DIVERGENT', 'JUPITER_LEND_MAXIMUM_SPEND_EXCEEDED'],
+        [2_999_998n, 'DIVERGENT', 'JUPITER_LEND_AMOUNT_DELTA_MISMATCH']] as const) {
         const chain = scripted(repay.review, repay.signed.transaction, { tokens: { [usdt]: { post: 50_000_000n - moved } } });
         expect(await reconcileSolanaLendingAttempt(chain.rpc, repay.run)).toMatchObject({ verdict, reason, assetMoved: moved.toString() });
       }
     }
-    const repay = executed({ marketId: 'jupiter-lend-vault-2', operation: 'repay', amount: 3_000_000n, simulated: 3_000_001n, maximumSpend: 3_000_001n });
-    const usdt = repay.review.simulationResult.tokens.find(t => t.role === 'ASSET')!.account;
-    const short = scripted(repay.review, repay.signed.transaction, { tokens: { [usdt]: { post: 50_000_000n - 2_999_999n } } });
-    expect(await reconcileSolanaLendingAttempt(short.rpc, repay.run)).toMatchObject({ verdict: 'DIVERGENT', reason: 'JUPITER_LEND_AMOUNT_DELTA_MISMATCH' });
     // Earn deposits and every borrow stay exact.
     const earn = executed({ marketId: 'jupiter-lend-earn-usdc', operation: 'supply', amount: 10_000_000n });
     const usdc = earn.review.simulationResult.tokens.find(t => t.role === 'ASSET')!.account;
@@ -559,8 +557,9 @@ describe('Solana lending reconciliation: position read after landing', () => {
     expect(await reconcileSolanaLendingAttempt(supply.rpc, supply.run, { readPositionAfter: async (_rpc, review) => reread(review, { deposits: [] }) }))
       .toMatchObject({ verdict: 'RECONCILED', reason: 'KAMINO_LEND_POSITION_EFFECT_NOT_ISOLATED', positionEffect: 'NOT_ISOLATED' });
     const full = executed({ marketId: 'kamino-main-usdt', operation: 'repay', mode: 'FULL', amount: 25_000_000n, simulated: 20_000_000n });
+    // A FULL repay whose re-read still owes debt is reported with that residual debt, never as fully repaid.
     expect(await reconcileSolanaLendingAttempt(full.rpc, full.run, { readPositionAfter: async () => ({ ...full.review.before, slot: LANDED }) }))
-      .toMatchObject({ verdict: 'RECONCILED', reason: 'KAMINO_LEND_POSITION_EFFECT_NOT_ISOLATED' });
+      .toMatchObject({ verdict: 'RECONCILED', reason: 'KAMINO_LEND_REPAID_WITH_RESIDUAL_DEBT', positionEffect: 'RESIDUAL_DEBT', repayOutcome: 'RESIDUAL_DEBT' });
     // ... or vault collateral accrued past an exact withdraw.
     const vault = executed({ marketId: 'jupiter-lend-vault-1', operation: 'withdraw', amount: 1_000_000n });
     const grown = reread(vault.review, { collateral: { mint: vault.review.asset.mint, symbol: 'SOL', decimals: 9, amount: '2000000500' } });
@@ -584,6 +583,50 @@ describe('Solana lending reconciliation: position read after landing', () => {
       const o = await reconcileSolanaLendingAttempt(vault.rpc, vault.run, { readPositionAfter: async (_rpc, review) => reread(review, patch) });
       expect(o).toMatchObject({ verdict: 'DIVERGENT', reason: 'JUPITER_LEND_POSITION_MISMATCH' });
     }
+  });
+});
+
+describe('Solana lending reconciliation: repay outcome and residual debt', () => {
+  const kaminoDebt = (review: SolanaLendingReview, amount: string | null) => {
+    const before = review.before as Extract<SolanaLendingPositionView, { model: 'KAMINO_OBLIGATION' }>;
+    return reread(review, { borrows: amount === null ? [] : [{ ...before.borrows[0]!, amount }] });
+  };
+  it('reports a FULL repay as fully repaid only when the re-read shows no debt left', async () => {
+    const full = executed({ marketId: 'kamino-main-usdt', operation: 'repay', mode: 'FULL', amount: 25_000_000n, simulated: 20_000_000n });
+    const cleared = await reconcileSolanaLendingAttempt(full.rpc, full.run, { readPositionAfter: async (_rpc, review) => kaminoDebt(review, null) });
+    expect(cleared).toMatchObject({ verdict: 'RECONCILED', reason: 'KAMINO_LEND_TRANSACTION_AND_POSITION_VERIFIED', positionEffect: 'VERIFIED', repayOutcome: 'FULLY_REPAID', residualDebt: '0' });
+    // Interest accrued past the ceiling: KLend settled min(ceiling, debt) and one base unit (or more) is still owed.
+    for (const left of ['1', '4999999']) {
+      const residual = await reconcileSolanaLendingAttempt(full.rpc, full.run, { readPositionAfter: async (_rpc, review) => kaminoDebt(review, left) });
+      expect(residual).toMatchObject({ verdict: 'RECONCILED', reason: 'KAMINO_LEND_REPAID_WITH_RESIDUAL_DEBT', positionEffect: 'RESIDUAL_DEBT', repayOutcome: 'RESIDUAL_DEBT', residualDebt: left });
+    }
+    // Without a position read nothing claims the debt is gone.
+    expect(await reconcileSolanaLendingAttempt(full.rpc, full.run)).toMatchObject({ verdict: 'RECONCILED', repayOutcome: 'NOT_CONFIRMED', residualDebt: null });
+    const vault = executed({ marketId: 'jupiter-lend-vault-1', operation: 'repay', mode: 'FULL', amount: 25_000_000n, simulated: 20_000_001n, maximumSpend: 25_000_000n });
+    const left = await reconcileSolanaLendingAttempt(vault.rpc, vault.run, { readPositionAfter: async (_rpc, review) => reread(review, {
+      debt: { ...(review.after as Extract<SolanaLendingPositionView, { model: 'JUPITER_VAULT' }>).debt, amount: '12' } }) });
+    expect(left).toMatchObject({ reason: 'JUPITER_LEND_REPAID_WITH_RESIDUAL_DEBT', repayOutcome: 'RESIDUAL_DEBT', residualDebt: '12' });
+  });
+  it('reports an EXACT repay as partial with the debt that remains', async () => {
+    const repay = executed({ marketId: 'kamino-main-usdt', operation: 'repay', amount: 5_000_000n });
+    const before = repay.review.before as Extract<SolanaLendingPositionView, { model: 'KAMINO_OBLIGATION' }>;
+    const owed = (BigInt(before.borrows[0]!.amount) - 5_000_000n).toString();
+    expect(await reconcileSolanaLendingAttempt(repay.rpc, repay.run, { readPositionAfter: async (_rpc, review) => kaminoDebt(review, owed) }))
+      .toMatchObject({ verdict: 'RECONCILED', positionEffect: 'VERIFIED', repayOutcome: 'PARTIAL', residualDebt: owed });
+  });
+  it('states a residual debt, or an unconfirmed full repay, in the evidence and never as fully repaid', async () => {
+    const full = executed({ marketId: 'kamino-main-usdt', operation: 'repay', mode: 'FULL', amount: 25_000_000n, simulated: 20_000_000n });
+    const { journal } = createSolanaLendingRun(full.review, 'MOCKED', NOW);
+    const residual = await reconcileSolanaLendingAttempt(full.rpc, full.run, { readPositionAfter: async (_rpc, review) => kaminoDebt(review, '7') });
+    const withResidual = buildSolanaLendingEvidence({ id: `kamino-${'a'.repeat(32)}`, review: full.review, journal, provenance: 'MOCKED', ownerInitiated: true, observation: residual, now: NOW });
+    expect(withResidual.bundle.reconciliation.limitations.join(' ')).toContain('the position was not fully repaid');
+    expect(withResidual.publicExecution).toMatchObject({ repayOutcome: 'RESIDUAL_DEBT', residualDebt: '7' });
+    const unread = await reconcileSolanaLendingAttempt(full.rpc, full.run);
+    const notConfirmed = buildSolanaLendingEvidence({ id: `kamino-${'b'.repeat(32)}`, review: full.review, journal, provenance: 'MOCKED', ownerInitiated: true, observation: unread, now: NOW });
+    expect(notConfirmed.bundle.reconciliation.limitations.join(' ')).toContain('does not show the position as fully repaid');
+    // A forged "fully repaid" without a verified zero-debt read is refused.
+    expect(() => buildSolanaLendingEvidence({ id: `kamino-${'c'.repeat(32)}`, review: full.review, journal, provenance: 'MOCKED', ownerInitiated: true,
+      observation: { ...residual, repayOutcome: 'FULLY_REPAID' }, now: NOW })).toThrow('KAMINO_LEND_EVIDENCE_NOT_RECONCILED');
   });
 });
 

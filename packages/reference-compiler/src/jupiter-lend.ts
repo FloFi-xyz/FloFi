@@ -48,6 +48,17 @@ export const JUPITER_LEND_VAULT_ACCOUNTS = Object.freeze({ tick: Object.freeze({
 export const JUPITER_LEND_READ_SIMULATION_PAYER = 'HEyJLdMfZhhQ7FHCtjD5DWDFNFQhaeAVAsHeWqoY6dSD';
 /** Seconds of interest a FULL repay ceiling must still cover beyond the simulated debt (Review TTL plus blockhash lifetime, with slack). */
 export const JUPITER_LEND_REPAY_ACCRUAL_SECONDS = 600n;
+/**
+ * The highest borrow APR the protocol can charge, in bps: Liquidity stores a token's borrow rate as a u16 (bps) and a vault adds at most its i16
+ * borrow-rate magnifier. A FULL repay pays back the debt at landing (`i128::MIN`), so its ceiling must cover interest at this rate over the whole
+ * validity window: whatever third parties do to utilization meanwhile, the payback can never exceed the owner's ceiling.
+ */
+export const JUPITER_LEND_MAX_BORROW_APR_BPS = 65_535n + 32_767n;
+/** Interest bound on `debt` over the validity window at the protocol's maximum rate, plus 2 units of rounding (raw units, rounded up). */
+export const jupiterLendRepayAccrualBound = (debt: bigint, borrowRateMagnifier = 32_767): bigint =>
+  (debt * (65_535n + BigInt(Math.max(0, Math.min(32_767, borrowRateMagnifier)))) * JUPITER_LEND_REPAY_ACCRUAL_SECONDS + 10_000n * 31_536_000n - 1n) / (10_000n * 31_536_000n) + 2n;
+/** The smallest FULL repay ceiling FloFi accepts for a vault debt: debt + the payback's +1 rounding + the maximum-rate accrual bound. */
+export const jupiterLendFullRepayCeiling = (debt: bigint, borrowRateMagnifier = 32_767): bigint => debt + 1n + jupiterLendRepayAccrualBound(debt, borrowRateMagnifier);
 const POSITION_DISCOVERY_LIMIT = 64, MAX_HELPERS = 6;
 
 // ---------------------------------------------------------------------------------------------------------------- bytes
@@ -1153,9 +1164,12 @@ async function simulateVault(intent: SolanaLendingIntent, market: JupiterVaultMa
   const accrualOf = (debt: bigint) => ceilDiv(debt * borrowAprBps * JUPITER_LEND_REPAY_ACCRUAL_SECONDS, F4 * YEAR) + 2n;
   // Intended effect, refused before the provider is asked when it cannot hold.
   let newCol = 0n, newDebt = 0n, colAfter = amounts.collateral, debtAfter = amounts.debt, repayBuffer = 0n;
+  // Deposits and EXACT paybacks round up by one base unit at the exchange price of landing: FloFi asks the program for amount − 1, so the owner
+  // spends amount − 1 or amount, never more than the amount they authorized (maximumSpend = amount).
+  if ((op === 'supply' || op === 'repay' && !full) && amount < 2n) fail('AMOUNT_TOO_SMALL');
   if (op === 'supply') {
-    if (collateralBalance < amount + 1n) fail('INSUFFICIENT_BALANCE');
-    newCol = amount; colAfter += amount;
+    if (collateralBalance < amount) fail('INSUFFICIENT_BALANCE');
+    newCol = amount - 1n; colAfter += amount - 1n;
   } else if (op === 'withdraw') {
     if (amounts.collateral === 0n) fail('POSITION_EMPTY');
     if (full) {
@@ -1176,15 +1190,18 @@ async function simulateVault(intent: SolanaLendingIntent, market: JupiterVaultMa
   } else {
     if (amounts.debt === 0n) fail('NO_DEBT');
     if (full) {
-      // Interest accrues until landing: the ceiling must cover the debt plus the +1 rounding and an accrual buffer at the vault borrow rate.
-      repayBuffer = accrualOf(amounts.debt);
-      if (amount < amounts.debt + 1n + repayBuffer) fail('REPAY_CEILING_INSUFFICIENT', { required: (amounts.debt + 1n + repayBuffer).toString() });
-      if ((debtBalanceBefore ?? 0n) < amounts.debt + 1n + repayBuffer) fail('INSUFFICIENT_BALANCE');
+      // Interest accrues until landing: the ceiling must cover the debt plus the +1 rounding and the accrual bound at the protocol's maximum rate,
+      // so the payback can never take more than the ceiling. The wallet needs the debt plus accrual at the current rate (a shortfall at landing
+      // makes the transaction fail; it never takes more).
+      repayBuffer = jupiterLendRepayAccrualBound(amounts.debt, v.config.borrowRateMagnifier);
+      const required = jupiterLendFullRepayCeiling(amounts.debt, v.config.borrowRateMagnifier);
+      if (amount < required) fail('REPAY_CEILING_INSUFFICIENT', { required: required.toString() });
+      if ((debtBalanceBefore ?? 0n) < amounts.debt + 1n + accrualOf(amounts.debt)) fail('INSUFFICIENT_BALANCE');
       newDebt = JUPITER_LEND_I128_MIN; debtAfter = 0n;
     } else {
       if (amount > amounts.debt) fail('REPAY_EXCEEDS_DEBT', { debt: amounts.debt.toString() });
-      if ((debtBalanceBefore ?? 0n) < amount + 1n) fail('INSUFFICIENT_BALANCE');
-      newDebt = -amount; debtAfter -= amount;
+      if ((debtBalanceBefore ?? 0n) < amount) fail('INSUFFICIENT_BALANCE');
+      newDebt = -(amount - 1n); debtAfter -= amount - 1n;
     }
   }
   const riskApplies = (op === 'borrow' || op === 'withdraw') && debtAfter > 0n;
@@ -1204,7 +1221,7 @@ async function simulateVault(intent: SolanaLendingIntent, market: JupiterVaultMa
   const tables = await verifyJupiterLendLookupTable(rpc, inspection.lookupTable);
   // FloFi's own setup: both owner ATAs exist (operate names them), SOL collateral is wrapped (+1 for the protocol's rounding) and unwrapped after.
   const setupIx: SolanaInstruction[] = [];
-  if (c.native) setupIx.push(...op === 'supply' ? wrapSolInstructions(owner, amount + 1n) : [createAtaIdempotent(owner, owner, WSOL, S.token)]);
+  if (c.native) setupIx.push(...op === 'supply' ? wrapSolInstructions(owner, amount) : [createAtaIdempotent(owner, owner, WSOL, S.token)]);
   else setupIx.push(createAtaIdempotent(owner, owner, c.mint, supplyProgram));
   setupIx.push(createAtaIdempotent(owner, owner, d.mint, borrowProgram));
   const body = [...setupIx, ...inspection.instructions, ...c.native ? [closeWrappedSolInstruction(owner)] : []];
@@ -1224,10 +1241,10 @@ async function simulateVault(intent: SolanaLendingIntent, market: JupiterVaultMa
   const bBefore = v.borrowLiquidity, bAfter = amountAt(post, borrowVault, d.mint, liquidityOwner, 'LiquidityBorrowVault') ?? fail('SIMULATED_DELTA_MISMATCH');
   const supplyDelta = sAfter - sBefore, borrowDelta = bAfter - bBefore;
   let moved: bigint;
-  if (op === 'supply') { moved = supplyDelta; if (borrowDelta !== 0n || moved !== amount && moved !== amount + 1n) fail('SIMULATED_DELTA_MISMATCH', { account: 'LIQUIDITY' }); }
+  if (op === 'supply') { moved = supplyDelta; if (borrowDelta !== 0n || moved !== amount - 1n && moved !== amount) fail('SIMULATED_DELTA_MISMATCH', { account: 'LIQUIDITY' }); }
   else if (op === 'withdraw') { moved = -supplyDelta; if (borrowDelta !== 0n || moved <= 0n || !full && moved !== amount || full && moved < amount) fail('SIMULATED_DELTA_MISMATCH', { account: 'LIQUIDITY' }); }
   else if (op === 'borrow') { moved = -borrowDelta; if (supplyDelta !== 0n || moved !== amount) fail('SIMULATED_DELTA_MISMATCH', { account: 'LIQUIDITY' }); }
-  else { moved = borrowDelta; if (supplyDelta !== 0n || moved <= 0n || !full && moved !== amount && moved !== amount + 1n || full && moved > amount) fail('SIMULATED_DELTA_MISMATCH', { account: 'LIQUIDITY' }); }
+  else { moved = borrowDelta; if (supplyDelta !== 0n || moved <= 0n || !full && moved !== amount - 1n && moved !== amount || full && moved > amount) fail('SIMULATED_DELTA_MISMATCH', { account: 'LIQUIDITY' }); }
   const setup = setupOf(watched, accounts, post).map(s => s.kind === 'POSITION' || s.kind === 'TICK' || s.kind === 'BRANCH' ? { ...s, recoverable: false } : s);
   const created = setup.reduce((sum, s) => sum + BigInt(s.lamports), 0n);
   // Owner token accounts move exactly as the Liquidity vaults do; nothing else of the owner's moves.
@@ -1241,8 +1258,8 @@ async function simulateVault(intent: SolanaLendingIntent, market: JupiterVaultMa
     if (colBalanceDelta !== (op === 'supply' ? -moved : op === 'withdraw' ? moved : 0n)) fail('SIMULATED_DELTA_MISMATCH', { account: 'ASSET' });
     assertOwnerLamports(ownerLamports, post.get(owner)?.lamports ?? 0n, -created, sim.fee);
   }
-  // The wrap funds amount + 1 lamports whatever the rounding (the leftover comes back when the wSOL account closes).
-  await assertSpendable(rpc, ownerLamports, (c.native && op === 'supply' ? amount + 1n : 0n) + created + sim.fee);
+  // The wrap funds exactly the authorized amount whatever the rounding (any leftover lamport comes back when the wSOL account closes).
+  await assertSpendable(rpc, ownerLamports, (c.native && op === 'supply' ? amount : 0n) + created + sim.fee);
   // The position after, from the simulated Position and VaultState (exchange prices updated by operate), at the operate oracle price.
   const postPosition = decodeJupiterPosition(owned(post.get(bound.address) ?? undefined, JL.vaults, 'Position'));
   if (postPosition.vaultId !== market.vaultId || postPosition.nftId !== bound.nftId || postPosition.positionMint !== bound.positionMint) fail('SIMULATED_DELTA_MISMATCH', { account: 'POSITION' });
@@ -1252,10 +1269,11 @@ async function simulateVault(intent: SolanaLendingIntent, market: JupiterVaultMa
   // The economic effect on the position, both sides (native units, 2 units of rounding, debt interest up to the accrual bound): the operated side
   // moved by the amount, the other side stayed put. Debt operations never touch the raw collateral (it does not accrue; the program keeps it).
   const accrual = accrualOf(amounts.debt), colRawBefore = bound.decoded?.supplyAmount ?? 0n;
-  const positionOk = op === 'supply' ? afterAmounts.collateral + 2n >= amounts.collateral + amount && afterAmounts.debt <= amounts.debt + accrual
+  // Supply and EXACT repay asked the program for amount − 1 (see above).
+  const positionOk = op === 'supply' ? afterAmounts.collateral + 2n >= amounts.collateral + amount - 1n && afterAmounts.debt <= amounts.debt + accrual
     : op === 'withdraw' ? (full ? afterAmounts.collateral === 0n : afterAmounts.collateral + amount + 2n >= amounts.collateral) && afterAmounts.debt <= amounts.debt + accrual
     : op === 'borrow' ? postPosition.supplyAmount === colRawBefore && afterAmounts.debt + 2n >= amounts.debt + amount && afterAmounts.debt <= amounts.debt + amount + accrual
-    : postPosition.supplyAmount === colRawBefore && (full ? afterAmounts.debt === 0n : afterAmounts.debt < amounts.debt && afterAmounts.debt + amount <= amounts.debt + accrual);
+    : postPosition.supplyAmount === colRawBefore && (full ? afterAmounts.debt === 0n : afterAmounts.debt < amounts.debt && afterAmounts.debt + amount - 1n <= amounts.debt + accrual);
   if (!positionOk) fail('SIMULATED_DELTA_MISMATCH', { account: 'POSITION' });
   const measured = afterAmounts.debt > 0n ? ratioOf(afterAmounts.collateral, afterAmounts.debt) : 0;
   const risk: SolanaLendingRiskCheck = { model: 'JUPITER_VAULT_RATIO', policy: 'FLOFI_LIQUIDATION_MULTIPLE_2', applies: riskApplies, measuredBps: measured,
@@ -1272,8 +1290,9 @@ async function simulateVault(intent: SolanaLendingIntent, market: JupiterVaultMa
       providerResponse: solanaSwapHash({ instructions: inspection.instructions.map(ix => ({ programId: ix.programId, data: toBase64(ix.data), accounts: ix.accounts })),
         lookupTable: inspection.lookupTable, nftId: inspection.nftId }), repayBuffer: repayBuffer.toString() },
     // Deposits and EXACT paybacks round up by one base unit or not, depending on the exchange price at landing (mainnet: 165696410 moved
-    // 165696410; 8000000000 moved 8000000001): the owner authorizes amount + 1 whichever way this simulation rounded. A FULL repay: the ceiling.
-    ...op === 'supply' || op === 'repay' && !full ? { maximumSpend: amount + 1n } : op === 'repay' ? { maximumSpend: amount } : {} });
+    // 165696410; 8000000000 moved 8000000001). FloFi asked for amount − 1, so the owner spends at most the amount they authorized whichever way
+    // landing rounds. A FULL repay: the ceiling (covering the maximum-rate accrual bound).
+    ...op === 'supply' || op === 'repay' ? { maximumSpend: amount } : {} });
 }
 
 // ---------------------------------------------------------------------------------------------------------------- reads

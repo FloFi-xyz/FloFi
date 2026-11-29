@@ -11,8 +11,8 @@
 import { SOLANA_LENDING_PROTOCOLS, isSolanaLendingNode, solanaLendingProtocolOf, type SemanticWorkflow, type SolanaLendingProtocol } from '@defi-workflow-engine/workflow-contracts';
 import { solanaLendingProfile } from '@defi-workflow-engine/action-registry';
 import type { SolanaRpc } from './solana-swap.js';
-import { discoverJupiterLendPositionsReport, readJupiterLendMarkets, readJupiterLendPositionAfter, simulateJupiterLending } from './jupiter-lend.js';
-import { discoverKaminoPositions, kaminoObligationManageable, readKaminoMarkets, readKaminoPositionAfter, simulateKaminoLending } from './kamino-lend.js';
+import { discoverJupiterLendPositionsReport, jupiterLendFullRepayCeiling, readJupiterLendMarkets, readJupiterLendPositionAfter, simulateJupiterLending } from './jupiter-lend.js';
+import { discoverKaminoPositions, kaminoFullRepayCeiling, kaminoObligationManageable, readKaminoMarkets, readKaminoPositionAfter, simulateKaminoLending } from './kamino-lend.js';
 import type { SolanaLendingMarketView, SolanaLendingPorts, SolanaLendingPositionView, SolanaLendingReview } from './solana-lending.js';
 
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
@@ -34,6 +34,18 @@ export async function simulateSolanaLending(workflow: SemanticWorkflow, ownerInp
   if (protocol === 'kamino-lend') return simulateKaminoLending(workflow, ownerInput, rpc, now);
   if (protocol === 'jupiter-lend') return simulateJupiterLending(workflow, ownerInput, rpc, ports, now);
   throw new Error(nodes.length > 1 ? 'SOLANA_LENDING_ISOLATED_ONLY' : 'SOLANA_LENDING_DECLARATION_INVALID');
+}
+
+/**
+ * The ceiling a surface proposes for "Repay all" of a debt it read (raw units of the debt asset): twice the adapter's own minimum headroom (Kamino:
+ * 0.1%, at least 10 units; Jupiter Lend vault: +1 rounding and interest at the protocol's maximum rate over the validity window), so interest that
+ * accrues between this read and Simulate still fits. The owner reviews and authorizes this ceiling; the protocol takes the debt at landing, never
+ * more than the ceiling (KLend settles min(ceiling, debt); the Jupiter Lend bound makes a larger payback impossible within the transaction's life).
+ */
+export function solanaLendingFullRepayCeiling(protocol: SolanaLendingProtocol, debt: bigint): bigint {
+  if (debt <= 0n) throw new Error('SOLANA_LENDING_NO_DEBT');
+  const minimum = protocol === 'kamino-lend' ? kaminoFullRepayCeiling(debt) : jupiterLendFullRepayCeiling(debt);
+  return debt + 2n * (minimum - debt);
 }
 
 /** The reviewed position as the chain shows it at or after `minContextSlot` (reconciliation), read by the Review's own protocol. */

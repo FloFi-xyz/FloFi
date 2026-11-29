@@ -37,7 +37,15 @@ export type SolanaLendingObservation = { verdict: 'RECONCILED' | 'DIVERGENT' | '
    * What that read proves: `VERIFIED` it shows the operation's effect against the reviewed before-state; `NOT_ISOLATED` it cannot (interest
    * accrued since Review, or the position changed after landing), so only the transaction and balances are proven; null when not re-read.
    */
-  positionEffect: 'VERIFIED' | 'NOT_ISOLATED' | null;
+  positionEffect: 'VERIFIED' | 'NOT_ISOLATED' | 'RESIDUAL_DEBT' | null;
+  /**
+   * Repay only: `FULLY_REPAID` (FULL repay, the re-read shows no debt left in the repaid reserve or vault), `RESIDUAL_DEBT` (FULL repay, debt
+   * remains: `residualDebt`), `PARTIAL` (EXACT repay), `NOT_CONFIRMED` (FULL repay without a position read able to show the remaining debt).
+   * A FULL repay is never reported as fully repaid without that read.
+   */
+  repayOutcome?: 'FULLY_REPAID' | 'RESIDUAL_DEBT' | 'PARTIAL' | 'NOT_CONFIRMED' | null;
+  /** Repay only: the debt still owed in the repaid reserve or vault after landing (raw units of the repaid asset), when re-read. */
+  residualDebt?: string | null;
   /** The wallet guard re-verified against the Review for this exact signed transaction (only when the wallet appended one). */
   walletGuard?: SolanaWalletGuard };
 export type SolanaLendingChainAttempt = { signature: string | null; transaction: string | null; walletGuard?: SolanaWalletGuard };
@@ -127,6 +135,15 @@ function assertPositionIdentity(review: SolanaLendingReview, market: SolanaLendi
  * Earn shares are compared in units that do not accrue; debt and vault collateral include accrued interest, so a repay or a vault withdraw
  * smaller than the interest accrued since Review cannot show its effect (nor can any operation the owner's later activity undid).
  */
+/** The debt (raw units of the repaid asset) the re-read position still owes in the reviewed reserve or vault; null when it cannot be read exactly. */
+function residualDebtOf(review: SolanaLendingReview, view: SolanaLendingPositionView): bigint | null {
+  if (view.model === 'KAMINO_OBLIGATION') {
+    const rows = view.borrows.filter(b => b.reserve === review.market);
+    return rows.length > 1 ? null : rows.length === 0 ? 0n : rows[0]!.mint === review.asset.mint ? units(rows[0]!.amount) : null;
+  }
+  if (view.model === 'JUPITER_VAULT') return view.debt.mint === review.asset.mint ? units(view.debt.amount) : null;
+  return null;
+}
 function positionShowsEffect(review: SolanaLendingReview, view: SolanaLendingPositionView): boolean {
   const op = review.operation, full = review.mode === 'FULL', before = review.before;
   const compare = (b: bigint | null, a: bigint | null): boolean => {
@@ -293,22 +310,38 @@ export async function reconcileSolanaLendingAttempt(rpc: SolanaRpc, run: { reado
     if (simulated === null || maximumSpend === null || minimumReceive === null) return fail(`${X}_REVIEW_INVALID`);
     if (moved <= 0n) diverge('DIRECTION_MISMATCH');
     // Exact operations move exactly the simulated amount; a withdrawal must deliver at least the reviewed minimum; a FULL repay may cost up to the
-    // owner's ceiling (interest accrues between Review and landing). Two protocol roundings move by the exchange price at landing, never above the
-    // reviewed ceiling: a KLend deposit takes ceil(floor(amount·m/T)·T/m) (amount or amount − 1), and a Jupiter Lend vault deposit or payback rounds
-    // up by one base unit (amount or amount + 1, the Review's maximumSpend).
-    const rounding = op === 'supply' && review.product === 'KAMINO_RESERVE' || spends && review.mode === 'EXACT' && review.product === 'JUPITER_VAULT' ? 1n : 0n;
+    // owner's ceiling (interest accrues between Review and landing). Two protocol roundings move by the exchange price at landing, and this
+    // tolerance exists only here, in reconciliation: it never widens what the owner authorized (maximumSpend, checked below for every spend).
+    // A KLend deposit takes ceil(floor(amount·m/T)·T/m) (the simulated amount or one unit less); a Jupiter Lend vault deposit or EXACT payback
+    // was asked for amount − 1 and takes amount − 1 or amount (maximumSpend = amount).
     if (op === 'withdraw') { if (moved < minimumReceive) diverge('MINIMUM_RECEIVE_VIOLATED'); }
     else if (op === 'repay' && review.mode === 'FULL') { if (moved > maximumSpend) diverge('MAXIMUM_SPEND_EXCEEDED'); }
-    else if (rounding === 0n ? moved !== simulated : moved < simulated - rounding) diverge('AMOUNT_DELTA_MISMATCH');
+    else if (op === 'supply' && review.product === 'KAMINO_RESERVE') { if (moved + 1n < simulated) diverge('AMOUNT_DELTA_MISMATCH'); }
+    else if (spends && review.product === 'JUPITER_VAULT') { if (moved + 1n < maximumSpend) diverge('AMOUNT_DELTA_MISMATCH'); }
+    else if (moved !== simulated) diverge('AMOUNT_DELTA_MISMATCH');
     if (spends && moved > maximumSpend) diverge('MAXIMUM_SPEND_EXCEEDED');
     if (!spends && moved < minimumReceive) diverge('MINIMUM_RECEIVE_VIOLATED');
-    if (!options.readPositionAfter) return { ...base, verdict: 'RECONCILED', reason: `${X}_TRANSACTION_AND_BALANCES_VERIFIED` };
+    if (!options.readPositionAfter) return { ...base, verdict: 'RECONCILED', reason: `${X}_TRANSACTION_AND_BALANCES_VERIFIED`,
+      ...op === 'repay' ? { repayOutcome: review.mode === 'FULL' ? 'NOT_CONFIRMED' as const : 'PARTIAL' as const, residualDebt: null } : {} };
     let view: SolanaLendingPositionView;
     try { view = await options.readPositionAfter(rpc, review, base.slot); } catch { return { ...base, reason: 'POSITION_NOT_YET_VISIBLE' }; }
     // Delayed visibility only: a failed or malformed read, a read below the landed slot, or a view that is not a chain read. Observe again.
     if (!view || typeof view !== 'object' || !Number.isSafeInteger(view.slot) || view.slot < base.slot || view.source !== 'CHAIN_RECOMPUTED')
       return { ...base, reason: 'POSITION_NOT_YET_VISIBLE' };
     assertPositionIdentity(review, market, view, diverge);
+    // A repay is reported against the debt that remains in the repaid reserve or vault. A FULL repay whose re-read still shows debt there
+    // (interest accrued past the ceiling, or a later borrow) is reconciled as executed and reported with that residual debt: never as fully repaid.
+    if (op === 'repay') {
+      const residual = residualDebtOf(review, view);
+      if (residual === null) return { ...base, positionAfter: view, positionEffect: 'NOT_ISOLATED', verdict: 'RECONCILED', reason: `${X}_POSITION_EFFECT_NOT_ISOLATED`,
+        repayOutcome: review.mode === 'FULL' ? 'NOT_CONFIRMED' : 'PARTIAL', residualDebt: null };
+      if (review.mode === 'FULL' && residual > 0n) return { ...base, positionAfter: view, positionEffect: 'RESIDUAL_DEBT', verdict: 'RECONCILED',
+        reason: `${X}_REPAID_WITH_RESIDUAL_DEBT`, repayOutcome: 'RESIDUAL_DEBT', residualDebt: residual.toString() };
+      const shown = positionShowsEffect(review, view);
+      return { ...base, positionAfter: view, positionEffect: shown ? 'VERIFIED' : 'NOT_ISOLATED', verdict: 'RECONCILED',
+        reason: shown ? `${X}_TRANSACTION_AND_POSITION_VERIFIED` : `${X}_POSITION_EFFECT_NOT_ISOLATED`,
+        repayOutcome: review.mode === 'FULL' ? 'FULLY_REPAID' : 'PARTIAL', residualDebt: residual.toString() };
+    }
     // A chain read at or after the landed slot already includes this transaction: it is never lag. Without the operation's effect against the
     // reviewed before-state (interest accrued since Review, or the owner's later activity), it cannot isolate this operation, which then rests on
     // its verified transaction and balances alone; the evidence says so.
@@ -353,7 +386,12 @@ export function buildSolanaLendingEvidence(input: { id: string; review: SolanaLe
   const now = input.now ?? Date.now();
   if (!Number.isSafeInteger(now) || now < 0 || now > 8_640_000_000_000_000) return fail(`${X}_CLOCK_INVALID`);
   const positionEffect = o.positionAfter ? o.positionEffect : null;
-  if (o.positionAfter ? positionEffect !== 'VERIFIED' && positionEffect !== 'NOT_ISOLATED' : o.positionEffect !== null && o.positionEffect !== undefined) return fail(`${X}_EVIDENCE_NOT_RECONCILED`);
+  if (o.positionAfter ? positionEffect !== 'VERIFIED' && positionEffect !== 'NOT_ISOLATED' && positionEffect !== 'RESIDUAL_DEBT'
+    : o.positionEffect !== null && o.positionEffect !== undefined) return fail(`${X}_EVIDENCE_NOT_RECONCILED`);
+  // A FULL repay is fully repaid only when the re-read shows no debt left; anything else must say so (and RESIDUAL_DEBT only on a FULL repay).
+  const repayOutcome = review.operation === 'repay' ? o.repayOutcome ?? (review.mode === 'FULL' ? 'NOT_CONFIRMED' : 'PARTIAL') : null;
+  if (review.operation !== 'repay' && (o.repayOutcome || positionEffect === 'RESIDUAL_DEBT') || repayOutcome === 'FULLY_REPAID' && (positionEffect !== 'VERIFIED' || o.residualDebt !== '0') ||
+    repayOutcome === 'RESIDUAL_DEBT' && (review.mode !== 'FULL' || positionEffect !== 'RESIDUAL_DEBT' || !/^[1-9][0-9]*$/.test(o.residualDebt ?? ''))) return fail(`${X}_EVIDENCE_NOT_RECONCILED`);
   const evidenceClass = classifySolanaLendingEvidence(input), chain = review.chain, sol = { chainId: chain, nativeId: 'SOL', decimals: 9 };
   const assetRow = o.tokens.find(t => t.role === 'ASSET' && t.mint === review.asset.mint);
   const publicExecution = { environment: evidenceClass, network: profile.network, cluster: review.cluster, chain, genesisHash: profile.genesisHash, protocol: review.protocol,
@@ -361,7 +399,8 @@ export function buildSolanaLendingEvidence(input: { id: string; review: SolanaLe
     protocolProgram: PROTOCOL_PROGRAM[market.product], officialSources: profile.officialSources, explorer: o.explorer, owner: review.owner, marketId: review.marketId,
     market: review.market, marketLabel: review.marketLabel, operation: review.operation, mode: review.mode, asset: review.asset, requestedAmount: review.amount,
     simulatedAmount: review.simulatedAmount, maximumSpend: review.maximumSpend, minimumReceive: review.minimumReceive, actualAmount: o.assetMoved,
-    position: review.position, positionBefore: review.before, positionSimulated: review.after, positionAfter: o.positionAfter, positionEffect, risk: review.risk, setup: review.setup,
+    position: review.position, positionBefore: review.before, positionSimulated: review.after, positionAfter: o.positionAfter, positionEffect, repayOutcome,
+    residualDebt: o.residualDebt ?? null, risk: review.risk, setup: review.setup,
     providerApi: review.provider, signature: o.signature, slot: o.slot, blockTime: o.blockTime, confirmation: o.confirmation, feeLamports: o.feeLamports,
     accountCreationLamports: o.accountCreationLamports, ownerBalances: o.owner, tokens: o.tokens, messageHash: review.messageHash,
     ...o.walletGuard ? { signedMessageHash: o.walletGuard.signedMessageHash, walletGuard: o.walletGuard } : {}, verdict: o.verdict, reason: o.reason,
@@ -376,6 +415,9 @@ export function buildSolanaLendingEvidence(input: { id: string; review: SolanaLe
       : 'Position state was not re-read after landing: this evidence proves the transaction and its balance movements only.',
     ...positionEffect === 'NOT_ISOLATED' ? ['That position read does not isolate this operation\'s effect (interest accrued since Review, or the position changed after landing): ' +
       'this evidence proves the transaction and its balance movements only.'] : [],
+    ...repayOutcome === 'RESIDUAL_DEBT' ? [`A debt of ${o.residualDebt} base units of ${review.asset.symbol ?? review.asset.mint} remained in this position after landing ` +
+      '(interest accrued after Review beyond the authorized ceiling, or a later borrow): the position was not fully repaid.'] : [],
+    ...repayOutcome === 'NOT_CONFIRMED' ? ['No position read showed the debt remaining after this full repay: this evidence does not show the position as fully repaid.'] : [],
     ...market.product === 'JUPITER_EARN' ? ['Jupiter Lend Earn shares are not collateral and carry no debt.'] : [],
     ...review.risk.applies ? [`FloFi liquidation margin (debt at most half the protocol liquidation limit) was checked at Review in ${review.providerLabel}'s own terms; ` +
       'the protocol re-checks its own limits on chain. No health factor is derived.'] : [],

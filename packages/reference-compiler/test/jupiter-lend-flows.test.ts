@@ -122,10 +122,10 @@ describe('Jupiter Lend Earn end to end (MOCKED, real mainnet market bytes)', () 
 });
 
 describe('Jupiter Lend Borrow vault end to end (provider-built operate, FloFi-verified)', () => {
-  it('opens a vault 1 position with SOL collateral (init_position + operate; +1 rounding)', async () => {
+  it('opens a vault 1 position with SOL collateral (init_position + operate; asks amount − 1 so the +1 rounding never exceeds the amount)', async () => {
     const env = setup(), m = vault(1), w = workflow(m.address, 'supply', 2n * SOL), lamports = env.lamports();
     const review = await env.simulate(w);
-    expect(review).toMatchObject({ product: 'JUPITER_VAULT', marketId: 'jupiter-lend-vault-1', simulatedAmount: '2000000001', maximumSpend: '2000000001', minimumReceive: '0',
+    expect(review).toMatchObject({ product: 'JUPITER_VAULT', marketId: 'jupiter-lend-vault-1', simulatedAmount: '2000000000', maximumSpend: '2000000000', minimumReceive: '0',
       position: { kind: 'JUPITER_VAULT_POSITION', address: jupiterLendPda.position(1, 11162), id: '11162', created: true },
       provider: { kind: 'JUPITER_LEND_API', endpoint: 'https://api.jup.ag/lend/v1/borrow/operate-instructions' }, risk: { model: 'JUPITER_VAULT_RATIO', applies: false, passed: true } });
     expect(Object.keys(review.lookupTables)).toEqual(['3eB86bwSJanGwLo5WoMQZL7Bk7uubCRggZKshJKJVKwx']);
@@ -134,9 +134,9 @@ describe('Jupiter Lend Borrow vault end to end (provider-built operate, FloFi-ve
     expect(review.setup.filter(s => s.kind === 'POSITION').map(s => s.recoverable)).toEqual([false, false, false, false]);
     expect(review.before).toMatchObject({ model: 'JUPITER_VAULT', exists: false, nftId: 11162, collateral: { amount: '0' }, debt: { amount: '0' } });
     expect(review.after).toMatchObject({ exists: true, debt: { amount: '0' }, oraclePrice: '70384627670000000', collateralFactorBps: 8000, liquidationThresholdBps: 8500 });
-    expect(env.chain.state.apiCalls).toEqual([{ path: '/borrow/operate-instructions', body: { vaultId: 1, positionId: 0, signer: env.wallet.owner, colAmount: '2000000000', debtAmount: '0' } }]);
+    expect(env.chain.state.apiCalls).toEqual([{ path: '/borrow/operate-instructions', body: { vaultId: 1, positionId: 0, signer: env.wallet.owner, colAmount: '1999999999', debtAmount: '0' } }]);
     await env.land(review, w);
-    expect(lamports - env.lamports()).toBe(2n * SOL + 1n + fee(review) + BigInt(review.accountCreationLamports));
+    expect(lamports - env.lamports()).toBe(2n * SOL + fee(review) + BigInt(review.accountCreationLamports));
     expect(env.chain.tokenAmount(associatedTokenAddress(env.wallet.owner, jupiterLendPda.positionMint(1, 11162), S.token, S.associatedToken))).toBe(1n);
     const after = await readJupiterLendPositionAfter(env.chain.rpc, review, env.chain.state.slot, env.now());
     expect(after).toMatchObject({ model: 'JUPITER_VAULT', exists: true, nftId: 11162, collateral: (review.after as { collateral: unknown }).collateral, source: 'CHAIN_RECOMPUTED' });
@@ -154,8 +154,8 @@ describe('Jupiter Lend Borrow vault end to end (provider-built operate, FloFi-ve
     const withdraw = await env.run(workflow(m.address, 'withdraw', SOL / 4n));
     expect(withdraw).toMatchObject({ simulatedAmount: '250000000', minimumReceive: '250000000', risk: { applies: true, passed: true } });
     const repay = await env.run(workflow(m.address, 'repay', 10n * ONE_USD));
-    expect(repay).toMatchObject({ simulatedAmount: '10000001', maximumSpend: '10000001', risk: { applies: false } });
-    expect(env.usdc()).toBe(130n * ONE_USD - 1n);
+    expect(repay).toMatchObject({ simulatedAmount: '10000000', maximumSpend: '10000000', risk: { applies: false } });
+    expect(env.usdc()).toBe(130n * ONE_USD);
     const debtLeft = BigInt((repay.after as { debt: { amount: string } }).debt.amount);
     expect(debtLeft).toBeGreaterThanOrEqual(29n * ONE_USD);
     const full = await env.run(workflow(m.address, 'repay', 35n * ONE_USD, 'FULL'));

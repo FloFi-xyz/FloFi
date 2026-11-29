@@ -634,6 +634,8 @@ export const KAMINO_ACCOUNT_SIZES = Object.freeze({ userMetadata: K.accounts.use
   tokenAccount: 165 });
 /** FULL repay: the owner's ceiling must cover the debt plus an accrual buffer of max(10 base units, 0.1%). */
 export const kaminoRepayBuffer = (debt: bigint) => { const tenth = ceilDiv(debt, 1_000n); return tenth > 10n ? tenth : 10n; };
+/** The smallest FULL repay ceiling FloFi accepts for a refreshed Kamino debt (raw units): the debt plus 0.1% (at least 10 units); KLend settles min(ceiling, debt). */
+export const kaminoFullRepayCeiling = (debt: bigint): bigint => debt + kaminoRepayBuffer(debt);
 function tokenAccountAmount(account: RawSolanaAccount | null | undefined, owner: string, mint: string, code: string): bigint | null {
   if (!account || account.lamports === 0n && account.data.length === 0) return null;
   if (account.owner !== S.token || account.data.length !== 165) fail(code);
