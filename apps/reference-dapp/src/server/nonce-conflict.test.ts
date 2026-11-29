@@ -266,7 +266,8 @@ describe('pacing of a stable conflict (case 14)', () => {
     // wallet-execution review: never by label alone (the reviewed payload must be an approve), never while the attempt's own hash is watched,
     // and a cancelled later attempt without any hash does not hold it back.
     expect(nonceConflictPacing({ ...unreadable, comparison: { approvalSpender: 'NOT_APPLICABLE' } }, { ...never, stableObservations: 40 }, new Date('2026-11-20T00:00:00Z')).escalate).toBe(false);
-    expect(nonceConflictPacing({ ...unreadable, comparison: undefined }, { ...never, stableObservations: 40 }, new Date('2026-11-20T00:00:00Z')).escalate).toBe(false);
+    const labelOnly = { classification: unreadable.classification, retryable: unreadable.retryable, proofComplete: unreadable.proofComplete, step: unreadable.step };
+    expect(nonceConflictPacing(labelOnly, { ...never, stableObservations: 40 }, new Date('2026-11-20T00:00:00Z')).escalate).toBe(false);
     expect(nonceConflictPacing({ ...unreadable, ownHashRecorded: true }, { ...never, stableObservations: 40 }, new Date('2026-11-20T00:00:00Z')).escalate).toBe(false);
     expect(nonceConflictPacing({ ...unreadable, laterAttempts: [{ step: 'DEPOSIT', state: 'CANCELLED', hashRecorded: false }] }, { ...never, stableObservations: 40 },
       new Date('2026-11-20T00:00:00Z')).escalate).toBe(true);
