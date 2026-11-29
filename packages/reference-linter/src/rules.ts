@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { ReviewContext } from './context.js';
 import { validateAuthoringWorkflow } from './validation.js';
-import { BRIDGE_ACTION, DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS, ELEVATED_SLIPPAGE_WARNING_BPS } from '@defi-workflow-engine/workflow-contracts';
+import { BRIDGE_ACTION, DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS, ELEVATED_SLIPPAGE_WARNING_BPS, isSolanaLendingNode } from '@defi-workflow-engine/workflow-contracts';
 
 export interface ReviewFinding {
   readonly code: string;
@@ -23,6 +23,8 @@ export function lintWorkflow(input: unknown, context: ReviewContext): ReviewResu
   const bridgeSwap = workflow.nodes[0]?.nodeId === 'build009-bridge';
   const composition = workflow.resourceEdges.some(edge => edge.outputId === 'amount-out' && edge.inputName === 'weth-from-swap');
   for (const node of workflow.nodes) {
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: every Solana lending operation (Kamino Lend, Jupiter Lend) needs its exact transaction simulated first.
+    if (isSolanaLendingNode(node)) { findings.push({ code: 'SOLANA_LENDING_SIMULATION_REQUIRED', severity: 'BLOCK', nodeId: node.nodeId, field: 'amount', message: 'Simulate this Solana lending step and review the exact Solana transaction before execution.' }); continue; }
     if (node.actionType === 'supply') { findings.push({ code: 'SUPPLY_SIMULATION_REQUIRED', severity: 'BLOCK', nodeId: node.nodeId, field: 'amount', message: 'Simulate the exact Aave Supply and review its allowance and beneficiary before execution.' }); continue; }
     if (node.actionType === BRIDGE_ACTION && node.adapterConstraints.adapters[0]?.id === 'flofi.router') { findings.push({ code: 'ROUTER_ROUTE_REQUIRED', severity: 'BLOCK', nodeId: node.nodeId, field: 'expectedOutputs', message: 'Quote a fresh route, simulate the exact Base transactions and review the route-bound Manifest before execution.' }); continue; }
     if (node.actionType === BRIDGE_ACTION) { findings.push({ code: 'BRIDGE_QUOTE_REQUIRED', severity: 'BLOCK', nodeId: node.nodeId, field: 'expectedOutputs', message: node.adapterConstraints.adapters[0]?.id === 'across.direct' ? 'A fresh direct Across quote and fixed-provider review are required before the simulated bridge.' : 'A fresh LI.FI route and Manifest review are required before the mocked rehearsal.' }); continue; }

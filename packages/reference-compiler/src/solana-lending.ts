@@ -46,7 +46,10 @@ export function solanaLendingIntent(workflow: SemanticWorkflow, ownerInput: stri
     if (market.product === 'JUPITER_EARN') fail('POSITION_INVALID');
     try { position = solanaAddress(fields.position); } catch { return fail('POSITION_INVALID'); }
   }
-  return { nodeId: nodes[0]!.nodeId, profile, market, fields, asset, owner, amount: BigInt(fields.amount), position };
+  // u64::MAX is both protocols' "everything" sentinel: FloFi derives it only for a FULL withdraw, never from an authored amount.
+  const amount = BigInt(fields.amount);
+  if (amount >= (1n << 64n) - 1n) fail('AMOUNT_OUT_OF_RANGE');
+  return { nodeId: nodes[0]!.nodeId, profile, market, fields, asset, owner, amount, position };
 }
 
 // ---------------------------------------------------------------------------------------------------------------- Review envelope
