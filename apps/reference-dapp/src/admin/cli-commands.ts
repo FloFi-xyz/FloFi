@@ -125,7 +125,9 @@ export async function runAdminCommand(command: AdminCommand, values: Readonly<Re
     // BUILD-FLOFI-FINOPS-AUTOMATED-SYNC-002 P0: dry run unless --apply; then only the audited, read-only resume-observation recovery per run.
     case 'reconcile-history': {
       const apply = values.apply === true;
-      return { reconciliation: await historicalReconciliation({ db, tenantId }, { flow: flag('flow') ?? 'crosschain-universal',
+      if (values['all-flows'] === true && flag('flow')) throw new Error('HISTORICAL_RECONCILIATION_REQUEST_INVALID');
+      return { reconciliation: await historicalReconciliation({ db, tenantId }, { flow: flag('flow') ?? (values['all-flows'] === true || flag('run') ? null : 'crosschain-universal'),
+        ...flag('after-run') ? { after: flag('after-run')! } : {}, ...flag('run') ? { runId: flag('run')! } : {},
         ...flag('code') ? { codes: flag('code')!.split(',').map(code => code.trim()) } : {}, limit: limitOf(flag('limit'), 100, 500), now: io.now(),
         ...apply ? { apply: { approvalRef: required(flag('approval-ref'), 'approval-ref'), reason: required(flag('reason'), 'reason'), actor: 'cli',
           textRetentionDays: supportPrivacyConfig(io.env).textRetentionDays } } : {} }) };

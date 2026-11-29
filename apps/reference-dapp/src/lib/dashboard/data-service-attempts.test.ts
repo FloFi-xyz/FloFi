@@ -102,9 +102,7 @@ describe('Issue #149: Dashboard list attempt evidence', () => {
   });
 });
 
-// BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 (History deletion): a listed single-card attempt (`wfr_`) has no execution record behind
-// `/v1/runs/:id`, so neither the list nor the record page ever reads one per run; its summary is its own truth.
-describe('single-card attempts are never read per run', () => {
+describe('single-card attempt summaries', () => {
   const wfr = 'wfr_' + 'b'.repeat(26);
   const attempt = (status: string) => ({ runId: wfr, workflowId: '', ownerAccount: account, flow: 'arbitrum-swap', status, provenance: 'WORKFLOW_RUN', hasEvidence: false });
   it.each(['CANCELLED', 'EXPIRED', 'FAILED', 'PENDING', 'COMPLETED'])('a %s attempt is listed without an attempt read, beside an execution record that is read', async status => {
@@ -116,11 +114,15 @@ describe('single-card attempts are never read per run', () => {
     expect(listed).toMatchObject({ runId: wfr, provenance: 'WORKFLOW_RUN', status });
     expect(listed).not.toHaveProperty('attempts'); expect(listed).not.toHaveProperty('attemptsUnavailable');
   });
-  it('its record page is not found without a read; an execution record is still read', async () => {
-    const transport = setup({}, []);
+  it('opens the owned reduced record with one read and refuses a record of another owner', async () => {
+    const transport = setup({ [wfr]: attempt('COMPLETED') }, []);
+    expect(await loadDashboardRunDetail(account, wfr)).toMatchObject({ account, detail: { run: { runId: wfr, status: 'COMPLETED' }, record: null, attempts: [], evidence: [] } });
+    expect(transport.mock.calls.map(([url]) => (url as URL).pathname + (url as URL).search)).toEqual([`/v1/runs/${wfr}?view=history`]);
+    setup({ [wfr]: { ...attempt('COMPLETED'), ownerAccount: '0x' + 'f'.repeat(40) } }, []);
     expect(await loadDashboardRunDetail(account, wfr)).toEqual({ connection: 'NOT_FOUND', account, detail: null });
-    expect(transport).not.toHaveBeenCalled();
+    // An execution record is still read per run, as an execution read (never the History single-card view).
+    const records = setup({}, []);
     await loadDashboardRunDetail(account, 'aave-authorized');
-    expect(transport.mock.calls.map(([url]) => (url as URL).pathname)).toContain('/v1/runs/aave-authorized');
+    expect(records.mock.calls.map(([url]) => (url as URL).pathname + (url as URL).search)).toContain('/v1/runs/aave-authorized');
   });
 });

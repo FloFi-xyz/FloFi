@@ -706,7 +706,15 @@ export function createBackend(options: BackendOptions) {
       return { status: 200, body: { ok: true, value: await queries(options.tenantId).listRuns(request.query.get('cursor'), limit, { owner: indexPrincipal(request), flow, includeArchived: flow !== null }) } };
     }) },
     { method: 'GET', name: 'run', pattern: /^\/v1\/runs\/([^/]+)$/, handler: wrap(async (request, match) => {
-      return { status: 200, body: { ok: true, value: await visibleRun(request, runIdOf(match[1])) } };
+      const runId = runIdOf(match[1]);
+      const principal = indexPrincipal(request);
+      // KAN-31 (FIX-02): only the owner's History asks for its single-card run summaries (`view=history`). Every other caller of this route
+      // (MCP and Developer execution reads through `findOwnedRun`) keeps execution records only, exactly as before.
+      const history = request.query.get('view') === 'history';
+      const value = principal && history && runId.startsWith('wfr_') ? await queries(options.tenantId).getOwnerWorkflowAttempt(runId, principal)
+        : await visibleRun(request, runId);
+      if (!value) throw new HttpError(404, 'RUN_NOT_FOUND');
+      return { status: 200, body: { ok: true, value } };
     }) },
     { method: 'GET', name: 'run.record', pattern: /^\/v1\/runs\/([^/]+)\/record$/, handler: wrap(async (request, match) => {
       const run = await visibleRun(request, runIdOf(match[1]));
@@ -762,7 +770,8 @@ export function createBackend(options: BackendOptions) {
       const tracked = await recordNonceConflict(db, tenantId, subject, report, at);
       // A failed read keeps the stored report, but paces like the failure it was (the worker's normal backoff).
       const effective = report.classification === 'INSUFFICIENT_CHAIN_EVIDENCE' ? report : tracked.report;
-      const pacing = nonceConflictPacing(effective, { stableObservations: tracked.stableObservations, firstObservedAt: tracked.firstObservedAt }, at);
+      const pacing = nonceConflictPacing({ ...effective, ownHashRecorded: subject.ownHashRecorded === true }, { stableObservations: tracked.stableObservations,
+        firstObservedAt: tracked.firstObservedAt, classification: tracked.classification }, at);
       log.info('reconcile.nonce_conflict', { flow, run_id: subject.runId, attempt_id: subject.attemptId, classification: report.classification,
         stored_classification: tracked.classification, proof_complete: tracked.report.proofComplete, stable_observations: tracked.stableObservations,
         evidence_fingerprint: tracked.report.evidenceFingerprint.slice(0, 16), next_delay_ms: pacing.delayMs, escalate: pacing.escalate });

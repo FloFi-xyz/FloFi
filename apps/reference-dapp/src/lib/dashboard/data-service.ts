@@ -92,13 +92,13 @@ export async function loadDashboardRunDetail(expectedAccount: string, runId: str
   const scope = await connection(expectedAccount);
   const empty: DashboardDetailResponse = { connection: scope.connection, account: scope.account, detail: null };
   if (!scope.base || !scope.account) return empty;
-  // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: a single-card attempt (`wfr_`) has no execution record behind `/v1/runs/:id` (which answers
-  // 404 for it): it is not found here without a read.
-  if (!dashboardRunId(runId) || workflowRunId(runId)) return { ...empty, connection: 'NOT_FOUND' };
+  if (!dashboardRunId(runId)) return { ...empty, connection: 'NOT_FOUND' };
   try {
-    const raw = await cloudGet(scope.base, `v1/runs/${encodeURIComponent(runId)}`, scope.account);
+    // KAN-31: a single-card run's summary is answered for the History view only (`view=history`).
+    const raw = await cloudGet(scope.base, `v1/runs/${encodeURIComponent(runId)}${workflowRunId(runId) ? '?view=history' : ''}`, scope.account);
     const run = toDashboardRun(raw, scope.account);
     if (!run || run.runId !== runId || !object(raw)) return { ...empty, connection: 'NOT_FOUND' };
+    if (workflowRunId(runId)) return { ...empty, detail: { run, record: null, attempts: [], evidence: [], recordUnavailable: false, evidenceUnavailable: false } };
     const [evidence, record] = await Promise.allSettled([
       cloudGet(scope.base, `v1/runs/${encodeURIComponent(runId)}/evidence`, scope.account),
       // Existing status is a read-only load. Never call observe, begin, recover, handoff or report.

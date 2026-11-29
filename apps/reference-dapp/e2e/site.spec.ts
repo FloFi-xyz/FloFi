@@ -104,9 +104,9 @@ for (const width of [320, 390, 768, 1024, 1440, 1920]) test(`Home in English by 
   await expect(page.locator('#hoje').getByRole('link', { name: /API and SDK/ })).toHaveAttribute('href', '/developers');
   // The chaos and the wallet prompt are illustrations: hidden from assistive technology, with no control inside.
   for (const illustration of ['#dor [aria-hidden="true"]', '#seguranca [aria-hidden="true"]']) await expect(page.locator(illustration).first().locator('a, button')).toHaveCount(0);
-  // Four approved answers, closed until asked; "See all" opens the FAQ.
+  // The remaining preview answers stay closed until asked; "See all" opens the FAQ.
   const preview = page.locator('#perguntas details');
-  await expect(preview.locator('summary')).toHaveText(['Do I need a wallet?+', 'How much does it cost?+', 'Has FloFi had a security audit?+', 'What if something gets stuck halfway?+']);
+  await expect(preview.locator('summary')).toHaveText(['Do I need a wallet?+', 'How much does it cost?+', 'What if something gets stuck halfway?+']);
   for (const item of await preview.all()) expect(await item.evaluate(node => (node as HTMLDetailsElement).open)).toBe(false);
   await expect(page.getByRole('link', { name: 'See all', exact: true })).toHaveAttribute('href', '/faq');
   const footer = page.getByRole('navigation', { name: 'Footer navigation' });
@@ -129,8 +129,8 @@ for (const width of [320, 390, 768, 1024, 1440, 1920]) test(`Home in English by 
   }
   await noOverflow(page);
   // A question opens in place with its approved answer.
-  await preview.locator('summary').nth(2).click();
-  await expect(preview.nth(2)).toContainText('Not yet. FloFi is in public beta on mainnet, with real funds. Start with small amounts.');
+  await preview.locator('summary').nth(1).click();
+  await expect(preview.nth(1)).toContainText('FloFi is not currently collecting this fee.');
   await page.getByRole('link', { name: 'Sign in your wallet' }).click();
   await expect(page.locator('#entrar')).toBeInViewport();
   // The hero types the approved requests (they move: the box reads one of them, or nothing between two).
@@ -158,12 +158,16 @@ for (const width of [320, 390, 768, 1440]) test(`FAQ at ${width}px: the approved
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Frequently asked questions.');
   await expect(page.locator('main h2')).toHaveText(['About FloFi', 'Security', 'Using FloFi', 'For developers']);
   const items = page.locator('main details');
-  await expect(items).toHaveCount(14);
+  await expect(items).toHaveCount(13);
   // The first answer is open, as on the approved board; the rest open on request, with the keyboard too.
-  expect(await items.evaluateAll(nodes => nodes.map(node => (node as HTMLDetailsElement).open))).toEqual([true, ...Array(13).fill(false)]);
+  expect(await items.evaluateAll(nodes => nodes.map(node => (node as HTMLDetailsElement).open))).toEqual([true, ...Array(12).fill(false)]);
   await items.nth(3).locator('summary').focus();
   await page.keyboard.press('Enter');
   await expect(items.nth(3)).toContainText('No. Your keys and your funds stay in your wallet. Every transaction goes through it.');
+  await expect(page.locator('#faq-audit')).toHaveCount(0);
+  await page.locator('#faq-cost summary').click();
+  await expect(page.locator('#faq-cost p')).toContainText('0.80%');
+  await expect(page.locator('#faq-cost p')).toContainText('FloFi is not currently collecting this fee.');
   await expect(page.locator('main')).toContainText('Ethereum, Base, Arbitrum, Robinhood Chain and Solana.');
   await expect(page.getByRole('link', { name: 'Open Discord' })).toHaveAttribute('href', 'https://discord.gg/36rEhdUa');
   await expect(page.getByRole('navigation', { name: 'Footer navigation' }).getByRole('link', { name: 'FAQ' })).toHaveAttribute('aria-current', 'page');
@@ -173,6 +177,9 @@ for (const width of [320, 390, 768, 1440]) test(`FAQ at ${width}px: the approved
   await expect(page.locator('main h2')).toHaveText(['Sobre a FloFi', 'Segurança', 'Como usar', 'Para desenvolvedores']);
   await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
   await expect(page.getByRole('link', { name: 'Abrir o Discord' })).toBeVisible();
+  await expect(page.locator('#faq-audit')).toHaveCount(0);
+  await expect(page.locator('#faq-cost')).toContainText('0,80%');
+  await expect(page.locator('#faq-cost')).toContainText('No momento, a FloFi não cobra essa taxa.');
   await noOverflow(page);
 });
 
@@ -377,5 +384,13 @@ test('the artwork is served byte for byte from the approved artifact', async ({ 
     const body = await (await request.get(`/brand/site/${file}`)).body();
     expect(createHash('sha256').update(body).digest('hex'), file).toBe(digest);
     expect(body.toString('utf8')).not.toMatch(/<script|foreignObject|href=/i);
+  }
+  // KAN-31 (FIX-05): the protocol marks are served byte for byte from their recorded brand sources; the SVGs carry no script or link.
+  const marks = [...record.matchAll(/\| `(protocol-[a-z]+\.(?:svg|png))` \| [^|]+ \| `([0-9a-f]{64})` \|/g)];
+  expect(marks.map(([, file]) => file)).toEqual(['protocol-aave.svg', 'protocol-jupiter.svg', 'protocol-orca.png']);
+  for (const [, file = '', digest] of marks) {
+    const body = await (await request.get(`/brand/site/${file}`)).body();
+    expect(createHash('sha256').update(body).digest('hex'), file).toBe(digest);
+    if (file.endsWith('.svg')) expect(body.toString('utf8')).not.toMatch(/<script|foreignObject|href=|<image|on[a-z]+=/i);
   }
 });

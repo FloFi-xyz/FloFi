@@ -8,7 +8,7 @@ import type { Database } from './db.js';
 /**
  * One entry of a history page. An execution record (`execution_runs`) carries its own provenance (MOCKED, PUBLIC_MAINNET, …). An owner's
  * single-card attempt (BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001, see `SINGLE_CARD_ATTEMPTS`) is a `wfr_` workflow run with provenance
- * `WORKFLOW_RUN`: its status is the run's own state, it has no execution detail, attempts or evidence behind `getRun`, and it claims none.
+ * `WORKFLOW_RUN`: its status is the run's own state, with a summary available to its owner and no execution evidence bundle implied.
  */
 export type RunSummary = { runId: string; workflowId: string; flow: string; status: string; provenance: string; ownerAccount: string | null; errorCode: string | null;
   needsObservation: boolean; attentionRequired: boolean; hasEvidence: boolean; version: number; createdAt: string; updatedAt: string };
@@ -43,23 +43,26 @@ const RUN_COLUMNS = `${SUMMARY_COLUMNS}, namespace, log_name`;
  * - `flow`: the existing flow of the handoff plan's single step (as the FinOps dimensions read `plan->'steps'`), which only names the action;
  *   anything else is the fixed `workflow-run`.
  * - `provenance`: `WORKFLOW_RUN` (a workflow run, not a recorded execution environment); `workflow_id`: empty (no saved workflow is known).
- * - `attention_required`: the run itself says so (ATTENTION, HALTED). `needs_observation` and `has_evidence` are false: this summary has no
- *   execution record to observe and serves no evidence bundle; the run's own worker follows it. Nothing here claims reconciliation.
+ * - `attention_required`: the run itself says so (ATTENTION, HALTED). Open states may change under the workflow worker.
  * Only an owner's eip155 runs (a single-card run is EVM-only), never multi-step runs or other requesters, never another owner's, and never one
  * the owner archived unless archived entries are asked for. Before 0032 no row has one step, so this branch is simply empty (it needs no 0033).
- * Same parameters as the execution branch: $1 tenant, $2/$3 keyset cursor, $4 limit, $5 owner, $7 include archived.
+ * The summary and history listing use the same owner and archive checks.
  */
-const SINGLE_CARD_ATTEMPTS = `SELECT r.run_id, ''::text AS workflow_id,
+const singleCardAttempts = (owner: '$2' | '$5', archived: 'false' | '$7::boolean') => `SELECT r.run_id, ''::text AS workflow_id,
     CASE WHEN h.plan->'steps'->1 IS NULL AND (h.plan->'steps'->0->>'flow') ~ '^[a-z][a-z0-9-]{1,63}$' THEN h.plan->'steps'->0->>'flow' ELSE 'workflow-run' END AS flow,
-    r.state AS status, 'WORKFLOW_RUN'::text AS provenance, r.owner_account, r.code AS error_code, false AS needs_observation,
-    r.state IN ('ATTENTION', 'HALTED') AS attention_required, false AS has_evidence, r.version::text AS log_version, r.created_at, r.updated_at,
+    r.state AS status, 'WORKFLOW_RUN'::text AS provenance, r.owner_account,
+    CASE WHEN s.code = 'WALLET_BATCH_OUTCOME_UNKNOWN' THEN s.code ELSE r.code END AS error_code,
+    r.state IN ('PENDING', 'RUNNING', 'ATTENTION') AS needs_observation,
+    (r.state IN ('ATTENTION', 'HALTED') OR COALESCE(s.code = 'WALLET_BATCH_OUTCOME_UNKNOWN', false)
+      -- KAN-31: a run failed at its expiry reads "Expired" only when its step was provably blocked unsigned; anything else needs its owner.
+      OR (r.state = 'FAILED' AND r.code = 'WORKFLOW_RUN_EXPIRED' AND s.state IS DISTINCT FROM 'BLOCKED')) AS attention_required,
+    false AS has_evidence, r.version::text AS log_version, r.created_at, r.updated_at,
     r.updated_at::text AS updated_cursor
   FROM workflow_runs r LEFT JOIN mcp_handoffs h ON h.tenant_id = r.tenant_id AND h.handoff_id = r.handoff_id
-  WHERE r.tenant_id = $1 AND r.requester_kind = 'EDITOR_SESSION' AND r.step_count = 1 AND r.owner_namespace = 'eip155' AND r.owner_account = $5
-    AND ($7::boolean OR NOT EXISTS (SELECT 1 FROM owner_history_visibility v WHERE v.tenant_id = r.tenant_id AND v.owner_account = r.owner_account
-      AND v.kind = 'WORKFLOW_RUN' AND v.record_id = r.run_id))
-    AND ($2::timestamptz IS NULL OR (r.updated_at, r.run_id) < ($2::timestamptz, $3::text))
-  ORDER BY r.updated_at DESC, r.run_id DESC LIMIT $4`;
+    LEFT JOIN workflow_run_steps s ON s.tenant_id = r.tenant_id AND s.run_id = r.run_id AND s.step_index = 0
+  WHERE r.tenant_id = $1 AND r.requester_kind = 'EDITOR_SESSION' AND r.step_count = 1 AND r.owner_namespace = 'eip155' AND r.owner_account = ${owner}
+    AND (${archived} OR NOT EXISTS (SELECT 1 FROM owner_history_visibility v WHERE v.tenant_id = r.tenant_id AND v.owner_account = r.owner_account
+      AND v.kind = 'WORKFLOW_RUN' AND v.record_id = r.run_id))`;
 
 export function createRunQueries(db: Database, tenantId: string) {
   return {
@@ -75,11 +78,17 @@ export function createRunQueries(db: Database, tenantId: string) {
       // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: an owner's own history (no flow filter) also lists their single-card attempts. Each branch is
       // bounded by the same keyset and limit, then merged on the same (updated_at, run_id) order, so a page never skips or repeats an entry
       // across both kinds. Flow-scoped and operator (owner-less) reads are unchanged: execution records only.
-      const sql = filter.owner && !filter.flow ? `(${executions}) UNION ALL (${SINGLE_CARD_ATTEMPTS}) ORDER BY updated_at DESC, run_id DESC LIMIT $4` : executions;
+      const workflowAttempts = `${singleCardAttempts('$5', '$7::boolean')}
+        AND ($2::timestamptz IS NULL OR (r.updated_at, r.run_id) < ($2::timestamptz, $3::text)) ORDER BY r.updated_at DESC, r.run_id DESC LIMIT $4`;
+      const sql = filter.owner && !filter.flow ? `(${executions}) UNION ALL (${workflowAttempts}) ORDER BY updated_at DESC, run_id DESC LIMIT $4` : executions;
       const { rows } = await db.query<SummaryRow>(sql,
         [tenantId, after?.[0] ?? null, after?.[1] ?? null, n + 1, filter.owner ?? null, filter.flow ?? null, filter.includeArchived ?? false]);
       const items = rows.slice(0, n), last = rows.length > n ? rows[n - 1] : undefined;
       return { items: items.map(summary), next: last ? encodeCursor([last.updated_cursor, last.run_id]) : null };
+    },
+    async getOwnerWorkflowAttempt(runId: string, owner: string): Promise<RunSummary | null> {
+      const { rows: [row] } = await db.query<SummaryRow>(`${singleCardAttempts('$2', 'false')} AND r.run_id = $3`, [tenantId, owner, runId]);
+      return row ? summary(row) : null;
     },
     async getRun(runId: string): Promise<(RunSummary & { namespace: string; logName: string; attempts: unknown[] }) | null> {
       const { rows } = await db.query<RunRow>(`SELECT ${RUN_COLUMNS} FROM execution_runs WHERE tenant_id = $1 AND run_id = $2`, [tenantId, runId]);

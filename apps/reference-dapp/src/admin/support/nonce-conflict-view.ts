@@ -89,7 +89,10 @@ function statusOf(row: NonceConflictRow, context: RunCheckContext | null): strin
   const check = context?.reconcile, open = check?.state === 'READY' || check?.state === 'LEASED';
   if (context && !context.needsObservation) return 'Investigation record kept for reference — the run is no longer observed';
   if (row.escalatedAt && open && check!.createdAt > row.escalatedAt) return 'Re-inspection queued — outcome still unknown';
-  if (row.escalatedAt) return 'Investigation complete and unchanged — escalated for operator review (outcome still unknown)';
+  // KAN-31: an approval conflict whose chain evidence never became readable is escalated too; it is never called a complete investigation.
+  if (row.escalatedAt) return row.classification === 'INSUFFICIENT_CHAIN_EVIDENCE'
+    ? 'Chain evidence unavailable and unchanged — escalated for operator review (outcome still unknown)'
+    : 'Investigation complete and unchanged — escalated for operator review (outcome still unknown)';
   if (context && check?.state === 'DEAD') return 'Automatic checks stopped — see Recovery (outcome still unknown)';
   if (open && externalNonceEvidencePending(row.lastCheckCode)) return 'Awaiting external evidence — check queued or running';
   return row.report.retryable || row.classification === 'INSUFFICIENT_CHAIN_EVIDENCE' ? 'Evidence gathering incomplete' : 'Investigation complete — outcome still unknown';
@@ -99,7 +102,7 @@ export function nonceConflictView(row: NonceConflictRow, context: RunCheckContex
   const proven = row.classification !== 'INSUFFICIENT_CHAIN_EVIDENCE' && !!conflict && conflict.final;
   const alt = r.alternateNonce;
   const stopped = context?.reconcile?.state === 'DEAD';
-  const nextAction = stopped && row.lastCheckCode === 'RPC_UNAVAILABLE' ? 'Restore access to finalized receipts and historical logs before resuming a read-only check.'
+  const nextAction = stopped && row.lastCheckCode === 'RPC_UNAVAILABLE' ? 'Restore an RPC that serves finalized receipts, historical logs and historical account state (archive) before resuming a read-only check.'
     : stopped && ['WAIT_FOR_FINALITY', 'WAIT_FOR_RPC', 'CONTINUE_SCAN', 'LET_FLOW_SETTLE', 'OPERATOR_REVIEW_PROTOCOL_WINDOW'].includes(r.safeNextAction)
       ? 'Review the missing evidence. Use Recovery to preview a read-only check when the evidence is available.' : NEXT_ACTION[r.safeNextAction];
   const alternate = alt.truncated ? 'Truncated — more same-spender approvals than recorded (incomplete)' : alt.status === 'NOT_EVALUATED'

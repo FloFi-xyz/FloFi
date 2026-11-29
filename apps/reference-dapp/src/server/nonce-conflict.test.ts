@@ -5,6 +5,7 @@ import { decodeApprove, INVESTIGATION_RPC_METHODS, investigateNonceConflict, non
   type NonceConflictReport, type PeerAttempt } from './nonce-conflict';
 import { approvalLog, approveData, BASE_USDC, fixtureRpc, INCIDENT_A, INCIDENT_B, incidentAChain, incidentARecord, incidentBChain, incidentBRecord, OTHER_SPENDER,
   RELAY_DEPOSITORY, SENDER, type FixtureChain } from './nonce-conflict.fixtures';
+import { nonceConflictView } from '../admin/support/nonce-conflict-view';
 
 const subjectA = () => nonceConflictSubject(INCIDENT_A.flow, incidentARecord())!;
 const peersA: PeerAttempt[] = [{ runId: INCIDENT_A.peerRunId, flow: 'crosschain-router-base', step: 'APPROVAL', state: 'CONFIRMED', transactionHash: INCIDENT_A.conflictHash }];
@@ -240,12 +241,49 @@ describe('pacing of a stable conflict (case 14)', () => {
     expect(nonceConflictPacing(complete, { stableObservations: 9, firstObservedAt: first }, new Date('2026-11-10T02:00:00Z'))).toMatchObject({ delayMs: 12 * 3600_000, escalate: false });
     expect(nonceConflictPacing(complete, { stableObservations: 4, firstObservedAt: first }, new Date('2026-11-11T00:00:00Z'))).toMatchObject({ escalate: true, reason: STABLE_ESCALATION_CODE });
   });
-  it('never escalates an incomplete report, a scan in progress, a match, or missing evidence', () => {
+  it('never escalates an incomplete report, a scan in progress, a match, or missing evidence that was once readable or is not an approval\'s', () => {
     const late = new Date('2026-11-20T00:00:00Z'), tracked = { stableObservations: 50, firstObservedAt: first };
     expect(nonceConflictPacing({ ...complete, proofComplete: false }, tracked, late).escalate).toBe(false);
     expect(nonceConflictPacing({ ...complete, retryable: true }, tracked, late)).toEqual({ delayMs: 30_000, escalate: false, reason: 'NONCE_CONFLICT_SCAN_IN_PROGRESS' });
     expect(nonceConflictPacing({ ...complete, classification: 'MATCHING_TRANSACTION_CONFIRMED' }, tracked, late)).toMatchObject({ delayMs: null, escalate: false });
     expect(nonceConflictPacing({ classification: 'INSUFFICIENT_CHAIN_EVIDENCE', retryable: true, proofComplete: false }, tracked, late)).toMatchObject({ delayMs: null, escalate: false });
+  });
+  it('KAN-31: an approval conflict whose evidence was never readable stops for operator review under the same stability rule', () => {
+    const unreadable = { classification: 'INSUFFICIENT_CHAIN_EVIDENCE' as const, retryable: true, proofComplete: false, step: 'APPROVAL',
+      comparison: { approvalSpender: 'UNKNOWN' } };
+    const never = { firstObservedAt: first, classification: 'INSUFFICIENT_CHAIN_EVIDENCE' as const };
+    // Production 2026-11-28: one approval conflict re-checked 1,366 times with the same unreadable evidence, across re-armed work items.
+    expect(nonceConflictPacing(unreadable, { ...never, stableObservations: 1366 }, new Date('2026-11-28T00:00:00Z')))
+      .toEqual({ delayMs: null, escalate: true, reason: STABLE_ESCALATION_CODE });
+    // Not before 4 unchanged checks, and not within a week of the first investigation (a day-long RPC outage never stops a fresh conflict).
+    expect(nonceConflictPacing(unreadable, { ...never, stableObservations: 3 }, new Date('2026-11-20T00:00:00Z')).escalate).toBe(false);
+    expect(nonceConflictPacing(unreadable, { ...never, stableObservations: 300 }, new Date('2026-11-16T23:59:00Z')).escalate).toBe(false);
+    expect(nonceConflictPacing(unreadable, { ...never, stableObservations: 4 }, new Date('2026-11-17T00:00:00Z')).escalate).toBe(true);
+    // Never a conflict that was once readable (a failed read keeps that stored report), never a non-approval step, never with a later step open.
+    expect(nonceConflictPacing(unreadable, { firstObservedAt: first, stableObservations: 40, classification: 'CONFLICTING_TRANSACTION_IDENTIFIED' },
+      new Date('2026-11-20T00:00:00Z'))).toEqual({ delayMs: null, escalate: false, reason: 'NONCE_CONFLICT_EVIDENCE_UNAVAILABLE' });
+    expect(nonceConflictPacing({ ...unreadable, step: 'DEPOSIT' }, { ...never, stableObservations: 40 }, new Date('2026-11-20T00:00:00Z')).escalate).toBe(false);
+    // wallet-execution review: never by label alone (the reviewed payload must be an approve), never while the attempt's own hash is watched,
+    // and a cancelled later attempt without any hash does not hold it back.
+    expect(nonceConflictPacing({ ...unreadable, comparison: { approvalSpender: 'NOT_APPLICABLE' } }, { ...never, stableObservations: 40 }, new Date('2026-11-20T00:00:00Z')).escalate).toBe(false);
+    const labelOnly = { classification: unreadable.classification, retryable: unreadable.retryable, proofComplete: unreadable.proofComplete, step: unreadable.step };
+    expect(nonceConflictPacing(labelOnly, { ...never, stableObservations: 40 }, new Date('2026-11-20T00:00:00Z')).escalate).toBe(false);
+    expect(nonceConflictPacing({ ...unreadable, ownHashRecorded: true }, { ...never, stableObservations: 40 }, new Date('2026-11-20T00:00:00Z')).escalate).toBe(false);
+    expect(nonceConflictPacing({ ...unreadable, laterAttempts: [{ step: 'DEPOSIT', state: 'CANCELLED', hashRecorded: false }] }, { ...never, stableObservations: 40 },
+      new Date('2026-11-20T00:00:00Z')).escalate).toBe(true);
+    expect(nonceConflictPacing({ ...unreadable, laterAttempts: [{ step: 'DEPOSIT', state: 'CANCELLED', hashRecorded: true }] }, { ...never, stableObservations: 40 },
+      new Date('2026-11-20T00:00:00Z')).escalate).toBe(false);
+    expect(nonceConflictPacing({ ...unreadable, laterAttempts: [{ step: 'DEPOSIT', state: 'PENDING', hashRecorded: false }] }, { ...never, stableObservations: 40 },
+      new Date('2026-11-20T00:00:00Z')).escalate).toBe(false);
+  });
+  it('KAN-31: the Admin view never calls an escalated, never-readable conflict a complete investigation', async () => {
+    const report = await investigateNonceConflict({ rpc: async () => { throw new Error('RPC down'); }, subject: subjectA(), peers: [], now: () => first });
+    expect(report.classification).toBe('INSUFFICIENT_CHAIN_EVIDENCE');
+    const row = { runId: 'xuni-1', attemptId: 'xuni-1.approval.1', flow: INCIDENT_A.flow, chainId: report.chainId, nonce: report.nonce, conflictingTransactionHash: null,
+      classification: report.classification, report, stableObservations: 1366, investigations: 1367, firstObservedAt: first, lastCheckedAt: first, lastChangedAt: first,
+      lastVerifiedAt: null, lastCheckCode: 'RPC_UNAVAILABLE', escalatedAt: new Date('2026-11-12T00:00:00Z') };
+    expect(nonceConflictView(row, { needsObservation: true, reconcile: { state: 'DEAD', createdAt: first } }).status)
+      .toBe('Chain evidence unavailable and unchanged — escalated for operator review (outcome still unknown)');
   });
   it('non-approval steps stay incomplete (protocol-specific evidence), so they only back off and never escalate early', async () => {
     const record = incidentARecord({ step: 'DEPOSIT', tx: { ...incidentARecord().attempts[0]!.tx, data: '0xabcdef01' } });

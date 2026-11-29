@@ -151,6 +151,27 @@ export type UniversalRouterServiceInput = {
   readonly koraEnabled?: boolean;
 };
 
+/**
+ * KAN-31 (FIX-01): the provider hint observation keeps. A sparse response (no hashes: WAITING, PENDING, DELAYED, NOT_FOUND, UNKNOWN or an outage)
+ * keeps the earlier candidate hashes, which are only ever checked on chain; FAILED or the opposite settlement status supersedes them, so a refund
+ * hash is never checked as a fill nor a fill hash as a refund; a same-status response adds its hashes to the earlier ones.
+ */
+export const settlementHashes = (h: ProviderStatusHint | null) => h?.status === 'FILLED' ? h.destinationTxHashes : h?.status === 'REFUNDED' ? h.refundTxHashes : [];
+export function retainSettlementHint(prior: ProviderStatusHint | null, fresh: ProviderStatusHint | null): ProviderStatusHint | null {
+  if (!fresh) return prior;
+  const earlier = settlementHashes(prior);
+  if (!prior || !earlier.length) return fresh;
+  // Keep independently checkable candidates through weak responses. An explicit opposite settlement status supersedes the old
+  // classification; its hashes must never be interpreted as the other kind of settlement.
+  const terminal = fresh.status === 'FILLED' || fresh.status === 'REFUNDED';
+  if (fresh.status === 'FAILED' || terminal && fresh.status !== prior.status) return fresh;
+  const latest = settlementHashes(fresh);
+  if (!latest.length) return prior;
+  // The raw hash still identifies the latest provider response. Earlier hashes are retained only as verification candidates.
+  const combined = [...new Set([...latest, ...earlier])].slice(0, 8);
+  return fresh.status === 'FILLED' ? { ...fresh, destinationTxHashes: combined } : { ...fresh, refundTxHashes: combined };
+}
+
 export function createUniversalRouterService(input: UniversalRouterServiceInput) {
   const { log, leases } = input.storage, provenance = input.provenance;
   if (provenance !== 'MOCKED' && provenance !== 'PUBLIC_MAINNET') fail('UNIVERSAL_PROVENANCE_INVALID');
@@ -606,10 +627,11 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       return save(replaceAttempt(deauthorized(record, 'UNIVERSAL_WALLET_NOT_SUBMITTED'), { ...attempt, state: 'CANCELLED', note: 'UNIVERSAL_WALLET_NOT_SUBMITTED' }));
     let hash = attempt.replacementHash ?? attempt.transactionHash;
     let raw = hash ? await rpc('eth_getTransactionReceipt', [hash]) : null;
+    let scanError: { cause: unknown } | undefined;
     if (raw === null && attempt.step === 'DEPOSIT') {
-      const scan = await discoverDeposit(rpc, d, record, attempt);
-      if (scan.nextBlock > (attempt.depositScanFrom ?? attempt.preparedAtBlock)) { attempt = { ...attempt, depositScanFrom: scan.nextBlock }; record = await save(replaceAttempt(record, attempt)); }
-      if (scan.hash && scan.hash !== hash) {
+      const scan = await discoverDeposit(rpc, d, record, attempt).catch(cause => { scanError = { cause }; return null; });
+      if (scan && scan.nextBlock > (attempt.depositScanFrom ?? attempt.preparedAtBlock)) { attempt = { ...attempt, depositScanFrom: scan.nextBlock }; record = await save(replaceAttempt(record, attempt)); }
+      if (scan?.hash && scan.hash !== hash) {
         const current: UniversalEvmAttempt = { ...attempt, state: 'PENDING', transactionHash: attempt.transactionHash ?? scan.hash,
           replacementHash: attempt.transactionHash !== null && attempt.transactionHash !== scan.hash ? scan.hash : attempt.replacementHash };
         const saved = await save(replaceAttempt({ ...record, error: null }, current)), receipt = await rpc('eth_getTransactionReceipt', [scan.hash]);
@@ -619,8 +641,13 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     }
     if (raw === null) {
       const found = await discoverEvmNonce(rpc, attempt);
+      const candidate = found.consumed ? found.tx : found.pendingTx;
+      // A log RPC outage need not hide an exact direct transaction. Preserve the outage when the nonce proves no exact candidate
+      // because the order scan can still find a relayed deposit even when some other transaction has consumed the nonce.
+      const matches = candidate !== null && sameEvmIntent(candidate, attempt.tx, attempt.nonce);
+      if (scanError && !matches) throw scanError.cause;
       if (!found.consumed) {
-        if (found.pendingTx && sameEvmIntent(found.pendingTx, attempt.tx, attempt.nonce)) {
+        if (found.pendingTx && matches) {
           const pendingHash = evm.hex(found.pendingTx.hash);
           return save(replaceAttempt({ ...record, error: 'UNIVERSAL_TRANSACTION_PENDING' }, { ...attempt, state: 'PENDING',
             transactionHash: attempt.transactionHash ?? pendingHash,
@@ -629,9 +656,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
         // Neither an open nonce nor an empty node-local pool excludes a delayed wallet submission.
         return save({ ...record, error: hash ? 'UNIVERSAL_TRANSACTION_PENDING' : found.pendingTx ? 'UNIVERSAL_NONCE_COLLISION_PENDING' : 'UNIVERSAL_TRANSACTION_NOT_OBSERVED' });
       }
-      const foundHash = evm.hex(found.tx.hash), t = found.tx;
-      const sameIntent = sameEvmIntent(t, attempt.tx, attempt.nonce);
-      if (!sameIntent) {
+      const foundHash = evm.hex(found.tx.hash);
+      if (!matches) {
         return save(replaceAttempt({ ...record, error: 'UNIVERSAL_NONCE_CONSUMED_BY_DIFFERENT_TRANSACTION' },
           { ...attempt, state: 'SUBMISSION_RESULT_UNKNOWN', conflictingTransactionHash: foundHash, note: 'UNIVERSAL_NONCE_CONSUMED_BY_DIFFERENT_TRANSACTION' }));
       }
@@ -684,20 +710,10 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     // Height before status: if finalized height is past validity and the signature is still unknown, it can never land.
     const finalized = await blockHeight('finalized');
     const statuses = await input.solanaRpc('getSignatureStatuses', [[attempt.transactionHash], { searchTransactionHistory: true }]);
-    const value = isObject(statuses) && Array.isArray((statuses as Record<string, unknown>).value) ? ((statuses as Record<string, unknown>).value as unknown[])[0] : fail('SOLANA_RPC_INVALID');
-    if (value === null || value === undefined) {
-      if (finalized > attempt.lastValidBlockHeight) {
-        const landed = await input.solanaRpc('getTransaction', [attempt.transactionHash, { encoding: 'base64', commitment: 'finalized', maxSupportedTransactionVersion: 0 }]);
-        if (landed === null) {
-          const next = { ...attempt, state: 'NOT_FOUND' as const, note: 'UNIVERSAL_TRANSACTION_EXPIRED_NOT_EXECUTED' };
-          return save(replaceAttempt(deauthorized(record, next.note, record.routeChanges, true), next));
-        }
-      }
-      return save(replaceAttempt({ ...record, error: 'UNIVERSAL_TRANSACTION_NOT_OBSERVED' }, attempt.state === 'SUBMITTING' ? { ...attempt, state: 'SUBMISSION_RESULT_UNKNOWN' } : attempt));
-    }
-    const s = isObject(value) ? value as Record<string, unknown> : fail('SOLANA_RPC_INVALID');
+    const values = isObject(statuses) && Array.isArray(statuses.value) && statuses.value.length === 1 ? statuses.value : fail('SOLANA_RPC_INVALID');
+    const status = values[0] === null ? null : isObject(values[0]) ? values[0] : fail('SOLANA_RPC_INVALID');
     const pending = attempt.state === 'PENDING' ? attempt : { ...attempt, state: 'PENDING' as const };
-    if (s.confirmationStatus !== 'finalized') return save(replaceAttempt({ ...record, error: 'UNIVERSAL_AWAITING_SOURCE_FINALITY' }, pending));
+    if (status && status.confirmationStatus !== 'finalized') return save(replaceAttempt({ ...record, error: 'UNIVERSAL_AWAITING_SOURCE_FINALITY' }, pending));
     let landed: Awaited<ReturnType<typeof sol.verifySolanaDeposit>>;
     try { landed = await sol.verifySolanaDeposit(input.solanaRpc, record.review.route, attempt.transactionHash, attempt.transaction, programIdOf(record.review.tokens.input)); }
     catch (cause) {
@@ -705,7 +721,15 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       if (!code) throw cause;
       return save(replaceAttempt(divergent(record, code), { ...pending, state: 'RECONCILIATION_REQUIRED', note: code }));
     }
-    if (!landed) return save(replaceAttempt({ ...record, error: 'UNIVERSAL_AWAITING_SOURCE_FINALITY' }, pending));
+    if (!landed) {
+      if (status) return save(replaceAttempt({ ...record, error: 'UNIVERSAL_AWAITING_SOURCE_FINALITY' }, pending));
+      // Past its blockhash validity with no status and no finalized transaction, it can never land (the existing rule).
+      if (finalized > attempt.lastValidBlockHeight) {
+        const next = { ...attempt, state: 'NOT_FOUND' as const, note: 'UNIVERSAL_TRANSACTION_EXPIRED_NOT_EXECUTED' };
+        return save(replaceAttempt(deauthorized(record, next.note, record.routeChanges, true), next));
+      }
+      return save(replaceAttempt({ ...record, error: 'UNIVERSAL_TRANSACTION_NOT_OBSERVED' }, attempt.state === 'SUBMITTING' ? { ...attempt, state: 'SUBMISSION_RESULT_UNKNOWN' } : attempt));
+    }
     if (landed.status === 'REVERTED') return save(replaceAttempt({ ...transition(record, 'FAILED'), verdict: 'FAILED', authorization: null, error: 'UNIVERSAL_DEPOSIT_REVERTED',
       feeObligation: feeObligationFor(record.review.route, 'FAILED', reviewedFeeRate(record.review.feePolicy)) },
       { ...pending, state: 'REVERTED', feeLamports: landed.fee.toString(), note: 'UNIVERSAL_DEPOSIT_REVERTED' }));
@@ -749,11 +773,18 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     const n = universalNetworkOfChain(chain)!.native;
     return { chainId: chain, kind: 'NATIVE', address: null, decimals: n.decimals, symbol: n.symbol };
   };
-  async function findDelivery(record: UniversalRecord, h: ProviderStatusHint): Promise<{ delivery: DestinationDelivery } | { divergent: string } | { waiting: string }> {
+  /**
+   * `current`: the hashes of the latest provider response. A hash kept only from an earlier response (`retainSettlementHint`) may still prove the
+   * delivery, but never adds a wait or a read failure on top of what the latest response says (no endless temporary failure on a stale hash).
+   */
+  async function findDelivery(record: UniversalRecord, h: ProviderStatusHint, current: ReadonlySet<string>): Promise<{ delivery: DestinationDelivery } | { divergent: string } | { waiting: string }> {
     const route = record.review.route;
-    let waiting: string | null = null, divergent: string | null = null;
+    let waiting: string | null = null, divergent: string | null = null, unreadable: { cause: unknown } | undefined;
     for (const hash of h.destinationTxHashes) {
-      const check = await verifyCredit(route.destinationChain, hash, route.recipient, route.outputToken, BigInt(route.minimumOutput), route.order, true);
+      const check = await verifyCredit(route.destinationChain, hash, route.recipient, route.outputToken, BigInt(route.minimumOutput), route.order, true)
+        .catch(cause => { if (current.has(hash)) unreadable ??= { cause }; return null; });
+      if (!check) continue;
+      if (!check.ok && !current.has(hash)) continue;
       if (check.ok) {
         try { await claimSettlementTx('delivery', hash, record.id); }
         catch (cause) {
@@ -769,6 +800,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       else if (check.reason === 'UNBOUND_NATIVE' || check.reason === 'UNBOUND_TOKEN') waiting ??= 'UNIVERSAL_DELIVERY_ORDER_NOT_BOUND';
       else if (check.reason === 'NOT_CANONICAL') waiting ??= 'UNIVERSAL_DESTINATION_PENDING';
     }
+    if (unreadable) throw unreadable.cause;
     if (waiting) return { waiting };
     return divergent ? { divergent } : { waiting: 'UNIVERSAL_DESTINATION_PENDING' };
   }
@@ -824,12 +856,12 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     if (record.phase === 'SOURCE_CONFIRMED' && record.source!.final) record = transition(record, 'IN_FLIGHT');
     if (!record.destination) {
       const fresh = await hint(record);
-      const h = !fresh || ['UNKNOWN', 'NOT_FOUND'].includes(fresh.status) && ['FILLED', 'REFUNDED'].includes(record.lastHint?.status ?? '')
-        ? record.lastHint ?? fresh : fresh;
-      if (h && !sameHint(h, record.lastHint)) record = { ...record, lastHint: h };
+      const h = retainSettlementHint(record.lastHint, fresh);
+      // Save the candidate hashes before checking the chains; a transient RPC failure must not make a later sparse status response lose them.
+      if (h && !sameHint(h, record.lastHint)) record = await save({ ...record, lastHint: h });
       const late = now().getTime() - Date.parse(record.source!.confirmedAt) > D.deliveryAttentionSeconds * 1000;
       if (h?.status === 'FILLED') {
-        const found = await findDelivery(record, h);
+        const found = await findDelivery(record, h, new Set(settlementHashes(fresh)));
         if ('divergent' in found) return save(divergent(record, found.divergent));
         if ('delivery' in found) record = await save({ ...transition(record, 'DESTINATION_OBSERVED'), destination: found.delivery, received: found.delivery.amount, error: null });
         else return save({ ...late ? transition(record, 'RECOVERY_REQUIRED') : record, error: found.waiting });
@@ -1115,7 +1147,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
           reason: record.error ?? (record.destination ? 'UNIVERSAL_DESTINATION_OBSERVED' : record.source ? 'UNIVERSAL_SOURCE_CONFIRMED' : last?.note ?? 'UNIVERSAL_NOT_STARTED') } });
       } catch (cause) {
         const code = cause instanceof Error ? cause.message : '';
-        if (!/^(PUBLIC_RPC_|UNIVERSAL_(RPC_|DISCOVERY_|WRONG_CHAIN)|EVM_OBSERVATION_)/.test(code)) throw cause;
+        if (!/^(PUBLIC_RPC_|SOLANA_RPC_(?!METHOD_DENIED)|UNIVERSAL_(RPC_|DISCOVERY_|WRONG_CHAIN)|EVM_OBSERVATION_)/.test(code)) throw cause;
         // Discovery may have saved a cursor or a hash before a later RPC failed. Reload that latest snapshot.
         record = await load(id);
         return save({ ...record, observation: { checkedAt: now().toISOString(), outcome: 'TEMPORARY_FAILURE', reason: code } });

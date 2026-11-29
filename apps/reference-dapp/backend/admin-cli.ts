@@ -25,7 +25,7 @@
  *   origin-correct --run <run id> --origin <origin> --reason-code <CODE> --approval-ref <ref>
  *   platform-fee-accrue [--limit 200] [--apply]                           dry run by default; records what completed executions owe (no collection)
  *   studio-queue  [--limit 50]                                            reads pending Studio submissions for the selected tenant
- *   reconcile-history [--flow crosschain-universal] [--code A,B] [--limit 100] [--apply --approval-ref REF --reason TEXT]
+ *   reconcile-history [--flow crosschain-universal | --all-flows] [--code A,B] [--limit 100] [--after-run ID | --run ID] [--apply --approval-ref REF --reason TEXT]
  *                                                                         dry run by default; --apply queues read-only re-observation (no transaction)
  *
  * BUILD-FLOFI-RECONCILIATION-PRIVACY-UX-001 — privacy procedures (docs/deploy/ADMIN.md#privacy-and-retention). Nothing is deleted without an
@@ -48,6 +48,7 @@ import { parseArgs } from 'node:util';
 import { assertSchemaCompatible, createDatabase, ensureTenant, SHIPPED_MIGRATIONS } from '@defi-workflow-engine/cloud-runtime';
 import { deploymentEnvironment, deploymentTenant } from '../src/server/deployment.ts';
 import { ADMIN_COMMANDS, runAdminCommand, type AdminCommand } from '../src/admin/cli-commands.ts';
+import { readOnlySnapshot } from '../src/admin/support/historical-reconciliation.ts';
 import { installSourceResolution } from './source-resolution.ts';
 import { adminConfig } from '../src/admin/config.ts';
 import { assertDedicatedPreviewDatabase } from './preview-migration.ts';
@@ -81,7 +82,7 @@ async function main(): Promise<void> {
     policy: { type: 'string' }, days: { type: 'string' }, 'approval-ref': { type: 'string' }, scope: { type: 'string' }, value: { type: 'string' },
     'reason-code': { type: 'string' }, hold: { type: 'string' }, kind: { type: 'string' }, 'subject-kind': { type: 'string' }, request: { type: 'string' },
     decision: { type: 'string' }, code: { type: 'string' }, 'include-text': { type: 'boolean' }, 'wallet-stdin': { type: 'boolean' },
-    flow: { type: 'string' }, reason: { type: 'string' }, apply: { type: 'boolean' }, run: { type: 'string' }, origin: { type: 'string' },
+    flow: { type: 'string' }, 'all-flows': { type: 'boolean' }, 'after-run': { type: 'string' }, reason: { type: 'string' }, apply: { type: 'boolean' }, run: { type: 'string' }, origin: { type: 'string' },
     'approvals-complete-since': { type: 'string' }, 'assert-approvals-never-purged': { type: 'boolean' } } });
   const migration = command === 'finops-migrate' || command === 'finops-sync-migrate' || command === 'position-purge-migrate'
     || command === 'single-step-runs-migrate' || command === 'workflow-run-purge-migrate' || command === 'developer-projects-migrate'
@@ -96,8 +97,11 @@ async function main(): Promise<void> {
       await assertDedicatedPreviewDatabase(db);
     }
     await assertSchemaCompatible(db, SHIPPED_MIGRATIONS);
-    await ensureTenant(db, tenantId);
-    const out = await runAdminCommand(command as AdminCommand, values, db, tenantId, { env: process.env, adminKey, wallet: readWallet, now: () => new Date() });
+    const readOnlyReconciliation = command === 'reconcile-history' && !values.apply;
+    const run = (database: typeof db) => runAdminCommand(command as AdminCommand, values, database, tenantId,
+      { env: process.env, adminKey, wallet: readWallet, now: () => new Date() });
+    if (command !== 'reconcile-history') await ensureTenant(db, tenantId);
+    const out = readOnlyReconciliation ? await readOnlySnapshot(db, run) : await run(db);
     process.stdout.write(JSON.stringify({ tenantId, ...out }, null, 2) + '\n');
   } finally { await db.close(); }
 }

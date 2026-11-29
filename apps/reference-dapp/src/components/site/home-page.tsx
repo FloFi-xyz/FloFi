@@ -15,6 +15,13 @@ const CHAOS = [
   ['app', 'Jupiter', 430, 262, -7], ['network', 'Solana', 110, 306, 5], ['pending', 'pending', 330, 338, -3], ['app', 'Orca', 8, 372, -2],
   ['confirm', 'confirm', 160, 396, 3],
 ] as const;
+/** KAN-31 (FIX-05): each protocol card's official mark (sources and hashes: public/brand/site/source.md; Uniswap reuses the verified UNI mark). */
+const PROTOCOL_MARKS: Readonly<Record<string, string>> = {
+  Aave: '/brand/site/protocol-aave.svg',
+  Uniswap: '/brand/crypto/tokens/uni.svg',
+  Jupiter: '/brand/site/protocol-jupiter.svg',
+  Orca: '/brand/site/protocol-orca.png',
+};
 /** A network's logo in its round frame (decorative: the name is the link's or the tag's own label). */
 function NetworkMark({ network }: { network: SiteNetwork }) {
   return <span className={styles.networkMark} data-glyph={network.glyph || undefined} aria-hidden="true">
@@ -22,7 +29,7 @@ function NetworkMark({ network }: { network: SiteNetwork }) {
 }
 const networkNamed = (name: string) => SITE_NETWORKS.find(network => network.name === name);
 /** The questions the approved landing previews; "See all" opens the full list at /faq. */
-const PREVIEW = ['wallet', 'cost', 'audit', 'stuck'] as const;
+const PREVIEW = ['wallet', 'cost', 'stuck'] as const;
 
 const longest = (phrases: readonly string[]) => phrases.reduce((a, b) => b.length > a.length ? b : a, '');
 
@@ -73,7 +80,9 @@ export function HomePage({ language }: { language: SiteLanguage }) {
           <div aria-hidden="true" className={styles.chaosWrap}><div className={styles.chaos}>
             {CHAOS.map(([kind, label, x, y, r]) => <span key={label} className={styles.chaosTag} data-kind={kind}
               style={{ left: x, top: y, transform: `rotate(${r}deg)` }}>
-              {kind === 'app' && <span className={styles.chaosIcon}/>}{(kind === 'error' || kind === 'pending') && <span className={styles.dot}/>}
+              {kind === 'app' && <span className={styles.chaosIcon}>
+                {PROTOCOL_MARKS[label] && <Image src={PROTOCOL_MARKS[label]} alt="" width={20} height={20} unoptimized/>}
+              </span>}{(kind === 'error' || kind === 'pending') && <span className={styles.dot}/>}
               {kind === 'network' && networkNamed(label) ? <NetworkMark network={networkNamed(label)!}/>
                 : kind === 'app' || kind === 'network' ? label : t.chaos[label as keyof typeof t.chaos]}
             </span>)}
@@ -121,7 +130,7 @@ export function HomePage({ language }: { language: SiteLanguage }) {
               <ul className={styles.channelsInline}>{t.channels.map(([name, status], index) => <li key={name}>
                 {index === 3
                   ? <Link href="/developers">{name}<span className={styles.badge}>{status}</span></Link>
-                  : <span>{name}<span className={styles.badge} data-tone={index === 0 ? 'beta' : undefined}>{status}</span></span>}
+                  : <span>{name}<span className={styles.badge} data-tone={status === 'Beta' ? 'beta' : undefined}>{status}</span></span>}
               </li>)}</ul>
             </div>
           </div>

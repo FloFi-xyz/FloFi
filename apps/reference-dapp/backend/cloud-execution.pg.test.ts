@@ -16,6 +16,7 @@ import { createRobinhoodTransferChain, TRANSFER_OWNER as owner } from '../e2e/ro
 import { supplyModel, SUPPLY_OWNER } from '../e2e/supply-fixtures';
 import { createTestDatabase, type TestDatabase } from '../../../packages/cloud-runtime/test/pg-harness.ts';
 import { callCloudFlow } from '../src/server/cloud-api-client.ts';
+import { WALLET_PRINCIPAL_HEADER } from '../src/server/run-ownership.ts';
 import type { TransferRecord } from '../src/server/robinhood-transfer-service.ts';
 import type { SupplyRecord } from '../src/server/supply-service.ts';
 import { createBackend, type FlowResult } from './app.ts';
@@ -224,6 +225,23 @@ describe('BUILD-CLOUD-001 Robinhood transfer on durable cloud state', () => {
     const logged = lines.map(line => JSON.parse(line) as Record<string, unknown>).filter(line => line.event === 'flow.refused');
     expect(logged).toEqual([expect.objectContaining({ flow: 'robinhood-transfer', action: 'begin', run_id: record.id, code: (refused as { code: string }).code })]);
     expect(Object.keys(logged[0]!).sort()).toEqual(['action', 'code', 'event', 'flow', 'run_id', 'service', 'severity', 'timestamp', ...Object.keys(logged[0]!).filter(key => /^(trace_id|span_id|parent_span_id)$/.test(key))].sort());
+  });
+
+  it('KAN-31: GET /v1/runs/:id answers a single-card (wfr_) id only for the History view, and an execution read keeps its own rules', async () => {
+    const d = await deployment(), record = await reviewedTransfer(d), route = d.backend.routes.find(r => r.name === 'run')!;
+    const get = (id: string, headers: Record<string, string>, view?: string) => {
+      const path = `/v1/runs/${id}`;
+      return route.handler({ method: 'GET', path, query: new URLSearchParams(view ? { view } : {}), headers, body: null, requestId: 'x' }, route.pattern.exec(path)!);
+    };
+    const wfr = 'wfr_' + 'q'.repeat(26), principal = { [WALLET_PRINCIPAL_HEADER]: owner };
+    // MCP and Developer execution reads (no view) never see a workflow-run id: 404, exactly as before this build.
+    await expect(get(wfr, principal)).rejects.toMatchObject({ status: 404 });
+    // The History view: an id that is not this owner's single-card run is 404; without a principal the execution path answers (404 here).
+    await expect(get(wfr, principal, 'history')).rejects.toMatchObject({ status: 404 });
+    await expect(get(wfr, {}, 'history')).rejects.toMatchObject({ status: 404 });
+    // The view changes nothing for an execution record: its owner reads it, another wallet does not.
+    expect((await get(record.id, principal, 'history')).body).toMatchObject({ ok: true, value: { runId: record.id } });
+    await expect(get(record.id, { [WALLET_PRINCIPAL_HEADER]: '0x' + '9'.repeat(40) }, 'history')).rejects.toMatchObject({ status: 404 });
   });
 
   it('tenants cannot read or act on each other\'s runs', async () => {

@@ -211,7 +211,8 @@ export function stoppedAgainDetail(code: string | null, deliveries: number | nul
   const after = deliveries && deliveries > 0 ? ` after ${deliveries} check${deliveries === 1 ? '' : 's'}` : '';
   const explained = explainCode(code);
   if (explained?.code === 'NONCE_CONFLICT_STABLE_OPERATOR_REVIEW') return `Stopped again${after}: the nonce-conflict investigation found exactly the same evidence as `
-    + 'before, so the automatic check stopped by design. This is a stable conflict, not a temporary failure: resuming the check again with unchanged evidence '
+    + 'before (a complete investigation, or chain evidence that is still unreadable), so the automatic check stopped by design. This is not a temporary failure: '
+    + 'resuming the check again with unchanged evidence '
     + 'stops again. The transaction outcome stays UNKNOWN (not success, failure or non-execution). This check only read the chain: it submitted, '
     + 'repeated and settled nothing. The execution is flagged for attention again.';
   if (explained?.remedy === 'TRANSIENT') return `Stopped again${after} on a temporary condition: ${explained.label} (${explained.code}). A later check may conclude `

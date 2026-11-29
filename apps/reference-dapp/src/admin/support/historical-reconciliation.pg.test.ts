@@ -10,7 +10,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ensureTenant } from '@defi-workflow-engine/cloud-runtime';
 import { createTestDatabase, type TestDatabase } from '../../../../../packages/cloud-runtime/test/pg-harness.ts';
 import { runAdminCommand } from '../cli-commands.ts';
-import { historicalReconciliation } from './historical-reconciliation.ts';
+import { historicalReconciliation, readOnlySnapshot } from './historical-reconciliation.ts';
+import { createPgWorkflowRunStore } from '../../workflow-runs/pg-store.ts';
 
 let t: TestDatabase;
 const tenant = 'default', NOW = new Date('2026-11-18T23:00:00Z');
@@ -61,6 +62,76 @@ describe('historical settlement reconciliation', () => {
     expect(await snapshot()).toEqual(before);
     expect((await t.db.query('SELECT count(*)::int AS n FROM work_items')).rows[0]!.n).toBe(items);
     expect((await t.db.query(`SELECT count(*)::int AS n FROM admin_audit_events WHERE tenant_id = $1`, [tenant])).rows[0]!.n).toBe(0);
+  });
+
+  it('KAN-31: an all-flows dry run pages by run id, an apply needs one run, and open mainnet workflow runs are listed read-only', async () => {
+    const owner = '0x' + '1'.repeat(40), store = createPgWorkflowRunStore(t.db, tenant);
+    const workflowRun = async (n: number, environment: 'MAINNET' | 'PUBLIC_TESTNET', at: Date, job: { state: string; deliveries: number } | null) => {
+      const handoff = 'apr_' + String.fromCharCode(97 + n).repeat(26), runId = 'wfr_' + String.fromCharCode(97 + n).repeat(26), hash = '0x' + String(n).repeat(64);
+      await t.db.query(`INSERT INTO mcp_handoffs (tenant_id, handoff_id, requester_kind, requester_id, account_id, client_id, client_name, secret_digest, strategy,
+          workflow_hash, engine_version, network_environment, funds_class, plan, status, expires_at)
+        VALUES ($1, $2, 'EDITOR_SESSION', $3, NULL, 'flofi-editor', 'Editor', $4, '{}', $5, 'flofi-engine-2', $6, 'REAL_FUNDS', '{}', 'PENDING', $7)`,
+      [tenant, handoff, 'acct_' + 'a'.repeat(32), Buffer.alloc(32, n), hash, environment, at]);
+      await store.create({ runId, handoffId: handoff, requester: { kind: 'EDITOR_SESSION', ref: 'acct_' + 'a'.repeat(32) }, owner: { namespace: 'eip155', address: owner },
+        wallets: { eip155: owner }, strategy: {} as never, workflowHash: hash, engineVersion: 'flofi-engine-2', stepCount: 2, expiresAt: new Date(at.getTime() + 7 * 86_400_000) }, at);
+      if (job) await t.db.query(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, deliveries)
+        VALUES ($1, 'workflow-run.advance', $2, NULL, jsonb_build_object('runId', $2::text), $3, $4)`, [tenant, runId, job.state, job.deliveries]);
+      return runId;
+    };
+    const created = new Date('2026-11-12T14:00:00Z');
+    const start = async (runId: string, to: 'RUNNING' | 'ATTENTION') => {
+      const run = (await store.byId(runId))!;
+      const running = (await store.transition(runId, { version: run.version, from: ['PENDING'] }, 'RUNNING', { mode: 'CONFIRM_EACH_STEP' }))!;
+      if (to === 'ATTENTION') await store.transition(runId, { version: running.version, from: ['RUNNING'] }, 'ATTENTION', { code: 'WORKFLOW_STEP_OUTCOME_UNKNOWN' });
+    };
+    const waiting = await workflowRun(1, 'MAINNET', created, { state: 'READY', deliveries: 458 });
+    const due = await workflowRun(2, 'MAINNET', new Date('2026-11-10T00:00:00Z'), null);
+    await workflowRun(3, 'PUBLIC_TESTNET', created, { state: 'READY', deliveries: 3 });
+    const pastExpiry = await workflowRun(4, 'MAINNET', new Date('2026-11-05T00:00:00Z'), { state: 'READY', deliveries: 12 });
+    const observed = await workflowRun(5, 'MAINNET', new Date('2026-11-13T00:00:00Z'), { state: 'READY', deliveries: 40 });
+    await start(waiting, 'RUNNING'); await start(pastExpiry, 'RUNNING'); await start(observed, 'ATTENTION');
+    const before = await snapshot(), items = (await t.db.query('SELECT count(*)::int AS n FROM work_items')).rows[0]!.n;
+    const first = await historicalReconciliation({ db: t.db, tenantId: tenant }, { flow: null, limit: 3, now: NOW });
+    expect(first).toMatchObject({ mode: 'DRY_RUN', flow: 'all', codes: [], excludedRunIds: 0, workflowRunsTruncated: false });
+    // Mainnet executions that still need observation, whatever their flow or code; terminal and testnet runs never appear.
+    expect(first.candidates.map(c => c.runId)).toEqual(['pub-b4', 'xuni-a1', 'xuni-a2']);
+    expect(first.next).toBe('xuni-a2');
+    const second = await historicalReconciliation({ db: t.db, tenantId: tenant }, { flow: null, limit: 3, now: NOW, after: first.next! });
+    expect(second.candidates.map(c => c.runId)).toEqual(['xuni-a3', 'xuni-a4', 'xuni-b3']);
+    expect(second).toMatchObject({ next: null, workflowRuns: [] });
+    expect((await historicalReconciliation({ db: t.db, tenantId: tenant }, { flow: null, runId: 'xuni-b3', limit: 1, now: NOW })).candidates
+      .map(c => [c.runId, c.disposition])).toEqual([['xuni-b3', 'ELIGIBLE']]);
+    await expect(historicalReconciliation({ db: t.db, tenantId: tenant }, { flow: null, limit: 3, now: NOW,
+      apply: { approvalRef: 'INC-2026-11-28', reason: 'Re-observe everything', actor: 'cli' } })).rejects.toThrow('HISTORICAL_RECONCILIATION_RUN_REQUIRED');
+    // The open workflow runs with their advance job: why each is open, never a recovery target.
+    // A run that never started is the sweep's; a running one may have a step already in the owner's wallet, so nothing is promised about it.
+    expect(first.workflowRuns.map(w => [w.runId, w.state, w.classification])).toEqual([
+      [pastExpiry, 'RUNNING', 'EXPIRY_DUE'], [due, 'PENDING', 'NOT_STARTED'], [waiting, 'RUNNING', 'OPEN_UNTIL_EXPIRY'], [observed, 'ATTENTION', 'ATTENTION_OBSERVED']]);
+    expect(first.workflowRuns.find(w => w.runId === waiting)).toMatchObject({ job: { state: 'READY', deliveries: 458, nextAt: expect.any(String) },
+      nextStep: expect.stringContaining('already handed to the owner stays observed') });
+    expect(first.workflowRuns.find(w => w.runId === due)).toMatchObject({ job: null, idleHours: 215, nextStep: expect.stringContaining('Never started') });
+    for (const w of first.workflowRuns) expect(w.nextStep).not.toMatch(/an unsigned step stops as expired/);
+    expect(await snapshot()).toEqual(before);
+    expect((await t.db.query('SELECT count(*)::int AS n FROM work_items')).rows[0]!.n).toBe(items);
+    // The apply below re-queues execution checks only: these workflow jobs are cleared so its counts stay exact.
+    await t.db.query(`DELETE FROM work_items WHERE tenant_id = $1 AND kind = 'workflow-run.advance'`, [tenant]);
+  });
+
+  it('KAN-31: a dry run cannot write, even through a nested transaction, and an apply never covers a whole flow without codes or a run', async () => {
+    const write = `UPDATE execution_runs SET attention_required = NOT attention_required WHERE tenant_id = '${tenant}'`;
+    const before = await snapshot();
+    await expect(readOnlySnapshot(t.db, db => db.query(write))).rejects.toMatchObject({ code: '25006' });
+    await expect(readOnlySnapshot(t.db, db => db.transaction(tx => tx.query(write)))).rejects.toMatchObject({ code: '25006' });
+    await expect(readOnlySnapshot(t.db, db => db.close())).rejects.toThrow('HISTORICAL_RECONCILIATION_READ_ONLY');
+    // The whole dry run inside the snapshot reads what a plain dry run reads.
+    const plain = await historicalReconciliation({ db: t.db, tenantId: tenant }, { flow: null, limit: 50, now: NOW });
+    expect(await readOnlySnapshot(t.db, db => historicalReconciliation({ db, tenantId: tenant }, { flow: null, limit: 50, now: NOW }))).toEqual(plain);
+    expect(await snapshot()).toEqual(before);
+    const apply = { approvalRef: 'INC-2026-11-28', reason: 'Re-observe one flow', actor: 'cli' };
+    await expect(historicalReconciliation({ db: t.db, tenantId: tenant }, { flow: 'base-swap', limit: 50, now: NOW, apply }))
+      .rejects.toThrow('HISTORICAL_RECONCILIATION_RUN_REQUIRED');
+    await expect(historicalReconciliation({ db: t.db, tenantId: tenant }, { flow: null, limit: 50, now: NOW, apply }))
+      .rejects.toThrow('HISTORICAL_RECONCILIATION_RUN_REQUIRED');
   });
 
   it('apply requires an approval, re-queues only the reconcile task, and is idempotent', async () => {

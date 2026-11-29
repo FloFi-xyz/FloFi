@@ -46,6 +46,8 @@ export type NonceConflictSubject = {
   readonly conflictingTransactionHash: string | null;
   /** Attempts the run recorded AFTER the conflicted one (step, state, whether a hash is recorded): what FloFi asked the wallet to do next. */
   readonly laterAttempts: readonly { readonly step: string; readonly state: string; readonly hashRecorded: boolean }[];
+  /** KAN-31: the conflicted attempt itself carries a wallet-reported hash (or replacement): its own receipt is still being watched. */
+  readonly ownHashRecorded?: boolean;
 };
 /** Another FloFi attempt of the same tenant and sender with the same nonce (any chain: the database does not record one per attempt). */
 export type PeerAttempt = { readonly runId: string; readonly flow: string; readonly step: string; readonly state: string; readonly transactionHash: string | null };
@@ -125,7 +127,8 @@ export function nonceConflictSubject(flow: string, record: unknown): NonceConfli
     return { flow, runId: record.id, attemptId: a.attemptId, step: a.step, chainId, sender: from, nonce: a.nonce, preparedAtBlock: a.preparedAtBlock as number,
       reviewed: { to, data, value }, conflictingTransactionHash: hash && HASH.test(hash) ? hash : null,
       laterAttempts: attempts.slice(index + 1).filter(isObject).map(later => ({ step: String(later.step).slice(0, 32), state: String(later.state).slice(0, 40),
-        hashRecorded: typeof later.transactionHash === 'string' })) };
+        hashRecorded: typeof later.transactionHash === 'string' || typeof later.replacementHash === 'string' })),
+      ownHashRecorded: typeof a.transactionHash === 'string' || typeof a.replacementHash === 'string' };
   }
   return null;
 }
@@ -328,14 +331,33 @@ function fingerprintOf(report: Omit<NonceConflictReport, 'evidenceFingerprint'>)
  *
  * A report that is not complete for its step (any non-approval step: its alternate-nonce evidence is protocol-specific and stays with the
  * flow's own scans and deadlines) never escalates early: it only backs off, and stops when the worker's existing budget does.
+ *
+ * KAN-31 (FIX-01): an APPROVAL conflict whose chain evidence has never been readable (the stored row is itself INSUFFICIENT_CHAIN_EVIDENCE, e.g.
+ * an RPC without the historical state the comparison needs) stops for operator review under the same rule — unchanged for
+ * STABLE_ESCALATION_OBSERVATIONS checks, no later step open, and for at least INSUFFICIENT_ESCALATION_MIN_AGE_MS since first investigated (a
+ * week: an RPC outage of a day or two never stops a fresh conflict) — instead of being re-observed forever across re-armed work items
+ * (production: 1,366 identical checks of one approval conflict). Its outcome stays UNKNOWN; a re-inspection resumes it.
  */
 export const STABLE_ESCALATION_OBSERVATIONS = 4, STABLE_ESCALATION_MIN_AGE_MS = 24 * 3600_000, STABLE_BACKOFF_BASE_MS = 15 * 60_000, STABLE_BACKOFF_MAX_MS = 12 * 3600_000;
 export const SCAN_PROGRESS_DELAY_MS = 30_000;
+export const INSUFFICIENT_ESCALATION_MIN_AGE_MS = 7 * 24 * 3600_000;
 export const STABLE_ESCALATION_CODE = 'NONCE_CONFLICT_STABLE_OPERATOR_REVIEW';
 export type NonceConflictPacing = { readonly delayMs: number | null; readonly escalate: boolean; readonly reason: string };
-export function nonceConflictPacing(report: Pick<NonceConflictReport, 'classification' | 'retryable' | 'proofComplete'> & { readonly laterAttempts?: NonceConflictReport['laterAttempts'] },
-  tracked: { readonly stableObservations: number; readonly firstObservedAt: Date }, now: Date): NonceConflictPacing {
-  if (report.classification === 'INSUFFICIENT_CHAIN_EVIDENCE') return { delayMs: null, escalate: false, reason: 'NONCE_CONFLICT_EVIDENCE_UNAVAILABLE' };
+export function nonceConflictPacing(report: Pick<NonceConflictReport, 'classification' | 'retryable' | 'proofComplete'> & { readonly laterAttempts?: NonceConflictReport['laterAttempts'];
+  readonly step?: string; readonly comparison?: { readonly approvalSpender: string }; readonly ownHashRecorded?: boolean }, tracked: { readonly stableObservations: number; readonly firstObservedAt: Date; readonly classification?: NonceConflictClassification },
+  now: Date): NonceConflictPacing {
+  // A step that may still be on the network keeps the whole run observed at the worker's normal cadence.
+  const laterOpen = (report.laterAttempts ?? []).some(a => a.hashRecorded || a.state !== 'CANCELLED');
+  const stableFor = (minAgeMs: number) => Math.max(0, tracked.stableObservations) >= STABLE_ESCALATION_OBSERVATIONS
+    && now.getTime() - tracked.firstObservedAt.getTime() >= minAgeMs;
+  const settledLongEnough = stableFor(STABLE_ESCALATION_MIN_AGE_MS);
+  if (report.classification === 'INSUFFICIENT_CHAIN_EVIDENCE') {
+    // An ERC-20 approve by payload (not only by label), whose own wallet-reported hash is not still being watched.
+    const approve = report.step === 'APPROVAL' && report.comparison !== undefined && report.comparison.approvalSpender !== 'NOT_APPLICABLE';
+    const neverReadable = tracked.classification === 'INSUFFICIENT_CHAIN_EVIDENCE' && approve && report.ownHashRecorded !== true;
+    const escalate = neverReadable && !laterOpen && stableFor(INSUFFICIENT_ESCALATION_MIN_AGE_MS);
+    return { delayMs: null, escalate, reason: escalate ? STABLE_ESCALATION_CODE : 'NONCE_CONFLICT_EVIDENCE_UNAVAILABLE' };
+  }
   if (report.classification === 'MATCHING_TRANSACTION_CONFIRMED') return { delayMs: null, escalate: false, reason: 'NONCE_CONFLICT_MATCH_AWAITING_FLOW' };
   if (report.retryable) return { delayMs: SCAN_PROGRESS_DELAY_MS, escalate: false, reason: 'NONCE_CONFLICT_SCAN_IN_PROGRESS' };
   // Incomplete for its step (a deposit: its evidence is the flow's own protocol-bound scan, which advances per observation): the worker's
@@ -343,9 +365,8 @@ export function nonceConflictPacing(report: Pick<NonceConflictReport, 'classific
   if (!report.proofComplete) return { delayMs: null, escalate: false, reason: 'NONCE_CONFLICT_PROTOCOL_EVIDENCE_PENDING' };
   const stable = Math.max(0, tracked.stableObservations);
   // A stop ends automatic observation of the whole run: never while a later step of it may still be on the network.
-  const laterOpen = (report.laterAttempts ?? []).some(a => a.hashRecorded || a.state !== 'CANCELLED');
   if (laterOpen) return { delayMs: null, escalate: false, reason: 'NONCE_CONFLICT_LATER_STEP_OPEN' };
-  const escalate = stable >= STABLE_ESCALATION_OBSERVATIONS && now.getTime() - tracked.firstObservedAt.getTime() >= STABLE_ESCALATION_MIN_AGE_MS;
+  const escalate = settledLongEnough;
   return { delayMs: Math.min(STABLE_BACKOFF_MAX_MS, STABLE_BACKOFF_BASE_MS * 2 ** Math.min(stable, 10)), escalate,
     reason: escalate ? STABLE_ESCALATION_CODE : 'NONCE_CONFLICT_UNCHANGED' };
 }

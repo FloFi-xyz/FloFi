@@ -47,11 +47,17 @@ describe('BUILD-FLOFI-EXECUTION-PERFORMANCE-001 canonical execution status', () 
       expect(['Completed', 'Completed with attention'].includes(dashboard), label).toBe(lifecycle.completed);
       // Neither ever says "not started" (nothing sent) when the other knows something may have been sent.
       expect(lifecycle.status === 'NOT_STARTED', label).toBe(dashboard === 'Not started');
-      if (lifecycle.status === 'REJECTED') expect(dashboard).toBe('Transaction not submitted');
+      // KAN-31 (FIX-02): a settled cancellation or expiry reads as itself (Canceled / Expired); everything else rejected stays "not submitted".
+      const settledNotSent = !needsObservation && errorCode === null;
+      if (lifecycle.status === 'REJECTED') expect(dashboard, label).toBe(settledNotSent && status === 'CANCELLED' ? 'Canceled'
+        : settledNotSent && status === 'EXPIRED' ? 'Expired' : 'Transaction not submitted');
       if (lifecycle.status === 'RECONCILED_WITH_ATTENTION') expect(dashboard).toBe('Completed with attention');
       if (lifecycle.status === 'PARTIALLY_COMPLETED') expect(dashboard).toBe('Partially completed');
       if (['HASH_KNOWN', 'SETTLEMENT_PENDING', 'SUBMITTED'].includes(lifecycle.status)) expect(dashboard).toBe('In progress');
-      if (lifecycle.status === 'FAILED' || lifecycle.status === 'REVERTED') expect(dashboard).toBe('Needs attention');
+      // KAN-31 (FIX-02): a run whose own status and lifecycle both say REVERTED, nothing pending and no unknown result, is the canonical Failed;
+      // any other failure keeps "Needs attention" (a summary alone cannot rule out earlier completed actions).
+      if (lifecycle.status === 'FAILED' || lifecycle.status === 'REVERTED') expect(dashboard, label).toBe(status === 'REVERTED' && lifecycle.status === 'REVERTED'
+        && !needsObservation && errorCode === null ? 'Failed' : 'Needs attention');
       if (lifecycle.status === 'INCONCLUSIVE') expect(['Unresolved', 'Needs attention']).toContain(dashboard);
     }
   });

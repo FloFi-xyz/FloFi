@@ -50,8 +50,9 @@ const EXACT: Readonly<Record<string, Entry>> = {
     meaning: 'Another process was updating the same execution at that moment; the work is retried.', likelyCause: null },
   // BUILD-FLOFI-RECONCILIATION-PRIVACY-UX-001: not transient — nothing temporary failed. Re-inspection is still allowed (`retryableStopReason`).
   NONCE_CONFLICT_STABLE_OPERATOR_REVIEW: { label: 'Nonce conflict needs operator review', category: 'CONFIRMATION', remedy: 'UNKNOWN', userAction: null, deployment: 'NO',
-    meaning: 'The automatic check stopped because repeated, complete investigations of the same nonce conflict returned exactly the same evidence: further identical '
-      + 'checks could not change the verdict. The transaction outcome stays UNKNOWN — this is not success, failure or non-execution. The investigation '
+    meaning: 'The automatic check stopped because repeated investigations of the same nonce conflict returned exactly the same evidence — either a complete '
+      + 'investigation, or chain evidence that stayed unreadable for a week (KAN-31): further identical checks could not change the verdict. The transaction '
+      + 'outcome stays UNKNOWN — this is not success, failure or non-execution. The investigation '
       + '(conflicting transaction, comparison, delegation and alternate-nonce scan) is shown on the execution’s diagnostics.',
     likelyCause: 'Another transaction (possibly another FloFi workflow or the owner’s wallet) used the nonce reserved for the reviewed call.' },
   EVIDENCE_STORE_NOT_CONFIGURED: { label: 'Evidence storage not configured', category: 'BACKGROUND', remedy: 'CONFIGURATION', userAction: null, deployment: 'CONFIG',

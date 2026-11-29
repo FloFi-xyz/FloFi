@@ -59,6 +59,12 @@ export const portugueseFinancialExecution: Readonly<Record<string, string>> = {
     'Esta solicitação não foi executada. Operações anteriores confirmadas e custos continuam registrados.',
   'This request expired without executing. Earlier confirmed actions and costs remain recorded.':
     'Esta solicitação expirou sem ser executada. Operações anteriores confirmadas e custos continuam registrados.',
+  // KAN-31: History wording for single cards and cancelled requests.
+  'This request expired without executing.': 'Esta solicitação expirou sem ser executada.',
+  'This run was cancelled. FloFi sends nothing more for it.': 'Esta execução foi cancelada. A FloFi não envia mais nada para ela.',
+  'This request was cancelled. Earlier confirmed actions and costs remain recorded.':
+    'Esta solicitação foi cancelada. Operações anteriores confirmadas e custos continuam registrados.',
+  'Check your wallet activity for this request.': 'Confira a atividade da sua carteira para esta solicitação.',
   'This request was recorded as not submitted. Earlier confirmed actions and costs remain recorded.': 'Esta solicitação foi registrada como não enviada. Operações anteriores confirmadas e seus custos continuam registrados.',
   'Complete the amount, assets, networks and recipient on the Canvas before simulating.': 'Preencha o valor, os tokens, as redes e o destinatário no Canvas antes de simular.',
   'This workflow has no supported simulation route on the selected public mainnets.': 'Esta operação não tem uma rota de simulação compatível nas redes principais selecionadas.',

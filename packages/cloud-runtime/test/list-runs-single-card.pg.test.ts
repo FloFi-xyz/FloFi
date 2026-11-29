@@ -89,6 +89,37 @@ async function every(db: Database, limit: number, filter: Parameters<ReturnType<
 }
 
 describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: single-card attempts in the owner history (PostgreSQL)', { timeout: 120_000 }, () => {
+  it('KAN-31: open runs need observation; an unknown wallet-batch answer and an expiry not proven unsigned need attention', async () => {
+    const t = await schema(32), queries = createRunQueries(t.db, 'default');
+    const step = (runId: string, set: string) => t.db.query(`UPDATE workflow_run_steps SET ${set}, version = version + 1 WHERE run_id = $1 AND step_index = 0`, [runId]);
+    const running = await workflowRun(t.db);
+    await move(t.db, running, `state = 'RUNNING', mode = 'USER_FUNDED'`);
+    const attention = await workflowRun(t.db);
+    await move(t.db, attention, `state = 'RUNNING', mode = 'USER_FUNDED'`);
+    await move(t.db, attention, `state = 'ATTENTION', code = 'DELEGATION_RPC_UNAVAILABLE'`);
+    // A batch handed to the wallet whose answer never arrived: the step says so even if the run itself ends with another code.
+    const unanswered = await workflowRun(t.db);
+    await move(t.db, unanswered, `state = 'RUNNING', mode = 'USER_FUNDED'`);
+    await step(unanswered, `state = 'BLOCKED', code = 'WALLET_BATCH_OUTCOME_UNKNOWN'`);
+    await move(t.db, unanswered, `state = 'HALTED', code = 'WORKFLOW_RUN_EXPIRED'`);
+    // Expired with its step blocked unsigned (what the engine writes), and an expired run whose step was never blocked (older rows).
+    const expired = await workflowRun(t.db);
+    await move(t.db, expired, `state = 'RUNNING', mode = 'USER_FUNDED'`);
+    await step(expired, `state = 'BLOCKED', code = 'WORKFLOW_RUN_EXPIRED'`);
+    await move(t.db, expired, `state = 'FAILED', code = 'WORKFLOW_RUN_EXPIRED'`);
+    const unproven = await workflowRun(t.db);
+    await move(t.db, unproven, `state = 'RUNNING', mode = 'USER_FUNDED'`);
+    await move(t.db, unproven, `state = 'FAILED', code = 'WORKFLOW_RUN_EXPIRED'`);
+    const page = Object.fromEntries((await queries.listRuns(null, 100, { owner })).items.map(item => [item.runId, item]));
+    expect(page[running]).toMatchObject({ status: 'RUNNING', needsObservation: true, attentionRequired: false, errorCode: null });
+    expect(page[attention]).toMatchObject({ status: 'ATTENTION', needsObservation: true, attentionRequired: true, errorCode: 'DELEGATION_RPC_UNAVAILABLE' });
+    expect(page[unanswered]).toMatchObject({ status: 'HALTED', needsObservation: false, attentionRequired: true, errorCode: 'WALLET_BATCH_OUTCOME_UNKNOWN' });
+    expect(page[expired]).toMatchObject({ status: 'FAILED', needsObservation: false, attentionRequired: false, errorCode: 'WORKFLOW_RUN_EXPIRED' });
+    expect(page[unproven]).toMatchObject({ status: 'FAILED', needsObservation: false, attentionRequired: true, errorCode: 'WORKFLOW_RUN_EXPIRED' });
+    // The History detail read answers the same summary.
+    for (const runId of [running, attention, unanswered, expired, unproven]) expect(await queries.getOwnerWorkflowAttempt(runId, owner)).toEqual(page[runId]);
+  });
+
   it('lists only the owner\'s own one-step Editor runs beside their execution records, projected without claiming evidence or reconciliation', async () => {
     const t = await schema(32);
     const record = await execution(t.db, 'record-1');
@@ -116,7 +147,7 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: single-card attempts in 
       'SELECT run_id, version::text, created_at, updated_at FROM workflow_runs')).rows.map(r => [r.run_id, r]));
     const byId = Object.fromEntries(page.items.map(item => [item.runId, item]));
     const expected = (runId: string, status: string, errorCode: string | null, attentionRequired: boolean): RunSummary => ({ runId, workflowId: '', flow: 'arbitrum-swap',
-      status, provenance: 'WORKFLOW_RUN', ownerAccount: owner, errorCode, needsObservation: false, attentionRequired, hasEvidence: false,
+      status, provenance: 'WORKFLOW_RUN', ownerAccount: owner, errorCode, needsObservation: status === 'PENDING', attentionRequired, hasEvidence: false,
       version: Number(rows[runId]!.version), createdAt: rows[runId]!.created_at.toISOString(), updatedAt: rows[runId]!.updated_at.toISOString() });
     expect(byId[pending]).toEqual(expected(pending, 'PENDING', null, false));
     expect(byId[cancelled]).toEqual(expected(cancelled, 'CANCELLED', 'OWNER_CANCELLED', false));
@@ -129,8 +160,11 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: single-card attempts in 
     // Unchanged: flow-scoped reads (composition reconciliation, MCP, the per-flow stores) and operator reads list execution records only.
     expect(ids((await queries.listRuns(null, 100, { owner, flow: 'base-swap', includeArchived: true })).items)).toEqual([record]);
     expect(ids((await queries.listRuns(null, 100, {})).items)).toEqual([record]);
-    // An attempt has no execution detail: getRun still reads execution records only (the API answers 404 for a wfr_ id).
+    // Normal execution reads see no workflow row. The owner history has a dedicated summary read with the same isolation as the list.
     expect(await queries.getRun(pending)).toBeNull();
+    expect(await queries.getOwnerWorkflowAttempt(pending, owner)).toEqual(byId[pending]);
+    for (const excluded of [multi, ...others, strangers, solana, foreign]) expect(await queries.getOwnerWorkflowAttempt(excluded, owner)).toBeNull();
+    expect(await queries.getOwnerWorkflowAttempt(pending, stranger)).toBeNull();
   });
 
   it('names the action only from the plan\'s single step; anything else is the fixed workflow-run', async () => {
@@ -156,6 +190,7 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: single-card attempts in 
     const before = (await t.db.query('SELECT * FROM workflow_runs WHERE run_id = $1', [archived])).rows;
     expect(await createOwnerHistory(t.db, 'default').change(owner, 'WORKFLOW_RUN', archived, 'ARCHIVE')).toEqual({ ok: true, disposition: 'ARCHIVED' });
     expect(ids((await queries.listRuns(null, 100, { owner })).items)).toEqual([kept]);
+    expect(await queries.getOwnerWorkflowAttempt(archived, owner)).toBeNull();
     expect(new Set(ids((await queries.listRuns(null, 100, { owner, includeArchived: true })).items))).toEqual(new Set([kept, archived]));
     // Archiving hides the entry only: the run row (and its append-only history) is untouched, and another owner's archive hides nothing here.
     expect((await t.db.query('SELECT * FROM workflow_runs WHERE run_id = $1', [archived])).rows).toEqual(before);

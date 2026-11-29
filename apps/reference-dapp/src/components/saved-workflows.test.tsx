@@ -23,14 +23,25 @@ describe('Your workflows secondary workspace presentation', () => {
     const html = render({ items: [{ ...row, runCount: 3, lastRunId: 'latest-run', lastStatus: 'RECONCILED', hasEvidence: true }], hasMore: false });
     expect(html).toContain('Saved<span class="ux-chip-count">0</span>');
     // It stays reopenable (and can be archived) as an executed workflow of the library, once.
-    expect(html).toContain('data-tone="success">Executed</span>'); expect(html.match(/<span title="My saved name">My saved name<\/span>/g)).toHaveLength(1);
+    // KAN-31 (FIX-02): a reconciled last run reads exactly as an equivalent execution record: Completed, with its checkmark.
+    expect(html).toContain('dashboard-status-complete" data-tone="success"><span class="dashboard-status-marker" aria-hidden="true"></span>Completed</span>');
+    expect(html.match(/<span title="My saved name">My saved name<\/span>/g)).toHaveLength(1);
     expect(html).toContain('aria-label="Open workflow: My saved name"');
     for (const value of ['RECONCILED', 'latest-run', 'View run', 'Evidence available', '>Saved</span>']) expect(html).not.toContain(value);
   });
   it('keeps an executed-only identity out of Saved without inventing a saved name', () => {
     const html = render({ items: [{ ...row, name: null, saved: false, version: null, runCount: 1, lastRunId: 'historical-run', lastStatus: 'RECONCILED' }], hasMore: false });
     expect(html).toContain('Saved<span class="ux-chip-count">0</span>'); expect(html).not.toContain('historical-run'); expect(html).not.toContain('My saved name');
-    expect(html.match(/<span title="Workflow">Workflow<\/span>/g)).toHaveLength(1); expect(html).toContain('data-tone="success">Executed</span>');
+    expect(html.match(/<span title="Workflow">Workflow<\/span>/g)).toHaveLength(1); expect(html).toContain('>Completed</span>');
+    expect(html).toContain('aria-label="Open workflow: Workflow"');
+  });
+  it('KAN-31 (FIX-02): a last run that is not settled with evidence makes no outcome claim in the library row', () => {
+    for (const lastStatus of ['SUBMISSION_RESULT_UNKNOWN', 'DESTINATION_OBSERVED', 'PREPARED', 'COMPLETED', null]) {
+      const html = render({ items: [{ ...row, name: null, saved: false, version: null, runCount: 1, lastRunId: 'historical-run', lastStatus, hasEvidence: false }], hasMore: false });
+      expect(html).toContain('>Execution recorded</span>'); expect(html).not.toContain('>Completed</span>'); expect(html).not.toContain('>Executed</span>');
+      // It still reopens the workflow on the Canvas; its run records open from their own rows.
+      expect(html).toContain('aria-label="Open workflow: Workflow"'); expect(html).not.toContain('historical-run');
+    }
   });
   it('renders ONE list: records that need attention first, then saved, then executed, with accurate counts and no per-block paragraphs (board 11)', () => {
     const owner = '0x' + '1'.repeat(40);
@@ -49,7 +60,8 @@ describe('Your workflows secondary workspace presentation', () => {
     // A library workflow whose run is listed is reached through that run (named, reopenable, its own Archive in the run's details), never twice.
     expect(html.match(/>Ran once<\/span>/g)).toHaveLength(1); expect(html).toContain('Open workflow: Ran once'); expect(html).toContain('aria-label="More workflow actions"');
     expect(html.match(/ux-row-icon.*?ux-row-main.*?ux-row-name.*?<time.*?ux-row-actions.*?ux-tag.*?class="ux-button"/g)).toHaveLength(4);
-    expect(html).toContain('dashboard-status-attention" data-tone="attention"><span class="dashboard-status-marker" aria-hidden="true"></span>Unresolved');
+    expect(html).toMatch(/dashboard-status-attention" data-tone="attention"><svg.*?<\/svg>Unresolved/);
+    expect(html).toContain('dashboard-status-complete" data-tone="success"><span class="dashboard-status-marker" aria-hidden="true"></span>Completed');
     // One page primary; no explanatory paragraph per block, no disabled control.
     expect(html.match(/ux-button-primary/g)).toHaveLength(1); expect(html).toContain('Create workflow');
     for (const removed of ['Saved and not executed yet', 'Workflows you executed and the results recorded for them.', 'Unresolved, interrupted or incomplete records', 'disabled=""'])

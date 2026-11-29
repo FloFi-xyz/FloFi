@@ -6,7 +6,8 @@ import type { OwnerWorkflow, WorkflowList as LibraryList } from '../domain/saved
 import { WalletProof, type Namespace, type useWalletProof } from './wallet-proof';
 import { HistoryActions } from './history-actions';
 import { DashboardIcon, WorkflowLibraryContext, WorkflowList, WorkflowRow, dateLabel, type WorkflowEntry, type WorkflowLibrary } from './dashboard/dashboard-view';
-import { StatusTag } from './dashboard/dashboard-status';
+import { DashboardStatusBadge } from './dashboard/dashboard-status';
+import { settledWithEvidence } from '../domain/canonical-execution-status';
 import type { HistoryDisposition } from '@defi-workflow-engine/cloud-runtime';
 export function WorkflowVerification({ namespace, proof, account }: { namespace: Namespace; proof: ReturnType<typeof useWalletProof>; account: string | null }) {
   const { t } = useLocale();
@@ -35,8 +36,11 @@ function LibraryRow({ item, executed, busy, open, actions }: { item: OwnerWorkfl
   const { t, language } = useLocale();
   const name = item.name ?? t('Workflow'), date = dateLabel(item.updatedAt, language === 'PT' ? 'PT' : 'EN');
   return <WorkflowRow icon={<DashboardIcon kind="workflow"/>} name={<span title={name}>{name}</span>}
-    metadata={date && <time dateTime={item.updatedAt}>{t(executed ? 'Updated {0}' : 'Saved {0}', date)}</time>}>
-    <StatusTag tone={executed ? 'success' : 'neutral'}>{t(executed ? 'Executed' : 'Saved')}</StatusTag>
+    metadata={date && <time dateTime={item.updatedAt}>{date}</time>}>
+    {/* KAN-31 (FIX-02): the summary proves completion only through the canonical settled rule shared with execution records; any other last
+        status makes no outcome claim here (its record, one Open away, carries the exact status). */}
+    <DashboardStatusBadge status={!executed ? 'Saved' : settledWithEvidence({ status: item.lastStatus ?? '', hasEvidence: item.hasEvidence }) ? 'Completed' : 'Execution recorded'}/>
+    {/* A saved workflow (executed or not) always reopens on the Canvas: its run records are opened from their own rows. */}
     <button type="button" className="ux-button" disabled={busy} onClick={() => open?.(item.workflowId)} aria-label={t('Open workflow: {0}', name)}>{t('Open')}</button>
     {actions}
   </WorkflowRow>;
@@ -62,7 +66,8 @@ export function YourWorkflows({ list = null, busy = false, loading = false, erro
     : error ? <p>{t('Your workflows are temporarily unavailable.')}</p>
     : !known ? <p>{t('Loading your workflows…')}</p>
     : <><h3>{t('No saved workflows waiting.')}</h3><p>{t('Build a workflow and save it from the Canvas; it will appear here.')}</p></>;
-  const library: WorkflowLibrary = { saved, executed, known, savedEmpty, refreshRecords };
+  const hasMore = list?.hasMore === true;
+  const library: WorkflowLibrary = { saved, executed, known, hasMore, savedEmpty, refreshRecords };
   return <section className="ux-page saved-workflows workflows-hub" aria-label={t('Your workflows')}>
     <header className="ux-page-head"><div><h1>{t('Your workflows')}</h1><p>{t('Open a workflow to continue where you left off.')}</p></div>
       <div className="ux-page-head-actions">
@@ -75,7 +80,7 @@ export function YourWorkflows({ list = null, busy = false, loading = false, erro
       {error && error !== 'WALLET_SESSION_REQUIRED' && <div className="ux-panel ux-notice" role="alert"><p>{t('Your workflows are temporarily unavailable.')}</p><button type="button" className="ux-button ux-button-small" disabled={busy || loading} onClick={refresh}>{t('Retry')}</button></div>}
       {loading && <p className="muted" role="status">{t('Loading your workflows…')}</p>}
       {records ? <WorkflowLibraryContext.Provider value={library}>{records}</WorkflowLibraryContext.Provider>
-        : <WorkflowList attention={[]} saved={saved} executed={executed} known={{ ATTENTION: false, SAVED: known, EXECUTED: false }} empty={{
+        : <WorkflowList attention={[]} saved={saved} executed={executed} known={{ ATTENTION: false, SAVED: known, EXECUTED: false }} libraryMore={hasMore} empty={{
           ALL: savedEmpty,
           ATTENTION: <p>{t('Attention appears here when execution records are available.')}</p>, SAVED: savedEmpty,
           EXECUTED: <p>{t('Executed workflows will appear here when their records are available.')}</p> }}/>}

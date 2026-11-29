@@ -152,6 +152,9 @@ Monitoring: logs `platform_fee.accrued`, `platform_fee.settlement_open`, `platfo
 `FLOFI_PLATFORM_FEE_COLLECTION=off` stops new attempts immediately; open attempts keep being reconciled. A divergent transfer stops automatic
 retries for that execution (attention) until reviewed.
 
+Public copy (KAN-31): the FAQ answer `cost` (`apps/reference-dapp/src/components/site/site-copy.ts`, PT and EN) and the root README's pricing
+paragraph state that FloFi is not currently collecting the fee. Update both in the release that switches collection on, before the switch.
+
 ## Before any fee policy change
 
 Run a complete `platform-fee-accrue --apply` pass first. Accounting never starts before the current policy's effective instant, so completions

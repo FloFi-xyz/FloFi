@@ -54,7 +54,7 @@ async function inspect(id: string) {
   finally { await database.close(); }
 }
 // P0 approved UX (board 11): each execution record is a row of Your workflows' one list.
-const card = (page: Page, id: string) => page.locator('.ux-record').filter({ has: page.locator(`a[href="/app/dashboard/runs/${id}"]`) });
+const card = (page: Page, id: string) => page.locator('.ux-record').filter({ has: page.locator(`a[href="/app/dashboard/runs/${id}#from-workflows"]`) });
 /**
  * BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: the execution history lives in Your workflows. A wallet that no signed-in FloFi account holds (these
  * test wallets have no account) proves itself once there — one sign-in signature for the saved workflows and the history together.
@@ -275,7 +275,7 @@ test('a signed-in email account sees its own wallet history without a wallet pro
   // The account opened it: no message or transaction was ever asked of the wallet.
   expect((await walletRequests(page)).filter(method => /sign|send/i.test(method))).toEqual([]);
   // Its record opens too (the detail read takes the same account path), with the way back to Your workflows.
-  await card(page, id).locator(`a[href="/app/dashboard/runs/${id}"]`).click();
+  await card(page, id).getByRole('link', { name: /^Open record:/ }).click();
   await expect(page).toHaveURL(new RegExp(`/app/dashboard/runs/${id}`));
   await expect(page.locator('.dashboard-run-detail')).toBeVisible();
   await expect(page.locator('.dashboard-detail-empty')).toHaveCount(0);
@@ -318,7 +318,7 @@ test('workflow and operation rows share compact alignment in both themes, with n
   const operation = card(page, id).locator('.ux-row');
   await expect(flow.getByText('Saved', { exact: true })).toBeVisible();
   await expect(operation.getByText('Not started', { exact: true })).toBeVisible();
-  await expect(operation.getByRole('link', { name: /^Open record: / })).toHaveAttribute('href', `/app/dashboard/runs/${id}`);
+  await expect(operation.getByRole('link', { name: /^Open record: / })).toHaveAttribute('href', `/app/dashboard/runs/${id}#from-workflows`);
   await expect(flow.getByRole('button', { name: `Open workflow: ${flowName}` })).toBeEnabled();
   await expect(flow.getByRole('button', { name: 'More workflow actions' })).toBeVisible();
   await expect(operation.getByRole('button', { name: 'More execution actions' })).toBeVisible();

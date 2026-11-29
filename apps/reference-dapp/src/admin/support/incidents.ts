@@ -161,13 +161,19 @@ export function executionIncident(run: ExecutionSnapshot, facts: RunRecoveryFact
       const action = actions[0]!;
       if (attention.observation === 'OPERATOR_REVIEW') {
         title = 'Nonce conflict needs operator review';
-        summary = 'Automatic observation stopped after repeated verifications found the same evidence. The execution outcome remains unknown.';
         eligibility = 'INVESTIGATION';
-        recommended = 'Review the finalized transaction and the alternate nonce scan. Resume the read-only check when new evidence is available.';
+        // KAN-31: escalated because the chain evidence was never readable (no verified check) — never called a verified, complete investigation.
+        if (run.nonceCheck && run.nonceCheck.verifiedAt === null) {
+          summary = 'Automatic observation stopped: repeated checks could not read the chain evidence, which stayed unchanged. The execution outcome remains unknown.';
+          recommended = 'Configure an RPC that serves finalized receipts, historical logs and historical account state (archive), then resume the read-only check.';
+        } else {
+          summary = 'Automatic observation stopped after repeated verifications found the same evidence. The execution outcome remains unknown.';
+          recommended = 'Review the finalized transaction and the alternate nonce scan. Resume the read-only check when new evidence is available.';
+        }
       } else if (run.nonceCheck?.code === 'RPC_UNAVAILABLE') {
         eligibility = 'WAITING_EXTERNAL';
         summary = 'Automatic observation stopped before the RPC provider could supply the required evidence. The execution outcome remains unknown.';
-        recommended = 'Check that the provider can read finalized receipts and historical logs before resuming the check.';
+        recommended = 'Configure an RPC that serves finalized receipts, historical logs and historical account state (archive), then resume the read-only check.';
       } else {
         eligibility = action.eligible ? 'RECOVERABLE_NOW' : action.state ?? 'INVESTIGATION';
         recommended = action.eligible ? 'Resume the read-only transaction check.' : action.reason ?? 'Review the execution timeline.';

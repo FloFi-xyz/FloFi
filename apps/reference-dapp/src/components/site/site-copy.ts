@@ -48,7 +48,7 @@ const PT = {
     askLabel: (ask: string) => `Experimentar: ${ask}`,
     soonAsk: 'Comprar toda sexta', soon: 'Em breve',
     networksLabel: 'Em 5 redes', channelsLabel: 'No app, no chat e na sua IA',
-    channels: [['App FloFi', 'Beta'], ['Claude e ChatGPT', 'Beta restrito'], ['Telegram', 'Conforme acesso'], ['API e SDK', 'Acesso limitado']],
+    channels: [['App FloFi', 'Beta'], ['Claude e ChatGPT', 'Beta'], ['Telegram', 'Conforme acesso'], ['API e SDK', 'Acesso limitado']],
     safetyTitle: ['A decisão é', 'sempre', 'sua.'],
     safety: ['Suas chaves ficam com você.', 'Rede, saldo e permissões conferidos antes.', 'Cada passo acompanhado até o fim.'],
     wallet: { label: 'SUA CARTEIRA', title: 'Assinar pedido da FloFi?', action: 'Ação', actionValue: 'Depositar USDC na Aave', signer: 'Quem assina',
@@ -64,14 +64,13 @@ const PT = {
       { title: 'Sobre a FloFi', items: [
         ['what', 'O que é a FloFi?', 'Um jeito de usar DeFi falando. Você diz o que quer fazer com as suas criptos, a FloFi monta os passos entre apps e redes, simula, e você revisa e assina com a sua carteira.'],
         ['who', 'Para quem é a FloFi?', 'Para quem já usa DeFi e quer gastar menos tempo pulando entre apps, redes e telas. Ajuda saber o que você quer fazer; a FloFi cuida do caminho.'],
-        ['cost', 'Quanto custa?', 'Hoje você paga as taxas da rede (gás) e as dos apps usados no caminho. Todo custo aparece na revisão, antes de você assinar.'],
+        ['cost', 'Quanto custa?', 'Você paga as taxas da rede (gás) e, quando aplicável, as do protocolo ou provedor. A política da FloFi prevê uma taxa de 0,80% sobre os fundos elegíveis que você acrescenta a um fluxo concluído com sucesso. No momento, a FloFi não cobra essa taxa. A revisão mostra os custos estimados e a taxa da FloFi, quando aplicável, antes de você autorizar.'],
       ] },
       { title: 'Segurança', items: [
         ['custody', 'A FloFi guarda minhas chaves ou meu dinheiro?', 'Não. Suas chaves e seus fundos ficam na sua carteira. Toda transação passa por ela.'],
         ['signature', 'A FloFi movimenta meus fundos sem a minha assinatura?', 'Não. Nada acontece sem a sua assinatura, na sua carteira. A IA só sugere os passos.'],
         ['review', 'O que eu vejo antes de assinar?', 'Cada passo, os apps e redes usados, valores, limites, permissões e taxas. Se você mudar algo, a FloFi simula de novo.'],
         ['simulation', 'A simulação garante o resultado?', 'Não. Ela mostra o que deve acontecer com os dados do momento. Preço e resultado podem mudar até a transação entrar na rede.'],
-        ['audit', 'A FloFi tem auditoria de segurança?', 'Ainda não. A FloFi está em beta público na mainnet, com fundos reais. Comece com valores pequenos.'],
       ] },
       { title: 'Como usar', items: [
         ['networks', 'Quais redes a FloFi usa?', 'Ethereum, Base, Arbitrum, Robinhood Chain e Solana.'],
@@ -213,7 +212,7 @@ const EN: Copy = {
     askLabel: (ask: string) => `Try it: ${ask}`,
     soonAsk: 'Buy every Friday', soon: 'Coming soon',
     networksLabel: 'On 5 networks', channelsLabel: 'In the app, in chat and in your AI',
-    channels: [['FloFi app', 'Beta'], ['Claude and ChatGPT', 'Restricted beta'], ['Telegram', 'Subject to access'], ['API and SDK', 'Limited access']],
+    channels: [['FloFi app', 'Beta'], ['Claude and ChatGPT', 'Beta'], ['Telegram', 'Subject to access'], ['API and SDK', 'Limited access']],
     safetyTitle: ['The decision is', 'always', 'yours.'],
     safety: ['Your keys stay with you.', 'Network, balance and permissions checked first.', 'Every step tracked to the end.'],
     wallet: { label: 'YOUR WALLET', title: 'Sign FloFi request?', action: 'Action', actionValue: 'Deposit USDC on Aave', signer: 'Who signs',
@@ -229,14 +228,13 @@ const EN: Copy = {
       { title: 'About FloFi', items: [
         ['what', 'What is FloFi?', 'A way to use DeFi by talking. You say what you want to do with your crypto, FloFi builds the steps across apps and networks, simulates them, and you review and sign with your own wallet.'],
         ['who', 'Who is FloFi for?', 'For people who already use DeFi and want to spend less time jumping between apps, networks and screens. It helps to know what you want to do; FloFi handles the route.'],
-        ['cost', 'How much does it cost?', 'Today you pay the network fees (gas) and the fees of the apps along the way. Every cost shows up in the review, before you sign.'],
+        ['cost', 'How much does it cost?', 'You pay network fees (gas) and any applicable protocol or provider fees. FloFi’s policy sets a 0.80% fee on eligible funds you add to a successfully completed workflow. FloFi is not currently collecting this fee. The review shows estimated costs and any applicable FloFi fee before you authorize.'],
       ] },
       { title: 'Security', items: [
         ['custody', 'Does FloFi hold my keys or my money?', 'No. Your keys and your funds stay in your wallet. Every transaction goes through it.'],
         ['signature', 'Can FloFi move my funds without my signature?', 'No. Nothing happens without your signature, in your wallet. The AI only suggests the steps.'],
         ['review', 'What do I see before I sign?', 'Every step, the apps and networks used, amounts, limits, permissions and fees. If you change anything, FloFi simulates again.'],
         ['simulation', 'Does the simulation guarantee the result?', 'No. It shows what should happen with the data at that moment. Price and result can change until the transaction lands on the network.'],
-        ['audit', 'Has FloFi had a security audit?', 'Not yet. FloFi is in public beta on mainnet, with real funds. Start with small amounts.'],
       ] },
       { title: 'Using FloFi', items: [
         ['networks', 'Which networks does FloFi support?', 'Ethereum, Base, Arbitrum, Robinhood Chain and Solana.'],

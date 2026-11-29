@@ -39,24 +39,19 @@ function forgetListed(runId?: string) {
  * that need attention, in its one list); the Dashboard (`dashboard`) keeps the overview: what needs the owner, the current execution, the
  * wallet portfolio and one line of history.
  */
-export function DashboardWorkspace({ workflowName, progress, recovery, wallet, context, runId, build, create, execute, navigate, mode = 'dashboard', portfolio, positions, openWorkflow, signInPrompt, workflowProgress, restoring = false }: {
+export function DashboardWorkspace({ workflowName, progress, recovery, wallet, historyOwner, context, runId, build, create, execute, navigate, mode = 'dashboard', portfolio, positions, openWorkflow, signInPrompt, workflowProgress, restoring = false }: {
   workflowName: string; progress: ExecutionLifecycle; recovery: ExecutionRecovery; wallet: ReviewWallet; context: ReviewContext;
   runId: string | null; build(): void; execute(): void; navigate(path: string): void;
   /** P0 approved UX (board 10): the Dashboard's "Create workflow" opens the Chat entry when the shell passes it (otherwise `build`). */
   create?: (() => void) | undefined;
   mode?: 'dashboard' | 'records'; portfolio?: ReactNode; positions?: ReactNode; openWorkflow?: OpenWorkflow | undefined; signInPrompt?: boolean;
   restoring?: boolean;
+  historyOwner?: string | null;
   /** P0 hotfix (execution continuity): the whole workflow's step count for the current run (the same numbers as Execute and the Assistant). */
   workflowProgress?: { readonly completed: number; readonly total: number } | null;
 }) {
   const sharedWallet = useBuild009Wallet();
-  const account = wallet.account;
-  const evm = Boolean(account && /^0x[0-9a-f]{40}$/i.test(account));
-  const current = currentDashboardRun(workflowName, progress, recovery, workflowProgress);
-  const ownedCurrent = current && sameOwner(current.run.ownerAccount, account) ? current : null;
-  const isCurrent = Boolean(runId && ownedCurrent?.run.runId === runId);
   const [version, refresh] = useState(0);
-  const latestAccount = useRef(account); latestAccount.current = account;
   // A direct load cannot report where Back leads until the browser supplies the fragment.
   const [runOrigin, setRunOrigin] = useState<{ runId: string; path: ReturnType<typeof runReturnPath> } | null>(null);
   useLayoutEffect(() => {
@@ -71,6 +66,13 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, c
     };
   }, [runId]);
   const returnTo = runOrigin?.runId === runId ? runOrigin.path : null;
+  const account = returnTo === '/app/workflows' ? historyOwner ?? null : wallet.account;
+  const evm = Boolean(account && /^0x[0-9a-f]{40}$/i.test(account));
+  const current = currentDashboardRun(workflowName, progress, recovery, workflowProgress);
+  const ownedCurrent = current && sameOwner(current.run.ownerAccount, account) ? current : null;
+  const latestAccount = useRef(account); latestAccount.current = account;
+  const ownCurrentRun = Boolean(runId && ownedCurrent?.run.runId === runId);
+  const isCurrent = ownCurrentRun && returnTo !== '/app/workflows';
   // A wallet proven anywhere on the page (Your workflows, Save, /approve) re-reads the history: a read, never another signature.
   useEffect(() => {
     const changed = () => { forgetListed(); refresh(value => value + 1); };
@@ -102,7 +104,7 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, c
   const loadingMore = pageState?.key === key && pageState.loading;
   const pageIssue = pageState?.key === key ? pageState.issue : null;
   useEffect(() => {
-    if (!account || isCurrent) return;
+    if (!account || isCurrent || runId && !returnTo) return;
     let cancelled = false;
     const abort = new AbortController();
     const request = runId ? dashboardRunDetail(account, runId, abort.signal).then(response => ({ key, response })) : dashboardSnapshot(account, null, abort.signal).then(snapshot => ({ key, snapshot }));
@@ -119,7 +121,7 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, c
         : { key, snapshot: { connection: 'UNAVAILABLE', account, runs: [], hasMore: false } });
     });
     return () => { cancelled = true; abort.abort(); };
-  }, [account, evm, isCurrent, key, runId]);
+  }, [account, evm, isCurrent, key, returnTo, runId]);
   const visible = loaded?.key === key ? loaded : null;
   const loading = Boolean(account && (!isCurrent && !visible || ownedCurrent && currentDisposition === null));
   const snapshot = visible?.snapshot;
@@ -218,14 +220,19 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, c
         : 'Wallet verification was not completed. Your execution records have not changed.' });
     } finally { setVerifying(false); }
   }
-  if (runId) return <RunDetailView view={isCurrent ? currentDisposition === 'DELETED' || currentDisposition === null ? null : ownedCurrent : historical} detail={ownedDetail} loading={loading} restoring={restoring}
+  const localHistory = ownCurrentRun && visibleCurrent?.run.provenance === 'LOCAL' && (visible?.response?.connection === 'NOT_CONFIGURED' || visible?.response?.connection === 'NOT_FOUND');
+  const detailView = isCurrent ? currentDisposition === 'DELETED' || currentDisposition === null ? null : ownedCurrent
+    : historical ?? (localHistory ? { ...visibleCurrent, current: false } : null);
+  if (runId) return <RunDetailView view={detailView} detail={ownedDetail} loading={loading} restoring={restoring}
     connection={!account ? 'DISCONNECTED' : visible?.response?.connection ?? null}
     back={() => navigate(runReturnPath())} backLabel={returnTo && (returnTo === '/app/workflows' ? ' Back to Your workflows' : ' Back to Dashboard')} build={build} execute={execute} refresh={() => refresh(value => value + 1)}
     {...history ? { history: { change: history.change(runId), changed: disposition => historyChanged(runId, disposition) } } : {}}/>;
-  const runs = dashboardRunIndex(account, snapshot?.runs ?? [], visibleCurrent).filter(view => removed?.owner !== account || !removed.ids.includes(view.run.runId));
+  const durableRuns = snapshot?.runs ?? [];
+  const currentForList = mode === 'records' && durableRuns.some(run => run.runId === visibleCurrent?.run.runId) ? null : visibleCurrent;
+  const runs = dashboardRunIndex(account, durableRuns, currentForList).filter(view => removed?.owner !== account || !removed.ids.includes(view.run.runId));
   return <DashboardView account={account} connection={snapshot?.connection ?? null} runs={runs} hasMore={snapshot?.hasMore ?? false}
     loadMore={loadMore} loadingMore={loadingMore} pageIssue={pageIssue}
-    loading={loading} restoring={restoring} build={build} create={create} openRun={id => navigate(`/app/dashboard/runs/${encodeURIComponent(id)}${mode === 'records' ? '#from-workflows' : ''}`)} verify={() => void verify()} verifying={verifying}
+    loading={loading} restoring={restoring} build={build} create={create} openRun={id => navigate(`/app/dashboard/runs/${encodeURIComponent(id)}${mode === 'records' && id !== currentForList?.run.runId ? '#from-workflows' : ''}`)} verify={() => void verify()} verifying={verifying}
     verificationIssue={verificationIssue?.account === account ? verificationIssue.message : null} refresh={() => refresh(value => value + 1)} {...history ? { history } : {}}
     mode={mode} portfolio={portfolio} positions={positions} openRecords={() => navigate('/app/workflows')} openWorkflow={openWorkflow} signInPrompt={Boolean(signInPrompt)}/>;
 }

@@ -17,7 +17,7 @@ Describe a DeFi goal and execute it with your own wallet. Build DeFi workflows i
 </p>
 
 <p align="center">
-  <img src="docs/builds/BUILD0-UX-001-EVIDENCE/build0-desktop-dark-1240.png" width="860" alt="FloFi app: “What do you want to do?” with a goal typed into the composer and suggestions for earning yield, swapping, providing liquidity, using collateral and multi-step strategies" />
+  <img src="docs/builds/flofi-public-operate.png" width="860" alt="FloFi’s public Operate page with the mainnet beta notice, a disconnected wallet, and the workflow composer" />
 </p>
 
 > **FloFi is in public beta on mainnet.** Workflows use real funds. Every transaction is simulated and shown to you before your wallet asks you to sign it, but on-chain actions carry market, protocol and smart-contract risk. Start small.
@@ -26,7 +26,7 @@ Describe a DeFi goal and execute it with your own wallet. Build DeFi workflows i
 
 ## FloFi for users
 
-FloFi is a non-custodial DeFi platform. Describe a goal in chat, such as swapping USDC to ETH on Base or bridging an asset and using it in a later step. FloFi turns your request into a workflow, simulates the supported steps and shows the financial review. You choose whether to sign with your own wallet and can follow the outcome in FloFi. The visual Canvas is optional.
+FloFi is a non-custodial DeFi platform. Start from Operate and describe a goal in chat, such as swapping USDC to ETH on Base or bridging an asset and using it in a later step. FloFi turns your request into a workflow, simulates the supported steps and shows the financial review. You choose whether to sign with your own wallet and can follow the outcome in My Workflows. The visual Editor is optional.
 
 ## FloFi for Developers
 
@@ -64,7 +64,7 @@ FloFi Web resolves eligible actions and protocol paths on five mainnets. A deplo
 
 - The **Developer API v1** provides capability discovery, strategies, read-only previews, hosted approvals, consented execution reads and signed webhooks. [API guide](https://flofi.xyz/docs/developer-api) · [OpenAPI and reference](docs/developer/API.md)
 - The **TypeScript SDK** wraps these endpoints for server-side integrations and verifies webhook signatures. Its versioned package can be built and packed from the repository. Registry publication is pending. [SDK](packages/developer-sdk/README.md) · [Webhooks](docs/developer/WEBHOOKS.md)
-- **MCP** gives OAuth-enabled clients access to FloFi workflows and approval handoffs. **Telegram** has channel-specific access. Availability follows each deployment's configuration. [MCP](docs/deploy/MCP.md) · [Telegram](docs/deploy/TELEGRAM.md)
+- **MCP** gives OAuth-enabled clients access to FloFi workflows and approval handoffs. Claude and ChatGPT are in beta. **Telegram** has channel-specific access. Availability follows each deployment's configuration. [MCP](docs/deploy/MCP.md) · [Telegram](docs/deploy/TELEGRAM.md)
 
 ## Get started as a developer
 
@@ -103,7 +103,7 @@ const approval = await flofi.approvals.create({ strategy });
 
 Simulation is a preview, not a guarantee of price or outcome. Open-source code and automated tests are not a security audit, and FloFi does not claim one. Read the [security model](docs/SECURITY_MODEL.md) and the [authority matrix](docs/AUTHORITY_MATRIX.md).
 
-The review itemizes network and provider fees. Collection of the planned FloFi fee on completed workflows remains deferred.
+The review itemizes estimated network and provider fees and shows the applicable FloFi platform fee. FloFi’s policy sets that fee at 0.80% of eligible funds you add to a successfully completed workflow. Collection is currently inactive and requires activation and explicit wallet authorization.
 
 ## Repository architecture
 
