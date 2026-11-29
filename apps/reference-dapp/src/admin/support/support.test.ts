@@ -105,6 +105,16 @@ describe('incident classification', () => {
     expect(incident.outcome).not.toMatch(/fail/i);
     expect(incident.actions).toEqual([{ id: 'execution.resume-observation', eligible: true, reason: null }]);
   });
+  it('KAN-31: an operator-review stop whose chain evidence was never readable is never called a verified investigation', () => {
+    const stopped = facts({ latest: { reconcile: task('reconcile', 'DEAD', 'NONCE_CONFLICT_STABLE_OPERATOR_REVIEW') } });
+    const checked = now.toISOString();
+    const never = executionIncident({ ...run(), nonceCheck: { checkedAt: checked, verifiedAt: null, code: 'RPC_UNAVAILABLE' } }, stopped, now)!;
+    expect(never).toMatchObject({ title: 'Nonce conflict needs operator review', eligibility: 'INVESTIGATION',
+      summary: 'Automatic observation stopped: repeated checks could not read the chain evidence, which stayed unchanged. The execution outcome remains unknown.' });
+    expect(never.recommended).toMatch(/historical account state \(archive\)/);
+    const verified = executionIncident({ ...run(), nonceCheck: { checkedAt: checked, verifiedAt: checked, code: null } }, stopped, now)!;
+    expect(verified.summary).toMatch(/after repeated verifications found the same evidence/);
+  });
   it('a check that is running is not an incident; a permanently stopped one needs engineering', () => {
     expect(executionIncident(run({ attentionRequired: false }), facts({ attentionRequired: false, latest: { reconcile: task('reconcile', 'LEASED') }, unresolvedDeadKinds: [] }), now)).toBeNull();
     expect(executionIncident(run(), facts({ latest: { reconcile: task('reconcile', 'DEAD', 'WORK_PAYLOAD_INVALID') } }), now)).toMatchObject({ eligibility: 'ENGINEERING' });

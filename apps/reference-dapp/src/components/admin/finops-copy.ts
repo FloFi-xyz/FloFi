@@ -18,6 +18,8 @@ const portuguese: Readonly<Record<string, string>> = {
   "Last nonce evidence verified {0}": "Última verificação da evidência de nonce em {0}",
   "Provider integration status is temporarily unavailable.": "O estado das integrações de provedores está temporariamente indisponível.",
   "Automatic observation stopped before the RPC provider could supply the required evidence. The execution outcome remains unknown.": "A observação automática parou antes que o provedor RPC fornecesse a evidência necessária. O resultado da execução continua desconhecido.",
+  "Automatic observation stopped: repeated checks could not read the chain evidence, which stayed unchanged. The execution outcome remains unknown.": "A observação automática parou: as verificações repetidas não conseguiram ler a evidência da rede, que continuou inalterada. O resultado da execução continua desconhecido.",
+  "Configure an RPC that serves finalized receipts, historical logs and historical account state (archive), then resume the read-only check.": "Configure um RPC que forneça recibos finalizados, logs históricos e o estado histórico das contas (arquivo) e depois retome a verificação de leitura.",
   "Check that the provider can read finalized receipts and historical logs before resuming the check.": "Confirme que o provedor pode consultar recibos finalizados e logs históricos antes de retomar a verificação.",
   "Monitor": "Monitoramento",
   "Operations": "Operações",

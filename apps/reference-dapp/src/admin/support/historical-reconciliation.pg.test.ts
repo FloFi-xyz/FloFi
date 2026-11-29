@@ -79,9 +79,17 @@ describe('historical settlement reconciliation', () => {
       return runId;
     };
     const created = new Date('2026-11-12T14:00:00Z');
+    const start = async (runId: string, to: 'RUNNING' | 'ATTENTION') => {
+      const run = (await store.byId(runId))!;
+      const running = (await store.transition(runId, { version: run.version, from: ['PENDING'] }, 'RUNNING', { mode: 'CONFIRM_EACH_STEP' }))!;
+      if (to === 'ATTENTION') await store.transition(runId, { version: running.version, from: ['RUNNING'] }, 'ATTENTION', { code: 'WORKFLOW_STEP_OUTCOME_UNKNOWN' });
+    };
     const waiting = await workflowRun(1, 'MAINNET', created, { state: 'READY', deliveries: 458 });
     const due = await workflowRun(2, 'MAINNET', new Date('2026-11-10T00:00:00Z'), null);
     await workflowRun(3, 'PUBLIC_TESTNET', created, { state: 'READY', deliveries: 3 });
+    const pastExpiry = await workflowRun(4, 'MAINNET', new Date('2026-11-05T00:00:00Z'), { state: 'READY', deliveries: 12 });
+    const observed = await workflowRun(5, 'MAINNET', new Date('2026-11-13T00:00:00Z'), { state: 'READY', deliveries: 40 });
+    await start(waiting, 'RUNNING'); await start(pastExpiry, 'RUNNING'); await start(observed, 'ATTENTION');
     const before = await snapshot(), items = (await t.db.query('SELECT count(*)::int AS n FROM work_items')).rows[0]!.n;
     const first = await historicalReconciliation({ db: t.db, tenantId: tenant }, { flow: null, limit: 3, now: NOW });
     expect(first).toMatchObject({ mode: 'DRY_RUN', flow: 'all', codes: [], excludedRunIds: 0, workflowRunsTruncated: false });
@@ -96,10 +104,13 @@ describe('historical settlement reconciliation', () => {
     await expect(historicalReconciliation({ db: t.db, tenantId: tenant }, { flow: null, limit: 3, now: NOW,
       apply: { approvalRef: 'INC-2026-11-28', reason: 'Re-observe everything', actor: 'cli' } })).rejects.toThrow('HISTORICAL_RECONCILIATION_RUN_REQUIRED');
     // The open workflow runs with their advance job: why each is open, never a recovery target.
-    expect(first.workflowRuns).toEqual([
-      expect.objectContaining({ runId: due, state: 'PENDING', classification: 'EXPIRY_DUE', job: null, idleHours: 215 }),
-      expect.objectContaining({ runId: waiting, state: 'PENDING', classification: 'OPEN_UNTIL_EXPIRY', job: { state: 'READY', deliveries: 458, nextAt: expect.any(String) } }),
-    ]);
+    // A run that never started is the sweep's; a running one may have a step already in the owner's wallet, so nothing is promised about it.
+    expect(first.workflowRuns.map(w => [w.runId, w.state, w.classification])).toEqual([
+      [pastExpiry, 'RUNNING', 'EXPIRY_DUE'], [due, 'PENDING', 'NOT_STARTED'], [waiting, 'RUNNING', 'OPEN_UNTIL_EXPIRY'], [observed, 'ATTENTION', 'ATTENTION_OBSERVED']]);
+    expect(first.workflowRuns.find(w => w.runId === waiting)).toMatchObject({ job: { state: 'READY', deliveries: 458, nextAt: expect.any(String) },
+      nextStep: expect.stringContaining('already handed to the owner stays observed') });
+    expect(first.workflowRuns.find(w => w.runId === due)).toMatchObject({ job: null, idleHours: 215, nextStep: expect.stringContaining('Never started') });
+    for (const w of first.workflowRuns) expect(w.nextStep).not.toMatch(/an unsigned step stops as expired/);
     expect(await snapshot()).toEqual(before);
     expect((await t.db.query('SELECT count(*)::int AS n FROM work_items')).rows[0]!.n).toBe(items);
     // The apply below re-queues execution checks only: these workflow jobs are cleared so its counts stay exact.

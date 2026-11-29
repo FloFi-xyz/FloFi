@@ -39,15 +39,19 @@ export type HistoricalReconciliation = { readonly mode: 'DRY_RUN' | 'APPLY'; rea
  * workflow worker observes each one until it settles or (for what nobody signed) its expiry, and the sweep re-arms a missing job. This lists
  * why each is still open so an operator never has to read job delivery counters to tell a wait from a stuck read.
  */
-export type OpenWorkflowRunClass = 'OPEN_UNTIL_EXPIRY' | 'ATTENTION_OBSERVED' | 'EXPIRY_DUE' | 'HALTED_OWNER_DECIDES';
+export type OpenWorkflowRunClass = 'NOT_STARTED' | 'OPEN_UNTIL_EXPIRY' | 'ATTENTION_OBSERVED' | 'EXPIRY_DUE' | 'HALTED_OWNER_DECIDES';
 export type OpenWorkflowRun = { readonly runId: string; readonly requesterKind: string; readonly mode: string | null; readonly state: string; readonly code: string | null;
   readonly createdAt: string; readonly lastRunChangeAt: string; readonly expiresAt: string; readonly idleHours: number;
   readonly job: { readonly state: string; readonly deliveries: number; readonly nextAt: string | null } | null;
   readonly classification: OpenWorkflowRunClass; readonly nextStep: string };
 const OPEN_RUN_NEXT: Readonly<Record<OpenWorkflowRunClass, string>> = {
-  OPEN_UNTIL_EXPIRY: 'Observed by the workflow worker until it settles or expires; an unsigned step stops as expired at the run\'s expiry. Nothing to recover.',
+  NOT_STARTED: 'Never started: the sweep expires it at its expiry. Nothing to recover.',
+  // The run row alone cannot say whether its current step was already handed to the owner's wallet (steps and groups are not read here).
+  OPEN_UNTIL_EXPIRY: 'In progress, observed by the worker. At expiry a step not yet handed to the wallet is blocked; a step or wallet batch already handed to the '
+    + 'owner stays observed (confirm each step) or halts with its outcome unknown (wallet batch). Inspect its steps before concluding.',
   ATTENTION_OBSERVED: 'Something of it may be in flight: the worker keeps observing it and never expires it. Operator: inspect its groups and steps in Support & Recovery.',
-  EXPIRY_DUE: 'Past its expiry while open: the sweep expires a run that never started, and the next worker pass stops what nobody signed.',
+  EXPIRY_DUE: 'Past its expiry while open: a step not yet handed to the wallet is blocked on the next worker pass; one already handed to the owner stays '
+    + 'observed or halts with its outcome unknown. Inspect its steps.',
   HALTED_OWNER_DECIDES: 'Stopped: its owner resumes or ends it. Nothing is observed automatically.',
 };
 export async function openWorkflowRuns(db: Database, tenantId: string, now: Date, limit = 100): Promise<{ readonly runs: OpenWorkflowRun[]; readonly truncated: boolean }> {
@@ -63,7 +67,7 @@ export async function openWorkflowRuns(db: Database, tenantId: string, now: Date
   return { truncated: rows.length > bounded, runs: rows.slice(0, bounded).map(r => {
     const expired = r.expires_at.getTime() <= now.getTime();
     const classification: OpenWorkflowRunClass = r.state === 'HALTED' ? 'HALTED_OWNER_DECIDES' : r.state === 'ATTENTION' ? 'ATTENTION_OBSERVED'
-      : expired ? 'EXPIRY_DUE' : 'OPEN_UNTIL_EXPIRY';
+      : r.state === 'PENDING' ? 'NOT_STARTED' : expired ? 'EXPIRY_DUE' : 'OPEN_UNTIL_EXPIRY';
     return { runId: r.run_id, requesterKind: r.requester_kind, mode: r.mode, state: r.state, code: r.code, createdAt: r.created_at.toISOString(),
       lastRunChangeAt: r.updated_at.toISOString(), expiresAt: r.expires_at.toISOString(),
       idleHours: Math.max(0, Math.floor((now.getTime() - r.updated_at.getTime()) / 3_600_000)),
@@ -136,7 +140,7 @@ export async function historicalReconciliation(host: { readonly db: Database; re
     }
   }
   const remaining = candidates.filter(c => c.disposition === 'ELIGIBLE' || c.disposition === 'RATE_LIMITED').length;
-  // Read-only, and only on the first page of a tenant-wide (or a single-run) request: never repeated per cursor page.
+  // Read-only and tenant-wide (whatever --flow/--code/--run select), only on the first page: never repeated per cursor page.
   const inventory = input.after ? { runs: [], truncated: false } : await openWorkflowRuns(host.db, host.tenantId, input.now);
   // Execution ids shaped like a hash are never candidates (they cannot be addressed by the recovery registry); they are counted, never hidden.
   const excludedRunIds = Number((await host.db.query<{ n: number }>(`SELECT count(*)::int AS n FROM execution_runs WHERE tenant_id = $1
