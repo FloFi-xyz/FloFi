@@ -116,6 +116,35 @@ export type SolanaLendingReview = {
 export type SolanaLendingReviewContent = Omit<SolanaLendingReview, 'format' | 'artifactSet' | 'simulation' | 'policy' | 'manifest' | 'plan' | 'commitment' |
   'workflow' | 'chain' | 'cluster' | 'network' | 'protocol' | 'adapterId' | 'providerLabel' | 'product' | 'marketId' | 'market' | 'marketLabel' | 'operation' |
   'mode' | 'owner' | 'asset' | 'amount' | 'expiresAt'>;
+/**
+ * One registry market as read from the chain at `slot` (display, comparison and card pickers only; Simulate re-reads everything). Rates are
+ * APR in basis points before compounding, computed from on-chain state with each protocol's own formula; incentives are never folded into
+ * base rates. A value FloFi could not verify is null, never zero or estimated.
+ */
+export type SolanaLendingMarketView = {
+  readonly protocol: SolanaLendingProfile['protocol']; readonly providerLabel: SolanaLendingProfile['providerLabel']; readonly product: SolanaLendingMarket['product'];
+  readonly marketId: string; readonly market: string; readonly label: string; readonly status: 'ACTIVE' | 'UNAVAILABLE';
+  /** Reserve/Earn asset, or a vault's collateral; `debt` is set only for vaults (the asset borrowed against the collateral). */
+  readonly asset: SolanaLendingTokenAmount; readonly debt: SolanaLendingTokenAmount | null;
+  readonly operations: readonly SolanaLendingFields['operation'][];
+  readonly supplyAprBps: number | null; readonly borrowAprBps: number | null;
+  /** Protocol incentive stream verified on chain (Jupiter Lend Earn rewards); null when none is read (e.g. Kamino farms are not included). */
+  readonly rewardsAprBps: number | null; readonly incentives: 'INCLUDED_SEPARATELY' | 'NONE' | 'NOT_INCLUDED';
+  readonly utilizationBps: number | null;
+  /** Raw units: supplied total, borrowed total, liquidity available to borrow/withdraw now (of `asset`, or of `debt` for a vault). */
+  readonly totalSupply: string | null; readonly totalBorrow: string | null; readonly availableLiquidity: string | null;
+  /** Remaining protocol caps in raw units (null when uncapped or unread). */
+  readonly depositCapRemaining: string | null; readonly borrowCapRemaining: string | null;
+  /** Collateral parameters (bps); null where the product has no collateral (Earn) or the asset is not collateral. */
+  readonly maxLtvBps: number | null; readonly liquidationThresholdBps: number | null; readonly liquidationMaxLimitBps: number | null;
+  readonly borrowFactorPct: number | null; readonly liquidationPenaltyBps: number | null;
+  /** Whether a deposit here backs a loan (Kamino reserve with LTV > 0; Jupiter vault collateral) — never true for Jupiter Lend Earn. */
+  readonly collateralEligible: boolean;
+  /** Protocol oracle price of 1 whole `asset` in USD (Kamino) or in `debt` units (Jupiter vault), decimal string; null when not read. */
+  readonly price: string | null; readonly priceQuote: 'USD' | 'DEBT_TOKEN' | null;
+  readonly slot: number; readonly observedAt: string; readonly provenance: 'PUBLIC_READ_ONLY' | 'MOCKED';
+  /** Closed reason codes for any limitation (e.g. 'INCENTIVES_NOT_INCLUDED', 'RATE_BASIS_UNSUPPORTED'). */
+  readonly notes: readonly string[] };
 /** Read-only ports a protocol may need besides the RPC (the Jupiter Lend API for vault `operate` accounts). */
 export type SolanaLendingPorts = { readonly jupiterLendApi?: (path: string, body: Readonly<Record<string, unknown>>) => Promise<unknown> };
 
