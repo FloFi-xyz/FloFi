@@ -70,7 +70,7 @@ describe('Dashboard foundation inside the canonical shell', () => {
     expect(overview).not.toContain('Needs you'); expect(overview).not.toContain(`/app/dashboard/runs/${row.runId}`);
     // In Your workflows each run is listed once: the unresolved current run needs attention, the completed one is executed.
     const html = records({ runs: [current, projectDashboardRun(row)] });
-    expect(html.match(/href="\/app\/dashboard\/runs\/current-owned-run#from-workflows"/g)).toHaveLength(1);
+    expect(html.match(/href="\/app\/dashboard\/runs\/current-owned-run"/g)).toHaveLength(1);
     expect(html.match(new RegExp(`href="/app/dashboard/runs/${row.runId}#from-workflows"`, 'g'))).toHaveLength(1);
     expect(html).toContain('Execution status unresolved'); expect(html).toContain('Needs attention<span class="ux-chip-count">1</span>');
     expect(html).toContain('Executed<span class="ux-chip-count">1</span>'); expect(html).not.toContain('No workflows executed yet');
@@ -82,7 +82,7 @@ describe('Dashboard foundation inside the canonical shell', () => {
       expect(html).toContain('Current execution'); expect(html).toContain('Unresolved');
       expect(html).not.toContain('No workflows executed yet'); expect(html).not.toContain('workflows executed');
       const list = records({ connection, runs: [current] });
-      expect(list).toContain('href="/app/dashboard/runs/real-owned-id#from-workflows"'); expect(list).not.toContain('No workflows executed yet'); expect(list).not.toContain('ux-chip-count');
+      expect(list).toContain('href="/app/dashboard/runs/real-owned-id"'); expect(list).not.toContain('No workflows executed yet'); expect(list).not.toContain('ux-chip-count');
     }
     expect(records({ runs: [current] })).toContain('Needs attention<span class="ux-chip-count">1</span>');
   });

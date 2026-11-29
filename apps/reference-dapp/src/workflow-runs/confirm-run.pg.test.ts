@@ -384,6 +384,14 @@ describe('BUILD-CHAT-E2E-001 confirm-each-step workflow run (PostgreSQL)', () =>
       expect(pulled.getTime()).toBeLessThan(paced.getTime());
       await h.store.advanceLater(run.runId, 900_000);
       expect((await job()).getTime()).toBe(pulled.getTime());
+      // A leased item (a worker is processing it) is never touched; its own settle schedules the next pass.
+      await t.db.query(`UPDATE work_items SET state = 'LEASED', lease_owner = 'test', lease_token = gen_random_uuid(), lease_expires_at = now() + interval '1 minute',
+        available_at = now() + interval '1 hour' WHERE tenant_id = $1 AND kind = 'workflow-run.advance' AND dedupe_key = $2`, [h.d.tenantId, run.runId]);
+      const leased = async () => (await t.db.query(`SELECT state, available_at FROM work_items WHERE tenant_id = $1 AND kind = 'workflow-run.advance' AND dedupe_key = $2`,
+        [h.d.tenantId, run.runId])).rows;
+      const before = await leased();
+      await h.store.advanceLater(run.runId, 0);
+      expect(await leased()).toEqual(before);
     } finally { await t.drop(); }
   });
 

@@ -40,9 +40,8 @@ function LibraryRow({ item, executed, busy, open, actions }: { item: OwnerWorkfl
     {/* KAN-31 (FIX-02): the summary proves completion only through the canonical settled rule shared with execution records; any other last
         status makes no outcome claim here (its record, one Open away, carries the exact status). */}
     <DashboardStatusBadge status={!executed ? 'Saved' : settledWithEvidence({ status: item.lastStatus ?? '', hasEvidence: item.hasEvidence }) ? 'Completed' : 'Execution recorded'}/>
-    {executed && item.lastRunId
-      ? <a className="ux-button" href={`/app/dashboard/runs/${encodeURIComponent(item.lastRunId)}#from-workflows`} aria-label={t('Open record: {0}', name)}>{t('Open')}</a>
-      : <button type="button" className="ux-button" disabled={busy} onClick={() => open?.(item.workflowId)} aria-label={t('Open workflow: {0}', name)}>{t('Open')}</button>}
+    {/* A saved workflow (executed or not) always reopens on the Canvas: its run records are opened from their own rows. */}
+    <button type="button" className="ux-button" disabled={busy} onClick={() => open?.(item.workflowId)} aria-label={t('Open workflow: {0}', name)}>{t('Open')}</button>
     {actions}
   </WorkflowRow>;
 }

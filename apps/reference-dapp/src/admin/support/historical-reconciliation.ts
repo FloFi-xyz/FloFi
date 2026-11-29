@@ -31,7 +31,8 @@ export type HistoricalCandidate = { readonly runId: string; readonly flow: strin
   readonly attentionRequired: boolean; readonly disposition: HistoricalDisposition; readonly code: string | null };
 export type HistoricalReconciliation = { readonly mode: 'DRY_RUN' | 'APPLY'; readonly flow: string; readonly codes: readonly string[];
   readonly candidates: readonly HistoricalCandidate[]; readonly queued: number; readonly remaining: number;
-  readonly next: string | null; readonly workflowRuns: readonly OpenWorkflowRun[]; readonly note: string };
+  readonly next: string | null; readonly excludedRunIds: number; readonly workflowRuns: readonly OpenWorkflowRun[]; readonly workflowRunsTruncated: boolean;
+  readonly note: string };
 
 /**
  * KAN-31 (FIX-01): the open mainnet workflow runs and their `workflow-run.advance` job, read-only. No recovery action applies to them: the
@@ -46,10 +47,11 @@ export type OpenWorkflowRun = { readonly runId: string; readonly requesterKind: 
 const OPEN_RUN_NEXT: Readonly<Record<OpenWorkflowRunClass, string>> = {
   OPEN_UNTIL_EXPIRY: 'Observed by the workflow worker until it settles or expires; an unsigned step stops as expired at the run\'s expiry. Nothing to recover.',
   ATTENTION_OBSERVED: 'Something of it may be in flight: the worker keeps observing it and never expires it. Operator: inspect its groups and steps in Support & Recovery.',
-  EXPIRY_DUE: 'Past its expiry while open: the next worker pass stops what nobody signed. Check that its job is active.',
+  EXPIRY_DUE: 'Past its expiry while open: the sweep expires a run that never started, and the next worker pass stops what nobody signed.',
   HALTED_OWNER_DECIDES: 'Stopped: its owner resumes or ends it. Nothing is observed automatically.',
 };
-export async function openWorkflowRuns(db: Database, tenantId: string, now: Date, limit = 100): Promise<OpenWorkflowRun[]> {
+export async function openWorkflowRuns(db: Database, tenantId: string, now: Date, limit = 100): Promise<{ readonly runs: OpenWorkflowRun[]; readonly truncated: boolean }> {
+  const bounded = Math.min(Math.max(1, limit), 500);
   const { rows } = await db.query<{ run_id: string; requester_kind: string; mode: string | null; state: string; code: string | null; created_at: Date; updated_at: Date;
     expires_at: Date; job_state: string | null; deliveries: number | null; available_at: Date | null }>(
     `SELECT r.run_id, r.requester_kind, r.mode, r.state, r.code, r.created_at, r.updated_at, r.expires_at, w.state AS job_state, w.deliveries, w.available_at
@@ -57,8 +59,8 @@ export async function openWorkflowRuns(db: Database, tenantId: string, now: Date
        LEFT JOIN LATERAL (SELECT state, deliveries, available_at FROM work_items w WHERE w.tenant_id = r.tenant_id AND w.kind = 'workflow-run.advance'
          AND w.dedupe_key = r.run_id ORDER BY w.id DESC LIMIT 1) w ON true
       WHERE r.tenant_id = $1 AND h.network_environment = 'MAINNET' AND r.state IN ('PENDING', 'RUNNING', 'ATTENTION', 'HALTED')
-      ORDER BY r.created_at, r.run_id LIMIT $2`, [tenantId, Math.min(Math.max(1, limit), 500)]);
-  return rows.map(r => {
+      ORDER BY r.created_at, r.run_id LIMIT $2`, [tenantId, bounded + 1]);
+  return { truncated: rows.length > bounded, runs: rows.slice(0, bounded).map(r => {
     const expired = r.expires_at.getTime() <= now.getTime();
     const classification: OpenWorkflowRunClass = r.state === 'HALTED' ? 'HALTED_OWNER_DECIDES' : r.state === 'ATTENTION' ? 'ATTENTION_OBSERVED'
       : expired ? 'EXPIRY_DUE' : 'OPEN_UNTIL_EXPIRY';
@@ -67,7 +69,7 @@ export async function openWorkflowRuns(db: Database, tenantId: string, now: Date
       idleHours: Math.max(0, Math.floor((now.getTime() - r.updated_at.getTime()) / 3_600_000)),
       job: r.job_state ? { state: r.job_state, deliveries: Number(r.deliveries), nextAt: r.available_at?.toISOString() ?? null } : null,
       classification, nextStep: OPEN_RUN_NEXT[classification] };
-  });
+  }) };
 }
 
 /**
@@ -135,9 +137,14 @@ export async function historicalReconciliation(host: { readonly db: Database; re
   }
   const remaining = candidates.filter(c => c.disposition === 'ELIGIBLE' || c.disposition === 'RATE_LIMITED').length;
   // Read-only, and only on the first page of a tenant-wide (or a single-run) request: never repeated per cursor page.
-  const workflowRuns = input.after ? [] : await openWorkflowRuns(host.db, host.tenantId, input.now);
+  const inventory = input.after ? { runs: [], truncated: false } : await openWorkflowRuns(host.db, host.tenantId, input.now);
+  // Execution ids shaped like a hash are never candidates (they cannot be addressed by the recovery registry); they are counted, never hidden.
+  const excludedRunIds = Number((await host.db.query<{ n: number }>(`SELECT count(*)::int AS n FROM execution_runs WHERE tenant_id = $1
+    AND provenance = 'PUBLIC_MAINNET' AND needs_observation AND ($2::text IS NULL OR flow = $2) AND NOT (run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' AND run_id !~* '^0x')`,
+  [host.tenantId, input.flow])).rows[0]?.n ?? 0);
   return { mode: input.apply ? 'APPLY' : 'DRY_RUN', flow: input.flow ?? 'all', codes, candidates, queued, remaining,
-    next: remaining && input.apply ? null : rows.length > input.limit ? rows[input.limit - 1]!.run_id : null, workflowRuns,
+    next: remaining && input.apply ? null : rows.length > input.limit ? rows[input.limit - 1]!.run_id : null, excludedRunIds,
+    workflowRuns: inventory.runs, workflowRunsTruncated: inventory.truncated,
     note: 'Eligibility is permission to re-observe, not an on-chain outcome. The canonical worker records changes from verified evidence. '
       + 'Remaining counts this page only. If an apply page has remaining records, repeat it before following a cursor. '
       + 'A dry run reads only durable records. A recovery queues reads; it never prepares, signs, submits or replays a transaction.' };

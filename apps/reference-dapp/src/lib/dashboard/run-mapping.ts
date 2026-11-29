@@ -105,7 +105,7 @@ export function dashboardRunTitle(run: Pick<DashboardRun, 'flow' | 'attempts'>):
  * - COMPLETED: the engine writes 0015's one completion fact only after every step (here: the one step) reconciled, so it is completed and
  *   reconciled; no evidence bundle is claimed.
  * - PENDING / RUNNING: in progress; ATTENTION / HALTED: the run needs its owner. Both are followed in the Editor's execution view.
- * - EXPIRED / CANCELLED: show the recorded workflow state. Neither establishes whether a transaction was submitted.
+ * - EXPIRED / CANCELLED: show the recorded workflow state (KAN-31). A cancellation whose wallet batch went unanswered is Unresolved (its step code).
  * - FAILED with WORKFLOW_RUN_EXPIRED (KAN-31): the engine fails a run at its expiry only when nothing of it was signed or can still execute
  *   (an unsigned group is blocked only once its validity passed; anything authorized is observed, never expired), so it expired without
  *   executing — only when its summary proves the step was blocked unsigned (the history read flags attention otherwise). HALTED at expiry
@@ -114,17 +114,18 @@ export function dashboardRunTitle(run: Pick<DashboardRun, 'flow' | 'attempts'>):
  * - Anything else: unresolved.
  */
 function projectWorkflowRunAttempt(run: DashboardRun, title: string, current: boolean): DashboardRunView {
-  const unknown = 'FloFi has not established the final workflow outcome.';
+  const open = 'Check execution status in the Editor\'s execution view', unknown = 'FloFi has not established the final workflow outcome.';
   const said = (status: DashboardStatus, message: string, attention: readonly string[] = []) => ({ status, message, attention: [...attention] });
   const issue = run.attentionRequired || Boolean(run.errorCode);
   const { status, message, attention } = run.errorCode === 'WALLET_BATCH_OUTCOME_UNKNOWN'
     ? said('Unresolved', 'Check your wallet activity for this request.', ['Execution status unresolved'])
     : run.status === 'COMPLETED'
     ? said(issue ? 'Completed with attention' : 'Completed', 'The run records a reconciled outcome.', issue ? ['A recorded issue needs review'] : [])
-    : run.status === 'PENDING' || run.status === 'RUNNING' ? said('In progress', 'The recorded execution is still awaiting its final outcome.')
-    : run.status === 'ATTENTION' || run.status === 'HALTED' ? said('Needs attention', unknown, ['This execution record needs attention'])
+    : run.status === 'PENDING' || run.status === 'RUNNING' ? said('In progress', 'The recorded execution is still awaiting its final outcome.', [open])
+    : run.status === 'ATTENTION' || run.status === 'HALTED' ? said('Needs attention', unknown, ['This execution record needs attention', open])
     : run.status === 'EXPIRED' ? said('Expired', 'The run has no recorded execution start.')
-    : run.status === 'CANCELLED' ? said('Canceled', unknown)
+    // A cancellation whose wallet batch went unanswered carries WALLET_BATCH_OUTCOME_UNKNOWN (Unresolved above); otherwise nothing more is sent.
+    : run.status === 'CANCELLED' ? said('Canceled', 'This run was cancelled. FloFi sends nothing more for it.')
     : run.status === 'FAILED' && run.errorCode === 'WORKFLOW_RUN_EXPIRED' && !run.attentionRequired ? said('Expired', 'This request expired without executing.')
     : run.status === 'FAILED' ? said('Needs attention', unknown, ['Review the incomplete action'])
     : said('Unresolved', unknown, ['Execution status unresolved']);

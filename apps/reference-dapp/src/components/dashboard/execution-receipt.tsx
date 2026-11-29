@@ -12,6 +12,7 @@ import { CopyValue } from '../copy-value';
 import type { DashboardRunView } from '../../lib/dashboard/types';
 import { projectExecutionReceipt, receiptDate, shortAddress, type ReceiptLink, type ReceiptValue } from '../../domain/execution-receipt';
 import { ActionIcon } from '../action-icon';
+import { historyStatusLabel } from './dashboard-status';
 import { NetworkBrandIcon } from '../brand-icon';
 
 const ICON: Readonly<Record<string, Parameters<typeof ActionIcon>[0]['action']>> = {
@@ -48,7 +49,7 @@ export function ExecutionReceipt({ view, execute }: { view: DashboardRunView; ex
       <span className="execution-receipt-icon" aria-hidden="true"><ActionIcon action={receipt.titleIsAction ? ICON[receipt.title] ?? 'action' : 'action'}/></span>
       <div className="execution-receipt-heading">
         <h1 id="execution-receipt-title"><span className="execution-receipt-title" title={title}>{title}</span>{' '}
-          <span className="execution-receipt-status" data-tone={receipt.tone}>— {t(receipt.status)}</span></h1>
+          <span className="execution-receipt-status" data-tone={receipt.tone}>— {historyStatusLabel(receipt.status, language, t)}</span></h1>
         {when && <p className="execution-receipt-date"><time dateTime={receipt.at!}>{when}</time></p>}
         {receipt.provenance && <p className="execution-receipt-provenance">{t(receipt.provenance)}</p>}
       </div>

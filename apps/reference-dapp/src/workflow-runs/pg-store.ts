@@ -107,7 +107,7 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
       VALUES ($1, $2, $3, NULL, $4::jsonb, 'READY', now() + make_interval(secs => $5::double precision / 1000))
       ON CONFLICT (tenant_id, kind, dedupe_key) WHERE state IN ('READY', 'LEASED')
         -- KAN-31: a paced wait never delays an owner action's sooner advance (only ever earlier; a leased item is left alone).
-        DO UPDATE SET available_at = LEAST(work_items.available_at, EXCLUDED.available_at) WHERE work_items.state = 'READY'`,
+        DO UPDATE SET available_at = EXCLUDED.available_at WHERE work_items.state = 'READY' AND EXCLUDED.available_at < work_items.available_at`,
   [tenantId, WORKFLOW_RUN_ADVANCE_KIND, runId, JSON.stringify({ runId }), Math.max(0, Math.round(delayMs))]);
   const lockRun = async (tx: Queryable, runId: string) => {
     const row = (await tx.query('SELECT * FROM workflow_runs WHERE tenant_id = $1 AND run_id = $2 FOR UPDATE', [tenantId, runId])).rows[0];

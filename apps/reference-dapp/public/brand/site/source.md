@@ -2,8 +2,8 @@
 
 Source: the owner-approved Claude Artifact "FloFi — site aprovado" (Design canvas, version `1793715580-4561`,
 https://claude.ai/artifact/J3bchkuJGMxPGDNVAycYUR). These are the artifact's own uploaded SVG assets, copied byte for byte;
-no artifact runtime, script or remote reference was imported. Every file is a static SVG (no script, `foreignObject`, link or
-embedded raster).
+no artifact runtime, script or remote reference was imported. Each of these nine artifact files is a static SVG (no script,
+`foreignObject`, link or embedded raster). The KAN-31 protocol marks below have their own sources.
 
 | Product asset | Artifact asset | SHA-256 |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ scenarios, not partnerships. Retrieved 2026-11-28 and verified byte for byte on 
 | --- | --- | --- |
 | `protocol-aave.svg` | `Aave Brand Assets/Aave Logo/Logomark Light.svg` in Aave's brand kit `https://aave.com/aave-brand-assets.zip` (linked from https://aave.com/brand; archive SHA-256 `8d98a8119ff1476a9e3f28e2739f757f52acab9c49cb3e07b644e9ef6525cf63`), unmodified | `025ee678cc531c0a818424d33d9a8bf061e22353858a5c34ae6373f5c94f1a28` |
 | `protocol-jupiter.svg` | `JupiterLogo/logo-bright.svg` in Jupiter's brand kit `https://github.com/jup-ag/docs/blob/main/static/files/brand-kit/jupiter-brand-kit.zip` (linked from https://developers.jup.ag/docs/resources/brand-kit; Git blob `1594222dc435f7e8ab3c446ba5defa6f0bd7d4c1`, archive SHA-256 `3a4bf9229af1806a8e59524f7b78c1a183ab961fb77fcd8c003c5d9320136de1`), unmodified | `f94a46d67790024d7878a5eb7715ed7773a916a640df9c87f1f77432d6376e08` |
-| `protocol-orca.png` | Orca's own site icon `https://www.orca.so/images/favicon.png` (32 × 32 PNG), unmodified | `157b6c282f0b5d788c99c137447fed735c245431bb6ded83ad9123207d2dcd70` |
+| `protocol-orca.png` | Orca's own site icon `https://www.orca.so/images/favicon.png` (32 × 32 PNG, the mark Orca serves for its site; Orca publishes no separate brand kit that we found), unmodified | `157b6c282f0b5d788c99c137447fed735c245431bb6ded83ad9123207d2dcd70` |
 | Uniswap | reuses `../crypto/tokens/uni.svg` (the verified CC0 UNI mark recorded in `../crypto/sources.md`); no new file | — |
 
 Both SVGs were inspected before copying: `svg`, `g`, `path`, `defs`, `clipPath`, `linearGradient` and `stop` only, internal `url(#…)` fills, no

@@ -61,6 +61,7 @@ export const portugueseFinancialExecution: Readonly<Record<string, string>> = {
     'Esta solicitação expirou sem ser executada. Operações anteriores confirmadas e custos continuam registrados.',
   // KAN-31: History wording for single cards and cancelled requests.
   'This request expired without executing.': 'Esta solicitação expirou sem ser executada.',
+  'This run was cancelled. FloFi sends nothing more for it.': 'Esta execução foi cancelada. A FloFi não envia mais nada para ela.',
   'This request was cancelled. Earlier confirmed actions and costs remain recorded.':
     'Esta solicitação foi cancelada. Operações anteriores confirmadas e custos continuam registrados.',
   'Check your wallet activity for this request.': 'Confira a atividade da sua carteira para esta solicitação.',

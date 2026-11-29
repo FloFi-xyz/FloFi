@@ -232,7 +232,7 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, h
   const runs = dashboardRunIndex(account, durableRuns, currentForList).filter(view => removed?.owner !== account || !removed.ids.includes(view.run.runId));
   return <DashboardView account={account} connection={snapshot?.connection ?? null} runs={runs} hasMore={snapshot?.hasMore ?? false}
     loadMore={loadMore} loadingMore={loadingMore} pageIssue={pageIssue}
-    loading={loading} restoring={restoring} build={build} create={create} openRun={id => navigate(`/app/dashboard/runs/${encodeURIComponent(id)}${mode === 'records' ? '#from-workflows' : ''}`)} verify={() => void verify()} verifying={verifying}
+    loading={loading} restoring={restoring} build={build} create={create} openRun={id => navigate(`/app/dashboard/runs/${encodeURIComponent(id)}${mode === 'records' && id !== currentForList?.run.runId ? '#from-workflows' : ''}`)} verify={() => void verify()} verifying={verifying}
     verificationIssue={verificationIssue?.account === account ? verificationIssue.message : null} refresh={() => refresh(value => value + 1)} {...history ? { history } : {}}
     mode={mode} portfolio={portfolio} positions={positions} openRecords={() => navigate('/app/workflows')} openWorkflow={openWorkflow} signInPrompt={Boolean(signInPrompt)}/>;
 }

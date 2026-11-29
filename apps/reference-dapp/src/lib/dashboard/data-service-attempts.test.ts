@@ -120,5 +120,9 @@ describe('single-card attempt summaries', () => {
     expect(transport.mock.calls.map(([url]) => (url as URL).pathname + (url as URL).search)).toEqual([`/v1/runs/${wfr}?view=history`]);
     setup({ [wfr]: { ...attempt('COMPLETED'), ownerAccount: '0x' + 'f'.repeat(40) } }, []);
     expect(await loadDashboardRunDetail(account, wfr)).toEqual({ connection: 'NOT_FOUND', account, detail: null });
+    // An execution record is still read per run, as an execution read (never the History single-card view).
+    const records = setup({}, []);
+    await loadDashboardRunDetail(account, 'aave-authorized');
+    expect(records.mock.calls.map(([url]) => (url as URL).pathname + (url as URL).search)).toContain('/v1/runs/aave-authorized');
   });
 });

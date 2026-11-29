@@ -26,21 +26,21 @@ describe('Your workflows secondary workspace presentation', () => {
     // KAN-31 (FIX-02): a reconciled last run reads exactly as an equivalent execution record: Completed, with its checkmark.
     expect(html).toContain('dashboard-status-complete" data-tone="success"><span class="dashboard-status-marker" aria-hidden="true"></span>Completed</span>');
     expect(html.match(/<span title="My saved name">My saved name<\/span>/g)).toHaveLength(1);
-    expect(html).toContain('aria-label="Open record: My saved name"');
-    expect(html).toContain('href="/app/dashboard/runs/latest-run#from-workflows"');
-    for (const value of ['RECONCILED', 'View run', 'Evidence available', '>Saved</span>']) expect(html).not.toContain(value);
+    expect(html).toContain('aria-label="Open workflow: My saved name"');
+    for (const value of ['RECONCILED', 'latest-run', 'View run', 'Evidence available', '>Saved</span>']) expect(html).not.toContain(value);
   });
   it('keeps an executed-only identity out of Saved without inventing a saved name', () => {
     const html = render({ items: [{ ...row, name: null, saved: false, version: null, runCount: 1, lastRunId: 'historical-run', lastStatus: 'RECONCILED' }], hasMore: false });
-    expect(html).toContain('Saved<span class="ux-chip-count">0</span>'); expect(html).not.toContain('My saved name');
+    expect(html).toContain('Saved<span class="ux-chip-count">0</span>'); expect(html).not.toContain('historical-run'); expect(html).not.toContain('My saved name');
     expect(html.match(/<span title="Workflow">Workflow<\/span>/g)).toHaveLength(1); expect(html).toContain('>Completed</span>');
-    expect(html).toContain('href="/app/dashboard/runs/historical-run#from-workflows" aria-label="Open record: Workflow"');
+    expect(html).toContain('aria-label="Open workflow: Workflow"');
   });
   it('KAN-31 (FIX-02): a last run that is not settled with evidence makes no outcome claim in the library row', () => {
     for (const lastStatus of ['SUBMISSION_RESULT_UNKNOWN', 'DESTINATION_OBSERVED', 'PREPARED', 'COMPLETED', null]) {
       const html = render({ items: [{ ...row, name: null, saved: false, version: null, runCount: 1, lastRunId: 'historical-run', lastStatus, hasEvidence: false }], hasMore: false });
       expect(html).toContain('>Execution recorded</span>'); expect(html).not.toContain('>Completed</span>'); expect(html).not.toContain('>Executed</span>');
-      expect(html).toContain('href="/app/dashboard/runs/historical-run#from-workflows" aria-label="Open record: Workflow"');
+      // It still reopens the workflow on the Canvas; its run records open from their own rows.
+      expect(html).toContain('aria-label="Open workflow: Workflow"'); expect(html).not.toContain('historical-run');
     }
   });
   it('renders ONE list: records that need attention first, then saved, then executed, with accurate counts and no per-block paragraphs (board 11)', () => {

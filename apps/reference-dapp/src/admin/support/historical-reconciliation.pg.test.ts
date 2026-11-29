@@ -84,7 +84,7 @@ describe('historical settlement reconciliation', () => {
     await workflowRun(3, 'PUBLIC_TESTNET', created, { state: 'READY', deliveries: 3 });
     const before = await snapshot(), items = (await t.db.query('SELECT count(*)::int AS n FROM work_items')).rows[0]!.n;
     const first = await historicalReconciliation({ db: t.db, tenantId: tenant }, { flow: null, limit: 3, now: NOW });
-    expect(first).toMatchObject({ mode: 'DRY_RUN', flow: 'all', codes: [] });
+    expect(first).toMatchObject({ mode: 'DRY_RUN', flow: 'all', codes: [], excludedRunIds: 0, workflowRunsTruncated: false });
     // Mainnet executions that still need observation, whatever their flow or code; terminal and testnet runs never appear.
     expect(first.candidates.map(c => c.runId)).toEqual(['pub-b4', 'xuni-a1', 'xuni-a2']);
     expect(first.next).toBe('xuni-a2');

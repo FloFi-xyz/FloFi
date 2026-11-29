@@ -31,7 +31,8 @@ export const WORKFLOW_RUN_WORK_KINDS = Object.freeze([WORKFLOW_RUN_ADVANCE_KIND]
  * (the wait is never scheduled past the run's expiry), the first change makes it prompt again, and an owner action advances the run itself.
  * Deliberately tight cadences (below 15 s: a Solana submission sending its next transaction, a Solana batch's chain proof inside its window)
  * keep their own timing; 15 s waits (a submitted group's receipt, a bridge delivery, an operator pause) are paced like any other once stalled.
- * An owner action re-arms the run's job sooner (`enqueue` only ever moves it earlier).
+ * An owner action re-arms the run's job sooner (`enqueue` only ever moves a READY job earlier; one that is being processed keeps the delay
+ * its pass settles, so an action landing in that instant waits at most that delay).
  */
 export const STALLED_AFTER_MS = 60 * 60_000, STALLED_RETRY_MS = 10 * 60_000;
 export function stalledRetryMs(retryMs: number, facts: { readonly lastProgressAt: Date | null; readonly expiresAt: Date | null; readonly open: boolean }, now: Date): number {

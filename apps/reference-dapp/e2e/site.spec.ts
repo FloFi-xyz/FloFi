@@ -129,8 +129,8 @@ for (const width of [320, 390, 768, 1024, 1440, 1920]) test(`Home in English by 
   }
   await noOverflow(page);
   // A question opens in place with its approved answer.
-  await preview.locator('summary').nth(2).click();
-  await expect(preview.nth(2)).toContainText('Not yet. FloFi is in public beta on mainnet, with real funds. Start with small amounts.');
+  await preview.locator('summary').nth(1).click();
+  await expect(preview.nth(1)).toContainText('FloFi is not currently collecting this fee.');
   await page.getByRole('link', { name: 'Sign in your wallet' }).click();
   await expect(page.locator('#entrar')).toBeInViewport();
   // The hero types the approved requests (they move: the box reads one of them, or nothing between two).
@@ -384,5 +384,13 @@ test('the artwork is served byte for byte from the approved artifact', async ({ 
     const body = await (await request.get(`/brand/site/${file}`)).body();
     expect(createHash('sha256').update(body).digest('hex'), file).toBe(digest);
     expect(body.toString('utf8')).not.toMatch(/<script|foreignObject|href=/i);
+  }
+  // KAN-31 (FIX-05): the protocol marks are served byte for byte from their recorded brand sources; the SVGs carry no script or link.
+  const marks = [...record.matchAll(/\| `(protocol-[a-z]+\.(?:svg|png))` \| [^|]+ \| `([0-9a-f]{64})` \|/g)];
+  expect(marks.map(([, file]) => file)).toEqual(['protocol-aave.svg', 'protocol-jupiter.svg', 'protocol-orca.png']);
+  for (const [, file = '', digest] of marks) {
+    const body = await (await request.get(`/brand/site/${file}`)).body();
+    expect(createHash('sha256').update(body).digest('hex'), file).toBe(digest);
+    if (file.endsWith('.svg')) expect(body.toString('utf8')).not.toMatch(/<script|foreignObject|href=|<image|on[a-z]+=/i);
   }
 });

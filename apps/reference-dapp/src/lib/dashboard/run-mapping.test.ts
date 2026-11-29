@@ -144,26 +144,26 @@ describe('single-card attempts (workflow runs) in History', () => {
   const attempt = (status: string, over: Partial<DashboardRun> = {}): DashboardRun => ({ runId: 'wfr_' + 'a'.repeat(26), workflowId: '', flow: 'arbitrum-swap', status,
     provenance: 'WORKFLOW_RUN', ownerAccount: reviewOwner, errorCode: null, needsObservation: false, attentionRequired: false, hasEvidence: false,
     createdAt: '2026-11-20T12:00:00.000Z', updatedAt: '2026-11-20T12:01:00.000Z', ...over });
-  const unknown = 'FloFi has not established the final workflow outcome.';
+  const editor = 'Check execution status in the Editor\'s execution view', unknown = 'FloFi has not established the final workflow outcome.';
   it.each<[string, Partial<DashboardRun>, Partial<ReturnType<typeof projectDashboardRun>>]>([
     ['COMPLETED', {}, { status: 'Completed', message: 'The run records a reconciled outcome.', attention: [], reconciled: true }],
     ['COMPLETED', { errorCode: 'SOME_RECORDED_ISSUE' }, { status: 'Completed with attention', attention: ['A recorded issue needs review'], reconciled: true }],
-    ['PENDING', {}, { status: 'In progress', message: 'The recorded execution is still awaiting its final outcome.', attention: [], reconciled: false }],
-    ['RUNNING', {}, { status: 'In progress', attention: [], reconciled: false }],
-    ['ATTENTION', { attentionRequired: true }, { status: 'Needs attention', message: unknown, attention: ['This execution record needs attention'] }],
+    ['PENDING', {}, { status: 'In progress', message: 'The recorded execution is still awaiting its final outcome.', attention: [editor], reconciled: false }],
+    ['RUNNING', {}, { status: 'In progress', attention: [editor], reconciled: false }],
+    ['ATTENTION', { attentionRequired: true }, { status: 'Needs attention', message: unknown, attention: ['This execution record needs attention', editor] }],
     ['HALTED', { attentionRequired: true, errorCode: 'WALLET_BATCH_OUTCOME_UNKNOWN' }, { status: 'Unresolved', message: 'Check your wallet activity for this request.',
       attention: ['Execution status unresolved'] }],
     // 0015: a run expires only from PENDING, before any mode, authorization or step started.
     ['EXPIRED', { errorCode: 'WORKFLOW_RUN_EXPIRED' }, { status: 'Expired', message: 'The run has no recorded execution start.', attention: [] }],
     // Whether a wallet request was sent is not knowable from the summary: never "not submitted", never "declined".
-    ['CANCELLED', { errorCode: 'OWNER_CANCELLED' }, { status: 'Canceled', message: unknown, attention: [] }],
+    ['CANCELLED', { errorCode: 'OWNER_CANCELLED' }, { status: 'Canceled', message: 'This run was cancelled. FloFi sends nothing more for it.', attention: [] }],
     ['FAILED', { errorCode: 'SUBMISSION_REVERTED' }, { status: 'Needs attention', message: unknown, attention: ['Review the incomplete action'] }],
     // KAN-31: an unsigned single card stopped at its run's expiry (production: two Nov 25 transfers waiting for their signature until Dec 2).
     ['FAILED', { errorCode: 'WORKFLOW_RUN_EXPIRED' }, { status: 'Expired', message: 'This request expired without executing.', attention: [] }],
     // ...but not when the history read could not prove its step was blocked unsigned (an older row): it needs its owner.
     ['FAILED', { errorCode: 'WORKFLOW_RUN_EXPIRED', attentionRequired: true }, { status: 'Needs attention', message: unknown, attention: ['Review the incomplete action'] }],
     ['HALTED', { attentionRequired: true, errorCode: 'WORKFLOW_RUN_EXPIRED' }, { status: 'Needs attention', message: unknown,
-      attention: ['This execution record needs attention'] }],
+      attention: ['This execution record needs attention', editor] }],
     ['SOMETHING_NEW', {}, { status: 'Unresolved', message: unknown, attention: ['Execution status unresolved'] }],
   ])('%s %j', (status, over, expected) => {
     const view = projectDashboardRun(attempt(status, over));
