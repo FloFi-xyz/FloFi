@@ -250,4 +250,3 @@ describe('BUILD-CROSSCHAIN-UNIVERSAL-001 universal router on durable cloud state
     expect(projected.rows[0]).toEqual({ status: 'RECONCILED', needs_observation: false, has_evidence: true });
   });
 });
-

@@ -281,4 +281,3 @@ describe('BTC-NATIVE-001 Saved Recipients: Bitcoin with the certified chain appl
     } finally { await v40.drop(); }
   });
 });
-

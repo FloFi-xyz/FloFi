@@ -494,4 +494,3 @@ export function createBitcoinMock(options: { finalConfirmations?: number } = {})
     setDown: (name: 'primary.mock' | 'witness.mock', on = true) => on ? down.add(name) : down.delete(name),
     /** Esplora-shaped loopback routes for the browser harness. */ http: async (path: string) => reader.indexers[0]!.get(path) };
 }
-
