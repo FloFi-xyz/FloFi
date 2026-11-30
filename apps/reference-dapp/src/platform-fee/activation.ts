@@ -5,11 +5,12 @@
  * Accounting (the durable ledger of what completed executions owe) starts at an explicit instant, `FLOFI_PLATFORM_FEE_ACCOUNTING_FROM` (ISO 8601).
  * Executions created before it are never accounted, so nothing historical is ever charged retroactively (F13). Unset or invalid: off.
  *
- * Collection (moving the fee to FloFi, `settlement.ts`) is fail-closed. It needs, all at once: accounting active, the owner's switch
+ * Collection (BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the fee leg inside the execution the owner signs, `integrated.ts`; the separate payment of
+ * `settlement.ts` is retired) is fail-closed. It needs, all at once: accounting active, the owner's switch
  * `FLOFI_PLATFORM_FEE_COLLECTION=on`, a verified treasury for each namespace (`FLOFI_PLATFORM_FEE_TREASURY_EVM`, `..._SOLANA`), the approved financial
  * accounting policy reference (`FLOFI_PLATFORM_FEE_POLICY_APPROVAL`) and, checked against the database by the collector, the certified 0038 table
- * that records the fee basis each Review disclosed (the cap a collector may charge). `code` names the first missing condition. The switch only
- * gates NEW collection attempts; it never touches reconciliation of anything already submitted.
+ * that records the fee basis each Review disclosed (the cap a collector may charge). `code` names the first missing condition. The switch gates
+ * every NEW leg and every reviewed-but-unsent one; it never touches reconciliation or recording of anything already submitted.
  */
 import { isChecksumAddress } from '@defi-workflow-engine/action-registry';
 import { PLATFORM_FEE_POLICY_EFFECTIVE_FROM } from './policy.ts';

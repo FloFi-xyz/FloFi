@@ -153,8 +153,10 @@ export function createSolanaTransferService(input: { profile: SolanaTransferProf
       // treasury side cannot take exactly (its account is missing) leaves the transfer available without collection, and says so.
       const plan = input.feePlan ? await input.feePlan(workflow) : null;
       let notCollected: string | null = plan?.kind === 'NOT_COLLECTED' ? plan.code : null;
-      const request = plan?.kind === 'COLLECT' && plan.namespace === 'solana' ? { treasury: plan.treasury, amount: plan.line.fee, policyId: plan.policyId } : null;
-      if (plan?.kind === 'COLLECT' && !request) notCollected = 'PLATFORM_FEE_NETWORK_NOT_COLLECTABLE';
+      // A transfer's fee is added on top, in the transfer's own asset (the compiler's only shape): any other plan is not charged.
+      const request = plan?.kind === 'COLLECT' && plan.namespace === 'solana' && plan.treatment === 'ON_TOP'
+        ? { treasury: plan.treasury, amount: plan.line.fee, policyId: plan.policyId } : null;
+      if (plan?.kind === 'COLLECT' && !request) notCollected = plan.namespace === 'solana' ? 'PLATFORM_FEE_TREATMENT_UNRESOLVED' : 'PLATFORM_FEE_NETWORK_NOT_COLLECTABLE';
       const native = async () => {
         if (request) {
           try { return await simulateSolanaTransfer(workflow, signer, input.rpc, at, { platformFee: request }); }

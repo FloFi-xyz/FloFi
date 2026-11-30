@@ -240,11 +240,13 @@ async function accrueSingleFlows(db: Database, tenantId: string, activation: Fee
 export type FeeTotals = {
   readonly migrated: boolean;
   readonly byState: Readonly<Partial<Record<LedgerState, number>>>;
-  /** Per exact asset of DUE rows: the fee owed and not collected (native units). */
+  /**
+   * Per exact asset of DUE rows (native units). Under v3 a DUE row's fee was carried inside its own transaction and awaits its reconciled proof; a
+   * DUE row of a historical policy (v2) was an estimate that is no longer collectable (the separate payment is retired).
+   */
   readonly dueByAsset: readonly { readonly chainId: string; readonly address: string; readonly decimals: number; readonly fee: string; readonly executions: number }[];
   /**
-   * Per exact asset of COLLECTED rows (always empty while no collector exists). flofi-payments-billing review: before a collector ships, this must sum
-   * the amounts its collection transactions prove, not the accrued lines (a collector capped by the authorized fee may collect less).
+   * Per exact asset of what verified collection transactions moved (COLLECTED rows, and attention rows' proven amounts), never accrued lines.
    */
   readonly collectedByAsset: readonly { readonly chainId: string; readonly address: string; readonly decimals: number; readonly fee: string }[];
   readonly byOrigin: Readonly<Partial<Record<ExecutionOrigin | 'unrecorded', number>>>;

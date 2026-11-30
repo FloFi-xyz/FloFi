@@ -14,6 +14,11 @@ describe('swapWalletRequestMatches', () => {
     expect(swapWalletRequestMatches(q, 'swap', tx(BASE.weth, value), BASE, owner)).toBe(false);
     expect(swapWalletRequestMatches(q, 'swap', tx(BASE.router, value, ARB.chainHex), BASE, owner)).toBe(false);
   });
+  it('native ETH in with the FloFi fee leg: the swap spends amountIn, the transaction carries amountIn + fee (never only the net amount)', () => {
+    const q = { amountIn, inputToken: NATIVE_ETH, native: 'INPUT' as const, platformFee: { amount: '8000000000000' } };
+    expect(swapWalletRequestMatches(q, 'swap', tx(BASE.router, '0x' + (BigInt(amountIn) + 8_000_000_000_000n).toString(16)), BASE, owner)).toBe(true);
+    expect(swapWalletRequestMatches(q, 'swap', tx(BASE.router, value), BASE, owner)).toBe(false);
+  });
   it('native ETH out and ERC-20 swaps send no value; the approval goes to the input token only', () => {
     const q = { amountIn: '5000000', inputToken: BASE.usdc, native: 'OUTPUT' as const };
     expect(swapWalletRequestMatches(q, 'approval', tx(BASE.usdc, '0x0'), BASE, owner)).toBe(true);

@@ -9,10 +9,22 @@ import type { IntegratedFeePlan } from '../src/platform-fee/integrated-leg.ts';
 import { installSourceResolution } from './source-resolution.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
-let planner: Promise<typeof import('../src/platform-fee/integrated.ts')> | null = null;
-export function lazyIntegratedFeePlanner(env: Env): (workflow: SemanticWorkflow) => Promise<IntegratedFeePlan> {
+type Modules = { readonly integrated: typeof import('../src/platform-fee/integrated.ts'); readonly strategy: typeof import('../src/engine/strategy-engine.ts') };
+let planner: Promise<Modules> | null = null;
+/**
+ * `workflowStep`: whether an open workflow run's step expects exactly this reviewed workflow in this flow (the owner runs that step through the
+ * flow's own coordinator). Such a step is never charged on its own: its workflow decides (a fee paid by one step would be owed even if a later
+ * one failed, and its input may be an earlier step's output). Unknown is treated as a step (never charged).
+ */
+export function lazyIntegratedFeePlanner(env: Env, workflowStep?: ((workflowHash: string) => Promise<boolean>) | null): (workflow: SemanticWorkflow) => Promise<IntegratedFeePlan> {
   return async workflow => {
-    const module = await (planner ??= (installSourceResolution(), import('../src/platform-fee/integrated.ts')));
-    return module.integratedFeePlan(env, workflow as never, { supported: true });
+    const modules = await (planner ??= (installSourceResolution(), Promise.all([import('../src/platform-fee/integrated.ts'), import('../src/engine/strategy-engine.ts')])
+      .then(([integrated, strategy]) => ({ integrated, strategy }))
+      .catch((cause: unknown) => { planner = null; throw cause; })));
+    // A module that failed to load is never cached: the next request tries again (and is refused, never charged, meanwhile).
+    const plan = modules.integrated.integratedFeePlan(env, workflow as never, { supported: true });
+    if (plan.kind !== 'COLLECT' || !workflowStep) return plan;
+    const step = await (async () => workflowStep(modules.strategy.semanticWorkflowHash(workflow as never)))().catch(() => true);
+    return step ? { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_NOT_ONE_TRANSACTION', line: plan.line } : plan;
   };
 }

@@ -129,6 +129,23 @@ role already reads. Release A / Release B compatibility: an older release never 
    closed it before the click), so the whole row chooses the language; pointer cursor on the radio too. Radio semantics, keyboard navigation,
    focus rings and persistence are unchanged.
 
+### 6.1 Before / after (MOCKED loopback fixtures, Chromium, origin/main 85f784e7 vs this branch)
+
+Measured segment widths in the 234 px control: protocol 113 / 113 px (was sized to content), market 75 / 75 / 75 px (was 48 / 81 / 80 px),
+all 26 px high, no overflow, card width unchanged (264 px). Landing: pressing the "Português" label text switched the page language only after
+this fix (before: `html lang` stayed `en`; after: `pt-BR`), also covered by `e2e/site.spec.ts`.
+
+| | Before | After |
+|---|---|---|
+| Lending card, segmented controls (EN, light) | ![before](./BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001/before-card-first-EN-light.png) | ![after](./BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001/after-card-first-EN-light.png) |
+| Lending card (PT, dark) | ![before](./BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001/before-card-first-PT-dark.png) | ![after](./BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001/after-card-first-PT-dark.png) |
+| Market information (EN, light) | ![before](./BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001/before-facts-jupiter-earn-EN-light.png) | ![after](./BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001/after-facts-jupiter-earn-EN-light.png) |
+| Market information (PT, light) | ![before](./BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001/before-facts-jupiter-earn-PT-light.png) | ![after](./BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001/after-facts-jupiter-earn-PT-light.png) |
+| Market information (EN, dark) | ![before](./BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001/before-facts-jupiter-earn-EN-dark.png) | ![after](./BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001/after-facts-jupiter-earn-EN-dark.png) |
+| Market picker (EN, light) | ![before](./BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001/before-picker-jupiter-EN-light.png) | ![after](./BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001/after-picker-jupiter-EN-light.png) |
+| Market options (PT, light) | ![before](./BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001/before-options-jupiter-PT-light.png) | ![after](./BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001/after-options-jupiter-PT-light.png) |
+| Landing language menu (EN) | ![before](./BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001/before-landing-menu-EN.png) | ![after](./BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001/after-landing-menu-EN.png) |
+
 ## 7. Production activation
 
 The treasury variables are already configured (Railway api, Railway worker, Vercel production); they are not requested again. Collection is
@@ -142,7 +159,9 @@ inactive until the three remaining variables are set on **the same three targets
 5. Set `FLOFI_PLATFORM_FEE_COLLECTION=on` last. Redeploy/restart so every process reads it.
 6. Verify: the Admin fee panel shows collection active (no blocker code); a Review of a supported operation shows "FloFi fee (0.80%)" as charged
    with Budget/Operation amount (deducted) or Recipient receives/Total from your wallet (on top).
-7. Kill switch: `FLOFI_PLATFORM_FEE_COLLECTION=off` (new Reviews carry no leg; reviewed-but-unsigned legs are refused before the wallet).
+7. Kill switch and rollback: `FLOFI_PLATFORM_FEE_COLLECTION=off` only (new Reviews carry no leg; reviewed-but-unsigned single-flow legs and user
+   operations are refused before the wallet or the relay). Keep `FLOFI_PLATFORM_FEE_ACCOUNTING_FROM` unchanged once collection has run, so fees
+   already signed into transactions are still recorded.
 
 No real-funds transaction was made by this build; the first real collection is the owner's own signed execution after activation.
 

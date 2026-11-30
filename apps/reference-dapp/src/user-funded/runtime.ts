@@ -98,7 +98,8 @@ export function userFundedRuntime(env: Env, fetchImpl: typeof fetch = fetch, hos
     // Charged only under the run's own authorization (0038); a Review preview is planned as the run will be (it records one at creation).
     const authorization = input.group.feeAuthorization !== undefined ? input.group.feeAuthorization : input.group.preview === true ? 'PREVIEW' as const : null;
     try { return (await import('../platform-fee/integrated.ts')).groupFeePlan(env, { ...input, authorization }); }
-    catch { return { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_PLANNER_UNAVAILABLE' }; }
+    // Collection off: nothing to say (the preparation is exactly as without the fee); on: not charged, with the reason.
+    catch { return env.FLOFI_PLATFORM_FEE_COLLECTION === 'on' ? { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_PLANNER_UNAVAILABLE' } : null; }
   };
   // A frozen leg the planner cannot re-check is never accepted or sent (fail closed: the next preparation carries none).
   const platformFeeStillCollectable: UserFundedDeps['platformFeeStillCollectable'] = async fee => {

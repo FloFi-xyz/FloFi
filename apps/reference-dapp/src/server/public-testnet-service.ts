@@ -90,6 +90,9 @@ export type PublicQuote = { readonly executionId: string; readonly revision: num
   readonly platformFee?: QuotePlatformFee };
 /** The integrated fee leg a quote carries (in the input asset's native units), bound into the quote's manifest. */
 export type QuotePlatformFee = { readonly policyId: string; readonly treasury: string; readonly amount: string };
+/** The same fee leg field by field (or both absent): never by serialization, whose key order a durable store may not keep. */
+const sameFeeLeg = (a: QuotePlatformFee | undefined, b: QuotePlatformFee | undefined): boolean => a === undefined || b === undefined ? a === b
+  : a.policyId === b.policyId && a.treasury.toLowerCase() === b.treasury.toLowerCase() && a.amount === b.amount;
 /** The server's integrated platform fee plan for a reviewed workflow (`platform-fee/integrated.ts`). */
 export type SwapFeePlanner = (workflow: SemanticWorkflow) => Promise<IntegratedFeePlan>;
 export type PublicAttempt = { readonly attemptId: string; readonly executionId: string; readonly step: Step;
@@ -1529,7 +1532,7 @@ export function reviewedBoundsHold(reviewed: PublicQuote, fresh: PublicQuote): b
       (fresh.inputDecimals ?? null) !== (reviewed.inputDecimals ?? null) || (fresh.outputDecimals ?? null) !== (reviewed.outputDecimals ?? null) ||
       // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the fee leg the owner reviewed is exactly what the server would compose now (kill switch, treasury,
       // policy and amount); any change needs a new Review.
-      JSON.stringify(fresh.platformFee ?? null) !== JSON.stringify(reviewed.platformFee ?? null)) return false;
+      !sameFeeLeg(fresh.platformFee, reviewed.platformFee)) return false;
   const out = reviewedRouteOut(reviewed, fresh);
   if (out === null || out < BigInt(reviewed.minimumOut)) return false;
   // A favorable move beyond half the slippage band is material too: the signed minimum would then sit further below the current price than
@@ -1817,7 +1820,8 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
       };
       // The quote a new Review would present: the fresh observation, bound to the reviewed owner where the network binds owners (own fresh expiry).
       const presentable = (q: PublicQuote) => reread(() => strict ? bindSwapOwner(q, rpc, reviewedOwner!.account)
-        : reviewedGas ? bindSwapGas(q, reviewedGas.owner, rpc, catalog!, now) : Promise.resolve(q));
+        // A quote carrying the FloFi fee leg is never gas-abstracted (as `quoteFor`): it is presented as the owner-paid swap.
+        : reviewedGas && !q.platformFee ? bindSwapGas(q, reviewedGas.owner, rpc, catalog!, now) : Promise.resolve(q));
       // BUILD-FLOFI-E2E-RELIABILITY-001: the fresh market observation is compared with the REVIEWED bounds, not with the reviewed observation. The
       // swap is still built from the reviewed quote (route, minimum, deadline), so ordinary movement inside those bounds needs no new Review; see
       // `reviewedBoundsHold`. Production evidence (2026-11-01, Base): a 0.014% and a 0.034% move, both far above the reviewed minimum, each retired

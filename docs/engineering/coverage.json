@@ -6234,6 +6234,7 @@
         "apps/reference-dapp/src/i18n/pt-solana-mainnet.ts",
         "apps/reference-dapp/src/i18n/pt-status-truth.ts",
         "apps/reference-dapp/src/i18n/pt-universal-bridge.ts",
+        "apps/reference-dapp/src/i18n/pt-integrated-fee.ts",
         "apps/reference-dapp/src/i18n/pt-user-funded.ts",
         "apps/reference-dapp/src/i18n/pt-wallets.ts",
         "apps/reference-dapp/src/i18n/pt-wallet-resolution.ts",
@@ -7330,6 +7331,7 @@
         "packages/reference-compiler/src/native-transfer.ts",
         "packages/reference-compiler/src/solana-transfer-mock.ts",
         "packages/reference-compiler/src/solana-transfer.ts",
+        "packages/reference-compiler/src/solana-platform-fee.ts",
         "packages/reference-compiler/src/solana-batch-payment.ts"
       ],
       "suites": [
@@ -10172,6 +10174,11 @@
         "apps/reference-dapp/src/platform-fee/ledger.ts",
         "apps/reference-dapp/src/platform-fee/policy.ts",
         "apps/reference-dapp/src/platform-fee/principal.ts",
+        "apps/reference-dapp/backend/integrated-fee.ts",
+        "apps/reference-dapp/src/domain/platform-fee-review.ts",
+        "apps/reference-dapp/src/platform-fee/integrated-leg.ts",
+        "apps/reference-dapp/src/platform-fee/integrated-settlement.ts",
+        "apps/reference-dapp/src/platform-fee/integrated.ts",
         "packages/cloud-runtime/optional-migrations/0037_execution_origins_platform_fees.sql",
         "docs/deploy/RELEASE-REVENUE-ORIGINS-0037.reversal.sql",
         "apps/reference-dapp/src/platform-fee/authorization.ts",
@@ -10200,7 +10207,7 @@
         "app.components.platform-fee-line"
       ],
       "gaps": [
-        "Collection is implemented as an owner-signed settlement transfer per fee asset after completion; production activation needs the owner's treasury configuration, approved financial policy and release authorization (BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001). Settlement is exercised with a contract double of the transfer flows; no public-network collection was run.",
+        "Collection is integrated into the execution the owner signs (BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: Solana transfer and Jupiter swap legs, EVM EOA SwapRouter02 swaps, whole-workflow EIP-5792 batches and user operations); the separate settlement transfer is retired and only reconciled. Production activation needs the approved financial policy and the collection switch. Exercised with MOCKED loopback chains and contract doubles only; no public-network collection was run.",
         "Borrow, repay, withdraw, liquidity, the lending composition and Stock Token swaps stay NOT_APPLICABLE pending an approved policy."
       ]
     }

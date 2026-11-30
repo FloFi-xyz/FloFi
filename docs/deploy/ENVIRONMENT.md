@@ -574,9 +574,11 @@ panel. Set the same values on Railway (api, worker) and Vercel (production): the
 
 The Admin fee panel names the first missing condition (`PLATFORM_FEE_ACCOUNTING_NOT_ACTIVATED`, `PLATFORM_FEE_ACCOUNTING_NOT_STARTED`,
 `PLATFORM_FEE_COLLECTION_DISABLED`, `PLATFORM_FEE_TREASURY_NOT_CONFIGURED`, `PLATFORM_FEE_TREASURY_INVALID`, `PLATFORM_FEE_POLICY_NOT_APPROVED`).
-An impossible date (2026-11-31) is refused, never rolled forward. Rollback: `FLOFI_PLATFORM_FEE_COLLECTION=off` stops new collection at once;
-unsetting `FLOFI_PLATFORM_FEE_ACCOUNTING_FROM` stops new accrual. Existing ledger rows stay; a fee already collected in-transaction is still
-recorded from its reconciled proof.
+An impossible date (2026-11-31) is refused, never rolled forward. Rollback: `FLOFI_PLATFORM_FEE_COLLECTION=off` only. It stops new collection at
+once and keeps accounting running, so every fee already signed into a transaction (an execution still reconciling, a wallet batch still open
+until its on-chain deadline) is still recorded from its reconciled proof. Once collection has run, never unset or move
+`FLOFI_PLATFORM_FEE_ACCOUNTING_FROM` later: executions it no longer covers would never be accrued, even if their fee reached the treasury.
+Existing ledger rows always stay.
 
 ## 6. Platform-provided (read, never set by hand)
 

@@ -81,6 +81,11 @@ export type FlowName = `crosschain-router-${EthereumRouterNetwork}` | 'robinhood
 export type Rpc = (method: string, params: readonly unknown[], context?: { readonly signal?: AbortSignal }) => Promise<unknown>;
 /** Network transport for one flow. Built from configuration in production; replaced by MOCKED chains in tests. */
 export type FlowDeps = { readonly rpc: Rpc; readonly mode: 'live' | 'harness'; readonly env: Readonly<Record<string, string | undefined>>; readonly http?: JupiterHttp;
+  /**
+   * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: whether an open workflow run of this tenant has a step the owner runs through THIS flow with exactly this
+   * reviewed workflow hash (such a step is never charged on its own). Absent: no fee leg is composed by this coordinator at all.
+   */
+  readonly workflowStep?: ((workflowHash: string) => Promise<boolean>) | null;
   readonly quoteRpc?: Rpc;
   /** BUILD-ROUTER-001: the destination chain and the routing providers (the source chain is `rpc`). */
   readonly router?: { readonly destinationRpc: Rpc; readonly providers: Readonly<Record<RoutingProvider, RouteProvider>> };
@@ -428,12 +433,12 @@ function catalogSwapFlow(network: CatalogNetworkRuntime): FlowDefinition {
       observedAt: result.observedAt, expiresAt: result.expiresAt,
     } };
   },
-  create(storage, { rpc, mode, env, catalog }) {
+  create(storage, { rpc, mode, env, catalog, workflowStep }) {
     const unavailable = async (): Promise<AssetCatalog> => { throw new Error(network.catalogUnavailableCode); };
     const s = createDurablePublicTestnetService({ storage, rpc: networkNotEnabled('PUBLIC_NETWORK_UNAVAILABLE'), rpcs: { [network.chain]: rpc }, idPrefix: prefix,
       catalog: network.swapRuntime(mode, env, catalog ?? unavailable),
       // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the platform fee inside the swap (the trusted server configuration).
-      feePlan: lazyIntegratedFeePlanner(env) });
+      feePlan: workflowStep ? lazyIntegratedFeePlanner(env, workflowStep) : null });
     const table: Record<string, (args: Args) => Promise<unknown>> = {
       prepare: ([w, a]) => s.prepare(w as SemanticWorkflow, a as string | undefined), refresh: ([i]) => s.refresh(i as string), review: ([i, h]) => s.review(i as string, h as string),
       begin: ([i, a]) => s.begin(i as string, a as string),
@@ -552,14 +557,14 @@ const jupiterSwap: FlowDefinition = {
       : solanaRpcOverride(env.GRYLOO_SOLANA_RPC_URL, 'JUPITER_RPC_CONFIGURATION_INVALID') ?? JUPITER_SOLANA_MAINNET.rpc, mode === 'harness'),
     http: createJupiterHttp(mode === 'harness' ? 'http://127.0.0.1:8551/swap/v2/build' : JUPITER_SOLANA_MAINNET.api + JUPITER_SOLANA_MAINNET.endpoint,
       mode === 'harness' ? undefined : env.JUPITER_API_KEY) }),
-  create(storage, { rpc, http, mode, env }) {
+  create(storage, { rpc, http, mode, env, workflowStep }) {
     if (!http) throw new Error('JUPITER_CONFIGURATION_INVALID');
     // Real-funds execution stays a separate explicit owner opt-in; Simulate and Review remain read-only without it.
     // ADR-0010 §4: Pimlico's Kora fee payer when FLOFI_KORA_TOKEN_GAS is enabled (the harness only with its loopback double); native stays the default.
     const s = createJupiterService({ storage, rpc, http, provenance: mode === 'harness' ? 'MOCKED' : 'PUBLIC_MAINNET',
       executionEnabled: mode === 'harness' || env.GRYLOO_JUPITER_OWNER_EXECUTION === 'MAINNET_OWNER_APPROVED', kora: koraGasForFlow(env, mode === 'harness'),
       // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the platform fee deducted inside the swap (the trusted server configuration).
-      feePlan: lazyIntegratedFeePlanner(env) });
+      feePlan: workflowStep ? lazyIntegratedFeePlanner(env, workflowStep) : null });
     const table = solanaSwapTable(s);
     return { call: (method, args) => table[method]!(args), load: runId => s.load(runId), observe: runId => s.observe(runId) };
   },
@@ -577,13 +582,13 @@ const solanaTransferFlow = (name: 'solana-transfer' | 'solana-devnet-transfer', 
     transport: (mode, env) => ({ rpc: createSolanaRpc(mode === 'harness' ? `http://127.0.0.1:8552/${profile.realFunds ? 'transfer-rpc' : 'transfer-devnet-rpc'}`
       : (profile.realFunds ? solanaRpcOverride(env.GRYLOO_SOLANA_RPC_URL, 'SOLANA_TRANSFER_RPC_CONFIGURATION_INVALID')
         : solanaRpcOverride(env.GRYLOO_SOLANA_DEVNET_RPC_URL, 'SOLANA_TRANSFER_RPC_CONFIGURATION_INVALID')) ?? profile.rpc, mode === 'harness') }),
-    create(storage, { rpc, mode, env }) {
+    create(storage, { rpc, mode, env, workflowStep }) {
       // ADR-0010 §4: Kora only on mainnet-beta (Devnet stays native); the harness only with its loopback double.
       const s = createSolanaTransferService({ storage, rpc, profile, provenance: mode === 'harness' ? 'MOCKED' : profile.provenance,
         executionEnabled: profile.realFunds ? mode === 'harness' || env.GRYLOO_SOLANA_TRANSFER_OWNER_EXECUTION === 'MAINNET_OWNER_APPROVED'
           : env.GRYLOO_SOLANA_DEVNET_EXECUTION !== 'DISABLED', kora: profile.realFunds ? koraGasForFlow(env, mode === 'harness') : null,
         // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the platform fee inside the transfer (mainnet-beta only; the trusted server configuration).
-        feePlan: profile.realFunds ? lazyIntegratedFeePlanner(env) : null });
+        feePlan: profile.realFunds && workflowStep ? lazyIntegratedFeePlanner(env, workflowStep) : null });
       const table: Record<string, (args: Args) => Promise<unknown>> = {
         info: async () => ({ executionEnabled: s.executionEnabled }),
         simulate: ([w, o]) => s.simulate(w, o as string),

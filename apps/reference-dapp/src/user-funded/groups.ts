@@ -213,6 +213,9 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
   const group = collect ? withPlatformFeeCalls(built.value, collect.legs, collect.treasury, collect.policyId) : built.value, calls = evmCallsOf(group);
   if (collect && calls.length > MAX_BATCH_CALLS)
     return prepareWalletBatch(deps, requirement, g, guaranteed, { ...options, fee: { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_TRANSACTION_TOO_LARGE' } });
+  // The treasury is also a recipient of this batch: its legs could not be told apart from the fee's at reconciliation. Not charged.
+  if (collect && group.calls.some(c => (c.kind === 'ERC20_TRANSFER' || c.kind === 'NATIVE_TRANSFER') && c.to.toLowerCase() === collect.treasury.toLowerCase()))
+    return prepareWalletBatch(deps, requirement, g, guaranteed, { ...options, fee: { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_TREASURY_IS_PARTY' } });
   const stepOfCall = (index: number | null) => index === null ? null : group.steps.find(s => s.calls.includes(index))?.stepIndex ?? null;
   // P0 workflow execution: the WHOLE batch is simulated in order from the owner's account before anything is offered (every call succeeds, each
   // swap meets its signed minimum and the owner receives exactly what its pool sent, an Aave borrow leaves a health factor of at least 2.0),
@@ -223,6 +226,8 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
     simulation = simulated.value;
     gas = simulated.value.gasUsed.reduce((sum, g) => sum + BigInt(g), 0n) + 30_000n;
   } else if (simulated.code !== 'USER_FUNDED_SIMULATION_UNAVAILABLE') return no(simulated.code, stepOfCall(simulated.callIndex) ?? group.steps[0]?.stepIndex ?? null);
+  // Without a whole-batch simulation nothing proves the owner's balance covers every step AND the fee: the batch is offered without the leg.
+  else if (collect) return prepareWalletBatch(deps, requirement, g, guaranteed, { ...options, fee: { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_SIMULATION_UNAVAILABLE' } });
   else {
     // Without a whole-batch simulation on this RPC, two kinds of batch are never offered blind; each is refused with a closed code (the steps
     // then run through their own flows):

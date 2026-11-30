@@ -232,7 +232,13 @@ export function createBackend(options: BackendOptions) {
     if (!value) {
       // A composed flow receives exactly the storage of the flows it declares, in the same tenant (never another tenant or flow).
       const related = Object.fromEntries((FLOWS[flow].uses ?? []).map(name => [name, storage(name, tenantId)]));
-      value = FLOWS[flow].create(storage(flow, tenantId), depsFor(flow, observer), related);
+      // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a step the owner runs through this flow for an open workflow run of this tenant is never charged on
+      // its own (its workflow decides); a failed read answers "a step" (never charged).
+      const workflowStep = async (workflowHash: string) => (await options.db.query(`SELECT 1 FROM workflow_run_steps s JOIN workflow_runs w
+          ON w.tenant_id = s.tenant_id AND w.run_id = s.run_id
+        WHERE s.tenant_id = $1 AND s.flow = $2 AND s.workflow_hash = $3 AND s.state IN ('READY', 'AWAITING_OWNER', 'UNCERTAIN') AND w.state IN ('RUNNING', 'ATTENTION')
+        LIMIT 1`, [tenantId, flow, workflowHash])).rowCount !== 0;
+      value = FLOWS[flow].create(storage(flow, tenantId), { ...depsFor(flow, observer), workflowStep }, related);
       services.set(key, value);
     }
     return value;
