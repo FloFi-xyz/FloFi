@@ -62,7 +62,11 @@ async function singleRun(record: unknown, seed: { flow?: string; status?: string
 }
 const reviewed = (strategy: unknown) => ({ review: { workflow: compose(strategy).steps[0]!.workflow, account: OWNER }, verdict: 'RECONCILED' });
 const LEG = { policyId: PLATFORM_FEE_POLICY_ID, treasury: TREASURY_EVM.toLowerCase(), amount: '800000' };
-/** A record whose reviewed transaction carried the fee leg; `proven`: its reconciliation proved it (the EVM swap shape: `outcome.platformFee`). */
+/**
+ * A record whose reviewed transaction carried the fee leg; `proven`: its reconciliation proved it — the Solana record shape (`review.platformFee`,
+ * `observations[-1].platformFee`). The EVM swap shape (`quote.platformFee`, `outcome.platformFee`) is read from a real durable record in
+ * `server/evm-swap-platform-fee.test.ts`.
+ */
 const withLeg = (strategy: unknown, proof: { amount?: string; proven?: boolean } = {}) => {
   const base = reviewed(strategy), leg = { ...LEG, ...proof.amount ? { amount: proof.amount } : {} };
   return { ...base, review: { ...base.review, platformFee: leg }, observations: [],

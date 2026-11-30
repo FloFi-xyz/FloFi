@@ -16,11 +16,11 @@
 import type { Composition, WorkflowComposition } from '../engine/strategy-engine';
 import type { WorkflowRequirement } from '../delegation/steps.ts';
 import type { PlatformFeeLeg } from '../user-funded/evm-calls.ts';
-import { workflowFeeBasis } from './principal';
+import { workflowFeeBasis, type FeeLine } from './principal';
 import { collectionBlocker, type Env } from './activation';
 import { PLATFORM_FEE_POLICY_ID, PLATFORM_FEE_TREATMENT, platformFeeAmounts } from './policy';
 import { nodeFeeAction, semanticWorkflowFeeBasis } from './semantic-basis';
-import { INTEGRATED_FEE_NETWORKS, type IntegratedFeePlan } from './integrated-leg.ts';
+import { INTEGRATED_FEE_NETWORKS, sameTreasury, type IntegratedFeePlan } from './integrated-leg.ts';
 
 export { INTEGRATED_FEE_NETWORKS, SOLANA_MAINNET_CHAIN, collectedFeeOf, legStillAuthorized, reviewedFeeLeg, sameTreasury, type CollectedFee, type IntegratedFeePlan,
   type ReviewedFeeLeg } from './integrated-leg.ts';
@@ -60,15 +60,25 @@ export const integratedFeePlanner = (env: Env, supported = true) => async (workf
  */
 export type LazyFeePlanner = (workflow: Composition['workflow'] | null) => Promise<IntegratedFeePlan>;
 
+/** The authorization a run recorded at creation (0038), as the group planner needs it: absent means the run was never authorized to be charged. */
+export type GroupFeeAuthorization = { readonly policyId: string; readonly status: string; readonly lines: readonly FeeLine[] };
+
 /**
- * The fee decision for ONE user-funded execution group (an EIP-5792 wallet batch or the owner's own user operation): COLLECT only when the group IS
- * the whole workflow (every step, one EVM chain, one atomic transaction: a failed workflow can never have paid), every fee line is of that chain,
- * and the network is a collectable mainnet. Each asset's fee line is ONE leg: deducted from the first step that introduces that asset under a gross
- * budget (swap, bridge, supply; an unbound exact input above the fee), else added on top (transfers, Batch Payment legs). The legs equal the
- * workflow's canonical per-asset lines exactly, so what is collected is exactly what the ledger owes. Pure (the caller proves the account kind).
+ * The fee decision for ONE user-funded execution group (an EIP-5792 wallet batch or the owner's own user operation): COLLECT only when
+ *   - the group IS the whole workflow (every step, one EVM chain, one atomic transaction: a failed workflow can never have paid), with no bridge
+ *     (its delivery can still be refunded after the source batch landed);
+ *   - the run was AUTHORIZED to be charged under this policy at its creation (0038), with exactly these lines (`authorization`; a Review preview
+ *     passes `'PREVIEW'`: the run records its authorization when it is created, while collection is active);
+ *   - every line's treatment resolves unambiguously: the whole principal of that asset is ONE gross-budget step's own input (swap, supply), no
+ *     fixed or exact consumer spending its output, so the fee is DEDUCTED from it; or every step introducing that asset is an exact-value step
+ *     (transfer, Batch Payment leg), so the fee is added ON TOP. Anything else (both treatments on one asset, a partly derived input) is not
+ *     collected and says why: never a budget silently paying another step's fee.
+ * The legs equal the workflow's canonical per-asset lines exactly, so what is collected is exactly what the ledger owes. Pure (the caller proves
+ * the account kind).
  */
 export function groupFeePlan(env: Env, input: { readonly composition: WorkflowComposition; readonly requirement: WorkflowRequirement;
-  readonly group: { readonly chain: string; readonly stepFrom: number; readonly stepTo: number } }, now?: number):
+  readonly group: { readonly chain: string; readonly stepFrom: number; readonly stepTo: number }; readonly authorization?: GroupFeeAuthorization | 'PREVIEW' | null },
+  now?: number):
   { readonly kind: 'COLLECT'; readonly policyId: string; readonly treasury: string; readonly legs: readonly PlatformFeeLeg[] } | { readonly kind: 'NOT_COLLECTED'; readonly code: string } | null {
   if (collectionBlocker(env, now) !== null) return null;
   const basis = workflowFeeBasis(input.composition);
@@ -77,15 +87,41 @@ export function groupFeePlan(env: Env, input: { readonly composition: WorkflowCo
   if (group.stepFrom !== 0 || group.stepTo !== composition.steps.length - 1) return { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_NOT_ONE_TRANSACTION' };
   if (INTEGRATED_FEE_NETWORKS[group.chain] !== 'eip155') return { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_NETWORK_NOT_COLLECTABLE' };
   if (basis.lines.some(line => line.chainId !== group.chain)) return { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_NOT_ONE_TRANSACTION' };
-  const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', used = new Set<number>();
-  const legs = basis.lines.map((line): PlatformFeeLeg => {
+  if (requirement.steps.some(s => s.action === 'bridge' || s.destinationChain !== null)) return { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_BRIDGE_NOT_INTEGRATED' };
+  const authorization = input.authorization ?? null;
+  if (authorization !== 'PREVIEW') {
+    const sameLines = authorization !== null && authorization.lines.length === basis.lines.length && basis.lines.every(line => authorization.lines.some(a =>
+      a.chainId === line.chainId && a.address.toLowerCase() === line.address.toLowerCase() && a.decimals === line.decimals && a.fee === line.fee));
+    if (!authorization || authorization.status !== 'FEEABLE' || authorization.policyId !== PLATFORM_FEE_POLICY_ID || !sameLines)
+      return { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_NOT_AUTHORIZED' };
+  }
+  const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+  const treatmentOf = new Map(basis.steps.map(s => [s.step, s.treatment]));
+  const legs: PlatformFeeLeg[] = [];
+  for (const line of basis.lines) {
     const fee = BigInt(line.fee), address = line.address.toLowerCase();
-    const step = requirement.steps.find(s => !used.has(s.index) && PLATFORM_FEE_TREATMENT[s.action] === 'DEDUCTED' && s.inputs.length === 1 &&
-      s.inputs[0]!.chain === line.chainId && s.inputs[0]!.address.toLowerCase() === address && s.inputs[0]!.decimals === line.decimals && s.inputs[0]!.amount > fee &&
-      !requirement.bindings.some(b => b.step === s.index));
-    if (step) used.add(step.index);
-    return { token: address === NATIVE ? null : address, decimals: line.decimals, amount: fee, deductFrom: step?.index ?? null };
-  });
+    const of = (s: WorkflowRequirement['steps'][number]) => s.inputs.some(i => i.chain === line.chainId && i.address.toLowerCase() === address && i.decimals === line.decimals);
+    const introducing = requirement.steps.filter(s => of(s) && treatmentOf.get(s.index) !== 'NOT_APPLICABLE' && treatmentOf.get(s.index) !== 'NO_WALLET_INPUT');
+    const own = introducing.filter(s => treatmentOf.get(s.index) === 'PRINCIPAL' && s.inputs.length === 1 && !requirement.bindings.some(b => b.step === s.index));
+    const ownTotal = own.reduce((sum, s) => sum + s.inputs[0]!.amount, 0n);
+    if (own.length !== introducing.length || ownTotal !== BigInt(line.principal)) return { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_TREATMENT_UNRESOLVED' };
+    const treatments = new Set(own.map(s => PLATFORM_FEE_TREATMENT[s.action]));
+    if (treatments.size === 1 && treatments.has('ON_TOP')) { legs.push({ token: address === NATIVE ? null : address, decimals: line.decimals, amount: fee, deductFrom: null }); continue; }
+    const target = own.length === 1 && treatments.has('DEDUCTED') ? own[0]! : null;
+    // A fixed or exact consumer of the deducted step's output would no longer be covered by its (net) minimum: never deducted under it.
+    const fixedConsumer = target !== null && requirement.bindings.some(b => b.amountFrom === target.index && (b.exact === true || b.consume === 'FIXED'));
+    if (!target || target.inputs[0]!.amount <= fee || fixedConsumer) return { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_TREATMENT_UNRESOLVED' };
+    legs.push({ token: address === NATIVE ? null : address, decimals: line.decimals, amount: fee, deductFrom: target.index });
+  }
   const treasury = env.FLOFI_PLATFORM_FEE_TREASURY_EVM!.trim();
   return { kind: 'COLLECT', policyId: PLATFORM_FEE_POLICY_ID, treasury, legs };
+}
+
+/**
+ * A group's frozen fee leg is still what FloFi would collect NOW (the kill switch and every activation condition, the policy identity and the
+ * configured EVM treasury). Checked before the server accepts the owner's signature for a prepared operation and again before it relays one: a
+ * leg reviewed before the switch went off or the treasury changed is never sent (the owner prepares again; the new preparation decides afresh).
+ */
+export function groupFeeStillCollectable(env: Env, fee: { readonly policyId: string; readonly treasury: string }, now?: number): boolean {
+  return collectionBlocker(env, now) === null && fee.policyId === PLATFORM_FEE_POLICY_ID && sameTreasury(env.FLOFI_PLATFORM_FEE_TREASURY_EVM!.trim(), fee.treasury);
 }

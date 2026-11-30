@@ -13,7 +13,8 @@ import type { BundlerClient } from './bundler.ts';
 import { authorizeGroup, checkUserOperation, opOf, prepareGroup, reconcileEvmGroup, type Prepared, type SerialOp, type UserFundedDeps } from './groups.ts';
 import { TRANSFER_TOPIC } from './evm-reconcile.ts';
 import { deductPlatformFee, type EvmGroupCalls } from './evm-calls.ts';
-import { groupFeePlan } from '../platform-fee/integrated';
+import { groupFeePlan, groupFeeStillCollectable } from '../platform-fee/integrated';
+import { workflowFeeBasis } from '../platform-fee/principal';
 
 const BASE = 'eip155:8453';
 const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
@@ -66,7 +67,9 @@ const NOW = new Date('2026-12-01T10:00:00Z');
 const ENV = { FLOFI_PLATFORM_FEE_ACCOUNTING_FROM: '2026-11-30T00:00:00Z', FLOFI_PLATFORM_FEE_COLLECTION: 'on', FLOFI_PLATFORM_FEE_POLICY_APPROVAL: 'flofi-finance/2026-11',
   FLOFI_PLATFORM_FEE_TREASURY_EVM: TREASURY, FLOFI_PLATFORM_FEE_TREASURY_SOLANA: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU' };
 const feeDeps = (deps: UserFundedDeps, env: Record<string, string | undefined> = ENV): UserFundedDeps =>
-  ({ ...deps, platformFee: async input => groupFeePlan(env, input, NOW.getTime()) });
+  ({ ...deps, platformFee: async input => groupFeePlan(env, { ...input, authorization: input.group.feeAuthorization !== undefined ? input.group.feeAuthorization : 'PREVIEW' },
+    NOW.getTime()) });
+const V3 = 'flofi-platform-fee/v3-80bps-integrated';
 
 describe('the platform fee inside one whole-workflow EVM batch (the owner\'s upgraded account)', () => {
   it('two USDC transfers: the fee is ONE on-top leg to the treasury after both steps, reconciled as exactly that transfer and proven collected', async () => {
@@ -114,9 +117,28 @@ describe('the platform fee inside one whole-workflow EVM batch (the owner\'s upg
   it('only a group that IS the whole workflow, on a collectable mainnet, with collection active, carries the fee; anything else says why', async () => {
     const { composition, requirement } = compose(TWO_TRANSFERS);
     const whole = { chain: BASE, stepFrom: 0, stepTo: 1 };
-    expect(groupFeePlan(ENV, { composition, requirement, group: whole }, NOW.getTime())).toMatchObject({ kind: 'COLLECT', treasury: TREASURY });
-    expect(groupFeePlan(ENV, { composition, requirement, group: { ...whole, stepTo: 0 } }, NOW.getTime())).toEqual({ kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_NOT_ONE_TRANSACTION' });
-    expect(groupFeePlan({ ...ENV, FLOFI_PLATFORM_FEE_COLLECTION: 'off' }, { composition, requirement, group: whole }, NOW.getTime())).toBeNull();
+    const authorization = { policyId: V3, status: 'FEEABLE', lines: workflowFeeBasis(composition).lines };
+    expect(groupFeePlan(ENV, { composition, requirement, group: whole, authorization }, NOW.getTime())).toMatchObject({ kind: 'COLLECT', treasury: TREASURY });
+    expect(groupFeePlan(ENV, { composition, requirement, group: whole, authorization: 'PREVIEW' }, NOW.getTime())).toMatchObject({ kind: 'COLLECT' });
+    expect(groupFeePlan(ENV, { composition, requirement, group: { ...whole, stepTo: 0 }, authorization }, NOW.getTime())).toEqual({ kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_NOT_ONE_TRANSACTION' });
+    expect(groupFeePlan({ ...ENV, FLOFI_PLATFORM_FEE_COLLECTION: 'off' }, { composition, requirement, group: whole, authorization }, NOW.getTime())).toBeNull();
+    // A run never authorized to be charged at its creation (collection was off then), under another policy, or for other lines: never charged.
+    const unauthorized = { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_NOT_AUTHORIZED' };
+    expect(groupFeePlan(ENV, { composition, requirement, group: whole, authorization: null }, NOW.getTime())).toEqual(unauthorized);
+    expect(groupFeePlan(ENV, { composition, requirement, group: whole }, NOW.getTime())).toEqual(unauthorized);
+    expect(groupFeePlan(ENV, { composition, requirement, group: whole, authorization: { ...authorization, policyId: 'flofi-platform-fee/v2-80bps' } }, NOW.getTime())).toEqual(unauthorized);
+    expect(groupFeePlan(ENV, { composition, requirement, group: whole, authorization: { ...authorization, lines: authorization.lines.map(l => ({ ...l, fee: '1' })) } },
+      NOW.getTime())).toEqual(unauthorized);
+    // A bridge's delivery can still be refunded after the source batch landed: never charged in a batch.
+    const bridged = compose({ version: 2, steps: [{ action: 'bridge', sourceNetwork: 'base', destinationNetwork: 'arbitrum-one', asset: 'USDC', amount: '10' }] });
+    expect(groupFeePlan(ENV, { ...bridged, group: { chain: BASE, stepFrom: 0, stepTo: 0 }, authorization: 'PREVIEW' }, NOW.getTime()))
+      .toEqual({ kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_BRIDGE_NOT_INTEGRATED' });
+    // The frozen leg is accepted and relayed only while FloFi would still collect exactly it.
+    const frozen = { policyId: V3, treasury };
+    expect(groupFeeStillCollectable(ENV, frozen, NOW.getTime())).toBe(true);
+    expect(groupFeeStillCollectable({ ...ENV, FLOFI_PLATFORM_FEE_COLLECTION: 'off' }, frozen, NOW.getTime())).toBe(false);
+    expect(groupFeeStillCollectable({ ...ENV, FLOFI_PLATFORM_FEE_TREASURY_EVM: '0x8617E340B3D01FA5F11F306F4090FD50E238070D' }, frozen, NOW.getTime())).toBe(false);
+    expect(groupFeeStillCollectable(ENV, { ...frozen, policyId: 'flofi-platform-fee/v2-80bps' }, NOW.getTime())).toBe(false);
     // A plain EOA's wallet batch would install a delegation in the same confirmation: not collected (never an extra delegation for a fee).
     const owner = await evmWallet(), address = owner.address.toLowerCase();
     const deps = feeDeps({ chains: [BASE], evm: () => chain(address, 10n ** 18n, new Map(), false), bundler: () => null, solana: null, jupiter: null, now: () => NOW });
@@ -128,18 +150,27 @@ describe('the platform fee inside one whole-workflow EVM batch (the owner\'s upg
     } else expect(batch.code).not.toMatch(/PLATFORM_FEE/);
   });
 
-  it('a gross-budget step pays the fee out of its own input; a step bound to an earlier output never does; nothing at or below the fee is reduced', () => {
-    const { requirement } = compose({ version: 2, steps: [{ action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'WETH', amount: '100' },
-      { action: 'transfer', network: 'base', asset: 'USDC', amount: '5', recipient: '0x' + '2'.repeat(40) }] });
+  it('a gross-budget step pays the fee out of its own input; a transfer adds it on top; one asset under both treatments is not charged', () => {
+    const swap100 = { action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'WETH', amount: '100' };
+    const { composition, requirement } = compose({ version: 2, steps: [swap100, { action: 'swap', network: 'base', inputAsset: 'WETH', outputAsset: 'USDC', amount: '0.001' }] });
     const swap = requirement.steps[0]!;
-    const deducted = deductPlatformFee(requirement, [{ token: USDC, decimals: 6, amount: 840_000n, deductFrom: 0 }]);
-    expect(deducted.steps[0]!.inputs[0]!.amount).toBe(swap.inputs[0]!.amount - 840_000n);
+    const deducted = deductPlatformFee(requirement, [{ token: USDC, decimals: 6, amount: 800_000n, deductFrom: 0 }]);
+    expect(deducted.steps[0]!.inputs[0]!.amount).toBe(swap.inputs[0]!.amount - 800_000n);
     expect(deducted.steps[1]).toEqual(requirement.steps[1]);
     expect(() => deductPlatformFee(requirement, [{ token: USDC, decimals: 6, amount: swap.inputs[0]!.amount, deductFrom: 0 }])).toThrow('PLATFORM_FEE_DEDUCTION_INVALID');
-    const { composition } = compose({ version: 2, steps: [{ action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'WETH', amount: '100' },
-      { action: 'transfer', network: 'base', asset: 'USDC', amount: '5', recipient: '0x' + '2'.repeat(40) }] });
-    const plan = groupFeePlan(ENV, { composition, requirement, group: { chain: BASE, stepFrom: 0, stepTo: 1 } }, NOW.getTime());
-    // 105 USDC of principal → 0.84 USDC, deducted from the swap's 100 USDC budget (the transfer's recipient still receives exactly 5 USDC).
-    expect(plan).toMatchObject({ kind: 'COLLECT', legs: [{ token: USDC, amount: 840_000n, deductFrom: 0 }] });
+    // 100 USDC budget → 0.80 USDC deducted from the swap; the second swap's own WETH is its own line, deducted from it.
+    const plan = groupFeePlan(ENV, { composition, requirement, group: { chain: BASE, stepFrom: 0, stepTo: 1 }, authorization: 'PREVIEW' }, NOW.getTime());
+    expect(plan).toMatchObject({ kind: 'COLLECT', legs: expect.arrayContaining([{ token: USDC, decimals: 6, amount: 800_000n, deductFrom: 0 }]) });
+    // Two transfers: one on-top leg (TWO_TRANSFERS above). A swap budget and a transfer of the same asset: the budget would pay the transfer's fee,
+    // so neither is guessed — not charged, with the reason.
+    const mixed = compose({ version: 2, steps: [swap100, { action: 'transfer', network: 'base', asset: 'USDC', amount: '5', recipient: '0x' + '2'.repeat(40) }] });
+    expect(groupFeePlan(ENV, { ...mixed, group: { chain: BASE, stepFrom: 0, stepTo: 1 }, authorization: 'PREVIEW' }, NOW.getTime()))
+      .toEqual({ kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_TREATMENT_UNRESOLVED' });
+    // A swap whose output a later step consumes (bound): the fee comes out of the swap's own budget, never out of the bound consumer.
+    const chained = compose({ version: 2, steps: [swap100, { action: 'swap', network: 'base', inputAsset: 'WETH', outputAsset: 'USDC', amount: '1' }],
+      bindings: [{ step: 1, amountFrom: 0 }] });
+    expect(chained.requirement.bindings).toHaveLength(1);
+    expect(groupFeePlan(ENV, { ...chained, group: { chain: BASE, stepFrom: 0, stepTo: 1 }, authorization: 'PREVIEW' }, NOW.getTime()))
+      .toMatchObject({ kind: 'COLLECT', legs: [{ token: USDC, amount: 800_000n, deductFrom: 0 }] });
   });
 });

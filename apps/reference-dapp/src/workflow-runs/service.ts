@@ -41,7 +41,7 @@ import { evmStepBuildable, MAX_BATCH_SLIPPAGE_BPS, type AssetAmountFact, type Ev
 import { plannedSteps, type PlannedStep } from '../user-funded/planned.ts';
 import { authorizeGroup, earlierSolanaBatchRequestOutcome, EVM_PREPARED_TTL_MS, hasEarlierSolanaBatchRequest, isKoraGroup, isSolanaBatchPrepared, koraGroupNativeCovers,
   prepareGroup, sameSolanaBatchAnswer, settleExpiredSolanaBatch, solanaBatchView, solanaPreparedTtlMs, supersede, walletBatchId, type OwnerAnswer, type Prepared,
-  type SolanaBatchGroupView } from '../user-funded/groups.ts';
+  type SolanaBatchGroupView, preparedPlatformFee } from '../user-funded/groups.ts';
 import { boundStrategy, consumption } from '../engine/workflow-bindings';
 import { circleFactsOf, circleUpgradeState, consentCircleUpgrade, finalizeCircleAuthorization, finalizeCirclePermit, nativeNowCovers, plannedStrategyOf } from '../user-funded/circle-gas.ts';
 import { CIRCLE_FEE_DECLINED, circleAnswered, circleAskPending, expireTokenGasPreparation as expireTokenGas, ownerStepsUnloaded, plannedCodeAfterCircle,
@@ -799,8 +799,10 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
   }
   // ADR-0010: the group's fee may be paid in the owner's USDC through Circle when native gas falls short — only for a group no wallet batch was
   // ever handed out for (that batch could still execute: the group keeps it), and only when due (never an operation signed upfront).
+  // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the group is charged only under the authorization the run recorded at its creation (0038).
+  const feeAuthorization = await deps.store.feeAuthorization(run.runId).catch(() => null);
   const r = await prepareGroup(userFunded, composition, req.value, { runId: run.runId, groupIndex, strategy: g.strategy, chain: g.chain, feePayer: g.feePayer,
-    stepFrom: g.stepFrom, stepTo: g.stepTo, tokenGas: due && !rewrite && superseded.length === 0, ...wallet ? { wallet } : {} },
+    stepFrom: g.stepFrom, stepTo: g.stepTo, tokenGas: due && !rewrite && superseded.length === 0, ...wallet ? { wallet } : {}, feeAuthorization },
     { guaranteed, delayed: g.awaitsDelivery !== null && !due });
   // An owner-step group is never blocked by a Circle refusal: its owner steps run exactly as before (CIRCLE_NOT_NEEDED: ETH pays).
   if (!r.ok) return blockable && !ownerCircle && PERMANENT_DUE_REFUSALS.has(r.code.split(':')[0]!) ? blockDueGroup(deps, run, g, r.code) : refuse(r.code);
@@ -1003,6 +1005,14 @@ export async function authorizeUserFundedGroup(deps: WorkflowRunDeps, run: RunRe
   if (g.strategy === 'EVM_USER_OPERATION') {
     const deliveryRefusal = preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId));
     if (deliveryRefusal) return refuse(deliveryRefusal);
+  }
+  // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a signature for a frozen platform fee leg is accepted only while FloFi would still collect exactly it
+  // (kill switch, policy, treasury). Otherwise the preparation expires (the next one decides afresh) and nothing signed is kept. A wallet batch's
+  // answer arrives after the wallet sent it: it is reconciled as always (the chain decides).
+  const frozenFee = preparedPlatformFee(g.prepared);
+  if (frozenFee && g.strategy !== 'EVM_WALLET_BATCH' && !await (deps.userFunded?.platformFeeStillCollectable?.(frozenFee) ?? false)) {
+    await deps.store.groupTransition(run.runId, groupIndex, ['PREPARED'], 'EXPIRED', { code: 'PLATFORM_FEE_CHANGED_PREPARE_AGAIN' }, 'GROUP_STATE', g.version);
+    return refuse('PLATFORM_FEE_CHANGED_PREPARE_AGAIN');
   }
   const verified = authorizeGroup(g.prepared as Prepared, answer, g.feePayer, deps.now());
   if (!verified.ok) return refuse(verified.code);

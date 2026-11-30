@@ -6,7 +6,8 @@
  * expired simulation carries no figure. Web chat only (it reads the runtime projections); the answers are in `assistant-answers.ts`. Pure.
  *
  *   assistantSimulation(view, canonical)   the facts, bound to the workflow revision they were simulated for
- *   platformFeeFacts(workflow, context)    FloFi's 0.80% fee basis of the authored workflow (never charged at this time)
+ *   platformFeeFacts(workflow, context)    FloFi's 0.80% fee basis of the authored workflow (charged only when the current Review's own transaction
+ *                                         carries it: `charged`, BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001)
  */
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
@@ -108,5 +109,5 @@ export function assistantSimulation(view: LifecycleView, canonical: { readonly w
   const costs = review.fees.filter(line => line.treatment !== 'COMPONENT' && line.treatment !== 'OBLIGATION').map(line => ({ label: line.label, value: line.value, treatment: line.treatment ?? null }));
   const obligation = review.fees.find(line => line.treatment === 'OBLIGATION')?.value ?? null;
   return { ...base, status: 'CURRENT', expiresAt: review.expiresAt ?? simulation.expiresAt, steps, costs, additional: review.totals.additional, ceilings: review.totals.ceilings,
-    missing: review.unknown, platformFee: { ...fee, recorded: obligation } };
+    missing: review.unknown, platformFee: { ...fee, recorded: obligation, ...review.flofiFee.charged ? { charged: true } : {} } };
 }

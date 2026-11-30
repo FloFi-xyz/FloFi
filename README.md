@@ -105,7 +105,7 @@ const approval = await flofi.approvals.create({ strategy });
 
 Simulation is a preview, not a guarantee of price or outcome. Open-source code and automated tests are not a security audit, and FloFi does not claim one. Read the [security model](docs/SECURITY_MODEL.md) and the [authority matrix](docs/AUTHORITY_MATRIX.md).
 
-The review itemizes estimated network and provider fees and shows the applicable FloFi platform fee. FloFi’s policy sets that fee at 0.80% of eligible funds you add to a successfully completed workflow. Collection is currently inactive and requires activation and explicit wallet authorization.
+The review itemizes estimated network and provider fees and shows the applicable FloFi platform fee. FloFi’s policy sets that fee at 0.80% of eligible funds you add to a successfully completed workflow. Where it is collected, it is part of the same transaction your wallet signs (no separate payment): deducted from a swap or deposit budget, or added on top of a transfer so recipients receive their exact amounts; anything that cannot carry it atomically is not charged. Collection is implemented but not active: it requires the operator's activation, and every charge is shown in the Review before you authorize.
 
 ## Repository architecture
 

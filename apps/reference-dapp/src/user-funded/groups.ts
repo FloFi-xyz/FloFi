@@ -48,6 +48,7 @@ import { assetKey, type WorkflowRequirement } from '../delegation/steps.ts';
 import type { WorkflowComposition } from '../engine/strategy-engine';
 import { AAVE_ACTIONS, type GroupStrategy, type OwnerAnswer } from '../workflow-runs/execution-groups.ts';
 import type { BundlerClient } from './bundler.ts';
+import type { FeeLine } from '../platform-fee/principal.ts';
 import { buildEvmGroupCalls, deductPlatformFee, DEPENDENT_CALL_GAS, evmCallsOf, L1_FEE_UPPER_BOUND_SELECTOR, OP_GAS_PRICE_ORACLE, OP_STACK_CHAIN_IDS, withPlatformFeeCalls,
   type AssetAmountFact, type EvmGroupCalls, type PlatformFeeLeg } from './evm-calls.ts';
 import { reconcileUserOperation, reconcileWalletBatch, type CircleReconciliation, type PlatformFeeProof, type ReconciledReceipt, type SponsoredOperations,
@@ -98,6 +99,11 @@ export type UserFundedDeps = {
    * only). Absent: no fee leg is ever composed (as before).
    */
   readonly platformFee?: GroupFeePlanner | null;
+  /**
+   * The same configuration, asked again for a group's FROZEN fee leg before the server accepts the owner's signature for it and before it relays
+   * it (kill switch, policy identity, treasury). Absent, or false: a prepared leg is never accepted or sent (the owner prepares again).
+   */
+  readonly platformFeeStillCollectable?: ((fee: { readonly policyId: string; readonly treasury: string }) => Promise<boolean>) | null;
   /** ADR-0010: Circle's USDC paymaster where the operator enabled it (`FLOFI_CIRCLE_USDC_GAS`) on a bundler chain; absent: native gas only. */
   readonly circle?: CircleDeps | null;
   /** ADR-0010 §4: Pimlico's Kora fee payer for Solana groups the owner's SOL cannot pay (the owner repays in USDC/USDT); absent: native only. */
@@ -117,13 +123,25 @@ export type GroupFeeDecision = { readonly kind: 'COLLECT'; readonly policyId: st
   | { readonly kind: 'NOT_COLLECTED'; readonly code: string };
 export type GroupFeePlanner = (input: { readonly composition: WorkflowComposition; readonly requirement: WorkflowRequirement; readonly group: GroupInput }) =>
   Promise<GroupFeeDecision | null>;
+/** A prepared group's frozen fee leg (what its calls pay the treasury), or null. */
+export const preparedPlatformFee = (prepared: Readonly<Record<string, unknown>> | null | undefined): { readonly policyId: string; readonly treasury: string } | null => {
+  const fee = (prepared as { platformFee?: { policyId?: unknown; treasury?: unknown } } | null | undefined)?.platformFee;
+  return fee && typeof fee.policyId === 'string' && typeof fee.treasury === 'string' ? { policyId: fee.policyId, treasury: fee.treasury } : null;
+};
+/** A fee leg that would push a wallet batch past EIP-5792's call limit is not collected (the batch runs without it), never an unpreparable batch. */
+const MAX_BATCH_CALLS = 16;
 /** The prepared group's record of the fee decision (in the artifact the owner reviews and signs). */
 const feeRecord = (fee: GroupFeeDecision | null) => fee?.kind === 'COLLECT'
   ? { platformFee: { policyId: fee.policyId, treasury: fee.treasury.toLowerCase(), legs: fee.legs.map(l => ({ token: l.token ? l.token.toLowerCase() : null,
     decimals: l.decimals, amount: l.amount.toString(), deductFrom: l.deductFrom })) } }
   : fee?.kind === 'NOT_COLLECTED' ? { platformFeeNotCollected: fee.code } : {};
 export type GroupInput = { readonly runId: string; readonly groupIndex: number; readonly strategy: GroupStrategy; readonly chain: string; readonly feePayer: string;
-  readonly stepFrom: number; readonly stepTo: number; readonly preview?: boolean; readonly tokenGas?: boolean; readonly wallet?: 'INJECTED' | 'FLOFI_WALLET' };
+  readonly stepFrom: number; readonly stepTo: number; readonly preview?: boolean; readonly tokenGas?: boolean; readonly wallet?: 'INJECTED' | 'FLOFI_WALLET';
+  /**
+   * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the run's platform fee authorization (0038, recorded at its creation), read by the caller. A group is
+   * charged only under it; a Review `preview` (no run yet) is planned as the run will be. Absent and not a preview: never charged.
+   */
+  readonly feeAuthorization?: { readonly policyId: string; readonly status: string; readonly lines: readonly FeeLine[] } | null };
 export type Prepared = Readonly<Record<string, unknown>> & { readonly kind: GroupStrategy };
 /**
  * P0 approved UX (board 07): the numbers behind USER_FUNDED_INSUFFICIENT_NATIVE_BALANCE, exactly as this module already read and computed them
@@ -183,14 +201,18 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
   const deadline = Math.floor((deps.now().getTime() + EVM_PREPARED_TTL_MS) / 1000);
   // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a fee leg only in a batch of an account that is ALREADY a smart account (code present): a plain EOA's
   // atomic batch would install a new delegation inside the same confirmation, which the platform fee never does (it is then not collected).
+  // Only the owner's own verified MetaMask EIP-7702 smart account (the same delegator a user operation requires): any other code — a foreign
+  // delegation, a contract wallet FloFi has not verified — is not charged.
   let fee = options.fee ?? null;
-  if (fee?.kind === 'COLLECT' && String(await t.rpc('eth_getCode', [g.feePayer.toLowerCase(), 'latest'])).toLowerCase() === '0x')
+  if (fee?.kind === 'COLLECT' && String(await t.rpc('eth_getCode', [g.feePayer.toLowerCase(), 'latest'])).toLowerCase() !== '0xef0100' + erc4337.DELEGATOR_IMPLEMENTATION.slice(2).toLowerCase())
     fee = { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_ACCOUNT_UPGRADE_NOT_ALLOWED' };
   const collect = fee?.kind === 'COLLECT' ? fee : null;
   const built = await buildEvmGroupCalls(collect ? deductPlatformFee(requirement, collect.legs) : requirement, g.stepFrom, g.stepTo, { chains: deps.chains, owner: g.feePayer,
     transport: deps.evm, guaranteed, deadline, ...deps.across ? { across: deps.across } : {}, nowMs: deps.now().getTime() });
   if (!built.ok) return no(built.code, built.stepIndex);
   const group = collect ? withPlatformFeeCalls(built.value, collect.legs, collect.treasury, collect.policyId) : built.value, calls = evmCallsOf(group);
+  if (collect && calls.length > MAX_BATCH_CALLS)
+    return prepareWalletBatch(deps, requirement, g, guaranteed, { ...options, fee: { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_TRANSACTION_TOO_LARGE' } });
   const stepOfCall = (index: number | null) => index === null ? null : group.steps.find(s => s.calls.includes(index))?.stepIndex ?? null;
   // P0 workflow execution: the WHOLE batch is simulated in order from the owner's account before anything is offered (every call succeeds, each
   // swap meets its signed minimum and the owner receives exactly what its pool sent, an Aave borrow leaves a health factor of at least 2.0),
@@ -256,12 +278,15 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
     // ADR-0010: native gas is short — the chain's token-paid alternative, when the operator enabled it and this group never handed a batch to the
     // owner's wallet (that batch could still execute: the group keeps it). ADR-0009's FloFi-paid offer, when one exists, keeps its own rule.
     if (offer || g.tokenGas === false) return short;
+    // A Circle-paid operation never carries the platform fee (its USDC permit cap and paymaster prefund do not account for it): the batch is
+    // prepared again without the leg, and says why.
+    if (collect) return prepareWalletBatch(deps, requirement, g, guaranteed, { ...options, fee: { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_GAS_MODE_UNSUPPORTED' } });
     const circle = await circleAttempt(deps, { runId: g.runId, groupIndex: g.groupIndex, chain: g.chain, strategy: options.plannedStrategy ?? g.strategy,
       ...g.wallet ? { wallet: g.wallet } : {}, group, calls, simulation, simulatedGas: gas, fees, l1FeeUpperBound, nativeRequired: maxCost + nativeSpend(group),
       nativeSpend: nativeSpend(group), now: deps.now(), deadline });
     if (!circle.considered) return short;
     const selection = selectGasMechanism({ chain: g.chain, nativeCovers: false, candidate: circle.candidate });
-    if (selection.mechanism === 'CIRCLE_USDC_PAYMASTER' && circle.prepared) return ok(circle.prepared as Prepared);
+    if (selection.mechanism === 'CIRCLE_USDC_PAYMASTER' && circle.prepared) return ok({ ...circle.prepared, ...feeRecord(fee) } as Prepared);
     return withUnavailable(short, selection.unavailable);
   }
   if (options.circleOnly) return no('CIRCLE_NOT_NEEDED');
@@ -345,7 +370,7 @@ async function prepareUserOperation(deps: UserFundedDeps, requirement: WorkflowR
     // wallet batch (deadline-bounded calls, simulated whole), never as an operation signed upfront.
     if (g.tokenGas === false || !deps.circle?.chains.includes(g.chain)) return short;
     const viaCircle = await prepareWalletBatch(deps, requirement, { ...g, strategy: 'EVM_WALLET_BATCH', preview: true }, guaranteed,
-      { circleOnly: true, plannedStrategy: g.strategy });
+      { circleOnly: true, plannedStrategy: g.strategy, ...fee ? { fee: fee.kind === 'COLLECT' ? { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_GAS_MODE_UNSUPPORTED' } : fee } : {} });
     if (viaCircle.ok) return viaCircle;
     const unavailable = viaCircle.evidence?.unavailable ?? (viaCircle.code === 'CIRCLE_NOT_NEEDED' ? []
       : [{ mechanism: 'CIRCLE_USDC_PAYMASTER' as const, code: viaCircle.code.split(':')[0]! }]);

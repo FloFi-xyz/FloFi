@@ -29,7 +29,7 @@ import { boundStrategy } from '../engine/workflow-bindings';
 import { assetKey } from '../delegation/steps.ts';
 import { advanceSolanaSubmission, checkUserOperation, earlierSolanaBatchRequestOutcome, isSolanaBatchPrepared, koraGroupProgress, koraGroupSubmission, reconcileEvmGroup,
   reconcileSolanaGroup, relayUserOperation, settleExpiredSolanaBatch, solanaBatchAuthorizationRefusal, solanaSendBudget, solanaSubmission, type Prepared, type Reconciled,
-  type SolanaBatchLeg, type SolanaBatchSettlement, type UserFundedDeps } from '../user-funded/groups.ts';
+  type SolanaBatchLeg, type SolanaBatchSettlement, type UserFundedDeps, preparedPlatformFee } from '../user-funded/groups.ts';
 import type { EvmGroupCalls } from '../user-funded/evm-calls.ts';
 import { bridgeOf, bridgeProgressOf, observeBridgeDelivery, type BridgeDelivery } from '../user-funded/bridge-delivery.ts';
 import type { BoundResolution, GroupRecord, RunRecord, RunStepRecord, StepOutcome, WorkflowRunStore } from './pg-store.ts';
@@ -209,6 +209,10 @@ async function authorizedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Grou
   // EVM_USER_OPERATION, due now (its previous group reconciled, which for a delayed group means the delivery reconciled). The due-time
   // simulation runs first (nothing is relayed if it refuses); then the submission is RECORDED, and only the one process whose write won
   // relays it — a status poll and the worker can never both send, and a lost relay is resent by reconciliation (same signed bytes).
+  // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a frozen platform fee leg is relayed only while FloFi would still collect exactly it (kill switch,
+  // policy, treasury); otherwise the group is BLOCKED with nothing sent.
+  const frozenFee = preparedPlatformFee(prepared);
+  if (frozenFee && !await (deps.userFunded.platformFeeStillCollectable?.(frozenFee) ?? false)) return block('PLATFORM_FEE_CHANGED_PREPARE_AGAIN');
   const r = await checkUserOperation(deps.userFunded, prepared, authorization, g.feePayer);
   if (!r.ok) {
     if (TRANSIENT.has(r.code)) return settled(run, SUBMIT_RETRY_MS, false, r.code);

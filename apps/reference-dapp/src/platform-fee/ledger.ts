@@ -45,8 +45,15 @@ type RunRow = { run_id: string; state: string; strategy: unknown; workflow_hash:
   steps: { state: string; outcome: { received?: { asset: string; amount: string }[]; evidence?: { environment?: string } | null } | null }[];
   /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the run's user-funded groups (their prepared fee leg and reconciled proof); absent on older reads. */
   groups?: { prepared: { platformFee?: unknown } | null; outcome: { platformFee?: unknown } | null }[] };
-/** Whether a run's fee was carried inside its execution: it ran as ONE user-funded group whose prepared batch carried the fee leg. */
-const carriedFee = (run: Pick<RunRow, 'groups'>): boolean => (run.groups ?? []).length === 1 && !!run.groups![0]!.prepared?.platformFee;
+/**
+ * Whether a run's fee was carried inside its execution: it ran as ONE user-funded group whose RECONCILED outcome proves the fee leg (the artifact
+ * that actually executed — a wallet batch may have executed an earlier preparation than the group's latest one, with or without a leg).
+ */
+const carriedFee = (run: Pick<RunRow, 'groups'>): boolean => {
+  const groups = run.groups ?? [];
+  const proof = groups.length === 1 ? (groups[0]!.outcome as { platformFee?: { verified?: unknown } } | null)?.platformFee : undefined;
+  return proof?.verified === true;
+};
 
 /** Ledger environment of a run: MOCKED when any step carries MOCKED evidence, else its approval's public network environment. */
 const environmentOf = (run: Pick<RunRow, 'network_environment' | 'steps'>): LedgerEntry['networkEnvironment'] | null =>

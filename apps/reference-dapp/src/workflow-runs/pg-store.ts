@@ -20,7 +20,7 @@ import type { ExecutionGroup, GroupStrategy, SigningTime } from './execution-gro
 import { plannedGroupCode } from './owner-step-circle.ts';
 import type { TokenFeePaid } from '../user-funded/gas-payer.ts';
 import { revenueOriginsActive, type ExecutionOrigin } from './execution-origins.ts';
-import { feeAuthorizationsActive, recordFeeAuthorization } from '../platform-fee/authorization.ts';
+import { feeAuthorizationsActive, loadFeeAuthorization, recordFeeAuthorization } from '../platform-fee/authorization.ts';
 import type { FeeBasis } from '../platform-fee/principal';
 
 export type WalletSet = Readonly<Partial<Record<WalletRef['namespace'], string>>>;
@@ -489,6 +489,14 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
     advanceLater: (runId: string, delayMs = 0) => enqueue(db, runId, delayMs),
     /** BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: whether this database accepts a run of ONE step (migration 0032; `singleStepRunsSupported`). */
     singleStepRuns: () => singleStepRunsSupported(db),
+    /**
+     * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the platform fee authorization this run recorded at creation (0038), or null (none, or the table
+     * absent). A user-funded group is charged only under it.
+     */
+    feeAuthorization: async (runId: string) => {
+      const found = await loadFeeAuthorization(db, tenantId, { workflowRunId: runId });
+      return found ? { policyId: found.policyId, status: found.status, lines: found.lines } : null;
+    },
     /** KAN-31: when the run, a step or a group last changed (its latest append-only event), for the advance handler's no-progress pacing. */
     async lastProgressAt(runId: string): Promise<Date | null> {
       const row = (await db.query('SELECT at FROM workflow_run_events WHERE tenant_id = $1 AND run_id = $2 ORDER BY event_id DESC LIMIT 1', [tenantId, runId])).rows[0];

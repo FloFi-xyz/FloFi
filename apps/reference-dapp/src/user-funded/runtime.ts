@@ -95,10 +95,17 @@ export function userFundedRuntime(env: Env, fetchImpl: typeof fetch = fetch, hos
   // policy modules load on first use (plain-Node runtimes install the backend's source resolution before any workflow code runs); a planner that
   // cannot load leaves the batch available WITHOUT a fee leg (and says so), never fails the workflow.
   const platformFee: UserFundedDeps['platformFee'] = async input => {
-    try { return (await import('../platform-fee/integrated.ts')).groupFeePlan(env, input); }
+    // Charged only under the run's own authorization (0038); a Review preview is planned as the run will be (it records one at creation).
+    const authorization = input.group.feeAuthorization !== undefined ? input.group.feeAuthorization : input.group.preview === true ? 'PREVIEW' as const : null;
+    try { return (await import('../platform-fee/integrated.ts')).groupFeePlan(env, { ...input, authorization }); }
     catch { return { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_PLANNER_UNAVAILABLE' }; }
   };
-  const deps: UserFundedDeps = { chains: facts.chains, evm: chain => evm.get(chain) ?? null, bundler: chain => bundlers.get(chain) ?? null, across, sponsorship, circle, platformFee,
+  // A frozen leg the planner cannot re-check is never accepted or sent (fail closed: the next preparation carries none).
+  const platformFeeStillCollectable: UserFundedDeps['platformFeeStillCollectable'] = async fee => {
+    try { return (await import('../platform-fee/integrated.ts')).groupFeeStillCollectable(env, fee); }
+    catch { return false; }
+  };
+  const deps: UserFundedDeps = { chains: facts.chains, evm: chain => evm.get(chain) ?? null, bundler: chain => bundlers.get(chain) ?? null, across, sponsorship, circle, platformFee, platformFeeStillCollectable,
     submissionRefusal: async (wallet, owner = wallet) => {
       const mode = betaAccessMode(env);
       if (mode === 'open') return null;

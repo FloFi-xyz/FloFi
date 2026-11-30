@@ -92,7 +92,7 @@ export const COPILOT_TOOL_DEFINITIONS: readonly Record<string, unknown>[] = Obje
       outputAsset: NULLABLE('Asset received, as written; null for the same asset.'), amount: SCHEMA_STRING('Decimal amount the user wrote ("." separator).', 40) }) },
   { type: 'function', name: 'get_workflow_context', strict: true, description: 'The user\'s current FloFi workflow (steps in order with FloFi\'s own summaries, revision), the pending ' +
     'proposal, the open request\'s validated, carried, corrected and missing fields, and the current revision\'s simulation as FloFi verified it (status; ' +
-    'while CURRENT its quote expiry, expected and minimum outputs, cost lines and FloFi\'s fee, which is not charged at this time). No addresses or identifiers.',
+    'while CURRENT its quote expiry, expected and minimum outputs, cost lines and FloFi\'s fee, charged only when that Review says so: then it is collected inside the same transaction). No addresses or identifiers.',
     parameters: object({}) },
   { type: 'function', name: 'get_wallet_context', strict: true, description: 'Whether an EVM and/or Solana wallet is connected and the EVM wallet\'s network. Never an address or balance.',
     parameters: object({}) },

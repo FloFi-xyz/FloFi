@@ -18,6 +18,7 @@ import { readRunRecord } from '../admin/analytics/indexer.ts';
 import { feeAuthorizationsActive, loadFeeAuthorization } from './authorization';
 import { collectedFeeOf } from './integrated-leg.ts';
 import { settledFee, type FeeLine } from './principal';
+import { PLATFORM_FEE_POLICY_ID } from './policy';
 import type { Collection } from './settlement';
 
 export type IntegratedSettlementReport = { readonly examined: number; readonly collected: number; readonly attention: number; readonly pending: number };
@@ -32,7 +33,7 @@ export async function settleIntegratedFees(db: Database, tenantId: string, limit
           UNION ALL SELECT x.run_id FROM execution_runs x JOIN chain c ON x.tenant_id = l.tenant_id AND x.recovery_of = c.run_id)
         SELECT r.namespace, r.log_name FROM chain c JOIN execution_runs r ON r.tenant_id = l.tenant_id AND r.run_id = c.run_id
         WHERE r.status IN ('RECONCILED', 'COMPLETED') AND r.has_evidence ORDER BY r.created_at DESC LIMIT 1) e ON true
-    WHERE l.tenant_id = $1 AND l.state = 'DUE' AND l.run_id IS NOT NULL ORDER BY l.updated_at LIMIT $2`, [tenantId, limit]);
+    WHERE l.tenant_id = $1 AND l.state = 'DUE' AND l.run_id IS NOT NULL AND l.policy_id = $3 ORDER BY l.updated_at LIMIT $2`, [tenantId, limit, PLATFORM_FEE_POLICY_ID]);
   let collected = 0, attention = 0, pending = 0;
   for (const row of rows) {
     if (!row.namespace || !row.log_name) { pending++; continue; }
@@ -41,7 +42,8 @@ export async function settleIntegratedFees(db: Database, tenantId: string, limit
     const proof = collectedFeeOf(record);
     if (!proof) { pending++; continue; }
     const authorized = await loadFeeAuthorization(db, tenantId, { runId: row.run_id });
-    const due = authorized ? settledFee({ status: authorized.status, lines: authorized.lines }, { status: 'FEEABLE', lines: row.lines }) : [];
+    const due = authorized && authorized.policyId === PLATFORM_FEE_POLICY_ID
+      ? settledFee({ status: authorized.status, lines: authorized.lines }, { status: 'FEEABLE', lines: row.lines }) : [];
     const line = row.lines[0]!;
     const exact = due.length === 1 && row.lines.length === 1 && due[0]!.fee === proof.amount && authorized!.lines.length === 1 && authorized!.lines[0]!.fee === proof.amount;
     const transaction = { chainId: line.chainId, address: line.address, decimals: line.decimals, amount: proof.amount, hash: proof.transaction, runId: row.run_id };
@@ -76,20 +78,23 @@ async function settleWorkflowRuns(db: Database, tenantId: string, limit: number)
   const { rows } = await db.query<RunRow>(`SELECT l.workflow_run_id AS run_id, l.version::text AS version, l.lines,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('prepared', g.prepared, 'outcome', g.outcome) ORDER BY g.group_index), '[]'::jsonb)
          FROM workflow_run_groups g WHERE g.tenant_id = l.tenant_id AND g.run_id = l.workflow_run_id) AS groups
-    FROM platform_fee_ledger l WHERE l.tenant_id = $1 AND l.state = 'DUE' AND l.workflow_run_id IS NOT NULL ORDER BY l.updated_at LIMIT $2`, [tenantId, limit]);
+    FROM platform_fee_ledger l WHERE l.tenant_id = $1 AND l.state = 'DUE' AND l.workflow_run_id IS NOT NULL AND l.policy_id = $3 ORDER BY l.updated_at LIMIT $2`,
+    [tenantId, limit, PLATFORM_FEE_POLICY_ID]);
   let collected = 0, attention = 0, pending = 0;
   for (const row of rows) {
-    const group = row.groups.length === 1 ? row.groups[0]! : null;
-    const reviewed = object(group?.prepared?.platformFee) ? group!.prepared!.platformFee : null, proof = object(group?.outcome?.platformFee) ? group!.outcome!.platformFee : null;
-    if (!reviewed || !proof || proof.verified !== true || typeof proof.transaction !== 'string' || !Array.isArray(proof.legs) || proof.treasury !== reviewed.treasury ||
-        proof.policyId !== reviewed.policyId) { pending++; continue; }
-    const legs = (proof.legs as unknown[]).filter(object).map(l => ({ token: typeof l.token === 'string' ? l.token : null, amount: String(l.amount) }));
+    // The proof of the artifact that actually executed (its reconciliation verified each leg to the treasury), never the latest preparation.
+    const group = row.groups.length === 1 ? row.groups[0]! : null, proof = object(group?.outcome?.platformFee) ? group!.outcome!.platformFee : null;
+    if (!proof || proof.verified !== true || typeof proof.transaction !== 'string' || !Array.isArray(proof.legs) || typeof proof.treasury !== 'string') { pending++; continue; }
+    const legs = (proof.legs as unknown[]).filter(object).map(l => ({ token: typeof l.token === 'string' ? l.token.toLowerCase() : null, amount: String(l.amount) }));
     const authorized = await loadFeeAuthorization(db, tenantId, { workflowRunId: row.run_id });
-    const due = authorized ? settledFee({ status: authorized.status, lines: authorized.lines }, { status: 'FEEABLE', lines: row.lines }) : [];
+    // What may be charged: the authorized fee, capped by the final basis (never more than either). Collected only when every leg is exactly it,
+    // under the authorization's own (current) policy.
+    const due = authorized && authorized.policyId === PLATFORM_FEE_POLICY_ID && proof.policyId === authorized.policyId
+      ? settledFee({ status: authorized.status, lines: authorized.lines }, { status: 'FEEABLE', lines: row.lines }) : [];
     const legOf = (line: FeeLine) => legs.find(l => (l.token ?? NATIVE) === line.address.toLowerCase());
-    const exact = due.length === row.lines.length && legs.length === row.lines.length && row.lines.every(line => {
-      const leg = legOf(line), cap = authorized!.lines.find(a => a.chainId === line.chainId && a.address === line.address && a.decimals === line.decimals);
-      return leg && leg.amount === line.fee && cap?.fee === line.fee;
+    const exact = due.length > 0 && legs.length === due.length && due.every(line => {
+      const leg = legOf(line), cap = authorized!.lines.find(a => a.chainId === line.chainId && a.address.toLowerCase() === line.address.toLowerCase() && a.decimals === line.decimals);
+      return leg !== undefined && leg.amount === line.fee && cap?.fee === line.fee;
     });
     const transactions = row.lines.flatMap(line => { const leg = legOf(line);
       return leg ? [{ chainId: line.chainId, address: line.address, decimals: line.decimals, amount: leg.amount, hash: proof.transaction as string, runId: row.run_id }] : []; });
