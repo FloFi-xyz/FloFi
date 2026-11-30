@@ -2469,6 +2469,26 @@
     "app.channels.lending": {
       "path": "apps/reference-dapp/src/channels/lending.test.ts",
       "stage": "unit"
+    },
+    "workflow-contracts.bitcoin-address": {
+      "path": "packages/workflow-contracts/test/bitcoin-address.test.ts",
+      "stage": "unit"
+    },
+    "reference-compiler.bitcoin-settlement": {
+      "path": "packages/reference-compiler/test/bitcoin-settlement.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.bitcoin-service": {
+      "path": "apps/reference-dapp/src/server/universal-router/bitcoin.service.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.buy-bitcoin": {
+      "path": "apps/reference-dapp/src/domain/buy-bitcoin.test.ts",
+      "stage": "unit"
+    },
+    "app.channels.core.conversation-bitcoin": {
+      "path": "apps/reference-dapp/src/channels/core/conversation-bitcoin.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -2723,7 +2743,12 @@
     "app.domain.solana-lending-commands",
     "app.domain.solana-lending-copilot",
     "app.channels.core.conversation-lending",
-    "app.channels.lending"
+    "app.channels.lending",
+    "workflow-contracts.bitcoin-address",
+    "reference-compiler.bitcoin-settlement",
+    "app.server.universal-router.bitcoin-service",
+    "app.domain.buy-bitcoin",
+    "app.channels.core.conversation-bitcoin"
   ],
   "modules": [
     {
@@ -5413,7 +5438,8 @@
         "apps/reference-dapp/src/domain/destination-wallet.ts",
         "apps/reference-dapp/src/domain/router-authoring.ts",
         "apps/reference-dapp/src/domain/universal-bridge-authoring.ts",
-        "apps/reference-dapp/src/domain/bridge-costs.ts"
+        "apps/reference-dapp/src/domain/bridge-costs.ts",
+        "apps/reference-dapp/src/domain/buy-bitcoin.ts"
       ],
       "suites": [
         "app.domain.bridge-requote",
@@ -5423,7 +5449,9 @@
         "reference-compiler.bridge",
         "reference-executor.bridge",
         "reference-reconciler.bridge",
-        "app.domain.bridge-costs"
+        "app.domain.bridge-costs",
+        "app.domain.buy-bitcoin",
+        "app.channels.core.conversation-bitcoin"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -6266,7 +6294,8 @@
         "apps/reference-dapp/src/i18n/pt-solana-lending-chat.ts",
         "apps/reference-dapp/src/i18n/pt-solana-lending-dashboard.ts",
         "apps/reference-dapp/src/i18n/pt-solana-lending-exec.ts",
-        "apps/reference-dapp/src/i18n/pt-solana-lending-surfaces.ts"
+        "apps/reference-dapp/src/i18n/pt-solana-lending-surfaces.ts",
+        "apps/reference-dapp/src/i18n/pt-buy-bitcoin.ts"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
@@ -6754,7 +6783,8 @@
         "scripts/verify_codex_agents.py",
         "tsconfig.base.json",
         "turbo.json",
-        "vitest.config.ts"
+        "vitest.config.ts",
+        "scripts/bitcoin-route-matrix.mjs"
       ],
       "suites": [
         "scripts.test_ci_agent_evolution",
@@ -7413,7 +7443,8 @@
         "packages/reference-compiler/src/simulation.ts",
         "packages/reference-compiler/src/solana-composition.ts",
         "packages/reference-compiler/src/universal-artifacts.ts",
-        "packages/reference-compiler/src/universal-relay.ts"
+        "packages/reference-compiler/src/universal-relay.ts",
+        "packages/reference-compiler/src/bitcoin-settlement.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -7424,7 +7455,8 @@
         "reference-executor.composition.fork",
         "reference-linter.composition",
         "reference-reconciler.evidence",
-        "workflow-contracts.revision-state"
+        "workflow-contracts.revision-state",
+        "reference-compiler.bitcoin-settlement"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -8289,7 +8321,15 @@
         "apps/reference-dapp/src/server/universal-router/types.ts",
         "apps/reference-dapp/src/server/universal-router/wrapped-native.ts",
         "apps/reference-dapp/src/server/universal-router/nonce-check.ts",
-        "apps/reference-dapp/src/server/testdata/universal/relay-native-fill-base-2026-11-18.json"
+        "apps/reference-dapp/src/server/testdata/universal/relay-native-fill-base-2026-11-18.json",
+        "apps/reference-dapp/src/server/universal-router/bitcoin-chain.ts",
+        "apps/reference-dapp/src/server/testdata/universal/relay-arb-eth-btc-p2wsh.json",
+        "apps/reference-dapp/src/server/testdata/universal/relay-base-btc-p2wpkh.json",
+        "apps/reference-dapp/src/server/testdata/universal/relay-base-eth-btc-p2sh.json",
+        "apps/reference-dapp/src/server/testdata/universal/relay-bitcoin-fill-2026-11-30.json",
+        "apps/reference-dapp/src/server/testdata/universal/relay-eth-usdc-btc-p2tr.json",
+        "apps/reference-dapp/src/server/testdata/universal/relay-rh-eth-btc-p2pkh.json",
+        "apps/reference-dapp/src/server/testdata/universal/relay-sol-usdc-btc.json"
       ],
       "suites": [
         "app.server.router-service",
@@ -8301,7 +8341,8 @@
         "app.server.bridge-build-estimate",
         "app.server.router-capability",
         "app.server.universal-router.incident-replay",
-        "app.platform.settlement-regression-matrix"
+        "app.platform.settlement-regression-matrix",
+        "app.server.universal-router.bitcoin-service"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -9484,7 +9525,8 @@
         "packages/workflow-contracts/src/router-pairs.ts",
         "packages/workflow-contracts/src/router.ts",
         "packages/workflow-contracts/src/universal-router-networks.ts",
-        "packages/workflow-contracts/src/universal-router.ts"
+        "packages/workflow-contracts/src/universal-router.ts",
+        "packages/workflow-contracts/src/bitcoin-address.ts"
       ],
       "suites": [
         "app.server.router-service",
@@ -9492,7 +9534,8 @@
         "reference-compiler.bridge",
         "reference-executor.bridge",
         "reference-reconciler.bridge",
-        "workflow-contracts.network-fee"
+        "workflow-contracts.network-fee",
+        "workflow-contracts.bitcoin-address"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
