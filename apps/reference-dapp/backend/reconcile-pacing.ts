@@ -30,14 +30,22 @@ export const TRANSIENT_RETRY_MS = 60_000;
  * not settling here: it keeps the backoff, so its observation budget lasts.
  */
 export const SETTLEMENT_WINDOW_MS = 60 * 60_000;
+/**
+ * BTC-NATIVE-001: a verified, order-bound Bitcoin delivery that only lacks depth (`UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS`, six confirmations
+ * of ~10-minute blocks) is observed every ~4 minutes whatever the window: fast enough to reconcile within minutes of the sixth block, slow
+ * enough that the observation budget (`MAX_DELIVERIES`) covers more than a day of confirmations and the public indexers are not polled hard.
+ */
+export const BITCOIN_CONFIRMATION_CADENCE_MS = 240_000;
 
 export function reconcileDelayMs(input: { readonly outcome: string | null | undefined; readonly phase?: string | null | undefined; readonly deliveries: number;
-  readonly createdAt: Date; readonly settlingSince?: string | null | undefined; readonly now: number; readonly random?: () => number }): number {
+  readonly createdAt: Date; readonly settlingSince?: string | null | undefined; readonly now: number; readonly random?: () => number;
+  /** The observation's reason code (BTC-NATIVE-001: the Bitcoin confirmation wait has its own cadence). */ readonly reason?: string | null | undefined }): number {
   const random = input.random ?? Math.random, backoff = backoffMs(input.deliveries, random);
   const confirmed = typeof input.settlingSince === 'string' ? Date.parse(input.settlingSince) : Number.NaN;
   const since = Math.max(input.createdAt.getTime(), Number.isFinite(confirmed) ? confirmed : Number.NEGATIVE_INFINITY);
   const inWindow = input.now - since < SETTLEMENT_WINDOW_MS;
   const jitter = (ms: number) => Math.round(ms * (0.8 + 0.4 * random()));
+  if (input.reason === 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS') return jitter(BITCOIN_CONFIRMATION_CADENCE_MS);
   if (inWindow && typeof input.outcome === 'string' && SETTLING_OUTCOMES.includes(input.outcome) && input.phase !== 'RECOVERY_REQUIRED')
     return Math.min(backoff, jitter(SETTLEMENT_CADENCE_MS));
   if (inWindow && input.outcome === 'TEMPORARY_FAILURE') return Math.min(backoff, jitter(TRANSIENT_RETRY_MS));
