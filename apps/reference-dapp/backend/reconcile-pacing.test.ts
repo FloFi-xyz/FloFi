@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { backoffMs } from '@defi-workflow-engine/cloud-runtime';
-import { reconcileDelayMs, SETTLEMENT_CADENCE_MS, SETTLEMENT_WINDOW_MS, SETTLING_OUTCOMES, TRANSIENT_RETRY_MS } from './reconcile-pacing.ts';
+import { BITCOIN_CONFIRMATION_CADENCE_MS, reconcileDelayMs, SETTLEMENT_CADENCE_MS, SETTLEMENT_WINDOW_MS, SETTLING_OUTCOMES, TRANSIENT_RETRY_MS } from './reconcile-pacing.ts';
 import { ADVANCE_RETRY_MS } from '../src/workflow-runs/state-machine.ts';
 
 const createdAt = new Date('2026-11-25T12:00:00Z'), mid = () => 0.5;
@@ -54,5 +54,14 @@ describe('reconcile pacing (execution reconciliation regression)', () => {
   });
   it('spends at most 300 of the 500-delivery observation budget inside the window', () => {
     expect(SETTLEMENT_WINDOW_MS / (SETTLEMENT_CADENCE_MS * 0.8)).toBeLessThanOrEqual(300);
+  });
+  it('BTC-NATIVE-001: a Bitcoin delivery awaiting its six confirmations is checked every ~4 minutes, in and past the window and at any delivery count', () => {
+    const base = { outcome: 'CONFIRMED', phase: 'IN_FLIGHT', createdAt, reason: 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS', random: mid };
+    for (const [now, deliveries] of [[at(60_000), 3], [at(2 * 3_600_000), 40], [at(30 * 3_600_000), 400]] as const)
+      expect(reconcileDelayMs({ ...base, now, deliveries })).toBe(BITCOIN_CONFIRMATION_CADENCE_MS);
+    // The budget lasts: at the shortest jittered cadence, 500 deliveries cover more than a day of confirmations.
+    expect(500 * BITCOIN_CONFIRMATION_CADENCE_MS * 0.8).toBeGreaterThan(24 * 3_600_000);
+    // Any other reason keeps the ordinary pacing.
+    expect(reconcileDelayMs({ ...base, reason: 'UNIVERSAL_DESTINATION_PENDING', now: at(60_000), deliveries: 3 })).toBeLessThanOrEqual(18_000);
   });
 });

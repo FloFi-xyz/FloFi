@@ -6,6 +6,7 @@ import { destinationWalletMessage, requotedMessage } from '../domain/simulation-
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { checkDestinationAddress, destinationEcosystemOf, destinationLabel } from '../domain/destination-wallet';
 import { localizedProvider, retryAccountWallets, useDestinationWallets } from '../state/destination-wallets';
+import { loadSavedRecipients, useSavedRecipients } from '../state/saved-recipients-store';
 import type { DestinationInventory } from '../domain/destination-wallet';
 import { useOptionalBuild009Wallet } from '../state/build009-wallet-store';
 import { ROUTER_PHASES, UNIVERSAL_NETWORKS, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, type RouteChange, type RouterPhase, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
@@ -101,6 +102,11 @@ const MESSAGES: Readonly<Record<string, string>> = {
   UNIVERSAL_TRANSACTION_PENDING: 'The transaction is pending on the source network.', UNIVERSAL_TRANSACTION_NOT_OBSERVED: 'No transaction is visible yet. Observe again; nothing will be resent.',
   UNIVERSAL_AWAITING_SOURCE_FINALITY: 'The deposit is waiting for finality on the source network.',
   UNIVERSAL_DESTINATION_PENDING: 'The deposit is confirmed. Waiting for the delivery on the destination network.',
+  // BTC-NATIVE-001
+  UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS: 'BTC was sent to the Bitcoin address. Waiting for Bitcoin network confirmations before completion.',
+  UNIVERSAL_BITCOIN_RECIPIENT_REQUIRED: 'Enter the Bitcoin address that receives the BTC. FloFi does not connect Bitcoin wallets.',
+  UNIVERSAL_RPC_BITCOIN_UNAVAILABLE: 'Bitcoin network data is temporarily unavailable. FloFi keeps observing; nothing is resent.',
+  UNIVERSAL_RPC_BITCOIN_INVALID: 'Bitcoin network data could not be verified. FloFi keeps observing; nothing is resent.',
   UNIVERSAL_DELIVERY_DELAYED: 'The delivery is taking longer than expected. FloFi keeps observing and will verify a late delivery or a refund.',
   UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED: 'The provider reported a failure. A refund is expected; FloFi will verify it on chain.',
   UNIVERSAL_REFUND_NOT_OBSERVED: 'Waiting for the refund to be visible on chain.', UNIVERSAL_AWAITING_FINALITY: 'The delivery is observed. Waiting for finality before success.',
@@ -125,6 +131,9 @@ function UniversalAssetPicker({ networkKey, value, onChange, label, inputLabel }
 }): ReactNode {
   const { t: tr } = useLocale();
   const network = UNIVERSAL_NETWORKS[networkKey];
+  // BTC-NATIVE-001: Bitcoin has one asset, native BTC (never a token standing in for it): shown, not chosen.
+  if (network.ecosystem === 'BITCOIN') return <div className="universal-asset-picker"><span>{label}</span>
+    <p className="universal-asset-native"><strong>{tr('Bitcoin (BTC)')}</strong> · {tr('native BTC on the Bitcoin network')}</p></div>;
   const featured = universalFeaturedAssets(networkKey);
   const selected = (() => { try { return resolveUniversalAsset(networkKey, value).symbol; } catch { return undefined; } })();
   return <div className="universal-asset-picker">
@@ -168,7 +177,10 @@ export function UniversalBridgeForm({ nodeId, onDone, options = false }: { nodeI
     const next = { ...value, ...patch };
     // A source token change never changes the independently selected destination token.
     // Clear a token that does not exist on a new network so the owner can select one explicitly.
+    // BTC-NATIVE-001: Bitcoin is a destination only; native BTC is its only asset.
+    if (!UNIVERSAL_NETWORKS[next.source].source) next.source = UNIVERSAL_BRIDGE_NETWORKS.find(n => UNIVERSAL_NETWORKS[n.key].source && n.key !== next.destination)!.key;
     if (next.source === next.destination) next.destination = UNIVERSAL_BRIDGE_NETWORKS.find(n => n.key !== next.source)!.key;
+    if (UNIVERSAL_NETWORKS[next.destination].ecosystem === 'BITCOIN') next.outputAsset = 'BTC';
     if (patch.source && !universalAssetResolves(next.source, next.inputAsset)) next.inputAsset = '';
     if (!universalAssetResolves(next.destination, next.outputAsset)) next.outputAsset = '';
     return next;
@@ -176,25 +188,36 @@ export function UniversalBridgeForm({ nodeId, onDone, options = false }: { nodeI
   const cross = UNIVERSAL_NETWORKS[input.source].ecosystem !== UNIVERSAL_NETWORKS[input.destination].ecosystem;
   const destinations = useDestinationWallets(useOptionalBuild009Wallet()), destinationListId = useId(), destinationInput = useRef<HTMLInputElement>(null);
   const destinationEcosystem = destinationEcosystemOf(input.destination);
-  const destinationResolution = destinationEcosystem === 'evm' ? destinations.evm : destinations.solana;
-  const sessionDestination = destinations.inventory.session.find(entry => entry.ecosystem === destinationEcosystem) ?? null;
+  // BTC-NATIVE-001: FloFi connects no Bitcoin wallet: a Bitcoin destination is always the address the owner writes or picks (nothing resolved or
+  // filled automatically). Bitcoin Address Book: the signed-in account's saved Bitcoin addresses are offered as suggestions of the field only.
+  const bitcoinDestination = UNIVERSAL_NETWORKS[input.destination].ecosystem === 'BITCOIN';
+  const savedRecipients = useSavedRecipients(), savedIdle = savedRecipients.status === 'IDLE';
+  useEffect(() => { if (bitcoinDestination) void loadSavedRecipients({ ifStale: true }); }, [bitcoinDestination, savedIdle]);
+  const savedBitcoin = bitcoinDestination ? savedRecipients.recipients.filter(recipient => recipient.ecosystem === 'BITCOIN'
+    && checkDestinationAddress(input.destination, recipient.address).ok) : [];
+  const destinationResolution = bitcoinDestination ? { kind: 'BITCOIN' as const } : destinationEcosystem === 'evm' ? destinations.evm : destinations.solana;
+  const sessionDestination = bitcoinDestination ? null : destinations.inventory.session.find(entry => entry.ecosystem === destinationEcosystem) ?? null;
   const autoDestination = cross ? destinationResolution.kind === 'RESOLVED' ? destinationResolution.wallet : null : sessionDestination;
   // Review round 2: only addresses valid for the destination are suggested (a mislabelled saved entry never is).
   const destinationChoices = [...destinations.inventory.session, ...destinations.inventory.account, ...destinations.inventory.saved]
-    .filter((entry, index, all) => entry.ecosystem === destinationEcosystem && checkDestinationAddress(input.destination, entry.address).ok && all.findIndex(other => other.ecosystem === entry.ecosystem &&
+    .filter((entry, index, all) => !bitcoinDestination && entry.ecosystem === destinationEcosystem && checkDestinationAddress(input.destination, entry.address).ok && all.findIndex(other => other.ecosystem === entry.ecosystem &&
       (entry.ecosystem === 'evm' ? other.address.toLowerCase() === entry.address.toLowerCase() : other.address === entry.address)) === index);
+  const destinationOptions = [...destinationChoices.map(choice => ({ address: choice.address, label: destinationLabel(input.destination, localizedProvider(choice, tr)) })),
+    ...savedBitcoin.map(recipient => ({ address: recipient.address, label: tr('Saved recipient: {0}', recipient.label) }))];
   const destinationCheck = input.recipient.trim() ? checkDestinationAddress(input.destination, input.recipient) : null, destinationMessageId = useId();
-  const destinationMessage = destinationCheck && !destinationCheck.ok ? tr(destinationCheck.code === 'DESTINATION_WRONG_ECOSYSTEM' ? 'This is not a {0} address.' : 'Enter a valid {0} address.', UNIVERSAL_NETWORKS[input.destination].name)
+  const destinationMessage = destinationCheck && !destinationCheck.ok ? tr(destinationCheck.code === 'DESTINATION_WRONG_ECOSYSTEM' ? 'This is not a {0} address.'
+      : bitcoinDestination ? 'Enter a valid Bitcoin Mainnet address (bc1…, 1… or 3…). Testnet addresses are not accepted.' : 'Enter a valid {0} address.', UNIVERSAL_NETWORKS[input.destination].name)
+    : !input.recipient && bitcoinDestination ? tr('Required: the Bitcoin address that receives the BTC (bc1…, 1… or 3…). FloFi does not connect Bitcoin wallets.')
     : !input.recipient && cross && destinationResolution.kind === 'CHOOSE' && !destinationResolution.unconfirmed ? tr('Choose which of your {1} wallets receives on {0}, or enter its public address.', UNIVERSAL_NETWORKS[input.destination].name, destinationEcosystem === 'solana' ? 'Solana' : 'EVM')
     : !input.recipient && cross && destinationResolution.kind === 'NONE' ? tr('Required: a wallet that can receive on {0} ({1} address). Connect one or enter its public address.', UNIVERSAL_NETWORKS[input.destination].name, destinationEcosystem === 'solana' ? 'Solana' : 'EVM')
     : !input.recipient && cross && (destinationResolution.kind === 'UNAVAILABLE' || destinationResolution.kind === 'CHOOSE' && destinationResolution.unconfirmed)
       ? tr('FloFi could not read which {1} wallets your account has for {0}. Try again, or enter its public address.', UNIVERSAL_NETWORKS[input.destination].name, destinationEcosystem === 'solana' ? 'Solana' : 'EVM')
     : !input.recipient && cross && destinationResolution.kind === 'LOADING' ? tr('Checking your wallets for {0}…', UNIVERSAL_NETWORKS[input.destination].name) : null;
   // BUILD-FLOFI-SECURITY-0016-WALLET-RECOVERY-001: after FloFi's own retry failed, the owner may read the account's wallets again (or type the address).
-  const destinationRetry = !input.recipient && cross && destinations.inventory.accountUnavailable && destinationResolution.kind !== 'RESOLVED';
+  const destinationRetry = !bitcoinDestination && !input.recipient && cross && destinations.inventory.accountUnavailable && destinationResolution.kind !== 'RESOLVED';
   // BUILD-FLOFI-UNIFIED-WALLET-RESOLUTION-P0-001: the same field states as the Canvas card (amber: missing or a choice; red: invalid; loading).
   const destinationState = destinationCheck && !destinationCheck.ok ? 'error' : !input.recipient && cross && (destinationResolution.kind === 'CHOOSE' || destinationResolution.kind === 'NONE'
-    || destinationResolution.kind === 'UNAVAILABLE') ? 'attention'
+    || destinationResolution.kind === 'UNAVAILABLE' || destinationResolution.kind === 'BITCOIN') ? 'attention'
     : !input.recipient && cross && destinationResolution.kind === 'LOADING' ? 'loading' : 'normal';
   const amount = options && nodeId ? amountInputs[nodeId] ?? input.amount : input.amount;
   // PR #254 follow-up (wallet-execution review): an existing bridge's Auto recommendation is for the APPLIED bridge it is applied to, never for
@@ -268,8 +291,9 @@ export function UniversalBridgeForm({ nodeId, onDone, options = false }: { nodeI
   return <form className={`inspector-fields universal-bridge-form${compact ? ' bridge-options-form' : ''}`} aria-label={tr(nodeId ? 'Edit universal bridge' : 'Create universal bridge')} onSubmit={submit}>
     {!compact && <>
     <p className="muted">{tr('Universal Cross-chain Router · any FloFi mainnet to any other · real funds. Routes are discovered live; the one you authorize is shown at Review.')}</p>
+    {bitcoinDestination && <p className="muted">{tr('Buy Bitcoin · native BTC on the Bitcoin network, delivered to the Bitcoin address you give. The estimated BTC, the minimum received, fees and the quote expiry come from a live quote at Review.')}</p>}
     <label>{tr('Source network')}<select aria-label={tr('Universal bridge source network')} value={input.source} onChange={e => set({ source: e.target.value as UniversalNetworkKey })}>
-      {UNIVERSAL_BRIDGE_NETWORKS.map(n => <option key={n.key} value={n.key}>{n.label}</option>)}</select></label>
+      {UNIVERSAL_BRIDGE_NETWORKS.filter(n => UNIVERSAL_NETWORKS[n.key].source).map(n => <option key={n.key} value={n.key}>{n.label}</option>)}</select></label>
     <UniversalAssetPicker networkKey={input.source} value={input.inputAsset} onChange={inputAsset => set({ inputAsset })}
       label={tr('Source asset')} inputLabel={tr('Universal bridge source asset')}/>
     <label>{tr('Destination network')}<select aria-label={tr('Universal bridge destination network')} value={input.destination}
@@ -284,12 +308,15 @@ export function UniversalBridgeForm({ nodeId, onDone, options = false }: { nodeI
         Credentials; several: a choice), editable to any public address of the destination network, checked as the server checks it. */}
     {/* Review round 2: the field's accessible name is its visible label; the message under it is its description; with no automatic wallet
         (several to choose from, or none) the placeholder names the kind of address, never "your connected wallet". */}
-    <label className="universal-destination" data-destination-state={destinationState}>{tr('Destination wallet')}<input ref={destinationInput} autoComplete="off" spellCheck={false} maxLength={80} value={input.recipient}
-      list={destinationChoices.length ? destinationListId : undefined} title={input.recipient || autoDestination?.address || undefined}
+    <label className="universal-destination" data-destination-state={destinationState}>{tr(bitcoinDestination ? 'Bitcoin address' : 'Destination wallet')}<input ref={destinationInput} autoComplete="off" spellCheck={false} maxLength={80} value={input.recipient}
+      list={destinationOptions.length ? destinationListId : undefined} title={input.recipient || autoDestination?.address || undefined}
       aria-invalid={destinationCheck && !destinationCheck.ok || undefined} aria-describedby={destinationMessage ? destinationMessageId : undefined}
       placeholder={autoDestination ? destinationLabel(input.destination, localizedProvider(autoDestination, tr))
-        : cross ? tr(destinationEcosystem === 'solana' ? 'Solana address' : 'Address (0x…)') : tr('Your connected wallet')} onChange={e => set({ recipient: e.target.value })}/></label>
-    {destinationChoices.length > 0 && <datalist id={destinationListId}>{destinationChoices.map(choice => <option key={choice.address} value={choice.address} label={destinationLabel(input.destination, localizedProvider(choice, tr))}/>)}</datalist>}
+        : bitcoinDestination ? tr('Bitcoin address (bc1…, 1… or 3…)') : cross ? tr(destinationEcosystem === 'solana' ? 'Solana address' : 'Address (0x…)') : tr('Your connected wallet')} onChange={e => set({ recipient: e.target.value })}/></label>
+    {destinationOptions.length > 0 && <datalist id={destinationListId}>{destinationOptions.map(option => <option key={option.address} value={option.address} label={option.label}/>)}</datalist>}
+    {bitcoinDestination && !input.recipient && savedBitcoin.length > 0 && <div className="composer-destination-choices" role="group" aria-label={tr('Saved Bitcoin addresses')}>
+      {savedBitcoin.map(recipient => <button key={recipient.address} type="button" className="composer-destination-choice" title={recipient.address}
+        onClick={() => { set({ recipient: recipient.address }); destinationInput.current?.focus(); }}>{tr('Saved recipient: {0}', recipient.label)}</button>)}</div>}
     {destinationMessage && <small id={destinationMessageId} role="status" className={destinationState === 'error' ? 'composer-recipient-error' : destinationState === 'attention' ? 'composer-destination-warning' : undefined}>{destinationMessage}</small>}
     {destinationRetry && <button type="button" className="composer-destination-choice composer-destination-connect" onClick={() => { retryAccountWallets(); destinationInput.current?.focus(); }}>{tr('Try again')}</button>}
     <label>{tr('Routing')}<select aria-label={tr('Universal bridge routing')} value={input.routing} onChange={e => set({ routing: e.target.value as UniversalBridgeRouting })}>
@@ -356,6 +383,8 @@ function recipientOrigin(kind: string, address: string, inventory: DestinationIn
 export function UniversalBridgePanel({ view }: { view: 'simulate' | 'execute' }) {
   const { t: tr } = useLocale();
   const router = useUniversalRouter(), record = router.record, r = record?.review, route = r?.route, d = router.details;
+  // BTC-NATIVE-001: a purchase of native BTC is named as such (Buy Bitcoin, Estimated BTC, Minimum received), from the workflow or the reviewed route.
+  const bitcoinDestination = d ? UNIVERSAL_NETWORKS[d.destination].ecosystem === 'BITCOIN' : route?.destinationChain === UNIVERSAL_NETWORKS.bitcoin.chain;
   const recipientInventory = useDestinationWallets(useOptionalBuild009Wallet()).inventory;
   const [clock, setClock] = useState(() => Date.now());
   useEffect(() => { const timer = setInterval(() => setClock(Date.now()), 1000); return () => clearInterval(timer); }, []);
@@ -376,10 +405,12 @@ export function UniversalBridgePanel({ view }: { view: 'simulate' | 'execute' })
   const refundAsset = record?.refund?.token === 'native' ? Object.values(UNIVERSAL_NETWORKS).find(n => n.chain === record.refund?.chainId)?.native
     : record?.refund?.chainId === route?.sourceChain ? route?.inputToken : route?.outputToken;
   const src = r?.source, nativeFee = r ? amountOf(r.feePolicy.networkFeeUpperBound, r.feePolicy.networkFeeDecimals, r.feePolicy.networkFeeSymbol, 'up') : '--';
+  const bitcoinRoute = route?.destinationChain === UNIVERSAL_NETWORKS.bitcoin.chain;
   const explorer = (chain: string, hash: string) => (Object.values(UNIVERSAL_NETWORKS).find(n => n.chain === chain)?.explorer ?? '') + 'tx/' + hash;
   return <section className="panel" aria-label={tr('Universal cross-chain bridge')}>
-    <h2>{tr(view === 'simulate' ? 'Simulate universal bridge' : 'Review universal bridge')}</h2>
-    {d && <p>{tr('Bridge')} {d.amount} {d.inputSymbol} {tr('from')} {d.sourceLabel} {tr('to')} {d.destinationLabel}{tr(', receiving')} {d.outputSymbol}.</p>}
+    <h2>{tr(bitcoinDestination ? view === 'simulate' ? 'Simulate Buy Bitcoin' : 'Review Buy Bitcoin' : view === 'simulate' ? 'Simulate universal bridge' : 'Review universal bridge')}</h2>
+    {d && (bitcoinDestination ? <p>{tr('Buy Bitcoin with {0} {1} from {2}: native BTC on the Bitcoin network.', d.amount, d.inputSymbol, d.sourceLabel)}</p>
+      : <p>{tr('Bridge')} {d.amount} {d.inputSymbol} {tr('from')} {d.sourceLabel} {tr('to')} {d.destinationLabel}{tr(', receiving')} {d.outputSymbol}.</p>)}
     <p role="note">{tr('Real funds. FloFi never signs: your source wallet signs every transaction after your Review. FloFi records a 0.80% fee obligation when the workflow completes; it is not charged at this time. Provider fees are shown below.')}</p>
     {!router.available && <p role="status">{tr(MESSAGES.UNIVERSAL_ROUTER_NOT_ENABLED!)}</p>}
     {router.retired && <p role="alert">{tr('The workflow changed. Prior authorization is invalid. Simulate the current bridge again.')}</p>}
@@ -404,17 +435,20 @@ export function UniversalBridgePanel({ view }: { view: 'simulate' | 'execute' })
       <dt>{tr('Selection')}</dt><dd>{r.selection.considered.map(c => `${PROVIDER_LABEL[c.provider] ?? c.provider}: ${tr(c.outcome === 'SELECTED' ? 'selected' : c.outcome === 'AVAILABLE' ? 'available'
         : c.outcome === 'NOT_EXECUTABLE' ? 'not executable' : c.outcome === 'UNAVAILABLE' ? 'unavailable' : 'refused')}${c.code ? ` (${tr(REASONS[c.code] ?? c.code)})` : ''}`).join('; ')}</dd>
       <dt>{tr('You send')}</dt><dd>{inp(route.inputAmount)} {tr('on')} {net(route.sourceChain)}</dd>
-      <dt>{tr(record?.evidence ? 'Actual received' : 'Expected to receive')}</dt><dd>{outp(record?.evidence?.received ?? route.expectedOutput)} {tr('on')} {net(route.destinationChain)}</dd>
-      <dt>{tr('Guaranteed minimum')}</dt><dd>{outp(route.minimumOutput, 'down')} {tr('— fixed in the provider order; a smaller delivery is a mismatch')}</dd>
+      <dt>{tr(record?.evidence ? 'Actual received' : bitcoinRoute ? 'Estimated BTC' : 'Expected to receive')}</dt><dd>{outp(record?.evidence?.received ?? route.expectedOutput)} {tr('on')} {net(route.destinationChain)}</dd>
+      <dt>{tr(bitcoinRoute ? 'Minimum received' : 'Guaranteed minimum')}</dt><dd>{outp(route.minimumOutput, 'down')} {tr('— fixed in the provider order; a smaller delivery is a mismatch')}</dd>
       <dt>{tr('Provider fees')}</dt><dd>{route.fees.length ? route.fees.map((f, i) => <span key={i}>{f.label}: {amountOf(f.amount, f.decimals, f.symbol, 'up')}{tr(f.included ? ' (included in the quote)' : ' (paid separately)')}. </span>) : tr('none listed')}</dd>
       {/* BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001: the rate THIS Review disclosed (a run reviewed under the earlier policy keeps 0.1%). */}
       <dt>{tr('FloFi fee')}</dt><dd>{tr(reviewedFeeRate(r.feePolicy) === 10 ? '0.1% of the completed workflow input — obligation recorded at reconciliation; not charged at this time.'
         : '0.80% of the completed workflow input — obligation recorded at reconciliation; not charged at this time.')}</dd>
       <dt>{tr('Network fees')}</dt><dd>{tr('at most')} {nativeFee} {tr('on')} {net(route.sourceChain)}</dd>
-      <dt>{tr('Estimated duration')}</dt><dd>{tr('about')} {route.quote.estimatedDurationSeconds}s {tr('after the deposit confirms (provider estimate)')}</dd>
+      <dt>{tr('Estimated duration')}</dt><dd>{tr('about')} {route.quote.estimatedDurationSeconds}s {tr('after the deposit confirms (provider estimate)')}
+        {bitcoinRoute && <>{tr('; completion then waits for 6 Bitcoin network confirmations (usually about an hour).')}</>}</dd>
       <dt>{tr('Signatures')}</dt><dd>{r.authorizations.sourceSignatures} {tr(r.authorizations.sourceSignatures === 1 ? 'wallet signature on the source network' : 'wallet signatures on the source network (an exact approval, then the deposit)')}{tr('; nothing to sign on the destination network.')}</dd>
       {src.ecosystem === 'EVM' && src.approvals.map((a, i) => <dd key={i}>{tr(a.required ? 'Approval: exactly the amount, never unlimited, to the Relay Depository' : 'Existing allowance is sufficient; no approval')}</dd>)}
       <dt>{tr('Recipient')}</dt><dd><code>{r.recipient}</code> {tr('on')} {net(route.destinationChain)}{tr(recipientOrigin(r.recipientKind, r.recipient, recipientInventory))}{tr(r.recipientHasCode ? ' · this address is a contract' : '')}</dd>
+      {route.destinationChain === UNIVERSAL_NETWORKS.bitcoin.chain && <><dt>{tr('Bitcoin delivery')}</dt>
+        <dd>{tr('Native BTC on the Bitcoin network (never a token such as WBTC or cbBTC). Complete only after 6 Bitcoin confirmations of the payment to this address. A Bitcoin payment cannot be reversed: check the address.')}</dd></>}
       <dt>{tr('Refunds')}</dt><dd>{tr('If the order is not filled, the provider refunds to')} <code>{short(route.refundAddress)}</code> {tr('on')} {net(route.sourceChain)}.</dd>
       <dt>{tr('Simulation')}</dt><dd>{src.ecosystem === 'EVM' ? `eth_simulateV1 · block ${src.simulation.block}` : `simulateTransaction · slot ${src.simulation.slot}`} · {tr('debit')} {inp(src.simulation.ownerDebit)}{tr('. Not simulated: the destination delivery and refunds.')}</dd>
       <dt>{tr('Review valid')}</dt><dd>{fresh > 0 ? `${fresh}s` : tr('no longer — get a fresh route')}</dd>
@@ -436,8 +470,12 @@ export function UniversalBridgePanel({ view }: { view: 'simulate' | 'execute' })
         {' '}{tr(a.state.toLowerCase().replaceAll('_', ' '))}{a.transactionHash && <> · <a href={explorer(record.review.route.sourceChain, a.transactionHash)} target="_blank" rel="noreferrer">{tr('view transaction')}</a></>}
         {a.note ? ` · ${tr(message(a.note) ?? a.note)}` : ''}</li>)}</ol>}
       {record.source && <p>{tr('Deposit confirmed on')} {net(record.source.chainId)}{tr(record.source.final ? ' (final)' : '')}: {inp(record.source.ownerDebit)}.</p>}
-      {record.verdict === 'PENDING' && !record.destination && record.lastHint?.status === 'FILLED' &&
+      {record.verdict === 'PENDING' && !record.destination && record.lastHint?.status === 'FILLED' && !record.bitcoinDelivery &&
         <p role="status">{tr('Provider reports delivery · awaiting independent verification')}</p>}
+      {/* BTC-NATIVE-001: a verified, order-bound Bitcoin payment that is not final yet (never success before six confirmations). */}
+      {record.verdict === 'PENDING' && !record.destination && record.bitcoinDelivery && <p role="status">{tr('BTC sent to the Bitcoin address: {0} of {1} network confirmations.',
+        String(record.bitcoinDelivery.confirmations), String(record.bitcoinDelivery.required))} {outp(record.bitcoinDelivery.amount)} ·
+        {' '}<a href={explorer(record.review.route.destinationChain, record.bitcoinDelivery.transactionHash)} target="_blank" rel="noreferrer">{tr('view transaction')}</a></p>}
       {record.verdict === 'PENDING' && record.lastHint?.status === 'REFUNDED' && <p role="status">{tr('Refund pending verification')}</p>}
       {record.destination && <p>{tr('Delivery observed on')} {net(record.destination.chainId)}{tr(record.destination.final ? ' (final)' : '')}: {outp(record.destination.amount)} {tr('to')} <code>{record.destination.recipient}</code> ·
         {' '}<a href={explorer(record.destination.chainId, record.destination.transactionHash)} target="_blank" rel="noreferrer">{tr('view transaction')}</a></p>}

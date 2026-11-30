@@ -17,8 +17,8 @@
 import { createHash } from 'node:crypto';
 import { canonicalizeUniversalRoute, EVM_ZERO_ADDRESS, SOLANA_SYSTEM_PROGRAM, type UniversalNetwork, type UniversalRoute, type UniversalRouteFee,
   type UniversalToken } from '@defi-workflow-engine/workflow-contracts';
-import { encodeErc20ApproveExact, encodeRelayDepositErc20, encodeRelayDepositNative, relaySolanaDepositInstruction, verifyRelayOrder, RELAY_EVM_DEPOSITORY,
-  RELAY_SOLANA_DEPOSITORY_PROGRAM, type RelayOrderData } from '@defi-workflow-engine/reference-compiler';
+import { encodeErc20ApproveExact, encodeRelayDepositErc20, encodeRelayDepositNative, relaySolanaDepositInstruction, verifyRelayOrder, RELAY_BITCOIN_NATIVE_CURRENCY,
+  RELAY_EVM_DEPOSITORY, RELAY_SOLANA_DEPOSITORY_PROGRAM, type RelayOrderData } from '@defi-workflow-engine/reference-compiler';
 import { ARBITRUM_BASE_ASSETS, BASE_BASE_ASSETS, ETHEREUM_BASE_ASSETS, ROBINHOOD_BASE_ASSETS } from '@defi-workflow-engine/action-registry';
 import { providerHttpError, providerRefusalCode, type UniversalHttp } from './http.ts';
 
@@ -45,11 +45,13 @@ const UNITS = /^(0|[1-9][0-9]{0,77})$/, HASH32 = /^0x[0-9a-f]{64}$/;
 const units = (value: unknown, code: string): string => typeof value === 'string' && UNITS.test(value) ? value : fail(code);
 const rawHash = (raw: unknown) => '0x' + createHash('sha256').update(JSON.stringify(raw)).digest('hex');
 const iso = (ms: number) => new Date(ms).toISOString();
-/** A token in Relay's currency encoding: EVM lowercase hex (native = zero address), Solana base58 (native = System Program id). */
-export const relayCurrency = (network: UniversalNetwork, token: UniversalToken) => token.kind === 'NATIVE'
-  ? network.ecosystem === 'EVM' ? EVM_ZERO_ADDRESS : SOLANA_SYSTEM_PROGRAM : token.address!;
+/** A network's native coin in Relay's currency encoding: EVM zero address, Solana System Program id, Bitcoin Relay's BTC sentinel (BTC-NATIVE-001). */
+const nativeCurrencyOf = (network: UniversalNetwork) => network.ecosystem === 'EVM' ? EVM_ZERO_ADDRESS : network.ecosystem === 'BITCOIN' ? RELAY_BITCOIN_NATIVE_CURRENCY
+  : SOLANA_SYSTEM_PROGRAM;
+/** A token in Relay's currency encoding: EVM lowercase hex (native = zero address), Solana base58 (native = System Program id), Bitcoin native only. */
+export const relayCurrency = (network: UniversalNetwork, token: UniversalToken) => token.kind === 'NATIVE' ? nativeCurrencyOf(network) : token.address!;
 const sameCurrency = (network: UniversalNetwork, a: unknown, b: string) => typeof a === 'string' && (network.ecosystem === 'EVM' ? a.toLowerCase() === b.toLowerCase() : a === b);
-const vmOf = (slug: string) => slug === 'solana' ? 'solana-vm' as const : 'ethereum-vm' as const;
+const vmOf = (slug: string) => slug === 'solana' ? 'solana-vm' as const : slug === 'bitcoin' ? 'bitcoin-vm' as const : 'ethereum-vm' as const;
 /** Each EVM mainnet's pinned wrapped-native token (WETH9), as `chain:address`. */
 const WRAPPED_NATIVE: ReadonlyMap<string, string> = new Map([BASE_BASE_ASSETS, ARBITRUM_BASE_ASSETS, ETHEREUM_BASE_ASSETS, ROBINHOOD_BASE_ASSETS]
   .flatMap(catalog => catalog.assets.filter(asset => asset.assetClass === 'WRAPPED_NATIVE' && asset.address).map(asset => [`${asset.chain}:${asset.address!.toLowerCase()}`, asset.symbol] as const)));
@@ -62,7 +64,7 @@ export function relayQuoteBody(r: UniversalQuoteRequest, recommendSlippage = fal
 /** Relay's "no route" answers, mapped to stable codes (the provider message is kept only as a bounded note). */
 export function relayRefusal(message: string): string {
   return /insufficient liquidity|not enough liquidity/i.test(message) ? 'RELAY_INSUFFICIENT_LIQUIDITY'
-    : /no (?:available )?routes?|not supported|unsupported/i.test(message) ? 'RELAY_NO_ROUTE'
+    : /no (?:available )?routes?|not supported|unsupported|route .* is disabled/i.test(message) ? 'RELAY_NO_ROUTE'
     : /amount.*(?:too (?:low|small)|minimum)|below.*minimum/i.test(message) ? 'RELAY_AMOUNT_TOO_LOW'
       : /amount.*(?:too (?:high|large)|maximum)|exceeds/i.test(message) ? 'RELAY_AMOUNT_TOO_HIGH' : /invalid address/i.test(message) ? 'RELAY_ADDRESS_REFUSED' : 'RELAY_QUOTE_REFUSED';
 }
@@ -151,7 +153,7 @@ export function normalizeRelayQuote(raw: unknown, r: UniversalQuoteRequest): Uni
     const f = rec(v, 'RELAY_FEES_INVALID'), c = rec(f.currency, 'RELAY_FEES_INVALID'), value = units(f.amount, 'RELAY_FEES_INVALID');
     if (value === '0') return;
     const network = c.chainId === S.providers.relay.chainId ? S : c.chainId === D.providers.relay.chainId ? D : fail('RELAY_FEE_ASSET_UNSUPPORTED');
-    const nativeCurrency = network.ecosystem === 'EVM' ? EVM_ZERO_ADDRESS : SOLANA_SYSTEM_PROGRAM;
+    const nativeCurrency = nativeCurrencyOf(network);
     const token = typeof c.address !== 'string' ? fail('RELAY_FEES_INVALID') : sameCurrency(network, c.address, nativeCurrency) ? 'native'
       : network.ecosystem === 'EVM' ? c.address.toLowerCase() : c.address;
     if (!Number.isSafeInteger(c.decimals) || typeof c.symbol !== 'string') fail('RELAY_FEES_INVALID');
@@ -193,8 +195,10 @@ export function normalizeRelayStatus(raw: unknown): ProviderStatusHint {
   if (refused) return { source: 'relay.status', status: refused.status === 404 ? 'NOT_FOUND' : 'UNKNOWN', sourceTxHashes: [], destinationTxHashes: [], refundTxHashes: [],
     failReason: null, rawHash: rawHash(raw) };
   const v = rec(raw, 'RELAY_STATUS_INVALID');
+  // EVM hashes (0x-hex), Solana signatures (base58) and Bitcoin txids (BTC-NATIVE-001: 64 hex digits without a prefix, lower-cased). Each is only a
+  // candidate: the destination's own verifier decides whether it proves anything.
   const hashes = (x: unknown) => Array.isArray(x) ? [...new Set(x.filter((h): h is string => typeof h === 'string'
-    && /^(0x[0-9a-fA-F]{64}|[1-9A-HJ-NP-Za-km-z]{64,90})$/.test(h)).map(h => h.startsWith('0x') ? h.toLowerCase() : h))].slice(0, 8) : [];
+    && /^(0x[0-9a-fA-F]{64}|[0-9a-fA-F]{64}|[1-9A-HJ-NP-Za-km-z]{64,90})$/.test(h)).map(h => h.startsWith('0x') || /^[0-9a-fA-F]{64}$/.test(h) ? h.toLowerCase() : h))].slice(0, 8) : [];
   const s = String(v.status ?? '');
   const status: ProviderStatus = s === 'success' ? 'FILLED' : s === 'refund' || s === 'refunded' ? 'REFUNDED' : s === 'failure' ? 'FAILED' : s === 'delayed' ? 'DELAYED'
     : s === 'waiting' ? 'WAITING' : s === 'pending' || s === 'submitted' ? 'PENDING' : 'UNKNOWN';

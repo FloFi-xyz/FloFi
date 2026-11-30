@@ -20,6 +20,7 @@
  */
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { sha256 } from '@noble/hashes/sha2.js';
+import { parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
 import { associatedTokenAddress, base58Decode, findProgramAddress, solanaAddress, u64Bytes, type SolanaInstruction } from './solana.js';
 
 export const RELAY_EVM_DEPOSITORY = '0x4cd00e387622c35bddb9b4c962c136462338bc31';
@@ -43,7 +44,10 @@ export const RELAY_SOLANA_DEPOSITORY = findProgramAddress([enc.encode('relay_dep
 export const RELAY_SOLANA_VAULT = findProgramAddress([enc.encode('vault')], RELAY_SOLANA_DEPOSITORY_PROGRAM);
 
 // --- order hash ------------------------------------------------------------------------------------------------------
-export type RelayVm = 'ethereum-vm' | 'solana-vm';
+/** BTC-NATIVE-001: `bitcoin-vm` — Bitcoin Mainnet as an order OUTPUT (destination) only. */
+export type RelayVm = 'ethereum-vm' | 'solana-vm' | 'bitcoin-vm';
+/** Relay's native-BTC currency sentinel (settlement-sdk `getVmTypeNativeCurrency('bitcoin-vm')`). */
+export const RELAY_BITCOIN_NATIVE_CURRENCY = 'bc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmql8k8';
 export type RelayOrderData = {
   readonly version: string; readonly solverChainId: string; readonly solver: string; readonly salt: string;
   readonly inputs: readonly { readonly payment: { readonly chainId: string; readonly currency: string; readonly amount: string; readonly weight: string };
@@ -105,9 +109,17 @@ function hashStruct(type: string, value: unknown): Uint8Array {
   if (Object.keys(record).length !== fields.length || fields.some(([name]) => !(name in record))) fail('RELAY_ORDER_SHAPE_UNSUPPORTED');
   return keccak_256(Uint8Array.from([...keccak_256(enc.encode(encodeType(type))), ...fields.flatMap(([name, fieldType]) => [...encodeField(fieldType, record[name])])]));
 }
-/** A Relay address/currency in its VM's byte encoding (EVM: 20 bytes; Solana: 32-byte base58 key), as 0x-hex. */
+/**
+ * A Relay address/currency in its VM's byte encoding (EVM: 20 bytes; Solana: 32-byte base58 key; Bitcoin: witness version ‖ program, or
+ * 0xff ‖ version ‖ hash160 for Base58Check — settlement-sdk `encodeAddress`, reproduced for a live Base → Bitcoin order on 2026-11-30), as 0x-hex.
+ */
 export function relayAddressBytes(address: string, vm: RelayVm): string {
   if (vm === 'ethereum-vm') { if (typeof address !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(address)) fail('RELAY_ORDER_INVALID'); return address.toLowerCase(); }
+  if (vm === 'bitcoin-vm') {
+    // The native-BTC sentinel is a placeholder Bech32 string (no valid program length): Relay's decoder yields version 0 and 19 zero bytes.
+    if (address === RELAY_BITCOIN_NATIVE_CURRENCY) return '0x' + '00'.repeat(20);
+    return parseBitcoinAddress(address)?.relayBytes ?? fail('RELAY_ORDER_INVALID');
+  }
   let bytes: Uint8Array;
   try { bytes = base58Decode(solanaAddress(address)); } catch { return fail('RELAY_ORDER_INVALID'); }
   return hex(bytes);
@@ -125,7 +137,7 @@ function assertShape(type: string, value: unknown): void {
 }
 export function relayOrderId(order: RelayOrderData, vmOf: (chainSlug: string) => RelayVm): string {
   assertShape('Order', order);
-  const vm = (slug: string) => { const v = vmOf(slug); if (v !== 'ethereum-vm' && v !== 'solana-vm') fail('RELAY_CHAIN_UNSUPPORTED'); return v; };
+  const vm = (slug: string) => { const v = vmOf(slug); if (v !== 'ethereum-vm' && v !== 'solana-vm' && v !== 'bitcoin-vm') fail('RELAY_CHAIN_UNSUPPORTED'); return v; };
   const normalized = {
     version: order.version, solverChainId: order.solverChainId, solver: order.solver, salt: order.salt,
     inputs: order.inputs.map(input => ({
@@ -217,6 +229,8 @@ export function verifyRelayOrder(order: RelayOrderData, x: RelayOrderExpectation
   if (!order || typeof order !== 'object' || order.version !== 'v1') fail('RELAY_ORDER_VERSION_UNSUPPORTED');
   if (relayOrderId(order, x.vmOf) !== x.orderId.toLowerCase()) fail('RELAY_ORDER_ID_MISMATCH');
   const srcVm = x.vmOf(x.sourceSlug), dstVm = x.vmOf(x.destinationSlug);
+  // BTC-NATIVE-001: Bitcoin is only ever an order output; no FloFi deposit can be paid from it.
+  if (srcVm === 'bitcoin-vm') fail('RELAY_ORDER_INPUT_MISMATCH');
   if (!/^0x[0-9a-fA-F]{40}$/.test(order.solver)) fail('RELAY_ORDER_SOLVER_INVALID');
   if (order.inputs.length !== 1) fail('RELAY_ORDER_INPUTS_UNSUPPORTED');
   const input = order.inputs[0]!;

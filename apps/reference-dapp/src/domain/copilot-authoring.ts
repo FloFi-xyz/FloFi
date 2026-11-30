@@ -30,7 +30,7 @@ import { COPILOT_NETWORK_IDS, copilotNetworksMentioned, catalogNetworkOfChatName
 import { routerNetworksOf } from './router-authoring';
 import { checkRecipient } from './recipient-address';
 import { defaultUniversalOutput, resolveUniversalAsset, universalAssetReference, universalChatSentence, UNIVERSAL_CANVAS_LABEL, universalCanvasPair, type UniversalBridgeRouting } from './universal-bridge-authoring';
-import { DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS, isSolanaPublicKey, UNIVERSAL_NETWORKS, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
+import { DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS, isSolanaPublicKey, UNIVERSAL_NETWORKS, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, UNIVERSAL_SOURCE_NETWORK_KEYS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { lexiconAssets, lexiconNamedNetworkIds, lexiconNetworks, targetEnvironment, type LexiconEntry } from './copilot-lexicon';
 import { fiatCandidates, fiatReference, lookupAsset } from './intelligence/asset-resolution';
 import { activeNetworkScope, TEST_NETWORK_NOT_AVAILABLE } from './network-scope';
@@ -685,7 +685,8 @@ function planUniversalBridge(a: CopilotBridgeAction, g: Grounding): Plan {
     const value = a[field]; return value !== null && value !== 'OTHER' && g.carried.has(field) ? [value] : []; })];
   const side = (value: CopilotNetwork | null): Network | null | 'OTHER' => value === null ? null : value === 'OTHER' ? 'OTHER' : named.includes(value) ? value : null;
   const source = side(a.sourceNetwork), destination = side(a.destinationNetwork);
-  const labelsAll = Object.values(UNIVERSAL_NETWORKS).map(n => n.name);
+  // BTC-NATIVE-001: the any-pair bridge offers the five account networks; Bitcoin is reached through the Buy Bitcoin journey (explicit address).
+  const labelsAll = UNIVERSAL_SOURCE_NETWORK_KEYS.map(key => UNIVERSAL_NETWORKS[key].name);
   if (source === 'OTHER' || destination === 'OTHER' || (source !== null && !UNIVERSAL_OF[source]) || (destination !== null && !UNIVERSAL_OF[destination]))
     return refuse(m.universalNetworks(labelsAll));
   const missing: CopilotMissingField[] = [...(a.amount === null ? ['amount' as const] : []), ...(a.asset === null ? ['asset' as const] : []),

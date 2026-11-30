@@ -1,0 +1,156 @@
+{
+  "format": "flofi.bitcoin-route-matrix.v1",
+  "generatedAt": "2026-11-30T15:55:00.302Z",
+  "evidence": "PUBLIC_READ_ONLY_QUOTES",
+  "certification": "NOT_AN_EXECUTION",
+  "destination": "Bitcoin Mainnet (native BTC)",
+  "provider": "relay",
+  "quoteSubjects": "PUBLIC_QUOTE_SUBJECT",
+  "bitcoinIndexers": {
+    "tips": [
+      {
+        "indexer": "mempool.space",
+        "tip": 978209
+      },
+      {
+        "indexer": "blockstream.info",
+        "tip": 978209
+      }
+    ],
+    "agreedTip": 978209
+  },
+  "rows": [
+    {
+      "source": "Solana",
+      "asset": "SOL",
+      "amount": "500000000",
+      "status": "NO_ROUTE",
+      "executableBy": null,
+      "reason": "RELAY_QUOTE_REFUSED",
+      "expectedSatoshis": null,
+      "minimumSatoshis": null,
+      "estimatedDurationSeconds": null
+    },
+    {
+      "source": "Solana",
+      "asset": "USDC",
+      "amount": "100000000",
+      "status": "EXECUTABLE",
+      "executableBy": "UNIVERSAL_ROUTER",
+      "reason": null,
+      "expectedSatoshis": "168819",
+      "minimumSatoshis": "167131",
+      "estimatedDurationSeconds": 126
+    },
+    {
+      "source": "Solana",
+      "asset": "USDT",
+      "amount": "100000000",
+      "status": "EXECUTABLE",
+      "executableBy": "UNIVERSAL_ROUTER",
+      "reason": null,
+      "expectedSatoshis": "168479",
+      "minimumSatoshis": "166794",
+      "estimatedDurationSeconds": 126
+    },
+    {
+      "source": "Base",
+      "asset": "ETH",
+      "amount": "20000000000000000",
+      "status": "EXECUTABLE",
+      "executableBy": "UNIVERSAL_ROUTER",
+      "reason": null,
+      "expectedSatoshis": "54351",
+      "minimumSatoshis": "53808",
+      "estimatedDurationSeconds": 126
+    },
+    {
+      "source": "Base",
+      "asset": "USDC",
+      "amount": "100000000",
+      "status": "EXECUTABLE",
+      "executableBy": "UNIVERSAL_ROUTER",
+      "reason": null,
+      "expectedSatoshis": "168742",
+      "minimumSatoshis": "167054",
+      "estimatedDurationSeconds": 126
+    },
+    {
+      "source": "Arbitrum One",
+      "asset": "ETH",
+      "amount": "20000000000000000",
+      "status": "EXECUTABLE",
+      "executableBy": "UNIVERSAL_ROUTER",
+      "reason": null,
+      "expectedSatoshis": "54329",
+      "minimumSatoshis": "53786",
+      "estimatedDurationSeconds": 126
+    },
+    {
+      "source": "Arbitrum One",
+      "asset": "USDC",
+      "amount": "100000000",
+      "status": "EXECUTABLE",
+      "executableBy": "UNIVERSAL_ROUTER",
+      "reason": null,
+      "expectedSatoshis": "168742",
+      "minimumSatoshis": "167054",
+      "estimatedDurationSeconds": 126
+    },
+    {
+      "source": "Arbitrum One",
+      "asset": "USDT",
+      "amount": "100000000",
+      "status": "EXECUTABLE",
+      "executableBy": "UNIVERSAL_ROUTER",
+      "reason": null,
+      "expectedSatoshis": "168547",
+      "minimumSatoshis": "166861",
+      "estimatedDurationSeconds": 126
+    },
+    {
+      "source": "Ethereum",
+      "asset": "ETH",
+      "amount": "20000000000000000",
+      "status": "EXECUTABLE",
+      "executableBy": "UNIVERSAL_ROUTER",
+      "reason": null,
+      "expectedSatoshis": "54346",
+      "minimumSatoshis": "53803",
+      "estimatedDurationSeconds": 126
+    },
+    {
+      "source": "Ethereum",
+      "asset": "USDC",
+      "amount": "100000000",
+      "status": "EXECUTABLE",
+      "executableBy": "UNIVERSAL_ROUTER",
+      "reason": null,
+      "expectedSatoshis": "168741",
+      "minimumSatoshis": "167053",
+      "estimatedDurationSeconds": 126
+    },
+    {
+      "source": "Robinhood Chain",
+      "asset": "ETH",
+      "amount": "20000000000000000",
+      "status": "EXECUTABLE",
+      "executableBy": "UNIVERSAL_ROUTER",
+      "reason": null,
+      "expectedSatoshis": "54318",
+      "minimumSatoshis": "53775",
+      "estimatedDurationSeconds": 126
+    },
+    {
+      "source": "Robinhood Chain",
+      "asset": "USDG",
+      "amount": "100000000",
+      "status": "EXECUTABLE",
+      "executableBy": "UNIVERSAL_ROUTER",
+      "reason": null,
+      "expectedSatoshis": "168731",
+      "minimumSatoshis": "167044",
+      "estimatedDurationSeconds": 126
+    }
+  ]
+}

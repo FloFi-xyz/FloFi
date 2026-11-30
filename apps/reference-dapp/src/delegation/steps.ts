@@ -5,10 +5,11 @@
  * a step requirement is read from the step's own IR nodes (action type, chain, verified asset identities, exact native amounts, slippage)
  * and from the capability registry's adapter for that node. UI labels never enter here.
  */
+import { BITCOIN_MAINNET } from '@defi-workflow-engine/workflow-contracts';
 import { orcaLiquidityProfile, resolveNodeCapability, uniswapLiquidityProfile } from '@defi-workflow-engine/action-registry';
 import { resolveNetworkAsset } from '../domain/asset-catalogs';
-import { composeWorkflowBound, NETWORKS, strategyNetwork, type Composition, type WorkflowComposition } from '../engine/strategy-engine';
-import { NETWORK_CHAINS } from '../engine/capability-catalog';
+import { composeWorkflowBound, destinationNetworkFacts, NETWORKS, strategyNetwork, type Composition, type WorkflowComposition } from '../engine/strategy-engine';
+import { destinationChainOf, NETWORK_CHAINS } from '../engine/capability-catalog';
 import type { NetworkId, StrategyAction, StrategyInput, StrategySpec } from '../engine/strategy-spec';
 
 export type Namespace = 'eip155' | 'solana';
@@ -91,6 +92,9 @@ function stepOf(composition: Composition, index: number): StepRequirement {
     }
     for (const input of node.inputs) if (input.kind === 'ASSET') {
       const asset = input.value as Quantity['asset'];
+      // BTC-NATIVE-001: native BTC delivered on Bitcoin Mainnet goes to an explicit external address: never an asset of the owner's accounts that a
+      // later step, a budget or a grant could spend.
+      if (asset.chainId === BITCOIN_MAINNET) continue;
       outputs.push(ref(asset, displaySymbol(asset, symbols[1] ?? symbols[0]!)));
     }
   }
@@ -100,8 +104,8 @@ function stepOf(composition: Composition, index: number): StepRequirement {
   return { index, strategy, network, chain, namespace: chain.startsWith('solana:') ? 'solana' : 'eip155', action: strategy.action,
     actionTypes: [...new Set(nodes.map((n: Node) => n.actionType))], adapterId: adapters.length === 1 ? adapters[0]! : null, inputs, outputs,
     slippageBps: typeof slippage?.maximumBps === 'number' ? slippage.maximumBps : null,
-    destinationChain: strategy.action === 'bridge' ? NETWORK_CHAINS[strategy.destinationNetwork] : null,
-    fundsClass: NETWORKS[network].class === 'MAINNET' || (strategy.action === 'bridge' && NETWORKS[strategy.destinationNetwork].class === 'MAINNET') ? 'REAL_FUNDS' : 'TEST_FUNDS',
+    destinationChain: strategy.action === 'bridge' ? destinationChainOf(strategy.destinationNetwork) : null,
+    fundsClass: NETWORKS[network].class === 'MAINNET' || (strategy.action === 'bridge' && destinationNetworkFacts(strategy.destinationNetwork).class === 'MAINNET') ? 'REAL_FUNDS' : 'TEST_FUNDS',
     stepHash: composition.workflowHash };
 }
 function symbolOfAddress(strategy: StrategySpec, asset: Quantity['asset']): string {

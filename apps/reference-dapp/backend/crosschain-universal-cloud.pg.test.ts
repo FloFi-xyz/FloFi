@@ -9,10 +9,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createFilesystemEvidenceStore, createLogger, createPostgresWorkQueue, createWorker, type Database } from '@defi-workflow-engine/cloud-runtime';
-import { createUniversalBridgeNode, UNIVERSAL_NETWORKS, type SemanticWorkflow, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
+import { BITCOIN_MAINNET, createUniversalBridgeNode, UNIVERSAL_NETWORKS, type SemanticWorkflow, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { createTestDatabase, type TestDatabase } from '../../../packages/cloud-runtime/test/pg-harness.ts';
 import type { UniversalRecord } from '../src/server/universal-router/service.ts';
-import { createEvmMockChain, createRelayMock, createSolanaMock, mockedUniversalDeployment, solanaTestWallet, type EvmMock } from '../src/server/universal-router/universal.test-harness.ts';
+import { createBitcoinMock, createEvmMockChain, createRelayMock, createSolanaMock, mockedUniversalDeployment, solanaTestWallet, type EvmMock } from '../src/server/universal-router/universal.test-harness.ts';
 import { createBackend, type FlowResult } from './app.ts';
 
 const quiet = createLogger({ service: 'test', sink: () => undefined });
@@ -20,6 +20,14 @@ const env = { GRYLOO_UNIVERSAL_ROUTER_HARNESS: 'MOCKED_LOOPBACK_ONLY' } as const
 const SEND = ['eth_sendTransaction', 'eth_sendRawTransaction', 'sendTransaction'];
 const USDC = { base: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', solana: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' } as const;
 const EVM_OWNER = '0x1111111111111111111111111111111111111111';
+const RELAY_BTC = 'bc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmql8k8', BTC_RECIPIENT = 'bc1p2zffkaxp5py4fdutfdsrt6t6tcrc5ks09rkfd428hlhf4n5q8tqqwv7ahk';
+/** BTC-NATIVE-001: Buy Bitcoin — 100 USDC on Base for native BTC to an explicit Bitcoin address. */
+function btcWorkflow(): SemanticWorkflow {
+  const node = createUniversalBridgeNode('node-bridge', { sourceChain: UNIVERSAL_NETWORKS.base.chain, destinationChain: BITCOIN_MAINNET,
+    inputAsset: { kind: 'TOKEN', address: USDC.base, decimals: 6 }, outputAsset: { kind: 'NATIVE', decimals: 8 }, amount: '100000000', recipient: BTC_RECIPIENT,
+    slippageBps: 100, providers: ['relay'], selection: 'BEST_MINIMUM_OUTPUT' });
+  return { schemaVersion: '1.0.0', workflowId: 'wf-base-bitcoin', revision: 1, nodes: [node], resourceEdges: [] } as SemanticWorkflow;
+}
 function ok<T>(result: FlowResult): T { if (!result.ok) throw new Error(result.code); return result.value as T; }
 function workflow(source: UniversalNetworkKey, destination: UniversalNetworkKey, recipient: string): SemanticWorkflow {
   const node = createUniversalBridgeNode('node-bridge', { sourceChain: UNIVERSAL_NETWORKS[source].chain, destinationChain: UNIVERSAL_NETWORKS[destination].chain,
@@ -33,25 +41,28 @@ function chains() {
   const evm: Record<string, EvmMock> = Object.fromEntries(Object.keys(D.evm).map(chain => [chain, createEvmMockChain(D.evm[chain]!, { now,
     tokens: chain === UNIVERSAL_NETWORKS.base.chain ? { [USDC.base]: 6 } : {} })]));
   const solana = createSolanaMock(D.solana, { mints: { [USDC.solana]: 6 } });
-  const relay = createRelayMock({ now, decimals: () => 6, symbol: () => 'USDC' });
+  // BTC-NATIVE-001: the Relay mock also quotes native BTC (8 decimals, 1 BTC = 60,000 USDC); the Bitcoin chain is a MOCKED Esplora pair.
+  const relay = createRelayMock({ now, decimals: (_id, currency) => currency === RELAY_BTC ? 8 : 6, symbol: (_id, currency) => currency === RELAY_BTC ? 'BTC' : 'USDC',
+    rate: (input, output) => output === RELAY_BTC ? 10n ** 18n / 60_000n : 10n ** 18n });
+  const btc = createBitcoinMock(), bitcoin = btc.reader;
   const wallet = solanaTestWallet();
   solana.setLamports(wallet.publicKey, 2_000_000_000n);
   solana.setToken(wallet.publicKey, USDC.solana, 500_000_000n);
   const base = evm[UNIVERSAL_NETWORKS.base.chain]!;
   base.setNative(EVM_OWNER, 10n ** 18n);
   base.setToken(USDC.base, EVM_OWNER, 1_000_000_000n);
-  return { evm, solana, relay, wallet, base, mine: () => { for (const m of Object.values(evm)) { m.mine(); m.mine(); m.mine(); } } };
+  return { evm, solana, relay, wallet, base, bitcoin, btc, mine: () => { for (const m of Object.values(evm)) { m.mine(); m.mine(); m.mine(); } } };
 }
 type Chains = ReturnType<typeof chains>;
 
 let t: TestDatabase;
-beforeAll(async () => { t = await createTestDatabase(); await t.db.query(`INSERT INTO tenants (tenant_id) VALUES ('tenant-b')`); });
+beforeAll(async () => { t = await createTestDatabase(); await t.db.query(`INSERT INTO tenants (tenant_id) VALUES ('tenant-b'), ('tenant-btc')`); });
 afterAll(async () => { await t?.drop(); });
 async function deployment(c: Chains, principal: string, options: { tenantId?: string; evidenceDir?: string } = {}) {
   const methods: string[] = [];
   const record = <R extends (method: string, params: readonly unknown[]) => Promise<unknown>>(rpc: R) => ((method: string, params: readonly unknown[]) => {
     methods.push(method); return rpc(method, params); }) as R;
-  const universal = { evmRpcs: Object.fromEntries(Object.entries(c.evm).map(([chain, m]) => [chain, record(m.rpc)])), solanaRpc: record(c.solana.rpc), http: c.relay.http, apis: {} };
+  const universal = { evmRpcs: Object.fromEntries(Object.entries(c.evm).map(([chain, m]) => [chain, record(m.rpc)])), solanaRpc: record(c.solana.rpc), http: c.relay.http, apis: {}, bitcoin: c.bitcoin };
   const db: Database = t.open(6), workerId = `worker-${Math.random().toString(16).slice(2, 8)}`;
   const evidenceDir = options.evidenceDir ?? await mkdtemp(join(tmpdir(), 'flofi-universal-evidence-'));
   const backend = createBackend({ db, env, logger: quiet, tenantId: options.tenantId ?? 'default', holderId: workerId, evidenceStore: createFilesystemEvidenceStore(evidenceDir),
@@ -193,5 +204,51 @@ describe('BUILD-CROSSCHAIN-UNIVERSAL-001 universal router on durable cloud state
     await due(worker.db); await worker.worker.drainOnce();
     expect(ok<UniversalRecord>(await worker.call('status', id))).toMatchObject({ phase: 'RECONCILED', verdict: 'RECONCILED', destination: { final: true } });
     expect(worker.methods.filter(m => SEND.includes(m))).toEqual([]);
+  });
+
+  it('BTC-NATIVE-001 Base → BTC: the browser closes after the deposit; the worker alone follows six Bitcoin confirmations, paced for Bitcoin blocks, and reconciles', async () => {
+    const c = chains(), w = btcWorkflow();
+    // Its own tenant: owner nonce claims are durable per tenant, and this fresh MOCKED Base chain restarts EVM_OWNER's nonces at 0, which the
+    // Base → Solana run above already claimed in the default tenant (UNIVERSAL_OWNER_NONCE_IN_USE, rightly).
+    const api = await deployment(c, EVM_OWNER, { tenantId: 'tenant-btc' });
+    const run = ok<UniversalRecord>(await api.call('simulate', w, EVM_OWNER)), id = run.id;
+    expect(run.review).toMatchObject({ recipient: BTC_RECIPIENT, recipientKind: 'EXPLICIT', route: { destinationChain: BITCOIN_MAINNET, outputToken: { kind: 'NATIVE', decimals: 8 } } });
+    ok(await api.call('review', id, run.review.commitment, w));
+    type Begun = { attempt: { step: string }; transaction: Parameters<EvmMock['wallet']['send']>[0] };
+    const approval = ok<Begun>(await api.call('begin', id, EVM_OWNER, w));
+    ok(await api.call('handoff', id));
+    ok(await api.call('report', id, { kind: 'HASH', hash: c.base.wallet.send(approval.transaction).hash }));
+    ok(await api.call('observe', id));
+    const deposit = ok<Begun>(await api.call('begin', id, EVM_OWNER, w));
+    expect(deposit.attempt.step).toBe('DEPOSIT');
+    ok(await api.call('handoff', id));
+    c.base.wallet.send(deposit.transaction);                           // never reported: the browser is gone
+    const worker = await deployment(c, EVM_OWNER, { tenantId: 'tenant-btc', evidenceDir: api.evidenceDir });
+    const inFlight = await drain(c, worker, id, 'IN_FLIGHT');
+    expect(inFlight).toMatchObject({ phase: 'IN_FLIGHT', verdict: 'PENDING', destination: null });
+    const route = inFlight.review.route;
+    const txid = c.btc.fill({ recipient: route.recipient, amount: BigInt(route.expectedOutput), orderId: route.order.orderId });
+    c.relay.setStatus(route.quote.id, { status: 'success', inTxHashes: [inFlight.source?.transactionHash], txHashes: [txid] });
+    for (let confirmations = 0; confirmations < 6; confirmations++) {
+      await due(worker.db); await worker.worker.drainOnce();
+      // Never complete before six confirmations; no signature, no status request and no open page are involved.
+      expect(ok<UniversalRecord>(await worker.call('status', id))).toMatchObject({ verdict: 'PENDING', destination: null, evidence: null, feeObligation: null,
+        error: 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS', bitcoinDelivery: { transactionHash: txid, confirmations, required: 6 } });
+      const next = (await t.db.query(`SELECT extract(epoch FROM available_at - now())::float AS delay_s, last_error FROM work_items
+        WHERE run_id = $1 AND kind = 'reconcile' AND state = 'READY'`, [id])).rows[0] as { delay_s: number; last_error: string };
+      expect(next.last_error).toBe('UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS');
+      expect(next.delay_s).toBeGreaterThan(180);                    // ~4 minutes ±20 %: Bitcoin blocks, never a 15 s poll of the public indexers
+      expect(next.delay_s).toBeLessThanOrEqual(290);
+      c.btc.mine(1);
+    }
+    await due(worker.db); await worker.worker.drainOnce();
+    const final = ok<UniversalRecord>(await worker.call('status', id));
+    expect(final).toMatchObject({ phase: 'RECONCILED', verdict: 'RECONCILED', received: route.expectedOutput,
+      destination: { chainId: BITCOIN_MAINNET, transactionHash: txid, recipient: BTC_RECIPIENT, token: 'native', orderBound: true, final: true },
+      feeObligation: { status: 'OBLIGATED', rateBps: 80, feeAmount: '800000' } });
+    expect(final.evidence?.bundle).toMatchObject({ environment: 'MOCKED', outcome: 'RECONCILED' });
+    expect(worker.methods.filter(m => SEND.includes(m))).toEqual([]);
+    const projected = await t.db.query(`SELECT status, needs_observation, has_evidence FROM execution_runs WHERE run_id = $1`, [id]);
+    expect(projected.rows[0]).toEqual({ status: 'RECONCILED', needs_observation: false, has_evidence: true });
   });
 });

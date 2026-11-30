@@ -14,7 +14,7 @@
  * authenticated scheduled dispatch must all be configured. The end user's wallet retains financial authority.
  */
 import { createHash, hkdfSync, timingSafeEqual } from 'node:crypto';
-import { PUBLIC_NETWORK_IDS } from '../engine/strategy-spec.ts';
+import { DESTINATION_ONLY_NETWORK_IDS, PUBLIC_NETWORK_IDS } from '../engine/strategy-spec.ts';
 import { deploymentEnvironment, deploymentTenant, isHostedDeployment, publicOrigin } from '../server/deployment.ts';
 import type { HandoffPolicy } from '../platform/index.ts';
 
@@ -32,7 +32,8 @@ export type DeveloperConfigResult = DeveloperConfig | { readonly enabled: false;
 /** The handoff policy of sandbox credentials: test funds only; no mainnet network, whatever else the deployment allows. */
 export const SANDBOX_POLICY: HandoffPolicy = Object.freeze({ ok: true, testFunds: true, mainnetNetworks: Object.freeze([]) });
 
-export const MAINNET_POLICY: HandoffPolicy = Object.freeze({ ok: true, testFunds: false, mainnetNetworks: PUBLIC_NETWORK_IDS });
+// BTC-NATIVE-001: the public Developer API may also hand off a Buy Bitcoin strategy (native BTC to the explicit Bitcoin address it carries).
+export const MAINNET_POLICY: HandoffPolicy = Object.freeze({ ok: true, testFunds: false, mainnetNetworks: PUBLIC_NETWORK_IDS, destinationOnly: DESTINATION_ONLY_NETWORK_IDS });
 
 const invalid = (reason: string) => ({ enabled: false, code: 'DEVELOPER_CONFIGURATION_INVALID', reason } as const);
 const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').digest();

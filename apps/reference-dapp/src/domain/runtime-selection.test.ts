@@ -47,7 +47,8 @@ describe('BUILD-FLOFI-UNIVERSAL-E2E-001 owner-wallet runtime selection', () => {
       const expected = ({ swap: id.includes('solana') ? 'solana-swap' : 'public', transfer: id.includes('solana') ? 'solana-transfer' : 'transfer',
         // P0 catalog reliability: the Solana ⇄ EVM directions are Universal Router rows, and (BUILD-FLOFI-POST-257-HOTFIX-001) so are the EVM bridges
         // with their own destination asset; every other bridge example is a certified Router route.
-        bridge: id.includes('solana') || id.endsWith('-native-to-stable') ? 'universal' : 'router',
+        // BTC-NATIVE-001: Buy Bitcoin examples are Universal Router rows (Bitcoin is a universal destination only).
+        bridge: id.includes('solana') || id.endsWith('-native-to-stable') || id.startsWith('buy-bitcoin-') ? 'universal' : 'router',
         // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Kamino Lend / Jupiter Lend examples are served by their own runtime; Aave keeps the supply runtime.
         ...Object.fromEntries((['supply', 'borrow', 'repay', 'withdraw'] as const).map(lending => [lending, id.includes('-solana-') ? 'solana-lending' : 'supply'])),
         add_liquidity: id.includes('solana') ? 'solana-pool' : 'uniswap-pool',

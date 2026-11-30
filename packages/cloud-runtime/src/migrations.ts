@@ -97,6 +97,9 @@ export const CERTIFIED_FORWARD_MIGRATIONS: readonly ForwardCompatibilityCertific
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: 0039 redefines only the snapshot predicate as 0031 left it, so owner-requested disposal also recognizes
     // provably unstarted Kamino Lend / Jupiter Lend simulations (`gryloo.solana-lending-run.v1`). Applied by an operator command on exact schema 38;
     // never by default.
+    // BTC-NATIVE-001: 0040 widens only 0028's two CHECKs on flofi_account_recipients (ecosystem, and the ecosystem/address shape) so the address book
+    // can also hold a canonical Bitcoin Mainnet address (BITCOIN); the EVM and SOLANA branches stay byte for byte and no row changes. Applied by an
+    // operator command on exact schema 39; never by default.
     base: { version: 28, name: 'saved_recipients', sha256: 'ee73e909b6747c47c0bca877c8621d55229348177f0e7c6d68e47000a8fca64f' },
     migrations: [{ version: 29, name: 'finops_ledger', sha256: '9c04f837b7409622b6b485a21facafb25ce1d579ea2bd492ae859e71795c8de7' },
       { version: 30, name: 'finops_sync', sha256: '63b3c6ca82f69787fcb1d5527b7e3fe28b93b01cc8f5af0df85cc8efd597508b' },
@@ -108,8 +111,9 @@ export const CERTIFIED_FORWARD_MIGRATIONS: readonly ForwardCompatibilityCertific
       { version: 36, name: 'studio_certification', sha256: '47d9ab5d5c1736cdfcd2b1110433e5caba9055ec2e90dfd313b7ed1a4e429aa3' },
       { version: 37, name: 'execution_origins_platform_fees', sha256: '03e82a3120d3d71c32f5315dcaf39d86bbc2266d00264a024884e0b4eecd7074' },
       { version: 38, name: 'platform_fee_authorizations', sha256: '1e6fe62635642fca5266c43e019193be6092fdba36d2e87abc3fae46438ee69f' },
-      { version: 39, name: 'lending_history_purge', sha256: '41e7f8e0c981a69ffe1ab3513a6069e8a2386eac107ba81a9c935beb1fa9e916' }],
-    assessment: 'docs/deploy/SCHEMA-COMPATIBILITY.md#31-certificate-0039_lending_history_purge',
+      { version: 39, name: 'lending_history_purge', sha256: '41e7f8e0c981a69ffe1ab3513a6069e8a2386eac107ba81a9c935beb1fa9e916' },
+      { version: 40, name: 'bitcoin_recipients', sha256: 'eb8d1d7c5c29dc92b89a2bdc644f624c00eb9df55389d4181aaef7f66cddc682' }],
+    assessment: 'docs/deploy/SCHEMA-COMPATIBILITY.md#32-certificate-0040_bitcoin_recipients',
   },
   {
     // BUILD-FLOFI-UNIFIED-COPILOT-001 (Release A): the v27 build keeps working on a database with 0028 — one new table, flofi_account_recipients

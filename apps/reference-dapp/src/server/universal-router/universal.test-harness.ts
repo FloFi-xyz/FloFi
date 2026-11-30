@@ -16,8 +16,9 @@ import type { UniversalEvmDeployment, UniversalSolanaDeployment } from '@defi-wo
 import { associatedTokenAddress, base58Decode, base58Encode, compileMessageV0, decompileMessageV0, encodeErc20ApproveExact, encodeRelayDepositErc20,
   encodeRelayDepositNative, encodeRelayDepositLog, parseMessageV0, parseTransaction, relayOrderId, relaySolanaDepositInstruction, serializeMessageV0, serializeSignedTransaction,
   toBase64, fromBase64, RELAY_EVM_DEPOSITORY, RELAY_SOLANA_DEPOSITORY_PROGRAM, RELAY_SOLANA_VAULT, RELAY_SOLANA_DISCRIMINATORS, SOLANA_ASSOCIATED_TOKEN_PROGRAM_ID,
-  SOLANA_SYSTEM_PROGRAM_ID, SOLANA_TOKEN_PROGRAM_ID, type RelayOrderData } from '@defi-workflow-engine/reference-compiler';
-import { UNIVERSAL_NETWORKS, type UniversalNetwork, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
+  SOLANA_SYSTEM_PROGRAM_ID, SOLANA_TOKEN_PROGRAM_ID, RELAY_BITCOIN_NATIVE_CURRENCY, type RelayOrderData } from '@defi-workflow-engine/reference-compiler';
+import { parseBitcoinAddress, sha256d, UNIVERSAL_NETWORKS, type UniversalNetwork, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
+import type { BitcoinIndexer, BitcoinReader } from './bitcoin-chain.ts';
 import type { UniversalHttp } from './http.ts';
 import type { Rpc } from '../public-testnet-service.ts';
 import { MOCK_DEPOSITORY_CODE, MOCK_TOKEN_CODE } from './mock-deployment.ts';
@@ -339,7 +340,8 @@ export function solanaTestWallet() {
 
 // --- Relay API -------------------------------------------------------------------------------------------------------
 const SLUG = (n: UniversalNetwork) => n.providers.relay.slug;
-const NATIVE = (n: UniversalNetwork) => n.ecosystem === 'EVM' ? '0x0000000000000000000000000000000000000000' : '11111111111111111111111111111111';
+const NATIVE = (n: UniversalNetwork) => n.ecosystem === 'EVM' ? '0x0000000000000000000000000000000000000000' : n.ecosystem === 'BITCOIN' ? RELAY_BITCOIN_NATIVE_CURRENCY
+  : '11111111111111111111111111111111';
 export type RelayMock = ReturnType<typeof createRelayMock>;
 /**
  * Quotes priced by `rate` (output units per input unit, scaled 1e18) minus a relayer fee in input units; orders hashed for real.
@@ -368,7 +370,7 @@ export function createRelayMock(options: { now: () => number; feeUnits?: bigint;
         refunds: [{ chainId: SLUG(S), recipient: body.user, currency: payCurrency, minimumAmount: '0', deadline, extraData: '0x' }] }],
       output: { chainId: SLUG(Dn), payments: [{ recipient: body.recipient, currency: body.destinationCurrency, minimumAmount: minimum.toString(), expectedAmount: expected.toString() }],
         calls: [], deadline, extraData: '0x' }, fees: [] };
-    const orderId = relayOrderId(orderData, slug => slug === 'solana' ? 'solana-vm' : 'ethereum-vm');
+    const orderId = relayOrderId(orderData, slug => slug === 'solana' ? 'solana-vm' : slug === 'bitcoin' ? 'bitcoin-vm' : 'ethereum-vm');
     const requestId = '0x' + randomBytes(32).toString('hex');
     const native = body.originCurrency === NATIVE(S);
     let steps: unknown[];
@@ -411,3 +413,84 @@ export function createRelayMock(options: { now: () => number; feeUnits?: bigint;
     setExpectedFactor: (bps: bigint) => { expectedFactor = bps; } };
 }
 export const networkKey = (key: UniversalNetworkKey) => UNIVERSAL_NETWORKS[key];
+
+// --- Bitcoin (BTC-NATIVE-001) ------------------------------------------------------------------------------------------
+const le = (value: bigint, bytes: number) => { const out = Buffer.alloc(bytes); let v = value; for (let i = 0; i < bytes; i++) { out[i] = Number(v & 255n); v >>= 8n; } return out; };
+const varint = (n: number) => n < 0xfd ? Buffer.from([n]) : Buffer.concat([Buffer.from([0xfd]), le(BigInt(n), 2)]);
+const rev = (b: Buffer | Uint8Array) => Buffer.from(b).reverse();
+export type BitcoinMock = ReturnType<typeof createBitcoinMock>;
+/**
+ * A MOCKED Bitcoin Mainnet behind two Esplora-compatible indexers: legacy-serialized transactions (real txids), blocks with real Merkle roots
+ * and header hashes (no proof of work: the MOCKED deployment says so), the mempool, the tip, and an optional second-indexer divergence.
+ */
+export function createBitcoinMock(options: { finalConfirmations?: number } = {}) {
+  const txs = new Map<string, { raw: string; height: number | null }>(), blocks = new Map<number, { hash: string; header: string; txids: string[] }>();
+  let tip = 900_000, mempool: string[] = [], seq = 0;
+  /** Heights where the second indexer names a different block (a reorganization or a lying indexer). */
+  const divergent = new Set<number>(), down = new Set<string>();
+  const genesisHash = sha('bitcoin-mock-genesis');
+  blocks.set(tip, { hash: genesisHash, header: '', txids: [] });
+  function serialize(outputs: readonly { script: string; value: bigint }[]): { txid: string; raw: string } {
+    const prevout = Buffer.from(sha(`prevout-${seq++}`), 'hex');
+    const body = Buffer.concat([le(2n, 4), varint(1), prevout, le(0n, 4), varint(0), Buffer.from('ffffffff', 'hex'), varint(outputs.length),
+      ...outputs.flatMap(o => { const script = Buffer.from(o.script, 'hex'); return [le(o.value, 8), varint(script.length), script]; }), le(0n, 4)]);
+    return { txid: rev(sha256d(body)).toString('hex'), raw: body.toString('hex') };
+  }
+  const opReturn = (text: string) => { const data = Buffer.from(text, 'ascii'); return '6a' + (data.length <= 75 ? data.length.toString(16).padStart(2, '0') : '4c' + data.length.toString(16).padStart(2, '0')) + data.toString('hex'); };
+  function merkle(txids: readonly string[]): { root: string; branch: (index: number) => string[] } {
+    const levels: Buffer[][] = [txids.map(t => rev(Buffer.from(t, 'hex')))];
+    while (levels.at(-1)!.length > 1) {
+      const level = levels.at(-1)!, next: Buffer[] = [];
+      for (let i = 0; i < level.length; i += 2) next.push(Buffer.from(sha256d(Buffer.concat([level[i]!, level[i + 1] ?? level[i]!]))));
+      levels.push(next);
+    }
+    return { root: rev(levels.at(-1)![0]!).toString('hex'), branch: (index: number) => levels.slice(0, -1).map((level, depth) => {
+      const i = index >> depth, sibling = level[i ^ 1] ?? level[i]!; return rev(sibling).toString('hex'); }) };
+  }
+  function mine(count = 1) {
+    for (let n = 0; n < count; n++) {
+      const previous = blocks.get(tip)!.hash, coinbase = serialize([{ script: '6a00', value: 0n }]);
+      txs.set(coinbase.txid, { raw: coinbase.raw, height: tip + 1 });
+      const txids = [coinbase.txid, ...mempool];
+      const header = Buffer.concat([le(0x20000000n, 4), rev(Buffer.from(previous, 'hex')), rev(Buffer.from(merkle(txids).root, 'hex')), le(BigInt(1_796_000_000 + tip), 4),
+        le(0x17034219n, 4), le(BigInt(tip), 4)]);
+      tip += 1;
+      blocks.set(tip, { hash: rev(sha256d(header)).toString('hex'), header: header.toString('hex'), txids });
+      for (const id of mempool) txs.get(id)!.height = tip;
+      mempool = [];
+    }
+  }
+  /** Relay's solver pays `amount` satoshis to `recipient` with change and the `0x<orderId>` OP_RETURN (as observed in public fills). */
+  function fill(input: { recipient: string; amount: bigint; orderId: string | null; extraMarker?: string; changeTo?: string }) {
+    const script = parseBitcoinAddress(input.recipient)!.scriptPubKey;
+    const outputs = [{ script, value: input.amount }, { script: parseBitcoinAddress(input.changeTo ?? 'bc1qq2mvrp4g3ugd424dw4xv53rgsf8szkrv853jrc')!.scriptPubKey, value: 400_000n },
+      ...input.orderId ? [{ script: opReturn(input.orderId), value: 0n }] : [], ...input.extraMarker ? [{ script: opReturn(input.extraMarker), value: 0n }] : []];
+    const tx = serialize(outputs);
+    txs.set(tx.txid, { raw: tx.raw, height: null });
+    mempool.push(tx.txid);
+    return tx.txid;
+  }
+  const indexer = (name: string, second: boolean): BitcoinIndexer => ({ name, get: async (path: string) => {
+    if (down.has(name)) throw new Error('UNIVERSAL_RPC_BITCOIN_UNAVAILABLE');
+    let m: RegExpExecArray | null;
+    if (path === '/blocks/tip/height') return String(tip);
+    if ((m = /^\/block-height\/(\d+)$/.exec(path))) { const h = Number(m[1]); const b = blocks.get(h); if (!b) return null; return second && divergent.has(h) ? sha(`fork-${h}`) : b.hash; }
+    if ((m = /^\/block\/([0-9a-f]{64})\/header$/.exec(path))) return [...blocks.values()].find(b => b.hash === m![1])?.header ?? null;
+    if ((m = /^\/tx\/([0-9a-f]{64})\/hex$/.exec(path))) return txs.get(m[1]!)?.raw ?? null;
+    if ((m = /^\/tx\/([0-9a-f]{64})\/status$/.exec(path))) {
+      const t = txs.get(m[1]!); if (!t) return null;
+      return JSON.stringify(t.height === null ? { confirmed: false } : { confirmed: true, block_height: t.height, block_hash: blocks.get(t.height)!.hash, block_time: 1_796_000_000 });
+    }
+    if ((m = /^\/tx\/([0-9a-f]{64})\/merkle-proof$/.exec(path))) {
+      const t = txs.get(m[1]!); if (!t || t.height === null) return null;
+      const b = blocks.get(t.height)!, index = b.txids.indexOf(m[1]!);
+      return JSON.stringify({ block_height: t.height, merkle: merkle(b.txids).branch(index), pos: index });
+    }
+    return null;
+  } });
+  const reader: BitcoinReader = { indexers: [indexer('primary.mock', false), indexer('witness.mock', true)], finalConfirmations: options.finalConfirmations ?? 6, proofOfWork: 'MOCKED' };
+  return { reader, fill, mine, tip: () => tip, txs,
+    /** The second indexer names another block at `height` (or agrees again). */ diverge: (height: number, on = true) => on ? divergent.add(height) : divergent.delete(height),
+    setDown: (name: 'primary.mock' | 'witness.mock', on = true) => on ? down.add(name) : down.delete(name),
+    /** Esplora-shaped loopback routes for the browser harness. */ http: async (path: string) => reader.indexers[0]!.get(path) };
+}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** MOCKED discovery seams. These prove binding and refusal presentation, never public liquidity or execution. */
 import { describe, expect, it, vi } from 'vitest';
-import { createUniversalBridgeNode, hashArtifactBytes, UNIVERSAL_NETWORKS, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { createUniversalBridgeNode, hashArtifactBytes, UNIVERSAL_NETWORKS, UNIVERSAL_SOURCE_NETWORK_KEYS, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { readBuildEstimate } from './build-estimate';
 import { parseDiscoveryRequest } from './universal-router/requests';
 import type { DiscoveryResult, DiscoveryStatus } from './universal-router/discovery';
@@ -12,7 +12,8 @@ import { createRouterNode } from '../domain/router-authoring';
 import type { PriceSource } from '../automations/price-source';
 
 const now = () => new Date('2026-10-27T01:00:00Z');
-const keys = Object.keys(UNIVERSAL_NETWORKS) as (keyof typeof UNIVERSAL_NETWORKS)[];
+// The 20 directions between the five account networks (BTC-NATIVE-001: Bitcoin is a destination only; its quotes are covered by bitcoin.service.test.ts).
+const keys = UNIVERSAL_SOURCE_NETWORK_KEYS;
 const token = (key: typeof keys[number]) => ({ kind: 'TOKEN' as const, address: key === 'solana' ? 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' : '0x' + '12'.repeat(20), decimals: 6 });
 export function mockedBridge(source: typeof keys[number], destination: typeof source, inputNative = false, outputNative = false): SemanticWorkflow {
   const node = createUniversalBridgeNode('bridge', { sourceChain: UNIVERSAL_NETWORKS[source].chain, destinationChain: UNIVERSAL_NETWORKS[destination].chain,

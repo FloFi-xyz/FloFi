@@ -829,7 +829,7 @@ export function createBackend(options: BackendOptions) {
         // A run that only waits for the chains (a confirming transaction, a bridge in flight, a delivery awaiting finality) is observed at the
         // settlement cadence, so it reconciles within seconds of its evidence becoming final instead of after a backoff of up to ten minutes.
         const delayMs = reconcileDelayMs({ outcome: next.observation?.outcome, phase: next.phase, settlingSince: next.source?.confirmedAt,
-          deliveries: item.deliveries, createdAt: item.createdAt, now: Date.now() });
+          deliveries: item.deliveries, createdAt: item.createdAt, now: Date.now(), reason: next.error });
         await settle(pending ? { outcome: 'RETRY', delayMs, reason } : { outcome: 'DONE' });
       });
       if (conflict) {

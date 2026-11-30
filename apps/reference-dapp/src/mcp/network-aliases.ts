@@ -7,6 +7,7 @@
  * scope are recognised (a test network never becomes a mainnet or the reverse), nothing is guessed (no "eth", "mainnet"), and any other value
  * still fails the closed schema exactly as before. The canonical id is what the engine composes, so the IR and its hash are unchanged.
  */
+import { BITCOIN_MAINNET } from '@defi-workflow-engine/workflow-contracts';
 import { NETWORKS } from '../domain/network-registry';
 
 const FIELDS = ['network', 'sourceNetwork', 'destinationNetwork', 'targetNetwork'] as const;
@@ -19,6 +20,8 @@ export function canonicalNetworkId(value: unknown, allowed: readonly string[]): 
   if (!wanted || wanted.length > 64) return null;
   const match = NETWORKS.filter(network => allowed.includes(network.key))
     .find(network => [network.key, network.name, network.chain, ...network.aliases].some(name => name.toLowerCase() === wanted));
+  // BTC-NATIVE-001: Bitcoin Mainnet (a bridge destination only) by its name, "btc" or its CAIP-2 id.
+  if (!match && allowed.includes('bitcoin') && ['bitcoin', 'btc', 'bitcoin mainnet', 'bitcoin network', BITCOIN_MAINNET].includes(wanted)) return 'bitcoin';
   return match?.key ?? null;
 }
 

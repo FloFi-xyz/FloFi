@@ -35,6 +35,7 @@ import { portugueseDependencyModes } from './pt-dependency-modes';
 import { portugueseMainnetProduct } from './pt-mainnet-product';
 import { portugueseConcurrency } from './pt-concurrency';
 import { portugueseUniversalBridge } from './pt-universal-bridge';
+import { portugueseBuyBitcoin } from './pt-buy-bitcoin';
 import { portugueseCatalogReliability } from './pt-catalog-reliability';
 import { portugueseWorkflowExecution } from './pt-workflow-execution';
 import { portugueseConversation } from './pt-conversation';
@@ -127,6 +128,7 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseMainnetProduct,
   ...portugueseConcurrency,
   ...portugueseUniversalBridge,
+  ...portugueseBuyBitcoin,
   ...portugueseAutomations,
   ...portugueseRobinhood,
   ...portugueseBase,

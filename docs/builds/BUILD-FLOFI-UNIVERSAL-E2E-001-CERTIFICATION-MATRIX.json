@@ -699,6 +699,141 @@
       "reason": "Implemented; no owner-signed public execution recorded for this exact path."
     },
     {
+      "id": "buy-bitcoin-base-usdc",
+      "action": "bridge",
+      "network": "base",
+      "destinationNetwork": "bitcoin",
+      "funds": "REAL_FUNDS",
+      "protocols": [
+        "flofi.router.universal"
+      ],
+      "flow": "crosschain-universal",
+      "webRuntime": "universal",
+      "ownerWalletExecutionImplemented": true,
+      "channels": {
+        "canvas": true,
+        "approve": true,
+        "copilot": true,
+        "mcp": true,
+        "telegram": true,
+        "whatsapp": "POLICY_BLOCKED",
+        "developerApi": false
+      },
+      "agentRollout": null,
+      "registryEvidence": null,
+      "liveEvidence": [],
+      "status": "IMPLEMENTED_UNCERTIFIED",
+      "reason": "Implemented; no owner-signed mainnet execution has ever been recorded."
+    },
+    {
+      "id": "buy-bitcoin-arbitrum-one-usdc",
+      "action": "bridge",
+      "network": "arbitrum-one",
+      "destinationNetwork": "bitcoin",
+      "funds": "REAL_FUNDS",
+      "protocols": [
+        "flofi.router.universal"
+      ],
+      "flow": "crosschain-universal",
+      "webRuntime": "universal",
+      "ownerWalletExecutionImplemented": true,
+      "channels": {
+        "canvas": true,
+        "approve": true,
+        "copilot": true,
+        "mcp": true,
+        "telegram": true,
+        "whatsapp": "POLICY_BLOCKED",
+        "developerApi": false
+      },
+      "agentRollout": null,
+      "registryEvidence": null,
+      "liveEvidence": [],
+      "status": "IMPLEMENTED_UNCERTIFIED",
+      "reason": "Implemented; no owner-signed mainnet execution has ever been recorded."
+    },
+    {
+      "id": "buy-bitcoin-ethereum-usdc",
+      "action": "bridge",
+      "network": "ethereum",
+      "destinationNetwork": "bitcoin",
+      "funds": "REAL_FUNDS",
+      "protocols": [
+        "flofi.router.universal"
+      ],
+      "flow": "crosschain-universal",
+      "webRuntime": "universal",
+      "ownerWalletExecutionImplemented": true,
+      "channels": {
+        "canvas": true,
+        "approve": true,
+        "copilot": true,
+        "mcp": true,
+        "telegram": true,
+        "whatsapp": "POLICY_BLOCKED",
+        "developerApi": false
+      },
+      "agentRollout": null,
+      "registryEvidence": null,
+      "liveEvidence": [],
+      "status": "IMPLEMENTED_UNCERTIFIED",
+      "reason": "Implemented; no owner-signed mainnet execution has ever been recorded."
+    },
+    {
+      "id": "buy-bitcoin-robinhood-eth",
+      "action": "bridge",
+      "network": "robinhood",
+      "destinationNetwork": "bitcoin",
+      "funds": "REAL_FUNDS",
+      "protocols": [
+        "flofi.router.universal"
+      ],
+      "flow": "crosschain-universal",
+      "webRuntime": "universal",
+      "ownerWalletExecutionImplemented": true,
+      "channels": {
+        "canvas": true,
+        "approve": true,
+        "copilot": true,
+        "mcp": true,
+        "telegram": true,
+        "whatsapp": "POLICY_BLOCKED",
+        "developerApi": false
+      },
+      "agentRollout": null,
+      "registryEvidence": null,
+      "liveEvidence": [],
+      "status": "IMPLEMENTED_UNCERTIFIED",
+      "reason": "Implemented; no owner-signed mainnet execution has ever been recorded."
+    },
+    {
+      "id": "buy-bitcoin-solana-usdc",
+      "action": "bridge",
+      "network": "solana",
+      "destinationNetwork": "bitcoin",
+      "funds": "REAL_FUNDS",
+      "protocols": [
+        "flofi.router.universal"
+      ],
+      "flow": "crosschain-universal",
+      "webRuntime": "universal",
+      "ownerWalletExecutionImplemented": true,
+      "channels": {
+        "canvas": true,
+        "approve": true,
+        "copilot": true,
+        "mcp": true,
+        "telegram": true,
+        "whatsapp": "POLICY_BLOCKED",
+        "developerApi": false
+      },
+      "agentRollout": null,
+      "registryEvidence": null,
+      "liveEvidence": [],
+      "status": "IMPLEMENTED_UNCERTIFIED",
+      "reason": "Implemented; no owner-signed mainnet execution has ever been recorded."
+    },
+    {
       "id": "bridge-base-robinhood",
       "action": "bridge",
       "network": "base",

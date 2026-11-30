@@ -138,12 +138,15 @@ export const ASSIST_COPY = {
     recipientNamed: (label: string, ecosystem: string, address: string) => `Saved recipient “${label}” (${ecosystem}): ${address}. A saved name is not proof the wallet is yours; check the full address at Review.`,
     recipientChoose: (names: readonly string[]) => `Which saved recipient do you mean: ${join(names.map(name => `“${name}”`), 'or')}?`,
     recipientWrongEcosystem: (label: string, ecosystem: string, network: string, bridge: boolean) => `“${label}” is ${ecosystem === 'EVM' ? 'an' : 'a'} ${ecosystem} address, and ${network} needs a${ecosystem === 'Solana' ? 'n EVM' : ' Solana'} address.${bridge ? '' : ` To send to ${ecosystem === 'Solana' ? 'Solana' : 'an EVM network'} from ${network}, ask for a bridge instead.`}`,
+    // BTC-NATIVE-001: a saved Bitcoin address is only Buy Bitcoin's destination (native BTC), never an EVM/Solana send, bridge or Batch Payment.
+    recipientBitcoin: (label: string) => `“${label}” is a Bitcoin address. A saved Bitcoin address is used only to receive native BTC you buy, never as the destination of a send, a bridge or a Batch Payment on another network, so nothing was prepared. To pay it, ask to buy Bitcoin (for example, “Buy Bitcoin with 50 USDC on Base”) and choose “${label}” as the Bitcoin address.`,
     recipientsUnavailable: 'Saved recipients are only available in the FloFi app, signed in to your account.',
     recipientStale: 'That saved recipient is no longer in your list (it was renamed, removed or belongs to another account). Nothing was prepared; tell me the request again.',
     recipientNotUsed: (label: string) => `“${label}” is a saved recipient; a saved name is used only as the destination of a send or a bridge, so it was not used here.`,
     recipientSaved: (label: string) => `Saved as “${label}” in Credentials → Saved recipients. It is only a name for that public address; your request is unchanged.`,
     recipientExists: (label: string) => `That address is already saved as “${label}”. Nothing was changed.`,
     recipientSaveFailed: 'FloFi could not save it right now. Nothing was changed; you can save it later in Credentials.',
+    recipientEcosystemUnavailable: 'Bitcoin addresses cannot be saved on this deployment yet. Nothing was saved; your request is unchanged.',
   },
   PT: {
     stillOpen: (question: string) => `Seu pedido continua aberto — ${question}`,
@@ -170,12 +173,14 @@ export const ASSIST_COPY = {
     recipientNamed: (label: string, ecosystem: string, address: string) => `Destinatário salvo “${label}” (${ecosystem}): ${address}. Um nome salvo não prova que a carteira é sua; confira o endereço completo na Review.`,
     recipientChoose: (names: readonly string[]) => `Qual destinatário salvo você quer usar: ${join(names.map(name => `“${name}”`), 'ou')}?`,
     recipientWrongEcosystem: (label: string, ecosystem: string, network: string, bridge: boolean) => `“${label}” é um endereço ${ecosystem}, e a ${network} precisa de um endereço ${ecosystem === 'Solana' ? 'EVM' : 'Solana'}.${bridge ? '' : ` Para enviar ${ecosystem === 'Solana' ? 'para a Solana' : 'para uma rede EVM'} a partir da ${network}, peça uma bridge.`}`,
+    recipientBitcoin: (label: string) => `“${label}” é um endereço Bitcoin. Um endereço Bitcoin salvo só é usado para receber o BTC nativo que você compra, nunca como destino de um envio, de uma bridge ou de um pagamento em lote em outra rede, então nada foi preparado. Para pagá-lo, peça para comprar Bitcoin (por exemplo, “Compre Bitcoin com 50 USDC na Base”) e escolha “${label}” como endereço Bitcoin.`,
     recipientsUnavailable: 'Destinatários salvos só estão disponíveis no app FloFi, com sua conta conectada.',
     recipientStale: 'Esse destinatário salvo não está mais na sua lista (foi renomeado, removido ou é de outra conta). Nada foi preparado; me diga o pedido de novo.',
     recipientNotUsed: (label: string) => `“${label}” é um destinatário salvo; um nome salvo só é usado como destino de um envio ou de uma bridge, então não foi usado aqui.`,
     recipientSaved: (label: string) => `Salvo como “${label}” em Credenciais → Destinatários salvos. É só um nome para esse endereço público; seu pedido continua igual.`,
     recipientExists: (label: string) => `Esse endereço já está salvo como “${label}”. Nada foi alterado.`,
     recipientSaveFailed: 'A FloFi não conseguiu salvar agora. Nada foi alterado; você pode salvar depois em Credenciais.',
+    recipientEcosystemUnavailable: 'Endereços Bitcoin ainda não podem ser salvos nesta implantação. Nada foi salvo; seu pedido continua igual.',
   },
 } as const satisfies Record<CopilotLanguage, Record<string, unknown>>;
 export type AssistCopy = (typeof ASSIST_COPY)[CopilotLanguage];

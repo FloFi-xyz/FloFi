@@ -32,9 +32,10 @@ export type CanvasActionSetup = { readonly id: string; readonly amount: string; 
 /**
  * Bridge drafts keep each network's asset reference independently. Assets outside certified fixed routes require a reviewed Universal Router proposal.
  */
-export type CanvasBridgeNetworks = { source: RouterBridgeInput['source'] | 'Solana'; destination: RouterBridgeInput['destination'] | 'Solana'; inputAsset?: string; outputAsset?: string };
+/** BTC-NATIVE-001: 'Bitcoin' is a destination only (a Buy Bitcoin card on the universal router). */
+export type CanvasBridgeNetworks = { source: RouterBridgeInput['source'] | 'Solana'; destination: RouterBridgeInput['destination'] | 'Solana' | 'Bitcoin'; inputAsset?: string; outputAsset?: string };
 const routerNetworks = (networks: CanvasBridgeNetworks): Pick<RouterBridgeInput, 'source' | 'destination'> => {
-  if (networks.source === 'Solana' || networks.destination === 'Solana') throw new Error('ROUTER_PAIR_UNSUPPORTED');
+  if (networks.source === 'Solana' || networks.destination === 'Solana' || networks.destination === 'Bitcoin') throw new Error('ROUTER_PAIR_UNSUPPORTED');
   return { source: networks.source, destination: networks.destination };
 };
 export type CanvasBridgeNetworkInputs = Readonly<Record<string, CanvasBridgeNetworks>>;
@@ -56,7 +57,8 @@ export type CanvasRecipientInputs = Readonly<Record<string, string>>;
 /** Certified Router endpoints plus Solana (universal Bridge cards only; an authored Router card's picker never lists it). */
 export const CANVAS_BRIDGE_NETWORK_OPTIONS = {
   source: [...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.source), 'Solana' as const],
-  destination: [...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.destination), 'Solana' as const],
+  // BTC-NATIVE-001: Bitcoin (native BTC, Buy Bitcoin) is a universal destination only.
+  destination: [...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.destination), 'Solana' as const, 'Bitcoin' as const],
 } as const;
 /** "USDC → USDC", or (BUILD-RH-002) "USDC → USDG" into Robinhood Chain; Solana pairs use the universal stablecoin defaults; anything else stays neutral USDC. */
 export function bridgePairLabel(networks: CanvasBridgeNetworks): string {

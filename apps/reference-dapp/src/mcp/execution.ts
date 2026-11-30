@@ -19,7 +19,7 @@ import type { EvidenceMaturity, ExecutionEnvironment } from '@defi-workflow-engi
 import { ETHEREUM_ROUTER_NETWORKS } from '@defi-workflow-engine/action-registry';
 import type { FlowName } from '../../backend/flows.ts';
 import { NETWORKS, reviewComposition, type Composition, type WorkflowComposition } from '../engine/strategy-engine';
-import { NETWORK_IDS, type NetworkId, type StrategyAction, type StrategySpec } from '../engine/strategy-spec';
+import { DESTINATION_ONLY_NETWORK_IDS, isDestinationOnlyNetwork, NETWORK_IDS, type DestinationNetworkId, type NetworkId, type StrategyAction, type StrategySpec } from '../engine/strategy-spec';
 import { agentRolloutAllows, type PendingAgentCapability } from '../domain/agent-rollout';
 import { delegableByCode } from '../workflow-runs/authorization-plan.ts';
 import type { McpRuntime } from './runtime.ts';
@@ -67,6 +67,8 @@ export function handoffFindings(composition: Composition) {
 }
 
 export type HandoffPolicy = { readonly ok: true; readonly testFunds: boolean; readonly mainnetNetworks: readonly NetworkId[];
+  /** BTC-NATIVE-001: destination-only networks a handoff may deliver to (Bitcoin); absent = none. Listed explicitly like a mainnet. */
+  readonly destinationOnly?: readonly DestinationNetworkId[];
   /** Tests only: the approved agent rollouts to evaluate with. Deployments never set it; `AGENT_ROLLOUT_APPROVED` applies. */
   readonly agentRollout?: readonly PendingAgentCapability[] } | { readonly ok: false; readonly code: 'MCP_HANDOFF_POLICY_INVALID' };
 /** The MCP handoff policy. Any malformed value disables every handoff (fail closed). */
@@ -75,16 +77,22 @@ export function readHandoffPolicy(env: Env): HandoffPolicy {
   if (testFunds !== 'enabled' && testFunds !== 'disabled') return { ok: false, code: 'MCP_HANDOFF_POLICY_INVALID' };
   const listed = (env.FLOFI_MCP_HANDOFF_MAINNET_NETWORKS ?? '').split(',').map(s => s.trim()).filter(Boolean);
   // Only mainnet networks may be listed; a testnet name here is a configuration mistake, not a permission.
-  if (!listed.every(n => (NETWORK_IDS as readonly string[]).includes(n) && NETWORKS[n as NetworkId].class === 'MAINNET')) return { ok: false, code: 'MCP_HANDOFF_POLICY_INVALID' };
+  if (!listed.every(n => isDestinationOnlyNetwork(n) || (NETWORK_IDS as readonly string[]).includes(n) && NETWORKS[n as NetworkId].class === 'MAINNET'))
+    return { ok: false, code: 'MCP_HANDOFF_POLICY_INVALID' };
   // Use the same effective deployment scope as gateway.ts. Public users can choose every registered mainnet without an operator
   // whitelist; the existing canonical validation, runtime enablement, wallet proof, Manifest and signing remain mandatory.
+  // BTC-NATIVE-001: an operational switch for irreversible Bitcoin deliveries handed off by agents and channels (`FLOFI_HANDOFF_BITCOIN=disabled`;
+  // default enabled). Any other value disables every handoff, like every malformed policy value.
+  const bitcoin = env.FLOFI_HANDOFF_BITCOIN ?? 'enabled';
+  if (bitcoin !== 'enabled' && bitcoin !== 'disabled') return { ok: false, code: 'MCP_HANDOFF_POLICY_INVALID' };
   if (scopeOfEnv({ ...process.env, ...env }) === 'PUBLIC_MAINNET') return { ok: true, testFunds: false,
-    mainnetNetworks: Object.freeze(NETWORK_IDS.filter(n => NETWORKS[n].class === 'MAINNET')) };
-  return { ok: true, testFunds: testFunds === 'enabled', mainnetNetworks: Object.freeze([...new Set(listed as NetworkId[])]) };
+    mainnetNetworks: Object.freeze(NETWORK_IDS.filter(n => NETWORKS[n].class === 'MAINNET')), destinationOnly: Object.freeze(bitcoin === 'enabled' ? [...DESTINATION_ONLY_NETWORK_IDS] : []) };
+  return { ok: true, testFunds: testFunds === 'enabled', mainnetNetworks: Object.freeze([...new Set(listed.filter(n => !isDestinationOnlyNetwork(n)) as NetworkId[])]),
+    destinationOnly: Object.freeze(bitcoin === 'enabled' ? [...new Set(listed.filter(isDestinationOnlyNetwork))] : []) };
 }
 
 export type PlanStep = { readonly index: number; readonly action: StrategyAction | 'supply' | 'borrow' | 'swap'; readonly network: NetworkId;
-  readonly destinationNetwork: NetworkId | null; readonly nodeIds: readonly string[]; readonly kind: string; readonly protocol: string;
+  readonly destinationNetwork: DestinationNetworkId | null; readonly nodeIds: readonly string[]; readonly kind: string; readonly protocol: string;
   readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS'; readonly environment: ExecutionEnvironment;
   /** The existing flow that executes this step on its own, and the hash of the step's own IR (what that flow reviews). */
   readonly flow: FlowName | null; readonly workflowHash: string };
@@ -98,7 +106,9 @@ export type ExecutionPlan = { readonly kind: 'SINGLE_FLOW' | 'COMPOSITE_FLOW' | 
   readonly steps: readonly PlanStep[]; readonly networks: readonly NetworkId[]; readonly networkEnvironment: ExecutionEnvironment;
   readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS' };
 
-const networksOf = (spec: StrategySpec): NetworkId[] => spec.action === 'bridge' ? [spec.sourceNetwork, spec.destinationNetwork] : [spec.network];
+// BTC-NATIVE-001: a destination-only network (Bitcoin) is a mainnet but no account network; the plan's networks are the account networks it uses.
+const networksOf = (spec: StrategySpec): NetworkId[] => spec.action === 'bridge'
+  ? [spec.sourceNetwork, ...isDestinationOnlyNetwork(spec.destinationNetwork) ? [] : [spec.destinationNetwork]] : [spec.network];
 const fundsOf = (networks: readonly NetworkId[]) => networks.some(n => NETWORKS[n].class === 'MAINNET') ? 'REAL_FUNDS' as const : 'TEST_FUNDS' as const;
 const environmentOf = (networks: readonly NetworkId[]): ExecutionEnvironment => networks.some(n => NETWORKS[n].environment === 'MAINNET') ? 'MAINNET' : 'PUBLIC_TESTNET';
 
@@ -166,6 +176,9 @@ export function policyGate(plan: ExecutionPlan, policy: HandoffPolicy): Gates['e
     if (NETWORKS[network].class === 'MAINNET') { if (!policy.mainnetNetworks.includes(network)) return { enabled: false, ...facts, reason: 'MAINNET_HANDOFF_DISABLED_BY_POLICY' }; }
     else if (!policy.testFunds) return { enabled: false, ...facts, reason: 'TEST_FUNDS_HANDOFF_DISABLED_BY_POLICY' };
   }
+  // BTC-NATIVE-001: an irreversible delivery to a destination-only network (Bitcoin) needs that network in the policy too (the source alone is not enough).
+  if (plan.steps.some(step => step.destinationNetwork !== null && isDestinationOnlyNetwork(step.destinationNetwork) && !(policy.destinationOnly ?? []).includes(step.destinationNetwork)))
+    return { enabled: false, ...facts, reason: 'MAINNET_HANDOFF_DISABLED_BY_POLICY' };
   return { enabled: true, ...facts, reason: null };
 }
 

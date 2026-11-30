@@ -42,6 +42,7 @@ import { WorkflowEditReview, workflowEditProposalVisible } from './workflow-edit
 import { ComposerCard, supplyReviewFormId, poolReviewFormId, poolProposalTarget, type CardDestination, type CardRecipient, type ComposerCardData } from './composer-card';
 import { checkDestinationAddress, destinationEcosystemOf, destinationLabel } from '../domain/destination-wallet';
 import { localizedProvider, resolvedAddress, retryAccountWallets, useDestinationWallets } from '../state/destination-wallets';
+import { loadSavedRecipients, useSavedRecipients } from '../state/saved-recipients-store';
 import { canEditCanvasAmount, canvasAmountCommand, setupSummary, bridgePairLabel, bridgeSetupNetworks, invertCanvasBridgeNetworks, type CanvasBridgeNetworks, universalCanvasNetworks } from '../domain/canvas-action-setup';
 import { universalCanvasPair, universalKeyOfCanvasLabel, universalFeaturedAssets, universalBridgeDetails, resolveUniversalAsset, defaultUniversalInputAsset, UNIVERSAL_CANVAS_LABEL } from '../domain/universal-bridge-authoring';
 import { ActionIcon } from './action-icon';
@@ -473,6 +474,13 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     Object.values(cryptoSelections).some(selection => selection.network === network.name) || batchDraftChains.split(',').includes(network.chain) ||
     workflow.nodes.some(node => node.chainId === network.chain) || bridgeDestinationChains.split(',').includes(network.chain)).map(network => network.chain).join();
   useEffect(() => { for (const chain of shownCatalogs ? shownCatalogs.split(',') : []) void ensureNetworkCatalog(false, chain); }, [shownCatalogs]);
+  // BTC-NATIVE-001 (Bitcoin Address Book): while a mainnet Bridge card delivers to Bitcoin (applied, or a network draft), the signed-in account's saved
+  // Bitcoin addresses are read once (then only when stale or invalidated) and offered as suggestions of its Bitcoin address field, never filled in.
+  const bitcoinDestinationShown = environment === 'mainnet' && (bridgeDestinationChains.split(',').includes(UNIVERSAL_NETWORKS.bitcoin.chain)
+    || Object.values(bridgeNetworkInputs).some(networks => networks.destination === UNIVERSAL_CANVAS_LABEL.bitcoin)
+    || (actionSetup?.action === 'bridge' && actionSetup.networks?.destination === UNIVERSAL_CANVAS_LABEL.bitcoin));
+  const savedRecipients = useSavedRecipients(), savedIdle = savedRecipients.status === 'IDLE';
+  useEffect(() => { if (bitcoinDestinationShown) void loadSavedRecipients({ ifStale: true }); }, [bitcoinDestinationShown, savedIdle]);
   const [selectedIds, setSelectedIds] = useState<readonly string[]>(() => selectedId ? [selectedId] : []);
   const selectedIdsRef = useRef<readonly string[]>(selectedId ? [selectedId] : []);
   const surfaceRef = useRef<HTMLDivElement>(null);
@@ -821,7 +829,8 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       // Keep the established EVM fallback (Base first) when a source change invalidates its destination. Solana remains independently selectable.
       const mainnets = [...Object.values(UNIVERSAL_CANVAS_LABEL).filter(label => label !== 'Solana'), 'Solana'];
       const choices = network ? routerChainChoices(network, networks.source) : null;
-      const sources = universal ? mainnets : choices?.sources ?? [];
+      // BTC-NATIVE-001: Bitcoin is a destination only (Buy Bitcoin); it is never offered as a source.
+      const sources = universal ? mainnets.filter(label => label !== UNIVERSAL_CANVAS_LABEL.bitcoin) : choices?.sources ?? [];
       const destinations = (universal ? mainnets.filter(label => label !== networks.source) : choices?.destinations ?? []) as CanvasBridgeNetworks['destination'][];
       const routed = routerNetworkOfInput(networks);
       return {
@@ -867,6 +876,19 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     const destinationField = (id: string, networks: CanvasBridgeNetworks, canonical: string): CardDestination | undefined => {
       const sourceKey = universalKeyOfCanvasLabel(networks.source), destinationKey = universalKeyOfCanvasLabel(networks.destination);
       if (environment !== 'mainnet' || !sourceKey || !destinationKey || sourceKey === destinationKey) return undefined;
+      // BTC-NATIVE-001: FloFi connects no Bitcoin wallet: the Bitcoin address is always typed or picked by the owner (nothing automatic). Bitcoin
+      // Address Book: the account's saved Bitcoin addresses are the field's suggestions (a typing aid; never filled in, re-checked like a typed one).
+      if (UNIVERSAL_NETWORKS[destinationKey].ecosystem === 'BITCOIN') {
+        const typed = recipientInputs[id], value = typed ?? canonical, check = value.trim() ? checkDestinationAddress(destinationKey, value) : null;
+        const candidates = savedRecipients.recipients.filter(recipient => recipient.ecosystem === 'BITCOIN' && checkDestinationAddress(destinationKey, recipient.address).ok)
+          .map(recipient => ({ address: recipient.address, label: tr('Saved recipient: {0}', recipient.label) }));
+        return { network: UNIVERSAL_NETWORKS[destinationKey].name, value, auto: null, autoAddress: null, candidates, label: 'Bitcoin address',
+          offerCandidates: { label: 'Saved Bitcoin addresses' }, messages: {
+            required: 'Required: the Bitcoin address that receives the BTC (bc1…, 1… or 3…). FloFi does not connect Bitcoin wallets.',
+            invalid: 'Enter a valid Bitcoin Mainnet address (bc1…, 1… or 3…). Testnet addresses are not accepted.' },
+          status: check ? check.ok ? 'valid' : check.code === 'DESTINATION_WRONG_ECOSYSTEM' ? 'wrong-ecosystem' : 'invalid' : 'required',
+          placeholder: 'Bitcoin address (bc1…, 1… or 3…)', changed: typed !== undefined, onChange: (next: string) => editCanvasRecipient?.(id, next) };
+      }
       const ecosystem = destinationEcosystemOf(destinationKey), cross = destinationEcosystemOf(sourceKey) !== ecosystem, network = UNIVERSAL_NETWORKS[destinationKey].name;
       const resolution = ecosystem === 'evm' ? destinations.evm : destinations.solana;
       // Suggestions are the owner's wallets whose ADDRESS is valid for this destination (a mislabelled saved entry is never suggested).

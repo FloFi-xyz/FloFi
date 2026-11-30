@@ -46,6 +46,8 @@ describe('Flight refusals in plain words', () => {
 describe('bridge and liquidity refusals at Simulate', () => {
   it('a provider liquidity answer is not "your balance is too low", and a minimum is not a generic failure', () => {
     expect(simulationError('RELAY_INSUFFICIENT_LIQUIDITY')).toMatch(/does not have enough liquidity/);
+    // BTC-NATIVE-001: the provider's live "no route" (e.g. native SOL → BTC today) says so; nothing hard-codes the pair.
+    expect(simulationError('RELAY_NO_ROUTE')).toMatch(/route provider does not offer this route .* right now/);
     expect(simulationError('RELAY_INSUFFICIENT_LIQUIDITY')).not.toMatch(/balance/);
     expect(simulationError('RELAY_AMOUNT_TOO_LOW')).toMatch(/below the bridge provider’s minimum/);
     expect(simulationError('BRIDGE_BELOW_MINIMUM')).toMatch(/below the bridge provider’s minimum/);

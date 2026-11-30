@@ -212,6 +212,8 @@ export function projectDashboardRun(run: DashboardRun, progress: ExecutionLifecy
     if (run.needsObservation && run.errorCode === 'UNIVERSAL_REFUND_NOT_OBSERVED') message = 'Refund pending verification';
     else if (run.needsObservation && ['UNIVERSAL_DELIVERY_NOT_INDEPENDENTLY_VERIFIABLE', 'UNIVERSAL_DELIVERY_ORDER_NOT_BOUND'].includes(run.errorCode ?? ''))
       message = 'Provider reports delivery · awaiting independent verification';
+    // BTC-NATIVE-001: a verified Bitcoin payment that is not final yet is "awaiting network confirmations", never completed.
+    else if (run.needsObservation && run.errorCode === 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS') message = 'Awaiting Bitcoin network confirmations';
   }
   const attention: string[] = [];
   if (status === 'Unresolved') attention.push('Execution status unresolved');

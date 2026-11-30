@@ -52,6 +52,12 @@ export const STRATEGY_EXAMPLES: readonly { readonly id: string; readonly strateg
     outputAsset: 'WETH', owner: EXAMPLE_ACCOUNT } },
   // BUILD-RH-002: Robinhood Chain (real funds). Examples use the code-pinned USDG and WETH so they compose without the registry; a Stock Token
   // (e.g. `outputAsset: 'TSLA'`) is named the same way once the official registry is loaded.
+  // BTC-NATIVE-001: Buy Bitcoin — native BTC on Bitcoin Mainnet to an explicit Bitcoin address (sha256-derived public example address; nobody is known
+  // to hold its key), from each source network and asset whose Relay route was verified live on 2026-11-30.
+  ...([['base', 'USDC'], ['arbitrum-one', 'USDC'], ['ethereum', 'USDC'], ['robinhood', 'ETH'], ['solana', 'USDC']] as const).map(([sourceNetwork, asset]) => ({
+    id: `buy-bitcoin-${sourceNetwork}-${asset.toLowerCase()}`, strategy: { action: 'bridge' as const, sourceNetwork, destinationNetwork: 'bitcoin' as const, asset, outputAsset: 'BTC',
+      // The example recipient is FloFi's public Bitcoin quote subject (written as data: this module imports nothing): valid in shape, refused at Simulate and Review, so a copied example never pays it.
+      amount: asset === 'ETH' ? '0.01' : '50', routing: 'relay' as const, recipient: 'bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq' } })), // = UNIVERSAL_QUOTE_SUBJECTS.BITCOIN (buy-bitcoin.test.ts)
   { id: 'bridge-base-robinhood', strategy: { action: 'bridge', sourceNetwork: 'base', destinationNetwork: 'robinhood', asset: 'USDC', amount: '5', routing: 'auto' } },
   { id: 'bridge-robinhood-base', strategy: { action: 'bridge', sourceNetwork: 'robinhood', destinationNetwork: 'base', asset: 'USDG', amount: '5', routing: 'auto' } },
   { id: 'bridge-arbitrum-robinhood', strategy: { action: 'bridge', sourceNetwork: 'arbitrum-one', destinationNetwork: 'robinhood', asset: 'USDC', amount: '5', routing: 'auto' } },

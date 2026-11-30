@@ -34,9 +34,9 @@ describe('BUILD-MCP-002 handoff policy', () => {
     expect(readHandoffPolicy({ FLOFI_NETWORK_SCOPE: undefined })).toEqual(policy);
   });
   it('defaults to test funds on and every mainnet off', () => {
-    expect(DEFAULT).toEqual({ ok: true, testFunds: true, mainnetNetworks: [] });
+    expect(DEFAULT).toEqual({ ok: true, testFunds: true, mainnetNetworks: [], destinationOnly: [] });
     expect(readHandoffPolicy({ FLOFI_MCP_HANDOFF_TEST_FUNDS: 'disabled', FLOFI_MCP_HANDOFF_MAINNET_NETWORKS: 'solana, base,base' }))
-      .toEqual({ ok: true, testFunds: false, mainnetNetworks: ['solana', 'base'] });
+      .toEqual({ ok: true, testFunds: false, mainnetNetworks: ['solana', 'base'], destinationOnly: [] });
   });
   it('fails closed on anything malformed, including a testnet listed as a mainnet', () => {
     for (const env of [{ FLOFI_MCP_HANDOFF_TEST_FUNDS: 'yes' }, { FLOFI_MCP_HANDOFF_MAINNET_NETWORKS: 'base-sepolia' }, { FLOFI_MCP_HANDOFF_MAINNET_NETWORKS: 'solana-devnet' },
@@ -45,7 +45,10 @@ describe('BUILD-MCP-002 handoff policy', () => {
   });
   it('accepts Ethereum only when explicitly listed in the mainnet handoff policy', () => {
     expect(readHandoffPolicy({ FLOFI_MCP_HANDOFF_MAINNET_NETWORKS: 'ethereum' }))
-      .toEqual({ ok: true, testFunds: true, mainnetNetworks: ['ethereum'] });
+      .toEqual({ ok: true, testFunds: true, mainnetNetworks: ['ethereum'], destinationOnly: [] });
+  });
+  it('BTC-NATIVE-001: Bitcoin (destination only) is listed explicitly; a listed source alone never allows an irreversible Bitcoin delivery', () => {
+    expect(readHandoffPolicy({ FLOFI_MCP_HANDOFF_MAINNET_NETWORKS: 'base,bitcoin' })).toEqual({ ok: true, testFunds: true, mainnetNetworks: ['base'], destinationOnly: ['bitcoin'] });
   });
 });
 

@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-FLOFI-UNIFIED-COPILOT-001: the Saved Recipients contract (public addresses only; exact names; never proof of ownership). */
 import { describe, expect, it } from 'vitest';
-import { ecosystemOfAddress, maskSavedRecipients, matchSavedRecipients, readSavedRecipient, readSavedRecipients, recipientLabelKey, recipientStatus,
-  savedRecipientAddress, savedRecipientLabel, SAVED_RECIPIENT_MARKER, type SavedRecipient } from './saved-recipients';
+import { isSolanaPublicKey, UNIVERSAL_QUOTE_SUBJECTS } from '@defi-workflow-engine/workflow-contracts';
+import { ecosystemOfAddress, maskSavedRecipients, matchSavedRecipients, readSavedRecipient, readSavedRecipients, recipientChip, recipientLabelKey, recipientStatus,
+  savedRecipientAddress, savedRecipientLabel, SAVED_RECIPIENT_MARKER, type SavedRecipient, type SavedRecipientEcosystem } from './saved-recipients';
 
 const EVM = '0x52908400098527886e0f7030069857d2e4169ee7';
 const EVM_CHECKSUM = '0x52908400098527886E0F7030069857D2E4169EE7';
 const SOL = 'GsWtMd3S5133XPhnfeR1CvPLcLxBSknhVhmaW7fHevBq', SOL_2 = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM';
 const at = '2026-11-15T12:00:00.000Z';
-const rcp = (id: string, label: string, address: string, ecosystem: 'EVM' | 'SOLANA'): SavedRecipient =>
+const rcp = (id: string, label: string, address: string, ecosystem: SavedRecipientEcosystem): SavedRecipient =>
   ({ id: `rcp_${id.padEnd(26, 'a')}`, label, address, ecosystem, createdAt: at, updatedAt: at });
 
 describe('saved recipient addresses and labels', () => {
@@ -114,5 +115,68 @@ describe('review regressions (flofi-security, flofi-chat)', () => {
     const started = performance.now();
     maskSavedRecipients(text, [rcp('a', label, EVM, 'EVM')]);
     expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
+
+describe('BTC-NATIVE-001 Bitcoin Mainnet addresses in the address book', () => {
+  // Every accepted type (the shared validator's vectors): Legacy, Nested SegWit, Native SegWit v0 (20- and 32-byte programs) and Taproot.
+  const P2PKH = '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa', P2SH = '37TWZfPEzpM3eUNqHHL2YKhiQxEpPLiat6', P2WPKH = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
+  const P2WSH = 'bc1qs5wv65dc2h8mu38t8fu34qnf42uceqemxc5p8d2jy57024fzqjcqwjcjfy', P2TR = 'bc1p2zffkaxp5py4fdutfdsrt6t6tcrc5ks09rkfd428hlhf4n5q8tqqwv7ahk';
+  it('detects each Bitcoin Mainnet type, and never confuses a Base58Check Bitcoin address with a 32-byte Solana key (either order)', () => {
+    for (const address of [P2PKH, P2SH, P2WPKH, P2WSH, P2TR, P2WPKH.toUpperCase()]) {
+      expect(ecosystemOfAddress(` ${address} `), address).toBe('BITCOIN');
+      // Why Solana can be checked first: a Base58Check address is 25 bytes, and a `bc1…` address is never base58 of 32 bytes.
+      expect(isSolanaPublicKey(address), address).toBe(false);
+    }
+    // P2PKH/P2SH texts are 34 base58 characters: inside the Solana text shape, and still not Solana.
+    expect(P2PKH).toMatch(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
+    for (const key of [SOL, SOL_2]) expect(ecosystemOfAddress(key), key).toBe('SOLANA');
+    expect(ecosystemOfAddress(EVM)).toBe('EVM');
+    // Testnet, mixed case, a broken checksum or a future witness version: not an address FloFi can save.
+    for (const text of ['tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx', 'bc1qW508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t5',
+      '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNb', 'mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn']) expect(ecosystemOfAddress(text), text).toBeNull();
+  });
+  it('stores the canonical form: Bech32 in lower case, Base58Check exactly as typed; never FloFi\'s public quote subject or another ecosystem\'s address', () => {
+    expect(savedRecipientAddress('BITCOIN', P2WPKH.toUpperCase())).toBe(P2WPKH);
+    expect(savedRecipientAddress('BITCOIN', ` ${P2TR} `)).toBe(P2TR);
+    expect(savedRecipientAddress('BITCOIN', P2PKH)).toBe(P2PKH);
+    expect(savedRecipientAddress('BITCOIN', P2SH)).toBe(P2SH);
+    expect(savedRecipientAddress('BITCOIN', P2PKH.toLowerCase())).toBeNull();
+    expect(savedRecipientAddress('BITCOIN', UNIVERSAL_QUOTE_SUBJECTS.BITCOIN)).toBeNull();
+    expect(savedRecipientAddress('BITCOIN', UNIVERSAL_QUOTE_SUBJECTS.BITCOIN.toUpperCase())).toBeNull();
+    for (const address of [EVM, SOL, 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx']) expect(savedRecipientAddress('BITCOIN', address), address).toBeNull();
+    expect(savedRecipientAddress('SOLANA', P2PKH)).toBeNull();
+    expect(savedRecipientAddress('EVM', P2WPKH)).toBeNull();
+  });
+  it('the strict reader accepts canonical BITCOIN rows only (an upper-case Bech32 or an address of another ecosystem drops the row)', () => {
+    const good = rcp('btc', 'Cofre frio', P2TR, 'BITCOIN'), legacy = rcp('old', 'Ana', P2PKH, 'BITCOIN');
+    expect(readSavedRecipient(good)).toEqual(good);
+    expect(readSavedRecipient(legacy)).toEqual(legacy);
+    expect(readSavedRecipient({ ...good, address: P2TR.toUpperCase() })).toBeNull();
+    expect(readSavedRecipient({ ...good, address: SOL })).toBeNull();
+    expect(readSavedRecipient({ ...good, address: UNIVERSAL_QUOTE_SUBJECTS.BITCOIN })).toBeNull();
+    expect(readSavedRecipient({ ...good, ecosystem: 'LIGHTNING' })).toBeNull();
+    // The same address under two names keeps the first; the same name as an EVM recipient keeps the first too.
+    expect(readSavedRecipients([good, { ...good, id: rcp('dup', 'Outro', P2TR, 'BITCOIN').id }, rcp('evm', 'cofre frio', EVM, 'EVM'), legacy])).toEqual([good, legacy]);
+  });
+  it('is always EXTERNAL (FloFi connects no Bitcoin wallet), even when the same text appears in a wallet list', () => {
+    const cold = rcp('btc', 'Cofre frio', P2WPKH, 'BITCOIN');
+    expect(recipientStatus(cold, { account: [P2WPKH], connected: [P2WPKH] })).toBe('EXTERNAL');
+    expect(recipientStatus(cold, { account: [], connected: [] })).toBe('EXTERNAL');
+  });
+  it('a pasted saved address resolves (Base58 exactly, Bech32 in any case) and is masked the same way; the chip says Bitcoin', () => {
+    const legacy = rcp('a', 'Ana', P2PKH, 'BITCOIN'), segwit = rcp('b', 'Cofre frio', P2WPKH, 'BITCOIN'), sol = rcp('c', 'Minha Solana', SOL, 'SOLANA');
+    const list = [legacy, segwit, sol];
+    expect(matchSavedRecipients(`buy bitcoin to ${P2PKH}`, list)).toEqual({ kind: 'ONE', recipient: legacy });
+    expect(matchSavedRecipients(`buy bitcoin to ${P2PKH.toLowerCase()}`, list)).toEqual({ kind: 'NONE' });
+    expect(matchSavedRecipients(`compre bitcoin para ${P2WPKH.toUpperCase()}`, list)).toEqual({ kind: 'ONE', recipient: segwit });
+    expect(matchSavedRecipients('compre bitcoin para o cofre frio', list)).toEqual({ kind: 'ONE', recipient: segwit });
+    expect(maskSavedRecipients(`to ${P2PKH} and ${P2WPKH.toUpperCase()}`, list)).toBe(`to ${SAVED_RECIPIENT_MARKER} and ${SAVED_RECIPIENT_MARKER}`);
+    // Another case of a Base58 address is another (invalid) address: left as written, never masked as the saved one.
+    expect(maskSavedRecipients(`to ${P2PKH.toLowerCase()}`, list)).toBe(`to ${P2PKH.toLowerCase()}`);
+    expect(maskSavedRecipients('manda pro Cofre Frio', list)).toBe(`manda pro ${SAVED_RECIPIENT_MARKER}`);
+    expect(recipientChip(segwit)).toBe('Cofre frio · Bitcoin · bc1qw5…f3t4');
+    expect(recipientChip(legacy)).toBe(`Ana · Bitcoin · ${P2PKH.slice(0, 6)}…${P2PKH.slice(-4)}`);
+    expect(recipientChip(sol)).toBe(`Minha Solana · Solana · ${SOL.slice(0, 6)}…${SOL.slice(-4)}`);
   });
 });

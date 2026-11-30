@@ -335,7 +335,9 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       const result = await saveRecipientReference(wanted).catch(() => ({ ok: false as const, code: 'RECIPIENTS_REQUEST_FAILED' }));
       reply = { ...rest, text: result.ok ? a.recipientSaved(result.value.label) : result.code === 'RECIPIENT_EXISTS' && 'existing' in result && result.existing
         ? a.recipientExists(result.existing.label) : result.code === 'RECIPIENT_LABEL_TAKEN' ? a.recipientLabelTaken(wanted.label)
-        : result.code === 'RECIPIENTS_UNAVAILABLE' || result.code === 'ACCOUNT_SESSION_REQUIRED' ? a.recipientsUnavailable : a.recipientSaveFailed };
+        : result.code === 'RECIPIENTS_UNAVAILABLE' || result.code === 'ACCOUNT_SESSION_REQUIRED' ? a.recipientsUnavailable
+        // BTC-NATIVE-001: only a Bitcoin address is refused before migration 0040; the account's other saved recipients stay usable.
+        : result.code === 'RECIPIENT_ECOSYSTEM_UNAVAILABLE' ? a.recipientEcosystemUnavailable : a.recipientSaveFailed };
     }
     const view = learningView.current;
     if (!view?.enabled) return reply;
@@ -465,6 +467,8 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   return { mode, enabled: mode === 'live' || mode === 'replay', mayInterpret: mode === 'loading' || mode === 'live' || mode === 'replay', busy, respond,
     reset, proposalSentence, learning, refreshLearning, committed, clear, language, drafting, explaining, automationCreated: automationCreatedNow,
     awaitingAmount: awaitingAmountNow,
+    // BTC-NATIVE-001: the Solana owner the balance shortcuts read (the same one the Copilot's own amount question uses).
+    solanaOwner: () => latest.current.orca.owner,
     // R09–R12: the account's saved recipients as this page holds them now (display only: the chat names a Batch Payment's recipients by label).
     savedRecipients: savedRecipientsNow };
 }

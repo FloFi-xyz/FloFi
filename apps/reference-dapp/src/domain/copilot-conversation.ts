@@ -36,8 +36,8 @@ import { answerConcept, conceptCatalog, conceptFollowUp, conceptInWorkflow, conc
   type ConceptProtocol, type ConceptState } from './intelligence/concepts';
 import { ASSIST_COPY, correctTypos, questionLanguage, recipientOfferAnswer, requestLikeName, resumeRequest } from './copilot-assist';
 import { matchPlatformTopic, platformAnswer, type PlatformSurface, type PlatformTopic } from './intelligence/platform-guide';
-import { ecosystemOfAddress, maskSavedRecipients, matchSavedRecipients, recipientLabelKey, savedRecipientAddress, savedRecipientLabel, SAVED_RECIPIENT_LIMITS, SAVED_RECIPIENT_MARKER,
-  type SavedRecipient, type SavedRecipientEcosystem } from './saved-recipients';
+import { ecosystemOfAddress, maskSavedRecipients, matchSavedRecipients, recipientLabelKey, savedRecipientAddress, savedRecipientLabel, SAVED_RECIPIENT_ECOSYSTEM_NAME,
+  SAVED_RECIPIENT_LIMITS, SAVED_RECIPIENT_MARKER, type SavedRecipient, type SavedRecipientEcosystem } from './saved-recipients';
 import { copilotNetworksMentioned, type CopilotNetworkId } from './network-registry';
 import type { PendingAgentCapability } from './agent-rollout';
 import { copilotLendingOwner, lendingChatPositionsText, lendingComparisonAnswer, lendingCopy, lendingLocalTurn, lendingOwnerRequiredText, lendingReadFailedText, lendingPositionsAnswer, lendingProtocolsWritten, lendingQueryKey, lendingReadUnavailableText,
@@ -2351,7 +2351,9 @@ function batchRefusal(reason: BatchRefusal, language: CopilotLanguage, network: 
     case 'NOT_FOUND': return c.notFound(reason.phrase);
     case 'ALREADY_IN': return c.alreadyIn(reason.name);
     case 'ASSET': return c.asset(reason.asset);
-    case 'WRONG_ECOSYSTEM': return a.recipientWrongEcosystem(reason.label, reason.ecosystem === 'EVM' ? 'EVM' : 'Solana', network, false);
+    // BTC-NATIVE-001: a saved Bitcoin address is never a Batch Payment recipient (whatever the network): it points to Buy Bitcoin instead.
+    case 'WRONG_ECOSYSTEM': return reason.ecosystem === 'BITCOIN' ? a.recipientBitcoin(reason.label)
+      : a.recipientWrongEcosystem(reason.label, SAVED_RECIPIENT_ECOSYSTEM_NAME[reason.ecosystem], network, false);
     case 'SELF': return c.self;
     case 'STALE': return a.recipientStale;
     case 'AUTHORING': return /RECIPIENT_INVALID$/.test(reason.error) ? c.invalidAddress : copilotRejection(reason.error, language).message;
@@ -3065,10 +3067,15 @@ function followOnClarification(action: CopilotAction, language: CopilotLanguage,
   return { network, note: language === 'PT' ? `O passo anterior entrega ${suggestion.selection.from} em ${network}.`
     : `The previous step delivers ${suggestion.selection.from} on ${network}.` };
 }
+/** The ecosystem whose addresses a Copilot network receives (EVM or Solana), or null when the network is not known. */
+const copilotNetworkEcosystem = (network: CopilotNetwork | null | undefined): 'EVM' | 'SOLANA' | null =>
+  network && network !== 'OTHER' ? networkOfCopilot(network).family === 'solana' || /^SOLANA/.test(network) ? 'SOLANA' : 'EVM' : null;
 /**
  * BUILD-FLOFI-UNIFIED-COPILOT-001: the saved recipient a request names, for its empty destination (a send's recipient, a bridge's destination
  * wallet). Exactly one name selects one address; several names, or part of a name, is a question; an address of the other ecosystem than the
  * destination network is refused with the reason (a send cannot cross ecosystems: that is a bridge). The model never sees the name or address.
+ * BTC-NATIVE-001: a saved Bitcoin address is never filled into a send or a bridge (with or without a network): it is refused with the way to pay it
+ * (Buy Bitcoin), and it is never offered among the candidates of a question.
  */
 function savedRecipientFor(actions: readonly CopilotAction[], state: CopilotConversation, env: CopilotEnvironment, language: CopilotLanguage, intent: CopilotIntentV2,
   extras: Extras, scope: string, carried: ReadonlySet<CarriedField>, maskedText: string):
@@ -3086,12 +3093,17 @@ function savedRecipientFor(actions: readonly CopilotAction[], state: CopilotConv
   if (mention.kind === 'NONE') return none;
   const fillable = actions.filter(action => action.type === 'TRANSFER' || action.type === 'BRIDGE');
   if (!fillable.length) return { ...none, notes: mention.kind === 'ONE' ? [a.recipientNotUsed(mention.recipient.label)] : [] };
-  // "Which one?": each saved name is a button that picks exactly that recipient for the same request (its step, edit and values are kept).
-  if (mention.kind === 'CHOOSE') { const labels = mention.candidates.map(recipient => recipient.label);
-    const asked = question(state, m, a.recipientChoose(labels), labels, { intent, expected: ['recipient'], options: mention.candidates.map(recipient =>
+  // "Which one?": each saved name is a button that picks exactly that recipient for the same request (its step, edit and values are kept). Only
+  // EVM and Solana recipients can be such a destination; when every candidate is a Bitcoin address, the request is refused as for one.
+  if (mention.kind === 'CHOOSE') { const fit = mention.candidates.filter(recipient => recipient.ecosystem !== 'BITCOIN');
+    if (!fit.length) return { result: refused(state, m, a.recipientBitcoin(mention.candidates[0]!.label)) };
+    const labels = fit.map(recipient => recipient.label);
+    const asked = question(state, m, a.recipientChoose(labels), labels, { intent, expected: ['recipient'], options: fit.map(recipient =>
       ({ label: recipient.label, fill: { kind: 'EXTRAS' as const, extras: { ...extras, savedRecipient: recipient.id } } })), amountFill: false, snapshot: snapshotOf(env), extras });
     return { result: { ...asked, reply: { ...asked.reply, verbatimOptions: true } } }; }
-  const chosen = mention.recipient, ecosystem = chosen.ecosystem === 'EVM' ? 'EVM' : 'Solana';
+  const chosen = mention.recipient;
+  if (chosen.ecosystem === 'BITCOIN') return { result: refused(state, m, a.recipientBitcoin(chosen.label)) };
+  const ecosystem = SAVED_RECIPIENT_ECOSYSTEM_NAME[chosen.ecosystem];
   const same = (address: string | null) => address !== null && (chosen.ecosystem === 'EVM' ? address.toLowerCase() === chosen.address : address === chosen.address);
   // The ecosystem is enforced against a network the user named (outside saved names) or one carried from the step; a network only the model
   // guessed is asked instead, and the recipient waits by id until then.
@@ -3104,7 +3116,7 @@ function savedRecipientFor(actions: readonly CopilotAction[], state: CopilotConv
     if (index !== last || (action.type !== 'TRANSFER' && action.type !== 'BRIDGE')) { filled.push(action); continue; }
     const network = action.type === 'TRANSFER' ? action.network : action.destinationNetwork;
     const known = network && network !== 'OTHER' && (named.includes(network) || carried.has(action.type === 'TRANSFER' ? 'network' : 'destinationNetwork'));
-    const wanted = network && network !== 'OTHER' ? (networkOfCopilot(network).family === 'solana' || /^SOLANA/.test(network) ? 'SOLANA' : 'EVM') : null;
+    const wanted = copilotNetworkEcosystem(network);
     if (wanted && wanted !== chosen.ecosystem) {
       if (known) return { result: refused(state, m, a.recipientWrongEcosystem(chosen.label, ecosystem, COPILOT_NETWORK_LABEL[network as Exclude<CopilotNetwork, 'OTHER'>],
         action.type === 'BRIDGE')) };
@@ -3122,6 +3134,9 @@ function recipientOfferFor(actions: readonly CopilotAction[], savedAddresses: re
     if ((action.type !== 'TRANSFER' && action.type !== 'BRIDGE') || !action.recipient || savedAddresses.includes(action.recipient)) continue;
     const ecosystem = ecosystemOfAddress(action.recipient), address = ecosystem ? savedRecipientAddress(ecosystem, action.recipient) : null;
     if (!ecosystem || !address || !groundedAddress(segmentText(state), action.recipient)) continue;
+    // BTC-NATIVE-001: never offered as another ecosystem than the step's destination network (a Bitcoin address is never a send's or bridge's here).
+    const wanted = copilotNetworkEcosystem(action.type === 'TRANSFER' ? action.network : action.destinationNetwork);
+    if (ecosystem === 'BITCOIN' || (wanted && wanted !== ecosystem)) continue;
     if ((env.recipients ?? []).some(recipient => recipient.ecosystem === ecosystem && recipient.address === address) || (state.recipientDeclined ?? []).includes(address)) continue;
     const pt = language === 'PT';
     // A neutral suggestion: a typed address may be anyone's, so FloFi never proposes a name that calls it the user's own wallet.

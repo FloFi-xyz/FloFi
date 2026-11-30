@@ -57,11 +57,16 @@ describe('BUILD-CHANNELS-001 Channel Core configuration', () => {
 
   it('offers every registered mainnet publicly, regardless of legacy network whitelist or test-fund settings', () => {
     const mainnets = Object.keys(NETWORKS).filter(n => NETWORKS[n as keyof typeof NETWORKS].class === 'MAINNET');
-    expect(readChannelHandoffPolicy({})).toEqual({ ok: true, testFunds: false, mainnetNetworks: mainnets });
+    // BTC-NATIVE-001: public channels may hand off Buy Bitcoin (destination-only `bitcoin`) unless FLOFI_HANDOFF_BITCOIN=disabled.
+    expect(readChannelHandoffPolicy({})).toEqual({ ok: true, testFunds: false, mainnetNetworks: mainnets, destinationOnly: ['bitcoin'] });
+    expect(readChannelHandoffPolicy({ FLOFI_HANDOFF_BITCOIN: 'disabled' })).toEqual({ ok: true, testFunds: false, mainnetNetworks: mainnets, destinationOnly: [] });
+    expect(readChannelHandoffPolicy({ FLOFI_HANDOFF_BITCOIN: 'maybe' })).toBeNull();
     expect(readChannelHandoffPolicy({ VERCEL: '1', FLOFI_NETWORK_SCOPE: 'ENGINEERING_TESTNETS', FLOFI_CHANNEL_HANDOFF_MAINNET_NETWORKS: 'base' }))
-      .toEqual({ ok: true, testFunds: false, mainnetNetworks: mainnets });
+      .toEqual({ ok: true, testFunds: false, mainnetNetworks: mainnets, destinationOnly: ['bitcoin'] });
     expect(readChannelHandoffPolicy({ FLOFI_NETWORK_SCOPE: 'ENGINEERING_TESTNETS', FLOFI_CHANNEL_HANDOFF_MAINNET_NETWORKS: 'base, arbitrum-one', FLOFI_CHANNEL_HANDOFF_TEST_FUNDS: 'disabled' }))
-      .toEqual({ ok: true, testFunds: false, mainnetNetworks: ['base', 'arbitrum-one'] });
+      .toEqual({ ok: true, testFunds: false, mainnetNetworks: ['base', 'arbitrum-one'], destinationOnly: [] });
+    expect(readChannelHandoffPolicy({ FLOFI_NETWORK_SCOPE: 'ENGINEERING_TESTNETS', FLOFI_CHANNEL_HANDOFF_MAINNET_NETWORKS: 'base, bitcoin' }))
+      .toMatchObject({ mainnetNetworks: ['base'], destinationOnly: ['bitcoin'] });
     expect(readChannelHandoffPolicy({ FLOFI_CHANNEL_HANDOFF_MAINNET_NETWORKS: 'solana-devnet' })).toBeNull();
   });
 });

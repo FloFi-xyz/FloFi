@@ -27,6 +27,8 @@ export function parseDiscoveryRequest(value: unknown): DiscoveryRequest & { read
   if (!KEYS.includes(value.source as UniversalNetworkKey) || !KEYS.includes(value.destination as UniversalNetworkKey) || value.source === value.destination)
     return fail('UNIVERSAL_REQUEST_NETWORK_INVALID');
   const source = UNIVERSAL_NETWORKS[value.source as UniversalNetworkKey], destination = UNIVERSAL_NETWORKS[value.destination as UniversalNetworkKey];
+  // BTC-NATIVE-001: Bitcoin is a destination only.
+  if (!source.source) return fail('UNIVERSAL_REQUEST_NETWORK_INVALID');
   if (typeof value.amount !== 'string' || !/^[1-9][0-9]{0,77}$/.test(value.amount) || BigInt(value.amount) > universalAmountCeiling(source)) return fail('UNIVERSAL_REQUEST_AMOUNT_INVALID');
   if (!Number.isSafeInteger(value.slippageBps) || (value.slippageBps as number) < 1 || (value.slippageBps as number) > UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS)
     return fail('UNIVERSAL_REQUEST_SLIPPAGE_INVALID');

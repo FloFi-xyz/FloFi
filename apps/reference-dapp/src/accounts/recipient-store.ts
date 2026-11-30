@@ -13,6 +13,11 @@
  * Release A for 0028 (docs/deploy/RELEASE-SAVED-RECIPIENTS-0028.md): this build is certified for 0028 but does not ship it. The store is
  * available only when `schema_migrations` holds exactly the certified 0028 identity; otherwise every method fails with RECIPIENTS_UNAVAILABLE.
  * It never creates or alters a table at runtime.
+ *
+ * BTC-NATIVE-001 (Bitcoin Address Book): 0028's CHECKs accept only EVM and Solana addresses; certified migration 0040 (`bitcoin_recipients`,
+ * docs/deploy/RELEASE-BITCOIN-RECIPIENTS-0040.md) widens them to Bitcoin Mainnet. Until the ledger holds exactly that certified identity (version,
+ * name and SHA-256 — absent from this build's certificates means never), saving a BITCOIN recipient fails BEFORE any write with the closed code
+ * RECIPIENT_ECOSYSTEM_UNAVAILABLE, and a CHECK violation on such an insert maps to the same code. EVM and Solana recipients are unaffected.
  */
 import { CERTIFIED_FORWARD_MIGRATIONS, isUniqueViolation, SHIPPED_MIGRATIONS, type Database, type MigrationIdentity } from '@defi-workflow-engine/cloud-runtime';
 import { readSavedRecipient, recipientLabelKey, savedRecipientAddress, savedRecipientLabel, SAVED_RECIPIENT_ECOSYSTEMS, SAVED_RECIPIENT_ID,
@@ -22,16 +27,21 @@ import { ACCOUNT_ID } from './account-model.ts';
 
 /** Closed codes this store fails with (as `Error.message`). RECIPIENT_EXISTS is a result (`created: false`), never thrown. */
 export type RecipientStoreCode = 'RECIPIENTS_UNAVAILABLE' | 'RECIPIENT_LABEL_INVALID' | 'RECIPIENT_ADDRESS_INVALID' | 'RECIPIENT_LABEL_TAKEN'
-  | 'RECIPIENT_LIMIT' | 'RECIPIENT_NOT_FOUND' | 'ACCOUNT_NOT_FOUND';
+  | 'RECIPIENT_LIMIT' | 'RECIPIENT_NOT_FOUND' | 'ACCOUNT_NOT_FOUND' | 'RECIPIENT_ECOSYSTEM_UNAVAILABLE';
 export type NewRecipient = { readonly label: unknown; readonly address: unknown; readonly ecosystem: unknown };
 export type RecipientCreated = { readonly recipient: SavedRecipient; readonly created: boolean };
 
+const KNOWN_MIGRATIONS: readonly MigrationIdentity[] = [...SHIPPED_MIGRATIONS, ...CERTIFIED_FORWARD_MIGRATIONS.flatMap(c => c.migrations)];
 /** The one migration identity that makes saved recipients available: 0028 as certified (and, from Release B, as shipped). */
-export const SAVED_RECIPIENTS_MIGRATION: MigrationIdentity | null = [...SHIPPED_MIGRATIONS, ...CERTIFIED_FORWARD_MIGRATIONS.flatMap(c => c.migrations)]
-  .find(m => m.version === 28 && m.name === 'saved_recipients') ?? null;
-/** How long one database's availability answer is reused (per process). Release B becomes visible within this window. */
+export const SAVED_RECIPIENTS_MIGRATION: MigrationIdentity | null = KNOWN_MIGRATIONS.find(m => m.version === 28 && m.name === 'saved_recipients') ?? null;
+/** BTC-NATIVE-001: the migration identity that lets the table hold BITCOIN recipients (0040 as certified); null when this build certifies none. */
+export const BITCOIN_RECIPIENTS_MIGRATION: MigrationIdentity | null = KNOWN_MIGRATIONS.find(m => m.version === 40 && m.name === 'bitcoin_recipients') ?? null;
+/** How long one database's availability answer is reused (per process). Release B (and 0040's activation) becomes visible within this window. */
 export const RECIPIENTS_AVAILABILITY_TTL_MS = 30_000;
 const availability = new WeakMap<Database, { readonly at: number; readonly value: Promise<boolean> }>();
+const bitcoinAvailability = new WeakMap<Database, { readonly at: number; readonly value: Promise<boolean> }>();
+/** A CHECK constraint refused the row (SQLSTATE 23514). */
+const isCheckViolation = (error: unknown): boolean => (error as { code?: string } | null)?.code === '23514';
 
 /**
  * Invisible formatting characters (zero-width, bidirectional embeddings, overrides and isolates, BOM) and C1 controls: a name shown beside a
@@ -60,8 +70,8 @@ export function writableRecipientAddress(ecosystem: unknown, value: unknown): { 
 const accountOf = (accountId: string) => (typeof accountId === 'string' && ACCOUNT_ID.test(accountId) ? accountId : fail('ACCOUNT_NOT_FOUND'));
 
 export function createRecipientStore(db: Database, tenantId: string) {
-  async function check(): Promise<boolean> {
-    const identity = SAVED_RECIPIENTS_MIGRATION;
+  /** Whether the ledger holds exactly this identity (version, name and SHA-256); false on any doubt or error. */
+  async function holds(identity: MigrationIdentity | null): Promise<boolean> {
     if (!identity) return false;
     try {
       const { rows } = await db.query<{ n: number }>('SELECT count(*)::int AS n FROM schema_migrations WHERE version=$1 AND name=$2 AND sha256=$3',
@@ -69,6 +79,13 @@ export function createRecipientStore(db: Database, tenantId: string) {
       return rows[0]?.n === 1;
     } catch { return false; }
   }
+  const cached = (cache: typeof availability, identity: MigrationIdentity | null, now: number): Promise<boolean> => {
+    const hit = cache.get(db);
+    if (hit && now - hit.at < RECIPIENTS_AVAILABILITY_TTL_MS) return hit.value;
+    const value = holds(identity);
+    cache.set(db, { at: now, value });
+    return value;
+  };
   const ready = async () => { if (!await store.available()) fail('RECIPIENTS_UNAVAILABLE'); };
   const store = {
     /**
@@ -76,11 +93,14 @@ export function createRecipientStore(db: Database, tenantId: string) {
      * 0028, it is false and every other method fails with RECIPIENTS_UNAVAILABLE.
      */
     async available(now = Date.now()): Promise<boolean> {
-      const cached = availability.get(db);
-      if (cached && now - cached.at < RECIPIENTS_AVAILABILITY_TTL_MS) return cached.value;
-      const value = check();
-      availability.set(db, { at: now, value });
-      return value;
+      return cached(availability, SAVED_RECIPIENTS_MIGRATION, now);
+    },
+    /**
+     * BTC-NATIVE-001: whether this database can store a recipient of `ecosystem` (cached briefly per process). EVM and Solana: always (0028's own
+     * columns). BITCOIN: only when the ledger holds exactly the certified 0040 identity — never when this build certifies no 0040.
+     */
+    async ecosystemAvailable(ecosystem: SavedRecipientEcosystem, now = Date.now()): Promise<boolean> {
+      return ecosystem !== 'BITCOIN' || cached(bitcoinAvailability, BITCOIN_RECIPIENTS_MIGRATION, now);
     },
     /** This account's saved recipients, oldest first (strictly read: a row the shared reader refuses is left out, never repaired). */
     async list(accountId: string): Promise<SavedRecipient[]> {
@@ -98,6 +118,8 @@ export function createRecipientStore(db: Database, tenantId: string) {
       const account = accountOf(accountId), { label, key } = writableRecipientLabel(input?.label);
       const { ecosystem, address } = writableRecipientAddress(input?.ecosystem, input?.address);
       await ready();
+      // BTC-NATIVE-001: a Bitcoin recipient only once 0040 is active; before that nothing is read or written (not even the existing-record check).
+      if (!await store.ecosystemAvailable(ecosystem)) fail('RECIPIENT_ECOSYSTEM_UNAVAILABLE');
       return db.transaction(async tx => {
         // One writer per account at a time (the cap and the existence checks below stay exact under concurrency). NO KEY UPDATE does not
         // block foreign-key checks, so this account's sign-ins and sessions never wait for it.
@@ -115,6 +137,8 @@ export function createRecipientStore(db: Database, tenantId: string) {
           SELECT $1,$2,$3,$4,$5,$6,$7,$8,$8 WHERE EXISTS (SELECT 1 FROM flofi_accounts WHERE tenant_id=$1 AND account_id=$2)
           RETURNING ${COLUMNS}`, [tenantId, account, typedId('rcp'), ecosystem, address, label, key, now]).catch((error: unknown) => {
           if (isUniqueViolation(error)) fail((error as { constraint?: string }).constraint === 'flofi_account_recipients_label' ? 'RECIPIENT_LABEL_TAKEN' : 'RECIPIENT_ADDRESS_INVALID');
+          // BTC-NATIVE-001: the table's CHECKs still refuse Bitcoin (0040 not in force, whatever the ledger said): the same closed code, nothing written.
+          if (ecosystem === 'BITCOIN' && isCheckViolation(error)) fail('RECIPIENT_ECOSYSTEM_UNAVAILABLE');
           throw error;
         })).rows[0];
         if (!row) fail('ACCOUNT_NOT_FOUND');

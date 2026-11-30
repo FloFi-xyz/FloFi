@@ -28,7 +28,7 @@ import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { BATCH_PAYMENT_MAX_RECIPIENTS } from '@defi-workflow-engine/workflow-contracts';
 import { McpServer, type CallToolResult, type StandardSchemaWithJSON, type ToolAnnotations } from '@modelcontextprotocol/server';
 import { supportedAssets, supportedNetworks } from '../engine/capability-catalog';
-import { compileSchema, MAX_WORKFLOW_STEPS, NETWORK_IDS, PUBLIC_NETWORK_IDS, PUBLIC_STRATEGY_ACTIONS, PublicStrategyInputSchema, STRATEGY_ACTIONS, strategyInputIssues,
+import { compileSchema, DESTINATION_ONLY_NETWORK_IDS, MAX_WORKFLOW_STEPS, NETWORK_IDS, PUBLIC_NETWORK_IDS, PUBLIC_STRATEGY_ACTIONS, PublicStrategyInputSchema, STRATEGY_ACTIONS, strategyInputIssues,
   StrategyInputSchema } from '../engine/strategy-spec';
 import type { NetworkScope } from '../domain/network-scope';
 import { networkScope } from '../server/network-scope.ts';
@@ -237,7 +237,9 @@ function standard<T>(schema: TSchema, networks: readonly string[] = PUBLIC_NETWO
     // The field's own action (a bridge strategy's source/destination are bridge networks; a planning goal has no action and takes every network).
     const action = parent && typeof parent === 'object' ? (parent as { action?: unknown }).action : undefined;
     const accepted = action === undefined ? networks : networksFor(action);
-    return ` (one of: ${(accepted.length ? accepted : networks).join(', ')})`;
+    // BTC-NATIVE-001: a bridge destination may also be a destination-only network (bitcoin).
+    const extra = action === 'bridge' && segments.length >= 0 && /destinationNetwork$/.test(path) ? DESTINATION_ONLY_NETWORK_IDS : [];
+    return ` (one of: ${[...accepted.length ? accepted : networks, ...extra].join(', ')})`;
   };
   const issuesOf = (value: unknown) => {
     const all = compiled.issues(value), strategy = value && typeof value === 'object' ? (value as { strategy?: unknown }).strategy : undefined;
@@ -249,7 +251,8 @@ function standard<T>(schema: TSchema, networks: readonly string[] = PUBLIC_NETWO
   };
   return { '~standard': { version: 1, vendor: 'flofi',
     validate: raw => {
-      const value = canonicalNetworkFields(raw, networks);
+      // BTC-NATIVE-001: "Bitcoin" (a bridge destination only) is canonicalised too; the schema decides where it is accepted.
+      const value = canonicalNetworkFields(raw, [...networks, ...DESTINATION_ONLY_NETWORK_IDS]);
       if (compiled.check(value)) return { value: value as T };
       // A strategy tool refuses an oversized step or recipient list itself, with its code and message (never composed: `stepListGuard` runs first).
       if (takesStrategy && (oversizedStepList(value) !== null || oversizedRecipientList(value) !== null)) return { value: value as T };
@@ -878,6 +881,9 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
         // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (§9.2): the finality wait in words a host can quote (never a completion: see lifecycle.completed).
         ...view.status === 'DESTINATION_OBSERVED' ? ['The bridge delivery was found on the destination network and is waiting for network finality and reconciliation. ' +
           'FloFi checks it automatically; no action or signature is needed. It is not completed until lifecycle.completed is true.'] : [],
+        // BTC-NATIVE-001: a verified Bitcoin payment awaiting confirmations (never a completion before six; no further signature is needed).
+        ...(view as { errorCode?: unknown }).errorCode === 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS' ? ['BTC was sent to the reviewed Bitcoin address and is awaiting ' +
+          'Bitcoin network confirmations (six are required). FloFi checks it automatically; no action or signature is needed. It is not completed until lifecycle.completed is true.'] : [],
         // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a lending repay is "repaid in full" only when FloFi's reconciled evidence says so.
         ...'repayOutcome' in view ? ['Say a debt was repaid in full only when repayOutcome is FULLY_REPAID. RESIDUAL_DEBT: residualDebt (raw units of the repaid asset) ' +
           'is still owed. NOT_CONFIRMED: the repayment landed but no position read confirmed the remaining debt. null: no repay outcome is stated yet.'] : []] };

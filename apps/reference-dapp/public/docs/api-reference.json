@@ -2502,7 +2502,7 @@
                     ]
                   },
                   "destinationNetwork": {
-                    "description": "Destination mainnet, different from the source.",
+                    "description": "Destination mainnet, different from the source. bitcoin = Bitcoin Mainnet: buys native BTC (outputAsset \"BTC\") delivered to the required Bitcoin `recipient` address.",
                     "anyOf": [
                       {
                         "const": "base",
@@ -2522,6 +2522,10 @@
                       },
                       {
                         "const": "robinhood",
+                        "type": "string"
+                      },
+                      {
+                        "const": "bitcoin",
                         "type": "string"
                       }
                     ]
@@ -2602,7 +2606,7 @@
                     "type": "integer"
                   },
                   "recipient": {
-                    "description": "Destination recipient in the destination network's address format. Omit to deliver to the signing wallet (same ecosystem) or to the wallet of the destination ecosystem connected in the FloFi app (Solana ⇄ EVM), bound at Review.",
+                    "description": "Destination recipient in the destination network's address format. Omit to deliver to the signing wallet (same ecosystem) or to the wallet of the destination ecosystem connected in the FloFi app (Solana ⇄ EVM), bound at Review. Required for bitcoin: copy the Bitcoin Mainnet address exactly as the user wrote it; never infer \"my wallet\".",
                     "anyOf": [
                       {
                         "pattern": "^0x[0-9a-fA-F]{40}$",
@@ -2616,6 +2620,13 @@
                         "minLength": 32,
                         "maxLength": 44,
                         "description": "Solana destination recipient wallet.",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^(?:bc1[02-9ac-hj-np-z]{11,71}|BC1[02-9AC-HJ-NP-Z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{24,34})$",
+                        "minLength": 26,
+                        "maxLength": 74,
+                        "description": "Bitcoin Mainnet recipient address, exactly as the user wrote it.",
                         "type": "string"
                       }
                     ]
@@ -3966,7 +3977,7 @@
                               ]
                             },
                             "destinationNetwork": {
-                              "description": "Destination mainnet, different from the source.",
+                              "description": "Destination mainnet, different from the source. bitcoin = Bitcoin Mainnet: buys native BTC (outputAsset \"BTC\") delivered to the required Bitcoin `recipient` address.",
                               "anyOf": [
                                 {
                                   "const": "base",
@@ -3986,6 +3997,10 @@
                                 },
                                 {
                                   "const": "robinhood",
+                                  "type": "string"
+                                },
+                                {
+                                  "const": "bitcoin",
                                   "type": "string"
                                 }
                               ]
@@ -4066,7 +4081,7 @@
                               "type": "integer"
                             },
                             "recipient": {
-                              "description": "Destination recipient in the destination network's address format. Omit to deliver to the signing wallet (same ecosystem) or to the wallet of the destination ecosystem connected in the FloFi app (Solana ⇄ EVM), bound at Review.",
+                              "description": "Destination recipient in the destination network's address format. Omit to deliver to the signing wallet (same ecosystem) or to the wallet of the destination ecosystem connected in the FloFi app (Solana ⇄ EVM), bound at Review. Required for bitcoin: copy the Bitcoin Mainnet address exactly as the user wrote it; never infer \"my wallet\".",
                               "anyOf": [
                                 {
                                   "pattern": "^0x[0-9a-fA-F]{40}$",
@@ -4080,6 +4095,13 @@
                                   "minLength": 32,
                                   "maxLength": 44,
                                   "description": "Solana destination recipient wallet.",
+                                  "type": "string"
+                                },
+                                {
+                                  "pattern": "^(?:bc1[02-9ac-hj-np-z]{11,71}|BC1[02-9AC-HJ-NP-Z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{24,34})$",
+                                  "minLength": 26,
+                                  "maxLength": 74,
+                                  "description": "Bitcoin Mainnet recipient address, exactly as the user wrote it.",
                                   "type": "string"
                                 }
                               ]

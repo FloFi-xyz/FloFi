@@ -19,7 +19,8 @@
  *     nothing was read yet for this session or the list is older than `SAVED_RECIPIENTS_FRESH_MS`. Resolves to the new state.
  *   - `saveRecipientReference({ label, address, ecosystem? })`, `renameRecipientReference(id, label)`, `removeRecipientReference(id)` —
  *     `RecipientOutcome<T>`: `{ ok: true, value }` or `{ ok: false, code, existing? }` with a closed code (see recipient-action.ts).
- *     RECIPIENT_EXISTS carries the record already saved for that address (nothing was changed).
+ *     RECIPIENT_EXISTS carries the record already saved for that address (nothing was changed). RECIPIENT_ECOSYSTEM_UNAVAILABLE (BTC-NATIVE-001:
+ *     a Bitcoin address on a deployment without migration 0040) refuses only that save: the list and its status are kept.
  *   - `savedRecipientForAddress(address, recipients)` — the saved recipient whose canonical address equals `address` exactly (display only:
  *     an address is never derived from a name), or null.
  *   - `invalidateSavedRecipients()` — drops the list (status `IDLE`); the next `loadSavedRecipients` reads the current session again.
@@ -40,6 +41,7 @@ export const SAVED_RECIPIENTS_FRESH_MS = 60_000;
 const NONE: readonly SavedRecipientView[] = Object.freeze([]);
 const IDLE: SavedRecipientsState = Object.freeze({ status: 'IDLE', recipients: NONE, code: null });
 const SIGNED_OUT = new Set(['ACCOUNT_SESSION_REQUIRED', 'ACCOUNT_NOT_FOUND']);
+// The whole feature is unavailable. RECIPIENT_ECOSYSTEM_UNAVAILABLE is deliberately NOT here: it refuses one Bitcoin save, never the EVM/Solana list.
 const UNAVAILABLE = new Set(['RECIPIENTS_UNAVAILABLE', 'ACCOUNTS_NOT_CONFIGURED']);
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 const listeners = new Set<() => void>();
@@ -139,7 +141,8 @@ export async function removeRecipientReference(id: string): Promise<RecipientOut
   return result.ok ? { ok: true, value: null } : { ok: false, code: 'RECIPIENT_NOT_FOUND' };
 }
 
-/** The saved recipient whose canonical address is exactly `address` (EVM compared in lower case after the EIP-55 rule; Solana as typed). */
+/** The saved recipient whose canonical address is exactly `address` (EVM compared in lower case after the EIP-55 rule; Solana as typed; Bitcoin
+ * Bech32 in lower case — an all-upper-case `BC1…` is the same address — and Base58Check as typed). */
 export function savedRecipientForAddress<T extends SavedRecipient>(address: string | null | undefined, recipients: readonly T[]): T | null {
   if (!address || !recipients.length) return null;
   const ecosystem = ecosystemOfAddress(address), canonical = ecosystem ? savedRecipientAddress(ecosystem, address) : null;

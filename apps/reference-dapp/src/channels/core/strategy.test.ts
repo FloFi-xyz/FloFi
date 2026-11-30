@@ -110,6 +110,10 @@ const SENTENCES: Readonly<Record<string, string>> = {
       const name = { base: 'Base', 'arbitrum-one': 'Arbitrum One', ethereum: 'Ethereum', robinhood: 'Robinhood Chain' }, output = destination === 'robinhood' ? 'USDG' : 'USDC';
       return [`bridge-${source}-${destination}-native-to-stable`, `bridge 0.001 ETH from ${name[source]} to ${name[destination]} receive ${output} via best slippage 100 bps`];
     }))),
+  // BTC-NATIVE-001: Buy Bitcoin (native BTC to an explicit Bitcoin address), authored by the same universal grammar the Buy Bitcoin journey writes.
+  ...Object.fromEntries(([['base', 'Base', 'USDC', '50'], ['arbitrum-one', 'Arbitrum One', 'USDC', '50'], ['ethereum', 'Ethereum', 'USDC', '50'],
+    ['robinhood', 'Robinhood Chain', 'ETH', '0.01'], ['solana', 'Solana', 'USDC', '50']] as const).map(([key, name, asset, amount]) => [`buy-bitcoin-${key}-${asset.toLowerCase()}`,
+    `bridge ${amount} ${asset} from ${name} to Bitcoin receive BTC to bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq via relay slippage 100 bps`])),
 };
 const base = initialEditor().workflow, context = dappReviewContext();
 const chat = (sentence: string) => parseLocalCommand(sentence, base, context, null);

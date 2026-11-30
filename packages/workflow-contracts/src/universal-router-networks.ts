@@ -7,7 +7,13 @@
  * 1151111081099710), Relay `/chains` (Solana 792703809, slugs `solana`/`base`/`arbitrum`/`ethereum`/`robinhood`), Mayan
  * `sia.mayan.finance/v6/init` (`solana`/`base`/`arbitrum`/`ethereum`; no Robinhood Chain), Across `available-routes`
  * (EVM only; no Solana route).
+ *
+ * BTC-NATIVE-001: Bitcoin Mainnet (`bip122:000000000019d6689c085ae165831e93`, CAIP-2) is a DESTINATION-ONLY network: native BTC (8 decimals)
+ * delivered to an explicit Bitcoin address. Relay `/chains` lists it as chain 8253038 (`bitcoin`, vm `bvm`, native currency sentinel
+ * `bc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmql8k8`); LI.FI as 20000000000001. It is never a source and has no tokens.
  */
+import { parseBitcoinAddress } from './bitcoin-address.js';
+export * from './bitcoin-address.js';
 export const UNIVERSAL_ROUTER_ADAPTER = Object.freeze({ id: 'flofi.router.universal', version: '1.0.0' } as const);
 export const UNIVERSAL_ROUTER_CAPABILITY = 'bridge.universal-route';
 /** Routing providers the universal router asks for routes. Order in the IR is the owner's preference (used by `PREFERENCE_ORDER`). */
@@ -18,40 +24,50 @@ export const UNIVERSAL_ROUTE_SELECTIONS = Object.freeze(['BEST_MINIMUM_OUTPUT', 
 export type UniversalRouteSelection = typeof UNIVERSAL_ROUTE_SELECTIONS[number];
 export const UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS = 500;
 
-export type UniversalEcosystem = 'EVM' | 'SOLANA';
-export type UniversalNetworkKey = 'solana' | 'base' | 'arbitrum-one' | 'ethereum' | 'robinhood';
+export type UniversalEcosystem = 'EVM' | 'SOLANA' | 'BITCOIN';
+export type UniversalNetworkKey = 'solana' | 'base' | 'arbitrum-one' | 'ethereum' | 'robinhood' | 'bitcoin';
+/** The networks that can be a bridge source (every universal network except Bitcoin, which is destination-only). */
+export type UniversalSourceNetworkKey = Exclude<UniversalNetworkKey, 'bitcoin'>;
 export type UniversalNetwork = {
   readonly key: UniversalNetworkKey; readonly name: string; readonly chain: string; readonly ecosystem: UniversalEcosystem;
-  /** EVM chain id; null on Solana. */ readonly evmChainId: number | null;
-  readonly native: { readonly nativeId: 'ETH' | 'SOL'; readonly symbol: 'ETH' | 'SOL'; readonly decimals: number };
+  /** EVM chain id; null on Solana and Bitcoin. */ readonly evmChainId: number | null;
+  readonly native: { readonly nativeId: 'ETH' | 'SOL' | 'BTC'; readonly symbol: 'ETH' | 'SOL' | 'BTC'; readonly decimals: number };
+  /** BTC-NATIVE-001: false on Bitcoin — a destination-only network (never a source, no tokens). */ readonly source: boolean;
   readonly explorer: string;
   readonly providers: { readonly relay: { readonly chainId: number; readonly slug: string }; readonly lifi: { readonly chainId: number };
     readonly mayan: string | null; readonly across: number | null };
 };
 export const SOLANA_MAINNET = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
+/** BTC-NATIVE-001: Bitcoin Mainnet, CAIP-2 `bip122:<first 16 bytes of the genesis block hash>`. */
+export const BITCOIN_MAINNET = 'bip122:000000000019d6689c085ae165831e93';
 export const UNIVERSAL_NETWORKS: Readonly<Record<UniversalNetworkKey, UniversalNetwork>> = Object.freeze({
-  solana: Object.freeze({ key: 'solana', name: 'Solana', chain: SOLANA_MAINNET, ecosystem: 'SOLANA', evmChainId: null,
+  solana: Object.freeze({ key: 'solana', name: 'Solana', chain: SOLANA_MAINNET, ecosystem: 'SOLANA', source: true, evmChainId: null,
     native: Object.freeze({ nativeId: 'SOL', symbol: 'SOL', decimals: 9 }), explorer: 'https://solscan.io/',
     providers: Object.freeze({ relay: Object.freeze({ chainId: 792703809, slug: 'solana' }), lifi: Object.freeze({ chainId: 1151111081099710 }), mayan: 'solana', across: null }) }),
-  base: Object.freeze({ key: 'base', name: 'Base', chain: 'eip155:8453', ecosystem: 'EVM', evmChainId: 8453,
+  base: Object.freeze({ key: 'base', name: 'Base', chain: 'eip155:8453', ecosystem: 'EVM', source: true, evmChainId: 8453,
     native: Object.freeze({ nativeId: 'ETH', symbol: 'ETH', decimals: 18 }), explorer: 'https://basescan.org/',
     providers: Object.freeze({ relay: Object.freeze({ chainId: 8453, slug: 'base' }), lifi: Object.freeze({ chainId: 8453 }), mayan: 'base', across: 8453 }) }),
-  'arbitrum-one': Object.freeze({ key: 'arbitrum-one', name: 'Arbitrum One', chain: 'eip155:42161', ecosystem: 'EVM', evmChainId: 42161,
+  'arbitrum-one': Object.freeze({ key: 'arbitrum-one', name: 'Arbitrum One', chain: 'eip155:42161', ecosystem: 'EVM', source: true, evmChainId: 42161,
     native: Object.freeze({ nativeId: 'ETH', symbol: 'ETH', decimals: 18 }), explorer: 'https://arbiscan.io/',
     providers: Object.freeze({ relay: Object.freeze({ chainId: 42161, slug: 'arbitrum' }), lifi: Object.freeze({ chainId: 42161 }), mayan: 'arbitrum', across: 42161 }) }),
-  ethereum: Object.freeze({ key: 'ethereum', name: 'Ethereum', chain: 'eip155:1', ecosystem: 'EVM', evmChainId: 1,
+  ethereum: Object.freeze({ key: 'ethereum', name: 'Ethereum', chain: 'eip155:1', ecosystem: 'EVM', source: true, evmChainId: 1,
     native: Object.freeze({ nativeId: 'ETH', symbol: 'ETH', decimals: 18 }), explorer: 'https://etherscan.io/',
     providers: Object.freeze({ relay: Object.freeze({ chainId: 1, slug: 'ethereum' }), lifi: Object.freeze({ chainId: 1 }), mayan: 'ethereum', across: 1 }) }),
-  robinhood: Object.freeze({ key: 'robinhood', name: 'Robinhood Chain', chain: 'eip155:4663', ecosystem: 'EVM', evmChainId: 4663,
+  robinhood: Object.freeze({ key: 'robinhood', name: 'Robinhood Chain', chain: 'eip155:4663', ecosystem: 'EVM', source: true, evmChainId: 4663,
     native: Object.freeze({ nativeId: 'ETH', symbol: 'ETH', decimals: 18 }), explorer: 'https://robinhoodchain.blockscout.com/',
     providers: Object.freeze({ relay: Object.freeze({ chainId: 4663, slug: 'robinhood' }), lifi: Object.freeze({ chainId: 4663 }), mayan: null, across: 4663 }) }),
+  bitcoin: Object.freeze({ key: 'bitcoin', name: 'Bitcoin', chain: BITCOIN_MAINNET, ecosystem: 'BITCOIN', source: false, evmChainId: null,
+    native: Object.freeze({ nativeId: 'BTC', symbol: 'BTC', decimals: 8 }), explorer: 'https://mempool.space/',
+    providers: Object.freeze({ relay: Object.freeze({ chainId: 8253038, slug: 'bitcoin' }), lifi: Object.freeze({ chainId: 20000000000001 }), mayan: null, across: null }) }),
 });
 export const UNIVERSAL_NETWORK_KEYS = Object.freeze(Object.keys(UNIVERSAL_NETWORKS) as UniversalNetworkKey[]);
 export const universalNetworkOfChain = (chain: string): UniversalNetwork | null =>
   Object.values(UNIVERSAL_NETWORKS).find(network => network.chain === chain) ?? null;
-/** Every directed combination of two distinct networks (20). */
-export const UNIVERSAL_DIRECTED_PAIRS: readonly { readonly source: UniversalNetworkKey; readonly destination: UniversalNetworkKey }[] = Object.freeze(
-  UNIVERSAL_NETWORK_KEYS.flatMap(source => UNIVERSAL_NETWORK_KEYS.filter(destination => destination !== source).map(destination => Object.freeze({ source, destination }))));
+/** The networks that can be a bridge source (Bitcoin is destination-only). */
+export const UNIVERSAL_SOURCE_NETWORK_KEYS = Object.freeze(UNIVERSAL_NETWORK_KEYS.filter(key => UNIVERSAL_NETWORKS[key].source) as UniversalSourceNetworkKey[]);
+/** Every directed combination of two distinct networks between the five account networks (20). Bitcoin destinations are listed apart. */
+export const UNIVERSAL_DIRECTED_PAIRS: readonly { readonly source: UniversalSourceNetworkKey; readonly destination: UniversalSourceNetworkKey }[] = Object.freeze(
+  UNIVERSAL_SOURCE_NETWORK_KEYS.flatMap(source => UNIVERSAL_SOURCE_NETWORK_KEYS.filter(destination => destination !== source).map(destination => Object.freeze({ source, destination }))));
 
 /**
  * Fixed public quote subjects: the addresses FloFi asks providers to quote for before a wallet is connected, and the read-only preview
@@ -61,9 +77,12 @@ export const UNIVERSAL_DIRECTED_PAIRS: readonly { readonly source: UniversalNetw
  * a valid Ed25519 point. Ordinary addresses on purpose: Relay replaces a burn address such as 0x…dead with its own recipient and refund
  * address, which FloFi's order verifier then (correctly) refuses, hiding the provider's real availability before a wallet connects.
  */
-export const UNIVERSAL_QUOTE_SUBJECTS = Object.freeze({ EVM: '0x7e63d8d571a4793941b903ce2f445dcfb1f1090e', SOLANA: 'htEfnEL8TnmfY5huT9CdJhnRN4ze8T5brBunyuP6xXL' } as const);
+/** BTC-NATIVE-001: BITCOIN = the P2WPKH address of the first 20 bytes of sha256("flofi.bitcoin.public-quote-subject.p2wpkh.v1"); never a recipient. */
+export const UNIVERSAL_QUOTE_SUBJECTS = Object.freeze({ EVM: '0x7e63d8d571a4793941b903ce2f445dcfb1f1090e', SOLANA: 'htEfnEL8TnmfY5huT9CdJhnRN4ze8T5brBunyuP6xXL',
+  BITCOIN: 'bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq' } as const);
 export function isUniversalQuoteSubject(value: unknown): boolean {
-  return typeof value === 'string' && (value === UNIVERSAL_QUOTE_SUBJECTS.SOLANA || value.toLowerCase() === UNIVERSAL_QUOTE_SUBJECTS.EVM);
+  return typeof value === 'string' && (value === UNIVERSAL_QUOTE_SUBJECTS.SOLANA || value.toLowerCase() === UNIVERSAL_QUOTE_SUBJECTS.EVM ||
+    value.toLowerCase() === UNIVERSAL_QUOTE_SUBJECTS.BITCOIN);
 }
 
 // --- addresses -------------------------------------------------------------------------------------------------------
@@ -93,6 +112,8 @@ export function isSolanaPublicKey(value: unknown): value is string {
  * The zero address and the System Program id are never accounts that can hold delivered funds.
  */
 export function canonicalUniversalAddress(network: UniversalNetwork, value: unknown, code = 'UNIVERSAL_ADDRESS_INVALID'): string {
+  // BTC-NATIVE-001: a Bitcoin Mainnet address in its canonical form (see bitcoin-address.ts for the accepted types).
+  if (network.ecosystem === 'BITCOIN') return parseBitcoinAddress(value)?.address ?? (() => { throw new Error(code); })();
   if (network.ecosystem === 'EVM') {
     if (typeof value !== 'string' || !EVM_ADDRESS.test(value) || value.toLowerCase() === EVM_ZERO_ADDRESS) throw new Error(code);
     return value.toLowerCase();
@@ -102,5 +123,7 @@ export function canonicalUniversalAddress(network: UniversalNetwork, value: unkn
 }
 /** A token contract (EVM) or mint (Solana) address on a network, canonical form, or throws. */
 export function canonicalUniversalToken(network: UniversalNetwork, value: unknown, code = 'UNIVERSAL_TOKEN_INVALID'): string {
+  // Bitcoin has no tokens: only its native coin can be delivered there.
+  if (network.ecosystem === 'BITCOIN') throw new Error(code);
   return canonicalUniversalAddress(network, value, code);
 }

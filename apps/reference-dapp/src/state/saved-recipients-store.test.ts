@@ -13,9 +13,10 @@ vi.mock('../app/recipient-action', () => ({ listSavedRecipients: actions.list, s
 const store = await import('./saved-recipients-store');
 
 const at = '2026-11-15T12:00:00.000Z', EVM = '0x52908400098527886e0f7030069857d2e4169ee7', SOL = 'GsWtMd3S5133XPhnfeR1CvPLcLxBSknhVhmaW7fHevBq';
-const view = (id: string, label: string, address: string, ecosystem: 'EVM' | 'SOLANA'): SavedRecipientView =>
+const view = (id: string, label: string, address: string, ecosystem: 'EVM' | 'SOLANA' | 'BITCOIN'): SavedRecipientView =>
   ({ id: `rcp_${id.padEnd(26, 'a')}`, label, address, ecosystem, createdAt: at, updatedAt: at, status: 'EXTERNAL' });
 const maria = view('a', 'Maria', EVM, 'EVM'), solana = view('b', 'Minha Solana', SOL, 'SOLANA');
+const BTC_P2WPKH = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', BTC_P2PKH = '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa';
 const storage = vi.fn();
 beforeEach(() => {
   store.invalidateSavedRecipients();
@@ -122,5 +123,23 @@ describe('saved recipients store', () => {
     await store.loadSavedRecipients({ ifStale: true });
     await store.loadSavedRecipients({ ifStale: true });
     expect(actions.list).toHaveBeenCalledTimes(1);
+  });
+  it('BTC-NATIVE-001: a Bitcoin save refused on a deployment without 0040 keeps the list and its READY status (never "recipients unavailable")', async () => {
+    actions.list.mockResolvedValue({ ok: true, value: [maria, solana] });
+    await store.loadSavedRecipients();
+    actions.save.mockResolvedValueOnce({ ok: false, code: 'RECIPIENT_ECOSYSTEM_UNAVAILABLE' });
+    expect(await store.saveRecipientReference({ label: 'Cofre frio', address: BTC_P2WPKH })).toEqual({ ok: false, code: 'RECIPIENT_ECOSYSTEM_UNAVAILABLE' });
+    expect(store.savedRecipientsSnapshot()).toEqual({ status: 'READY', recipients: [maria, solana], code: null });
+    // A later read is not suppressed either (the list is not marked unavailable).
+    await store.loadSavedRecipients({ ifStale: true });
+    expect(store.savedRecipientsSnapshot().status).toBe('READY');
+  });
+  it('BTC-NATIVE-001: a bound Bitcoin destination matches its saved recipient (Bech32 in any case, Base58Check exactly)', () => {
+    const cold = view('c', 'Cofre frio', BTC_P2WPKH, 'BITCOIN'), legacy = view('d', 'Ana BTC', BTC_P2PKH, 'BITCOIN');
+    expect(store.savedRecipientForAddress(BTC_P2WPKH, [maria, cold])).toBe(cold);
+    expect(store.savedRecipientForAddress(BTC_P2WPKH.toUpperCase(), [maria, cold])).toBe(cold);
+    expect(store.savedRecipientForAddress(BTC_P2PKH, [legacy, solana])).toBe(legacy);
+    expect(store.savedRecipientForAddress(BTC_P2PKH.toLowerCase(), [legacy])).toBeNull();
+    expect(store.savedRecipientForAddress(BTC_P2WPKH, [maria, solana])).toBeNull();
   });
 });

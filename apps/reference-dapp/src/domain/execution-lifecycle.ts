@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Observations only. This module cannot submit, retry, reconcile or recover an execution. */
+import { BITCOIN_MAINNET, UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
 import { financialAttemptState } from './financial-run-status';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { CROSSCHAIN_ROUTER_PROFILES, ROBINHOOD_TESTNET_TRANSFER, solanaSwapRuntime } from '@defi-workflow-engine/action-registry';
@@ -100,6 +101,8 @@ export function intentLifecycle(state: string): LifecycleState {
 export function executionExplorer(chain: string, hash: string, local = false): string | null {
   if (local) return null;
   if (chain.startsWith('solana:')) return /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(hash) ? solanaSwapRuntime(chain)?.explorerTx(hash) ?? null : null;
+  // BTC-NATIVE-001: a Bitcoin Mainnet delivery (64-hex txid, no prefix) links to the network's public explorer.
+  if (chain === BITCOIN_MAINNET) return /^[0-9a-f]{64}$/.test(hash) ? `${UNIVERSAL_NETWORKS.bitcoin.explorer}tx/${hash}` : null;
   if (!/^0x[0-9a-f]{64}$/i.test(hash)) return null;
   if (chain === ROBINHOOD_TESTNET_TRANSFER.chain) return `${ROBINHOOD_TESTNET_TRANSFER.explorer}/tx/${hash}`;
   for (const profile of Object.values(CROSSCHAIN_ROUTER_PROFILES)) {

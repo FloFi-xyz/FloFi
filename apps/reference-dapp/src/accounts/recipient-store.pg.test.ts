@@ -4,15 +4,21 @@
  * (Release A: the build ships through 0027). Tenant and account isolation, one record per address, one name per account (case, accents and
  * punctuation folded), strict validation, the per-account cap, the cascade on account deletion, and the store staying dark (and never creating
  * its table) on a database without the certified 0028.
+ *
+ * BTC-NATIVE-001 (Bitcoin Address Book): on the schema without 0040 (the certified chain through 39, as production) a BITCOIN create is refused
+ * with RECIPIENT_ECOSYSTEM_UNAVAILABLE and writes nothing while EVM and Solana keep working; a ledger that claims 0040 while the CHECKs still
+ * refuse Bitcoin maps the 23514 to the same code; with the certified chain applied through 40 a Bitcoin recipient is created, listed, renamed and
+ * removed, stored in canonical form (an upper-case Bech32 duplicate is the same record).
  */
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { CERTIFIED_FORWARD_MIGRATIONS, ensureTenant, loadMigrations, migrate, type Migration } from '@defi-workflow-engine/cloud-runtime';
+import { CERTIFIED_FORWARD_MIGRATIONS, ensureTenant, forwardMigrationSqlUrl, loadMigrations, migrate, type Database, type Migration } from '@defi-workflow-engine/cloud-runtime';
+import { UNIVERSAL_QUOTE_SUBJECTS } from '@defi-workflow-engine/workflow-contracts';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness';
 import { SAVED_RECIPIENT_ID, SAVED_RECIPIENT_LIMITS } from '../domain/saved-recipients';
 import { createAccountStore, type IdentityClaim } from './account-store';
-import { createRecipientStore, SAVED_RECIPIENTS_MIGRATION } from './recipient-store';
+import { BITCOIN_RECIPIENTS_MIGRATION, createRecipientStore, SAVED_RECIPIENTS_MIGRATION } from './recipient-store';
 
 const EVM = '0x52908400098527886e0f7030069857d2e4169ee7', EVM_CHECKSUM = '0x52908400098527886E0F7030069857D2E4169EE7';
 const SOL = 'GsWtMd3S5133XPhnfeR1CvPLcLxBSknhVhmaW7fHevBq', SOL_2 = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM';
@@ -168,5 +174,110 @@ describe('Saved Recipients store without the certified 0028 (production until Re
       expect(await createRecipientStore(v27.open(1), 'default').available()).toBe(false);
       expect((await v27.db.query(`SELECT count(*)::int AS n FROM pg_tables WHERE schemaname = 'public' AND tablename = 'flofi_account_recipients'`)).rows).toEqual([{ n: 0 }]);
     } finally { await v27.drop(); }
+  });
+});
+
+// ── BTC-NATIVE-001: Bitcoin Mainnet addresses (migration 0040) ──────────────────────────────────────────────────────────────────────────
+const BTC_P2WPKH = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', BTC_P2TR = 'bc1p2zffkaxp5py4fdutfdsrt6t6tcrc5ks09rkfd428hlhf4n5q8tqqwv7ahk';
+const BTC_P2PKH = '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa', BTC_P2SH = '37TWZfPEzpM3eUNqHHL2YKhiQxEpPLiat6';
+/** The shipped history, then the base-28 certificate's forward migrations up to `through` (as the certificate tests apply them), SHA-256-checked. */
+async function chainThrough(through: number): Promise<Migration[]> {
+  const certificate = CERTIFIED_FORWARD_MIGRATIONS.find(c => c.base.version === 28)!;
+  const forward = await Promise.all(certificate.migrations.filter(m => m.version <= through).map(async m => {
+    const sql = await readFile(forwardMigrationSqlUrl(m), 'utf8');
+    expect(createHash('sha256').update(sql).digest('hex'), m.name).toBe(m.sha256);
+    return { ...m, sql };
+  }));
+  return [...(await loadMigrations()).filter(m => m.version <= 28), ...forward];
+}
+const bitcoinRows = async (db: Database) => (await db.query(`SELECT count(*)::int AS n FROM flofi_account_recipients WHERE ecosystem = 'BITCOIN'`)).rows[0]?.n;
+
+describe('BTC-NATIVE-001 Saved Recipients: Bitcoin before migration 0040 (the certified chain through 39)', () => {
+  it('refuses a BITCOIN create with RECIPIENT_ECOSYSTEM_UNAVAILABLE and writes nothing, while EVM and Solana keep working', async () => {
+    const v39 = await createTestDatabase({ migrated: false });
+    try {
+      expect(await migrate(v39.db, await chainThrough(39))).toHaveLength(39);
+      const store = createRecipientStore(v39.db, 'default'), { accountId } = await createAccountStore(v39.db, 'default').signIn(ana);
+      expect(await store.available()).toBe(true);
+      expect(await store.ecosystemAvailable('BITCOIN')).toBe(false);
+      expect(await store.ecosystemAvailable('EVM')).toBe(true);
+      expect(await store.ecosystemAvailable('SOLANA')).toBe(true);
+      for (const address of [BTC_P2WPKH, BTC_P2WPKH.toUpperCase(), BTC_P2PKH])
+        await expect(store.create(accountId, { label: 'Cofre frio', address, ecosystem: 'BITCOIN' })).rejects.toThrow('RECIPIENT_ECOSYSTEM_UNAVAILABLE');
+      // A malformed Bitcoin address is still the address error (validated first); FloFi's public quote subject is never an address to save.
+      for (const address of ['tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx', BTC_P2PKH.toLowerCase(), UNIVERSAL_QUOTE_SUBJECTS.BITCOIN, EVM])
+        await expect(store.create(accountId, { label: 'Cofre frio', address, ecosystem: 'BITCOIN' })).rejects.toThrow('RECIPIENT_ADDRESS_INVALID');
+      expect(await bitcoinRows(v39.db)).toBe(0);
+      const evm = await store.create(accountId, { label: 'Maria', address: EVM, ecosystem: 'EVM' });
+      const sol = await store.create(accountId, { label: 'Minha Solana', address: SOL, ecosystem: 'SOLANA' });
+      expect([evm.created, sol.created]).toEqual([true, true]);
+      expect(await store.list(accountId)).toEqual([evm.recipient, sol.recipient]);
+      expect((await v39.db.query(`SELECT count(*)::int AS n FROM flofi_account_recipients`)).rows).toEqual([{ n: 2 }]);
+    } finally { await v39.drop(); }
+  });
+
+  it('a ledger that claims 0040 while the 0028 CHECKs still refuse Bitcoin maps the check violation (23514) to the same code, nothing written', async () => {
+    expect(BITCOIN_RECIPIENTS_MIGRATION).not.toBeNull();
+    const forged = await createTestDatabase({ migrated: false });
+    try {
+      expect(await migrate(forged.db, await chainThrough(28))).toHaveLength(28);
+      const { accountId } = await createAccountStore(forged.db, 'default').signIn(ana);
+      await forged.db.query(`INSERT INTO schema_migrations (version, name, sha256) VALUES ($1, $2, $3)`,
+        [BITCOIN_RECIPIENTS_MIGRATION!.version, BITCOIN_RECIPIENTS_MIGRATION!.name, BITCOIN_RECIPIENTS_MIGRATION!.sha256]);
+      // A fresh pool: availability answers are cached per pool.
+      const store = createRecipientStore(forged.open(1), 'default');
+      expect(await store.ecosystemAvailable('BITCOIN')).toBe(true);
+      await expect(store.create(accountId, { label: 'Cofre frio', address: BTC_P2WPKH, ecosystem: 'BITCOIN' })).rejects.toThrow('RECIPIENT_ECOSYSTEM_UNAVAILABLE');
+      expect(await bitcoinRows(forged.db)).toBe(0);
+      // The same database still saves EVM recipients.
+      expect((await store.create(accountId, { label: 'Maria', address: EVM, ecosystem: 'EVM' })).created).toBe(true);
+    } finally { await forged.drop(); }
+  });
+});
+
+describe('BTC-NATIVE-001 Saved Recipients: Bitcoin with the certified chain applied through 0040', () => {
+  it('only the exact certified 0040 makes Bitcoin available (a different checksum does not)', async () => {
+    expect(BITCOIN_RECIPIENTS_MIGRATION).toEqual(CERTIFIED_FORWARD_MIGRATIONS.flatMap(c => c.migrations).find(m => m.version === 40 && m.name === 'bitcoin_recipients'));
+    const other = await createTestDatabase({ migrated: false });
+    try {
+      expect(await migrate(other.db, await chainThrough(28))).toHaveLength(28);
+      await other.db.query(`INSERT INTO schema_migrations (version, name, sha256) VALUES (40, 'bitcoin_recipients', $1)`, ['f'.repeat(64)]);
+      expect(await createRecipientStore(other.open(1), 'default').ecosystemAvailable('BITCOIN')).toBe(false);
+    } finally { await other.drop(); }
+  });
+
+  it('creates, lists, renames and removes Bitcoin recipients in canonical form; an upper-case Bech32 duplicate is the same record', async () => {
+    const v40 = await createTestDatabase({ migrated: false });
+    try {
+      // The production path: exactly schema 39 first, then 0040 alone (the activation step).
+      expect(await migrate(v40.db, await chainThrough(39))).toHaveLength(39);
+      expect(await migrate(v40.db, await chainThrough(40))).toEqual([40]);
+      const store = createRecipientStore(v40.open(2), 'default'), { accountId } = await createAccountStore(v40.db, 'default').signIn(ana);
+      expect(await store.ecosystemAvailable('BITCOIN')).toBe(true);
+      const cold = await store.create(accountId, { label: 'Cofre frio', address: ` ${BTC_P2WPKH.toUpperCase()} `, ecosystem: 'BITCOIN' }, new Date('2026-11-30T10:00:00Z'));
+      const legacy = await store.create(accountId, { label: 'Ana BTC', address: BTC_P2PKH, ecosystem: 'BITCOIN' }, new Date('2026-11-30T11:00:00Z'));
+      const taproot = await store.create(accountId, { label: 'Taproot', address: BTC_P2TR, ecosystem: 'BITCOIN' }, new Date('2026-11-30T11:30:00Z'));
+      const evm = await store.create(accountId, { label: 'Maria', address: EVM, ecosystem: 'EVM' }, new Date('2026-11-30T12:00:00Z'));
+      expect(cold).toMatchObject({ created: true, recipient: { label: 'Cofre frio', address: BTC_P2WPKH, ecosystem: 'BITCOIN' } });
+      expect(legacy).toMatchObject({ created: true, recipient: { address: BTC_P2PKH, ecosystem: 'BITCOIN' } });
+      expect(taproot.recipient.address).toBe(BTC_P2TR);
+      expect((await v40.db.query(`SELECT ecosystem, address FROM flofi_account_recipients ORDER BY created_at`)).rows).toEqual([
+        { ecosystem: 'BITCOIN', address: BTC_P2WPKH }, { ecosystem: 'BITCOIN', address: BTC_P2PKH }, { ecosystem: 'BITCOIN', address: BTC_P2TR }, { ecosystem: 'EVM', address: EVM }]);
+      // The same address in another spelling (all upper case, or lower case) returns the existing record unchanged: no duplicate, no overwrite.
+      for (const address of [BTC_P2WPKH, BTC_P2WPKH.toUpperCase()])
+        expect(await store.create(accountId, { label: 'Outro nome', address, ecosystem: 'BITCOIN' })).toEqual({ created: false, recipient: cold.recipient });
+      // Base58Check is case-sensitive: another case is another (invalid) address.
+      await expect(store.create(accountId, { label: 'Outro nome', address: BTC_P2PKH.toLowerCase(), ecosystem: 'BITCOIN' })).rejects.toThrow('RECIPIENT_ADDRESS_INVALID');
+      await expect(store.create(accountId, { label: 'Quote', address: UNIVERSAL_QUOTE_SUBJECTS.BITCOIN, ecosystem: 'BITCOIN' })).rejects.toThrow('RECIPIENT_ADDRESS_INVALID');
+      // One name per account across ecosystems.
+      await expect(store.create(accountId, { label: 'MARIA', address: BTC_P2SH, ecosystem: 'BITCOIN' })).rejects.toThrow('RECIPIENT_LABEL_TAKEN');
+      expect(await store.list(accountId)).toEqual([cold.recipient, legacy.recipient, taproot.recipient, evm.recipient]);
+      const renamed = await store.rename(accountId, cold.recipient.id, 'Cofre da família', new Date('2026-11-30T13:00:00Z'));
+      expect(renamed).toMatchObject({ id: cold.recipient.id, label: 'Cofre da família', address: BTC_P2WPKH, ecosystem: 'BITCOIN', updatedAt: '2026-11-30T13:00:00.000Z' });
+      await store.remove(accountId, legacy.recipient.id);
+      expect((await store.list(accountId)).map(r => [r.label, r.ecosystem])).toEqual([['Cofre da família', 'BITCOIN'], ['Taproot', 'BITCOIN'], ['Maria', 'EVM']]);
+      // Solana keeps working on schema 40 too.
+      expect((await store.create(accountId, { label: 'Minha Solana', address: SOL, ecosystem: 'SOLANA' })).created).toBe(true);
+    } finally { await v40.drop(); }
   });
 });
