@@ -148,8 +148,15 @@ No real-funds transaction was made by this build; the first real collection is t
 
 ## 8. Residual risks and follow-ups (reported, not changed)
 
-* A wallet batch is answered only after the wallet sent it; its leg is decided at preparation (minutes of validity), so the kill switch stops
-  new batch preparations and every user operation, but cannot recall a batch request already open in the owner's wallet.
+* A wallet batch is answered only after the wallet sent it; its leg is decided at preparation, so the kill switch stops new batch preparations
+  and every user operation, but cannot recall a batch request already open in the owner's wallet. That window is bounded on chain: every
+  wallet batch expires at its preparation's validity (a swap's own deadline, else a leading `DEADLINE_GUARD`, `user-funded/evm-calls.ts`).
+* A user operation the owner signed is BLOCKED before relay (`PLATFORM_FEE_CHANGED_PREPARE_AGAIN`) if collection was switched off or the
+  treasury changed in between; a signed, blocked group is not resumable, so the owner ends the run and reviews again (nothing was sent).
+* A user operation whose submission was already recorded is resent by reconciliation with the same signed bytes, without a new fee re-check
+  (they may already be at the bundler; resending never changes them).
+* A workflow run's collection records the proven amount and transaction, not the treasury it reached (the proof itself is verified on chain);
+  a treasury rotation is visible only in the group outcome.
 * A wallet that ignores `atomicRequired` and executes the calls one by one could land the trailing fee transfer after an earlier step reverted.
   The batch is then a MISMATCH (never revenue) but nothing flags the fee as refundable. Only the verified MetaMask smart account is charged,
   which honours atomic batches.

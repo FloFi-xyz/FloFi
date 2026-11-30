@@ -109,7 +109,13 @@ export function groupFeePlan(env: Env, input: { readonly composition: WorkflowCo
     if (treatments.size === 1 && treatments.has('ON_TOP')) { legs.push({ token: address === NATIVE ? null : address, decimals: line.decimals, amount: fee, deductFrom: null }); continue; }
     const target = own.length === 1 && treatments.has('DEDUCTED') ? own[0]! : null;
     // A fixed or exact consumer of the deducted step's output would no longer be covered by its (net) minimum: never deducted under it.
-    const fixedConsumer = target !== null && requirement.bindings.some(b => b.amountFrom === target.index && (b.exact === true || b.consume === 'FIXED'));
+    // Followed through every later step fed (directly or not) by the target's output: a smaller output passes down the whole chain.
+    const fed = new Set(target ? [target.index] : []);
+    let fixedConsumer = false;
+    for (const b of [...requirement.bindings].sort((x, y) => x.step - y.step)) if (fed.has(b.amountFrom)) {
+      if (b.exact === true || b.consume === 'FIXED') fixedConsumer = true;
+      fed.add(b.step);
+    }
     if (!target || target.inputs[0]!.amount <= fee || fixedConsumer) return { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_TREATMENT_UNRESOLVED' };
     legs.push({ token: address === NATIVE ? null : address, decimals: line.decimals, amount: fee, deductFrom: target.index });
   }

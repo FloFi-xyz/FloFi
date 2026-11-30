@@ -96,7 +96,9 @@ async function settleWorkflowRuns(db: Database, tenantId: string, limit: number)
       const leg = legOf(line), cap = authorized!.lines.find(a => a.chainId === line.chainId && a.address.toLowerCase() === line.address.toLowerCase() && a.decimals === line.decimals);
       return leg !== undefined && leg.amount === line.fee && cap?.fee === line.fee;
     });
-    const transactions = row.lines.flatMap(line => { const leg = legOf(line);
+    // Every proven leg is recorded with its asset (the final lines, else the authorized ones): revenue counts what verifiably moved.
+    const assets = [...row.lines, ...(authorized?.lines ?? []).filter(a => !row.lines.some(l => l.chainId === a.chainId && l.address.toLowerCase() === a.address.toLowerCase()))];
+    const transactions = assets.flatMap(line => { const leg = legOf(line);
       return leg ? [{ chainId: line.chainId, address: line.address, decimals: line.decimals, amount: leg.amount, hash: proof.transaction as string, runId: row.run_id }] : []; });
     if (!transactions.length) { pending++; continue; }
     const opened: Collection = { v: 1, attempt: 1, startedAt: new Date().toISOString(), transfers: [], transactions: [], code: null };

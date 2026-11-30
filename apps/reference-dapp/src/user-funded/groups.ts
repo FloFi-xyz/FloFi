@@ -280,7 +280,9 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
     if (offer || g.tokenGas === false) return short;
     // A Circle-paid operation never carries the platform fee (its USDC permit cap and paymaster prefund do not account for it): the batch is
     // prepared again without the leg, and says why.
-    if (collect) return prepareWalletBatch(deps, requirement, g, guaranteed, { ...options, fee: { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_GAS_MODE_UNSUPPORTED' } });
+    // Only where Circle could be considered at all (elsewhere the shortfall above, with the leg counted, is the answer).
+    if (collect && deps.circle?.chains.includes(g.chain))
+      return prepareWalletBatch(deps, requirement, g, guaranteed, { ...options, fee: { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_GAS_MODE_UNSUPPORTED' } });
     const circle = await circleAttempt(deps, { runId: g.runId, groupIndex: g.groupIndex, chain: g.chain, strategy: options.plannedStrategy ?? g.strategy,
       ...g.wallet ? { wallet: g.wallet } : {}, group, calls, simulation, simulatedGas: gas, fees, l1FeeUpperBound, nativeRequired: maxCost + nativeSpend(group),
       nativeSpend: nativeSpend(group), now: deps.now(), deadline });

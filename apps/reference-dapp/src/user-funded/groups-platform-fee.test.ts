@@ -170,6 +170,12 @@ describe('the platform fee inside one whole-workflow EVM batch (the owner\'s upg
     const chained = compose({ version: 2, steps: [swap100, { action: 'swap', network: 'base', inputAsset: 'WETH', outputAsset: 'USDC', amount: '1' }],
       bindings: [{ step: 1, amountFrom: 0 }] });
     expect(chained.requirement.bindings).toHaveLength(1);
+    // A fixed amount further down the chain (swap → swap → FIXED transfer) is never left uncovered by the deduction: not charged, with the reason.
+    const fixedDown = compose({ version: 2, steps: [swap100, { action: 'swap', network: 'base', inputAsset: 'WETH', outputAsset: 'USDC', amount: '1' },
+      { action: 'transfer', network: 'base', asset: 'USDC', amount: '50', recipient: '0x' + '2'.repeat(40) }],
+      bindings: [{ step: 1, amountFrom: 0 }, { step: 2, amountFrom: 1, consume: 'FIXED' }] });
+    expect(groupFeePlan(ENV, { ...fixedDown, group: { chain: BASE, stepFrom: 0, stepTo: 2 }, authorization: 'PREVIEW' }, NOW.getTime()))
+      .toEqual({ kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_TREATMENT_UNRESOLVED' });
     expect(groupFeePlan(ENV, { ...chained, group: { chain: BASE, stepFrom: 0, stepTo: 1 }, authorization: 'PREVIEW' }, NOW.getTime()))
       .toMatchObject({ kind: 'COLLECT', legs: [{ token: USDC, amount: 800_000n, deductFrom: 0 }] });
   });
