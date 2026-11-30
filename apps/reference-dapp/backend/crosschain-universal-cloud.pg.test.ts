@@ -12,7 +12,7 @@ import { createFilesystemEvidenceStore, createLogger, createPostgresWorkQueue, c
 import { createUniversalBridgeNode, UNIVERSAL_NETWORKS, type SemanticWorkflow, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { createTestDatabase, type TestDatabase } from '../../../packages/cloud-runtime/test/pg-harness.ts';
 import type { UniversalRecord } from '../src/server/universal-router/service.ts';
-import { createEvmMockChain, createRelayMock, createSolanaMock, mockedUniversalDeployment, solanaTestWallet, type EvmMock } from '../src/server/universal-router/universal.test-harness.ts';
+import { createBitcoinMock, createEvmMockChain, createRelayMock, createSolanaMock, mockedUniversalDeployment, solanaTestWallet, type EvmMock } from '../src/server/universal-router/universal.test-harness.ts';
 import { createBackend, type FlowResult } from './app.ts';
 
 const quiet = createLogger({ service: 'test', sink: () => undefined });
@@ -33,14 +33,14 @@ function chains() {
   const evm: Record<string, EvmMock> = Object.fromEntries(Object.keys(D.evm).map(chain => [chain, createEvmMockChain(D.evm[chain]!, { now,
     tokens: chain === UNIVERSAL_NETWORKS.base.chain ? { [USDC.base]: 6 } : {} })]));
   const solana = createSolanaMock(D.solana, { mints: { [USDC.solana]: 6 } });
-  const relay = createRelayMock({ now, decimals: () => 6, symbol: () => 'USDC' });
+  const relay = createRelayMock({ now, decimals: () => 6, symbol: () => 'USDC' }), bitcoin = createBitcoinMock().reader;
   const wallet = solanaTestWallet();
   solana.setLamports(wallet.publicKey, 2_000_000_000n);
   solana.setToken(wallet.publicKey, USDC.solana, 500_000_000n);
   const base = evm[UNIVERSAL_NETWORKS.base.chain]!;
   base.setNative(EVM_OWNER, 10n ** 18n);
   base.setToken(USDC.base, EVM_OWNER, 1_000_000_000n);
-  return { evm, solana, relay, wallet, base, mine: () => { for (const m of Object.values(evm)) { m.mine(); m.mine(); m.mine(); } } };
+  return { evm, solana, relay, wallet, base, bitcoin, mine: () => { for (const m of Object.values(evm)) { m.mine(); m.mine(); m.mine(); } } };
 }
 type Chains = ReturnType<typeof chains>;
 
@@ -51,7 +51,7 @@ async function deployment(c: Chains, principal: string, options: { tenantId?: st
   const methods: string[] = [];
   const record = <R extends (method: string, params: readonly unknown[]) => Promise<unknown>>(rpc: R) => ((method: string, params: readonly unknown[]) => {
     methods.push(method); return rpc(method, params); }) as R;
-  const universal = { evmRpcs: Object.fromEntries(Object.entries(c.evm).map(([chain, m]) => [chain, record(m.rpc)])), solanaRpc: record(c.solana.rpc), http: c.relay.http, apis: {} };
+  const universal = { evmRpcs: Object.fromEntries(Object.entries(c.evm).map(([chain, m]) => [chain, record(m.rpc)])), solanaRpc: record(c.solana.rpc), http: c.relay.http, apis: {}, bitcoin: c.bitcoin };
   const db: Database = t.open(6), workerId = `worker-${Math.random().toString(16).slice(2, 8)}`;
   const evidenceDir = options.evidenceDir ?? await mkdtemp(join(tmpdir(), 'flofi-universal-evidence-'));
   const backend = createBackend({ db, env, logger: quiet, tenantId: options.tenantId ?? 'default', holderId: workerId, evidenceStore: createFilesystemEvidenceStore(evidenceDir),

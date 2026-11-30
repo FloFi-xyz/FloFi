@@ -66,6 +66,7 @@ export type UniversalReview = {
   readonly route: UniversalRoute; readonly routeCommitment: string;
   readonly tokens: { readonly input: TokenFacts; readonly output: TokenFacts };
   readonly source: EvmReviewSource | SolanaReviewSource;
+  /** `recipientBalance`: base units at Review; `NOT_OBSERVED` on Bitcoin (BTC-NATIVE-001: FloFi does not read Bitcoin holdings). */
   readonly destination: { readonly chainId: string; readonly position: { readonly kind: 'BLOCK' | 'SLOT'; readonly height: number }; readonly recipientBalance: string;
     /**
      * BUILD-P0-MAINNET-EXECUTION-RELIABILITY (Incident C): a Solana token delivery's recipient associated token account, read at Review. MISSING:
@@ -111,7 +112,13 @@ export type UniversalRecord = { readonly format: 'flofi.universal-bridge-run.v1'
   readonly lastHint: ProviderStatusHint | null; readonly routeChanges: readonly RouteChange[]; readonly requote: boolean; readonly evidence: UniversalEvidence | null;
   readonly verdict: UniversalVerdict; readonly error: string | null;
   /** The delivered amount proven on the destination chain (what a later bound step may spend). */ readonly received: string | null;
-  /** Durable FloFi 0.1% obligation (or waiver) once the run reaches a terminal verdict; null while PENDING. */ readonly feeObligation: UniversalFeeObligation | null };
+  /** Durable FloFi 0.1% obligation (or waiver) once the run reaches a terminal verdict; null while PENDING. */ readonly feeObligation: UniversalFeeObligation | null;
+  /**
+   * BTC-NATIVE-001: informational depth of a verified, order-bound Bitcoin delivery that is not final yet (0 = in the mempool). Never evidence:
+   * the delivery is recorded in `destination` only at final depth.
+   */
+  readonly bitcoinDelivery?: { readonly transactionHash: string; readonly confirmations: number; readonly required: number; readonly amount: string;
+    readonly observedAt: string } };
 export type UniversalWalletDiagnostic = { attemptId?: string; invoked: boolean; calls: { method: string; submission?: boolean; result?: string | null; error?: unknown }[]; code: string; rejectionCode?: number;
   /** BUILD-P0-MAINNET-EXECUTION-RELIABILITY: the wallet's side of a pre-send nonce refusal (two counts and their relation; nothing else). */
   nonce?: WalletNonceEvidence };

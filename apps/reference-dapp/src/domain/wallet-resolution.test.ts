@@ -8,7 +8,7 @@
  * none of this proves a public execution with real funds.
  */
 import { describe, expect, it } from 'vitest';
-import { UNIVERSAL_DIRECTED_PAIRS, UNIVERSAL_NETWORK_KEYS, UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
+import { UNIVERSAL_DIRECTED_PAIRS, UNIVERSAL_NETWORK_KEYS, UNIVERSAL_SOURCE_NETWORK_KEYS, UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { DESTINATION_ISSUE, destinationEcosystemOf, destinationIssue, destinationIssueMessage, destinationRequirement, resolveDestinationWallet,
   type DestinationCandidate, type DestinationEcosystem, type DestinationInventory } from './destination-wallet';
 import { createUniversalBridgeFromInput, universalBridgeFields, universalCanvasInput } from './universal-bridge-authoring';
@@ -46,7 +46,9 @@ const ROUTE_MATRIX = UNIVERSAL_DIRECTED_PAIRS.map(({ source, destination }) => (
 
 describe('BUILD-FLOFI-UNIFIED-WALLET-RESOLUTION-P0-001 route matrix of the public mainnets', () => {
   it('covers exactly Ethereum, Base, Arbitrum One, Solana and Robinhood Chain (20 directed pairs; BNB Chain is not in the public runtime)', () => {
-    expect([...UNIVERSAL_NETWORK_KEYS].sort()).toEqual(['arbitrum-one', 'base', 'ethereum', 'robinhood', 'solana']);
+    // BTC-NATIVE-001: Bitcoin Mainnet is a destination-only network (native BTC to an explicit address); it is never a source or a wallet network.
+    expect([...UNIVERSAL_NETWORK_KEYS].sort()).toEqual(['arbitrum-one', 'base', 'bitcoin', 'ethereum', 'robinhood', 'solana']);
+    expect([...UNIVERSAL_SOURCE_NETWORK_KEYS].sort()).toEqual(['arbitrum-one', 'base', 'ethereum', 'robinhood', 'solana']);
     expect(UNIVERSAL_DIRECTED_PAIRS).toHaveLength(20);
     expect(Object.values(UNIVERSAL_NETWORKS).some(n => /bnb|bsc|binance/i.test(n.name + n.chain))).toBe(false);
   });

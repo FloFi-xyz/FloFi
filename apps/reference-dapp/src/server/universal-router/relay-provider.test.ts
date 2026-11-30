@@ -18,10 +18,10 @@ const TOKENS: Record<string, Omit<UniversalToken, 'chainId'>> = {
   '0x5fc5360d0400a0fd4f2af552add042d716f1d168': { kind: 'TOKEN', address: '0x5fc5360d0400a0fd4f2af552add042d716f1d168', decimals: 6, symbol: 'USDG' },
   '0x4200000000000000000000000000000000000006': { kind: 'TOKEN', address: '0x4200000000000000000000000000000000000006', decimals: 18, symbol: 'WETH' },
 };
-const KEY: Record<number, UniversalNetworkKey> = { 792703809: 'solana', 8453: 'base', 42161: 'arbitrum-one', 1: 'ethereum', 4663: 'robinhood' };
+const KEY: Record<number, UniversalNetworkKey> = { 792703809: 'solana', 8453: 'base', 42161: 'arbitrum-one', 1: 'ethereum', 4663: 'robinhood', 8253038: 'bitcoin' };
 const token = (key: UniversalNetworkKey, currency: string): UniversalToken => {
   const network = UNIVERSAL_NETWORKS[key];
-  if (currency === '0x0000000000000000000000000000000000000000' || currency === '11111111111111111111111111111111')
+  if (currency === '0x0000000000000000000000000000000000000000' || currency === '11111111111111111111111111111111' || currency === 'bc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmql8k8')
     return { chainId: network.chain, kind: 'NATIVE', address: null, decimals: network.native.decimals, symbol: network.native.symbol };
   return { chainId: network.chain, ...TOKENS[currency]! };
 };
@@ -153,5 +153,31 @@ describe('Relay status is a hint', () => {
       failReason: 'EXECUTION_REVERTED' })).toMatchObject({ status: 'REFUNDED', destinationTxHashes: [], failReason: 'EXECUTION_REVERTED' });
     expect(normalizeRelayStatus({ status: 'waiting' }).status).toBe('WAITING');
     expect(normalizeRelayStatus({ __httpStatus: 404, __body: {} }).status).toBe('NOT_FOUND');
+  });
+});
+
+/** BTC-NATIVE-001: live Relay quotes to Bitcoin Mainnet recorded read-only on 2026-11-30 (sha256-derived quote subjects; one per address type). */
+const BITCOIN_QUOTES = ['base-btc-p2wpkh', 'arb-eth-btc-p2wsh', 'eth-usdc-btc-p2tr', 'rh-eth-btc-p2pkh', 'base-eth-btc-p2sh', 'sol-usdc-btc'] as const;
+describe('BTC-NATIVE-001 Relay adapter: native BTC on Bitcoin Mainnet (recorded live quotes)', () => {
+  it.each(BITCOIN_QUOTES)('normalizes the live %s quote: native BTC, 8 decimals, the exact Bitcoin recipient, FloFi-built source transaction', name => {
+    const { raw, request } = requestOf(name, { slippageBps: 100 }), route = normalizeRelayQuote(raw, request);
+    const order = raw.protocol.v2.orderData.output.payments[0];
+    expect(route).toMatchObject({ destinationChain: UNIVERSAL_NETWORKS.bitcoin.chain, outputToken: { kind: 'NATIVE', address: null, decimals: 8, symbol: 'BTC' },
+      recipient: request.recipient, expectedOutput: order.expectedAmount, minimumOutput: order.minimumAmount, steps: [{ kind: 'BRIDGE', toToken: 'native' }] });
+    expect(route.source.ecosystem).toBe(request.source.ecosystem);
+    expect(route.fees.every(f => f.chainId === request.source.chain)).toBe(true);
+  });
+  it('refuses a Bitcoin order that pays another address, adds a destination call or carries extra data', () => {
+    for (const change of [(raw: Raw) => { raw.protocol.v2.orderData.output.payments[0].recipient = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4'; },
+      (raw: Raw) => { raw.protocol.v2.orderData.output.calls = ['0x00']; }, (raw: Raw) => { raw.protocol.v2.orderData.output.extraData = '0x01'; }]) {
+      const { raw, request } = requestOf('base-btc-p2wpkh', { slippageBps: 100 }), tampered = clone(raw);
+      change(tampered);
+      tampered.protocol.v2.orderId = relayOrderId(tampered.protocol.v2.orderData, slug => slug === 'solana' ? 'solana-vm' : slug === 'bitcoin' ? 'bitcoin-vm' : 'ethereum-vm');
+      expect(() => normalizeRelayQuote(tampered, request)).toThrow(/^RELAY_ORDER_/);
+    }
+  });
+  it('keeps Bitcoin txids from the status endpoint (64 hex digits, no prefix) as delivery candidates', () => {
+    const hint = normalizeRelayStatus({ status: 'success', inTxHashes: ['0x' + 'ab'.repeat(32)], txHashes: ['E0C817E14FCAF218FDBD1D6AA18B8E0D8EF3470B6202452549BCA6C804F73A7E'] });
+    expect(hint).toMatchObject({ status: 'FILLED', destinationTxHashes: ['e0c817e14fcaf218fdbd1d6aa18b8e0d8ef3470b6202452549bca6c804f73a7e'] });
   });
 });

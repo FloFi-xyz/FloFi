@@ -61,12 +61,17 @@ function assetRef(network: UniversalNetwork, value: UniversalAssetRef, code: str
 }
 const irAsset = (network: UniversalNetwork, asset: UniversalAssetRef) => asset.kind === 'NATIVE'
   ? { chainId: network.chain, nativeId: network.native.nativeId, decimals: asset.decimals } : { chainId: network.chain, address: asset.address, decimals: asset.decimals };
-/** The largest amount a network's transfers can carry (SPL and lamport amounts are u64; EVM uint256). */
-export const universalAmountCeiling = (network: UniversalNetwork): bigint => network.ecosystem === 'SOLANA' ? U64_MAX : U256_MAX;
+/** BTC-NATIVE-001: every bitcoin that can ever exist, in satoshis (21 000 000 × 10⁸). */
+export const BITCOIN_MAXIMUM_SATOSHIS = 2_100_000_000_000_000n;
+/** The largest amount a network's transfers can carry (SPL and lamport amounts are u64; EVM uint256; Bitcoin: the 21M BTC supply in satoshis). */
+export const universalAmountCeiling = (network: UniversalNetwork): bigint =>
+  network.ecosystem === 'BITCOIN' ? BITCOIN_MAXIMUM_SATOSHIS : network.ecosystem === 'SOLANA' ? U64_MAX : U256_MAX;
 
 export function createUniversalBridgeNode(nodeId: string, fields: UniversalBridgeFields): Node {
   const source = networkOf(fields.sourceChain, 'UNIVERSAL_SOURCE_NETWORK_UNSUPPORTED'), destination = networkOf(fields.destinationChain, 'UNIVERSAL_DESTINATION_NETWORK_UNSUPPORTED');
   if (source.chain === destination.chain) fail('UNIVERSAL_SAME_NETWORK');
+  // BTC-NATIVE-001: Bitcoin is destination-only (no Bitcoin wallet signs in FloFi), and only native BTC exists there.
+  if (!source.source) fail('UNIVERSAL_SOURCE_NETWORK_UNSUPPORTED');
   const input = assetRef(source, fields.inputAsset, 'UNIVERSAL_INPUT_ASSET_INVALID'), output = assetRef(destination, fields.outputAsset, 'UNIVERSAL_OUTPUT_ASSET_INVALID');
   if (typeof fields.amount !== 'string' || !UNITS.test(fields.amount) || BigInt(fields.amount) < 1n || BigInt(fields.amount) > universalAmountCeiling(source))
     fail('UNIVERSAL_AMOUNT_OUT_OF_RANGE');
@@ -78,6 +83,8 @@ export function createUniversalBridgeNode(nodeId: string, fields: UniversalBridg
     recipient = { name: 'recipient', kind: 'IDENTIFIER', value: 'CONNECTED_OWNER' };
   } else if (fields.recipient === 'CONNECTED_DESTINATION_WALLET') {
     if (!crossEcosystem) fail('UNIVERSAL_RECIPIENT_INVALID');
+    // BTC-NATIVE-001: FloFi connects no Bitcoin wallet: "my wallet" is never inferred; the owner states the Bitcoin address.
+    if (destination.ecosystem === 'BITCOIN') fail('UNIVERSAL_BITCOIN_RECIPIENT_REQUIRED');
     recipient = { name: 'recipient', kind: 'IDENTIFIER', value: 'CONNECTED_DESTINATION_WALLET' };
   } else recipient = { name: 'recipient', kind: 'ACCOUNT', value: { chainId: destination.chain,
     address: canonicalUniversalAddress(destination, fields.recipient, 'UNIVERSAL_RECIPIENT_INVALID') } };
@@ -200,7 +207,7 @@ const sortByJson = <T,>(items: T[]) => items.sort((a, b) => canonicalJson(a) < c
 export function canonicalizeUniversalRoute(route: UniversalRoute): UniversalRoute {
   if (!route || route.format !== 'flofi.universal-route.v1') fail('UNIVERSAL_ROUTE_FORMAT_INVALID');
   const source = networkOf(route.sourceChain, 'UNIVERSAL_ROUTE_NETWORK_INVALID'), destination = networkOf(route.destinationChain, 'UNIVERSAL_ROUTE_NETWORK_INVALID');
-  if (source.chain === destination.chain) fail('UNIVERSAL_ROUTE_NETWORK_INVALID');
+  if (source.chain === destination.chain || !source.source) fail('UNIVERSAL_ROUTE_NETWORK_INVALID');
   if (!(UNIVERSAL_ROUTING_PROVIDERS as readonly string[]).includes(route.provider)) fail('UNIVERSAL_ROUTE_PROVIDER_INVALID');
   if (typeof route.protocol !== 'string' || !/^[a-z0-9.-]{1,40}$/.test(route.protocol)) fail('UNIVERSAL_ROUTE_PROTOCOL_INVALID');
   const inputToken = universalToken(route.inputToken, source.chain), outputToken = universalToken(route.outputToken, destination.chain);

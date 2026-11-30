@@ -10,7 +10,8 @@ export const MOCK_DEPOSITORY_CODE = '0x60aa60aa', MOCK_TOKEN_CODE = '0x60bb60bb'
 const codeSha = (code: string) => createHash('sha256').update(Buffer.from(code.slice(2), 'hex')).digest('hex');
 export function mockedUniversalDeployment(): UniversalRouterDeployment {
   const evm = Object.fromEntries(Object.entries(UNIVERSAL_ROUTER_DEPLOYMENT.evm).map(([chain, d]) => [chain, { ...d, relayDepositoryCodeSha256: codeSha(MOCK_DEPOSITORY_CODE) }]));
-  return { ...UNIVERSAL_ROUTER_DEPLOYMENT, evm, solana: { ...UNIVERSAL_ROUTER_DEPLOYMENT.solana } };
+  // BTC-NATIVE-001: the harness's Bitcoin headers are synthetic (no proof of work); every other Bitcoin check stays.
+  return { ...UNIVERSAL_ROUTER_DEPLOYMENT, evm, solana: { ...UNIVERSAL_ROUTER_DEPLOYMENT.solana }, bitcoin: { ...UNIVERSAL_ROUTER_DEPLOYMENT.bitcoin, proofOfWork: 'MOCKED' } };
 }
 /** The loopback harness port serving the MOCKED chains and provider APIs (browser tests); tests in-process inject their own transports. */
 export const UNIVERSAL_HARNESS_PORT = 8566;

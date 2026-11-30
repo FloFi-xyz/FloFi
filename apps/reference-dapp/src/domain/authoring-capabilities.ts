@@ -14,7 +14,7 @@
  * here grants authority or decides deployment enablement: the owner's Review and wallet signature remain the only way anything executes.
  */
 import { AAVE_V3_AMOUNT_POLICY, AAVE_V3_LENDING_PROFILES, SOLANA_LENDING_PROFILES, solanaLendingAssetOf } from '@defi-workflow-engine/action-registry';
-import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
+import { UNIVERSAL_NETWORKS, UNIVERSAL_SOURCE_NETWORK_KEYS } from '@defi-workflow-engine/workflow-contracts';
 import type { StrategyAction, StrategySpec } from '../engine/strategy-spec';
 export type { StrategyAction };
 import { STRATEGY_EXAMPLES } from '../engine/strategy-examples';
@@ -142,7 +142,8 @@ const realFunds = () => unique(scopedCapabilities().flatMap(capability => [capab
   .filter(network => network.environment === 'MAINNET');
 
 /** BUILD-CROSSCHAIN-UNIVERSAL-001: the universal Cross-chain Router's networks (the five mainnets, any pair). */
-export const universalNames = (language: Language): string => join(Object.values(UNIVERSAL_NETWORKS).map(network => network.name), language);
+// BTC-NATIVE-001: Bitcoin is a destination of the Buy Bitcoin journey only; the any-pair bridge stays between the five account networks.
+export const universalNames = (language: Language): string => join(UNIVERSAL_SOURCE_NETWORK_KEYS.map(key => UNIVERSAL_NETWORKS[key].name), language);
 /** The Copilot's in-app answer to "what can you do", generated from the capability truth. Display copy only. */
 export function capabilityText(language: Language): string {
   const catalog = catalogCapabilityNetworks();

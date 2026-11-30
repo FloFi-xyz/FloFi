@@ -11,7 +11,7 @@
  */
 import { ownDeclaration } from './node-declaration';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
-import { createUniversalBridgeNode, isSolanaPublicKey, isUniversalBridgeNode, readUniversalBridgeNode, UNIVERSAL_NETWORKS, universalNetworkOfChain, type UniversalAssetRef,
+import { createUniversalBridgeNode, isSolanaPublicKey, parseBitcoinAddress, isUniversalBridgeNode, readUniversalBridgeNode, UNIVERSAL_NETWORKS, universalNetworkOfChain, type UniversalAssetRef,
   type UniversalBridgeFields, type UniversalNetworkKey, type UniversalRouteSelection, type UniversalRoutingProvider, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { authoringAssetSymbol, featuredNetworkSymbols, resolveNetworkAsset } from './asset-catalogs';
 import { solanaDisplayAsset, resolveSolanaCatalogAsset } from './solana-asset-catalog';
@@ -53,6 +53,7 @@ export function universalAssetResolves(key: UniversalNetworkKey, reference: stri
  */
 export function universalFeaturedAssets(key: UniversalNetworkKey): readonly string[] {
   const network = UNIVERSAL_NETWORKS[key];
+  if (network.ecosystem === 'BITCOIN') return Object.freeze(['BTC']);
   if (network.ecosystem === 'SOLANA') return Object.freeze(['SOL', 'USDC', 'USDT']);
   return Object.freeze([...new Set([network.native.symbol, defaultUniversalInputAsset(key), ...featuredNetworkSymbols(network.chain)])]);
 }
@@ -60,6 +61,9 @@ export function universalFeaturedAssets(key: UniversalNetworkKey): readonly stri
 export function resolveUniversalAsset(key: UniversalNetworkKey, reference: string): ResolvedUniversalAsset {
   const network = UNIVERSAL_NETWORKS[key];
   if (typeof reference !== 'string' || !reference.trim()) return fail('UNIVERSAL_ASSET_REQUIRED');
+  // BTC-NATIVE-001: Bitcoin has exactly one asset, native BTC (never WBTC, cbBTC, tBTC or any token standing in for it).
+  if (network.ecosystem === 'BITCOIN') return ['BTC', 'BITCOIN', 'XBT'].includes(reference.trim().toUpperCase())
+    ? { asset: { kind: 'NATIVE', decimals: network.native.decimals }, symbol: 'BTC' } : fail('UNIVERSAL_ASSET_UNKNOWN');
   const text = reference.trim(), explicit = /^([^@\s]+)@([0-9]{1,2})$/.exec(text);
   if (explicit) {
     const address = explicit[1]!, decimals = Number(explicit[2]);
@@ -100,6 +104,7 @@ export function universalAssetReference(key: UniversalNetworkKey, written: strin
  */
 export function defaultUniversalOutput(source: UniversalNetworkKey, inputSymbol: string, destination: UniversalNetworkKey): string {
   const symbol = inputSymbol.toUpperCase(), dst = UNIVERSAL_NETWORKS[destination];
+  if (dst.ecosystem === 'BITCOIN') return 'BTC';
   if (STABLE_USD.includes(symbol)) return destination === 'robinhood' ? 'USDG' : 'USDC';
   if (symbol === UNIVERSAL_NETWORKS[source].native.symbol) return dst.native.symbol;
   try { resolveUniversalAsset(destination, symbol); return symbol; } catch { return fail('UNIVERSAL_OUTPUT_ASSET_REQUIRED'); }
@@ -165,7 +170,7 @@ export function universalBridgeOfWorkflow(workflow: SemanticWorkflow, nodeId?: s
 
 /** The Canvas Bridge card's network labels (the certified Router's labels, plus Solana). */
 export const UNIVERSAL_CANVAS_LABEL: Readonly<Record<UniversalNetworkKey, string>> = Object.freeze({ solana: 'Solana', base: 'Base', 'arbitrum-one': 'Arbitrum', ethereum: 'Ethereum',
-  robinhood: 'Robinhood Chain' });
+  robinhood: 'Robinhood Chain', bitcoin: 'Bitcoin' });
 export const universalKeyOfCanvasLabel = (label: string): UniversalNetworkKey | null =>
   (Object.keys(UNIVERSAL_CANVAS_LABEL) as UniversalNetworkKey[]).find(key => UNIVERSAL_CANVAS_LABEL[key] === label) ?? null;
 /** A Canvas pair the certified Router does not serve but the universal router does (network or asset pair outside its fixed certified routes), or null. */
@@ -194,10 +199,13 @@ export function universalCanvasInput(pair: { source: UniversalNetworkKey; destin
  * stated default (`defaultUniversalOutput`).
  */
 const CHAT_NETWORK: readonly { readonly key: UniversalNetworkKey; readonly pattern: string }[] = (Object.keys(UNIVERSAL_NETWORKS) as UniversalNetworkKey[]).map(key => ({ key,
-  pattern: key === 'solana' ? String.raw`Solana(?:[\s-]*mainnet(?:-beta)?)?(?![\s-]*Devnet)` : networkIdentity(UNIVERSAL_NETWORKS[key].chain)!.chatName!.source }));
+  pattern: key === 'solana' ? String.raw`Solana(?:[\s-]*mainnet(?:-beta)?)?(?![\s-]*Devnet)`
+    // BTC-NATIVE-001: Bitcoin Mainnet (destination only); testnets are never Bitcoin here.
+    : key === 'bitcoin' ? String.raw`Bitcoin(?:[\s-]*(?:mainnet|network))?(?![\s-]*(?:testnet|signet|regtest))`
+      : networkIdentity(UNIVERSAL_NETWORKS[key].chain)!.chatName!.source }));
 const CHAT_NETWORKS = CHAT_NETWORK.map(n => `(?:${n.pattern})`).join('|');
 export const UNIVERSAL_CHAT_PATTERN = new RegExp(String.raw`^(?:bridge|move|manda|traga) ([0-9]+(?:\.[0-9]+)?) ([^\x00-\x1f\x7f]{1,160}?) (?:from|da|de|do) (${CHAT_NETWORKS}) (?:to|para) (?:a |o )?(${CHAT_NETWORKS})` +
-  String.raw`(?: (?:receive|receiving|recebendo|receber) ([^\x00-\x1f\x7f\s]{1,160}))?(?: (?:to|recipient|para) (0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44}))?` +
+  String.raw`(?: (?:receive|receiving|recebendo|receber) ([^\x00-\x1f\x7f\s]{1,160}))?(?: (?:to|recipient|para) (0x[0-9a-fA-F]{40}|bc1[0-9a-z]{11,87}|[1-9A-HJ-NP-Za-km-z]{25,44}))?` +
   String.raw`(?: via (best|auto|relay|LI\.FI|LIFI|Mayan|Across))?(?: (?:with )?slippage ([0-9]+) bps)?$`, 'i');
 const chatNetwork = (text: string) => CHAT_NETWORK.find(n => new RegExp(`^(?:${n.pattern})$`, 'i').test(text))?.key ?? null;
 const CHAT_ROUTING: Readonly<Record<string, UniversalBridgeRouting>> = { best: 'BEST', auto: 'BEST', relay: 'RELAY', 'li.fi': 'LIFI', lifi: 'LIFI', mayan: 'MAYAN', across: 'ACROSS' };
@@ -209,9 +217,12 @@ export function parseUniversalChat(text: string): UniversalBridgeInput | null {
   if (!source || !destination || source === destination) return null;
   const inputAsset = universalAssetReference(source, m[2]!);
   const outputAsset = m[5] ? universalAssetReference(destination, m[5]) : defaultUniversalOutput(source, resolveUniversalAsset(source, inputAsset).symbol, destination);
-  const evmDestination = UNIVERSAL_NETWORKS[destination].ecosystem === 'EVM', written = m[6] ?? '';
-  if (written && (evmDestination ? !/^0x[0-9a-fA-F]{40}$/.test(written) : !isSolanaPublicKey(written))) fail('UNIVERSAL_RECIPIENT_INVALID');
-  return { source, destination, inputAsset, outputAsset, amount: m[1]!, recipient: evmDestination ? written.toLowerCase() : written,
+  const ecosystem = UNIVERSAL_NETWORKS[destination].ecosystem, evmDestination = ecosystem === 'EVM', written = m[6] ?? '';
+  if (!UNIVERSAL_NETWORKS[source].source) fail('UNIVERSAL_SOURCE_NETWORK_UNSUPPORTED');
+  if (written && (evmDestination ? !/^0x[0-9a-fA-F]{40}$/.test(written) : ecosystem === 'BITCOIN' ? !parseBitcoinAddress(written) : !isSolanaPublicKey(written)))
+    fail('UNIVERSAL_RECIPIENT_INVALID');
+  return { source, destination, inputAsset, outputAsset, amount: m[1]!,
+    recipient: evmDestination ? written.toLowerCase() : ecosystem === 'BITCOIN' && written ? parseBitcoinAddress(written)!.address : written,
     slippage: m[8] ?? UNIVERSAL_BRIDGE_DEFAULT_SLIPPAGE, routing: CHAT_ROUTING[(m[7] ?? 'best').toLowerCase()]! };
 }
 /** The exact sentence of a universal bridge input (the inverse of `parseUniversalChat`). */

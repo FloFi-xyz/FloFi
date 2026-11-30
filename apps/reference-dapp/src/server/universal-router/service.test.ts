@@ -21,7 +21,7 @@ import { createFileExecutionStorage } from '@defi-workflow-engine/reference-exec
 import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-registry';
 import { applyMockedPhantomLighthouseGuards, compileMessageV0, parseMessageV0, decompileMessageV0, serializeMessageV0,
   RELAY_SOLANA_VAULT, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
-import { createUniversalBridgeNode, UNIVERSAL_DIRECTED_PAIRS, UNIVERSAL_NETWORKS, UNIVERSAL_QUOTE_SUBJECTS, type SemanticWorkflow, type UniversalAssetRef, type UniversalBridgeFields, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
+import { createUniversalBridgeNode, UNIVERSAL_DIRECTED_PAIRS, UNIVERSAL_NETWORKS, UNIVERSAL_QUOTE_SUBJECTS, type SemanticWorkflow, type UniversalAssetRef, type UniversalBridgeFields, type UniversalNetworkKey, type UniversalSourceNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { createRelayProvider } from './relay-provider.ts';
 import { executionGasUsed } from './evm-chain.ts';
 import { createUniversalRouterService, retainSettlementHint, universalNeedsObservation, validateUniversalLog, type UniversalRecord } from './service.ts';
@@ -34,7 +34,7 @@ const USDC = { base: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', 'arbitrum-one
   ethereum: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', robinhood: '0x5fc5360d0400a0fd4f2af552add042d716f1d168', solana: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' } as const;
 const EVM_OWNER = '0x1111111111111111111111111111111111111111', EVM_RECIPIENT = '0x2222222222222222222222222222222222222222';
 const SOLANA_RECIPIENT = solanaTestWallet().publicKey;
-const token = (key: UniversalNetworkKey): UniversalAssetRef => ({ kind: 'TOKEN', address: USDC[key], decimals: 6 });
+const token = (key: UniversalSourceNetworkKey): UniversalAssetRef => ({ kind: 'TOKEN', address: USDC[key], decimals: 6 });
 const native = (key: UniversalNetworkKey): UniversalAssetRef => ({ kind: 'NATIVE', decimals: UNIVERSAL_NETWORKS[key].native.decimals });
 
 function workflow(fields: Partial<UniversalBridgeFields> & Pick<UniversalBridgeFields, 'sourceChain' | 'destinationChain' | 'inputAsset' | 'outputAsset' | 'amount' | 'recipient'>,

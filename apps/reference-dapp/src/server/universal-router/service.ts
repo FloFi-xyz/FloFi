@@ -42,6 +42,7 @@ import { feeObligationFor, flofiFeePolicy, reviewedFeeRate } from './fee-obligat
 import { refusalNote, WALLET_NONCE_REFUSAL } from '../../domain/wallet-nonce.ts';
 import { chainRelationOf, type WalletNonceCheck } from './nonce-check.ts';
 import { assertUnwrapEffects, unwrapCall, wrappedNativeOf } from './wrapped-native.ts';
+import { bitcoinTip, verifyBitcoinCredit, type BitcoinReader } from './bitcoin-chain.ts';
 import { UNIVERSAL_ACTIVE, UNIVERSAL_OBSERVABLE, UNIVERSAL_RUN_ID, UNIVERSAL_SETTLING, UNIVERSAL_TERMINAL, type DestinationDelivery, type EvmReviewSource, type EvmTx,
   type ProviderConsideration, type SolanaReviewSource, type SourceSettlement, type TokenFacts, type UniversalAttempt, type UniversalBegin, type UniversalEvidence,
   type UniversalEvmAttempt, type UniversalProvenance, type UniversalRecord, type UniversalReview, type UniversalSolanaAttempt, type UniversalWalletDiagnostic } from './types.ts';
@@ -69,7 +70,7 @@ const digest = (value: unknown) => '0x' + createHash('sha256').update(typeof val
 export function universalReviewCommitment(review: UniversalReview): string { const rest: Record<string, unknown> = { ...review }; delete rest.commitment; return digest(rest); }
 export const universalEvidenceClass = (provenance: UniversalProvenance): UniversalEvidence['evidenceClass'] => provenance === 'PUBLIC_MAINNET' ? 'MAINNET_EXECUTED' : 'MOCKED';
 export const universalExplorerTx = (chain: string, hash: string, deployment: UniversalRouterDeployment = UNIVERSAL_ROUTER_DEPLOYMENT) =>
-  (chain.startsWith('solana:') ? deployment.solana.explorer : deployment.evm[chain]?.explorer ?? '') + 'tx/' + hash;
+  (chain.startsWith('solana:') ? deployment.solana.explorer : chain === deployment.bitcoin.chain ? deployment.bitcoin.explorer : deployment.evm[chain]?.explorer ?? '') + 'tx/' + hash;
 
 /** Append-only run history: identity, reviewed transactions, terminal states, settlements and evidence never change; phases only move forward. */
 export function validateUniversalLog(bytes: Uint8Array): void {
@@ -142,6 +143,11 @@ export type UniversalRouterServiceInput = {
   /** Chain-bound read clients of the four EVM mainnets, keyed by CAIP-2 chain. */ readonly evmRpcs: Readonly<Record<string, Rpc>>;
   /** Solana mainnet-beta: reads, and `sendTransaction` only on the owner-signed submit path. */ readonly solanaRpc: SolanaRpc;
   readonly providers: { readonly relay: UniversalProviderAdapter };
+  /**
+   * BTC-NATIVE-001: read-only Bitcoin Mainnet indexers for deliveries to Bitcoin. Absent: a Bitcoin destination is refused at Review
+   * (`UNIVERSAL_NETWORK_NOT_ENABLED`) and an existing Bitcoin run keeps waiting.
+   */
+  readonly bitcoin?: BitcoinReader;
   readonly provenance: UniversalProvenance; readonly executionEnabled?: boolean; readonly now?: () => Date;
   /** MOCKED harness only: synthetic deployment pins. A public run always uses the verified deployment. */ readonly mockedDeployment?: UniversalRouterDeployment;
   /**
@@ -180,6 +186,10 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
   const now = input.now ?? (() => new Date());
   const executionEnabled = input.executionEnabled === true;
   const relay = input.providers.relay;
+  // A public run proves Bitcoin blocks' work; synthetic (MOCKED) headers are accepted only on MOCKED runs.
+  if (input.bitcoin && (input.bitcoin.proofOfWork !== D.bitcoin.proofOfWork || provenance !== 'MOCKED' && input.bitcoin.proofOfWork !== 'MAINNET')) fail('UNIVERSAL_DEPLOYMENT_PINS_MOCKED_ONLY');
+  const bitcoinOf = (): BitcoinReader => input.bitcoin ?? fail('UNIVERSAL_NETWORK_NOT_ENABLED');
+  const isBitcoin = (chain: string) => chain === D.bitcoin.chain;
   const runName = (id: string) => { if (!UNIVERSAL_RUN_ID.test(id)) fail('UNIVERSAL_RUN_ID_INVALID'); return id + '.jsonl'; };
   const evmOf = (chain: string): { d: UniversalEvmDeployment; rpc: Rpc } => {
     const d = D.evm[chain] ?? fail('UNIVERSAL_NETWORK_UNSUPPORTED'), rpc = input.evmRpcs[chain] ?? fail('UNIVERSAL_NETWORK_NOT_ENABLED');
@@ -252,6 +262,9 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     return { recipient: canonicalUniversalAddress(destination, fields.recipient, 'UNIVERSAL_RECIPIENT_INVALID'), kind: 'EXPLICIT' as const };
   }
   async function destinationObservation(destination: UniversalNetwork, recipient: string, output: TokenFacts) {
+    // BTC-NATIVE-001: the Bitcoin tip both indexers agree on. FloFi does not read or track the recipient's Bitcoin holdings (no portfolio).
+    if (destination.ecosystem === 'BITCOIN') return { position: { kind: 'BLOCK' as const, height: await bitcoinTip(bitcoinOf()) }, recipientBalance: 'NOT_OBSERVED',
+      hasCode: false, tokenAccount: null };
     if (destination.ecosystem === 'EVM') {
       const { d, rpc } = evmOf(destination.chain), head = await evm.evmHead(rpc, d), at = evm.tag(head.number);
       const code = evm.hex(await rpc('eth_getCode', [recipient, at]));
@@ -407,7 +420,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       source: x.source, destination: { chainId: f.destination.chain, position: x.destination.position, recipientBalance: x.destination.recipientBalance,
         ...x.destination.tokenAccount ? { recipientTokenAccount: x.destination.tokenAccount } : {} },
       deadlines: { reviewExpiresAt: x.expiresAt, quoteExpiresAt: route.quote.expiresAt, orderDeadline: route.order.deadline },
-      feePolicy: flofiFeePolicy({ upperBound: x.networkFee, symbol: f.source.native.symbol, decimals: f.source.native.decimals }),
+      feePolicy: flofiFeePolicy({ upperBound: x.networkFee, symbol: f.source.native.symbol as 'ETH' | 'SOL', decimals: f.source.native.decimals }),
       authorizations: { sourceSignatures: x.signatures, destinationAuthorization: 'NONE' }, artifacts: x.artifacts };
     return { ...review, commitment: universalReviewCommitment(review as UniversalReview) };
   }
@@ -777,8 +790,43 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
    * `current`: the hashes of the latest provider response. A hash kept only from an earlier response (`retainSettlementHint`) may still prove the
    * delivery, but never adds a wait or a read failure on top of what the latest response says (no endless temporary failure on a stale hash).
    */
-  async function findDelivery(record: UniversalRecord, h: ProviderStatusHint, current: ReadonlySet<string>): Promise<{ delivery: DestinationDelivery } | { divergent: string } | { waiting: string }> {
+  /**
+   * BTC-NATIVE-001: a Bitcoin delivery is recorded only when it is final (six confirmations, block proven, both indexers agree), so a shallow
+   * Bitcoin reorganization never touches a recorded delivery. Until then a verified, order-bound payment reports its depth (`progress`).
+   */
+  async function findBitcoinDelivery(record: UniversalRecord, h: ProviderStatusHint, current: ReadonlySet<string>): Promise<{ delivery: DestinationDelivery }
+    | { divergent: string } | { waiting: string; progress?: NonNullable<UniversalRecord['bitcoinDelivery']> }> {
+    const route = record.review.route, reader = bitcoinOf();
+    let waiting: { waiting: string; progress?: NonNullable<UniversalRecord['bitcoinDelivery']> } | null = null, divergent: string | null = null;
+    for (const hash of h.destinationTxHashes) {
+      const check = await verifyBitcoinCredit(reader, { txid: hash, recipient: route.recipient, minimum: BigInt(route.minimumOutput), orderId: route.order.orderId });
+      if (check.ok) {
+        try { await claimSettlementTx('delivery', hash, record.id); }
+        catch (cause) {
+          if (!(cause instanceof Error) || cause.message !== 'UNIVERSAL_SETTLEMENT_CLAIMED_BY_ANOTHER_RUN') throw cause;
+          divergent = 'UNIVERSAL_DELIVERY_CLAIMED_BY_ANOTHER_RUN';
+          continue;
+        }
+        return { delivery: { chainId: route.destinationChain, transactionHash: hash, position: { kind: 'BLOCK', height: check.blockHeight }, blockHash: check.blockHash,
+          timestamp: check.timestamp, recipient: route.recipient, token: 'native', amount: check.amount.toString(), orderBound: true, discoveredBy: 'PROVIDER_HINT',
+          contentHash: check.contentHash, final: true } };
+      }
+      if (!current.has(hash)) continue;
+      if (check.reason === 'UNCONFIRMED' || check.reason === 'AWAITING_CONFIRMATIONS')
+        waiting = { waiting: 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS', progress: { transactionHash: hash, confirmations: check.confirmations,
+          required: reader.finalConfirmations, amount: check.amount.toString(), observedAt: now().toISOString() } };
+      else if (check.reason === 'BELOW_MINIMUM') divergent ??= 'UNIVERSAL_DELIVERY_BELOW_MINIMUM';
+      else if (check.reason === 'NO_CREDIT') divergent ??= 'UNIVERSAL_DELIVERY_RECIPIENT_MISMATCH';
+      else if (check.reason === 'UNBOUND') waiting ??= { waiting: 'UNIVERSAL_DELIVERY_ORDER_NOT_BOUND' };
+      else waiting ??= { waiting: 'UNIVERSAL_DESTINATION_PENDING' };
+    }
+    if (divergent) return { divergent };
+    return waiting ?? { waiting: 'UNIVERSAL_DESTINATION_PENDING' };
+  }
+  async function findDelivery(record: UniversalRecord, h: ProviderStatusHint, current: ReadonlySet<string>): Promise<{ delivery: DestinationDelivery } | { divergent: string }
+    | { waiting: string; progress?: NonNullable<UniversalRecord['bitcoinDelivery']> }> {
     const route = record.review.route;
+    if (isBitcoin(route.destinationChain)) return findBitcoinDelivery(record, h, current);
     let waiting: string | null = null, divergent: string | null = null, unreadable: { cause: unknown } | undefined;
     for (const hash of h.destinationTxHashes) {
       const check = await verifyCredit(route.destinationChain, hash, route.recipient, route.outputToken, BigInt(route.minimumOutput), route.order, true)
@@ -819,7 +867,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
         // A native transfer to the reviewed destination can look identical
         // to a fill. Until the trace or a contract event asserts refund
         // intent, a mutable provider label cannot distinguish them.
-        if (chain === route.destinationChain && token.kind === 'NATIVE' && network.ecosystem === 'EVM') continue;
+        // BTC-NATIVE-001: the same holds on Bitcoin, where a refund to the recipient would carry the same order marker as a fill.
+        if (chain === route.destinationChain && token.kind === 'NATIVE' && (network.ecosystem === 'EVM' || network.ecosystem === 'BITCOIN')) continue;
         if (network.ecosystem === 'EVM' ? !/^0x[0-9a-f]{64}$/.test(hash) : !/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(hash)) continue;
         const committed = refunds.filter(r => isObject(r) && r.chainId === network.providers.relay.slug);
         if (!committed.length) continue;
@@ -859,12 +908,18 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       const h = retainSettlementHint(record.lastHint, fresh);
       // Save the candidate hashes before checking the chains; a transient RPC failure must not make a later sparse status response lose them.
       if (h && !sameHint(h, record.lastHint)) record = await save({ ...record, lastHint: h });
-      const late = now().getTime() - Date.parse(record.source!.confirmedAt) > D.deliveryAttentionSeconds * 1000;
+      const bitcoin = isBitcoin(record.review.route.destinationChain);
+      const late = now().getTime() - Date.parse(record.source!.confirmedAt) > (bitcoin ? D.bitcoin.deliveryAttentionSeconds : D.deliveryAttentionSeconds) * 1000;
       if (h?.status === 'FILLED') {
         const found = await findDelivery(record, h, new Set(settlementHashes(fresh)));
         if ('divergent' in found) return save(divergent(record, found.divergent));
         if ('delivery' in found) record = await save({ ...transition(record, 'DESTINATION_OBSERVED'), destination: found.delivery, received: found.delivery.amount, error: null });
-        else return save({ ...late ? transition(record, 'RECOVERY_REQUIRED') : record, error: found.waiting });
+        else {
+          // BTC-NATIVE-001: a verified, order-bound Bitcoin payment already in a block only lacks depth: never "late", just awaiting confirmations.
+          const deepening = found.progress !== undefined && found.progress.confirmations >= 1;
+          return save({ ...late && !deepening && record.phase !== 'RECOVERY_REQUIRED' ? transition(record, 'RECOVERY_REQUIRED') : record, error: found.waiting,
+            ...found.progress ? { bitcoinDelivery: found.progress } : {} });
+        }
       } else if (h?.status === 'REFUNDED') {
         const refund = record.source!.final ? await findRefund(record, h) : null;
         // Recovery is recorded before the refund, so the history shows the run left the normal settlement path first.
@@ -881,7 +936,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     }
     if (record.destination) {
       const d = record.destination;
-      if (d.position.kind === 'BLOCK') {
+      // A Bitcoin delivery is recorded only once final (findBitcoinDelivery); there is nothing further to deepen.
+      if (d.position.kind === 'BLOCK' && !isBitcoin(d.chainId)) {
         const { rpc } = evmOf(d.chainId);
         const block = await rpc('eth_getBlockByNumber', [evm.tag(d.position.height), false]);
         if (!isObject(block)) fail('UNIVERSAL_RPC_INVALID');

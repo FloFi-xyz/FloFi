@@ -92,6 +92,7 @@ export * from './uniswap-public-liquidity.js';
 export * from './uniswap-position-management.js';
 export * from './crosschain-router.js';
 export * from './universal-relay.js';
+export * from './bitcoin-settlement.js';
 export * from './universal-artifacts.js';
 // BUILD-AUTOMATION-002: delegated-authority codecs (namespaced: their helpers are not part of the flat profile API).
 export * as erc7710 from './erc7710.js';

@@ -2,7 +2,7 @@
 /** Opt-in PUBLIC MAINNET READS. No wallet, signature, database, authorization, simulation or send port. */
 import { writeFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
-import { createUniversalBridgeNode, UNIVERSAL_NETWORKS, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { createUniversalBridgeNode, UNIVERSAL_NETWORKS, UNIVERSAL_SOURCE_NETWORK_KEYS, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { createUniversalDiscovery } from './universal-router/discovery';
 import { createUniversalHttp } from './universal-router/http';
 import { parseDiscoveryRequest } from './universal-router/requests';
@@ -11,7 +11,8 @@ import { estimateMatchesNode } from '../domain/build-estimate';
 
 const enabled = process.env.FLOFI_BRIDGE_QUOTE_LIVE === 'READ_ONLY';
 const rows: unknown[] = [];
-const keys = Object.keys(UNIVERSAL_NETWORKS) as (keyof typeof UNIVERSAL_NETWORKS)[];
+// The 20 directions between the five account networks (Bitcoin, destination-only since BTC-NATIVE-001, has its own read-only matrix).
+const keys = UNIVERSAL_SOURCE_NETWORK_KEYS;
 const stable = { base: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', 'arbitrum-one': '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
   ethereum: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', robinhood: '0x5fc5360d0400a0fd4f2af552add042d716f1d168', solana: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' };
 const discovery = createUniversalDiscovery({ http: createUniversalHttp() });

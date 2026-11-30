@@ -1,0 +1,396 @@
+{
+ "request": {
+  "user": "0x7e63d8d571a4793941b903ce2f445dcfb1f1090e",
+  "recipient": "1HnmJ6ivLqfWdA1EzGMN3dLQkN9QGXWbHR",
+  "originChainId": 4663,
+  "destinationChainId": 8253038,
+  "originCurrency": "0x0000000000000000000000000000000000000000",
+  "destinationCurrency": "bc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmql8k8",
+  "amount": "10000000000000000",
+  "tradeType": "EXACT_INPUT",
+  "refundTo": "0x7e63d8d571a4793941b903ce2f445dcfb1f1090e",
+  "slippageTolerance": "100",
+  "useDepositAddress": false
+ },
+ "recordedAt": "2026-11-30T14:53:00Z",
+ "source": "https://api.relay.link/quote/v2 (read-only; sha256-derived quote subjects, no keys)",
+ "response": {
+  "requestId": "0x1796050379f071d19473665089a7ce3cdbed9b9d29e9a24cf20425ff303f6a9c",
+  "steps": [
+   {
+    "id": "deposit",
+    "action": "Confirm transaction in your wallet",
+    "description": "Depositing funds to the relayer to execute the swap for BTC",
+    "kind": "transaction",
+    "items": [
+     {
+      "status": "incomplete",
+      "data": {
+       "from": "0x7e63d8d571a4793941b903ce2f445dcfb1f1090e",
+       "to": "0x4cd00e387622c35bddb9b4c962c136462338bc31",
+       "data": "0x49290c1c0000000000000000000000007e63d8d571a4793941b903ce2f445dcfb1f1090e0e3d5fb142fb8130ada06bf94335ea2381d16102dd71d611ea1825617c1bb341",
+       "value": "10000000000000000",
+       "chainId": 4663,
+       "gas": "32713",
+       "maxFeePerGas": "28302400",
+       "maxPriorityFeePerGas": "0"
+      },
+      "check": {
+       "endpoint": "/intents/status/v3?requestId=0x1796050379f071d19473665089a7ce3cdbed9b9d29e9a24cf20425ff303f6a9c",
+       "method": "GET"
+      }
+     }
+    ],
+    "requestId": "0x1796050379f071d19473665089a7ce3cdbed9b9d29e9a24cf20425ff303f6a9c",
+    "depositAddress": ""
+   }
+  ],
+  "fees": {
+   "gas": {
+    "currency": {
+     "chainId": 4663,
+     "address": "0x0000000000000000000000000000000000000000",
+     "symbol": "ETH",
+     "name": "Ether",
+     "decimals": 18,
+     "metadata": {
+      "logoURI": "https://assets.relay.link/icons/1/light.png",
+      "verified": true
+     }
+    },
+    "amount": "925856411200",
+    "amountFormatted": "0.0000009258564112",
+    "amountUsd": "0.001512",
+    "minimumAmount": "925856411200"
+   },
+   "relayer": {
+    "currency": {
+     "chainId": 4663,
+     "address": "0x0000000000000000000000000000000000000000",
+     "symbol": "ETH",
+     "name": "Ether",
+     "decimals": 18,
+     "metadata": {
+      "logoURI": "https://assets.relay.link/icons/1/light.png",
+      "verified": true
+     }
+    },
+    "amount": "297532338060657",
+    "amountFormatted": "0.000297532338060657",
+    "amountUsd": "0.485833",
+    "minimumAmount": "297532338060657"
+   },
+   "relayerGas": {
+    "currency": {
+     "chainId": 4663,
+     "address": "0x0000000000000000000000000000000000000000",
+     "symbol": "ETH",
+     "name": "Ether",
+     "decimals": 18,
+     "metadata": {
+      "logoURI": "https://assets.relay.link/icons/1/light.png",
+      "verified": true
+     }
+    },
+    "amount": "269560684614241",
+    "amountFormatted": "0.000269560684614241",
+    "amountUsd": "0.440159",
+    "minimumAmount": "269560684614241"
+   },
+   "relayerService": {
+    "currency": {
+     "chainId": 4663,
+     "address": "0x0000000000000000000000000000000000000000",
+     "symbol": "ETH",
+     "name": "Ether",
+     "decimals": 18,
+     "metadata": {
+      "logoURI": "https://assets.relay.link/icons/1/light.png",
+      "verified": true
+     }
+    },
+    "amount": "27971653446416",
+    "amountFormatted": "0.000027971653446416",
+    "amountUsd": "0.045674",
+    "minimumAmount": "27971653446416"
+   },
+   "app": {
+    "currency": {
+     "chainId": 4663,
+     "address": "0x0000000000000000000000000000000000000000",
+     "symbol": "ETH",
+     "name": "Ether",
+     "decimals": 18,
+     "metadata": {
+      "logoURI": "https://assets.relay.link/icons/1/light.png",
+      "verified": true
+     }
+    },
+    "amount": "0",
+    "amountFormatted": "0.0",
+    "amountUsd": "0",
+    "minimumAmount": "0"
+   },
+   "subsidized": {
+    "currency": {
+     "chainId": 4663,
+     "address": "0x0000000000000000000000000000000000000000",
+     "symbol": "ETH",
+     "name": "Ether",
+     "decimals": 18,
+     "metadata": {
+      "logoURI": "https://assets.relay.link/icons/1/light.png",
+      "verified": true
+     }
+    },
+    "amount": "0",
+    "amountFormatted": "0.0",
+    "amountUsd": "0",
+    "minimumAmount": "0"
+   }
+  },
+  "details": {
+   "operation": "swap",
+   "sender": "0x7e63d8d571a4793941b903ce2f445dcfb1f1090e",
+   "recipient": "1HnmJ6ivLqfWdA1EzGMN3dLQkN9QGXWbHR",
+   "currencyIn": {
+    "currency": {
+     "chainId": 4663,
+     "address": "0x0000000000000000000000000000000000000000",
+     "symbol": "ETH",
+     "name": "Ether",
+     "decimals": 18,
+     "metadata": {
+      "logoURI": "https://assets.relay.link/icons/1/light.png",
+      "verified": true
+     }
+    },
+    "amount": "10000000000000000",
+    "amountFormatted": "0.01",
+    "amountUsd": "16.328761",
+    "minimumAmount": "10000000000000000"
+   },
+   "currencyOut": {
+    "currency": {
+     "chainId": 8253038,
+     "address": "bc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmql8k8",
+     "symbol": "BTC",
+     "name": "Bitcoin",
+     "decimals": 8,
+     "metadata": {
+      "logoURI": "https://assets.relay.link/icons/currencies/btc.png",
+      "verified": true
+     }
+    },
+    "amount": "26803",
+    "amountFormatted": "0.00026803",
+    "amountUsd": "15.830464",
+    "minimumAmount": "26535"
+   },
+   "refundCurrency": {
+    "currency": {
+     "chainId": 4663,
+     "address": "0x0000000000000000000000000000000000000000",
+     "symbol": "ETH",
+     "name": "Ether",
+     "decimals": 18,
+     "metadata": {
+      "logoURI": "https://assets.relay.link/icons/1/light.png",
+      "verified": true
+     }
+    },
+    "amount": "10000000000000000",
+    "amountFormatted": "0.01",
+    "amountUsd": "16.328761",
+    "minimumAmount": "10000000000000000"
+   },
+   "totalImpact": {
+    "usd": "-0.498297",
+    "percent": "-3.05"
+   },
+   "swapImpact": {
+    "usd": "-0.012464",
+    "percent": "-0.08"
+   },
+   "expandedPriceImpact": {
+    "swap": {
+     "usd": "-0.028335"
+    },
+    "execution": {
+     "usd": "-0.460163"
+    },
+    "relay": {
+     "usd": "-0.009799"
+    },
+    "app": {
+     "usd": "0"
+    },
+    "sponsored": {
+     "usd": "0"
+    }
+   },
+   "rate": "0.026803",
+   "slippageTolerance": {
+    "total": "100",
+    "origin": {
+     "usd": "0.000000",
+     "value": "0",
+     "percent": "0.00"
+    },
+    "destination": {
+     "usd": "0.156722",
+     "value": "268",
+     "percent": "0.99"
+    }
+   },
+   "timeEstimate": 300,
+   "userBalance": "0",
+   "isFixedRate": false,
+   "route": {
+    "origin": {
+     "inputCurrency": {
+      "currency": {
+       "chainId": 4663,
+       "address": "0x0000000000000000000000000000000000000000",
+       "symbol": "ETH",
+       "name": "Ether",
+       "decimals": 18,
+       "metadata": {
+        "logoURI": "https://assets.relay.link/icons/1/light.png",
+        "verified": true
+       }
+      },
+      "amount": "10000000000000000",
+      "amountFormatted": "0.01",
+      "amountUsd": "16.328761",
+      "minimumAmount": "10000000000000000"
+     },
+     "outputCurrency": {
+      "currency": {
+       "chainId": 4663,
+       "address": "0x0000000000000000000000000000000000000000",
+       "symbol": "ETH",
+       "name": "Ether",
+       "decimals": 18,
+       "metadata": {
+        "logoURI": "https://assets.relay.link/icons/1/light.png",
+        "verified": true
+       }
+      },
+      "amount": "10000000000000000",
+      "amountFormatted": "0.01",
+      "amountUsd": "16.328761",
+      "minimumAmount": "10000000000000000"
+     },
+     "router": "relay"
+    },
+    "destination": {
+     "inputCurrency": {
+      "currency": {
+       "chainId": 8253038,
+       "address": "bc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmql8k8",
+       "symbol": "BTC",
+       "name": "Bitcoin",
+       "decimals": 8,
+       "metadata": {
+        "logoURI": "https://assets.relay.link/icons/currencies/btc.png",
+        "verified": true
+       }
+      },
+      "amount": "26803",
+      "amountFormatted": "0.00026803",
+      "amountUsd": "15.830464",
+      "minimumAmount": "26535"
+     },
+     "outputCurrency": {
+      "currency": {
+       "chainId": 8253038,
+       "address": "bc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmql8k8",
+       "symbol": "BTC",
+       "name": "Bitcoin",
+       "decimals": 8,
+       "metadata": {
+        "logoURI": "https://assets.relay.link/icons/currencies/btc.png",
+        "verified": true
+       }
+      },
+      "amount": "26803",
+      "amountFormatted": "0.00026803",
+      "amountUsd": "15.830464",
+      "minimumAmount": "26535"
+     },
+     "router": "relay"
+    }
+   }
+  },
+  "protocol": {
+   "v2": {
+    "orderId": "0x0e3d5fb142fb8130ada06bf94335ea2381d16102dd71d611ea1825617c1bb341",
+    "hubType": "onchain",
+    "orderData": {
+     "version": "v1",
+     "solverChainId": "base",
+     "solver": "0xf70da97812cb96acdf810712aa562db8dfa3dbef",
+     "salt": "0xb5b7536e3be11539bde0b6f6f9810d4936cb54b4a1aa22228ef5f74059506797",
+     "inputs": [
+      {
+       "payment": {
+        "chainId": "robinhood",
+        "currency": "0x0000000000000000000000000000000000000000",
+        "amount": "10000000000000000",
+        "weight": "1"
+       },
+       "refunds": [
+        {
+         "chainId": "robinhood",
+         "recipient": "0x7e63d8d571a4793941b903ce2f445dcfb1f1090e",
+         "currency": "0x0000000000000000000000000000000000000000",
+         "minimumAmount": "0",
+         "deadline": 1796655180,
+         "extraData": "0x0000000000000000000000000729e2a4716d9f7dd17858d5d504426d228697f7"
+        },
+        {
+         "chainId": "bitcoin",
+         "recipient": "1HnmJ6ivLqfWdA1EzGMN3dLQkN9QGXWbHR",
+         "currency": "bc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmql8k8",
+         "minimumAmount": "0",
+         "deadline": 1796655180,
+         "extraData": "0x"
+        }
+       ]
+      }
+     ],
+     "output": {
+      "chainId": "bitcoin",
+      "payments": [
+       {
+        "recipient": "1HnmJ6ivLqfWdA1EzGMN3dLQkN9QGXWbHR",
+        "currency": "bc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmql8k8",
+        "minimumAmount": "26535",
+        "expectedAmount": "26803"
+       }
+      ],
+      "calls": [],
+      "deadline": 1796655180,
+      "extraData": "0x"
+     },
+     "fees": []
+    },
+    "paymentDetails": {
+     "chainId": "robinhood",
+     "depository": "0x4cd00e387622c35bddb9b4c962c136462338bc31",
+     "currency": "0x0000000000000000000000000000000000000000",
+     "amount": "10000000000000000"
+    }
+   }
+  },
+  "deprecation": {
+   "message": "POST /quote/v2 is deprecated. Migrate to POST /quote/v3 with an API key or access token. Relay reduces the POST /quote/v2 rate limit in stages from January 9, 2027. Relay retires POST /quote/v2 on February 23, 2027.",
+   "deprecatedAt": "2026-11-25T00:00:00Z",
+   "migrationGuide": "https://docs.relay.link/references/api/api_guides/migrating-to-quote-v3",
+   "throttledFrom": "2027-01-09T00:00:00Z",
+   "sunsetAt": "2027-02-23T00:00:00Z",
+   "successor": "https://api.relay.link/quote/v3"
+  }
+ }
+}

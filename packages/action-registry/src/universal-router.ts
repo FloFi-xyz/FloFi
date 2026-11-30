@@ -13,8 +13,12 @@
  *    deployed at slot 386,211,280. The program is upgradeable by Relay: FloFi pins the deployment slot and authority and fails closed on
  *    any redeployment until it is re-verified.
  * A different deployment anywhere fails closed (`UNIVERSAL_UNEXPECTED_CONTRACT`).
+ *
+ * BTC-NATIVE-001: Bitcoin Mainnet is a destination only. Relay pays native BTC from its solver to the reviewed address in a transaction
+ * that carries the order id in its single OP_RETURN (public fills, 2026-11-30); FloFi reads it from two independent Esplora indexers and
+ * treats it as final after six confirmations. There is no FloFi contract, key or account on Bitcoin.
  */
-import { UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS } from '@defi-workflow-engine/workflow-contracts';
+import { BITCOIN_MAINNET, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS } from '@defi-workflow-engine/workflow-contracts';
 import { ARBITRUM_ONE } from './arbitrum-chain.js';
 import { ETHEREUM_MAINNET } from './ethereum-chain.js';
 import { ROBINHOOD_CHAIN_MAINNET } from './robinhood-chain.js';
@@ -30,9 +34,17 @@ export type UniversalSolanaDeployment = { readonly chain: string; readonly clust
   readonly relayProgram: string; readonly relayProgramData: string; readonly relayUpgradeAuthority: string; readonly relayDeploymentSlot: number;
   /** Compute budget FloFi adds to the deposit transaction (limit is the simulated usage + margin, capped here). */
   readonly computeUnitPriceMicroLamports: string; readonly maximumComputeUnits: number };
+export type UniversalBitcoinDeployment = { readonly chain: string; readonly explorer: string;
+  /** Public Esplora indexers read for delivery proof (all must agree); an operator may override them with `GRYLOO_BITCOIN_ESPLORA_URLS`. */
+  readonly indexers: readonly string[];
+  /** Depth after which a Bitcoin delivery is final for FloFi. */ readonly finalConfirmations: number;
+  /** Bitcoin blocks average ten minutes and fills can wait in the mempool: the attention window before a missing delivery needs review. */
+  readonly deliveryAttentionSeconds: number;
+  /** `MOCKED` only in the loopback harness (synthetic headers without work); the service refuses it on a public run. */ readonly proofOfWork: 'MAINNET' | 'MOCKED' };
 export type UniversalRouterDeployment = {
   readonly adapterId: 'flofi.router.universal'; readonly protocol: 'relay-depository'; readonly environment: 'MAINNET';
   readonly evm: Readonly<Record<string, UniversalEvmDeployment>>; readonly solana: UniversalSolanaDeployment;
+  /** BTC-NATIVE-001: the destination-only Bitcoin Mainnet profile. */ readonly bitcoin: UniversalBitcoinDeployment;
   readonly providers: { readonly relay: { readonly api: string; readonly docs: string }; readonly lifi: { readonly api: string; readonly integrator: string };
     /** Mayan's quote API refuses requests without the SDK version it serves (`SDK_VERSION_TOO_OLD`); the value its official SDK sends. */
     readonly mayan: { readonly api: string; readonly sdkVersion: string }; readonly across: { readonly api: string } };
@@ -118,6 +130,8 @@ export const UNIVERSAL_ROUTER_DEPLOYMENT: UniversalRouterDeployment = Object.fre
     relayProgram: '99vQwtBwYtrqqD9YSXbdum3KBdxPAVxYTaQ3cfnJSrN2', relayProgramData: '6y7C7Lfh1WRRbKohE2FQmFBD2asw3yMi17kStwEcAWWF',
     relayUpgradeAuthority: '6Bz8AWWipCDf7XCSqNuRXrEtKZM5M4Y56uP9ZRjSaMWD', relayDeploymentSlot: 386_211_280,
     computeUnitPriceMicroLamports: '50000', maximumComputeUnits: 200_000 }),
+  bitcoin: Object.freeze({ chain: BITCOIN_MAINNET, explorer: 'https://mempool.space/', indexers: Object.freeze(['https://mempool.space/api', 'https://blockstream.info/api']),
+    finalConfirmations: 6, deliveryAttentionSeconds: 10_800, proofOfWork: 'MAINNET' as const }),
   providers: Object.freeze({
     relay: Object.freeze({ api: 'https://api.relay.link', docs: 'https://docs.relay.link/references/api/api_core_concepts/input-validation' }),
     lifi: Object.freeze({ api: 'https://li.quest/v1', integrator: 'flofi' }),
