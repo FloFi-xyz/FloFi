@@ -60,5 +60,54 @@ export async function settleIntegratedFees(db: Database, tenantId: string, limit
     if (!moved) continue;
     if (exact) collected++; else attention++;
   }
+  const runs = await settleWorkflowRuns(db, tenantId, limit);
+  return { examined: rows.length + runs.examined, collected: collected + runs.collected, attention: attention + runs.attention, pending: pending + runs.pending };
+}
+
+type RunRow = { run_id: string; version: string; lines: FeeLine[]; groups: { prepared: { platformFee?: unknown } | null; outcome: { status?: unknown; platformFee?: unknown } | null }[] };
+const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+/**
+ * A workflow run that executed as ONE user-funded EVM batch carrying the fee legs: its group's reconciliation proved each leg (an exact owner
+ * Transfer to the treasury, or the atomic batch's native value). Every leg must equal the ledger's final line of its asset AND the authorized (0038)
+ * line of that asset — the same exactness as a single flow; anything else is attention, never collected.
+ */
+async function settleWorkflowRuns(db: Database, tenantId: string, limit: number): Promise<IntegratedSettlementReport> {
+  const { rows } = await db.query<RunRow>(`SELECT l.workflow_run_id AS run_id, l.version::text AS version, l.lines,
+      (SELECT coalesce(jsonb_agg(jsonb_build_object('prepared', g.prepared, 'outcome', g.outcome) ORDER BY g.group_index), '[]'::jsonb)
+         FROM workflow_run_groups g WHERE g.tenant_id = l.tenant_id AND g.run_id = l.workflow_run_id) AS groups
+    FROM platform_fee_ledger l WHERE l.tenant_id = $1 AND l.state = 'DUE' AND l.workflow_run_id IS NOT NULL ORDER BY l.updated_at LIMIT $2`, [tenantId, limit]);
+  let collected = 0, attention = 0, pending = 0;
+  for (const row of rows) {
+    const group = row.groups.length === 1 ? row.groups[0]! : null;
+    const reviewed = object(group?.prepared?.platformFee) ? group!.prepared!.platformFee : null, proof = object(group?.outcome?.platformFee) ? group!.outcome!.platformFee : null;
+    if (!reviewed || !proof || proof.verified !== true || typeof proof.transaction !== 'string' || !Array.isArray(proof.legs) || proof.treasury !== reviewed.treasury ||
+        proof.policyId !== reviewed.policyId) { pending++; continue; }
+    const legs = (proof.legs as unknown[]).filter(object).map(l => ({ token: typeof l.token === 'string' ? l.token : null, amount: String(l.amount) }));
+    const authorized = await loadFeeAuthorization(db, tenantId, { workflowRunId: row.run_id });
+    const due = authorized ? settledFee({ status: authorized.status, lines: authorized.lines }, { status: 'FEEABLE', lines: row.lines }) : [];
+    const legOf = (line: FeeLine) => legs.find(l => (l.token ?? NATIVE) === line.address.toLowerCase());
+    const exact = due.length === row.lines.length && legs.length === row.lines.length && row.lines.every(line => {
+      const leg = legOf(line), cap = authorized!.lines.find(a => a.chainId === line.chainId && a.address === line.address && a.decimals === line.decimals);
+      return leg && leg.amount === line.fee && cap?.fee === line.fee;
+    });
+    const transactions = row.lines.flatMap(line => { const leg = legOf(line);
+      return leg ? [{ chainId: line.chainId, address: line.address, decimals: line.decimals, amount: leg.amount, hash: proof.transaction as string, runId: row.run_id }] : []; });
+    if (!transactions.length) { pending++; continue; }
+    const opened: Collection = { v: 1, attempt: 1, startedAt: new Date().toISOString(), transfers: [], transactions: [], code: null };
+    const closed: Collection = { ...opened, transactions, code: exact ? null : 'PLATFORM_FEE_COLLECTED_AMOUNT_MISMATCH', ...exact ? {} : { attention: true as const } };
+    const moved = await db.transaction(async tx => {
+      const first = await tx.query(`UPDATE platform_fee_ledger SET state = 'COLLECTION_PENDING', collection = $3::jsonb, version = version + 1
+        WHERE tenant_id = $1 AND workflow_run_id = $2 AND state = 'DUE' AND version = $4::bigint`, [tenantId, row.run_id, JSON.stringify(opened), row.version]);
+      if (first.rowCount !== 1) return false;
+      const second = await tx.query(`UPDATE platform_fee_ledger SET state = $3, collection = $4::jsonb, version = version + 1
+        WHERE tenant_id = $1 AND workflow_run_id = $2 AND state = 'COLLECTION_PENDING' AND version = $5::bigint + 1`,
+        [tenantId, row.run_id, exact ? 'COLLECTED' : 'COLLECTION_FAILED', JSON.stringify(closed), row.version]);
+      if (second.rowCount !== 1) throw new Error('PLATFORM_FEE_INTEGRATED_SETTLEMENT_RACE');
+      return true;
+    }).catch((error: unknown) => { if (error instanceof Error && error.message === 'PLATFORM_FEE_INTEGRATED_SETTLEMENT_RACE') return false; throw error; });
+    if (!moved) continue;
+    if (exact) collected++; else attention++;
+  }
   return { examined: rows.length, collected, attention, pending };
 }

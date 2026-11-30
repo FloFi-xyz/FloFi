@@ -828,6 +828,16 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
   return { groupIndex, strategy: moved.strategy, chain: moved.chain, feePayer: moved.feePayer, validUntil: r.value.validUntil.toISOString(),
     prepared: publicPrepared(prepared), handout: token };
 }
+/** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a group's platform fee as its prepared artifact carries it and as its reconciliation proved it. */
+function groupFeeView(g: GroupRecord): Pick<RunGroupView, 'platformFee' | 'platformFeeNotCollected'> {
+  const prepared = g.prepared as { platformFee?: { legs?: unknown }; platformFeeNotCollected?: unknown } | null;
+  const legs = Array.isArray(prepared?.platformFee?.legs) ? (prepared!.platformFee!.legs as { token?: unknown; decimals?: unknown; amount?: unknown }[])
+    .filter(l => (typeof l.token === 'string' || l.token === null) && Number.isSafeInteger(l.decimals) && typeof l.amount === 'string' && /^[1-9][0-9]{0,77}$/.test(l.amount))
+    .map(l => ({ token: l.token as string | null, decimals: l.decimals as number, amount: l.amount as string })) : [];
+  const proof = (g.outcome as { platformFee?: { verified?: unknown } } | null)?.platformFee;
+  return { ...legs.length ? { platformFee: { legs, collected: g.state === 'RECONCILED' && proof?.verified === true } } : {},
+    ...typeof prepared?.platformFeeNotCollected === 'string' ? { platformFeeNotCollected: prepared.platformFeeNotCollected } : {} };
+}
 /** ADR-0010: the patch that gives a group back the strategy a Circle-paid preparation replaced (nothing for any other preparation). */
 const plannedStrategyPatch = (g: GroupRecord): { readonly strategy?: GroupRecord['strategy'] } => {
   const planned = plannedStrategyOf(g.prepared);
@@ -1223,6 +1233,13 @@ export type RunGroupView = { readonly index: number; readonly chain: string; rea
     readonly upgrade?: { readonly delegate: string; readonly chainId: number; readonly consented: boolean } } | null;
   /** Transactions of the group (public hashes / signatures only, never bytes): what was sent and reconciled. Named like a step's `submissions`. */
   readonly submissions: readonly { readonly chain: string; readonly hash: string; readonly explorerUrl: string | null }[];
+  /**
+   * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001 (owner only): the FloFi platform fee this group's batch carries (per asset, native units; `token` null:
+   * native), as prepared for the owner's authorization, and whether its reconciliation proved it collected. Absent: the batch carries none.
+   */
+  readonly platformFee?: { readonly legs: readonly { readonly token: string | null; readonly decimals: number; readonly amount: string }[]; readonly collected: boolean };
+  /** Why a feeable group carries no fee leg (owner only; then the fee is not charged for this run). */
+  readonly platformFeeNotCollected?: string;
   /** A wallet batch's id (the owner's own wallet's handle, to read its receipts back after a reload); the owner's own view only, else null. */
   readonly batchId: string | null;
   /** Whether the owner already signed/answered this group (a signed user operation stays valid on chain until its nonce key is used). */
@@ -1342,7 +1359,7 @@ export async function runView(deps: { readonly store: Pick<WorkflowRunStore, 'st
       gasPayment: owner && circle ? { mechanism: 'CIRCLE_USDC_PAYMASTER', stage: circle.stage, signatures: circle.upgrade ? 3 : 2, paymaster: circle.paymaster,
         entryPoint: circle.entryPoint, permitCap: circle.permitCap, token: circle.usdc, symbol: 'USDC', decimals: 6,
         ...circle.upgrade ? { upgrade: { delegate: circle.upgrade.delegate, chainId: circle.upgrade.chainId, consented: Boolean(circle.upgrade.consentedAt) } } : {} } : null,
-      submissions,
+      submissions, ...owner ? groupFeeView(g) : {},
       batchId: owner && g.strategy === 'EVM_WALLET_BATCH' ? typeof g.authorization?.batchId === 'string' ? g.authorization.batchId
         : g.state === 'PREPARED' ? String((g.prepared as { request?: { id?: string } } | null)?.request?.id ?? '') || null : null : null,
       signed: g.authorization !== null, planned: owner ? plannedOf(g) : null, delivery: deliveryOf(g), ...solanaBatchOf(g),

@@ -17,6 +17,7 @@
  *
  * Nothing here signs or sends: the wallet does, after the owner confirms it there. Every artifact is verified on the server.
  */
+import { platformFeeDisclosure } from '../platform-fee/disclosure';
 import { TokenAmountText } from './token-amount-text';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { eip5792 } from '@defi-workflow-engine/reference-compiler';
@@ -1402,6 +1403,13 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
           <div><dt>{review.groups.length > 1 ? tr('Group {0} · {1}', String(g.index + 1), g.network) : g.network}</dt><dd>{tr(g.gasPayment ? CIRCLE_HOW : g.solanaBatch || live?.solanaBatch ? HOW.SOLANA_BATCH! : HOW[g.strategy] ?? g.strategy)}</dd></div>
           {g.calls && <div><dt>{tr('Calls')}</dt><dd>{tr(g.gasPayment ? '{0} calls in the operation ({1} token approvals)' : '{0} calls in the batch ({1} token approvals)', String(g.calls.length), String(g.approvals ?? 0))}</dd></div>}
           {fee && <div><dt>{tr('Network fee')}</dt><dd>{fee}</dd></div>}
+          {/* BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the FloFi fee this batch carries (one line), in the same batch the wallet confirms. */}
+          {live?.platformFee && (() => {
+            const disclosure = platformFeeDisclosure({ status: 'FEEABLE', lines: live.platformFee.legs.map(l => ({ chainId: live.chain,
+              address: l.token ?? '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', decimals: l.decimals, principal: '0', fee: l.amount })) }, language === 'PT' ? 'PT' : 'EN', true);
+            return disclosure ? <div data-platform-fee={live.platformFee.collected ? 'collected' : 'charged'}><dt>{disclosure.label}</dt>
+              <dd>{disclosure.value}{live.platformFee.collected ? ` · ${tr('Collected')}` : ''}</dd></div> : null;
+          })()}
           {g.fee?.sponsorship === 'OFFERED' && <div><dt>{tr('Sponsorship')}</dt><dd>{tr('Sponsored network fee: FloFi offers to pay it when your wallet supports it; otherwise your wallet pays the estimate above')}</dd></div>}
           {circle && <div><dt>Circle</dt><dd>{circle}</dd></div>}
           {live && <div><dt>{tr('Status')}</dt><dd>{groupWords(live)}</dd></div>}

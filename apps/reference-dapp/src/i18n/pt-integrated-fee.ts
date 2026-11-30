@@ -4,4 +4,5 @@ export const portugueseIntegratedFee: Readonly<Record<string, string>> = Object.
   'Recipient receives': 'O destinatário recebe',
   'Total from your wallet': 'Total da sua carteira',
   'Operation amount': 'Valor da operação',
+  'Collected': 'Cobrada',
 });

@@ -228,9 +228,13 @@ describe('platform fee ledger (schema 37)', () => {
     expect(reports.reduce((n, r) => n + r.recorded, 0)).toBe(5 + singles.rows.length);
     const rows = new Map((await db.query<{ workflow_run_id: string; state: string; lines: { fee: string; principal: string; chainId: string }[]; reason: string | null; origin: string | null }>(
       'SELECT workflow_run_id, state, lines, reason, origin FROM platform_fee_ledger WHERE workflow_run_id IS NOT NULL')).rows.map(r => [r.workflow_run_id, r]));
-    expect(rows.get(swapBridge)).toMatchObject({ state: 'DUE', lines: [{ chainId: 'eip155:1', principal: '100000000', fee: '800000' }] });
-    expect(rows.get(again)).toMatchObject({ state: 'DUE', origin: 'mcp_chatgpt' }); // F14: a second execution of the same saved workflow
-    expect(rows.get(batch)).toMatchObject({ state: 'DUE', lines: [{ chainId: 'eip155:8453', principal: '100000000', fee: '800000' }] });
+    // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001 (v3, intentional): the fee is owed only when it was collected INSIDE the execution. These runs executed
+    // step by step (no single batch carried the fee): never charged; their estimate is kept as the lines of an UNSUPPORTED row, never DUE.
+    expect(rows.get(swapBridge)).toMatchObject({ state: 'UNSUPPORTED', reason: 'PLATFORM_FEE_NOT_COLLECTED',
+      lines: [{ chainId: 'eip155:1', principal: '100000000', fee: '800000' }] });
+    expect(rows.get(again)).toMatchObject({ state: 'UNSUPPORTED', origin: 'mcp_chatgpt' }); // F14: a second execution of the same saved workflow
+    expect(rows.get(batch)).toMatchObject({ state: 'UNSUPPORTED', reason: 'PLATFORM_FEE_NOT_COLLECTED',
+      lines: [{ chainId: 'eip155:8453', principal: '100000000', fee: '800000' }] });
     expect(rows.get(failedAfterStart)).toMatchObject({ state: 'WAIVED', reason: 'WORKFLOW_FAILED', lines: [] });
     expect(rows.get(drifted)).toMatchObject({ state: 'UNSUPPORTED', reason: 'PLATFORM_FEE_WORKFLOW_HASH_MISMATCH', lines: [] });
     for (const id of [cancelledUnstarted, halted, historical]) expect(rows.has(id)).toBe(false);
@@ -238,12 +242,12 @@ describe('platform fee ledger (schema 37)', () => {
     // The ledger itself refuses a second row or a forged collection.
     await expect(db.query(`UPDATE platform_fee_ledger SET state = 'COLLECTED', version = version + 1 WHERE workflow_run_id = $1`, [swapBridge])).rejects.toThrow();
     const totals = await loadFeeTotals(db, 'default', { from: ago(30), to: new Date(Math.max(Date.now(), NOW.getTime()) + DAY) }, 'MAINNET');
-    expect(totals.byState).toMatchObject({ DUE: 3, WAIVED: 1, UNSUPPORTED: 1 + singles.rows.length });
+    expect(totals.byState).toMatchObject({ WAIVED: 1, UNSUPPORTED: 4 + singles.rows.length });
+    expect(totals.byState.DUE).toBeUndefined();
+    // Nothing owed and nothing collected: an uncollected estimate is never revenue (due or collected), and origins count only those.
     expect(totals.collectedByAsset).toEqual([]);
-    expect(totals.dueByAsset).toEqual([
-      { chainId: 'eip155:1', address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', decimals: 6, fee: '1600000', executions: 2 },
-      { chainId: 'eip155:8453', address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', decimals: 6, fee: '800000', executions: 1 }]);
-    expect(totals.byOrigin).toMatchObject({ mcp_chatgpt: 1 });
+    expect(totals.dueByAsset).toEqual([]);
+    expect(totals.byOrigin).toEqual({});
   });
 
   it('never stalls: runs that record nothing (expired before starting) cannot hold a completed run back, whatever the page size', async () => {

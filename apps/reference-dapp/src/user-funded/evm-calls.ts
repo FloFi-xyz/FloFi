@@ -82,7 +82,13 @@ export type UserCall =
    */
   | { readonly kind: 'DEADLINE_GUARD'; readonly router: string; readonly deadline: string }
   /** P0 hotfix (E1): a certified Router bridge's Across deposit (`bridge-calls.ts`); the owner is depositor and recipient, its delivery is reconciled. */
-  | AcrossDepositUserCall;
+  | AcrossDepositUserCall
+  /**
+   * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the FloFi platform fee, moved to the configured treasury inside the SAME atomic batch (after every step:
+   * it lands with the whole workflow or not at all). `token` null: native value. It belongs to no step (never a step's spend), is a declared owner
+   * outflow to exactly the treasury, and is the only evidence of collection once the batch reconciled.
+   */
+  | { readonly kind: 'PLATFORM_FEE'; readonly token: string | null; readonly to: string; readonly amount: string; readonly policyId: string };
 export type AssetAmountFact = { readonly asset: string; readonly amount: string;
   /** A `guaranteed` seed only: what the producer itself delivered (a PERCENT share's base), when earlier consumers already took part of `amount`. */
   readonly delivered?: string };
@@ -110,6 +116,12 @@ export function evmCallsOf(group: EvmGroupCalls): erc7710.Call[] {
       // multicall(uint256 deadline, bytes[] data) with an empty data array.
       return { target: c.router, value: 0n, data: '0x5ae401dc' + BigInt(c.deadline).toString(16).padStart(64, '0') + (64n).toString(16).padStart(64, '0') + '0'.repeat(64) };
     }
+    // The platform fee: an ordinary ERC-20 transfer (or native value) from the owner's account to the treasury, encoded as the batch's transfers are.
+    if (c.kind === 'PLATFORM_FEE') {
+      if (!/^[1-9][0-9]{0,77}$/.test(c.amount) || !/^0x[0-9a-f]{40}$/.test(c.to) || c.to === group.owner) throw new Error('USER_FUNDED_CALL_INVALID');
+      return erc7710.workflowCallData(c.token ? { kind: 'ERC20_TRANSFER', token: c.token, to: c.to, amount: BigInt(c.amount) }
+        : { kind: 'NATIVE_TRANSFER', to: c.to, amount: BigInt(c.amount) }, group.owner);
+    }
     // The Across deposit's exact calldata, decoded and re-checked against what the batch recorded (depositor and recipient: the owner).
     if (c.kind === 'ACROSS_DEPOSIT') return { target: c.spokePool, value: 0n, data: acrossDepositCalldata(c, group.owner) };
     if (c.kind !== 'UNISWAP_V3_EXACT_INPUT_SINGLE' || c.deadline === undefined) return erc7710.workflowCallData(callOf(c), group.owner);
@@ -128,7 +140,7 @@ export function callOf(c: UserCall): erc7710.WorkflowCall {
     case 'AAVE_V3_SUPPLY': case 'AAVE_V3_BORROW': case 'AAVE_V3_REPAY': case 'AAVE_V3_WITHDRAW': return { kind: c.kind, pool: c.pool, asset: c.asset, amount: BigInt(c.amount) };
     case 'ERC20_TRANSFER': return { kind: c.kind, token: c.token, to: c.to, amount: BigInt(c.amount) };
     case 'NATIVE_TRANSFER': return { kind: c.kind, to: c.to, amount: BigInt(c.amount) };
-    case 'DEADLINE_GUARD': case 'ACROSS_DEPOSIT': throw new Error('USER_FUNDED_CALL_INVALID');
+    case 'DEADLINE_GUARD': case 'ACROSS_DEPOSIT': case 'PLATFORM_FEE': throw new Error('USER_FUNDED_CALL_INVALID');
   }
 }
 
@@ -557,5 +569,28 @@ export async function buildEvmGroupCalls(requirement: WorkflowRequirement, from:
 /** Conservative per-call gas for review-time fee estimates when a call depends on an earlier one in the same batch (never sent as limits). */
 export const DEPENDENT_CALL_GAS: Readonly<Record<UserCall['kind'], bigint>> = Object.freeze({
   ERC20_APPROVE: 60_000n, UNISWAP_V3_EXACT_INPUT_SINGLE: 220_000n, AAVE_V3_SUPPLY: 320_000n, AAVE_V3_BORROW: 420_000n, AAVE_V3_REPAY: 320_000n, AAVE_V3_WITHDRAW: 380_000n, DEADLINE_GUARD: 30_000n, ERC20_TRANSFER: 70_000n, NATIVE_TRANSFER: 25_000n,
-  ACROSS_DEPOSIT: 200_000n,
+  ACROSS_DEPOSIT: 200_000n, PLATFORM_FEE: 70_000n,
 });
+
+/**
+ * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: one fee leg of a batch — an asset's whole platform fee (the workflow's per-asset line), deducted from the
+ * first step that introduces that asset under a gross budget (`deductFrom`: the step's exact input is reduced by the fee before its calls are built,
+ * so its approval, quote and dependent steps are exact for the net amount), or added on top (`deductFrom` null: transfers, Batch Payment legs).
+ */
+export type PlatformFeeLeg = { readonly token: string | null; readonly decimals: number; readonly amount: bigint; readonly deductFrom: number | null };
+/** The requirement with each deducted step's exact input reduced by its fee (pure; a step spending no more than its fee is refused). */
+export function deductPlatformFee(requirement: WorkflowRequirement, legs: readonly PlatformFeeLeg[]): WorkflowRequirement {
+  const deducted = new Map(legs.filter(leg => leg.deductFrom !== null).map(leg => [leg.deductFrom!, leg.amount]));
+  return { ...requirement, steps: requirement.steps.map(step => {
+    const fee = deducted.get(step.index);
+    if (fee === undefined) return step;
+    const input = step.inputs[0];
+    if (step.inputs.length !== 1 || !input || input.amount <= fee) throw new Error('PLATFORM_FEE_DEDUCTION_INVALID');
+    return { ...step, inputs: [{ ...input, amount: input.amount - fee }] };
+  }) };
+}
+/** The group's calls followed by one PLATFORM_FEE call per leg (after every step's calls; never part of a step). */
+export function withPlatformFeeCalls(group: EvmGroupCalls, legs: readonly PlatformFeeLeg[], treasury: string, policyId: string): EvmGroupCalls {
+  return { ...group, calls: [...group.calls, ...legs.map((leg): UserCall => ({ kind: 'PLATFORM_FEE', token: leg.token ? leg.token.toLowerCase() : null,
+    to: treasury.toLowerCase(), amount: leg.amount.toString(), policyId }))] };
+}

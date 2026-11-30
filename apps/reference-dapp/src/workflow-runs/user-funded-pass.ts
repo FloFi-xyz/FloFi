@@ -338,7 +338,9 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
   const preparedFrom = r.group ? { preparedFrom: { steps: r.group.steps, calls: r.group.calls.length,
     approvals: r.group.calls.filter(c => c.kind === 'ERC20_APPROVE').length } } : {};
   const groupOutcome = { status: r.status, transactions: [...r.transactions, ...bridge ? extra(bridge.step) : []], gasPaid: r.gasPaid, steps: facts, observedAt, ...preparedFrom,
-    ...delivery?.progress ? { bridge: delivery.progress } : {} };
+    ...delivery?.progress ? { bridge: delivery.progress } : {},
+    // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the batch's platform fee legs as its own reconciliation proved them (the only proof of collection).
+    ...r.status === 'RECONCILED' && 'platformFee' in r && r.platformFee ? { platformFee: r.platformFee } : {} };
   // Executed steps FloFi cannot record any more (their strategy no longer composes): the run needs attention, never advances past them.
   if (unrecorded) return attention(deps, run, g, 'WORKFLOW_RUN_STALE');
   if (delivery && waiting) {

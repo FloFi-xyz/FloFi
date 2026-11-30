@@ -42,7 +42,11 @@ export type LedgerEntry = { readonly workflowRunId: string; readonly state: Ledg
   readonly networkEnvironment: 'MAINNET' | 'PUBLIC_TESTNET' | 'MOCKED'; readonly origin: ExecutionOrigin | null };
 
 type RunRow = { run_id: string; state: string; strategy: unknown; workflow_hash: string; created_at: Date; network_environment: string;
-  steps: { state: string; outcome: { received?: { asset: string; amount: string }[]; evidence?: { environment?: string } | null } | null }[] };
+  steps: { state: string; outcome: { received?: { asset: string; amount: string }[]; evidence?: { environment?: string } | null } | null }[];
+  /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the run's user-funded groups (their prepared fee leg and reconciled proof); absent on older reads. */
+  groups?: { prepared: { platformFee?: unknown } | null; outcome: { platformFee?: unknown } | null }[] };
+/** Whether a run's fee was carried inside its execution: it ran as ONE user-funded group whose prepared batch carried the fee leg. */
+const carriedFee = (run: Pick<RunRow, 'groups'>): boolean => (run.groups ?? []).length === 1 && !!run.groups![0]!.prepared?.platformFee;
 
 /** Ledger environment of a run: MOCKED when any step carries MOCKED evidence, else its approval's public network environment. */
 const environmentOf = (run: Pick<RunRow, 'network_environment' | 'steps'>): LedgerEntry['networkEnvironment'] | null =>
@@ -57,7 +61,7 @@ const started = (run: Pick<RunRow, 'steps'>) => run.steps.some(s => s.outcome !=
  * permanent row. The amount is the final basis from the reconciled deliveries (estimated revenue: nothing is collected); composition is bound to
  * the run's own workflow hash, so an engine or catalog change can never alter what an execution is accounted for.
  */
-export function ledgerEntryOf(run: Pick<RunRow, 'run_id' | 'state' | 'strategy' | 'workflow_hash' | 'network_environment' | 'steps'>,
+export function ledgerEntryOf(run: Pick<RunRow, 'run_id' | 'state' | 'strategy' | 'workflow_hash' | 'network_environment' | 'steps' | 'groups'>,
   origin: ExecutionOrigin | null): LedgerEntry | 'DEFERRED' | null {
   const networkEnvironment = environmentOf(run);
   if (!networkEnvironment) return null;
@@ -83,8 +87,10 @@ export function ledgerEntryOf(run: Pick<RunRow, 'run_id' | 'state' | 'strategy' 
   const final = workflowFeeBasis(workflow, { delivered });
   if (final.status === 'UNSUPPORTED') return final.reason === 'PLATFORM_FEE_ASSET_CLASS_UNKNOWN' ? 'DEFERRED'
     : { ...base, state: 'UNSUPPORTED', reason: final.reason, lines: [] };
-  // A workflow run of several transactions is never collected (a fee paid by an early step would be owed even if a later one failed): its fee is
-  // the estimate of an execution that was not charged.
+  // Owed only when the whole run was ONE atomic batch that carried the fee leg (then collected with it: `integrated-settlement.ts`). A run of
+  // several transactions is never collected (a fee paid by an early step would be owed even if a later one failed): its fee is the estimate of an
+  // execution that was not charged.
+  if (final.lines.length && carriedFee(run)) return { ...base, state: 'DUE', reason: null, lines: final.lines };
   return final.lines.length ? { ...base, state: 'UNSUPPORTED', reason: 'PLATFORM_FEE_NOT_COLLECTED', lines: final.lines }
     : { ...base, state: 'NOT_APPLICABLE', reason: final.reason ?? 'PLATFORM_FEE_NO_FEEABLE_PRINCIPAL', lines: [] };
 }
@@ -119,7 +125,9 @@ async function accrueWorkflowRuns(db: Database, tenantId: string, activation: Fe
     const page: { readonly rows: RunRow[] } = await db.query<RunRow>(`
       SELECT r.run_id, r.state, r.strategy, r.workflow_hash, r.created_at, h.network_environment,
         (SELECT coalesce(jsonb_agg(jsonb_build_object('state', s.state, 'outcome', s.outcome) ORDER BY s.step_index), '[]'::jsonb)
-           FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id) AS steps
+           FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id) AS steps,
+        (SELECT coalesce(jsonb_agg(jsonb_build_object('prepared', g.prepared, 'outcome', g.outcome) ORDER BY g.group_index), '[]'::jsonb)
+           FROM workflow_run_groups g WHERE g.tenant_id = r.tenant_id AND g.run_id = r.run_id) AS groups
       FROM workflow_runs r JOIN mcp_handoffs h ON h.tenant_id = r.tenant_id AND h.handoff_id = r.handoff_id
       WHERE r.tenant_id = $1 AND r.created_at >= $2
         AND (r.state = 'COMPLETED' OR (r.state IN ('FAILED', 'CANCELLED', 'EXPIRED')
