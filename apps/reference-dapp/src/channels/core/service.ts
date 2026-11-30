@@ -19,6 +19,17 @@
  */
 import { looksSecret } from '../../domain/copilot-conversation';
 import { stepSummary } from '../../domain/copilot-answers';
+import type { WorkflowStep } from '../../domain/workflow-steps';
+import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
+/**
+ * BTC-NATIVE-001 (channels review): a step that delivers to Bitcoin names its Bitcoin address in its own line, whatever authored it (Buy Bitcoin,
+ * the exact grammar or the Copilot) and however the notes are shortened: the irreversible destination is never left out of "Strategy ready".
+ */
+export function readyLine(step: WorkflowStep, language: ChannelLanguage): string {
+  const line = stepSummary(step, language), d = step.detail;
+  return d.type === 'UNIVERSAL_BRIDGE' && UNIVERSAL_NETWORKS[d.input.destination].ecosystem === 'BITCOIN' && d.input.recipient
+    ? `${line} · ${language === 'PT' ? 'endereço Bitcoin' : 'Bitcoin address'} ${d.input.recipient}` : line;
+}
 import type { Command } from '../../domain/commands';
 import { nativeSigningEligible, PlatformRefusal, previewPlan, simulatePreview, simulateWorkflowPreview, type AuthorizationPlan, type SimulationView } from '../../platform/index.ts';
 import { channelRequester, conversationScope, createChannelApproval, endChannelApproval, inSigningFlow, revokeChannelApproval, channelApprovalProgress, type ChannelPlatform } from './approval.ts';
@@ -445,7 +456,7 @@ export function createChannelService(ctx: ChannelContext) {
     const plan = approval.authorizationPlan;
     // BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001: the approval offers native wallet signing (its buttons are attached when the message is sent).
     const native = nativeLinks ? (await nativeLinks(approval.approvalId, conversationId, state.language).catch(() => [])).length > 0 : false;
-    const reply: ChannelReply = { text: readyText(state.language, { lines: strategy.steps.map(s => stepSummary(s, state.language)), networks, fundsClass: strategy.fundsClass,
+    const reply: ChannelReply = { text: readyText(state.language, { lines: strategy.steps.map(s => readyLine(s, state.language)), networks, fundsClass: strategy.fundsClass,
       // The previous proposal already in the owner's signing flow may have run: this one never replaces it (a correction is a new, separate proposal).
       notes: [...revoked ? [m.replaced] : [], ...dropped ? [m.earlierApplied] : inSigningFlow(ended) ? [m.separateProposal] : [],
         ...plan ? m.authorizations(authorizationFacts(plan)) : [], ...notes.slice(0, 2)], preview, native,

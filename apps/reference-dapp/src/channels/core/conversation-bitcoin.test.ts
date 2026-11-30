@@ -59,4 +59,33 @@ describe('BTC-NATIVE-001 Buy Bitcoin in a channel', () => {
     // Native SOL → BTC is not refused by a hard-coded rule: the address is asked and the live quote decides at Review.
     expect(last(await chat('EN')('Convert 0.5 SOL to BTC and send it to my Bitcoin wallet.')).text).toMatch(/^Which Bitcoin address should receive the BTC\?/);
   });
+
+  it('channels review: the journey keeps the language it started in, STATUS drops its buttons, and a share of the balance asks for an exact amount', async () => {
+    const say = chat('EN');
+    expect(last(await say('Compre 100 USDC em Bitcoin')).text).toBe('Em qual rede está o USDC que você quer usar?');
+    // "2" names no language: the next question stays in Portuguese, and so does the proposal's state.
+    expect(last(await say('2')).text).toMatch(/^Qual endereço Bitcoin deve receber o BTC\?/);
+    expect((await say(ADDRESS)).state.language).toBe('PT');
+
+    const status = chat('EN');
+    expect(last(await status('Buy Bitcoin with USDC on Base')).choices).toEqual([]);
+    const asked = await status('Buy Bitcoin with USDC');
+    expect(asked.state.choices.length).toBeGreaterThan(0);
+    expect((await status('status')).state.choices.filter(c => c.id.startsWith('btc-'))).toEqual([]);
+
+    const share = chat('EN');
+    const relative = await share('Buy Bitcoin with 25% of my USDC on Base');
+    expect(relative.outcome).toBe('BUY_BITCOIN_ASK_AMOUNT');
+    expect(last(relative).text).toMatch(/^A share of your balance cannot be computed in this chat/);
+  });
+
+  it('channels review: "Strategy ready" names the Bitcoin address in the step line itself (never only in a note that may be cut)', async () => {
+    const { readyLine } = await import('./service.ts');
+    const step = { network: 'Base', detail: { type: 'UNIVERSAL_BRIDGE', input: { source: 'base', destination: 'bitcoin', amount: '100', inputAsset: 'USDC', outputAsset: 'BTC',
+      recipient: ADDRESS, slippage: 100, routing: 'RELAY' } } } as unknown as Parameters<typeof readyLine>[0];
+    expect(readyLine(step, 'EN')).toContain(`Bitcoin address ${ADDRESS}`);
+    expect(readyLine(step, 'PT')).toContain(`endereço Bitcoin ${ADDRESS}`);
+    const evm = { ...step, detail: { ...step.detail, input: { ...(step.detail as { input: object }).input, destination: 'arbitrum-one', outputAsset: 'USDC', recipient: '' } } } as typeof step;
+    expect(readyLine(evm, 'EN')).not.toContain('Bitcoin address');
+  });
 });

@@ -52,4 +52,18 @@ describe('BTC-NATIVE-001 universal bridge: saved Bitcoin addresses as suggestion
     fixture.saved = { status: 'SIGNED_OUT', code: 'ACCOUNT_SESSION_REQUIRED', recipients: [] };
     expect(render()).not.toContain('<datalist');
   });
+  it('frontend review: the Canvas Bitcoin address offers saved addresses as buttons while empty, with its own Bitcoin messages', async () => {
+    const { DestinationField } = await import('./composer-card');
+    const field = (value: string, status: 'required' | 'invalid' | 'valid', language: 'EN' | 'PT' = 'EN') => renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: language,
+      children: createElement(DestinationField, { destination: { network: 'Bitcoin', value, auto: null, autoAddress: null, status, placeholder: 'Bitcoin address (bc1…, 1… or 3…)',
+        label: 'Bitcoin address', candidates: [{ address: COLD, label: 'Saved recipient: Cofre frio' }], offerCandidates: { label: 'Saved Bitcoin addresses' }, onChange: () => undefined,
+        messages: { required: 'Required: the Bitcoin address that receives the BTC (bc1…, 1… or 3…). FloFi does not connect Bitcoin wallets.',
+          invalid: 'Enter a valid Bitcoin Mainnet address (bc1…, 1… or 3…). Testnet addresses are not accepted.' } } }) }));
+    const empty = field('', 'required');
+    expect(empty).toContain(`aria-label="Saved Bitcoin addresses"><button type="button" class="composer-destination-choice" title="${COLD}">Saved recipient: Cofre frio</button>`);
+    expect(empty).toContain('Required: the Bitcoin address that receives the BTC');
+    expect(field('', 'required', 'PT')).toContain('aria-label="Endereços Bitcoin salvos"');
+    expect(field('tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx', 'invalid')).toContain('Testnet addresses are not accepted.');
+    expect(field(COLD, 'valid')).not.toContain('aria-label="Saved Bitcoin addresses"');
+  });
 });

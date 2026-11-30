@@ -22,8 +22,10 @@ Exact bytes: `packages/cloud-runtime/optional-migrations/0040_bitcoin_recipients
 
 **Numbering.** Migration numbers are one linear history, and 0029–0039 are certified (and optional) ahead of the shipped history. So the
 Bitcoin extension is 0040 and can only follow them. Applying 0029–0039 is the owner's decision, each with its own procedure. The 0040 command
-never applies them implicitly and refuses any schema below 39 (`BITCOIN_RECIPIENTS_REQUIRES_SCHEMA_39`). The last documented production state
-is exactly schema 39 (BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001); re-read it before activation (stage 4).
+never applies them implicitly and refuses any schema below 39 (`BITCOIN_RECIPIENTS_REQUIRES_SCHEMA_39`). No document records production at schema 39: 0039 (lending
+history purge, [RELEASE-LENDING-PURGE-0039.md](./RELEASE-LENDING-PURGE-0039.md)) is documented as not applied, so the last documented
+production state is schema 38 at most. Activating 0040 therefore first needs the owner's separate decision on 0039 (its own procedure).
+Re-read the ledger read-only before activation (stage 4); nothing here assumes a state it has not read.
 
 ## How Release A and Release B map to this BUILD
 
@@ -78,8 +80,9 @@ allowlist entry or an authority to send. Every use re-checks the address and sho
    `DATABASE_MIGRATION_URL` for that branch in the operator shell only (never committed, never pasted into chat or logs):
    - bring the branch to exactly schema 39 with the existing commands, if it is not there yet (each is its own owner decision);
    - record the read-only verification below (before);
-   - `node apps/reference-dapp/backend/admin-cli.ts bitcoin-recipients-migrate --preview-branch <branch>` → `{ "applied": [40] }`; a rerun →
-     `{ "applied": [] }`;
+   - `node apps/reference-dapp/backend/admin-cli.ts bitcoin-recipients-migrate --tenant default` (with `DATABASE_MIGRATION_URL` pointing at the
+     rehearsal branch, a copy of production) → `{ "applied": [40] }`; a rerun → `{ "applied": [] }`. `--preview-branch` is only for an empty
+     dedicated preview database: it refuses a production copy (`PREVIEW_DATABASE_NOT_DEDICATED`), by design;
    - record the read-only verification again (after) and compare it with the expectations below;
    - apply this build's least-privilege policy ([DATABASE-LEAST-PRIVILEGE.md](./DATABASE-LEAST-PRIVILEGE.md)) if the branch uses it;
    - restart the API and worker against the branch and confirm they start (schema compatible). Signed in on that branch only, save one Bitcoin
@@ -143,6 +146,12 @@ Neon version and compare production against it. Any other difference stops the a
   SCHEMA-COMPATIBILITY.md); run the emergency reversal first if the schema itself must go back.
 - **Stopping new Bitcoin recipients:** this build has no separate switch for it. Owners can remove their own Bitcoin recipients at any time. The
   schema-level stop is the emergency reversal below.
+- **A partial revert after activation must keep reading Bitcoin recipients.** A build whose strict reader drops BITCOIN rows hides them from their
+  owners while the rows still exist: owners can no longer see, rename or remove them; they still count toward the 100-recipient limit and keep
+  their names reserved (`RECIPIENT_LABEL_TAKEN`); and they are no longer masked before a model sees the conversation (the masking promise of
+  `domain/saved-recipients.ts`). Account deletion still removes them. So once any BITCOIN row exists, a revert keeps `BITCOIN` in the saved-
+  recipient reader, list, remove and masking paths and removes only the save path; a full revert needs the emergency reversal first (which
+  requires no BITCOIN row).
 - **Emergency reversal (owner decision, last resort):** valid **only while 0040 is the newest migration and no saved recipient has the ecosystem
   `BITCOIN`**. It never deletes a recipient: re-narrowing the checks with Bitcoin rows present would fail, and removing owners' saved data is not
   this procedure's decision. Run `RELEASE-BITCOIN-RECIPIENTS-0040.reversal.sql` in one session with the migration connection (for example

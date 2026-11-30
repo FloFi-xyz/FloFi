@@ -58,7 +58,9 @@ describe('BTC-NATIVE-001 Buy Bitcoin conversation (the BUILD examples, EN/PT)', 
     expect(draft).toMatchObject({ asset: 'USDC', source: 'base', amount: { kind: 'USD', value: '100' }, language: 'EN' });
     const ready = step({ ...draft!, recipient: ADDRESS });
     expect(ready).toMatchObject({ kind: 'READY', input: { amount: '100' } });
-    expect(ready.kind === 'READY' && ready.notes.EN[0]).toMatch(/US\$100 is read as 100 USDC/);
+    // The irreversible destination is the first note (channels show only the first notes); the dollar reading follows.
+    expect(ready.kind === 'READY' && ready.notes.EN[0]).toMatch(/^BTC will be sent to the Bitcoin address bc1/);
+    expect(ready.kind === 'READY' && ready.notes.EN[1]).toMatch(/US\$100 is read as 100 USDC/);
     // A dollar amount of a non-stable asset is never priced by FloFi on its own.
     expect(step({ ...draft!, asset: 'ETH', recipient: ADDRESS })).toMatchObject({ kind: 'ASK', field: 'amount' });
   });

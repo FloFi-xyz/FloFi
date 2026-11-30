@@ -148,7 +148,7 @@ function decimalsOf(draft: Pick<BuyBitcoinDraft, 'source' | 'asset'>): number | 
 /** An exact amount the asset can carry: positive, no more decimals than the asset has (throws BUY_BITCOIN_AMOUNT_INVALID). */
 function checkedAmount(value: string, decimals: number | null): string {
   const [whole = '', fraction = ''] = value.split('.');
-  if (!/^\d+(?:\.\d+)?$/.test(value) || !/[1-9]/.test(whole + fraction) || decimals !== null && fraction.length > decimals) fail('BUY_BITCOIN_AMOUNT_INVALID');
+  if (value.length > 40 || !/^\d+(?:\.\d+)?$/.test(value) || !/[1-9]/.test(whole + fraction) || decimals !== null && fraction.length > decimals) fail('BUY_BITCOIN_AMOUNT_INVALID');
   return value;
 }
 
@@ -267,8 +267,8 @@ const COPY = {
     amount: (asset: string, network: string) => `How much ${asset} on ${network} do you want to convert to Bitcoin (BTC)?`,
     usdNotStable: (asset: string, value: string) => `How much ${asset} should I use? FloFi does not convert US$${value} into ${asset} without a price you approve; name the ${asset} amount.`,
     recipient: 'Which Bitcoin address should receive the BTC? Paste a Bitcoin Mainnet address (bc1…, 1… or 3…). FloFi does not connect Bitcoin wallets, so it never assumes "my wallet".',
-    sell: 'FloFi buys native Bitcoin; selling BTC or sending from the Bitcoin network is not available.',
-    fiat: 'FloFi buys Bitcoin with crypto you hold (USDC, USDT, ETH…), not with reais. Name the amount in a token, e.g. "Buy Bitcoin with 100 USDC on Base".',
+    sell: 'Here you buy native BTC with crypto you hold; selling BTC or sending from the Bitcoin network is not available.',
+    fiat: 'You buy Bitcoin with crypto you hold (USDC, USDT, ETH…), not with reais. Name the amount in a token, e.g. "Buy Bitcoin with 100 USDC on Base".',
     unsupported: (asset: string) => `${asset} cannot be used to buy Bitcoin here. Use USDC, USDT, USDG, ETH, WETH or SOL.`,
     networkUnsupported: (options: string) => `That network is not available for buying Bitcoin with this asset. Choose one of: ${options}.`,
     amountInvalid: (asset: string, decimals: number | null) => `That amount is not valid${asset ? ` for ${asset}` : ''}: use a positive number${decimals === null ? '' : ` with at most ${decimals} decimals`}.`,
@@ -279,11 +279,12 @@ const COPY = {
     invalid: 'That Bitcoin address is not valid (check every character). Paste a Bitcoin Mainnet address (bc1…, 1… or 3…).',
     required: 'FloFi does not know a Bitcoin address of yours. Paste the Bitcoin Mainnet address that should receive the BTC.',
     ambiguousAddress: 'Your message has more than one Bitcoin address. Send only the one that should receive the BTC.',
-    outputAmount: 'FloFi buys Bitcoin by the amount you spend. Say how much to use, e.g. "Buy Bitcoin with 100 USDC on Base"; the estimated BTC is shown at Review.',
+    outputAmount: 'A Bitcoin purchase is set by the amount you spend. Say how much to use, e.g. "Buy Bitcoin with 100 USDC on Base"; the estimated BTC is shown at Review.',
     ambiguousAmount: 'Write the amount without thousands separators (e.g. 1000 or 1000.50), so it cannot be misread.',
     noteUsd: (value: string, asset: string) => `US$${value} is read as ${value} ${asset} (a dollar stablecoin; its price can differ slightly from US$1).`,
-    noteNative: 'You receive native BTC on the Bitcoin network — never a token such as WBTC or cbBTC.',
-    noteAddress: (address: string) => `Delivered to the Bitcoin address ${address}. Check it: a Bitcoin payment cannot be reversed.`,
+    noteNative: 'You receive native BTC on the Bitcoin network — never a token such as WBTC or cbBTC. Your wallet signs; the route provider sends the BTC directly to the address, and the purchase completes after 6 Bitcoin network confirmations.',
+    noteAddress: (address: string) => `BTC will be sent to the Bitcoin address ${address}. Check it: a Bitcoin payment cannot be reversed.`,
+    relativeUnavailable: 'A share of your balance cannot be computed in this chat (no wallet is connected here). Send the exact amount, e.g. 100.',
     noteReview: 'The estimated BTC, the minimum received, fees and the quote expiry are shown at Review, from a live quote.',
   },
   PT: {
@@ -291,28 +292,31 @@ const COPY = {
     source: (asset: string) => `Em qual rede está o ${asset} que você quer usar?`,
     amount: (asset: string, network: string) => `Quanto ${asset} na ${network} você quer converter em Bitcoin (BTC)?`,
     usdNotStable: (asset: string, value: string) => `Quanto ${asset} devo usar? A FloFi não converte US$${value} em ${asset} sem um preço aprovado por você; informe o valor em ${asset}.`,
-    recipient: 'Qual endereço Bitcoin deve receber o BTC? Cole um endereço da Bitcoin Mainnet (bc1…, 1… ou 3…). A FloFi não conecta carteiras Bitcoin, então nunca assume "minha carteira".',
-    sell: 'A FloFi compra Bitcoin nativo; vender BTC ou enviar a partir da rede Bitcoin não está disponível.',
-    fiat: 'A FloFi compra Bitcoin com cripto que você tem (USDC, USDT, ETH…), não com reais. Informe o valor em um token, ex.: "Compre Bitcoin com 100 USDC na Base".',
+    recipient: 'Qual endereço Bitcoin deve receber o BTC? Cole um endereço da rede Bitcoin principal (bc1…, 1… ou 3…). A FloFi não conecta carteiras Bitcoin, então nunca assume "minha carteira".',
+    sell: 'Aqui você compra BTC nativo com cripto que você tem; vender BTC ou enviar a partir da rede Bitcoin não está disponível.',
+    fiat: 'Você compra Bitcoin com cripto que você tem (USDC, USDT, ETH…), não com reais. Informe o valor em um token, ex.: "Compre Bitcoin com 100 USDC na Base".',
     unsupported: (asset: string) => `${asset} não pode ser usado para comprar Bitcoin aqui. Use USDC, USDT, USDG, ETH, WETH ou SOL.`,
     networkUnsupported: (options: string) => `Essa rede não está disponível para comprar Bitcoin com esse ativo. Escolha uma destas: ${options}.`,
     amountInvalid: (asset: string, decimals: number | null) => `Esse valor não é válido${asset ? ` para ${asset}` : ''}: use um número positivo${decimals === null ? '' : ` com no máximo ${decimals} casas decimais`}.`,
     cancelled: 'Certo, a compra de Bitcoin foi cancelada. Nada foi assinado nem enviado.',
-    noteSol: 'SOL nativo → BTC depende do provedor de rotas: a FloFi verifica ao vivo na revisão e avisa se nenhuma rota verificada for oferecida (USDC ou USDT na Solana são alternativas).',
-    testnet: 'Esse é um endereço de testnet do Bitcoin. A FloFi entrega BTC apenas na Bitcoin Mainnet: cole um endereço Mainnet (bc1…, 1… ou 3…).',
-    notBitcoin: 'Esse não é um endereço Bitcoin (endereços EVM e Solana não recebem BTC). Cole um endereço da Bitcoin Mainnet (bc1…, 1… ou 3…).',
-    invalid: 'Esse endereço Bitcoin não é válido (confira cada caractere). Cole um endereço da Bitcoin Mainnet (bc1…, 1… ou 3…).',
-    required: 'A FloFi não conhece um endereço Bitcoin seu. Cole o endereço da Bitcoin Mainnet que deve receber o BTC.',
+    noteSol: 'SOL nativo → BTC depende do provedor de rotas: a FloFi verifica ao vivo na Revisão e avisa se nenhuma rota verificada for oferecida (USDC ou USDT na Solana são alternativas).',
+    testnet: 'Esse é um endereço de testnet do Bitcoin. A FloFi entrega BTC apenas na rede Bitcoin principal: cole um endereço da rede principal (bc1…, 1… ou 3…).',
+    notBitcoin: 'Esse não é um endereço Bitcoin (endereços EVM e Solana não recebem BTC). Cole um endereço da rede Bitcoin principal (bc1…, 1… ou 3…).',
+    invalid: 'Esse endereço Bitcoin não é válido (confira cada caractere). Cole um endereço da rede Bitcoin principal (bc1…, 1… ou 3…).',
+    required: 'A FloFi não conhece um endereço Bitcoin seu. Cole o endereço da rede Bitcoin principal que deve receber o BTC.',
     ambiguousAddress: 'Sua mensagem tem mais de um endereço Bitcoin. Envie somente o que deve receber o BTC.',
-    outputAmount: 'A FloFi compra Bitcoin pelo valor que você gasta. Diga quanto usar, ex.: "Compre Bitcoin com 100 USDC na Base"; o BTC estimado aparece na revisão.',
+    outputAmount: 'A compra de Bitcoin é definida pelo valor que você gasta. Diga quanto usar, ex.: "Compre Bitcoin com 100 USDC na Base"; o BTC estimado aparece na Revisão.',
     ambiguousAmount: 'Escreva o valor sem separador de milhar (ex.: 1000 ou 1000,50), para que não haja dupla leitura.',
     noteUsd: (value: string, asset: string) => `US$${value} foi lido como ${value} ${asset} (uma stablecoin de dólar; o preço pode diferir levemente de US$1).`,
-    noteNative: 'Você recebe BTC nativo na rede Bitcoin — nunca um token como WBTC ou cbBTC.',
-    noteAddress: (address: string) => `Entrega no endereço Bitcoin ${address}. Confira: um pagamento em Bitcoin não pode ser revertido.`,
-    noteReview: 'O BTC estimado, o mínimo recebido, as taxas e a validade da cotação aparecem na revisão, a partir de uma cotação real.',
+    noteNative: 'Você recebe BTC nativo na rede Bitcoin — nunca um token como WBTC ou cbBTC. Sua carteira assina; o provedor de rotas envia o BTC direto ao endereço, e a compra é concluída após 6 confirmações da rede Bitcoin.',
+    noteAddress: (address: string) => `O BTC será enviado ao endereço Bitcoin ${address}. Confira: um pagamento em Bitcoin não pode ser revertido.`,
+    relativeUnavailable: 'Uma parte do seu saldo não pode ser calculada neste chat (nenhuma carteira está conectada aqui). Envie o valor exato, ex.: 100.',
+    noteReview: 'O BTC estimado, o mínimo recebido, as taxas e a validade da cotação aparecem na Revisão, a partir de uma cotação real.',
   },
 } as const;
 const both = (pick: (c: (typeof COPY)['EN'] | (typeof COPY)['PT']) => string) => ({ EN: pick(COPY.EN), PT: pick(COPY.PT) });
+/** Said where no wallet can resolve a share of the balance (the channels): the amount question asks for an exact amount. */
+export const BUY_BITCOIN_RELATIVE_UNAVAILABLE = { EN: COPY.EN.relativeUnavailable, PT: COPY.PT.relativeUnavailable } as const;
 /** The localized refusal of a Buy Bitcoin code (address, sell, fiat, unsupported asset). */
 export function buyBitcoinRefusal(code: string, asset?: string): Readonly<Record<BuyBitcoinLanguage, string>> {
   return code === 'BUY_BITCOIN_SELL_UNSUPPORTED' ? both(c => c.sell) : code === 'BUY_BITCOIN_FIAT_AMOUNT' ? both(c => c.fiat)
@@ -339,7 +343,8 @@ export function nextBuyBitcoinStep(draft: BuyBitcoinDraft, saved: readonly Saved
   const value = draft.amount.value;
   const input: UniversalBridgeInput = { source: draft.source, destination: 'bitcoin', inputAsset: universalAssetReference(draft.source, asset), outputAsset: 'BTC', amount: value,
     recipient: draft.recipient, slippage: DEFAULT_SLIPPAGE, routing: 'RELAY' };
-  const notes = (c: (typeof COPY)['EN'] | (typeof COPY)['PT']) => [...draft.amount!.kind === 'USD' ? [c.noteUsd(value, asset)] : [], c.noteNative, c.noteAddress(draft.recipient!),
+  // The irreversible destination comes first: every surface shows it even when it shortens the notes.
+  const notes = (c: (typeof COPY)['EN'] | (typeof COPY)['PT']) => [c.noteAddress(draft.recipient!), ...draft.amount!.kind === 'USD' ? [c.noteUsd(value, asset)] : [], c.noteNative,
     ...asset === 'SOL' ? [c.noteSol] : [], c.noteReview];
   return { kind: 'READY', draft, input, sentence: universalChatSentence(input), notes: { EN: notes(COPY.EN), PT: notes(COPY.PT) } };
 }

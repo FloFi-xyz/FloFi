@@ -21,7 +21,7 @@
  * exactly as in the DApp. A decision only DESCRIBES what to do (propose, cancel, status…); the service performs it through the shared
  * platform. Nothing here can approve, sign or execute, and no message is ever treated as authorization.
  */
-import { buyBitcoinTurn, type BuyBitcoinDraft, type BuyBitcoinOpen } from '../../domain/buy-bitcoin';
+import { BUY_BITCOIN_RELATIVE_UNAVAILABLE, buyBitcoinTurn, type BuyBitcoinDraft, type BuyBitcoinOpen } from '../../domain/buy-bitcoin';
 import { parseLocalCommand, type Command } from '../../domain/commands';
 import { MAX_WORKFLOW_STEPS } from '../../engine/strategy-spec';
 import { buildCopilotFacts } from '../../domain/copilot-answers';
@@ -249,6 +249,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     : decision('IGNORE', 'IGNORED_OPTED_OUT', []);
   // BTC-NATIVE-001 (security review): an open Buy Bitcoin question lives for exactly one turn; any other turn (CANCEL, a new request…) drops it.
   const greeted = { ...state, greeted: true, choices: [], buyBitcoin: null };
+  const keptChoices = state.choices.filter(choice => !choice.id.startsWith('btc-'));
   if (local) {
     const [kind] = local;
     // HELP and START answer with the help text, preceded by the first-contact notice when this is the conversation's first exchange
@@ -260,12 +261,13 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     if (kind === 'CANCEL') return decision('CANCEL', 'CANCELLED', greet([]), { ...greeted, pending: null, approvalId: null, copilot: null, steps: [] });
     if (kind === 'SUBSCRIBE') return decision('SUBSCRIBE', 'SUBSCRIBE', greet([]), greeted, { subscribeCode: local[1].exec(normalized)![1]!.toUpperCase() });
     // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: STATUS is read-only, so FloFi's open question keeps its choices (a later tap still answers it).
-    return decision(kind, kind === 'STATUS' ? 'STATUS' : 'LINK', greet([]), kind === 'STATUS' ? { ...greeted, choices: state.choices } : greeted);
+    // BTC-NATIVE-001: except a Buy Bitcoin question's choices — that question lives one turn, so its buttons go with it.
+    return decision(kind, kind === 'STATUS' ? 'STATUS' : 'LINK', greet([]), kind === 'STATUS' ? { ...greeted, choices: keptChoices } : greeted);
   }
   if (memoryCommand) return decision('MEMORY', `MEMORY_${memoryCommand[0]}`, greet([]), greeted, { memoryCommand: memoryCommand[0] });
   if (stepCommand) {
     const [kind, pattern] = stepCommand, match = pattern.exec(normalized)!, all = [...state.steps ?? [], ...state.pending ? [state.pending] : []];
-    if (kind === 'LIST') return decision('STEPS', 'STEPS', greet([]), { ...greeted, choices: state.choices });
+    if (kind === 'LIST') return decision('STEPS', 'STEPS', greet([]), { ...greeted, choices: keptChoices });
     if (kind === 'ADD') {
       if (!state.pending) return decision('REPLY', 'STEP_NOTHING_PENDING', greet([text(m.noPending)]), greeted);
       if (all.length >= MAX_WORKFLOW_STEPS) return decision('REPLY', 'STEPS_FULL', greet([text(m.stepsFull(MAX_WORKFLOW_STEPS))]), greeted);
@@ -296,13 +298,19 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   const stored = state.buyBitcoin && isBuyBitcoinDraft(state.buyBitcoin.draft) && ['asset', 'source', 'amount', 'recipient'].includes(state.buyBitcoin.field)
     && Number.isSafeInteger(state.buyBitcoin.openedAt) ? state.buyBitcoin : null;
   const bitcoin = buyBitcoinTurn(raw, stored, input.now?.() ?? Date.now(), { exactCommand });
-  if (bitcoin.kind === 'CANCELLED') return decision('REPLY', 'BUY_BITCOIN_CANCELLED', greet([text(bitcoin.text[bitcoinLanguage])]), greeted);
+  // The journey keeps the language it was shown in (an answer such as "2", "Base" or an address names none), and the open question never pushes the
+  // stored state past its bound (the Copilot conversation, rebuilt from the next message anyway, is dropped first).
+  const inJourney = { ...greeted, language: bitcoinLanguage };
+  const bounded = (next: ChannelState): ChannelState => Buffer.byteLength(JSON.stringify(next), 'utf8') <= MAX_STATE_BYTES ? next : { ...next, copilot: null };
+  if (bitcoin.kind === 'CANCELLED') return decision('REPLY', 'BUY_BITCOIN_CANCELLED', greet([text(bitcoin.text[bitcoinLanguage])]), inJourney);
   if (bitcoin.kind === 'REFUSED') return decision('REPLY', bitcoin.code, greet([text(bitcoin.text[bitcoinLanguage])]),
-    { ...greeted, buyBitcoin: bitcoin.open, ...bitcoin.open ? { choices: state.choices } : {} });
+    bounded({ ...inJourney, buyBitcoin: bitcoin.open, ...bitcoin.open ? { choices: state.choices } : {} }));
   if (bitcoin.kind === 'ASK') {
     const choices = bitcoin.options.slice(0, 8).map((label, at) => ({ id: `btc-${at + 1}`, label }));
-    return decision('REPLY', `BUY_BITCOIN_ASK_${bitcoin.open.field.toUpperCase()}`, greet([{ text: bitcoin.text[bitcoinLanguage], choices, link: null }]),
-      { ...greeted, choices, buyBitcoin: bitcoin.open });
+    // No wallet is connected in a chat: a share of the balance ("25%", "half") cannot be resolved here, so the question says so.
+    const relative = bitcoin.open.field === 'amount' && bitcoin.open.draft.amount?.kind === 'RELATIVE' ? `${BUY_BITCOIN_RELATIVE_UNAVAILABLE[bitcoinLanguage]}\n` : '';
+    return decision('REPLY', `BUY_BITCOIN_ASK_${bitcoin.open.field.toUpperCase()}`, greet([{ text: relative + bitcoin.text[bitcoinLanguage], choices, link: null }]),
+      bounded({ ...inJourney, choices, buyBitcoin: bitcoin.open }));
   }
   if (bitcoin.kind === 'READY') {
     let command: Command;
@@ -311,7 +319,8 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       const code = cause instanceof Error ? cause.message : 'UNIVERSAL_BRIDGE_INPUT_INVALID';
       return decision('REPLY', code, greet([text(copilotRejection(code, bitcoinLanguage).message)]), greeted);
     }
-    const proposed = withCopilot(greeted, recordProposal(closeSegment(conversation), environment(command, learning), command), environment(command, learning), { pending: command });
+    const proposed = { ...withCopilot(greeted, recordProposal(closeSegment(conversation), environment(command, learning), command), environment(command, learning), { pending: command }),
+      language: bitcoinLanguage };
     return decision('PROPOSE', 'PROPOSED_EXACT', greet([]), proposed, { command, notes: [...bitcoin.notes[bitcoinLanguage]] });
   }
   // The exact grammar first: exactly what a user could type in FloFi's chat, with no default beneficiary.

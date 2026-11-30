@@ -883,6 +883,9 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
         const candidates = savedRecipients.recipients.filter(recipient => recipient.ecosystem === 'BITCOIN' && checkDestinationAddress(destinationKey, recipient.address).ok)
           .map(recipient => ({ address: recipient.address, label: tr('Saved recipient: {0}', recipient.label) }));
         return { network: UNIVERSAL_NETWORKS[destinationKey].name, value, auto: null, autoAddress: null, candidates, label: 'Bitcoin address',
+          offerCandidates: { label: 'Saved Bitcoin addresses' }, messages: {
+            required: 'Required: the Bitcoin address that receives the BTC (bc1…, 1… or 3…). FloFi does not connect Bitcoin wallets.',
+            invalid: 'Enter a valid Bitcoin Mainnet address (bc1…, 1… or 3…). Testnet addresses are not accepted.' },
           status: check ? check.ok ? 'valid' : check.code === 'DESTINATION_WRONG_ECOSYSTEM' ? 'wrong-ecosystem' : 'invalid' : 'required',
           placeholder: 'Bitcoin address (bc1…, 1… or 3…)', changed: typed !== undefined, onChange: (next: string) => editCanvasRecipient?.(id, next) };
       }

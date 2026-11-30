@@ -55,13 +55,15 @@ switches agent/channel handoffs to Bitcoin off. History/receipts: Bitcoin txid a
 `packages/cloud-runtime/optional-migrations/0040_bitcoin_recipients.sql` (widens 0028's two CHECKs), certificate entry, operator command
 `bitcoin-recipients-migrate`, least-privilege ledger re-pin, docs `docs/deploy/RELEASE-BITCOIN-RECIPIENTS-0040.md` and SCHEMA-COMPATIBILITY §32.
 This PR is **Release A** (deploying applies nothing; Bitcoin saves are refused with `RECIPIENT_ECOSYSTEM_UNAVAILABLE` until the exact 0040 is in
-the ledger). **Release B** is the owner-only activation on exact schema 39 after every consumer runs this release.
+the ledger). **Release B** is the owner-only activation on exact schema 39 after every consumer runs this release. No document records production at
+schema 39 (0039 is documented as unapplied): 0040 first needs the owner's separate 0039 decision.
 
 ## Prerequisites (owner)
 
 1. Merge (owner only) after CircleCI certification is green.
 2. Deploy: `main` auto-deploys Railway API/worker and Vercel. The worker/API need outbound HTTPS to the two Esplora hosts (or the override).
-3. Migration 0040 (Release B): rehearse on a disposable Neon branch, then apply on exact schema 39 per the release doc; re-apply the policy.
+3. Migration 0040 (Release B): needs schema 39 first (0039 is a separate owner decision); rehearse on a disposable Neon branch, then apply
+   on exact schema 39 per the release doc; re-apply the policy.
 4. Activation: the universal router's existing gates (`GRYLOO_UNIVERSAL_ROUTER=live`, `…_OWNER_EXECUTION=MAINNET_OWNER_APPROVED`). No
    environment change was made by this build.
 5. Real execution evidence requires an owner-signed purchase (explicit owner action); not performed.

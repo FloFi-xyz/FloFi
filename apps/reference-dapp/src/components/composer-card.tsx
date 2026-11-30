@@ -157,6 +157,10 @@ export type CardDestination = { network: string; value: string; auto: string | n
   ecosystem?: 'Solana' | 'EVM';
   /** BTC-NATIVE-001: the field's own label ("Bitcoin address"); default "Destination wallet". */
   label?: string;
+  /** BTC-NATIVE-001: the field's own messages (English catalog keys) for these states, in place of the generic ones. */
+  messages?: Partial<Record<'required' | 'invalid' | 'wrong-ecosystem', string>>;
+  /** BTC-NATIVE-001: the candidates are offered as buttons while the field is empty (named by `candidatesLabel`), not only as suggestions. */
+  offerCandidates?: { readonly label: string };
   /** Connect a wallet of the destination ecosystem in this page (the existing wallet connection; it signs nothing). Rejects when none connected. */
   onConnect?: (() => Promise<void>) | undefined;
   /** The account's wallets could not be read: read them again (one new bounded read; nothing is connected or signed). */
@@ -183,7 +187,8 @@ export function DestinationField({ destination, onCommit, onLeave, onCancel, pen
   // Frontend-UX review: a connection that did not happen says so (the owner can still type the address), and focus returns to the field.
   const [connectFailed, setConnectFailed] = useState(false);
   const connect = () => { setConnectFailed(false); void destination.onConnect?.().catch(() => setConnectFailed(true)).finally(() => field.current?.focus()); };
-  const message = destination.status === 'invalid' ? tr('Enter a valid {0} address.', destination.network)
+  const own = destination.status === 'required' || destination.status === 'invalid' || destination.status === 'wrong-ecosystem' ? destination.messages?.[destination.status] : undefined;
+  const message = own ? tr(own, destination.network) : destination.status === 'invalid' ? tr('Enter a valid {0} address.', destination.network)
     : destination.status === 'wrong-ecosystem' ? tr('This is not a {0} address.', destination.network)
     : destination.status === 'choose' ? ecosystem ? tr('Choose which of your {1} wallets receives on {0}, or enter its public address.', destination.network, ecosystem)
       : tr('Choose one of your wallets or enter an address.')
@@ -215,7 +220,8 @@ export function DestinationField({ destination, onCommit, onLeave, onCancel, pen
         : automatic ? <span id={note} className="composer-destination-note composer-destination-auto" title={destination.autoAddress ?? undefined}>{tr('Automatic: {0}', automatic)}</span> : null}
       {connectFailed && (destination.status === 'required' || destination.status === 'unavailable') && <span className="composer-destination-note">{tr('No wallet was connected. You can enter its public address instead.')}</span>}
     </span>
-    {(destination.status === 'choose' || destination.status === 'unavailable') && destination.candidates.length > 0 && <div className="composer-destination-choices" role="group" aria-label={tr('Your wallets')}>
+    {(destination.status === 'choose' || destination.status === 'unavailable' || destination.offerCandidates && !destination.value) && destination.candidates.length > 0
+      && <div className="composer-destination-choices" role="group" aria-label={tr(destination.offerCandidates?.label ?? 'Your wallets')}>
       {destination.candidates.map(candidate => <button key={candidate.address} type="button" className="composer-destination-choice" title={candidate.address}
         onClick={() => { destination.onChange(candidate.address); field.current?.focus(); }}>{candidate.label}</button>)}</div>}
     {destination.onRetry && <button type="button" className="composer-destination-choice composer-destination-connect"
@@ -952,7 +958,7 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
   const bridge = bridgePanel && <AssetNetworkPicker bridge key={bridgePanel + bridgeNetwork} id={bridgePanelId} side={bridgePanel} symbol={bridgeSymbol ?? ''} network={bridgeNetwork}
     tokens={card.tokenSelection?.[bridgePanel] ?? (bridgeSymbol ? [bridgeSymbol] : [])} networks={card.networkSelection?.[bridgePanel] ?? [bridgeNetwork]} unavailable={card.networkSelection?.unavailable}
     selectedReference={card.tokenSelection?.references?.[bridgePanel]}
-    search={bridgeKey && card.tokenSelection ? { chain: UNIVERSAL_NETWORKS[bridgeKey].chain, accept: () => true, identity: true, onSelect: reference => card.tokenSelection!.onSelect(bridgePanel, reference) } : undefined}
+    search={bridgeKey && UNIVERSAL_NETWORKS[bridgeKey].ecosystem !== 'BITCOIN' && card.tokenSelection ? { chain: UNIVERSAL_NETWORKS[bridgeKey].chain, accept: () => true, identity: true, onSelect: reference => card.tokenSelection!.onSelect(bridgePanel, reference) } : undefined}
     onTokenChange={symbol => card.tokenSelection?.onSelect(bridgePanel, symbol)}
     onNetworkChange={network => { card.networkSelection?.onSelect(bridgePanel, network); setAmountError(null); }} onCollapse={collapseBridge}/>;
   return poolCard ? <div ref={poolNodeRef} className="composer-pool-node">{tr(content)}{tr(tokens)}{poolPanelOpen && <PoolPricePanel strategy={poolRange.preset} onSelect={poolRange.selectPreset} onCollapse={() => setPoolPanelOpen(false)}/>}</div> : card.stocks ? <div ref={poolNodeRef} className="composer-stocks-node">{tr(content)}

@@ -17,7 +17,7 @@ export const portugueseBuyBitcoin: Readonly<Record<string, string>> = {
   'Buy Bitcoin · native BTC on the Bitcoin network, delivered to the Bitcoin address you give. The estimated BTC, the minimum received, fees and the quote expiry come from a live quote at Review.':
     'Comprar Bitcoin · BTC nativo na rede Bitcoin, entregue no endereço Bitcoin que você informar. O BTC estimado, o mínimo recebido, as taxas e a validade da cotação vêm de uma cotação real na Revisão.',
   'Native BTC on the Bitcoin network (never a token such as WBTC or cbBTC). Complete only after 6 Bitcoin confirmations of the payment to this address. A Bitcoin payment cannot be reversed: check the address.':
-    'BTC nativo na rede Bitcoin (nunca um token como WBTC ou cbBTC). Concluído somente após 6 confirmações na rede Bitcoin do pagamento a este endereço. Um pagamento em Bitcoin não pode ser revertido: confira o endereço.',
+    'BTC nativo na rede Bitcoin (nunca um token como WBTC ou cbBTC). Só é concluído depois de 6 confirmações, na rede Bitcoin, do pagamento a este endereço. Um pagamento em Bitcoin não pode ser revertido: confira o endereço.',
   'BTC sent to the Bitcoin address: {0} of {1} network confirmations.': 'BTC enviado ao endereço Bitcoin: {0} de {1} confirmações da rede.',
   'BTC was sent to the Bitcoin address. Waiting for Bitcoin network confirmations before completion.':
     'O BTC foi enviado ao endereço Bitcoin. Aguardando as confirmações da rede Bitcoin antes da conclusão.',
@@ -33,4 +33,9 @@ export const portugueseBuyBitcoin: Readonly<Record<string, string>> = {
   'Awaiting Bitcoin network confirmations': 'Aguardando confirmações da rede Bitcoin',
   'The route provider does not offer this route for these networks and assets right now. Nothing was simulated or sent. Choose another asset or network, or try again later.':
     'O provedor de rotas não oferece esta rota para essas redes e ativos no momento. Nada foi simulado nem enviado. Escolha outro ativo ou rede, ou tente mais tarde.',
+  'Simulate Buy Bitcoin': 'Simular compra de Bitcoin',
+  'Review Buy Bitcoin': 'Revisar compra de Bitcoin',
+  'Buy Bitcoin with {0} {1} from {2}: native BTC on the Bitcoin network.': 'Comprar Bitcoin com {0} {1} da {2}: BTC nativo na rede Bitcoin.',
+  '; completion then waits for 6 Bitcoin network confirmations (usually about an hour).': '; a conclusão depois aguarda 6 confirmações da rede Bitcoin (normalmente cerca de uma hora).',
+  'Saved Bitcoin addresses': 'Endereços Bitcoin salvos',
 };

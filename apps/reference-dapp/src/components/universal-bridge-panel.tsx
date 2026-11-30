@@ -314,6 +314,9 @@ export function UniversalBridgeForm({ nodeId, onDone, options = false }: { nodeI
       placeholder={autoDestination ? destinationLabel(input.destination, localizedProvider(autoDestination, tr))
         : bitcoinDestination ? tr('Bitcoin address (bc1…, 1… or 3…)') : cross ? tr(destinationEcosystem === 'solana' ? 'Solana address' : 'Address (0x…)') : tr('Your connected wallet')} onChange={e => set({ recipient: e.target.value })}/></label>
     {destinationOptions.length > 0 && <datalist id={destinationListId}>{destinationOptions.map(option => <option key={option.address} value={option.address} label={option.label}/>)}</datalist>}
+    {bitcoinDestination && !input.recipient && savedBitcoin.length > 0 && <div className="composer-destination-choices" role="group" aria-label={tr('Saved Bitcoin addresses')}>
+      {savedBitcoin.map(recipient => <button key={recipient.address} type="button" className="composer-destination-choice" title={recipient.address}
+        onClick={() => { set({ recipient: recipient.address }); destinationInput.current?.focus(); }}>{tr('Saved recipient: {0}', recipient.label)}</button>)}</div>}
     {destinationMessage && <small id={destinationMessageId} role="status" className={destinationState === 'error' ? 'composer-recipient-error' : destinationState === 'attention' ? 'composer-destination-warning' : undefined}>{destinationMessage}</small>}
     {destinationRetry && <button type="button" className="composer-destination-choice composer-destination-connect" onClick={() => { retryAccountWallets(); destinationInput.current?.focus(); }}>{tr('Try again')}</button>}
     <label>{tr('Routing')}<select aria-label={tr('Universal bridge routing')} value={input.routing} onChange={e => set({ routing: e.target.value as UniversalBridgeRouting })}>
@@ -380,6 +383,8 @@ function recipientOrigin(kind: string, address: string, inventory: DestinationIn
 export function UniversalBridgePanel({ view }: { view: 'simulate' | 'execute' }) {
   const { t: tr } = useLocale();
   const router = useUniversalRouter(), record = router.record, r = record?.review, route = r?.route, d = router.details;
+  // BTC-NATIVE-001: a purchase of native BTC is named as such (Buy Bitcoin, Estimated BTC, Minimum received), from the workflow or the reviewed route.
+  const bitcoinDestination = d ? UNIVERSAL_NETWORKS[d.destination].ecosystem === 'BITCOIN' : route?.destinationChain === UNIVERSAL_NETWORKS.bitcoin.chain;
   const recipientInventory = useDestinationWallets(useOptionalBuild009Wallet()).inventory;
   const [clock, setClock] = useState(() => Date.now());
   useEffect(() => { const timer = setInterval(() => setClock(Date.now()), 1000); return () => clearInterval(timer); }, []);
@@ -400,10 +405,12 @@ export function UniversalBridgePanel({ view }: { view: 'simulate' | 'execute' })
   const refundAsset = record?.refund?.token === 'native' ? Object.values(UNIVERSAL_NETWORKS).find(n => n.chain === record.refund?.chainId)?.native
     : record?.refund?.chainId === route?.sourceChain ? route?.inputToken : route?.outputToken;
   const src = r?.source, nativeFee = r ? amountOf(r.feePolicy.networkFeeUpperBound, r.feePolicy.networkFeeDecimals, r.feePolicy.networkFeeSymbol, 'up') : '--';
+  const bitcoinRoute = route?.destinationChain === UNIVERSAL_NETWORKS.bitcoin.chain;
   const explorer = (chain: string, hash: string) => (Object.values(UNIVERSAL_NETWORKS).find(n => n.chain === chain)?.explorer ?? '') + 'tx/' + hash;
   return <section className="panel" aria-label={tr('Universal cross-chain bridge')}>
-    <h2>{tr(view === 'simulate' ? 'Simulate universal bridge' : 'Review universal bridge')}</h2>
-    {d && <p>{tr('Bridge')} {d.amount} {d.inputSymbol} {tr('from')} {d.sourceLabel} {tr('to')} {d.destinationLabel}{tr(', receiving')} {d.outputSymbol}.</p>}
+    <h2>{tr(bitcoinDestination ? view === 'simulate' ? 'Simulate Buy Bitcoin' : 'Review Buy Bitcoin' : view === 'simulate' ? 'Simulate universal bridge' : 'Review universal bridge')}</h2>
+    {d && (bitcoinDestination ? <p>{tr('Buy Bitcoin with {0} {1} from {2}: native BTC on the Bitcoin network.', d.amount, d.inputSymbol, d.sourceLabel)}</p>
+      : <p>{tr('Bridge')} {d.amount} {d.inputSymbol} {tr('from')} {d.sourceLabel} {tr('to')} {d.destinationLabel}{tr(', receiving')} {d.outputSymbol}.</p>)}
     <p role="note">{tr('Real funds. FloFi never signs: your source wallet signs every transaction after your Review. FloFi records a 0.80% fee obligation when the workflow completes; it is not charged at this time. Provider fees are shown below.')}</p>
     {!router.available && <p role="status">{tr(MESSAGES.UNIVERSAL_ROUTER_NOT_ENABLED!)}</p>}
     {router.retired && <p role="alert">{tr('The workflow changed. Prior authorization is invalid. Simulate the current bridge again.')}</p>}
@@ -428,14 +435,15 @@ export function UniversalBridgePanel({ view }: { view: 'simulate' | 'execute' })
       <dt>{tr('Selection')}</dt><dd>{r.selection.considered.map(c => `${PROVIDER_LABEL[c.provider] ?? c.provider}: ${tr(c.outcome === 'SELECTED' ? 'selected' : c.outcome === 'AVAILABLE' ? 'available'
         : c.outcome === 'NOT_EXECUTABLE' ? 'not executable' : c.outcome === 'UNAVAILABLE' ? 'unavailable' : 'refused')}${c.code ? ` (${tr(REASONS[c.code] ?? c.code)})` : ''}`).join('; ')}</dd>
       <dt>{tr('You send')}</dt><dd>{inp(route.inputAmount)} {tr('on')} {net(route.sourceChain)}</dd>
-      <dt>{tr(record?.evidence ? 'Actual received' : 'Expected to receive')}</dt><dd>{outp(record?.evidence?.received ?? route.expectedOutput)} {tr('on')} {net(route.destinationChain)}</dd>
-      <dt>{tr('Guaranteed minimum')}</dt><dd>{outp(route.minimumOutput, 'down')} {tr('— fixed in the provider order; a smaller delivery is a mismatch')}</dd>
+      <dt>{tr(record?.evidence ? 'Actual received' : bitcoinRoute ? 'Estimated BTC' : 'Expected to receive')}</dt><dd>{outp(record?.evidence?.received ?? route.expectedOutput)} {tr('on')} {net(route.destinationChain)}</dd>
+      <dt>{tr(bitcoinRoute ? 'Minimum received' : 'Guaranteed minimum')}</dt><dd>{outp(route.minimumOutput, 'down')} {tr('— fixed in the provider order; a smaller delivery is a mismatch')}</dd>
       <dt>{tr('Provider fees')}</dt><dd>{route.fees.length ? route.fees.map((f, i) => <span key={i}>{f.label}: {amountOf(f.amount, f.decimals, f.symbol, 'up')}{tr(f.included ? ' (included in the quote)' : ' (paid separately)')}. </span>) : tr('none listed')}</dd>
       {/* BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001: the rate THIS Review disclosed (a run reviewed under the earlier policy keeps 0.1%). */}
       <dt>{tr('FloFi fee')}</dt><dd>{tr(reviewedFeeRate(r.feePolicy) === 10 ? '0.1% of the completed workflow input — obligation recorded at reconciliation; not charged at this time.'
         : '0.80% of the completed workflow input — obligation recorded at reconciliation; not charged at this time.')}</dd>
       <dt>{tr('Network fees')}</dt><dd>{tr('at most')} {nativeFee} {tr('on')} {net(route.sourceChain)}</dd>
-      <dt>{tr('Estimated duration')}</dt><dd>{tr('about')} {route.quote.estimatedDurationSeconds}s {tr('after the deposit confirms (provider estimate)')}</dd>
+      <dt>{tr('Estimated duration')}</dt><dd>{tr('about')} {route.quote.estimatedDurationSeconds}s {tr('after the deposit confirms (provider estimate)')}
+        {bitcoinRoute && <>{tr('; completion then waits for 6 Bitcoin network confirmations (usually about an hour).')}</>}</dd>
       <dt>{tr('Signatures')}</dt><dd>{r.authorizations.sourceSignatures} {tr(r.authorizations.sourceSignatures === 1 ? 'wallet signature on the source network' : 'wallet signatures on the source network (an exact approval, then the deposit)')}{tr('; nothing to sign on the destination network.')}</dd>
       {src.ecosystem === 'EVM' && src.approvals.map((a, i) => <dd key={i}>{tr(a.required ? 'Approval: exactly the amount, never unlimited, to the Relay Depository' : 'Existing allowance is sufficient; no approval')}</dd>)}
       <dt>{tr('Recipient')}</dt><dd><code>{r.recipient}</code> {tr('on')} {net(route.destinationChain)}{tr(recipientOrigin(r.recipientKind, r.recipient, recipientInventory))}{tr(r.recipientHasCode ? ' · this address is a contract' : '')}</dd>
