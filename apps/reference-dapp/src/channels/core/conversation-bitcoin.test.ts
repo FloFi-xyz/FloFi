@@ -56,6 +56,7 @@ describe('BTC-NATIVE-001 Buy Bitcoin in a channel', () => {
     const say = chat('EN');
     expect(last(await say('Buy $100 worth of native Bitcoin using USDC on Base.')).text).toMatch(/^Which Bitcoin address should receive the BTC\?/);
     expect(await say(ADDRESS)).toMatchObject({ action: 'PROPOSE', command: { input: { amount: '100', destination: 'bitcoin' } } });
-    expect(last(await chat('EN')('Convert 0.5 SOL to BTC and send it to my Bitcoin wallet.')).text).toMatch(/Native SOL → BTC is not offered/);
+    // Native SOL → BTC is not refused by a hard-coded rule: the address is asked and the live quote decides at Review.
+    expect(last(await chat('EN')('Convert 0.5 SOL to BTC and send it to my Bitcoin wallet.')).text).toMatch(/^Which Bitcoin address should receive the BTC\?/);
   });
 });

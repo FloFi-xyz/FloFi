@@ -14,6 +14,7 @@
  * Several reconciled runs can match the same wallet and workflow hash. The runner considers them oldest first and atomically claims one
  * execution for this step. An execution already claimed by another step cannot supply this step's output.
  */
+import { BITCOIN_MAINNET } from '@defi-workflow-engine/workflow-contracts';
 import type { FlowName } from '../../backend/flows.ts';
 import type { Workflow } from '../domain/initial-workflow';
 import { semanticWorkflowHash } from '../engine/strategy-engine';
@@ -71,7 +72,9 @@ function bridgeSettlement(flow: FlowName, value: unknown, sourceChain: string): 
   const hash = settlement.transactionHash;
   if (typeof chain !== 'string' || typeof hash !== 'string') return null;
   if (/^eip155:[1-9][0-9]*$/.test(chain) && /^0x[0-9a-f]{64}$/.test(hash)
-      || /^solana:[1-9A-HJ-NP-Za-km-z]+$/.test(chain) && /^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(hash)) return { chain, hash };
+      || /^solana:[1-9A-HJ-NP-Za-km-z]+$/.test(chain) && /^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(hash)
+      // BTC-NATIVE-001: a final Bitcoin Mainnet delivery (64-hex txid, no prefix) is the run's public delivery fact too.
+      || universal && chain === BITCOIN_MAINNET && /^[0-9a-f]{64}$/.test(hash)) return { chain, hash };
   return null;
 }
 

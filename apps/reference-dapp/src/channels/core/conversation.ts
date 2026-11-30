@@ -21,7 +21,7 @@
  * exactly as in the DApp. A decision only DESCRIBES what to do (propose, cancel, status…); the service performs it through the shared
  * platform. Nothing here can approve, sign or execute, and no message is ever treated as authorization.
  */
-import { answerBuyBitcoin, buyBitcoinRefusal, nextBuyBitcoinStep, readBuyBitcoin, type BuyBitcoinDraft, type BuyBitcoinField } from '../../domain/buy-bitcoin';
+import { buyBitcoinTurn, type BuyBitcoinDraft, type BuyBitcoinOpen } from '../../domain/buy-bitcoin';
 import { parseLocalCommand, type Command } from '../../domain/commands';
 import { MAX_WORKFLOW_STEPS } from '../../engine/strategy-spec';
 import { buildCopilotFacts } from '../../domain/copilot-answers';
@@ -70,7 +70,7 @@ export type ChannelState = {
   /** BUILD-CHAT-LEARNING-002: how many Copilot requests this conversation made (an observation counts once per request). */
   readonly requests?: number;
   /** BTC-NATIVE-001: a Buy Bitcoin request waiting for one field (re-validated on every use; never an authorization). */
-  readonly buyBitcoin?: { readonly draft: BuyBitcoinDraft; readonly field: BuyBitcoinField } | null;
+  readonly buyBitcoin?: BuyBitcoinOpen | null;
 };
 export const freshState = (language: ChannelLanguage): ChannelState =>
   ({ v: 1, language, copilot: null, pending: null, approvalId: null, lastApprovalId: null, choices: [], greeted: false });
@@ -92,6 +92,7 @@ export type TurnDecision = { readonly action: TurnAction; readonly command: Comm
   readonly memory?: MemoryAction; readonly memoryCommand?: 'SHOW' | 'OFF' | 'ON'; readonly learning?: CopilotReply['learning'];
   /** BUILD-FLOFI-INTELLIGENCE-001: the content-free record of a Copilot engine turn (`intelligence/turn-metrics.ts`). */ readonly metrics?: TurnMetrics };
 export type TurnInput = { readonly content: TurnContent; readonly state: ChannelState; readonly optedOut: boolean; readonly interpret: TurnInterpreter | null;
+  /** BTC-NATIVE-001: the clock an open Buy Bitcoin question lapses by (tests); default the system clock. */ readonly now?: () => number;
   readonly support: string; readonly privacy: string;
   /** BUILD-BASE-001: registers the validated catalogs of the catalog networks a text (and an untrusted intent) names; none = pinned assets only. */
   readonly catalogs?: ((text: string, intent?: unknown) => Promise<void>) | null;
@@ -288,33 +289,30 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   if (!openQuestion && AUTHORIZATION.test(normalized)) return decision('REPLY', 'AUTHORIZATION_REFUSED', greet([text(m.authority)]), greeted);
   // Catalog-network symbols resolve only in validated catalogs, registered for the networks this request names (where the deployment enables them).
   await input.catalogs?.([...conversation.segment, raw].join('\n'));
-  // BTC-NATIVE-001: Buy Bitcoin, read deterministically and asked one field at a time (the web chat's same journey), then the exact universal bridge
-  // command to Bitcoin. "My wallet" never becomes a Bitcoin address; nothing reaches a model.
+  // BTC-NATIVE-001: Buy Bitcoin, read deterministically and asked one field at a time (the web chat's same journey, domain/buy-bitcoin.ts), then the
+  // exact universal bridge command to Bitcoin. "My wallet" never becomes a Bitcoin address; nothing reaches a model.
   const bitcoinLanguage = PORTUGUESE.test(raw) ? 'PT' : state.language;
-  try {
-    const open = state.buyBitcoin ?? null;
-    let draft = open && isBuyBitcoinDraft(open.draft) ? answerBuyBitcoin(open.draft, open.field, raw) : null;
-    if (!draft) draft = readBuyBitcoin(raw);
-    if (draft) {
-      const next = nextBuyBitcoinStep(draft), base = { ...greeted, buyBitcoin: null };
-      if (next.kind === 'REFUSED') return decision('REPLY', next.code, greet([text(next.text[bitcoinLanguage])]), base);
-      if (next.kind === 'ASK') {
-        const choices = next.options.slice(0, 8).map((label, at) => ({ id: `btc-${at + 1}`, label }));
-        return decision('REPLY', `BUY_BITCOIN_ASK_${next.field.toUpperCase()}`, greet([{ text: next.text[bitcoinLanguage], choices, link: null }]),
-          { ...base, choices, buyBitcoin: { draft, field: next.field } });
-      }
-      const command = parseLocalCommand(next.sentence, BASE, CONTEXT, null);
-      const proposed = withCopilot(base, recordProposal(closeSegment(conversation), environment(command, learning), command), environment(command, learning), { pending: command });
-      return decision('PROPOSE', 'PROPOSED_EXACT', greet([]), proposed, { command, notes: [...next.notes[bitcoinLanguage]] });
+  const exactCommand = (() => { try { parseLocalCommand(raw, BASE, CONTEXT, null); return true; } catch { return false; } })();
+  const stored = state.buyBitcoin && isBuyBitcoinDraft(state.buyBitcoin.draft) && ['asset', 'source', 'amount', 'recipient'].includes(state.buyBitcoin.field)
+    && Number.isSafeInteger(state.buyBitcoin.openedAt) ? state.buyBitcoin : null;
+  const bitcoin = buyBitcoinTurn(raw, stored, input.now?.() ?? Date.now(), { exactCommand });
+  if (bitcoin.kind === 'CANCELLED') return decision('REPLY', 'BUY_BITCOIN_CANCELLED', greet([text(bitcoin.text[bitcoinLanguage])]), greeted);
+  if (bitcoin.kind === 'REFUSED') return decision('REPLY', bitcoin.code, greet([text(bitcoin.text[bitcoinLanguage])]),
+    { ...greeted, buyBitcoin: bitcoin.open, ...bitcoin.open ? { choices: state.choices } : {} });
+  if (bitcoin.kind === 'ASK') {
+    const choices = bitcoin.options.slice(0, 8).map((label, at) => ({ id: `btc-${at + 1}`, label }));
+    return decision('REPLY', `BUY_BITCOIN_ASK_${bitcoin.open.field.toUpperCase()}`, greet([{ text: bitcoin.text[bitcoinLanguage], choices, link: null }]),
+      { ...greeted, choices, buyBitcoin: bitcoin.open });
+  }
+  if (bitcoin.kind === 'READY') {
+    let command: Command;
+    try { command = parseLocalCommand(bitcoin.sentence, BASE, CONTEXT, null); }
+    catch (cause) {
+      const code = cause instanceof Error ? cause.message : 'UNIVERSAL_BRIDGE_INPUT_INVALID';
+      return decision('REPLY', code, greet([text(copilotRejection(code, bitcoinLanguage).message)]), greeted);
     }
-  } catch (cause) {
-    const code = cause instanceof Error ? cause.message : 'BITCOIN_ADDRESS_INVALID';
-    if (/^(?:BUY_BITCOIN|BITCOIN_ADDRESS)_[A-Z_]+$/.test(code)) {
-      const open = state.buyBitcoin, retry = open && (open.field === 'recipient' && code.startsWith('BITCOIN_ADDRESS_') || open.field === 'amount' && code === 'BUY_BITCOIN_AMOUNT_AMBIGUOUS');
-      const keep = retry ? { buyBitcoin: open } : { buyBitcoin: null };
-      return decision('REPLY', code, greet([text(buyBitcoinRefusal(code)[bitcoinLanguage])]), { ...greeted, ...keep });
-    }
-    throw cause;
+    const proposed = withCopilot(greeted, recordProposal(closeSegment(conversation), environment(command, learning), command), environment(command, learning), { pending: command });
+    return decision('PROPOSE', 'PROPOSED_EXACT', greet([]), proposed, { command, notes: [...bitcoin.notes[bitcoinLanguage]] });
   }
   // The exact grammar first: exactly what a user could type in FloFi's chat, with no default beneficiary.
   try {

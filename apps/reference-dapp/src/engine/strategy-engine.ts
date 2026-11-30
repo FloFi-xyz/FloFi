@@ -183,6 +183,8 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
         // BTC-NATIVE-001: Bitcoin needs the explicit Bitcoin address (FloFi connects no Bitcoin wallet; "my wallet" is never inferred).
         const bitcoin = UNIVERSAL_NETWORKS[destination].ecosystem === 'BITCOIN';
         if (bitcoin && spec.recipient === undefined) throw new Error('UNIVERSAL_BITCOIN_RECIPIENT_REQUIRED');
+        // Only Relay delivers native BTC that FloFi verifies; a policy naming a provider that cannot is refused, never handed off to fail at Simulate.
+        if (bitcoin && spec.routing !== undefined && !['auto', 'best', 'relay'].includes(spec.routing)) throw new Error('UNIVERSAL_BITCOIN_ROUTING_UNSUPPORTED');
         if (spec.recipient === undefined) notes.push(cross ? `No recipient given: the ${UNIVERSAL_NETWORKS[destination].ecosystem === 'SOLANA' ? 'Solana' : 'EVM'} wallet you connect in the FloFi app receives the funds (bound at Review).`
           : 'No recipient given: the wallet that signs in the FloFi app receives the funds (bound at Review).');
         if (bitcoin) notes.push('Native BTC on the Bitcoin network is delivered to the Bitcoin address given (never a token such as WBTC or cbBTC); it is final after six confirmations.');

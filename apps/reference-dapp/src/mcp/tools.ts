@@ -28,7 +28,7 @@ import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { BATCH_PAYMENT_MAX_RECIPIENTS } from '@defi-workflow-engine/workflow-contracts';
 import { McpServer, type CallToolResult, type StandardSchemaWithJSON, type ToolAnnotations } from '@modelcontextprotocol/server';
 import { supportedAssets, supportedNetworks } from '../engine/capability-catalog';
-import { compileSchema, MAX_WORKFLOW_STEPS, NETWORK_IDS, PUBLIC_NETWORK_IDS, PUBLIC_STRATEGY_ACTIONS, PublicStrategyInputSchema, STRATEGY_ACTIONS, strategyInputIssues,
+import { compileSchema, DESTINATION_ONLY_NETWORK_IDS, MAX_WORKFLOW_STEPS, NETWORK_IDS, PUBLIC_NETWORK_IDS, PUBLIC_STRATEGY_ACTIONS, PublicStrategyInputSchema, STRATEGY_ACTIONS, strategyInputIssues,
   StrategyInputSchema } from '../engine/strategy-spec';
 import type { NetworkScope } from '../domain/network-scope';
 import { networkScope } from '../server/network-scope.ts';
@@ -237,7 +237,9 @@ function standard<T>(schema: TSchema, networks: readonly string[] = PUBLIC_NETWO
     // The field's own action (a bridge strategy's source/destination are bridge networks; a planning goal has no action and takes every network).
     const action = parent && typeof parent === 'object' ? (parent as { action?: unknown }).action : undefined;
     const accepted = action === undefined ? networks : networksFor(action);
-    return ` (one of: ${(accepted.length ? accepted : networks).join(', ')})`;
+    // BTC-NATIVE-001: a bridge destination may also be a destination-only network (bitcoin).
+    const extra = action === 'bridge' && segments.length >= 0 && /destinationNetwork$/.test(path) ? DESTINATION_ONLY_NETWORK_IDS : [];
+    return ` (one of: ${[...accepted.length ? accepted : networks, ...extra].join(', ')})`;
   };
   const issuesOf = (value: unknown) => {
     const all = compiled.issues(value), strategy = value && typeof value === 'object' ? (value as { strategy?: unknown }).strategy : undefined;
@@ -249,7 +251,8 @@ function standard<T>(schema: TSchema, networks: readonly string[] = PUBLIC_NETWO
   };
   return { '~standard': { version: 1, vendor: 'flofi',
     validate: raw => {
-      const value = canonicalNetworkFields(raw, networks);
+      // BTC-NATIVE-001: "Bitcoin" (a bridge destination only) is canonicalised too; the schema decides where it is accepted.
+      const value = canonicalNetworkFields(raw, [...networks, ...DESTINATION_ONLY_NETWORK_IDS]);
       if (compiled.check(value)) return { value: value as T };
       // A strategy tool refuses an oversized step or recipient list itself, with its code and message (never composed: `stepListGuard` runs first).
       if (takesStrategy && (oversizedStepList(value) !== null || oversizedRecipientList(value) !== null)) return { value: value as T };

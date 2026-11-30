@@ -130,7 +130,7 @@ describe('BUILD-MCP-001 deterministic engine facade', () => {
       // BTC-NATIVE-001: Buy Bitcoin (native BTC to an explicit Bitcoin address) is the same universal grammar.
       ...Object.fromEntries(([['base', 'Base', 'USDC', '50'], ['arbitrum-one', 'Arbitrum One', 'USDC', '50'], ['ethereum', 'Ethereum', 'USDC', '50'],
         ['robinhood', 'Robinhood Chain', 'ETH', '0.01'], ['solana', 'Solana', 'USDC', '50']] as const).map(([key, name, asset, amount]) => [`buy-bitcoin-${key}-${asset.toLowerCase()}`,
-        `bridge ${amount} ${asset} from ${name} to Bitcoin receive BTC to bc1qs5wv65dc2h8mu38t8fu34qnf42uceqemxc5p8d2jy57024fzqjcqwjcjfy via relay slippage 100 bps`])),
+        `bridge ${amount} ${asset} from ${name} to Bitcoin receive BTC to bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq via relay slippage 100 bps`])),
     };
     expect(Object.keys(sentences).sort()).toEqual(STRATEGY_EXAMPLES.map(e => e.id).sort());
     for (const example of STRATEGY_EXAMPLES) {

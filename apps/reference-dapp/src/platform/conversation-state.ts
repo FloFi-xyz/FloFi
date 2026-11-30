@@ -202,6 +202,13 @@ type Plain = { readonly EN: string; readonly PT: string };
  * person never needs it. Every message is true for every surface that uses it: none of these requests signs or sends anything.
  */
 const FAMILIES: readonly (readonly [RegExp, Plain])[] = [
+  // BTC-NATIVE-001: Buy Bitcoin needs the person's own Bitcoin Mainnet address (never inferred, never a testnet, EVM or Solana address).
+  [/^(?:UNIVERSAL_BITCOIN_RECIPIENT_REQUIRED|BITCOIN_ADDRESS_(?:REQUIRED|TESTNET|NOT_BITCOIN|INVALID|AMBIGUOUS))$/, {
+    EN: 'Buying Bitcoin needs the Bitcoin Mainnet address that should receive the BTC (it starts with bc1, 1 or 3). Ask the person for it; FloFi never assumes a wallet. Nothing was signed or sent.',
+    PT: 'Comprar Bitcoin exige o endereço da Bitcoin Mainnet que deve receber o BTC (começa com bc1, 1 ou 3). Peça esse endereço à pessoa; o FloFi nunca presume uma carteira. Nada foi assinado nem enviado.' }],
+  [/^UNIVERSAL_BITCOIN_ROUTING_UNSUPPORTED$/, {
+    EN: 'Native Bitcoin is bought through FloFi\'s verified route only: use routing "best" or "relay". Nothing was signed or sent.',
+    PT: 'O Bitcoin nativo é comprado somente pela rota verificada do FloFi: use o roteamento "best" ou "relay". Nada foi assinado nem enviado.' }],
   [/(?:TIMEOUT|DEADLINE|REQUEST_CANCELLED)/, { EN: 'FloFi did not get an answer in time. Check the status before trying again; nothing is repeated automatically.',
     PT: 'O FloFi não recebeu resposta a tempo. Consulte o status antes de tentar de novo; nada é repetido automaticamente.' }],
   // BUILD-FLOFI-POST-257-HOTFIX-001 (P1-5): a bridge with no route FloFi can verify and execute (the providers' own definitive refusals included)

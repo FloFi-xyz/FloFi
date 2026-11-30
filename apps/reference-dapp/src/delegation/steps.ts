@@ -5,6 +5,7 @@
  * a step requirement is read from the step's own IR nodes (action type, chain, verified asset identities, exact native amounts, slippage)
  * and from the capability registry's adapter for that node. UI labels never enter here.
  */
+import { BITCOIN_MAINNET } from '@defi-workflow-engine/workflow-contracts';
 import { orcaLiquidityProfile, resolveNodeCapability, uniswapLiquidityProfile } from '@defi-workflow-engine/action-registry';
 import { resolveNetworkAsset } from '../domain/asset-catalogs';
 import { composeWorkflowBound, destinationNetworkFacts, NETWORKS, strategyNetwork, type Composition, type WorkflowComposition } from '../engine/strategy-engine';
@@ -91,6 +92,9 @@ function stepOf(composition: Composition, index: number): StepRequirement {
     }
     for (const input of node.inputs) if (input.kind === 'ASSET') {
       const asset = input.value as Quantity['asset'];
+      // BTC-NATIVE-001: native BTC delivered on Bitcoin Mainnet goes to an explicit external address: never an asset of the owner's accounts that a
+      // later step, a budget or a grant could spend.
+      if (asset.chainId === BITCOIN_MAINNET) continue;
       outputs.push(ref(asset, displaySymbol(asset, symbols[1] ?? symbols[0]!)));
     }
   }

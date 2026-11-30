@@ -118,6 +118,8 @@ export function universalBridgeFields(input: UniversalBridgeInput): UniversalBri
   try { amount = parseTokenAmount(input.amount, inAsset.asset.decimals); } catch { return fail('UNIVERSAL_AMOUNT_INVALID'); }
   if (!/^[1-9][0-9]*$/.test(input.slippage)) fail('UNIVERSAL_SLIPPAGE_OUT_OF_RANGE');
   const routing = UNIVERSAL_BRIDGE_ROUTING[input.routing] ?? fail('UNIVERSAL_ROUTING_INVALID');
+  // BTC-NATIVE-001: only Relay delivers native BTC that FloFi verifies (LI.FI, Mayan and Across never execute a Bitcoin delivery).
+  if (destination.ecosystem === 'BITCOIN' && !['BEST', 'RELAY'].includes(input.routing)) fail('UNIVERSAL_BITCOIN_ROUTING_UNSUPPORTED');
   const cross = source.ecosystem !== destination.ecosystem, recipient = input.recipient.trim();
   return { sourceChain: source.chain, destinationChain: destination.chain, inputAsset: inAsset.asset, outputAsset: outAsset.asset, amount,
     recipient: recipient === '' ? cross ? 'CONNECTED_DESTINATION_WALLET' : 'CONNECTED_OWNER' : recipient, slippageBps: Number(input.slippage),

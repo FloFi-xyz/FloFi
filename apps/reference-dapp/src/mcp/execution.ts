@@ -81,10 +81,14 @@ export function readHandoffPolicy(env: Env): HandoffPolicy {
     return { ok: false, code: 'MCP_HANDOFF_POLICY_INVALID' };
   // Use the same effective deployment scope as gateway.ts. Public users can choose every registered mainnet without an operator
   // whitelist; the existing canonical validation, runtime enablement, wallet proof, Manifest and signing remain mandatory.
+  // BTC-NATIVE-001: an operational switch for irreversible Bitcoin deliveries handed off by agents and channels (`FLOFI_HANDOFF_BITCOIN=disabled`;
+  // default enabled). Any other value disables every handoff, like every malformed policy value.
+  const bitcoin = env.FLOFI_HANDOFF_BITCOIN ?? 'enabled';
+  if (bitcoin !== 'enabled' && bitcoin !== 'disabled') return { ok: false, code: 'MCP_HANDOFF_POLICY_INVALID' };
   if (scopeOfEnv({ ...process.env, ...env }) === 'PUBLIC_MAINNET') return { ok: true, testFunds: false,
-    mainnetNetworks: Object.freeze(NETWORK_IDS.filter(n => NETWORKS[n].class === 'MAINNET')), destinationOnly: Object.freeze([...DESTINATION_ONLY_NETWORK_IDS]) };
+    mainnetNetworks: Object.freeze(NETWORK_IDS.filter(n => NETWORKS[n].class === 'MAINNET')), destinationOnly: Object.freeze(bitcoin === 'enabled' ? [...DESTINATION_ONLY_NETWORK_IDS] : []) };
   return { ok: true, testFunds: testFunds === 'enabled', mainnetNetworks: Object.freeze([...new Set(listed.filter(n => !isDestinationOnlyNetwork(n)) as NetworkId[])]),
-    destinationOnly: Object.freeze([...new Set(listed.filter(isDestinationOnlyNetwork))]) };
+    destinationOnly: Object.freeze(bitcoin === 'enabled' ? [...new Set(listed.filter(isDestinationOnlyNetwork))] : []) };
 }
 
 export type PlanStep = { readonly index: number; readonly action: StrategyAction | 'supply' | 'borrow' | 'swap'; readonly network: NetworkId;
