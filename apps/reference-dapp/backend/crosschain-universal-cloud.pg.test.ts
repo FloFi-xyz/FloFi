@@ -56,7 +56,7 @@ function chains() {
 type Chains = ReturnType<typeof chains>;
 
 let t: TestDatabase;
-beforeAll(async () => { t = await createTestDatabase(); await t.db.query(`INSERT INTO tenants (tenant_id) VALUES ('tenant-b')`); });
+beforeAll(async () => { t = await createTestDatabase(); await t.db.query(`INSERT INTO tenants (tenant_id) VALUES ('tenant-b'), ('tenant-btc')`); });
 afterAll(async () => { await t?.drop(); });
 async function deployment(c: Chains, principal: string, options: { tenantId?: string; evidenceDir?: string } = {}) {
   const methods: string[] = [];
@@ -208,7 +208,9 @@ describe('BUILD-CROSSCHAIN-UNIVERSAL-001 universal router on durable cloud state
 
   it('BTC-NATIVE-001 Base → BTC: the browser closes after the deposit; the worker alone follows six Bitcoin confirmations, paced for Bitcoin blocks, and reconciles', async () => {
     const c = chains(), w = btcWorkflow();
-    const api = await deployment(c, EVM_OWNER);
+    // Its own tenant: owner nonce claims are durable per tenant, and this fresh MOCKED Base chain restarts EVM_OWNER's nonces at 0, which the
+    // Base → Solana run above already claimed in the default tenant (UNIVERSAL_OWNER_NONCE_IN_USE, rightly).
+    const api = await deployment(c, EVM_OWNER, { tenantId: 'tenant-btc' });
     const run = ok<UniversalRecord>(await api.call('simulate', w, EVM_OWNER)), id = run.id;
     expect(run.review).toMatchObject({ recipient: BTC_RECIPIENT, recipientKind: 'EXPLICIT', route: { destinationChain: BITCOIN_MAINNET, outputToken: { kind: 'NATIVE', decimals: 8 } } });
     ok(await api.call('review', id, run.review.commitment, w));
@@ -221,7 +223,7 @@ describe('BUILD-CROSSCHAIN-UNIVERSAL-001 universal router on durable cloud state
     expect(deposit.attempt.step).toBe('DEPOSIT');
     ok(await api.call('handoff', id));
     c.base.wallet.send(deposit.transaction);                           // never reported: the browser is gone
-    const worker = await deployment(c, EVM_OWNER, { evidenceDir: api.evidenceDir });
+    const worker = await deployment(c, EVM_OWNER, { tenantId: 'tenant-btc', evidenceDir: api.evidenceDir });
     const inFlight = await drain(c, worker, id, 'IN_FLIGHT');
     expect(inFlight).toMatchObject({ phase: 'IN_FLIGHT', verdict: 'PENDING', destination: null });
     const route = inFlight.review.route;
