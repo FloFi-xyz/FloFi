@@ -42,7 +42,8 @@ export type StepOutcome = {
     /** ADR-0010: the payer fronted the native fee and the OWNER paid it back in a token (proven from the same receipt). */
     readonly paidInToken?: TokenFeePaid };
   /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the user-funded group's FloFi fee legs as its own reconciliation proved them (never an estimate). */
-  readonly platformFee?: import('../user-funded/evm-reconcile.ts').PlatformFeeProof };
+  readonly platformFee?: Omit<import('../user-funded/evm-reconcile.ts').PlatformFeeProof, 'legs'> & { readonly chain?: string;
+    readonly legs: readonly { readonly token: string | null; readonly amount: string; readonly decimals?: number }[] } };
 export type OwnerStepOutcome = StepOutcome & { readonly kind: 'OWNER_RUN'; readonly flow: string };
 export const OWNER_EXECUTION_CLAIMED = 'WORKFLOW_STEP_EXECUTION_ALREADY_CLAIMED';
 /** BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: one execution group of a USER_FUNDED run (migration 0023). */

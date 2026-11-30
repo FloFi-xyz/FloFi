@@ -152,6 +152,8 @@ export function createPlatformFeeApi(deps: PlatformFeeApiDeps) {
     const integrated = await integratedSettlement.settleIntegratedFees(db, tenantId);
     if (integrated.collected || integrated.attention) logger.info('platform_fee.collected_in_transaction', { collected: integrated.collected, attention: integrated.attention,
       pending: integrated.pending });
+    // Rows whose examination threw stay DUE and are retried; they are never silent (a fee proof that cannot be recorded needs an operator).
+    if (integrated.failed) logger.warn('platform_fee.settlement_row_failed', { failed: integrated.failed, code: 'PLATFORM_FEE_SETTLEMENT_ROW_FAILED' });
     const reconciled = await settlement.reconcileSettlements(db, { env, load: deps.load, invalidate: (flow, method, args) => method === 'observe' ? deps.observe(flow, String(args[0])) : deps.invalidate(flow, String(args[0])) }, tenantId);
     if (reconciled.collected || reconciled.failed) logger.info('platform_fee.reconciled', { collected: reconciled.collected, failed: reconciled.failed, pending: reconciled.pending });
   }

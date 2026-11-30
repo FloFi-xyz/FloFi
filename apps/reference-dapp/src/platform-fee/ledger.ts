@@ -45,7 +45,7 @@ type RunRow = { run_id: string; state: string; strategy: unknown; workflow_hash:
   steps: { state: string; outcome: { received?: { asset: string; amount: string }[]; evidence?: { environment?: string } | null;
     /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a user-funded group's verified fee proof, on each of its reconciled steps. */
     kind?: string; executionId?: string; transactions?: { chain?: string }[];
-    platformFee?: { verified?: unknown; legs?: { token?: unknown; amount?: unknown }[] } } | null }[] };
+    platformFee?: { verified?: unknown; chain?: unknown; legs?: { token?: unknown; amount?: unknown; decimals?: unknown }[] } } | null }[] };
 
 /** A ledger row's reason when a fee verifiably reached the treasury but its workflow did not complete as one accountable execution. */
 export const PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW = 'PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW';
@@ -54,21 +54,27 @@ export const PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW = 'PLATFORM_FEE_COLLE
  * (chain from the steps' transactions, decimals from the run's own stored workflow). Empty when nothing was proven.
  */
 function provenLines(run: Pick<RunRow, 'strategy' | 'workflow_hash' | 'steps'>): FeeLine[] {
-  const seen = new Map<string, { chain: string | null; legs: { token: string | null; amount: string }[] }>();
+  const seen = new Map<string, { chain: string | null; legs: { token: string | null; amount: string; decimals: number | null }[] }>();
   for (const step of run.steps) {
     const o = step.outcome, proof = o?.platformFee;
     if (o?.kind !== 'USER_FUNDED_GROUP' || typeof o.executionId !== 'string' || proof?.verified !== true || !Array.isArray(proof.legs) || seen.has(o.executionId)) continue;
     const legs = proof.legs.flatMap(l => typeof l.amount === 'string' && /^[1-9][0-9]{0,77}$/.test(l.amount)
-      ? [{ token: typeof l.token === 'string' ? l.token.toLowerCase() : null, amount: l.amount }] : []);
-    seen.set(o.executionId, { chain: o.transactions?.find(t => typeof t.chain === 'string')?.chain ?? null, legs });
+      ? [{ token: typeof l.token === 'string' ? l.token.toLowerCase() : null, amount: l.amount,
+        decimals: Number.isInteger(l.decimals) && (l.decimals as number) >= 0 && (l.decimals as number) <= 36 ? l.decimals as number : null }] : []);
+    seen.set(o.executionId, { chain: typeof proof.chain === 'string' ? proof.chain : o.transactions?.find(t => typeof t.chain === 'string')?.chain ?? null, legs });
   }
   if (!seen.size) return [];
+  // Asset metadata from the run's own workflow: its stored hash, else (canonical bytes changed by a deploy) the same strategy composed afresh.
   let initial: readonly FeeLine[] = [];
-  try { const w = composeWorkflowBound(run.strategy, run.workflow_hash); if (w.ok) initial = workflowFeeBasis(w).lines; } catch { initial = []; }
+  for (const hash of [run.workflow_hash, undefined]) {
+    try { const w = composeWorkflowBound(run.strategy, hash); if (w.ok) { initial = workflowFeeBasis(w).lines; break; } } catch { /* the next source */ }
+  }
   const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
   return [...seen.values()].flatMap(({ chain, legs }) => legs.flatMap(leg => {
     const address = leg.token ?? NATIVE, known = initial.find(line => line.address.toLowerCase() === address && (chain === null || line.chainId === chain));
-    return known ? [{ chainId: known.chainId, address: known.address, decimals: known.decimals, principal: known.principal, fee: leg.amount }] : [];
+    if (known) return [{ chainId: known.chainId, address: known.address, decimals: leg.decimals ?? known.decimals, principal: known.principal, fee: leg.amount }];
+    // The proof describes itself (chain and decimals recorded with it): what moved is recorded, never dropped.
+    return chain !== null && leg.decimals !== null ? [{ chainId: chain, address, decimals: leg.decimals, principal: '0', fee: leg.amount }] : [];
   })).slice(0, 16);
 }
 /**

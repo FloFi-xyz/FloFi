@@ -421,7 +421,9 @@ export function conversationReview(view: LifecycleView, now = Date.now()): Conve
   const feeWorkflow = view.feeWorkflow ?? view.workflow, feeAmount = feeAmountText(semanticWorkflowFeeBasis(feeWorkflow as never), feeWorkflow);
   const reason = view.feeCollection === true ? null : platformFeeNotChargedReason(view.feeNotCollected);
   const flofiFee = feeAmount ? { value: feeAmount, note: '', recorded: true, charged: view.feeCollection === true, ...reason ? { reason } : {} }
-    : obligation.recorded ? { ...obligation, note: '', charged: view.feeCollection === true, ...reason ? { reason } : {} } : { ...obligation, note: '' };
+    : obligation.recorded ? { ...obligation, note: '', charged: view.feeCollection === true, ...reason ? { reason } : {} }
+    // The transaction carries the fee but its amount cannot be shown from the client's basis: never "Not charged" (the wallet shows the amount).
+    : view.feeCollection === true ? { value: 'Included in this transaction', note: '', recorded: true, charged: true } : { ...obligation, note: '' };
   const later = sequence ? sequence.steps.filter(step => step.state === 'NEXT').map(step => step.number) : [];
   const excludes = [...unknown.map(text => ({ text, parameters: [] })), ...unclassified ? [{ text: 'Cost lines FloFi cannot classify', parameters: [] }] : [],
     ...later.length ? [{ text: later.length === 1 ? 'Step {0} (simulated after the steps before it)' : 'Steps {0} (simulated after the steps before them)', parameters: [later.join(', ')] }] : []];

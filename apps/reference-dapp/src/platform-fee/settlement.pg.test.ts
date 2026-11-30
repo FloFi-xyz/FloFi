@@ -228,7 +228,8 @@ describe('integrated collection (v3): recorded only from the execution\'s own re
     expect((await ledger(runId))?.state).not.toBe('COLLECTED');
   });
   /** One user-funded run of [swap USDC, transfer 5 USDC] whose single batch carried the fee leg and whose reconciliation proved it. */
-  async function batchRun(state: 'COMPLETED' | 'FAILED', swapAmount: string, fee: string): Promise<string> {
+  async function batchRun(state: 'COMPLETED' | 'FAILED', swapAmount: string, fee: string,
+    variant: { readonly groupReconciled?: boolean; readonly staleHash?: boolean } = {}): Promise<string> {
     const strategy = { version: 2, steps: [{ ...SWAP, amount: swapAmount }, { action: 'transfer', network: 'ethereum', asset: 'USDC', amount: '5', recipient: '0x' + '2'.repeat(40) }] };
     const w = compose(strategy), handoff = 'apr_' + b32(), id = 'wfr_' + b32(), hash = '0x' + randomBytes(32).toString('hex');
     await db.query(`INSERT INTO mcp_handoffs (tenant_id, handoff_id, requester_kind, requester_id, requester_context, client_id, client_name, secret_digest, strategy,
@@ -239,15 +240,18 @@ describe('integrated collection (v3): recorded only from the execution\'s own re
     await db.query(`INSERT INTO workflow_runs (tenant_id, run_id, handoff_id, requester_kind, requester_ref, owner_namespace, owner_account, wallets, strategy,
         workflow_hash, engine_version, step_count, mode, state, completed_at, expires_at, created_at, updated_at)
       VALUES ('default', $1, $2, 'EDITOR_SESSION', 'editor-x', 'eip155', $3, jsonb_build_object('eip155', $3::text), $4, $5, 'fixture', 2, 'USER_FUNDED', $8,
-        CASE WHEN $8 = 'COMPLETED' THEN $6::timestamptz END, $7, $6, $6)`, [id, handoff, OWNER, JSON.stringify(strategy), w.workflowHash, ago(1),
-        new Date(NOW.getTime() + DAY), state]);
+        CASE WHEN $8 = 'COMPLETED' THEN $6::timestamptz END, $7, $6, $6)`, [id, handoff, OWNER, JSON.stringify(strategy),
+        // A deploy changed the canonical bytes since the run started: its stored hash no longer composes from its strategy.
+        variant.staleHash ? '0x' + randomBytes(32).toString('hex') : w.workflowHash, ago(1), new Date(NOW.getTime() + DAY), state]);
     const proof = { policyId: PLATFORM_FEE_POLICY_ID, treasury: TREASURY_EVM.toLowerCase(), legs: [{ token: USDC.address, amount: fee }], transaction: hash, verified: true };
+    // The pass records the proof on each reconciled step self-describing (its chain and each leg's decimals).
+    const stepProof = { ...proof, chain: USDC.chainId, legs: [{ token: USDC.address, amount: fee, decimals: 6 }] };
     for (const index of [0, 1]) await db.query(`INSERT INTO workflow_run_steps (tenant_id, run_id, step_index, state, flow, strategy, workflow_hash, outcome)
       VALUES ('default', $1, $2, 'RECONCILED', null, '{}', $3, $4)`, [id, index, w.workflowHash, { kind: 'USER_FUNDED_GROUP', executionId: `${id}:g0`, flow: null,
       status: 'RECONCILED', transactions: [{ chain: USDC.chainId, hash }], evidence: { environment: 'PUBLIC_MAINNET', outcome: 'RECONCILED', bundleHash: null }, spent: [],
       received: [], observedAt: ago(1).toISOString(),
       // The group's verified fee proof, as the pass records it on each reconciled step (what accrual reads).
-      platformFee: proof }]);
+      platformFee: stepProof }]);
     const legs = [{ token: USDC.address, decimals: 6, amount: fee, deductFrom: 0 }];
     await db.query(`INSERT INTO workflow_run_groups (tenant_id, run_id, group_index, namespace, chain, fee_payer, step_from, step_to, strategy, signing, state)
       VALUES ('default', $1, 0, 'eip155', 'eip155:1', $2, 0, 1, 'EVM_WALLET_BATCH', 'WHEN_DUE', 'PLANNED')`, [id, OWNER]);
@@ -255,7 +259,8 @@ describe('integrated collection (v3): recorded only from the execution\'s own re
       WHERE tenant_id = 'default' AND run_id = $1 AND group_index = 0`, [id, to, JSON.stringify(value)]);
     await step('PREPARED', 'prepared', { kind: 'EVM_WALLET_BATCH', platformFee: { policyId: PLATFORM_FEE_POLICY_ID, treasury: TREASURY_EVM.toLowerCase(), legs } });
     await step('SUBMITTED', 'submission', { hashes: [hash] });
-    await step('RECONCILED', 'outcome', { status: 'RECONCILED', transactions: [hash], platformFee: proof });
+    // The group may never reach RECONCILED (a step that no longer composes sends the run to ATTENTION first): only its steps hold the proof.
+    if (variant.groupReconciled !== false) await step('RECONCILED', 'outcome', { status: 'RECONCILED', transactions: [hash], platformFee: proof });
     expect(await recordFeeAuthorization(db, 'default', { workflowRunId: id }, workflowFeeBasis(w), w.workflowHash)).toBe('RECORDED');
     return id;
   }
@@ -282,6 +287,15 @@ describe('integrated collection (v3): recorded only from the execution\'s own re
     expect((await runRow(id))?.state).toBe('COLLECTION_FAILED');
     const totals = await loadFeeTotals(db, 'default', { from: ago(30), to: new Date(NOW.getTime() + DAY) }, 'MAINNET');
     expect(BigInt(totals.collectedByAsset.find(c => c.address === USDC.address)?.fee ?? '0')).toBeGreaterThanOrEqual(848_000n);
+  });
+  it('item 3: the proof only on the steps (the group never reconciled), under a stored hash that no longer composes, is still recorded as attention', async () => {
+    const id = await batchRun('FAILED', '104', '832000', { groupReconciled: false, staleHash: true });
+    await accruePlatformFees(db, 'default', activation, { apply: true, limit: 200 });
+    expect(await runRow(id)).toMatchObject({ state: 'DUE', reason: 'PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW', lines: [{ fee: '832000' }] });
+    const report = await settleIntegratedFees(db, 'default');
+    expect(report.failed).toBe(0);
+    expect(await runRow(id)).toMatchObject({ state: 'COLLECTION_FAILED', collection: { attention: true, code: 'PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW',
+      transactions: [{ ...USDC, amount: '832000', runId: id }] } });
   });
   it('item 2: rows that cannot settle yet never keep an eligible row from being examined (bounded passes, exactly once)', async () => {
     resetIntegratedSettlementCursors();

@@ -5,6 +5,7 @@ export const portugueseIntegratedFee: Readonly<Record<string, string>> = Object.
   'Total from your wallet': 'Total debitado da sua carteira',
   'Operation amount': 'Valor da operação',
   'Collected': 'Cobrada',
+  'Included in this transaction': 'Incluída nesta transação',
   // Why a feeable Review is not charged (`domain/platform-fee-review.ts` platformFeeNotChargedReason).
   'it is not one transaction': 'não é uma única transação',
   'bridges are not included': 'pontes não estão incluídas',

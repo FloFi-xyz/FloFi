@@ -1075,9 +1075,9 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     // HOTFIX-P1-CHAT-RECOVERY: where the Editor keeps its Canvas (/app), this tab also keeps the signed-in account's conversation per workflow.
     persist: editorPersistencePath(pathname), accountScope: conversationScope,
     // The chat reviews, confirms and follows the workflow its runtime serves (a sequence's current step); it edits the canonical workflow itself.
-    // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a step simulated on its own (an Editor sequence) whose own transaction carries the fee shows THAT
-    // step's fee as charged — never the whole workflow's fee, as if the independent steps were one fee-bearing execution.
-    bridge: { workflow: runtimeWorkflow, feeWorkflow: platformFeeCharged(simulationSource) ? runtimeWorkflow : state.workflow,
+    // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001 (owner decision 5): each step of an Editor sequence is its own execution, so its Review's fee line is
+    // THAT step's fee (charged or not, with its reason) — never the whole workflow's, as if the independent steps were one fee-bearing execution.
+    bridge: { workflow: runtimeWorkflow, feeWorkflow: sequence || platformFeeCharged(simulationSource) ? runtimeWorkflow : state.workflow,
       feeCollection: platformFeeCharged(simulationSource), feeNotCollected: reviewedPlatformFee(simulationSource)?.notCollected ?? null, context, source: simulationSource, authorization, wallet: reviewBinding.wallet, progress: executionProgress,
       invalidWorkflow: lifecycleState.invalidWorkflow, simulate: chatSimulate, controls: lifecycleControls, networkAction, sequence: sequencePresentation,
       // FIX-07: the same invariant as the auto-continue effect — these runtimes' simulations may open a wallet request, so only the owner starts them.

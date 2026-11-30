@@ -290,13 +290,20 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
   const extra = (index: number) => bridge && index === bridge.step && (delivery?.status === 'DELIVERED' || delivery?.status === 'REFUNDED') ? [delivery.transaction] : [];
   const evidence = { environment: 'PUBLIC_UNVERIFIED', outcome: r.status, bundleHash: null };
   const gasPaid = r.gasPaid ? { ...r.gasPaid, group: g.groupIndex } : undefined;
+  // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the group's verified fee proof, self-describing (its chain, and each leg's decimals from the prepared
+  // legs), so the ledger can record what moved even if the run's workflow no longer composes to its stored hash.
+  const preparedLegs = ((g.prepared as { platformFee?: { legs?: readonly { token?: unknown; decimals?: unknown }[] } } | null)?.platformFee?.legs ?? []);
+  const stepProof = r.status === 'RECONCILED' && 'platformFee' in r && r.platformFee ? { ...r.platformFee, chain, legs: r.platformFee.legs.map(l => {
+    const known = preparedLegs.find(p => (typeof p.token === 'string' ? p.token.toLowerCase() : null) === (l.token ? l.token.toLowerCase() : null));
+    return { ...l, ...typeof known?.decimals === 'number' ? { decimals: known.decimals } : {} };
+  }) } : null;
   const outcomeOf = (index: number, status: string): StepOutcome => {
     const f = facts.find(x => x.stepIndex === index);
     return { kind: 'USER_FUNDED_GROUP', executionId: `${run.runId}:g${g.groupIndex}`, flow: null, status, transactions: [...r.transactions.map(hash => ({ chain, hash })), ...extra(index)], evidence,
       spent: f?.spent ?? [], received: f?.received ?? [], observedAt, ...gasPaid ? { gasPaid } : {},
       // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the group's verified fee proof on each of its reconciled steps (what the ledger's accrual reads, with
       // the access every reader of workflow steps already has).
-      ...status === 'RECONCILED' && r.status === 'RECONCILED' && 'platformFee' in r && r.platformFee ? { platformFee: r.platformFee } : {} };
+      ...status === 'RECONCILED' && stepProof ? { platformFee: stepProof } : {} };
   };
   const spentOf = (index: number) => {
     // The artifact the batch was actually sent from (an earlier preparation, when it reconciled against one), else the group's own.

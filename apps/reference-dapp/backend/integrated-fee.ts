@@ -30,7 +30,9 @@ export function lazyIntegratedFeePlanner(env: Env, workflowStep?: ((workflowHash
     catch { return { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_PLANNER_UNAVAILABLE', line: null }; }
     // A module that failed to load is never cached: the next request tries again (and is refused, never charged, meanwhile).
     const plan = modules.integrated.integratedFeePlan(env, workflow as never, { supported: true });
-    if (plan.kind !== 'COLLECT' || !workflowStep) return plan;
+    if (plan.kind !== 'COLLECT') return plan;
+    // Without the open-run step check a coordinator never composes a leg (it cannot tell a direct execution from a workflow step).
+    if (!workflowStep) return { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_NOT_ONE_TRANSACTION', line: plan.line };
     const step = await (async () => workflowStep(modules.strategy.semanticWorkflowHash(workflow as never)))().catch(() => true);
     return step ? { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_NOT_ONE_TRANSACTION', line: plan.line } : plan;
   };

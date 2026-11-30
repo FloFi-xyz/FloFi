@@ -234,10 +234,13 @@ export function createBackend(options: BackendOptions) {
       const related = Object.fromEntries((FLOWS[flow].uses ?? []).map(name => [name, storage(name, tenantId)]));
       // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a step the owner runs through this flow for an open workflow run of this tenant is never charged on
       // its own (its workflow decides); a failed read answers "a step" (never charged).
-      const workflowStep = async (workflowHash: string) => (await options.db.query(`SELECT 1 FROM workflow_run_steps s JOIN workflow_runs w
-          ON w.tenant_id = s.tenant_id AND w.run_id = s.run_id
-        WHERE s.tenant_id = $1 AND s.flow = $2 AND s.workflow_hash = $3 AND s.state IN ('READY', 'AWAITING_OWNER', 'UNCERTAIN') AND w.state IN ('RUNNING', 'ATTENTION')
-        LIMIT 1`, [tenantId, flow, workflowHash])).rowCount !== 0;
+      const workflowStep = (workflowHash: string) => options.db.transaction(async tx => {
+        // Bounded: a slow answer is a refusal (the caller then treats it as a step: never charged).
+        await tx.query("SET LOCAL statement_timeout = '2000'");
+        return (await tx.query(`SELECT 1 FROM workflow_run_steps s JOIN workflow_runs w ON w.tenant_id = s.tenant_id AND w.run_id = s.run_id
+          WHERE s.tenant_id = $1 AND s.flow = $2 AND s.workflow_hash = $3 AND s.state IN ('READY', 'AWAITING_OWNER', 'UNCERTAIN') AND w.state IN ('RUNNING', 'ATTENTION')
+          LIMIT 1`, [tenantId, flow, workflowHash])).rowCount !== 0;
+      });
       value = FLOWS[flow].create(storage(flow, tenantId), { ...depsFor(flow, observer), workflowStep }, related);
       services.set(key, value);
     }
