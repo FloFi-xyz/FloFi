@@ -99,16 +99,22 @@ describe('the Solana lending market picker', () => {
     for (const market of ['jupiter-lend-earn-sol', 'jupiter-lend-earn-usdc', 'jupiter-lend-earn-usdt', 'jupiter-lend-vault-1', 'jupiter-lend-vault-2']) expect(html).toContain(`data-market="${market}"`);
     expect(html).toContain('aria-label="SOL · Earn (not collateral)"');
     expect(html).toContain('aria-label="SOL · Borrow vault SOL/USDC"');
-    expect(html).toMatch(/Supply APR \d+\.\d{2}% \(base rate read on chain, variable\)\./);
-    expect(html).toContain('derived from the APR');
-    expect(html).toContain('Not collateral: a Jupiter Lend Earn deposit cannot back a loan.');
-    expect(html).toMatch(/Read at slot \d+ · 2026-11-29 \d{2}:\d{2} UTC/);
+    // WS02 §8/§9: compact metric rows; the qualifications are hints (hover title + screen-reader text), never body paragraphs.
+    expect(html).toMatch(/<dt><span class="solana-lending-metric-hint" title="Base rate read on chain, variable\.[^"]*">Supply APR<span class="sr-only"> \(Base rate read on chain, variable\.[^)]*\)<\/span><\/span><\/dt><dd>\d+\.\d{2}%<\/dd>/);
+    expect(html).toMatch(/title="Derived from the APR: not a protocol figure, not a promise\.">Est\. APY/);
+    expect(html).toContain('<dt><span class="solana-lending-metric-hint" title="A Jupiter Lend Earn deposit cannot back a loan.">Collateral');
+    expect(html).toContain('<dd>No (Earn deposit)</dd>');
+    // The read time as HH:MM UTC; its slot and exact instant stay on the element, not in the visible text.
+    expect(html).toMatch(/<time dateTime="2026-11-29T[^"]+">Updated at \d{2}:\d{2} UTC<\/time>/);
+    expect(html).toMatch(/data-slot="\d+"/);
+    expect(html).not.toMatch(/slot \d+|Read at|base rate read on chain|derived from the APR|more than 2 minutes/);
+    expect(html).toContain('>Refresh values</button>');
     expect(html).not.toContain('Health factor');
     expect(fixture.aaveReads).toBe(0);
     const vault = picker('jupiter-lend-vault-2', 'borrow');
-    expect(vault).toMatch(/Borrow APR \d+\.\d{2}% \(base rate read on chain, variable\)\./);
-    expect(vault).toContain('Isolated vault: SOL collateral, USDT debt.');
-    expect(vault).toMatch(/Max LTV \d+\.\d{2}% · Liquidation threshold \d+\.\d{2}%/);
+    expect(vault).toMatch(/>Borrow APR<span class="sr-only">[^<]*<\/span><\/span><\/dt><dd>-?\d+\.\d{2}%<\/dd>/);
+    expect(vault).toContain('<dt>Isolated vault</dt><dd>SOL collateral · USDT debt</dd>');
+    expect(vault).toMatch(/<dt>Max LTV<\/dt><dd>\d+\.\d{2}%<\/dd><\/div><div data-metric="liquidation"><dt>Liquidation threshold<\/dt><dd>\d+\.\d{2}%<\/dd>/);
     // The Aave picker still reads its own market (the guard above is real).
     renderToStaticMarkup(createElement(LendingReservePicker, { selected: 'USDC', onSelect: vi.fn(), data: { kind: 'supply', account: null, network: 'Base' } }));
     expect(fixture.aaveReads).toBe(1);
@@ -138,7 +144,8 @@ describe('the Solana lending step settings', () => {
     expect(html).toContain('value="3"');
     expect(html).toContain('Repay the whole debt (the amount above is the most this step may spend)');
     expect(html).toContain('Your position in this market (found and bound at Simulate)');
-    expect(html).toContain('Borrow APR Unavailable');
+    expect(html).toContain('<dt>Borrow APR</dt><dd>Unavailable</dd>');
+    expect(html).not.toContain('Updated at');
     expect(html).not.toContain('Aave');
     expect(html).not.toContain('This step is configured through its workflow review.');
   });
@@ -186,8 +193,8 @@ describe('the Solana lending step settings', () => {
       notes: ['BORROW_FEE_UNSUPPORTED', 'UTILIZATION_BORROW_BLOCKED'] } as unknown as SolanaLendingMarketView;
     const entry = solanaLendingCardCatalog('borrow', 'kamino-lend', { markets: [view], failed: false, loading: false }).entries.find(e => e.marketId === 'kamino-main-usdc')!;
     const shown = renderToStaticMarkup(createElement(SolanaLendingMarketFacts, { entry }));
-    expect(shown).toContain('Borrow APR -0.40% (base rate read on chain, variable).');
-    expect(shown).not.toContain('Borrow APR Unavailable');
+    expect(shown).toMatch(/>Borrow APR<span class="sr-only"> \(Base rate read on chain, variable\.\)<\/span><\/span><\/dt><dd>-0\.40%<\/dd>/);
+    expect(shown).not.toMatch(/data-metric="apr"><dt>[^]*?<\/dt><dd>Unavailable/);
     expect(shown).toContain('the reserve charges a borrow fee that FloFi does not include in its Review.');
     expect(shown).toContain('its utilization is at the protocol’s borrowing limit.');
     expect(shown).not.toMatch(/health factor|\bsafe\b|guarantee/i);
@@ -195,29 +202,36 @@ describe('the Solana lending step settings', () => {
     const supply = solanaLendingCardCatalog('supply', 'kamino-lend', { markets: [{ ...view, operations: ['supply', 'borrow', 'repay', 'withdraw'] } as SolanaLendingMarketView],
       failed: false, loading: false }).entries.find(e => e.marketId === 'kamino-main-usdc')!;
     const facts = renderToStaticMarkup(createElement(SolanaLendingMarketFacts, { entry: supply }));
-    expect(facts).toContain('Max LTV 80.00% · Liquidation LTV 85.00%');
+    expect(facts).toContain('<dt>Max LTV</dt><dd>80.00%</dd></div><div data-metric="liquidation"><dt>Liquidation LTV</dt><dd>85.00%</dd>');
     expect(facts).not.toContain('Liquidation threshold');
   });
-  it('an unread market never claims its rate was read on chain; the facts are localized in Portuguese; a read older than 2 minutes is labelled stale', async () => {
+  it('an unread market never claims its rate was read on chain nor a read time; the facts are localized in Portuguese; a read older than 2 minutes is labelled outdated', async () => {
     const { SolanaLendingMarketFacts } = await import('./lending-reserve-status');
     const { solanaLendingCardCatalog } = await import('../domain/lending-card-catalog');
     const { LocaleProvider } = await import('../i18n/locale');
     const unread = solanaLendingCardCatalog('supply', 'jupiter-lend', { markets: null, failed: true, loading: false }).entries.find(e => e.marketId === 'jupiter-lend-earn-usdc')!;
     const off = renderToStaticMarkup(createElement(SolanaLendingMarketFacts, { entry: unread }));
-    expect(off).toContain('Supply APR Unavailable'); expect(off).not.toContain('base rate read on chain');
+    expect(off).toContain('<dt>Supply APR</dt><dd>Unavailable</dd>'); expect(off).not.toContain('Base rate read on chain');
+    expect(off).not.toContain('Updated at'); expect(off).not.toContain('<time');
     const live = solanaLendingCardCatalog('supply', 'jupiter-lend', { markets, failed: false, loading: false }).entries.find(e => e.marketId === 'jupiter-lend-earn-usdc')!;
     vi.useFakeTimers(); vi.setSystemTime(Date.parse(live.observedAt!) + 60_000);
     try {
       const fresh = renderToStaticMarkup(createElement(SolanaLendingMarketFacts, { entry: live, onRefresh: vi.fn() }));
-      expect(fresh).not.toContain('data-stale'); expect(fresh).not.toContain('more than 2 minutes old');
-      const pt = renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: 'PT', children: createElement(SolanaLendingMarketFacts, { entry: live }) }));
-      expect(pt).toMatch(/APR de depósito \d+,\d{2}% \(taxa base lida na rede, variável\)\./);
+      expect(fresh).not.toContain('data-stale'); expect(fresh).not.toContain('Outdated values');
+      expect(fresh).toContain('>Refresh values</button>');
+      const pt = renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: 'PT', children: createElement(SolanaLendingMarketFacts, { entry: live, onRefresh: vi.fn() }) }));
+      expect(pt).toMatch(/title="Taxa base lida na rede, variável\.[^"]*">APR de depósito<span class="sr-only">[^<]*<\/span><\/span><\/dt><dd>\d+,\d{2}%<\/dd>/);
+      expect(pt).toMatch(/>Atualizado às \d{2}:\d{2} UTC<\/time>/);
+      expect(pt).toContain('>Atualizar valores</button>');
       expect(pt).not.toMatch(/\d\.\d{2}%/);
       vi.setSystemTime(Date.parse(live.observedAt!) + 121_000);
       const stale = renderToStaticMarkup(createElement(SolanaLendingMarketFacts, { entry: live, onRefresh: vi.fn() }));
       expect(stale).toContain('data-stale="true"');
-      expect(stale).toContain('This market read is more than 2 minutes old: rates and liquidity may have changed. Simulate reads the market again on chain.');
-      expect(stale).toContain('>Refresh</button>');
+      expect(stale).toContain('data-market-stale="true">Outdated values</span>');
+      expect(stale).toMatch(/>Updated at \d{2}:\d{2} UTC<\/time>/);
+      expect(stale).toContain('>Refresh values</button>');
+      const stalePt = renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: 'PT', children: createElement(SolanaLendingMarketFacts, { entry: live }) }));
+      expect(stalePt).toContain('>Valores desatualizados</span>');
     } finally { vi.useRealTimers(); }
   });
 });

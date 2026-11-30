@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001 (WS01): records the platform fee a single-flow execution collected INSIDE its own transaction.
+ *
+ * Nothing here submits, signs or moves anything: the fee already moved, atomically with the operation, in the owner's one reviewed transaction.
+ * This pass only turns that verified fact into ledger revenue. For each DUE single-flow row (only an execution whose Review carried the leg is DUE,
+ * `ledger.ts`), it reads the execution's durable record and requires, all at once:
+ *   - the run RECONCILED and its last reconciled observation proves the leg (`collectedFeeOf`: the reviewed treasury and amount, verified balances);
+ *   - an authorized basis (0038) recorded when the Review was bound, FEEABLE, whose one line is the collected amount in the same asset;
+ *   - the ledger's final line equals it too (`settledFee(authorized, final)`: never more than authorized, never more than the final basis).
+ * Then DUE → COLLECTION_PENDING → COLLECTED by compare-and-set in ONE database transaction (the 0037 trigger checks each edge), with the execution's
+ * own transaction as the collection evidence. Anything that does not match exactly is never reported collected: an amount that moved but does
+ * not match is COLLECTION_FAILED with `attention` (and the moved amount in `transactions`, so revenue still reflects verified facts only). A record
+ * that is not reconciled yet stays DUE for a later pass. Idempotent and safe to run concurrently.
+ */
+import type { Database } from '@defi-workflow-engine/cloud-runtime';
+import { readRunRecord } from '../admin/analytics/indexer.ts';
+import { feeAuthorizationsActive, loadFeeAuthorization } from './authorization';
+import { collectedFeeOf } from './integrated-leg.ts';
+import { settledFee, type FeeLine } from './principal';
+import type { Collection } from './settlement';
+
+export type IntegratedSettlementReport = { readonly examined: number; readonly collected: number; readonly attention: number; readonly pending: number };
+type Row = { run_id: string; version: string; lines: FeeLine[]; namespace: string | null; log_name: string | null };
+
+export async function settleIntegratedFees(db: Database, tenantId: string, limit = 100): Promise<IntegratedSettlementReport> {
+  if (!await feeAuthorizationsActive(db)) return { examined: 0, collected: 0, attention: 0, pending: 0 };
+  // The effective record of each DUE single flow: the root run, or the reconciled recovery run that carries its execution.
+  const { rows } = await db.query<Row>(`SELECT l.run_id, l.version::text AS version, l.lines,
+      e.namespace, e.log_name FROM platform_fee_ledger l
+      LEFT JOIN LATERAL (WITH RECURSIVE chain AS (SELECT run_id FROM execution_runs WHERE tenant_id = l.tenant_id AND run_id = l.run_id
+          UNION ALL SELECT x.run_id FROM execution_runs x JOIN chain c ON x.tenant_id = l.tenant_id AND x.recovery_of = c.run_id)
+        SELECT r.namespace, r.log_name FROM chain c JOIN execution_runs r ON r.tenant_id = l.tenant_id AND r.run_id = c.run_id
+        WHERE r.status IN ('RECONCILED', 'COMPLETED') AND r.has_evidence ORDER BY r.created_at DESC LIMIT 1) e ON true
+    WHERE l.tenant_id = $1 AND l.state = 'DUE' AND l.run_id IS NOT NULL ORDER BY l.updated_at LIMIT $2`, [tenantId, limit]);
+  let collected = 0, attention = 0, pending = 0;
+  for (const row of rows) {
+    if (!row.namespace || !row.log_name) { pending++; continue; }
+    let record: unknown;
+    try { record = await readRunRecord(db, tenantId, row.namespace, row.log_name); } catch { pending++; continue; }
+    const proof = collectedFeeOf(record);
+    if (!proof) { pending++; continue; }
+    const authorized = await loadFeeAuthorization(db, tenantId, { runId: row.run_id });
+    const due = authorized ? settledFee({ status: authorized.status, lines: authorized.lines }, { status: 'FEEABLE', lines: row.lines }) : [];
+    const line = row.lines[0]!;
+    const exact = due.length === 1 && row.lines.length === 1 && due[0]!.fee === proof.amount && authorized!.lines.length === 1 && authorized!.lines[0]!.fee === proof.amount;
+    const transaction = { chainId: line.chainId, address: line.address, decimals: line.decimals, amount: proof.amount, hash: proof.transaction, runId: row.run_id };
+    const opened: Collection = { v: 1, attempt: 1, startedAt: new Date().toISOString(), transfers: [], transactions: [], code: null };
+    const closed: Collection = { ...opened, transactions: [transaction], code: exact ? null : 'PLATFORM_FEE_COLLECTED_AMOUNT_MISMATCH', ...exact ? {} : { attention: true as const } };
+    const moved = await db.transaction(async tx => {
+      const first = await tx.query(`UPDATE platform_fee_ledger SET state = 'COLLECTION_PENDING', collection = $3::jsonb, version = version + 1
+        WHERE tenant_id = $1 AND run_id = $2 AND state = 'DUE' AND version = $4::bigint`, [tenantId, row.run_id, JSON.stringify(opened), row.version]);
+      if (first.rowCount !== 1) return false;
+      const second = await tx.query(`UPDATE platform_fee_ledger SET state = $3, collection = $4::jsonb, version = version + 1
+        WHERE tenant_id = $1 AND run_id = $2 AND state = 'COLLECTION_PENDING' AND version = $5::bigint + 1`,
+        [tenantId, row.run_id, exact ? 'COLLECTED' : 'COLLECTION_FAILED', JSON.stringify(closed), row.version]);
+      if (second.rowCount !== 1) throw new Error('PLATFORM_FEE_INTEGRATED_SETTLEMENT_RACE');
+      return true;
+    }).catch((error: unknown) => { if (error instanceof Error && error.message === 'PLATFORM_FEE_INTEGRATED_SETTLEMENT_RACE') return false; throw error; });
+    if (!moved) continue;
+    if (exact) collected++; else attention++;
+  }
+  return { examined: rows.length, collected, attention, pending };
+}

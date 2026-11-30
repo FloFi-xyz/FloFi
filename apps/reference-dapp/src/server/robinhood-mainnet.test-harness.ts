@@ -222,6 +222,18 @@ export function createRobinhoodMockChain(catalog: AssetCatalog, options: { reado
   const mempool: MockTx[] = [];
   const innerData = (tx: MockTx) => tx.data.startsWith('0x5ae401dc') ? '0x' + tx.data.slice(10 + 5 * 64, 10 + 5 * 64 + Number(BigInt('0x' + tx.data.slice(10 + 4 * 64, 10 + 5 * 64))) * 2) : tx.data;
   const hashOf = (from: string, nonce: number, data: string) => '0x' + createHash('sha256').update(`rh-tx-${from}-${nonce}-${data}`).digest('hex');
+  /** A SwapRouter02 `multicall(uint256 deadline, bytes[] data)` of at least three calls (the platform fee shapes), or null. */
+  const multicallCalls = (data: string): { deadline: bigint; calls: string[] } | null => {
+    const body = data.slice(10), at = (byte: number) => BigInt('0x' + body.slice(byte * 2, byte * 2 + 64));
+    if (at(32) !== 64n) return null;
+    const count = Number(at(64));
+    if (count < 3 || count > 8) return null;
+    const calls = Array.from({ length: count }, (_, index) => {
+      const start = 96 + Number(at(96 + 32 * index)), length = Number(at(start));
+      return '0x' + body.slice((start + 32) * 2, (start + 32 + length) * 2);
+    });
+    return { deadline: at(0), calls };
+  };
   /** Plays the owner's wallet: executes one owner transaction against the mock state in a new block and returns its hash. */
   function apply(tx: MockTx, options: MockApply = {}): string { snapshot(); state.head += 1; return include(tx, undefined, options.extraLogs); }
   /**
@@ -296,7 +308,53 @@ export function createRobinhoodMockChain(catalog: AssetCatalog, options: { reado
     let native: ReturnType<typeof decodeNativeSwap> | null = null;
     if (to === UNI.router && tx.data.startsWith('0x5ae401dc')) { try { native = decodeNativeSwap(fromHex(tx.data), UNI.weth); } catch { native = null; } }
     if (native?.native === 'INPUT' && value === 0n) native = null; // a WETH ERC-20 swap: the router pulls WETH, it wraps nothing
-    if (to === UNI.weth && selector === '0xd0e30db0') {
+    // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: SwapRouter02's multicall carrying the FloFi platform fee leg (three or four calls), executed call by
+    // call with the router's own semantics: exactInputSingle (paid from the router's native balance when it holds the WETH input, else pulled from
+    // the owner), pull, sweepToken (the router's whole balance), wrapETH and unwrapWETH9 (the router's whole WETH, in native ETH, to the recipient).
+    const feeCalls = to === UNI.router && tx.data.startsWith('0x5ae401dc') && !native ? multicallCalls(tx.data) : null;
+    if (feeCalls) {
+      if (feeCalls.deadline <= BigInt(Math.floor(options.now() / 1000))) throw new Error('execution reverted: deadline');
+      if (value > 0n) { debit(from, value); credit(UNI.router, value); }
+      const routerAddress = (value: string) => value === '0x0000000000000000000000000000000000000002' ? UNI.router : value;
+      const pullFrom = (token: string, amount: bigint) => {
+        const allowance = state.allowances.get(allowanceKey(token, from, UNI.router)) ?? 0n;
+        if (allowance < amount) throw new Error('execution reverted: STF');
+        state.allowances.set(allowanceKey(token, from, UNI.router), allowance - amount);
+        if (state.transferFromApproval.has(token.toLowerCase())) logs.push({ address: token, topics: [APPROVAL_TOPIC, addressWord(from), addressWord(UNI.router)], data: word(allowance - amount) });
+      };
+      for (const call of feeCalls.calls) {
+        const sel = call.slice(0, 10);
+        if (sel === '0x04e45aaf') {
+          const tokenIn = readAddress(call, 0), tokenOut = readAddress(call, 1), fee = Number(readWord(call, 2)), recipient = routerAddress(readAddress(call, 3));
+          const amountIn = readWord(call, 4), minimum = readWord(call, 5), out = quote(tokenIn, tokenOut, amountIn, fee);
+          if (out < minimum) throw new Error('execution reverted: Too little received');
+          const pool = uniswapV3PoolAddress(UNI.factory, UNI.poolInitCodeHash, tokenIn, tokenOut, fee);
+          if (tokenIn === UNI.weth && (state.native.get(UNI.router) ?? 0n) >= amountIn) {
+            debit(UNI.router, amountIn); state.balances.set(key(UNI.weth, UNI.router), (state.balances.get(key(UNI.weth, UNI.router)) ?? 0n) + amountIn); wrapLog(UNI.router, amountIn);
+            move(UNI.weth, UNI.router, pool, amountIn);
+          } else { pullFrom(tokenIn, amountIn); move(tokenIn, from, pool, amountIn); }
+          state.balances.set(key(tokenOut, pool), (state.balances.get(key(tokenOut, pool)) ?? 0n) + out);
+          move(tokenOut, pool, recipient, out);
+          const [delta0, delta1] = tokenIn.toLowerCase() < tokenOut.toLowerCase() ? [amountIn, -out] : [-out, amountIn];
+          logs.push({ address: pool, topics: [SWAP_TOPIC, addressWord(UNI.router), addressWord(recipient)],
+            data: word(delta0) + word(delta1).slice(2) + word(79228162514264337593543950336n).slice(2) + word(state.pools.get(pool)!.liquidity).slice(2) + word(0n).slice(2) });
+        } else if (sel === '0xf2d5d56b') {
+          const token = readAddress(call, 0), amount = readWord(call, 1);
+          pullFrom(token, amount); move(token, from, UNI.router, amount);
+        } else if (sel === '0xdf2ab5bb') {
+          const token = readAddress(call, 0), minimum = readWord(call, 1), recipient = readAddress(call, 2), held = state.balances.get(key(token, UNI.router)) ?? 0n;
+          if (held < minimum) throw new Error('execution reverted: Insufficient token');
+          if (held > 0n) move(token, UNI.router, recipient, held);
+        } else if (sel === '0x1c58db4f') {
+          const amount = readWord(call, 0);
+          debit(UNI.router, amount); state.balances.set(key(UNI.weth, UNI.router), (state.balances.get(key(UNI.weth, UNI.router)) ?? 0n) + amount); wrapLog(UNI.router, amount);
+        } else if (sel === '0x49404b7c') {
+          const minimum = readWord(call, 0), recipient = readAddress(call, 1), held = state.balances.get(key(UNI.weth, UNI.router)) ?? 0n;
+          if (held < minimum) throw new Error('execution reverted: Insufficient WETH9');
+          state.balances.set(key(UNI.weth, UNI.router), 0n); if (held > 0n) { unwrapLog(UNI.router, held); credit(recipient, held); }
+        } else throw new Error('UNSUPPORTED_MOCK_TRANSACTION');
+      }
+    } else if (to === UNI.weth && selector === '0xd0e30db0') {
       debit(from, value); state.balances.set(key(UNI.weth, from), (state.balances.get(key(UNI.weth, from)) ?? 0n) + value); wrapLog(from, value);
     } else if (to === UNI.weth && selector === '0x2e1a7d4d') {
       const amount = readWord(data, 0), before = state.balances.get(key(UNI.weth, from)) ?? 0n;

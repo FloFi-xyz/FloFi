@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { solanaRpcU64, ORCA_WHIRLPOOLS_DEVNET, assertKoraRelayedAttempt, assertRecordedSolanaWalletGuard, decompileMessageV0, fromBase64, koraCreatedAccounts, parseMessageV0,
   parseOrcaTradedEvents, parseTransaction, requireSolanaSwapRuntime, solanaSwapArtifactHash, solanaSwapHash, verifySolanaCluster, base58Encode, type KoraGasTerms, type OrcaTradedEvent,
-  type SolanaSwapReview, type SolanaRpc, type SolanaWalletGuard } from '@defi-workflow-engine/reference-compiler';
+  type SolanaSwapReview, type SolanaRpc, type SolanaWalletGuard, type SolanaPlatformFeeCollection, type SolanaPlatformFeeLeg } from '@defi-workflow-engine/reference-compiler';
 import { hashJournalBytes, type EvidenceBundle, type ExecutionJournal } from '@defi-workflow-engine/workflow-contracts';
 
 /**
@@ -45,7 +45,9 @@ export type JupiterObservation = { verdict: 'RECONCILED' | 'DIVERGENT' | 'INCONC
   /** The wallet guard re-verified against the Review for this exact signed transaction (only when the wallet appended one). */
   walletGuard?: SolanaWalletGuard;
   /** ADR-0010: the network fee was fronted by Kora and repaid by the owner in a token (only for a Kora Review, once balances were verified). */
-  tokenFee?: KoraFeeObservation };
+  tokenFee?: KoraFeeObservation;
+  /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the reviewed in-transaction platform fee, proven by the finalized balances (RECONCILED only). */
+  platformFee?: SolanaPlatformFeeCollection };
 export type SolanaSwapObservation = JupiterObservation;
 const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 const fail = (code: string): never => { throw new Error(code); };
@@ -171,6 +173,28 @@ export async function reconcileSolanaSwapAttempt(review: SolanaSwapReview, attem
     if (inputSpent !== BigInt(review.amount)) fail(`${X}_INPUT_DELTA_MISMATCH`);
     if (outputReceived <= 0n) fail(`${X}_DIRECTION_MISMATCH`);
     if (outputReceived < BigInt(review.quote.otherAmountThreshold)) fail(`${X}_MINIMUM_OUTPUT_VIOLATED`);
+    // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the gross input debit above includes the fee leg; the treasury (its wallet, or its existing token
+    // account of the input mint) received exactly the reviewed fee from this transaction, and the swap itself spent exactly the rest.
+    const leg = (review as { platformFee?: SolanaPlatformFeeLeg }).platformFee ?? null;
+    if (leg) {
+      const legAmount = BigInt(leg.amount);
+      if (BigInt(review.quote.inAmount) + legAmount !== BigInt(review.amount) || (leg.asset.mint ?? 'So11111111111111111111111111111111111111112') !== review.input.mint)
+        fail(`${X}_PLATFORM_FEE_MISMATCH`);
+      let credited: bigint;
+      if (leg.asset.program === 'native') {
+        const index = at(leg.treasury);
+        credited = index < 0 ? -1n : post[index]! - pre[index]!;
+      } else {
+        const index = leg.treasuryAccount ? at(leg.treasuryAccount) : -1;
+        const balance = (list: TokenBalance[]) => { const entry = list.find(b => b.index === index);
+          if (!entry || entry.mint !== review.input.mint || entry.owner !== leg.treasury || entry.decimals !== review.input.decimals) return fail(`${X}_PLATFORM_FEE_MISMATCH`);
+          return entry.amount; };
+        credited = index < 0 || pre[index] === 0n ? -1n : balance(postTokens) - balance(preTokens);
+      }
+      if (credited !== legAmount) fail(`${X}_PLATFORM_FEE_MISMATCH`);
+      base.platformFee = { policyId: leg.policyId, treasury: leg.treasury, treasuryAccount: leg.treasuryAccount, amount: leg.amount, asset: leg.asset,
+        signature: attempt.signature!, slot: base.slot!, verified: true };
+    }
     if (review.format === 'gryloo.orca-devnet-review.v1') {
       // Program evidence: exactly one Traded event from the verified pool, for the reviewed direction, exact input and measured output.
       const logs = Array.isArray(meta.logMessages) ? (meta.logMessages as unknown[]).filter((l): l is string => typeof l === 'string') : fail('SOLANA_RPC_INVALID');

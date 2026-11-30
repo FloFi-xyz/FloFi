@@ -34,7 +34,7 @@ function base58Length(text: string): number {
   return bytes + (text.match(/^1*/)?.[0].length ?? 0);
 }
 
-export function platformFeeActivation(env: Env): FeeActivation {
+export function platformFeeActivation(env: Env, now = Date.now()): FeeActivation {
   const raw = env.FLOFI_PLATFORM_FEE_ACCOUNTING_FROM?.trim();
   const parsed = raw && ISO.test(raw) ? new Date(raw) : null;
   const from = parsed && realInstant(raw!, parsed) ? parsed : null;
@@ -42,7 +42,7 @@ export function platformFeeActivation(env: Env): FeeActivation {
   const start = from && Number.isFinite(from.getTime()) ? new Date(Math.max(from.getTime(), PLATFORM_FEE_POLICY_EFFECTIVE_FROM.getTime())) : null;
   const accounting = !raw ? { active: false, from: null, code: 'PLATFORM_FEE_ACCOUNTING_NOT_ACTIVATED' }
     : start ? { active: true, from: start, code: null } : { active: false, from: null, code: 'PLATFORM_FEE_ACCOUNTING_FROM_INVALID' };
-  const blocker = accounting.active ? collectionBlocker(env) : 'PLATFORM_FEE_ACCOUNTING_NOT_ACTIVATED';
+  const blocker = accounting.active ? collectionBlocker(env, now) : 'PLATFORM_FEE_ACCOUNTING_NOT_ACTIVATED';
   return { accounting, collection: { active: blocker === null, code: blocker } };
 }
 

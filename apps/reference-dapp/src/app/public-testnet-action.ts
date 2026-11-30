@@ -7,6 +7,7 @@ import { createPublicTestnetService, publicRecordingEnabled,
   type PublicTestnetService, type PublicRun, type PublicBegin, type PublicGaslessBegin } from '../server/public-testnet-service';
 import { baseSepoliaSwapRpc, ethereumSepoliaSwapRpc } from '../server/public-testnet-rpc';
 import { cloudFlow, cloudFlowMode, withFlightFlowAccess } from './cloud-flow';
+import { integratedFeePlanner } from '../platform-fee/integrated';
 import { CATALOG_NETWORK_IDENTITIES } from '../domain/network-registry';
 import { CATALOG_NETWORKS, catalogNetworkOfChain, catalogNetworkOfRun, catalogNetworkOfWorkflow, localCatalogNetworkMode, type CatalogNetworkId,
   type CatalogNetworkRuntime } from '../server/catalog-networks';
@@ -36,7 +37,9 @@ function catalogService(network: CatalogNetworkRuntime): PublicTestnetService {
   if (!service) {
     service = createPublicTestnetService({ rpc: async () => { throw new Error('PUBLIC_NETWORK_UNAVAILABLE'); },
       rpcs: { [network.chain]: network.rpc(mode, process.env) }, journalDir: join(dir, 'swap'), idPrefix: network.prefixes.swap,
-      catalog: network.swapRuntime(mode, process.env, network.catalogFor(mode)) });
+      catalog: network.swapRuntime(mode, process.env, network.catalogFor(mode)),
+      // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the platform fee inside the swap (the trusted server configuration).
+      feePlan: integratedFeePlanner(process.env) });
     catalogServices.set(network.id, service);
   }
   return service;

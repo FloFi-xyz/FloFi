@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { composeWorkflow, semanticWorkflowHash, type WorkflowComposition } from '../engine/strategy-engine';
 import { collectionBlocker, platformFeeActivation } from './activation';
 import { feeBasisDigest } from './authorization';
-import { PLATFORM_FEE_BPS, PLATFORM_FEE_POLICY_ID } from './policy';
+import { PLATFORM_FEE_BPS, PLATFORM_FEE_POLICY_EFFECTIVE_FROM, PLATFORM_FEE_POLICY_ID } from './policy';
 import { workflowFeeBasis } from './principal';
 import { planSettlement, settlementAsset, settlementWorkflow, transferOutcome, SETTLEMENT_WORKFLOW_PREFIX, type Collection } from './settlement';
 import { nodeFeeAction, singleFlowEnvironment, singleFlowFeeBasis, singleFlowOutcome } from './single-flow';
@@ -66,13 +66,16 @@ describe('single-flow fee basis (§3.2)', () => {
 
 describe('collection activation (§3.7)', () => {
   it('is active only with accounting, the switch, two valid treasuries and the approved policy reference', () => {
-    expect(collectionBlocker(ENV)).toBeNull();
-    expect(platformFeeActivation(ENV).collection).toEqual({ active: true, code: null });
+    // An explicit instant after the current policy took effect (BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: v3 from 2026-11-30): never the wall clock.
+    const after = PLATFORM_FEE_POLICY_EFFECTIVE_FROM.getTime() + 60_000;
+    expect(collectionBlocker(ENV, after)).toBeNull();
+    expect(platformFeeActivation(ENV, after).collection).toEqual({ active: true, code: null });
+    expect(collectionBlocker(ENV, PLATFORM_FEE_POLICY_EFFECTIVE_FROM.getTime() - 1)).toBe('PLATFORM_FEE_ACCOUNTING_NOT_STARTED');
     expect(collectionBlocker({ ...ENV, FLOFI_PLATFORM_FEE_ACCOUNTING_FROM: undefined })).toBe('PLATFORM_FEE_ACCOUNTING_NOT_ACTIVATED');
-    expect(collectionBlocker({ ...ENV, FLOFI_PLATFORM_FEE_COLLECTION: 'off' })).toBe('PLATFORM_FEE_COLLECTION_DISABLED');
-    expect(collectionBlocker({ ...ENV, FLOFI_PLATFORM_FEE_TREASURY_EVM: TREASURY.evm.toLowerCase() })).toBe('PLATFORM_FEE_TREASURY_INVALID');
-    expect(collectionBlocker({ ...ENV, FLOFI_PLATFORM_FEE_TREASURY_SOLANA: '11111111111111111111111111111111' })).toBe('PLATFORM_FEE_TREASURY_INVALID');
-    expect(collectionBlocker({ ...ENV, FLOFI_PLATFORM_FEE_POLICY_APPROVAL: '' })).toBe('PLATFORM_FEE_POLICY_NOT_APPROVED');
+    expect(collectionBlocker({ ...ENV, FLOFI_PLATFORM_FEE_COLLECTION: 'off' }, after)).toBe('PLATFORM_FEE_COLLECTION_DISABLED');
+    expect(collectionBlocker({ ...ENV, FLOFI_PLATFORM_FEE_TREASURY_EVM: TREASURY.evm.toLowerCase() }, after)).toBe('PLATFORM_FEE_TREASURY_INVALID');
+    expect(collectionBlocker({ ...ENV, FLOFI_PLATFORM_FEE_TREASURY_SOLANA: '11111111111111111111111111111111' }, after)).toBe('PLATFORM_FEE_TREASURY_INVALID');
+    expect(collectionBlocker({ ...ENV, FLOFI_PLATFORM_FEE_POLICY_APPROVAL: '' }, after)).toBe('PLATFORM_FEE_POLICY_NOT_APPROVED');
   });
   it('the disclosed basis digest is stable and changes with any line', () => {
     const basis = workflowFeeBasis(compose(SWAP_ETH));

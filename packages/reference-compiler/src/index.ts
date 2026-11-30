@@ -3,6 +3,8 @@ export { ANVIL_PIN, FORK_CHAIN_ID, FORK_CHAIN_ID_HEX, FORK_CHAIN_REF, FORK_UPSTR
 export { rlpEncode, rlpDecode, rlpInteger, parseRlpInteger } from './rlp.js';
 export { UNWRAP_WETH9_SELECTOR, ROUTER_ADDRESS_THIS, WETH_DEPOSIT_SELECTOR, WETH_WITHDRAW_SELECTOR, encodeNativeSwap, decodeNativeSwap, encodeWethDeposit, encodeWethWithdraw } from './abi.js';
 export type { NativeSwapArguments } from './abi.js';
+export { PULL_SELECTOR, SWEEP_TOKEN_SELECTOR, WRAP_ETH_SELECTOR, encodeSwapWithPlatformFee } from './abi.js';
+export type { PlatformFeeSwapArguments } from './abi.js';
 export { SWAP_ROUTER_02, APPROVE_SELECTOR, MULTICALL_SELECTOR, EXACT_INPUT_SINGLE_SELECTOR, encodeApprove, decodeApprove, encodeSwap, decodeSwap } from './abi.js';
 export { encodeUnsignedPayload, decodeUnsignedPayload, payloadIdentity, verifyModeAPair, buildModeAPair, toHex, fromHex } from './payload.js';
 export type { UnsignedPayload, PairContext } from './payload.js';
@@ -75,6 +77,7 @@ export * from './erc4626-deposit.js';
 // BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001: owner account classification (standard, EIP-7702 delegated, contract).
 export * from './account-code.js';
 export * from './solana-transfer.js';
+export * from './solana-platform-fee.js';
 export * from './solana-lending.js';
 export * from './kamino-lend.js';
 export * from './jupiter-lend.js';

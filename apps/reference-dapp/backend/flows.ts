@@ -10,6 +10,7 @@
  *    backend path can sign or submit. PREPARED attempts are never observed by workers, because observing a
  *    PREPARED attempt cancels it and the owner's browser may be between `begin` and `handoff`.
  */
+import { lazyIntegratedFeePlanner } from './integrated-fee.ts';
 import { financialRunStatus } from '../src/domain/financial-run-status.ts';
 import { hashJournalBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import type { EthereumRouterNetwork } from '@defi-workflow-engine/action-registry';
@@ -430,7 +431,9 @@ function catalogSwapFlow(network: CatalogNetworkRuntime): FlowDefinition {
   create(storage, { rpc, mode, env, catalog }) {
     const unavailable = async (): Promise<AssetCatalog> => { throw new Error(network.catalogUnavailableCode); };
     const s = createDurablePublicTestnetService({ storage, rpc: networkNotEnabled('PUBLIC_NETWORK_UNAVAILABLE'), rpcs: { [network.chain]: rpc }, idPrefix: prefix,
-      catalog: network.swapRuntime(mode, env, catalog ?? unavailable) });
+      catalog: network.swapRuntime(mode, env, catalog ?? unavailable),
+      // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the platform fee inside the swap (the trusted server configuration).
+      feePlan: lazyIntegratedFeePlanner(env) });
     const table: Record<string, (args: Args) => Promise<unknown>> = {
       prepare: ([w, a]) => s.prepare(w as SemanticWorkflow, a as string | undefined), refresh: ([i]) => s.refresh(i as string), review: ([i, h]) => s.review(i as string, h as string),
       begin: ([i, a]) => s.begin(i as string, a as string),
@@ -554,7 +557,9 @@ const jupiterSwap: FlowDefinition = {
     // Real-funds execution stays a separate explicit owner opt-in; Simulate and Review remain read-only without it.
     // ADR-0010 §4: Pimlico's Kora fee payer when FLOFI_KORA_TOKEN_GAS is enabled (the harness only with its loopback double); native stays the default.
     const s = createJupiterService({ storage, rpc, http, provenance: mode === 'harness' ? 'MOCKED' : 'PUBLIC_MAINNET',
-      executionEnabled: mode === 'harness' || env.GRYLOO_JUPITER_OWNER_EXECUTION === 'MAINNET_OWNER_APPROVED', kora: koraGasForFlow(env, mode === 'harness') });
+      executionEnabled: mode === 'harness' || env.GRYLOO_JUPITER_OWNER_EXECUTION === 'MAINNET_OWNER_APPROVED', kora: koraGasForFlow(env, mode === 'harness'),
+      // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the platform fee deducted inside the swap (the trusted server configuration).
+      feePlan: lazyIntegratedFeePlanner(env) });
     const table = solanaSwapTable(s);
     return { call: (method, args) => table[method]!(args), load: runId => s.load(runId), observe: runId => s.observe(runId) };
   },
@@ -576,7 +581,9 @@ const solanaTransferFlow = (name: 'solana-transfer' | 'solana-devnet-transfer', 
       // ADR-0010 §4: Kora only on mainnet-beta (Devnet stays native); the harness only with its loopback double.
       const s = createSolanaTransferService({ storage, rpc, profile, provenance: mode === 'harness' ? 'MOCKED' : profile.provenance,
         executionEnabled: profile.realFunds ? mode === 'harness' || env.GRYLOO_SOLANA_TRANSFER_OWNER_EXECUTION === 'MAINNET_OWNER_APPROVED'
-          : env.GRYLOO_SOLANA_DEVNET_EXECUTION !== 'DISABLED', kora: profile.realFunds ? koraGasForFlow(env, mode === 'harness') : null });
+          : env.GRYLOO_SOLANA_DEVNET_EXECUTION !== 'DISABLED', kora: profile.realFunds ? koraGasForFlow(env, mode === 'harness') : null,
+        // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the platform fee inside the transfer (mainnet-beta only; the trusted server configuration).
+        feePlan: profile.realFunds ? lazyIntegratedFeePlanner(env) : null });
       const table: Record<string, (args: Args) => Promise<unknown>> = {
         info: async () => ({ executionEnabled: s.executionEnabled }),
         simulate: ([w, o]) => s.simulate(w, o as string),

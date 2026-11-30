@@ -14,19 +14,26 @@ import { reconcileSolanaSwapAttempt, buildSolanaSwapEvidence, classifySolanaSwap
 import { isUniversalQuoteSubject, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { solanaTransactionClaim } from './solana-transaction-claim.ts';
 import { assertKoraStillSelected, withKoraFallback, type KoraGas, type KoraRelayOutcome } from '../gas-abstraction/kora/runtime.ts';
+import { SolanaPlatformFeeRefusal, type SolanaPlatformFeeRequest } from '@defi-workflow-engine/reference-compiler';
+import { legStillAuthorized, reviewedFeeLeg, type IntegratedFeePlan } from '../platform-fee/integrated-leg.ts';
 
 /** `change`: what the wallet altered in a refused transaction (public keys, counts and hashes only; never its bytes or signatures). */
 export type JupiterWalletDiagnostic = { stage: 'CONNECT' | 'SIGN' | 'PREFLIGHT'; code: string; error: unknown; change?: SolanaWalletChange };
 export type SolanaSwapWalletDiagnostic = JupiterWalletDiagnostic;
 export type JupiterRecord = SolanaSwapRun & { observations: JupiterObservation[]; evidence: ReturnType<typeof buildSolanaSwapEvidence> | null; error: string | null;
-  evidenceClass: SolanaSwapEvidenceClass; notSubmitted?: boolean; submissionError?: string; walletDiagnostic?: JupiterWalletDiagnostic };
+  evidenceClass: SolanaSwapEvidenceClass; notSubmitted?: boolean; submissionError?: string; walletDiagnostic?: JupiterWalletDiagnostic;
+  /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: why a feeable swap's Review carries no platform fee leg (then not charged, and its Review says so). */
+  platformFeeNotCollected?: string };
 export type SolanaSwapRecord = JupiterRecord;
 export type JupiterBegin = { record: JupiterRecord; unsignedTransaction: string; walletChain: string };
 const code = (cause: unknown, fallback: string) => cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : fallback;
 
 /** A runtime's provider-specific steps; journal, transaction claims, signature handoff, recovery and reconciliation are shared. */
 export type SolanaSwapAdapter = { runtime: SolanaSwapRuntime;
-  simulate(workflow: SemanticWorkflow, owner: string, rpc: SolanaRpc, now: number): Promise<SolanaSwapReview>;
+  /** `platformFee`: the integrated FloFi fee leg to deduct inside the transaction (only an adapter that composes one accepts it). */
+  simulate(workflow: SemanticWorkflow, owner: string, rpc: SolanaRpc, now: number, platformFee?: SolanaPlatformFeeRequest): Promise<SolanaSwapReview>;
+  /** Whether this adapter composes the integrated platform fee leg. */
+  readonly collectsPlatformFee?: boolean;
   assertReview(review: SolanaSwapReview, workflow: SemanticWorkflow, owner: string, blockHeight: number, now: number): void;
   verifySigned(review: SolanaSwapReview, signed: unknown): SignedSolanaTransaction };
 const reviewOf = <T extends SolanaSwapReview['format']>(review: SolanaSwapReview, format: T, prefix: string) =>
@@ -36,8 +43,10 @@ const reviewOf = <T extends SolanaSwapReview['format']>(review: SolanaSwapReview
  * payer and the owner's token repayment; native stays the default and is built first, exactly as before.
  */
 export const jupiterAdapter = (http: JupiterHttp, kora: KoraGas | null = null): SolanaSwapAdapter => ({ runtime: requireSolanaSwapRuntime(JUPITER_SOLANA_MAINNET.chain),
-  simulate: (workflow, owner, rpc, now) => withKoraFallback(() => simulateJupiterSwap(workflow, owner, http, rpc, now),
+  // ADR-0010 Kora mode carries no platform fee leg (its repayment must stay last): such a Review is not charged, and says so.
+  simulate: (workflow, owner, rpc, now, platformFee) => withKoraFallback(() => simulateJupiterSwap(workflow, owner, http, rpc, now, platformFee ? { platformFee } : {}),
     kora ? () => simulateKoraJupiterSwap(workflow, owner, http, rpc, kora.port, now) : null),
+  collectsPlatformFee: true,
   assertReview: (review, workflow, owner, height, now) => assertJupiterReview(reviewOf(review, 'gryloo.jupiter-review.v1', 'JUPITER') as JupiterReview, workflow, owner, height, now),
   verifySigned: (review, signed) => verifySignedJupiterTransaction(reviewOf(review, 'gryloo.jupiter-review.v1', 'JUPITER') as JupiterReview, signed) });
 export const orcaDevnetAdapter = (): SolanaSwapAdapter => ({ runtime: requireSolanaSwapRuntime(ORCA_WHIRLPOOLS_DEVNET.chain),
@@ -46,7 +55,9 @@ export const orcaDevnetAdapter = (): SolanaSwapAdapter => ({ runtime: requireSol
   verifySigned: (review, signed) => verifySignedOrcaDevnetTransaction(reviewOf(review, 'gryloo.orca-devnet-review.v1', 'DEVNET_SWAP') as OrcaDevnetReview, signed) });
 
 export function createJupiterService(input: { rpc: SolanaRpc; http: JupiterHttp; journalDir?: string; storage?: ExecutionStorage; provenance: 'PUBLIC_MAINNET' | 'MOCKED';
-  executionEnabled: boolean; now?: () => number; kora?: KoraGas | null }) {
+  executionEnabled: boolean; now?: () => number; kora?: KoraGas | null;
+  /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the server's integrated platform fee plan (trusted configuration only). Absent: never composed. */
+  feePlan?: ((workflow: SemanticWorkflow) => Promise<IntegratedFeePlan>) | null }) {
   return createSolanaSwapService({ ...input, adapter: jupiterAdapter(input.http, input.kora ?? null) });
 }
 /** Solana Devnet through Orca Whirlpools with valueless test tokens. Execution still requires Review, Execute and the owner's wallet signature. */
@@ -55,7 +66,7 @@ export function createSolanaDevnetService(input: { rpc: SolanaRpc; journalDir?: 
 }
 
 export function createSolanaSwapService(input: { adapter: SolanaSwapAdapter; rpc: SolanaRpc; journalDir?: string; storage?: ExecutionStorage; provenance: SolanaSwapProvenance;
-  executionEnabled: boolean; now?: () => number; kora?: KoraGas | null }) {
+  executionEnabled: boolean; now?: () => number; kora?: KoraGas | null; feePlan?: ((workflow: SemanticWorkflow) => Promise<IntegratedFeePlan>) | null }) {
   const { runtime } = input.adapter, X = runtime.codePrefix;
   if (input.provenance !== 'MOCKED' && input.provenance !== runtime.provenance) throw new Error(`${X}_PROVENANCE_INVALID`);
   // Local mode keeps the original journal directory; cloud mode supplies shared durable storage instead.
@@ -121,9 +132,24 @@ export function createSolanaSwapService(input: { adapter: SolanaSwapAdapter; rpc
     async simulate(workflowInput: unknown, owner: string): Promise<JupiterRecord> {
       if (isUniversalQuoteSubject(owner)) throw new Error(`${X}_OWNER_INVALID`);
       const workflow = validateAuthoringWorkflow(workflowInput, createBaseSepoliaReviewContext());
-      const review = await input.adapter.simulate(workflow, solanaAddress(owner), input.rpc, now());
+      const signer = solanaAddress(owner), at = now();
+      // The integrated platform fee (deducted from the gross amount in the same transaction): the server's plan only. A leg the treasury side or
+      // the transaction size cannot take exactly leaves the swap available without collection, and says so.
+      const plan = input.feePlan && input.adapter.collectsPlatformFee ? await input.feePlan(workflow) : null;
+      let notCollected: string | null = plan?.kind === 'NOT_COLLECTED' ? plan.code : null;
+      const request = plan?.kind === 'COLLECT' && plan.namespace === 'solana' && plan.treatment === 'DEDUCTED'
+        ? { treasury: plan.treasury, amount: plan.line.fee, policyId: plan.policyId } : null;
+      if (plan?.kind === 'COLLECT' && !request) notCollected = 'PLATFORM_FEE_NETWORK_NOT_COLLECTABLE';
+      let review: SolanaSwapReview | null = null;
+      if (request) {
+        try { review = await input.adapter.simulate(workflow, signer, input.rpc, at, request); }
+        catch (cause) { if (!(cause instanceof SolanaPlatformFeeRefusal)) throw cause; notCollected = cause.code; }
+      }
+      review ??= await input.adapter.simulate(workflow, signer, input.rpc, at);
+      if (request && !reviewedFeeLeg({ review }) && notCollected === null) notCollected = 'PLATFORM_FEE_GAS_MODE_UNSUPPORTED';
       const id = `${runtime.idPrefix}-` + randomBytes(16).toString('hex');
-      return save({ ...createSolanaSwapRun(id, review, input.provenance), observations: [], evidence: null, error: null, evidenceClass: 'PUBLIC_READ_ONLY' });
+      return save({ ...createSolanaSwapRun(id, review, input.provenance), observations: [], evidence: null, error: null, evidenceClass: 'PUBLIC_READ_ONLY',
+        ...notCollected ? { platformFeeNotCollected: notCollected } : {} });
     },
     async review(id: string, commitment: string, workflow: SemanticWorkflow): Promise<JupiterRecord> { return locked(idCheck(id), async () => {
       const record = await load(id);
@@ -144,6 +170,13 @@ export function createSolanaSwapService(input: { adapter: SolanaSwapAdapter; rpc
       if (record.attempt) throw new Error(`${X}_EXISTING_ATTEMPT_OBSERVE_ONLY`);
       const height = await blockHeight('confirmed');
       input.adapter.assertReview(record.review, workflow, solanaAddress(owner), height, now());
+      // The reviewed platform fee leg is still exactly what the server would compose now (kill switch, treasury, policy, amount); otherwise a fresh
+      // Simulate is required. Nothing is signed with a stale leg.
+      const leg = reviewedFeeLeg(record);
+      if (leg) {
+        const plan = input.feePlan ? await input.feePlan(record.review.workflow) : null;
+        if (!plan || !legStillAuthorized(leg, plan)) throw new Error('PLATFORM_FEE_CHANGED_SIMULATE_AGAIN');
+      }
       // ADR-0010: a Kora Review is handed to the wallet only while Kora is configured, the policy would still pick it and the fee is covered.
       const gas = record.review.gas;
       if (gas) {

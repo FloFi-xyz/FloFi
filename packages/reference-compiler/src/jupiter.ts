@@ -8,6 +8,7 @@ import { associatedTokenAddress, findProgramAddress, compileMessageV0, decodeLoo
 import { assertMessageRoundTrip, assertSolanaSwapReview, verifySignedSolanaSwap, type SignedSolanaTransaction, buildSolanaSwapArtifacts, estimateFee, readSolanaAccounts, readSolanaSwapBalances, requireSolanaSwapRuntime,
   rpcContextValue, setComputeUnitLimit, setComputeUnitPrice, simulateSolanaMessage, solanaSwapArtifactHash, solanaSwapDeltas, solanaSwapHash, solanaTokenAmount, verifySolanaCluster,
   type RawSolanaAccount, type SolanaBalances, type SolanaRouteStep, type SolanaRpc, type SolanaSwapQuote, type SolanaSwapSimulation } from './solana-swap.js';
+import { SolanaPlatformFeeRefusal, solanaPlatformFeeInstructions, solanaPlatformFeeRequest, type SolanaPlatformFeeLeg, type SolanaPlatformFeeRequest } from './solana-platform-fee.js';
 import { assertKoraMessage, assertKoraQuote, koraAta, koraPaidAccountCreation, koraPaymentInstruction, unsignedTransactionBytes, KORA_BASE_FEE_LAMPORTS,
   KORA_JUPITER_MAX_ACCOUNTS, KORA_MAX_COMPUTE_UNIT_PRICE, KORA_MECHANISM, KORA_TOKEN_PROGRAM, type KoraBuildOptions, type KoraFeeToken, type KoraGasTerms, type KoraPort } from './kora.js';
 export { JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
@@ -31,7 +32,13 @@ export type JupiterReview = { format: 'gryloo.jupiter-review.v1'; workflow: Sema
   message: string; messageHash: string; unsignedTransaction: string; simulationResult: JupiterSimulation; expiresAt: string;
   artifactSet: ArtifactSet; simulation: SimulationBundle; policy: AuthorizationPolicy; manifest: StrategyManifest; plan: ExecutionPlan; commitment: string;
   /** ADR-0010 §4: Pimlico's Kora fee payer fronts the SOL fee; the owner repays `gas.amount` of `gas.token` in this transaction. Absent: SOL. */
-  gas?: KoraGasTerms };
+  gas?: KoraGasTerms;
+  /**
+   * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the FloFi platform fee, deducted from the owner's gross amount inside this same transaction: `amount`
+   * stays the gross budget the owner entered (the wallet's total input debit), Jupiter swaps `quote.inAmount` = amount − fee, and the leg moves the
+   * fee of the input asset to the treasury. Absent: none collected.
+   */
+  platformFee?: SolanaPlatformFeeLeg };
 
 const P = profile.programs;
 const LOOKUP_PROGRAM = 'AddressLookupTab1e1111111111111111111111111';
@@ -205,10 +212,10 @@ export async function verifyLookupTables(rpc: SolanaRpc, addresses: string[]): P
   }));
 }
 export const jupiterDeltas = (intent: JupiterIntent, pre: SolanaBalances, post: SolanaBalances, fee: bigint, created: bigint) => solanaSwapDeltas(intent, pre, post, fee, created, 'JUPITER');
-async function simulateMessage(rpc: SolanaRpc, message: Uint8Array, intent: JupiterIntent, inspection: JupiterInspection) {
-  const { unitsConsumed, logs, accounts } = await simulateSolanaMessage(rpc, message, [intent.owner, inspection.ownerInputAccount, inspection.ownerOutputAccount], 'JUPITER');
-  const [owner, inAccount, outAccount] = accounts;
-  return { unitsConsumed, logs, owner: owner!, inAccount: inAccount!, outAccount: outAccount! };
+async function simulateMessage(rpc: SolanaRpc, message: Uint8Array, intent: JupiterIntent, inspection: JupiterInspection, extra: readonly string[] = []) {
+  const { unitsConsumed, logs, accounts } = await simulateSolanaMessage(rpc, message, [intent.owner, inspection.ownerInputAccount, inspection.ownerOutputAccount, ...extra], 'JUPITER');
+  const [owner, inAccount, outAccount, ...rest] = accounts;
+  return { unitsConsumed, logs, owner: owner!, inAccount: inAccount!, outAccount: outAccount!, extra: rest };
 }
 
 /** A settled read's value, or its own failure (callers judge them in the original sequential order). */
@@ -217,31 +224,63 @@ function settledValue<T>(result: PromiseSettledResult<T>): T {
   return result.value;
 }
 /** Read-only: Jupiter /build, chain-verified tables, exact v0 message, RPC simulation, review artifacts. Never sends. */
-export async function simulateJupiterSwap(workflow: SemanticWorkflow, ownerInput: string, http: JupiterHttp, rpc: SolanaRpc, now = Date.now()): Promise<JupiterReview> {
+export async function simulateJupiterSwap(workflow: SemanticWorkflow, ownerInput: string, http: JupiterHttp, rpc: SolanaRpc, now = Date.now(),
+  options: { readonly platformFee?: SolanaPlatformFeeRequest } = {}): Promise<JupiterReview> {
   if (isUniversalQuoteSubject(ownerInput)) fail('JUPITER_OWNER_INVALID');
   const intent = jupiterIntent(workflow, ownerInput);
   const fetchedAt = new Date(now).toISOString();
+  // The platform fee is deducted from the gross amount: Jupiter quotes and builds the net amount; the owner's total input debit stays the gross.
+  const platform = options.platformFee ? solanaPlatformFeeRequest(options.platformFee, { owner: intent.owner, counterparties: [] }) : null;
+  if (platform && BigInt(platform.amount) >= BigInt(intent.amount)) throw new SolanaPlatformFeeRefusal('PLATFORM_FEE_AMOUNT_INVALID');
+  const swapIntent: JupiterIntent & { nodeId: string } = platform ? { ...intent, amount: (BigInt(intent.amount) - BigInt(platform.amount)).toString() } : intent;
+  const treasuryKey = platform ? intent.input.native ? platform.treasury : associatedTokenAddress(platform.treasury, intent.input.mint, P.token, P.associatedToken) : null;
   // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the cluster check (one RPC read) and Jupiter's /build (one HTTPS read) are independent, so they run
   // together; the cluster verdict is still decided first, and nothing from /build is used unless the cluster is mainnet-beta.
-  const [cluster, build] = await Promise.allSettled([verifySolanaCluster(rpc, profile.genesisHash), http(jupiterBuildQuery(intent))]);
+  // The fee leg adds the treasury key (and, for a token, its account): a smaller route account budget keeps the message within the size limit.
+  const query = platform ? { ...jupiterBuildQuery(swapIntent), maxAccounts: '56' } : jupiterBuildQuery(swapIntent);
+  const [cluster, build] = await Promise.allSettled([verifySolanaCluster(rpc, profile.genesisHash), http(query)]);
   settledValue(cluster);
-  const parsed = parseJupiterBuild(settledValue(build), intent, fetchedAt);
-  const inspection = inspectJupiterInstructions(parsed, intent);
+  const parsed = parseJupiterBuild(settledValue(build), swapIntent, fetchedAt);
+  const inspection = inspectJupiterInstructions(parsed, swapIntent);
   // The verified lookup tables, the owner's balances and the latest blockhash are independent reads: asked together, judged in the original order.
-  const [tablesRead, balancesRead, latestRead] = await Promise.allSettled([verifyLookupTables(rpc, parsed.lookupTableAddresses),
-    readJupiterBalances(rpc, intent, inspection), rpc('getLatestBlockhash', [{ commitment: 'confirmed' }])]);
+  const [tablesRead, balancesRead, latestRead, treasuryRead] = await Promise.allSettled([verifyLookupTables(rpc, parsed.lookupTableAddresses),
+    readJupiterBalances(rpc, intent, inspection), rpc('getLatestBlockhash', [{ commitment: 'confirmed' }]),
+    treasuryKey ? readSolanaAccounts(rpc, [treasuryKey]) : Promise.resolve(null)]);
   const tables = settledValue(tablesRead), pre = settledValue(balancesRead);
+  // The treasury must already exist: its System wallet (SOL) or its own classic token account of the input mint (never created at the owner's cost).
+  let leg: SolanaPlatformFeeLeg | null = null;
+  if (platform) {
+    const treasury = settledValue(treasuryRead)?.accounts[0] ?? null;
+    const balance = intent.input.native ? treasury && treasury.owner === P.system && treasury.data.length === 0 ? treasury.lamports : null
+      : feeTokenBalance(treasury, platform.treasury, intent.input.mint);
+    if (balance === null) throw new SolanaPlatformFeeRefusal('PLATFORM_FEE_TREASURY_ACCOUNT_UNAVAILABLE');
+    leg = { policyId: platform.policyId, treasury: platform.treasury, amount: platform.amount, asset: { mint: intent.input.native ? null : intent.input.mint, decimals: intent.input.decimals,
+      program: intent.input.native ? 'native' : 'spl-token' }, treasuryAccount: intent.input.native ? null : treasuryKey, tokenProgramId: intent.input.native ? null : P.token,
+      treasuryBalanceBefore: balance.toString() };
+  }
+  const legInstructions = leg ? solanaPlatformFeeInstructions(leg, intent.owner, inspection.ownerInputAccount, P) : [];
+  const allInstructions = (units: number) => [...jupiterInstructions(parsed, units), ...legInstructions];
   if (inspection.wrappedSolAccount && (intent.input.native ? pre.input : pre.output) !== null) fail('JUPITER_WRAPPED_SOL_ACCOUNT_PRESENT');
   if (!intent.input.native && BigInt(pre.input ?? '0') < BigInt(intent.amount)) fail(`JUPITER_INSUFFICIENT_${intent.input.symbol}`);
   const latest = rpcContextValue(settledValue(latestRead));
   const blockhash = solanaAddress(latest.blockhash), lastValidBlockHeight = latest.lastValidBlockHeight;
   if (!Number.isSafeInteger(lastValidBlockHeight)) fail('SOLANA_RPC_INVALID');
-  const compile = (units: number) => serializeMessageV0(compileMessageV0(intent.owner, jupiterInstructions(parsed, units), blockhash, tables));
-  const probe = await simulateMessage(rpc, compile(profile.maximumComputeUnits), intent, inspection);
+  const compile = (units: number) => {
+    try { return serializeMessageV0(compileMessageV0(intent.owner, allInstructions(units), blockhash, tables)); }
+    // A leg that does not fit the transaction is refused as a leg (the swap stays available without collection, and says so), never squeezed.
+    catch (cause) { if (leg && cause instanceof Error && /TOO_LARGE/.test(cause.message)) throw new SolanaPlatformFeeRefusal('PLATFORM_FEE_TRANSACTION_TOO_LARGE'); throw cause; }
+  };
+  const watch = leg ? [treasuryKey!] : [];
+  const probe = await simulateMessage(rpc, compile(profile.maximumComputeUnits), intent, inspection, watch);
   const units = Math.min(profile.maximumComputeUnits, Math.ceil(probe.unitsConsumed * 1.2) + 10_000);
   const messageBytes = compile(units);
-  assertMessageRoundTrip(messageBytes, jupiterInstructions(parsed, units), intent.owner, tables);
-  const final = await simulateMessage(rpc, messageBytes, intent, inspection);
+  assertMessageRoundTrip(messageBytes, allInstructions(units), intent.owner, tables);
+  const final = await simulateMessage(rpc, messageBytes, intent, inspection, watch);
+  if (leg) {
+    const after = final.extra[0] ?? null;
+    const credited = intent.input.native ? after?.lamports ?? 0n : feeTokenBalance(after, leg.treasury, intent.input.mint) ?? -1n;
+    if (credited - BigInt(leg.treasuryBalanceBefore) !== BigInt(leg.amount)) fail('JUPITER_SIMULATED_PLATFORM_FEE_MISMATCH');
+  }
   const fee = BigInt(estimateFee(units, inspection.computeUnitPrice, profile.baseFeeLamports));
   const post: SolanaBalances = { slot: pre.slot, ownerLamports: final.owner?.lamports.toString() ?? '0',
     input: solanaTokenAmount(final.inAccount, intent.owner, intent.input.mint), output: solanaTokenAmount(final.outAccount, intent.owner, intent.output.mint) };
@@ -261,14 +300,14 @@ export async function simulateJupiterSwap(workflow: SemanticWorkflow, ownerInput
   const { artifactSet, simulation, policy, manifest, plan } = buildSolanaSwapArtifacts({ runtime: requireSolanaSwapRuntime(profile.chain), workflow,
     nodeId: intent.nodeId, intent, quote: parsed.quote, quoteArtifact: { quote: parsed.quote, routeCommitment, messageHash, tables },
     messageHash, contract: { address: P.jupiter, version: 'jupiter-v6' }, functionId: 'route-v2', maximumNetworkCostLamports: fee + created,
-    lastValidBlockHeight: lastValidBlockHeight as number, expiresAt, reviewTtlSeconds: profile.reviewTtlSeconds });
+    lastValidBlockHeight: lastValidBlockHeight as number, expiresAt, reviewTtlSeconds: profile.reviewTtlSeconds, ...leg ? { platformFee: { treasury: leg.treasury, amount: leg.amount } } : {} });
   const review: Omit<JupiterReview, 'commitment'> = { format: 'gryloo.jupiter-review.v1', workflow, chain: profile.chain, cluster: 'mainnet-beta', owner: intent.owner,
     input: { symbol: intent.input.symbol, mint: intent.input.mint, decimals: intent.input.decimals },
     output: { symbol: intent.output.symbol, mint: intent.output.mint, decimals: intent.output.decimals },
     amount: intent.amount, slippageBps: intent.slippageBps, quote: parsed.quote, routeCommitment, inspection, lookupTables: tables, blockhash,
     lastValidBlockHeight: lastValidBlockHeight as number, computeUnitLimit: units, computeUnitPrice: inspection.computeUnitPrice,
     estimatedFeeLamports: fee.toString(), message, messageHash, unsignedTransaction: toBase64(serializeTransaction(null, messageBytes)),
-    simulationResult, expiresAt, artifactSet, simulation, policy, manifest, plan };
+    simulationResult, expiresAt, artifactSet, simulation, policy, manifest, plan, ...leg ? { platformFee: leg } : {} };
   return { ...review, commitment: jupiterHash(review) };
 }
 

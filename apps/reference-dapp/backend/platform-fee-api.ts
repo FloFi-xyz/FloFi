@@ -10,6 +10,12 @@
  *   sweep              the worker pass: accrues completed executions while collection is active, and reconciles every open collection attempt
  *                      from its transfers' durable records (whatever the switch says: what was submitted is always reconciled).
  * Nothing here signs, submits or moves funds: the owner's wallet signs each settlement transfer through the existing transfer flow.
+ *
+ * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001 (v3): the fee is collected inside the execution the owner signs (`src/platform-fee/integrated.ts`). The
+ * separate post-execution payment is retired: `settle` opens no new attempt (an attempt opened before this release is still reconciled by `sweep`,
+ * whatever the switch says). An authorization is recorded only for a Review whose transaction carries the leg, and `sweep` records each leg the
+ * execution's own reconciliation proved (`integrated-settlement.ts`). Accrual follows accounting, not the switch: a fee collected before the switch
+ * was turned off is still recorded.
  */
 import type { Database, Logger } from '@defi-workflow-engine/cloud-runtime';
 import { platformFeeActivation } from '../src/platform-fee/activation.ts';
@@ -23,9 +29,12 @@ import { installSourceResolution } from './source-resolution.ts';
  * source-resolution hook the workers use, on first use only, so the API's startup and `check-schema` never depend on them.
  */
 let engine: Promise<{ settlement: typeof import('../src/platform-fee/settlement.ts'); singleFlow: typeof import('../src/platform-fee/single-flow.ts');
-  ledger: typeof import('../src/platform-fee/ledger.ts'); strategy: typeof import('../src/engine/strategy-engine.ts') }> | null = null;
+  ledger: typeof import('../src/platform-fee/ledger.ts'); strategy: typeof import('../src/engine/strategy-engine.ts');
+  integrated: typeof import('../src/platform-fee/integrated.ts'); integratedSettlement: typeof import('../src/platform-fee/integrated-settlement.ts') }> | null = null;
 const loadEngine = () => engine ??= (installSourceResolution(), Promise.all([import('../src/platform-fee/settlement.ts'), import('../src/platform-fee/single-flow.ts'),
-  import('../src/platform-fee/ledger.ts'), import('../src/engine/strategy-engine.ts')]).then(([settlement, singleFlow, ledger, strategy]) => ({ settlement, singleFlow, ledger, strategy })));
+  import('../src/platform-fee/ledger.ts'), import('../src/engine/strategy-engine.ts'), import('../src/platform-fee/integrated.ts'),
+  import('../src/platform-fee/integrated-settlement.ts')])
+  .then(([settlement, singleFlow, ledger, strategy, integrated, integratedSettlement]) => ({ settlement, singleFlow, ledger, strategy, integrated, integratedSettlement })));
 
 type Env = Readonly<Record<string, string | undefined>>;
 type FlowResult = { ok: true; value: unknown } | { ok: false; code: string };
@@ -52,7 +61,6 @@ export function executionRefOf(input: unknown): ExecutionRef | null {
   if (typeof value.workflowRunId === 'string' && WORKFLOW_RUN_ID.test(value.workflowRunId)) return { workflowRunId: value.workflowRunId };
   return null;
 }
-const namespaceOf = (principal: string): 'eip155' | 'solana' => principal.startsWith('0x') ? 'eip155' : 'solana';
 
 export function createPlatformFeeApi(deps: PlatformFeeApiDeps) {
   const { db, env, tenantId, logger } = deps;
@@ -64,8 +72,11 @@ export function createPlatformFeeApi(deps: PlatformFeeApiDeps) {
     try {
       // Only while collection is active: the Review the owner saw then showed the fee as charged. Nothing authorized otherwise is ever collected.
       if (!platformFeeActivation(env).collection.active || !await feeAuthorizationsActive(db)) return;
-      const { settlement, singleFlow, strategy } = await loadEngine();
+      const { settlement, singleFlow, strategy, integrated } = await loadEngine();
       const record = await deps.load(flow, runId), workflow = singleFlow.recordSemanticWorkflow(record);
+      // v3: only a Review whose transaction carries the fee leg authorizes a fee (it shows the fee as charged); any other was not charged.
+      const leg = integrated.reviewedFeeLeg(record);
+      if (!leg) return;
       // A settlement transfer is never an execution of its own; a workflow step's run is covered by its workflow's authorization.
       if (!workflow || workflow.workflowId.startsWith(settlement.SETTLEMENT_WORKFLOW_PREFIX)) return;
       const workflowHash = strategy.semanticWorkflowHash(workflow);
@@ -74,6 +85,11 @@ export function createPlatformFeeApi(deps: PlatformFeeApiDeps) {
         JOIN execution_runs r ON r.tenant_id = s.tenant_id AND r.run_id = $4 WHERE s.tenant_id = $1 AND s.flow = $2 AND s.workflow_hash = $3
         AND (r.owner_account IS NULL OR w.wallets->>'eip155' = r.owner_account) AND w.created_at <= r.created_at LIMIT 1`, [tenant, flow, workflowHash, runId])).rowCount) return;
       const basis = singleFlow.singleFlowFeeBasis(record, { final: false, flow });
+      // The authorized cap is exactly the leg the reviewed bytes carry (the canonical basis over the same reviewed workflow), or nothing.
+      if (basis.status !== 'FEEABLE' || basis.lines.length !== 1 || basis.lines[0]!.fee !== leg.amount || basis.policyId !== leg.policyId) {
+        logger.warn('platform_fee.authorization_not_recorded', { flow, action: method, code: 'PLATFORM_FEE_LEG_BASIS_MISMATCH' });
+        return;
+      }
       await db.transaction(async tx => { await tx.query("SET LOCAL statement_timeout = '2000'");
         await recordFeeAuthorization(tx, tenant, { runId }, basis, workflowHash); });
     } catch { logger.warn('platform_fee.authorization_not_recorded', { flow, action: method, code: 'PLATFORM_FEE_AUTHORIZATION_NOT_RECORDED' }); }
@@ -107,26 +123,33 @@ export function createPlatformFeeApi(deps: PlatformFeeApiDeps) {
         code: row.collection?.code ?? null, attention: row.collection?.attention === true } : null } };
   }
 
-  async function settle(ref: ExecutionRef, principal: string, identity: unknown): Promise<FlowResult> {
+  /**
+   * v3: the separate post-execution payment is retired: no new attempt is ever opened (the fee is collected inside the execution, or not at all).
+   * Kept as a closed route so an older client gets a clear refusal; an attempt opened before this release is reconciled by `sweep`.
+   */
+  async function settle(ref: ExecutionRef, principal: string): Promise<FlowResult> {
     if (!await owns(ref, principal)) return { ok: false, code: 'PLATFORM_FEE_EXECUTION_NOT_FOUND' };
-    const { settlement } = await loadEngine();
-    const result = await settlement.startSettlement(db, { env, call: (flow, method, args) => deps.callFlow(flow, method, args, principal, identity), load: deps.load }, tenantId, ref,
-      { namespace: namespaceOf(principal), account: principal });
-    if (!result.ok) { logger.info('platform_fee.settlement_refused', { code: result.code }); return result; }
-    logger.info('platform_fee.settlement_open', { state: result.state, transfers: result.transfers.length });
-    return { ok: true, value: result };
+    logger.info('platform_fee.settlement_refused', { code: 'PLATFORM_FEE_SETTLEMENT_RETIRED' });
+    return { ok: false, code: 'PLATFORM_FEE_SETTLEMENT_RETIRED' };
   }
 
   let lastAccrual = 0;
-  /** Worker pass (idempotent, safe concurrently). Accrual at most once a minute and only while collection is active. */
+  /**
+   * Worker pass (idempotent, safe concurrently). Accrual at most once a minute while accounting is active (whatever the switch says: an execution
+   * that collected its fee before the switch was turned off is still recorded), then the in-transaction collections its reconciliation proved,
+   * then any attempt of the retired separate payment that is still open.
+   */
   async function sweep(now = Date.now()): Promise<void> {
     if (!await feeAuthorizationsActive(db)) return;
-    const activation = platformFeeActivation(env), { settlement, ledger } = await loadEngine();
-    if (activation.collection.active && now - lastAccrual >= 60_000) {
+    const activation = platformFeeActivation(env), { settlement, ledger, integratedSettlement } = await loadEngine();
+    if (activation.accounting.active && now - lastAccrual >= 60_000) {
       lastAccrual = now;
       const report = await ledger.accruePlatformFees(db, tenantId, activation, { apply: true, limit: 200 });
       if (report.recorded || report.deferred) logger.info('platform_fee.accrued', { recorded: report.recorded, deferred: report.deferred });
     }
+    const integrated = await integratedSettlement.settleIntegratedFees(db, tenantId);
+    if (integrated.collected || integrated.attention) logger.info('platform_fee.collected_in_transaction', { collected: integrated.collected, attention: integrated.attention,
+      pending: integrated.pending });
     const reconciled = await settlement.reconcileSettlements(db, { env, load: deps.load, invalidate: (flow, method, args) => method === 'observe' ? deps.observe(flow, String(args[0])) : deps.invalidate(flow, String(args[0])) }, tenantId);
     if (reconciled.collected || reconciled.failed) logger.info('platform_fee.reconciled', { collected: reconciled.collected, failed: reconciled.failed, pending: reconciled.pending });
   }

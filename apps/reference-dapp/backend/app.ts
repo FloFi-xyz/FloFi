@@ -692,8 +692,8 @@ export function createBackend(options: BackendOptions) {
       if (!principal) throw new HttpError(401, 'WALLET_PRINCIPAL_REQUIRED');
       const paused = executionRefusal(env);
       if (paused) return { status: 403, body: { ok: false, code: paused } };
-      // Concurrent or repeated requests are safe without an idempotency key: the ledger's compare-and-set opens at most one attempt.
-      return { status: 200, body: await platformFees.settle(ref, principal, requestIdentity(request)) };
+      // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the separate payment is retired; the route answers its closed refusal (it opens nothing).
+      return { status: 200, body: await platformFees.settle(ref, principal) };
     }) },
     // BUILD-MCP-001: read-only simulation previews (no run, no idempotency record: nothing durable happens).
     { method: 'POST', name: 'preview', pattern: /^\/v1\/previews\/([a-z-]{1,40})$/, handler: wrap(async (request, match) => {

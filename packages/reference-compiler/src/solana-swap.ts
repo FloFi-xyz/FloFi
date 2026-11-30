@@ -130,7 +130,9 @@ export function buildSolanaSwapArtifacts(input: { runtime: SolanaSwapRuntime; wo
   quote: SolanaSwapQuote; quoteArtifact: unknown; messageHash: string; contract: { address: string; version: string }; functionId: string;
   maximumNetworkCostLamports: bigint; lastValidBlockHeight: number; expiresAt: string; reviewTtlSeconds: number;
   /** ADR-0010: the network fee the owner repays in a token (Kora mode): bound as the owner's gas budget, in that token (it pays no SOL). */
-  tokenFee?: { mint: string; decimals: number; amount: string } }): SolanaSwapArtifacts {
+  tokenFee?: { mint: string; decimals: number; amount: string };
+  /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the in-transaction platform fee (an allowlisted recipient and a fee budget of the input asset). */
+  platformFee?: { treasury: string; amount: string } }): SolanaSwapArtifacts {
   const { runtime, workflow, intent, quote } = input, prefix = runtime.idPrefix, chain = runtime.chain;
   const semanticHash = solanaSwapArtifactHash('semantic-workflow', workflow);
   const inputAsset = { chainId: chain, address: intent.input.mint, decimals: intent.input.decimals };
@@ -150,11 +152,11 @@ export function buildSolanaSwapArtifacts(input: { runtime: SolanaSwapRuntime; wo
   // ADR-0010: in Kora mode the owner's whole network cost is the token repayment (it pays no SOL): that is its gas budget, in the token.
   const gasBudgets = input.tokenFee ? [{ asset: { chainId: chain, address: input.tokenFee.mint, decimals: input.tokenFee.decimals }, maximumAmount: input.tokenFee.amount }]
     : [{ asset: { chainId: chain, nativeId: 'SOL', decimals: 9 }, maximumAmount: input.maximumNetworkCostLamports.toString() }];
-  const feeBudgets: never[] = [];
+  const feeBudgets = input.platformFee ? [{ asset: inputAsset, maximumAmount: input.platformFee.amount }] : [];
   const recovery = { failurePolicy: 'ABORT' as const, residualAssetRecipient: owner, maximumAttemptsPerStep: 1, requiresHumanReview: true as const };
   const providers = { kind: 'FIXED' as const, providerId: runtime.adapterId };
   const policy: AuthorizationPolicy = { schemaVersion: '1.0.0', policyId: `${prefix}-policy`, semanticWorkflowHash: semanticHash, artifactSetHash: artifactHash, simulationHash,
-    requiredAuthorizationClass: 'MODE_A', allowlists: { owners: [owner], accounts: [owner], recipients: [owner], chains: [chain],
+    requiredAuthorizationClass: 'MODE_A', allowlists: { owners: [owner], accounts: [owner], recipients: [owner, ...input.platformFee ? [{ chainId: chain, address: input.platformFee.treasury }] : []], chains: [chain],
       adapters: [{ id: runtime.adapterId, version: '1.0.0' }], protocols: [runtime.protocol], contracts: [contract],
       functions: [{ chainId: chain, contract: input.contract.address, functionId: input.functionId }] },
     budgetReservation: { rule: 'RESERVE_BEFORE_SUBMISSION', concurrentConsumption: 'CUMULATIVE_ACROSS_BRANCHES', implementation: 'NOT_IMPLEMENTED' },

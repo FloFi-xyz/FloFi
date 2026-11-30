@@ -2,7 +2,8 @@
 /** The platform-fee server actions: strict argument shape, the principal only from the verified session, and the API call they forward. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { callCloudPlatformFee } from '../server/cloud-api-client';
-import { platformFeeSettle, platformFeeStatus } from './platform-fee-action';
+import * as actions from './platform-fee-action';
+import { platformFeeStatus } from './platform-fee-action';
 
 const f = vi.hoisted(() => ({ evm: null as string | null, solana: null as string | null, access: [] as string[], calls: [] as unknown[][] }));
 vi.mock('../server/session-principal', () => ({
@@ -21,7 +22,6 @@ describe('platform-fee server actions', () => {
     for (const bad of [null, 'run-1', [], {}, { runId: '' }, { runId: 'wfr_' + 'a'.repeat(26) }, { runId: 'run-1', workflowRunId: WFR }, { runId: 'run-1', principal: EVM },
       { workflowRunId: 'wfr_short' }, { runId: '../x' }, { runId: 'a'.repeat(129) }, { runId: 5 }]) {
       expect(await platformFeeStatus(bad)).toEqual({ ok: false, code: 'ARGUMENTS_INVALID' });
-      expect(await platformFeeSettle(bad)).toEqual({ ok: false, code: 'ARGUMENTS_INVALID' });
     }
     expect(f.calls).toEqual([]); expect(f.access).toEqual([]);
   });
@@ -29,19 +29,22 @@ describe('platform-fee server actions', () => {
     expect(await platformFeeStatus({ runId: 'run-1' })).toEqual({ ok: false, code: 'WALLET_PRINCIPAL_REQUIRED' });
     expect(f.calls).toEqual([]);
   });
-  it('forward the exact execution as the session wallet, with the flow-method access of status (owner read) and settle', async () => {
+  it('forward the exact execution as the session wallet, with the flow-method access of status (an owner read)', async () => {
     f.evm = EVM;
-    await platformFeeStatus({ runId: 'run-1' }); await platformFeeSettle({ workflowRunId: WFR });
-    expect(f.access).toEqual(['status', 'settle']);
+    await platformFeeStatus({ runId: 'run-1' }); await platformFeeStatus({ workflowRunId: WFR });
+    expect(f.access).toEqual(['status', 'status']);
     expect(f.calls.map(([path, execution, options]) => [path, execution, (options as { principal: string }).principal])).toEqual([
-      ['status', { runId: 'run-1' }, EVM], ['settle', { workflowRunId: WFR }, EVM]]);
+      ['status', { runId: 'run-1' }, EVM], ['status', { workflowRunId: WFR }, EVM]]);
     expect(vi.mocked(callCloudPlatformFee)).toHaveBeenCalledTimes(2);
   });
   it('use the Solana session when there is no EVM one, or when it is asked for', async () => {
     f.solana = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpAAAAAAAAAAAA'; f.evm = EVM;
-    await platformFeeSettle({ runId: 'run-1' }, 'solana');
-    f.evm = null; await platformFeeSettle({ runId: 'run-1' });
+    await platformFeeStatus({ runId: 'run-1' }, 'solana');
+    f.evm = null; await platformFeeStatus({ runId: 'run-1' });
     expect(f.calls.map(([, , options]) => (options as { principal: string }).principal)).toEqual([f.solana, f.solana]);
+  });
+  it('BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: offer no separate payment (the fee is collected inside the execution)', () => {
+    expect(Object.keys(actions).sort()).toEqual(['platformFeeStatus']);
   });
 });
 

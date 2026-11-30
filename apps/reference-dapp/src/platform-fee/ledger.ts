@@ -19,6 +19,10 @@
  * same policy: a root `execution_runs` run that no workflow run owns (its step runs are covered by the parent's row), that is not a recovery of
  * another run (the root carries the execution) and that is not a fee settlement transfer. A universal bridge inside a workflow is therefore charged
  * once, by its workflow; its own per-run obligation record is informational and never charged.
+ * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001 (v3, integrated collection): the fee is collected only INSIDE the execution the owner signed (its Review
+ * carries the leg; `integrated.ts`). A feeable execution whose Review carried no leg was never charged and never will be (there is no separate
+ * payment any more): it is recorded UNSUPPORTED with reason PLATFORM_FEE_NOT_COLLECTED and its estimated lines (estimated, never owed). Only an
+ * execution that carried the leg is DUE, and `integrated-settlement.ts` moves it to COLLECTED from its reconciled on-chain evidence.
  */
 import type { Database, Queryable } from '@defi-workflow-engine/cloud-runtime';
 import { composeWorkflowBound } from '../engine/strategy-engine';
@@ -31,6 +35,7 @@ import { accountedExecution, type FeeActivation } from './activation';
 import { readRunRecord } from '../admin/analytics/indexer.ts';
 import { singleFlowEnvironment, singleFlowFeeBasis, singleFlowOutcome } from './single-flow';
 import { SETTLEMENT_WORKFLOW_PREFIX, type Collection } from './settlement';
+import { reviewedFeeLeg } from './integrated-leg.ts';
 
 export type LedgerState = 'DUE' | 'NOT_APPLICABLE' | 'WAIVED' | 'UNSUPPORTED' | 'COLLECTION_PENDING' | 'COLLECTED' | 'COLLECTION_FAILED';
 export type LedgerEntry = { readonly workflowRunId: string; readonly state: LedgerState; readonly reason: string | null; readonly lines: readonly FeeLine[];
@@ -78,7 +83,9 @@ export function ledgerEntryOf(run: Pick<RunRow, 'run_id' | 'state' | 'strategy' 
   const final = workflowFeeBasis(workflow, { delivered });
   if (final.status === 'UNSUPPORTED') return final.reason === 'PLATFORM_FEE_ASSET_CLASS_UNKNOWN' ? 'DEFERRED'
     : { ...base, state: 'UNSUPPORTED', reason: final.reason, lines: [] };
-  return final.lines.length ? { ...base, state: 'DUE', reason: null, lines: final.lines }
+  // A workflow run of several transactions is never collected (a fee paid by an early step would be owed even if a later one failed): its fee is
+  // the estimate of an execution that was not charged.
+  return final.lines.length ? { ...base, state: 'UNSUPPORTED', reason: 'PLATFORM_FEE_NOT_COLLECTED', lines: final.lines }
     : { ...base, state: 'NOT_APPLICABLE', reason: final.reason ?? 'PLATFORM_FEE_NO_FEEABLE_PRINCIPAL', lines: [] };
 }
 
@@ -195,8 +202,10 @@ async function accrueSingleFlows(db: Database, tenantId: string, activation: Fee
         const basis = record === null ? { status: 'UNSUPPORTED' as const, reason: 'PLATFORM_FEE_RECORD_UNREADABLE', lines: [] as readonly FeeLine[] }
           : singleFlowFeeBasis(record, { final: true, flow: row.flow });
         if (basis.status === 'UNSUPPORTED' && basis.reason === 'PLATFORM_FEE_ASSET_CLASS_UNKNOWN') { deferred++; continue; }
-        state = basis.status === 'FEEABLE' ? 'DUE' : basis.status === 'UNSUPPORTED' ? 'UNSUPPORTED' : 'NOT_APPLICABLE';
-        reason = state === 'DUE' ? null : basis.reason ?? 'PLATFORM_FEE_NO_FEEABLE_PRINCIPAL';
+        // Owed only when the reviewed transaction carried the fee leg (then collected with it, or the execution did not complete).
+        const collectable = basis.status === 'FEEABLE' && reviewedFeeLeg(record) !== null;
+        state = collectable ? 'DUE' : basis.status === 'FEEABLE' || basis.status === 'UNSUPPORTED' ? 'UNSUPPORTED' : 'NOT_APPLICABLE';
+        reason = collectable ? null : basis.status === 'FEEABLE' ? 'PLATFORM_FEE_NOT_COLLECTED' : basis.reason ?? 'PLATFORM_FEE_NO_FEEABLE_PRINCIPAL';
         lines = basis.lines;
       }
       byState[state] = (byState[state] ?? 0) + 1;

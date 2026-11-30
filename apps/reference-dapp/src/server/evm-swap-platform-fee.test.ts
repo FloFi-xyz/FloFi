@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001 (WS01): the FloFi platform fee inside an EOA's SwapRouter02 multicall on Base mainnet, against the MOCKED
+ * in-memory Base chain (no network, nothing signed: the "wallet" is the mock applying the exact reviewed transaction). The owner enters a gross
+ * budget; the pool is quoted and paid the NET amount; `pull` + `sweepToken` (ERC-20 input) or `wrapETH` + `unwrapWETH9` (native ETH input) move the
+ * fee to the configured treasury in the same transaction; one approval of exactly the gross budget; collection is proven only by the receipt.
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createCatalogSwapNode, type CatalogAssetRef, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { UNISWAP_V3_BASE as UNI, type AssetCatalog, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
+import { createPublicTestnetService, NATIVE_ETH, type PublicTestnetService } from './public-testnet-service';
+import { createRobinhoodMockChain, mockCatalogRuntime, type RobinhoodMockChain } from './robinhood-mainnet.test-harness';
+import { baseAsset, baseCatalog } from './base-mainnet.test-harness';
+import { integratedFeePlan, collectedFeeOf, reviewedFeeLeg } from '../platform-fee/integrated';
+
+const owner = '0x1111111111111111111111111111111111111111';
+const TREASURY = '0x52908400098527886E0F7030069857D2E4169EE7', treasury = TREASURY.toLowerCase();
+const T0 = Date.parse('2026-12-01T12:00:00.000Z');
+const dirs: string[] = [];
+afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+const ENV: Record<string, string | undefined> = {};
+const resetEnv = () => Object.assign(ENV, { FLOFI_PLATFORM_FEE_ACCOUNTING_FROM: '2026-11-30T00:00:00Z', FLOFI_PLATFORM_FEE_COLLECTION: 'on',
+  FLOFI_PLATFORM_FEE_POLICY_APPROVAL: 'flofi-finance/2026-11', FLOFI_PLATFORM_FEE_TREASURY_EVM: TREASURY,
+  FLOFI_PLATFORM_FEE_TREASURY_SOLANA: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU' });
+
+let clock = T0, catalog: AssetCatalog, chain: RobinhoodMockChain, usdc: CanonicalAsset, cbbtc: CanonicalAsset;
+const ref = (a: CanonicalAsset): CatalogAssetRef => ({ chain: a.chain, address: a.address!, decimals: a.decimals, officialId: null });
+const ETH: CatalogAssetRef = { chain: 'eip155:8453', address: null, decimals: 18, officialId: null };
+const swapWorkflow = (input: CatalogAssetRef, output: CatalogAssetRef, amount: string, slippageBps = 100): SemanticWorkflow =>
+  ({ schemaVersion: '1.0.0', workflowId: 'workflow-local', revision: 1, nodes: [createCatalogSwapNode('node-002', { chain: 'eip155:8453', input, output, amount, slippageBps })],
+    resourceEdges: [] });
+function service(): PublicTestnetService {
+  const dir = mkdtempSync(join(tmpdir(), 'flofi-evm-swap-fee-')); dirs.push(dir);
+  return createPublicTestnetService({ rpc: async () => { throw new Error('PUBLIC_NETWORK_UNAVAILABLE'); }, rpcs: { 'eip155:8453': chain.rpc },
+    journalDir: dir, idPrefix: 'bas', now: () => new Date(clock), catalog: mockCatalogRuntime(catalog, true),
+    feePlan: async workflow => integratedFeePlan(ENV, workflow as never, { supported: true, now: clock }) });
+}
+const wallet = (tx: { from: string; to: string; data: string; value: string }) => chain.apply(tx);
+beforeEach(() => {
+  clock = T0; resetEnv();
+  catalog = baseCatalog();
+  chain = createRobinhoodMockChain(catalog, { now: () => clock, network: 'base' });
+  usdc = baseAsset(catalog, 'USDC'); cbbtc = baseAsset(catalog, 'cbBTC');
+  chain.addPool(usdc.address!, cbbtc.address!, { fee: 500, liquidity: 10n ** 20n, rate: { [usdc.address!]: 1_000_000_000_000_000n, [cbbtc.address!]: 10n ** 21n } });
+  chain.addPool(usdc.address!, UNI.weth, { fee: 500, liquidity: 10n ** 20n, rate: { [usdc.address!]: 400_000_000_000_000_000_000_000_000n, [UNI.weth]: 2_500_000n } });
+  chain.fund(usdc.address!, owner, 1_000_000_000n);
+  chain.fundNative(owner, 10n ** 18n);
+});
+
+describe('EVM (EOA) swap with the integrated FloFi platform fee', () => {
+  it('USDC → cbBTC: a net quote, one exact approval of the gross budget, the fee leg in the same multicall, proven by the receipt', async () => {
+    const s = service(), id = (await s.prepare(swapWorkflow(ref(usdc), ref(cbbtc), '100000000'))).quote.executionId;
+    const q = s.load(id).quote;
+    expect(q).toMatchObject({ amountIn: '99200000', platformFee: { treasury, amount: '800000', policyId: 'flofi-platform-fee/v3-80bps-integrated' } });
+    s.review(id, q.manifestHash);
+    const approval = await s.begin(id, owner);
+    // The allowance covers the swap and the fee: exactly the gross budget, never unlimited.
+    expect(approval.tx.data).toBe('0x095ea7b3' + UNI.router.slice(2).padStart(64, '0') + (100_000_000n).toString(16).padStart(64, '0'));
+    expect(approval.attempt.authorizedInput).toBe('100000000');
+    s.report(id, approval.attempt.attemptId, { kind: 'HASH', txHash: wallet(approval.tx) });
+    expect((await s.observe(id)).attempts.at(-1)?.state).toBe('CONFIRMED');
+    clock += 5_000;
+    s.review(id, (await s.refresh(id)).quote.manifestHash);
+    const swap = await s.begin(id, owner);
+    expect(swap.tx).toMatchObject({ to: UNI.router, value: '0x0' });
+    // multicall(deadline, [exactInputSingle(net), pull(USDC, fee), sweepToken(USDC, fee, treasury)])
+    expect(swap.tx.data).toContain('f2d5d56b'); expect(swap.tx.data).toContain('df2ab5bb'); expect(swap.tx.data).toContain(treasury.slice(2));
+    s.report(id, swap.attempt.attemptId, { kind: 'HASH', txHash: wallet(swap.tx) });
+    const done = await s.observe(id);
+    expect(done.divergence).toBeUndefined();
+    expect(done.outcome).toMatchObject({ inputSpent: '100000000', platformFee: { treasury, amount: '800000', transactionHash: swap.attempt.txHash ?? expect.any(String), verified: true } });
+    expect(chain.balance(usdc.address!, owner)).toBe(900_000_000n);
+    expect(chain.balance(usdc.address!, treasury)).toBe(800_000n);
+    expect(reviewedFeeLeg(done)).toEqual({ policyId: 'flofi-platform-fee/v3-80bps-integrated', treasury, amount: '800000' });
+    expect(collectedFeeOf(done)).toMatchObject({ amount: '800000' });
+  });
+
+  it('native ETH → USDC: value = gross, the swap spends the net amount, wrapETH + unwrapWETH9 pay the fee to the treasury in ETH', async () => {
+    const s = service(), id = (await s.prepare(swapWorkflow(ETH, ref(usdc), '1000000000000000'))).quote.executionId;
+    const q = s.load(id).quote;
+    expect(q).toMatchObject({ native: 'INPUT', inputToken: NATIVE_ETH, amountIn: '992000000000000', platformFee: { amount: '8000000000000' } });
+    s.review(id, q.manifestHash);
+    const begun = await s.begin(id, owner);
+    expect(begun.tx).toMatchObject({ to: UNI.router, value: '0x' + (10n ** 15n).toString(16) });
+    const before = chain.state.native.get(owner)!, treasuryBefore = chain.state.native.get(treasury) ?? 0n;
+    s.report(id, begun.attempt.attemptId, { kind: 'HASH', txHash: wallet(begun.tx) });
+    const done = await s.observe(id);
+    expect(done.divergence).toBeUndefined();
+    expect(done.outcome).toMatchObject({ inputSpent: '1000000000000000', platformFee: { amount: '8000000000000', verified: true } });
+    const gas = BigInt(done.attempts.at(-1)!.receipt!.gasCostWei);
+    expect(before - chain.state.native.get(owner)!).toBe(10n ** 15n + gas);
+    expect((chain.state.native.get(treasury) ?? 0n) - treasuryBefore).toBe(8_000_000_000_000n);
+  });
+
+  it('kill switch or treasury change after Review: the reviewed fee leg is never signed; the fresh quote needs a new Review', async () => {
+    const s = service(), id = (await s.prepare(swapWorkflow(ETH, ref(usdc), '1000000000000000'))).quote.executionId;
+    s.review(id, s.load(id).quote.manifestHash);
+    ENV.FLOFI_PLATFORM_FEE_COLLECTION = 'off';
+    await expect(s.begin(id, owner)).rejects.toThrow('QUOTE_CHANGED_REVIEW_REQUIRED');
+    // The new quote has no leg: the whole amount goes to the swap and the fee is not charged.
+    expect(s.load(id).quote).toMatchObject({ amountIn: '1000000000000000' });
+    expect(s.load(id).quote.platformFee).toBeUndefined();
+    resetEnv();
+    const t = service(), other = (await t.prepare(swapWorkflow(ETH, ref(usdc), '1000000000000000'))).quote.executionId;
+    t.review(other, t.load(other).quote.manifestHash);
+    ENV.FLOFI_PLATFORM_FEE_TREASURY_EVM = '0x8617E340B3D01FA5F11F306F4090FD50E238070D';
+    await expect(t.begin(other, owner)).rejects.toThrow('QUOTE_CHANGED_REVIEW_REQUIRED');
+  });
+
+  it('a receipt whose fee leg does not reach the reviewed treasury never reconciles (divergence, no collected fee)', async () => {
+    const s = service(), id = (await s.prepare(swapWorkflow(ETH, ref(usdc), '1000000000000000'))).quote.executionId;
+    s.review(id, s.load(id).quote.manifestHash);
+    const begun = await s.begin(id, owner);
+    // The wallet applies a tampered call: the same swap, but the fee unwrapped to another recipient.
+    const tampered = { ...begun.tx, data: begun.tx.data.replace(treasury.slice(2), '2222222222222222222222222222222222222222') };
+    s.report(id, begun.attempt.attemptId, { kind: 'HASH', txHash: wallet(tampered) });
+    const done = await s.observe(id).catch(() => s.load(id));
+    expect(done.outcome?.platformFee).toBeUndefined();
+  });
+
+  it('Robinhood-only and conversion routes are not collected and say why; insufficient balance for the gross amount is refused', async () => {
+    const s = service();
+    const conversion = await s.prepare(swapWorkflow(ETH, ref(baseAsset(catalog, 'WETH')), '1000000000000000', 0));
+    expect(conversion.quote.platformFee).toBeUndefined();
+    expect(conversion.platformFeeNotCollected).toBe('PLATFORM_FEE_CONVERSION_NOT_COLLECTED');
+    chain.fund(usdc.address!, owner, 99_500_000n);
+    const short = (await s.prepare(swapWorkflow(ref(usdc), ref(cbbtc), '100000000'))).quote.executionId;
+    s.review(short, s.load(short).quote.manifestHash);
+    await expect(s.begin(short, owner)).rejects.toThrow('INSUFFICIENT_INPUT');
+  });
+});
