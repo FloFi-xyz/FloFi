@@ -41,7 +41,7 @@ export const portugueseSolanaLendingCards: Readonly<Record<string, string>> = Ob
   'Est. APY': 'APY estimado',
   'Rewards APR': 'APR de recompensas',
   'Utilization': 'Utilização',
-  'Remaining cap': 'Limite restante',
+  'Remaining deposit cap': 'Limite de depósito restante',
   'Available liquidity': 'Liquidez disponível',
   'Remaining borrow cap': 'Limite de empréstimo restante',
   'No (Earn deposit)': 'Não (depósito Earn)',

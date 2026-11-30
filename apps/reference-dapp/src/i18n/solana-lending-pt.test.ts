@@ -32,7 +32,7 @@ const LABELS = [
   // The card's amount labels and its facts.
   'You send', 'You send at most', 'You receive everything (expected)', 'Lending protocol', 'Lending market', 'Earn (not collateral)', 'Refresh values',
   'Protocol incentives are not included in these figures.', 'Outdated values', 'Supply APR', 'Borrow APR', 'Est. APY', 'Rewards APR', 'Utilization',
-  'Remaining cap', 'Available liquidity', 'Remaining borrow cap', 'No (Earn deposit)', 'Isolated vault', 'Base rate read on chain, variable.',
+  'Remaining deposit cap', 'Available liquidity', 'Remaining borrow cap', 'No (Earn deposit)', 'Isolated vault', 'Base rate read on chain, variable.',
   'Base rate read on chain, variable. Protocol incentives are not included.', 'Derived from the APR: not a protocol figure, not a promise.',
   'Shown separately: not included in the rate above.', 'A Jupiter Lend Earn deposit cannot back a loan.',
 ] as const;

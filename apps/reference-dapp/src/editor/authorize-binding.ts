@@ -18,7 +18,12 @@ export type ReviewedBinding = { readonly owner: string; readonly workflowHash: s
    * Final review (P3): who pays the first group's network fee as the Review showed it (the owner's ETH, or the owner's USDC through Circle).
    * Authorize prepares that group only with the same mechanism (anything else is refused before it is stored). Absent: not bound (an older page).
    */
-  readonly firstGroupGas?: ReviewedGas };
+  readonly firstGroupGas?: ReviewedGas;
+  /**
+   * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the Review showed the FloFi fee as charged inside the first group's batch. Only then may that group carry
+   * the fee leg (under the run's own authorization); absent: the run is never charged.
+   */
+  readonly firstGroupPlatformFee?: 'CHARGED' };
 
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 /** KAN-20: a Solana wallet address as FloFi accepts one (base58, 32 to 44 characters; case-sensitive, no `i` flag: `0`, `O`, `I` and `l` are not base58). */
@@ -38,9 +43,11 @@ export function bindingOf(value: unknown): ReviewedBinding | null {
       ? { strategy: x.strategy, steps: [steps[0] as number, steps[1] as number] as const } : null;
   });
   if (v.firstGroupGas !== undefined && !isReviewedGas(v.firstGroupGas)) return null;
+  if (v.firstGroupPlatformFee !== undefined && v.firstGroupPlatformFee !== 'CHARGED') return null;
   // KAN-20: a Solana owner is kept verbatim (never lower-cased: base58 is case-sensitive); an EVM owner is lower-cased exactly as before.
   return groups.every(Boolean) ? { owner: solana ? v.owner : v.owner.toLowerCase(), workflowHash: v.workflowHash, groups: groups as ReviewedBinding['groups'],
-    ...isReviewedGas(v.firstGroupGas) ? { firstGroupGas: v.firstGroupGas } : {}, ...solana ? { namespace: 'solana' as const } : {} } : null;
+    ...isReviewedGas(v.firstGroupGas) ? { firstGroupGas: v.firstGroupGas } : {}, ...v.firstGroupPlatformFee === 'CHARGED' ? { firstGroupPlatformFee: 'CHARGED' as const } : {},
+    ...solana ? { namespace: 'solana' as const } : {} } : null;
 }
 
 /** A wallet this browser proved (its server-side sign-in session), as `currentWalletPrincipals` reads it. */

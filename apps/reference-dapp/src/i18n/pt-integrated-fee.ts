@@ -5,4 +5,12 @@ export const portugueseIntegratedFee: Readonly<Record<string, string>> = Object.
   'Total from your wallet': 'Total debitado da sua carteira',
   'Operation amount': 'Valor da operação',
   'Collected': 'Cobrada',
+  // Why a feeable Review is not charged (`domain/platform-fee-review.ts` platformFeeNotChargedReason).
+  'it is not one transaction': 'não é uma única transação',
+  'bridges are not included': 'pontes não estão incluídas',
+  'wrapping and unwrapping are not included': 'conversões de ETH para WETH e vice-versa não estão incluídas',
+  'not with this way of paying the network fee': 'não com esta forma de pagar a taxa de rede',
+  'the transaction has no room for it': 'a transação não tem espaço para ela',
+  'not available on this network': 'indisponível nesta rede',
+  'not available for this operation': 'indisponível para esta operação',
 });

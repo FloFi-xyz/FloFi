@@ -20,7 +20,7 @@ import { feeAuthorizationsActive, loadFeeAuthorization, recordFeeAuthorization }
 import { accruePlatformFees, loadFeeTotals } from './ledger.ts';
 import { workflowFeeBasis } from './principal';
 import { reconcileSettlements, type ReconcileDeps } from './settlement.ts';
-import { settleIntegratedFees } from './integrated-settlement.ts';
+import { resetIntegratedSettlementCursors, settleIntegratedFees } from './integrated-settlement.ts';
 import { PLATFORM_FEE_POLICY_ID } from './policy.ts';
 import { singleFlowFeeBasis } from './single-flow.ts';
 
@@ -227,9 +227,10 @@ describe('integrated collection (v3): recorded only from the execution\'s own re
     // No 0038 row: the proof alone never makes revenue.
     expect((await ledger(runId))?.state).not.toBe('COLLECTED');
   });
-  it('a whole-workflow batch that carried the leg is collected from its group\'s reconciled proof', async () => {
-    const strategy = { version: 2, steps: [SWAP, { action: 'transfer', network: 'ethereum', asset: 'USDC', amount: '5', recipient: '0x' + '2'.repeat(40) }] };
-    const w = compose(strategy), handoff = 'apr_' + b32(), id = 'wfr_' + b32();
+  /** One user-funded run of [swap USDC, transfer 5 USDC] whose single batch carried the fee leg and whose reconciliation proved it. */
+  async function batchRun(state: 'COMPLETED' | 'FAILED', swapAmount: string, fee: string): Promise<string> {
+    const strategy = { version: 2, steps: [{ ...SWAP, amount: swapAmount }, { action: 'transfer', network: 'ethereum', asset: 'USDC', amount: '5', recipient: '0x' + '2'.repeat(40) }] };
+    const w = compose(strategy), handoff = 'apr_' + b32(), id = 'wfr_' + b32(), hash = '0x' + randomBytes(32).toString('hex');
     await db.query(`INSERT INTO mcp_handoffs (tenant_id, handoff_id, requester_kind, requester_id, requester_context, client_id, client_name, secret_digest, strategy,
         workflow_hash, engine_version, network_environment, funds_class, plan, status, claimed_namespace, claimed_address, claimed_at, claim_expires_at, applied_at,
         run_ids, expires_at, created_at)
@@ -237,27 +238,68 @@ describe('integrated collection (v3): recorded only from the execution\'s own re
         'APPLIED', 'eip155', $4, $5, $5, $5, '{}', $6, $5)`, [handoff, randomBytes(32), w.workflowHash, OWNER, ago(1), new Date(NOW.getTime() + DAY)]);
     await db.query(`INSERT INTO workflow_runs (tenant_id, run_id, handoff_id, requester_kind, requester_ref, owner_namespace, owner_account, wallets, strategy,
         workflow_hash, engine_version, step_count, mode, state, completed_at, expires_at, created_at, updated_at)
-      VALUES ('default', $1, $2, 'EDITOR_SESSION', 'editor-x', 'eip155', $3, jsonb_build_object('eip155', $3::text), $4, $5, 'fixture', 2, 'USER_FUNDED', 'COMPLETED',
-        $6, $7, $6, $6)`, [id, handoff, OWNER, JSON.stringify(strategy), w.workflowHash, ago(1), new Date(NOW.getTime() + DAY)]);
+      VALUES ('default', $1, $2, 'EDITOR_SESSION', 'editor-x', 'eip155', $3, jsonb_build_object('eip155', $3::text), $4, $5, 'fixture', 2, 'USER_FUNDED', $8,
+        CASE WHEN $8 = 'COMPLETED' THEN $6::timestamptz END, $7, $6, $6)`, [id, handoff, OWNER, JSON.stringify(strategy), w.workflowHash, ago(1),
+        new Date(NOW.getTime() + DAY), state]);
+    const proof = { policyId: PLATFORM_FEE_POLICY_ID, treasury: TREASURY_EVM.toLowerCase(), legs: [{ token: USDC.address, amount: fee }], transaction: hash, verified: true };
     for (const index of [0, 1]) await db.query(`INSERT INTO workflow_run_steps (tenant_id, run_id, step_index, state, flow, strategy, workflow_hash, outcome)
       VALUES ('default', $1, $2, 'RECONCILED', null, '{}', $3, $4)`, [id, index, w.workflowHash, { kind: 'USER_FUNDED_GROUP', executionId: `${id}:g0`, flow: null,
-      status: 'RECONCILED', transactions: [], evidence: { environment: 'PUBLIC_MAINNET', outcome: 'RECONCILED', bundleHash: null }, spent: [], received: [], observedAt: ago(1).toISOString() }]);
-    // 105 USDC of principal → 0.84 USDC, one leg; the group went PLANNED → PREPARED → SUBMITTED → RECONCILED with its proof.
-    const legs = [{ token: USDC.address, decimals: 6, amount: '840000', deductFrom: 0 }];
+      status: 'RECONCILED', transactions: [{ chain: USDC.chainId, hash }], evidence: { environment: 'PUBLIC_MAINNET', outcome: 'RECONCILED', bundleHash: null }, spent: [],
+      received: [], observedAt: ago(1).toISOString(),
+      // The group's verified fee proof, as the pass records it on each reconciled step (what accrual reads).
+      platformFee: proof }]);
+    const legs = [{ token: USDC.address, decimals: 6, amount: fee, deductFrom: 0 }];
     await db.query(`INSERT INTO workflow_run_groups (tenant_id, run_id, group_index, namespace, chain, fee_payer, step_from, step_to, strategy, signing, state)
       VALUES ('default', $1, 0, 'eip155', 'eip155:1', $2, 0, 1, 'EVM_WALLET_BATCH', 'WHEN_DUE', 'PLANNED')`, [id, OWNER]);
-    const step = (state: string, patch: string, value: unknown) => db.query(`UPDATE workflow_run_groups SET state = $2, ${patch} = $3::jsonb, version = version + 1
-      WHERE tenant_id = 'default' AND run_id = $1 AND group_index = 0`, [id, state, JSON.stringify(value)]);
+    const step = (to: string, patch: string, value: unknown) => db.query(`UPDATE workflow_run_groups SET state = $2, ${patch} = $3::jsonb, version = version + 1
+      WHERE tenant_id = 'default' AND run_id = $1 AND group_index = 0`, [id, to, JSON.stringify(value)]);
     await step('PREPARED', 'prepared', { kind: 'EVM_WALLET_BATCH', platformFee: { policyId: PLATFORM_FEE_POLICY_ID, treasury: TREASURY_EVM.toLowerCase(), legs } });
-    await step('SUBMITTED', 'submission', { hashes: ['0x' + 'ab'.repeat(32)] });
-    await step('RECONCILED', 'outcome', { status: 'RECONCILED', transactions: ['0x' + 'ab'.repeat(32)], platformFee: { policyId: PLATFORM_FEE_POLICY_ID,
-      treasury: TREASURY_EVM.toLowerCase(), legs: [{ token: USDC.address, amount: '840000' }], transaction: '0x' + 'ab'.repeat(32), verified: true } });
+    await step('SUBMITTED', 'submission', { hashes: [hash] });
+    await step('RECONCILED', 'outcome', { status: 'RECONCILED', transactions: [hash], platformFee: proof });
     expect(await recordFeeAuthorization(db, 'default', { workflowRunId: id }, workflowFeeBasis(w), w.workflowHash)).toBe('RECORDED');
+    return id;
+  }
+  const runRow = async (id: string) => (await db.query<{ state: string; reason: string | null; lines: { fee: string }[]; collection: Record<string, unknown> | null }>(
+    'SELECT state, reason, lines, collection FROM platform_fee_ledger WHERE workflow_run_id = $1', [id])).rows[0];
+  it('a whole-workflow batch that carried the leg is collected from its group\'s reconciled proof', async () => {
+    // 105 USDC of principal → 0.84 USDC, one leg; the group went PLANNED → PREPARED → SUBMITTED → RECONCILED with its proof.
+    const id = await batchRun('COMPLETED', '100', '840000');
     await accruePlatformFees(db, 'default', activation, { apply: true, limit: 200 });
-    const row = async () => (await db.query<{ state: string; collection: unknown }>('SELECT state, collection FROM platform_fee_ledger WHERE workflow_run_id = $1', [id])).rows[0];
-    expect((await row())?.state).toBe('DUE');
+    expect((await runRow(id))?.state).toBe('DUE');
     await settleIntegratedFees(db, 'default');
-    expect(await row()).toMatchObject({ state: 'COLLECTED', collection: { transactions: [{ ...USDC, amount: '840000', hash: '0x' + 'ab'.repeat(32), runId: id }] } });
+    expect(await runRow(id)).toMatchObject({ state: 'COLLECTED', collection: { transactions: [{ ...USDC, amount: '840000', runId: id }] } });
+  });
+  it('item 3: a fee proven in a workflow that did not complete is durable attention with what moved; never COLLECTED, charged again or refunded', async () => {
+    // The batch landed with its fee (proven), then the run FAILED: never silently WAIVED.
+    const id = await batchRun('FAILED', '101', '848000');
+    await accruePlatformFees(db, 'default', activation, { apply: true, limit: 200 });
+    expect(await runRow(id)).toMatchObject({ state: 'DUE', reason: 'PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW', lines: [{ fee: '848000' }] });
+    await settleIntegratedFees(db, 'default');
+    expect(await runRow(id)).toMatchObject({ state: 'COLLECTION_FAILED', collection: { attention: true, code: 'PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW',
+      transfers: [], transactions: [{ ...USDC, amount: '848000', runId: id }] } });
+    // Settled once: further passes never move it (no second charge, no automatic refund); Admin counts what verifiably moved, under attention.
+    await settleIntegratedFees(db, 'default');
+    expect((await runRow(id))?.state).toBe('COLLECTION_FAILED');
+    const totals = await loadFeeTotals(db, 'default', { from: ago(30), to: new Date(NOW.getTime() + DAY) }, 'MAINNET');
+    expect(BigInt(totals.collectedByAsset.find(c => c.address === USDC.address)?.fee ?? '0')).toBeGreaterThanOrEqual(848_000n);
+  });
+  it('item 2: rows that cannot settle yet never keep an eligible row from being examined (bounded passes, exactly once)', async () => {
+    resetIntegratedSettlementCursors();
+    // Five DUE rows whose proof is not there yet, all OLDER than the one eligible row below.
+    const stuck: string[] = [];
+    for (const n of [1, 2, 3, 4, 5]) stuck.push(await due(withLeg({ ...SWAP, amount: `102.${n}` }, { amount: String(816_000 + n * 80), proven: false })));
+    const eligible = await due(withLeg({ ...SWAP, amount: '103' }, { amount: '824000' }));
+    const open = Number((await db.query<{ n: string }>(`SELECT count(*)::text AS n FROM platform_fee_ledger WHERE tenant_id = 'default' AND state = 'DUE'
+      AND run_id IS NOT NULL`)).rows[0]!.n);
+    // A page of 2 per pass: before the fix the same oldest rows were read on every pass and the eligible row never was.
+    let passes = 0;
+    while ((await ledger(eligible))?.state === 'DUE' && passes < Math.ceil(open / 2) + 1) { await settleIntegratedFees(db, 'default', 2); passes++; }
+    expect((await ledger(eligible))?.state).toBe('COLLECTED');
+    expect(passes).toBeLessThanOrEqual(Math.ceil(open / 2) + 1);
+    // The rows that cannot settle yet are untouched (still DUE, nothing invented), and concurrent passes stay exactly-once.
+    for (const id of stuck) expect((await ledger(id))?.state).toBe('DUE');
+    const reports = await Promise.all([1, 2, 3].map(() => settleIntegratedFees(db, 'default', 2)));
+    expect(reports.reduce((n, r) => n + r.collected, 0)).toBe(0);
   });
   it('an attempt opened by the retired separate payment is still reconciled from its transfer\'s record (never resent)', async () => {
     const flows = transferFlows(), runId = await due(withLeg({ ...SWAP, amount: '100.9' }, { amount: '807200', proven: false }));

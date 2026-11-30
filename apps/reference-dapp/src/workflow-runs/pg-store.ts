@@ -40,7 +40,9 @@ export type StepOutcome = {
   /** BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: network fees actually paid for the group this step ran in, and by whom (always the owner's wallet). */
   readonly gasPaid?: { readonly payer: string; readonly amount: string; readonly unit: 'wei' | 'lamports'; readonly source: string; readonly group: number;
     /** ADR-0010: the payer fronted the native fee and the OWNER paid it back in a token (proven from the same receipt). */
-    readonly paidInToken?: TokenFeePaid } };
+    readonly paidInToken?: TokenFeePaid };
+  /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the user-funded group's FloFi fee legs as its own reconciliation proved them (never an estimate). */
+  readonly platformFee?: import('../user-funded/evm-reconcile.ts').PlatformFeeProof };
 export type OwnerStepOutcome = StepOutcome & { readonly kind: 'OWNER_RUN'; readonly flow: string };
 export const OWNER_EXECUTION_CLAIMED = 'WORKFLOW_STEP_EXECUTION_ALREADY_CLAIMED';
 /** BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: one execution group of a USER_FUNDED run (migration 0023). */

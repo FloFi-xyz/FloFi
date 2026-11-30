@@ -620,9 +620,9 @@ const publicPrepared = (prepared: Prepared): Prepared => Object.fromEntries(Obje
  * is never offered Circle).
  */
 export async function prepareUserFundedGroup(deps: WorkflowRunDeps, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number,
-  handout?: string, wallet?: 'INJECTED' | 'FLOFI_WALLET', reviewedGas?: ReviewedGas): Promise<PreparedGroupView> {
+  handout?: string, wallet?: 'INJECTED' | 'FLOFI_WALLET', reviewedGas?: ReviewedGas, reviewedPlatformFee = false): Promise<PreparedGroupView> {
   const asked = { circle: false };
-  try { return await prepareUserFundedGroupOnce(deps, run, wallets, groupIndex, handout, wallet, asked, reviewedGas); }
+  try { return await prepareUserFundedGroupOnce(deps, run, wallets, groupIndex, handout, wallet, asked, reviewedGas, reviewedPlatformFee); }
   catch (cause) {
     // Final review (P3): the owner's browser asked about a FloFi Wallet Circle candidate and the answer is final and not a Circle preparation
     // (CIRCLE_NOT_NEEDED, or a refusal asking again cannot change): its first step may now load into its own flow, exactly as before.
@@ -635,7 +635,8 @@ export async function prepareUserFundedGroup(deps: WorkflowRunDeps, run: RunReco
 const CIRCLE_ASK_AGAIN: ReadonlySet<string> = new Set(['USER_FUNDED_RPC_UNAVAILABLE', 'DELEGATION_RPC_UNAVAILABLE', 'WORKFLOW_RUN_CHANGED', 'EXECUTION_PAUSED',
   'EXECUTION_PAUSE_CONFIGURATION_INVALID']);
 async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number,
-  handout: string | undefined, wallet: 'INJECTED' | 'FLOFI_WALLET' | undefined, asked: { circle: boolean }, reviewedGas: ReviewedGas | undefined): Promise<PreparedGroupView> {
+  handout: string | undefined, wallet: 'INJECTED' | 'FLOFI_WALLET' | undefined, asked: { circle: boolean }, reviewedGas: ReviewedGas | undefined,
+  reviewedPlatformFee = false): Promise<PreparedGroupView> {
   assertRunWallets(run, wallets);
   if (run.mode !== 'USER_FUNDED' || !['RUNNING', 'ATTENTION'].includes(run.state)) refuse(`WORKFLOW_RUN_${run.mode !== 'USER_FUNDED' ? 'NOT_USER_FUNDED' : run.state}`);
   const userFunded = deps.userFunded ?? refuse('USER_FUNDED_NOT_ENABLED');
@@ -799,8 +800,10 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
   }
   // ADR-0010: the group's fee may be paid in the owner's USDC through Circle when native gas falls short — only for a group no wallet batch was
   // ever handed out for (that batch could still execute: the group keeps it), and only when due (never an operation signed upfront).
-  // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the group is charged only under the authorization the run recorded at its creation (0038).
-  const feeAuthorization = await deps.store.feeAuthorization(run.runId).catch(() => null);
+  // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the group is charged only when the owner's Review showed the fee as charged in it (the Editor's Authorize
+  // binds it), and only under the authorization the run recorded at its creation (0038). Any other preparation (an approval page, a channel, a
+  // preparation again after expiry) carries no fee leg.
+  const feeAuthorization = reviewedPlatformFee ? await deps.store.feeAuthorization(run.runId).catch(() => null) : null;
   const r = await prepareGroup(userFunded, composition, req.value, { runId: run.runId, groupIndex, strategy: g.strategy, chain: g.chain, feePayer: g.feePayer,
     stepFrom: g.stepFrom, stepTo: g.stepTo, tokenGas: due && !rewrite && superseded.length === 0, ...wallet ? { wallet } : {}, feeAuthorization },
     { guaranteed, delayed: g.awaitsDelivery !== null && !due });

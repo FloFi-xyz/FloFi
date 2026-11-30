@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { platformFeeCharged } from '../domain/platform-fee-review';
+import { platformFeeCharged, reviewedPlatformFee } from '../domain/platform-fee-review';
 import { simulationUnavailableReason } from '../domain/simulation-unavailable';
 import { refreshBridgeAfterApproval } from '../domain/bridge-review-recovery';
 import { uniswapPositionRefreshInPlace, uniswapRefreshInPlace } from '../domain/uniswap-liquidity-continuation';
@@ -1075,7 +1075,10 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     // HOTFIX-P1-CHAT-RECOVERY: where the Editor keeps its Canvas (/app), this tab also keeps the signed-in account's conversation per workflow.
     persist: editorPersistencePath(pathname), accountScope: conversationScope,
     // The chat reviews, confirms and follows the workflow its runtime serves (a sequence's current step); it edits the canonical workflow itself.
-    bridge: { workflow: runtimeWorkflow, feeWorkflow: state.workflow, feeCollection: platformFeeCharged(simulationSource), context, source: simulationSource, authorization, wallet: reviewBinding.wallet, progress: executionProgress,
+    // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a step simulated on its own (an Editor sequence) whose own transaction carries the fee shows THAT
+    // step's fee as charged — never the whole workflow's fee, as if the independent steps were one fee-bearing execution.
+    bridge: { workflow: runtimeWorkflow, feeWorkflow: platformFeeCharged(simulationSource) ? runtimeWorkflow : state.workflow,
+      feeCollection: platformFeeCharged(simulationSource), feeNotCollected: reviewedPlatformFee(simulationSource)?.notCollected ?? null, context, source: simulationSource, authorization, wallet: reviewBinding.wallet, progress: executionProgress,
       invalidWorkflow: lifecycleState.invalidWorkflow, simulate: chatSimulate, controls: lifecycleControls, networkAction, sequence: sequencePresentation,
       // FIX-07: the same invariant as the auto-continue effect — these runtimes' simulations may open a wallet request, so only the owner starts them.
       manualSimulation: simulationSource.kind === 'universal' || (simulationSource.kind === 'router' && !routerState.session),

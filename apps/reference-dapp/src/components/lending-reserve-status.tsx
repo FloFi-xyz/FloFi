@@ -174,7 +174,7 @@ export function SolanaLendingMarketFacts({ entry, onRefresh }: { readonly entry:
       {entry.live && <Metric label={tr('Utilization')} value={percent(entry.utilizationBps) ?? unavailable} data-metric="utilization"/>}
       {/* A remaining deposit cap is read as null both when uncapped and when unread: it is shown only when it was read as a number. */}
       {entry.liquidity && entry.live && (entry.liquidity.kind === 'AVAILABLE' || entry.liquidity.units !== null) && <Metric
-        label={tr(entry.liquidity.kind === 'DEPOSIT_CAP' ? 'Remaining cap' : 'Available liquidity')}
+        label={tr(entry.liquidity.kind === 'DEPOSIT_CAP' ? 'Remaining deposit cap' : 'Available liquidity')}
         value={amount(entry.liquidity.units, entry.liquidity.decimals, entry.liquidity.symbol)} data-metric="liquidity"/>}
       {entry.live && entry.borrowCap && <Metric label={tr('Remaining borrow cap')} value={amount(entry.borrowCap.units, entry.borrowCap.decimals, entry.borrowCap.symbol)}
         data-metric="borrow-cap"/>}

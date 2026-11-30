@@ -6,6 +6,7 @@
  */
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import type { IntegratedFeePlan } from '../src/platform-fee/integrated-leg.ts';
+import { collectionBlocker } from '../src/platform-fee/activation.ts';
 import { installSourceResolution } from './source-resolution.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -18,9 +19,15 @@ let planner: Promise<Modules> | null = null;
  */
 export function lazyIntegratedFeePlanner(env: Env, workflowStep?: ((workflowHash: string) => Promise<boolean>) | null): (workflow: SemanticWorkflow) => Promise<IntegratedFeePlan> {
   return async workflow => {
-    const modules = await (planner ??= (installSourceResolution(), Promise.all([import('../src/platform-fee/integrated.ts'), import('../src/engine/strategy-engine.ts')])
+    // Collection not active (the default): nothing is loaded and nothing changes for the operation.
+    const blocker = collectionBlocker(env);
+    if (blocker !== null) return { kind: 'INACTIVE', code: blocker };
+    let modules: Modules;
+    try { modules = await (planner ??= (installSourceResolution(), Promise.all([import('../src/platform-fee/integrated.ts'), import('../src/engine/strategy-engine.ts')])
       .then(([integrated, strategy]) => ({ integrated, strategy }))
-      .catch((cause: unknown) => { planner = null; throw cause; })));
+      .catch((cause: unknown) => { planner = null; throw cause; }))); }
+    // The planner could not load: the operation stays available and is not charged (the next request tries again).
+    catch { return { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_PLANNER_UNAVAILABLE', line: null }; }
     // A module that failed to load is never cached: the next request tries again (and is refused, never charged, meanwhile).
     const plan = modules.integrated.integratedFeePlan(env, workflow as never, { supported: true });
     if (plan.kind !== 'COLLECT' || !workflowStep) return plan;

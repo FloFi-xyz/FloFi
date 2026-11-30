@@ -721,6 +721,10 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       for (const stock of q.stocks ?? []) warn('attention', `${stock.symbol}: ${simulationAmount(stock.multiplierWad, 18)} underlying shares per token (Robinhood corporate-action multiplier).`);
       if (q.stocks?.length) warn('attention', 'Stock Tokens are not offered to US persons or in restricted jurisdictions.');
       if (s) s.resultLabel = q.conversion ? 'Exact output' : 'Quoted output';
+      // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the FloFi fee deducted from the amount entered, inside this same transaction (as for Jupiter): the
+      // budget is what leaves the wallet (and what the approval covers), the swap spends the operation amount shown as its input above.
+      if (s && q.platformFee) s.details.push({ label: 'Budget', value: simulationAmount((BigInt(q.amountIn) + BigInt(q.platformFee.amount)).toString(), din, q.inputSymbol) ?? '—',
+        amount: 'up' }, { label: 'Operation amount', value: simulationAmount(q.amountIn, din, q.inputSymbol) ?? '—', amount: 'down' });
       if (s && q.native === 'OUTPUT' && q.inputSymbol === 'USDC' && !q.conversion && q.ownerReview?.step !== 'swap') s.poolQuoteOnly = true;
       // Explicit conversions and spending native ETH have distinct funding or approval requirements.
       if (q.conversion) warn('info', q.conversion === 'WRAP' ? 'Wrap through WETH9: exactly 1:1, no pool, no price impact and no slippage. Your wallet sends the ETH with the request; the network fee is paid separately from the same ETH balance.'

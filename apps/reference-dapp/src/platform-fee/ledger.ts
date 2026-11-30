@@ -42,17 +42,45 @@ export type LedgerEntry = { readonly workflowRunId: string; readonly state: Ledg
   readonly networkEnvironment: 'MAINNET' | 'PUBLIC_TESTNET' | 'MOCKED'; readonly origin: ExecutionOrigin | null };
 
 type RunRow = { run_id: string; state: string; strategy: unknown; workflow_hash: string; created_at: Date; network_environment: string;
-  steps: { state: string; outcome: { received?: { asset: string; amount: string }[]; evidence?: { environment?: string } | null } | null }[];
-  /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the run's user-funded groups (their prepared fee leg and reconciled proof); absent on older reads. */
-  groups?: { prepared: { platformFee?: unknown } | null; outcome: { platformFee?: unknown } | null }[] };
+  steps: { state: string; outcome: { received?: { asset: string; amount: string }[]; evidence?: { environment?: string } | null;
+    /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a user-funded group's verified fee proof, on each of its reconciled steps. */
+    kind?: string; executionId?: string; transactions?: { chain?: string }[];
+    platformFee?: { verified?: unknown; legs?: { token?: unknown; amount?: unknown }[] } } | null }[] };
+
+/** A ledger row's reason when a fee verifiably reached the treasury but its workflow did not complete as one accountable execution. */
+export const PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW = 'PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW';
+/**
+ * The fee lines a run's steps verifiably paid (each user-funded group's reconciliation proved its legs to the treasury), in the run's own assets
+ * (chain from the steps' transactions, decimals from the run's own stored workflow). Empty when nothing was proven.
+ */
+function provenLines(run: Pick<RunRow, 'strategy' | 'workflow_hash' | 'steps'>): FeeLine[] {
+  const seen = new Map<string, { chain: string | null; legs: { token: string | null; amount: string }[] }>();
+  for (const step of run.steps) {
+    const o = step.outcome, proof = o?.platformFee;
+    if (o?.kind !== 'USER_FUNDED_GROUP' || typeof o.executionId !== 'string' || proof?.verified !== true || !Array.isArray(proof.legs) || seen.has(o.executionId)) continue;
+    const legs = proof.legs.flatMap(l => typeof l.amount === 'string' && /^[1-9][0-9]{0,77}$/.test(l.amount)
+      ? [{ token: typeof l.token === 'string' ? l.token.toLowerCase() : null, amount: l.amount }] : []);
+    seen.set(o.executionId, { chain: o.transactions?.find(t => typeof t.chain === 'string')?.chain ?? null, legs });
+  }
+  if (!seen.size) return [];
+  let initial: readonly FeeLine[] = [];
+  try { const w = composeWorkflowBound(run.strategy, run.workflow_hash); if (w.ok) initial = workflowFeeBasis(w).lines; } catch { initial = []; }
+  const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+  return [...seen.values()].flatMap(({ chain, legs }) => legs.flatMap(leg => {
+    const address = leg.token ?? NATIVE, known = initial.find(line => line.address.toLowerCase() === address && (chain === null || line.chainId === chain));
+    return known ? [{ chainId: known.chainId, address: known.address, decimals: known.decimals, principal: known.principal, fee: leg.amount }] : [];
+  })).slice(0, 16);
+}
 /**
  * Whether a run's fee was carried inside its execution: it ran as ONE user-funded group whose RECONCILED outcome proves the fee leg (the artifact
  * that actually executed — a wallet batch may have executed an earlier preparation than the group's latest one, with or without a leg).
  */
-const carriedFee = (run: Pick<RunRow, 'groups'>): boolean => {
-  const groups = run.groups ?? [];
-  const proof = groups.length === 1 ? (groups[0]!.outcome as { platformFee?: { verified?: unknown } } | null)?.platformFee : undefined;
-  return proof?.verified === true;
+const carriedFee = (run: Pick<RunRow, 'steps'>): boolean => {
+  const outcomes = run.steps.map(s => s.outcome);
+  const first = outcomes[0];
+  // Every step executed by the SAME user-funded group (one atomic batch: the whole workflow), and that group's reconciliation proved the leg.
+  return !!first && first.kind === 'USER_FUNDED_GROUP' && typeof first.executionId === 'string'
+    && outcomes.every(o => o?.kind === 'USER_FUNDED_GROUP' && o.executionId === first.executionId && o.platformFee?.verified === true);
 };
 
 /** Ledger environment of a run: MOCKED when any step carries MOCKED evidence, else its approval's public network environment. */
@@ -68,20 +96,24 @@ const started = (run: Pick<RunRow, 'steps'>) => run.steps.some(s => s.outcome !=
  * permanent row. The amount is the final basis from the reconciled deliveries (estimated revenue: nothing is collected); composition is bound to
  * the run's own workflow hash, so an engine or catalog change can never alter what an execution is accounted for.
  */
-export function ledgerEntryOf(run: Pick<RunRow, 'run_id' | 'state' | 'strategy' | 'workflow_hash' | 'network_environment' | 'steps' | 'groups'>,
+export function ledgerEntryOf(run: Pick<RunRow, 'run_id' | 'state' | 'strategy' | 'workflow_hash' | 'network_environment' | 'steps'>,
   origin: ExecutionOrigin | null): LedgerEntry | 'DEFERRED' | null {
   const networkEnvironment = environmentOf(run);
   if (!networkEnvironment) return null;
   const base = { workflowRunId: run.run_id, networkEnvironment, origin } as const;
+  // A fee that verifiably reached the treasury in a run that did not complete as one accountable execution is never ignored (and never charged
+  // again or refunded automatically): its row is DUE with exactly the proven lines, and settlement turns it into collection attention.
+  const proven = provenLines(run);
+  const attention = proven.length ? { ...base, state: 'DUE' as const, reason: PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW, lines: proven } : null;
   if (run.state === 'FAILED' || run.state === 'CANCELLED' || run.state === 'EXPIRED')
-    return started(run) ? { ...base, state: 'WAIVED', reason: `WORKFLOW_${run.state}`, lines: [] } : null;
+    return attention ?? (started(run) ? { ...base, state: 'WAIVED', reason: `WORKFLOW_${run.state}`, lines: [] } : null);
   if (run.state !== 'COMPLETED') return null;
   const workflow = composeWorkflowBound(run.strategy, run.workflow_hash);
-  if (!workflow.ok) return { ...base, state: 'UNSUPPORTED', reason: workflow.code === 'STRATEGY_WORKFLOW_HASH_MISMATCH' ? 'PLATFORM_FEE_WORKFLOW_HASH_MISMATCH'
+  if (!workflow.ok) return attention ?? { ...base, state: 'UNSUPPORTED', reason: workflow.code === 'STRATEGY_WORKFLOW_HASH_MISMATCH' ? 'PLATFORM_FEE_WORKFLOW_HASH_MISMATCH'
     : 'PLATFORM_FEE_WORKFLOW_UNREADABLE', lines: [] };
   // Every executable step (Batch Payment legs included) must have reconciled: anything else is not an accountable completion.
   if (run.steps.length !== workflow.steps.length || run.steps.some(s => s.state !== 'RECONCILED'))
-    return { ...base, state: 'UNSUPPORTED', reason: 'PLATFORM_FEE_STEPS_NOT_RECONCILED', lines: [] };
+    return attention ?? { ...base, state: 'UNSUPPORTED', reason: 'PLATFORM_FEE_STEPS_NOT_RECONCILED', lines: [] };
   // What each producer step actually delivered to the owner (reconciled outcome), in the step's own output asset.
   const delivered = new Map<number, bigint>();
   for (const [index, step] of workflow.steps.entries()) {
@@ -93,11 +125,13 @@ export function ledgerEntryOf(run: Pick<RunRow, 'run_id' | 'state' | 'strategy' 
   }
   const final = workflowFeeBasis(workflow, { delivered });
   if (final.status === 'UNSUPPORTED') return final.reason === 'PLATFORM_FEE_ASSET_CLASS_UNKNOWN' ? 'DEFERRED'
-    : { ...base, state: 'UNSUPPORTED', reason: final.reason, lines: [] };
+    : attention ?? { ...base, state: 'UNSUPPORTED', reason: final.reason, lines: [] };
   // Owed only when the whole run was ONE atomic batch that carried the fee leg (then collected with it: `integrated-settlement.ts`). A run of
   // several transactions is never collected (a fee paid by an early step would be owed even if a later one failed): its fee is the estimate of an
   // execution that was not charged.
   if (final.lines.length && carriedFee(run)) return { ...base, state: 'DUE', reason: null, lines: final.lines };
+  // A proof on only part of the run (not every step in that one batch), or with nothing feeable left: attention, never silently dropped.
+  if (attention) return attention;
   return final.lines.length ? { ...base, state: 'UNSUPPORTED', reason: 'PLATFORM_FEE_NOT_COLLECTED', lines: final.lines }
     : { ...base, state: 'NOT_APPLICABLE', reason: final.reason ?? 'PLATFORM_FEE_NO_FEEABLE_PRINCIPAL', lines: [] };
 }
@@ -132,9 +166,7 @@ async function accrueWorkflowRuns(db: Database, tenantId: string, activation: Fe
     const page: { readonly rows: RunRow[] } = await db.query<RunRow>(`
       SELECT r.run_id, r.state, r.strategy, r.workflow_hash, r.created_at, h.network_environment,
         (SELECT coalesce(jsonb_agg(jsonb_build_object('state', s.state, 'outcome', s.outcome) ORDER BY s.step_index), '[]'::jsonb)
-           FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id) AS steps,
-        (SELECT coalesce(jsonb_agg(jsonb_build_object('prepared', g.prepared, 'outcome', g.outcome) ORDER BY g.group_index), '[]'::jsonb)
-           FROM workflow_run_groups g WHERE g.tenant_id = r.tenant_id AND g.run_id = r.run_id) AS groups
+           FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id) AS steps
       FROM workflow_runs r JOIN mcp_handoffs h ON h.tenant_id = r.tenant_id AND h.handoff_id = r.handoff_id
       WHERE r.tenant_id = $1 AND r.created_at >= $2
         AND (r.state = 'COMPLETED' OR (r.state IN ('FAILED', 'CANCELLED', 'EXPIRED')

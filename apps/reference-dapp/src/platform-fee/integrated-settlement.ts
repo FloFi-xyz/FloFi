@@ -19,23 +19,48 @@ import { feeAuthorizationsActive, loadFeeAuthorization } from './authorization';
 import { collectedFeeOf } from './integrated-leg.ts';
 import { settledFee, type FeeLine } from './principal';
 import { PLATFORM_FEE_POLICY_ID } from './policy';
+import { PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW } from './ledger';
 import type { Collection } from './settlement';
 
 export type IntegratedSettlementReport = { readonly examined: number; readonly collected: number; readonly attention: number; readonly pending: number };
-type Row = { run_id: string; version: string; lines: FeeLine[]; namespace: string | null; log_name: string | null };
+type Row = { run_id: string; version: string; lines: FeeLine[]; at: string; namespace: string | null; log_name: string | null };
+
+/**
+ * Bounded, fair paging of DUE rows: each pass continues from where this process's previous pass stopped (a keyset on `updated_at`, then the row's
+ * id) and wraps around to the oldest rows, so a row that cannot settle yet (no proof, an unreadable record) never keeps newer rows from being
+ * examined: every DUE row is examined within ceil(rows / limit) passes. A DUE row never changes until it settles, so the order is stable; the
+ * compare-and-set below keeps concurrent passes (and other processes, with their own cursors) exactly-once.
+ */
+type Key = { readonly at: string; readonly id: string };
+const cursors = new Map<string, Key>();
+async function duePage<T extends { at: string; run_id: string }>(cursorKey: string, limit: number,
+  fetch: (after: Key | null, upTo: Key | null, limit: number) => Promise<readonly T[]>): Promise<readonly T[]> {
+  const cursor = cursors.get(cursorKey) ?? null;
+  let rows = await fetch(cursor, null, limit);
+  if (rows.length < limit && cursor) rows = [...rows, ...await fetch(null, cursor, limit - rows.length)];
+  const last = rows.at(-1);
+  if (last) cursors.set(cursorKey, { at: last.at, id: last.run_id }); else cursors.delete(cursorKey);
+  return rows;
+}
+/** Test seam: forget every paging cursor (a fresh process). */
+export function resetIntegratedSettlementCursors(): void { cursors.clear(); }
 
 export async function settleIntegratedFees(db: Database, tenantId: string, limit = 100): Promise<IntegratedSettlementReport> {
   if (!await feeAuthorizationsActive(db)) return { examined: 0, collected: 0, attention: 0, pending: 0 };
   // The effective record of each DUE single flow: the root run, or the reconciled recovery run that carries its execution.
-  const { rows } = await db.query<Row>(`SELECT l.run_id, l.version::text AS version, l.lines,
-      e.namespace, e.log_name FROM platform_fee_ledger l
+  const rows = await duePage<Row>(`${tenantId}\0single`, limit, async (after, upTo, n) => (await db.query<Row>(`SELECT l.run_id, l.version::text AS version, l.lines,
+      l.updated_at::text AS at, e.namespace, e.log_name FROM platform_fee_ledger l
       LEFT JOIN LATERAL (WITH RECURSIVE chain AS (SELECT run_id FROM execution_runs WHERE tenant_id = l.tenant_id AND run_id = l.run_id
           UNION ALL SELECT x.run_id FROM execution_runs x JOIN chain c ON x.tenant_id = l.tenant_id AND x.recovery_of = c.run_id)
         SELECT r.namespace, r.log_name FROM chain c JOIN execution_runs r ON r.tenant_id = l.tenant_id AND r.run_id = c.run_id
         WHERE r.status IN ('RECONCILED', 'COMPLETED') AND r.has_evidence ORDER BY r.created_at DESC LIMIT 1) e ON true
-    WHERE l.tenant_id = $1 AND l.state = 'DUE' AND l.run_id IS NOT NULL AND l.policy_id = $3 ORDER BY l.updated_at LIMIT $2`, [tenantId, limit, PLATFORM_FEE_POLICY_ID]);
+    WHERE l.tenant_id = $1 AND l.state = 'DUE' AND l.run_id IS NOT NULL AND l.policy_id = $3
+      AND ($4::timestamptz IS NULL OR (l.updated_at, l.run_id) > ($4::timestamptz, $5::text))
+      AND ($6::timestamptz IS NULL OR (l.updated_at, l.run_id) <= ($6::timestamptz, $7::text))
+    ORDER BY l.updated_at, l.run_id LIMIT $2`, [tenantId, n, PLATFORM_FEE_POLICY_ID, after?.at ?? null, after?.id ?? null, upTo?.at ?? null, upTo?.id ?? null])).rows);
   let collected = 0, attention = 0, pending = 0;
-  for (const row of rows) {
+  // One row's failure (a corrupt authorization, a transient read) never stops the others: it stays DUE and is examined again.
+  for (const row of rows) try {
     if (!row.namespace || !row.log_name) { pending++; continue; }
     let record: unknown;
     try { record = await readRunRecord(db, tenantId, row.namespace, row.log_name); } catch { pending++; continue; }
@@ -61,12 +86,12 @@ export async function settleIntegratedFees(db: Database, tenantId: string, limit
     }).catch((error: unknown) => { if (error instanceof Error && error.message === 'PLATFORM_FEE_INTEGRATED_SETTLEMENT_RACE') return false; throw error; });
     if (!moved) continue;
     if (exact) collected++; else attention++;
-  }
+  } catch { pending++; }
   const runs = await settleWorkflowRuns(db, tenantId, limit);
   return { examined: rows.length + runs.examined, collected: collected + runs.collected, attention: attention + runs.attention, pending: pending + runs.pending };
 }
 
-type RunRow = { run_id: string; version: string; lines: FeeLine[]; groups: { prepared: { platformFee?: unknown } | null; outcome: { status?: unknown; platformFee?: unknown } | null }[] };
+type RunRow = { run_id: string; version: string; lines: FeeLine[]; reason: string | null; at: string; groups: { prepared: { platformFee?: unknown } | null; outcome: { status?: unknown; platformFee?: unknown } | null }[] };
 const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 /**
@@ -75,13 +100,18 @@ const object = (value: unknown): value is Record<string, unknown> => !!value && 
  * line of that asset — the same exactness as a single flow; anything else is attention, never collected.
  */
 async function settleWorkflowRuns(db: Database, tenantId: string, limit: number): Promise<IntegratedSettlementReport> {
-  const { rows } = await db.query<RunRow>(`SELECT l.workflow_run_id AS run_id, l.version::text AS version, l.lines,
+  const rows = await duePage<RunRow>(`${tenantId}\0runs`, limit, async (after, upTo, n) => (await db.query<RunRow>(`SELECT l.workflow_run_id AS run_id,
+      l.version::text AS version, l.lines, l.reason, l.updated_at::text AS at,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('prepared', g.prepared, 'outcome', g.outcome) ORDER BY g.group_index), '[]'::jsonb)
          FROM workflow_run_groups g WHERE g.tenant_id = l.tenant_id AND g.run_id = l.workflow_run_id) AS groups
-    FROM platform_fee_ledger l WHERE l.tenant_id = $1 AND l.state = 'DUE' AND l.workflow_run_id IS NOT NULL AND l.policy_id = $3 ORDER BY l.updated_at LIMIT $2`,
-    [tenantId, limit, PLATFORM_FEE_POLICY_ID]);
+    FROM platform_fee_ledger l WHERE l.tenant_id = $1 AND l.state = 'DUE' AND l.workflow_run_id IS NOT NULL AND l.policy_id = $3
+      AND ($4::timestamptz IS NULL OR (l.updated_at, l.workflow_run_id) > ($4::timestamptz, $5::text))
+      AND ($6::timestamptz IS NULL OR (l.updated_at, l.workflow_run_id) <= ($6::timestamptz, $7::text))
+    ORDER BY l.updated_at, l.workflow_run_id LIMIT $2`,
+    [tenantId, n, PLATFORM_FEE_POLICY_ID, after?.at ?? null, after?.id ?? null, upTo?.at ?? null, upTo?.id ?? null])).rows);
   let collected = 0, attention = 0, pending = 0;
-  for (const row of rows) {
+  // One row's failure (a corrupt authorization, a transient read) never stops the others: it stays DUE and is examined again.
+  for (const row of rows) try {
     // The proof of the artifact that actually executed (its reconciliation verified each leg to the treasury), never the latest preparation.
     const group = row.groups.length === 1 ? row.groups[0]! : null, proof = object(group?.outcome?.platformFee) ? group!.outcome!.platformFee : null;
     if (!proof || proof.verified !== true || typeof proof.transaction !== 'string' || !Array.isArray(proof.legs) || typeof proof.treasury !== 'string') { pending++; continue; }
@@ -92,7 +122,10 @@ async function settleWorkflowRuns(db: Database, tenantId: string, limit: number)
     const due = authorized && authorized.policyId === PLATFORM_FEE_POLICY_ID && proof.policyId === authorized.policyId
       ? settledFee({ status: authorized.status, lines: authorized.lines }, { status: 'FEEABLE', lines: row.lines }) : [];
     const legOf = (line: FeeLine) => legs.find(l => (l.token ?? NATIVE) === line.address.toLowerCase());
-    const exact = due.length > 0 && legs.length === due.length && due.every(line => {
+    // A fee proven in a workflow that did not complete: what moved is recorded, always as attention (never COLLECTED, never charged again, never
+    // refunded automatically: the owner's support decision).
+    const incomplete = row.reason === PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW;
+    const exact = !incomplete && due.length > 0 && legs.length === due.length && due.every(line => {
       const leg = legOf(line), cap = authorized!.lines.find(a => a.chainId === line.chainId && a.address.toLowerCase() === line.address.toLowerCase() && a.decimals === line.decimals);
       return leg !== undefined && leg.amount === line.fee && cap?.fee === line.fee;
     });
@@ -102,7 +135,8 @@ async function settleWorkflowRuns(db: Database, tenantId: string, limit: number)
       return leg ? [{ chainId: line.chainId, address: line.address, decimals: line.decimals, amount: leg.amount, hash: proof.transaction as string, runId: row.run_id }] : []; });
     if (!transactions.length) { pending++; continue; }
     const opened: Collection = { v: 1, attempt: 1, startedAt: new Date().toISOString(), transfers: [], transactions: [], code: null };
-    const closed: Collection = { ...opened, transactions, code: exact ? null : 'PLATFORM_FEE_COLLECTED_AMOUNT_MISMATCH', ...exact ? {} : { attention: true as const } };
+    const closed: Collection = { ...opened, transactions, code: exact ? null : incomplete ? PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW : 'PLATFORM_FEE_COLLECTED_AMOUNT_MISMATCH',
+      ...exact ? {} : { attention: true as const } };
     const moved = await db.transaction(async tx => {
       const first = await tx.query(`UPDATE platform_fee_ledger SET state = 'COLLECTION_PENDING', collection = $3::jsonb, version = version + 1
         WHERE tenant_id = $1 AND workflow_run_id = $2 AND state = 'DUE' AND version = $4::bigint`, [tenantId, row.run_id, JSON.stringify(opened), row.version]);
@@ -115,6 +149,6 @@ async function settleWorkflowRuns(db: Database, tenantId: string, limit: number)
     }).catch((error: unknown) => { if (error instanceof Error && error.message === 'PLATFORM_FEE_INTEGRATED_SETTLEMENT_RACE') return false; throw error; });
     if (!moved) continue;
     if (exact) collected++; else attention++;
-  }
+  } catch { pending++; }
   return { examined: rows.length, collected, attention, pending };
 }

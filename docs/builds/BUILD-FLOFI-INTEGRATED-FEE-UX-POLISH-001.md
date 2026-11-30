@@ -56,7 +56,20 @@ same amount. The kill switch, a treasury change or a policy change refuses the r
   under that authorization (same policy, same lines); a run created while collection was off is never charged, even if collection is on when
   its group is prepared.
 * A workflow run is DUE only when its single group's RECONCILED outcome carries the verified proof (the artifact that actually executed, not the
-  group's latest preparation); the proof must equal the authorized fee capped by the final basis. Only v3 rows are settled.
+  group's latest preparation); the proof must equal the authorized fee capped by the final basis. Only v3 rows are settled. The pass records the
+  group's proof on each reconciled step's outcome, which accrual reads (the operator role `admin_operations` reads `workflow_run_steps`, never
+  `workflow_run_groups`: no privilege change).
+* Batch Review binding: a batch carries the leg only when the owner's Review showed it as charged — the Editor's whole-workflow Review prepares the
+  first group and shows "FloFi fee (0.80%)" in "Fees and permissions"; Authorize binds `firstGroupPlatformFee: 'CHARGED'`, and only that
+  preparation looks up the run's authorization. Approval pages, channels, MCP and any preparation again after expiry carry no leg.
+* Owner decision 3 — a fee verifiably collected in a workflow that did not complete (a run FAILED/CANCELLED/EXPIRED, steps not all reconciled, or a
+  proof on only part of it): accrual records a DUE row with exactly the proven lines and reason `PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW`;
+  settlement moves it to `COLLECTION_FAILED` with attention and the proven transactions (Admin counts what moved). Never COLLECTED, never charged
+  again, never refunded automatically (the owner's support decision). A run that failed without a proven fee stays WAIVED as before. Single flows
+  record a fee proof only on full reconciliation (a reverted or divergent single flow carries none and stays WAIVED as before).
+* Owner decision 2 — DUE rows that cannot settle yet (no proof, an unreadable record) never starve eligible ones: each pass pages from a per-process
+  keyset cursor (`updated_at`, then the row id) that wraps around, so every DUE row is examined within ceil(rows / limit) passes; a row's own
+  failure counts as pending and never stops the pass. Processing stays bounded per pass; exactly-once comes from the 0037 compare-and-set.
 
 ## 2. Collection matrix
 
@@ -111,15 +124,22 @@ remain excluded); the kill switch refuses new legs and reviewed-but-unsigned leg
 
 No migration. Production schema 39 (0037 ledger, 0038 authorizations) already accepts everything this build writes: the v3 policy id matches the
 `^flofi-platform-fee/[a-z0-9.-]{1,40}$` CHECK; integrated collection uses the existing DUE → COLLECTION_PENDING → COLLECTED edges with the
-execution's own transaction in `collection.transactions`; accrual additionally reads `workflow_run_groups.prepared/outcome` (0023), which the API
-role already reads. Release A / Release B compatibility: an older release never sees a v3 row it must act on (collection is off until activation).
+execution's own transaction in `collection.transactions`; accrual reads the proof from `workflow_run_steps.outcome` (0015, already granted to
+every role that accrues); settlement (runtime role) reads `workflow_run_groups` (0023, already granted). Production was verified by the owner
+before this release: `platform_fee_ledger` has zero rows, `FLOFI_PLATFORM_FEE_ACCOUNTING_FROM` is unset, collection is off — so there are no v2
+rows to migrate; historical rows of any policy are kept and never transitioned by v3 settlement.
+
+Release compatibility holds **before activation** (an older release never sees a v3 row it must act on). Once collection has run, rolling back
+below this release requires, in order: `FLOFI_PLATFORM_FEE_COLLECTION=off`; no `platform-fee-accrue` from an older build (it would account
+v3-era executions under v2 semantics); and waiting until every fee-carrying group and single flow has reconciled or passed its deadline (an
+older worker does not know the `PLATFORM_FEE` call or relay re-check).
 
 ## 6. WS02 — four UI fixes
 
 1. **Solana lending segmented controls** (`globals.css`): the protocol and market selectors fill the card's width in equal segments of one height
    (26 px), labels centered, no dead space after the last option, no clipping; colours, states and the card's size are unchanged.
 2. **Market information** (`lending-reserve-status.tsx`): compact aligned metric rows (Supply/Borrow APR, Est. APY, Rewards APR, Utilization,
-   Remaining cap / Available liquidity, Remaining borrow cap, Max LTV, Liquidation LTV / threshold, Collateral, Isolated vault). The
+   Remaining deposit cap / Available liquidity, Remaining borrow cap, Max LTV, Liquidation LTV / threshold, Collateral, Isolated vault). The
    qualifications (base rate read on chain, APY derived and not a promise, incentives excluded, Earn is never collateral) are hints (hover title
    + screen-reader text). The option rows show the short market name and the base APR. Review risk lines are untouched.
 3. **Freshness**: "Updated at HH:MM UTC" / "Atualizado às HH:MM UTC" from the read's own time (none when unread), "Refresh values" /
@@ -156,7 +176,9 @@ inactive until the three remaining variables are set on **the same three targets
 2. Deploy this release (schema 39 unchanged; no migration).
 3. Set `FLOFI_PLATFORM_FEE_POLICY_APPROVAL` to the approved financial policy reference (e.g. `FIN-2026-12-01`).
 4. Set `FLOFI_PLATFORM_FEE_ACCOUNTING_FROM` to the activation instant in UTC (`2026-12-01T00:00:00Z` or later; never earlier than the deploy).
-5. Set `FLOFI_PLATFORM_FEE_COLLECTION=on` last. Redeploy/restart so every process reads it.
+5. Set `FLOFI_PLATFORM_FEE_COLLECTION=on` last. Redeploy/restart so every process reads it. In the same release, update the fixed sentence
+   "FloFi is not currently collecting this fee" / "No momento, a FloFi não cobra essa taxa" (`site-copy.ts` FAQ) and the README's "not active"
+   wording, which describe the state before activation.
 6. Verify: the Admin fee panel shows collection active (no blocker code); a Review of a supported operation shows "FloFi fee (0.80%)" as charged
    with Budget/Operation amount (deducted) or Recipient receives/Total from your wallet (on top).
 7. Kill switch and rollback: `FLOFI_PLATFORM_FEE_COLLECTION=off` only (new Reviews carry no leg; reviewed-but-unsigned single-flow legs and user
@@ -180,8 +202,24 @@ No real-funds transaction was made by this build; the first real collection is t
   The batch is then a MISMATCH (never revenue) but nothing flags the fee as refundable. Only the verified MetaMask smart account is charged,
   which honours atomic batches.
 * The collected asset is taken from the ledger line, not re-read from the proof; today both come from the same reviewed node (hardening).
+* Owner decision 4 — Jupiter routes that need more than 56 accounts with the leg: left outside this build. Such a `/build` failure fails the
+  Simulate (the operation can be retried); it never carries a leg or is charged silently, and a route that does not fit (`TOO_LARGE`) runs
+  uncharged with its reason.
+* Owner decision 5 — the Editor's step-by-step sequences (no workflow run) keep their existing behaviour: each step is its own single-flow
+  execution, Reviewed, signed and (when collection is active and the step's own transaction carries the leg) charged on its own, as its Review
+  shows; the Editor never presents them as one fee-bearing workflow. A step of an OPEN workflow run executed through its own flow is never
+  charged on its own (the API checks the run's step by flow and reviewed workflow hash; any doubt means not charged). That check is
+  tenant-wide, not per owner: another owner's identical open step only ever makes a direct execution uncharged.
+* The Admin fee panel still labels DUE as "Accrued estimate, not collected"; under v3 a DUE row's fee was carried in its transaction and awaits
+  proof (Admin copy, outside this build).
+* Platform fee shown on the public swap panel: "You pay" is the gross amount; the panel has no separate fee row (the Review carries it).
 
 ## 9. Unrelated findings (reported, not changed)
+
+* `src/server/base-liquidity.test.ts` "a run at its 16-attempt limit refuses before reserving the owner's nonce…" times out (5 s) on this WSL
+  host both on this branch and on `origin/main` 85f784e7 (same command, `npx vitest run apps/reference-dapp/src/server/base-liquidity.test.ts
+  -t "16-attempt limit"`, from the repository root): local-environment behaviour, not this change. The test is unchanged and not weakened; it
+  passed in this branch's earlier full run on the same host. CircleCI is the authority.
 
 * Running a reference-dapp test file from `apps/reference-dapp` instead of the repository root drops the root Vitest config's
   `FLOFI_NETWORK_SCOPE=ENGINEERING_TESTNETS`, so `authorization-plan.test.ts` fails there (5 tests); it passes from the root as CI runs it.

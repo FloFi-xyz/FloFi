@@ -293,7 +293,10 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
   const outcomeOf = (index: number, status: string): StepOutcome => {
     const f = facts.find(x => x.stepIndex === index);
     return { kind: 'USER_FUNDED_GROUP', executionId: `${run.runId}:g${g.groupIndex}`, flow: null, status, transactions: [...r.transactions.map(hash => ({ chain, hash })), ...extra(index)], evidence,
-      spent: f?.spent ?? [], received: f?.received ?? [], observedAt, ...gasPaid ? { gasPaid } : {} };
+      spent: f?.spent ?? [], received: f?.received ?? [], observedAt, ...gasPaid ? { gasPaid } : {},
+      // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the group's verified fee proof on each of its reconciled steps (what the ledger's accrual reads, with
+      // the access every reader of workflow steps already has).
+      ...status === 'RECONCILED' && r.status === 'RECONCILED' && 'platformFee' in r && r.platformFee ? { platformFee: r.platformFee } : {} };
   };
   const spentOf = (index: number) => {
     // The artifact the batch was actually sent from (an earlier preparation, when it reconciled against one), else the group's own.

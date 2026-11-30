@@ -34,7 +34,9 @@ let engine: Promise<{ settlement: typeof import('../src/platform-fee/settlement.
 const loadEngine = () => engine ??= (installSourceResolution(), Promise.all([import('../src/platform-fee/settlement.ts'), import('../src/platform-fee/single-flow.ts'),
   import('../src/platform-fee/ledger.ts'), import('../src/engine/strategy-engine.ts'), import('../src/platform-fee/integrated.ts'),
   import('../src/platform-fee/integrated-settlement.ts')])
-  .then(([settlement, singleFlow, ledger, strategy, integrated, integratedSettlement]) => ({ settlement, singleFlow, ledger, strategy, integrated, integratedSettlement })));
+  .then(([settlement, singleFlow, ledger, strategy, integrated, integratedSettlement]) => ({ settlement, singleFlow, ledger, strategy, integrated, integratedSettlement }))
+  // A failed load is never cached: the next pass loads again (reconciliation of earlier attempts must keep running).
+  .catch((cause: unknown) => { engine = null; throw cause; }));
 
 type Env = Readonly<Record<string, string | undefined>>;
 type FlowResult = { ok: true; value: unknown } | { ok: false; code: string };

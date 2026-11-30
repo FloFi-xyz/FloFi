@@ -103,7 +103,7 @@ describe('A05: the engine reads the current revision\'s simulation facts', () =>
     const s = session('CURRENT'), d = details('CURRENT');
     s.facts = { simulation: { status: 'CURRENT', details: { ...d, platformFee: { ...d.platformFee, charged: true } } } };
     expect(s.say('what are the fees for this', intent.question('MARKET_DATA'))!.text)
-      .toBe('Estimated costs in the current simulation: Maximum network fee: 0.0001 ETH. FloFi fee: 0.80% (0.04 USDC), collected inside this same transaction (already in the Review).');
+      .toBe('Estimated costs in the current simulation: Maximum network fee: 0.0001 ETH. FloFi fee: 0.80% (0.04 USDC), charged inside this same transaction when you sign it (already in the Review).');
     expect(contextCard(operationalState(s.state, s.env())).simulation?.platformFee.charged).toBe(true);
   });
   it('an expired or changed simulation is said so, with no figure', () => {
