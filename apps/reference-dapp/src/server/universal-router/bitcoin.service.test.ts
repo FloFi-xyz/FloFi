@@ -35,9 +35,11 @@ async function setup(options: { bitcoin?: boolean } = {}) {
   const solana = createSolanaMock(D.solana, { mints: { [USDC_SOLANA]: 6 } });
   const bitcoin = createBitcoinMock();
   // 1 BTC = 60,000 USDC = 15 ETH; decimals: USDC 6, ETH 18, BTC 8.
-  const price = (c: string) => c === RELAY_BTC ? 60_000n : c === '0x0000000000000000000000000000000000000000' ? 4_000n : 1n;
-  const decimals = (_chainId: number, c: string) => c === RELAY_BTC ? 8 : c === '0x0000000000000000000000000000000000000000' ? 18 : 6;
-  const relayMock = createRelayMock({ now, decimals, rate: (i, o) => 10n ** 18n * price(i) / price(o), symbol: (_id, c) => c === RELAY_BTC ? 'BTC' : c.startsWith('0x0000') ? 'ETH' : 'USDC' });
+  const SOL = '11111111111111111111111111111111';
+  const price = (c: string) => c === RELAY_BTC ? 60_000n : c === '0x0000000000000000000000000000000000000000' ? 4_000n : c === SOL ? 150n : 1n;
+  const decimals = (_chainId: number, c: string) => c === RELAY_BTC ? 8 : c === '0x0000000000000000000000000000000000000000' ? 18 : c === SOL ? 9 : 6;
+  const relayMock = createRelayMock({ now, decimals, rate: (i, o) => 10n ** 18n * price(i) / price(o),
+    symbol: (_id, c) => c === RELAY_BTC ? 'BTC' : c.startsWith('0x0000') ? 'ETH' : c === SOL ? 'SOL' : 'USDC' });
   const dir = await mkdtemp(join(tmpdir(), 'flofi-btc-'));
   const restart = () => createUniversalRouterService({ storage: createFileExecutionStorage(dir, 'UNIVERSAL_BUSY'),
     evmRpcs: Object.fromEntries(Object.entries(evm).map(([c, m]) => [c, m.rpc])), solanaRpc: solana.rpc, ...options.bitcoin === false ? {} : { bitcoin: bitcoin.reader },
@@ -116,6 +118,16 @@ describe('BTC-NATIVE-001 Review: native BTC to an explicit Bitcoin address', () 
     }
     c.relayMock.setRefusal(null);
     await expect(c.service.simulate(workflow({ amount: '2000000000' }), EVM_OWNER)).rejects.toThrow('UNIVERSAL_INSUFFICIENT_TOKEN');
+  });
+  it('native SOL → BTC is not hard-coded away: when the provider quotes it, the verified deposit_native order is built and simulated; when it does not, the live answer says so', async () => {
+    const c = await setup();
+    const w = workflow({ sourceChain: UNIVERSAL_NETWORKS.solana.chain, inputAsset: { kind: 'NATIVE', decimals: 9 }, amount: '500000000' });
+    const run = await c.service.simulate(w, c.wallet.publicKey);
+    expect(run.review).toMatchObject({ source: { ecosystem: 'SOLANA' }, route: { inputToken: { kind: 'NATIVE', decimals: 9 }, destinationChain: BITCOIN_MAINNET,
+      source: { ecosystem: 'SOLANA', instruction: { programId: '99vQwtBwYtrqqD9YSXbdum3KBdxPAVxYTaQ3cfnJSrN2' } } } });
+    // Today Relay answers "route … is disabled" (live, 2026-11-30): a per-request RELAY_NO_ROUTE, never a permanent FloFi rule.
+    c.relayMock.setRefusal('Route from Solana (792703809) 11111111111111111111111111111111 to Bitcoin (8253038) bc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmql8k8 is disabled');
+    await expect(c.service.simulate(w, c.wallet.publicKey)).rejects.toThrow('RELAY_NO_ROUTE');
   });
   it('Solana USDC → BTC builds and simulates the verified Relay Solana deposit', async () => {
     const c = await setup();

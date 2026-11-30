@@ -31,4 +31,6 @@ export const portugueseBuyBitcoin: Readonly<Record<string, string>> = {
   'Minimum received': 'Mínimo recebido',
   'Bitcoin Network': 'Rede Bitcoin',
   'Awaiting Bitcoin network confirmations': 'Aguardando confirmações da rede Bitcoin',
+  'The route provider does not offer this route for these networks and assets right now. Nothing was simulated or sent. Choose another asset or network, or try again later.':
+    'O provedor de rotas não oferece esta rota para essas redes e ativos no momento. Nada foi simulado nem enviado. Escolha outro ativo ou rede, ou tente mais tarde.',
 };

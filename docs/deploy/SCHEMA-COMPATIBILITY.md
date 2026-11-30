@@ -1432,3 +1432,91 @@ authorized-then-invalidated, prepared-then-refused and reconciled runs kept.
 Once 0039 is active, a build carrying only the §30 certificate (0029–0038) refuses the database: the rollback targets become builds carrying this
 certificate. Emergency reversal (0039 as head only; turn the lending flags off first): `RELEASE-LENDING-PURGE-0039.reversal.sql` restores 0031's
 predicate byte for byte and removes only the 0039 ledger row; lending runs deleted meanwhile stay deleted.
+Once 0040 (§32) is also active, a build carrying only this section's certificate (0029–0039) refuses the database: the rollback targets then become
+builds carrying the §32 certificate (0029–0040), and the 0039 emergency reversal refuses while 0040 is the newest migration (0040 is reversed
+first, and only while no Bitcoin recipient exists).
+
+## 32. Certificate 0040_bitcoin_recipients
+
+| Base history | Certified forward migration | SHA-256 |
+| --- | --- | --- |
+| 0028 `saved_recipients` plus certified 0029–0039 | 0040 `bitcoin_recipients` | `eb8d1d7c5c29dc92b89a2bdc644f624c00eb9df55389d4181aaef7f66cddc682` |
+
+BTC-NATIVE-001 adds native Bitcoin purchases: Bitcoin Mainnet (`bip122:000000000019d6689c085ae165831e93`) is a destination-only network of the
+universal router. The owner requires the Address Book (Saved Recipients, `flofi_account_recipients`, §20) to store Bitcoin Mainnet addresses too.
+0028's two CHECK constraints accept only EVM and Solana addresses, so the database refuses a Bitcoin recipient today (SQLSTATE `23514`). 0040
+widens them and changes nothing else:
+
+- It **widens only `flofi_account_recipients_ecosystem_check`** (0028's column check, `ecosystem IN ('EVM', 'SOLANA')` → `('EVM', 'SOLANA',
+  'BITCOIN')`) **and `flofi_account_recipients_check`** (0028's table check on the ecosystem/address shape). 0028's SQL names neither, so
+  PostgreSQL derived both names (one column → `<table>_<column>_check`, several → `<table>_check`, as for 0019's `flofi_account_identities_check`);
+  the certificate test asserts both names and definitions on a migrated schema-39 database. Each is dropped and re-added under the same name in
+  one `ALTER TABLE` statement, the shape 0019/0022/0032 used. `DROP CONSTRAINT` has no `IF EXISTS`: a database whose constraints are named
+  differently fails and rolls back completely, never half-applies.
+- The EVM and SOLANA branches are 0028's text byte for byte. The test proves it on the SQL text and on the server's own rendering: the new table
+  check is the old one plus exactly one `OR` branch, and EVM and Solana addresses are accepted and refused exactly as before.
+- The BITCOIN branch admits only canonical Mainnet shapes: `^bc1q([02-9ac-hj-np-z]{38}|[02-9ac-hj-np-z]{58})$` (P2WPKH, P2WSH),
+  `^bc1p[02-9ac-hj-np-z]{58}$` (P2TR), `^1[1-9A-HJ-NP-Za-km-z]{25,33}$` (P2PKH, 26–34 characters) and `^3[1-9A-HJ-NP-Za-km-z]{33}$` (P2SH, exactly
+  34 characters), Base58Check exact text. Upper- or mixed-case Bech32,
+  `tb1`/`bcrt1` and testnet Base58 prefixes, characters outside the Bech32 alphabet, other witness versions and wrong lengths are refused, and
+  so are EVM and Solana addresses under BITCOIN.
+- The check is shape-only, like 0028's. Before every write, the application's `parseBitcoinAddress` (`packages/workflow-contracts`) verifies
+  the Bech32/Bech32m or Base58Check checksum, the version byte, the witness program and the Taproot on-curve key, and canonicalizes valid
+  all-upper-case Bech32 to lower case. This is the same trust model as 0028's EIP-55 and Solana on-curve checks. A 32–35-character Base58 text
+  starting with `1` or `3` fits both the SOLANA and BITCOIN shapes; only the application's checks (a 32-byte on-curve key against a 25-byte
+  Base58Check payload) tell them apart. Uniqueness stays per account, ecosystem and address.
+- No table, column, index, function, trigger, privilege or row is added, changed or removed, and every other constraint is byte-identical (catalog
+  diff). No row is written. Every row valid under 0039 stays valid, so the `ADD CONSTRAINT` validation scan cannot fail on existing data.
+
+**Locks.** `SET LOCAL lock_timeout = '5s'`. Dropping and re-adding a CHECK takes an ACCESS EXCLUSIVE lock on `flofi_account_recipients` for the
+migration's short transaction, including one validation scan of the whole table (every account's recipients, across tenants; the per-account
+cap of 100 does not bound it — record `SELECT count(*) FROM flofi_account_recipients` during the rehearsal to know the expected lock time). While it holds the lock,
+the following wait for it:
+- every saved-recipient read (the address book, Copilot recipient resolution and masking) and write;
+- the account-deletion cascade (`DELETE FROM flofi_accounts`);
+- the duplicate-account retirement check (`account-store.ts`, blocker `RECIPIENTS`).
+
+`flofi_accounts` itself is not locked (no foreign key changes). If an open transaction holds the table, 0040 waits at most 5 s and then rolls
+back completely (asserted by `certificate-0040.pg.test.ts`, pending its first CI run); retry it in a quieter moment.
+
+**Compatibility.** A v28 build carrying this certificate serves schema 40. A build carrying the certificate as it stood at 0039 (`main` before
+this build) refuses it with `MIGRATION_HISTORY_MISMATCH`, so this build must serve every database consumer before 0040 is applied.
+- Builds before this one never write BITCOIN. Their writes are EVM or SOLANA, whose branches are unchanged, and their strict reader drops any
+  other ecosystem: a Bitcoin row is invisible to an older build, never misread.
+- This build offers BITCOIN only when the ledger holds exactly this 0040 identity (version, name and SHA-256; checked by the saved-recipient
+  store, `apps/reference-dapp/src/accounts/recipient-store.ts`, cached for at most 30 s per process). Below 40, saving a Bitcoin recipient fails
+  before any write with `RECIPIENT_ECOSYSTEM_UNAVAILABLE`, and EVM and Solana recipients keep working.
+- The v28 runner never changes a database ahead of it, and the ordinary deployment migration still ships schema 28.
+- 0040 is applied only by `bitcoin-recipients-migrate` on exact schema 39 (`BITCOIN_RECIPIENTS_REQUIRES_SCHEMA_39` below it; a rerun on 40
+  applies nothing), never by default.
+
+**Privileges.** None change: no table or column is added. The least-privilege policy pins the schema-40 ledger
+(`docs/deploy/database-privileges/policy.sql`, `ledger_sha256` `0c57e152495c33db4bd175e3b7d444520114f60f44c5f47185607c4583d3d1e7`). Its table
+matrix (119 tables) and its history-guard and row-policy fingerprints are unchanged. Apply 0040, then the policy. A schema-39 database keeps the
+previous release's policy until 0040 is applied.
+
+**Evidence.** Written for disposable PostgreSQL 18 (the CI postgres stage). They were not run in the engineering environment, which has no
+PostgreSQL server.
+- `packages/cloud-runtime/test/certificate-0040.pg.test.ts` proves:
+  - exact bytes and certificate (the lock timeout and one `ALTER TABLE` that drops and re-adds the two constraints, with 0028's EVM and SOLANA
+    branches verbatim);
+  - schema 40 served for the v28 build only through this certificate (the certificate as it stood at 0039, the empty certificate set and the
+    strict check refuse it; the v28 runner and an edited 0040 change nothing);
+  - the two constraint names on schema 39, and a catalog diff of exactly those two redefined constraints (same names);
+  - EVM and Solana rows surviving unchanged, and 0028-era writes and the account-deletion cascade working on schema 40;
+  - canonical BITCOIN shapes (P2PKH, P2SH, P2WPKH, P2WSH, P2TR) refused at schema 39 and accepted at schema 40;
+  - non-canonical shapes refused (upper- and mixed-case Bech32, `tb1`/`bcrt1`/testnet Base58, Bech32-excluded characters, other witness
+    versions, wrong lengths, EVM and Solana addresses under BITCOIN);
+  - EVM and Solana deciding identically before and after;
+  - a failing 0040 and a lock timeout rolling back completely;
+  - the emergency reversal restoring the exact schema-39 catalog, and refusing while a Bitcoin recipient exists or when 0040 is not the head.
+- `apps/reference-dapp/backend/bitcoin-recipients-migrate.pg.test.ts` proves the operator command:
+  - refusing schemas below 39 and never applying 0029–0039 itself;
+  - applying only 0040 on exact schema 39, in-process and through the real `admin-cli.ts` on the migration connection;
+  - a rerun, the earlier commands and the ordinary migration applying nothing on schema 40;
+  - application-canonical addresses (`parseBitcoinAddress`) fitting the database shape.
+
+**Activation, rollout and rollback**: [RELEASE-BITCOIN-RECIPIENTS-0040.md](./RELEASE-BITCOIN-RECIPIENTS-0040.md). Not applied anywhere by this
+build. Once 0040 is active, a build carrying only the §31 certificate (0029–0039) refuses the database: the rollback targets become builds
+carrying this certificate. Emergency reversal (0040 as head only, and only while no Bitcoin recipient exists; it never deletes a saved
+recipient): `RELEASE-BITCOIN-RECIPIENTS-0040.reversal.sql` restores 0028's two CHECKs byte for byte and removes only the 0040 ledger row.

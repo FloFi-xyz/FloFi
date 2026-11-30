@@ -142,3 +142,28 @@ describe('BTC-NATIVE-001 Buy Bitcoin conversation (chat review findings)', () =>
       .toMatchObject({ kind: 'REFUSED', code: 'BITCOIN_ADDRESS_TESTNET', open: { field: 'recipient' } });
   });
 });
+
+describe('BTC-NATIVE-001 Bitcoin Address Book in the web chat (saved Bitcoin addresses at the address question)', () => {
+  const T = 1_800_000_000_000, LEGACY = '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa';
+  const saved = [{ label: 'Cofre frio', address: ADDRESS }, { label: 'Ana BTC', address: LEGACY }];
+  it('offers each saved address as an option and accepts picking one by its option or typing its saved name; never assumes one', () => {
+    const asked = buyBitcoinTurn('Buy Bitcoin with 50 USDC on Base', null, T, { saved });
+    expect(asked).toMatchObject({ kind: 'ASK', open: { field: 'recipient', draft: { recipient: null } }, options: saved.map(savedOption) });
+    const open = asked.kind === 'ASK' ? asked.open : null;
+    expect(buyBitcoinTurn(savedOption(saved[1]!), open, T + 1_000, { saved })).toMatchObject({ kind: 'READY',
+      input: { source: 'base', destination: 'bitcoin', outputAsset: 'BTC', amount: '50', recipient: LEGACY } });
+    expect(buyBitcoinTurn('cofre frio', open, T + 1_000, { saved })).toMatchObject({ kind: 'READY', input: { recipient: ADDRESS } });
+    // A pasted address still works beside the saved ones.
+    expect(buyBitcoinTurn(LEGACY, open, T + 1_000, { saved })).toMatchObject({ kind: 'READY', input: { recipient: LEGACY } });
+    // Without the account's list (chat channels: no verified account link) a saved name is not an address, and nothing is offered.
+    expect(buyBitcoinTurn('Cofre frio', open, T + 1_000)).toEqual({ kind: 'NONE' });
+    expect(buyBitcoinTurn('Buy Bitcoin with 50 USDC on Base', null, T)).toMatchObject({ kind: 'ASK', options: [] });
+  });
+  it('a saved address option or name at the open address question is resolved first, however long the name (never forwarded elsewhere)', () => {
+    const saved = [{ label: 'Ana e Joao conta conjunta BTC cold storage', address: ADDRESS }];
+    const T = 1_800_000_000_000;
+    const asked: BuyBitcoinOpen = { draft: { source: 'base', asset: 'USDC', amount: { kind: 'EXACT', value: '50' }, recipient: null, language: 'EN' }, field: 'recipient', openedAt: T };
+    for (const reply of [savedOption(saved[0]!), 'ana e joao conta conjunta btc cold storage'])
+      expect(buyBitcoinTurn(reply, asked, T + 1_000, { saved }), reply).toMatchObject({ kind: 'READY', input: { recipient: ADDRESS } });
+  });
+});

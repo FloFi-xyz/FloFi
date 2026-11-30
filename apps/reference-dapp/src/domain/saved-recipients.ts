@@ -13,15 +13,22 @@
  * never substituted after Review. Labels (and partial names) are masked in every transcript entry before a request leaves for the model
  * (`maskSavedRecipients`), so neither the label nor the address of a saved recipient is sent to a model provider. A label cannot be a network,
  * asset or "my wallet" phrase (`reservedRecipientLabel`): such a word keeps its meaning in a request.
+ *
+ * BTC-NATIVE-001 (Bitcoin Address Book): a third ecosystem, BITCOIN — a Bitcoin Mainnet address (`bc1…` Bech32/Bech32m in lower case, or the
+ * exact Base58Check `1…`/`3…` text; see `bitcoin-address.ts`). FloFi connects no Bitcoin wallet, so a Bitcoin recipient is always EXTERNAL, and it
+ * is only ever the destination of Buy Bitcoin (native BTC): it is never filled into an EVM or Solana send, bridge or Batch Payment. The database
+ * stores BITCOIN rows only from migration 0040 (`accounts/recipient-store.ts` refuses them before that, RECIPIENT_ECOSYSTEM_UNAVAILABLE).
  */
-import { isSolanaPublicKey } from '@defi-workflow-engine/workflow-contracts';
+import { isSolanaPublicKey, isUniversalQuoteSubject, parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
 import { RECIPIENT_FORMATS } from './recipient-address';
 import { credentialLabel } from './credentials';
 import { COPILOT_NETWORK_IDS, networkOfCopilot } from './network-registry';
 import { LEXICON_ASSETS } from './copilot-lexicon';
 
-export const SAVED_RECIPIENT_ECOSYSTEMS = ['EVM', 'SOLANA'] as const;
+export const SAVED_RECIPIENT_ECOSYSTEMS = ['EVM', 'SOLANA', 'BITCOIN'] as const;
 export type SavedRecipientEcosystem = (typeof SAVED_RECIPIENT_ECOSYSTEMS)[number];
+/** How each ecosystem is named in lists, chips and chat replies (network names: the same in English and Portuguese). */
+export const SAVED_RECIPIENT_ECOSYSTEM_NAME: Readonly<Record<SavedRecipientEcosystem, string>> = Object.freeze({ EVM: 'EVM', SOLANA: 'Solana', BITCOIN: 'Bitcoin' });
 export const SAVED_RECIPIENT_LIMITS = Object.freeze({ maxPerAccount: 100, labelMax: 40 });
 export const SAVED_RECIPIENT_ID = /^rcp_[a-z2-7]{26}$/;
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -37,20 +44,28 @@ export type SavedRecipient = { readonly id: string; readonly label: string; read
 export type SavedRecipientStatus = 'EXTERNAL' | 'ACCOUNT_WALLET' | 'CONNECTED';
 export type SavedRecipientView = SavedRecipient & { readonly status: SavedRecipientStatus };
 
-/** The ecosystem an address is shaped for (EVM 0x…, or Solana base58 of exactly 32 bytes), or null. */
+/**
+ * The ecosystem an address is shaped for (EVM 0x…, Solana base58 of exactly 32 bytes, or a Bitcoin Mainnet address), or null. The order cannot
+ * change an answer: a Base58Check Bitcoin address decodes to 25 bytes (with its checksum), never to a 32-byte Solana key, and a `bc1…` address
+ * is never base58 of 32 bytes (pinned by saved-recipients.test.ts).
+ */
 export function ecosystemOfAddress(value: string): SavedRecipientEcosystem | null {
   const text = value.trim();
   if (/^0x[0-9a-fA-F]{40}$/.test(text)) return 'EVM';
-  return isSolanaPublicKey(text) ? 'SOLANA' : null;
+  if (isSolanaPublicKey(text)) return 'SOLANA';
+  return parseBitcoinAddress(text) ? 'BITCOIN' : null;
 }
 /**
  * The canonical stored address: EVM lower case after an EIP-55 check of mixed-case input (a mistyped letter fails), never the zero address;
- * Solana exactly as typed (base58 is case-sensitive), a 32-byte on-curve wallet key, never the System Program. Null when not valid.
+ * Solana exactly as typed (base58 is case-sensitive), a 32-byte on-curve wallet key, never the System Program; Bitcoin Mainnet in its canonical
+ * form (Bech32/Bech32m in lower case — an all-upper-case `BC1…` is the same address —, Base58Check exactly as typed), never FloFi's public quote
+ * subject. Null when not valid.
  */
 export function savedRecipientAddress(ecosystem: SavedRecipientEcosystem, value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const text = value.trim();
   if (ecosystem === 'EVM') { const address = RECIPIENT_FORMATS.eip155!.normalize(text); return address && address !== EVM_ZERO ? address : null; }
+  if (ecosystem === 'BITCOIN') { const address = parseBitcoinAddress(text)?.address ?? null; return address && !isUniversalQuoteSubject(address) ? address : null; }
   const address = RECIPIENT_FORMATS.solana!.normalize(text);
   return address && address !== SOLANA_SYSTEM_PROGRAM ? address : null;
 }
@@ -99,10 +114,11 @@ export function readSavedRecipient(value: unknown): SavedRecipient | null {
   const v = value as Record<string, unknown>, own = Object.keys(v);
   if (own.length !== KEYS.length || !KEYS.every(key => own.includes(key))) return null;
   if (typeof v.id !== 'string' || !SAVED_RECIPIENT_ID.test(v.id)) return null;
-  if (v.ecosystem !== 'EVM' && v.ecosystem !== 'SOLANA') return null;
-  if (savedRecipientAddress(v.ecosystem, v.address) !== v.address || storedRecipientLabel(v.label) !== v.label) return null;
+  if (!SAVED_RECIPIENT_ECOSYSTEMS.includes(v.ecosystem as SavedRecipientEcosystem)) return null;
+  const ecosystem = v.ecosystem as SavedRecipientEcosystem;
+  if (savedRecipientAddress(ecosystem, v.address) !== v.address || storedRecipientLabel(v.label) !== v.label) return null;
   if (typeof v.createdAt !== 'string' || !TIMESTAMP.test(v.createdAt) || typeof v.updatedAt !== 'string' || !TIMESTAMP.test(v.updatedAt)) return null;
-  return { id: v.id, label: v.label as string, address: v.address as string, ecosystem: v.ecosystem, createdAt: v.createdAt, updatedAt: v.updatedAt };
+  return { id: v.id, label: v.label as string, address: v.address as string, ecosystem, createdAt: v.createdAt, updatedAt: v.updatedAt };
 }
 /** A bounded, strictly read list (duplicates by id, address or label key keep the first). */
 export function readSavedRecipients(value: unknown): SavedRecipient[] {
@@ -115,12 +131,20 @@ export function readSavedRecipients(value: unknown): SavedRecipient[] {
   }
   return out;
 }
-/** Derived status (never stored): a verified account wallet, a wallet connected now, or an external address. */
+/** Derived status (never stored): a verified account wallet, a wallet connected now, or an external address. FloFi connects no Bitcoin wallet, so a
+ * Bitcoin recipient is always EXTERNAL (whatever list it is given). */
 export function recipientStatus(recipient: Pick<SavedRecipient, 'address' | 'ecosystem'>, verified: { readonly account: readonly string[]; readonly connected: readonly string[] }): SavedRecipientStatus {
+  if (recipient.ecosystem === 'BITCOIN') return 'EXTERNAL';
   const same = (other: string) => recipient.ecosystem === 'EVM' ? other.toLowerCase() === recipient.address : other === recipient.address;
   return verified.account.some(same) ? 'ACCOUNT_WALLET' : verified.connected.some(same) ? 'CONNECTED' : 'EXTERNAL';
 }
 
+/**
+ * Whether a saved address is compared exactly as written: Solana and Base58Check Bitcoin addresses are case-sensitive; EVM (stored lower case)
+ * and Bech32 Bitcoin (`bc1…`, stored lower case; an all-upper-case spelling is the same address) are compared case-insensitively.
+ */
+const caseSensitiveAddress = (recipient: Pick<SavedRecipient, 'address' | 'ecosystem'>): boolean =>
+  recipient.ecosystem === 'SOLANA' || (recipient.ecosystem === 'BITCOIN' && !recipient.address.startsWith('bc1'));
 // ── Resolution in a message ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 export type RecipientMention = { readonly kind: 'NONE' } | { readonly kind: 'ONE'; readonly recipient: SavedRecipient }
   /** Several saved names match, or only part of a name was written: the user chooses (one candidate is confirmed, never assumed). */
@@ -146,7 +170,7 @@ export function matchSavedRecipients(text: string, recipients: readonly SavedRec
     if (entry.spans.some(([start, end]) => !kept.some(other => other.spans.some(([from, to]) => from <= start && end <= to)))) kept.push(entry);
   // A saved address written in full names that recipient too (the model only sees the marker, so FloFi resolves it here).
   const lower = text.toLowerCase();
-  const pasted = recipients.filter(recipient => recipient.ecosystem === 'SOLANA' ? text.includes(recipient.address) : lower.includes(recipient.address));
+  const pasted = recipients.filter(recipient => caseSensitiveAddress(recipient) ? text.includes(recipient.address) : lower.includes(recipient.address));
   const named = [...kept.map(entry => entry.recipient), ...pasted].filter((recipient, index, all) => all.findIndex(other => other.id === recipient.id) === index);
   if (named.length === 1) return { kind: 'ONE', recipient: named[0]! };
   if (named.length > 1) return { kind: 'CHOOSE', candidates: named };
@@ -176,8 +200,9 @@ export function maskSavedRecipients(text: string, recipients: readonly SavedReci
     out = out.replace(pattern, SAVED_RECIPIENT_MARKER);
   }
   for (const recipient of recipients)
-    out = recipient.ecosystem === 'SOLANA' ? out.split(recipient.address).join(SAVED_RECIPIENT_MARKER) : out.replace(new RegExp(recipient.address, 'gi'), SAVED_RECIPIENT_MARKER);
+    out = caseSensitiveAddress(recipient) ? out.split(recipient.address).join(SAVED_RECIPIENT_MARKER) : out.replace(new RegExp(recipient.address, 'gi'), SAVED_RECIPIENT_MARKER);
   return out.normalize('NFC');
 }
 /** A short, display-only form of a saved recipient for lists and chips: label, ecosystem and the first/last characters of the address. */
-export const recipientChip = (recipient: SavedRecipient): string => `${recipient.label} · ${recipient.ecosystem === 'EVM' ? 'EVM' : 'Solana'} · ${recipient.address.slice(0, 6)}…${recipient.address.slice(-4)}`;
+export const recipientChip = (recipient: SavedRecipient): string =>
+  `${recipient.label} · ${SAVED_RECIPIENT_ECOSYSTEM_NAME[recipient.ecosystem]} · ${recipient.address.slice(0, 6)}…${recipient.address.slice(-4)}`;

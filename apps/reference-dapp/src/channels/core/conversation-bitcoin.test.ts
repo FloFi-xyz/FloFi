@@ -52,7 +52,7 @@ describe('BTC-NATIVE-001 Buy Bitcoin in a channel', () => {
     expect(last(await say('1.000')).text).toMatch(/without thousands separators/);
     expect(await say('1000')).toMatchObject({ action: 'REPLY', outcome: 'BUY_BITCOIN_ASK_RECIPIENT' });
   });
-  it('EN: "Buy $100 worth of native Bitcoin using USDC on Base" then the address; native SOL is refused honestly', async () => {
+  it('EN: "Buy $100 worth of native Bitcoin using USDC on Base" then the address; native SOL is authored and the live quote decides', async () => {
     const say = chat('EN');
     expect(last(await say('Buy $100 worth of native Bitcoin using USDC on Base.')).text).toMatch(/^Which Bitcoin address should receive the BTC\?/);
     expect(await say(ADDRESS)).toMatchObject({ action: 'PROPOSE', command: { input: { amount: '100', destination: 'bitcoin' } } });

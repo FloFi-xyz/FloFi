@@ -1,7 +1,8 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- BUILD-FLOFI-DATABASE-LEAST-PRIVILEGE-001. Transaction-local policy for the version 39 schema (BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 adds 0037
+-- BUILD-FLOFI-DATABASE-LEAST-PRIVILEGE-001. Transaction-local policy for the version 40 schema (BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 adds 0037
 -- and, in its completion, 0038: the runtime records authorized fee bases and drives fee collection on the ledger's checked transitions;
--- BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 adds 0039, which redefines only the non-SECURITY-DEFINER snapshot predicate: no privilege changes).
+-- BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 adds 0039, which redefines only the non-SECURITY-DEFINER snapshot predicate: no privilege changes;
+-- BTC-NATIVE-001 adds 0040, which widens only two CHECK constraints of flofi_account_recipients: no table, column or privilege changes).
 -- Table flags are SELECT (S), INSERT (I), UPDATE (U), DELETE (D). Column grants follow separately.
 SET LOCAL search_path = pg_catalog, pg_temp;
 SELECT pg_catalog.set_config('flofi_acl.policy', (
@@ -182,7 +183,7 @@ SELECT pg_catalog.set_config('flofi_acl.policy', (
       ('runtime', 'platform_fee_ledger', 'UPDATE', 'state collection version'),
       ('runtime', 'workflows', 'UPDATE', 'last_seen_at')
     ) AS acl(role_key, table_name, privilege, columns)),
-    'ledger_sha256', '11d4e77730d0d1593027c3b337aae497ab69c3493d0e4cf993685e110a3745ac',
+    'ledger_sha256', '0c57e152495c33db4bd175e3b7d444520114f60f44c5f47185607c4583d3d1e7',
     'purges', jsonb_build_array('purge_unstarted_execution(text,text,text)', 'purge_unsubmitted_workflow_run(text,text,text)'),
     -- PostgreSQL 18 catalog fingerprints. Role names are normalized to their keys before hashing.
     'history_guard_sha256', 'ad86c7e2322fc22248d4a79acbd52f9c3064fc88e2962552eb313e699a7be552',

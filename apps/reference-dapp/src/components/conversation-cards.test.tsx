@@ -108,6 +108,23 @@ describe('BUILD-FLOFI-MAINNET-EXEC-002 compact chat Review', () => {
     saved.state = { status: 'IDLE', recipients: [], code: null };
     expect(visible(card(checksummed))).toContain(`<dd><code>${checksummed}</code></dd>`);
   });
+  it('BTC-NATIVE-001: a Buy Bitcoin destination shows the account\'s saved Bitcoin name (Bech32 in any case, Base58Check exactly), display only', () => {
+    const bech32 = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', legacy = '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa', at = '2026-11-30T12:00:00.000Z';
+    saved.state = { status: 'READY', code: null, recipients: [
+      { id: 'rcp_' + 'c'.repeat(26), label: 'Cofre frio', address: bech32, ecosystem: 'BITCOIN', createdAt: at, updatedAt: at, status: 'EXTERNAL' },
+      { id: 'rcp_' + 'd'.repeat(26), label: 'Ana BTC', address: legacy, ecosystem: 'BITCOIN', createdAt: at, updatedAt: at, status: 'EXTERNAL' }] };
+    const card = (destination: string) => visible(renderToStaticMarkup(createElement(ConversationReviewCard,
+      { review: review({ steps: [step({ action: 'Buy Bitcoin', networks: 'Base → Bitcoin', provider: 'Relay', input: '50 USDC', result: '0.0005 BTC', destination })] }), language: 'EN' })));
+    const tag = (label: string) => `<span class="conversation-review-saved" data-saved-recipient="true" title="Your saved name for this address. It is not proof of who controls it."> · ${label}</span>`;
+    // The bound address is shown exactly as bound (here all upper case) and in full; the saved name follows it.
+    expect(card(bech32.toUpperCase())).toContain(`<code>${bech32.toUpperCase()}</code>${tag('Cofre frio')}`);
+    expect(card(bech32)).toContain(`<code>${bech32}</code>${tag('Cofre frio')}`);
+    expect(card(legacy)).toContain(`<code>${legacy}</code>${tag('Ana BTC')}`);
+    // Another case of a Base58Check address, or one character off, is another address: no name, and never "your wallet".
+    expect(card(legacy.toLowerCase())).not.toContain('conversation-review-saved');
+    expect(card(bech32.slice(0, -1) + '5')).not.toContain('conversation-review-saved');
+    expect(card(bech32)).not.toContain('Your wallet');
+  });
   it('reads in Portuguese', () => {
     const html = renderToStaticMarkup(createElement(ConversationReviewCard, { review: review(), language: 'PT' }));
     for (const label of ['<dt>Envia</dt>', '<dt>Recebe</dt>', '<dt>Mínimo</dt>', '<dt>Taxa de rede</dt>', '<dt>Permissão</dt>', '<summary>Detalhes técnicos</summary>', 'no máximo'])

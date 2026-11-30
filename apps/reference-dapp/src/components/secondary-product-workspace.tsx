@@ -30,7 +30,8 @@ import { StatusTag } from './dashboard/dashboard-status';
 import { assistantConnections, type AssistantConnections } from '../app/connections-action';
 import { ASSISTANT_PROVIDERS, ASSISTANT_SETUP, FLOFI_MCP_ENDPOINT, type AssistantProvider } from '../domain/assistant-connections';
 import { invalidateAccountWallets } from '../state/destination-wallets';
-import { ecosystemOfAddress, SAVED_RECIPIENT_LIMITS, type SavedRecipientEcosystem, type SavedRecipientStatus, type SavedRecipientView } from '../domain/saved-recipients';
+import { ecosystemOfAddress, SAVED_RECIPIENT_ECOSYSTEM_NAME, SAVED_RECIPIENT_LIMITS, type SavedRecipientEcosystem, type SavedRecipientStatus,
+  type SavedRecipientView } from '../domain/saved-recipients';
 import { invalidateSavedRecipients, loadSavedRecipients, removeRecipientReference, renameRecipientReference, saveRecipientReference,
   useSavedRecipients } from '../state/saved-recipients-store';
 
@@ -327,7 +328,9 @@ function CardEntryDialog({ onClose, onAdded }: { onClose(): void; onAdded(label:
   </dialog>;
 }
 
-const RECIPIENT_ECOSYSTEM: Readonly<Record<SavedRecipientEcosystem, string>> = { EVM: 'EVM', SOLANA: 'Solana' };
+const RECIPIENT_ECOSYSTEM: Readonly<Record<SavedRecipientEcosystem, string>> = SAVED_RECIPIENT_ECOSYSTEM_NAME;
+/** BTC-NATIVE-001: each ecosystem's mark (Bitcoin's is the existing CC0 public/brand/crypto/bitcoin.svg, provenance in sources.md). */
+const RECIPIENT_ICON: Readonly<Record<SavedRecipientEcosystem, string>> = { EVM: ecosystemIcons.evm, SOLANA: ecosystemIcons.solana, BITCOIN: '/brand/crypto/bitcoin.svg' };
 const RECIPIENT_STATUS: Readonly<Record<SavedRecipientStatus, string>> = { EXTERNAL: 'External', ACCOUNT_WALLET: 'Your account wallet', CONNECTED: 'Connected' };
 const SIGN_IN_HERE = '/login?returnTo=%2Fapp%2Fcredentials';
 /**
@@ -371,10 +374,13 @@ export function SavedRecipientsSection({ account }: { account: AccountState | nu
   </section>;
 }
 
-/** Name + address; the ecosystem is detected from the address and shown before saving. Refusals are closed codes, shown inline. */
-function AddRecipientForm({ onCancel, onSaved }: { onCancel(): void; onSaved(message: string): void }) {
+/**
+ * Name + address; the ecosystem is detected from the address and shown before saving. Refusals are closed codes, shown inline (BTC-NATIVE-001:
+ * RECIPIENT_ECOSYSTEM_UNAVAILABLE when this deployment cannot store a Bitcoin address yet). `initialAddress` pre-fills the address field only.
+ */
+export function AddRecipientForm({ onCancel, onSaved, initialAddress = '' }: { onCancel(): void; onSaved(message: string): void; initialAddress?: string }) {
   const { t: tr } = useLocale();
-  const [label, setLabel] = useState(''), [address, setAddress] = useState('');
+  const [label, setLabel] = useState(''), [address, setAddress] = useState(initialAddress);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const id = useId();
   const typed = address.trim(), detected = typed ? ecosystemOfAddress(typed) : null;
@@ -392,8 +398,9 @@ function AddRecipientForm({ onCancel, onSaved }: { onCancel(): void; onSaved(mes
     <label htmlFor={`${id}-address`}>{tr('Public address')}</label>
     <input id={`${id}-address`} className="ux-mono" value={address} maxLength={128} autoComplete="off" spellCheck={false} aria-describedby={`${id}-detected`}
       onChange={event => setAddress(event.currentTarget.value)}/>
-    <p id={`${id}-detected`} aria-live="polite">{!typed ? tr('Paste an EVM (0x…) or Solana address.')
-      : detected ? tr('Detected: {0} address', RECIPIENT_ECOSYSTEM[detected]) : tr('This is not an EVM or Solana address yet.')}</p>
+    <p id={`${id}-detected`} aria-live="polite">{!typed ? tr('Paste an EVM (0x…), Solana or Bitcoin (bc1…, 1… or 3…) address.')
+      : detected ? tr('Detected: {0} address', RECIPIENT_ECOSYSTEM[detected]) : tr('This is not an EVM, Solana or Bitcoin address yet.')}
+      {detected === 'BITCOIN' && <> {tr('A saved Bitcoin address is used only as the destination of Buy Bitcoin (native BTC). FloFi does not connect Bitcoin wallets.')}</>}</p>
     {error && <p className="workspace-inline-error" role="alert">{error}</p>}
     <div className="ux-inline-actions"><button type="submit" className="ux-button ux-button-small" disabled={busy}>{tr('Save recipient')}</button>
       <button type="button" className="ux-button ux-button-small" onClick={onCancel}>{tr('Cancel')}</button></div>
@@ -432,7 +439,7 @@ function SavedRecipientRow({ recipient, onStatus }: { recipient: SavedRecipientV
   const ecosystem = RECIPIENT_ECOSYSTEM[recipient.ecosystem];
   return <article className="ux-wallet-row workspace-recipient-row" aria-label={`${recipient.label}, ${ecosystem}`} data-recipient-status={recipient.status}>
     <div className="ux-row">
-      <span className="ux-row-icon workspace-network-icon"><img src={ecosystemIcons[recipient.ecosystem === 'EVM' ? 'evm' : 'solana']} width="28" height="28" alt=""/></span>
+      <span className="ux-row-icon workspace-network-icon"><img src={RECIPIENT_ICON[recipient.ecosystem]} width="28" height="28" alt=""/></span>
       <div className="ux-row-main">
         <h3 className="ux-row-name"><span>{recipient.label}</span></h3>
         <p className="ux-row-meta">{ecosystem}</p>

@@ -6,6 +6,7 @@ import { destinationWalletMessage, requotedMessage } from '../domain/simulation-
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { checkDestinationAddress, destinationEcosystemOf, destinationLabel } from '../domain/destination-wallet';
 import { localizedProvider, retryAccountWallets, useDestinationWallets } from '../state/destination-wallets';
+import { loadSavedRecipients, useSavedRecipients } from '../state/saved-recipients-store';
 import type { DestinationInventory } from '../domain/destination-wallet';
 import { useOptionalBuild009Wallet } from '../state/build009-wallet-store';
 import { ROUTER_PHASES, UNIVERSAL_NETWORKS, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, type RouteChange, type RouterPhase, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
@@ -187,8 +188,13 @@ export function UniversalBridgeForm({ nodeId, onDone, options = false }: { nodeI
   const cross = UNIVERSAL_NETWORKS[input.source].ecosystem !== UNIVERSAL_NETWORKS[input.destination].ecosystem;
   const destinations = useDestinationWallets(useOptionalBuild009Wallet()), destinationListId = useId(), destinationInput = useRef<HTMLInputElement>(null);
   const destinationEcosystem = destinationEcosystemOf(input.destination);
-  // BTC-NATIVE-001: FloFi connects no Bitcoin wallet: a Bitcoin destination is always the address the owner writes (nothing resolved or suggested).
+  // BTC-NATIVE-001: FloFi connects no Bitcoin wallet: a Bitcoin destination is always the address the owner writes or picks (nothing resolved or
+  // filled automatically). Bitcoin Address Book: the signed-in account's saved Bitcoin addresses are offered as suggestions of the field only.
   const bitcoinDestination = UNIVERSAL_NETWORKS[input.destination].ecosystem === 'BITCOIN';
+  const savedRecipients = useSavedRecipients(), savedIdle = savedRecipients.status === 'IDLE';
+  useEffect(() => { if (bitcoinDestination) void loadSavedRecipients({ ifStale: true }); }, [bitcoinDestination, savedIdle]);
+  const savedBitcoin = bitcoinDestination ? savedRecipients.recipients.filter(recipient => recipient.ecosystem === 'BITCOIN'
+    && checkDestinationAddress(input.destination, recipient.address).ok) : [];
   const destinationResolution = bitcoinDestination ? { kind: 'BITCOIN' as const } : destinationEcosystem === 'evm' ? destinations.evm : destinations.solana;
   const sessionDestination = bitcoinDestination ? null : destinations.inventory.session.find(entry => entry.ecosystem === destinationEcosystem) ?? null;
   const autoDestination = cross ? destinationResolution.kind === 'RESOLVED' ? destinationResolution.wallet : null : sessionDestination;
@@ -196,6 +202,8 @@ export function UniversalBridgeForm({ nodeId, onDone, options = false }: { nodeI
   const destinationChoices = [...destinations.inventory.session, ...destinations.inventory.account, ...destinations.inventory.saved]
     .filter((entry, index, all) => !bitcoinDestination && entry.ecosystem === destinationEcosystem && checkDestinationAddress(input.destination, entry.address).ok && all.findIndex(other => other.ecosystem === entry.ecosystem &&
       (entry.ecosystem === 'evm' ? other.address.toLowerCase() === entry.address.toLowerCase() : other.address === entry.address)) === index);
+  const destinationOptions = [...destinationChoices.map(choice => ({ address: choice.address, label: destinationLabel(input.destination, localizedProvider(choice, tr)) })),
+    ...savedBitcoin.map(recipient => ({ address: recipient.address, label: tr('Saved recipient: {0}', recipient.label) }))];
   const destinationCheck = input.recipient.trim() ? checkDestinationAddress(input.destination, input.recipient) : null, destinationMessageId = useId();
   const destinationMessage = destinationCheck && !destinationCheck.ok ? tr(destinationCheck.code === 'DESTINATION_WRONG_ECOSYSTEM' ? 'This is not a {0} address.'
       : bitcoinDestination ? 'Enter a valid Bitcoin Mainnet address (bc1…, 1… or 3…). Testnet addresses are not accepted.' : 'Enter a valid {0} address.', UNIVERSAL_NETWORKS[input.destination].name)
@@ -301,11 +309,11 @@ export function UniversalBridgeForm({ nodeId, onDone, options = false }: { nodeI
     {/* Review round 2: the field's accessible name is its visible label; the message under it is its description; with no automatic wallet
         (several to choose from, or none) the placeholder names the kind of address, never "your connected wallet". */}
     <label className="universal-destination" data-destination-state={destinationState}>{tr(bitcoinDestination ? 'Bitcoin address' : 'Destination wallet')}<input ref={destinationInput} autoComplete="off" spellCheck={false} maxLength={80} value={input.recipient}
-      list={destinationChoices.length ? destinationListId : undefined} title={input.recipient || autoDestination?.address || undefined}
+      list={destinationOptions.length ? destinationListId : undefined} title={input.recipient || autoDestination?.address || undefined}
       aria-invalid={destinationCheck && !destinationCheck.ok || undefined} aria-describedby={destinationMessage ? destinationMessageId : undefined}
       placeholder={autoDestination ? destinationLabel(input.destination, localizedProvider(autoDestination, tr))
         : bitcoinDestination ? tr('Bitcoin address (bc1…, 1… or 3…)') : cross ? tr(destinationEcosystem === 'solana' ? 'Solana address' : 'Address (0x…)') : tr('Your connected wallet')} onChange={e => set({ recipient: e.target.value })}/></label>
-    {destinationChoices.length > 0 && <datalist id={destinationListId}>{destinationChoices.map(choice => <option key={choice.address} value={choice.address} label={destinationLabel(input.destination, localizedProvider(choice, tr))}/>)}</datalist>}
+    {destinationOptions.length > 0 && <datalist id={destinationListId}>{destinationOptions.map(option => <option key={option.address} value={option.address} label={option.label}/>)}</datalist>}
     {destinationMessage && <small id={destinationMessageId} role="status" className={destinationState === 'error' ? 'composer-recipient-error' : destinationState === 'attention' ? 'composer-destination-warning' : undefined}>{destinationMessage}</small>}
     {destinationRetry && <button type="button" className="composer-destination-choice composer-destination-connect" onClick={() => { retryAccountWallets(); destinationInput.current?.focus(); }}>{tr('Try again')}</button>}
     <label>{tr('Routing')}<select aria-label={tr('Universal bridge routing')} value={input.routing} onChange={e => set({ routing: e.target.value as UniversalBridgeRouting })}>

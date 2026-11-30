@@ -12,12 +12,14 @@
  *
  * Closed codes: ACCOUNTS_NOT_CONFIGURED, ACCOUNTS_UNAVAILABLE, ACCOUNT_SESSION_REQUIRED, ACCOUNT_NOT_FOUND, RECIPIENTS_UNAVAILABLE (0028 is not
  * applied on this deployment yet), RECIPIENTS_RATE_LIMITED, RECIPIENT_LABEL_INVALID, RECIPIENT_ADDRESS_INVALID, RECIPIENT_LABEL_TAKEN,
- * RECIPIENT_EXISTS (with the existing record), RECIPIENT_LIMIT, RECIPIENT_NOT_FOUND, RECIPIENTS_REQUEST_FAILED.
+ * RECIPIENT_EXISTS (with the existing record), RECIPIENT_LIMIT, RECIPIENT_NOT_FOUND, RECIPIENTS_REQUEST_FAILED, RECIPIENT_ECOSYSTEM_UNAVAILABLE (BTC-NATIVE-001:
+ * a Bitcoin address cannot be saved until migration 0040 is applied on this deployment; refused before any write is counted, and the account's EVM
+ * and Solana recipients stay available).
  */
 import { headers } from 'next/headers';
 import { accountHost, currentAccountSession, type AccountHost } from '../accounts/account-host';
 import { createRecipientStore, type RecipientStore } from '../accounts/recipient-store';
-import { ecosystemOfAddress, recipientStatus, type SavedRecipient, type SavedRecipientView } from '../domain/saved-recipients';
+import { ecosystemOfAddress, recipientStatus, type SavedRecipient, type SavedRecipientEcosystem, type SavedRecipientView } from '../domain/saved-recipients';
 import { fixedWindow } from '../platform/fixed-window';
 import { EMBEDDED_APPROVAL_PATH } from '../server/embedded-approval';
 import { platformStateHost } from '../server/platform-state-host';
@@ -26,7 +28,7 @@ import { currentWalletPrincipals } from '../server/session-principal';
 type Result<T> = { ok: true; value: T } | { ok: false; code: string };
 /** A save that found the same ecosystem and address already saved: nothing was written, and the existing record is returned. */
 export type SaveRecipientResult = Result<SavedRecipientView> | { ok: false; code: 'RECIPIENT_EXISTS'; existing: SavedRecipientView };
-export type SaveRecipientInput = { readonly label: string; readonly address: string; readonly ecosystem?: 'EVM' | 'SOLANA' | undefined };
+export type SaveRecipientInput = { readonly label: string; readonly address: string; readonly ecosystem?: SavedRecipientEcosystem | undefined };
 
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 const failure = (cause: unknown, fallback = 'RECIPIENTS_REQUEST_FAILED'): { ok: false; code: string } =>
@@ -46,17 +48,23 @@ async function signedIn(): Promise<Context> {
   const { db, tenantId } = await platformStateHost();
   return { host, accountId: session.accountId, recipients: createRecipientStore(db, tenantId), allow: fixedWindow(db, tenantId).allow };
 }
-/** Saved recipients are dark until 0028 is applied; checked before any write is counted. Then one hit of this account's write bucket. */
-async function writable(context: Context): Promise<void> {
+/**
+ * Saved recipients are dark until 0028 is applied, and a Bitcoin recipient until 0040 is (BTC-NATIVE-001); both are checked before any write is
+ * counted. Then one hit of this account's write bucket.
+ */
+async function writable(context: Context, ecosystem: unknown = null): Promise<void> {
   if (!await context.recipients.available()) fail('RECIPIENTS_UNAVAILABLE');
+  if (ecosystem === 'BITCOIN' && !await context.recipients.ecosystemAvailable('BITCOIN')) fail('RECIPIENT_ECOSYSTEM_UNAVAILABLE');
   if (!await context.allow(`recipients:${context.accountId}`, WRITE_LIMIT, WRITE_WINDOW_SECONDS, new Date())) fail('RECIPIENTS_RATE_LIMITED');
 }
+/** The wallet namespace whose verified wallets can be a recipient of each ecosystem; FloFi connects no Bitcoin wallet (always EXTERNAL). */
+const WALLET_NAMESPACE: Readonly<Record<SavedRecipientEcosystem, string | null>> = { EVM: 'eip155', SOLANA: 'solana', BITCOIN: null };
 /** Each recipient with its status, from the account's verified wallets and this browser's proven wallets (never from the name). */
 async function views(context: Context, recipients: readonly SavedRecipient[]): Promise<SavedRecipientView[]> {
   if (!recipients.length) return [];
   const [account, connected] = await Promise.all([context.host.store.walletAddresses(context.accountId).catch(() => []), currentWalletPrincipals().catch(() => [])]);
   const verified = (ecosystem: SavedRecipient['ecosystem'], list: readonly { namespace: string; address: string }[]) =>
-    list.filter(wallet => wallet.namespace === (ecosystem === 'EVM' ? 'eip155' : 'solana')).map(wallet => wallet.address);
+    list.filter(wallet => WALLET_NAMESPACE[ecosystem] !== null && wallet.namespace === WALLET_NAMESPACE[ecosystem]).map(wallet => wallet.address);
   return recipients.map(recipient => ({ ...recipient,
     status: recipientStatus(recipient, { account: verified(recipient.ecosystem, account), connected: verified(recipient.ecosystem, connected) }) }));
 }
@@ -77,7 +85,7 @@ export async function saveRecipient(input: SaveRecipientInput): Promise<SaveReci
   try {
     const context = await signedIn();
     const address = text(input?.address), ecosystem = input?.ecosystem ?? ecosystemOfAddress(address) ?? fail('RECIPIENT_ADDRESS_INVALID');
-    await writable(context);
+    await writable(context, ecosystem);
     const saved = await context.recipients.create(context.accountId, { label: input?.label, address, ecosystem });
     const [view] = await views(context, [saved.recipient]);
     return saved.created ? { ok: true, value: view! } : { ok: false, code: 'RECIPIENT_EXISTS', existing: view! };

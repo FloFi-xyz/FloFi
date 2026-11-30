@@ -24,7 +24,7 @@
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { NETWORKS } from '../../engine/strategy-engine';
-import { NETWORK_IDS, type NetworkId } from '../../engine/strategy-spec';
+import { DESTINATION_ONLY_NETWORK_IDS, isDestinationOnlyNetwork, NETWORK_IDS, type NetworkId } from '../../engine/strategy-spec';
 import { nativeSigningSwitch, type HandoffPolicy } from '../../platform/index.ts';
 import { deploymentTenant, isHostedDeployment, publicOrigin } from '../../server/deployment.ts';
 import { channelKeys, type ChannelKeys } from './crypto.ts';
@@ -74,11 +74,16 @@ export function readChannelHandoffPolicy(env: Env): Extract<HandoffPolicy, { ok:
   const testFunds = switchOf(env.FLOFI_CHANNEL_HANDOFF_TEST_FUNDS, 'enabled');
   if (testFunds === null) return null;
   const listed = (env.FLOFI_CHANNEL_HANDOFF_MAINNET_NETWORKS ?? '').split(',').map(s => s.trim()).filter(Boolean);
-  // Only mainnet networks may be listed; a test network here is a configuration mistake, not a permission.
-  if (!listed.every(n => (NETWORK_IDS as readonly string[]).includes(n) && NETWORKS[n as NetworkId].class === 'MAINNET')) return null;
+  // Only mainnet networks may be listed (BTC-NATIVE-001: and the destination-only `bitcoin`); a test network here is a configuration mistake.
+  if (!listed.every(n => isDestinationOnlyNetwork(n) || (NETWORK_IDS as readonly string[]).includes(n) && NETWORKS[n as NetworkId].class === 'MAINNET')) return null;
+  // BTC-NATIVE-001: the same operational switch as MCP handoffs (`FLOFI_HANDOFF_BITCOIN`, default enabled); any other value is invalid (fail closed).
+  const bitcoin = switchOf(env.FLOFI_HANDOFF_BITCOIN, 'enabled');
+  if (bitcoin === null) return null;
   if (publicChannelProduct(env)) return { ok: true, testFunds: false,
-    mainnetNetworks: Object.freeze(NETWORK_IDS.filter(n => NETWORKS[n].class === 'MAINNET')) };
-  return { ok: true, testFunds, mainnetNetworks: Object.freeze([...new Set(listed as NetworkId[])]) };
+    mainnetNetworks: Object.freeze(NETWORK_IDS.filter(n => NETWORKS[n].class === 'MAINNET')),
+    destinationOnly: Object.freeze(bitcoin ? [...DESTINATION_ONLY_NETWORK_IDS] : []) };
+  return { ok: true, testFunds, mainnetNetworks: Object.freeze([...new Set(listed.filter(n => !isDestinationOnlyNetwork(n)) as NetworkId[])]),
+    destinationOnly: Object.freeze(bitcoin ? [...new Set(listed.filter(isDestinationOnlyNetwork))] : []) };
 }
 
 /** Channel Core's configuration. `providerSecrets` are the enabled adapters' own secrets, which the channel secret must differ from. */

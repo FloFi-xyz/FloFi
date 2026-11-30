@@ -38,7 +38,9 @@ describe('BTC-NATIVE-001 Bitcoin Mainnet addresses', () => {
     for (const bad of ['tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx', 'bcrt1qs758ursh4q9z627kt3pp5yysm78ddny6txaqgw', 'mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn',
       '2MzQwSSnBHWHqSAqtTVQ6v47XtaisrJa1Vc', 'bc1qW508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t5',
       '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNb', 'bc1zw508d6qejxtdg4y5r3zarvaryvaxxpcs', 'bc1p9mpw4hxy2vur4gf83uytk3e63r6vhcuwp44shfxmx8tuc5y7eekqhz2vk9',
-      '0x7e63d8d571a4793941b903ce2f445dcfb1f1090e', 'htEfnEL8TnmfY5huT9CdJhnRN4ze8T5brBunyuP6xXL', ' bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq', '', 42])
+      '0x7e63d8d571a4793941b903ce2f445dcfb1f1090e', 'htEfnEL8TnmfY5huT9CdJhnRN4ze8T5brBunyuP6xXL', ' bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq', '', 42,
+      // Burn addresses (all-zero hash160 / witness program): nobody can ever spend from them.
+      '1111111111111111111114oLvT2', encodeSegwitAddress(0, new Uint8Array(20)), encodeSegwitAddress(0, new Uint8Array(32))])
       expect(parseBitcoinAddress(bad), String(bad)).toBeNull();
     expect(bitcoinAddressRefusal('tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx')).toBe('BITCOIN_ADDRESS_TESTNET');
     expect(bitcoinAddressRefusal('mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn')).toBe('BITCOIN_ADDRESS_TESTNET');

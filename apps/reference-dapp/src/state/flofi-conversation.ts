@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
+import { loadSavedRecipients } from './saved-recipients-store';
 import { displayAmountText } from '../domain/token-amount-display';
 import { useEffect, useRef, useState } from 'react';
 import type { AutomationInput } from '../automations/definition';
@@ -1303,7 +1304,19 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   }
   /** BTC-NATIVE-001: one Buy Bitcoin turn (domain/buy-bitcoin.ts); false when the message is neither a Buy Bitcoin request nor an answer to its question. */
   async function buyBitcoinTurn(scope: number, text: string, language: ConversationLanguage, now: typeof latest.current, exactCommand: boolean): Promise<boolean> {
-    const turn = decideBuyBitcoin(text, buyBitcoin.current?.open ?? null, Date.now(), { exactCommand });
+    // BTC-NATIVE-001 (Bitcoin Address Book): the signed-in account's saved Bitcoin addresses are offered at the address question (picked by their
+    // option or name; never assumed). Chat channels pass none (no verified account link there).
+    const savedNow = () => (copilot.savedRecipients?.() ?? []).filter(recipient => recipient.ecosystem === 'BITCOIN').map(recipient => ({ label: recipient.label, address: recipient.address }));
+    const decidedAt = Date.now();
+    let saved = savedNow(), turn = decideBuyBitcoin(text, buyBitcoin.current?.open ?? null, decidedAt, { exactCommand, saved });
+    // On a fresh page the account's address book may not be loaded yet: before asking for the Bitcoin address, read it once (bounded, as the
+    // Copilot does) so saved Bitcoin addresses are offered; the same message is then decided again against the same clock.
+    if (turn.kind === 'ASK' && turn.open.field === 'recipient' && saved.length === 0) {
+      await Promise.race([loadSavedRecipients({ ifStale: true }).catch(() => undefined), new Promise(resolve => setTimeout(resolve, 2_500))]);
+      if (scope !== session.current) return true;
+      saved = savedNow();
+      if (saved.length) turn = decideBuyBitcoin(text, buyBitcoin.current?.open ?? null, decidedAt, { exactCommand, saved });
+    }
     if (turn.kind === 'NONE') { buyBitcoin.current = null; return false; }
     if (turn.kind === 'CANCELLED') { buyBitcoin.current = null; say(scope, language, shown => turn.text[shown], 'system'); return true; }
     if (turn.kind === 'REFUSED') {

@@ -131,7 +131,10 @@ export function isSecp256k1XOnlyKey(program: Uint8Array): boolean {
   return rhs === 0n || modPow(rhs, (P - 1n) / 2n, P) === 1n;
 }
 
-/** The Bitcoin Mainnet address in canonical form with its type, output script and Relay byte encoding, or null. */
+/**
+ * The Bitcoin Mainnet address in canonical form with its type, output script and Relay byte encoding, or null. An all-zero hash160 or witness
+ * program is refused like the EVM zero address and the Solana System Program: coins sent there can never be spent.
+ */
 export function parseBitcoinAddress(value: unknown): BitcoinAddress | null {
   if (typeof value !== 'string') return null;
   const text = value.trim();
@@ -140,6 +143,7 @@ export function parseBitcoinAddress(value: unknown): BitcoinAddress | null {
     const segwit = decodeSegwit(text);
     if (!segwit) return null;
     const { version, program } = segwit, address = text.toLowerCase(), body = hex(program);
+    if (program.every(byte => byte === 0)) return null;
     const relayBytes = '0x' + version.toString(16).padStart(2, '0') + body;
     if (version === 0) return { address, type: program.length === 20 ? 'P2WPKH' : 'P2WSH', scriptPubKey: '00' + program.length.toString(16).padStart(2, '0') + body, relayBytes };
     if (version === 1 && program.length === 32 && isSecp256k1XOnlyKey(program)) return { address, type: 'P2TR', scriptPubKey: '5120' + body, relayBytes };
@@ -148,6 +152,7 @@ export function parseBitcoinAddress(value: unknown): BitcoinAddress | null {
   const payload = base58CheckPayload(text);
   if (!payload) return null;
   const version = payload[0], hash = hex(payload.slice(1));
+  if (payload.slice(1).every(byte => byte === 0)) return null;
   if (version === 0x00) return { address: text, type: 'P2PKH', scriptPubKey: '76a914' + hash + '88ac', relayBytes: '0xff00' + hash };
   if (version === 0x05) return { address: text, type: 'P2SH', scriptPubKey: 'a914' + hash + '87', relayBytes: '0xff05' + hash };
   return null;

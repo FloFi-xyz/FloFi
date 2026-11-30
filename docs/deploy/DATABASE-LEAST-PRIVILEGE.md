@@ -1,9 +1,10 @@
 # BUILD-FLOFI-DATABASE-LEAST-PRIVILEGE-001
 
-This procedure applies to the certified FloFi schema through 0039 on PostgreSQL
+This procedure applies to the certified FloFi schema through 0040 on PostgreSQL
 18 (BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 added 0037 and 0038;
 BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 added 0039, which changes no privilege;
-apply the policy only after 0039). It changes access control and row policies in the target database. All 39
+BTC-NATIVE-001 added 0040, which widens two CHECK constraints and changes no
+table or privilege; apply the policy only after 0040). It changes access control and row policies in the target database. All 40
 migration files, checksums and ledger rows are preserved. The owner activates
 the database policy separately from reviewing and merging the application PR.
 
@@ -28,7 +29,7 @@ logins do not establish row isolation between unrelated tenants by themselves.
 ## Privilege matrix and audit
 
 [The policy matrix](database-privileges/policy.sql) enumerates all 119 public
-tables on version 39 and the necessary privileges for each login. Blank cells
+tables on version 40 and the necessary privileges for each login. Blank cells
 mean no table-level access. The column rows specify narrower INSERT and UPDATE
 permissions, including columns needed for authorized row locks and upserts.
 Table INSERT into a generated identity column's table uses the identity without
@@ -62,9 +63,9 @@ The snapshot includes metadata and ledger identity and does not include customer
    Confirm a restorable point and keep the catalog reports with the release record.
 2. Using the direct owner endpoint and a trusted secret mechanism such as
    `PGSERVICE` and a protected passfile, run the read-only audit below. Confirm
-   `existing_protections_intact=true`, 39 ledger entries and the expected owner.
-   The policy is pinned to the schema-39 ledger: a schema-38 database applies
-   0039 first (`lending-purge-migrate`), or keeps the previous release's policy.
+   `existing_protections_intact=true`, 40 ledger entries and the expected owner.
+   The policy is pinned to the schema-40 ledger: a schema-39 database applies
+   0040 first (`bitcoin-recipients-migrate`), or keeps the previous release's policy.
    Check the role attributes and direct memberships. The activation requires
    login roles with no parent roles and no elevated attributes or owned objects.
    Investigate catalog drift before changing grants. The prior 0016 and ledger
@@ -158,6 +159,6 @@ psql -X -v ON_ERROR_STOP=1 --single-transaction \
 - A future migration remains an operator one-shot using the direct owner
   connection. Review its ACL changes with the migration and add explicit
   grants for any new object before the feature needs it. The stage/enforce
-  application is pinned to the version 39 ledger and rejects inventory drift.
+  application is pinned to the version 40 ledger and rejects inventory drift.
   Compatibility of app rollout and migration ordering remains governed by
   [Schema compatibility](SCHEMA-COMPATIBILITY.md).

@@ -154,10 +154,11 @@ async function runtimeVerification(role: string): Promise<string> {
 describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: certificate for 0033 workflow_run_purge (v28 build, PostgreSQL)', { timeout: 120_000 }, () => {
   it('certifies the exact fixture bytes after 0029–0032 for the v28 build; 0015/0016/0023 stay immutable and the migration stays a fixture', async () => {
     expect(CERTIFICATE.base).toEqual(V28[27]);
+    // BTC-NATIVE-001 (intentional): the same certificate was extended with 0040 (anchor §32, certificate-0040.pg.test.ts).
     expect(CERTIFICATE.migrations.map(m => [m.version, m.name])).toEqual([[29, 'finops_ledger'], [30, 'finops_sync'], [31, 'position_history_purge'],
       [32, 'single_step_runs'], [33, 'workflow_run_purge'], [34, 'developer_project_ownership'], [35, 'studio_integrations'], [36, 'studio_certification'], [37, 'execution_origins_platform_fees'],
-      [38, 'platform_fee_authorizations'], [39, 'lending_history_purge']]);
-    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#31-certificate-0039_lending_history_purge');
+      [38, 'platform_fee_authorizations'], [39, 'lending_history_purge'], [40, 'bitcoin_recipients']]);
+    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#32-certificate-0040_bitcoin_recipients');
     const m33 = await fixture(33);
     expect(m33.sha256).toBe(SHA_0033);
     expect(SHIPPED_MIGRATIONS.some(m => m.version === 33 || m.name === 'workflow_run_purge')).toBe(false);

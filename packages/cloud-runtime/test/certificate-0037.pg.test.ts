@@ -65,9 +65,10 @@ describe('certificate 0037_execution_origins_platform_fees', () => {
   it('pins 0037 in the base-28 certificate; the v28 build serves schema 37 only through it', async () => {
     // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (completion, intentional): the same certificate was extended with 0038 (its assessment anchor moved to
     // §30, which keeps §29); 0037 keeps its exact identity and position (certificate-0038.pg.test.ts). BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001
-    // (intentional) extended it again with 0039 (anchor §31, certificate-0039.pg.test.ts).
+    // (intentional) extended it again with 0039 (anchor §31, certificate-0039.pg.test.ts), and BTC-NATIVE-001 (intentional) with 0040 (anchor §32,
+    // certificate-0040.pg.test.ts).
     expect(CERTIFICATE.migrations.map(m => [m.version, m.name])[8]).toEqual([37, 'execution_origins_platform_fees']);
-    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#31-certificate-0039_lending_history_purge');
+    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#32-certificate-0040_bitcoin_recipients');
     const { t, chain, m37 } = await schema36();
     const before = await catalog(t.db);
     expect(await migrate(t.db, [...chain, m37])).toEqual([37]);

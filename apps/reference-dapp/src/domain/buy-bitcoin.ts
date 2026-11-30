@@ -228,6 +228,16 @@ export function buyBitcoinTurn(raw: string, openInput: BuyBitcoinOpen | null, no
     return next;
   };
   if (options.exactCommand) return { kind: 'NONE' };
+  // A saved address picked at the open address question (its option button or its exact name) is resolved first, whatever its length or words:
+  // FloFi's own option text never falls through to another reading (or to a model).
+  if (open?.field === 'recipient') {
+    const norm = (value: string) => fold(value).replace(/\s+/g, ' ').trim();
+    const picked = saved.find(s => norm(s.label) === text || norm(savedOption(s)) === text);
+    if (picked) {
+      const address = parseBitcoinAddress(picked.address)?.address;
+      if (address) return step({ ...open.draft, recipient: address });
+    }
+  }
   try {
     const fresh = readBuyBitcoin(raw);
     if (fresh) return step(fresh);

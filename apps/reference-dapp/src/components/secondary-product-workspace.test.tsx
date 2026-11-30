@@ -2,7 +2,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { DangerZone, SavedRecipientsSection, SecondaryProductWorkspace } from './secondary-product-workspace';
+import { AddRecipientForm, DangerZone, SavedRecipientsSection, SecondaryProductWorkspace } from './secondary-product-workspace';
+import { accountMessage } from './account/account-messages';
+import { LocaleProvider, translate, type Language } from '../i18n/locale';
 import type { AccountState } from '../app/account-action';
 import type { SolanaSession } from '../wallet/solana-wallet';
 
@@ -227,5 +229,43 @@ describe('BUILD-FLOFI-UNIFIED-COPILOT-001 Credentials → Saved recipients', () 
     expect(failed).toContain('role="alert">Saved recipients could not be reached. Nothing changed. Try again.');
     expect(failed).toContain('>Try again</button>');
     expect(failed).not.toMatch(/ux-count|Add recipient/);
+  });
+});
+
+describe('BTC-NATIVE-001 Credentials → Saved recipients: Bitcoin Mainnet addresses', () => {
+  const P2WPKH = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', P2PKH = '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa', at = '2026-11-30T12:00:00.000Z';
+  const state = { availability: { accounts: true, managedWallets: true }, account: { wallets: [], identities: [] }, privy: null } as unknown as AccountState;
+  const form = (initialAddress: string, language: Language = 'EN') => renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: language,
+    children: createElement(AddRecipientForm, { onCancel: () => undefined, onSaved: () => undefined, initialAddress }) }));
+  it('lists a Bitcoin recipient with its Bitcoin mark, the label "Bitcoin", its FULL address and the External status', () => {
+    recipientsFixture.state = { status: 'READY', code: null, recipients: [
+      { id: `rcp_${'c'.repeat(26)}`, label: 'Cofre frio', address: P2WPKH, ecosystem: 'BITCOIN', createdAt: at, updatedAt: at, status: 'EXTERNAL' },
+      { id: `rcp_${'d'.repeat(26)}`, label: 'Ana BTC', address: P2PKH, ecosystem: 'BITCOIN', createdAt: at, updatedAt: at, status: 'EXTERNAL' }] };
+    const html = renderToStaticMarkup(createElement(SavedRecipientsSection, { account: state }));
+    expect(html).toContain('aria-label="Cofre frio, Bitcoin" data-recipient-status="EXTERNAL"');
+    expect(html).toContain('<img src="/brand/crypto/bitcoin.svg" width="28" height="28" alt=""/>');
+    expect(html).toContain('<p class="ux-row-meta">Bitcoin</p>');
+    expect(html).toContain(`<code class="ux-mono" data-recipient-address="">${P2WPKH}</code>`);
+    expect(html).toContain(`<code class="ux-mono" data-recipient-address="">${P2PKH}</code>`);
+    expect(html).not.toMatch(/Your account wallet|data-tone="soon"/);
+  });
+  it('the form names Bitcoin (bc1…, 1… or 3…), detects a Bitcoin address in any type or Bech32 case, and says it is only for Buy Bitcoin', () => {
+    expect(form('')).toContain('Paste an EVM (0x…), Solana or Bitcoin (bc1…, 1… or 3…) address.');
+    for (const address of [P2WPKH, P2WPKH.toUpperCase(), P2PKH]) {
+      const html = form(address);
+      expect(html, address).toContain('Detected: Bitcoin address A saved Bitcoin address is used only as the destination of Buy Bitcoin (native BTC). FloFi does not connect Bitcoin wallets.');
+    }
+    expect(form('tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx')).toContain('This is not an EVM, Solana or Bitcoin address yet.');
+    expect(form('0x52908400098527886e0f7030069857d2e4169ee7')).toContain('Detected: EVM address');
+    expect(form('0x52908400098527886e0f7030069857d2e4169ee7')).not.toContain('Buy Bitcoin');
+    expect(form(P2WPKH, 'PT')).toContain('Detectado: endereço Bitcoin Um endereço Bitcoin salvo só é usado como destino de Comprar Bitcoin (BTC nativo).');
+    expect(form('', 'PT')).toContain('Cole um endereço EVM (0x…), Solana ou Bitcoin (bc1…, 1… ou 3…).');
+  });
+  it('the 0040 refusal is its own inline message (EN/PT), not "recipients unavailable"; an invalid address names Bitcoin too', () => {
+    expect(accountMessage('RECIPIENT_ECOSYSTEM_UNAVAILABLE')).toBe('Bitcoin addresses cannot be saved on this deployment yet. Nothing was saved.');
+    expect(translate('PT', accountMessage('RECIPIENT_ECOSYSTEM_UNAVAILABLE'))).toBe('Endereços Bitcoin ainda não podem ser salvos nesta implantação. Nada foi salvo.');
+    expect(accountMessage('RECIPIENT_ECOSYSTEM_UNAVAILABLE')).not.toBe(accountMessage('RECIPIENTS_UNAVAILABLE'));
+    expect(accountMessage('RECIPIENT_ADDRESS_INVALID')).toBe('Enter a valid EVM (0x…), Solana or Bitcoin (bc1…, 1… or 3…) address. Nothing was saved.');
+    expect(translate('PT', accountMessage('RECIPIENT_ADDRESS_INVALID'))).not.toBe(accountMessage('RECIPIENT_ADDRESS_INVALID'));
   });
 });

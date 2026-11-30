@@ -93,10 +93,12 @@ const fn = (sql: string) => { const from = sql.indexOf('FUNCTION disposable_exec
 describe('BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: certificate for 0039 lending_history_purge (v28 build, PostgreSQL)', { timeout: 120_000 }, () => {
   it('certifies the exact bytes after 0029–0038 for the v28 build; the predicate is 0031\'s plus exactly the lending branch; 0016/0031 stay untouched', async () => {
     expect(CERTIFICATE.base).toEqual(V28[27]);
+    // BTC-NATIVE-001 (intentional): the same certificate was extended with 0040 (its assessment anchor moved to §32, which keeps §31); 0039 keeps its
+    // exact identity and position (certificate-0040.pg.test.ts).
     expect(CERTIFICATE.migrations.map(m => [m.version, m.name])).toEqual([[29, 'finops_ledger'], [30, 'finops_sync'], [31, 'position_history_purge'],
       [32, 'single_step_runs'], [33, 'workflow_run_purge'], [34, 'developer_project_ownership'], [35, 'studio_integrations'], [36, 'studio_certification'],
-      [37, 'execution_origins_platform_fees'], [38, 'platform_fee_authorizations'], [39, 'lending_history_purge']]);
-    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#31-certificate-0039_lending_history_purge');
+      [37, 'execution_origins_platform_fees'], [38, 'platform_fee_authorizations'], [39, 'lending_history_purge'], [40, 'bitcoin_recipients']]);
+    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#32-certificate-0040_bitcoin_recipients');
     expect(forwardMigrationSqlUrl(CERTIFICATE.migrations[10]!).pathname).toMatch(/\/packages\/cloud-runtime\/optional-migrations\/0039_lending_history_purge\.sql$/);
     const m39 = await forward(39);
     expect(m39.sha256).toBe(SHA_0039);
@@ -142,7 +144,7 @@ describe('BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: certificate for 0039 lending_
 
     // The v28 build serves 39 through this certificate; the certificate as it stood at 0038 and a strict check refuse it.
     expect(await assertSchemaCompatible(t.db, V28)).toMatchObject({ version: 39, application: 28,
-      forward: CERTIFICATE.migrations.map(m => ({ version: m.version })) });
+      forward: CERTIFICATE.migrations.slice(0, 11).map(m => ({ version: m.version })) });
     await expect(assertSchemaCompatible(t.db, V28, [PREVIOUS])).rejects.toThrow('MIGRATION_HISTORY_MISMATCH');
     await expect(assertSchemaCurrent(t.db, V28)).rejects.toThrow('MIGRATION_HISTORY_MISMATCH');
     // The v28 runner (its deploy step) never changes a database ahead of it.

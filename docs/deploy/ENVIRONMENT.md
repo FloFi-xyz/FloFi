@@ -96,7 +96,8 @@ answers `*_NOT_ENABLED`.
 | `GRYLOO_ROUTER_OWNER_EXECUTION=MAINNET_OWNER_APPROVED`, `GRYLOO_JUPITER_OWNER_EXECUTION=MAINNET_OWNER_APPROVED`, `GRYLOO_ORCA_MAINNET_OWNER_EXECUTION=MAINNET_OWNER_APPROVED`, `GRYLOO_ROBINHOOD_OWNER_EXECUTION=MAINNET_OWNER_APPROVED`, `GRYLOO_BASE_OWNER_EXECUTION=MAINNET_OWNER_APPROVED`, `GRYLOO_KAMINO_OWNER_EXECUTION=MAINNET_OWNER_APPROVED`, `GRYLOO_JUPITER_LEND_OWNER_EXECUTION=MAINNET_OWNER_APPROVED` | real-funds owner execution (deployment-wide: any connected user signs with their own wallet; no wallet allowlist; the Router gate also covers Arbitrum One → Base) | **never** | only by explicit owner decision; not set by this build |
 
 **Kamino Lend / Jupiter Lend release order (BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001; owner/operator actions, none set by this build).**
-1. Apply 0039 (`lending-purge-migrate`, exact schema 38) and the schema-39 least-privilege policy first.
+1. Apply 0039 (`lending-purge-migrate`, exact schema 38) and the schema-39 least-privilege policy first (`git show 1e3d7990:docs/deploy/database-privileges/policy.sql`; this
+   tree's policy is pinned to the schema-40 ledger and needs 0040).
 2. Enable `GRYLOO_KAMINO_LENDING` / `GRYLOO_JUPITER_LEND` only after the API, the worker and the web all run this build (a component on an
    older build does not know the `kamino-lending` / `jupiter-lend` flows). The owner-execution opt-ins are a separate, later decision.
 3. Before a rollback to a build without these flows: remove the two owner-execution opt-ins first (nothing new is signed or sent; the flows stay
@@ -123,8 +124,14 @@ chain, to Mainnet or to localhost, and every response's chain identity is verifi
 | `GRYLOO_ROBINHOOD_RPC_URL` | Robinhood Chain 4663 (chain-bound) — catalog swap, transfer, liquidity and the Robinhood Router routes. Must support `eth_simulateV1` for liquidity. The Router routes also use `GRYLOO_BASE_RPC_URL` / `GRYLOO_ARBITRUM_RPC_URL` for their other chain | `https://rpc.mainnet.chain.robinhood.com` | if keyed |
 | `GRYLOO_ALCHEMY_API_KEY` | Keyed Base Sepolia provider the Supply → Borrow → Swap composition requires (public endpoints rate-limit its sequential `eth_simulateV1`; sent only as a server-side Bearer header); dev-only Base observation. Without it the composition fails closed with `LENDING_PUBLIC_CREDENTIAL_NOT_CONFIGURED` | — | **yes** |
 | `LIFI_API_KEY`, `ACROSS_API_KEY`, `ACROSS_INTEGRATOR_ID`, `JUPITER_API_KEY` | Provider quotas | — | **yes** (integrator id: no) |
+| `GRYLOO_BITCOIN_ESPLORA_URLS` | Bitcoin Mainnet (BTC-NATIVE-001), the universal router's destination-only Bitcoin network: the read-only Esplora indexers that prove a Bitcoin delivery (tip, transaction, confirmations; FloFi has no Bitcoin key or send path). Optional comma-separated list of 2–4 HTTPS base URLs on **distinct hosts** (no userinfo, query or fragment); every indexer must agree. A malformed value (one URL, a repeated URL or host, `http://`, credentials…) disables **Bitcoin destinations only**: new Bitcoin quotes are refused, and an in-flight Bitcoin delivery cannot be observed (`UNIVERSAL_RPC_BITCOIN_NOT_CONFIGURED`, retried as a temporary failure until the observation budget is exhausted), while every other route keeps working. Set it identically wherever the universal router runs (the Railway API and worker for remote flows, the web for in-process server actions); the worker needs HTTPS egress to the chosen (or default) hosts | `https://mempool.space/api,https://blockstream.info/api` | if keyed |
 
 The Robinhood Chain Testnet endpoint has no override.
+
+**Bitcoin in the Address Book (BTC-NATIVE-001).** No variable is involved. Saving a Bitcoin Mainnet address as a recipient becomes available only
+after the owner applies the certified migration 0040 (`bitcoin-recipients-migrate`, exact schema 39), once every consumer runs this build; until
+then a Bitcoin save answers `RECIPIENT_ECOSYSTEM_UNAVAILABLE` and EVM/Solana recipients are unaffected. See
+[RELEASE-BITCOIN-RECIPIENTS-0040.md](./RELEASE-BITCOIN-RECIPIENTS-0040.md).
 
 ## 5. Copilot
 
@@ -165,6 +172,7 @@ Guide: [MCP.md](MCP.md).
 | `FLOFI_MCP_OAUTH_DCR`, `FLOFI_MCP_DCR_REDIRECT_HOSTS` | narrow dynamic client registration and its redirect hosts | no | optional | optional | off; `claude.ai,chatgpt.com` |
 | `FLOFI_MCP_HANDOFF_TEST_FUNDS` | `enabled`/`disabled`: test-funds strategies may be handed to their owner | no | optional | optional | `enabled` |
 | `FLOFI_MCP_HANDOFF_MAINNET_NETWORKS` | mainnet ids allowed for handoffs (`base`, `arbitrum-one`, `solana`); every mainnet a workflow touches must be listed | no | **leave empty** | **leave empty in BUILD-MCP-002** | empty: `MAINNET_HANDOFF_DISABLED_BY_POLICY` |
+| `FLOFI_HANDOFF_BITCOIN` | `enabled`/`disabled` (BTC-NATIVE-001): operational switch for handoffs whose step delivers to Bitcoin Mainnet, the destination-only network. It is read by the MCP/Editor handoff policy (`readHandoffPolicy`: MCP agent handoffs and the Editor's workflow-run approvals) and by the channel handoff policy (`readChannelHandoffPolicy`: Telegram, WhatsApp). `disabled` refuses every such handoff (`MAINNET_HANDOFF_DISABLED_BY_POLICY`) and changes nothing else. The public Developer API's fixed mainnet policy always includes Bitcoin. **Any other value disables every handoff that reads these policies** (MCP: `MCP_HANDOFF_POLICY_INVALID`; Editor workflow runs: `EDITOR_RUNS_CONFIGURATION_INVALID`; channels: `FLOFI_CHANNEL_HANDOFF_POLICY` configuration refusal), like every malformed handoff policy value | no | optional | optional | `enabled` |
 | `FLOFI_MCP_APP` | `disabled` removes the in-chat MCP App panel (the link remains) | no | optional | optional | `enabled` |
 | `FLOFI_MCP_INFRAME_WALLET_HOSTS` | MCP Apps host names on which the panel shows its in-frame environment probe (diagnostics; never executes) | no | for host experiments | empty | empty |
 | `FLOFI_MCP_CLIENTS` | JSON list of `{ principal, tokenSha256, wallets? }`: SHA-256 digests of static developer bearer tokens (never the tokens) and the owner wallets each may read runs of. Must never contain the digest of `API_AUTH_TOKEN`. Optional with OAuth | digests only (keep private) | optional | **refused** (`503 MCP_CONFIGURATION_INVALID`) | invalid → `503 MCP_CONFIGURATION_INVALID` |

@@ -10,7 +10,8 @@
  *   - `resolveBatchRecipient`: a written recipient → an address, only through an explicit address or the exact saved-name rules of
  *     `saved-recipients.ts`. Several matches (or part of a name) are a question, no match asks for a valid address, and a saved address of another
  *     ecosystem than the payment's network is refused. Nothing here invents an address; the conversation masks every saved name and address before
- *     anything is sent to a model, so resolution happens here, locally.
+ *     anything is sent to a model, so resolution happens here, locally. BTC-NATIVE-001: a saved Bitcoin address is never a Batch Payment
+ *     recipient (EVM and Solana networks only), even when the network was only guessed: it is refused (WRONG_ECOSYSTEM) and never offered.
  *   - `batchChangeView`: what the chat says about a created or edited Batch Payment: each recipient (by saved name when it is one), the recipient
  *     count, the exact total, the token and the network, in English and Portuguese.
  *
@@ -139,11 +140,12 @@ export function savedRecipientOf(address: string, recipients: readonly SavedReci
 }
 /**
  * One written recipient → its address. `ecosystem`: the payment network's, when the person named that network (a saved address of the other
- * ecosystem is refused with the reason; a network only guessed refuses nothing). A saved name chosen from FloFi's buttons must still be in the list.
+ * ecosystem is refused with the reason; a network only guessed refuses nothing — except a saved Bitcoin address, which no Batch Payment network
+ * pays). A saved name chosen from FloFi's buttons must still be in the list.
  */
 export function resolveBatchRecipient(phrase: string, recipients: readonly SavedRecipient[], answers: BatchAnswers, ecosystem: SavedRecipientEcosystem | null): RecipientResolution {
   const key = phraseKey(phrase), written = writtenRecipient(phrase, recipients);
-  const saved = (recipient: SavedRecipient): RecipientResolution => ecosystem && recipient.ecosystem !== ecosystem
+  const saved = (recipient: SavedRecipient): RecipientResolution => recipient.ecosystem === 'BITCOIN' || (ecosystem && recipient.ecosystem !== ecosystem)
     ? { kind: 'REFUSE', reason: { code: 'WRONG_ECOSYSTEM', label: recipient.label, ecosystem: recipient.ecosystem } }
     : { kind: 'RESOLVED', address: recipient.address, label: recipient.label };
   const typed = (address: string): RecipientResolution => { const known = savedRecipientOf(address, recipients);
@@ -157,8 +159,8 @@ export function resolveBatchRecipient(phrase: string, recipients: readonly Saved
   const mention = matchSavedRecipients(phrase, recipients);
   if (mention.kind === 'ONE') return saved(mention.recipient);
   if (mention.kind === 'CHOOSE') {
-    // Several names (or part of one) are always a question, never a guess; only recipients the payment's network can pay are offered.
-    const fit = ecosystem ? mention.candidates.filter(recipient => recipient.ecosystem === ecosystem) : mention.candidates;
+    // Several names (or part of one) are always a question, never a guess; only recipients the payment's network can pay are offered (never Bitcoin).
+    const fit = mention.candidates.filter(recipient => recipient.ecosystem !== 'BITCOIN' && (!ecosystem || recipient.ecosystem === ecosystem));
     return fit.length ? { kind: 'ASK', ask: { kind: 'CHOOSE', key, phrase: cleanPhrase(phrase), candidates: fit } } : saved(mention.candidates[0]!);
   }
   return { kind: 'ASK', ask: { kind: 'ADDRESS', key, phrase: cleanPhrase(phrase) } };
