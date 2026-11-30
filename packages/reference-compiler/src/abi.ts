@@ -140,3 +140,44 @@ export function decodeNativeSwap(data: Uint8Array, weth: string): NativeSwapArgu
 }
 export const encodeWethDeposit = (): Uint8Array => bytes(WETH_DEPOSIT_SELECTOR);
 export const encodeWethWithdraw = (amount: bigint): Uint8Array => { if (amount <= 0n) fail(); return join(bytes(WETH_WITHDRAW_SELECTOR), word(amount)); };
+
+// ── BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the FloFi platform fee inside the same SwapRouter02 multicall ─────────────────────────────────
+/** SwapRouter02 `pull(address token, uint256 value)`: transferFrom(msg.sender → router) of exactly `value` (IPeripheryPaymentsExtended). */
+export const PULL_SELECTOR = '0xf2d5d56b';
+/** SwapRouter02 `sweepToken(address token, uint256 amountMinimum, address recipient)`: the router's whole balance of `token` (≥ minimum) to `recipient`. */
+export const SWEEP_TOKEN_SELECTOR = '0xdf2ab5bb';
+/** SwapRouter02 `wrapETH(uint256 value)`: wraps `value` of the router's native balance into WETH9 (IPeripheryPaymentsExtended). */
+export const WRAP_ETH_SELECTOR = '0x1c58db4f';
+/**
+ * A swap that also moves the FloFi platform fee to the treasury, in ONE owner transaction (one signature, atomic: the multicall reverts as a whole):
+ *   ERC-20 input   the swap of the NET amount (as `encodeSwap` / native OUTPUT), then `pull(tokenIn, fee)` + `sweepToken(tokenIn, fee, treasury)`:
+ *                  the owner's input debit is exactly net + fee (the reviewed gross budget), under one exact allowance of that total
+ *   native input   sent with value = net + fee; the swap wraps and spends the NET amount, then `wrapETH(fee)` + `unwrapWETH9(fee, treasury)` pays the
+ *                  remaining fee to the treasury in native ETH
+ * `sweepToken` / `unwrapWETH9` move the router's whole balance of that asset (at least the fee): anything a third party left in the router goes to
+ * the treasury too, never to or from the owner. No contract of FloFi's own, no custody, no allowance beyond the reviewed total.
+ */
+export type PlatformFeeSwapArguments = (SwapArguments | NativeSwapArguments) & { readonly platformFee: { readonly amount: bigint; readonly treasury: string } };
+const pullCall = (token: string, amount: bigint) => join(bytes(PULL_SELECTOR), addressWord(token), word(amount));
+const sweepCall = (token: string, amount: bigint, recipient: string) => join(bytes(SWEEP_TOKEN_SELECTOR), addressWord(token), word(amount), addressWord(recipient));
+const wrapEthCall = (amount: bigint) => join(bytes(WRAP_ETH_SELECTOR), word(amount));
+const unwrapCall = (amount: bigint, recipient: string) => join(bytes(UNWRAP_WETH9_SELECTOR), word(amount), addressWord(recipient));
+export function encodeSwapWithPlatformFee(input: PlatformFeeSwapArguments): Uint8Array {
+  const { amount, treasury } = input.platformFee;
+  if (![100, 500, 3000, 10000].includes(input.fee) || input.amountIn <= 0n || input.amountOutMinimum <= 0n || input.sqrtPriceLimitX96 !== 0n || amount <= 0n) fail();
+  // The treasury is never the owner, the router's own placeholder, the zero address or a token of the swap.
+  if (address(treasury) === input.recipient || treasury === ROUTER_ADDRESS_THIS || /^0x0{40}$/.test(treasury) || treasury === input.tokenIn || treasury === input.tokenOut) fail();
+  const native = 'native' in input ? input : null;
+  if (native?.native === 'INPUT') {
+    if (input.tokenIn !== address(native.weth) || input.tokenOut === native.weth) fail();
+    return multicall(input.deadline, [exactInputSingle(native.weth, input.tokenOut, input.fee, input.recipient, input.amountIn, input.amountOutMinimum),
+      wrapEthCall(amount), unwrapCall(amount, treasury)]);
+  }
+  if (native?.native === 'OUTPUT') {
+    if (input.tokenOut !== address(native.weth) || input.tokenIn === native.weth || input.recipient === ROUTER_ADDRESS_THIS) fail();
+    return multicall(input.deadline, [exactInputSingle(input.tokenIn, native.weth, input.fee, ROUTER_ADDRESS_THIS, input.amountIn, input.amountOutMinimum),
+      unwrapCall(input.amountOutMinimum, input.recipient), pullCall(input.tokenIn, amount), sweepCall(input.tokenIn, amount, treasury)]);
+  }
+  return multicall(input.deadline, [exactInputSingle(input.tokenIn, input.tokenOut, input.fee, input.recipient, input.amountIn, input.amountOutMinimum),
+    pullCall(input.tokenIn, amount), sweepCall(input.tokenIn, amount, treasury)]);
+}

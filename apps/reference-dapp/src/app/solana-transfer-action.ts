@@ -7,6 +7,7 @@ import { createSolanaTransferService, type SolanaTransferService, type SolanaTra
 import { createSolanaRpc, solanaRpcOverride } from '../server/solana-rpc';
 import { cloudFlow } from './cloud-flow';
 import { koraGasForFlow } from '../gas-abstraction/kora/runtime';
+import { integratedFeePlanner } from '../platform-fee/integrated';
 
 /**
  * BUILD-SOLANA-TRANSFER-UX-001: direct transfers to another wallet on Solana mainnet-beta (`solana-transfer`, real funds) and Devnet
@@ -30,7 +31,9 @@ function current(cluster: SolanaTransferCluster): SolanaTransferService {
     executionEnabled: mainnet ? harness || process.env.GRYLOO_SOLANA_TRANSFER_OWNER_EXECUTION === 'MAINNET_OWNER_APPROVED' : process.env.GRYLOO_SOLANA_DEVNET_EXECUTION !== 'DISABLED',
     rpc: createSolanaRpc(harness ? `${HARNESS}/${mainnet ? 'transfer-rpc' : 'transfer-devnet-rpc'}` : override ?? profile.rpc, harness),
     // ADR-0010 §4: Kora only on mainnet-beta (Devnet stays native); the harness only with its loopback double.
-    kora: mainnet ? koraGasForFlow(process.env, harness) : null });
+    kora: mainnet ? koraGasForFlow(process.env, harness) : null,
+    // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the platform fee inside the transfer (mainnet-beta only; the trusted server configuration).
+    feePlan: mainnet ? integratedFeePlanner(process.env) : null });
   services[cluster] = service;
   return service;
 }

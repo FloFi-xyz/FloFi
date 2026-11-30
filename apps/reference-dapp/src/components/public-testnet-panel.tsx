@@ -17,6 +17,8 @@ function units(value: string, decimals: number): string {
 }
 const amount = (value: string, symbol: string, decimals: number) => `${units(value, decimals)} ${symbol}`;
 const pay = (q: PublicQuote, value: string) => amount(value, q.inputSymbol, quoteDecimals(q, 'input'));
+/** What the owner's wallet pays: the swap's own input plus the FloFi fee leg carried in the same transaction (BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001). */
+const grossIn = (q: PublicQuote) => (BigInt(q.amountIn) + BigInt(q.platformFee?.amount ?? '0')).toString();
 const get = (q: PublicQuote, value: string) => amount(value, q.outputSymbol, quoteDecimals(q, 'output'));
 export function PublicTestnetPanel({ view }: { view: 'simulate' | 'execute' }) {
   const { t: tr } = useLocale();
@@ -38,7 +40,7 @@ export function PublicTestnetPanel({ view }: { view: 'simulate' | 'execute' }) {
     {!flow.available && <p role="status">{tr(mainnet ? '{0} is not enabled on this app instance.' : 'Public testnet recording is not enabled on this app instance.', network)}</p>}
     {busy && <p role="status">{tr(busy)}…</p>}{error && <p role="alert">{tr(publicSwapMessage(error))}</p>}
     {quote && !flow.retired && <div className="step-card" aria-label={tr("Live swap quote")}><h3>{tr("Current quote")}</h3>
-      <dl className="step-facts"><div><dt>{tr("You pay")}</dt><dd className="numeric">{tr(pay(quote, quote.amountIn))}</dd></div>
+      <dl className="step-facts"><div><dt>{tr("You pay")}</dt><dd className="numeric">{tr(pay(quote, grossIn(quote)))}</dd></div>
         <div><dt>{tr("Expected")}</dt><dd className="numeric">{tr(get(quote, quote.expectedOut))}</dd></div>
         <div><dt>{tr("Minimum received")}</dt><dd className="numeric">{tr(get(quote, quote.minimumOut))}</dd></div>
         <div><dt>{tr("Slippage")}</dt><dd className="numeric">{tr(quote.slippageBps / 100)}%</dd></div>
@@ -63,7 +65,7 @@ export function PublicTestnetPanel({ view }: { view: 'simulate' | 'execute' }) {
   </section>;
   return <section className="execution-panel panel" aria-label={tr("Swap review and execution")}>
     <p className="eyebrow">{tr("REVIEW")}</p><h2>{tr("Swap on ")}{network}</h2>
-    <dl className="step-facts"><div><dt>{tr("You pay")}</dt><dd className="numeric">{tr(pay(quote, quote.amountIn))}</dd></div>
+    <dl className="step-facts"><div><dt>{tr("You pay")}</dt><dd className="numeric">{tr(pay(quote, grossIn(quote)))}</dd></div>
       <div><dt>{tr("Expected")}</dt><dd className="numeric">{tr(get(quote, quote.expectedOut))}</dd></div>
       <div><dt>{tr("Minimum received")}</dt><dd className="numeric">{tr(get(quote, quote.minimumOut))}</dd></div>
       <div><dt>{tr("Slippage")}</dt><dd className="numeric">{tr(quote.slippageBps / 100)}%</dd></div>

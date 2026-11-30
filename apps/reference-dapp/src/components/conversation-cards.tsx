@@ -191,7 +191,8 @@ export function ConversationReviewCard({ review, language }: { review: Conversat
           <dd>{line.value}<small>{line.treatment && line.treatment in treatment ? t(treatment[line.treatment as keyof typeof treatment]) : null}{line.note ? `${line.treatment && line.treatment in treatment ? ' · ' : ''}${t(line.note)}` : ''}</small></dd></div>)}
         {review.unknown.map(name => <div key={name} data-unknown="true"><dt>{t(name)}</dt><dd>{t('Not provided by this simulation')}</dd></div>)}
         <div data-treatment="OBLIGATION" data-flofi-fee={review.flofiFee.recorded ? review.flofiFee.charged ? 'charged' : 'obligation' : 'not-charged'}><dt>{t('FloFi fee ({0})', feePercent)}</dt>
-          <dd>{t(review.flofiFee.value)}{review.flofiFee.recorded && !review.flofiFee.charged ? ` · ${t('not charged')}` : null}</dd></div>
+          <dd>{t(review.flofiFee.value)}{review.flofiFee.recorded && !review.flofiFee.charged
+            ? ` · ${t('not charged')}${review.flofiFee.reason ? ` (${t(review.flofiFee.reason)})` : ''}` : null}</dd></div>
         {review.expiresAt !== null && <div><dt>{t('Quote expiry')}</dt><dd><time dateTime={new Date(review.expiresAt).toISOString()}>{new Date(review.expiresAt).toLocaleTimeString(language === 'PT' ? 'pt-BR' : 'en-US')}</time></dd></div>}
         <div className="conversation-review-total"><dt>{t('Total additional payable costs')}</dt><dd>{total}</dd></div>
       </dl>

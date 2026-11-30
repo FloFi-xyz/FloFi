@@ -47,7 +47,8 @@ export type OperationalState = {
   readonly proposalsShown: number;
   /**
    * BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (A05): the simulation of exactly this revision, as FloFi verified it — its status, and only while it is
-   * CURRENT the quote's expiry, each step's expected and minimum output and the cost lines, plus FloFi's fee (never charged at this time). Absent
+   * CURRENT the quote's expiry, each step's expected and minimum output and the cost lines, plus FloFi's fee (`charged` only while that CURRENT
+ * Review's own transaction carries it, BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001). Absent
    * when the surface knows no simulation facts. Never an address, node id or chain id.
    */
   readonly simulation?: OperationalSimulation;
@@ -55,7 +56,7 @@ export type OperationalState = {
 export type OperationalSimulation = { readonly status: string; readonly revision: number; readonly expiresAt: string | null;
   readonly steps: readonly { readonly step: number; readonly action: string; readonly input: string; readonly output: string | null; readonly minimum: string | null }[];
   readonly costs: readonly { readonly label: string; readonly value: string }[];
-  readonly platformFee: { readonly rate: string; readonly amounts: readonly string[]; readonly recorded: string | null; readonly charged: false } };
+  readonly platformFee: { readonly rate: string; readonly amounts: readonly string[]; readonly recorded: string | null; readonly charged: boolean } };
 /** Wallet addresses, Solana public keys, position ids and node ids never leave FloFi in a context card. */
 export const redactCard = (text: string): string => redactPositionIds(text.replace(/0x[0-9a-fA-F]{40}/g, '[address]').replace(/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g, '[address]')
   .replace(/node-\d+/g, 'step').replace(/eip155:\d+|solana:[A-Za-z0-9]+/g, '')).slice(0, CONTEXT_CARD_LIMITS.maxSummaryLength);
@@ -98,7 +99,8 @@ export function operationalState(conversation: CopilotConversation, env: Copilot
       output: step.output === null ? null : bounded(step.output), minimum: step.minimum === null ? null : bounded(step.minimum) })),
     costs: details.costs.slice(0, CONTEXT_CARD_LIMITS.maxSteps).map(line => ({ label: bounded(line.label), value: bounded(line.value) })),
     platformFee: { rate: details.platformFee.rate, amounts: details.platformFee.amounts.map(bounded), recorded: details.platformFee.recorded === null ? null : bounded(details.platformFee.recorded),
-      charged: false } } : null;
+      // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: true only while the CURRENT Review's own transaction carries the fee.
+      charged: details.status === 'CURRENT' && details.platformFee.charged === true } } : null;
   return { version: CONTEXT_CARD_VERSION, revision: env.workflow.revision,
     request: { open: Boolean(draft) || conversation.segment.length > 0, kind: intent?.kind ?? null,
       operations: [...new Set(actions.map(action => OPERATION[action.type] ?? action.type.toLowerCase()))], fields, missing,

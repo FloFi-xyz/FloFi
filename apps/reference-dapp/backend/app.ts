@@ -232,7 +232,16 @@ export function createBackend(options: BackendOptions) {
     if (!value) {
       // A composed flow receives exactly the storage of the flows it declares, in the same tenant (never another tenant or flow).
       const related = Object.fromEntries((FLOWS[flow].uses ?? []).map(name => [name, storage(name, tenantId)]));
-      value = FLOWS[flow].create(storage(flow, tenantId), depsFor(flow, observer), related);
+      // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a step the owner runs through this flow for an open workflow run of this tenant is never charged on
+      // its own (its workflow decides); a failed read answers "a step" (never charged).
+      const workflowStep = (workflowHash: string) => options.db.transaction(async tx => {
+        // Bounded: a slow answer is a refusal (the caller then treats it as a step: never charged).
+        await tx.query("SET LOCAL statement_timeout = '2000'");
+        return (await tx.query(`SELECT 1 FROM workflow_run_steps s JOIN workflow_runs w ON w.tenant_id = s.tenant_id AND w.run_id = s.run_id
+          WHERE s.tenant_id = $1 AND s.flow = $2 AND s.workflow_hash = $3 AND s.state IN ('READY', 'AWAITING_OWNER', 'UNCERTAIN') AND w.state IN ('RUNNING', 'ATTENTION')
+          LIMIT 1`, [tenantId, flow, workflowHash])).rowCount !== 0;
+      });
+      value = FLOWS[flow].create(storage(flow, tenantId), { ...depsFor(flow, observer), workflowStep }, related);
       services.set(key, value);
     }
     return value;
@@ -692,8 +701,8 @@ export function createBackend(options: BackendOptions) {
       if (!principal) throw new HttpError(401, 'WALLET_PRINCIPAL_REQUIRED');
       const paused = executionRefusal(env);
       if (paused) return { status: 403, body: { ok: false, code: paused } };
-      // Concurrent or repeated requests are safe without an idempotency key: the ledger's compare-and-set opens at most one attempt.
-      return { status: 200, body: await platformFees.settle(ref, principal, requestIdentity(request)) };
+      // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the separate payment is retired; the route answers its closed refusal (it opens nothing).
+      return { status: 200, body: await platformFees.settle(ref, principal) };
     }) },
     // BUILD-MCP-001: read-only simulation previews (no run, no idempotency record: nothing durable happens).
     { method: 'POST', name: 'preview', pattern: /^\/v1\/previews\/([a-z-]{1,40})$/, handler: wrap(async (request, match) => {

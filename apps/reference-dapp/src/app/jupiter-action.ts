@@ -8,6 +8,7 @@ import { createSolanaRpc, solanaRpcOverride } from '../server/solana-rpc';
 import { cloudFlow, withFlightFlowAccess } from './cloud-flow';
 import { createJupiterHttp } from '../server/jupiter-http';
 import { koraGasForFlow } from '../gas-abstraction/kora/runtime';
+import { integratedFeePlanner } from '../platform-fee/integrated';
 import { cloudPreview } from '../server/flow-runtime';
 import { jupiterSlippagePreview, type JupiterSlippagePreview } from '../../backend/preview';
 
@@ -30,6 +31,8 @@ function current(): JupiterService {
     http: createJupiterHttp(buildEndpoint, apiKey),
     // ADR-0010 §4: Pimlico's Kora fee payer when FLOFI_KORA_TOKEN_GAS is enabled (the harness only with its loopback double); native stays the default.
     kora: koraGasForFlow(process.env, harness),
+    // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the platform fee deducted inside the swap (the trusted server configuration).
+    feePlan: integratedFeePlanner(process.env),
   });
   return service;
 }

@@ -64,7 +64,7 @@ const PT = {
       { title: 'Sobre a FloFi', items: [
         ['what', 'O que é a FloFi?', 'Um jeito de usar DeFi falando. Você diz o que quer fazer com as suas criptos, a FloFi monta os passos entre apps e redes, simula, e você revisa e assina com a sua carteira.'],
         ['who', 'Para quem é a FloFi?', 'Para quem já usa DeFi e quer gastar menos tempo pulando entre apps, redes e telas. Ajuda saber o que você quer fazer; a FloFi cuida do caminho.'],
-        ['cost', 'Quanto custa?', 'Você paga as taxas da rede (gás) e, quando aplicável, as do protocolo ou provedor. A política da FloFi prevê uma taxa de 0,80% sobre os fundos elegíveis que você acrescenta a um fluxo concluído com sucesso. No momento, a FloFi não cobra essa taxa. A revisão mostra os custos estimados e a taxa da FloFi, quando aplicável, antes de você autorizar.'],
+        ['cost', 'Quanto custa?', 'Você paga as taxas da rede (gás) e, quando aplicável, as do protocolo ou provedor. A política da FloFi prevê uma taxa de 0,80% sobre os fundos elegíveis que você acrescenta a um fluxo concluído com sucesso. Quando cobrada, ela entra na mesma transação que você assina, sem pagamento separado: sai do valor de uma troca ou de um depósito, ou é somada a uma transferência para que o destinatário receba o valor exato. No momento, a FloFi não cobra essa taxa. A revisão mostra os custos estimados e a taxa da FloFi, e se ela é cobrada, antes de você autorizar.'],
       ] },
       { title: 'Segurança', items: [
         ['custody', 'A FloFi guarda minhas chaves ou meu dinheiro?', 'Não. Suas chaves e seus fundos ficam na sua carteira. Toda transação passa por ela.'],
@@ -228,7 +228,7 @@ const EN: Copy = {
       { title: 'About FloFi', items: [
         ['what', 'What is FloFi?', 'A way to use DeFi by talking. You say what you want to do with your crypto, FloFi builds the steps across apps and networks, simulates them, and you review and sign with your own wallet.'],
         ['who', 'Who is FloFi for?', 'For people who already use DeFi and want to spend less time jumping between apps, networks and screens. It helps to know what you want to do; FloFi handles the route.'],
-        ['cost', 'How much does it cost?', 'You pay network fees (gas) and any applicable protocol or provider fees. FloFi’s policy sets a 0.80% fee on eligible funds you add to a successfully completed workflow. FloFi is not currently collecting this fee. The review shows estimated costs and any applicable FloFi fee before you authorize.'],
+        ['cost', 'How much does it cost?', 'You pay network fees (gas) and any applicable protocol or provider fees. FloFi’s policy sets a 0.80% fee on eligible funds you add to a successfully completed workflow. When charged, it is part of the same transaction you sign, with no separate payment: taken from a swap or deposit amount, or added on top of a transfer so the recipient receives the exact amount. FloFi is not currently collecting this fee. The review shows estimated costs and the FloFi fee, and whether it is charged, before you authorize.'],
       ] },
       { title: 'Security', items: [
         ['custody', 'Does FloFi hold my keys or my money?', 'No. Your keys and your funds stay in your wallet. Every transaction goes through it.'],

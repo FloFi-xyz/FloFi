@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { solanaTransferProfile } from '@defi-workflow-engine/action-registry';
 import { solanaRpcU64, base58Encode, decompileMessageV0, fromBase64, parseMessageV0, parseTransaction, solanaSwapArtifactHash, solanaSwapHash, verifySolanaCluster,
-  verifySignedSolanaTransfer, type SolanaRpc, type SolanaTransferReview, type SolanaWalletGuard } from '@defi-workflow-engine/reference-compiler';
+  verifySignedSolanaTransfer, type SolanaPlatformFeeCollection, type SolanaRpc, type SolanaTransferReview, type SolanaWalletGuard } from '@defi-workflow-engine/reference-compiler';
 import { koraFeeLimitation, relayedChainBytes, walletGuardLimitation, type KoraFeeObservation } from './jupiter.js';
 import { hashJournalBytes, type EvidenceBundle, type ExecutionJournal } from '@defi-workflow-engine/workflow-contracts';
 
@@ -21,7 +21,12 @@ export type SolanaTransferObservation = { verdict: 'RECONCILED' | 'DIVERGENT' | 
   /** The wallet guard re-verified against the Review for this exact signed transaction (only when the wallet appended one). */
   walletGuard?: SolanaWalletGuard;
   /** ADR-0010: the network fee was fronted by Kora and repaid by the owner in a token (only for a Kora Review, once balances were verified). */
-  tokenFee?: KoraFeeObservation };
+  tokenFee?: KoraFeeObservation;
+  /**
+   * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the reviewed in-transaction platform fee, proven by the finalized balances (the treasury received
+   * exactly the reviewed fee from this exact transaction). Present only on a RECONCILED observation of a Review that carries the leg.
+   */
+  platformFee?: SolanaPlatformFeeCollection };
 /** `kora` (ADR-0010 §4): the owner's signature and Kora's fully signed bytes; `transaction` is then the owner-signed bytes. */
 export type SolanaTransferChainAttempt = { signature: string | null; transaction: string | null; walletGuard?: SolanaWalletGuard;
   kora?: { ownerSignature: string; signedTransaction: string | null } };
@@ -101,15 +106,24 @@ export async function reconcileSolanaTransferAttempt(review: SolanaTransferRevie
     const pre = lamportList(meta.preBalances, keys.length), post = lamportList(meta.postBalances, keys.length);
     const at = (account: string) => keys.indexOf(account);
     const ownerPre = pre[o]!, ownerPost = post[o]!, amount = BigInt(review.amount);
+    // The platform fee leg (when reviewed): a second exact debit of the same asset, credited to the reviewed treasury only.
+    const leg = review.platformFee ?? null, legDebit = leg ? BigInt(leg.amount) : 0n;
+    const collection = (signature: string, slot: number): SolanaPlatformFeeCollection => ({ policyId: leg!.policyId, treasury: leg!.treasury,
+      treasuryAccount: leg!.treasuryAccount, amount: leg!.amount, asset: leg!.asset, signature, slot, verified: true });
     base.owner = { lamportsBefore: ownerPre.toString(), lamportsAfter: ownerPost.toString() };
     const recipientIndex = at(review.recipient);
     if (recipientIndex >= 0) base.recipient = { lamportsBefore: pre[recipientIndex]!.toString(), lamportsAfter: post[recipientIndex]!.toString() };
     if (!review.token) {
       if (recipientIndex < 0) fail(`${X}_RECIPIENT_MISMATCH`);
-      const received = post[recipientIndex]! - pre[recipientIndex]!, sent = ownerPre - ownerPost - fee;
+      const received = post[recipientIndex]! - pre[recipientIndex]!, sent = ownerPre - ownerPost - fee - legDebit;
       base.amountSent = sent.toString(); base.amountReceived = received.toString(); base.accountCreationLamports = '0';
       if (received !== amount) fail(`${X}_RECIPIENT_DELTA_MISMATCH`);
       if (sent !== amount) fail(`${X}_OWNER_DELTA_MISMATCH`);
+      if (leg) {
+        const treasury = at(leg.treasury);
+        if (leg.asset.program !== 'native' || treasury < 0 || post[treasury]! - pre[treasury]! !== legDebit) fail(`${X}_PLATFORM_FEE_MISMATCH`);
+        return { ...base, verdict: 'RECONCILED', reason: `${X}_TRANSACTION_AND_BALANCES_VERIFIED`, platformFee: collection(attempt.signature, base.slot) };
+      }
       return { ...base, verdict: 'RECONCILED', reason: `${X}_TRANSACTION_AND_BALANCES_VERIFIED` };
     }
     const token = review.token, preTokens = tokenBalances(meta.preTokenBalances), postTokens = tokenBalances(meta.postTokenBalances);
@@ -131,9 +145,20 @@ export async function reconcileSolanaTransferAttempt(review: SolanaTransferRevie
     const created = pre[destinationIndex] === 0n ? post[destinationIndex]! : 0n;
     const feeLeg = gas ? BigInt(gas.amount) : 0n, feeAccount = gas?.feeAccount ?? null, feeFromSource = feeAccount === token.sourceAccount ? feeLeg : 0n;
     base.token = { sourceBefore: sourceBefore.toString(), sourceAfter: sourceAfter.toString(), destinationBefore: destinationBefore.toString(), destinationAfter: destinationAfter.toString() };
-    base.amountSent = (sourceBefore - sourceAfter - feeFromSource).toString(); base.amountReceived = (destinationAfter - destinationBefore).toString();
+    base.amountSent = (sourceBefore - sourceAfter - feeFromSource - legDebit).toString(); base.amountReceived = (destinationAfter - destinationBefore).toString();
     base.accountCreationLamports = gas ? '0' : created.toString();
-    if (sourceBefore - sourceAfter !== amount + feeFromSource) fail(`${X}_OWNER_DELTA_MISMATCH`);
+    if (sourceBefore - sourceAfter !== amount + feeFromSource + legDebit) fail(`${X}_OWNER_DELTA_MISMATCH`);
+    if (leg) {
+      // The treasury's existing token account (never created by the owner), of this mint and owned by the treasury, credited exactly the fee.
+      const treasury = leg.treasuryAccount ? at(leg.treasuryAccount) : -1;
+      const credited = (list: TokenBalance[]) => {
+        const found = list.find(b => b.index === treasury);
+        if (!found || found.mint !== token.mint || found.owner !== leg.treasury || found.decimals !== token.decimals || found.programId !== null && found.programId !== token.programId)
+          return fail(`${X}_PLATFORM_FEE_MISMATCH`);
+        return found.amount;
+      };
+      if (leg.asset.mint !== token.mint || treasury < 0 || pre[treasury] === 0n || credited(postTokens) - credited(preTokens) !== legDebit) fail(`${X}_PLATFORM_FEE_MISMATCH`);
+    }
     if (destinationAfter - destinationBefore !== amount) fail(`${X}_RECIPIENT_DELTA_MISMATCH`);
     if (!gas && created > BigInt(review.maximumAccountCreationLamports)) fail(`${X}_ACCOUNT_DEPOSIT_MISMATCH`);
     if (ownerPre - ownerPost !== (gas ? 0n : fee + created)) fail(`${X}_UNRELATED_ASSET_MOVEMENT`);
@@ -158,7 +183,7 @@ export async function reconcileSolanaTransferAttempt(review: SolanaTransferRevie
       base.tokenFee = { mechanism: gas.mechanism, feePayer: gas.feePayer, feeLamports: fee.toString(), token: gas.token, amount: gas.amount, payee: gas.paymentAddress,
         paymentAccount: gas.paymentAccount };
     }
-    return { ...base, verdict: 'RECONCILED', reason: `${X}_TRANSACTION_AND_BALANCES_VERIFIED` };
+    return { ...base, verdict: 'RECONCILED', reason: `${X}_TRANSACTION_AND_BALANCES_VERIFIED`, ...leg ? { platformFee: collection(attempt.signature, base.slot!) } : {} };
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : `${X}_OBSERVATION_FAILED`;
     // Provider failures stay ambiguous; any semantic mismatch fails closed.
@@ -188,7 +213,8 @@ export function buildSolanaTransferEvidence(input: { id: string; review: SolanaT
     requestedAmount: review.amount, actualSent: o.amountSent, actualReceived: o.amountReceived, signature: o.signature, slot: o.slot, blockTime: o.blockTime,
     confirmation: o.confirmation, feeLamports: o.feeLamports, accountCreationLamports: o.accountCreationLamports, ownerBalances: o.owner, recipientBalances: o.recipient,
     tokenBalances: o.token, programs: o.programs, messageHash: review.messageHash,
-    ...o.walletGuard ? { signedMessageHash: o.walletGuard.signedMessageHash, walletGuard: o.walletGuard } : {}, verdict: o.verdict, reason: o.reason, provenance: input.provenance, evidenceClass,
+    ...o.walletGuard ? { signedMessageHash: o.walletGuard.signedMessageHash, walletGuard: o.walletGuard } : {}, ...o.platformFee ? { platformFee: o.platformFee } : {},
+    verdict: o.verdict, reason: o.reason, provenance: input.provenance, evidenceClass,
     ownerInitiated: input.ownerInitiated, realFunds: profile.realFunds && input.provenance !== 'MOCKED' };
   const head = hashJournalBytes(new TextEncoder().encode(JSON.stringify(input.journal))).at(-1) ?? fail(`${X}_JOURNAL_EMPTY`);
   // The frozen v1 environment enum has no Devnet member: Devnet maps to TESTNET_EXECUTED, never MAINNET_EXECUTED.
@@ -196,6 +222,7 @@ export function buildSolanaTransferEvidence(input: { id: string; review: SolanaT
   const limitations = [walletGuardLimitation(o.walletGuard) ?? 'Balances are finalized transaction metadata for the exact owner-signed reviewed bytes.',
     ...review.token ? ['Token amounts are the token program\'s own balances; native SOL changes are the network fee and any new recipient token-account deposit.'] : [],
     ...o.tokenFee ? [koraFeeLimitation(o.tokenFee)] : [],
+    ...o.platformFee ? [`FloFi platform fee (${o.platformFee.policyId}): ${o.platformFee.amount} native units of the transferred asset, collected in this same transaction to the configured treasury ${o.platformFee.treasury}; the recipient received exactly the requested amount.`] : [],
     ...profile.realFunds ? [] : ['Solana Devnet with valueless test tokens (FloFi evidence class DEVNET_EXECUTED). Not mainnet execution and not real funds.']];
   const bundle: EvidenceBundle = { schemaVersion: '1.0.0', evidenceBundleId: input.id, version: 1, supersedes: null,
     semanticWorkflowHash: review.manifest.semanticWorkflowHash, artifactSetHash: review.manifest.artifactSetHash, simulationHash: review.manifest.simulationHash,

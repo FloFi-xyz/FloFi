@@ -117,9 +117,12 @@ export function ownerWalletSwapServes(node: { readonly actionType: string; reado
  * reviewed chain, from the owner, carrying exactly the reviewed native value (the amount in of a native-ETH swap or a wrap; nothing otherwise),
  * to the reviewed target (the input token for its approval, WETH9 for a wrap/unwrap, the router for a swap). Calldata is compared by digest.
  */
-export function swapWalletRequestMatches(quote: { readonly amountIn: string; readonly inputToken: string; readonly native?: 'INPUT' | 'OUTPUT'; readonly conversion?: 'WRAP' | 'UNWRAP' },
+export function swapWalletRequestMatches(quote: { readonly amountIn: string; readonly inputToken: string; readonly native?: 'INPUT' | 'OUTPUT'; readonly conversion?: 'WRAP' | 'UNWRAP';
+  /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the reviewed fee leg (the swap spends `amountIn`; a native-ETH input sends it plus the fee). */
+  readonly platformFee?: { readonly amount: string } },
   step: 'approval' | 'swap', tx: { readonly chainId: string; readonly from: string; readonly to: string; readonly value: string }, profile: SwapProfile, owner: string): boolean {
-  const value = step === 'swap' && (quote.native === 'INPUT' || quote.conversion === 'WRAP') ? '0x' + BigInt(quote.amountIn).toString(16) : '0x0';
+  const gross = BigInt(quote.amountIn) + (quote.conversion ? 0n : BigInt(quote.platformFee?.amount ?? '0'));
+  const value = step === 'swap' && (quote.native === 'INPUT' || quote.conversion === 'WRAP') ? '0x' + gross.toString(16) : '0x0';
   const target = step === 'approval' ? quote.inputToken : quote.conversion ? profile.kind === 'CATALOG' ? profile.weth : null : profile.router;
   return tx.chainId === profile.chainHex && tx.from === owner && tx.value === value && target !== null && tx.to === target;
 }

@@ -29,7 +29,7 @@ import { boundStrategy } from '../engine/workflow-bindings';
 import { assetKey } from '../delegation/steps.ts';
 import { advanceSolanaSubmission, checkUserOperation, earlierSolanaBatchRequestOutcome, isSolanaBatchPrepared, koraGroupProgress, koraGroupSubmission, reconcileEvmGroup,
   reconcileSolanaGroup, relayUserOperation, settleExpiredSolanaBatch, solanaBatchAuthorizationRefusal, solanaSendBudget, solanaSubmission, type Prepared, type Reconciled,
-  type SolanaBatchLeg, type SolanaBatchSettlement, type UserFundedDeps } from '../user-funded/groups.ts';
+  type SolanaBatchLeg, type SolanaBatchSettlement, type UserFundedDeps, preparedPlatformFee } from '../user-funded/groups.ts';
 import type { EvmGroupCalls } from '../user-funded/evm-calls.ts';
 import { bridgeOf, bridgeProgressOf, observeBridgeDelivery, type BridgeDelivery } from '../user-funded/bridge-delivery.ts';
 import type { BoundResolution, GroupRecord, RunRecord, RunStepRecord, StepOutcome, WorkflowRunStore } from './pg-store.ts';
@@ -209,6 +209,10 @@ async function authorizedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Grou
   // EVM_USER_OPERATION, due now (its previous group reconciled, which for a delayed group means the delivery reconciled). The due-time
   // simulation runs first (nothing is relayed if it refuses); then the submission is RECORDED, and only the one process whose write won
   // relays it — a status poll and the worker can never both send, and a lost relay is resent by reconciliation (same signed bytes).
+  // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a frozen platform fee leg is relayed only while FloFi would still collect exactly it (kill switch,
+  // policy, treasury); otherwise the group is BLOCKED with nothing sent.
+  const frozenFee = preparedPlatformFee(prepared);
+  if (frozenFee && !await (deps.userFunded.platformFeeStillCollectable?.(frozenFee) ?? false)) return block('PLATFORM_FEE_CHANGED_PREPARE_AGAIN');
   const r = await checkUserOperation(deps.userFunded, prepared, authorization, g.feePayer);
   if (!r.ok) {
     if (TRANSIENT.has(r.code)) return settled(run, SUBMIT_RETRY_MS, false, r.code);
@@ -286,10 +290,20 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
   const extra = (index: number) => bridge && index === bridge.step && (delivery?.status === 'DELIVERED' || delivery?.status === 'REFUNDED') ? [delivery.transaction] : [];
   const evidence = { environment: 'PUBLIC_UNVERIFIED', outcome: r.status, bundleHash: null };
   const gasPaid = r.gasPaid ? { ...r.gasPaid, group: g.groupIndex } : undefined;
+  // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the group's verified fee proof, self-describing (its chain, and each leg's decimals from the prepared
+  // legs), so the ledger can record what moved even if the run's workflow no longer composes to its stored hash.
+  const preparedLegs = ((g.prepared as { platformFee?: { legs?: readonly { token?: unknown; decimals?: unknown }[] } } | null)?.platformFee?.legs ?? []);
+  const stepProof = r.status === 'RECONCILED' && 'platformFee' in r && r.platformFee ? { ...r.platformFee, chain, legs: r.platformFee.legs.map(l => {
+    const known = preparedLegs.find(p => (typeof p.token === 'string' ? p.token.toLowerCase() : null) === (l.token ? l.token.toLowerCase() : null));
+    return { ...l, ...typeof known?.decimals === 'number' ? { decimals: known.decimals } : {} };
+  }) } : null;
   const outcomeOf = (index: number, status: string): StepOutcome => {
     const f = facts.find(x => x.stepIndex === index);
     return { kind: 'USER_FUNDED_GROUP', executionId: `${run.runId}:g${g.groupIndex}`, flow: null, status, transactions: [...r.transactions.map(hash => ({ chain, hash })), ...extra(index)], evidence,
-      spent: f?.spent ?? [], received: f?.received ?? [], observedAt, ...gasPaid ? { gasPaid } : {} };
+      spent: f?.spent ?? [], received: f?.received ?? [], observedAt, ...gasPaid ? { gasPaid } : {},
+      // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the group's verified fee proof on each of its reconciled steps (what the ledger's accrual reads, with
+      // the access every reader of workflow steps already has).
+      ...status === 'RECONCILED' && stepProof ? { platformFee: stepProof } : {} };
   };
   const spentOf = (index: number) => {
     // The artifact the batch was actually sent from (an earlier preparation, when it reconciled against one), else the group's own.
@@ -338,7 +352,9 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
   const preparedFrom = r.group ? { preparedFrom: { steps: r.group.steps, calls: r.group.calls.length,
     approvals: r.group.calls.filter(c => c.kind === 'ERC20_APPROVE').length } } : {};
   const groupOutcome = { status: r.status, transactions: [...r.transactions, ...bridge ? extra(bridge.step) : []], gasPaid: r.gasPaid, steps: facts, observedAt, ...preparedFrom,
-    ...delivery?.progress ? { bridge: delivery.progress } : {} };
+    ...delivery?.progress ? { bridge: delivery.progress } : {},
+    // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the batch's platform fee legs as its own reconciliation proved them (the only proof of collection).
+    ...r.status === 'RECONCILED' && 'platformFee' in r && r.platformFee ? { platformFee: r.platformFee } : {} };
   // Executed steps FloFi cannot record any more (their strategy no longer composes): the run needs attention, never advances past them.
   if (unrecorded) return attention(deps, run, g, 'WORKFLOW_RUN_STALE');
   if (delivery && waiting) {

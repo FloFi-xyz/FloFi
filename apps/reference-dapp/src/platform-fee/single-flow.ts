@@ -16,7 +16,8 @@ import type { Composition } from '../engine/strategy-engine';
 import { assetKey } from '../delegation/steps.ts';
 import { amountsFromOwnerRecord } from '../workflow-runs/received-amounts.ts';
 import { workflowOf } from '../admin/analytics/actions.ts';
-import { platformFeeAmount } from './policy';
+import { PLATFORM_FEE_TREATMENT, platformFeeAmount } from './policy';
+import { reviewedFeeLeg } from './integrated-leg.ts';
 import type { AssetClassOf, FeeBasis, FeeLine } from './principal';
 import { semanticWorkflowFeeBasis } from './semantic-basis';
 
@@ -41,11 +42,20 @@ export function singleFlowFeeBasis(record: unknown, options: { readonly final: b
   return options.final && basis.status === 'FEEABLE' ? capBySpent(basis, record) : basis;
 }
 
-/** Caps each asset's principal at the reconciled amount the record proves the owner spent (no statement: the reviewed amount stands). */
+/**
+ * Caps each asset's principal at the reconciled amount the record proves the owner spent (no statement: the reviewed amount stands). v3: a flow
+ * that collected the fee inside its transaction by deducting it from a gross budget reports the NET amount it spent on the operation; the fee
+ * leg it carried is added back, so the principal stays the gross budget the owner entered (never charged twice, never less than reviewed).
+ */
 function capBySpent(basis: FeeBasis, record: unknown): FeeBasis {
   const spent = new Map<string, bigint>();
   for (const fact of amountsFromOwnerRecord(record).spent) {
     if (/^(0|[1-9][0-9]{0,77})$/.test(fact.amount)) spent.set(fact.asset, (spent.get(fact.asset) ?? 0n) + BigInt(fact.amount));
+  }
+  const leg = reviewedFeeLeg(record), deducted = leg && basis.steps.length === 1 && PLATFORM_FEE_TREATMENT[basis.steps[0]!.action as never] === 'DEDUCTED';
+  if (leg && deducted && basis.lines.length === 1) {
+    const key = assetKey({ chain: basis.lines[0]!.chainId, address: basis.lines[0]!.address });
+    if (spent.has(key)) spent.set(key, spent.get(key)! + BigInt(leg.amount));
   }
   if (!spent.size) return basis;
   const lines: FeeLine[] = basis.lines.flatMap(line => {

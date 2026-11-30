@@ -57,9 +57,24 @@ export type GroupReconciliation =
        * a user operation: its bundle transaction's block with this operation's own logs only.
        */
       readonly receipts?: readonly ReconciledReceipt[];
-      /** ADR-0009: the sponsored operation's hash, when the paymaster paid. */ readonly sponsoredOperation?: string }
+      /** ADR-0009: the sponsored operation's hash, when the paymaster paid. */ readonly sponsoredOperation?: string;
+      /**
+       * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the batch's platform fee legs, proven: each ERC-20 leg by exactly one owner Transfer of exactly its
+       * amount to exactly the treasury; a native leg by the atomic batch's success (a native value transfer produces no log, as for transfers).
+       */
+      readonly platformFee?: PlatformFeeProof }
   | { readonly status: 'REVERTED' | 'MISMATCH'; readonly code: string; readonly gasPaid: GasPaidFact | null; readonly transactions: readonly string[]; readonly sponsoredOperation?: string };
 
+export type PlatformFeeProof = { readonly policyId: string; readonly treasury: string; readonly legs: readonly { readonly token: string | null; readonly amount: string }[];
+  readonly transaction: string; readonly verified: true };
+/** The fee proof of a reconciled group (its PLATFORM_FEE calls, already matched exactly by `attributeLegs`), or undefined when it carries none. */
+function platformFeeProof(group: EvmGroupCalls, transaction: string | undefined): { readonly platformFee?: PlatformFeeProof } {
+  const fees = group.calls.filter((c): c is Extract<UserCall, { kind: 'PLATFORM_FEE' }> => c.kind === 'PLATFORM_FEE');
+  if (!fees.length || !transaction) return {};
+  const treasury = fees[0]!.to, policyId = fees[0]!.policyId;
+  if (fees.some(f => f.to !== treasury || f.policyId !== policyId)) return {};
+  return { platformFee: { policyId, treasury, legs: fees.map(f => ({ token: f.token, amount: f.amount })), transaction, verified: true } };
+}
 const topicAddress = (topic: string | undefined) => topic ? ('0x' + topic.slice(-40)).toLowerCase() : '';
 const quantity = (value: unknown) => typeof value === 'string' && /^0x[0-9a-fA-F]+$/.test(value) ? BigInt(value) : 0n;
 /**
@@ -93,6 +108,10 @@ function expectedLegs(group: EvmGroupCalls): Leg[] {
     else if (c.kind === 'ACROSS_DEPOSIT') legs.push({ step: step.stepIndex, token: c.inputToken.toLowerCase(), direction: 'OUT', amount: BigInt(c.inputAmount), minimum: null,
       counterparty: c.spokePool.toLowerCase(), filled: null });
   }
+  // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: each ERC-20 platform fee leg is a declared owner outflow of exactly its amount to exactly the treasury
+  // (step -1: it belongs to no step; a native leg produces no log, like a native transfer).
+  for (const c of group.calls) if (c.kind === 'PLATFORM_FEE' && c.token !== null)
+    legs.push({ step: -1, token: c.token.toLowerCase(), direction: 'OUT', amount: BigInt(c.amount), minimum: null, counterparty: c.to.toLowerCase(), filled: null });
   return legs;
 }
 
@@ -210,6 +229,7 @@ export async function reconcileWalletBatch(t: ChainTransport, group: EvmGroupCal
   const attributed = attributeLegs(group, receipts.flatMap(r => r.logs ?? []));
   if (!attributed.ok) return { status: 'MISMATCH', code: attributed.code, gasPaid, transactions: [...hashes] };
   return { status: 'RECONCILED', steps: attributed.steps, gasPaid, transactions: [...hashes], blockNumber: receipts.at(-1)?.blockNumber ?? null,
+    ...platformFeeProof(group, receipts.at(-1)?.transactionHash),
     receipts: receipts.map(r => ({ transactionHash: r.transactionHash.toLowerCase(), blockNumber: String(r.blockNumber ?? ''), blockHash: String(r.blockHash ?? '').toLowerCase(),
       logs: (r.logs ?? []).map(l => ({ address: l.address, topics: [...l.topics], data: l.data })) })) };
 }
@@ -247,6 +267,7 @@ function reconcileSponsoredBatch(group: EvmGroupCalls, r: EvmReceipt, fromBlock:
   // BUILD-FLOFI-MAINNET-EXEC-002 review (round 2): the reconciled receipt carries this operation's own logs only — a bundle also holds other
   // senders' operations, and a bridge's delivery must never match another sender's FundsDeposited (`bridge-delivery.ts`).
   return { status: 'RECONCILED', steps: attributed.steps, gasPaid, transactions, blockNumber: r.blockNumber ?? null, sponsoredOperation: hash.toLowerCase(),
+    ...platformFeeProof(group, transactions.at(-1)),
     receipts: [{ transactionHash: r.transactionHash.toLowerCase(), blockNumber: String(r.blockNumber ?? ''), blockHash: String(r.blockHash ?? '').toLowerCase(),
       logs: own.map(l => ({ address: l.address, topics: [...l.topics], data: l.data })) }] };
 }
@@ -328,6 +349,7 @@ export async function reconcileUserOperation(t: ChainTransport, group: EvmGroupC
   // ADR-0010 review (C1): the reconciled receipt carries this operation's own logs only, as the sponsored path's does — a bridge's delivery
   // (`bridge-delivery.ts`) is matched to THIS operation's deposit, never to another sender's FundsDeposited in the same bundle.
   return { status: 'RECONCILED', steps: attributed.steps, gasPaid, transactions: [transactionHash], blockNumber: r.blockNumber ?? null,
+    ...platformFeeProof(group, transactionHash),
     receipts: [{ transactionHash: transactionHash.toLowerCase(), blockNumber: String(r.blockNumber ?? ''), blockHash: String(r.blockHash ?? '').toLowerCase(),
       logs: own.map(l => ({ address: l.address, topics: [...l.topics], data: l.data })) }] };
 }

@@ -7,6 +7,7 @@
  * wallet, its network and the quote's expiry; any change retires it. Nothing here signs, submits, approves or retries anything: the chat
  * reaches the existing Simulate, Authorize-in-wallet, Continue and observation-only Check-status controls, whose own gates re-check at the click.
  */
+import { platformFeeNotChargedReason } from './platform-fee-review';
 import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import type { Workflow } from './initial-workflow';
@@ -36,6 +37,8 @@ export type LifecycleView = {
   readonly wallet: ReviewWallet; readonly progress: ExecutionLifecycle | null | undefined; readonly invalidWorkflow: boolean;
   /** BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (completion): the canonical workflow the FloFi fee is disclosed for (all steps), and whether it is charged. */
   readonly feeWorkflow?: Workflow; readonly feeCollection?: boolean;
+  /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: why this feeable Review is not charged (the server's closed code), when it said so. */
+  readonly feeNotCollected?: string | null;
   /**
    * BUILD-FLOFI-CHAT-E2E-FIX-002: a workflow of several independent owner-wallet actions. `workflow` (and so the Review, binding and execution
    * record) is then the CURRENT step alone; this lists every canonical action with its state, how a funded step is funded, and why a step
@@ -324,7 +327,9 @@ export type ConversationReview = {
   readonly totals: { readonly additional: readonly string[]; readonly ceilings: readonly string[];
     readonly excludes: readonly { readonly text: string; readonly parameters: readonly (string | number)[] }[] };
   /** FloFi's fee as this route actually accounts it: the recorded obligation line, or that nothing is charged or recorded. Never a guess. */
-  readonly flofiFee: { readonly value: string; readonly note: string; readonly recorded: boolean; readonly charged?: boolean };
+  readonly flofiFee: { readonly value: string; readonly note: string; readonly recorded: boolean; readonly charged?: boolean;
+    /** Why it is not charged, in words (EN; translated where shown), when the Review's execution could not carry it. */
+    readonly reason?: string };
 };
 /** Exact per-asset sums of decimal amounts written "<number> <symbol>"; a value that is not one is left out (and reported by the caller). */
 export function sumByAsset(values: readonly string[]): { readonly sums: readonly string[]; readonly unreadable: number } {
@@ -414,8 +419,14 @@ export function conversationReview(view: LifecycleView, now = Date.now()): Conve
   const fees = simulation.fees, { additional, ceilings, unknown, unclassified, flofiFee: obligation } = payableCosts(fees);
   // One FloFi fee line for the whole execution, from the same basis the server records as the authorized cap (never a second, per-step fee).
   const feeWorkflow = view.feeWorkflow ?? view.workflow, feeAmount = feeAmountText(semanticWorkflowFeeBasis(feeWorkflow as never), feeWorkflow);
-  const flofiFee = feeAmount ? { value: feeAmount, note: '', recorded: true, charged: view.feeCollection === true }
-    : obligation.recorded ? { ...obligation, note: '', charged: view.feeCollection === true } : { ...obligation, note: '' };
+  // Charged only while this Review stands (an expired or invalidated Review signs nothing; a fresh one decides again).
+  const standing = current.status !== 'expired' && current.status !== 'invalidated';
+  const reason = view.feeCollection === true ? null : platformFeeNotChargedReason(view.feeNotCollected);
+  const charged = view.feeCollection === true && standing;
+  const flofiFee = feeAmount ? { value: feeAmount, note: '', recorded: true, charged, ...reason ? { reason } : {} }
+    : obligation.recorded ? { ...obligation, note: '', charged, ...reason ? { reason } : {} }
+    // The transaction carries the fee but its amount cannot be shown from the client's basis: never "Not charged" (the wallet shows the amount).
+    : charged ? { value: 'Included in this transaction', note: '', recorded: true, charged: true } : { ...obligation, note: '' };
   const later = sequence ? sequence.steps.filter(step => step.state === 'NEXT').map(step => step.number) : [];
   const excludes = [...unknown.map(text => ({ text, parameters: [] })), ...unclassified ? [{ text: 'Cost lines FloFi cannot classify', parameters: [] }] : [],
     ...later.length ? [{ text: later.length === 1 ? 'Step {0} (simulated after the steps before it)' : 'Steps {0} (simulated after the steps before them)', parameters: [later.join(', ')] }] : []];

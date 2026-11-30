@@ -218,6 +218,39 @@ test('the language preference is the product’s own: Portuguese everywhere, the
   await expect(page.getByRole('button', { name: 'Preferências' })).toBeFocused();
 });
 
+// BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001 (WS02 §10): the whole option row chooses the language, not only its bullet.
+test('a language option is chosen by its text or anywhere in its row, with a pointer over the whole row', async ({ page }) => {
+  await page.goto('/');
+  const open = (name: 'Preferences' | 'Preferências') => page.getByRole('navigation', { name: name === 'Preferences' ? 'Main navigation' : 'Navegação principal' })
+    .getByRole('button', { name }).click();
+  await open('Preferences');
+  const portuguese = page.locator('label').filter({ has: page.getByRole('radio', { name: 'Português' }) });
+  for (const row of [portuguese, page.locator('label').filter({ has: page.getByRole('radio', { name: 'English' }) })]) {
+    expect(await row.evaluate(element => getComputedStyle(element).cursor)).toBe('pointer');
+    expect(await row.locator('input').evaluate(element => getComputedStyle(element).cursor)).toBe('pointer');
+  }
+  // The label's own text.
+  await portuguese.getByText('Português', { exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: HERO_PT, exact: true })).toBeVisible();
+  await expect(page.getByRole('radio', { name: 'Português' })).toBeChecked();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+  // The row's empty space far right of its text (the menu stays open on the chosen radio, as with the keyboard).
+  const english = page.locator('label').filter({ has: page.getByRole('radio', { name: 'English' }) });
+  const box = (await english.boundingBox())!;
+  await page.mouse.click(box.x + box.width - 6, box.y + box.height / 2);
+  await expect(page.getByRole('heading', { level: 1, name: HERO_EN, exact: true })).toBeVisible();
+  await expect(page.getByRole('radio', { name: 'English' })).toBeChecked();
+  await expect(page.getByRole('radio', { name: 'English' })).toBeFocused();
+  // The choice is the product's persistent preference.
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1, name: HERO_EN, exact: true })).toBeVisible();
+  await open('Preferences');
+  await page.locator('label').filter({ has: page.getByRole('radio', { name: 'Português' }) }).click({ position: { x: 4, y: 4 } });
+  await expect(page.getByRole('heading', { level: 1, name: HERO_PT, exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1, name: HERO_PT, exact: true })).toBeVisible();
+});
+
 test('a new visitor gets English on the site, sign-in and /app; saved Portuguese is kept; nothing is saved for them', async ({ page, context, baseURL }) => {
   const h1 = (name: string) => page.getByRole('heading', { level: 1, name, exact: true });
   await page.goto('/');

@@ -45,7 +45,10 @@ export function SitePreferences({ language, labels }: { language: SiteLanguage; 
     </button>
     {open && <div id={menuId} className={styles.prefsMenu} role="group" aria-label={labels.preferences}>
       <fieldset><legend>{labels.language}</legend>
-        {([['PT', labels.portuguese, 'pt-BR'], ['EN', labels.english, 'en']] as const).map(([value, label, lang]) => <label key={value} className={styles.prefsOption} lang={lang}>
+        {/* The whole row is the radio's label. A press on its text or padding would otherwise move focus out of the menu (the label is not focusable)
+            and close it before the click arrives, so only the bullet worked: the press keeps focus where it is, and the label's click checks the radio. */}
+        {([['PT', labels.portuguese, 'pt-BR'], ['EN', labels.english, 'en']] as const).map(([value, label, lang]) => <label key={value} className={styles.prefsOption} lang={lang}
+          onMouseDown={event => { if (!(event.target instanceof HTMLInputElement)) event.preventDefault(); }}>
           <input type="radio" name={`${menuId}-language`} value={value} checked={chosen === value} onChange={() => choose(value)}
             onClick={() => { if (chosen === value) choose(value); }}/>{label}
         </label>)}

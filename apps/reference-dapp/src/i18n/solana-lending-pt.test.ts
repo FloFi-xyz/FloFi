@@ -30,9 +30,11 @@ const LABELS = [
   'Network fee paid', 'Transaction', 'Explorer', 'View transaction', 'Download Evidence Bundle', 'Download execution record', 'Observe existing transaction',
   'Wallet connected', 'Connect Solana wallet', 'Show technical details',
   // The card's amount labels and its facts.
-  'You send', 'You send at most', 'You receive everything (expected)', 'Lending protocol', 'Lending market', 'Earn (not collateral)', 'Refresh',
-  'Protocol incentives are not included in these figures.',
-  'This market read is more than 2 minutes old: rates and liquidity may have changed. Simulate reads the market again on chain.',
+  'You send', 'You send at most', 'You receive everything (expected)', 'Lending protocol', 'Lending market', 'Earn (not collateral)', 'Refresh values',
+  'Protocol incentives are not included in these figures.', 'Outdated values', 'Supply APR', 'Borrow APR', 'Est. APY', 'Rewards APR', 'Utilization',
+  'Remaining deposit cap', 'Available liquidity', 'Remaining borrow cap', 'No (Earn deposit)', 'Isolated vault', 'Base rate read on chain, variable.',
+  'Base rate read on chain, variable. Protocol incentives are not included.', 'Derived from the APR: not a protocol figure, not a promise.',
+  'Shown separately: not included in the rate above.', 'A Jupiter Lend Earn deposit cannot back a loan.',
 ] as const;
 
 describe('Portuguese for the Solana lending strings the catalog scan cannot see', () => {

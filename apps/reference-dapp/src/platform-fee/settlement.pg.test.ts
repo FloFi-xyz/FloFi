@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (completion): actual platform fee collection against PostgreSQL at the certified schema 38, with the
- * transfer flows replaced by an in-memory double of their contract (simulate, review, invalidate and the durable record). Synthetic rows only;
- * nothing is signed or submitted: the double reports the outcomes a real transfer flow would record.
+ * Platform fee accounting and collection against PostgreSQL at the certified schema (39). Synthetic rows only; nothing is signed or submitted.
  *   §3.2 a direct single flow is accounted once (root runs only: never a workflow step's run, a recovery, or a settlement transfer);
  *   §3.3 a bridge inside a workflow is charged once, by its workflow;
  *   §3.5 the authorized basis is recorded once at Review/creation and caps the collection;
- *   §3.6 one attempt at a time under concurrent requests, collection only from a reconciled transfer to the treasury, unknown outcomes stay
- *        pending, an unsigned attempt expires only after its transfer was invalidated, failures are retryable without paying twice, a divergent
- *        transfer stops automatic retries; Admin collected revenue comes from transactions, not from accrued lines.
+ * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001 (v3): only an execution whose own transaction carried the fee leg is owed (DUE); it becomes COLLECTED only
+ * from its own reconciled proof (exactly the authorized and final fee), once under concurrent passes; anything else is attention or stays DUE. An
+ * execution without the leg was never charged (UNSUPPORTED, its estimate kept). An attempt of the retired separate payment is still reconciled
+ * from its transfers' records (the transfer flows' double reports what a real flow would record).
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -20,7 +19,9 @@ import { platformFeeActivation } from './activation.ts';
 import { feeAuthorizationsActive, loadFeeAuthorization, recordFeeAuthorization } from './authorization.ts';
 import { accruePlatformFees, loadFeeTotals } from './ledger.ts';
 import { workflowFeeBasis } from './principal';
-import { reconcileSettlements, SETTLEMENT_UNSIGNED_TTL_MS, startSettlement, type SettlementDeps } from './settlement.ts';
+import { reconcileSettlements, type ReconcileDeps } from './settlement.ts';
+import { resetIntegratedSettlementCursors, settleIntegratedFees } from './integrated-settlement.ts';
+import { PLATFORM_FEE_POLICY_ID } from './policy.ts';
 import { singleFlowFeeBasis } from './single-flow.ts';
 
 const NOW = new Date('2026-12-10T12:00:00.000Z'), DAY = 86_400_000, ago = (days: number) => new Date(NOW.getTime() - days * DAY);
@@ -60,12 +61,23 @@ async function singleRun(record: unknown, seed: { flow?: string; status?: string
   return runId;
 }
 const reviewed = (strategy: unknown) => ({ review: { workflow: compose(strategy).steps[0]!.workflow, account: OWNER }, verdict: 'RECONCILED' });
+const LEG = { policyId: PLATFORM_FEE_POLICY_ID, treasury: TREASURY_EVM.toLowerCase(), amount: '800000' };
+/**
+ * A record whose reviewed transaction carried the fee leg; `proven`: its reconciliation proved it — the Solana record shape (`review.platformFee`,
+ * `observations[-1].platformFee`). The EVM swap shape (`quote.platformFee`, `outcome.platformFee`) is read from a real durable record in
+ * `server/evm-swap-platform-fee.test.ts`.
+ */
+const withLeg = (strategy: unknown, proof: { amount?: string; proven?: boolean } = {}) => {
+  const base = reviewed(strategy), leg = { ...LEG, ...proof.amount ? { amount: proof.amount } : {} };
+  return { ...base, review: { ...base.review, platformFee: leg }, observations: [],
+    ...proof.proven === false ? {} : { observations: [{ verdict: 'RECONCILED', platformFee: { ...leg, signature: '5'.repeat(88), slot: 1, verified: true } }] } };
+};
 
 /** An in-memory double of the transfer flows' contract: what `simulate`, `review` and `invalidate` record, and the durable record `load` returns. */
 function transferFlows() {
   const records = new Map<string, Record<string, unknown>>(), calls: string[] = [];
   let n = 0;
-  const call: SettlementDeps['call'] = async (flow, method, args) => {
+  const call: ReconcileDeps['invalidate'] = async (flow, method, args) => {
     calls.push(`${flow}.${method}`);
     if (method === 'simulate') {
       const workflow = args[0] as { nodes: { inputs: { name: string; value: unknown }[] }[] }, id = `ett-${(++n).toString(16).padStart(32, 'f')}`;
@@ -112,26 +124,30 @@ const ledger = async (runId: string) => (await db.query<{ state: string; version
 const authorize = async (runId: string, record: { review: { workflow: unknown } }) =>
   recordFeeAuthorization(db, 'default', { runId }, singleFlowFeeBasis(record, { final: false }), semanticWorkflowHash(record.review.workflow as never));
 const activation = platformFeeActivation(ENV);
-const owner = { namespace: 'eip155' as const, account: OWNER };
 
 describe('single-flow accounting and parent/child deduplication (§3.2/§3.3)', () => {
   it('accounts a root single flow once; never a workflow step run, a recovery or a settlement transfer', async () => {
     expect(await feeAuthorizationsActive(db)).toBe(true);
-    const direct = await singleRun(reviewed(SWAP));
+    const direct = await singleRun(withLeg(SWAP));
+    // The same swap reviewed WITHOUT the leg (collection was off at its Review, or its leg could not be composed): never charged.
+    const uncharged = await singleRun(reviewed({ ...SWAP, amount: '200' }));
     // A universal bridge run that a workflow run's step owns: its parent's row covers it.
     const child = await singleRun(reviewed(BRIDGE), { flow: 'crosschain-universal' });
     const wfr = await workflowWithStep(child);
-    const root = await singleRun({ review: reviewed(SWAP).review, verdict: 'PENDING' }, { status: 'REJECTED' });
-    const recovery = await singleRun(reviewed(SWAP), { recoveryOf: root });
+    const root = await singleRun({ review: withLeg(SWAP).review, verdict: 'PENDING' }, { status: 'REJECTED' });
+    const recovery = await singleRun(withLeg(SWAP), { recoveryOf: root });
     const fee = await singleRun(reviewed(SWAP), { workflowId: 'flofi-fee-settlement.ett-x.1.0' });
     const open = await singleRun(reviewed(SWAP), { status: 'SIMULATED' });
     const reports = await Promise.all([1, 2].map(() => accruePlatformFees(db, 'default', activation, { apply: true, limit: 200 })));
     expect(reports.every(r => r.code === null)).toBe(true);
     expect(await ledger(direct)).toMatchObject({ state: 'DUE', lines: [{ fee: '800000' }] });
+    expect(await ledger(uncharged)).toMatchObject({ state: 'UNSUPPORTED', lines: [{ fee: '1600000' }] });
     // The recovery's reconciled outcome settles its root's row; the recovery itself has none.
     expect(await ledger(root)).toMatchObject({ state: 'DUE', lines: [{ fee: '800000' }] });
     for (const id of [child, recovery, fee, open]) expect(await ledger(id)).toBeUndefined();
-    expect((await db.query('SELECT state FROM platform_fee_ledger WHERE workflow_run_id = $1', [wfr])).rows).toEqual([{ state: 'DUE' }]);
+    // A workflow run executed step by step carried no leg: never charged (its estimate is kept), still exactly one row with its bridge.
+    expect((await db.query('SELECT state, reason FROM platform_fee_ledger WHERE workflow_run_id = $1', [wfr])).rows)
+      .toEqual([{ state: 'UNSUPPORTED', reason: 'PLATFORM_FEE_NOT_COLLECTED' }]);
     expect(Number((await db.query(`SELECT count(*)::int AS n FROM platform_fee_ledger WHERE run_id = $1 OR workflow_run_id = $2`, [child, wfr])).rows[0]!.n)).toBe(1);
   });
 });
@@ -170,106 +186,157 @@ describe('fee authorization (§3.5)', () => {
   });
 });
 
-describe('fee collection (§3.1/§3.6/§3.7)', () => {
-  async function due(strategy: unknown = SWAP) {
-    const record = reviewed(strategy), runId = await singleRun(record);
+describe('integrated collection (v3): recorded only from the execution\'s own reconciled proof', () => {
+  async function due(record: ReturnType<typeof withLeg>) {
+    const runId = await singleRun(record);
     await authorize(runId, record);
     await accruePlatformFees(db, 'default', activation, { apply: true, limit: 200 });
     expect((await ledger(runId))?.state).toBe('DUE');
     return runId;
   }
-
-  it('refuses while collection is not active or without a recorded authorization: never charged', async () => {
-    const flows = transferFlows(), runId = await due();
-    expect(await startSettlement(db, { env: { ...ENV, FLOFI_PLATFORM_FEE_COLLECTION: 'off' }, ...flows }, 'default', { runId }, owner))
-      .toEqual({ ok: false, code: 'PLATFORM_FEE_COLLECTION_DISABLED' });
-    const unauthorized = await singleRun(reviewed(SWAP));
-    await accruePlatformFees(db, 'default', activation, { apply: true, limit: 200 });
-    expect(await startSettlement(db, { env: ENV, ...flows }, 'default', { runId: unauthorized }, owner)).toEqual({ ok: false, code: 'PLATFORM_FEE_AUTHORIZATION_MISSING' });
-    expect(flows.calls).toEqual([]);
-  });
-
-  it('one attempt under concurrent requests; collected only from the reconciled transfer to the treasury', async () => {
-    const flows = transferFlows(), runId = await due();
-    const results = await Promise.all([1, 2, 3].map(() => startSettlement(db, { env: ENV, ...flows }, 'default', { runId }, owner)));
-    expect(results.every(r => r.ok && r.state === 'COLLECTION_PENDING')).toBe(true);
-    const row = await ledger(runId), transfers = row!.collection!.transfers as { runId: string; amount: string; recipient: string }[];
-    expect(row!.state).toBe('COLLECTION_PENDING');
-    expect(transfers).toHaveLength(1);
-    expect(transfers[0]).toMatchObject({ amount: '800000', recipient: TREASURY_EVM.toLowerCase() });
-    // Losers' transfers were invalidated: only the recorded one can ever be signed.
-    const live = [...flows.records.values()].filter(r => r.authorization !== null);
-    expect(live.map(r => r.id)).toEqual([transfers[0]!.runId]);
-    // Signed, not yet reconciled; then an unknown outcome: the attempt stays pending, even past the unsigned timeout.
-    flows.settle(transfers[0]!.runId, 'SIGNED');
-    const later = { env: ENV, load: flows.load, invalidate: flows.call, now: () => new Date(Date.now() + SETTLEMENT_UNSIGNED_TTL_MS * 4) };
-    expect(await reconcileSettlements(db, later, 'default')).toMatchObject({ pending: 1, collected: 0 });
-    flows.settle(transfers[0]!.runId, 'UNKNOWN');
-    expect(await reconcileSettlements(db, later, 'default')).toMatchObject({ pending: 1, collected: 0 });
-    expect(await startSettlement(db, { env: ENV, ...flows }, 'default', { runId }, owner)).toMatchObject({ ok: true, state: 'COLLECTION_PENDING' });
-    const hash = flows.settle(transfers[0]!.runId, 'RECONCILED');
-    expect(await reconcileSettlements(db, later, 'default')).toMatchObject({ collected: 1 });
-    expect(await ledger(runId)).toMatchObject({ state: 'COLLECTED', collection: { transactions: [{ amount: '800000', hash, runId: transfers[0]!.runId }] } });
-    // Repeated passes and requests change nothing and never open another transfer.
-    expect(await reconcileSettlements(db, later, 'default')).toMatchObject({ collected: 0 });
-    expect(await startSettlement(db, { env: ENV, ...flows }, 'default', { runId }, owner)).toEqual({ ok: true, state: 'COLLECTED', transfers: [] });
-    // Each concurrent request that found the row still DUE composed a transfer (the others returned the open attempt); none of the extra ones can be signed.
-    expect(flows.calls.filter(c => c.endsWith('.simulate')).length).toBeLessThanOrEqual(3);
-  });
-
-  it('a rejected or abandoned attempt fails without charging and can be retried once its transfer can no longer be signed', async () => {
-    const flows = transferFlows(), runId = await due();
-    const first = await startSettlement(db, { env: ENV, ...flows }, 'default', { runId }, owner);
-    if (!first.ok) throw new Error(first.code);
-    flows.settle(first.transfers[0]!.runId, 'REJECTED');
-    const deps = { env: ENV, load: flows.load, invalidate: flows.call };
-    expect(await reconcileSettlements(db, deps, 'default')).toMatchObject({ failed: 1 });
-    expect(await ledger(runId)).toMatchObject({ state: 'COLLECTION_FAILED', collection: { code: 'PLATFORM_FEE_SETTLEMENT_REJECTED', transactions: [] } });
-    // Retry: a new attempt; the owner closes the browser without signing; after the timeout it is invalidated first, then failed.
-    const second = await startSettlement(db, { env: ENV, ...flows }, 'default', { runId }, owner);
-    if (!second.ok) throw new Error(second.code);
-    expect((await ledger(runId))!.collection).toMatchObject({ attempt: 2 });
-    expect(await reconcileSettlements(db, deps, 'default')).toMatchObject({ pending: 1 });
-    expect(await reconcileSettlements(db, { ...deps, now: () => new Date(Date.now() + SETTLEMENT_UNSIGNED_TTL_MS + 60_000) }, 'default')).toMatchObject({ failed: 1 });
-    expect(flows.records.get(second.transfers[0]!.runId)).toMatchObject({ authorization: null, attempt: null });
-    expect(await ledger(runId)).toMatchObject({ state: 'COLLECTION_FAILED', collection: { code: 'PLATFORM_FEE_SETTLEMENT_UNSIGNED_EXPIRED' } });
-    const third = await startSettlement(db, { env: ENV, ...flows }, 'default', { runId }, owner);
-    if (!third.ok) throw new Error(third.code);
-    flows.settle(third.transfers[0]!.runId, 'RECONCILED');
-    expect(await reconcileSettlements(db, deps, 'default')).toMatchObject({ collected: 1 });
-    expect(((await ledger(runId))!.collection!.transactions as unknown[])).toHaveLength(1);
-  });
-
-  it('a divergent transfer stops automatic retries; Admin collected revenue sums transactions only', async () => {
-    const flows = transferFlows(), runId = await due();
-    const started = await startSettlement(db, { env: ENV, ...flows }, 'default', { runId }, owner);
-    if (!started.ok) throw new Error(started.code);
-    flows.settle(started.transfers[0]!.runId, 'DIVERGENT');
-    await reconcileSettlements(db, { env: ENV, load: flows.load, invalidate: flows.call }, 'default');
-    expect(await ledger(runId)).toMatchObject({ state: 'COLLECTION_FAILED', collection: { attention: true, code: 'PLATFORM_FEE_SETTLEMENT_DIVERGENT' } });
-    expect(await startSettlement(db, { env: ENV, ...flows }, 'default', { runId }, owner)).toEqual({ ok: false, code: 'PLATFORM_FEE_SETTLEMENT_ATTENTION' });
+  it('a proven leg becomes COLLECTED exactly once under concurrent passes; Admin collected revenue sums the proven amounts', async () => {
+    const runId = await due(withLeg({ ...SWAP, amount: '100.5' }, { amount: '804000' }));
+    const reports = await Promise.all([1, 2, 3].map(() => settleIntegratedFees(db, 'default')));
+    // Exactly once. The two proven legs the accounting test above left DUE were never authorized (no 0038 row): they move only to attention,
+    // with what verifiably moved — never COLLECTED without the authorized cap.
+    expect(reports.reduce((n, r) => n + r.collected, 0)).toBe(1);
+    expect(reports.reduce((n, r) => n + r.attention, 0)).toBe(2);
+    expect(await ledger(runId)).toMatchObject({ state: 'COLLECTED', collection: { transfers: [], transactions: [{ ...USDC, amount: '804000', hash: '5'.repeat(88), runId }] } });
+    // A collected row never moves again.
+    expect((await settleIntegratedFees(db, 'default')).collected).toBe(0);
+    await expect(db.query(`UPDATE platform_fee_ledger SET state = 'DUE', version = version + 1 WHERE run_id = $1`, [runId])).rejects.toThrow();
     const totals = await loadFeeTotals(db, 'default', { from: ago(30), to: new Date(NOW.getTime() + DAY) }, 'MAINNET');
-    const collected = totals.collectedByAsset.find(a => a.chainId === USDC.chainId && a.address === USDC.address);
-    // Two executions were collected above (0.80 USDC each); the accrued DUE estimate of the others is never in this figure.
-    expect(collected?.fee).toBe('1600000');
-    expect(totals.byState.COLLECTED).toBe(2);
+    // Collected revenue is what the COLLECTED rows' proofs moved (0.804 USDC), never an accrued estimate; what moved in the two unauthorized rows
+    // is reported apart, under its own cause.
+    expect(totals.collectedByAsset.find(c => c.address === USDC.address)?.fee).toBe('804000');
+    expect(totals.attentionByAsset.find(c => c.address === USDC.address)?.fee).toBe('1600000');
+    expect(totals.attentionByCode).toMatchObject({ PLATFORM_FEE_COLLECTED_WITHOUT_AUTHORIZATION: 2 });
   });
-
-  it('a workflow step run not linked yet is never charged as a single flow; nothing authorized before activation is collected', async () => {
-    const flows = transferFlows(), record = reviewed(SWAP), runId = await due(SWAP);
-    const hash = semanticWorkflowHash(record.review.workflow as never);
-    // A step whose own run is this one, matched as the workflow observes it (same flow and reviewed workflow hash), linked to another id so far.
-    await workflowWithStep(`ett-${tag()}`, { flow: 'ethereum-swap', hash });
-    expect(await startSettlement(db, { env: ENV, ...flows }, 'default', { runId }, owner)).toEqual({ ok: false, code: 'PLATFORM_FEE_COVERED_BY_WORKFLOW' });
-    const later = { ...ENV, FLOFI_PLATFORM_FEE_ACCOUNTING_FROM: new Date(Date.now() + 60_000).toISOString() };
-    expect(await startSettlement(db, { env: later, ...flows }, 'default', { runId }, owner)).toEqual({ ok: false, code: 'PLATFORM_FEE_ACCOUNTING_NOT_STARTED' });
+  it('a leg not proven yet stays DUE; a proven amount other than the authorized fee is attention with what actually moved, never COLLECTED', async () => {
+    const pending = await due(withLeg({ ...SWAP, amount: '100.6' }, { amount: '804800', proven: false }));
+    expect((await settleIntegratedFees(db, 'default')).pending).toBeGreaterThan(0);
+    expect((await ledger(pending))?.state).toBe('DUE');
+    // The record's leg says 0.7 USDC but the authorized and final fee of 100.7 USDC is 0.8056: the moved amount is recorded, the row needs attention.
+    const odd = await due(withLeg({ ...SWAP, amount: '100.7' }, { amount: '700000' }));
+    await settleIntegratedFees(db, 'default');
+    expect(await ledger(odd)).toMatchObject({ state: 'COLLECTION_FAILED', collection: { attention: true, code: 'PLATFORM_FEE_COLLECTED_AMOUNT_MISMATCH',
+      transactions: [{ amount: '700000' }] } });
   });
-
-  it('refuses another wallet, a test network row and a request for an execution without a ledger row', async () => {
-    // Another reviewed workflow than the step's above (an identical workflow of the same owner created after that step would be covered by it).
-    const flows = transferFlows(), runId = await due({ ...SWAP, amount: '101' });
-    expect(await startSettlement(db, { env: ENV, ...flows }, 'default', { runId }, { namespace: 'solana', account: TREASURY_SOLANA }))
-      .toEqual({ ok: false, code: 'PLATFORM_FEE_SETTLEMENT_OTHER_WALLET' });
-    expect(await startSettlement(db, { env: ENV, ...flows }, 'default', { runId: 'ett-' + 'e'.repeat(32) }, owner)).toEqual({ ok: false, code: 'PLATFORM_FEE_NOT_DUE' });
+  it('an execution without an authorization is never collected; nothing authorized before activation is owed', async () => {
+    const record = withLeg({ ...SWAP, amount: '100.8' }), runId = await singleRun(record);
+    await accruePlatformFees(db, 'default', activation, { apply: true, limit: 200 });
+    await settleIntegratedFees(db, 'default');
+    // No 0038 row: the proof alone never makes revenue.
+    expect((await ledger(runId))?.state).not.toBe('COLLECTED');
+  });
+  /** One user-funded run of [swap USDC, transfer 5 USDC] whose single batch carried the fee leg and whose reconciliation proved it. */
+  async function batchRun(state: 'COMPLETED' | 'FAILED', swapAmount: string, fee: string,
+    variant: { readonly groupReconciled?: boolean; readonly staleHash?: boolean } = {}): Promise<string> {
+    const strategy = { version: 2, steps: [{ ...SWAP, amount: swapAmount }, { action: 'transfer', network: 'ethereum', asset: 'USDC', amount: '5', recipient: '0x' + '2'.repeat(40) }] };
+    const w = compose(strategy), handoff = 'apr_' + b32(), id = 'wfr_' + b32(), hash = '0x' + randomBytes(32).toString('hex');
+    await db.query(`INSERT INTO mcp_handoffs (tenant_id, handoff_id, requester_kind, requester_id, requester_context, client_id, client_name, secret_digest, strategy,
+        workflow_hash, engine_version, network_environment, funds_class, plan, status, claimed_namespace, claimed_address, claimed_at, claim_expires_at, applied_at,
+        run_ids, expires_at, created_at)
+      VALUES ('default', $1, 'EDITOR_SESSION', 'editor-x', '{}', 'flofi-editor', 'x', $2, '{}', $3, 'fixture', 'MAINNET', 'REAL_FUNDS', '{"kind":"SEQUENTIAL","flow":null}',
+        'APPLIED', 'eip155', $4, $5, $5, $5, '{}', $6, $5)`, [handoff, randomBytes(32), w.workflowHash, OWNER, ago(1), new Date(NOW.getTime() + DAY)]);
+    await db.query(`INSERT INTO workflow_runs (tenant_id, run_id, handoff_id, requester_kind, requester_ref, owner_namespace, owner_account, wallets, strategy,
+        workflow_hash, engine_version, step_count, mode, state, completed_at, expires_at, created_at, updated_at)
+      VALUES ('default', $1, $2, 'EDITOR_SESSION', 'editor-x', 'eip155', $3, jsonb_build_object('eip155', $3::text), $4, $5, 'fixture', 2, 'USER_FUNDED', $8,
+        CASE WHEN $8 = 'COMPLETED' THEN $6::timestamptz END, $7, $6, $6)`, [id, handoff, OWNER, JSON.stringify(strategy),
+        // A deploy changed the canonical bytes since the run started: its stored hash no longer composes from its strategy.
+        variant.staleHash ? '0x' + randomBytes(32).toString('hex') : w.workflowHash, ago(1), new Date(NOW.getTime() + DAY), state]);
+    const proof = { policyId: PLATFORM_FEE_POLICY_ID, treasury: TREASURY_EVM.toLowerCase(), legs: [{ token: USDC.address, amount: fee }], transaction: hash, verified: true };
+    // The pass records the proof on each reconciled step self-describing (its chain and each leg's decimals).
+    const stepProof = { ...proof, chain: USDC.chainId, legs: [{ token: USDC.address, amount: fee, decimals: 6 }] };
+    for (const index of [0, 1]) await db.query(`INSERT INTO workflow_run_steps (tenant_id, run_id, step_index, state, flow, strategy, workflow_hash, outcome)
+      VALUES ('default', $1, $2, 'RECONCILED', null, '{}', $3, $4)`, [id, index, w.workflowHash, { kind: 'USER_FUNDED_GROUP', executionId: `${id}:g0`, flow: null,
+      status: 'RECONCILED', transactions: [{ chain: USDC.chainId, hash }], evidence: { environment: 'PUBLIC_MAINNET', outcome: 'RECONCILED', bundleHash: null }, spent: [],
+      received: [], observedAt: ago(1).toISOString(),
+      // The group's verified fee proof, as the pass records it on each reconciled step (what accrual reads).
+      platformFee: stepProof }]);
+    const legs = [{ token: USDC.address, decimals: 6, amount: fee, deductFrom: 0 }];
+    await db.query(`INSERT INTO workflow_run_groups (tenant_id, run_id, group_index, namespace, chain, fee_payer, step_from, step_to, strategy, signing, state)
+      VALUES ('default', $1, 0, 'eip155', 'eip155:1', $2, 0, 1, 'EVM_WALLET_BATCH', 'WHEN_DUE', 'PLANNED')`, [id, OWNER]);
+    const step = (to: string, patch: string, value: unknown) => db.query(`UPDATE workflow_run_groups SET state = $2, ${patch} = $3::jsonb, version = version + 1
+      WHERE tenant_id = 'default' AND run_id = $1 AND group_index = 0`, [id, to, JSON.stringify(value)]);
+    await step('PREPARED', 'prepared', { kind: 'EVM_WALLET_BATCH', platformFee: { policyId: PLATFORM_FEE_POLICY_ID, treasury: TREASURY_EVM.toLowerCase(), legs } });
+    await step('SUBMITTED', 'submission', { hashes: [hash] });
+    // The group may never reach RECONCILED (a step that no longer composes sends the run to ATTENTION first): only its steps hold the proof.
+    if (variant.groupReconciled !== false) await step('RECONCILED', 'outcome', { status: 'RECONCILED', transactions: [hash], platformFee: proof });
+    expect(await recordFeeAuthorization(db, 'default', { workflowRunId: id }, workflowFeeBasis(w), w.workflowHash)).toBe('RECORDED');
+    return id;
+  }
+  const runRow = async (id: string) => (await db.query<{ state: string; reason: string | null; lines: { fee: string }[]; collection: Record<string, unknown> | null }>(
+    'SELECT state, reason, lines, collection FROM platform_fee_ledger WHERE workflow_run_id = $1', [id])).rows[0];
+  it('a whole-workflow batch that carried the leg is collected from its group\'s reconciled proof', async () => {
+    // 105 USDC of principal → 0.84 USDC, one leg; the group went PLANNED → PREPARED → SUBMITTED → RECONCILED with its proof.
+    const id = await batchRun('COMPLETED', '100', '840000');
+    await accruePlatformFees(db, 'default', activation, { apply: true, limit: 200 });
+    expect((await runRow(id))?.state).toBe('DUE');
+    await settleIntegratedFees(db, 'default');
+    expect(await runRow(id)).toMatchObject({ state: 'COLLECTED', collection: { transactions: [{ ...USDC, amount: '840000', runId: id }] } });
+  });
+  it('item 3: a fee proven in a workflow that did not complete is durable attention with what moved; never COLLECTED, charged again or refunded', async () => {
+    // The batch landed with its fee (proven), then the run FAILED: never silently WAIVED.
+    const id = await batchRun('FAILED', '101', '848000');
+    await accruePlatformFees(db, 'default', activation, { apply: true, limit: 200 });
+    expect(await runRow(id)).toMatchObject({ state: 'DUE', reason: 'PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW', lines: [{ fee: '848000' }] });
+    await settleIntegratedFees(db, 'default');
+    expect(await runRow(id)).toMatchObject({ state: 'COLLECTION_FAILED', collection: { attention: true, code: 'PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW',
+      transfers: [], transactions: [{ ...USDC, amount: '848000', runId: id }] } });
+    // Settled once: further passes never move it (no second charge, no automatic refund); Admin counts what verifiably moved, under attention.
+    await settleIntegratedFees(db, 'default');
+    expect((await runRow(id))?.state).toBe('COLLECTION_FAILED');
+    const totals = await loadFeeTotals(db, 'default', { from: ago(30), to: new Date(NOW.getTime() + DAY) }, 'MAINNET');
+    expect(BigInt(totals.attentionByAsset.find(c => c.address === USDC.address)?.fee ?? '0')).toBeGreaterThanOrEqual(848_000n);
+    expect(totals.attentionByCode.PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW).toBeGreaterThanOrEqual(1);
+  });
+  it('item 3: the proof only on the steps (the group never reconciled), under a stored hash that no longer composes, is still recorded as attention', async () => {
+    const id = await batchRun('FAILED', '104', '832000', { groupReconciled: false, staleHash: true });
+    await accruePlatformFees(db, 'default', activation, { apply: true, limit: 200 });
+    expect(await runRow(id)).toMatchObject({ state: 'DUE', reason: 'PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW', lines: [{ fee: '832000' }] });
+    const report = await settleIntegratedFees(db, 'default');
+    expect(report.failed).toBe(0);
+    expect(await runRow(id)).toMatchObject({ state: 'COLLECTION_FAILED', collection: { attention: true, code: 'PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW',
+      transactions: [{ ...USDC, amount: '832000', runId: id }] } });
+  });
+  it('item 2: rows that cannot settle yet never keep an eligible row from being examined (bounded passes, exactly once)', async () => {
+    resetIntegratedSettlementCursors();
+    // Five DUE rows whose proof is not there yet, all OLDER than the one eligible row below.
+    const stuck: string[] = [];
+    for (const n of [1, 2, 3, 4, 5]) stuck.push(await due(withLeg({ ...SWAP, amount: `102.${n}` }, { amount: String(816_000 + n * 80), proven: false })));
+    const eligible = await due(withLeg({ ...SWAP, amount: '103' }, { amount: '824000' }));
+    const open = Number((await db.query<{ n: string }>(`SELECT count(*)::text AS n FROM platform_fee_ledger WHERE tenant_id = 'default' AND state = 'DUE'
+      AND run_id IS NOT NULL`)).rows[0]!.n);
+    // A page of 2 per pass: before the fix the same oldest rows were read on every pass and the eligible row never was.
+    let passes = 0;
+    while ((await ledger(eligible))?.state === 'DUE' && passes < Math.ceil(open / 2) + 1) { await settleIntegratedFees(db, 'default', 2); passes++; }
+    expect((await ledger(eligible))?.state).toBe('COLLECTED');
+    expect(passes).toBeLessThanOrEqual(Math.ceil(open / 2) + 1);
+    // The rows that cannot settle yet are untouched (still DUE, nothing invented), and concurrent passes stay exactly-once.
+    for (const id of stuck) expect((await ledger(id))?.state).toBe('DUE');
+    const reports = await Promise.all([1, 2, 3].map(() => settleIntegratedFees(db, 'default', 2)));
+    expect(reports.reduce((n, r) => n + r.collected, 0)).toBe(0);
+  });
+  it('an attempt opened by the retired separate payment is still reconciled from its transfer\'s record (never resent)', async () => {
+    const flows = transferFlows(), runId = await due(withLeg({ ...SWAP, amount: '100.9' }, { amount: '807200', proven: false }));
+    // An attempt as the retired opener left it: one server-composed transfer, recorded on the row (COLLECTION_PENDING).
+    const opened = await flows.call('ethereum-mainnet-transfer', 'simulate', [{ nodes: [], workflowId: 'flofi-fee-settlement.x', recipient: TREASURY_EVM.toLowerCase() }, OWNER]);
+    const transferId = (opened as { ok: true; value: { id: string } }).value.id;
+    const record = flows.records.get(transferId)!;
+    const workflowHash = semanticWorkflowHash(compose({ version: 1, action: 'transfer', network: 'ethereum', asset: 'USDC', amount: '0.8072', recipient: TREASURY_EVM.toLowerCase() }).steps[0]!.workflow);
+    record.review = { ...(record.review as object), workflow: compose({ version: 1, action: 'transfer', network: 'ethereum', asset: 'USDC', amount: '0.8072',
+      recipient: TREASURY_EVM.toLowerCase() }).steps[0]!.workflow, recipient: TREASURY_EVM.toLowerCase() };
+    const row = (await ledger(runId))!;
+    await db.query(`UPDATE platform_fee_ledger SET state = 'COLLECTION_PENDING', collection = $3::jsonb, version = version + 1 WHERE run_id = $1 AND version = $2::bigint`,
+      [runId, row.version, JSON.stringify({ v: 1, attempt: 1, startedAt: new Date().toISOString(), transactions: [], code: null,
+        transfers: [{ ...USDC, amount: '807200', flow: 'ethereum-mainnet-transfer', recipient: TREASURY_EVM.toLowerCase(), runId: transferId, workflowHash }] })]);
+    const deps: ReconcileDeps = { env: ENV, load: flows.load, invalidate: flows.call };
+    expect(await reconcileSettlements(db, deps, 'default')).toMatchObject({ pending: 1 });
+    const hash = flows.settle(transferId, 'RECONCILED');
+    expect(await reconcileSettlements(db, deps, 'default')).toMatchObject({ collected: 1 });
+    expect(await ledger(runId)).toMatchObject({ state: 'COLLECTED', collection: { transactions: [{ amount: '807200', hash, runId: transferId }] } });
+    // Reconciliation never signs, submits or opens anything.
+    expect(flows.calls.filter(c => !c.endsWith('.simulate'))).toEqual([]);
   });
 });

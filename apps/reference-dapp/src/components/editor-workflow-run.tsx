@@ -17,6 +17,7 @@
  *
  * Nothing here signs or sends: the wallet does, after the owner confirms it there. Every artifact is verified on the server.
  */
+import { platformFeeDisclosure } from '../platform-fee/disclosure';
 import { TokenAmountText } from './token-amount-text';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { eip5792 } from '@defi-workflow-engine/reference-compiler';
@@ -732,7 +733,9 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
     // Authorize is bound to this Review: the reviewed wallet, workflow and plan of groups (the server refuses anything else).
     // Final review (P3): with the first group's fee mechanism as reviewed, so a changed one is refused before anything of it is stored.
     const binding = { owner: review.owner, workflowHash: review.workflowHash, groups: review.groups.map(g => ({ strategy: g.strategy, steps: g.steps })),
-      firstGroupGas: review.groups[0]?.gasPayment ? 'CIRCLE_USDC_PAYMASTER' : 'NATIVE_WALLET_GAS' };
+      firstGroupGas: review.groups[0]?.gasPayment ? 'CIRCLE_USDC_PAYMASTER' : 'NATIVE_WALLET_GAS',
+      // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the Review showed the FloFi fee as charged in the first group's batch (only then may it carry it).
+      ...review.groups[0]?.platformFee ? { firstGroupPlatformFee: 'CHARGED' as const } : {} };
     let result = await authorizeEditorWorkflow(reviewedWorkflow.current, profile, binding);
     if (!result.ok && result.code === PROOF_REQUIRED) {
       // One-time sign-in of this wallet in this browser (EIP-4361 message, or KAN-20 Sign-In With Solana; it authorizes no transaction), then the
@@ -1402,6 +1405,15 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
           <div><dt>{review.groups.length > 1 ? tr('Group {0} · {1}', String(g.index + 1), g.network) : g.network}</dt><dd>{tr(g.gasPayment ? CIRCLE_HOW : g.solanaBatch || live?.solanaBatch ? HOW.SOLANA_BATCH! : HOW[g.strategy] ?? g.strategy)}</dd></div>
           {g.calls && <div><dt>{tr('Calls')}</dt><dd>{tr(g.gasPayment ? '{0} calls in the operation ({1} token approvals)' : '{0} calls in the batch ({1} token approvals)', String(g.calls.length), String(g.approvals ?? 0))}</dd></div>}
           {fee && <div><dt>{tr('Network fee')}</dt><dd>{fee}</dd></div>}
+          {/* BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the FloFi fee this batch carries (one line), in the same batch the wallet confirms. */}
+          {(live ? live.platformFee : g.platformFee) && (() => {
+            // Before Authorize: the legs this Review prepared (charged in the batch you confirm); afterwards: the run's own group.
+            const legs = live ? live.platformFee!.legs : g.platformFee!.legs, collected = live?.platformFee?.collected === true;
+            const disclosure = platformFeeDisclosure({ status: 'FEEABLE', lines: legs.map(l => ({ chainId: g.chain,
+              address: l.token ?? '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', decimals: l.decimals, principal: '0', fee: l.amount })) }, language === 'PT' ? 'PT' : 'EN', true);
+            return disclosure ? <div data-platform-fee={collected ? 'collected' : 'charged'}><dt>{disclosure.label}</dt>
+              <dd>{disclosure.value}{collected ? ` · ${tr('Collected')}` : ''}</dd></div> : null;
+          })()}
           {g.fee?.sponsorship === 'OFFERED' && <div><dt>{tr('Sponsorship')}</dt><dd>{tr('Sponsored network fee: FloFi offers to pay it when your wallet supports it; otherwise your wallet pays the estimate above')}</dd></div>}
           {circle && <div><dt>Circle</dt><dd>{circle}</dd></div>}
           {live && <div><dt>{tr('Status')}</dt><dd>{groupWords(live)}</dd></div>}

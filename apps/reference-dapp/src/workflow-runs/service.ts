@@ -41,7 +41,7 @@ import { evmStepBuildable, MAX_BATCH_SLIPPAGE_BPS, type AssetAmountFact, type Ev
 import { plannedSteps, type PlannedStep } from '../user-funded/planned.ts';
 import { authorizeGroup, earlierSolanaBatchRequestOutcome, EVM_PREPARED_TTL_MS, hasEarlierSolanaBatchRequest, isKoraGroup, isSolanaBatchPrepared, koraGroupNativeCovers,
   prepareGroup, sameSolanaBatchAnswer, settleExpiredSolanaBatch, solanaBatchView, solanaPreparedTtlMs, supersede, walletBatchId, type OwnerAnswer, type Prepared,
-  type SolanaBatchGroupView } from '../user-funded/groups.ts';
+  type SolanaBatchGroupView, preparedPlatformFee } from '../user-funded/groups.ts';
 import { boundStrategy, consumption } from '../engine/workflow-bindings';
 import { circleFactsOf, circleUpgradeState, consentCircleUpgrade, finalizeCircleAuthorization, finalizeCirclePermit, nativeNowCovers, plannedStrategyOf } from '../user-funded/circle-gas.ts';
 import { CIRCLE_FEE_DECLINED, circleAnswered, circleAskPending, expireTokenGasPreparation as expireTokenGas, ownerStepsUnloaded, plannedCodeAfterCircle,
@@ -620,9 +620,9 @@ const publicPrepared = (prepared: Prepared): Prepared => Object.fromEntries(Obje
  * is never offered Circle).
  */
 export async function prepareUserFundedGroup(deps: WorkflowRunDeps, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number,
-  handout?: string, wallet?: 'INJECTED' | 'FLOFI_WALLET', reviewedGas?: ReviewedGas): Promise<PreparedGroupView> {
+  handout?: string, wallet?: 'INJECTED' | 'FLOFI_WALLET', reviewedGas?: ReviewedGas, reviewedPlatformFee = false): Promise<PreparedGroupView> {
   const asked = { circle: false };
-  try { return await prepareUserFundedGroupOnce(deps, run, wallets, groupIndex, handout, wallet, asked, reviewedGas); }
+  try { return await prepareUserFundedGroupOnce(deps, run, wallets, groupIndex, handout, wallet, asked, reviewedGas, reviewedPlatformFee); }
   catch (cause) {
     // Final review (P3): the owner's browser asked about a FloFi Wallet Circle candidate and the answer is final and not a Circle preparation
     // (CIRCLE_NOT_NEEDED, or a refusal asking again cannot change): its first step may now load into its own flow, exactly as before.
@@ -635,7 +635,8 @@ export async function prepareUserFundedGroup(deps: WorkflowRunDeps, run: RunReco
 const CIRCLE_ASK_AGAIN: ReadonlySet<string> = new Set(['USER_FUNDED_RPC_UNAVAILABLE', 'DELEGATION_RPC_UNAVAILABLE', 'WORKFLOW_RUN_CHANGED', 'EXECUTION_PAUSED',
   'EXECUTION_PAUSE_CONFIGURATION_INVALID']);
 async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number,
-  handout: string | undefined, wallet: 'INJECTED' | 'FLOFI_WALLET' | undefined, asked: { circle: boolean }, reviewedGas: ReviewedGas | undefined): Promise<PreparedGroupView> {
+  handout: string | undefined, wallet: 'INJECTED' | 'FLOFI_WALLET' | undefined, asked: { circle: boolean }, reviewedGas: ReviewedGas | undefined,
+  reviewedPlatformFee = false): Promise<PreparedGroupView> {
   assertRunWallets(run, wallets);
   if (run.mode !== 'USER_FUNDED' || !['RUNNING', 'ATTENTION'].includes(run.state)) refuse(`WORKFLOW_RUN_${run.mode !== 'USER_FUNDED' ? 'NOT_USER_FUNDED' : run.state}`);
   const userFunded = deps.userFunded ?? refuse('USER_FUNDED_NOT_ENABLED');
@@ -799,8 +800,12 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
   }
   // ADR-0010: the group's fee may be paid in the owner's USDC through Circle when native gas falls short — only for a group no wallet batch was
   // ever handed out for (that batch could still execute: the group keeps it), and only when due (never an operation signed upfront).
+  // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the group is charged only when the owner's Review showed the fee as charged in it (the Editor's Authorize
+  // binds it), and only under the authorization the run recorded at its creation (0038). Any other preparation (an approval page, a channel, a
+  // preparation again after expiry) carries no fee leg.
+  const feeAuthorization = reviewedPlatformFee ? await deps.store.feeAuthorization(run.runId).catch(() => null) : null;
   const r = await prepareGroup(userFunded, composition, req.value, { runId: run.runId, groupIndex, strategy: g.strategy, chain: g.chain, feePayer: g.feePayer,
-    stepFrom: g.stepFrom, stepTo: g.stepTo, tokenGas: due && !rewrite && superseded.length === 0, ...wallet ? { wallet } : {} },
+    stepFrom: g.stepFrom, stepTo: g.stepTo, tokenGas: due && !rewrite && superseded.length === 0, ...wallet ? { wallet } : {}, feeAuthorization },
     { guaranteed, delayed: g.awaitsDelivery !== null && !due });
   // An owner-step group is never blocked by a Circle refusal: its owner steps run exactly as before (CIRCLE_NOT_NEEDED: ETH pays).
   if (!r.ok) return blockable && !ownerCircle && PERMANENT_DUE_REFUSALS.has(r.code.split(':')[0]!) ? blockDueGroup(deps, run, g, r.code) : refuse(r.code);
@@ -827,6 +832,16 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
     ?? refuse('WORKFLOW_RUN_CHANGED');
   return { groupIndex, strategy: moved.strategy, chain: moved.chain, feePayer: moved.feePayer, validUntil: r.value.validUntil.toISOString(),
     prepared: publicPrepared(prepared), handout: token };
+}
+/** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a group's platform fee as its prepared artifact carries it and as its reconciliation proved it. */
+function groupFeeView(g: GroupRecord): Pick<RunGroupView, 'platformFee' | 'platformFeeNotCollected'> {
+  const prepared = g.prepared as { platformFee?: { legs?: unknown }; platformFeeNotCollected?: unknown } | null;
+  const legs = Array.isArray(prepared?.platformFee?.legs) ? (prepared!.platformFee!.legs as { token?: unknown; decimals?: unknown; amount?: unknown }[])
+    .filter(l => (typeof l.token === 'string' || l.token === null) && Number.isSafeInteger(l.decimals) && typeof l.amount === 'string' && /^[1-9][0-9]{0,77}$/.test(l.amount))
+    .map(l => ({ token: l.token as string | null, decimals: l.decimals as number, amount: l.amount as string })) : [];
+  const proof = (g.outcome as { platformFee?: { verified?: unknown } } | null)?.platformFee;
+  return { ...legs.length ? { platformFee: { legs, collected: g.state === 'RECONCILED' && proof?.verified === true } } : {},
+    ...typeof prepared?.platformFeeNotCollected === 'string' ? { platformFeeNotCollected: prepared.platformFeeNotCollected } : {} };
 }
 /** ADR-0010: the patch that gives a group back the strategy a Circle-paid preparation replaced (nothing for any other preparation). */
 const plannedStrategyPatch = (g: GroupRecord): { readonly strategy?: GroupRecord['strategy'] } => {
@@ -993,6 +1008,14 @@ export async function authorizeUserFundedGroup(deps: WorkflowRunDeps, run: RunRe
   if (g.strategy === 'EVM_USER_OPERATION') {
     const deliveryRefusal = preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId));
     if (deliveryRefusal) return refuse(deliveryRefusal);
+  }
+  // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a signature for a frozen platform fee leg is accepted only while FloFi would still collect exactly it
+  // (kill switch, policy, treasury). Otherwise the preparation expires (the next one decides afresh) and nothing signed is kept. A wallet batch's
+  // answer arrives after the wallet sent it: it is reconciled as always (the chain decides).
+  const frozenFee = preparedPlatformFee(g.prepared);
+  if (frozenFee && g.strategy !== 'EVM_WALLET_BATCH' && !await (deps.userFunded?.platformFeeStillCollectable?.(frozenFee) ?? false)) {
+    await deps.store.groupTransition(run.runId, groupIndex, ['PREPARED'], 'EXPIRED', { code: 'PLATFORM_FEE_CHANGED_PREPARE_AGAIN' }, 'GROUP_STATE', g.version);
+    return refuse('PLATFORM_FEE_CHANGED_PREPARE_AGAIN');
   }
   const verified = authorizeGroup(g.prepared as Prepared, answer, g.feePayer, deps.now());
   if (!verified.ok) return refuse(verified.code);
@@ -1223,6 +1246,13 @@ export type RunGroupView = { readonly index: number; readonly chain: string; rea
     readonly upgrade?: { readonly delegate: string; readonly chainId: number; readonly consented: boolean } } | null;
   /** Transactions of the group (public hashes / signatures only, never bytes): what was sent and reconciled. Named like a step's `submissions`. */
   readonly submissions: readonly { readonly chain: string; readonly hash: string; readonly explorerUrl: string | null }[];
+  /**
+   * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001 (owner only): the FloFi platform fee this group's batch carries (per asset, native units; `token` null:
+   * native), as prepared for the owner's authorization, and whether its reconciliation proved it collected. Absent: the batch carries none.
+   */
+  readonly platformFee?: { readonly legs: readonly { readonly token: string | null; readonly decimals: number; readonly amount: string }[]; readonly collected: boolean };
+  /** Why a feeable group carries no fee leg (owner only; then the fee is not charged for this run). */
+  readonly platformFeeNotCollected?: string;
   /** A wallet batch's id (the owner's own wallet's handle, to read its receipts back after a reload); the owner's own view only, else null. */
   readonly batchId: string | null;
   /** Whether the owner already signed/answered this group (a signed user operation stays valid on chain until its nonce key is used). */
@@ -1342,7 +1372,7 @@ export async function runView(deps: { readonly store: Pick<WorkflowRunStore, 'st
       gasPayment: owner && circle ? { mechanism: 'CIRCLE_USDC_PAYMASTER', stage: circle.stage, signatures: circle.upgrade ? 3 : 2, paymaster: circle.paymaster,
         entryPoint: circle.entryPoint, permitCap: circle.permitCap, token: circle.usdc, symbol: 'USDC', decimals: 6,
         ...circle.upgrade ? { upgrade: { delegate: circle.upgrade.delegate, chainId: circle.upgrade.chainId, consented: Boolean(circle.upgrade.consentedAt) } } : {} } : null,
-      submissions,
+      submissions, ...owner ? groupFeeView(g) : {},
       batchId: owner && g.strategy === 'EVM_WALLET_BATCH' ? typeof g.authorization?.batchId === 'string' ? g.authorization.batchId
         : g.state === 'PREPARED' ? String((g.prepared as { request?: { id?: string } } | null)?.request?.id ?? '') || null : null : null,
       signed: g.authorization !== null, planned: owner ? plannedOf(g) : null, delivery: deliveryOf(g), ...solanaBatchOf(g),

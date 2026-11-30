@@ -65,7 +65,9 @@ export function projectExecutionStepEvidence(source: ExecutionLifecycleSource, p
       const run = source.state.run, outcome = run?.outcome;
       const reconciled = outcome?.evidence.outcome === 'RECONCILED';
       add('swap', reconciled, false, reconciled && run ? [
-        ...comparison('Input', run.quote.amountIn, outcome?.inputSpent, quoteDecimals(run.quote, 'input'), run.quote.inputSymbol),
+        // The owner's whole input (the swap's own plus the FloFi fee leg in the same transaction), as the outcome records what was spent.
+        ...comparison('Input', (BigInt(run.quote.amountIn) + BigInt(run.quote.platformFee?.amount ?? '0')).toString(), outcome?.inputSpent, quoteDecimals(run.quote, 'input'),
+          run.quote.inputSymbol),
         ...comparison('Output', run.quote.expectedOut, outcome?.outputReceived, quoteDecimals(run.quote, 'output'), run.quote.outputSymbol),
       ] : []);
       break;

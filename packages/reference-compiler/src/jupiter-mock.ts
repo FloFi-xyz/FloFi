@@ -81,7 +81,13 @@ export function createMockedSolanaJupiter(options: MockedJupiterOptions = {}) {
         const a = (n: number) => i.accounts[n]!.pubkey;
         if (i.programId === P.computeBudget) return;
         if (i.programId === P.associatedToken) { if (!s.tokens.has(a(1))) { debit(a(0), RENT); s.tokens.set(a(1), { mint: a(3), owner: a(2), amount: 0n }); s.lamportsOf.set(a(1), RENT); } return; }
-        if (i.programId === P.system) { const n = readU64(i.data, 4); debit(a(0), n); s.lamportsOf.set(a(1), (s.lamportsOf.get(a(1)) ?? 0n) + n); s.tokens.get(a(1))!.amount += n; return; }
+        if (i.programId === P.system) {
+          const n = readU64(i.data, 4); debit(a(0), n);
+          // A wrapped-SOL token account (the wrap before a native swap), or a plain wallet (e.g. a platform fee treasury): its own lamports.
+          if (s.tokens.has(a(1))) { s.lamportsOf.set(a(1), (s.lamportsOf.get(a(1)) ?? 0n) + n); s.tokens.get(a(1))!.amount += n; }
+          else s.lamports.set(a(1), (s.lamports.get(a(1)) ?? 0n) + n);
+          return;
+        }
         if (i.programId === P.token && i.data[0] === 17) return;
         if (i.programId === P.token && i.data[0] === 12) {
           // TransferChecked (ADR-0010 Kora repayment): mint, decimals, owner authority and balance are checked like the token program does.

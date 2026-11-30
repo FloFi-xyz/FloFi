@@ -65,6 +65,11 @@ export type ReviewGroup = {
    * group (every EVM Review is unchanged).
    */
   readonly solanaBatch?: SolanaBatchGroupView;
+  /**
+   * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the FloFi fee legs this group's batch carries, exactly as prepared for this Review (the Review shows them as
+   * charged; Authorize binds it). Absent: this group is not charged.
+   */
+  readonly platformFee?: { readonly legs: readonly { readonly token: string | null; readonly decimals: number; readonly amount: string }[] } | null;
 };
 export type ReviewCounts = {
   /** Wallet prompts the owner answers (one per group interaction); `atLeast` when a step's own flow may ask once more (e.g. a token approval). */
@@ -217,7 +222,7 @@ export async function reviewEditorExecution(input: { readonly workflow: unknown;
   const planned = new Map<number, Pick<ReviewStep, 'spend' | 'expected' | 'minimum'>>();
   for (const g of plan.groups) {
     let calls: ReviewGroup['calls'] = null, approvals: number | null = null, fee: ReviewGroup['fee'] = null, healthFactorAfter: string | null = null;
-    let gasPayment: ReviewGroup['gasPayment'] = null, solanaBatch: SolanaBatchGroupView | null = null;
+    let gasPayment: ReviewGroup['gasPayment'] = null, solanaBatch: SolanaBatchGroupView | null = null, platformFee: ReviewGroup['platformFee'] = null;
     // Only the first group is due now: it is prepared exactly as the run will prepare it. A later group is quoted when it becomes due.
     if (g.index === 0 && g.strategy === 'EVM_WALLET_BATCH') {
       const wallet = input.profile.eip155?.wallet;
@@ -236,6 +241,9 @@ export async function reviewEditorExecution(input: { readonly workflow: unknown;
         calls = p.group.calls.map((c, i) => ({ kind: c.kind, step: p.group.steps.find(s => s.calls.includes(i))?.stepIndex ?? g.stepFrom }));
         approvals = p.group.calls.filter(c => c.kind === 'ERC20_APPROVE').length;
         preparedCalls.set(g.index, p.group.calls.length);
+        // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the FloFi fee legs the batch carries (the Review shows them as charged; Authorize binds that).
+        const legs = (r.value.prepared as { platformFee?: { legs?: readonly { token: string | null; decimals: number; amount: string }[] } }).platformFee?.legs;
+        if (legs?.length) platformFee = { legs: legs.map(l => ({ token: l.token, decimals: l.decimals, amount: String(l.amount) })) };
         // ADR-0010: the owner's native gas is short and Circle is eligible: the fee is paid from the owner's USDC (the permit's cap), no native fee.
         const circle = circleFactsOf(r.value.prepared);
         feePayers.set(g.index, circle ? 'TOKEN' : 'NATIVE');
@@ -261,7 +269,7 @@ export async function reviewEditorExecution(input: { readonly workflow: unknown;
     // A Circle-paid group asks the wallet twice (permit, then operation): never counted as one interaction.
     groups.push({ index: g.index, chain: g.chain, network: NETWORKS[req.value.steps[g.stepFrom]!.network].label, strategy: g.strategy, steps: [g.stepFrom, g.stepTo],
       signing: g.signing, interactions: tokenGas.has(g.index) ? Math.max(2, g.interactions) : g.interactions, setup: g.setup, downgrades: g.downgrades, calls, approvals, fee,
-      healthFactorAfter, ...gasPayment ? { gasPayment } : {}, ...solanaBatch ? { solanaBatch } : {} });
+      healthFactorAfter, ...gasPayment ? { gasPayment } : {}, ...solanaBatch ? { solanaBatch } : {}, ...platformFee ? { platformFee } : {} });
   }
   // ADR-0010: the interaction summary of the plan as it will actually be asked (a Circle-paid group counts its two signatures). Review C5: a group
   // the Review prepared is counted exactly (native: one; Circle: two); a later one whose fee Circle may pay keeps the plan's "at least".

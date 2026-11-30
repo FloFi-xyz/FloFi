@@ -721,6 +721,10 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       for (const stock of q.stocks ?? []) warn('attention', `${stock.symbol}: ${simulationAmount(stock.multiplierWad, 18)} underlying shares per token (Robinhood corporate-action multiplier).`);
       if (q.stocks?.length) warn('attention', 'Stock Tokens are not offered to US persons or in restricted jurisdictions.');
       if (s) s.resultLabel = q.conversion ? 'Exact output' : 'Quoted output';
+      // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the FloFi fee deducted from the amount entered, inside this same transaction (as for Jupiter): the
+      // budget is what leaves the wallet (and what the approval covers), the swap spends the operation amount shown as its input above.
+      if (s && q.platformFee) s.details.push({ label: 'Budget', value: simulationAmount((BigInt(q.amountIn) + BigInt(q.platformFee.amount)).toString(), din, q.inputSymbol) ?? '—',
+        amount: 'up' }, { label: 'Operation amount', value: simulationAmount(q.amountIn, din, q.inputSymbol) ?? '—', amount: 'down' });
       if (s && q.native === 'OUTPUT' && q.inputSymbol === 'USDC' && !q.conversion && q.ownerReview?.step !== 'swap') s.poolQuoteOnly = true;
       // Explicit conversions and spending native ETH have distinct funding or approval requirements.
       if (q.conversion) warn('info', q.conversion === 'WRAP' ? 'Wrap through WETH9: exactly 1:1, no pool, no price impact and no slippage. Your wallet sends the ETH with the request; the network fee is paid separately from the same ETH balance.'
@@ -751,6 +755,11 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
         if (q.format === 'gryloo.jupiter-review.v1') s.details.push({ label: 'Aggregator', value: 'Jupiter' });
         const providers = [...new Set(q.quote.routePlan.map(p => simulationProvider(p.label)).filter(Boolean))];
         if (providers.length) s.details.push({ label: 'Route pools', value: providers.join(' · ') });
+        // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the FloFi fee is deducted from the amount entered, inside this same transaction: the budget is
+        // what leaves the wallet, the swap spends the rest (the fee line itself is the Review's one "FloFi fee (0.80%)" row).
+        const leg = q.format === 'gryloo.jupiter-review.v1' ? q.platformFee : undefined;
+        if (leg) s.details.push({ label: 'Budget', value: simulationAmount(q.amount, q.input.decimals, tokenIn) ?? '—', amount: 'up' },
+          { label: 'Operation amount', value: simulationAmount(q.quote.inAmount, q.input.decimals, tokenIn) ?? '—', amount: 'down' });
       }
       // ADR-0010 §4: with Pimlico's Kora fee payer the owner pays no SOL; the network fee is the exact token amount it repays (its ceiling).
       const kora = q.format === 'gryloo.jupiter-review.v1' ? q.gas : undefined;
@@ -900,6 +909,12 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       const amount = simulationAmount(q.amount, q.asset.decimals, symbol), s = step();
       result(s, amount, amount ? `Send ${amount} to ${q.recipient}` : null, 'Wallet send');
       if (s) { s.resultLabel = 'Expected action'; s.destination = q.recipient; if (q.asset.mint) s.details.push({ label: 'Token mint', value: q.asset.mint }); }
+      // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the FloFi fee is collected in this same transaction, on top: the recipient still receives exactly the
+      // amount, and the wallet sends the amount plus the fee (both bound into the reviewed bytes).
+      if (s && q.platformFee) {
+        const debit = simulationAmount((BigInt(q.amount) + BigInt(q.platformFee.amount)).toString(), q.asset.decimals, symbol);
+        s.details.push({ label: 'Recipient receives', value: amount ?? '—' }, { label: 'Total from your wallet', value: debit ?? '—', amount: 'up' });
+      }
       // ADR-0010 §4: with Pimlico's Kora fee payer the owner pays no SOL (Kora also advances any recipient account rent, inside the token fee).
       if (q.gas) koraFee(s, q.gas);
       else {

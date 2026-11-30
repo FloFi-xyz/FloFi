@@ -19,6 +19,10 @@
  * same policy: a root `execution_runs` run that no workflow run owns (its step runs are covered by the parent's row), that is not a recovery of
  * another run (the root carries the execution) and that is not a fee settlement transfer. A universal bridge inside a workflow is therefore charged
  * once, by its workflow; its own per-run obligation record is informational and never charged.
+ * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001 (v3, integrated collection): the fee is collected only INSIDE the execution the owner signed (its Review
+ * carries the leg; `integrated.ts`). A feeable execution whose Review carried no leg was never charged and never will be (there is no separate
+ * payment any more): it is recorded UNSUPPORTED with reason PLATFORM_FEE_NOT_COLLECTED and its estimated lines (estimated, never owed). Only an
+ * execution that carried the leg is DUE, and `integrated-settlement.ts` moves it to COLLECTED from its reconciled on-chain evidence.
  */
 import type { Database, Queryable } from '@defi-workflow-engine/cloud-runtime';
 import { composeWorkflowBound } from '../engine/strategy-engine';
@@ -31,13 +35,59 @@ import { accountedExecution, type FeeActivation } from './activation';
 import { readRunRecord } from '../admin/analytics/indexer.ts';
 import { singleFlowEnvironment, singleFlowFeeBasis, singleFlowOutcome } from './single-flow';
 import { SETTLEMENT_WORKFLOW_PREFIX, type Collection } from './settlement';
+import { reviewedFeeLeg } from './integrated-leg.ts';
 
 export type LedgerState = 'DUE' | 'NOT_APPLICABLE' | 'WAIVED' | 'UNSUPPORTED' | 'COLLECTION_PENDING' | 'COLLECTED' | 'COLLECTION_FAILED';
 export type LedgerEntry = { readonly workflowRunId: string; readonly state: LedgerState; readonly reason: string | null; readonly lines: readonly FeeLine[];
   readonly networkEnvironment: 'MAINNET' | 'PUBLIC_TESTNET' | 'MOCKED'; readonly origin: ExecutionOrigin | null };
 
 type RunRow = { run_id: string; state: string; strategy: unknown; workflow_hash: string; created_at: Date; network_environment: string;
-  steps: { state: string; outcome: { received?: { asset: string; amount: string }[]; evidence?: { environment?: string } | null } | null }[] };
+  steps: { state: string; outcome: { received?: { asset: string; amount: string }[]; evidence?: { environment?: string } | null;
+    /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a user-funded group's verified fee proof, on each of its reconciled steps. */
+    kind?: string; executionId?: string; transactions?: { chain?: string }[];
+    platformFee?: { verified?: unknown; chain?: unknown; legs?: { token?: unknown; amount?: unknown; decimals?: unknown }[] } } | null }[] };
+
+/** A ledger row's reason when a fee verifiably reached the treasury but its workflow did not complete as one accountable execution. */
+export const PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW = 'PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW';
+/**
+ * The fee lines a run's steps verifiably paid (each user-funded group's reconciliation proved its legs to the treasury), in the run's own assets
+ * (chain from the steps' transactions, decimals from the run's own stored workflow). Empty when nothing was proven.
+ */
+function provenLines(run: Pick<RunRow, 'strategy' | 'workflow_hash' | 'steps'>): FeeLine[] {
+  const seen = new Map<string, { chain: string | null; legs: { token: string | null; amount: string; decimals: number | null }[] }>();
+  for (const step of run.steps) {
+    const o = step.outcome, proof = o?.platformFee;
+    if (o?.kind !== 'USER_FUNDED_GROUP' || typeof o.executionId !== 'string' || proof?.verified !== true || !Array.isArray(proof.legs) || seen.has(o.executionId)) continue;
+    const legs = proof.legs.flatMap(l => typeof l.amount === 'string' && /^[1-9][0-9]{0,77}$/.test(l.amount)
+      ? [{ token: typeof l.token === 'string' ? l.token.toLowerCase() : null, amount: l.amount,
+        decimals: Number.isInteger(l.decimals) && (l.decimals as number) >= 0 && (l.decimals as number) <= 36 ? l.decimals as number : null }] : []);
+    seen.set(o.executionId, { chain: typeof proof.chain === 'string' ? proof.chain : o.transactions?.find(t => typeof t.chain === 'string')?.chain ?? null, legs });
+  }
+  if (!seen.size) return [];
+  // Asset metadata from the run's own workflow: its stored hash, else (canonical bytes changed by a deploy) the same strategy composed afresh.
+  let initial: readonly FeeLine[] = [];
+  for (const hash of [run.workflow_hash, undefined]) {
+    try { const w = composeWorkflowBound(run.strategy, hash); if (w.ok) { initial = workflowFeeBasis(w).lines; break; } } catch { /* the next source */ }
+  }
+  const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+  return [...seen.values()].flatMap(({ chain, legs }) => legs.flatMap(leg => {
+    const address = leg.token ?? NATIVE, known = initial.find(line => line.address.toLowerCase() === address && (chain === null || line.chainId === chain));
+    if (known) return [{ chainId: known.chainId, address: known.address, decimals: leg.decimals ?? known.decimals, principal: known.principal, fee: leg.amount }];
+    // The proof describes itself (chain and decimals recorded with it): what moved is recorded, never dropped.
+    return chain !== null && leg.decimals !== null ? [{ chainId: chain, address, decimals: leg.decimals, principal: '0', fee: leg.amount }] : [];
+  })).slice(0, 16);
+}
+/**
+ * Whether a run's fee was carried inside its execution: it ran as ONE user-funded group whose RECONCILED outcome proves the fee leg (the artifact
+ * that actually executed — a wallet batch may have executed an earlier preparation than the group's latest one, with or without a leg).
+ */
+const carriedFee = (run: Pick<RunRow, 'steps'>): boolean => {
+  const outcomes = run.steps.map(s => s.outcome);
+  const first = outcomes[0];
+  // Every step executed by the SAME user-funded group (one atomic batch: the whole workflow), and that group's reconciliation proved the leg.
+  return !!first && first.kind === 'USER_FUNDED_GROUP' && typeof first.executionId === 'string'
+    && outcomes.every(o => o?.kind === 'USER_FUNDED_GROUP' && o.executionId === first.executionId && o.platformFee?.verified === true);
+};
 
 /** Ledger environment of a run: MOCKED when any step carries MOCKED evidence, else its approval's public network environment. */
 const environmentOf = (run: Pick<RunRow, 'network_environment' | 'steps'>): LedgerEntry['networkEnvironment'] | null =>
@@ -57,15 +107,19 @@ export function ledgerEntryOf(run: Pick<RunRow, 'run_id' | 'state' | 'strategy' 
   const networkEnvironment = environmentOf(run);
   if (!networkEnvironment) return null;
   const base = { workflowRunId: run.run_id, networkEnvironment, origin } as const;
+  // A fee that verifiably reached the treasury in a run that did not complete as one accountable execution is never ignored (and never charged
+  // again or refunded automatically): its row is DUE with exactly the proven lines, and settlement turns it into collection attention.
+  const proven = provenLines(run);
+  const attention = proven.length ? { ...base, state: 'DUE' as const, reason: PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW, lines: proven } : null;
   if (run.state === 'FAILED' || run.state === 'CANCELLED' || run.state === 'EXPIRED')
-    return started(run) ? { ...base, state: 'WAIVED', reason: `WORKFLOW_${run.state}`, lines: [] } : null;
+    return attention ?? (started(run) ? { ...base, state: 'WAIVED', reason: `WORKFLOW_${run.state}`, lines: [] } : null);
   if (run.state !== 'COMPLETED') return null;
   const workflow = composeWorkflowBound(run.strategy, run.workflow_hash);
-  if (!workflow.ok) return { ...base, state: 'UNSUPPORTED', reason: workflow.code === 'STRATEGY_WORKFLOW_HASH_MISMATCH' ? 'PLATFORM_FEE_WORKFLOW_HASH_MISMATCH'
+  if (!workflow.ok) return attention ?? { ...base, state: 'UNSUPPORTED', reason: workflow.code === 'STRATEGY_WORKFLOW_HASH_MISMATCH' ? 'PLATFORM_FEE_WORKFLOW_HASH_MISMATCH'
     : 'PLATFORM_FEE_WORKFLOW_UNREADABLE', lines: [] };
   // Every executable step (Batch Payment legs included) must have reconciled: anything else is not an accountable completion.
   if (run.steps.length !== workflow.steps.length || run.steps.some(s => s.state !== 'RECONCILED'))
-    return { ...base, state: 'UNSUPPORTED', reason: 'PLATFORM_FEE_STEPS_NOT_RECONCILED', lines: [] };
+    return attention ?? { ...base, state: 'UNSUPPORTED', reason: 'PLATFORM_FEE_STEPS_NOT_RECONCILED', lines: [] };
   // What each producer step actually delivered to the owner (reconciled outcome), in the step's own output asset.
   const delivered = new Map<number, bigint>();
   for (const [index, step] of workflow.steps.entries()) {
@@ -77,8 +131,14 @@ export function ledgerEntryOf(run: Pick<RunRow, 'run_id' | 'state' | 'strategy' 
   }
   const final = workflowFeeBasis(workflow, { delivered });
   if (final.status === 'UNSUPPORTED') return final.reason === 'PLATFORM_FEE_ASSET_CLASS_UNKNOWN' ? 'DEFERRED'
-    : { ...base, state: 'UNSUPPORTED', reason: final.reason, lines: [] };
-  return final.lines.length ? { ...base, state: 'DUE', reason: null, lines: final.lines }
+    : attention ?? { ...base, state: 'UNSUPPORTED', reason: final.reason, lines: [] };
+  // Owed only when the whole run was ONE atomic batch that carried the fee leg (then collected with it: `integrated-settlement.ts`). A run of
+  // several transactions is never collected (a fee paid by an early step would be owed even if a later one failed): its fee is the estimate of an
+  // execution that was not charged.
+  if (final.lines.length && carriedFee(run)) return { ...base, state: 'DUE', reason: null, lines: final.lines };
+  // A proof on only part of the run (not every step in that one batch), or with nothing feeable left: attention, never silently dropped.
+  if (attention) return attention;
+  return final.lines.length ? { ...base, state: 'UNSUPPORTED', reason: 'PLATFORM_FEE_NOT_COLLECTED', lines: final.lines }
     : { ...base, state: 'NOT_APPLICABLE', reason: final.reason ?? 'PLATFORM_FEE_NO_FEEABLE_PRINCIPAL', lines: [] };
 }
 
@@ -195,8 +255,10 @@ async function accrueSingleFlows(db: Database, tenantId: string, activation: Fee
         const basis = record === null ? { status: 'UNSUPPORTED' as const, reason: 'PLATFORM_FEE_RECORD_UNREADABLE', lines: [] as readonly FeeLine[] }
           : singleFlowFeeBasis(record, { final: true, flow: row.flow });
         if (basis.status === 'UNSUPPORTED' && basis.reason === 'PLATFORM_FEE_ASSET_CLASS_UNKNOWN') { deferred++; continue; }
-        state = basis.status === 'FEEABLE' ? 'DUE' : basis.status === 'UNSUPPORTED' ? 'UNSUPPORTED' : 'NOT_APPLICABLE';
-        reason = state === 'DUE' ? null : basis.reason ?? 'PLATFORM_FEE_NO_FEEABLE_PRINCIPAL';
+        // Owed only when the reviewed transaction carried the fee leg (then collected with it, or the execution did not complete).
+        const collectable = basis.status === 'FEEABLE' && reviewedFeeLeg(record) !== null;
+        state = collectable ? 'DUE' : basis.status === 'FEEABLE' || basis.status === 'UNSUPPORTED' ? 'UNSUPPORTED' : 'NOT_APPLICABLE';
+        reason = collectable ? null : basis.status === 'FEEABLE' ? 'PLATFORM_FEE_NOT_COLLECTED' : basis.reason ?? 'PLATFORM_FEE_NO_FEEABLE_PRINCIPAL';
         lines = basis.lines;
       }
       byState[state] = (byState[state] ?? 0) + 1;
@@ -216,17 +278,24 @@ async function accrueSingleFlows(db: Database, tenantId: string, activation: Fee
 export type FeeTotals = {
   readonly migrated: boolean;
   readonly byState: Readonly<Partial<Record<LedgerState, number>>>;
-  /** Per exact asset of DUE rows: the fee owed and not collected (native units). */
-  readonly dueByAsset: readonly { readonly chainId: string; readonly address: string; readonly decimals: number; readonly fee: string; readonly executions: number }[];
   /**
-   * Per exact asset of COLLECTED rows (always empty while no collector exists). flofi-payments-billing review: before a collector ships, this must sum
-   * the amounts its collection transactions prove, not the accrued lines (a collector capped by the authorized fee may collect less).
+   * Per exact asset of DUE rows (native units). Under v3 a DUE row's fee was carried inside its own transaction and awaits its reconciled proof; a
+   * DUE row of a historical policy (v2) was an estimate that is no longer collectable (the separate payment is retired).
    */
+  readonly dueByAsset: readonly { readonly chainId: string; readonly address: string; readonly decimals: number; readonly fee: string; readonly executions: number }[];
+  /** Per exact asset of what the verified transactions of COLLECTED rows moved (exactly the authorized and final fee), never accrued lines. */
   readonly collectedByAsset: readonly { readonly chainId: string; readonly address: string; readonly decimals: number; readonly fee: string }[];
+  /**
+   * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: per exact asset, what verifiably moved in rows that need an operator's attention (a fee proven on an
+   * incomplete workflow, an amount other than the authorized fee, no matching authorization), kept apart from collected revenue; and how many
+   * such rows each closed cause has.
+   */
+  readonly attentionByAsset: readonly { readonly chainId: string; readonly address: string; readonly decimals: number; readonly fee: string }[];
+  readonly attentionByCode: Readonly<Record<string, number>>;
   readonly byOrigin: Readonly<Partial<Record<ExecutionOrigin | 'unrecorded', number>>>;
 };
 export async function loadFeeTotals(db: Queryable, tenantId: string, period: { readonly from: Date; readonly to: Date }, environment: string): Promise<FeeTotals> {
-  if (!await revenueOriginsActive(db)) return { migrated: false, byState: {}, dueByAsset: [], collectedByAsset: [], byOrigin: {} };
+  if (!await revenueOriginsActive(db)) return { migrated: false, byState: {}, dueByAsset: [], collectedByAsset: [], attentionByAsset: [], attentionByCode: {}, byOrigin: {} };
   const { rows } = await db.query<{ state: LedgerState; origin: string | null; lines: FeeLine[]; collection: Collection | null }>(`SELECT state, origin, lines, collection FROM platform_fee_ledger
     WHERE tenant_id = $1 AND coalesce(execution_completed_at, created_at) >= $2 AND coalesce(execution_completed_at, created_at) < $3 AND network_environment = $4
     LIMIT 20001`, [tenantId, period.from, period.to, environment]);
@@ -234,6 +303,7 @@ export async function loadFeeTotals(db: Queryable, tenantId: string, period: { r
   const byState: Partial<Record<LedgerState, number>> = {}, byOrigin: Partial<Record<string, number>> = {};
   const due = new Map<string, { chainId: string; address: string; decimals: number; fee: bigint; executions: number }>();
   const collected = new Map<string, { chainId: string; address: string; decimals: number; fee: bigint }>();
+  const attention = new Map<string, { chainId: string; address: string; decimals: number; fee: bigint }>(), attentionByCode: Record<string, number> = {};
   for (const row of rows) {
     byState[row.state] = (byState[row.state] ?? 0) + 1;
     if (row.state === 'DUE' || row.state === 'COLLECTED') byOrigin[row.origin ?? 'unrecorded'] = (byOrigin[row.origin ?? 'unrecorded'] ?? 0) + 1;
@@ -242,13 +312,18 @@ export async function loadFeeTotals(db: Queryable, tenantId: string, period: { r
       if (row.state === 'DUE') { const d = due.get(key) ?? { chainId: line.chainId, address: line.address, decimals: line.decimals, fee: 0n, executions: 0 };
         d.fee += BigInt(line.fee); d.executions++; due.set(key, d); }
     }
-    // Collected revenue is what the verified collection transactions moved (a settlement may collect less than the accrued line), never the line.
-    for (const t of row.collection?.transactions ?? []) {
-      const key = `${t.chainId}|${t.address}|${t.decimals}`, c = collected.get(key) ?? { chainId: t.chainId, address: t.address, decimals: t.decimals, fee: 0n };
-      c.fee += BigInt(t.amount); collected.set(key, c);
+    // Collected revenue is what the verified transactions of COLLECTED rows moved, never the line; what moved in a row that needs attention is
+    // reported apart (it may be refunded by the owner's decision, or lack a matching authorization).
+    const flagged = row.state === 'COLLECTION_FAILED' && row.collection?.attention === true;
+    if (flagged) { const code = row.collection?.code ?? 'UNSPECIFIED'; attentionByCode[code] = (attentionByCode[code] ?? 0) + 1; }
+    const into = row.state === 'COLLECTED' ? collected : flagged ? attention : null;
+    for (const t of into ? row.collection?.transactions ?? [] : []) {
+      const key = `${t.chainId}|${t.address}|${t.decimals}`, c = into!.get(key) ?? { chainId: t.chainId, address: t.address, decimals: t.decimals, fee: 0n };
+      c.fee += BigInt(t.amount); into!.set(key, c);
     }
   }
   return { migrated: true, byState, byOrigin: byOrigin as FeeTotals['byOrigin'],
     dueByAsset: [...due.values()].map(d => ({ ...d, fee: d.fee.toString() })).sort((a, b) => a.chainId.localeCompare(b.chainId) || a.address.localeCompare(b.address)),
-    collectedByAsset: [...collected.values()].map(c => ({ ...c, fee: c.fee.toString() })) };
+    collectedByAsset: [...collected.values()].map(c => ({ ...c, fee: c.fee.toString() })),
+    attentionByAsset: [...attention.values()].map(c => ({ ...c, fee: c.fee.toString() })), attentionByCode };
 }

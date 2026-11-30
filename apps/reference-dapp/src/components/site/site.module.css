@@ -33,7 +33,7 @@
 .prefsMenu legend{padding:0 4px 8px;font-family:var(--mono);font-size:12px;color:var(--muted)}
 .prefsOption{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;border-radius:12px;font-size:16px;cursor:pointer}
 .prefsOption:hover{background:var(--soft)}
-.prefsOption input{accent-color:var(--blue);width:16px;height:16px;margin:0}
+.prefsOption input{accent-color:var(--blue);width:16px;height:16px;margin:0;cursor:pointer}
 .pillBlue,.pillWhite,.pillOutline,.pillOutlineDark{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:44px;border-radius:999px;text-decoration:none;font-weight:600;white-space:nowrap}
 .pillBlue{background:var(--blue);color:#fff!important;padding:12px 22px}
 .pillBlue:hover{background:#1b36b8}

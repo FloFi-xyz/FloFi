@@ -13,6 +13,7 @@ import { assertExecutionEnabled } from './execution-guard.ts';
 import { isAbsolute } from 'node:path';
 import { validateAuthoringWorkflow, createBaseSepoliaReviewContext } from '@defi-workflow-engine/reference-linter';
 import { assertSolanaTransferReview, describeSolanaWalletChange, readSolanaTransferFacts, simulateKoraSolanaTransfer, simulateSolanaTransfer, solanaAddress, solanaTransferIntent,
+  SolanaPlatformFeeRefusal,
   verifySignedSolanaTransfer, verifySolanaCluster, type SignedSolanaTransaction, type SolanaRpc, type SolanaTransferProfile, type SolanaTransferReview,
   type SolanaWalletChange } from '@defi-workflow-engine/reference-compiler';
 import { createSolanaTransferRun, prepareSolanaTransferAttempt, recordSolanaTransferRelay, recordSolanaTransferSignature, solanaTransferObservationDecision,
@@ -23,12 +24,18 @@ import { buildSolanaTransferEvidence, classifySolanaTransferEvidence, reconcileS
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { solanaTransactionClaim } from './solana-transaction-claim.ts';
 import { assertKoraStillSelected, withKoraFallback, type KoraGas, type KoraRelayOutcome } from '../gas-abstraction/kora/runtime.ts';
+import { legStillAuthorized, type IntegratedFeePlan } from '../platform-fee/integrated-leg.ts';
 
 const X = 'SOLANA_TRANSFER';
 /** `change`: what the wallet altered in a refused transaction (public keys, counts and hashes only; never its bytes or signatures). */
 export type SolanaTransferWalletDiagnostic = { stage: 'CONNECT' | 'SIGN' | 'PREFLIGHT'; code: string; error: unknown; change?: SolanaWalletChange };
 export type SolanaTransferRecord = SolanaTransferRun & { observations: SolanaTransferObservation[]; evidence: ReturnType<typeof buildSolanaTransferEvidence> | null;
-  error: string | null; evidenceClass: SolanaTransferEvidenceClass; notSubmitted?: boolean; submissionError?: string; walletDiagnostic?: SolanaTransferWalletDiagnostic };
+  error: string | null; evidenceClass: SolanaTransferEvidenceClass; notSubmitted?: boolean; submissionError?: string; walletDiagnostic?: SolanaTransferWalletDiagnostic;
+  /**
+   * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: why a feeable transfer's Review carries no platform fee leg (the fee is then not charged for this
+   * execution, and its Review says so). Absent when the leg is in the Review or nothing was feeable.
+   */
+  platformFeeNotCollected?: string };
 export type SolanaTransferBegin = { record: SolanaTransferRecord; unsignedTransaction: string; walletChain: string };
 const code = (cause: unknown, fallback: string) => cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : fallback;
 
@@ -36,7 +43,12 @@ const code = (cause: unknown, fallback: string) => cause instanceof Error && /^[
 export function createSolanaTransferService(input: { profile: SolanaTransferProfile; rpc: SolanaRpc; journalDir?: string; storage?: ExecutionStorage;
   provenance: SolanaTransferProvenance; executionEnabled: boolean; now?: () => number;
   /** ADR-0010 §4: Pimlico's Kora fee payer for an owner whose SOL cannot pay (mainnet SPL tokens only); absent: native gas only, as before. */
-  kora?: KoraGas | null }) {
+  kora?: KoraGas | null;
+  /**
+   * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the server's integrated platform fee plan for a reviewed workflow (`platform-fee/integrated.ts`, from the
+   * trusted server configuration only). Absent: no fee is ever composed (as before).
+   */
+  feePlan?: ((workflow: SemanticWorkflow) => Promise<IntegratedFeePlan>) | null }) {
   const { profile } = input;
   const kora = profile.realFunds ? input.kora ?? null : null;
   if (input.provenance !== 'MOCKED' && input.provenance !== profile.provenance) throw new Error(`${X}_PROVENANCE_INVALID`);
@@ -113,15 +125,17 @@ export function createSolanaTransferService(input: { profile: SolanaTransferProf
       if (!kora) throw new Error('KORA_NOT_ENABLED');
       const facts = await readSolanaTransferFacts(input.rpc, solanaTransferIntent(review.workflow, review.owner), review.token?.sourceAccount, { ownerMayBeAbsent: true });
       if (!review.token || !facts.token || BigInt(facts.token.sourceAmount) < BigInt(review.amount)) throw new Error(`${X}_INSUFFICIENT_TOKEN_BALANCE`);
+      if (review.platformFee) throw new Error('PLATFORM_FEE_GAS_MODE_UNSUPPORTED');
       if (!review.token.createDestination && facts.token.createDestination) throw new Error(`${X}_DESTINATION_ACCOUNT_CLOSED_REVIEW_REQUIRED`);
       await assertKoraStillSelected(input.rpc, review.owner, review.gas, { account: review.token.sourceAccount, amount: BigInt(review.amount) });
       return;
     }
     const facts = await readSolanaTransferFacts(input.rpc, solanaTransferIntent(review.workflow, review.owner), review.token?.sourceAccount);
     const amount = BigInt(review.amount), owner = BigInt(facts.state.ownerLamports), reserve = BigInt(facts.state.rentExemptMinimum);
-    const deposit = BigInt(review.maximumAccountCreationLamports);
-    if (owner - (review.token ? 0n : amount) - BigInt(review.estimatedFeeLamports) - deposit < reserve) throw new Error(`${X}_INSUFFICIENT_SOL`);
-    if (review.token && (!facts.token || BigInt(facts.token.sourceAmount) < amount)) throw new Error(`${X}_INSUFFICIENT_TOKEN_BALANCE`);
+    const deposit = BigInt(review.maximumAccountCreationLamports), leg = review.platformFee ? BigInt(review.platformFee.amount) : 0n;
+    // The platform fee leg is debited from the same asset in the same transaction: the wallet must still hold the amount plus the fee.
+    if (owner - (review.token ? 0n : amount + leg) - BigInt(review.estimatedFeeLamports) - deposit < reserve) throw new Error(`${X}_INSUFFICIENT_SOL`);
+    if (review.token && (!facts.token || BigInt(facts.token.sourceAmount) < amount + leg)) throw new Error(`${X}_INSUFFICIENT_TOKEN_BALANCE`);
     if (review.token && facts.token && !review.token.createDestination && facts.token.createDestination) throw new Error(`${X}_DESTINATION_ACCOUNT_CLOSED_REVIEW_REQUIRED`);
     if (!review.token && !facts.state.recipientExists && amount < reserve) throw new Error(`${X}_AMOUNT_BELOW_RENT_EXEMPT`);
   }
@@ -135,10 +149,27 @@ export function createSolanaTransferService(input: { profile: SolanaTransferProf
       if (workflow.nodes.find(node => node.actionType === 'asset.transfer')?.chainId !== profile.chain) throw new Error(`${X}_NETWORK_UNSUPPORTED`);
       // Native first, exactly as before; the Kora fee payer only for an owner whose SOL cannot pay (ADR-0010 §2, §4).
       const signer = solanaAddress(owner), at = now();
-      const review = await withKoraFallback(() => simulateSolanaTransfer(workflow, signer, input.rpc, at),
-        kora ? () => simulateKoraSolanaTransfer(workflow, signer, input.rpc, kora.port, at) : null);
+      // The integrated platform fee: the server's plan only (treasury from trusted configuration, amount from the canonical policy). A leg the
+      // treasury side cannot take exactly (its account is missing) leaves the transfer available without collection, and says so.
+      const plan = input.feePlan ? await input.feePlan(workflow) : null;
+      let notCollected: string | null = plan?.kind === 'NOT_COLLECTED' ? plan.code : null;
+      // A transfer's fee is added on top, in the transfer's own asset (the compiler's only shape): any other plan is not charged.
+      const request = plan?.kind === 'COLLECT' && plan.namespace === 'solana' && plan.treatment === 'ON_TOP'
+        ? { treasury: plan.treasury, amount: plan.line.fee, policyId: plan.policyId } : null;
+      if (plan?.kind === 'COLLECT' && !request) notCollected = plan.namespace === 'solana' ? 'PLATFORM_FEE_TREATMENT_UNRESOLVED' : 'PLATFORM_FEE_NETWORK_NOT_COLLECTABLE';
+      const native = async () => {
+        if (request) {
+          try { return await simulateSolanaTransfer(workflow, signer, input.rpc, at, { platformFee: request }); }
+          catch (cause) { if (!(cause instanceof SolanaPlatformFeeRefusal)) throw cause; notCollected = cause.code; }
+        }
+        return simulateSolanaTransfer(workflow, signer, input.rpc, at);
+      };
+      const review = await withKoraFallback(native, kora ? () => simulateKoraSolanaTransfer(workflow, signer, input.rpc, kora.port, at) : null);
+      // ADR-0010 Kora mode carries no leg (its payment must stay last and Kora pays the network fee): not collected, never a hidden charge.
+      if (request && !review.platformFee && notCollected === null) notCollected = 'PLATFORM_FEE_GAS_MODE_UNSUPPORTED';
       const id = `${profile.idPrefix}-` + randomBytes(16).toString('hex');
-      return save({ ...createSolanaTransferRun(id, review, input.provenance), observations: [], evidence: null, error: null, evidenceClass: 'PUBLIC_READ_ONLY' });
+      return save({ ...createSolanaTransferRun(id, review, input.provenance), observations: [], evidence: null, error: null, evidenceClass: 'PUBLIC_READ_ONLY',
+        ...notCollected ? { platformFeeNotCollected: notCollected } : {} });
     },
     async review(id: string, commitment: string, workflow: SemanticWorkflow): Promise<SolanaTransferRecord> { return locked(idCheck(id), async () => {
       const record = await load(id);
@@ -158,6 +189,12 @@ export function createSolanaTransferService(input: { profile: SolanaTransferProf
       await assertCluster();
       const height = await blockHeight('confirmed');
       assertSolanaTransferReview(record.review, workflow, solanaAddress(owner), height, now());
+      // The reviewed platform fee leg is still exactly what the server would compose now (kill switch, treasury, policy and amount); otherwise a
+      // fresh Simulate is required. Nothing is signed with a stale leg.
+      if (record.review.platformFee) {
+        const plan = input.feePlan ? await input.feePlan(record.review.workflow) : null;
+        if (!plan || !legStillAuthorized(record.review.platformFee, plan)) throw new Error('PLATFORM_FEE_CHANGED_SIMULATE_AGAIN');
+      }
       await assertStillExecutable(record.review);
       await claimTransaction('message', record.review.messageHash, id);
       const prepared = await save({ ...record, ...prepareSolanaTransferAttempt(record, height), error: null }); // Durable BEFORE the wallet is asked to sign.

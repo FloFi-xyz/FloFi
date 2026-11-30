@@ -29,6 +29,11 @@ export type PlatformFeeFacts = {
   /** Per asset, "<amount> <symbol>" (the policy's floor of 0.80% of the principal the owner introduces). */ readonly amounts: readonly string[];
   /** The fee line the current simulation itself records (a route's own obligation), when it has one: shown instead of the estimate. */
   readonly recorded: string | null;
+  /**
+   * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the CURRENT Review's own transaction carries the fee (it is collected inside it). Absent or false: this
+   * Review does not charge it.
+   */
+  readonly charged?: boolean;
 };
 export type AssistantSimulation = {
   readonly workflowId: string; readonly revision: number; readonly status: SimulationStatus;
@@ -100,7 +105,7 @@ type Copy = {
   readonly none: string; readonly empty: string;
   readonly stepFigure: (step: number, action: string, input: string, output: string | null, minimum: string | null) => string;
   readonly costsIntro: string; readonly costLine: (label: string, value: string) => string; readonly noCosts: string; readonly missing: (what: string) => string;
-  readonly fee: (rate: string, amounts: string | null) => string; readonly feeRecorded: (value: string) => string; readonly feeUnknown: (rate: string) => string;
+  readonly fee: (rate: string, amounts: string | null) => string; readonly feeCharged: (rate: string, amounts: string | null) => string; readonly feeRecorded: (value: string) => string; readonly feeUnknown: (rate: string) => string;
   readonly worthNeedsSimulation: string; readonly worthNoStep: (operation: string) => string; readonly worthOtherAmount: (simulated: string, asked: string) => string;
   readonly worth: (operation: string, input: string, output: string | null, cost: string, ratio: string) => string; readonly worthNoSameAsset: (operation: string, input: string) => string;
   readonly elsewhere: (costs: string) => string; readonly low: string; readonly moderate: string; readonly high: string;
@@ -120,6 +125,7 @@ const EN: Copy = {
   costsIntro: 'Estimated costs in the current simulation:', costLine: (label, value) => `${label}: ${value}`, noCosts: 'The current simulation lists no cost lines.',
   missing: what => `Not provided by the simulation: ${what}.`,
   fee: (rate, amounts) => `FloFi fee: ${rate}${amounts ? ` (${amounts})` : ''}, not charged at this time.`,
+  feeCharged: (rate, amounts) => `FloFi fee: ${rate}${amounts ? ` (${amounts})` : ''}, charged inside this same transaction when you sign it (already in the Review).`,
   feeRecorded: value => `FloFi fee recorded for this route: ${value}, not charged at this time.`,
   feeUnknown: rate => `FloFi fee: ${rate} of the amount you introduce, not charged at this time.`,
   worthNeedsSimulation: 'To compare the amount with its costs I need a current simulation. Do you want to simulate now?',
@@ -146,6 +152,7 @@ const PT: Copy = {
   costsIntro: 'Custos estimados na simulação atual:', costLine: (label, value) => `${label}: ${value}`, noCosts: 'A simulação atual não lista custos.',
   missing: what => `A simulação não informa: ${what}.`,
   fee: (rate, amounts) => `Taxa da FloFi: ${rate}${amounts ? ` (${amounts})` : ''}, não cobrada no momento.`,
+  feeCharged: (rate, amounts) => `Taxa da FloFi: ${rate}${amounts ? ` (${amounts})` : ''}, cobrada nesta mesma transação quando você assinar (já incluída na revisão).`,
   feeRecorded: value => `Taxa da FloFi registrada para esta rota: ${value}, não cobrada no momento.`,
   feeUnknown: rate => `Taxa da FloFi: ${rate} do valor que você coloca, não cobrada no momento.`,
   worthNeedsSimulation: 'Para comparar o valor com os custos, preciso de uma simulação atual. Quer simular agora?',
@@ -188,7 +195,11 @@ export function answerReadOnly(question: ReadOnlyQuestion, facts: AssistantSimul
   const unavailable = (): ReadOnlyAnswer | null => facts.status === 'CURRENT' ? null : facts.status === 'EXPIRED' ? answer(c.expired, [], true) : facts.status === 'CHANGED' ? answer(c.changed, [], true)
     : facts.status === 'RUNNING' ? answer(c.running) : facts.status === 'BLOCKED' ? answer(c.blocked(translate(language, facts.problem ?? '')), [], true) : answer(c.none, [], true);
   const rate = language === 'PT' ? facts.platformFee.rate.replace('.', ',') : facts.platformFee.rate;
-  const feeLine = () => facts.platformFee.recorded ? c.feeRecorded(shown(facts.platformFee.recorded, language, 'up'))
+  // A Review whose own transaction carries the fee is always answered as charged (with the amounts that Review shows, when it shows them):
+  // never "not charged" while the transaction charges it.
+  const feeLine = () => facts.platformFee.charged
+    ? c.feeCharged(rate, facts.platformFee.amounts.length ? facts.platformFee.amounts.map(value => shown(value, language, 'down')).join(' + ') : null)
+    : facts.platformFee.recorded ? c.feeRecorded(shown(facts.platformFee.recorded, language, 'up'))
     : facts.platformFee.status === 'FEEABLE' ? c.fee(rate, facts.platformFee.amounts.map(value => shown(value, language, 'down')).join(' + ')) : c.feeUnknown(rate);
   const figures = () => facts.steps.map(step => c.stepFigure(step.number, translate(language, step.action), shown(step.input, language),
     step.output ? shown(step.output, language) : null, step.minimum ? shown(step.minimum, language, 'down') : null));

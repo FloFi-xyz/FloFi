@@ -14,7 +14,8 @@ import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, re
 import { isAbsolute, join } from 'node:path';
 import { ARBITRUM_ONE, ARBITRUM_ONE_TRANSFER, BASE_MAINNET_TRANSFER, ETHEREUM_MAINNET_TRANSFER, ROBINHOOD_MAINNET_TRANSFER, baseAssetRegistry, catalogAsset, referenceRegistry, resolveWorkflowCapability, uniswapV3PoolAddress, type AssetCatalog, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import { createBaseSepoliaReviewContext, createReviewContext, reviewContextForChain, validateAuthoringWorkflow } from '@defi-workflow-engine/reference-linter';
-import { encodeNativeSwap, encodeSwap, encodeWethDeposit, encodeWethWithdraw, erc7710, ownerAccountCode, toHex } from '@defi-workflow-engine/reference-compiler';
+import type { IntegratedFeePlan } from '../platform-fee/integrated-leg.ts';
+import { encodeNativeSwap, encodeSwap, encodeSwapWithPlatformFee, encodeWethDeposit, encodeWethWithdraw, erc7710, ownerAccountCode, toHex } from '@defi-workflow-engine/reference-compiler';
 import { catalogSwapKind, hashArtifactBytes, isCatalogSwapNode, isReferencePairSwap, readCatalogSwapNode, type CatalogAssetRef, type CatalogSwapFields, type EvidenceBundle, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { validateArtifact } from '@defi-workflow-engine/workflow-contracts/schemas';
 import { createFileExecutionStorage, discoverTransferByNonce, utf8, type ExecutionStorage } from '@defi-workflow-engine/reference-executor';
@@ -80,7 +81,20 @@ export type PublicQuote = { readonly executionId: string; readonly revision: num
    * manifest (Robinhood Chain catalog swaps whose runtime offers 0x Gasless). With `ZEROX_GASLESS_SWAP`, `expectedOut`/`minimumOut` are 0x's
    * amounts net of every fee and `expiresAt` closes before the signed trade's deadline. Absent: the quote was made without an owner, as before.
    */
-  readonly gas?: QuoteGas };
+  readonly gas?: QuoteGas;
+  /**
+   * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the FloFi platform fee, deducted from the owner's gross amount inside the same swap transaction
+   * (SwapRouter02 multicall: `pull` + `sweepToken`, or native `wrapETH` + `unwrapWETH9`, to the configured treasury). `amountIn` is then the NET
+   * amount the pool receives; the owner's total input debit (and the allowance) is `amountIn + platformFee.amount`. Absent: none collected.
+   */
+  readonly platformFee?: QuotePlatformFee };
+/** The integrated fee leg a quote carries (in the input asset's native units), bound into the quote's manifest. */
+export type QuotePlatformFee = { readonly policyId: string; readonly treasury: string; readonly amount: string };
+/** The same fee leg field by field (or both absent): never by serialization, whose key order a durable store may not keep. */
+const sameFeeLeg = (a: QuotePlatformFee | undefined, b: QuotePlatformFee | undefined): boolean => a === undefined || b === undefined ? a === b
+  : a.policyId === b.policyId && a.treasury.toLowerCase() === b.treasury.toLowerCase() && a.amount === b.amount;
+/** The server's integrated platform fee plan for a reviewed workflow (`platform-fee/integrated.ts`). */
+export type SwapFeePlanner = (workflow: SemanticWorkflow) => Promise<IntegratedFeePlan>;
 export type PublicAttempt = { readonly attemptId: string; readonly executionId: string; readonly step: Step;
   readonly state: 'PREPARED' | 'HASH' | 'REJECTED' | 'UNKNOWN' | 'PENDING' | 'REVERTED' | 'CONFIRMED';
   readonly createdAt: string; readonly submittedAt: string | null; readonly account: string; readonly chainId: SwapProfile['chainId']; readonly environment: 'PUBLIC_TESTNET' | 'MAINNET';
@@ -102,16 +116,28 @@ export type PublicOutcome = { readonly inputSpent: string; readonly outputReceiv
   readonly gasCostWei: string; readonly explorer: string; readonly evidence: EvidenceBundle;
   readonly evidenceBundleHash: string;
   /** ADR-0010: who fronted the network fee and what the owner paid for it in a token (a 0x Gasless swap); absent: the owner paid ETH. */
-  readonly gasPaid?: GasPaidFact };
+  readonly gasPaid?: GasPaidFact;
+  /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the quote's fee leg, proven by this swap's own receipt (the only proof of collection). */
+  readonly platformFee?: QuotePlatformFee & { readonly transactionHash: string; readonly verified: true } };
 export type PublicRun = { readonly quote: PublicQuote; readonly workflow: SemanticWorkflow; readonly reviewedManifestHash: string | null;
   readonly attempts: readonly PublicAttempt[]; readonly outcome: PublicOutcome | null; readonly divergence?: string;
   /** ADR-0010: the run's 0x Gasless attempts (typed-data signatures relayed once to 0x); the wallet-sent `attempts` stay as they are. */
-  readonly gasless?: readonly GaslessAttempt[] };
+  readonly gasless?: readonly GaslessAttempt[];
+  /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: why a feeable swap's quote carries no fee leg (then not charged, and its Review says so). */
+  readonly platformFeeNotCollected?: string };
 /** BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: what a gasless `beginGasless` hands the owner's wallet — exactly the reviewed typed data, in order. */
 export type PublicGaslessBegin = { readonly attempt: GaslessAttempt; readonly approval: TypedData | null; readonly trade: TypedData };
 export type PublicBegin = { readonly attempt: PublicAttempt; readonly tx: Tx };
 const ADDRESS = /^0x[0-9a-f]{40}$/;
 const HASH = /^0x[0-9a-f]{64}$/;
+/** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the fee leg of a quote, and the owner's whole input debit (net swap input + fee). */
+const feeLegOf = (q: Pick<PublicQuote, 'platformFee'>): bigint => q.platformFee ? BigInt(q.platformFee.amount) : 0n;
+const grossIn = (q: Pick<PublicQuote, 'amountIn' | 'platformFee'>): bigint => BigInt(q.amountIn) + feeLegOf(q);
+/**
+ * Networks whose SwapRouter02 composes the fee leg (`pull`, `sweepToken`, `wrapETH`, `unwrapWETH9` of the canonical deployment): Ethereum, Base and
+ * Arbitrum One. Robinhood Chain's router is not verified for these calls: its swaps are not collected (and say so).
+ */
+const PLATFORM_FEE_SWAP_CHAINS: ReadonlySet<number> = new Set([1, 8453, 42161]);
 /** WETH9 `Deposit(address indexed dst, uint256 wad)` and `Withdrawal(address indexed src, uint256 wad)` (Base and Ethereum WETH9). */
 const DEPOSIT_TOPIC = '0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c';
 const WITHDRAWAL_TOPIC = '0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65';
@@ -205,6 +231,41 @@ function receiptSwap(logs: unknown[], quote: PublicQuote, owner: string, router:
   return received;
 }
 /**
+ * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: proves the quote's platform fee leg from the swap's own receipt and removes exactly its logs, so the
+ * swap's own effects are then proven by the unchanged checks (`receiptSwap` / `receiptNative`) with the NET amount.
+ *   ERC-20 input   exactly one `Transfer(owner → router, fee)` (the `pull`) and exactly one `Transfer(router → treasury, ≥ fee)` (the `sweepToken`),
+ *                  plus at most one more owner→router Approval bookkeeping log of that token (its second `transferFrom`)
+ *   native input   exactly one WETH9 wrap of the fee by the router (`wrapETH`) and exactly one unwrap by the router of at least the fee
+ *                  (`unwrapWETH9`), whose native recipient is the treasury bound in the reviewed calldata
+ * Returns the remaining logs and what the treasury received (at least the fee: the router's sweep also forwards anything a third party left there;
+ * the owner's own debit is exactly the fee either way). Anything else is a mismatch.
+ */
+function receiptPlatformFee(logs: unknown[], quote: PublicQuote, owner: string, P: CatalogSwapProfile): { rest: unknown[]; credited: bigint } {
+  const fee = feeLegOf(quote), treasury = address(quote.platformFee!.treasury), router = P.router, zero = '0x' + '0'.repeat(40);
+  const records = logs.filter(isObject);
+  const topics = (log: Record<string, unknown>) => Array.isArray(log.topics) ? log.topics as unknown[] : fail('TRANSACTION_MISMATCH');
+  const transfer = (log: Record<string, unknown>, token: string, from: string, to: string) => address(log.address) === token && topics(log)[0] === TRANSFER_TOPIC &&
+    topicAddress(topics(log)[1]) === from && topicAddress(topics(log)[2]) === to;
+  if (quote.native === 'INPUT') {
+    const weth = P.weth;
+    const wrapped = (log: Record<string, unknown>) => address(log.address) === weth && (P.wethEvents === 'WETH9'
+      ? topics(log)[0] === DEPOSIT_TOPIC && topicAddress(topics(log)[1]) === router : transfer(log, weth, zero, router));
+    const unwrapped = (log: Record<string, unknown>) => address(log.address) === weth && (P.wethEvents === 'WETH9'
+      ? topics(log)[0] === WITHDRAWAL_TOPIC && topicAddress(topics(log)[1]) === router : transfer(log, weth, router, zero));
+    // The swap's own wrap comes first; the fee's wrap is the last router wrap of exactly the fee.
+    const wrap = records.filter(log => wrapped(log) && quantity(log.data) === fee).at(-1), unwraps = records.filter(unwrapped);
+    if (!wrap || unwraps.length !== 1 || quantity(unwraps[0]!.data) < fee) fail('TRANSACTION_MISMATCH');
+    return { rest: logs.filter(log => log !== wrap && log !== unwraps[0]), credited: quantity(unwraps[0]!.data) };
+  }
+  const token = quote.inputToken;
+  const pulls = records.filter(log => transfer(log, token, owner, router)), sweeps = records.filter(log => transfer(log, token, router, treasury));
+  if (pulls.length !== 1 || quantity(pulls[0]!.data) !== fee || sweeps.length !== 1 || quantity(sweeps[0]!.data) < fee) fail('TRANSACTION_MISMATCH');
+  const approvals = spendApprovals(records, token, owner, router);
+  const extraApproval = approvals.length === 2 ? approvals[1] : null;
+  if (approvals.length > 2) fail('TRANSACTION_MISMATCH');
+  return { rest: logs.filter(log => log !== pulls[0] && log !== sweeps[0] && log !== extraApproval), credited: quantity(sweeps[0]!.data) };
+}
+/**
  * BUILD-FLOFI-BRIDGE-LIVE-FIX-003: a native-ETH swap or WETH9 conversion proven from its own receipt — never from an ERC-20 Transfer alone.
  * A wrap is WETH's mint to the owner of exactly the amount; an unwrap its burn from the owner; a native-in swap is the router's wrap of exactly
  * the amount, its WETH → pool transfer and the pool's output Transfer to the owner; a native-out swap is the owner's input Transfer to the pool,
@@ -283,6 +344,16 @@ function mainCall(q: PublicQuote, owner: string, deadline: number, P: SwapProfil
   if (q.conversion) {
     if (P.kind !== 'CATALOG') fail('PUBLIC_WORKFLOW_UNSUPPORTED');
     return q.conversion === 'WRAP' ? { to: P.weth, data: toHex(encodeWethDeposit()), value: value(amount) } : { to: P.weth, data: toHex(encodeWethWithdraw(amount)), value: '0x0' };
+  }
+  // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a quote carrying the platform fee is always the deadline multicall with the fee leg; a native-ETH input
+  // then carries the gross value (net to the swap, the rest to the treasury).
+  if (q.platformFee) {
+    if (P.kind !== 'CATALOG' || ![100, 500, 3000, 10000].includes(q.fee) || !PLATFORM_FEE_SWAP_CHAINS.has(P.chainId)) fail('QUOTE_INVALID');
+    const base = { tokenIn: q.native === 'INPUT' ? P.weth : q.inputToken, tokenOut: q.native === 'OUTPUT' ? P.weth : q.outputToken, fee: q.fee as 100 | 500 | 3000 | 10000,
+      recipient: owner, amountIn: amount, amountOutMinimum: BigInt(q.minimumOut), sqrtPriceLimitX96: 0n as const, deadline: BigInt(deadline),
+      platformFee: { amount: feeLegOf(q), treasury: address(q.platformFee.treasury) } };
+    const data = toHex(encodeSwapWithPlatformFee(q.native ? { ...base, native: q.native, weth: P.weth } : base));
+    return { to: P.router, data, value: q.native === 'INPUT' ? value(grossIn(q)) : '0x0' };
   }
   if (q.native) {
     if (P.kind !== 'CATALOG' || ![100, 500, 3000, 10000].includes(q.fee)) fail('QUOTE_INVALID');
@@ -704,6 +775,9 @@ export function relayedNonceRelease(holder: Pick<PublicRun, 'attempts' | 'diverg
 /** Pure Review transition, shared by the local and the durable service. */
 /** Legacy quotes remain readable for recovery/evidence, but cannot create fresh financial authority. */
 function assertCanonicalQuote(run: PublicRun): void {
+  const leg = run.quote.platformFee;
+  if (leg && (!ADDRESS.test(leg.treasury) || !/^[1-9][0-9]{0,77}$/.test(leg.amount) || !/^flofi-platform-fee\/[a-z0-9.-]{1,40}$/.test(leg.policyId) ||
+      !PLATFORM_FEE_SWAP_CHAINS.has(run.quote.chainId) || run.quote.conversion || run.quote.gas && run.quote.gas.mechanism !== 'NATIVE_WALLET_GAS')) fail('QUOTE_BINDING_INVALID');
   if (run.quote.revision !== run.workflow.revision || run.quote.workflowHash !==
       hashArtifactBytes('semantic-workflow', new TextEncoder().encode(JSON.stringify(run.workflow))))
     fail('WORKFLOW_BINDING_REQUIRES_SIMULATION');
@@ -748,7 +822,7 @@ export function reportPublicRun(run: PublicRun, attemptId: string, result: { kin
 /** `rpc` is the Base Sepolia read client; `rpcs` adds one chain-bound read client per further swap profile (CAIP-2 keyed). */
 export function createPublicTestnetService(config: { readonly rpc: Rpc; readonly rpcs?: Readonly<Partial<Record<string, Rpc>>>; readonly journalDir: string; readonly now?: () => Date;
   /** BUILD-RH-002: the catalog runtime (Robinhood Chain); without it a catalog swap fails closed. */ readonly catalog?: CatalogSwapRuntime;
-  readonly idPrefix?: SwapRunPrefix }) {
+  readonly idPrefix?: SwapRunPrefix; /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the server's integrated fee plan. */ readonly feePlan?: SwapFeePlanner | null }) {
   const { journalDir } = config;
   const idPattern = runIdPattern(config.idPrefix ?? 'pub');
   const now = config.now ?? (() => new Date());
@@ -782,7 +856,7 @@ export function createPublicTestnetService(config: { readonly rpc: Rpc; readonly
   }
   const storage = createFileExecutionStorage(journalDir, 'EXECUTION_BUSY');
   const core = createPublicTestnetCore(rpcRouter(config), now, { save, load, locked,
-    reserveNonce: nonceReservation(storage), claims: transactionClaims(storage) }, config.catalog, config.idPrefix ?? 'pub');
+    reserveNonce: nonceReservation(storage), claims: transactionClaims(storage) }, config.catalog, config.idPrefix ?? 'pub', config.feePlan ?? null);
   const review = (id: string, manifestHash: string): PublicRun => save(reviewPublicRun(load(id), manifestHash, now()));
   const report = (id: string, attemptId: string, result: { kind: 'HASH'; txHash: string } | { kind: 'REJECTED' | 'UNKNOWN' }): PublicRun =>
     save(reportPublicRun(load(id), attemptId, result, now()));
@@ -797,7 +871,7 @@ export type PublicTestnetService = ReturnType<typeof createPublicTestnetService>
  * history survives. Every mutation, including Review and wallet results, runs under the run lease.
  */
 export function createDurablePublicTestnetService(config: { readonly rpc: Rpc; readonly rpcs?: Readonly<Partial<Record<string, Rpc>>>; readonly storage: ExecutionStorage; readonly now?: () => Date;
-  readonly catalog?: CatalogSwapRuntime; readonly idPrefix?: SwapRunPrefix }) {
+  readonly catalog?: CatalogSwapRuntime; readonly idPrefix?: SwapRunPrefix; readonly feePlan?: SwapFeePlanner | null }) {
   const now = config.now ?? (() => new Date()), { log, leases } = config.storage;
   const idPattern = runIdPattern(config.idPrefix ?? 'pub');
   const name = (id: string) => { if (!idPattern.test(id)) fail('EXECUTION_ID_INVALID'); return id + '.jsonl'; };
@@ -817,7 +891,7 @@ export function createDurablePublicTestnetService(config: { readonly rpc: Rpc; r
   }
   const locked = <T,>(id: string, action: () => Promise<T>): Promise<T> => leases.hold(name(id).slice(0, -6), action);
   const core = createPublicTestnetCore(rpcRouter(config), now, { save, load, locked, reserveNonce: nonceReservation(config.storage),
-    claims: transactionClaims(config.storage) }, config.catalog, config.idPrefix ?? 'pub');
+    claims: transactionClaims(config.storage) }, config.catalog, config.idPrefix ?? 'pub', config.feePlan ?? null);
   return { ...core, load,
     review: (id: string, manifestHash: string) => locked(id, async () => save(reviewPublicRun(await load(id), manifestHash, now()))),
     report: (id: string, attemptId: string, result: { kind: 'HASH'; txHash: string } | { kind: 'REJECTED' | 'UNKNOWN' }) =>
@@ -1304,7 +1378,7 @@ function catalogSwapRead(workflow: SemanticWorkflow, P: CatalogSwapProfile): { n
  * canonical pool are read at one pinned block; the best live fee tier is bound with its pool. Read-only.
  */
 async function catalogQuote(workflow: SemanticWorkflow, executionId: string, P: CatalogSwapProfile, rpc: Rpc, runtime: CatalogSwapRuntime, now: () => Date,
-  indicative: boolean): Promise<PublicQuote> {
+  indicative: boolean, platformFee: QuotePlatformFee | null = null): Promise<PublicQuote> {
   const { node, fields } = catalogSwapRead(workflow, P);
   // BUILD-FLOFI-BRIDGE-LIVE-FIX-003: a side may be the network's native ETH; ETH ⇄ WETH9 is a WETH9 conversion (its own adapter, no pool).
   const kind = catalogSwapKind(fields), native = fields.input.address === null ? 'INPUT' as const : fields.output.address === null ? 'OUTPUT' as const : null;
@@ -1368,7 +1442,12 @@ async function catalogQuote(workflow: SemanticWorkflow, executionId: string, P: 
   // Native ETH travels through the router's WETH9 (the router's own `WETH9()`, checked above): it must carry its pinned code.
   const wethKey = `weth-code:${P.weth}:${pins.weth}`;
   if (native && !known(wethKey)) { if (sha256Hex(await code(P.weth)) !== pins.weth) fail('TOKEN_DEPLOYMENT_MISMATCH'); learn(wethKey); }
-  const amountIn = BigInt(fields.amount);
+  // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the owner's amount is a gross budget when the fee is collected in this swap: the pool is quoted (and
+  // later paid) the NET amount; the fee leg moves the rest. Only a swap (never a WETH9 conversion) on a verified-router network, no Stock Token.
+  const gross = BigInt(fields.amount);
+  const feeLeg = platformFee && kind === 'SWAP' && PLATFORM_FEE_SWAP_CHAINS.has(P.chainId) && !stocks.length && BigInt(platformFee.amount) > 0n &&
+    BigInt(platformFee.amount) < gross ? platformFee : null;
+  const amountIn = feeLeg ? gross - BigInt(feeLeg.amount) : gross;
   const routeToken = (asset: CanonicalAsset) => asset.kind === 'NATIVE' ? P.weth : asset.address!;
   const inRoute = routeToken(input), outRoute = routeToken(output);
   // Every standard fee tier's canonical pool is derived locally (CREATE2), checked for code and live liquidity, and quoted. A WETH9 conversion has none.
@@ -1417,12 +1496,12 @@ async function catalogQuote(workflow: SemanticWorkflow, executionId: string, P: 
   const quoteFields = { executionId, revision: workflow.revision, nodeId: node.nodeId,
     workflowHash: hashArtifactBytes('semantic-workflow', new TextEncoder().encode(JSON.stringify(workflow))), chainId: P.chainId,
     inputToken: input.kind === 'NATIVE' ? NATIVE_ETH : input.address!, outputToken: output.kind === 'NATIVE' ? NATIVE_ETH : output.address!,
-    inputSymbol: input.symbol, outputSymbol: output.symbol, amountIn: fields.amount,
+    inputSymbol: input.symbol, outputSymbol: output.symbol, amountIn: amountIn.toString(),
     expectedOut: expectedOut.toString(), minimumOut: minimumOut.toString(), slippageBps: fields.slippageBps, pool: best.pool, fee: best.fee,
     blockNumber, blockHash, observedAt, expiresAt: new Date(now().getTime() + P.reviewTtlSeconds * 1000).toISOString(), estimatedGas: null,
     inputDecimals: input.decimals, outputDecimals: output.decimals, environment: 'MAINNET' as const, provenance: runtime.provenance, stocks, feeTiers: tiers,
     catalog: { contentSha256: catalog.provenance.map(item => item.contentSha256), fetchedAt: catalog.provenance.map(item => item.fetchedAt).sort().at(-1)! },
-    ...native ? { native } : {}, ...kind !== 'SWAP' ? { conversion: kind } : {} };
+    ...native ? { native } : {}, ...kind !== 'SWAP' ? { conversion: kind } : {}, ...feeLeg ? { platformFee: feeLeg } : {} };
   return { ...quoteFields, manifestHash: digest(canonical(quoteFields)) };
 }
 /**
@@ -1450,7 +1529,10 @@ export function reviewedBoundsHold(reviewed: PublicQuote, fresh: PublicQuote): b
   if (fresh.chainId !== reviewed.chainId || fresh.workflowHash !== reviewed.workflowHash || fresh.nodeId !== reviewed.nodeId ||
       fresh.inputToken !== reviewed.inputToken || fresh.outputToken !== reviewed.outputToken || fresh.amountIn !== reviewed.amountIn ||
       fresh.slippageBps !== reviewed.slippageBps || (fresh.native ?? null) !== (reviewed.native ?? null) || (fresh.conversion ?? null) !== (reviewed.conversion ?? null) ||
-      (fresh.inputDecimals ?? null) !== (reviewed.inputDecimals ?? null) || (fresh.outputDecimals ?? null) !== (reviewed.outputDecimals ?? null)) return false;
+      (fresh.inputDecimals ?? null) !== (reviewed.inputDecimals ?? null) || (fresh.outputDecimals ?? null) !== (reviewed.outputDecimals ?? null) ||
+      // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the fee leg the owner reviewed is exactly what the server would compose now (kill switch, treasury,
+      // policy and amount); any change needs a new Review.
+      !sameFeeLeg(fresh.platformFee, reviewed.platformFee)) return false;
   const out = reviewedRouteOut(reviewed, fresh);
   if (out === null || out < BigInt(reviewed.minimumOut)) return false;
   // A favorable move beyond half the slippage band is material too: the signed minimum would then sit further below the current price than
@@ -1484,7 +1566,7 @@ async function bindSwapOwner(q: PublicQuote, rpc: Rpc, ownerValue: string, expir
   const nitro = P.chainId === ARBITRUM_ONE.chainId;
   const [nonce, pending, allowed, input, native, gasPrice, code, suggestedTip] = await Promise.all([
     rpc('eth_getTransactionCount', [account, at]).then(quantity), rpc('eth_getTransactionCount', [account, 'pending']).then(quantity),
-    allowanceRead ? rpc('eth_call', [{ to: q.inputToken, data: allowanceData(account, P) }, at]).then(quantity) : Promise.resolve(BigInt(q.amountIn)),
+    allowanceRead ? rpc('eth_call', [{ to: q.inputToken, data: allowanceData(account, P) }, at]).then(quantity) : Promise.resolve(grossIn(q)),
     nativeIn ? nativeAt : rpc('eth_call', [{ to: q.inputToken, data: balanceData(account) }, at]).then(quantity),
     nativeAt, rpc('eth_gasPrice', []).then(quantity), rpc('eth_getCode', [account, at]),
     nitro ? Promise.resolve(0n) : rpc('eth_maxPriorityFeePerGas', []).then(quantity),
@@ -1499,10 +1581,11 @@ async function bindSwapOwner(q: PublicQuote, rpc: Rpc, ownerValue: string, expir
   // HOTFIX-WORKFLOW-CONCURRENCY-001: the owner's pending transactions never block a swap. The reviewed transaction carries the nonce the
   // account uses next, after all of them; each run reserves its nonce, so two runs never hold the same one.
   if (pending < nonce) fail('OWNER_NONCE_STATE_INVALID');
-  if (input < BigInt(q.amountIn)) fail('INSUFFICIENT_INPUT');
-  const step: Step = allowed < BigInt(q.amountIn) ? 'approval' : 'swap', deadline = Math.floor(Date.parse(expiresAt) / 1000);
+  // The owner's whole input debit (a fee leg included) must be held and, for an ERC-20, allowed exactly.
+  if (input < grossIn(q)) fail('INSUFFICIENT_INPUT');
+  const step: Step = allowed < grossIn(q) ? 'approval' : 'swap', deadline = Math.floor(Date.parse(expiresAt) / 1000);
   const main = mainCall(q, account, deadline, P, true);
-  const data = step === 'approval' ? approveData(BigInt(q.amountIn), P) : main.data;
+  const data = step === 'approval' ? approveData(grossIn(q), P) : main.data;
   const to = step === 'approval' ? q.inputToken : main.to;
   const call = { from: account, to, data, value: step === 'approval' ? '0x0' : main.value };
   const simulation = await rpc('eth_call', [call, at]);
@@ -1552,7 +1635,7 @@ function ownerReviewChanged(before: SwapOwnerReview, after: SwapOwnerReview): bo
  * ETH covers it. A coverage that cannot be read is unknown (never short).
  */
 async function swapNativeCoverage(q: PublicQuote, owner: string, rpc: Rpc, block: string) {
-  const P = profileOf(q.chainId), amountIn = BigInt(q.amountIn);
+  const P = profileOf(q.chainId), amountIn = grossIn(q);
   const allowed = needsAllowance(q) ? BigInt(hex(await rpc('eth_call', [{ to: q.inputToken, data: allowanceData(owner, P) }, block]))) : amountIn;
   const main = mainCall(q, owner, Math.floor(Date.parse(q.expiresAt) / 1000), P, false), approval = allowed < amountIn;
   const coverage = await nativeCoverage(rpc, { owner, block, nativeSpend: BigInt(main.value), calls: approval
@@ -1594,13 +1677,17 @@ async function bindSwapGas(q: PublicQuote, ownerValue: string, rpc: Rpc, runtime
 
 /** Shared verified read path. It has no persistence, Review or transaction submission port. */
 export function createPublicSwapQuoteReader(rpcFor: (profile: SwapProfile) => Rpc, now: () => Date = () => new Date(), catalog?: CatalogSwapRuntime,
-  purpose: 'QUOTE' | 'EXECUTION' = 'EXECUTION') {
+  purpose: 'QUOTE' | 'EXECUTION' = 'EXECUTION', feePlan: SwapFeePlanner | null = null) {
   const read = async (rpc: Rpc, to: string, data: string, block: string) => hex(await rpc('eth_call', [{ to, data }, block]));
   async function quote(workflow: SemanticWorkflow, executionId: string, account?: string, expiresAt?: string): Promise<PublicQuote> {
     // A swap on a catalog network (Robinhood Chain, Base) takes the catalog path; BUILD-BASE-001: Base's reference pair included.
     const swapNode = workflow.nodes.find(node => node.actionType === 'asset.swap.exact-input'), catalogProfile = swapNode ? swapProfile(swapNode.chainId) : null;
     if (catalogProfile?.kind === 'CATALOG') {
-      const q = await catalogQuote(workflow, executionId, catalogProfile, rpcFor(catalogProfile), catalog ?? fail('PUBLIC_NETWORK_UNAVAILABLE'), now, purpose === 'QUOTE');
+      // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the server's own fee plan (trusted configuration only); never a client value.
+      const plan = feePlan ? await feePlan(workflow) : null;
+      const leg = plan?.kind === 'COLLECT' && plan.namespace === 'eip155' && plan.treatment === 'DEDUCTED'
+        ? { policyId: plan.policyId, treasury: plan.treasury.toLowerCase(), amount: plan.line.fee } : null;
+      const q = await catalogQuote(workflow, executionId, catalogProfile, rpcFor(catalogProfile), catalog ?? fail('PUBLIC_NETWORK_UNAVAILABLE'), now, purpose === 'QUOTE', leg);
       return ownerBoundSwapReview(catalogProfile) && account !== undefined ? bindSwapOwner(q, rpcFor(catalogProfile), account, expiresAt) : q;
     }
     const swap = swapOf(workflow), P = swap.profile, rpc = rpcFor(P);
@@ -1649,7 +1736,8 @@ export function createPublicSwapQuoteReader(rpcFor: (profile: SwapProfile) => Rp
   return quote;
 }
 
-function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () => Date, persistence: Persistence, catalog: CatalogSwapRuntime | undefined, idPrefix: SwapRunPrefix) {
+function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () => Date, persistence: Persistence, catalog: CatalogSwapRuntime | undefined, idPrefix: SwapRunPrefix,
+  feePlan: SwapFeePlanner | null = null) {
   const { locked } = persistence;
   const save = async (run: PublicRun) => persistence.save(run), load = async (id: string) => persistence.load(id);
   async function read(rpc: Rpc, to: string, data: string, block: string): Promise<string> {
@@ -1661,12 +1749,13 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
   async function allowance(rpc: Rpc, profile: SwapProfile, token: string, owner: string, block: string): Promise<bigint> {
     return BigInt(await read(rpc, token, allowanceData(owner, profile), block));
   }
-  const quote = createPublicSwapQuoteReader(rpcFor, now, catalog);
+  const quote = createPublicSwapQuoteReader(rpcFor, now, catalog, 'EXECUTION', feePlan);
   /** ADR-0010: a catalog network whose runtime offers a token-paid alternative evaluates, for a named owner, how the fee is paid. */
   const gasEvaluated = (profile: SwapProfile) => profile.kind === 'CATALOG' && !ownerBoundSwapReview(profile) && catalog?.gasless !== undefined;
   async function quoteFor(workflow: SemanticWorkflow, executionId: string, owner?: string): Promise<PublicQuote> {
     const q = await quote(workflow, executionId, owner), P = profileOf(q.chainId);
-    return owner !== undefined && gasEvaluated(P) ? bindSwapGas(q, owner, rpcFor(P), catalog!, now) : q;
+    // A quote carrying the platform fee leg is always the owner's own wallet transaction (never a token-paid alternative).
+    return owner !== undefined && gasEvaluated(P) && !q.platformFee ? bindSwapGas(q, owner, rpcFor(P), catalog!, now) : q;
   }
   async function prepare(workflow: SemanticWorkflow, account?: string): Promise<PublicRun> {
     const node = workflow.nodes.find(item => item.actionType === 'asset.swap.exact-input'), profile = node ? swapProfile(node.chainId) : null;
@@ -1674,7 +1763,11 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
     if (!profile || prefixFor(profile) !== idPrefix) fail('PUBLIC_WORKFLOW_UNSUPPORTED');
     const executionId = idPrefix + '-' + randomBytes(12).toString('hex');
     const q = await quoteFor(workflow, executionId, account);
-    return save({ quote: q, workflow, reviewedManifestHash: null, attempts: [], outcome: null });
+    // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a feeable swap whose quote carries no leg was not charged; the run says why (its Review shows it).
+    const plan = feePlan ? await feePlan(workflow) : null;
+    const notCollected = q.platformFee ? null : plan?.kind === 'NOT_COLLECTED' ? plan.code : plan?.kind === 'COLLECT'
+      ? !PLATFORM_FEE_SWAP_CHAINS.has(profile.chainId) ? 'PLATFORM_FEE_ROUTER_NOT_VERIFIED' : q.conversion ? 'PLATFORM_FEE_CONVERSION_NOT_COLLECTED' : 'PLATFORM_FEE_SWAP_NOT_COMPOSABLE' : null;
+    return save({ quote: q, workflow, reviewedManifestHash: null, attempts: [], outcome: null, ...notCollected ? { platformFeeNotCollected: notCollected } : {} });
   }
   async function refresh(id: string): Promise<PublicRun> {
     return locked(id, async () => {
@@ -1727,7 +1820,8 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
       };
       // The quote a new Review would present: the fresh observation, bound to the reviewed owner where the network binds owners (own fresh expiry).
       const presentable = (q: PublicQuote) => reread(() => strict ? bindSwapOwner(q, rpc, reviewedOwner!.account)
-        : reviewedGas ? bindSwapGas(q, reviewedGas.owner, rpc, catalog!, now) : Promise.resolve(q));
+        // A quote carrying the FloFi fee leg is never gas-abstracted (as `quoteFor`): it is presented as the owner-paid swap.
+        : reviewedGas && !q.platformFee ? bindSwapGas(q, reviewedGas.owner, rpc, catalog!, now) : Promise.resolve(q));
       // BUILD-FLOFI-E2E-RELIABILITY-001: the fresh market observation is compared with the REVIEWED bounds, not with the reviewed observation. The
       // swap is still built from the reviewed quote (route, minimum, deadline), so ordinary movement inside those bounds needs no new Review; see
       // `reviewedBoundsHold`. Production evidence (2026-11-01, Base): a 0.014% and a 0.034% move, both far above the reviewed minimum, each retired
@@ -1757,7 +1851,8 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
       } });
       if (!gate.executionReady) fail('EXECUTION_NOT_READY');
       const head = Number(quantity(await rpc('eth_blockNumber', []))), at = blockHex(head);
-      const amountIn = BigInt(run.quote.amountIn), q = run.quote;
+      // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the owner's whole input debit (net swap input + any fee leg) is what must be held and allowed.
+      const amountIn = grossIn(run.quote), q = run.quote;
       // BUILD-FLOFI-BRIDGE-LIVE-FIX-003: a native side is read as the account's native balance (never as WETH); native ETH in needs no allowance.
       // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: one native-balance read at the pinned block serves every native side and the fee check.
       const nativeRead = rpc('eth_getBalance', [owner, at]).then(quantity), nativeBalance = () => nativeRead;
@@ -1820,7 +1915,7 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
       const attempt: PublicAttempt = { attemptId: id + '.' + step + '.' + String(run.attempts.length + 1), executionId: id,
         step, state: 'PREPARED', createdAt: now().toISOString(), submittedAt: null, account: owner, chainId: P.chainId, environment: P.environment,
         adapter: run.quote.conversion ? 'weth9.wrap' : 'uniswap.v3', semanticRevision: run.quote.revision, manifestHash: run.quote.manifestHash,
-        tx, calldataDigest: digest(data), authorizedInput: run.quote.amountIn,
+        tx, calldataDigest: digest(data), authorizedInput: grossIn(run.quote).toString(),
         authorizedMinimumOutput: run.quote.minimumOut, preBlock: head, nativeBefore: ethBefore.toString(), inputBefore: inputBefore.toString(),
         outputBefore: outputBefore.toString(), allowanceBefore: allowanceBefore.toString(), nativeAfter: null, txHash: null, receipt: null };
       await save({ ...run, attempts: [...run.attempts, attempt] });
@@ -1976,7 +2071,16 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
         const nativeRun = Boolean(run.quote.native || run.quote.conversion);
         const proven = concurrent || relayCapable;
         // The swap's own logs: a relayed receipt's framework bookkeeping (checked above) is not part of the swap's effects.
-        const ownLogs = Array.isArray(raw.logs) ? relayed ? raw.logs.filter(log => isObject(log) && !RELAY_FRAMEWORK_LOGGERS.has(address(log.address))) : raw.logs : null;
+        const allOwnLogs = Array.isArray(raw.logs) ? relayed ? raw.logs.filter(log => isObject(log) && !RELAY_FRAMEWORK_LOGGERS.has(address(log.address))) : raw.logs : null;
+        // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a swap carrying the platform fee is always proven from its own receipt (whatever the window
+        // proof): its fee leg first (then removed), then the swap's own effects with the NET amount, by the unchanged checks below.
+        let platformFeeCredited: bigint | null = null, ownLogs = allOwnLogs;
+        if (run.quote.platformFee && attempt.step === 'swap' && status === 1) {
+          if (!allOwnLogs || P.kind !== 'CATALOG') fail('TRANSACTION_MISMATCH');
+          const leg = receiptPlatformFee(allOwnLogs, run.quote, attempt.account, P);
+          platformFeeCredited = leg.credited; ownLogs = leg.rest;
+        }
+        const swapInput = BigInt(attempt.authorizedInput) - (attempt.step === 'swap' ? feeLegOf(run.quote) : 0n);
         if (proven && status === 1 && !(nativeRun && attempt.step === 'swap')) {
           if (!ownLogs) fail('RECEIPT_INVALID');
           const records = ownLogs.filter(isObject);
@@ -1984,7 +2088,7 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
             const approvals = records.filter(log => address(log.address) === run.quote.inputToken);
             if (approvals.length !== 1 || !Array.isArray(approvals[0]!.topics) || approvals[0]!.topics[0] !== APPROVAL_TOPIC || topicAddress(approvals[0]!.topics[1]) !== attempt.account ||
                 topicAddress(approvals[0]!.topics[2]) !== P.router || quantity(approvals[0]!.data) !== BigInt(attempt.authorizedInput)) fail('TRANSACTION_MISMATCH');
-          } else receivedByReceipt = receiptSwap(ownLogs, run.quote, attempt.account, P.router, BigInt(attempt.authorizedInput));
+          } else receivedByReceipt = receiptSwap(ownLogs, run.quote, attempt.account, P.router, swapInput);
         }
         // Base Sepolia (not owner-bound) delegated redemptions keep their original window proof.
         if (delegated && !relayed && status === 1) {
@@ -2024,7 +2128,7 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
         let nativeProof: { spent: bigint; received: bigint } | null = null;
         if (nativeRun && attempt.step === 'swap' && status === 1) {
           if (!(direct || relayed) || P.kind !== 'CATALOG' || !ownLogs) fail('TRANSACTION_MISMATCH');
-          nativeProof = receiptNative(ownLogs, run.quote, attempt.account, P, BigInt(attempt.authorizedInput));
+          nativeProof = receiptNative(ownLogs, run.quote, attempt.account, P, swapInput);
         }
         const executionGasCost = gasUsed * effectiveGasPrice;
         const receipt: PublicReceipt = { transactionHash: attempt.txHash, status: status as 0 | 1,
@@ -2075,15 +2179,16 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
           // as a missing output: native in spent at most amount + gas; native out received at least the proven amount − gas. Third-party
           // deposits can only add to a balance; an owner transaction in the window (concurrent) leaves the receipt as the only proof.
           ({ spent, received } = nativeProof);
+          spent += feeLegOf(run.quote);
           const gasCost = ownerPaid(receipt, attempt.account), nativeDelta = nativeAfter - BigInt(attempt.nativeBefore);
           const nativeIn = run.quote.inputToken === NATIVE_ETH, nativeOut = run.quote.outputToken === NATIVE_ETH;
           if (!proven && (nativeIn && -nativeDelta > spent + gasCost || nativeOut && nativeDelta + gasCost < received ||
               !nativeIn && BigInt(attempt.inputBefore) - inputAfter !== spent || !nativeOut && outputAfter - BigInt(attempt.outputBefore) < received)) fail('RECONCILIATION_MISMATCH');
-          if (spent !== BigInt(run.quote.amountIn) || received < BigInt(run.quote.minimumOut)) fail('RECONCILIATION_MISMATCH');
+          if (spent !== grossIn(run.quote) || received < BigInt(run.quote.minimumOut)) fail('RECONCILIATION_MISMATCH');
         } else {
           spent = proven ? BigInt(attempt.authorizedInput) : BigInt(attempt.inputBefore) - inputAfter;
           received = proven ? receivedByReceipt! : outputAfter - BigInt(attempt.outputBefore);
-          if (spent !== BigInt(run.quote.amountIn) || received < BigInt(run.quote.minimumOut) ||
+          if (spent !== grossIn(run.quote) || received < BigInt(run.quote.minimumOut) ||
               (direct && !relayCapable && BigInt(attempt.nativeBefore) - nativeAfter < BigInt(receipt.gasCostWei)) ||
               (delegated && !relayed && nativeAfter !== BigInt(attempt.nativeBefore))) fail('RECONCILIATION_MISMATCH');
         }
@@ -2123,7 +2228,10 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
         const evidenceBundleHash = hashArtifactBytes('evidence-bundle', new TextEncoder().encode(JSON.stringify(bundle)));
         const outcome: PublicOutcome = { inputSpent: spent.toString(), outputReceived: received.toString(),
           inputAfter: inputAfter.toString(), outputAfter: outputAfter.toString(), allowanceAfter: allowanceAfter.toString(),
-          nativeAfter: nativeAfter.toString(), gasCostWei: actualGasCost.toString(), explorer, evidence: bundle, evidenceBundleHash };
+          nativeAfter: nativeAfter.toString(), gasCostWei: actualGasCost.toString(), explorer, evidence: bundle, evidenceBundleHash,
+          // The fee leg proven by this receipt (above): the only proof the platform fee was collected.
+          ...run.quote.platformFee && platformFeeCredited !== null && platformFeeCredited >= feeLegOf(run.quote)
+            ? { platformFee: { ...run.quote.platformFee, transactionHash: attempt.txHash!, verified: true as const } } : {} };
         return await save({ ...run, outcome });
       } catch (cause) {
         // Persist proven semantic mismatches so neither refresh nor a restarted worker can revive this authority.

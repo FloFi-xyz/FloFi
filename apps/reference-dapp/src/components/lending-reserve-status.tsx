@@ -121,14 +121,29 @@ export function solanaLendingObservedAt(value: string | null): string | null {
   const time = new Date(value);
   return Number.isNaN(time.getTime()) ? null : `${time.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 }
+/** The read time as the compact panel shows it ("12:00" UTC), or null when absent or unreadable (never a made-up time). */
+export function solanaLendingObservedClock(value: string | null): string | null {
+  if (!value) return null;
+  const time = new Date(value);
+  return Number.isNaN(time.getTime()) ? null : time.toISOString().slice(11, 16);
+}
+/** One compact metric row: a short label, its aligned value and, where the figure needs it, its qualification as an accessible hint. */
+function Metric({ label, value, hint, ...data }: { readonly label: string; readonly value: string; readonly hint?: string | undefined } & Record<`data-${string}`, string | undefined>) {
+  return <div {...data}>
+    <dt>{hint ? <span className="solana-lending-metric-hint" title={hint}>{label}<span className="sr-only"> ({hint})</span></span> : label}</dt>
+    <dd>{value}</dd>
+  </div>;
+}
 /**
- * The protocol-native facts of one Kamino Lend / Jupiter Lend market for a card's action: the base APR read on chain (labelled APR), the APY
- * derived from it (labelled as derived), incentives separately, utilization, the liquidity that bounds the action in its own asset, the collateral
- * parameters (an Earn deposit is never collateral), and the slot and time the market was read. An unread fact says "Unavailable" — never 0 —
- * and MOCKED data is labelled. Never a health factor: risk is checked in the protocol's own terms at Simulate and shown at Review.
+ * The protocol-native facts of one Kamino Lend / Jupiter Lend market for a card's action, as compact metric rows: the base APR read on chain, the
+ * APY derived from it (labelled as an estimate, its derivation in the hint: never a protocol figure or a promise), incentives separately,
+ * utilization, the liquidity that bounds the action in its own asset, the collateral parameters (an Earn deposit is never collateral) and when the
+ * market was read. An unread fact says "Unavailable" — never 0 — and MOCKED data is labelled. Never a health factor: risk is checked in the
+ * protocol's own terms at Simulate and shown at Review. The read's slot and exact instant stay on the element (`data-slot`, `dateTime`), not in
+ * the visible text; a read past the stale threshold is marked outdated, and the refresh repeats the protocol read (Simulate reads it again anyway).
  */
 export function SolanaLendingMarketFacts({ entry, onRefresh }: { readonly entry: SolanaCardMarketEntry;
-  /** Reads the protocol's markets again (offered beside a stale read); absent where the caller has no read to repeat. */ readonly onRefresh?: (() => void) | undefined }) {
+  /** Reads the protocol's markets again; absent where the caller has no read to repeat. */ readonly onRefresh?: (() => void) | undefined }) {
   const { t: tr, language } = useLocale();
   const lang: DisplayLanguage = language === 'PT' ? 'PT' : 'EN';
   const unavailable = tr('Unavailable');
@@ -141,31 +156,41 @@ export function SolanaLendingMarketFacts({ entry, onRefresh }: { readonly entry:
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(timer); }, []);
   const stale = solanaLendingFactsStale(entry.observedAt, now);
-  const apr = percent(entry.aprBps), apy = percent(entry.apyBps), read = solanaLendingObservedAt(entry.observedAt);
+  const apr = percent(entry.aprBps), apy = percent(entry.apyBps), clock = entry.live ? solanaLendingObservedClock(entry.observedAt) : null;
+  // "Read on chain" only for a rate that was read: an unread one is plainly unavailable.
+  const rateHint = apr === null ? undefined : entry.incentives === 'NOT_INCLUDED' ? tr('Base rate read on chain, variable. Protocol incentives are not included.')
+    : tr('Base rate read on chain, variable.');
   // Kamino Lend's reserve limits are LTVs (as its Review and the Dashboard name them); a Jupiter Lend vault's is a liquidation threshold.
-  const limits = entry.product === 'KAMINO_RESERVE' ? 'Max LTV {0} · Liquidation LTV {1}' : 'Max LTV {0} · Liquidation threshold {1}';
+  const liquidation = entry.product === 'KAMINO_RESERVE' ? 'Liquidation LTV' : 'Liquidation threshold';
   return <div className="reserve-status solana-lending-facts" role="status" data-market={entry.marketId} data-live={entry.live || undefined} data-provenance={entry.provenance ?? 'UNKNOWN'}
-    data-stale={stale || undefined}>
+    data-stale={stale || undefined} data-slot={entry.slot ?? undefined}>
     {entry.provenance === 'MOCKED' && <p>{tr('Test fixture data (MOCKED): not a live market read.')}</p>}
     {!entry.live && <p>{tr('Live market data is unavailable right now: nothing is shown as zero. Simulate reads this market on chain.')}</p>}
-    {/* "Read on chain" only for a rate that was read: an unread one is plainly unavailable. */}
-    <p>{apr === null ? tr(entry.rate === 'BORROW' ? 'Borrow APR {0}' : 'Supply APR {0}', unavailable)
-      : entry.rate === 'BORROW' ? tr('Borrow APR {0} (base rate read on chain, variable).', apr) : tr('Supply APR {0} (base rate read on chain, variable).', apr)}</p>
-    {apy && <p>{tr('APY {0}, derived from the APR (not a protocol figure, not a promise).', apy)}</p>}
-    {entry.incentives === 'INCLUDED_SEPARATELY' && <p>{tr('Rewards APR {0}, shown separately: not included in the rate above.', percent(entry.rewardsAprBps) ?? unavailable)}</p>}
-    {entry.incentives === 'NOT_INCLUDED' && <p>{tr('Protocol incentives are not included in these figures.')}</p>}
-    {entry.live && <p>{tr('Utilization {0}', percent(entry.utilizationBps) ?? unavailable)}</p>}
-    {/* A remaining deposit cap is read as null both when uncapped and when unread: it is shown only when it was read as a number. */}
-    {entry.liquidity && entry.live && (entry.liquidity.kind === 'AVAILABLE' || entry.liquidity.units !== null) && <p>{entry.liquidity.kind === 'DEPOSIT_CAP'
-      ? tr('Deposit cap remaining {0}', amount(entry.liquidity.units, entry.liquidity.decimals, entry.liquidity.symbol))
-      : tr('Available liquidity {0}', amount(entry.liquidity.units, entry.liquidity.decimals, entry.liquidity.symbol))}</p>}
-    {entry.live && entry.borrowCap && <p>{tr('Borrow cap remaining {0}', amount(entry.borrowCap.units, entry.borrowCap.decimals, entry.borrowCap.symbol))}</p>}
-    {entry.product === 'JUPITER_EARN' ? <p>{tr('Not collateral: a Jupiter Lend Earn deposit cannot back a loan.')}</p>
-      : entry.collateral && <p>{tr(limits, percent(entry.collateral.maxLtvBps) ?? unavailable, percent(entry.collateral.liquidationThresholdBps) ?? unavailable)}</p>}
-    {entry.product === 'JUPITER_VAULT' && entry.pair && <p>{tr('Isolated vault: {0} collateral, {1} debt.', entry.pair[0], entry.pair[1])}</p>}
+    <dl className="solana-lending-metrics">
+      <Metric label={tr(entry.rate === 'BORROW' ? 'Borrow APR' : 'Supply APR')} value={apr ?? unavailable} hint={rateHint} data-metric="apr"/>
+      {apy && <Metric label={tr('Est. APY')} value={apy} hint={tr('Derived from the APR: not a protocol figure, not a promise.')} data-metric="apy"/>}
+      {entry.incentives === 'INCLUDED_SEPARATELY' && <Metric label={tr('Rewards APR')} value={percent(entry.rewardsAprBps) ?? unavailable}
+        hint={tr('Shown separately: not included in the rate above.')} data-metric="rewards"/>}
+      {entry.live && <Metric label={tr('Utilization')} value={percent(entry.utilizationBps) ?? unavailable} data-metric="utilization"/>}
+      {/* A remaining deposit cap is read as null both when uncapped and when unread: it is shown only when it was read as a number. */}
+      {entry.liquidity && entry.live && (entry.liquidity.kind === 'AVAILABLE' || entry.liquidity.units !== null) && <Metric
+        label={tr(entry.liquidity.kind === 'DEPOSIT_CAP' ? 'Remaining deposit cap' : 'Available liquidity')}
+        value={amount(entry.liquidity.units, entry.liquidity.decimals, entry.liquidity.symbol)} data-metric="liquidity"/>}
+      {entry.live && entry.borrowCap && <Metric label={tr('Remaining borrow cap')} value={amount(entry.borrowCap.units, entry.borrowCap.decimals, entry.borrowCap.symbol)}
+        data-metric="borrow-cap"/>}
+      {entry.product === 'JUPITER_EARN' ? <Metric label={tr('Collateral')} value={tr('No (Earn deposit)')} hint={tr('A Jupiter Lend Earn deposit cannot back a loan.')}
+        data-metric="collateral"/>
+        : entry.collateral && <>
+          <Metric label={tr('Max LTV')} value={percent(entry.collateral.maxLtvBps) ?? unavailable} data-metric="max-ltv"/>
+          <Metric label={tr(liquidation)} value={percent(entry.collateral.liquidationThresholdBps) ?? unavailable} data-metric="liquidation"/>
+        </>}
+      {entry.product === 'JUPITER_VAULT' && entry.pair && <Metric label={tr('Isolated vault')} value={tr('{0} collateral · {1} debt', entry.pair[0], entry.pair[1])} data-metric="vault"/>}
+    </dl>
     {entry.notes.map(note => <p key={note} data-market-note={note}>{tr(SOLANA_CARD_MARKET_NOTE_TEXT[note])}</p>)}
-    {entry.slot !== null && <p className="muted">{tr('Read at slot {0} · {1}', String(entry.slot), read ?? unavailable)}</p>}
-    {stale && <p data-market-stale>{tr('This market read is more than 2 minutes old: rates and liquidity may have changed. Simulate reads the market again on chain.')}
-      {onRefresh && <>{' '}<button type="button" className="lending-card-picker-retry" onClick={onRefresh}>{tr('Refresh')}</button></>}</p>}
+    {(clock || stale || onRefresh) && <p className="solana-lending-freshness">
+      {clock && <time dateTime={entry.observedAt!}>{tr('Updated at {0} UTC', clock)}</time>}
+      {stale && <span className="solana-lending-stale" data-market-stale>{tr('Outdated values')}</span>}
+      {onRefresh && <button type="button" className="lending-card-picker-retry" onClick={onRefresh}>{tr('Refresh values')}</button>}
+    </p>}
   </div>;
 }

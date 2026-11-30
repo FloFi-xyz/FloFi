@@ -193,10 +193,11 @@ function SolanaLendingMarketPicker({ data, onSelect }: { readonly data: LendingP
       {catalog.entries.map(entry => {
         const current = entry.marketId === data.market, disabled = !entry.selectable && !current, market = solanaMarketName(entry, tr);
         const rate = solanaLendingPercent(entry.aprBps, language === 'PT' ? 'PT' : 'EN'), describedBy = `${name}-${entry.marketId}`;
-        const detail = [market, entry.rate === 'BORROW' ? tr('Borrow APR {0}', rate ?? tr('Unavailable')) : tr('Supply APR {0}', rate ?? tr('Unavailable')),
+        // A compact row: the short market name (its full name stays the option's accessible name and hover title) and its base APR.
+        const detail = [solanaMarketName(entry, tr, true), entry.rate === 'BORROW' ? tr('Borrow APR {0}', rate ?? tr('Unavailable')) : tr('Supply APR {0}', rate ?? tr('Unavailable')),
           entry.reason ? tr(SOLANA_REASON[entry.reason]) : null].filter(Boolean).join(' · ');
         return <label key={entry.marketId} className="composer-stock-option lending-card-option" data-selected={current || undefined} data-disabled={disabled || undefined}
-          data-market={entry.marketId} data-reason={entry.reason ?? undefined}>
+          data-market={entry.marketId} data-reason={entry.reason ?? undefined} title={market}>
           <input className="sr-only" type="radio" name={name} value={entry.marketId} aria-label={`${entry.symbol} · ${market}`} aria-describedby={describedBy} checked={current} disabled={disabled}
             onChange={() => { if (!disabled && !current) onSelect(entry.marketId); }}/>
           <span className="composer-token-chip">

@@ -77,3 +77,16 @@ describe('independent ABI selector and log topic derivation', () => {
     }
   });
 });
+
+describe('SwapRouter02 selectors used by the FloFi fee leg (BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001)', () => {
+  it('each selector is the first 4 bytes of keccak256 of its canonical signature (not only the same literal the mock dispatches on)', async () => {
+    const { keccakHex } = await import('../src/erc7710.js');
+    const abi = await import('../src/abi.js');
+    const of = (signature: string) => keccakHex(signature).slice(0, 10);
+    expect(abi.PULL_SELECTOR).toBe(of('pull(address,uint256)'));
+    expect(abi.SWEEP_TOKEN_SELECTOR).toBe(of('sweepToken(address,uint256,address)'));
+    expect(abi.WRAP_ETH_SELECTOR).toBe(of('wrapETH(uint256)'));
+    expect(abi.UNWRAP_WETH9_SELECTOR).toBe(of('unwrapWETH9(uint256,address)'));
+    expect(abi.MULTICALL_SELECTOR).toBe(of('multicall(uint256,bytes[])'));
+  });
+});

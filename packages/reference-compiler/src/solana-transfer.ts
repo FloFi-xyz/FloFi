@@ -23,6 +23,7 @@ import { assertMessageRoundTrip, readSolanaAccounts, rpcContextValue, setCompute
 import { assertKoraMessage, assertKoraQuote, koraAta, koraPaidAccountCreation, koraPaymentInstruction, unsignedTransactionBytes, KORA_MAX_COMPUTE_UNIT_PRICE, KORA_MECHANISM,
   KORA_TOKEN_PROGRAM, type KoraBuildOptions, type KoraFeeToken, type KoraGasTerms, type KoraPort } from './kora.js';
 import { parseMessageV0 } from './solana.js';
+import { SolanaPlatformFeeRefusal, solanaPlatformFeeInstructions, solanaPlatformFeeRequest, type SolanaPlatformFeeLeg, type SolanaPlatformFeeRequest } from './solana-platform-fee.js';
 
 export { SOLANA_TRANSFER_PROFILES, SOLANA_MAINNET_TRANSFER, SOLANA_DEVNET_TRANSFER, solanaTransferProfile, solanaTransferAsset } from '@defi-workflow-engine/action-registry';
 export type { SolanaTransferProfile, SolanaTransferAsset } from '@defi-workflow-engine/action-registry';
@@ -136,7 +137,12 @@ export type SolanaTransferReview = { format: 'gryloo.solana-transfer-review.v1';
    * ADR-0010 §4: Pimlico's Kora fee payer fronts the SOL fee and the recipient account's rent; the owner repays `gas.amount` of `gas.token` in this
    * transaction (the owner then pays no SOL at all). Absent: the owner pays the fee and any deposit in SOL.
    */
-  gas?: KoraGasTerms };
+  gas?: KoraGasTerms;
+  /**
+   * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the FloFi platform fee collected inside this same transaction, on top of the exact amount (the
+   * recipient still receives exactly `amount`; the owner's wallet is debited `amount + platformFee.amount` of the asset). Absent: none collected.
+   */
+  platformFee?: SolanaPlatformFeeLeg };
 
 const lamports = (account: RawSolanaAccount) => account?.lamports ?? 0n;
 const programOf = (profile: SolanaTransferProfile, program: 'spl-token' | 'token-2022') => program === 'token-2022' ? profile.programs.token2022 : profile.programs.token;
@@ -155,8 +161,10 @@ export function solanaTransferInstructions(intent: SolanaTransferIntent, token: 
     { pubkey: token.sourceAccount, isSigner: false, isWritable: true }, { pubkey: token.mint, isSigner: false, isWritable: false },
     { pubkey: token.destinationAccount, isSigner: false, isWritable: true }, { pubkey: intent.owner, isSigner: true, isWritable: false }] }];
 }
-const allInstructions = (intent: SolanaTransferIntent, token: SolanaTransferTokenFacts | null, units: number, price = intent.profile.computeUnitPriceMicroLamports) =>
-  [setComputeUnitLimit(units), ...setComputeUnitPrice(price), ...solanaTransferInstructions(intent, token)];
+const allInstructions = (intent: SolanaTransferIntent, token: SolanaTransferTokenFacts | null, units: number, price = intent.profile.computeUnitPriceMicroLamports,
+  fee: SolanaPlatformFeeLeg | null = null) =>
+  [setComputeUnitLimit(units), ...setComputeUnitPrice(price), ...solanaTransferInstructions(intent, token),
+    ...fee ? solanaPlatformFeeInstructions(fee, intent.owner, token?.sourceAccount ?? null, intent.profile.programs) : []];
 
 /**
  * The owner's source token account for `amount` of the token: the canonical ATA when it covers the amount, else the single sufficient account of
@@ -228,7 +236,10 @@ export function readSolanaTransferDestinationAccount(programId: string, token: S
 
 /** Chain facts of the owner, the recipient and (SPL) the mint and both token accounts, at one confirmed slot. Refuses anything unsafe. */
 export async function readSolanaTransferFacts(rpc: SolanaRpc, intent: SolanaTransferIntent, reviewedSource?: string,
-  options: { readonly ownerMayBeAbsent?: boolean } = {}): Promise<{ state: SolanaTransferState; token: SolanaTransferTokenFacts | null }> {
+  options: { readonly ownerMayBeAbsent?: boolean;
+    /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: an in-transaction platform fee to the treasury (its source must cover amount + fee). */
+    readonly platformFee?: SolanaPlatformFeeRequest } = {}):
+  Promise<{ state: SolanaTransferState; token: SolanaTransferTokenFacts | null; platformFee: SolanaPlatformFeeLeg | null }> {
   const { profile, owner, recipient, fields } = intent, P = profile.programs;
   const rent = await rpc('getMinimumBalanceForRentExemption', [0, { commitment: 'confirmed' }]);
   if (!Number.isSafeInteger(rent) || (rent as number) <= 0) fail('RPC_INVALID');
@@ -237,8 +248,11 @@ export async function readSolanaTransferFacts(rpc: SolanaRpc, intent: SolanaTran
   const destination = token ? associatedTokenAddress(recipient, token.mint, programId!, P.associatedToken) : null;
   // Prefer the sender ATA. If it cannot cover the transfer, resolve a single sufficient account belonging to this sender and mint.
   // Multiple accounts are never silently combined into a different transaction.
-  if (token && !reviewedSource) source = await selectSolanaTransferSource(rpc, profile, owner, token, programId!, BigInt(intent.amount));
-  const keys = [owner, recipient, ...token ? [token.mint, source!, destination!] : []];
+  const fee = options.platformFee ? solanaPlatformFeeRequest(options.platformFee, { owner, counterparties: [recipient] }) : null;
+  const debit = BigInt(intent.amount) + (fee ? BigInt(fee.amount) : 0n);
+  if (token && !reviewedSource) source = await selectSolanaTransferSource(rpc, profile, owner, token, programId!, debit);
+  const treasuryAccount = fee && token ? associatedTokenAddress(fee.treasury, token.mint, programId!, P.associatedToken) : null;
+  const keys = [owner, recipient, ...token ? [token.mint, source!, destination!] : [], ...fee ? [treasuryAccount ?? fee.treasury] : []];
   const { slot, accounts } = await readSolanaAccounts(rpc, keys);
   const [ownerAccount, recipientAccount] = accounts;
   // The signer pays the fee: it must be an ordinary System account (no data, not a program). ADR-0010 Kora mode: Kora pays the fee, so a wallet
@@ -247,16 +261,31 @@ export async function readSolanaTransferFacts(rpc: SolanaRpc, intent: SolanaTran
   assertSolanaTransferRecipientAccount(profile, recipientAccount ?? null);
   const state: SolanaTransferState = { slot, ownerLamports: lamports(ownerAccount ?? null).toString(), recipientExists: Boolean(recipientAccount),
     recipientLamports: lamports(recipientAccount ?? null).toString(), rentExemptMinimum: String(rent) };
-  if (!token) return { state, token: null };
+  const treasuryRead = fee ? accounts[keys.length - 1] ?? null : null;
+  if (!token) {
+    // The treasury wallet must already exist as an ordinary System wallet (a fee below its rent-exempt minimum could never open it).
+    if (fee && (!treasuryRead || treasuryRead.owner !== P.system || treasuryRead.data.length)) throw new SolanaPlatformFeeRefusal('PLATFORM_FEE_TREASURY_ACCOUNT_UNAVAILABLE');
+    return { state, token: null, platformFee: fee ? { policyId: fee.policyId, treasury: fee.treasury, amount: fee.amount, asset: { mint: null, decimals: 9, program: 'native' },
+      treasuryAccount: null, tokenProgramId: null, treasuryBalanceBefore: lamports(treasuryRead).toString() } : null };
+  }
   const [, , mintAccount, sourceAccount, destinationAccount] = accounts;
   const mint = readSolanaTransferMintAccount(programId!, token, mintAccount ?? null);
-  // The chosen source is re-read with the other facts and bound into the exact reviewed message.
-  const from = readSolanaTransferSourceAccount(programId!, token, owner, sourceAccount ?? null, BigInt(intent.amount));
+  // The chosen source is re-read with the other facts and bound into the exact reviewed message (it covers the amount and any platform fee).
+  const from = readSolanaTransferSourceAccount(programId!, token, owner, sourceAccount ?? null, debit);
   const destinationAmount = readSolanaTransferDestinationAccount(programId!, token, recipient, destinationAccount ?? null);
+  // The treasury's token account must already exist and be the treasury's own (the owner never pays FloFi's account rent).
+  let treasuryAmount: string | null = null;
+  if (fee) {
+    try { treasuryAmount = readSolanaTransferDestinationAccount(programId!, token, fee.treasury, treasuryRead); }
+    catch { throw new SolanaPlatformFeeRefusal('PLATFORM_FEE_TREASURY_ACCOUNT_UNAVAILABLE'); }
+    if (treasuryAmount === null) throw new SolanaPlatformFeeRefusal('PLATFORM_FEE_TREASURY_ACCOUNT_UNAVAILABLE');
+  }
   const known = solanaTransferAsset(profile, token.mint);
   return { state, token: { program: token.program, programId: programId!, mint: token.mint, decimals: token.decimals, symbol: known?.symbol ?? null, verified: Boolean(known),
     extensions: mint.extensions.map(e => e.type), sourceAccount: source!, destinationAccount: destination!, sourceAmount: from.amount.toString(), destinationAmount,
-    createDestination: destinationAccount === null } };
+    createDestination: destinationAccount === null },
+    platformFee: fee ? { policyId: fee.policyId, treasury: fee.treasury, amount: fee.amount, asset: { mint: token.mint, decimals: token.decimals, program: token.program },
+      treasuryAccount, tokenProgramId: programId!, treasuryBalanceBefore: treasuryAmount! } : null };
 }
 
 /** A token account's amount after a simulation (null when absent or closed); one that is not (mint, owner) under the token program is refused. */
@@ -269,41 +298,46 @@ export function tokenAmountAfter(account: RawSolanaAccount, token: Pick<SolanaTr
 }
 
 /** Read-only: chain facts, exact v0 message, RPC simulation and Review artifacts. Never signs or sends. */
-export async function simulateSolanaTransfer(workflow: SemanticWorkflow, ownerInput: string, rpc: SolanaRpc, now = Date.now()): Promise<SolanaTransferReview> {
+export async function simulateSolanaTransfer(workflow: SemanticWorkflow, ownerInput: string, rpc: SolanaRpc, now = Date.now(),
+  options: { readonly platformFee?: SolanaPlatformFeeRequest } = {}): Promise<SolanaTransferReview> {
   const intent = solanaTransferIntent(workflow, ownerInput), { profile, owner, recipient } = intent;
   await verifySolanaCluster(rpc, profile.genesisHash).catch((cause: unknown) => fail('WRONG_CLUSTER', cause));
-  const facts = await readSolanaTransferFacts(rpc, intent), token = facts.token, state = facts.state;
+  const facts = await readSolanaTransferFacts(rpc, intent, undefined, options.platformFee ? { platformFee: options.platformFee } : {});
+  const token = facts.token, state = facts.state, leg = facts.platformFee, legDebit = leg ? BigInt(leg.amount) : 0n;
   const amount = BigInt(intent.amount), reserve = BigInt(state.rentExemptMinimum);
   // A new System account must start rent-exempt, or the runtime refuses the transfer.
   if (!token && !state.recipientExists && amount < reserve) fail('AMOUNT_BELOW_RENT_EXEMPT', { minimum: state.rentExemptMinimum });
   const latest = rpcContextValue(await rpc('getLatestBlockhash', [{ commitment: 'confirmed' }]));
   const blockhash = solanaAddress(latest.blockhash), lastValidBlockHeight = latest.lastValidBlockHeight;
   if (!Number.isSafeInteger(lastValidBlockHeight)) fail('RPC_INVALID');
-  const compile = (units: number, price?: string) => serializeMessageV0(compileMessageV0(owner, allInstructions(intent, token, units, price), blockhash, {}));
-  const watched = [owner, recipient, ...token ? [token.sourceAccount, token.destinationAccount] : []];
+  const compile = (units: number, price?: string) => serializeMessageV0(compileMessageV0(owner, allInstructions(intent, token, units, price, leg), blockhash, {}));
+  const watched = [owner, recipient, ...token ? [token.sourceAccount, token.destinationAccount] : [], ...leg ? [leg.treasuryAccount ?? leg.treasury] : []];
   const simulate = (message: Uint8Array) => simulateSolanaMessage(rpc, message, watched, X);
   // The compute probe carries no priority fee: priced at the maximum limit it could exhaust a near-maximum transfer's reserve on its own.
   const probe = await simulate(compile(profile.maximumComputeUnits, '0'));
   const units = Math.min(profile.maximumComputeUnits, Math.ceil(probe.unitsConsumed * 1.2) + 5_000);
   const messageBytes = compile(units);
-  assertMessageRoundTrip(messageBytes, allInstructions(intent, token, units), owner, {}, X);
+  assertMessageRoundTrip(messageBytes, allInstructions(intent, token, units, undefined, leg), owner, {}, X);
   const final = await simulate(messageBytes);
   // Ask the cluster to price these exact bytes, including the reviewed compute budget. A null price means the blockhash is unusable.
   const priced = solanaRecord(await rpc('getFeeForMessage', [toBase64(messageBytes), { commitment: 'confirmed' }]), `${X}_RPC_INVALID`);
   if (!Number.isSafeInteger(priced.value) || (priced.value as number) <= 0) fail('FEE_UNAVAILABLE');
   const fee = BigInt(priced.value as number);
-  const [ownerAfter, recipientAfter, sourceAfter, destinationAfter] = final.accounts;
+  const [ownerAfter, recipientAfter, sourceAfter, destinationAfter] = final.accounts, treasuryAfter = leg ? final.accounts[watched.length - 1] ?? null : null;
   const ownerBefore = BigInt(state.ownerLamports), ownerPost = lamports(ownerAfter ?? null), recipientBefore = BigInt(state.recipientLamports);
   // The simulator may or may not debit the fee from the payer; any other owner difference is a mismatch.
   const ownerDebit = (expected: bigint) => { const debit = ownerBefore - ownerPost; if (debit !== expected && debit !== expected + fee) fail('SIMULATED_TRANSFER_MISMATCH', { debit: debit.toString() }); };
   let created = 0n, maximumDeposit = 0n, sourceAmountAfter: bigint | null = null, destinationAmountAfter: bigint | null = null;
   if (!token) {
     if (lamports(recipientAfter ?? null) - recipientBefore !== amount) fail('SIMULATED_TRANSFER_MISMATCH');
-    ownerDebit(amount);
+    // The platform fee is a second exact debit of the same SOL, credited to the treasury and nowhere else.
+    if (leg && lamports(treasuryAfter) - BigInt(leg.treasuryBalanceBefore) !== legDebit) fail('SIMULATED_TRANSFER_MISMATCH', { leg: 'PLATFORM_FEE' });
+    ownerDebit(amount + legDebit);
   } else {
     sourceAmountAfter = tokenAmountAfter(sourceAfter ?? null, token, owner);
     destinationAmountAfter = tokenAmountAfter(destinationAfter ?? null, token, recipient);
-    if (sourceAmountAfter === null || BigInt(token.sourceAmount) - sourceAmountAfter !== amount) fail('SIMULATED_TRANSFER_MISMATCH');
+    if (sourceAmountAfter === null || BigInt(token.sourceAmount) - sourceAmountAfter !== amount + legDebit) fail('SIMULATED_TRANSFER_MISMATCH');
+    if (leg && (tokenAmountAfter(treasuryAfter, token, leg.treasury) ?? -1n) - BigInt(leg.treasuryBalanceBefore) !== legDebit) fail('SIMULATED_TRANSFER_MISMATCH', { leg: 'PLATFORM_FEE' });
     if (destinationAmountAfter === null || destinationAmountAfter - BigInt(token.destinationAmount ?? '0') !== amount) fail('SIMULATED_TRANSFER_MISMATCH');
     // A new recipient token account keeps a rent-exempt deposit paid from the owner's SOL (recoverable only by the account's new owner).
     created = token.createDestination ? lamports(destinationAfter ?? null) : 0n;
@@ -315,7 +349,8 @@ export async function simulateSolanaTransfer(workflow: SemanticWorkflow, ownerIn
     ownerDebit(created);
   }
   // Spendable balance: the owner keeps its own rent-exempt reserve after the amount, the fee and any account deposit.
-  if (ownerBefore - (token ? 0n : amount) - fee - maximumDeposit < reserve) fail('INSUFFICIENT_SOL', { required: ((token ? 0n : amount) + fee + maximumDeposit + reserve).toString() });
+  const nativeSpend = token ? 0n : amount + legDebit;
+  if (ownerBefore - nativeSpend - fee - maximumDeposit < reserve) fail('INSUFFICIENT_SOL', { required: (nativeSpend + fee + maximumDeposit + reserve).toString() });
   const simulationResult: SolanaTransferSimulation = { slot: state.slot, unitsConsumed: final.unitsConsumed, logs: final.logs, ownerLamportsBefore: state.ownerLamports,
     ownerLamportsAfter: ownerPost.toString(), recipientLamportsBefore: state.recipientLamports, recipientLamportsAfter: lamports(recipientAfter ?? null).toString(),
     sourceAmountBefore: token?.sourceAmount ?? null, sourceAmountAfter: sourceAmountAfter?.toString() ?? null, destinationAmountBefore: token ? token.destinationAmount ?? '0' : null,
@@ -325,12 +360,12 @@ export async function simulateSolanaTransfer(workflow: SemanticWorkflow, ownerIn
   const asset = token ? { symbol: token.symbol ?? 'SPL token', mint: token.mint, decimals: token.decimals, program: token.program, verified: token.verified }
     : { symbol: 'SOL', mint: null, decimals: 9, program: 'native' as const, verified: true };
   const artifacts = buildSolanaTransferArtifacts({ workflow, intent, token, state, messageHash, maximumNetworkCost, lastValidBlockHeight: lastValidBlockHeight as number, expiresAt,
-    observedAt: new Date(now).toISOString() });
+    observedAt: new Date(now).toISOString(), ...leg ? { platformFee: leg } : {} });
   const review: Omit<SolanaTransferReview, 'commitment'> = { format: 'gryloo.solana-transfer-review.v1', workflow, chain: profile.chain, cluster: profile.cluster,
     network: profile.network, owner, recipient, amount: intent.amount, asset, token, state, blockhash, lastValidBlockHeight: lastValidBlockHeight as number,
     computeUnitLimit: units, computeUnitPrice: profile.computeUnitPriceMicroLamports, estimatedFeeLamports: fee.toString(), accountCreationLamports: created.toString(),
     maximumAccountCreationLamports: maximumDeposit.toString(), maximumNetworkCostLamports: maximumNetworkCost.toString(), message, messageHash, unsignedTransaction: toBase64(serializeTransaction(null, messageBytes)),
-    simulationResult, expiresAt, ...artifacts };
+    simulationResult, expiresAt, ...artifacts, ...leg ? { platformFee: leg } : {} };
   return { ...review, commitment: solanaSwapHash(review) };
 }
 
@@ -338,7 +373,9 @@ export async function simulateSolanaTransfer(workflow: SemanticWorkflow, ownerIn
 function buildSolanaTransferArtifacts(input: { workflow: SemanticWorkflow; intent: SolanaTransferIntent; token: SolanaTransferTokenFacts | null; state: SolanaTransferState;
   messageHash: string; maximumNetworkCost: bigint; lastValidBlockHeight: number; expiresAt: string; observedAt: string;
   /** ADR-0010: the network fee the owner repays in a token (Kora mode): bound as the owner's gas budget, in that token (it pays no SOL). */
-  tokenFee?: { mint: string; decimals: number; amount: string } }) {
+  tokenFee?: { mint: string; decimals: number; amount: string };
+  /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the in-transaction platform fee (an allowlisted recipient and a fee budget of the moved asset). */
+  platformFee?: SolanaPlatformFeeLeg }) {
   const { workflow, intent, token, state } = input, { profile, owner, recipient } = intent, chain = profile.chain, prefix = profile.idPrefix;
   const semanticHash = solanaSwapArtifactHash('semantic-workflow', workflow);
   const adapter = { id: token ? SOLANA_TOKEN_TRANSFER_ADAPTER : SOLANA_SYSTEM_TRANSFER_ADAPTER, version: '1.0.0' };
@@ -353,15 +390,17 @@ function buildSolanaTransferArtifacts(input: { workflow: SemanticWorkflow; inten
     uncertainty: [{ code: 'SOLANA_FINALITY', description: `Inclusion is a confirmed ${profile.network} slot; reconciliation waits for the finalized transaction.` }],
     unsupportedAssumptions: [], freshness: { observedAt: input.observedAt, expiresAt: input.expiresAt, maximumAgeSeconds: profile.reviewTtlSeconds } };
   const simulationHash = solanaSwapArtifactHash('simulation-bundle', simulation), ownerRef = { chainId: chain, address: owner };
-  const spendLimits = [{ asset: moved, maximumAmount: intent.amount, maximumPerStepAmount: intent.amount, maximumCumulativeAmount: intent.amount }];
+  const debit = (BigInt(intent.amount) + (input.platformFee ? BigInt(input.platformFee.amount) : 0n)).toString();
+  const spendLimits = [{ asset: moved, maximumAmount: debit, maximumPerStepAmount: debit, maximumCumulativeAmount: debit }];
   // ADR-0010: in Kora mode the owner's whole network cost is the token repayment (it pays no SOL): that is its gas budget, in the token.
   const gasBudgets = input.tokenFee ? [{ asset: { chainId: chain, address: input.tokenFee.mint, decimals: input.tokenFee.decimals }, maximumAmount: input.tokenFee.amount }]
     : [{ asset: { chainId: chain, nativeId: 'SOL', decimals: 9 }, maximumAmount: input.maximumNetworkCost.toString() }];
-  const feeBudgets: never[] = [];
+  const feeBudgets = input.platformFee ? [{ asset: moved, maximumAmount: input.platformFee.amount }] : [];
   const recovery = { failurePolicy: 'ABORT' as const, residualAssetRecipient: ownerRef, maximumAttemptsPerStep: 1, requiresHumanReview: true as const };
   const providers = { kind: 'FIXED' as const, providerId: adapter.id };
   const policy: AuthorizationPolicy = { schemaVersion: '1.0.0', policyId: `${prefix}-policy`, semanticWorkflowHash: semanticHash, artifactSetHash: artifactHash, simulationHash,
-    requiredAuthorizationClass: 'MODE_A', allowlists: { owners: [ownerRef], accounts: [ownerRef], recipients: [{ chainId: chain, address: recipient }], chains: [chain],
+    requiredAuthorizationClass: 'MODE_A', allowlists: { owners: [ownerRef], accounts: [ownerRef], recipients: [{ chainId: chain, address: recipient },
+      ...input.platformFee ? [{ chainId: chain, address: input.platformFee.treasury }] : []], chains: [chain],
       adapters: [adapter], protocols: [token ? token.program : 'native'], contracts: [contract],
       functions: [{ chainId: chain, contract: program, functionId: token ? 'transfer-checked' : 'system-transfer' }] },
     budgetReservation: { rule: 'RESERVE_BEFORE_SUBMISSION', concurrentConsumption: 'CUMULATIVE_ACROSS_BRANCHES', implementation: 'NOT_IMPLEMENTED' },

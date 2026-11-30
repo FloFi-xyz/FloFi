@@ -48,9 +48,11 @@ import { assetKey, type WorkflowRequirement } from '../delegation/steps.ts';
 import type { WorkflowComposition } from '../engine/strategy-engine';
 import { AAVE_ACTIONS, type GroupStrategy, type OwnerAnswer } from '../workflow-runs/execution-groups.ts';
 import type { BundlerClient } from './bundler.ts';
-import { buildEvmGroupCalls, DEPENDENT_CALL_GAS, evmCallsOf, L1_FEE_UPPER_BOUND_SELECTOR, OP_GAS_PRICE_ORACLE, OP_STACK_CHAIN_IDS, type AssetAmountFact,
-  type EvmGroupCalls } from './evm-calls.ts';
-import { reconcileUserOperation, reconcileWalletBatch, type CircleReconciliation, type ReconciledReceipt, type SponsoredOperations, type StepFacts } from './evm-reconcile.ts';
+import type { FeeLine } from '../platform-fee/principal.ts';
+import { buildEvmGroupCalls, deductPlatformFee, DEPENDENT_CALL_GAS, evmCallsOf, L1_FEE_UPPER_BOUND_SELECTOR, OP_GAS_PRICE_ORACLE, OP_STACK_CHAIN_IDS, withPlatformFeeCalls,
+  type AssetAmountFact, type EvmGroupCalls, type PlatformFeeLeg } from './evm-calls.ts';
+import { reconcileUserOperation, reconcileWalletBatch, type CircleReconciliation, type PlatformFeeProof, type ReconciledReceipt, type SponsoredOperations,
+  type StepFacts } from './evm-reconcile.ts';
 import type { SponsorshipPort } from '../gas-sponsorship/runtime.ts';
 import type { AcrossRoutes } from './bridge-calls.ts';
 import { assertUserFundedSubmission, type GasPaidFact } from './gas-payer.ts';
@@ -92,6 +94,16 @@ export type UserFundedDeps = {
   readonly across?: AcrossRoutes;
   /** ADR-0009: network-fee sponsorship of wallet batches (`src/gas-sponsorship`), where the operator configured it; absent: owner-paid only. */
   readonly sponsorship?: SponsorshipPort | null;
+  /**
+   * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the server's integrated platform fee plan for a group (`platform-fee/integrated.ts`, trusted configuration
+   * only). Absent: no fee leg is ever composed (as before).
+   */
+  readonly platformFee?: GroupFeePlanner | null;
+  /**
+   * The same configuration, asked again for a group's FROZEN fee leg before the server accepts the owner's signature for it and before it relays
+   * it (kill switch, policy identity, treasury). Absent, or false: a prepared leg is never accepted or sent (the owner prepares again).
+   */
+  readonly platformFeeStillCollectable?: ((fee: { readonly policyId: string; readonly treasury: string }) => Promise<boolean>) | null;
   /** ADR-0010: Circle's USDC paymaster where the operator enabled it (`FLOFI_CIRCLE_USDC_GAS`) on a bundler chain; absent: native gas only. */
   readonly circle?: CircleDeps | null;
   /** ADR-0010 §4: Pimlico's Kora fee payer for Solana groups the owner's SOL cannot pay (the owner repays in USDC/USDT); absent: native only. */
@@ -102,8 +114,34 @@ export type UserFundedDeps = {
  * considered for this preparation (a group whose earlier wallet batch may still be in the owner's wallet keeps its batch). `wallet`: the owner's
  * EVM wallet as the browser reported it (FloFi Wallet signs no typed data: no Circle).
  */
+/**
+ * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: whether a group's batch carries the FloFi platform fee. COLLECT only for a group that IS the whole
+ * workflow on one EVM chain (one atomic batch: the fee lands with every step or not at all); its legs are deducted from a gross-budget step or added
+ * on top. NOT_COLLECTED: feeable, but this execution cannot carry it (the prepared group says why; its Review shows the fee as not charged).
+ */
+export type GroupFeeDecision = { readonly kind: 'COLLECT'; readonly policyId: string; readonly treasury: string; readonly legs: readonly PlatformFeeLeg[] }
+  | { readonly kind: 'NOT_COLLECTED'; readonly code: string };
+export type GroupFeePlanner = (input: { readonly composition: WorkflowComposition; readonly requirement: WorkflowRequirement; readonly group: GroupInput }) =>
+  Promise<GroupFeeDecision | null>;
+/** A prepared group's frozen fee leg (what its calls pay the treasury), or null. */
+export const preparedPlatformFee = (prepared: Readonly<Record<string, unknown>> | null | undefined): { readonly policyId: string; readonly treasury: string } | null => {
+  const fee = (prepared as { platformFee?: { policyId?: unknown; treasury?: unknown } } | null | undefined)?.platformFee;
+  return fee && typeof fee.policyId === 'string' && typeof fee.treasury === 'string' ? { policyId: fee.policyId, treasury: fee.treasury } : null;
+};
+/** A fee leg that would push a wallet batch past EIP-5792's call limit is not collected (the batch runs without it), never an unpreparable batch. */
+const MAX_BATCH_CALLS = 16;
+/** The prepared group's record of the fee decision (in the artifact the owner reviews and signs). */
+const feeRecord = (fee: GroupFeeDecision | null) => fee?.kind === 'COLLECT'
+  ? { platformFee: { policyId: fee.policyId, treasury: fee.treasury.toLowerCase(), legs: fee.legs.map(l => ({ token: l.token ? l.token.toLowerCase() : null,
+    decimals: l.decimals, amount: l.amount.toString(), deductFrom: l.deductFrom })) } }
+  : fee?.kind === 'NOT_COLLECTED' ? { platformFeeNotCollected: fee.code } : {};
 export type GroupInput = { readonly runId: string; readonly groupIndex: number; readonly strategy: GroupStrategy; readonly chain: string; readonly feePayer: string;
-  readonly stepFrom: number; readonly stepTo: number; readonly preview?: boolean; readonly tokenGas?: boolean; readonly wallet?: 'INJECTED' | 'FLOFI_WALLET' };
+  readonly stepFrom: number; readonly stepTo: number; readonly preview?: boolean; readonly tokenGas?: boolean; readonly wallet?: 'INJECTED' | 'FLOFI_WALLET';
+  /**
+   * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the run's platform fee authorization (0038, recorded at its creation), read by the caller. A group is
+   * charged only under it; a Review `preview` (no run yet) is planned as the run will be. Absent and not a preview: never charged.
+   */
+  readonly feeAuthorization?: { readonly policyId: string; readonly status: string; readonly lines: readonly FeeLine[] } | null };
 export type Prepared = Readonly<Record<string, unknown>> & { readonly kind: GroupStrategy };
 /**
  * P0 approved UX (board 07): the numbers behind USER_FUNDED_INSUFFICIENT_NATIVE_BALANCE, exactly as this module already read and computed them
@@ -144,14 +182,15 @@ async function feeFacts(t: ChainTransport, owner: string) {
 export const walletBatchId = (runId: string, groupIndex: number) => '0x' + createHash('sha256').update(`flofi:user-funded-batch:${runId}:${groupIndex}`).digest('hex');
 /** A well-formed 65-byte ECDSA signature that recovers to nobody's account: bundler estimation validates without reverting on length. */
 const ESTIMATION_SIGNATURE = '0x' + 'ff'.repeat(32) + '7f' + 'ff'.repeat(31) + '1c';
-const nativeSpend = (group: EvmGroupCalls) => group.calls.reduce((sum, c) => c.kind === 'NATIVE_TRANSFER' ? sum + BigInt(c.amount) : sum, 0n);
+const nativeSpend = (group: EvmGroupCalls) => group.calls.reduce((sum, c) => c.kind === 'NATIVE_TRANSFER' || c.kind === 'PLATFORM_FEE' && c.token === null
+  ? sum + BigInt(c.amount) : sum, 0n);
 
 /**
  * ADR-0010: the shortfall of a group whose owner cannot pay the native fee, or — when the policy picks it — the Circle-paid operation that replaces
  * it (`circle-gas.ts` decides eligibility for exactly these calls; `selectGasMechanism` decides). `circleOnly` (a due user operation asking
  * whether Circle applies): the same, but a batch the owner COULD pay natively answers CIRCLE_NOT_NEEDED and the caller keeps its own shortfall.
  */
-type BatchOptions = { readonly circleOnly?: boolean; readonly plannedStrategy?: GroupStrategy };
+type BatchOptions = { readonly circleOnly?: boolean; readonly plannedStrategy?: GroupStrategy; readonly fee?: GroupFeeDecision | null };
 const withUnavailable = (short: Result<never>, unavailable: readonly MechanismUnavailable[]): Result<never> =>
   short.ok || !short.evidence || !unavailable.length ? short : { ...short, evidence: { ...short.evidence, unavailable } };
 async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowRequirement, g: GroupInput, guaranteed: ReadonlyMap<number, AssetAmountFact>,
@@ -160,10 +199,23 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
   if (!t) return no('USER_FUNDED_RPC_UNAVAILABLE');
   // Every swap of the batch is refused on chain after the preparation's validity: a wallet prompt left open never executes a stale quote.
   const deadline = Math.floor((deps.now().getTime() + EVM_PREPARED_TTL_MS) / 1000);
-  const built = await buildEvmGroupCalls(requirement, g.stepFrom, g.stepTo, { chains: deps.chains, owner: g.feePayer, transport: deps.evm, guaranteed, deadline,
-    ...deps.across ? { across: deps.across } : {}, nowMs: deps.now().getTime() });
+  // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a fee leg only in a batch of an account that is ALREADY a smart account (code present): a plain EOA's
+  // atomic batch would install a new delegation inside the same confirmation, which the platform fee never does (it is then not collected).
+  // Only the owner's own verified MetaMask EIP-7702 smart account (the same delegator a user operation requires): any other code — a foreign
+  // delegation, a contract wallet FloFi has not verified — is not charged.
+  let fee = options.fee ?? null;
+  if (fee?.kind === 'COLLECT' && String(await t.rpc('eth_getCode', [g.feePayer.toLowerCase(), 'latest'])).toLowerCase() !== '0xef0100' + erc4337.DELEGATOR_IMPLEMENTATION.slice(2).toLowerCase())
+    fee = { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_ACCOUNT_UPGRADE_NOT_ALLOWED' };
+  const collect = fee?.kind === 'COLLECT' ? fee : null;
+  const built = await buildEvmGroupCalls(collect ? deductPlatformFee(requirement, collect.legs) : requirement, g.stepFrom, g.stepTo, { chains: deps.chains, owner: g.feePayer,
+    transport: deps.evm, guaranteed, deadline, ...deps.across ? { across: deps.across } : {}, nowMs: deps.now().getTime() });
   if (!built.ok) return no(built.code, built.stepIndex);
-  const group = built.value, calls = evmCallsOf(group);
+  const group = collect ? withPlatformFeeCalls(built.value, collect.legs, collect.treasury, collect.policyId) : built.value, calls = evmCallsOf(group);
+  if (collect && calls.length > MAX_BATCH_CALLS)
+    return prepareWalletBatch(deps, requirement, g, guaranteed, { ...options, fee: { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_TRANSACTION_TOO_LARGE' } });
+  // The treasury is also a recipient of this batch: its legs could not be told apart from the fee's at reconciliation. Not charged.
+  if (collect && group.calls.some(c => (c.kind === 'ERC20_TRANSFER' || c.kind === 'NATIVE_TRANSFER') && c.to.toLowerCase() === collect.treasury.toLowerCase()))
+    return prepareWalletBatch(deps, requirement, g, guaranteed, { ...options, fee: { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_TREASURY_IS_PARTY' } });
   const stepOfCall = (index: number | null) => index === null ? null : group.steps.find(s => s.calls.includes(index))?.stepIndex ?? null;
   // P0 workflow execution: the WHOLE batch is simulated in order from the owner's account before anything is offered (every call succeeds, each
   // swap meets its signed minimum and the owner receives exactly what its pool sent, an Aave borrow leaves a health factor of at least 2.0),
@@ -174,6 +226,8 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
     simulation = simulated.value;
     gas = simulated.value.gasUsed.reduce((sum, g) => sum + BigInt(g), 0n) + 30_000n;
   } else if (simulated.code !== 'USER_FUNDED_SIMULATION_UNAVAILABLE') return no(simulated.code, stepOfCall(simulated.callIndex) ?? group.steps[0]?.stepIndex ?? null);
+  // Without a whole-batch simulation nothing proves the owner's balance covers every step AND the fee: the batch is offered without the leg.
+  else if (collect) return prepareWalletBatch(deps, requirement, g, guaranteed, { ...options, fee: { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_SIMULATION_UNAVAILABLE' } });
   else {
     // Without a whole-batch simulation on this RPC, two kinds of batch are never offered blind; each is refused with a closed code (the steps
     // then run through their own flows):
@@ -229,12 +283,17 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
     // ADR-0010: native gas is short — the chain's token-paid alternative, when the operator enabled it and this group never handed a batch to the
     // owner's wallet (that batch could still execute: the group keeps it). ADR-0009's FloFi-paid offer, when one exists, keeps its own rule.
     if (offer || g.tokenGas === false) return short;
+    // A Circle-paid operation never carries the platform fee (its USDC permit cap and paymaster prefund do not account for it): the batch is
+    // prepared again without the leg, and says why.
+    // Only where Circle could be considered at all (elsewhere the shortfall above, with the leg counted, is the answer).
+    if (collect && deps.circle?.chains.includes(g.chain))
+      return prepareWalletBatch(deps, requirement, g, guaranteed, { ...options, fee: { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_GAS_MODE_UNSUPPORTED' } });
     const circle = await circleAttempt(deps, { runId: g.runId, groupIndex: g.groupIndex, chain: g.chain, strategy: options.plannedStrategy ?? g.strategy,
       ...g.wallet ? { wallet: g.wallet } : {}, group, calls, simulation, simulatedGas: gas, fees, l1FeeUpperBound, nativeRequired: maxCost + nativeSpend(group),
       nativeSpend: nativeSpend(group), now: deps.now(), deadline });
     if (!circle.considered) return short;
     const selection = selectGasMechanism({ chain: g.chain, nativeCovers: false, candidate: circle.candidate });
-    if (selection.mechanism === 'CIRCLE_USDC_PAYMASTER' && circle.prepared) return ok(circle.prepared as Prepared);
+    if (selection.mechanism === 'CIRCLE_USDC_PAYMASTER' && circle.prepared) return ok({ ...circle.prepared, ...feeRecord(fee) } as Prepared);
     return withUnavailable(short, selection.unavailable);
   }
   if (options.circleOnly) return no('CIRCLE_NOT_NEEDED');
@@ -255,14 +314,14 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
     }, () => null),
   ]);
   return ok({ kind: 'EVM_WALLET_BATCH', chainId: group.chainId, owner: group.owner, group, request, fromBlock, ...ownerNonce !== null ? { ownerNonce } : {},
-    ...fromBlockHash ? { fromBlockHash } : {}, simulation,
+    ...fromBlockHash ? { fromBlockHash } : {}, simulation, ...feeRecord(fee),
     ...sponsorship ? { sponsorship } : {},
     fee: { payer: group.owner, unit: 'wei', estimatedGas: gas.toString(), maxFeePerGas: maxFeePerGas.toString(), maxCost: maxCost.toString(),
       l1FeeUpperBound: l1FeeUpperBound.toString(), estimated: true, sponsorship: sponsorship ? sponsorship.required ? 'REQUIRED' : 'OFFERED' : null } });
 }
 
 async function prepareUserOperation(deps: UserFundedDeps, requirement: WorkflowRequirement, g: GroupInput, guaranteed: ReadonlyMap<number, AssetAmountFact>,
-  delayed: boolean): Promise<Result<Prepared>> {
+  delayed: boolean, fee: GroupFeeDecision | null = null): Promise<Result<Prepared>> {
   const t = deps.evm(g.chain), bundler = deps.bundler(g.chain);
   if (!t) return no('USER_FUNDED_RPC_UNAVAILABLE');
   // P0: an Aave step is signed only after its exact calls were simulated on the state they run on (health factor ≥ 2.0 after a borrow, the
@@ -279,9 +338,12 @@ async function prepareUserOperation(deps: UserFundedDeps, requirement: WorkflowR
   const bridgeStep = requirement.steps.slice(g.stepFrom, g.stepTo + 1).find(s => s.action === 'bridge');
   if (bridgeStep) return no('USER_OPERATION_BRIDGE_SIGNED_WHEN_DUE', bridgeStep.index);
   if (!bundler) return no('USER_OPERATION_BUNDLER_UNAVAILABLE');
-  const built = await buildEvmGroupCalls(requirement, g.stepFrom, g.stepTo, { chains: deps.chains, owner: g.feePayer, transport: deps.evm, guaranteed });
+  // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the platform fee leg inside the owner's own (already upgraded) smart account's operation.
+  const collect = fee?.kind === 'COLLECT' ? fee : null;
+  const built = await buildEvmGroupCalls(collect ? deductPlatformFee(requirement, collect.legs) : requirement, g.stepFrom, g.stepTo,
+    { chains: deps.chains, owner: g.feePayer, transport: deps.evm, guaranteed });
   if (!built.ok) return no(built.code, built.stepIndex);
-  const group = built.value, callData = erc4337.batchCallData(evmCallsOf(group));
+  const group = collect ? withPlatformFeeCalls(built.value, collect.legs, collect.treasury, collect.policyId) : built.value, callData = erc4337.batchCallData(evmCallsOf(group));
   // The account must already BE the owner's MetaMask EIP-7702 smart account: a typed-data signature cannot upgrade an account, so an operation
   // signed for a plain account would only be refused by the bundler after the delivery landed (the group is then a wallet batch, when due).
   const code = String(await t.rpc('eth_getCode', [group.owner, 'latest'])).toLowerCase();
@@ -315,13 +377,13 @@ async function prepareUserOperation(deps: UserFundedDeps, requirement: WorkflowR
     // wallet batch (deadline-bounded calls, simulated whole), never as an operation signed upfront.
     if (g.tokenGas === false || !deps.circle?.chains.includes(g.chain)) return short;
     const viaCircle = await prepareWalletBatch(deps, requirement, { ...g, strategy: 'EVM_WALLET_BATCH', preview: true }, guaranteed,
-      { circleOnly: true, plannedStrategy: g.strategy });
+      { circleOnly: true, plannedStrategy: g.strategy, ...fee ? { fee: fee.kind === 'COLLECT' ? { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_GAS_MODE_UNSUPPORTED' } : fee } : {} });
     if (viaCircle.ok) return viaCircle;
     const unavailable = viaCircle.evidence?.unavailable ?? (viaCircle.code === 'CIRCLE_NOT_NEEDED' ? []
       : [{ mechanism: 'CIRCLE_USDC_PAYMASTER' as const, code: viaCircle.code.split(':')[0]! }]);
     return withUnavailable(short, unavailable);
   }
-  return ok({ kind: 'EVM_USER_OPERATION', chainId: group.chainId, owner: group.owner, group, upgraded,
+  return ok({ kind: 'EVM_USER_OPERATION', chainId: group.chainId, owner: group.owner, group, upgraded, ...feeRecord(fee),
     op: serialOp(op), userOpHash: erc4337.userOpHash(op, group.chainId), typedData: erc4337.delegatorUserOpTypedData(group.chainId, op),
     fee: { payer: group.owner, unit: 'wei', maxFeePerGas: maxFeePerGas.toString(), maxCost: maxCost.toString(), estimated: !delayed } });
 }
@@ -650,8 +712,11 @@ export async function prepareGroup(deps: UserFundedDeps, composition: WorkflowCo
   try {
     assertExecutionEnabled();
     let r: Result<Prepared>;
-    if (g.strategy === 'EVM_WALLET_BATCH') r = await prepareWalletBatch(deps, requirement, g, guaranteed);
-    else if (g.strategy === 'EVM_USER_OPERATION') r = await prepareUserOperation(deps, requirement, g, guaranteed, options.delayed === true);
+    // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the group's platform fee decision (EVM batches only; every other strategy is several transactions).
+    const fee = deps.platformFee && (g.strategy === 'EVM_WALLET_BATCH' || g.strategy === 'EVM_USER_OPERATION')
+      ? await deps.platformFee({ composition, requirement, group: g }) : null;
+    if (g.strategy === 'EVM_WALLET_BATCH') r = await prepareWalletBatch(deps, requirement, g, guaranteed, { fee });
+    else if (g.strategy === 'EVM_USER_OPERATION') r = await prepareUserOperation(deps, requirement, g, guaranteed, options.delayed === true, fee);
     else if (g.strategy === 'SOLANA_SIGN_ALL') r = await prepareSolanaSignAll(deps, composition, requirement, g);
     else if (g.strategy === 'EVM_OWNER_STEP') r = await prepareFloFiWalletCircle(deps, requirement, g, guaranteed);
     else return no('USER_FUNDED_GROUP_NOT_PREPARABLE');
@@ -1097,7 +1162,9 @@ async function advanceKoraGroup(deps: UserFundedDeps, rpc: SolanaRpc, txs: reado
 export type Reconciled = { readonly status: 'PENDING' }
   | { readonly status: 'RECONCILED'; readonly steps: readonly StepFacts[]; readonly gasPaid: GasPaidFact; readonly transactions: readonly string[]; readonly group?: EvmGroupCalls;
       /** EVM wallet batches: the receipts re-read from the chain (a bridge's deposit and its block are identified from them). */
-      readonly receipts?: readonly ReconciledReceipt[] }
+      readonly receipts?: readonly ReconciledReceipt[];
+      /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the batch's platform fee legs as its reconciliation proved them. */
+      readonly platformFee?: PlatformFeeProof }
   | { readonly status: 'FAILED'; readonly code: string; readonly gasPaid: GasPaidFact | null; readonly transactions: readonly string[]; readonly steps?: readonly StepFacts[];
     readonly group?: EvmGroupCalls }
   /**
@@ -1295,7 +1362,7 @@ export async function reconcileEvmGroup(deps: UserFundedDeps, prepared: Prepared
     const from = matched ? { group: matched } : {};
     // Only a reverted batch FAILED; a mismatch the chain did not revert is UNMATCHED (it may have executed).
     return r.status === 'PENDING' ? r : r.status === 'RECONCILED' ? { status: 'RECONCILED', steps: r.steps, gasPaid: r.gasPaid, transactions: r.transactions, ...from,
-      ...r.receipts ? { receipts: r.receipts } : {} }
+      ...r.receipts ? { receipts: r.receipts } : {}, ...r.platformFee ? { platformFee: r.platformFee } : {} }
       : { status: r.status === 'REVERTED' ? 'FAILED' : 'UNMATCHED', code: r.code, gasPaid: r.gasPaid, transactions: r.transactions, ...from };
   }
   const bundler = deps.bundler(group.chain), userOpHash = String(submission.userOpHash);
@@ -1319,7 +1386,8 @@ const entryPointOf = (prepared: Prepared): string => circleFactsOf(prepared)?.en
  * matched from it).
  */
 const userOperationOutcome = (r: Awaited<ReturnType<typeof reconcileUserOperation>>): Reconciled => r.status === 'PENDING' ? r
-  : r.status === 'RECONCILED' ? { status: 'RECONCILED', steps: r.steps, gasPaid: r.gasPaid, transactions: r.transactions, ...r.receipts ? { receipts: r.receipts } : {} }
+  : r.status === 'RECONCILED' ? { status: 'RECONCILED', steps: r.steps, gasPaid: r.gasPaid, transactions: r.transactions, ...r.receipts ? { receipts: r.receipts } : {},
+    ...r.platformFee ? { platformFee: r.platformFee } : {} }
   : { status: r.status === 'REVERTED' ? 'FAILED' : 'UNMATCHED', code: r.code, gasPaid: r.gasPaid, transactions: r.transactions };
 /**
  * Resend refusals that decide nothing about the operation (the bundler, the fee market, a pause, beta access): retried on a later pass. A Circle
