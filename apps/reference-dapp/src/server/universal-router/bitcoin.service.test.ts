@@ -59,7 +59,7 @@ async function executeBase(c: Ctx, w = workflow()): Promise<UniversalRecord> {
     await c.service.handoff(run.id);
     const { hash } = c.base.wallet.send(begun.transaction);
     await c.service.report(run.id, { kind: 'HASH', hash });
-    const record = await c.service.observe(run.id);
+    await c.service.observe(run.id);
     if (begun.attempt.step === 'DEPOSIT') { c.base.mine(); c.base.mine(); c.base.mine(); return c.service.observe(run.id); }
   }
   throw new Error('no deposit');

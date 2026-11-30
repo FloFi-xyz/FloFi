@@ -7,8 +7,8 @@
  */
 import { orcaLiquidityProfile, resolveNodeCapability, uniswapLiquidityProfile } from '@defi-workflow-engine/action-registry';
 import { resolveNetworkAsset } from '../domain/asset-catalogs';
-import { composeWorkflowBound, NETWORKS, strategyNetwork, type Composition, type WorkflowComposition } from '../engine/strategy-engine';
-import { NETWORK_CHAINS } from '../engine/capability-catalog';
+import { composeWorkflowBound, destinationNetworkFacts, NETWORKS, strategyNetwork, type Composition, type WorkflowComposition } from '../engine/strategy-engine';
+import { destinationChainOf, NETWORK_CHAINS } from '../engine/capability-catalog';
 import type { NetworkId, StrategyAction, StrategyInput, StrategySpec } from '../engine/strategy-spec';
 
 export type Namespace = 'eip155' | 'solana';
@@ -100,8 +100,8 @@ function stepOf(composition: Composition, index: number): StepRequirement {
   return { index, strategy, network, chain, namespace: chain.startsWith('solana:') ? 'solana' : 'eip155', action: strategy.action,
     actionTypes: [...new Set(nodes.map((n: Node) => n.actionType))], adapterId: adapters.length === 1 ? adapters[0]! : null, inputs, outputs,
     slippageBps: typeof slippage?.maximumBps === 'number' ? slippage.maximumBps : null,
-    destinationChain: strategy.action === 'bridge' ? NETWORK_CHAINS[strategy.destinationNetwork] : null,
-    fundsClass: NETWORKS[network].class === 'MAINNET' || (strategy.action === 'bridge' && NETWORKS[strategy.destinationNetwork].class === 'MAINNET') ? 'REAL_FUNDS' : 'TEST_FUNDS',
+    destinationChain: strategy.action === 'bridge' ? destinationChainOf(strategy.destinationNetwork) : null,
+    fundsClass: NETWORKS[network].class === 'MAINNET' || (strategy.action === 'bridge' && destinationNetworkFacts(strategy.destinationNetwork).class === 'MAINNET') ? 'REAL_FUNDS' : 'TEST_FUNDS',
     stepHash: composition.workflowHash };
 }
 function symbolOfAddress(strategy: StrategySpec, asset: Quantity['asset']): string {

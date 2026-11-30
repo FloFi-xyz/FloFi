@@ -21,6 +21,7 @@
  * exactly as in the DApp. A decision only DESCRIBES what to do (propose, cancel, status…); the service performs it through the shared
  * platform. Nothing here can approve, sign or execute, and no message is ever treated as authorization.
  */
+import { answerBuyBitcoin, buyBitcoinRefusal, nextBuyBitcoinStep, readBuyBitcoin, type BuyBitcoinDraft, type BuyBitcoinField } from '../../domain/buy-bitcoin';
 import { parseLocalCommand, type Command } from '../../domain/commands';
 import { MAX_WORKFLOW_STEPS } from '../../engine/strategy-spec';
 import { buildCopilotFacts } from '../../domain/copilot-answers';
@@ -68,10 +69,15 @@ export type ChannelState = {
   readonly greeted: boolean;
   /** BUILD-CHAT-LEARNING-002: how many Copilot requests this conversation made (an observation counts once per request). */
   readonly requests?: number;
+  /** BTC-NATIVE-001: a Buy Bitcoin request waiting for one field (re-validated on every use; never an authorization). */
+  readonly buyBitcoin?: { readonly draft: BuyBitcoinDraft; readonly field: BuyBitcoinField } | null;
 };
 export const freshState = (language: ChannelLanguage): ChannelState =>
   ({ v: 1, language, copilot: null, pending: null, approvalId: null, lastApprovalId: null, choices: [], greeted: false });
 export const MAX_STATE_BYTES = 32_768;
+/** A stored Buy Bitcoin draft has exactly the draft's shape (anything else is dropped; every value is re-validated before use). */
+const isBuyBitcoinDraft = (value: unknown): value is BuyBitcoinDraft => !!value && typeof value === 'object' && !Array.isArray(value)
+  && ['source', 'asset', 'amount', 'recipient', 'language'].every(key => key in (value as object)) && Object.keys(value as object).length === 5;
 
 export type TurnContent = InboundContent | { readonly kind: 'SECRET'; readonly language: ChannelLanguage };
 export type TurnAction = 'REPLY' | 'PROPOSE' | 'CANCEL' | 'LINK' | 'STATUS' | 'OPT_OUT' | 'OPT_IN' | 'IGNORE' | 'SUBSCRIBE' | 'MEMORY'
@@ -281,6 +287,33 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   if (!openQuestion && AUTHORIZATION.test(normalized)) return decision('REPLY', 'AUTHORIZATION_REFUSED', greet([text(m.authority)]), greeted);
   // Catalog-network symbols resolve only in validated catalogs, registered for the networks this request names (where the deployment enables them).
   await input.catalogs?.([...conversation.segment, raw].join('\n'));
+  // BTC-NATIVE-001: Buy Bitcoin, read deterministically and asked one field at a time (the web chat's same journey), then the exact universal bridge
+  // command to Bitcoin. "My wallet" never becomes a Bitcoin address; nothing reaches a model.
+  const bitcoinLanguage = PORTUGUESE.test(raw) ? 'PT' : state.language;
+  try {
+    const open = state.buyBitcoin ?? null;
+    let draft = open && isBuyBitcoinDraft(open.draft) ? answerBuyBitcoin(open.draft, open.field, raw) : null;
+    if (!draft) draft = readBuyBitcoin(raw);
+    if (draft) {
+      const next = nextBuyBitcoinStep(draft), base = { ...greeted, buyBitcoin: null };
+      if (next.kind === 'REFUSED') return decision('REPLY', next.code, greet([text(next.text[bitcoinLanguage])]), base);
+      if (next.kind === 'ASK') {
+        const choices = next.options.slice(0, 8).map((label, at) => ({ id: `btc-${at + 1}`, label }));
+        return decision('REPLY', `BUY_BITCOIN_ASK_${next.field.toUpperCase()}`, greet([{ text: next.text[bitcoinLanguage], choices, link: null }]),
+          { ...base, choices, buyBitcoin: { draft, field: next.field } });
+      }
+      const command = parseLocalCommand(next.sentence, BASE, CONTEXT, null);
+      const proposed = withCopilot(base, recordProposal(closeSegment(conversation), environment(command, learning), command), environment(command, learning), { pending: command });
+      return decision('PROPOSE', 'PROPOSED_EXACT', greet([]), proposed, { command, notes: [...next.notes[bitcoinLanguage]] });
+    }
+  } catch (cause) {
+    const code = cause instanceof Error ? cause.message : 'BITCOIN_ADDRESS_INVALID';
+    if (/^(?:BUY_BITCOIN|BITCOIN_ADDRESS)_[A-Z_]+$/.test(code)) {
+      const keep = state.buyBitcoin?.field === 'recipient' && code.startsWith('BITCOIN_ADDRESS_') ? { buyBitcoin: state.buyBitcoin } : { buyBitcoin: null };
+      return decision('REPLY', code, greet([text(buyBitcoinRefusal(code)[bitcoinLanguage])]), { ...greeted, ...keep });
+    }
+    throw cause;
+  }
   // The exact grammar first: exactly what a user could type in FloFi's chat, with no default beneficiary.
   try {
     const command = parseLocalCommand(raw, BASE, CONTEXT, null);

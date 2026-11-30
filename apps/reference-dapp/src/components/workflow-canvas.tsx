@@ -821,7 +821,8 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       // Keep the established EVM fallback (Base first) when a source change invalidates its destination. Solana remains independently selectable.
       const mainnets = [...Object.values(UNIVERSAL_CANVAS_LABEL).filter(label => label !== 'Solana'), 'Solana'];
       const choices = network ? routerChainChoices(network, networks.source) : null;
-      const sources = universal ? mainnets : choices?.sources ?? [];
+      // BTC-NATIVE-001: Bitcoin is a destination only (Buy Bitcoin); it is never offered as a source.
+      const sources = universal ? mainnets.filter(label => label !== UNIVERSAL_CANVAS_LABEL.bitcoin) : choices?.sources ?? [];
       const destinations = (universal ? mainnets.filter(label => label !== networks.source) : choices?.destinations ?? []) as CanvasBridgeNetworks['destination'][];
       const routed = routerNetworkOfInput(networks);
       return {
@@ -867,6 +868,13 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     const destinationField = (id: string, networks: CanvasBridgeNetworks, canonical: string): CardDestination | undefined => {
       const sourceKey = universalKeyOfCanvasLabel(networks.source), destinationKey = universalKeyOfCanvasLabel(networks.destination);
       if (environment !== 'mainnet' || !sourceKey || !destinationKey || sourceKey === destinationKey) return undefined;
+      // BTC-NATIVE-001: FloFi connects no Bitcoin wallet: the Bitcoin address is always typed by the owner (nothing automatic, nothing suggested).
+      if (UNIVERSAL_NETWORKS[destinationKey].ecosystem === 'BITCOIN') {
+        const typed = recipientInputs[id], value = typed ?? canonical, check = value.trim() ? checkDestinationAddress(destinationKey, value) : null;
+        return { network: UNIVERSAL_NETWORKS[destinationKey].name, value, auto: null, autoAddress: null, candidates: [], label: 'Bitcoin address',
+          status: check ? check.ok ? 'valid' : check.code === 'DESTINATION_WRONG_ECOSYSTEM' ? 'wrong-ecosystem' : 'invalid' : 'required',
+          placeholder: 'Bitcoin address (bc1…, 1… or 3…)', changed: typed !== undefined, onChange: (next: string) => editCanvasRecipient?.(id, next) };
+      }
       const ecosystem = destinationEcosystemOf(destinationKey), cross = destinationEcosystemOf(sourceKey) !== ecosystem, network = UNIVERSAL_NETWORKS[destinationKey].name;
       const resolution = ecosystem === 'evm' ? destinations.evm : destinations.solana;
       // Suggestions are the owner's wallets whose ADDRESS is valid for this destination (a mislabelled saved entry is never suggested).

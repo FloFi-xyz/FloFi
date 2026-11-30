@@ -100,6 +100,8 @@ async function discoverRelay(http: UniversalHttp, api: string, r: UniversalQuote
 async function discoverLifi(http: UniversalHttp, api: string, r: DiscoveryRequest, owner: string, recipient: string, headers: Record<string, string> | undefined,
   o: UniversalHttpOptions): Promise<DiscoveryCandidate[]> {
   const S = r.source, D = r.destination, native = (n: UniversalNetwork) => n.ecosystem === 'EVM' ? '0x0000000000000000000000000000000000000000' : '11111111111111111111111111111111';
+  // BTC-NATIVE-001: LI.FI reaches Bitcoin only through deposit-address bridges FloFi does not verify; Bitcoin quotes come from Relay alone.
+  if (r.source.ecosystem === 'BITCOIN' || r.destination.ecosystem === 'BITCOIN') return [candidate('lifi', 'lifi', 'NO_ROUTE', { reason: 'LIFI_BITCOIN_NOT_VERIFIED' })];
   let raw: unknown;
   try {
     raw = await http.post(`${api}/advanced/routes`, { fromChainId: S.providers.lifi.chainId, toChainId: D.providers.lifi.chainId, fromTokenAddress: tokenKey(S, r.inputToken, native(S)),
@@ -220,7 +222,7 @@ export function createUniversalDiscovery(config: { readonly http: UniversalHttp;
   if (!(window.deadlineMs > 0 && window.compareMs >= 0 && window.compareMs <= window.deadlineMs)) throw new Error('UNIVERSAL_DISCOVERY_WINDOW_INVALID');
   return {
     async discover(r: DiscoveryRequest, providers: readonly UniversalRoutingProvider[] = ['relay', 'lifi', 'mayan', 'across'], options: { readonly signal?: AbortSignal } = {}): Promise<DiscoveryResult> {
-      const subject = (n: UniversalNetwork) => n.ecosystem === 'EVM' ? QUOTE_SUBJECTS.EVM : QUOTE_SUBJECTS.SOLANA;
+      const subject = (n: UniversalNetwork) => n.ecosystem === 'EVM' ? QUOTE_SUBJECTS.EVM : n.ecosystem === 'BITCOIN' ? QUOTE_SUBJECTS.BITCOIN : QUOTE_SUBJECTS.SOLANA;
       const owner = r.owner ?? subject(r.source), recipient = r.recipient ?? subject(r.destination);
       const relayRequest: UniversalQuoteRequest = { source: r.source, destination: r.destination, inputToken: r.inputToken, outputToken: r.outputToken, amount: r.amount, owner,
         recipient, slippageBps: r.slippageBps, nowMs: now().getTime(), reviewTtlSeconds: config.reviewTtlSeconds ?? UNIVERSAL_ROUTER_DEPLOYMENT.reviewTtlSeconds,

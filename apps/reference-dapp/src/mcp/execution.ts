@@ -19,7 +19,7 @@ import type { EvidenceMaturity, ExecutionEnvironment } from '@defi-workflow-engi
 import { ETHEREUM_ROUTER_NETWORKS } from '@defi-workflow-engine/action-registry';
 import type { FlowName } from '../../backend/flows.ts';
 import { NETWORKS, reviewComposition, type Composition, type WorkflowComposition } from '../engine/strategy-engine';
-import { NETWORK_IDS, type NetworkId, type StrategyAction, type StrategySpec } from '../engine/strategy-spec';
+import { isDestinationOnlyNetwork, NETWORK_IDS, type DestinationNetworkId, type NetworkId, type StrategyAction, type StrategySpec } from '../engine/strategy-spec';
 import { agentRolloutAllows, type PendingAgentCapability } from '../domain/agent-rollout';
 import { delegableByCode } from '../workflow-runs/authorization-plan.ts';
 import type { McpRuntime } from './runtime.ts';
@@ -84,7 +84,7 @@ export function readHandoffPolicy(env: Env): HandoffPolicy {
 }
 
 export type PlanStep = { readonly index: number; readonly action: StrategyAction | 'supply' | 'borrow' | 'swap'; readonly network: NetworkId;
-  readonly destinationNetwork: NetworkId | null; readonly nodeIds: readonly string[]; readonly kind: string; readonly protocol: string;
+  readonly destinationNetwork: DestinationNetworkId | null; readonly nodeIds: readonly string[]; readonly kind: string; readonly protocol: string;
   readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS'; readonly environment: ExecutionEnvironment;
   /** The existing flow that executes this step on its own, and the hash of the step's own IR (what that flow reviews). */
   readonly flow: FlowName | null; readonly workflowHash: string };
@@ -98,7 +98,9 @@ export type ExecutionPlan = { readonly kind: 'SINGLE_FLOW' | 'COMPOSITE_FLOW' | 
   readonly steps: readonly PlanStep[]; readonly networks: readonly NetworkId[]; readonly networkEnvironment: ExecutionEnvironment;
   readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS' };
 
-const networksOf = (spec: StrategySpec): NetworkId[] => spec.action === 'bridge' ? [spec.sourceNetwork, spec.destinationNetwork] : [spec.network];
+// BTC-NATIVE-001: a destination-only network (Bitcoin) is a mainnet but no account network; the plan's networks are the account networks it uses.
+const networksOf = (spec: StrategySpec): NetworkId[] => spec.action === 'bridge'
+  ? [spec.sourceNetwork, ...isDestinationOnlyNetwork(spec.destinationNetwork) ? [] : [spec.destinationNetwork]] : [spec.network];
 const fundsOf = (networks: readonly NetworkId[]) => networks.some(n => NETWORKS[n].class === 'MAINNET') ? 'REAL_FUNDS' as const : 'TEST_FUNDS' as const;
 const environmentOf = (networks: readonly NetworkId[]): ExecutionEnvironment => networks.some(n => NETWORKS[n].environment === 'MAINNET') ? 'MAINNET' : 'PUBLIC_TESTNET';
 

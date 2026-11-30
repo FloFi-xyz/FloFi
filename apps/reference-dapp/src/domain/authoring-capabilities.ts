@@ -15,7 +15,7 @@
  */
 import { AAVE_V3_AMOUNT_POLICY, AAVE_V3_LENDING_PROFILES, SOLANA_LENDING_PROFILES, solanaLendingAssetOf } from '@defi-workflow-engine/action-registry';
 import { UNIVERSAL_NETWORKS, UNIVERSAL_SOURCE_NETWORK_KEYS } from '@defi-workflow-engine/workflow-contracts';
-import type { StrategyAction, StrategySpec } from '../engine/strategy-spec';
+import { isDestinationOnlyNetwork, type StrategyAction, type StrategySpec } from '../engine/strategy-spec';
 export type { StrategyAction };
 import { STRATEGY_EXAMPLES } from '../engine/strategy-examples';
 import { NETWORKS, networkIdentity, type CopilotNetworkId, type NetworkIdentity } from './network-registry';
@@ -38,7 +38,9 @@ function capabilityOf(strategy: StrategySpec): AuthoringCapability {
     certifiedRoute: strategy.action === 'bridge' && s.routing === 'auto', protocol: typeof s.protocol === 'string' ? s.protocol : null });
 }
 /** Every supported action × network (× destination), in the canonical examples' order. */
-export const AUTHORING_CAPABILITIES: readonly AuthoringCapability[] = Object.freeze(STRATEGY_EXAMPLES.map(example => capabilityOf(example.strategy)));
+// BTC-NATIVE-001: Buy Bitcoin examples (a destination-only network) are authored by their own deterministic journey (domain/buy-bitcoin.ts), not here.
+export const AUTHORING_CAPABILITIES: readonly AuthoringCapability[] = Object.freeze(STRATEGY_EXAMPLES
+  .filter(example => !(example.strategy.action === 'bridge' && isDestinationOnlyNetwork(example.strategy.destinationNetwork))).map(example => capabilityOf(example.strategy)));
 
 const unique = <T>(values: readonly T[]): T[] => [...new Set(values)];
 /**

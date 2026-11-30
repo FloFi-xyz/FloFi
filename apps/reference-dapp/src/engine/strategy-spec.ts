@@ -19,6 +19,13 @@ import { SOLANA_LENDING_PROFILES } from '@defi-workflow-engine/action-registry';
 export const NETWORK_IDS = ['base', 'base-sepolia', 'arbitrum-one', 'ethereum', 'arbitrum-sepolia', 'ethereum-sepolia', 'solana', 'solana-devnet', 'robinhood', 'robinhood-testnet'] as const;
 export type NetworkId = (typeof NETWORK_IDS)[number];
 /**
+ * BTC-NATIVE-001: destination-only networks — a bridge may deliver there, nothing else names them (no account, no source, no catalog):
+ * `bitcoin` is Bitcoin Mainnet (native BTC to an explicit Bitcoin address; real funds).
+ */
+export const DESTINATION_ONLY_NETWORK_IDS = ['bitcoin'] as const;
+export type DestinationNetworkId = NetworkId | (typeof DESTINATION_ONLY_NETWORK_IDS)[number];
+export const isDestinationOnlyNetwork = (id: unknown): id is (typeof DESTINATION_ONLY_NETWORK_IDS)[number] => (DESTINATION_ONLY_NETWORK_IDS as readonly unknown[]).includes(id);
+/**
  * BUILD-FLOFI-MAINNET-PRODUCT-001: the test networks. The engine composes them (CI and engineering certification), but the public product's
  * schema never offers them and every public surface refuses them (`platform/strategy.ts`, `domain/network-scope.ts`).
  */
@@ -39,6 +46,9 @@ const Decimal = (description: string) => Type.String({ pattern: '^(0|[1-9][0-9]{
 const EvmAddress = (description: string) => Type.String({ pattern: '^0x[0-9a-fA-F]{40}$', minLength: 42, maxLength: 42, description });
 /** BUILD-SOLANA-TRANSFER-UX-001: a base58 Solana public key (case-sensitive); decoded to exactly 32 bytes at composition. */
 const SolanaAddress = (description: string) => Type.String({ pattern: '^[1-9A-HJ-NP-Za-km-z]{32,44}$', minLength: 32, maxLength: 44, description });
+/** BTC-NATIVE-001: a Bitcoin Mainnet address (P2PKH 1…, P2SH 3…, Bech32 bc1q…, Taproot bc1p…); its checksum and type are verified at composition. */
+const BitcoinAddress = Type.String({ pattern: '^(?:bc1[02-9ac-hj-np-z]{11,71}|BC1[02-9AC-HJ-NP-Z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{24,34})$', minLength: 26, maxLength: 74,
+  description: 'Bitcoin Mainnet recipient address, exactly as the user wrote it.' });
 const Slippage = Type.Integer({ minimum: 0, maximum: 10_000, description: 'Maximum slippage in basis points (100 = 1%). Omit to start at FloFi\'s default of 100 bps (1%); each action enforces its own maximum.' });
 const Version = Type.Literal(1, { description: 'Strategy contract version. Omit or 1.' });
 /**
@@ -62,7 +72,8 @@ const Bridge = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('bridge'),
   sourceNetwork: enumOf(['base-sepolia', 'base', 'arbitrum-one', 'robinhood', 'ethereum', 'solana'] as const, 'Source network. Every mainnet (solana, base, arbitrum-one, ethereum, ' +
     'robinhood) bridges to every other mainnet (real funds); base-sepolia pairs only with arbitrum-sepolia (test USDC). Routes are discovered live and shown with their provider at Review.'),
-  destinationNetwork: enumOf(['arbitrum-sepolia', 'arbitrum-one', 'robinhood', 'base', 'ethereum', 'solana'] as const, 'Destination network (a different network from the source).'),
+  destinationNetwork: enumOf(['arbitrum-sepolia', 'arbitrum-one', 'robinhood', 'base', 'ethereum', 'solana', 'bitcoin'] as const, 'Destination network (a different network from the source). ' +
+    'bitcoin = Bitcoin Mainnet: buys NATIVE BTC (outputAsset "BTC", never WBTC/cbBTC) delivered to an explicit Bitcoin `recipient` address, which is required.'),
   asset: BridgeAsset,
   amount: Decimal('Source token amount as a decimal string, e.g. "5".'),
   /** BUILD-CROSSCHAIN-UNIVERSAL-001 */
@@ -70,8 +81,9 @@ const Bridge = Type.Object({
   routing: Type.Optional(enumOf(['auto', 'best', 'relay', 'lifi', 'mayan', 'across'] as const, 'Provider policy. auto = the certified Router (LI.FI first, then direct Across) for its USDC/USDG EVM pairs, ' +
     'otherwise best; best = every provider is asked and the executable route with the highest guaranteed minimum is chosen; relay, lifi, mayan, across = only that provider (execution eligibility is checked separately). Default auto.')),
   slippageBps: Type.Optional(Slippage),
-  recipient: Type.Optional(Type.Union([EvmAddress('EVM destination recipient.'), SolanaAddress('Solana destination recipient wallet.')], { description: 'Destination recipient in the ' +
-    'destination network\'s address format. Omit to deliver to the signing wallet (same ecosystem) or to the wallet of the destination ecosystem connected in the FloFi app (Solana ⇄ EVM), bound at Review.' })),
+  recipient: Type.Optional(Type.Union([EvmAddress('EVM destination recipient.'), SolanaAddress('Solana destination recipient wallet.'), BitcoinAddress],
+    { description: 'Destination recipient in the destination network\'s address format. Omit to deliver to the signing wallet (same ecosystem) or to the wallet of the destination ' +
+    'ecosystem connected in the FloFi app (Solana ⇄ EVM), bound at Review. Required for bitcoin: copy the Bitcoin Mainnet address exactly as the user wrote it; never infer "my wallet".' })),
 }, strict);
 const Swap = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('swap'),
@@ -270,7 +282,8 @@ const PUBLIC_EVM_LENDING = ['base', 'arbitrum-one', 'ethereum'] as const;
 const PublicBridge = Type.Object({
   ...Bridge.properties,
   sourceNetwork: enumOf(PUBLIC_NETWORK_IDS, 'Source mainnet. All 20 directed pairs are representable; provider eligibility is discovered separately.'),
-  destinationNetwork: enumOf(PUBLIC_NETWORK_IDS, 'Destination mainnet, different from the source.'),
+  destinationNetwork: enumOf([...PUBLIC_NETWORK_IDS, ...DESTINATION_ONLY_NETWORK_IDS], 'Destination mainnet, different from the source. bitcoin = Bitcoin Mainnet: ' +
+    'buys native BTC (outputAsset "BTC") delivered to the required Bitcoin `recipient` address.'),
 }, strict);
 const PublicSwap = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('swap'),

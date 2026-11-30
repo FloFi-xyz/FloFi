@@ -24,7 +24,7 @@ import { createAuthoredLending } from '../domain/lending-authoring';
 import { describeProposal } from '../domain/proposal';
 import { createRouterNode, routerNetworkOfInput, ROUTER_NETWORK_OPTIONS, type RouterBridgeInput, type RouterDestination, type RouterSource } from '../domain/router-authoring';
 import { createUniversalBridgeFromInput, defaultUniversalOutput, resolveUniversalAsset, universalAssetReference, type UniversalBridgeInput, type UniversalBridgeRouting } from '../domain/universal-bridge-authoring';
-import { isSolanaPublicKey, UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
+import { bitcoinAddressRefusal, isSolanaPublicKey, parseBitcoinAddress, UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { networkIdentity } from '../domain/network-registry';
 import { authoringAssetSymbol } from '../domain/asset-catalogs';
 import { createCryptoActionNode, type CryptoActionInput } from '../domain/crypto-action-picker';
@@ -42,7 +42,7 @@ import { createSwapNode, type Direction } from '../domain/swap-authoring';
 import { DEFAULT_SLIPPAGE_BPS, defaultSlippageWithin, formatSlippage } from '../domain/slippage-policy';
 import { createUniswapLiquidityNode, uniswapLiquidityProfileFor, type UniswapLiquidityNetwork } from '../domain/uniswap-liquidity-authoring';
 import { workflowSteps, type WorkflowStep } from '../domain/workflow-steps';
-import { isStrategyInput, isStrategySpec, isStrategyWorkflow, MAX_WORKFLOW_STEPS, strategyInputIssues, strategySpecIssues, NETWORK_IDS, type NetworkId, type SchemaIssue, type StrategyInput,
+import { isDestinationOnlyNetwork, type DestinationNetworkId, isStrategyInput, isStrategySpec, isStrategyWorkflow, MAX_WORKFLOW_STEPS, strategyInputIssues, strategySpecIssues, NETWORK_IDS, type NetworkId, type SchemaIssue, type StrategyInput,
   type SolanaLendingStrategyProtocol, type StrategySpec } from './strategy-spec';
 import { canonicalBindings, validateBindings, type WorkflowBinding, type WorkflowBindingInput } from './workflow-bindings';
 
@@ -68,6 +68,9 @@ export const NETWORKS: Readonly<Record<NetworkId, { readonly label: string; read
     return [key, { label: identity.name, class: key === 'solana-devnet' ? 'DEVNET' : identity.environment,
       environment: identity.environment === 'MAINNET' ? 'MAINNET' : 'PUBLIC_TESTNET' }];
   })) as Record<NetworkId, { label: string; class: 'MAINNET' | 'TESTNET' | 'DEVNET'; environment: ExecutionEnvironment }>);
+/** BTC-NATIVE-001: the facts of a bridge destination, Bitcoin Mainnet included (a real-funds mainnet that is never an account network). */
+export const destinationNetworkFacts = (id: DestinationNetworkId) => isDestinationOnlyNetwork(id)
+  ? { label: 'Bitcoin', class: 'MAINNET' as const, environment: 'MAINNET' as ExecutionEnvironment } : NETWORKS[id];
 /**
  * BUILD-BASE-001: the catalog networks (official asset catalog: Robinhood Chain, Base) by strategy id → their authoring network name. Their
  * swaps, positions and transfers are the Canvas's catalog actions; Base's USDC ⇄ WETH swap keeps its BUILD-002 command (hash continuity).
@@ -91,7 +94,7 @@ const isUniversalKey = (network: string): network is UniversalNetworkKey => Obje
  */
 export function isUniversalBridgeSpec(spec: BridgeSpec): boolean {
   if (!isUniversalKey(spec.sourceNetwork) || !isUniversalKey(spec.destinationNetwork) || spec.sourceNetwork === spec.destinationNetwork) return false;
-  if (spec.routing === 'best' || spec.routing === 'relay' || spec.routing === 'mayan') return true;
+  if (spec.routing === 'best' || spec.routing === 'relay' || spec.routing === 'mayan' || isDestinationOnlyNetwork(spec.destinationNetwork)) return true;
   const chains = routerChains(spec), network = chains.source && chains.destination ? routerNetworkOfInput(chains) : null;
   if (!network) return true;
   const pair = ROUTER_NETWORK_OPTIONS[network].pair;
@@ -177,11 +180,16 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
         const cross = UNIVERSAL_NETWORKS[source].ecosystem !== UNIVERSAL_NETWORKS[destination].ecosystem;
         if (spec.outputAsset === undefined) notes.push(`No destination asset given: ${output.symbol} on ${UNIVERSAL_NETWORKS[destination].name} is proposed and shown at Review.`);
         if (spec.routing === undefined || spec.routing === 'auto') notes.push('Default routing best applied: every provider is asked; the executable route with the highest guaranteed minimum is chosen and shown at Review.');
+        // BTC-NATIVE-001: Bitcoin needs the explicit Bitcoin address (FloFi connects no Bitcoin wallet; "my wallet" is never inferred).
+        const bitcoin = UNIVERSAL_NETWORKS[destination].ecosystem === 'BITCOIN';
+        if (bitcoin && spec.recipient === undefined) throw new Error('UNIVERSAL_BITCOIN_RECIPIENT_REQUIRED');
         if (spec.recipient === undefined) notes.push(cross ? `No recipient given: the ${UNIVERSAL_NETWORKS[destination].ecosystem === 'SOLANA' ? 'Solana' : 'EVM'} wallet you connect in the FloFi app receives the funds (bound at Review).`
           : 'No recipient given: the wallet that signs in the FloFi app receives the funds (bound at Review).');
+        if (bitcoin) notes.push('Native BTC on the Bitcoin network is delivered to the Bitcoin address given (never a token such as WBTC or cbBTC); it is final after six confirmations.');
         const evmDestination = UNIVERSAL_NETWORKS[destination].ecosystem === 'EVM';
-        if (spec.recipient !== undefined && (evmDestination ? !/^0x[0-9a-fA-F]{40}$/.test(spec.recipient) : !isSolanaPublicKey(spec.recipient))) throw new Error('UNIVERSAL_RECIPIENT_INVALID');
-        const recipient = spec.recipient === undefined ? undefined : evmDestination ? lower(spec.recipient) : spec.recipient;
+        if (spec.recipient !== undefined && (evmDestination ? !/^0x[0-9a-fA-F]{40}$/.test(spec.recipient) : bitcoin ? !parseBitcoinAddress(spec.recipient) : !isSolanaPublicKey(spec.recipient)))
+          throw new Error(bitcoin ? (bitcoinAddressRefusal(spec.recipient) ?? 'UNIVERSAL_RECIPIENT_INVALID') : 'UNIVERSAL_RECIPIENT_INVALID');
+        const recipient = spec.recipient === undefined ? undefined : evmDestination ? lower(spec.recipient) : bitcoin ? parseBitcoinAddress(spec.recipient)!.address : spec.recipient;
         return { notes, strategy: { version: 1, action: 'bridge', sourceNetwork: spec.sourceNetwork, destinationNetwork: spec.destinationNetwork, asset,
           outputAsset, amount: spec.amount, routing: spec.routing === undefined || spec.routing === 'auto' ? 'best' : spec.routing, slippageBps: slippage!,
           ...recipient === undefined ? {} : { recipient } } };

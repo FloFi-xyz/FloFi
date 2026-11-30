@@ -17,7 +17,8 @@ import { ROUTER_PAIRS } from '@defi-workflow-engine/workflow-contracts';
 import { composeStrategy, dappReviewContext, NETWORKS, strategyNetwork } from './strategy-engine';
 import { STRATEGY_EXAMPLES } from './strategy-examples';
 import { networkCatalog } from '../domain/asset-catalogs';
-import { NETWORK_IDS, PUBLIC_NETWORK_IDS, PUBLIC_STRATEGY_ACTIONS, type NetworkId, type StrategyAction, type StrategySpec } from './strategy-spec';
+import { isDestinationOnlyNetwork, NETWORK_IDS, PUBLIC_NETWORK_IDS, PUBLIC_STRATEGY_ACTIONS, type DestinationNetworkId, type NetworkId, type StrategyAction, type StrategySpec } from './strategy-spec';
+import { BITCOIN_MAINNET } from '@defi-workflow-engine/workflow-contracts';
 import type { NetworkScope } from '../domain/network-scope';
 
 /** CAIP-2 identity of each network, read from the registries that serve it. */
@@ -28,10 +29,12 @@ export const NETWORK_CHAINS: Readonly<Record<NetworkId, string>> = Object.freeze
   'solana': SOLANA_MAINNET_CHAIN, 'solana-devnet': SOLANA_DEVNET_CHAIN,
   'robinhood': ROBINHOOD_BASE_ASSETS.chain, 'robinhood-testnet': ROBINHOOD_TESTNET_TRANSFER.chain, 'ethereum': ETHEREUM_BASE_ASSETS.chain,
 });
+/** BTC-NATIVE-001: the CAIP-2 chain of a bridge destination (Bitcoin Mainnet included). */
+export const destinationChainOf = (id: DestinationNetworkId): string => isDestinationOnlyNetwork(id) ? BITCOIN_MAINNET : NETWORK_CHAINS[id];
 const networkOfChain = (chain: string): NetworkId | null => NETWORK_IDS.find(id => NETWORK_CHAINS[id] === chain) ?? null;
 /** A strategy of the public product: every network it names is a mainnet (so the Base Sepolia lending composition is not one). */
 export const strategyInScope = (strategy: StrategySpec): boolean => [strategyNetwork(strategy), strategy.action === 'bridge' ? strategy.destinationNetwork : null]
-  .every(network => network === null || PUBLIC_NETWORK_IDS.includes(network));
+  .every(network => network === null || isDestinationOnlyNetwork(network) || PUBLIC_NETWORK_IDS.includes(network));
 const actionsOn = (network: NetworkId): StrategyAction[] => [...new Set(STRATEGY_EXAMPLES.filter(e => strategyNetwork(e.strategy) === network ||
   e.strategy.action === 'bridge' && e.strategy.destinationNetwork === network).map(e => e.strategy.action))];
 
@@ -126,7 +129,7 @@ export function supportedAssets(scope: NetworkScope, network?: NetworkId): reado
 }
 
 export type CodeCapability = {
-  readonly action: StrategyAction; readonly network: NetworkId; readonly destinationNetwork: NetworkId | null; readonly example: StrategySpec;
+  readonly action: StrategyAction; readonly network: NetworkId; readonly destinationNetwork: DestinationNetworkId | null; readonly example: StrategySpec;
   readonly funds: 'REAL_FUNDS' | 'TEST_FUNDS'; readonly actionTypes: readonly string[]; readonly adapters: readonly string[];
   /** The registry's verdict for this network's public environment (PUBLIC_TESTNET or MAINNET). */
   readonly publicEnvironment: ExecutionEnvironment;

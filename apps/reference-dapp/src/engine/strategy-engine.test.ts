@@ -127,6 +127,10 @@ describe('BUILD-MCP-001 deterministic engine facade', () => {
       'batch-payment-ethereum': 'batch pay 5 USDC to 0x1234567890abcdef1234567890abcdef12345678 and 10 USDC to 0xabcdef0123456789abcdef0123456789abcdef01 on Ethereum',
       // KAN-20: the Solana Batch Payment example, recipients exactly as written (base58 is case-sensitive).
       'batch-payment-solana': 'pay 1 USDC to CtV2foUoy5uJaK5Wybz8Nf1xmC6TgDv93itdja7n9yvH and 2 USDC to 92yJ8DJi8fbWhAjeK39QZWR1skhE39MzE4etRiWMzntw on Solana',
+      // BTC-NATIVE-001: Buy Bitcoin (native BTC to an explicit Bitcoin address) is the same universal grammar.
+      ...Object.fromEntries(([['base', 'Base', 'USDC', '50'], ['arbitrum-one', 'Arbitrum One', 'USDC', '50'], ['ethereum', 'Ethereum', 'USDC', '50'],
+        ['robinhood', 'Robinhood Chain', 'ETH', '0.01'], ['solana', 'Solana', 'USDC', '50']] as const).map(([key, name, asset, amount]) => [`buy-bitcoin-${key}-${asset.toLowerCase()}`,
+        `bridge ${amount} ${asset} from ${name} to Bitcoin receive BTC to bc1qs5wv65dc2h8mu38t8fu34qnf42uceqemxc5p8d2jy57024fzqjcqwjcjfy via relay slippage 100 bps`])),
     };
     expect(Object.keys(sentences).sort()).toEqual(STRATEGY_EXAMPLES.map(e => e.id).sort());
     for (const example of STRATEGY_EXAMPLES) {

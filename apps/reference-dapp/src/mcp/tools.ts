@@ -878,6 +878,9 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
         // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (§9.2): the finality wait in words a host can quote (never a completion: see lifecycle.completed).
         ...view.status === 'DESTINATION_OBSERVED' ? ['The bridge delivery was found on the destination network and is waiting for network finality and reconciliation. ' +
           'FloFi checks it automatically; no action or signature is needed. It is not completed until lifecycle.completed is true.'] : [],
+        // BTC-NATIVE-001: a verified Bitcoin payment awaiting confirmations (never a completion before six; no further signature is needed).
+        ...(view as { errorCode?: unknown }).errorCode === 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS' ? ['BTC was sent to the reviewed Bitcoin address and is awaiting ' +
+          'Bitcoin network confirmations (six are required). FloFi checks it automatically; no action or signature is needed. It is not completed until lifecycle.completed is true.'] : [],
         // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a lending repay is "repaid in full" only when FloFi's reconciled evidence says so.
         ...'repayOutcome' in view ? ['Say a debt was repaid in full only when repayOutcome is FULLY_REPAID. RESIDUAL_DEBT: residualDebt (raw units of the repaid asset) ' +
           'is still owed. NOT_CONFIRMED: the repayment landed but no position read confirmed the remaining debt. null: no repay outcome is stated yet.'] : []] };

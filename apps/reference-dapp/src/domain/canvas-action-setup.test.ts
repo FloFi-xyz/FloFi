@@ -312,7 +312,8 @@ describe('Bridge card networks use existing router authoring capabilities', () =
 
   it('offers the existing endpoint catalog and changes only the chosen side of a new card', () => {
     expect(CANVAS_BRIDGE_NETWORK_OPTIONS.source).toEqual([...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.source), 'Solana']);
-    expect(CANVAS_BRIDGE_NETWORK_OPTIONS.destination).toEqual([...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.destination), 'Solana']);
+    // BTC-NATIVE-001: Bitcoin is a destination only (Buy Bitcoin), never a source.
+    expect(CANVAS_BRIDGE_NETWORK_OPTIONS.destination).toEqual([...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.destination), 'Solana', 'Bitcoin']);
     const initial = input(start('bridge'), '2.5'), source = choose(initial, { source: 'Base' });
     expect(source.actionSetup).toMatchObject({ amount: '2.5', networks: { source: 'Base', destination: 'Arbitrum Sepolia' } });
     expect(source.editor.workflow).toBe(initial.editor.workflow);

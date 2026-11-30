@@ -155,6 +155,8 @@ export type CardDestination = { network: string; value: string; auto: string | n
   status: 'valid' | 'loading' | 'choose' | 'required' | 'unavailable' | 'invalid' | 'wrong-ecosystem'; placeholder: string; changed?: boolean; onChange(value: string): void;
   /** The kind of wallet the destination needs ('Solana' or 'EVM'), named in the warning so the owner knows which wallet to bring. */
   ecosystem?: 'Solana' | 'EVM';
+  /** BTC-NATIVE-001: the field's own label ("Bitcoin address"); default "Destination wallet". */
+  label?: string;
   /** Connect a wallet of the destination ecosystem in this page (the existing wallet connection; it signs nothing). Rejects when none connected. */
   onConnect?: (() => Promise<void>) | undefined;
   /** The account's wallets could not be read: read them again (one new bounded read; nothing is connected or signed). */
@@ -199,7 +201,7 @@ export function DestinationField({ destination, onCommit, onLeave, onCancel, pen
   // and returns focus to it (focus stays on the card, so leaving does not apply it before the owner presses Enter or leaves the card).
   return <div className="composer-recipient composer-destination nodrag nopan" data-destination-state={state} onClick={event => event.stopPropagation()} onBlur={onLeave}
     onKeyDown={event => { event.stopPropagation(); if (event.key === 'Enter' && onCommit && event.target === field.current) { event.preventDefault(); onCommit(); } }}>
-    <label htmlFor={id}>{tr('Destination wallet')}</label>
+    <label htmlFor={id}>{tr(destination.label ?? 'Destination wallet')}</label>
     <input ref={field} id={id} className="composer-recipient-input numeric" type="text" inputMode="text" autoComplete="off" spellCheck={false} maxLength={128}
       value={destination.value} placeholder={destination.auto ?? tr(destination.placeholder)} list={destination.candidates.length ? list : undefined}
       title={destination.value || destination.autoAddress || tr('Paste or type the destination wallet address')}

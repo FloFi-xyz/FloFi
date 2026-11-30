@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { BITCOIN_MAINNET } from '@defi-workflow-engine/workflow-contracts';
 import { EVM_WALLET_NETWORKS } from '../wallet/evm-networks';
 import { JUPITER_SOLANA_MAINNET, ORCA_WHIRLPOOLS_DEVNET } from '@defi-workflow-engine/action-registry';
 import type { Workflow } from './initial-workflow';
@@ -23,6 +24,8 @@ export function shellChainLabel(chain: string): string {
   if (chain === 'eip155:31337') return 'Local fork (31337)';
   if (chain === 'eip155:10') return 'Optimism';
   if (chain === JUPITER_SOLANA_MAINNET.chain) return JUPITER_SOLANA_MAINNET.network;
+  // BTC-NATIVE-001: Bitcoin Mainnet, a delivery destination only.
+  if (chain === BITCOIN_MAINNET) return 'Bitcoin';
   if (chain === ORCA_WHIRLPOOLS_DEVNET.chain) return ORCA_WHIRLPOOLS_DEVNET.network;
   return chain;
 }

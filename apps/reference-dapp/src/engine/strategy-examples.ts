@@ -52,6 +52,11 @@ export const STRATEGY_EXAMPLES: readonly { readonly id: string; readonly strateg
     outputAsset: 'WETH', owner: EXAMPLE_ACCOUNT } },
   // BUILD-RH-002: Robinhood Chain (real funds). Examples use the code-pinned USDG and WETH so they compose without the registry; a Stock Token
   // (e.g. `outputAsset: 'TSLA'`) is named the same way once the official registry is loaded.
+  // BTC-NATIVE-001: Buy Bitcoin — native BTC on Bitcoin Mainnet to an explicit Bitcoin address (sha256-derived public example address; nobody is known
+  // to hold its key), from each source network and asset whose Relay route was verified live on 2026-11-30.
+  ...([['base', 'USDC'], ['arbitrum-one', 'USDC'], ['ethereum', 'USDC'], ['robinhood', 'ETH'], ['solana', 'USDC']] as const).map(([sourceNetwork, asset]) => ({
+    id: `buy-bitcoin-${sourceNetwork}-${asset.toLowerCase()}`, strategy: { action: 'bridge' as const, sourceNetwork, destinationNetwork: 'bitcoin' as const, asset, outputAsset: 'BTC',
+      amount: asset === 'ETH' ? '0.01' : '50', routing: 'relay' as const, recipient: 'bc1qs5wv65dc2h8mu38t8fu34qnf42uceqemxc5p8d2jy57024fzqjcqwjcjfy' } })),
   { id: 'bridge-base-robinhood', strategy: { action: 'bridge', sourceNetwork: 'base', destinationNetwork: 'robinhood', asset: 'USDC', amount: '5', routing: 'auto' } },
   { id: 'bridge-robinhood-base', strategy: { action: 'bridge', sourceNetwork: 'robinhood', destinationNetwork: 'base', asset: 'USDG', amount: '5', routing: 'auto' } },
   { id: 'bridge-arbitrum-robinhood', strategy: { action: 'bridge', sourceNetwork: 'arbitrum-one', destinationNetwork: 'robinhood', asset: 'USDC', amount: '5', routing: 'auto' } },

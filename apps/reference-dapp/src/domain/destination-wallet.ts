@@ -13,7 +13,7 @@
  * The first tier that has exactly one wallet fills the field; a tier with several asks the owner to choose (never a guess). Only public
  * addresses are ever read or accepted: no private key, seed phrase or secret is asked for or stored. Nothing here connects, signs or sends.
  */
-import { isUniversalQuoteSubject, UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
+import { bitcoinAddressRefusal, parseBitcoinAddress, isUniversalQuoteSubject, UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { operationWalletAddress } from './wallet-inventory';
 
 export type DestinationEcosystem = 'evm' | 'solana';
@@ -190,6 +190,12 @@ export function checkDestinationAddress(network: UniversalNetworkKey, value: str
   const text = value.trim();
   if (!text) return { ok: false, code: 'DESTINATION_REQUIRED' };
   const target = UNIVERSAL_NETWORKS[network];
+  // BTC-NATIVE-001: a Bitcoin Mainnet address (canonical form); an EVM or Solana address is the wrong kind; a testnet address is invalid.
+  if (target.ecosystem === 'BITCOIN') {
+    const parsed = parseBitcoinAddress(text);
+    if (parsed && !isUniversalQuoteSubject(parsed.address)) return { ok: true, address: parsed.address };
+    return { ok: false, code: bitcoinAddressRefusal(text) === 'BITCOIN_ADDRESS_NOT_BITCOIN' ? 'DESTINATION_WRONG_ECOSYSTEM' : 'DESTINATION_INVALID' };
+  }
   const address = operationWalletAddress(destinationEcosystemOf(network), text);
   if (address) return { ok: true, address };
   if (isUniversalQuoteSubject(text)) return { ok: false, code: 'DESTINATION_INVALID' };

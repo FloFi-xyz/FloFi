@@ -15,6 +15,8 @@ import { catalogNetworksNamed } from '../domain/network-registry';
 import { useWorkflow } from './workflow-store';
 import { completeSendDestination, sendDestinationIssue, SEND_DESTINATION_INVALID, SEND_DESTINATION_QUESTION } from '../domain/send-destination';
 import { useBuild009Wallet } from './build009-wallet-store';
+import { answerBuyBitcoin, buyBitcoinCopilotNetwork, buyBitcoinRefusal, nextBuyBitcoinStep, readBuyBitcoin, type BuyBitcoinDraft, type BuyBitcoinField } from '../domain/buy-bitcoin';
+import type { AwaitingAmount } from '../domain/amount-shortcuts';
 import { usesFloFiWallet } from '../wallet/flofi-wallet-channel';
 import { floFiWalletMessage } from '../wallet/flofi-signing';
 import { floFiPrivyWalletIssue, useFloFiPrivy } from '../accounts/privy-context';
@@ -220,6 +222,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   const [manage, setManage] = useState<NonNullable<CopilotReply['manage']> | null>(null);
   // UX-001: an exact Send waiting for its destination ("Which wallet should I send it to?").
   const [destination, setDestination] = useState<{ request: string; network: string } | null>(null);
+  // BTC-NATIVE-001: a Buy Bitcoin request waiting for exactly one field (asset, source network, amount or Bitcoin address).
+  const buyBitcoin = useRef<{ draft: BuyBitcoinDraft; field: BuyBitcoinField; awaiting: AwaitingAmount | null } | null>(null);
   const [question, setQuestionState] = useState<Question | null>(null);
   const [sending, setSending] = useState(false);
   const [, setTick] = useState(0);
@@ -289,7 +293,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
    * (model notes the message carries).
    */
   const say = (scope: number, language: ConversationLanguage, build: (language: ConversationLanguage, c: Copy) => Rendering,
-    role: ChatMessage['role'] = 'flofi', fixed: Partial<ChatContent> & Pick<ChatMessage, 'focus'> = {}) => {
+    role: ChatMessage['role'] = 'flofi', fixed: Partial<ChatContent> & Pick<ChatMessage, 'focus' | 'awaitingAmount'> = {}) => {
     const render = (l: ConversationLanguage): ChatContent => { const out = build(l, conversationCopy(l)); return typeof out === 'string' ? { text: out } : { text: out[0], ...out[1] ?? {} }; };
     const variants = { EN: render('EN'), PT: render('PT') };
     // A09: written in the person's conversational language rather than the interface's: it stays in that language after a switch.
@@ -314,7 +318,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     ids.current = Math.max(0, ...next.map(message => message.id)) + 1;
     threadKey.current = key;
     setThread({ key, messages: next });
-    setQuestion(null); setAutomation(null); setManage(null); setDestination(null);
+    setQuestion(null); setAutomation(null); setManage(null); setDestination(null); buyBitcoin.current = null;
     if (clearInput) setInput('');
     copilot.clear(); pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
     resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
@@ -1209,6 +1213,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       append(scope, { role: 'system', text: summary });
       return;
     }
+    // BTC-NATIVE-001: "Compre 100 USDC em Bitcoin", "Buy $100 worth of native Bitcoin using USDC on Base": read deterministically, asked one field at a
+    // time, and authored as the ordinary universal bridge command to Bitcoin (never a model's reading; never a wallet assumed as the BTC address).
+    if (await buyBitcoinTurn(scope, text, language, now)) return;
     // UX-001: a one-word answer completes the pending exact Send with that destination; anything else starts a new request.
     let request = text;
     if (destination && /^\S+$/.test(text)) {
@@ -1294,10 +1301,51 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       system(scope, language, guidance);
     }
   }
+  /** BTC-NATIVE-001: one Buy Bitcoin turn; false when the message is neither a Buy Bitcoin request nor an answer to its open question. */
+  async function buyBitcoinTurn(scope: number, text: string, language: ConversationLanguage, now: typeof latest.current): Promise<boolean> {
+    const pending = buyBitcoin.current;
+    let draft: BuyBitcoinDraft | null;
+    try {
+      draft = pending ? answerBuyBitcoin(pending.draft, pending.field, text) : null;
+      if (!draft) { buyBitcoin.current = null; draft = readBuyBitcoin(text); }
+    } catch (cause) {
+      const code = cause instanceof Error ? cause.message : 'BITCOIN_ADDRESS_INVALID';
+      dismissProposal();
+      const refusal = buyBitcoinRefusal(code);
+      // An invalid address keeps the question open (the owner pastes another); any other refusal ends the request.
+      if (!pending || pending.field !== 'recipient' || !code.startsWith('BITCOIN_ADDRESS_')) buyBitcoin.current = null;
+      say(scope, language, shown => refusal[shown], 'system');
+      return true;
+    }
+    if (!draft) return false;
+    setDestination(null); copilot.reset();
+    const next = nextBuyBitcoinStep(draft);
+    if (next.kind === 'REFUSED') { buyBitcoin.current = null; dismissProposal(); say(scope, language, shown => next.text[shown], 'system'); return true; }
+    if (next.kind === 'ASK') {
+      const network = next.field === 'amount' && draft.source ? buyBitcoinCopilotNetwork(draft.source) : null;
+      const awaiting: AwaitingAmount | null = network && draft.asset ? { field: 'amount', action: 'BRIDGE', asset: draft.asset, network, question: next.text.EN,
+        ...draft.amount?.kind === 'RELATIVE' ? { relative: draft.amount.relative } : {} } : null;
+      buyBitcoin.current = { draft, field: next.field, awaiting };
+      say(scope, language, shown => [next.text[shown], next.options.length ? { options: [...next.options] } : {}], 'flofi', awaiting ? { awaitingAmount: awaiting } : {});
+      return true;
+    }
+    buyBitcoin.current = null;
+    const command = parseLocalCommand(next.sentence, now.state.workflow, now.context, wallet.account);
+    if (direct) { commit(scope, command, { exact: true, role: 'flofi', language, notes: [...next.notes[language]] }); return true; }
+    propose(command);
+    append(scope, { role: 'system', text: 'Proposal: {0}. Review against revision {1} before applying.', params: [next.sentence, String(command.baseRevision)] });
+    return true;
+  }
+  /** BTC-NATIVE-001: the balance shortcuts (25% · 50% · 75% · Max, network fees reserved) for the open Buy Bitcoin amount question. */
+  const buyBitcoinAwaiting = () => {
+    const open = buyBitcoin.current;
+    if (!open?.awaiting) return null;
+    return { request: open.awaiting, evm: wallet.account, solana: copilot.solanaOwner?.() ?? null, workflow: latest.current.state.workflow };
+  };
   const phase = direct ? conversationPhase(bridge, question?.open ?? null, Boolean(destination) || copilot.drafting() || question?.open.kind === 'RESOLVE_EDIT' || question?.open.kind === 'RESOLVE_PROPOSAL') : null;
   // BUILD0-UX-001: `submit` is the same `send`, awaitable, for Build 0 (the request and FloFi's answer stay in this conversation).
   return { messages, input, setInput, send: (text: string) => void send(text), submit: send, busy: copilot.busy || sending, copilot, automation, dismissAutomation: () => setAutomation(null),
-    manage, dismissManage: () => setManage(null),
+    manage, dismissManage: () => setManage(null), buyBitcoinAwaiting,
     phase, question: question?.open.kind ?? null, direct };
 }
 export type FlofiConversation = ReturnType<typeof useFlofiConversation>;

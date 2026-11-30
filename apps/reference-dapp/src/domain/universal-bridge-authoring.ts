@@ -176,7 +176,8 @@ export const universalKeyOfCanvasLabel = (label: string): UniversalNetworkKey | 
 /** A Canvas pair the certified Router does not serve but the universal router does (network or asset pair outside its fixed certified routes), or null. */
 export function universalCanvasPair(networks: { readonly source: string; readonly destination: string; readonly inputAsset?: string; readonly outputAsset?: string }): { source: UniversalNetworkKey; destination: UniversalNetworkKey } | null {
   const source = universalKeyOfCanvasLabel(networks.source), destination = universalKeyOfCanvasLabel(networks.destination);
-  if (!source || !destination || source === destination) return null;
+  // BTC-NATIVE-001: Bitcoin is a destination only (so a Buy Bitcoin card is never inverted into a Bitcoin source).
+  if (!source || !destination || source === destination || !UNIVERSAL_NETWORKS[source].source) return null;
   const legacy = routerTokensOf(networks);
   const same = (key: UniversalNetworkKey, reference: string | undefined, symbol: string) => {
     if (reference === undefined) return true;

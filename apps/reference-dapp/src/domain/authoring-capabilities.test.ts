@@ -131,7 +131,8 @@ describe('BUILD-BASE-001 one capability truth for Canvas, Chat, Copilot and MCP'
     expect(names(copilotCapabilityNetworks('transfer'))).toEqual(canvasNetworks('transfer').filter(name => !['Ethereum Sepolia', 'Robinhood Chain Testnet'].includes(name)));
     expect(names(copilotCapabilityNetworks('transfer', PENDING_AGENT_CAPABILITIES))).toEqual(canvasNetworks('transfer'));
   }));
-  it.each(STRATEGY_EXAMPLES.map(example => [example.id, example.strategy] as const))('%s: said in normal language, the Copilot authors the MCP workflow (same platform hash)',
+  // BTC-NATIVE-001: Buy Bitcoin examples are authored by the deterministic Buy Bitcoin journey (buy-bitcoin.test.ts, conversation-bitcoin.test.ts), never the Copilot.
+  it.each(STRATEGY_EXAMPLES.filter(example => !example.id.startsWith('buy-bitcoin-')).map(example => [example.id, example.strategy] as const))('%s: said in normal language, the Copilot authors the MCP workflow (same platform hash)',
     (_, strategy) => withEngineeringScope(() => {
       const { text, model } = naturalTurn(strategy);
       const session = new CopilotSession([], EXAMPLE_ACCOUNT);

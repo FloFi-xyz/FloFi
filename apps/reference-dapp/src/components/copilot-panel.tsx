@@ -44,10 +44,12 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
   // UX-02: balance shortcuts only under FloFi's latest message when it is the structured amount question the engine still waits for, unchanged.
   const sameRequest = (request: AwaitingAmount | null | undefined, asked: AwaitingAmount | undefined) => !!request && !!asked && request.question === asked.question
     && request.asset === asked.asset && request.network === asked.network;
-  const awaiting = last?.awaitingAmount ? copilot.awaitingAmount?.() ?? null : null;
+  // BTC-NATIVE-001: the Buy Bitcoin amount question offers the same shortcuts (its own open request, not the Copilot engine's).
+  const openAmount = () => copilot.awaitingAmount?.() ?? conversation.buyBitcoinAwaiting?.() ?? null;
+  const awaiting = last?.awaitingAmount ? openAmount() : null;
   const shortcuts = awaiting && sameRequest(awaiting.request, last?.awaitingAmount) ? awaiting : null;
   // Read at the moment of a pick (after any balance re-read): FloFi must still wait for exactly this amount, under its latest message.
-  const stillOpen = (asked: AwaitingAmount) => () => sameRequest(copilot.awaitingAmount?.()?.request, asked) && sameRequest(asked, conversation.messages.at(-1)?.awaitingAmount);
+  const stillOpen = (asked: AwaitingAmount) => () => sameRequest(openAmount()?.request, asked) && sameRequest(asked, conversation.messages.at(-1)?.awaitingAmount);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = input.trim();
