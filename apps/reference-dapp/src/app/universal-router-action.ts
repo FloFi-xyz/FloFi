@@ -40,7 +40,7 @@ function current(): UniversalRouterService {
   if (mode === 'off') throw new Error('UNIVERSAL_ROUTER_NOT_ENABLED');
   if (!service) {
     const runtime = universalRouterRuntime(mode, process.env);
-    service = createUniversalRouterService({ storage: createFileExecutionStorage(journalDir(), 'UNIVERSAL_BUSY'), evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc, bitcoin: runtime.bitcoin,
+    service = createUniversalRouterService({ storage: createFileExecutionStorage(journalDir(), 'UNIVERSAL_BUSY'), evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc, ...runtime.bitcoin ? { bitcoin: runtime.bitcoin } : {},
       providers: { relay: createRelayProvider({ http: runtime.http, ...runtime.apis.relay ? { api: runtime.apis.relay } : {}, ...runtime.keys.relay ? { apiKey: runtime.keys.relay } : {} }) },
       provenance: runtime.provenance, executionEnabled: runtime.executionEnabled, ...runtime.mockedDeployment ? { mockedDeployment: runtime.mockedDeployment } : {},
       // ADR-0010 §4: a Relay Solana deposit is refused explicitly (KORA_OPERATION_UNSUPPORTED) when Kora is offered and the owner's SOL cannot pay.

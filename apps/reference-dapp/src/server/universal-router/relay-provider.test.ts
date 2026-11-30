@@ -176,6 +176,9 @@ describe('BTC-NATIVE-001 Relay adapter: native BTC on Bitcoin Mainnet (recorded 
       expect(() => normalizeRelayQuote(tampered, request)).toThrow(/^RELAY_ORDER_/);
     }
   });
+  it('a route the provider disabled (live: native SOL → BTC, 2026-11-30) is "no route", never a generic refusal', () => {
+    expect(relayRefusal('Route from Solana (792703809) 11111111111111111111111111111111 to Bitcoin (8253038) bc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmql8k8 is disabled')).toBe('RELAY_NO_ROUTE');
+  });
   it('keeps Bitcoin txids from the status endpoint (64 hex digits, no prefix) as delivery candidates', () => {
     const hint = normalizeRelayStatus({ status: 'success', inTxHashes: ['0x' + 'ab'.repeat(32)], txHashes: ['E0C817E14FCAF218FDBD1D6AA18B8E0D8EF3470B6202452549BCA6C804F73A7E'] });
     expect(hint).toMatchObject({ status: 'FILLED', destinationTxHashes: ['e0c817e14fcaf218fdbd1d6aa18b8e0d8ef3470b6202452549bca6c804f73a7e'] });

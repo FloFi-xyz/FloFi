@@ -64,7 +64,7 @@ export function relayQuoteBody(r: UniversalQuoteRequest, recommendSlippage = fal
 /** Relay's "no route" answers, mapped to stable codes (the provider message is kept only as a bounded note). */
 export function relayRefusal(message: string): string {
   return /insufficient liquidity|not enough liquidity/i.test(message) ? 'RELAY_INSUFFICIENT_LIQUIDITY'
-    : /no (?:available )?routes?|not supported|unsupported/i.test(message) ? 'RELAY_NO_ROUTE'
+    : /no (?:available )?routes?|not supported|unsupported|route .* is disabled/i.test(message) ? 'RELAY_NO_ROUTE'
     : /amount.*(?:too (?:low|small)|minimum)|below.*minimum/i.test(message) ? 'RELAY_AMOUNT_TOO_LOW'
       : /amount.*(?:too (?:high|large)|maximum)|exceeds/i.test(message) ? 'RELAY_AMOUNT_TOO_HIGH' : /invalid address/i.test(message) ? 'RELAY_ADDRESS_REFUSED' : 'RELAY_QUOTE_REFUSED';
 }

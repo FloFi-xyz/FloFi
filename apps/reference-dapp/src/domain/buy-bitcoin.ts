@@ -46,8 +46,10 @@ const TOKENIZED_BTC = /(?<![a-z])(?:wbtc|cbbtc|tbtc|lbtc|btcb|solvbtc)(?![a-z])/
 const BUY_VERB = /(?<![a-z])(?:compr\w*|adquir\w*|buy|buying|purchase|get|convert\w*|troc\w*|troqu\w*|swap\w*|exchange|transform\w*|quero|want)(?![a-z])/;
 const SELL = /(?<![a-z])(?:vend\w*|sell\w*)(?![a-z])/;
 /** BTC is the TARGET: "em/para/por/to/into/for (native) BTC", "buy (some) bitcoin", "worth of bitcoin", "BTC nativo". */
-const BTC_TARGET = new RegExp(String.raw`(?:(?:em|para|por|pra|to|into|for|in|de)\s+(?:(?:o|um\s+pouco\s+de|some|native|nativo)\s+)*${BTC_WORD}` +
+const BTC_TARGET = new RegExp(String.raw`(?:(?:em|para|por|pra|to|into|for|in|de|of)\s+(?:(?:o|um\s+pouco\s+de|some|native|nativo)\s+)*${BTC_WORD}` +
   String.raw`|(?:compr\w*|buy|purchase|get|adquir\w*)\s+(?:(?:some|um\s+pouco\s+de|native|nativo|o|de)\s+)*${BTC_WORD}|worth\s+of\s+(?:native\s+)?${BTC_WORD})`);
+/** "buy 0.01 BTC", "compre 0,001 bitcoin": an amount OF BTC to receive. */
+const BUY_OUTPUT_AMOUNT = new RegExp(String.raw`(?:compr\w*|buy|purchase|get|adquir\w*)\s+(?:(?:me|some|um\s+pouco\s+de)\s+)?\d+(?:[.,]\d+)?\s*${BTC_WORD}`);
 /** BTC as the thing SPENT ("0.1 BTC em USDC", "convert my bitcoin to"): selling BTC is outside this journey. */
 const BTC_SOURCE = new RegExp(String.raw`(?:\d\s*${BTC_WORD}\s+(?:em|para|por|to|into|for)\s)|(?:(?:meu|meus|minha|my)\s+${BTC_WORD}\s+(?:em|para|por|to|into|for)\s)`);
 const SELF_WORDS = /(?<![a-z])(?:minha\s+carteira|meu\s+endereco|para\s+mim|pra\s+mim|my\s+(?:bitcoin\s+|btc\s+)?wallet|to\s+me|myself|minha\s+carteira\s+(?:btc|bitcoin))(?![a-z])/;
@@ -59,6 +61,8 @@ const NETWORK_PATTERN: Readonly<Record<UniversalSourceNetworkKey, RegExp>> = {
   robinhood: /(?<![a-z])robinhood(?:\s+chain)?(?![a-z])/,
 };
 const assetKey = (written: string): string => { const upper = written.toUpperCase(); return upper === 'ETHER' || upper === 'WETH' ? 'ETH' : upper === 'SOLANA' ? 'SOL' : upper; };
+/** A written amount as an exact decimal; a thousands-grouped form ("1,000", "1.000") reads differently in EN and PT, so it is asked, never guessed. */
+const GROUPED = /^\d{1,3}(?:[.,]\d{3})+$/;
 const decimalOf = (text: string) => text.replace(',', '.');
 /** The networks where FloFi's catalogs resolve the asset (the options a network question offers). */
 export function buyBitcoinNetworksFor(asset: string): UniversalSourceNetworkKey[] {
@@ -79,6 +83,8 @@ export function readBuyBitcoin(raw: string): BuyBitcoinDraft | null {
   if (TOKENIZED_BTC.test(text)) return null;
   const target = BTC_TARGET.test(text) && BUY_VERB.test(text);
   if (SELL.test(text) || BTC_SOURCE.test(text) && !target) return fail('BUY_BITCOIN_SELL_UNSUPPORTED');
+  // "Buy 0.01 BTC": FloFi spends an exact input and shows the BTC it buys; a BTC quantity is never turned into a guessed input.
+  if (BUY_OUTPUT_AMOUNT.test(text)) return fail('BUY_BITCOIN_OUTPUT_AMOUNT');
   if (!target) return null;
   const language = languageOf(raw);
   // Amount: "100 USDC", "0,5 SOL", "$100", "100 dólares", "25% do meu ETH", "metade", "todo o meu USDC".
@@ -87,9 +93,9 @@ export function readBuyBitcoin(raw: string): BuyBitcoinDraft | null {
   const relative = relativeAmountIn(raw);
   if (/(?<![\w.,])\d+(?:[.,]\d+)?\s*(?:reais|real|brl|r\$)(?![a-z])|r\$\s?\d/.test(text)) return fail('BUY_BITCOIN_FIAT_AMOUNT');
   let amount: BuyBitcoinAmount | null = null, asset: string | null = null;
-  if (exact) { amount = { kind: 'EXACT', value: decimalOf(exact[1]!) }; asset = assetKey(exact[2]!); }
+  if (exact) { amount = GROUPED.test(exact[1]!) ? null : { kind: 'EXACT', value: decimalOf(exact[1]!) }; asset = assetKey(exact[2]!); }
   else if (relative) amount = { kind: 'RELATIVE', relative };
-  else if (usd) amount = { kind: 'USD', value: decimalOf(usd[1] ?? usd[2]!) };
+  else if (usd) amount = GROUPED.test(usd[1] ?? usd[2]!) ? null : { kind: 'USD', value: decimalOf(usd[1] ?? usd[2]!) };
   // The asset spent: "(using|with|com|usando|do meu|de|of my) USDC", "meus USDC", "my ETH".
   if (!asset) {
     const named = new RegExp(String.raw`(?<![a-z])(?:using|with|com|usando|from|of|do|da|dos|das|de|meu|meus|minha|minhas|my|o|a|os|as)\s+(?:(?:my|meu|meus|minha|minhas|o|a|os|as)\s+)*${ASSET_WORD}(?![a-z])`).exec(text);
@@ -106,7 +112,10 @@ export function readBuyBitcoin(raw: string): BuyBitcoinDraft | null {
 /** A Bitcoin Mainnet address written in the text (canonical), null when none; a testnet, EVM or Solana address given as the destination throws. */
 function recipientIn(raw: string): string | null {
   const words = raw.split(/[\s,;()]+/).map(w => w.replace(/[.!?:]+$/, '')).filter(Boolean);
-  for (const word of words) { const parsed = parseBitcoinAddress(word); if (parsed) return parsed.address; }
+  // Two different Bitcoin addresses in one message are never resolved by position (a payment cannot be reversed): the owner names one.
+  const found = [...new Set(words.map(word => parseBitcoinAddress(word)?.address).filter((a): a is string => !!a))];
+  if (found.length > 1) fail('BITCOIN_ADDRESS_AMBIGUOUS');
+  if (found.length === 1) return found[0]!;
   for (const word of words) {
     const refusal = bitcoinAddressRefusal(word);
     if (refusal === 'BITCOIN_ADDRESS_TESTNET') fail('BITCOIN_ADDRESS_TESTNET');
@@ -144,6 +153,7 @@ export function answerBuyBitcoin(draft: BuyBitcoinDraft, field: BuyBitcoinField,
   if (relative) return { ...draft, amount: { kind: 'RELATIVE', relative } };
   const number = /^(\d+(?:[.,]\d+)?)(?:\s*([a-z]+))?$/.exec(text);
   if (!number || number[2] && assetKey(number[2]) !== draft.asset) return null;
+  if (GROUPED.test(number[1]!)) return fail('BUY_BITCOIN_AMOUNT_AMBIGUOUS');
   return { ...draft, amount: { kind: 'EXACT', value: decimalOf(number[1]!) } };
 }
 export const savedOption = (s: SavedBitcoinAddress) => `${s.label} · ${s.address.slice(0, 8)}…${s.address.slice(-6)}`;
@@ -163,6 +173,9 @@ const COPY = {
     notBitcoin: 'That is not a Bitcoin address (EVM and Solana addresses cannot receive BTC). Paste a Bitcoin Mainnet address (bc1…, 1… or 3…).',
     invalid: 'That Bitcoin address is not valid (check every character). Paste a Bitcoin Mainnet address (bc1…, 1… or 3…).',
     required: 'FloFi does not know a Bitcoin address of yours. Paste the Bitcoin Mainnet address that should receive the BTC.',
+    ambiguousAddress: 'Your message has more than one Bitcoin address. Send only the one that should receive the BTC.',
+    outputAmount: 'FloFi buys Bitcoin by the amount you spend. Say how much to use, e.g. "Buy Bitcoin with 100 USDC on Base"; the estimated BTC is shown at Review.',
+    ambiguousAmount: 'Write the amount without thousands separators (e.g. 1000 or 1000.50), so it cannot be misread.',
     noteUsd: (value: string, asset: string) => `US$${value} is read as ${value} ${asset} (a dollar stablecoin; its price can differ slightly from US$1).`,
     noteNative: 'You receive native BTC on the Bitcoin network — never a token such as WBTC or cbBTC.',
     noteAddress: (address: string) => `Delivered to the Bitcoin address ${address}. Check it: a Bitcoin payment cannot be reversed.`,
@@ -182,6 +195,9 @@ const COPY = {
     notBitcoin: 'Esse não é um endereço Bitcoin (endereços EVM e Solana não recebem BTC). Cole um endereço da Bitcoin Mainnet (bc1…, 1… ou 3…).',
     invalid: 'Esse endereço Bitcoin não é válido (confira cada caractere). Cole um endereço da Bitcoin Mainnet (bc1…, 1… ou 3…).',
     required: 'A FloFi não conhece um endereço Bitcoin seu. Cole o endereço da Bitcoin Mainnet que deve receber o BTC.',
+    ambiguousAddress: 'Sua mensagem tem mais de um endereço Bitcoin. Envie somente o que deve receber o BTC.',
+    outputAmount: 'A FloFi compra Bitcoin pelo valor que você gasta. Diga quanto usar, ex.: "Compre Bitcoin com 100 USDC na Base"; o BTC estimado aparece na revisão.',
+    ambiguousAmount: 'Escreva o valor sem separador de milhar (ex.: 1000 ou 1000,50), para que não haja dupla leitura.',
     noteUsd: (value: string, asset: string) => `US$${value} foi lido como ${value} ${asset} (uma stablecoin de dólar; o preço pode diferir levemente de US$1).`,
     noteNative: 'Você recebe BTC nativo na rede Bitcoin — nunca um token como WBTC ou cbBTC.',
     noteAddress: (address: string) => `Entrega no endereço Bitcoin ${address}. Confira: um pagamento em Bitcoin não pode ser revertido.`,
@@ -194,6 +210,7 @@ export function buyBitcoinRefusal(code: string, asset?: string): Readonly<Record
   return code === 'BUY_BITCOIN_SELL_UNSUPPORTED' ? both(c => c.sell) : code === 'BUY_BITCOIN_FIAT_AMOUNT' ? both(c => c.fiat)
     : code === 'BUY_BITCOIN_SOL_NATIVE_UNAVAILABLE' ? both(c => c.solNative) : code === 'BITCOIN_ADDRESS_TESTNET' ? both(c => c.testnet)
       : code === 'BITCOIN_ADDRESS_NOT_BITCOIN' ? both(c => c.notBitcoin) : code === 'BITCOIN_ADDRESS_REQUIRED' ? both(c => c.required)
+        : code === 'BITCOIN_ADDRESS_AMBIGUOUS' ? both(c => c.ambiguousAddress) : code === 'BUY_BITCOIN_OUTPUT_AMOUNT' ? both(c => c.outputAmount) : code === 'BUY_BITCOIN_AMOUNT_AMBIGUOUS' ? both(c => c.ambiguousAmount)
         : code === 'BUY_BITCOIN_ASSET_UNSUPPORTED' ? both(c => c.unsupported(asset ?? 'This asset')) : both(c => c.invalid);
 }
 /** The next step of a draft: the one question still open, the refusal, or the exact universal bridge command. */

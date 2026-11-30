@@ -1313,7 +1313,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       dismissProposal();
       const refusal = buyBitcoinRefusal(code);
       // An invalid address keeps the question open (the owner pastes another); any other refusal ends the request.
-      if (!pending || pending.field !== 'recipient' || !code.startsWith('BITCOIN_ADDRESS_')) buyBitcoin.current = null;
+      const retry = pending && (pending.field === 'recipient' && code.startsWith('BITCOIN_ADDRESS_') || pending.field === 'amount' && code === 'BUY_BITCOIN_AMOUNT_AMBIGUOUS');
+      if (!retry) buyBitcoin.current = null;
       say(scope, language, shown => refusal[shown], 'system');
       return true;
     }

@@ -35,7 +35,8 @@ export const universalOwnerExecutionEnabled = (mode: 'live' | 'harness', env: En
 export const UNIVERSAL_EVM_RPC_METHODS = Object.freeze(['eth_chainId', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getCode', 'eth_call', 'eth_getBalance',
   'eth_getTransactionCount', 'eth_maxPriorityFeePerGas', 'eth_gasPrice', 'eth_estimateGas', 'eth_simulateV1', 'eth_getTransactionReceipt', 'eth_getTransactionByHash', 'eth_getLogs', 'trace_transaction', 'debug_traceTransaction']);
 export type UniversalRouterTransport = { readonly evmRpcs: Readonly<Record<string, Rpc>>; readonly solanaRpc: SolanaRpc; readonly http: UniversalHttp;
-  readonly bitcoin: BitcoinReader;
+  /** Absent when the Bitcoin indexer configuration is invalid: Bitcoin destinations are then refused, every other route keeps working. */
+  readonly bitcoin?: BitcoinReader;
   readonly apis: { readonly relay?: string; readonly lifi?: string; readonly mayan?: string; readonly across?: string } };
 export type UniversalRouterRuntime = UniversalRouterTransport & { readonly provenance: UniversalProvenance; readonly executionEnabled: boolean;
   readonly mockedDeployment?: UniversalRouterDeployment; readonly keys: { readonly relay?: string; readonly lifi?: string } };
@@ -50,9 +51,12 @@ export function universalRouterTransport(mode: 'live' | 'harness', env: Env): Un
   }));
   const solanaRpc = createSolanaRpc(mode === 'harness' ? `${loop}/solana` : solanaRpcOverride(env.GRYLOO_SOLANA_RPC_URL, 'UNIVERSAL_RPC_CONFIGURATION_INVALID') ?? D.solana.rpc,
     mode === 'harness');
-  const bitcoin = createBitcoinReader(mode === 'harness' ? [`${loop}/bitcoin`] : bitcoinIndexerUrls(env.GRYLOO_BITCOIN_ESPLORA_URLS),
-    { finalConfirmations: D.bitcoin.finalConfirmations, proofOfWork: mode === 'harness' ? 'MOCKED' : 'MAINNET' });
-  return { evmRpcs, solanaRpc, bitcoin, http: createUniversalHttp(),
+  let bitcoin: BitcoinReader | undefined;
+  try {
+    bitcoin = createBitcoinReader(mode === 'harness' ? [`${loop}/bitcoin`] : bitcoinIndexerUrls(env.GRYLOO_BITCOIN_ESPLORA_URLS),
+      { finalConfirmations: D.bitcoin.finalConfirmations, proofOfWork: mode === 'harness' ? 'MOCKED' : 'MAINNET' });
+  } catch { bitcoin = undefined; }
+  return { evmRpcs, solanaRpc, ...bitcoin ? { bitcoin } : {}, http: createUniversalHttp(),
     apis: mode === 'harness' ? { relay: `${loop}/relay`, lifi: `${loop}/lifi`, mayan: `${loop}/mayan`, across: `${loop}/across` } : {} };
 }
 export function universalRouterRuntime(mode: 'live' | 'harness', env: Env, transport: UniversalRouterTransport = universalRouterTransport(mode, env)): UniversalRouterRuntime {

@@ -41,6 +41,17 @@ describe('BTC-NATIVE-001 Buy Bitcoin in a channel', () => {
       input: { source: 'base', destination: 'bitcoin', inputAsset: 'USDC', outputAsset: 'BTC', amount: '100', recipient: ADDRESS, routing: 'RELAY' } } });
     expect(proposed.notes.join(' ')).toMatch(/BTC nativo na rede Bitcoin/);
   });
+  it('security review: a cancelled or abandoned Buy Bitcoin question never comes back; two addresses or a grouped amount are asked, not guessed', async () => {
+    const say = chat('EN');
+    expect(last(await say(`Buy Bitcoin with USDC on Base to ${ADDRESS}`)).text).toMatch(/How much USDC on Base/);
+    await say('cancel');
+    const later = await say('50');
+    expect(later.action).not.toBe('PROPOSE');
+    expect(last(await say(`Buy Bitcoin with 10 USDC on Base to ${ADDRESS} or bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4`)).text).toMatch(/more than one Bitcoin address/);
+    expect(last(await say('Buy Bitcoin with 1,000 USDC on Base')).text).toMatch(/How much USDC on Base/);
+    expect(last(await say('1.000')).text).toMatch(/without thousands separators/);
+    expect(await say('1000')).toMatchObject({ action: 'REPLY', outcome: 'BUY_BITCOIN_ASK_RECIPIENT' });
+  });
   it('EN: "Buy $100 worth of native Bitcoin using USDC on Base" then the address; native SOL is refused honestly', async () => {
     const say = chat('EN');
     expect(last(await say('Buy $100 worth of native Bitcoin using USDC on Base.')).text).toMatch(/^Which Bitcoin address should receive the BTC\?/);

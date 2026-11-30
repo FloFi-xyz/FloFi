@@ -63,6 +63,10 @@ describe('BTC-NATIVE-001 Buy Bitcoin conversation (the BUILD examples, EN/PT)', 
     expect(() => readBuyBitcoin('Venda 0.1 BTC por USDC')).toThrow('BUY_BITCOIN_SELL_UNSUPPORTED');
     expect(() => readBuyBitcoin('Compre 500 reais de Bitcoin')).toThrow('BUY_BITCOIN_FIAT_AMOUNT');
     expect(readBuyBitcoin('Swap 100 USDC to cbBTC on Base')).toBeNull();
+    expect(() => readBuyBitcoin('Buy 0.01 BTC with USDC on Base')).toThrow('BUY_BITCOIN_OUTPUT_AMOUNT');
+    expect(() => readBuyBitcoin(`Buy BTC with 100 USDC on Base to ${ADDRESS} or bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4`)).toThrow('BITCOIN_ADDRESS_AMBIGUOUS');
+    expect(readBuyBitcoin('Compre Bitcoin com 1.000 USDC na Base')).toMatchObject({ amount: null, asset: 'USDC', source: 'base' });
+    expect(readBuyBitcoin('Buy $100 of bitcoin using USDC on Base')).toMatchObject({ amount: { kind: 'USD', value: '100' } });
     expect(readBuyBitcoin('What is the price of Bitcoin?')).toBeNull();
     expect(readBuyBitcoin('bridge 5 USDC from Base to Solana')).toBeNull();
   });

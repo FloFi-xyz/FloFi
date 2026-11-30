@@ -188,7 +188,11 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
   const relay = input.providers.relay;
   // A public run proves Bitcoin blocks' work; synthetic (MOCKED) headers are accepted only on MOCKED runs.
   if (input.bitcoin && (input.bitcoin.proofOfWork !== D.bitcoin.proofOfWork || provenance !== 'MOCKED' && input.bitcoin.proofOfWork !== 'MAINNET')) fail('UNIVERSAL_DEPLOYMENT_PINS_MOCKED_ONLY');
+  // Never a shallower finality than the deployment's (six confirmations).
+  if (input.bitcoin && input.bitcoin.finalConfirmations < D.bitcoin.finalConfirmations) fail('UNIVERSAL_BITCOIN_INDEXER_INVALID');
   const bitcoinOf = (): BitcoinReader => input.bitcoin ?? fail('UNIVERSAL_NETWORK_NOT_ENABLED');
+  /** Observation of an existing Bitcoin run without a reader is a temporary failure (the run keeps waiting), never a hard error. */
+  const bitcoinObserver = (): BitcoinReader => input.bitcoin ?? fail('UNIVERSAL_RPC_BITCOIN_NOT_CONFIGURED');
   const isBitcoin = (chain: string) => chain === D.bitcoin.chain;
   const runName = (id: string) => { if (!UNIVERSAL_RUN_ID.test(id)) fail('UNIVERSAL_RUN_ID_INVALID'); return id + '.jsonl'; };
   const evmOf = (chain: string): { d: UniversalEvmDeployment; rpc: Rpc } => {
@@ -208,6 +212,10 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     if (prior) {
       const before = JSON.parse(utf8(prior).trimEnd().split('\n').at(-1)!) as UniversalRecord;
       if (record.allowanceObservation) record = { ...record, allowanceObservation: retainAllowanceObservation(before.allowanceObservation, record.allowanceObservation) ?? record.allowanceObservation };
+      // BTC-NATIVE-001 (review): an unchanged Bitcoin depth keeps its first observation time, so repeated checks while confirming append nothing.
+      const depth = (d: UniversalRecord['bitcoinDelivery']) => d ? [d.transactionHash, d.confirmations, d.required, d.amount].join(':') : null;
+      if (before.bitcoinDelivery && record.bitcoinDelivery && depth(before.bitcoinDelivery) === depth(record.bitcoinDelivery))
+        record = { ...record, bitcoinDelivery: before.bitcoinDelivery };
       if (before.observation && record.observation && before.observation.outcome === record.observation.outcome && before.observation.reason === record.observation.reason)
         record = { ...record, observation: before.observation };
       if (canonical(before) === canonical(record)) return record;
@@ -787,19 +795,19 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     return { chainId: chain, kind: 'NATIVE', address: null, decimals: n.decimals, symbol: n.symbol };
   };
   /**
-   * `current`: the hashes of the latest provider response. A hash kept only from an earlier response (`retainSettlementHint`) may still prove the
-   * delivery, but never adds a wait or a read failure on top of what the latest response says (no endless temporary failure on a stale hash).
-   */
-  /**
    * BTC-NATIVE-001: a Bitcoin delivery is recorded only when it is final (six confirmations, block proven, both indexers agree), so a shallow
    * Bitcoin reorganization never touches a recorded delivery. Until then a verified, order-bound payment reports its depth (`progress`).
    */
   async function findBitcoinDelivery(record: UniversalRecord, h: ProviderStatusHint, current: ReadonlySet<string>): Promise<{ delivery: DestinationDelivery }
     | { divergent: string } | { waiting: string; progress?: NonNullable<UniversalRecord['bitcoinDelivery']> }> {
-    const route = record.review.route, reader = bitcoinOf();
+    const route = record.review.route, reader = bitcoinObserver();
     let waiting: { waiting: string; progress?: NonNullable<UniversalRecord['bitcoinDelivery']> } | null = null, divergent: string | null = null;
+    let unreadable: { cause: unknown } | undefined;
     for (const hash of h.destinationTxHashes) {
-      const check = await verifyBitcoinCredit(reader, { txid: hash, recipient: route.recipient, minimum: BigInt(route.minimumOutput), orderId: route.order.orderId });
+      // A hash kept only from an earlier provider response may prove the delivery, but never blocks the current ones (as on EVM/Solana).
+      const check = await verifyBitcoinCredit(reader, { txid: hash, recipient: route.recipient, minimum: BigInt(route.minimumOutput), orderId: route.order.orderId })
+        .catch(cause => { if (current.has(hash)) unreadable ??= { cause }; return null; });
+      if (!check) continue;
       if (check.ok) {
         try { await claimSettlementTx('delivery', hash, record.id); }
         catch (cause) {
@@ -815,14 +823,22 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       if (check.reason === 'UNCONFIRMED' || check.reason === 'AWAITING_CONFIRMATIONS')
         waiting = { waiting: 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS', progress: { transactionHash: hash, confirmations: check.confirmations,
           required: reader.finalConfirmations, amount: check.amount.toString(), observedAt: now().toISOString() } };
-      else if (check.reason === 'BELOW_MINIMUM') divergent ??= 'UNIVERSAL_DELIVERY_BELOW_MINIMUM';
-      else if (check.reason === 'NO_CREDIT') divergent ??= 'UNIVERSAL_DELIVERY_RECIPIENT_MISMATCH';
+      // A payment that is short or pays someone else is a divergence only once its transaction is final (a mempool or shallow transaction can still
+      // be replaced or reorganized away); until then the run keeps waiting.
+      else if ((check.reason === 'BELOW_MINIMUM' || check.reason === 'NO_CREDIT') && check.confirmations >= reader.finalConfirmations)
+        divergent ??= check.reason === 'BELOW_MINIMUM' ? 'UNIVERSAL_DELIVERY_BELOW_MINIMUM' : 'UNIVERSAL_DELIVERY_RECIPIENT_MISMATCH';
       else if (check.reason === 'UNBOUND') waiting ??= { waiting: 'UNIVERSAL_DELIVERY_ORDER_NOT_BOUND' };
       else waiting ??= { waiting: 'UNIVERSAL_DESTINATION_PENDING' };
     }
-    if (divergent) return { divergent };
-    return waiting ?? { waiting: 'UNIVERSAL_DESTINATION_PENDING' };
+    if (unreadable) throw unreadable.cause;
+    // As on EVM: anything still able to become the delivery (a deepening fill) outranks a divergence.
+    if (waiting) return waiting;
+    return divergent ? { divergent } : { waiting: 'UNIVERSAL_DESTINATION_PENDING' };
   }
+  /**
+   * `current`: the hashes of the latest provider response. A hash kept only from an earlier response (`retainSettlementHint`) may still prove the
+   * delivery, but never adds a wait or a read failure on top of what the latest response says (no endless temporary failure on a stale hash).
+   */
   async function findDelivery(record: UniversalRecord, h: ProviderStatusHint, current: ReadonlySet<string>): Promise<{ delivery: DestinationDelivery } | { divergent: string }
     | { waiting: string; progress?: NonNullable<UniversalRecord['bitcoinDelivery']> }> {
     const route = record.review.route;

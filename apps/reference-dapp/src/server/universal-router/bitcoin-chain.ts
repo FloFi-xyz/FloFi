@@ -44,14 +44,30 @@ export function createEsploraIndexer(base: string, fetcher: typeof fetch = fetch
     if (response.status === 429) fail('UNIVERSAL_RPC_BITCOIN_RATE_LIMITED');
     if (!response.ok) fail('UNIVERSAL_RPC_BITCOIN_UNAVAILABLE');
     if (Number(response.headers.get('content-length') ?? '0') > LIMIT) fail('UNIVERSAL_RPC_BITCOIN_INVALID');
-    const text = await response.text();
-    if (text.length > LIMIT) fail('UNIVERSAL_RPC_BITCOIN_INVALID');
-    return text;
+    // Read at most LIMIT bytes even when the indexer sends no length (a chunked answer is never buffered past the bound).
+    const reader = response.body?.getReader(), chunks: Uint8Array[] = [];
+    let size = 0;
+    if (reader) {
+      for (;;) {
+        let next: ReadableStreamReadResult<Uint8Array>;
+        try { next = await reader.read(); } catch { return fail('UNIVERSAL_RPC_BITCOIN_UNAVAILABLE'); }
+        if (next.done) break;
+        size += next.value.length;
+        if (size > LIMIT) { void reader.cancel().catch(() => undefined); return fail('UNIVERSAL_RPC_BITCOIN_INVALID'); }
+        chunks.push(next.value);
+      }
+    }
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)); } catch { return fail('UNIVERSAL_RPC_BITCOIN_INVALID'); }
   } });
 }
 /** The reader of a deployment: explicit HTTPS indexer URLs (comma-separated override) or the two public defaults. */
 export function createBitcoinReader(urls: readonly string[], options: { finalConfirmations: number; proofOfWork?: 'MAINNET' | 'MOCKED'; fetcher?: typeof fetch }): BitcoinReader {
   if (urls.length < 1 || urls.length > 4 || new Set(urls).size !== urls.length) fail('UNIVERSAL_BITCOIN_INDEXER_INVALID');
+  // Indexer agreement is what proves depth and best-chain membership on a public run: at least two HTTPS operators on distinct hosts.
+  if ((options.proofOfWork ?? 'MAINNET') === 'MAINNET') {
+    const hosts = urls.map(url => { try { const u = new URL(url); return u.protocol === 'https:' ? u.hostname : null; } catch { return null; } });
+    if (hosts.length < 2 || hosts.some(h => h === null) || new Set(hosts).size !== hosts.length) fail('UNIVERSAL_BITCOIN_INDEXER_INVALID');
+  }
   if (!Number.isSafeInteger(options.finalConfirmations) || options.finalConfirmations < 1 || options.finalConfirmations > 100) fail('UNIVERSAL_BITCOIN_INDEXER_INVALID');
   return Object.freeze({ indexers: Object.freeze(urls.map(url => createEsploraIndexer(url, options.fetcher))), finalConfirmations: options.finalConfirmations,
     proofOfWork: options.proofOfWork ?? 'MAINNET' });
@@ -84,7 +100,9 @@ export async function bitcoinTip(reader: BitcoinReader): Promise<number> {
 export type BitcoinCredit =
   | { readonly ok: true; readonly txid: string; readonly amount: bigint; readonly blockHeight: number; readonly blockHash: string; readonly timestamp: number;
       readonly confirmations: number; readonly orderBound: true; readonly contentHash: string }
-  | { readonly ok: false; readonly reason: 'INVALID_HASH' | 'NOT_FOUND' | 'NO_CREDIT' | 'UNBOUND' | 'BELOW_MINIMUM' | 'NOT_CANONICAL' };
+  | { readonly ok: false; readonly reason: 'INVALID_HASH' | 'NOT_FOUND' | 'NOT_CANONICAL' }
+  /** A transaction that is not a fill of this order for the reviewed recipient, with its depth (0 = mempool): divergence is decided only at final depth. */
+  | { readonly ok: false; readonly reason: 'NO_CREDIT' | 'UNBOUND' | 'BELOW_MINIMUM'; readonly confirmations: number };
 export type BitcoinPending = { readonly ok: false; readonly reason: 'UNCONFIRMED' | 'AWAITING_CONFIRMATIONS'; readonly txid: string; readonly amount: bigint;
   readonly confirmations: number };
 /**
@@ -101,21 +119,25 @@ export async function verifyBitcoinCredit(reader: BitcoinReader, x: { readonly t
   let tx: ReturnType<typeof parseBitcoinTransaction>;
   try { tx = parseBitcoinTransaction(raw.trim()); } catch { return fail('UNIVERSAL_RPC_BITCOIN_INVALID'); }
   const fill = relayBitcoinFill(tx, { txid: x.txid, orderId: x.orderId, recipientScript: recipient.scriptPubKey, minimum: x.minimum });
-  if (!fill.ok) return fill.reason === 'TXID_MISMATCH' ? fail('UNIVERSAL_RPC_BITCOIN_INVALID') : { ok: false, reason: fill.reason };
+  if (!fill.ok && fill.reason === 'TXID_MISMATCH') fail('UNIVERSAL_RPC_BITCOIN_INVALID');
   const status = json(await primary!.get(`/tx/${x.txid}/status`));
-  if (status.confirmed !== true) return { ok: false, reason: 'UNCONFIRMED', txid: x.txid, amount: fill.amount, confirmations: 0 };
+  if (status.confirmed !== true) return fill.ok ? { ok: false, reason: 'UNCONFIRMED', txid: x.txid, amount: fill.amount, confirmations: 0 }
+    : { ok: false, reason: fill.reason as 'NO_CREDIT' | 'UNBOUND' | 'BELOW_MINIMUM', confirmations: 0 };
   const at = Number(status.block_height), hash = blockHash(String(status.block_hash ?? ''));
   if (!Number.isSafeInteger(at) || at < 1) fail('UNIVERSAL_RPC_BITCOIN_INVALID');
   // Every indexer must place the same block at that height (best-chain agreement); a reorganization or a lying indexer is never final.
   const named = await Promise.all(reader.indexers.map(async i => { const h = await i.get(`/block-height/${at}`); return h === null ? null : blockHash(h); }));
   if (named.some(h => h !== hash)) return { ok: false, reason: 'NOT_CANONICAL' };
-  const header = parseBitcoinHeader((await primary!.get(`/block/${hash}/header`))?.trim() ?? fail('UNIVERSAL_RPC_BITCOIN_INVALID'));
+  const rawHeader = (await primary!.get(`/block/${hash}/header`))?.trim() ?? fail('UNIVERSAL_RPC_BITCOIN_INVALID');
+  let header: ReturnType<typeof parseBitcoinHeader>;
+  try { header = parseBitcoinHeader(rawHeader); } catch { return fail('UNIVERSAL_RPC_BITCOIN_INVALID'); }
   if (header.hash !== hash || reader.proofOfWork === 'MAINNET' && !bitcoinHeaderProofOfWork(header)) fail('UNIVERSAL_RPC_BITCOIN_INVALID');
   const proof = json(await primary!.get(`/tx/${x.txid}/merkle-proof`));
   if (proof.block_height !== at || !Array.isArray(proof.merkle) || !verifyBitcoinMerkleBranch(x.txid, proof.merkle as string[], Number(proof.pos), header.merkleRoot))
     fail('UNIVERSAL_RPC_BITCOIN_INVALID');
   const confirmations = await bitcoinTip(reader) - at + 1;
   if (confirmations < 1) return { ok: false, reason: 'NOT_CANONICAL' };
+  if (!fill.ok) return { ok: false, reason: fill.reason as 'NO_CREDIT' | 'UNBOUND' | 'BELOW_MINIMUM', confirmations };
   if (confirmations < reader.finalConfirmations) return { ok: false, reason: 'AWAITING_CONFIRMATIONS', txid: x.txid, amount: fill.amount, confirmations };
   const contentHash = '0x' + createHash('sha256').update(JSON.stringify({ txid: x.txid, raw: raw.trim(), header: header.hash, merkleRoot: header.merkleRoot, at })).digest('hex');
   return { ok: true, txid: x.txid, amount: fill.amount, blockHeight: at, blockHash: hash, timestamp: header.time, confirmations, orderBound: true, contentHash };

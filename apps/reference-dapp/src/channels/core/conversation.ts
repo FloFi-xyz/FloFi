@@ -246,7 +246,8 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   const m = channelCopy(state.language), greet = (replies: ChannelReply[]) => state.greeted ? replies : [text(m.firstContact(input.support, input.privacy)), ...replies];
   if (optedOut) return local?.[0] === 'OPT_IN' ? decision('OPT_IN', 'OPTED_IN', [text(m.optedIn), text(m.help(input.support, input.privacy))], { ...freshState(state.language), greeted: true })
     : decision('IGNORE', 'IGNORED_OPTED_OUT', []);
-  const greeted = { ...state, greeted: true, choices: [] };
+  // BTC-NATIVE-001 (security review): an open Buy Bitcoin question lives for exactly one turn; any other turn (CANCEL, a new request…) drops it.
+  const greeted = { ...state, greeted: true, choices: [], buyBitcoin: null };
   if (local) {
     const [kind] = local;
     // HELP and START answer with the help text, preceded by the first-contact notice when this is the conversation's first exchange
@@ -309,7 +310,8 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   } catch (cause) {
     const code = cause instanceof Error ? cause.message : 'BITCOIN_ADDRESS_INVALID';
     if (/^(?:BUY_BITCOIN|BITCOIN_ADDRESS)_[A-Z_]+$/.test(code)) {
-      const keep = state.buyBitcoin?.field === 'recipient' && code.startsWith('BITCOIN_ADDRESS_') ? { buyBitcoin: state.buyBitcoin } : { buyBitcoin: null };
+      const open = state.buyBitcoin, retry = open && (open.field === 'recipient' && code.startsWith('BITCOIN_ADDRESS_') || open.field === 'amount' && code === 'BUY_BITCOIN_AMOUNT_AMBIGUOUS');
+      const keep = retry ? { buyBitcoin: open } : { buyBitcoin: null };
       return decision('REPLY', code, greet([text(buyBitcoinRefusal(code)[bitcoinLanguage])]), { ...greeted, ...keep });
     }
     throw cause;

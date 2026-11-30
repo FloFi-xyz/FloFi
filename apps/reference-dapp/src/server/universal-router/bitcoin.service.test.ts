@@ -12,6 +12,7 @@ import { createFileExecutionStorage } from '@defi-workflow-engine/reference-exec
 import { BITCOIN_MAINNET, createUniversalBridgeNode, UNIVERSAL_NETWORKS, type SemanticWorkflow, type UniversalBridgeFields } from '@defi-workflow-engine/workflow-contracts';
 import { createRelayProvider } from './relay-provider.ts';
 import { createUniversalRouterService, universalExplorerTx, universalNeedsObservation, type UniversalRecord } from './service.ts';
+import { createBitcoinReader } from './bitcoin-chain.ts';
 import { createBitcoinMock, createEvmMockChain, createRelayMock, createSolanaMock, mockedUniversalDeployment, solanaTestWallet, type EvmMock } from './universal.test-harness.ts';
 
 const T0 = Date.parse('2026-11-30T12:00:00.000Z');
@@ -47,7 +48,7 @@ async function setup(options: { bitcoin?: boolean } = {}) {
   const wallet = solanaTestWallet();
   solana.setLamports(wallet.publicKey, 2_000_000_000n);
   solana.setToken(wallet.publicKey, USDC_SOLANA, 500_000_000n);
-  return { service: restart(), restart, base, evm, solana, bitcoin, relayMock, wallet, tick: (ms: number) => { clock += ms; } };
+  return { service: restart(), restart, base, evm, solana, bitcoin, relayMock, wallet, storage: createFileExecutionStorage(dir, 'UNIVERSAL_BUSY'), tick: (ms: number) => { clock += ms; } };
 }
 type Ctx = Awaited<ReturnType<typeof setup>>;
 async function executeBase(c: Ctx, w = workflow()): Promise<UniversalRecord> {
@@ -138,6 +139,11 @@ describe('BTC-NATIVE-001 reconciliation on Bitcoin Mainnet', () => {
     expect(universalNeedsObservation(mempool)).toBe(true);
     c.bitcoin.mine(1);
     expect(await c.service.observe(confirmed.id)).toMatchObject({ verdict: 'PENDING', bitcoinDelivery: { confirmations: 1 } });
+    // Review finding: repeated checks at an unchanged depth append nothing to the run's log (no unbounded growth while confirming).
+    const lines = async () => new TextDecoder().decode((await c.storage.log.read(confirmed.id + '.jsonl'))!).trimEnd().split('\n').length;
+    const before = await lines();
+    for (let i = 0; i < 20; i++) { c.tick(15_000); await c.service.observe(confirmed.id); }
+    expect(await lines()).toBe(before);
     // Hours later, a block-confirmed payment is only deepening: never "needs attention".
     c.tick(4 * 3_600_000);
     c.bitcoin.mine(4);
@@ -185,7 +191,42 @@ describe('BTC-NATIVE-001 reconciliation on Bitcoin Mainnet', () => {
     c.bitcoin.setDown('witness.mock', false);
     expect(await c.service.observe(confirmed.id)).toMatchObject({ verdict: 'RECONCILED' });
   });
-  it('no delivery past the Bitcoin attention window needs attention; a provider-reported refund is verified on the source chain', async () => {
+  it('a short payment in the mempool, or a non-paying hash beside a deepening fill, never ends the run before final depth (review finding)', async () => {
+    const shallow = await setup();
+    const run = await executeBase(shallow);
+    fillAndReport(shallow, run, { amount: 1_000n });
+    // 0 confirmations (replaceable): waiting, not a terminal divergence.
+    expect(await shallow.service.observe(run.id)).toMatchObject({ verdict: 'PENDING', error: 'UNIVERSAL_DESTINATION_PENDING' });
+    shallow.bitcoin.mine(6);
+    expect(await shallow.service.observe(run.id)).toMatchObject({ verdict: 'DIVERGENT', error: 'UNIVERSAL_DELIVERY_BELOW_MINIMUM' });
+    const mixed = await setup();
+    const paid = await executeBase(mixed), route = paid.review.route;
+    const other = mixed.bitcoin.fill({ recipient: OTHER_BTC, amount: 50_000n, orderId: null });
+    mixed.bitcoin.mine(6);
+    const fill = mixed.bitcoin.fill({ recipient: route.recipient, amount: BigInt(route.expectedOutput), orderId: route.order.orderId });
+    mixed.bitcoin.mine(2);
+    mixed.relayMock.setStatus(route.quote.id, { status: 'success', inTxHashes: [paid.source?.transactionHash], txHashes: [other, fill] });
+    expect(await mixed.service.observe(paid.id)).toMatchObject({ verdict: 'PENDING', error: 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS',
+      bitcoinDelivery: { transactionHash: fill, confirmations: 2 } });
+    mixed.bitcoin.mine(4);
+    expect(await mixed.service.observe(paid.id)).toMatchObject({ verdict: 'RECONCILED', destination: { transactionHash: fill } });
+  });
+  it('a provider-reported refund is verified on the source chain (owner credited, order-bound) and ends the run as REFUNDED', async () => {
+    const c = await setup();
+    const confirmed = await executeBase(c), route = confirmed.review.route;
+    const hash = c.base.deliver({ recipient: EVM_OWNER, token: USDC_BASE, amount: BigInt(route.inputAmount), orderId: route.order.orderId });
+    c.relayMock.setStatus(route.quote.id, { status: 'refund', inTxHashes: [confirmed.source?.transactionHash], txHashes: [hash] });
+    c.base.mine(); c.base.mine(); c.base.mine();
+    const refunded = await c.service.observe(confirmed.id);
+    expect(refunded).toMatchObject({ phase: 'REFUNDED', verdict: 'REFUNDED', refund: { chainId: UNIVERSAL_NETWORKS.base.chain, transactionHash: hash, recipient: EVM_OWNER },
+      feeObligation: { status: 'WAIVED' }, evidence: null });
+  });
+  it('a public Bitcoin reader needs two HTTPS indexers on distinct hosts (indexer agreement proves depth)', () => {
+    for (const urls of [['https://mempool.space/api'], ['https://mempool.space/api', 'https://mempool.space/api/'], ['https://mempool.space/api', 'http://127.0.0.1:8566/bitcoin']])
+      expect(() => createBitcoinReader(urls, { finalConfirmations: 6 }), urls.join()).toThrow('UNIVERSAL_BITCOIN_INDEXER_INVALID');
+    expect(createBitcoinReader(['https://mempool.space/api', 'https://blockstream.info/api'], { finalConfirmations: 6 }).indexers).toHaveLength(2);
+  });
+  it('no delivery past the Bitcoin attention window needs attention, and FloFi never re-sends or asks for another signature', async () => {
     const c = await setup();
     const confirmed = await executeBase(c);
     c.tick(3 * 3_600_000 + 1_000);

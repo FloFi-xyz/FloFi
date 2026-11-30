@@ -22,8 +22,7 @@ if (!outputPath) throw Error('Usage: node scripts/bitcoin-route-matrix.mjs outpu
 const sleep = ms => new Promise(resolve => globalThis.setTimeout(resolve, ms));
 /** Each source network's native coin and its catalog dollar stablecoin(s) (amounts ≈ USD 50–100). */
 const SOURCES = {
-  ethereum: [['ETH', { kind: 'NATIVE' }, '20000000000000000'], ['USDC', { kind: 'TOKEN', address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', decimals: 6, symbol: 'USDC' }, '100000000'],
-    ['USDT', { kind: 'TOKEN', address: '0xdac17f958d2ee523a2206994597c13d831ec7', decimals: 6, symbol: 'USDT' }, '100000000']],
+  ethereum: [['ETH', { kind: 'NATIVE' }, '20000000000000000'], ['USDC', { kind: 'TOKEN', address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', decimals: 6, symbol: 'USDC' }, '100000000']],
   base: [['ETH', { kind: 'NATIVE' }, '20000000000000000'], ['USDC', { kind: 'TOKEN', address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', decimals: 6, symbol: 'USDC' }, '100000000']],
   'arbitrum-one': [['ETH', { kind: 'NATIVE' }, '20000000000000000'], ['USDC', { kind: 'TOKEN', address: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', decimals: 6, symbol: 'USDC' }, '100000000'],
     ['USDT', { kind: 'TOKEN', address: '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9', decimals: 6, symbol: 'USDT' }, '100000000']],

@@ -81,11 +81,12 @@ export function relayBitcoinFill(tx: BitcoinTransaction, expected: { readonly tx
   readonly minimum: bigint }): BitcoinFillCheck {
   if (tx.txid !== expected.txid.toLowerCase()) return { ok: false, reason: 'TXID_MISMATCH' };
   if (!/^0x[0-9a-f]{64}$/.test(expected.orderId)) fail('BITCOIN_ORDER_INVALID');
-  const amount = tx.outputs.filter(o => o.script === expected.recipientScript.toLowerCase()).reduce((sum, o) => sum + o.value, 0n);
-  if (amount === 0n) return { ok: false, reason: 'NO_CREDIT' };
+  // The order marker first: a transaction without exactly this order's marker is not this order's fill at all (never a "wrong recipient").
   const markers = tx.outputs.map(o => opReturnData(o.script)).filter((d): d is Uint8Array => d !== null);
   const text = (d: Uint8Array) => { try { return new TextDecoder('ascii', { fatal: true }).decode(d).toLowerCase(); } catch { return ''; } };
   if (markers.length !== 1 || text(markers[0]!) !== expected.orderId) return { ok: false, reason: 'UNBOUND' };
+  const amount = tx.outputs.filter(o => o.script === expected.recipientScript.toLowerCase()).reduce((sum, o) => sum + o.value, 0n);
+  if (amount === 0n) return { ok: false, reason: 'NO_CREDIT' };
   if (amount < expected.minimum) return { ok: false, reason: 'BELOW_MINIMUM' };
   return { ok: true, amount, orderBound: true };
 }

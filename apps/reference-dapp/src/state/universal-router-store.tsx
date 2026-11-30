@@ -103,7 +103,8 @@ export function UniversalRouterProvider({ children, approvalDestination = null }
   const connectedDestination = destinationEcosystem === 'EVM' ? destinations.evm : destinations.solana;
   const pinned = approvalDestination && approvalDestination.workflowId === workflow.workflowId && destinationEcosystem && destinationEcosystem !== ecosystem
     ? approvalDestination.address : null;
-  const destinationWallet = destinationEcosystem && destinationEcosystem !== ecosystem ? pinned ?? resolvedAddress(connectedDestination) : null;
+  // BTC-NATIVE-001: a Bitcoin destination is always the explicit Bitcoin address written on the card; no connected wallet is shown or sent for it.
+  const destinationWallet = destinationEcosystem && destinationEcosystem !== ecosystem && destinationEcosystem !== 'BITCOIN' ? pinned ?? resolvedAddress(connectedDestination) : null;
   const implicitDestination = details?.fields.recipient === 'CONNECTED_DESTINATION_WALLET' ? destinationWallet : null;
   // BUILD-FLOFI-UNIFIED-WALLET-RESOLUTION-P0-001 (incident: an EVM → Solana bridge with MetaMask connected and no Solana wallet known): a NEW
   // simulation of a bridge whose destination wallet is not resolved is refused HERE, before any sign-in signature, with what is actually missing — the receiving
