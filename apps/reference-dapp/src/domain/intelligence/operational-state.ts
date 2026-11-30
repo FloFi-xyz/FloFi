@@ -47,7 +47,8 @@ export type OperationalState = {
   readonly proposalsShown: number;
   /**
    * BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (A05): the simulation of exactly this revision, as FloFi verified it — its status, and only while it is
-   * CURRENT the quote's expiry, each step's expected and minimum output and the cost lines, plus FloFi's fee (never charged at this time). Absent
+   * CURRENT the quote's expiry, each step's expected and minimum output and the cost lines, plus FloFi's fee (`charged` only while that CURRENT
+ * Review's own transaction carries it, BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001). Absent
    * when the surface knows no simulation facts. Never an address, node id or chain id.
    */
   readonly simulation?: OperationalSimulation;

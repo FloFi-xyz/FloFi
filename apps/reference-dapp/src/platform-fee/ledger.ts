@@ -283,14 +283,19 @@ export type FeeTotals = {
    * DUE row of a historical policy (v2) was an estimate that is no longer collectable (the separate payment is retired).
    */
   readonly dueByAsset: readonly { readonly chainId: string; readonly address: string; readonly decimals: number; readonly fee: string; readonly executions: number }[];
-  /**
-   * Per exact asset of what verified collection transactions moved (COLLECTED rows, and attention rows' proven amounts), never accrued lines.
-   */
+  /** Per exact asset of what the verified transactions of COLLECTED rows moved (exactly the authorized and final fee), never accrued lines. */
   readonly collectedByAsset: readonly { readonly chainId: string; readonly address: string; readonly decimals: number; readonly fee: string }[];
+  /**
+   * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: per exact asset, what verifiably moved in rows that need an operator's attention (a fee proven on an
+   * incomplete workflow, an amount other than the authorized fee, no matching authorization), kept apart from collected revenue; and how many
+   * such rows each closed cause has.
+   */
+  readonly attentionByAsset: readonly { readonly chainId: string; readonly address: string; readonly decimals: number; readonly fee: string }[];
+  readonly attentionByCode: Readonly<Record<string, number>>;
   readonly byOrigin: Readonly<Partial<Record<ExecutionOrigin | 'unrecorded', number>>>;
 };
 export async function loadFeeTotals(db: Queryable, tenantId: string, period: { readonly from: Date; readonly to: Date }, environment: string): Promise<FeeTotals> {
-  if (!await revenueOriginsActive(db)) return { migrated: false, byState: {}, dueByAsset: [], collectedByAsset: [], byOrigin: {} };
+  if (!await revenueOriginsActive(db)) return { migrated: false, byState: {}, dueByAsset: [], collectedByAsset: [], attentionByAsset: [], attentionByCode: {}, byOrigin: {} };
   const { rows } = await db.query<{ state: LedgerState; origin: string | null; lines: FeeLine[]; collection: Collection | null }>(`SELECT state, origin, lines, collection FROM platform_fee_ledger
     WHERE tenant_id = $1 AND coalesce(execution_completed_at, created_at) >= $2 AND coalesce(execution_completed_at, created_at) < $3 AND network_environment = $4
     LIMIT 20001`, [tenantId, period.from, period.to, environment]);
@@ -298,6 +303,7 @@ export async function loadFeeTotals(db: Queryable, tenantId: string, period: { r
   const byState: Partial<Record<LedgerState, number>> = {}, byOrigin: Partial<Record<string, number>> = {};
   const due = new Map<string, { chainId: string; address: string; decimals: number; fee: bigint; executions: number }>();
   const collected = new Map<string, { chainId: string; address: string; decimals: number; fee: bigint }>();
+  const attention = new Map<string, { chainId: string; address: string; decimals: number; fee: bigint }>(), attentionByCode: Record<string, number> = {};
   for (const row of rows) {
     byState[row.state] = (byState[row.state] ?? 0) + 1;
     if (row.state === 'DUE' || row.state === 'COLLECTED') byOrigin[row.origin ?? 'unrecorded'] = (byOrigin[row.origin ?? 'unrecorded'] ?? 0) + 1;
@@ -306,13 +312,18 @@ export async function loadFeeTotals(db: Queryable, tenantId: string, period: { r
       if (row.state === 'DUE') { const d = due.get(key) ?? { chainId: line.chainId, address: line.address, decimals: line.decimals, fee: 0n, executions: 0 };
         d.fee += BigInt(line.fee); d.executions++; due.set(key, d); }
     }
-    // Collected revenue is what the verified collection transactions moved (a settlement may collect less than the accrued line), never the line.
-    for (const t of row.collection?.transactions ?? []) {
-      const key = `${t.chainId}|${t.address}|${t.decimals}`, c = collected.get(key) ?? { chainId: t.chainId, address: t.address, decimals: t.decimals, fee: 0n };
-      c.fee += BigInt(t.amount); collected.set(key, c);
+    // Collected revenue is what the verified transactions of COLLECTED rows moved, never the line; what moved in a row that needs attention is
+    // reported apart (it may be refunded by the owner's decision, or lack a matching authorization).
+    const flagged = row.state === 'COLLECTION_FAILED' && row.collection?.attention === true;
+    if (flagged) { const code = row.collection?.code ?? 'UNSPECIFIED'; attentionByCode[code] = (attentionByCode[code] ?? 0) + 1; }
+    const into = row.state === 'COLLECTED' ? collected : flagged ? attention : null;
+    for (const t of into ? row.collection?.transactions ?? [] : []) {
+      const key = `${t.chainId}|${t.address}|${t.decimals}`, c = into!.get(key) ?? { chainId: t.chainId, address: t.address, decimals: t.decimals, fee: 0n };
+      c.fee += BigInt(t.amount); into!.set(key, c);
     }
   }
   return { migrated: true, byState, byOrigin: byOrigin as FeeTotals['byOrigin'],
     dueByAsset: [...due.values()].map(d => ({ ...d, fee: d.fee.toString() })).sort((a, b) => a.chainId.localeCompare(b.chainId) || a.address.localeCompare(b.address)),
-    collectedByAsset: [...collected.values()].map(c => ({ ...c, fee: c.fee.toString() })) };
+    collectedByAsset: [...collected.values()].map(c => ({ ...c, fee: c.fee.toString() })),
+    attentionByAsset: [...attention.values()].map(c => ({ ...c, fee: c.fee.toString() })), attentionByCode };
 }

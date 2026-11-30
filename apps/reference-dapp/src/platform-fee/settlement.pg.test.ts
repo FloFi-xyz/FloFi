@@ -206,9 +206,11 @@ describe('integrated collection (v3): recorded only from the execution\'s own re
     expect((await settleIntegratedFees(db, 'default')).collected).toBe(0);
     await expect(db.query(`UPDATE platform_fee_ledger SET state = 'DUE', version = version + 1 WHERE run_id = $1`, [runId])).rejects.toThrow();
     const totals = await loadFeeTotals(db, 'default', { from: ago(30), to: new Date(NOW.getTime() + DAY) }, 'MAINNET');
-    // Collected revenue is the sum of what the proofs verifiably moved (0.804 + 0.80 + 0.80 USDC, the latter two awaiting attention), never an
-    // accrued estimate.
-    expect(totals.collectedByAsset.find(c => c.address === USDC.address)?.fee).toBe('2404000');
+    // Collected revenue is what the COLLECTED rows' proofs moved (0.804 USDC), never an accrued estimate; what moved in the two unauthorized rows
+    // is reported apart, under its own cause.
+    expect(totals.collectedByAsset.find(c => c.address === USDC.address)?.fee).toBe('804000');
+    expect(totals.attentionByAsset.find(c => c.address === USDC.address)?.fee).toBe('1600000');
+    expect(totals.attentionByCode).toMatchObject({ PLATFORM_FEE_COLLECTED_WITHOUT_AUTHORIZATION: 2 });
   });
   it('a leg not proven yet stays DUE; a proven amount other than the authorized fee is attention with what actually moved, never COLLECTED', async () => {
     const pending = await due(withLeg({ ...SWAP, amount: '100.6' }, { amount: '804800', proven: false }));
@@ -286,7 +288,8 @@ describe('integrated collection (v3): recorded only from the execution\'s own re
     await settleIntegratedFees(db, 'default');
     expect((await runRow(id))?.state).toBe('COLLECTION_FAILED');
     const totals = await loadFeeTotals(db, 'default', { from: ago(30), to: new Date(NOW.getTime() + DAY) }, 'MAINNET');
-    expect(BigInt(totals.collectedByAsset.find(c => c.address === USDC.address)?.fee ?? '0')).toBeGreaterThanOrEqual(848_000n);
+    expect(BigInt(totals.attentionByAsset.find(c => c.address === USDC.address)?.fee ?? '0')).toBeGreaterThanOrEqual(848_000n);
+    expect(totals.attentionByCode.PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW).toBeGreaterThanOrEqual(1);
   });
   it('item 3: the proof only on the steps (the group never reconciled), under a stored hash that no longer composes, is still recorded as attention', async () => {
     const id = await batchRun('FAILED', '104', '832000', { groupReconciled: false, staleHash: true });

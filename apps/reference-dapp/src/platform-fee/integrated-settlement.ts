@@ -75,7 +75,8 @@ export async function settleIntegratedFees(db: Database, tenantId: string, limit
     const exact = due.length === 1 && row.lines.length === 1 && due[0]!.fee === proof.amount && authorized!.lines.length === 1 && authorized!.lines[0]!.fee === proof.amount;
     const transaction = { chainId: line.chainId, address: line.address, decimals: line.decimals, amount: proof.amount, hash: proof.transaction, runId: row.run_id };
     const opened: Collection = { v: 1, attempt: 1, startedAt: new Date().toISOString(), transfers: [], transactions: [], code: null };
-    const closed: Collection = { ...opened, transactions: [transaction], code: exact ? null : 'PLATFORM_FEE_COLLECTED_AMOUNT_MISMATCH', ...exact ? {} : { attention: true as const } };
+    const closed: Collection = { ...opened, transactions: [transaction], code: exact ? null : !authorized || authorized.policyId !== PLATFORM_FEE_POLICY_ID
+      ? 'PLATFORM_FEE_COLLECTED_WITHOUT_AUTHORIZATION' : 'PLATFORM_FEE_COLLECTED_AMOUNT_MISMATCH', ...exact ? {} : { attention: true as const } };
     const moved = await db.transaction(async tx => {
       const first = await tx.query(`UPDATE platform_fee_ledger SET state = 'COLLECTION_PENDING', collection = $3::jsonb, version = version + 1
         WHERE tenant_id = $1 AND run_id = $2 AND state = 'DUE' AND version = $4::bigint`, [tenantId, row.run_id, JSON.stringify(opened), row.version]);
@@ -142,7 +143,9 @@ async function settleWorkflowRuns(db: Database, tenantId: string, limit: number)
       return leg ? [{ chainId: line.chainId, address: line.address, decimals: line.decimals, amount: leg.amount, hash: proof.transaction as string, runId: row.run_id }] : []; });
     if (!transactions.length) { pending++; continue; }
     const opened: Collection = { v: 1, attempt: 1, startedAt: new Date().toISOString(), transfers: [], transactions: [], code: null };
-    const closed: Collection = { ...opened, transactions, code: exact ? null : incomplete ? PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW : 'PLATFORM_FEE_COLLECTED_AMOUNT_MISMATCH',
+    const unauthorized = !authorized || authorized.policyId !== PLATFORM_FEE_POLICY_ID;
+    const closed: Collection = { ...opened, transactions, code: exact ? null : incomplete ? PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW
+      : unauthorized ? 'PLATFORM_FEE_COLLECTED_WITHOUT_AUTHORIZATION' : 'PLATFORM_FEE_COLLECTED_AMOUNT_MISMATCH',
       ...exact ? {} : { attention: true as const } };
     const moved = await db.transaction(async tx => {
       const first = await tx.query(`UPDATE platform_fee_ledger SET state = 'COLLECTION_PENDING', collection = $3::jsonb, version = version + 1

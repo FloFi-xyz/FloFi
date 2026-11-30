@@ -177,8 +177,10 @@ inactive until the three remaining variables are set on **the same three targets
 3. Set `FLOFI_PLATFORM_FEE_POLICY_APPROVAL` to the approved financial policy reference (e.g. `FIN-2026-12-01`).
 4. Set `FLOFI_PLATFORM_FEE_ACCOUNTING_FROM` to the activation instant in UTC (`2026-12-01T00:00:00Z` or later; never earlier than the deploy).
 5. Set `FLOFI_PLATFORM_FEE_COLLECTION=on` last. Redeploy/restart so every process reads it. In the same release, update the fixed sentence
-   "FloFi is not currently collecting this fee" / "No momento, a FloFi não cobra essa taxa" (`site-copy.ts` FAQ) and the README's "not active"
-   wording, which describe the state before activation.
+   "FloFi is not currently collecting this fee" / "No momento, a FloFi não cobra essa taxa" (`site-copy.ts` FAQ), the README's "not active"
+   wording, and the assistant's general cost answer "not charged at this time" / "não cobrada no momento" (`domain/assistant-answers.ts`
+   `fee` / `feeRecorded` / `feeUnknown`, used when no current Review charges it), which describe the state before activation. A Review that charges
+   the fee is already answered as charged.
 6. Verify: the Admin fee panel shows collection active (no blocker code); a Review of a supported operation shows "FloFi fee (0.80%)" as charged
    with Budget/Operation amount (deducted) or Recipient receives/Total from your wallet (on top).
 7. Kill switch and rollback: `FLOFI_PLATFORM_FEE_COLLECTION=off` only (new Reviews carry no leg; reviewed-but-unsigned single-flow legs and user
@@ -220,6 +222,8 @@ No real-funds transaction was made by this build; the first real collection is t
   host both on this branch and on `origin/main` 85f784e7 (same command, `npx vitest run apps/reference-dapp/src/server/base-liquidity.test.ts
   -t "16-attempt limit"`, from the repository root): local-environment behaviour, not this change. The test is unchanged and not weakened; it
   passed in this branch's earlier full run on the same host. CircleCI is the authority.
+* `src/admin/rollout.pg.test.ts` "during the migration: … a lock it needs is waited for at most 5 s …" times out against this host's disposable
+  PostgreSQL both on this branch and on `origin/main` 85f784e7 (same command): local-environment behaviour, unchanged and not weakened.
 
 * Running a reference-dapp test file from `apps/reference-dapp` instead of the repository root drops the root Vitest config's
   `FLOFI_NETWORK_SCOPE=ENGINEERING_TESTNETS`, so `authorization-plan.test.ts` fails there (5 tests); it passes from the root as CI runs it.

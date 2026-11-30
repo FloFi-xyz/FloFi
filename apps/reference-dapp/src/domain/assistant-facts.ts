@@ -109,5 +109,8 @@ export function assistantSimulation(view: LifecycleView, canonical: { readonly w
   const costs = review.fees.filter(line => line.treatment !== 'COMPONENT' && line.treatment !== 'OBLIGATION').map(line => ({ label: line.label, value: line.value, treatment: line.treatment ?? null }));
   const obligation = review.fees.find(line => line.treatment === 'OBLIGATION')?.value ?? null;
   return { ...base, status: 'CURRENT', expiresAt: review.expiresAt ?? simulation.expiresAt, steps, costs, additional: review.totals.additional, ceilings: review.totals.ceilings,
-    missing: review.unknown, platformFee: { ...fee, recorded: obligation, ...review.flofiFee.charged ? { charged: true } : {} } };
+    // Charged: the amounts of THE reviewed execution, exactly as its Review shows them (a sequence step is its own execution, owner decision 5),
+    // never the whole workflow's basis.
+    missing: review.unknown, platformFee: { ...fee, recorded: obligation, ...review.flofiFee.charged ? { charged: true,
+      amounts: /\d/.test(review.flofiFee.value) ? review.flofiFee.value.split(' + ').map(part => part.trim()).filter(Boolean) : [] } : {} } };
 }

@@ -195,8 +195,10 @@ export function answerReadOnly(question: ReadOnlyQuestion, facts: AssistantSimul
   const unavailable = (): ReadOnlyAnswer | null => facts.status === 'CURRENT' ? null : facts.status === 'EXPIRED' ? answer(c.expired, [], true) : facts.status === 'CHANGED' ? answer(c.changed, [], true)
     : facts.status === 'RUNNING' ? answer(c.running) : facts.status === 'BLOCKED' ? answer(c.blocked(translate(language, facts.problem ?? '')), [], true) : answer(c.none, [], true);
   const rate = language === 'PT' ? facts.platformFee.rate.replace('.', ',') : facts.platformFee.rate;
-  const feeLine = () => facts.platformFee.charged && facts.platformFee.status === 'FEEABLE'
-    ? c.feeCharged(rate, facts.platformFee.amounts.map(value => shown(value, language, 'down')).join(' + '))
+  // A Review whose own transaction carries the fee is always answered as charged (with the amounts that Review shows, when it shows them):
+  // never "not charged" while the transaction charges it.
+  const feeLine = () => facts.platformFee.charged
+    ? c.feeCharged(rate, facts.platformFee.amounts.length ? facts.platformFee.amounts.map(value => shown(value, language, 'down')).join(' + ') : null)
     : facts.platformFee.recorded ? c.feeRecorded(shown(facts.platformFee.recorded, language, 'up'))
     : facts.platformFee.status === 'FEEABLE' ? c.fee(rate, facts.platformFee.amounts.map(value => shown(value, language, 'down')).join(' + ')) : c.feeUnknown(rate);
   const figures = () => facts.steps.map(step => c.stepFigure(step.number, translate(language, step.action), shown(step.input, language),

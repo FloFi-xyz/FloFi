@@ -28,7 +28,7 @@ export function platformFeeNotChargedReason(code: string | null | undefined): st
     case 'PLATFORM_FEE_NOT_ONE_TRANSACTION': return 'it is not one transaction';
     case 'PLATFORM_FEE_BRIDGE_NOT_INTEGRATED': return 'bridges are not included';
     case 'PLATFORM_FEE_CONVERSION_NOT_COLLECTED': return 'wrapping and unwrapping are not included';
-    case 'PLATFORM_FEE_GAS_MODE_UNSUPPORTED': return 'not with this way of paying the network fee';
+    case 'PLATFORM_FEE_GAS_MODE_UNSUPPORTED': return 'not available with this way of paying the network fee';
     case 'PLATFORM_FEE_TRANSACTION_TOO_LARGE': return 'the transaction has no room for it';
     case 'PLATFORM_FEE_ROUTER_NOT_VERIFIED': case 'PLATFORM_FEE_NETWORK_NOT_COLLECTABLE': return 'not available on this network';
     default: return 'not available for this operation';

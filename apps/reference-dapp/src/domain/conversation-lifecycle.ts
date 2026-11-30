@@ -419,11 +419,14 @@ export function conversationReview(view: LifecycleView, now = Date.now()): Conve
   const fees = simulation.fees, { additional, ceilings, unknown, unclassified, flofiFee: obligation } = payableCosts(fees);
   // One FloFi fee line for the whole execution, from the same basis the server records as the authorized cap (never a second, per-step fee).
   const feeWorkflow = view.feeWorkflow ?? view.workflow, feeAmount = feeAmountText(semanticWorkflowFeeBasis(feeWorkflow as never), feeWorkflow);
+  // Charged only while this Review stands (an expired or invalidated Review signs nothing; a fresh one decides again).
+  const standing = current.status !== 'expired' && current.status !== 'invalidated';
   const reason = view.feeCollection === true ? null : platformFeeNotChargedReason(view.feeNotCollected);
-  const flofiFee = feeAmount ? { value: feeAmount, note: '', recorded: true, charged: view.feeCollection === true, ...reason ? { reason } : {} }
-    : obligation.recorded ? { ...obligation, note: '', charged: view.feeCollection === true, ...reason ? { reason } : {} }
+  const charged = view.feeCollection === true && standing;
+  const flofiFee = feeAmount ? { value: feeAmount, note: '', recorded: true, charged, ...reason ? { reason } : {} }
+    : obligation.recorded ? { ...obligation, note: '', charged, ...reason ? { reason } : {} }
     // The transaction carries the fee but its amount cannot be shown from the client's basis: never "Not charged" (the wallet shows the amount).
-    : view.feeCollection === true ? { value: 'Included in this transaction', note: '', recorded: true, charged: true } : { ...obligation, note: '' };
+    : charged ? { value: 'Included in this transaction', note: '', recorded: true, charged: true } : { ...obligation, note: '' };
   const later = sequence ? sequence.steps.filter(step => step.state === 'NEXT').map(step => step.number) : [];
   const excludes = [...unknown.map(text => ({ text, parameters: [] })), ...unclassified ? [{ text: 'Cost lines FloFi cannot classify', parameters: [] }] : [],
     ...later.length ? [{ text: later.length === 1 ? 'Step {0} (simulated after the steps before it)' : 'Steps {0} (simulated after the steps before them)', parameters: [later.join(', ')] }] : []];
