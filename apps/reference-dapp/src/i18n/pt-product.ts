@@ -202,6 +202,7 @@ export const productPortuguese: Readonly<Record<string, string>> = {
   'The quote provider or network is unavailable. Try again shortly.': 'O provedor de cotação ou a rede está indisponível. Tente novamente em breve.',
   'The provider response could not be verified. Try another route or try again later.': 'Não foi possível verificar a resposta do provedor. Tente outra rota ou tente novamente mais tarde.',
   'The quote request timed out. Try again.': 'O pedido de cotação excedeu o tempo limite. Tente novamente.',
+  'Too many quote requests from this connection. Wait a minute and try again.': 'Muitos pedidos de cotação desta conexão. Espere um minuto e tente de novo.',
   'No liquid pool is available for this pair and amount.': 'Não existe um pool com liquidez para este par e valor.',
   'Quotes are not enabled for this network.': 'As cotações não estão ativadas para esta rede.',
   'The quote did not match this swap. Try again.': 'A cotação não corresponde a este swap. Tente novamente.',

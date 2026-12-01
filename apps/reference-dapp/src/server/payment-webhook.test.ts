@@ -76,6 +76,24 @@ describe('Woovi payout webhooks', () => {
     expect(calls).toHaveLength(2);
   });
 
+  it('BUILD-FLOFI-SECURITY-HARDENING-001: unsigned or malformed requests never call Woovi, and bad signatures force at most one key refresh per minute', async () => {
+    const woovi = pair(), attacker = pair(), keys = keysEndpoint([woovi.publicKey]), body = payoutEvent();
+    for (const signature of [null, '', 'short', '!'.repeat(40), 'A'.repeat(4_096)])
+      expect(await receive(body, signature, { fetchImpl: keys.fetchImpl })).toEqual({ status: 401, code: 'WEBHOOK_SIGNATURE_INVALID' });
+    expect(keys.calls).toEqual([]);
+    let at = NOW;
+    const flood = (signature: string) => webhook.receiveWooviWebhook({ rawBody: body, signature, env: LIVE, fetchImpl: keys.fetchImpl, now: () => at,
+      locator: async () => locator().value });
+    // First request: cached keys are fetched once, then one rotation refresh; the next 20 forged requests within the minute fetch nothing.
+    for (let i = 0; i < 21; i += 1) expect(await flood(signed(body, attacker.privateKey))).toEqual({ status: 401, code: 'WEBHOOK_SIGNATURE_INVALID' });
+    expect(keys.calls).toHaveLength(2);
+    // The real webhook still verifies with the cached keys meanwhile.
+    expect((await flood(signed(body, woovi.privateKey))).code).toBe('WEBHOOK_OBSERVED');
+    at += 60_000;
+    expect(await flood(signed(body, attacker.privateKey))).toEqual({ status: 401, code: 'WEBHOOK_SIGNATURE_INVALID' });
+    expect(keys.calls).toHaveLength(3);
+  });
+
   it('fails closed when payments, the provider or its keys are unavailable', async () => {
     const woovi = pair(), body = payoutEvent(), signature = signed(body, woovi.privateKey), keys = keysEndpoint([woovi.publicKey]);
     expect(await receive(body, signature, { env: ENV, fetchImpl: keys.fetchImpl })).toEqual({ status: 503, code: 'PAYMENT_NOT_ENABLED' });

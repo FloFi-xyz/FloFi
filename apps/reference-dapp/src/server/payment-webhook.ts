@@ -18,7 +18,15 @@ export type PaymentRunLocator = { readonly runForOrder: (providerOrderId: string
   readonly observe: (runId: string) => Promise<{ readonly state: string }> };
 
 const KEY_TTL_MS = 600_000;
+/**
+ * BUILD-FLOFI-SECURITY-HARDENING-001: the endpoint is public, so a failed check refreshes Woovi's keys only for a well-formed signature and at
+ * most once per minute per instance. Unsigned or malformed requests (and floods of them) never cost an authenticated Woovi API call or evict
+ * the cached keys real webhooks verify with; a genuine key rotation is still picked up within a minute.
+ */
+const KEY_REFRESH_MIN_MS = 60_000;
+const SIGNATURE_SHAPE = /^[A-Za-z0-9+/=]{16,2048}$/;
 let keyCache: { readonly appId: string; readonly keys: readonly string[]; readonly at: number } | null = null;
+let lastForcedRefresh = -Infinity;
 
 export async function receiveWooviWebhook(input: { readonly rawBody: string; readonly signature: string | null; readonly env: Env;
   readonly locator: () => Promise<PaymentRunLocator | WebhookOutcome>; readonly fetchImpl?: typeof fetch; readonly now?: () => number }): Promise<WebhookOutcome> {
@@ -33,11 +41,15 @@ export async function receiveWooviWebhook(input: { readonly rawBody: string; rea
       keyCache = { appId: woovi.appId, keys: await adapter.webhookPublicKeys(), at: now() };
     return keyCache.keys;
   };
+  if (typeof input.signature !== 'string' || !SIGNATURE_SHAPE.test(input.signature)) return { status: 401, code: 'WEBHOOK_SIGNATURE_INVALID' };
   let verified: boolean;
   try {
-    verified = verifyWooviWebhook(input.rawBody, input.signature, await keys(false))
-      // Key rotation: one refresh of Woovi's published keys before refusing.
-      || verifyWooviWebhook(input.rawBody, input.signature, await keys(true));
+    verified = verifyWooviWebhook(input.rawBody, input.signature, await keys(false));
+    // Key rotation: one refresh of Woovi's published keys before refusing, rate-limited (see KEY_REFRESH_MIN_MS).
+    if (!verified && now() - lastForcedRefresh >= KEY_REFRESH_MIN_MS) {
+      lastForcedRefresh = now();
+      verified = verifyWooviWebhook(input.rawBody, input.signature, await keys(true));
+    }
   } catch { return { status: 503, code: 'WEBHOOK_KEYS_UNAVAILABLE' }; }
   if (!verified) return { status: 401, code: 'WEBHOOK_SIGNATURE_INVALID' };
   let body: unknown;

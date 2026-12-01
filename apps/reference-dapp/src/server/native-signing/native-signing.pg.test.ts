@@ -190,6 +190,15 @@ describe('BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001: native wallet signing from a c
     } finally { await c.runtime.close(); }
   });
 
+  it('BUILD-FLOFI-SECURITY-HARDENING-001: an unknown confirmation is refused before any durable lease row is written', async () => {
+    const c = await setup();
+    const leases = async () => Number((await c.runtime.db.query<{ n: string }>("SELECT count(*)::text AS n FROM execution_leases WHERE lease_key LIKE '%.confirm'")).rows[0]!.n);
+    const before = await leases();
+    for (let i = 0; i < 5; i += 1)
+      await expect(c.native.confirm({ handoffId: `forged-${i}-${'a'.repeat(20)}`, sessionId: 'b'.repeat(32), confirmRef: 'c'.repeat(32) })).rejects.toThrow('NATIVE_SESSION_NOT_FOUND');
+    expect(await leases()).toBe(before);
+  });
+
   it('refuses forged and mis-signed answers without ending the session, and a wallet that changed the transaction sends nothing', async () => {
     const c = await setup();
     try {

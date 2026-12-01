@@ -445,6 +445,9 @@ export function createNativeSigning(deps: NativeDeps) {
      */
     async confirm(input: { readonly handoffId: string; readonly sessionId: string; readonly confirmRef: string; readonly requester?: RequesterScope }):
       Promise<{ readonly kind: 'WALLET'; readonly url: string } | { readonly kind: 'REFRESHED'; readonly session: NativeSession }> {
+      // BUILD-FLOFI-SECURITY-HARDENING-001: the confirm URL is reachable without authentication, and the lock is a durable lease row. An unknown
+      // approval or session is refused before any lock, so arbitrary path values cannot add rows; the read inside the lock stays authoritative.
+      if (!await deps.store.read(input.handoffId, input.sessionId)) fail('NATIVE_SESSION_NOT_FOUND');
       return lock(`${input.handoffId}.confirm`, async () => {
         const found = await deps.store.read(input.handoffId, input.sessionId) ?? fail('NATIVE_SESSION_NOT_FOUND');
         const { session: s, version } = found;
