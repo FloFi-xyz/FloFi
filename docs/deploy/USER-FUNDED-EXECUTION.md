@@ -147,7 +147,7 @@ secret or migration is needed.
    ```
    A JSON-RPC `result` array means it is supported. A "method not found" error means batches containing Aave calls, and batches in
    which a later call spends a swap's output (its received amount cannot be proven), are refused; a swap or transfer whose output is not
-   spent inside the batch uses the gas-estimate path. After deploy, `/api/flofi/readiness?probe=networks` reports the same per chain.
+   spent inside the batch uses the gas-estimate path. After deploy, `/api/flofi/readiness?probe=networks` (with `Authorization: Bearer $FLOFI_READINESS_TOKEN`) reports the same per chain.
 2. **Verification after deploy (no funds).**
    - Sign in on the Editor and author Arbitrum Swap → Supply → Borrow.
    - The primary CTA reads **Review whole workflow**. The panel lists every step with its expected and minimum amounts, then

@@ -126,7 +126,8 @@ Owner setup, once (Vercel → Project `flofi` → Settings):
    Preview.
 4. **Reachability**: Deployment Protection → disable Vercel Authentication for Preview deployments, or create a *Protection
    Bypass for Automation* secret for automated checks (keep it in your own shell as `VERCEL_AUTOMATION_BYPASS_SECRET`).
-5. Redeploy the Preview. Check `https://<preview>/api/flofi/readiness?probe=networks`: `runtime.status` must be `READY`, each
+5. Redeploy the Preview. Check `https://<preview>/api/flofi/readiness?probe=networks` with `Authorization: Bearer $FLOFI_READINESS_TOKEN`
+   (BUILD-FLOFI-SECURITY-HARDENING-001; without it only `ok` and `deployment.commit` are public): `runtime.status` must be `READY`, each
    enabled flow `live`, each network `REACHABLE`. `node scripts/cloud-preview-smoke.mjs https://<preview>` runs the same
    read-only checks plus read-only server actions; `FLOFI_CLOUD_PARITY_ORIGIN=https://<preview> pnpm test:cloud-remote` sweeps
    every capability (no-signature Simulates and fail-closed probes). Previews are reachable on the branch alias

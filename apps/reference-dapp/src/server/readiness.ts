@@ -9,6 +9,11 @@
  * It never returns a URL (an RPC URL may embed a credential), a key, a connection string, an upstream message or a stack trace:
  * only fixed labels, upper-case codes, chain ids, block numbers and latencies. Results are cached briefly per instance so the
  * public endpoint cannot be used to amplify provider traffic.
+ *
+ * BUILD-FLOFI-SECURITY-HARDENING-001: unauthenticated callers receive only `publicReadiness` (service, ok, checkedAt and the deployed commit of
+ * this public repository, which release runbooks compare); the full report and the outbound network probe need the operator's readiness
+ * token (`readinessDetailAuthorized`, `FLOFI_READINESS_TOKEN`). Branch, region, runtime, tenant, schema, flows, Copilot mode, simulation
+ * capacity and endpoint kinds are operational reconnaissance, and the probe spends paid RPC quota.
  */
 import { AAVE_V3_BASE_SEPOLIA, AAVE_V3_ETHEREUM_SEPOLIA, CROSSCHAIN_ROUTER_BASE_ARBITRUM as ROUTER, CROSSCHAIN_ROUTER_BASE_SEPOLIA_ARBITRUM_SEPOLIA as ROUTER_TESTNET,
   JUPITER_SOLANA_MAINNET, ORCA_WHIRLPOOLS_DEVNET, ROBINHOOD_TESTNET_TRANSFER } from '@defi-workflow-engine/action-registry';
@@ -27,6 +32,7 @@ import { readUserFundedConfig } from '../user-funded/config.ts';
 import { readEditorRunConfig } from '../editor/approval.ts';
 import { simulationAdmission } from '../platform/preview.ts';
 import { simulationFailureKind } from '../user-funded/batch-simulation.ts';
+import { createHash, timingSafeEqual } from 'node:crypto';
 
 type Env = Readonly<Record<string, string | undefined>>;
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
@@ -160,8 +166,9 @@ async function probe(target: Probe, fetcher: typeof fetch, now: () => number): P
 const LOCAL_ONLY: Readonly<Record<string, string>> = Object.freeze({
   'across-mocked-demo': 'ACROSS_MOCKED_DEMO_LOCAL_ONLY', 'cow-mocked-loopback': 'COW_OFF', 'lifi-bridge-mocked': 'BRIDGE_OFF', 'local-fork-modes': 'LOCAL_FORK_ONLY' });
 
-export async function readiness(options: { readonly env?: Env; readonly networks?: boolean; readonly fetcher?: typeof fetch; readonly now?: () => number } = {}): Promise<Readiness> {
-  const env = options.env ?? process.env, fetcher = options.fetcher ?? fetch, now = options.now ?? Date.now, kind = flowRuntimeKind(env);
+/** The runtime this deployment serves with, and whether it is usable now (one bounded probe, no flow or network probing). */
+async function runtimeReadiness(env: Env, fetcher: typeof fetch): Promise<Readiness['runtime']> {
+  const kind = flowRuntimeKind(env);
   let runtime: Readiness['runtime'] = { kind, status: kind === 'local' ? 'LOCAL_DEVELOPMENT' : 'NOT_CONFIGURED', tenant: null, schemaVersion: null };
   if (kind === 'embedded') {
     try { const host = await embeddedRuntime(env); await host.ping(); runtime = { kind, status: 'READY', tenant: host.tenantId, schemaVersion: host.schemaVersion }; }
@@ -175,6 +182,28 @@ export async function readiness(options: { readonly env?: Env; readonly networks
     } catch { /* reported as unavailable; the URL is never echoed */ }
     runtime = { kind, status, tenant: null, schemaVersion: null };
   }
+  return runtime;
+}
+const runtimeOk = (runtime: Readiness['runtime']) => runtime.status === 'READY' || runtime.status === 'LOCAL_DEVELOPMENT';
+const deployedCommit = (env: Env) => /^[0-9a-f]{7,40}$/.test(env.VERCEL_GIT_COMMIT_SHA ?? '') ? env.VERCEL_GIT_COMMIT_SHA! : null;
+
+/** What anyone may read: whether this deployment can serve, and which commit of the public repository it runs. */
+export type PublicReadiness = { readonly service: 'flofi-web'; readonly ok: boolean; readonly checkedAt: string; readonly deployment: { readonly commit: string | null } };
+export async function publicReadiness(options: { readonly env?: Env; readonly fetcher?: typeof fetch; readonly now?: () => number } = {}): Promise<PublicReadiness> {
+  const env = options.env ?? process.env, runtime = await runtimeReadiness(env, options.fetcher ?? fetch);
+  return { service: 'flofi-web', ok: runtimeOk(runtime), checkedAt: new Date((options.now ?? Date.now)()).toISOString(), deployment: { commit: deployedCommit(env) } };
+}
+/** At least 32 characters, compared by digest in constant time. Unset: no caller is authorized (the public answer still works). */
+export function readinessDetailAuthorized(authorization: string | null, env: Env = process.env): boolean {
+  const token = env.FLOFI_READINESS_TOKEN ?? '', presented = /^Bearer (\S{1,512})$/.exec(authorization ?? '')?.[1];
+  if (token.length < 32 || !presented) return false;
+  const digest = (value: string) => createHash('sha256').update(value).digest();
+  return timingSafeEqual(digest(presented), digest(token));
+}
+
+export async function readiness(options: { readonly env?: Env; readonly networks?: boolean; readonly fetcher?: typeof fetch; readonly now?: () => number } = {}): Promise<Readiness> {
+  const env = options.env ?? process.env, fetcher = options.fetcher ?? fetch, now = options.now ?? Date.now, kind = flowRuntimeKind(env);
+  const runtime = await runtimeReadiness(env, fetcher);
   let session = 'CONFIGURED';
   try { walletSessionKey(env); if (!env.FLOFI_SESSION_SECRET && !env.API_AUTH_TOKEN) session = 'LOCAL_PROCESS_KEY'; } catch (error) { session = code(error, 'WALLET_SESSION_NOT_CONFIGURED'); }
   // BUILD-ADMIN-AI-PROVIDERS-001: an Anthropic-only live Copilot reads live (its settings are the Admin's; OPENAI_COPILOT_* tuning does not apply).
@@ -196,13 +225,22 @@ export async function readiness(options: { readonly env?: Env; readonly networks
   const workflows: Readiness['workflows'] = { runs: runs ? 'ENABLED' : 'DISABLED',
     // User-funded groups run only inside workflow runs: enabled without them is reported as ineffective, never as available.
     userFunded: userFunded.enabled ? runs ? 'ENABLED' : 'INEFFECTIVE_WORKFLOW_RUNS_DISABLED' : userFunded.code, editorRuns, simulation: simulationAdmission(env) };
-  return { service: 'flofi-web', ok: runtime.status === 'READY' || runtime.status === 'LOCAL_DEVELOPMENT', checkedAt: new Date(now()).toISOString(),
-    deployment: { environment: deploymentEnvironment(env), hosted, commit: /^[0-9a-f]{7,40}$/.test(env.VERCEL_GIT_COMMIT_SHA ?? '') ? env.VERCEL_GIT_COMMIT_SHA! : null,
+  return { service: 'flofi-web', ok: runtimeOk(runtime), checkedAt: new Date(now()).toISOString(),
+    deployment: { environment: deploymentEnvironment(env), hosted, commit: deployedCommit(env),
       branch: env.VERCEL_GIT_COMMIT_REF && env.VERCEL_GIT_COMMIT_REF.length <= 200 ? env.VERCEL_GIT_COMMIT_REF : null,
       region: /^[a-z0-9]{2,12}$/.test(env.VERCEL_REGION ?? '') ? env.VERCEL_REGION! : null },
     runtime, session: { status: session }, copilot: { mode: copilotMode }, flows, localOnly: hosted ? LOCAL_ONLY : {}, ...options.networks ? { networks } : {}, workflows };
 }
 
+/** Per-instance cache (performance only) of the public answer: at most one runtime probe every 15 s, shared by concurrent requests. */
+const PUBLIC_CACHE = Symbol.for('flofi.readiness.public');
+export function cachedPublicReadiness(): Promise<PublicReadiness> {
+  const holder = globalThis as unknown as Record<symbol, { at: number; value: Promise<PublicReadiness> } | undefined>, hit = holder[PUBLIC_CACHE];
+  if (hit && Date.now() - hit.at < 15_000) return hit.value;
+  const value = publicReadiness().catch(error => { holder[PUBLIC_CACHE] = undefined; throw error; });
+  holder[PUBLIC_CACHE] = { at: Date.now(), value };
+  return value;
+}
 /** Per-instance cache (performance only): at most one computation per variant every 15 s, shared by concurrent requests. */
 const CACHE = Symbol.for('flofi.readiness');
 export function cachedReadiness(networks: boolean): Promise<Readiness> {

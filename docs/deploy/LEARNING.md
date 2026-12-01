@@ -33,7 +33,7 @@ Prerequisite: 0013 (BUILD-CHAT-LEARNING-001) is applied in production before Rel
 4. **Merge Release B.** Railway pre-deploy applies 0014: `migrate.applied versions=14 schema_version=14` (≈ 12 ms; learning-subject writes of Release A
    processes wait at most that long). Release A processes keep serving with `forward_migrations=14_learning_automatic`.
 5. **Promote** the staged Vercel deployment; re-enable auto-assignment / worker auto-deploy.
-6. **Validate with the defaults** (`FLOFI_LEARNING` as before, `FLOFI_LEARNING_AUTOMATIC` unset): `/readyz`, `/api/flofi/readiness` (`READY`,
+6. **Validate with the defaults** (`FLOFI_LEARNING` as before, `FLOFI_LEARNING_AUTOMATIC` unset): `/readyz`, `/api/flofi/readiness` (`ok: true`; `?detail=1` with the readiness token shows `READY`,
    `schemaVersion: 14`); one owner run (Simulate → Review → wallet → reconciled); a Channels message → approval link; MCP OAuth and `/approve`;
    `/admin/ai-learning` shows "Persistent automatic learning: Off".
 7. **Choose the tiers** (§3), one environment change at a time, redeploying after each (environment variables apply on the next deployment).

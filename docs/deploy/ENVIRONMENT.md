@@ -154,6 +154,23 @@ provider's key; a missing key makes that channel unavailable (fail closed) and i
 `OPENAI_COPILOT_*` bootstrap stays OpenAI-only. Both keys are server-side Vercel variables (Production, and Preview only if a Preview
 should call the provider); neither belongs on the Railway API or worker, and neither may be `NEXT_PUBLIC_*`.
 
+BUILD-FLOFI-SECURITY-HARDENING-001: live interpretation in the web chat requires a signed-in FloFi account (a connected wallet is not an account),
+whatever `FLOFI_BETA_ACCESS` says, and every live request (web, Telegram/WhatsApp, Admin probe) first passes a distributed admission on the
+platform database (`mcp_rate_limits`, no migration). It fails closed: without platform state, or with an invalid value below, no paid
+interpretation runs. Rationale and capacity planning: [BUILD-FLOFI-SECURITY-HARDENING-001](../security/BUILD-FLOFI-SECURITY-HARDENING-001.md#copilot-admission-thresholds).
+"Subject" is the signed-in account (web) or the channel conversation (Telegram/WhatsApp; channels keep their own budgets below on top).
+
+| Variable (Vercel web) | Purpose | Default |
+| --- | --- | --- |
+| `FLOFI_COPILOT_SUBJECT_PER_MINUTE` / `FLOFI_COPILOT_SUBJECT_PER_DAY` | Copilot requests per subject per minute / per UTC day (`COPILOT_RATE_LIMITED` / `COPILOT_DAILY_LIMIT`) | `10` / `150` |
+| `FLOFI_COPILOT_SUBJECT_CONCURRENT` | Requests of one subject in flight at once, across every instance (`COPILOT_BUSY`) | `2` |
+| `FLOFI_COPILOT_SUBJECT_TOKENS_PER_DAY` | Provider tokens (input + output) per subject per UTC day (`COPILOT_DAILY_LIMIT`) | `1500000` |
+| `FLOFI_COPILOT_GLOBAL_PER_MINUTE` / `FLOFI_COPILOT_GLOBAL_PER_DAY` | All Copilot requests of the deployment per minute (`COPILOT_BUSY`) / per UTC day (`COPILOT_CAPACITY_EXHAUSTED`) | `120` / `6000` |
+| `FLOFI_COPILOT_GLOBAL_CONCURRENT` | Requests in flight across every instance (`COPILOT_BUSY`) | `24` |
+| `FLOFI_COPILOT_GLOBAL_TOKENS_PER_DAY` | The deployment's daily provider-token ceiling (`COPILOT_CAPACITY_EXHAUSTED`); exceeded at most by the requests already admitted when it was reached | `40000000` |
+
+Each value is a positive integer; anything else makes the live Copilot unavailable (`COPILOT_ADMISSION_UNAVAILABLE`), never silently the default.
+
 ## 5b. Remote MCP gateway (BUILD-MCP-001 / BUILD-MCP-002, `POST /api/mcp`, OAuth, `/approve`)
 
 Off unless enabled. Uses no model key. OAuth, approvals and wallet links need PostgreSQL platform state (`DATABASE_URL`,
@@ -416,8 +433,17 @@ Quote and preview deadlines are coordinated in code, not configured: the browser
 30 s for the API, and the API stops the preview 1.5 s earlier (`x-flofi-deadline-ms`) with `CLOUD_PREVIEW_TIMEOUT`. A browser that cancels (a newer
 edit) cancels the API preview behind it, identical concurrent previews share one computation, and reads queued for an abandoned preview are dropped.
 
-**Multi-step workflow gates are read by each service from its own environment.** `/api/flofi/readiness` reports this web tier's own view under
-`workflows` (`runs`, `userFunded`, `editorRuns`, `simulation`).
+**Multi-step workflow gates are read by each service from its own environment.** `/api/flofi/readiness?detail=1` (with the readiness token,
+below) reports this web tier's own view under `workflows` (`runs`, `userFunded`, `editorRuns`, `simulation`).
+
+BUILD-FLOFI-SECURITY-HARDENING-001: `/api/flofi/readiness` without credentials returns only `service`, `ok`, `checkedAt` and `deployment.commit`
+(what release runbooks compare). The full report (`?detail=1`) and the outbound network probe (`?probe=networks`) need
+`Authorization: Bearer $FLOFI_READINESS_TOKEN`.
+
+| Variable | Where | Default |
+| --- | --- | --- |
+| `FLOFI_READINESS_TOKEN` | Vercel web, **sensitive**, Production (and Preview if checked there): a random value of at least 32 characters (`openssl rand -hex 32`). Keep it in the operator's shell for `scripts/cloud-preview-smoke.mjs`; never in CI or `NEXT_PUBLIC_*` | unset: detail and probe answer 401 |
+| (build estimate limit) | `/api/build-estimate` admits 240 requests per client address and 6000 per deployment per minute (`ESTIMATE_RATE_LIMITED`, 429); code constants in `server/public-request-limit.ts` | — |
 
 | Variable | Vercel web (Editor, Chat, MCP, `/approve`, Developer API) | Railway `flofi-api` | Railway `flofi-worker` |
 | --- | --- | --- | --- |
