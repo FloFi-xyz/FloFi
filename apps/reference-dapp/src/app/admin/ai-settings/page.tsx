@@ -7,7 +7,6 @@ import { AdminShell, AdminUnavailable } from '../../../components/admin/admin-sh
 import { AttentionList, Section, Status, TechnicalDetails } from '../../../components/admin/admin-ui';
 import { CopilotSettingsEditor, type EditorDocument, type EditorSettings } from '../../../components/admin/copilot-settings-editor';
 import { COPILOT_PROVIDER_LABELS, COPILOT_SCOPE_LABELS, COPILOT_SETTINGS_SCHEMA, DEFAULT_EDITOR_SETTINGS } from '../../../server/copilot-settings';
-import { copilotAdmissionLimits } from '../../../server/copilot-admission';
 
 const MODE: Record<string, { label: string; tone: 'ok' | 'info' | 'neutral' | 'bad' }> = { live: { label: 'Live', tone: 'ok' }, replay: { label: 'Replay (recorded answers)', tone: 'info' },
   off: { label: 'Off', tone: 'neutral' }, unavailable: { label: 'Unavailable (no provider connected)', tone: 'bad' } };
@@ -81,7 +80,6 @@ export default async function AdminAiSettingsPage() {
     </Section>
     {view.storeError ? null : <CopilotSettingsEditor csrf={page.context.csrf} canWrite={canWrite}
       activeVersion={view.activeVersion} initial={initial} starting={starting} families={view.families} liveAvailable={view.mode === 'live'}
-      admissionDefaults={copilotAdmissionLimits(process.env)}
       providers={view.providers} discovery={view.anthropicModels}
       history={view.history.map(row => ({ version: row.version, createdAt: row.createdAt, createdBy: row.createdBy, reason: row.reason, restoredFrom: row.restoredFrom,
         valid: row.valid, code: row.code, model: row.model, providers: row.providers, isNull: row.document === null }))}/>}

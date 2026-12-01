@@ -36,7 +36,7 @@ const checkNonce = (nonce: string) => { if (!/^[A-Za-z0-9+/]{22}==$/.test(nonce)
 /** The script rules shared by every page hosting the Privy signer. */
 function signerScripts(nonce: string, env: Env, signIn: boolean, evaluation = true): string[] {
   checkNonce(nonce);
-  // Privy's bot-check loader may run on login and sign-in methods when declared.
+  // Privy's bot-check loader may run on login when declared.
   const bot = signIn ? privyScriptSources(env) : [];
   return [`script-src 'self' 'nonce-${nonce}'${evaluation ? " 'unsafe-eval'" : ''}${bot.map(source => ` ${source}`).join('')}`, "script-src-attr 'none'",
     "object-src 'none'", "base-uri 'none'"];

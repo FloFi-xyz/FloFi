@@ -82,9 +82,7 @@ describe('BUILD-CHANNELS-001 channel boundaries', () => {
       const to = target(file, specifier);
       if (/^src\/(?:platform|engine|domain|channels\/core)\//.test(to) || to === 'src/server/deployment.ts') return false;
       // BUILD-ADMIN-AI-PROVIDERS-001: the provider transports (OpenAI, Anthropic) are the same Copilot boundary, reached only by the interpreter.
-      // BUILD-FLOFI-SECURITY-HARDENING-001: so is the distributed admission's gate type (`copilot-admission.ts`), a type-only import there.
-      return !((to === 'src/server/copilot-service.ts' || to === 'src/server/copilot-providers.ts' || to === 'src/server/copilot-admission.ts')
-        && rel(file) === 'src/channels/core/interpreter.ts');
+      return !((to === 'src/server/copilot-service.ts' || to === 'src/server/copilot-providers.ts') && rel(file) === 'src/channels/core/interpreter.ts');
     }).map(([, specifier]) => `${rel(file)} → ${specifier}`));
     expect(violations).toEqual([]);
   });
@@ -130,9 +128,7 @@ describe('BUILD-CHANNELS-001 channel boundaries', () => {
     // Telegram wiring `channels/lending.ts`): the deterministic Kamino Lend / Jupiter Lend market comparison (a chat reads no owner's positions), read
     // through each protocol's own flow `markets` / `positions` methods (checked below). It never simulates, signs or sends.
     const servers = [...channelFiles].flatMap(file => importsOf(join(app, file)).map(([, s]) => s.startsWith('.') ? target(join(app, file), s) : s)).filter(t => t.startsWith('src/server/'));
-    // BUILD-FLOFI-SECURITY-HARDENING-001: plus the distributed Copilot admission (`copilot-admission.ts`): PostgreSQL usage counters checked before a
-    // paid model call (no flow, signing, execution or approval).
-    expect([...new Set(servers)].sort()).toEqual(['src/server/authoring-catalogs.ts', 'src/server/channel-copilot-toolkit.ts', 'src/server/copilot-admission.ts', 'src/server/copilot-metrics-store.ts', 'src/server/copilot-providers.ts', 'src/server/copilot-runtime.ts', 'src/server/copilot-service.ts',
+    expect([...new Set(servers)].sort()).toEqual(['src/server/authoring-catalogs.ts', 'src/server/channel-copilot-toolkit.ts', 'src/server/copilot-metrics-store.ts', 'src/server/copilot-providers.ts', 'src/server/copilot-runtime.ts', 'src/server/copilot-service.ts',
       'src/server/deployment.ts', 'src/server/platform-state-host.ts', 'src/server/solana-lending-reads.ts', 'src/server/workflow-visual-image.ts']);
     // That read module is imported by the Telegram wiring only, and asks its flows for nothing but the read-only `markets` and `positions` methods.
     expect([...channelFiles].filter(file => importsOf(join(app, file)).some(([, s]) => s.startsWith('.') && target(join(app, file), s) === 'src/server/solana-lending-reads.ts')))

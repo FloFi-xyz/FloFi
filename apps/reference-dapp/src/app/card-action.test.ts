@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // BUILD-FLOFI-SECURITY-HARDENING-001: saving a card passes the distributed public limit first (a fake limiter here; PostgreSQL proof in
 // public-request-limit.pg.test.ts).
 const limit = vi.hoisted(() => ({ allowed: true, scopes: [] as string[] }));
-vi.mock('next/headers', () => ({ headers: async () => new Headers({ 'x-forwarded-for': '203.0.113.5' }) }));
-vi.mock('../server/public-request-limit', () => ({ CARD_SAVE_LIMIT: { scope: 'card', perClient: 5, global: 60 },
+vi.mock('next/headers', () => ({ headers: async () => new Headers({ 'x-vercel-forwarded-for': '203.0.113.5' }) }));
+vi.mock('../server/public-request-limit', () => ({ CARD_SAVE_LIMIT: { scope: 'card', perMinute: 60 },
   publicRequestAllowed: async (_request: unknown, scope: { scope: string }) => { limit.scopes.push(scope.scope); return limit.allowed; } }));
 import { addProviderCard, cardProviderStatus } from './card-action';
 
@@ -29,6 +29,7 @@ describe('Add card server action', () => {
       expect(await addProviderCard({ token: TOKEN, email: EMAIL, ...extra } as unknown as { token: string; email: string })).toEqual({ ok: false, code: 'CARD_INPUT_INVALID' });
     // A card number presented as the "token" is refused too.
     expect(await addProviderCard({ token: PAN, email: EMAIL })).toEqual({ ok: false, code: 'CARD_TOKEN_INVALID' });
+    expect(limit.scopes).toEqual([]);
     expect(calls).toEqual([]);
   });
 
@@ -39,7 +40,7 @@ describe('Add card server action', () => {
     expect(calls).toEqual([]);
   });
 
-  it('sends the provider only the email and then the token, with the server-side credential', async () => {
+  it('saves without a FloFi account and sends the provider only the email and token, with the server-side credential', async () => {
     await addProviderCard({ token: TOKEN, email: EMAIL });
     expect(calls.length).toBeGreaterThan(0);
     for (const call of calls) {

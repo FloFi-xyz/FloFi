@@ -47,9 +47,7 @@ import type { ChannelReply, InboundContent, ReplyChoice } from './types.ts';
  * data for the request (`server/copilot-glossary.ts`). Both are optional: without them the request is exactly as before.
  */
 export type ChannelInterpreter = (request: CopilotRequestV2, options?: { readonly glossary?: string | null; readonly aliases?: readonly LexiconEntry[];
-  /** BUILD-CHAT-LEARNING-002: this conversation's adapted meanings (a hint the service re-validates). */ readonly adapted?: readonly LexiconEntry[];
-  /** BUILD-FLOFI-SECURITY-HARDENING-001: the authenticated subject of the distributed admission (`channel:<conversationId>`); a live turn without one is refused. */
-  readonly subject?: string }) =>
+  /** BUILD-CHAT-LEARNING-002: this conversation's adapted meanings (a hint the service re-validates). */ readonly adapted?: readonly LexiconEntry[] }) =>
   Promise<CopilotResultV2>;
 export type TurnInterpreter = ChannelInterpreter;
 /** Bounded, encrypted at rest, erased after 30 minutes of inactivity. */

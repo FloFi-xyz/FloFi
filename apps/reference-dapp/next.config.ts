@@ -45,10 +45,8 @@ const config: NextConfig = {
     // proxy's complete nonce policy instead (src/accounts/account-csp.ts), which replaces this one. `nosniff` everywhere: with a
     // `script-src 'self'` policy no same-origin response that is not JavaScript can ever run as a script.
     const privyConnect = PRIVY_CONNECT_SOURCES.join(' ');
-    // BUILD-FLOFI-SECURITY-HARDENING-001: powerful browser features no FloFi page uses are off for every page and every frame it embeds (no shipped
-    // chunk uses them; `payment` and passkeys keep their defaults). Hardware wallets connect through their own extensions, not page APIs.
-    const permissions = 'camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), bluetooth=(), midi=(), magnetometer=(), gyroscope=(), '
-      + 'accelerometer=(), display-capture=(), browsing-topics=()';
+    // Keep wallet, authentication and payment providers' device permissions at the browser defaults.
+    const permissions = 'midi=(), magnetometer=(), gyroscope=(), accelerometer=(), browsing-topics=()';
     // BUILD-FLOFI-SECURITY-HARDENING-001: Next.js keeps the first Content-Security-Policy a response receives, so this default policy would replace
     // the complete policies the OAuth endpoints and the native signing transit pages send themselves (no script or one hashed script, forms only to
     // FloFi and the client's redirect origin). Those paths get only their own; every other path keeps this default.

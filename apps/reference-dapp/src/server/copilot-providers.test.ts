@@ -34,10 +34,8 @@ function scripted(replies: readonly (Response | (() => Response) | Error)[]) {
 const ok = (body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json', ...headers } });
 const error = (status: number, type: string, text = 'details', headers: Record<string, string> = {}) =>
   new Response(JSON.stringify({ type: 'error', error: { type, message: text } }), { status, headers });
-// BUILD-FLOFI-SECURITY-HARDENING-001: a paid transport needs an admission; these suites admit every request (admission has its own suites).
-const admitted = async () => ({ ok: true as const, release: async () => undefined });
 const interpret = (fetchImpl: typeof fetch, extra: Partial<Parameters<typeof interpretCopilotV2>[1]> = {}) =>
-  interpretCopilotV2(request, { transport: createAnthropicTransport(KEY, fetchImpl), settings, mode: 'live', admission: admitted, ...extra });
+  interpretCopilotV2(request, { transport: createAnthropicTransport(KEY, fetchImpl), settings, mode: 'live', ...extra });
 
 describe('Anthropic request translation', () => {
   // BUILD-FLOFI-UNIFIED-COPILOT-001: this test used to require `output_config.format` for the V2 contract. That request is exactly what Anthropic

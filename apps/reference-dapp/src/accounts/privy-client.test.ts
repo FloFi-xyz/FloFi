@@ -193,9 +193,8 @@ describe('Where Privy may mount', () => {
     for (const path of ['/login', '/onboarding/wallets', '/app', '/mcp/approve']) expect(signerDocument(path, path)).toEqual({ mount: true, reload: false });
     // Client-side navigation within one class keeps the document (and its policy).
     expect(signerDocument('/app/credentials', '/app')).toEqual({ mount: true, reload: false });
-    expect(signerDocument('/account/sign-in-methods', '/login')).toEqual({ mount: true, reload: false });
     expect(signerDocument('/onboarding/wallets/import/evm', '/onboarding/wallets')).toEqual({ mount: true, reload: false });
-    // Into a signer page from a page without its policy, or across policy classes: reload once.
+    // Into a signer page from a page without its policy, or across classes (the bot check may be allowed on /login only): reload once.
     for (const [path, loaded] of [['/app', '/'], ['/app', '/docs'], ['/onboarding/wallets/import/evm', '/login'], ['/app', '/onboarding'], ['/login', '/app']] as const) {
       expect(signerDocument(path, loaded), `${loaded} -> ${path}`).toEqual({ mount: false, reload: true });
     }

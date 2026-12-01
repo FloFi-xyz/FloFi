@@ -155,8 +155,7 @@ export function createPgOAuthStore(db: Database, tenantId: string): McpOAuthStor
       await db.query('DELETE FROM mcp_oauth_tokens WHERE tenant_id = $1 AND family_expires_at < $2', [tenantId, before(7)]);
       await db.query('DELETE FROM mcp_oauth_authorizations WHERE tenant_id = $1 AND expires_at < $2', [tenantId, before(7)]);
       await db.query('DELETE FROM mcp_oauth_clients WHERE tenant_id = $1 AND expires_at < $2', [tenantId, before(7)]);
-      // Copilot settles requests in their original UTC day, including calls still in flight at midnight.
-      await db.query("DELETE FROM mcp_rate_limits WHERE tenant_id = $1 AND window_start < $2 AND bucket NOT LIKE 'copilot.%'", [tenantId, before(1)]);
+      await db.query('DELETE FROM mcp_rate_limits WHERE tenant_id = $1 AND window_start < $2', [tenantId, before(1)]);
     },
   };
 }

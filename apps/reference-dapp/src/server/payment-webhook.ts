@@ -17,11 +17,10 @@ export type WebhookOutcome = { readonly status: number; readonly code: string; r
 export type PaymentRunLocator = { readonly runForOrder: (providerOrderId: string) => Promise<string | null>;
   readonly observe: (runId: string) => Promise<{ readonly state: string }> };
 
-const KEY_TTL_MS = 3_600_000;
-const KEY_MAX_AGE_MS = 2 * KEY_TTL_MS;
+const KEY_TTL_MS = 600_000;
 const KEY_REFRESH_MIN_MS = 60_000;
 const SIGNATURE_SHAPE = /^[A-Za-z0-9+/=]{16,2048}$/;
-type KeyCache = { keys: readonly string[]; loadedAt: number; attemptedAt: number; pending?: Promise<boolean> };
+type KeyCache = { keys: readonly string[]; loadedAt: number; missAt: number; retryAt: number; pending?: Promise<boolean> };
 const keyCaches = new Map<string, KeyCache>();
 
 export async function receiveWooviWebhook(input: { readonly rawBody: string | Uint8Array; readonly signature: string | null; readonly env: Env;
@@ -33,26 +32,27 @@ export async function receiveWooviWebhook(input: { readonly rawBody: string | Ui
   const raw = typeof input.rawBody === 'string' ? Buffer.from(input.rawBody, 'utf8') : input.rawBody;
   if (raw.byteLength > WOOVI_WEBHOOK_MAX_BYTES) return { status: 413, code: 'WEBHOOK_TOO_LARGE' };
   if (typeof input.signature !== 'string' || !SIGNATURE_SHAPE.test(input.signature)) return { status: 401, code: 'WEBHOOK_SIGNATURE_INVALID' };
-  const cache = keyCaches.get(woovi.apiBase) ?? { keys: [], loadedAt: -Infinity, attemptedAt: -Infinity };
+  const cache = keyCaches.get(woovi.apiBase) ?? { keys: [], loadedAt: -Infinity, missAt: -Infinity, retryAt: -Infinity };
   keyCaches.set(woovi.apiBase, cache);
-  const verify = () => now() - cache.loadedAt < KEY_MAX_AGE_MS && verifyWooviWebhook(raw, input.signature, cache.keys);
-  const cached = verify();
-  if (!cached || now() - cache.loadedAt >= KEY_TTL_MS) {
-    // Cold loads, expiry and rotation share one attempt and one cooldown. Only a successful refresh replaces the keys.
-    if (!cache.pending && now() - cache.attemptedAt >= KEY_REFRESH_MIN_MS) {
-      cache.attemptedAt = now();
+  const verify = () => verifyWooviWebhook(raw, input.signature, cache.keys);
+  const fresh = now() - cache.loadedAt < KEY_TTL_MS;
+  if (!fresh || !verify()) {
+    // A routine refresh leaves the immediate rotation retry available. Concurrent requests share any live refresh.
+    if (!cache.pending && now() >= cache.retryAt && (!fresh || now() - cache.missAt >= KEY_REFRESH_MIN_MS)) {
+      if (fresh) cache.missAt = now();
       const adapter = createWooviPixPaymentAdapter(woovi, { fetchImpl: input.fetchImpl ?? fetch });
       cache.pending = adapter.webhookPublicKeys().then(keys => {
         cache.keys = keys;
         cache.loadedAt = now();
         return true;
-      }, () => false).finally(() => { delete cache.pending; });
+      }, () => {
+        cache.retryAt = now() + KEY_REFRESH_MIN_MS;
+        return false;
+      }).finally(() => { delete cache.pending; });
     }
     const refreshed = await cache.pending;
-    if (!verify()) {
-      if (refreshed === true) return { status: 401, code: 'WEBHOOK_SIGNATURE_INVALID' };
-      return cache.keys.length ? { status: 503, code: 'WEBHOOK_KEYS_REFRESH_DEFERRED' } : { status: 503, code: 'WEBHOOK_KEYS_UNAVAILABLE' };
-    }
+    if (refreshed !== true) return { status: 503, code: fresh ? 'WEBHOOK_KEYS_REFRESH_DEFERRED' : 'WEBHOOK_KEYS_UNAVAILABLE' };
+    if (!verify()) return { status: 401, code: 'WEBHOOK_SIGNATURE_INVALID' };
   }
   let body: unknown;
   try { body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)); } catch { return { status: 400, code: 'WEBHOOK_BODY_INVALID' }; }

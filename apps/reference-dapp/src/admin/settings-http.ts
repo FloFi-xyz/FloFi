@@ -18,7 +18,7 @@
  * exactly like a live turn. It offers the production tool definitions (so the request has the production shape, BUILD-FLOFI-UNIFIED-COPILOT-001)
  * but runs none of them (no orchestration round), touches no workflow and can never sign, submit or execute anything.
  */
-import { COPILOT_SERVER_LIMITS, interpretCopilotV2, paidTransport, type BillingRequest, type CopilotHttpResponse, type CopilotTransport } from '../server/copilot-service.ts';
+import { COPILOT_SERVER_LIMITS, interpretCopilotV2, type CopilotHttpResponse, type CopilotTransport } from '../server/copilot-service.ts';
 import { anthropicRequestPlan, CopilotProviderError, createProviderTransport, discoverAnthropicModels, estimatedCostUsd, providerApiKey, providerReadiness,
   type AnthropicRejection, type AnthropicStructure } from '../server/copilot-providers.ts';
 import { COPILOT_SCOPES, CopilotSettingsError, documentProviders, storedDocument, validateRuntimeSettings, validateSettingsDocument, type CopilotScope,
@@ -27,13 +27,8 @@ import { appendSettingsVersion, readActiveSettings, readSettingsVersion, type Se
 import { networkScope } from '../server/network-scope.ts';
 import { COPILOT_TOOL_DEFINITIONS, copilotToolsEnabled, type CopilotToolkit } from '../platform/copilot-tools.ts';
 import { adminMutation, codeOf, json, readJsonObject, type AdminHttpOptions } from './http.ts';
-import { copilotAdmissionGate, effectiveAdmissionLimits, type CopilotAdmissionGate } from '../server/copilot-admission.ts';
-import { runtimeSettingsEnabled } from '../server/copilot-runtime.ts';
-import { copilotMetricsEnabled, persistCopilotBilling, recordCopilotMetrics } from '../server/copilot-metrics-store.ts';
-import { platformStateHost } from '../server/platform-state-host.ts';
 
-export type SettingsHttpOptions = AdminHttpOptions & { readonly fetch?: typeof fetch;
-  /** Test seam: the probe's distributed admission (default: this deployment's, `copilot-admission.ts`). */ readonly admission?: CopilotAdmissionGate };
+export type SettingsHttpOptions = AdminHttpOptions & { readonly fetch?: typeof fetch };
 export const PROBE_WINDOW_MS = 600_000, PROBE_LIMIT = 10;
 /**
  * BUILD-FLOFI-UNIFIED-COPILOT-001: the probe's fixed, harmless request names a network of the deployment's own scope (a mainnet in the public
@@ -99,41 +94,21 @@ export async function handleCopilotSettings(request: Request, options: SettingsH
     if (!apiKey) return json(409, { ok: false, code: 'COPILOT_PROVIDER_NOT_CONFIGURED', provider: settings.provider });
     const recent = await base.store.countAudit('ADMIN_COPILOT_PROBE', new Date(base.now.getTime() - PROBE_WINDOW_MS)).catch(() => PROBE_LIMIT);
     if (recent >= PROBE_LIMIT) return json(429, { ok: false, code: 'ADMIN_PROBE_RATE_LIMITED' });
-    let admission = options.admission;
-    if (!admission) {
-      try {
-        const active = runtimeSettingsEnabled(env) ? await readActiveSettings(db, tenantId, 'copilot') : null;
-        const overrides = active?.document == null ? undefined : validateSettingsDocument(active.document).admission;
-        admission = copilotAdmissionGate(env, async () => ({ db, tenantId }), `admin:${actor}`, overrides);
-      } catch {
-        return json(503, { ok: false, code: 'COPILOT_ADMISSION_UNAVAILABLE' });
-      }
-    }
     let last: CopilotHttpResponse | null = null, provider: AnthropicRejection | null = null, structure: AnthropicStructure | null = null;
     const live = createProviderTransport(settings.provider, apiKey, options.fetch ?? fetch, { timeoutMs: settings.timeoutMs, maxResponseBytes: COPILOT_SERVER_LIMITS.maxResponseBytes });
-    const transport: CopilotTransport = paidTransport(async input => {
+    const transport: CopilotTransport = async input => {
       // BUILD-FLOFI-UNIFIED-COPILOT-001: the operator sees how the structured output reached Anthropic (constrained grammar or prompted
       // contract) and the request's measured complexity against the documented limits. Computed locally from the same body; never sent.
       if (settings.provider === 'ANTHROPIC' && !structure) { try { structure = anthropicRequestPlan(JSON.parse(input.body) as Record<string, unknown>).structure; } catch { /* the transport reports it */ } }
       try { return last = await live(input); }
       catch (error) { if (error instanceof CopilotProviderError) provider = error.upstream; throw error; }
-    });
+    };
     let telemetry: { outcome: string; durationMs: number; inputTokens: number | null; outputTokens: number | null; reasoningTokens: number | null; responseModel: string | null } | null = null;
-    let billingRequests: readonly BillingRequest[] = [];
     const result = await interpretCopilotV2(networkScope(env) === 'ENGINEERING' ? ENGINEERING_PROBE_TRANSCRIPT : PROBE_TRANSCRIPT, { transport, mode: 'live',
       surface: scope === 'WEB' ? 'WEB' : 'CHANNEL', toolkit: tools, orchestration: { maxRounds: 0 },
-      // BUILD-FLOFI-SECURITY-HARDENING-001: an operator probe spends the same credit, so it counts against the same global ceilings.
-      admission,
-      billing: { provider: settings.provider, surface: 'WEB' },
       settings: { model: settings.model, temperature: settings.temperature, maxOutputTokens: settings.maxOutputTokens, reasoningEffort: settings.reasoningEffort },
-      telemetry: record => { billingRequests = record.billingRequests ?? []; telemetry = { outcome: record.outcome, durationMs: record.durationMs, inputTokens: record.inputTokens, outputTokens: record.outputTokens,
+      telemetry: record => { telemetry = { outcome: record.outcome, durationMs: record.durationMs, inputTokens: record.inputTokens, outputTokens: record.outputTokens,
         reasoningTokens: record.reasoningTokens, responseModel: record.responseModel }; } });
-    if (billingRequests.length && copilotMetricsEnabled(env, 'live')) await recordCopilotMetrics(async () => {
-      // The Admin role can read FinOps. Provider usage is written through the existing runtime pool.
-      const metricsHost = await platformStateHost(env);
-      if (metricsHost.tenantId !== tenantId) throw new Error('COPILOT_METRICS_TENANT_MISMATCH');
-      await persistCopilotBilling(metricsHost, { mode: 'live', billingRequests });
-    });
     const rejected = provider as AnthropicRejection | null;
     const rejection = result.ok ? null : rejected ? { code: rejected.type, param: rejected.param, status: rejected.status, reason: rejected.reason ?? null } : upstreamRejection(last);
     const used = telemetry as { inputTokens: number | null; outputTokens: number | null } | null;
@@ -211,11 +186,6 @@ export async function handleCopilotSettings(request: Request, options: SettingsH
   const stored = document === null ? null : storedDocument(document);
   if (active && same(active.document, stored)) return json(409, { ok: false, code: 'ADMIN_SETTINGS_UNCHANGED' });
   if (!active && document === null) return json(409, { ok: false, code: 'ADMIN_SETTINGS_UNCHANGED' });
-  if (!effectiveAdmissionLimits(env, document?.admission)) {
-    const code = 'COPILOT_SETTINGS_ADMISSION_BOOTSTRAP_INVALID';
-    await audit(kind, 'REFUSED', code, { restoredFrom });
-    return json(409, { ok: false, code });
-  }
   try {
     const written = await appendSettingsVersion(db, tenantId, { key: 'copilot', expectedVersion: expected, document: stored, restoredFrom, createdBy: actor, reason });
     await audit(kind, 'OK', null, { version: written.version, restoredFrom, model: document?.default.model ?? null,

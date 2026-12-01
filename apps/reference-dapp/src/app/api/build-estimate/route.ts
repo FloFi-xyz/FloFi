@@ -8,8 +8,6 @@ import { requireFlightProductAccess } from '../../../server/flight-access';
 import { withBetaIdentity } from '../../../flight/beta-context';
 import { BUILD_ESTIMATE_STREAM } from '../../../domain/build-estimate';
 import type { UsdEstimate } from '../../../domain/usd-estimate';
-import { BUILD_ESTIMATE_LIMIT, publicRequestAllowed } from '../../../server/public-request-limit';
-import { platformStateHost } from '../../../server/platform-state-host';
 export const maxDuration = 45;
 export async function GET() {
   const headers = { 'cache-control': 'no-store' };
@@ -28,11 +26,6 @@ async function estimate(request: Request) {
   const correlationId = supplied && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(supplied) ? supplied : randomUUID();
   const reply = (result: Awaited<ReturnType<typeof readBuildEstimate>>, status = 200) => Response.json(result.ok ? {
     ...result, estimate: { ...result.estimate, correlationId } } : { ...result, correlationId }, { status, headers: { 'cache-control': 'no-store', 'x-quote-correlation-id': correlationId } });
-  // BUILD-FLOFI-SECURITY-HARDENING-001: public rollout makes this endpoint public; a distributed per-client and global limit bounds what anyone can
-  // make FloFi spend on previews, quotes and RPC reads (before the body is even read).
-  if (!await publicRequestAllowed(request, BUILD_ESTIMATE_LIMIT, process.env, { host: async () => process.env.DATABASE_URL ? platformStateHost(process.env) : null }))
-    return Response.json({ ...quoteFailure(new Error('ESTIMATE_RATE_LIMITED'), correlationId) },
-      { status: 429, headers: { 'cache-control': 'no-store', 'retry-after': '60', 'x-quote-correlation-id': correlationId } });
   const bytes = await request.arrayBuffer();
   if (bytes.byteLength > 262_144) return reply(quoteFailure(new Error('ESTIMATE_INVALID'), correlationId), 413);
   try {

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createAdmissionLimiter, type AdmissionLimits } from './admission-limiter.ts';
-import { UNREPORTED_CALL_TOKENS, type CopilotAdmissionDecision, type CopilotAdmissionGate } from './copilot-admission.ts';
 import { COPILOT_LIMITS, COPILOT_OUTPUT_SCHEMA, CopilotIntentError, hasUnsafeCharacters, parseCopilotOutput, type CopilotIntentV1,
   type CopilotThreadMessage } from '../domain/copilot-intent';
 import { COPILOT_OUTPUT_SCHEMA_V2, COPILOT_TRANSCRIPT, COPILOT_V2_LIMITS, parseCopilotOutputV2, type CopilotIntentV2 } from '../domain/copilot-intent-v2';
@@ -151,17 +150,10 @@ export async function readCapped(response: Response, maxBytes: number): Promise<
   }
   try { return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)); } catch { return fail('COPILOT_RESPONSE_INVALID'); }
 }
-/**
- * BUILD-FLOFI-SECURITY-HARDENING-001: a transport that spends FloFi's provider credit (OpenAI, Anthropic). The interpreters refuse to use one without a
- * distributed admission (`copilot-admission.ts`), so a new paid caller fails closed at run time, not only in the coverage test.
- */
-const PAID_TRANSPORT = Symbol.for('flofi.copilot.paid-transport');
-export function paidTransport(transport: CopilotTransport): CopilotTransport { return Object.assign(transport, { [PAID_TRANSPORT]: true }); }
-const isPaid = (transport: CopilotTransport) => (transport as unknown as Record<symbol, unknown>)[PAID_TRANSPORT] === true;
 /** The live transport: one fixed HTTPS endpoint, no redirects, a hard timeout and a byte cap. Errors carry codes only. */
 export function createOpenAITransport(apiKey: string, fetchImpl: typeof fetch = fetch,
   limits: { readonly timeoutMs: number; readonly maxResponseBytes: number } = COPILOT_SERVER_LIMITS): CopilotTransport {
-  return paidTransport(async ({ body }) => {
+  return async ({ body }) => {
     try {
       const response = await fetchImpl(OPENAI_RESPONSES_URL, { method: 'POST', body, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(limits.timeoutMs),
         headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' } });
@@ -171,7 +163,7 @@ export function createOpenAITransport(apiKey: string, fetchImpl: typeof fetch = 
       const name = cause instanceof Error ? cause.name : '';
       return fail(name === 'TimeoutError' || name === 'AbortError' ? 'COPILOT_TIMEOUT' : 'COPILOT_UPSTREAM_UNAVAILABLE');
     }
-  });
+  };
 }
 
 /**
@@ -224,60 +216,19 @@ export function createCopilotLimiter(limits: AdmissionLimits = COPILOT_SERVER_LI
 }
 export type CopilotLimiter = ReturnType<typeof createCopilotLimiter>;
 
-/**
- * BUILD-FLOFI-SECURITY-HARDENING-001: the distributed admission (`copilot-admission.ts`) of one request, decided after the request is valid and
- * the process limiter admitted it, and before the first provider call. A refusal returns before any provider is contacted.
- */
-async function admitted(gate: CopilotAdmissionGate | undefined): Promise<CopilotAdmissionDecision | null> {
-  if (!gate) return null;
-  try { return await gate(); } catch { return { ok: false, code: 'COPILOT_ADMISSION_UNAVAILABLE' }; }
-}
-/**
- * The tokens one provider call counts against the daily token ceilings: the answer's reported input + output tokens (both providers' answers use
- * the Responses shape here), or an estimate whenever the provider's accounting is incomplete or unknown.
- */
-export function copilotCallTokens(response: CopilotHttpResponse | null): number {
-  if (!response) return UNREPORTED_CALL_TOKENS;
-  try {
-    const usage = (JSON.parse(response.body) as { usage?: { input_tokens?: unknown; output_tokens?: unknown } } | null)?.usage;
-    const input = count(usage?.input_tokens), output = count(usage?.output_tokens);
-    return input === null || output === null ? Math.max(UNREPORTED_CALL_TOKENS, (input ?? 0) + (output ?? 0)) : input + output;
-  } catch { return UNREPORTED_CALL_TOKENS; }
-}
-/**
- * A transport error may happen after a provider accepted a request. Count the estimate unless local validation refused it before sending.
- */
-export function thrownCallTokens(cause: unknown): number {
-  return cause instanceof CopilotServiceError && cause.constructor === CopilotServiceError
-    && ['COPILOT_PARAMETER_UNSUPPORTED', 'COPILOT_REQUEST_INVALID'].includes(cause.message) ? 0 : UNREPORTED_CALL_TOKENS;
-}
-
 export async function interpretCopilot(input: unknown, deps: { readonly transport: CopilotTransport; readonly model: string;
-  readonly temperature: number | null; readonly limiter?: CopilotLimiter; readonly admission?: CopilotAdmissionGate;
-  readonly billing?: Pick<BillingRequest, 'provider' | 'surface'>; readonly recordBilling?: (sample: BillingRequest) => Promise<void> }): Promise<CopilotResult> {
+  readonly temperature: number | null; readonly limiter?: CopilotLimiter; readonly allowRequest?: () => Promise<boolean> }): Promise<CopilotResult> {
   let messages: CopilotThreadMessage[];
   try { messages = validateCopilotRequest(input); } catch { return { ok: false, code: 'COPILOT_INPUT_INVALID' }; }
-  if (isPaid(deps.transport) && !deps.admission) return { ok: false, code: 'COPILOT_ADMISSION_UNAVAILABLE' };
   const release = deps.limiter ? deps.limiter.acquire() : () => undefined;
   if (!release) return { ok: false, code: 'COPILOT_BUSY' };
-  const admission = await admitted(deps.admission);
-  if (admission && !admission.ok) { release(true); return { ok: false, code: admission.code }; }
-  let response: CopilotHttpResponse | null = null, calls = 0, tokens = 0;
-  const started = performance.now();
   try {
-    calls = 1;
-    try { response = await deps.transport({ body: JSON.stringify(buildCopilotRequest(deps.model, deps.temperature, messages)) }); tokens = copilotCallTokens(response); }
-    catch (cause) { tokens = thrownCallTokens(cause); throw cause; }
+    if (deps.allowRequest && !await deps.allowRequest()) return { ok: false, code: 'COPILOT_BUSY' };
+    const response = await deps.transport({ body: JSON.stringify(buildCopilotRequest(deps.model, deps.temperature, messages)) });
     return { ok: true, intent: readCopilotResponse(response) };
   } catch (cause) {
     return { ok: false, code: cause instanceof CopilotServiceError && /^COPILOT_[A-Z_]{2,60}$/.test(cause.message) ? cause.message : 'COPILOT_UNAVAILABLE' };
-  } finally {
-    release();
-    await Promise.all([
-      admission?.ok ? admission.release({ providerCalls: calls, tokens }) : undefined,
-      deps.billing && deps.recordBilling ? deps.recordBilling(billingRequest(response, deps.billing, Math.round(performance.now() - started))) : undefined,
-    ]);
-  }
+  } finally { release(); }
 }
 
 // ── BUILD-COPILOT-002: protocol V2 (bounded conversation, CopilotIntentV2) ─────────────────────────────────────────────
@@ -469,7 +420,7 @@ export type BillingRequest = CopilotUsage & { readonly provider: CopilotProvider
 function billingRequest(response: CopilotHttpResponse | null, dimensions: Pick<BillingRequest, 'provider' | 'surface'>, durationMs: number): BillingRequest {
   const empty = { ...dimensions, durationMs, succeeded: false, model: null, inputTokens: null, outputTokens: null,
     cachedInputTokens: null, cacheWriteTokens: null, reasoningTokens: null };
-  if (!response || response.body.length > COPILOT_SERVER_LIMITS.maxResponseBytes) return empty;
+  if (!response || response.status < 200 || response.status >= 300 || response.body.length > COPILOT_SERVER_LIMITS.maxResponseBytes) return empty;
   try {
     const record = JSON.parse(response.body) as { status?: unknown; model?: string; usage?: {
       input_tokens?: unknown; output_tokens?: unknown; input_tokens_details?: { cached_tokens?: unknown; cache_write_tokens?: unknown;
@@ -480,8 +431,9 @@ function billingRequest(response: CopilotHttpResponse | null, dimensions: Pick<B
     const writes30m = count(details?.ttl_30m_tokens), writes12h = count(details?.ttl_12h_tokens);
     const cacheWriteTokens = dimensions.provider === 'ANTHROPIC' ? count(details?.cache_write_tokens)
       : writes30m === null && writes12h === null ? null : (writes30m ?? 0) + (writes12h ?? 0);
-    const inputTokens = count(usage?.input_tokens);
-    return { ...dimensions, durationMs, succeeded: response.status >= 200 && response.status < 300 && record.status !== 'failed',
+    // Anthropic's translated total has all three input dimensions only when cache usage is reported.
+    const inputTokens = dimensions.provider === 'ANTHROPIC' && (cachedInputTokens === null || cacheWriteTokens === null) ? null : count(usage?.input_tokens);
+    return { ...dimensions, durationMs, succeeded: record.status !== 'failed',
       model: typeof record.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/.test(record.model) ? record.model : null,
       inputTokens, outputTokens: count(usage?.output_tokens), cachedInputTokens, cacheWriteTokens,
       reasoningTokens: count(usage?.output_tokens_details?.reasoning_tokens) };
@@ -537,20 +489,17 @@ export async function interpretCopilotV2(input: unknown, deps: { readonly transp
   readonly billing?: Pick<BillingRequest, 'provider' | 'surface'>;
   /** BUILD-CHAT-LEARNING-001: the rendered glossary for this request (`copilot-glossary.ts`), or none. */ readonly glossary?: string | null;
   /** BUILD-FLOFI-INTELLIGENCE-001: FloFi's read-only tools for this turn (`copilot-tools.ts`); absent, the turn is one request without tools. */
-  readonly toolkit?: CopilotToolkit | null; readonly orchestration?: Partial<Record<keyof typeof COPILOT_ORCHESTRATION_LIMITS, number>>; readonly surface?: 'WEB' | 'CHANNEL';
-  /** BUILD-FLOFI-SECURITY-HARDENING-001: the distributed admission of this request; a paid transport without one is refused (copilot-admission-coverage.test.ts). */
-  readonly admission?: CopilotAdmissionGate }): Promise<CopilotResultV2> {
+  readonly toolkit?: CopilotToolkit | null; readonly orchestration?: Partial<Record<keyof typeof COPILOT_ORCHESTRATION_LIMITS, number>>;
+  readonly surface?: 'WEB' | 'CHANNEL'; readonly allowRequest?: () => Promise<boolean> }): Promise<CopilotResultV2> {
   const now = deps.now ?? (() => performance.now()), started = now(), glossary = deps.glossary ?? null;
   const billing = deps.mode === 'live' && deps.telemetry ? deps.billing : undefined;
   const billingRequests: BillingRequest[] = [];
-  const spent = { calls: 0, tokens: 0 };
   async function callProvider(body: string) {
+    if (!billing) return deps.transport({ body });
     const start = now();
     let result: CopilotHttpResponse | null = null;
-    spent.calls += 1;
-    try { result = await deps.transport({ body }); spent.tokens += copilotCallTokens(result); return result; }
-    catch (cause) { spent.tokens += thrownCallTokens(cause); throw cause; }
-    finally { if (billing) billingRequests.push(billingRequest(result, billing, Math.max(0, Math.round(now() - start)))); }
+    try { result = await deps.transport({ body }); return result; }
+    finally { billingRequests.push(billingRequest(result, billing, Math.max(0, Math.round(now() - start)))); }
   }
   let messages: CopilotThreadMessage[] = [];
   const report = (outcome: string, extra: Partial<CopilotTelemetry> = {}) => deps.telemetry?.({ event: 'flofi.copilot.interpret', protocol: 'v2', mode: deps.mode,
@@ -564,17 +513,8 @@ export async function interpretCopilotV2(input: unknown, deps: { readonly transp
   // one (Channel Core, older clients) they stay English, as before.
   let language: 'EN' | 'PT' = 'EN';
   try { messages = validateCopilotRequestV2(input); context = requestContext(input); language = replyLanguageOf(input) ?? 'EN'; } catch { report('COPILOT_INPUT_INVALID'); return { ok: false, code: 'COPILOT_INPUT_INVALID' }; }
-  if (isPaid(deps.transport) && !deps.admission) { report('COPILOT_ADMISSION_UNAVAILABLE'); return { ok: false, code: 'COPILOT_ADMISSION_UNAVAILABLE' }; }
   const release = deps.limiter ? deps.limiter.acquire() : () => undefined;
   if (!release) { report('COPILOT_BUSY'); return { ok: false, code: 'COPILOT_BUSY' }; }
-  const admission = await admitted(deps.admission);
-  if (admission && !admission.ok) {
-    // The refused request did no work here: its process window slot is returned, so one account cannot starve an instance.
-    release(true); report(admission.code);
-    // A short wait is shown as "try again in about N s"; a daily limit says when it renews instead.
-    const retry = admission.retryAfterSeconds && admission.retryAfterSeconds <= 120 ? admission.retryAfterSeconds : null;
-    return retry ? { ok: false, code: admission.code, retryAfterSeconds: retry } : { ok: false, code: admission.code };
-  }
   const toolkit = deps.toolkit ?? null, limits = { ...COPILOT_ORCHESTRATION_LIMITS, ...deps.orchestration };
   // Grounding facts: the user's words, FloFi's context card, and every tool output of this turn.
   const facts: string[] = [...messages.filter(message => message.role === 'user').map(message => message.text), ...context.card ? [JSON.stringify(context.card)] : []];
@@ -584,6 +524,7 @@ export async function interpretCopilotV2(input: unknown, deps: { readonly transp
     toolRounds: trace.rounds } : {}, ...toolkit || context.card ? { contextCard: Boolean(context.card) } : {}, ...grounding ? { answerGrounding: grounding } : {} });
   let response: CopilotHttpResponse | null = null, usage: CopilotUsage = { inputTokens: null, outputTokens: null, reasoningTokens: null };
   try {
+    if (deps.allowRequest && !await deps.allowRequest()) { report('COPILOT_BUSY'); return { ok: false, code: 'COPILOT_BUSY' }; }
     const base = buildCopilotRequestV2(deps.settings, messages, glossary, toolkit?.definitions ?? null, replyLanguageOf(input));
     let items = [...base.input as Record<string, unknown>[]];
     for (let round = 0; ; round += 1) {
@@ -625,10 +566,7 @@ export async function interpretCopilotV2(input: unknown, deps: { readonly transp
     // code, so a user can never tell the operator's billing state or which model is unavailable.
     const shown = PUBLIC_CODES[code] ?? code;
     return retry ? { ok: false, code: shown, retryAfterSeconds: retry } : { ok: false, code: shown };
-  } finally {
-    release();
-    if (admission?.ok) await admission.release({ providerCalls: spent.calls, tokens: spent.tokens });
-  }
+  } finally { release(); }
 }
 /**
  * BUILD-FLOFI-INTELLIGENCE-001: one content-free turn record (`intelligence/turn-metrics.ts`), under the same switch as the interpretation records

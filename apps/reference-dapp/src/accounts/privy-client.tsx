@@ -15,14 +15,14 @@
  * - Keys live in Privy's isolated frame (`auth.privy.io`); an imported private key is handed to Privy's `importWallet` and nowhere else.
  * - Wallet login is offered for injected browser wallets only; WalletConnect stays off (and is not shipped; pnpm-workspace.yaml).
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Captcha, PrivyProvider, useCreateWallet, useExportWallet, useImportWallet, useLinkEmail, useLinkWithOAuth, useLogin, useLoginWithEmail, useLoginWithOAuth, useLogout, usePrivy,
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { PrivyProvider, useCreateWallet, useExportWallet, useImportWallet, useLinkEmail, useLinkWithOAuth, useLogin, useLoginWithEmail, useLoginWithOAuth, useLogout, usePrivy,
   useSign7702Authorization, useSignMessage, useSignTransaction, useSignTypedData, useWallets as useEvmWallets, type PrivyClientConfig, type User } from '@privy-io/react-auth';
 import { defaultSolanaRpcsPlugin, toSolanaWalletConnectors, useCreateWallet as useCreateSolanaWallet, useExportWallet as useExportSolanaWallet,
   useImportWallet as useImportSolanaWallet, useSignMessage as useSignSolanaMessage, useSignTransaction as useSignSolanaTransaction,
   useWallets as useSolanaWallets } from '@privy-io/react-auth/solana';
 import type { PrivyBrowserConfig } from './privy-server';
-import { isPrivyCaptchaPage, signerPolicy } from './signer-pages';
+import { signerPolicy } from './signer-pages';
 import { PRIVY_WALLET_LIST } from './privy-hosts';
 import { usePathname } from 'next/navigation';
 import { createLoginChannel, FloFiAccountsContext as AccountsContext, FloFiPrivyContext as Context, privyCanSign, privyErrorCode, privyExportErrorCode, Registrar, useFloFiPrivy, type FloFiPrivy,
@@ -369,23 +369,6 @@ export function signerDocument(pathname: string, loaded: string | null): { reado
   return { mount: same, reload: !same };
 }
 
-/** Set only inside the real Privy provider of a deployment that declares bot protection (never under the MOCKED loopback emulator). */
-const CaptchaContext = createContext(false);
-/**
- * BUILD-FLOFI-SECURITY-HARDENING-001: Privy's invisible CAPTCHA for FloFi's own sign-in form. With bot protection on in the Privy dashboard, a custom
- * UI must mount Privy's `<Captcha />` for email codes and OAuth sign-in. Login and sign-in methods render it when the deployment declares protection
- * (`FLOFI_PRIVY_BOT_PROTECTION`, which must match the dashboard), and never while Privy's own modal (wallet sign-in, which mounts its own CAPTCHA;
- * only one may exist) is open (`usePrivy().isModalOpen`). Nothing is rendered otherwise, so a deployment without the declaration behaves exactly as before.
- */
-export function PrivyCaptcha() {
-  const enabled = useContext(CaptchaContext), pathname = usePathname();
-  return enabled && isPrivyCaptchaPage(pathname) ? <ModalAwareCaptcha /> : null;
-}
-/** Inside the real provider only: Privy's own modal (wallet sign-in) mounts its CAPTCHA, and only one may exist at a time. */
-function ModalAwareCaptcha() {
-  return usePrivy().isModalOpen ? null : <Captcha />;
-}
-
 /**
  * Wraps a page in FloFi's Privy context. `config` comes from the server (`accountState().privy`): null means Privy is not configured here.
  *
@@ -409,8 +392,7 @@ export function FloFiPrivyProvider({ config, accounts = false, children }: { con
   useEffect(() => { if (reload) location.reload(); }, [reload]);
   const inner = reload ? null : !config || !settings || !mount ? <Context.Provider value={null}>{children}</Context.Provider>
     : config.e2e ? <EmulatedPrivy>{children}</EmulatedPrivy>
-      : <PrivyProvider appId={config.appId} config={settings}><CaptchaContext.Provider value={Boolean(config.botProtection)}>
-        <PrivyBridge page={pathname}>{children}</PrivyBridge></CaptchaContext.Provider></PrivyProvider>;
+      : <PrivyProvider appId={config.appId} config={settings}><PrivyBridge page={pathname}>{children}</PrivyBridge></PrivyProvider>;
   return <AccountsContext.Provider value={accounts}>{inner}</AccountsContext.Provider>;
 }
 /** Re-renders when Privy finishes loading (for effects that must wait for `ready`). */

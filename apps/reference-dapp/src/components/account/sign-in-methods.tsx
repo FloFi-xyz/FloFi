@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useLocale } from '../../i18n/locale';
 import { cancelAccountMove, completeAccountMove, linkReadiness, signInMethodsState, startAccountMove, syncSignInMethods, type SignInMethodsState } from '../../app/account-action';
-import { PrivyCaptcha, useFloFiPrivy } from '../../accounts/privy-client';
+import { useFloFiPrivy } from '../../accounts/privy-client';
 import { AccountShell, accountStyles as styles } from './account-shell';
 import { accountMessage } from './account-messages';
 import { METHOD_KIND_LABEL } from './sign-in';
@@ -129,8 +129,8 @@ export function SignInMethodsScreen({ initial }: { initial: SignInMethodsState }
   // Only the methods this account can still add here (Privy holds one of each kind per user), and only what this deployment can link.
   const has = (kind: string) => state.methods.some(method => method.kind === kind);
   const linkable = state.signedIn && state.privy && Boolean(privy?.linkWithOAuth);
-  const addGoogle = linkable && !has('google'), addEmail = linkable && Boolean(privy?.sendLinkEmailCode) && !has('email');
-  const linkGoogleNow = moved?.includes('google') && canLink, linkEmailNow = moved?.includes('email') && canLink && Boolean(privy?.sendLinkEmailCode);
+  const addGoogle = linkable && !has('google'), addEmail = linkable && state.emailLink && Boolean(privy?.sendLinkEmailCode) && !has('email');
+  const linkGoogleNow = moved?.includes('google') && canLink, linkEmailNow = moved?.includes('email') && canLink && state.emailLink && Boolean(privy?.sendLinkEmailCode);
   const emailForms = !codeSent ? <form key="email" className={styles.form} onSubmit={event => void sendEmailCode(event)} aria-label={t('Link an email')}>
     <label htmlFor={emailId}>{t('Email address')}</label>
     <input id={emailId} className={styles.input} type="email" inputMode="email" autoComplete="email" required maxLength={254} value={email} autoFocus readOnly={busy !== null}
@@ -150,7 +150,6 @@ export function SignInMethodsScreen({ initial }: { initial: SignInMethodsState }
     </div>
   </form>;
   return <AccountShell showcase="account" start>
-    {linkable && <PrivyCaptcha/>}
     <h1 className={styles.title}>{t('Sign-in methods')}</h1>
     <p className={styles.lead}>{t('Every method here opens this same account.')}</p>
     {/* BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001 (beta incident: Google could not be linked to a wallet account): Google already opens another FloFi

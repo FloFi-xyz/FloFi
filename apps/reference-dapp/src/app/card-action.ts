@@ -6,7 +6,6 @@ import { CARD_ENTRY_PATH, CARD_ORIGIN_PREREQUISITE, cardOrigin } from '../server
 import { headers } from 'next/headers';
 import { CARD_SAVE_LIMIT, publicRequestAllowed } from '../server/public-request-limit';
 import { platformStateHost } from '../server/platform-state-host';
-import { copilotSubject } from '../server/copilot-subject';
 
 /**
  * Credentials → Add card. The browser mounts the provider's own secure fields and sends FloFi only the provider's one-time card
@@ -37,9 +36,8 @@ export async function cardProviderStatus(): Promise<CardEntryStatus> {
 }
 /**
  * BUILD-FLOFI-SECURITY-HARDENING-001: saving a card makes FloFi's server credential create or look up a provider customer for the given email and
- * attach a card to it. Card references are browser-local by design (no FloFi account is required), so public rollout opened this to everyone;
- * a distributed per-client and global limit (`public-request-limit.ts`) now bounds what anyone can make FloFi's provider credential do, checked
- * before the provider is contacted. Removing a card keeps its sealed-binding authority (a binding this browser was given).
+ * attach a card to it. A short source-address limit checks bursts before the provider is contacted. Card references stay browser-local and
+ * removing a card requires the sealed binding.
  */
 export async function addProviderCard(input: { readonly token: string; readonly email: string }): Promise<Result<SafeProviderCard>> {
   return withFlightAccess(async () => {
@@ -49,9 +47,8 @@ export async function addProviderCard(input: { readonly token: string; readonly 
     const keys = input && typeof input === 'object' ? Object.keys(input).sort().join(',') : '';
     if (keys !== 'email,token') return { ok: false, code: 'CARD_INPUT_INVALID' };
     const validated = provider.validateCardSetup(input);
-    if (!await publicRequestAllowed({ headers: await headers() }, CARD_SAVE_LIMIT, process.env,
-      { host: async () => process.env.DATABASE_URL ? platformStateHost(process.env) : null,
-        subject: async () => (await copilotSubject(process.env))?.subject ?? null })) return { ok: false, code: 'CARD_RATE_LIMITED' };
+    if (!await publicRequestAllowed(headers, CARD_SAVE_LIMIT, process.env, { host: () => platformStateHost(process.env) }))
+      return { ok: false, code: 'CARD_RATE_LIMITED' };
     return { ok: true, value: await provider.finalizeTokenizedCard(validated) };
   } catch (cause) { return failure(cause); }
 

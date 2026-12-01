@@ -208,9 +208,7 @@ describe('BUILD-ADMIN-AI-PROVIDERS-001 provider-aware settings (PostgreSQL)', ()
     for (const scope of ['WEB', 'TELEGRAM'] as const) {
       const resolved = await resolveCopilotLive(both, scope, reader);
       if (!resolved.ok) throw new Error(resolved.code);
-      // BUILD-FLOFI-SECURITY-HARDENING-001: a paid transport needs an admission (its own suites); this one admits every request.
-      const result = await interpretCopilotV2(request, { transport: createProviderTransport(resolved.provider, resolved.apiKey), settings: resolved.settings, mode: 'live',
-        admission: async () => ({ ok: true, release: async () => undefined }) });
+      const result = await interpretCopilotV2(request, { transport: createProviderTransport(resolved.provider, resolved.apiKey), settings: resolved.settings, mode: 'live' });
       expect(result).toMatchObject({ ok: true, intent: { kind: 'ACTION' } });
     }
     expect(seen).toEqual(['https://api.anthropic.com/v1/messages claude-sonnet-5-5', 'https://api.openai.com/v1/responses gpt-5-mini']);

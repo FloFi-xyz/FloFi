@@ -5,8 +5,6 @@ import { floFiWalletMessage } from '../../wallet/flofi-signing';
 const MESSAGES: Readonly<Record<string, string>> = {
   ACCOUNTS_NOT_CONFIGURED: "Accounts aren't available on this deployment yet.",
   ACCOUNTS_UNAVAILABLE: 'FloFi accounts are temporarily unavailable. Try again in a moment.',
-  // BUILD-FLOFI-SECURITY-HARDENING-001: the distributed sign-in limit (only scripted sign-ins reach it).
-  ACCOUNT_SIGN_IN_RATE_LIMITED: 'Too many sign-ins from this connection. Wait a minute and try again.',
   ACCOUNT_SESSION_REQUIRED: 'Your session ended. Sign in again to continue.',
   ACCOUNT_REAUTHENTICATION_REQUIRED: 'For your security, confirm it’s you by signing in again.',
   ACCOUNT_IDENTITY_LINKED_ELSEWHERE: 'That sign-in already belongs to another FloFi account. Nothing was merged or moved.',

@@ -473,20 +473,6 @@ export function createAccountStore(db: Database, tenantId: string) {
         return namespace && address ? [{ namespace, address }] : [];
       });
     },
-    /**
-     * BUILD-FLOFI-SECURITY-HARDENING-001: the one account that holds this wallet or null for an unlinked wallet.
-     * Ambiguous associations are refused. Used only to count a wallet-proven Copilot request against its account's allowance, so a linked
-     * wallet never gets a second allowance. It authorizes nothing and reads no account data.
-     */
-    async soleWalletAccount(namespace: 'eip155' | 'solana', address: string): Promise<string | null> {
-      const evm = namespace === 'eip155', canonical = evm ? address.toLowerCase() : address;
-      const { rows } = await db.query<{ account_id: string }>(`
-        SELECT account_id FROM flofi_account_wallets WHERE tenant_id=$1 AND ecosystem=$2 AND address=$3
-        UNION SELECT account_id FROM flofi_account_identities WHERE tenant_id=$1 AND kind=$4 AND subject=$3
-        LIMIT 2`, [tenantId, evm ? 'EVM' : 'SOLANA', canonical, evm ? 'EIP155' : 'SOLANA']);
-      if (rows.length > 1) throw new Error('WALLET_ACCOUNT_ASSOCIATION_CONFLICT');
-      return rows[0]?.account_id ?? null;
-    },
     async wallets(accountId: string): Promise<AccountWallet[]> {
       const { rows } = await db.query<WalletRow>(`SELECT ecosystem, address, origin, provider, provider_name, export, label, created_at FROM flofi_account_wallets
         WHERE tenant_id=$1 AND account_id=$2 ORDER BY created_at, ecosystem, address`, [tenantId, accountId]);

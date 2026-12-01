@@ -19,9 +19,7 @@ const ERRORS = new Set(['COPILOT_BUSY', 'COPILOT_INPUT_INVALID', 'COPILOT_INTENT
   'COPILOT_TOO_MANY_ACTIONS', 'COPILOT_UNAVAILABLE', 'COPILOT_UPSTREAM_RATE_LIMITED', 'COPILOT_UPSTREAM_REJECTED', 'COPILOT_UPSTREAM_UNAUTHORIZED',
   'COPILOT_UPSTREAM_UNAVAILABLE',
   // BUILD-ADMIN-AI-PROVIDERS-001: provider outcomes the Anthropic transport distinguishes (credits/billing, a model this organization cannot use).
-  'COPILOT_UPSTREAM_BILLING', 'COPILOT_UPSTREAM_MODEL_UNAVAILABLE', 'COPILOT_PARAMETER_UNSUPPORTED', 'COPILOT_REQUEST_INVALID',
-  // BUILD-FLOFI-SECURITY-HARDENING-001: refusals of the distributed admission (copilot-admission.ts); no provider call was made.
-  'COPILOT_RATE_LIMITED', 'COPILOT_DAILY_LIMIT', 'COPILOT_CAPACITY_EXHAUSTED', 'COPILOT_ADMISSION_UNAVAILABLE']);
+  'COPILOT_UPSTREAM_BILLING', 'COPILOT_UPSTREAM_MODEL_UNAVAILABLE', 'COPILOT_PARAMETER_UNSUPPORTED', 'COPILOT_REQUEST_INVALID']);
 const COLUMNS = ['duration_ms', 'input_tokens', 'input_samples', 'output_tokens', 'output_samples', 'reasoning_tokens', 'reasoning_samples',
   'tool_calls', 'tool_failures', 'tool_rounds', 'mismatches', 'clarifications', 'repeated_question_reports', 'correction_reports', 'turns_to_proposal',
   'proposals', 'proposal_steps'] as const;
@@ -59,7 +57,7 @@ const BILLING_COUNTERS = ['requests', 'successes', 'duration_ms', 'input_tokens'
   'cached_input_tokens', 'cached_input_samples', 'cache_write_tokens', 'cache_write_samples', 'reasoning_tokens', 'reasoning_samples'] as const;
 
 /** The optional FinOps schema augments the existing operational aggregates. Replays and pre-admission failures send no samples. */
-export async function persistCopilotBilling(host: CopilotMetricsHost, record: Pick<CopilotTelemetry, 'mode' | 'billingRequests'>, now: Date = new Date()): Promise<void> {
+export async function persistCopilotBilling(host: CopilotMetricsHost, record: CopilotTelemetry, now: Date = new Date()): Promise<void> {
   if (record.mode !== 'live' || !record.billingRequests?.length) return;
   const day = now.toISOString().slice(0, 10);
   const oldest = new Date(now.getTime() - (COPILOT_METRICS_RETENTION_DAYS - 1) * 86_400_000).toISOString().slice(0, 10);

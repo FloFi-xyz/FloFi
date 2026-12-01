@@ -109,20 +109,6 @@ describe('FloFi account store', () => {
     expect(await store().walletAddresses(bruno.accountId)).toEqual([]);
   });
 
-  it('BUILD-FLOFI-SECURITY-HARDENING-001: finds the one account holding a wallet (for Copilot allowances), never a wallet two accounts hold', async () => {
-    const ana = await store().signIn(google), bruno = await store().signIn(email);
-    await store().saveWallet(ana.accountId, generated);
-    await store().linkIdentity(ana.accountId, { kind: 'eip155', subject: evm, label: null });
-    expect(await store().soleWalletAccount('eip155', evm)).toBe(ana.accountId);
-    expect(await store().soleWalletAccount('eip155', evm.toUpperCase().replace('0X', '0x'))).toBe(ana.accountId); // EVM case-insensitive
-    expect(await store().soleWalletAccount('solana', solana)).toBe(ana.accountId);
-    expect(await store().soleWalletAccount('solana', solana.toLowerCase())).toBeNull(); // Solana base58 is case-sensitive
-    expect(await store('other-tenant').soleWalletAccount('eip155', evm)).toBeNull();
-    await store().saveWallet(bruno.accountId, metaMask); // Bruno also holds Ana's sign-in wallet: it proves neither
-    await expect(store().soleWalletAccount('eip155', evm)).rejects.toThrow('WALLET_ACCOUNT_ASSOCIATION_CONFLICT');
-    expect(await store().soleWalletAccount('eip155', '0x' + '9'.repeat(40))).toBeNull();
-  });
-
   it('refuses inconsistent wallet metadata before it reaches the database', async () => {
     const ana = await store().signIn(google);
     await expect(store().saveWallet(ana.accountId, { ...metaMask, providerResource: 'wallet-0001-abcd' })).rejects.toThrow('ACCOUNT_WALLET_INVALID');

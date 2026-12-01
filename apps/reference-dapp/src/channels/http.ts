@@ -31,7 +31,6 @@ import { channelVisualRenderer } from './visuals.ts';
 import { authoringCatalogPreparer } from '../server/authoring-catalogs.ts';
 import { channelRouteToolkit } from './route-discovery.ts';
 import { copilotMetricsEnabled, persistCopilotBilling, persistCopilotInterpretation, persistCopilotTurn, recordCopilotMetrics } from '../server/copilot-metrics-store.ts';
-import { copilotAdmissionGate } from '../server/copilot-admission.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export type ChannelWebhookOptions = {
@@ -118,7 +117,6 @@ export async function handleChannelWebhook(route: ChannelRoute, request: Request
     interpreter: options.interpreter !== undefined ? options.interpreter
       : channelInterpreter(env, { enabled: core.copilot, live: channelLiveCopilot(env, route === 'whatsapp' ? 'WHATSAPP' : 'TELEGRAM', host),
         billingSurface: route === 'whatsapp' ? 'WHATSAPP' : 'TELEGRAM',
-        admission: (subject, overrides) => copilotAdmissionGate(env, async () => host, subject, overrides),
         toolkit: channelRouteToolkit(env, route === 'telegram' ? { lendingMarkets: channelLendingMarkets(env) } : {}), metrics: async record => {
           if (!copilotMetricsEnabled(env, record.mode)) return;
           const at = now();

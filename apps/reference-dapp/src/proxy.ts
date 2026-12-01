@@ -2,7 +2,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { approvalFrameAncestors } from './server/embedded-approval';
 import { accountPagePolicy, cspNonce, isAccountPage, isProductPage, productPagePolicy } from './accounts/account-csp';
-import { isPrivyCaptchaPage } from './accounts/signer-pages';
 import { isWalletAsset, isWalletPath, reservedWalletHosts, walletOrigin, walletPagePolicy } from './accounts/wallet-origin';
 import { cardOrigin, cardPagePolicy, isCardAsset, isCardPath, reservedCardHosts } from './server/card-origin';
 
@@ -66,7 +65,7 @@ export function proxy(request: NextRequest) {
   if (isCardPath(pathname)) return notFound();
   // BUILD-FLOFI-AUTH-WALLETS-001: sign-in and wallet onboarding get a per-request nonce policy. Next.js reads the request's policy to put
   // the nonce on its own scripts; the root layout reads `x-nonce` for its theme bootstrap.
-  if (isAccountPage(pathname)) return withNonce(request, nonce => accountPagePolicy(nonce, process.env, { signIn: isPrivyCaptchaPage(pathname) }));
+  if (isAccountPage(pathname)) return withNonce(request, nonce => accountPagePolicy(nonce, process.env, { signIn: pathname === '/login' }));
   // BUILD-FLOFI-PRIVY-UX-001: every product page hosts the Privy signer, so it runs only FloFi's own scripts (account-csp.ts). This policy
   // replaces next.config.ts's for these paths, so it carries their framing rules too.
   if (isProductPage(pathname)) {

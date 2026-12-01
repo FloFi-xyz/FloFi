@@ -17,16 +17,7 @@ type Effort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type EditorSettings = { provider: Provider; model: string; temperature: number | null; reasoningEffort: Effort | null; maxOutputTokens: number; timeoutMs: number;
   acknowledgedUnverified: boolean };
 type Scope = 'WEB' | 'TELEGRAM' | 'WHATSAPP';
-/** BUILD-FLOFI-SECURITY-HARDENING-001: the Copilot's abuse and cost protection limits (server/copilot-admission.ts); empty = deployment default. */
-export const ADMISSION_FIELDS = [
-  ['subjectPerMinute', 'Per person — requests per minute'], ['subjectPerDay', 'Per person — requests per day (UTC)'],
-  ['subjectConcurrent', 'Per person — requests at once'], ['subjectTokensPerDay', 'Per person — provider tokens per day'],
-  ['globalPerMinute', 'Everyone — requests per minute'], ['globalPerDay', 'Everyone — requests per day (emergency ceiling)'],
-  ['globalConcurrent', 'Everyone — requests at once'], ['globalTokensPerDay', 'Everyone — provider tokens per day (emergency ceiling)'],
-] as const;
-export type AdmissionKey = (typeof ADMISSION_FIELDS)[number][0];
-export type EditorAdmission = Partial<Record<AdmissionKey, number>>;
-export type EditorDocument = { schema: string; default: EditorSettings; overrides: Partial<Record<Scope, EditorSettings>>; admission?: EditorAdmission };
+export type EditorDocument = { schema: string; default: EditorSettings; overrides: Partial<Record<Scope, EditorSettings>> };
 export type EditorFamily = { id: string; provider: Provider; label: string; pattern: string; temperature: boolean; reasoning: readonly string[] | null; incompatible: string | null };
 export type EditorProvider = { id: Provider; label: string; keyEnv: string; keyConfigured: boolean; efforts: readonly string[]; usedBy: readonly Scope[] };
 export type EditorModel = { id: string; displayName: string; createdAt: string | null; maxInputTokens: number | null; maxOutputTokens: number | null;
@@ -63,7 +54,6 @@ const MESSAGES: Record<string, string> = {
   COPILOT_SETTINGS_REASONING_UNSUPPORTED: 'This model does not accept that reasoning effort.',
   COPILOT_SETTINGS_OUT_OF_RANGE: 'A value is outside its allowed range.',
   COPILOT_SETTINGS_MODEL_INVALID: 'Enter a model identifier (letters, digits, . _ : -).',
-  COPILOT_SETTINGS_ADMISSION_BOOTSTRAP_INVALID: 'The resulting limits would use an invalid deployment value. Keep the corresponding override or correct the deployment value before saving.',
   COPILOT_PROVIDER_NOT_CONFIGURED: 'That provider is not connected on this deployment (its API key is not installed), so it cannot be tested or activated.',
   COPILOT_NOT_LIVE: 'The Copilot is not in live mode on this deployment, so no live test can run.',
   ADMIN_PROBE_RATE_LIMITED: 'At most 10 tests (or model list refreshes) run per 10 minutes. Try again later.',
@@ -247,9 +237,9 @@ function ProbeResult({ probe }: { probe: Probe }) {
   </div>;
 }
 
-export function CopilotSettingsEditor({ csrf, canWrite, activeVersion, initial, families, history, liveAvailable, starting, providers, discovery, admissionDefaults }: { csrf: string; canWrite: boolean;
+export function CopilotSettingsEditor({ csrf, canWrite, activeVersion, initial, families, history, liveAvailable, starting, providers, discovery }: { csrf: string; canWrite: boolean;
   activeVersion: number; initial: EditorDocument; families: readonly EditorFamily[]; history: readonly EditorHistory[]; liveAvailable: boolean; starting: EditorSettings;
-  providers: readonly EditorProvider[]; discovery: EditorDiscovery; admissionDefaults?: Readonly<Record<AdmissionKey, number>> | null }) {
+  providers: readonly EditorProvider[]; discovery: EditorDiscovery }) {
   const [document, setDocument] = useState<EditorDocument>(initial);
   const [reason, setReason] = useState(''), [busy, setBusy] = useState(false), [models, setModels] = useState<EditorDiscovery>(discovery);
   const [message, setMessage] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null), [probe, setProbe] = useState<Probe | null>(null);
@@ -260,23 +250,13 @@ export function CopilotSettingsEditor({ csrf, canWrite, activeVersion, initial, 
     const known = familyOf(families, settings.provider, settings.model) !== null;
     return { ...settings, model: settings.model.trim(), acknowledgedUnverified: known ? false : settings.acknowledgedUnverified };
   };
-  // The admission section always travels with the document, so saving model settings never drops the operator's limits.
-  const admission = document.admission && Object.keys(document.admission).length ? document.admission : undefined;
-  const admissionInvalid = ADMISSION_FIELDS.some(([key]) => { const value = document.admission?.[key]; return value !== undefined && !(Number.isSafeInteger(value) && value >= 1 && value <= 2_000_000_000); });
   const payloadDocument = (): EditorDocument => ({ schema: document.schema, default: normalized(document.default),
-    overrides: Object.fromEntries(Object.entries(document.overrides).filter(([, value]) => value).map(([scope, value]) => [scope, normalized(value!)])),
-    ...admission ? { admission } : {} });
-  const setAdmission = (update: (current: EditorAdmission) => EditorAdmission) => setDocument(current => {
-    const next = update({ ...current.admission });
-    if (Object.keys(next).length) return { ...current, admission: next };
-    const rest = { ...current }; delete rest.admission; return rest;
-  });
+    overrides: Object.fromEntries(Object.entries(document.overrides).filter(([, value]) => value).map(([scope, value]) => [scope, normalized(value!)])) });
   const blocking = [document.default, ...Object.values(document.overrides).filter((value): value is EditorSettings => Boolean(value))]
     .some(settings => issuesOf(settings, families, providers, list).some(issue => issue.tone === 'bad' && !/not connected/.test(issue.text)));
   // What saving changes, channel by channel (an override replaces the default as a whole).
-  const changes = [...SCOPES.flatMap(scope => { const before = summary(initial.overrides[scope.id] ?? initial.default), after = summary(document.overrides[scope.id] ?? document.default);
-    return before === after ? [] : [`${scope.label}: ${before} → ${after}`]; }),
-  ...JSON.stringify(initial.admission ?? {}) === JSON.stringify(document.admission ?? {}) ? [] : ['Abuse protection limits']];
+  const changes = SCOPES.flatMap(scope => { const before = summary(initial.overrides[scope.id] ?? initial.default), after = summary(document.overrides[scope.id] ?? document.default);
+    return before === after ? [] : [`${scope.label}: ${before} → ${after}`]; });
   async function send(body: Record<string, unknown>, success: string) {
     setBusy(true); setMessage(null);
     const result = await adminPost<{ version?: number; probe?: Probe; discovery?: EditorDiscovery }>('/admin/api/settings/copilot', body, csrf);
@@ -347,20 +327,6 @@ export function CopilotSettingsEditor({ csrf, canWrite, activeVersion, initial, 
       </div>
     </section>
     {probe ? <ProbeResult probe={probe}/> : null}
-    <section className="admin-card" aria-labelledby="admin-admission-heading">
-      <header><div><h2 id="admin-admission-heading">Abuse protection</h2>
-        <p>Limits apply to paid AI requests. Linked wallets share the account allowance. Leave a field blank to use its deployment default.
-          Saved limits apply to the next request without a redeploy.</p></div></header>
-      <div className="admin-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
-        {ADMISSION_FIELDS.map(([key, label]) => <label key={key} className="admin-field" htmlFor={`admin-admission-${key}`}>{label}
-          <input id={`admin-admission-${key}`} type="number" min={1} step={1} inputMode="numeric" disabled={disabled}
-            placeholder={admissionDefaults ? String(admissionDefaults[key]) : 'default'} value={document.admission?.[key] ?? ''}
-            onChange={event => { const raw = event.target.value.trim();
-              setAdmission(current => { const next = { ...current }; if (raw === '') delete next[key]; else next[key] = Number(raw); return next; }); }}/>
-        </label>)}
-      </div>
-      {admissionInvalid ? <p className="admin-diff" role="alert" style={{ marginTop: 8 }}>Each limit must be a whole number from 1 to 2,000,000,000.</p> : null}
-    </section>
     <section className="admin-card" aria-labelledby="admin-apply-heading">
       <header><div><h2 id="admin-apply-heading">Save and activate</h2>
         <p>Active version: {activeVersion ? `v${activeVersion}` : 'none (default system settings)'}. Saving applies to the next request on every channel — no redeploy.</p></div></header>
@@ -373,7 +339,7 @@ export function CopilotSettingsEditor({ csrf, canWrite, activeVersion, initial, 
         <input id="admin-settings-reason" type="text" maxLength={200} value={reason} disabled={disabled} onChange={event => setReason(event.target.value)}/>
       </label>
       <div className="admin-actions" style={{ marginTop: 12 }}>
-        <button type="button" className="admin-button" data-variant="primary" disabled={disabled || !changed || blocking || admissionInvalid} onClick={() => void save()}
+        <button type="button" className="admin-button" data-variant="primary" disabled={disabled || !changed || blocking} onClick={() => void save()}
           title={blocking ? 'Resolve the problems shown above first' : undefined}>Save and activate version {activeVersion + 1}</button>
         <button type="button" className="admin-button" disabled={disabled || !changed} onClick={() => { setDocument(initial); setMessage(null); }}>Discard changes</button>
         {confirming?.kind === 'reset' ? <>

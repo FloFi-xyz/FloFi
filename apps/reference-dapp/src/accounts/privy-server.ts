@@ -15,7 +15,6 @@ import { canonicalAddress, normalizeEmail, PRIVY_USER_ID, type SessionMethod } f
 import type { IdentityClaim } from './account-store.ts';
 import { isHostedDeployment } from '../server/deployment.ts';
 import type { WalletEcosystem } from '../wallet/wallet-registry';
-import { privyBotProtection } from './privy-hosts.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Json = Record<string, unknown>;
@@ -23,13 +22,9 @@ export type PrivyServerConfig = { readonly appId: string; readonly appSecret: st
   /** Whether Apple sign-in is offered (it needs the owner's Apple configuration in Privy first). */
   readonly apple: boolean;
   /** MOCKED loopback browser suite only (never on a hosted deployment): the app talks to the local Privy emulator. */
-  readonly e2e: boolean;
-  /** BUILD-FLOFI-SECURITY-HARDENING-001: the bot protection this deployment declares for its Privy app (`FLOFI_PRIVY_BOT_PROTECTION`), if any. */
-  readonly botProtection?: 'turnstile' | 'hcaptcha' };
+  readonly e2e: boolean };
 /** What the browser needs to start Privy. Contains no secret. */
-export type PrivyBrowserConfig = { readonly appId: string; readonly apple: boolean; readonly e2e: boolean;
-  /** Declared provider for the login and sign-in methods CAPTCHA. It must match the Privy dashboard. */
-  readonly botProtection?: 'turnstile' | 'hcaptcha' };
+export type PrivyBrowserConfig = { readonly appId: string; readonly apple: boolean; readonly e2e: boolean };
 export type PrivyToken = { readonly userId: string; readonly sessionId: string; readonly issuedAt: number; readonly expiresAt: number };
 /** One wallet held in the person's Privy embedded wallet (public metadata only). */
 export type PrivyEmbeddedWallet = { readonly ecosystem: WalletEcosystem; readonly address: string; readonly imported: boolean; readonly walletId: string | null;
@@ -91,14 +86,13 @@ export function privyConfig(env: Env): PrivyServerConfig | null {
   }
   const key = (env.PRIVY_VERIFICATION_KEY ?? '').replace(/\\n/g, '\n').trim();
   if (key && !PEM.test(`${key}\n`)) return null;
-  const bot = privyBotProtection(env);
-  return { appId, appSecret, apiUrl, verificationKey: key ? `${key}\n` : null, apple: env.FLOFI_PRIVY_APPLE_LOGIN === 'enabled', e2e, ...bot ? { botProtection: bot } : {} };
+  return { appId, appSecret, apiUrl, verificationKey: key ? `${key}\n` : null, apple: env.FLOFI_PRIVY_APPLE_LOGIN === 'enabled', e2e };
 }
 
 /** What the browser may know about this deployment's Privy app (public values only), or null without Privy. */
 export function privyBrowserConfig(env: Env): PrivyBrowserConfig | null {
   const config = privyConfig(env);
-  return config ? { appId: config.appId, apple: config.apple, e2e: config.e2e, ...config.botProtection ? { botProtection: config.botProtection } : {} } : null;
+  return config ? { appId: config.appId, apple: config.apple, e2e: config.e2e } : null;
 }
 
 const clients = new Map<string, PrivyApi>();
@@ -183,7 +177,7 @@ export function readPrivyUser(value: unknown, userId: string, options: { readonl
 
 export function createPrivyServer(config: PrivyServerConfig, api: PrivyApi = officialPrivyApi(config), now = () => Date.now()) {
   return {
-    browser: (): PrivyBrowserConfig => ({ appId: config.appId, apple: config.apple, e2e: config.e2e, ...config.botProtection ? { botProtection: config.botProtection } : {} }),
+    browser: (): PrivyBrowserConfig => ({ appId: config.appId, apple: config.apple, e2e: config.e2e }),
     /** Verifies a Privy access token for this app. Every failure is `PRIVY_TOKEN_INVALID` (or `PRIVY_UNAVAILABLE` for a provider outage). */
     async verify(token: unknown): Promise<PrivyToken> {
       if (typeof token !== 'string' || token.length > 4_096 || !JWT.test(token)) return fail('PRIVY_TOKEN_INVALID');

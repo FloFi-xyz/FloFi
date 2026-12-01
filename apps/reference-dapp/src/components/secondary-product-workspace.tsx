@@ -229,7 +229,6 @@ function CardCredential({ card, onStatus }: { card: SavedCard; onStatus(message:
 }
 
 const CARD_ERRORS: Readonly<Record<string, string>> = {
-  CARD_RATE_LIMITED: 'Card saves are temporarily limited. Try again later. Nothing was saved.',
   CARD_EMAIL_INVALID: 'Enter a valid email address.',
   CARD_LIMIT_REACHED: 'This email already has the maximum number of saved cards.',
   CARD_REJECTED_BY_PROVIDER: 'The card could not be saved. Check the details and try again.',

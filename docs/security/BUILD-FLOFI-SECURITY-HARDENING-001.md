@@ -1,138 +1,61 @@
 # FloFi security hardening release review
 
-## Release status
+Draft [PR #269](https://github.com/FloFi-xyz/FloFi/pull/269) uses production revision
+`934a07312163e2261f81aff129294368fae75e18` as its product baseline. The owner correction
+replaces the admission design in the previous candidate `67a3a52b`. The branch remains
+excluded from automatic Vercel previews.
 
-**Release blocked.** First-time external wallet connections can still reach paid Chat at the audited baseline before a server-verifiable wallet session exists. The candidate accepts existing SIWE and SIWS sessions and verified FloFi account sessions, and refuses live paid inference with neither. This changes first-turn availability for connection-only visitors. The candidate adds no registration step, wallet prompt, navigation or confirmation. A Vercel branch exclusion keeps this review branch out of automatic Preview deployments.
+## Product compatibility
 
-**A second blocker is legacy financial run ownership.** Some open-rollout actions still authorize status and state changes by run ID alone. Adding a blanket proof requirement would strand existing wallet-only runs and may interrupt recovery after submission. A new run can be bound to the initiating browser with an opaque capability. Older runs without a saved proof require a recovery design with independently verified owner authority. Current cross-account evidence is insufficient to release this gate safely.
+- Live Web Copilot accepts visitors and newly connected wallets with the existing V1 and V2 contracts.
+  Paid Web inference and Add Card have separate one-minute traffic counters on Vercel. The thresholds
+  are 120 and 60 requests per source, respectively. The counter uses a keyed digest of the Vercel-supplied
+  IPv4 address or IPv6 /64, scoped to the tenant, surface and minute. It confers no account or wallet
+  authority. The implementation allows up to 75 ms for pool access and one statement. The existing
+  surface controls apply if the trusted address or counter is unavailable. Web Copilot keeps its existing process limiter and provider deadlines, and
+  FinOps writes run after the response. A heavily used shared address may hit the burst threshold.
+  The counter limits bursts from one source and provides no deployment-wide spend guarantee.
+  [Vercel request headers](https://vercel.com/docs/headers/request-headers)
+- Quotes use the production streaming and cancellation path. Existing workflow creation, simulation,
+  Memory consent, and anonymous aggregate Learning feedback use their production paths. Telegram
+  retains its existing durable conversation and deployment limits. MCP machine routes keep their
+  existing contracts and OAuth consent retains its registered redirect policy.
+- Login and account linking use the production flows. Add Card remains account-free and removes cards
+  using the existing sealed binding. The readiness change affects detailed operator diagnostics, which
+  require a dedicated token. Public health and commit identification remain available.
 
-Audited base `934a07312163e2261f81aff129294368fae75e18`. Recovered HEAD `35b308c1e8581d1e119d132640e446678ee071d7` on `claude/flofi-security-hardening-001`. Git contained five commits, 64 modified files, four untracked files and an empty index at takeover. The five commits are `eb74e9e8`, `b044ff17`, `eac34230`, `ccc0fd6a` and `35b308c1`. The in-progress changes already contained the approved Copilot limits, live settings overrides, verified wallet attribution, consolidated SQL, and additional CI and security work. This review continues that implementation.
+## Retained security controls
 
-At the second handoff the branch and draft PR #269 both pointed to `54faadd905da9446c6a6dc06c370b801ee8ba387`, which preserved all five earlier commits. The index was empty. The only working-tree edits were this report, `pnpm-workspace.yaml` and `pnpm-lock.yaml`. No interrupted test process was visible in the sandbox. [Draft PR and changed files](https://github.com/FloFi-xyz/FloFi/pull/269/files)
+- The CI production build scans client-delivered assets for source maps, credential formats and synthetic
+  server-secret sentinels. Repository credential checks, dependency updates and the existing audits
+  remain in certification.
+- Browser document policies constrain form destinations and omit `unsafe-eval` for Admin.
+  OAuth consent and native signing send their dedicated policies. Permissions Policy keeps wallet,
+  login and payment device permissions at the browser defaults.
+- Native confirmation validates the session, requester and reference before taking a durable lease,
+  then rechecks them inside the lease. Invalid confirmations receive a generic page.
+- Orca liquidity response projections omit signed bytes from standalone status, composition, Dashboard
+  detail and Railway replay. Reconciliation retains the exact signed bytes server-side.
+  Existing wallet checks and tenant boundaries remain in force.
+- Woovi verifies the original bytes before parsing, caps streamed request size and loads public
+  verification keys without a provider credential. Concurrent refreshes share one fetch. A first
+  rotation miss can refresh immediately after a regular load. Repeated misses within the one-minute
+  refresh cooldown may receive a retryable 503. Existing authenticated observation remains authoritative.
+  [Woovi webhook keys](https://developers.woovi.com/docs/webhook/seguranca/webhook-public-keys)
 
-## Findings and disposition
+## Open release findings
 
-| Area | Classification | Evidence and result |
-| --- | --- | --- |
-| Anonymous paid Web Copilot | Confirmed, mitigated in candidate | In open mode `withFlightAccess` establishes no identity. `copilotInterpret` now requires a verified session before paid admission. Protected wallet-only use shares the account bucket when the wallet is linked. A failed or conflicting account linkage lookup cannot mint a fallback allowance. |
-| Web, channel and Admin inference budgets | Confirmed, mitigated | A per-process limiter alone could not bound shared usage. The common PostgreSQL gate now applies the active Admin limits to all paid inference. Exact commands bypass this gate. |
-| Provider accounting | Confirmed, mitigated | Restores missing Anthropic input accounting, counts ambiguous outcomes using estimates, records legacy Web and Admin probe attempts, and batches model/surface aggregates. Admin probe usage is written through the existing runtime pool for the same tenant. The Admin role has read-only FinOps access. FinOps retains its existing telemetry switch and provider-ledger imports. Quotas retain estimates when exact results are lost. |
-| Client learning writes | Confirmed, mitigated | Existing wallet or account proof guards learning feedback and live turn reports. A wallet's allowance attribution grants no access to the linked account's private data. |
-| Quote estimation | Confirmed, mitigated | Separate distributed public estimate limits of 600 requests/minute per normalized address and 20,000/minute globally. Limiter time is bounded and fails open with a content-free log when unavailable. Production p95 under shared traffic remains unverified. |
-| Credentials → Add Card | Confirmed, mitigated with residual risk | Saves a Mercado Pago token using FloFi's merchant credential. Workflow cards use separate actions. The gate validates token and email first. It uses 30/minute per verified subject or shared address, with 60/minute and 1,000/day deployment bounds. The SQL counts a request against the daily window only after it clears both minute windows. Attribution shares the limiter's preparation deadline. The submitted email still selects the provider customer. Sealed references independently protect saved-card reads and removals. |
-| FloFi sign-in exchange | Confirmed, mitigated | 60/minute per normalized address and 1,200/minute globally apply to the FloFi Server Action. Privy receives OTP sends directly from the SDK. Provider-side OTP controls and replay of real linking journeys need separate acceptance. |
-| Woovi webhook | Confirmed, mitigated | Original, bounded bytes are authenticated before JSON parsing or payout lookup. The public key endpoint needs no AppID. Each API origin shares one in-flight refresh per instance and a 60-second cooldown for cold, expired, failed and forced fetches. Valid cached keys can be used during a transient outage for up to two hours. A verified event can trigger the existing observer in embedded mode. Any submission still requires independently verified source evidence and the existing reviewed authorization. Remote mode relies on the existing worker. Woovi retries non-successes, including a rotation deferred with 503. [Key rotation](https://developers.woovi.com/en/docs/webhook/seguranca/webhook-public-keys) · [Redelivery](https://developers.woovi.com/docs/webhook/webhook-retry) |
-| Native signing confirm | Confirmed, mitigated | Check session, requester and confirmation reference before a durable lease. Re-read inside the lease before changing state. Invalid confirmations receive a generic page. Terminal callback metadata for legacy sessions remains a residual finding where the cleared step no longer provides a replay MAC. No new authorization or signing path was introduced. |
-| Public readiness | Confirmed, mitigated | The public route returns health and a deployment commit for existing smoke and release consumers. Detailed runtime information and network probes require `FLOFI_READINESS_TOKEN`. Railway continues to use its independently scoped health endpoints. |
-| Newly published dependency advisories | Confirmed, mitigated in the lockfile | Patched the existing ESLint and WebSocket dependency edges with `cross-spawn` 7.1.0, `minimatch` 11.0.8 and `ws` 8.23.0. The full and production audits found zero known advisories after the updates. [First CircleCI dependency report](https://output.circle-artifacts.com/output/job/7bbb6709-5e52-4eba-84fe-12c9f4858ff6/artifacts/0/dependency-security/flofi-dependency-evidence.json) |
-| Client artifact exposure | Confirmed incomplete coverage, partly mitigated | The CI gate scans emitted client chunks, prerendered HTML and RSC payloads, and public files. It checks source maps, text credential formats, and selected raw and encoded synthetic values, including in binary assets and filenames. Turbo includes the 15 sentinel variables in the build cache key. Vercel's independent hosted artifact and authenticated runtime responses still require inspection. |
-| Private-key PEM header | False positive in inspected sample | The marker is present in a library input-format check. No complete key was found in the prior sample. |
-| CSP and browser headers | Confirmed, partly mitigated | Permissions-Policy and page-specific form actions are applied. Admin excludes `unsafe-eval`. Product Ajv still compiles validators at runtime. OAuth consent keeps its callback-origin policy and native signing keeps its handler policy. A product-wide `default-src` needs source inventory and browser validation. |
-| Legacy financial run ownership | Confirmed, release blocker | In open mode `withFlightOwner` establishes no owner. Aave supply and Orca liquidity expose status or state-changing actions without a backend owner policy. Legacy Aave browsers keep a run ID and sometimes a transaction hash. Orca browsers keep a run ID and network. These references have no independently verified owner binding. Preserve the existing owner-signature check and reconcile already-submitted transactions independently of any future access change. |
-| Orca signed bytes in client responses | Confirmed, mitigated | Orca Server Actions, Devnet composition, Dashboard detail, and Railway status and mutation responses omit signed bytes, including persisted idempotency responses. Signature, state, unsigned handoff payload and durable reconciliation data are retained. Run visibility and ownership remain separate release blockers. |
-| History attribution | Confirmed, open | Unverified input owners can be projected into another wallet's History for unsigned Aave and Orca simulations. The signed-in Dashboard and saved-workflow library independently check the reader's principal. This finding concerns attribution and integrity. |
-| Wallet-session revocation | Residual risk | Host-bound SIWE/SIWS cookies use a server MAC and eight-hour expiry. Account sessions support database-backed revocation. Signing into a different account supersedes the older account session, while independent wallet proofs can still be eligible in wallet history or memory. Explicit logout clears those cookies. Local cookie deletion and server-side account session revocation have different effects. Real shared-browser switching remains unverified. |
-| MCP and Developer API edge controls | Residual risk | Existing token, tenant, scope and project checks remain. Admin signed challenges and invalid Developer API keys still reach bounded operation paths prior to per-project admission. Existing MCP consent and machine routes require a connector-safe edge validation. |
-| Production client coverage, models and wallets | Unverified | Signed-in and dynamically rendered RSC and Server Action responses, real browser storage, remaining deployment-specific chunks, current production model overrides and real-wallet/provider compatibility need environment-specific evidence. |
-
-The historical owner audit verified GitHub Secret Scanning and Push Protection, hardened account cookies, Railway bearer rejection and restricted Neon roles. The recovered public crawl reported 180 client-delivered assets with zero real credentials and one format marker. This work used a disposable PostgreSQL instance and closed fixtures. The inherited public crawl did not cover all authenticated response paths. No production schema, roles, data, settings or funds were accessed by the local validation.
-
-## Web and financial UX
-
-At the audited baseline, `state/wallet-connection.ts` connects the injected EVM or Solana provider and returns a browser address. `components/copilot-ai.tsx` can dispatch a paid fallback immediately. `components/wallet-proof.tsx` separately obtains a server-verifiable SIWE or SIWS session in journeys that already need it. Thus a previously proven MetaMask, Phantom or Solflare wallet can use candidate paid Chat without another prompt. A first connection alone gives the server no cryptographic evidence to reuse. The draft's refusal affects that path.
-
-Exact conversation commands, Editor authoring, review, wallet submission, transaction-state observation, reconciliation, recovery, Dashboard and worker execution never enter paid AI admission. The public quote limiter protects quote estimates separately. Closed replay and browser fixtures establish only their observed boundaries and exercise no public transaction. Mobile and desktop real-wallet acceptance, production latency and the first-turn conflict are release blockers.
-
-## Copilot admission thresholds
-
-| Window or budget | Individual subject | Deployment-wide |
-| --- | ---: | ---: |
-| Requests per minute | 30 | 600 |
-| Requests per UTC day | 1,000 | 50,000 |
-| In-flight requests | 3 | 100 |
-| Tokens per UTC day | 10,000,000 | 250,000,000 |
-
-A verified FloFi account or wallet is the Web subject. A currently linked wallet shares its account's allowance. Usage accrued before linking stays in the wallet bucket. Channels use their authenticated conversation, and probes use their authorized Admin actor. Distributed time windows use the PostgreSQL clock. The per-process limit is 30 per rolling minute and two in flight, shared by Web and channel code running in that process. With one serving instance the effective concurrency is two for these surfaces. Additional instances are subject to the same deployment ceilings. Existing channel budgets apply first. They allow 30/hour and 100/day per conversation and 300/hour and 2,000/day across channels, with a separate inbound message limit of 20 per 10 minutes. Public Telegram ingress also defaults to 30 updates per sender and 300 globally per 10 minutes. Admin probes use the distributed gate and a tenant-wide audit check of 10 completed probes in the preceding 10 minutes. Concurrent probes can pass that check before completions are recorded.
-
-### Live Admin configuration
-
-1. Open **Admin → AI Settings → Abuse protection** using an existing operator session.
-2. Enter whole positive integers for the fields to override. Clear individual fields to fall back to their deployment values. The maximum accepted per-field value is 2,000,000,000.
-3. Save the settings document. A valid save appends an audited version. Web, channels and the Admin probe read active settings per request. A stale version or invalid field is rejected without replacing the active version. Save, reset and restore also reject a change that would activate an invalid deployment fallback. A daily token limit below the 48,000-token reservation pauses paid requests in that scope.
-4. To revert a runtime edit, restore the previous version from history. Before rolling back the application to a version predating this change, restore a settings document without `admission` while the candidate's Admin is still available.
-
-The eight existing `FLOFI_COPILOT_*` environment names are listed in the [deployment environment reference](../deploy/ENVIRONMENT.md). The existing `FLOFI_COPILOT_RUNTIME_CONFIG=disabled` break-glass setting uses environment bootstrap values. Availability of valid platform state is required for paid admission.
-
-### Financial exposure
-
-These are provisional safeguards. Token ceilings do not set a maximum provider invoice, and model activity outside these application surfaces is excluded. Production model IDs and current per-channel overrides were unavailable. The table estimates daily exposure at the default 250 million tracked tokens and the prices used by FloFi's FinOps catalog for the named model versions. No account or environment's usage is inferred from this table. [OpenAI model pricing](https://developers.openai.com/api/docs/models/gpt-5.4-mini) · [Anthropic model and cache pricing](https://platform.claude.com/docs/en/about-claude/pricing)
-
-| Model | Input / cached read / output, USD per million | 90% uncached input, 10% output | 100% output sensitivity |
-| --- | ---: | ---: | ---: |
-| GPT-5 nano | 0.05 / 0.005 / 0.40 | $21.25 | $100 |
-| GPT-5 mini | 0.25 / 0.025 / 2.00 | $106.25 | $500 |
-| GPT-5.4 mini | 0.75 / 0.075 / 4.50 | $281.25 | $1,125 |
-| Claude Haiku 4.5 | 1.00 / 0.10 / 5.00 | $350 | $1,250 |
-| Claude Sonnet 4.5 | 3.00 / 0.30 / 15.00 | $1,050 | $3,750 |
-| Claude Sonnet 5.5 | 2.00 / 0.10 / 10.00 | $700 | $2,500 |
-| Claude Opus 5.5 | 4.00 / 0.20 / 20.00 | $1,400 | $5,000 |
-
-Apply the formula `(uncached input × input price + cache reads × read price + cache writes × write price + output × output price) / 1,000,000` for each actual model. OpenAI cached tokens are a subset of input. Anthropic cache reads and writes contribute to total input and have separate prices. The translated Anthropic prompt uses five-minute cache writes when applicable. Reasoning billed in the provider's output total must be counted once. Missing price or usage dimensions make FinOps rows unpriced or partially covered. Reconcile against provider usage and invoice data. At 250 million tokens, moving half the modeled uncached Sonnet 5.5 input to cache reads changes the $700 scenario to $486.25, and moving that half to five-minute writes changes it to $756.25.
-
-The transports do not automatically retry inference. One V2 turn can make up to four calls, with repeated prompt and tool context. The Admin probe makes one. A channel event can be attempted up to three times after a worker interruption, and each new attempt counts separately. Admission reserves 48,000 tokens per turn and settles to usage where reported. A connection error, timeout, unreadable reply or provider error with missing usage counts an estimate of 12,000 per attempted call. A charged response may exceed the reservation, especially at the 16,384 per-call output setting plus input and tool context. A crash can also lose exact usage. At 600 admitted requests/minute, a continuous outage counted at 12,000 tokens per request can exhaust 250 million tracked tokens in about 35 minutes. Availability and invoice exposure both require an owner review of configured models, observed cache mix and provider controls.
-
-## Database and timing
-
-Uses existing PostgreSQL `admin_settings_versions`, `mcp_rate_limits` and FinOps tables. No migration or external dependency is required. Admission counts request windows, concurrency and estimated usage in one transaction. The tenant lock gives each admission a fresh lease snapshot. Rejected reservations roll back. Settlement atomically consumes a unique marker, releases the slot and updates both token counts. A lost database acknowledgement can retry once. Settlement is awaited and time-bounded, with the original reservation as the durable fallback. A crashed request's concurrency slot ages out within 10 minutes, while its daily estimate remains. A deployment loss after ever reaching the provider still requires provider-ledger reconciliation for exact spend.
-
-The production baseline had no distributed admission. A loopback PostgreSQL 18.6 benchmark compared the committed hardening against the optimized candidate. It used 140 samples per variant after 20 warm-ups, rotating the order of the variants. Ordinary admission dropped from 14 database calls to four, and settlement from nine to one. The local benchmark excludes the model, settings lookup, glossary, FinOps telemetry, remote round-trip time and client rendering. Production and end-to-end p95 remain unverified.
-
-| Hardening variant | Admission p50 / p95 | Settlement p50 / p95 |
-| --- | ---: | ---: |
-| `35b308c1` | 13.908 / 35.463 ms | 7.593 / 22.911 ms |
-| Optimized SQL | 4.649 / 13.936 ms | 1.434 / 4.044 ms |
-
-## Owner-side Privy configuration
-
-Use a non-production Privy app with the same enabled methods first. Apply app and provider changes in coordinated order. The owner audit reported production had no `FLOFI_PRIVY_BOT_PROTECTION`.
-
-1. On the non-production application, configure `FLOFI_PRIVY_BOT_PROTECTION=turnstile` for Cloudflare Turnstile, or `hcaptcha` for hCaptcha. The widget and CSP sources are scoped to Login and Sign-in Methods. Add Email and email restoration after duplicate-account retirement remain available. Test the built policy before changing the provider setting. [Privy custom forms](https://docs.privy.io/authentication/user-authentication/captcha) · [Privy CSP guide](https://docs.privy.io/security/implementation-guide/content-security-policy)
-2. In Privy Dashboard → **App settings → Advanced**, enable CAPTCHA for that same provider. Test one legitimate OTP login, Google or Apple where enabled, MetaMask and Solana wallet sign-in, email and OAuth identity linking, and a resend after the permitted interval. Confirm the direct Privy `sendCode` request is covered. Linking behavior and tenant-specific OTP limits need provider confirmation. Keep identity linking and established email alias usage working. [Privy dashboard controls](https://docs.privy.io/recipes/dashboard/preventing-bots) · [Privy email OTP](https://docs.privy.io/authentication/user-authentication/login-methods/email)
-3. Under **Authentication**, review temporary-domain blocking and the denylist for confirmed repeat abuse. Request tenant-specific OTP throttling details from Privy. The wallet-unlock email limiter and sign-in exchange cap cover separate FloFi endpoints. The pinned SDK's email-link OTP sends the CAPTCHA token. Its authenticated Google-link initiation omits that token, so verify the link against the configured Privy app before activation.
-4. Once the release blockers and non-production tests are resolved, use the same staged sequence on production. To roll back a compatibility issue, disable CAPTCHA in the Privy dashboard first, then clear the app variable at the next deployment.
-
-## Owner-side Vercel Firewall review
-
-The owner audit reported platform firewall and DDoS mitigations enabled, Bot Protection in Log, Basic BotID, OWASP off and the existing exploit-probe rule in Deny. These are historical settings. Recheck the project dashboard before staging a change.
-
-1. In **Project → Firewall → ⋯ → View Audit Log**, record the currently published version. Under **Rules**, leave Bot Protection in Log mode and preserve the existing exploit-probe rule.
-2. Use **Configure → New Rule**. Set Method to POST and Request Path to the exact `/api/build-estimate` path. Set the action to **Rate Limit → Fixed Window**, use IP as the counting key, enter 900 requests per 60 seconds, and select **Log** for the over-limit action. For paid Chat, create a separate POST observation rule at 60 requests per IP per 60 seconds. Use **Server Action Name** and verify that the framework reports `app/copilot-action.ts#copilotInterpret` or the equivalent deployed source path before relying on the match. Counters are regional, and shared networks can aggregate many legitimate users under one IP. [Vercel rule conditions](https://vercel.com/docs/vercel-firewall/vercel-waf/rule-configuration) · [Rate-limit actions](https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting)
-3. If the project supports OWASP groups, stage selected groups individually in **Log**. Inspect which exact requests match. Keep machine traffic outside interactive challenges and avoid blanket bypasses that skip later WAF rules. Scope any future blocking rules to the specific validated abusive traffic and retest after each change. [Vercel managed rulesets](https://vercel.com/docs/vercel-firewall/vercel-waf/managed-rulesets)
-4. Use **Review Changes** to inspect the draft. Owner publication is a separate action. Before any move beyond log mode, observe representative mobile/shared-network traffic and validate ChatGPT MCP, Claude MCP, OAuth authorize/token/registration, Telegram, webhook redelivery, Developer API, native signing and supported wallets. Use fixture or sandbox payment events for write-path validation.
-5. Roll back via **Firewall → ⋯ → View Audit Log → prior version → Restore → Restore Configuration**. Confirm that each affected route returns its prior status and response headers. [Vercel configuration restore](https://vercel.com/docs/vercel-firewall/vercel-waf#instant-rollback)
-
-## Deployment and rollback
-
-Production prerequisites are resolution of the identity and run-ownership blockers, approval of effective exposure using the actual models, verified production artifact/session coverage, owners' provider acceptance, and the complete CircleCI ledger for the final commit. For operator readiness, use a dedicated token of at least 32 characters and an exact allowlisted smoke origin. The public deployment commit is retained for release verification.
-
-Application rollback uses the owner-approved prior deployment after restoring a compatible Admin document. For a merged code rollback, revert the release commit through the ordinary owner-reviewed path. No migration needs reversal. Privy and Firewall changes have independent rollback procedures above. CircleCI certification requires all required stages and browser profiles at the final SHA.
-
-## Validation and review evidence
-
-The recovered browser reports record 19 passing `auth-wallets` tests, an `admin-console` startup failure with zero tests run, and an interrupted `card-provider-loopback` run. They predate the final candidate. The shell sandbox refused socket creation. With loopback enabled, a disposable listener was reachable. A newly released ephemeral port returned `ECONNREFUSED`, while unbound fixture ports used by the fork tests repeatedly timed out in Node and Python before any app request. CircleCI remains the authority for browser and fork certification.
-
-Recovered Claude handbacks cover identity, sessions, cross-account isolation, database roles, AI and FinOps, native execution, MCP, channels, Developer API, Privy, client artifacts and CI. Follow-up Codex reviews covered identity and Privy, payments, infrastructure, shared financial workflows, and admission and FinOps. They confirmed the release blockers and found the Add Card window accounting defect, stale OAuth CSP expectation, Privy email-linking compatibility issue and calendar-dependent FinOps fixture. Direct test runs passed 96 payment assertions, 78 workflow and privacy assertions, and 36 Privy and CSP assertions after the linking fix. The checkout CLI found no local hook ledger for the Codex session, so specialist evidence comes from the read-only handbacks. The recovered cross-origin consent fixture exercised Allow and Deny in Chromium, Firefox and WebKit. Hosted and real-wallet journeys remain outside that evidence.
-
-The clean production build passed function-package checks for 113 traces. The client artifact scanner inspected 737 files with all 15 test values active, found one format marker without key material, and reported no credentials or source maps. All 11 schema exports matched. Engineering inventory, governance, 347 CI-script tests and 22 governance self-tests passed. Candidate coverage remains incomplete for authenticated provider-specific browser storage, dynamic RSC and Server Action serialization, and production-only client paths. The original 13 missing URLs cannot be individually reconciled from the recovered asset inventory.
-
-Seven focused PostgreSQL suites passed across the candidate runs, including 14 FinOps regressions after the calendar-fixture correction. They cover independent processes and pools, reservations, crash expiry, idempotent settlement, live Admin values and invalid updates, shared-address request accounting, account linkage, and invalid native signing confirmations. Unit fixtures confirm that refusal precedes provider invocation and the Anthropic response with 900 input plus 60 output tokens settles to 960. The fork rerun recorded 19 passing, nine failed and 36 skipped tests. The failures include the closed-port environment fault. The draft PR carries the latest browser and CircleCI statuses.
-
-A direct Chromium comparison used the existing audited checkout and the candidate build with browser egress blocked. At 1,440 px and 390 px, both loaded Chat, turned a deterministic command into an Editor workflow card, and returned HTTP 200 on Dashboard. That journey opened zero dialogs in both builds. The comparison used an estimate fixture and replay mode. It did not establish live paid Copilot, provider sign-in, wallet prompts, full simulation/execution, or production performance. The normal Admin and card browser profiles failed at loopback fixture startup before a test ran.
-
-CircleCI passed governance, build, checks, unit and all eight browser shards on `54faadd9`. The supply-chain job blocked on four outdated package versions and the final ledger did not run. The updated lockfile passed local signed-registry verification for 504 packages, the canonical SBOM gate and both audits. [Original CircleCI workflow](https://app.circleci.com/workflow/96bd9841-bdae-4c00-b115-bb877ace517a)
-
-The follow-up passed 73 tests across nine disposable PostgreSQL suites, including settings, admission, account linkage, scoped database privileges and native signing. The Orca fixture exercised the backend submit response, idempotent replay, record detail and worker reconciliation. The worker's persisted record retained the signed bytes and the mock chain saw one submission. Independent workflow and liquidity reviews traced the browser's standalone and composition paths. The workflow rerun passed 60 tests, the liquidity rerun passed 43 tests, and the Dashboard mapping and routing suites passed 52 tests. Initial concurrent review runs had default-timeout failures and passed on serial reruns. The Admin review confirmed the fallback and telemetry boundary changes. The Admin settings fixture uses a separate runtime pool with the same test login. The PostgreSQL privileges suite independently checks deployed role permissions.
-
-Thirteen additional account, wallet, recipient, workflow, history, learning, automation, Developer API, MCP, Telegram and Bitcoin suites passed 134 tests on disposable UTF-8 PostgreSQL. The initial local cluster used `SQL_ASCII` and failed the accented-recipient fixture. The UTF-8 rerun passed without a code or fixture change. Typecheck, lint, production build and all 11 schema exports passed on the updated worktree. The sandboxed build had stopped at Next.js parsing the TypeScript subprocess output. The same build passed with unrestricted local workers.
-
-A follow-up read-only crawl of the public production baseline inspected 57 files, including eight HTML documents and all 49 static assets referenced by that sample. Every discovered asset was retrieved. The scanner found one PEM format marker without a key payload and no credential or source-map matches. This sample covered public home, login, Chat, Dashboard, Workflows, Credentials, privacy and automations. Authenticated runtime RSC, Server Action results, browser storage and the original missing URL inventory remain unverified.
+- Legacy Aave and Orca direct run paths still lack verified owner bindings for some already-issued
+  run references. A browser run ID, simulated address or public receipt cannot establish caller
+  authority. Introducing a blanket proof check would interrupt recovery for existing runs.
+  Unverified attribution of unsigned simulations in History is related and remains open.
+  Existing verified ownership checks are preserved. Resolving legacy access and attribution requires
+  a dedicated compatibility design before release.
+- The legacy native callback replay can expose coarse submission state after the original step
+  reference has been cleared. The candidate hardens confirmation and preserves the existing callback
+  replay contract.
+- The engineering Devnet composition has a separate Jupiter swap record with its preexisting signed
+  Devnet transaction field. The financial response projection in this candidate applies to Orca liquidity.
+- Hosted latency, real wallet and provider acceptance, and authenticated production artifact inspection
+  remain unverified. Local and CircleCI fixtures cover repository contracts using closed replay and
+  disposable services. The CircleCI certification ledger applies only to its reported revision.
