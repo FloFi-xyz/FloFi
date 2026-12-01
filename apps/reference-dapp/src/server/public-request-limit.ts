@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * BUILD-FLOFI-SECURITY-HARDENING-001: distributed limits for intentionally public, cost-bearing endpoints (today the Canvas build estimate,
- * `/api/build-estimate`, which may run API previews, provider quotes and RPC reads for anyone in public rollout).
+ * BUILD-FLOFI-SECURITY-HARDENING-001: distributed limits for intentionally public, cost-bearing endpoints: the Canvas build estimate
+ * (`/api/build-estimate`, which may run API previews, provider quotes and RPC reads for anyone in public rollout) and Credentials → Add card
+ * (FloFi's Mercado Pago credential).
  *
  * Two fixed one-minute windows on the shared `mcp_rate_limits` table, so every serverless instance counts together: one per client (an HMAC
  * digest of the first `x-forwarded-for` address, which Vercel sets; never the address in clear) and one for the whole deployment. The per-client
  * limit is deliberately generous: many people can share one public address (mobile carrier NAT, offices). Without platform state (local
- * development) nothing is limited. A limiter failure lets the request through and is logged: these are quotes, not paid inference, and the
+ * development) nothing is limited. A limiter failure lets the request through and is logged: these are quotes and card saves, not paid inference; the
  * Vercel firewall rule in docs/security/BUILD-FLOFI-SECURITY-HARDENING-001.md is the edge backstop. Expired rows are removed opportunistically.
  */
 import { createHmac } from 'node:crypto';
@@ -14,8 +15,10 @@ import type { Database } from '@defi-workflow-engine/cloud-runtime';
 import { fixedWindow } from '../platform/fixed-window.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
-export type PublicLimit = { readonly scope: 'estimate'; readonly perClient: number; readonly global: number };
+export type PublicLimit = { readonly scope: 'estimate' | 'card'; readonly perClient: number; readonly global: number };
 export const BUILD_ESTIMATE_LIMIT: PublicLimit = Object.freeze({ scope: 'estimate', perClient: 240, global: 6_000 });
+/** Credentials → Add card (FloFi's Mercado Pago credential creates or finds a provider customer): a person saves a card or two, not dozens a minute. */
+export const CARD_SAVE_LIMIT: PublicLimit = Object.freeze({ scope: 'card', perClient: 5, global: 60 });
 const WINDOW_SECONDS = 60;
 
 /** A stable, keyed digest of the caller's address for the bucket name. */

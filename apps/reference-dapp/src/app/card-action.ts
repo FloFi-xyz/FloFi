@@ -3,7 +3,9 @@
 import { withFlightAccess } from '../server/flight-access';
 import { cardProvider, cardProviderStatus as configuredCardProvider, type SafeProviderCard } from '../server/card-provider';
 import { CARD_ENTRY_PATH, CARD_ORIGIN_PREREQUISITE, cardOrigin } from '../server/card-origin';
-import { verifiedAccount } from '../server/verified-account';
+import { headers } from 'next/headers';
+import { CARD_SAVE_LIMIT, publicRequestAllowed } from '../server/public-request-limit';
+import { platformStateHost } from '../server/platform-state-host';
 
 /**
  * Credentials → Add card. The browser mounts the provider's own secure fields and sends FloFi only the provider's one-time card
@@ -34,16 +36,17 @@ export async function cardProviderStatus(): Promise<CardEntryStatus> {
 }
 /**
  * BUILD-FLOFI-SECURITY-HARDENING-001: saving a card makes FloFi's server credential create or look up a provider customer for the given email and
- * attach a card to it. That is a privileged third-party write, so it needs a verified FloFi account session; public rollout (where
- * `withFlightAccess` authenticates nothing) no longer lets an anonymous direct call use FloFi's provider token. Removing a card keeps its
- * sealed-binding authority (a binding this browser was given).
+ * attach a card to it. Card references are browser-local by design (no FloFi account is required), so public rollout opened this to everyone;
+ * a distributed per-client and global limit (`public-request-limit.ts`) now bounds what anyone can make FloFi's provider credential do, checked
+ * before the provider is contacted. Removing a card keeps its sealed-binding authority (a binding this browser was given).
  */
 export async function addProviderCard(input: { readonly token: string; readonly email: string }): Promise<Result<SafeProviderCard>> {
   return withFlightAccess(async () => {
   try {
     const provider = cardProvider();
     if (!provider) return { ok: false, code: 'CARD_TOKENIZATION_PROVIDER_REQUIRED' };
-    if (!await verifiedAccount(process.env)) return { ok: false, code: 'ACCOUNT_SIGN_IN_REQUIRED' };
+    if (!await publicRequestAllowed({ headers: await headers() }, CARD_SAVE_LIMIT, process.env,
+      { host: async () => process.env.DATABASE_URL ? platformStateHost(process.env) : null })) return { ok: false, code: 'CARD_RATE_LIMITED' };
     const keys = input && typeof input === 'object' ? Object.keys(input).sort().join(',') : '';
     if (keys !== 'email,token') return { ok: false, code: 'CARD_INPUT_INVALID' };
     return { ok: true, value: await provider.finalizeTokenizedCard({ token: input.token, email: input.email }) };

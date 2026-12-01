@@ -81,6 +81,8 @@ export function proxy(request: NextRequest) {
   // BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001: the native signing transit pages send their own stricter policy (no script, or one fixed script by hash,
   // no frame, no form); the product's nonce policy must not be applied on top of it.
   if (pathname.startsWith('/api/native-signing/')) return passThrough(request);
+  // BUILD-FLOFI-SECURITY-HARDENING-001: the Admin console loads no workflow validators and links into no signer page: no 'unsafe-eval' there.
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) return withNonce(request, nonce => productPagePolicy(nonce, { frameAncestors: "'none'", evaluation: false }));
   // Privy's trust boundary is the entire product origin. Public pages, admin pages and even error documents must carry the same
   // script restrictions: a script injected there could otherwise open a signer page and drive its same-origin wallet frame.
   // Route handlers that return their own stricter policy (e.g. script-free OAuth consent) keep that response policy.

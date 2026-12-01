@@ -15,8 +15,8 @@
  * - Keys live in Privy's isolated frame (`auth.privy.io`); an imported private key is handed to Privy's `importWallet` and nowhere else.
  * - Wallet login is offered for injected browser wallets only; WalletConnect stays off (and is not shipped; pnpm-workspace.yaml).
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { PrivyProvider, useCreateWallet, useExportWallet, useImportWallet, useLinkEmail, useLinkWithOAuth, useLogin, useLoginWithEmail, useLoginWithOAuth, useLogout, usePrivy,
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Captcha, PrivyProvider, useCreateWallet, useExportWallet, useImportWallet, useLinkEmail, useLinkWithOAuth, useLogin, useLoginWithEmail, useLoginWithOAuth, useLogout, usePrivy,
   useSign7702Authorization, useSignMessage, useSignTransaction, useSignTypedData, useWallets as useEvmWallets, type PrivyClientConfig, type User } from '@privy-io/react-auth';
 import { defaultSolanaRpcsPlugin, toSolanaWalletConnectors, useCreateWallet as useCreateSolanaWallet, useExportWallet as useExportSolanaWallet,
   useImportWallet as useImportSolanaWallet, useSignMessage as useSignSolanaMessage, useSignTransaction as useSignSolanaTransaction,
@@ -369,6 +369,20 @@ export function signerDocument(pathname: string, loaded: string | null): { reado
   return { mount: same, reload: !same };
 }
 
+/** Set only inside the real Privy provider of a deployment that declares bot protection (never under the MOCKED loopback emulator). */
+const CaptchaContext = createContext(false);
+/**
+ * BUILD-FLOFI-SECURITY-HARDENING-001: Privy's invisible CAPTCHA for FloFi's own sign-in form. With bot protection on in the Privy dashboard, a custom
+ * UI must mount Privy's `<Captcha />` for email codes and OAuth (Privy, "CAPTCHA on login"); without it those sign-ins fail. It renders only on
+ * `/login` (the only page whose policy admits the provider's loader, account-csp.ts), only when this deployment declares the protection
+ * (`FLOFI_PRIVY_BOT_PROTECTION`, which must match the dashboard), and the caller unmounts it while Privy's own wallet modal (which mounts its own;
+ * only one may exist) is open. Nothing is rendered otherwise, so a deployment without the declaration behaves exactly as before.
+ */
+export function PrivyCaptcha() {
+  const enabled = useContext(CaptchaContext), pathname = usePathname();
+  return enabled && pathname === '/login' ? <Captcha /> : null;
+}
+
 /**
  * Wraps a page in FloFi's Privy context. `config` comes from the server (`accountState().privy`): null means Privy is not configured here.
  *
@@ -392,7 +406,8 @@ export function FloFiPrivyProvider({ config, accounts = false, children }: { con
   useEffect(() => { if (reload) location.reload(); }, [reload]);
   const inner = reload ? null : !config || !settings || !mount ? <Context.Provider value={null}>{children}</Context.Provider>
     : config.e2e ? <EmulatedPrivy>{children}</EmulatedPrivy>
-      : <PrivyProvider appId={config.appId} config={settings}><PrivyBridge page={pathname}>{children}</PrivyBridge></PrivyProvider>;
+      : <PrivyProvider appId={config.appId} config={settings}><CaptchaContext.Provider value={Boolean(config.botProtection)}>
+        <PrivyBridge page={pathname}>{children}</PrivyBridge></CaptchaContext.Provider></PrivyProvider>;
   return <AccountsContext.Provider value={accounts}>{inner}</AccountsContext.Provider>;
 }
 /** Re-renders when Privy finishes loading (for effects that must wait for `ready`). */

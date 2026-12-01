@@ -12,7 +12,7 @@
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { useLocale } from '../../i18n/locale';
 import { privyMoveToExisting, privySignIn, type AccountState } from '../../app/account-action';
-import { useFloFiPrivy } from '../../accounts/privy-client';
+import { PrivyCaptcha, useFloFiPrivy } from '../../accounts/privy-client';
 import { rememberSignIn } from '../../wallet/sign-in-wallet';
 import { invalidateSavedRecipients } from '../../state/saved-recipients-store';
 import { AccountIcon } from './account-icons';
@@ -243,6 +243,8 @@ export function SignInScreen({ state, initialError, returnTo, returningFromOAuth
         {methodButton('email', 'Email', 'email', () => { setError(null); setOpen(open === 'email' ? null : 'email'); })}
         {methodButton('wallet', 'Web3 Wallet', 'wallet', () => void begin('wallet', () => privy!.loginWithWallet()))}
       </div>
+      {/* BUILD-FLOFI-SECURITY-HARDENING-001: Privy's invisible CAPTCHA when this deployment declares bot protection; Privy's wallet modal mounts its own. */}
+      {busy !== 'wallet' && <PrivyCaptcha/>}
       {open === 'email' && !unavailable('email') && (sent === null ? <form className={styles.form} onSubmit={event => void sendCode(event)} aria-label={t('Email sign-in')}>
         <label htmlFor={emailId}>{t('Email address')}</label>
         <input id={emailId} className={styles.input} type="email" inputMode="email" autoComplete="email" required maxLength={254} value={email} autoFocus

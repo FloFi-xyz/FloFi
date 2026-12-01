@@ -2,15 +2,18 @@
 // The Add card server action is the only FloFi server boundary card entry crosses: it takes the provider's one-time token and
 // the email, and nothing else. Fake provider endpoint and published test-card digits only: no network, no card, no charge.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-// BUILD-FLOFI-SECURITY-HARDENING-001: saving a card needs a verified FloFi account (a fake session here).
-const account = vi.hoisted(() => ({ signedIn: true }));
-vi.mock('../server/verified-account', () => ({ verifiedAccount: async () => account.signedIn ? { accountId: 'acct_' + '1'.repeat(32), sessionId: '2'.repeat(32) } : null }));
+// BUILD-FLOFI-SECURITY-HARDENING-001: saving a card passes the distributed public limit first (a fake limiter here; PostgreSQL proof in
+// public-request-limit.pg.test.ts).
+const limit = vi.hoisted(() => ({ allowed: true, scopes: [] as string[] }));
+vi.mock('next/headers', () => ({ headers: async () => new Headers({ 'x-forwarded-for': '203.0.113.5' }) }));
+vi.mock('../server/public-request-limit', () => ({ CARD_SAVE_LIMIT: { scope: 'card', perClient: 5, global: 60 },
+  publicRequestAllowed: async (_request: unknown, scope: { scope: string }) => { limit.scopes.push(scope.scope); return limit.allowed; } }));
 import { addProviderCard, cardProviderStatus } from './card-action';
 
 const PAN = '4235647728025682', TOKEN = 'ff8080814c11e237014c1ff593b57b4d', EMAIL = 'test_payer_12345@testuser.com';
 let calls: { url: string; body: unknown; authorization: string | null }[];
 beforeEach(() => {
-  calls = []; account.signedIn = true;
+  calls = []; limit.allowed = true; limit.scopes = [];
   for (const [name, value] of Object.entries({ MERCADO_PAGO_ENVIRONMENT: 'test', MERCADO_PAGO_PUBLIC_KEY: 'TEST-public-0123456789',
     MERCADO_PAGO_ACCESS_TOKEN: 'TEST-access-0123456789', GRYLOO_CARD_HARNESS: undefined, VERCEL: undefined, VERCEL_ENV: undefined })) vi.stubEnv(name, value);
   vi.stubGlobal('fetch', (async (input: string | URL, init?: RequestInit) => {
@@ -29,9 +32,10 @@ describe('Add card server action', () => {
     expect(calls).toEqual([]);
   });
 
-  it('BUILD-FLOFI-SECURITY-HARDENING-001: without a verified FloFi account nothing reaches the provider (public rollout included)', async () => {
-    account.signedIn = false;
-    expect(await addProviderCard({ token: TOKEN, email: EMAIL })).toEqual({ ok: false, code: 'ACCOUNT_SIGN_IN_REQUIRED' });
+  it('BUILD-FLOFI-SECURITY-HARDENING-001: over the distributed card limit nothing reaches the provider', async () => {
+    limit.allowed = false;
+    expect(await addProviderCard({ token: TOKEN, email: EMAIL })).toEqual({ ok: false, code: 'CARD_RATE_LIMITED' });
+    expect(limit.scopes).toEqual(['card']);
     expect(calls).toEqual([]);
   });
 

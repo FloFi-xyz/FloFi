@@ -229,7 +229,7 @@ function CardCredential({ card, onStatus }: { card: SavedCard; onStatus(message:
 }
 
 const CARD_ERRORS: Readonly<Record<string, string>> = {
-  ACCOUNT_SIGN_IN_REQUIRED: 'Sign in to your FloFi account to save a card. Nothing was saved.',
+  CARD_RATE_LIMITED: 'Too many cards were added from this connection. Wait a minute and try again. Nothing was saved.',
   CARD_EMAIL_INVALID: 'Enter a valid email address.',
   CARD_LIMIT_REACHED: 'This email already has the maximum number of saved cards.',
   CARD_REJECTED_BY_PROVIDER: 'The card could not be saved. Check the details and try again.',

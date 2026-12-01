@@ -52,7 +52,7 @@ export const portugueseWallets: Readonly<Record<string, string>> = {
   'The card could not be added. Nothing was saved.': 'Não foi possível adicionar o cartão. Nada foi salvo.',
   'Enter a valid email address.': 'Introduza um endereço de email válido.', 'This email already has the maximum number of saved cards.': 'Este email já tem o número máximo de cartões salvos.',
   'The card could not be saved. Check the details and try again.': 'Não foi possível salvar o cartão. Verifique os dados e tente novamente.',
-  'Sign in to your FloFi account to save a card. Nothing was saved.': 'Entre na sua conta FloFi para salvar um cartão. Nada foi salvo.',
+  'Too many cards were added from this connection. Wait a minute and try again. Nothing was saved.': 'Muitos cartões foram adicionados desta conexão. Espere um minuto e tente de novo. Nada foi salvo.',
   "FloFi never asks for your card number or security code in its own forms. Cards are added only through the card provider's secure entry, on FloFi's separate card page, which isn't set up on this deployment yet.": "O FloFi nunca pede o número do cartão ou o código de segurança nos seus próprios formulários. Os cartões só são adicionados através da entrada segura do provedor de cartões, na página de cartões separada do FloFi, que ainda não foi configurada nesta instalação.",
   'Open Add card from Credentials in FloFi.': 'Abra Adicionar cartão em Credenciais no FloFi.',
   '{0} secure card entry': 'Entrada segura de cartão de {0}',

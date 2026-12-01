@@ -54,7 +54,9 @@ describe('product page Content Security Policy (BUILD-FLOFI-PRIVY-UX-001: every 
     for (const path of ['/', '/docs', '/privacy', '/admin', '/admin/login', '/admin/access', '/unknown-page', '/favicon.ico']) {
       const response = proxy(new NextRequest(`https://flofi.xyz${path}`, { headers: { host: 'flofi.xyz', 'x-flofi-pathname': '/mcp/approve' } }));
       const policy = directives(response.headers.get('content-security-policy')!);
-      expect(policy.get('script-src'), path).toMatch(/^'self' 'nonce-[A-Za-z0-9+/]{22}==' 'unsafe-eval'$/);
+      // BUILD-FLOFI-SECURITY-HARDENING-001: the Admin console runs without 'unsafe-eval' (no workflow validators there).
+      expect(policy.get('script-src'), path).toMatch(path.startsWith('/admin') ? /^'self' 'nonce-[A-Za-z0-9+/]{22}=='$/ : /^'self' 'nonce-[A-Za-z0-9+/]{22}==' 'unsafe-eval'$/);
+      expect(policy.get('form-action'), path).toBe("'self'");
       expect(policy.get('script-src-attr'), path).toBe("'none'");
       expect(policy.get('base-uri'), path).toBe("'none'");
       expect(policy.get('frame-ancestors'), path).toBe("'none'");
@@ -89,6 +91,25 @@ describe('product page Content Security Policy (BUILD-FLOFI-PRIVY-UX-001: every 
     expect(hcaptcha.get('script-src')).toBe(`'self' 'nonce-${nonce}' 'unsafe-eval' https://hcaptcha.com https://*.hcaptcha.com`);
     expect(hcaptcha.get('connect-src')).toMatch(/https:\/\/hcaptcha\.com https:\/\/\*\.hcaptcha\.com$/);
     for (const value of ['yes', 'recaptcha', '']) expect(directives(accountPagePolicy(nonce, { FLOFI_PRIVY_BOT_PROTECTION: value }, { signIn: true })).get('script-src')).toBe(`'self' 'nonce-${nonce}' 'unsafe-eval'`);
+  });
+  it('BUILD-FLOFI-SECURITY-HARDENING-001: forms stay on FloFi everywhere; the Admin console runs without eval; hCaptcha styles only on /login', () => {
+    const nonce = cspNonce();
+    for (const policy of [productPagePolicy(nonce, { frameAncestors: null }, {}), productPagePolicy(nonce, { frameAncestors: "'none'", evaluation: false }, {}),
+      accountPagePolicy(nonce, {}), accountPagePolicy(nonce, {}, { signIn: true })]) expect(directives(policy).get('form-action')).toBe("'self'");
+    expect(directives(productPagePolicy(nonce, { frameAncestors: "'none'", evaluation: false }, {})).get('script-src')).toBe(`'self' 'nonce-${nonce}'`);
+    for (const path of ['/admin', '/admin/login', '/admin/finops/report']) {
+      const policy = directives(proxy(new NextRequest(`https://flofi.xyz${path}`, { headers: { host: 'flofi.xyz' } })).headers.get('content-security-policy') ?? '');
+      expect(policy.get('script-src'), path).toBe(policy.get('script-src')!.replace(" 'unsafe-eval'", ''));
+      expect(policy.get('script-src'), path).toMatch(/^'self' 'nonce-[A-Za-z0-9+/]{22}=='$/);
+      expect(policy.get('frame-ancestors'), path).toBe("'none'");
+    }
+    // Pages that can navigate client-side into the workspace keep the validators' eval.
+    for (const path of ['/', '/docs', '/app', '/developers/console'])
+      expect(proxy(new NextRequest(`https://flofi.xyz${path}`, { headers: { host: 'flofi.xyz' } })).headers.get('content-security-policy'), path).toContain("'unsafe-eval'");
+    expect(directives(accountPagePolicy(nonce, { FLOFI_PRIVY_BOT_PROTECTION: 'hcaptcha' }, { signIn: true })).get('style-src'))
+      .toBe("'self' 'unsafe-inline' https://hcaptcha.com https://*.hcaptcha.com");
+    expect(directives(accountPagePolicy(nonce, { FLOFI_PRIVY_BOT_PROTECTION: 'hcaptcha' })).get('style-src')).toBe("'self' 'unsafe-inline'");
+    expect(directives(accountPagePolicy(nonce, { FLOFI_PRIVY_BOT_PROTECTION: 'turnstile' }, { signIn: true })).get('style-src')).toBe("'self' 'unsafe-inline'");
   });
   it('covers every page of the product layout and nothing else', () => {
     for (const path of ['/app', '/app/credentials', '/app/dashboard/runs/x', '/approve', '/connections', '/mcp/approve', '/__engineering']) expect(isProductPage(path), path).toBe(true);

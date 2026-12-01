@@ -444,6 +444,7 @@ BUILD-FLOFI-SECURITY-HARDENING-001: `/api/flofi/readiness` without credentials r
 | --- | --- | --- |
 | `FLOFI_READINESS_TOKEN` | Vercel web, **sensitive**, Production (and Preview if checked there): a random value of at least 32 characters (`openssl rand -hex 32`). Keep it in the operator's shell for `scripts/cloud-preview-smoke.mjs`; never in CI or `NEXT_PUBLIC_*` | unset: detail and probe answer 401 |
 | (build estimate limit) | `/api/build-estimate` admits 240 requests per client address and 6000 per deployment per minute (`ESTIMATE_RATE_LIMITED`, 429); code constants in `server/public-request-limit.ts` | — |
+| (card save limit) | Credentials → Add card admits 5 saves per client address and 60 per deployment per minute before FloFi's Mercado Pago credential is used (`CARD_RATE_LIMITED`); same module | — |
 
 | Variable | Vercel web (Editor, Chat, MCP, `/approve`, Developer API) | Railway `flofi-api` | Railway `flofi-worker` |
 | --- | --- | --- | --- |

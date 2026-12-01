@@ -45,7 +45,12 @@ const config: NextConfig = {
     // proxy's complete nonce policy instead (src/accounts/account-csp.ts), which replaces this one. `nosniff` everywhere: with a
     // `script-src 'self'` policy no same-origin response that is not JavaScript can ever run as a script.
     const privyConnect = PRIVY_CONNECT_SOURCES.join(' ');
-    return [{ source: '/:path*', headers: [{ key: 'Content-Security-Policy', value: `connect-src 'self' ${privyConnect}` }, { key: 'X-Content-Type-Options', value: 'nosniff' }] },
+    // BUILD-FLOFI-SECURITY-HARDENING-001: powerful browser features no FloFi page uses are off for every page and every frame it embeds (no shipped
+    // chunk uses them; `payment` and passkeys keep their defaults). Hardware wallets connect through their own extensions, not page APIs.
+    const permissions = 'camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), bluetooth=(), midi=(), magnetometer=(), gyroscope=(), '
+      + 'accelerometer=(), display-capture=(), browsing-topics=()';
+    return [{ source: '/:path*', headers: [{ key: 'Content-Security-Policy', value: `connect-src 'self' ${privyConnect}` }, { key: 'X-Content-Type-Options', value: 'nosniff' },
+      { key: 'Permissions-Policy', value: permissions }] },
       { source: '/developers/console', headers: sensitive }, { source: '/approve', headers: sensitive }, { source: '/connections', headers: sensitive },
       // BUILD-FLOFI-AUTH-WALLETS-001: sign-in, wallet onboarding and Credentials (wallet import/export) are never framed by another site.
       // BUILD-FLOFI-IDENTITY-RECOVERY-UX-001: Sign-in methods (linking, duplicate-account move) too.
