@@ -13,7 +13,7 @@ vi.mock('../../app/account-action', () => ({ cancelAccountMove: vi.fn(), complet
 const privy = { ready: true, authenticated: true, userId: 'did:privy:x', embedded: [], linkWithOAuth: vi.fn(), onLinkResult: () => () => undefined,
   onLogin: () => () => undefined, onLoginError: () => () => undefined, getAccessToken: async () => null } as unknown as FloFiPrivy;
 const wallet: SignInMethodsState = { signedIn: true, methods: [{ kind: 'eip155', hint: '0x1234…abcd' }], fresh: true, privy: true, retirement: ['WALLET'] as never,
-  move: null, emailLink: true };
+  move: null };
 const render = (state: SignInMethodsState) => renderToStaticMarkup(<FloFiPrivyContext.Provider value={privy}><SignInMethodsScreen initial={state}/></FloFiPrivyContext.Provider>);
 
 describe('Sign-in methods for a wallet-first account', () => {

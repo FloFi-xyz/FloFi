@@ -63,7 +63,7 @@ export async function handleChannelDispatch(request: Request, options: ChannelOp
   const interpreterFor = (channel: string) => options.interpreter !== undefined ? options.interpreter
     : channelInterpreter(env, { enabled: core.copilot, live: channelLiveCopilot(env, channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM', host),
       billingSurface: channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM',
-      admission: subject => copilotAdmissionGate(env, async () => host, subject),
+      admission: (subject, overrides) => copilotAdmissionGate(env, async () => host, subject, overrides),
       toolkit: channelRouteToolkit(env, channel === 'TELEGRAM' ? { lendingMarkets: channelLendingMarkets(env) } : {}), metrics: async record => {
         if (!copilotMetricsEnabled(env, record.mode)) return;
         const at = now();

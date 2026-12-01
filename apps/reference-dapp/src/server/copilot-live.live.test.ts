@@ -53,7 +53,7 @@ describe('configured production-model acceptance', () => {
     const toolkit: CopilotToolkit = { definitions: production.definitions, run: async (name, args, context) => {
       const result = await production.run(name, args, context); calls.push({ name, outcome: result.outcome }); return result;
     } };
-    const result = await interpretCopilotV2(start.request, { mode: 'live', surface: 'WEB',
+    const result = await interpretCopilotV2(start.request, { mode: 'live', admission: async () => ({ ok: true, release: async () => undefined }), surface: 'WEB',
       transport: createOpenAITransport(config.apiKey, fetch, { timeoutMs: tuning.timeoutMs, maxResponseBytes: COPILOT_SERVER_LIMITS.maxResponseBytes }),
       settings: { model: config.model, temperature: config.temperature, maxOutputTokens: tuning.maxOutputTokens, reasoningEffort: tuning.reasoningEffort },
       toolkit, telemetry: record => records.push(record) });

@@ -22,9 +22,10 @@ const payoutEvent = (correlationID = CORRELATION) => JSON.stringify({ event: 'ST
 /** Woovi's published webhook keys endpoint; every other route is unexpected here. */
 function keysEndpoint(keys: readonly KeyObject[], status = 200) {
   const calls: string[] = [];
-  const fetchImpl = (async (input: string | URL) => {
+  const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
     const url = new URL(String(input)); calls.push(url.pathname);
     if (url.pathname !== '/api/v1/webhook/public-keys') throw new Error(`unexpected ${url.pathname}`);
+    expect(new Headers(init?.headers).get('authorization')).toBeNull();
     return new Response(JSON.stringify({ public_keys: keys.map(key => ({ key: pem(key) })) }), { status });
   }) as typeof fetch;
   return { fetchImpl, calls };
@@ -44,9 +45,10 @@ describe('Woovi payout webhooks', () => {
     const body = payoutEvent();
     expect(await receive(body, null, { fetchImpl: keys.fetchImpl, locate: runs })).toEqual({ status: 401, code: 'WEBHOOK_SIGNATURE_INVALID' });
     expect(await receive(body, signed(body, attacker.privateKey), { fetchImpl: keys.fetchImpl, locate: runs })).toEqual({ status: 401, code: 'WEBHOOK_SIGNATURE_INVALID' });
-    // A body altered after signing fails too.
+    // A body altered after signing fails too. BUILD-FLOFI-SECURITY-HARDENING-001: it arrives within the key-refresh cooldown the previous forged
+    // request started, so it is refused with a retryable 503 (a genuine rotated-key webhook would be redelivered), still before any run is looked up.
     expect(await receive(payoutEvent(`flofi-${'8'.repeat(48)}`), signed(body, woovi.privateKey), { fetchImpl: keys.fetchImpl, locate: runs }))
-      .toEqual({ status: 401, code: 'WEBHOOK_SIGNATURE_INVALID' });
+      .toEqual({ status: 503, code: 'WEBHOOK_KEYS_REFRESH_DEFERRED' });
     expect(runs.seen).toEqual([]);
   });
 
@@ -67,12 +69,18 @@ describe('Woovi payout webhooks', () => {
   it('follows a key rotation with one refresh of the published keys', async () => {
     const old = pair(), rotated = pair(), body = payoutEvent();
     let published = [old.publicKey];
+    let at = NOW;
     const calls: string[] = [];
     const fetchImpl = (async (input: string | URL) => { calls.push(new URL(String(input)).pathname);
       return new Response(JSON.stringify({ public_keys: published.map(key => ({ key: pem(key) })) }), { status: 200 }); }) as typeof fetch;
-    expect((await receive(body, signed(body, old.privateKey), { fetchImpl })).code).toBe('WEBHOOK_OBSERVED');
-    published = [rotated.publicKey];
-    expect((await receive(body, signed(body, rotated.privateKey), { fetchImpl })).code).toBe('WEBHOOK_OBSERVED');
+    const deliver = (key: KeyObject) => webhook.receiveWooviWebhook({ rawBody: body, signature: signed(body, key), env: LIVE, fetchImpl,
+      now: () => at, locator: async () => locator().value });
+    expect((await deliver(old.privateKey)).code).toBe('WEBHOOK_OBSERVED');
+    published = [rotated.publicKey, old.publicKey];
+    expect((await deliver(rotated.privateKey)).code).toBe('WEBHOOK_KEYS_REFRESH_DEFERRED');
+    at += 60_000;
+    expect((await deliver(rotated.privateKey)).code).toBe('WEBHOOK_OBSERVED');
+    expect((await deliver(old.privateKey)).code).toBe('WEBHOOK_OBSERVED');
     expect(calls).toHaveLength(2);
   });
 
@@ -84,26 +92,42 @@ describe('Woovi payout webhooks', () => {
     let at = NOW;
     const flood = (signature: string) => webhook.receiveWooviWebhook({ rawBody: body, signature, env: LIVE, fetchImpl: keys.fetchImpl, now: () => at,
       locator: async () => locator().value });
-    // First request: cached keys are fetched once, then one rotation refresh; the next 20 forged requests within the minute fetch nothing.
-    for (let i = 0; i < 21; i += 1) expect(await flood(signed(body, attacker.privateKey))).toEqual({ status: 401, code: 'WEBHOOK_SIGNATURE_INVALID' });
-    expect(keys.calls).toHaveLength(2);
+    const fake = signed(body, attacker.privateKey);
+    // Simultaneous cold requests join one key load.
+    const cold = await Promise.all(Array.from({ length: 20 }, () => flood(fake)));
+    expect(cold.every(result => result.status === 401)).toBe(true);
+    expect(await flood(fake)).toEqual({ status: 503, code: 'WEBHOOK_KEYS_REFRESH_DEFERRED' });
+    expect(keys.calls).toHaveLength(1);
     // The real webhook still verifies with the cached keys meanwhile.
     expect((await flood(signed(body, woovi.privateKey))).code).toBe('WEBHOOK_OBSERVED');
     at += 60_000;
     expect(await flood(signed(body, attacker.privateKey))).toEqual({ status: 401, code: 'WEBHOOK_SIGNATURE_INVALID' });
-    expect(keys.calls).toHaveLength(3);
+    expect(keys.calls).toHaveLength(2);
   });
 
   it('fails closed when payments, the provider or its keys are unavailable', async () => {
     const woovi = pair(), body = payoutEvent(), signature = signed(body, woovi.privateKey), keys = keysEndpoint([woovi.publicKey]);
     expect(await receive(body, signature, { env: ENV, fetchImpl: keys.fetchImpl })).toEqual({ status: 503, code: 'PAYMENT_NOT_ENABLED' });
     expect(await receive(body, signature, { env: { GRYLOO_PAYMENT: 'live' }, fetchImpl: keys.fetchImpl })).toEqual({ status: 503, code: 'PAYMENT_PROVIDER_NOT_CONFIGURED' });
-    expect(await receive(body, signature, { fetchImpl: keysEndpoint([], 500).fetchImpl })).toEqual({ status: 503, code: 'WEBHOOK_KEYS_UNAVAILABLE' });
+    const unavailable = keysEndpoint([], 500);
+    const results = await Promise.all(Array.from({ length: 10 }, () => webhook.receiveWooviWebhook({ rawBody: body, signature, env: LIVE,
+      fetchImpl: unavailable.fetchImpl, now: () => NOW, locator: async () => { throw new Error('locator must not run'); } })));
+    expect(results.every(result => result.code === 'WEBHOOK_KEYS_UNAVAILABLE')).toBe(true);
+    expect(unavailable.calls).toHaveLength(1);
     expect(await receive('x'.repeat(webhook.WOOVI_WEBHOOK_MAX_BYTES + 1), signature, { fetchImpl: keys.fetchImpl })).toEqual({ status: 413, code: 'WEBHOOK_TOO_LARGE' });
     const failing = { runForOrder: async () => RUN, observe: async () => { throw new Error('WOOVI_UNREACHABLE'); } };
-    expect(await webhook.receiveWooviWebhook({ rawBody: body, signature, env: LIVE, fetchImpl: keys.fetchImpl, locator: async () => failing }))
+    expect(await webhook.receiveWooviWebhook({ rawBody: body, signature, env: LIVE, fetchImpl: keys.fetchImpl, now: () => NOW + 60_000, locator: async () => failing }))
       .toEqual({ status: 503, code: 'PAYMENT_OBSERVATION_UNAVAILABLE' });
     expect(keys.calls.every(path => path === '/api/v1/webhook/public-keys')).toBe(true);
+  });
+
+  it('checks original bytes before decoding the body or looking up any payout', async () => {
+    const woovi = pair(), keys = keysEndpoint([woovi.publicKey]), runs = locator(), body = payoutEvent();
+    const prefixed = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(body)]);
+    const result = await webhook.receiveWooviWebhook({ rawBody: prefixed, signature: signed(body, woovi.privateKey), env: LIVE,
+      fetchImpl: keys.fetchImpl, locator: async () => runs.value });
+    expect(result).toEqual({ status: 401, code: 'WEBHOOK_SIGNATURE_INVALID' });
+    expect(runs.seen).toEqual([]);
   });
 
   it('defers to the runtime that owns the runs and refuses an unconfigured hosted deployment', async () => {

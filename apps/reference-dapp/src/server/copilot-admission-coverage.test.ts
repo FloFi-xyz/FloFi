@@ -59,10 +59,10 @@ describe('BUILD-FLOFI-SECURITY-HARDENING-001 paid inference admission coverage',
     expect(unadmitted).toEqual([]);
   });
 
-  it('the web action checks the verified account before admission, settings and the provider', () => {
+  it('the web action attributes the request and builds its admission before any provider transport', () => {
     const action = files.find(file => file.path === 'src/app/copilot-action.ts')!.text;
     const live = action.slice(action.indexOf("process.env.FLOFI_COPILOT === 'live'"));
-    const order = ['verifiedAccount(', "'COPILOT_SIGN_IN_REQUIRED'", 'copilotAdmissionGate(', 'await live()', 'createProviderTransport('].map(marker => live.indexOf(marker));
+    const order = ['copilotSubject(', "'COPILOT_SIGN_IN_REQUIRED'", 'copilotAdmissionGate(', 'createProviderTransport('].map(marker => live.indexOf(marker));
     expect(order.every(index => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });

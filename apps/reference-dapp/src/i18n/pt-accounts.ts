@@ -111,6 +111,7 @@ export const portugueseAccounts: Readonly<Record<string, string>> = {
   // Messages (account-messages.ts)
   'FloFi accounts are temporarily unavailable. Try again in a moment.': 'As contas FloFi estão temporariamente indisponíveis. Tente novamente em instantes.',
   'Your session ended. Sign in again to continue.': 'Sua sessão terminou. Entre novamente para continuar.',
+  'Too many sign-ins from this connection. Wait a minute and try again.': 'Muitas entradas desta conexão. Espere um minuto e tente de novo.',
   'For your security, confirm it’s you by signing in again.': 'Para sua segurança, confirme que é você entrando novamente.',
   'That sign-in already belongs to another FloFi account. Nothing was merged or moved.': 'Esse login já pertence a outra conta FloFi. Nada foi mesclado nem movido.',
   'That wallet already belongs to another FloFi account. Nothing was merged or moved.': 'Essa carteira já pertence a outra conta FloFi. Nada foi mesclado nem movido.',

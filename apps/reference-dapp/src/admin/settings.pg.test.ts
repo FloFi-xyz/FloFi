@@ -16,9 +16,9 @@ import { createTestDatabase, type TestDatabase } from '../../../../packages/clou
 import { createTestWallet } from '../../../../packages/reference-reconciler/test/test-wallet.ts';
 import { channelInterpreter } from '../channels/core/interpreter.ts';
 import { copilotAdmissionGate } from '../server/copilot-admission.ts';
-// BUILD-FLOFI-SECURITY-HARDENING-001: the web chat's live interpretation requires a verified FloFi account (verified-account.test.ts covers that
-// boundary); this suite is about settings propagation, so its server action runs as a signed-in account. Admission uses this real database.
-vi.mock('../server/verified-account.ts', () => ({ verifiedAccount: async () => ({ accountId: 'acct_' + 'c'.repeat(32), sessionId: 'd'.repeat(32) }) }));
+// BUILD-FLOFI-SECURITY-HARDENING-001: the web chat attributes each live request (copilot-subject.test.ts covers that); this suite is about settings
+// propagation, so its server action runs as one signed-in account. Admission uses this real database.
+vi.mock('../server/copilot-subject.ts', () => ({ copilotSubject: async () => ({ kind: 'ACCOUNT', subject: 'account:acct_' + 'c'.repeat(32) }) }));
 import { channelLiveCopilot, hostSettingsReader, resolveCopilotLive } from '../server/copilot-runtime.ts';
 import { COPILOT_SETTINGS_SCHEMA, type StoredRuntimeSettings } from '../server/copilot-settings.ts';
 import { runAdminCommand } from './cli-commands.ts';
@@ -132,6 +132,26 @@ describe('BUILD-ADMIN-001 Copilot settings API (PostgreSQL)', () => {
     expect(audit[0]!.detail).toEqual({ version: 1, restoredFrom: null, model: 'gpt-5-mini', providers: 'OPENAI', overrides: 'TELEGRAM' });
   });
 
+  it('BUILD-FLOFI-SECURITY-HARDENING-001: abuse limits change at run time; an invalid change is refused and the last valid version stays active', async () => {
+    const operator = await adminSession('OPERATOR');
+    const active = async () => (await t.db.query<{ v: number; document: unknown }>(`SELECT version AS v, document FROM admin_settings_versions
+      WHERE setting_key = 'copilot' ORDER BY version DESC LIMIT 1`)).rows[0] ?? { v: 0, document: null };
+    const before = await active();
+    const limits = { subjectPerDay: 2_500, globalTokensPerDay: 300_000_000 };
+    expect((await settings(operator, { action: 'save', expectedVersion: before.v, document: { ...documentWith('gpt-5-mini'), admission: limits } })).status).toBe(200);
+    const saved = await active();
+    expect(saved.v).toBe(before.v + 1);
+    expect((saved.document as { admission?: unknown }).admission).toEqual(limits);
+    const reader = hostSettingsReader({ db: t.db, tenantId: 'default' });
+    expect(await resolveCopilotLive(copilotEnv, 'WEB', reader)).toMatchObject({ ok: true, admission: limits });
+    for (const admission of [{ subjectPerDay: 0 }, { subjectPerDay: '5' }, { unknownLimit: 5 }, { anonymous: 'ADDRESS' }, []]) {
+      const refused = await settings(operator, { action: 'save', expectedVersion: saved.v, document: { ...documentWith('gpt-5-mini'), admission } });
+      expect(refused.status, JSON.stringify(admission)).toBe(400);
+      expect(refused.body.code).toBe('COPILOT_SETTINGS_ADMISSION_INVALID');
+    }
+    expect((await active()).v).toBe(saved.v); // nothing replaced the last valid configuration
+  });
+
   it('lets exactly one of two concurrent writers of the same version win', async () => {
     const operator = await adminSession('OPERATOR');
     const active = (await t.db.query<{ v: number }>(`SELECT max(version)::int AS v FROM admin_settings_versions`)).rows[0]!.v;
@@ -149,7 +169,7 @@ describe('BUILD-ADMIN-001 Copilot settings API (PostgreSQL)', () => {
     // Two runtime instances: separate pools, separate interpreters, nothing shared but the database.
     const instances = [t.open(2), t.open(2)].map(db => ({ db,
       telegram: channelInterpreter(copilotEnv, { enabled: true, live: channelLiveCopilot(copilotEnv, 'TELEGRAM', { db, tenantId: 'default' }),
-        admission: subject => copilotAdmissionGate(copilotEnv, async () => ({ db, tenantId: 'default' }), subject) })!,
+        admission: (subject, overrides) => copilotAdmissionGate(copilotEnv, async () => ({ db, tenantId: 'default' }), subject, overrides) })!,
       web: () => resolveCopilotLive(copilotEnv, 'WEB', hostSettingsReader({ db, tenantId: 'default' })) }));
     for (const instance of instances) expect(await instance.telegram(request, { subject: 'channel:settings-propagation' })).toMatchObject({ ok: true, intent: { kind: 'ACTION' } });
     expect(sent.map(s => s.model)).toEqual(['gpt-4.1-mini', 'gpt-4.1-mini']);
@@ -177,15 +197,24 @@ describe('BUILD-ADMIN-001 Copilot settings API (PostgreSQL)', () => {
     expect(sent).toEqual([expect.objectContaining({ model: 'gpt-5-mini', reasoning: { effort: 'low' }, max_output_tokens: 6000 })]);
     expect(sent[0]!.temperature).toBeUndefined();
 
+    const limited = await settings(operator, { action: 'save', expectedVersion: active + 1,
+      document: { ...documentWith('gpt-5-mini', 'gpt-4o-mini'), admission: { globalPerDay: 1 } } });
+    expect(limited.status).toBe(200);
+    sent.length = 0;
+    for (const instance of instances) expect(await instance.telegram(request, { subject: 'channel:settings-propagation' }))
+      .toEqual({ ok: false, code: 'COPILOT_CAPACITY_EXHAUSTED' });
+    expect(await copilotInterpret(request)).toEqual({ ok: false, code: 'COPILOT_CAPACITY_EXHAUSTED' });
+    expect(sent).toEqual([]);
+
     // Rollback to the bootstrap: every instance, on its next request.
-    await settings(operator, { action: 'reset', expectedVersion: active + 1 });
+    await settings(operator, { action: 'reset', expectedVersion: active + 2 });
     sent.length = 0;
     for (const instance of instances) await instance.telegram(request, { subject: 'channel:settings-propagation' });
     await copilotInterpret(request);
     expect(sent.map(s => s.model)).toEqual(['gpt-4.1-mini', 'gpt-4.1-mini', 'gpt-4.1-mini']);
 
     // The break-glass flag ignores the database entirely.
-    await settings(operator, { action: 'save', expectedVersion: active + 2, document: documentWith('gpt-5') });
+    await settings(operator, { action: 'save', expectedVersion: active + 3, document: documentWith('gpt-5') });
     vi.stubEnv('FLOFI_COPILOT_RUNTIME_CONFIG', 'disabled');
     sent.length = 0;
     await copilotInterpret(request);

@@ -21,6 +21,7 @@
  * so a Claude model id is never sent to the OpenAI Responses API and the reverse.
  */
 import { COPILOT_TUNING_DEFAULTS, type CopilotModelSettings, type CopilotReasoningEffort } from './copilot-service.ts';
+import { validateAdmissionOverrides, type CopilotAdmissionOverrides } from './copilot-admission.ts';
 
 export const COPILOT_SETTINGS_SCHEMA = 'flofi.copilot-settings.v1';
 export const COPILOT_SCOPES = ['WEB', 'TELEGRAM', 'WHATSAPP'] as const;
@@ -44,7 +45,12 @@ export type CopilotRuntimeSettings = CopilotModelSettings & { readonly provider:
 /** A settings set as stored: `provider` is absent for OpenAI (the form every pre-provider document has). */
 export type StoredRuntimeSettings = Omit<CopilotRuntimeSettings, 'provider'> & { readonly provider?: CopilotProvider };
 export type CopilotSettingsDocument = { readonly schema: typeof COPILOT_SETTINGS_SCHEMA; readonly default: CopilotRuntimeSettings;
-  readonly overrides: Readonly<Partial<Record<CopilotScope, CopilotRuntimeSettings>>> };
+  readonly overrides: Readonly<Partial<Record<CopilotScope, CopilotRuntimeSettings>>>;
+  /**
+   * BUILD-FLOFI-SECURITY-HARDENING-001: the operator's run-time Copilot admission overrides (`copilot-admission.ts`).
+   * Absent overrides use deployment defaults. Restore a version without this section before reverting to a build that predates it.
+   */
+  readonly admission?: CopilotAdmissionOverrides };
 
 /**
  * What FloFi knows about a model family's API parameters. Only families whose constraints are established are listed; any other model id
@@ -130,14 +136,21 @@ export function validateRuntimeSettings(input: unknown, field = 'default'): Copi
 
 /** Validates a whole document (also used when reading one back, so a tampered row fails closed). */
 export function validateSettingsDocument(input: unknown): CopilotSettingsDocument {
-  if (!plain(input) || Object.keys(input).sort().join() !== 'default,overrides,schema' || input.schema !== COPILOT_SETTINGS_SCHEMA || !plain(input.overrides))
-    return fail('COPILOT_SETTINGS_SHAPE_INVALID');
+  const keys = plain(input) ? Object.keys(input).sort().join() : '';
+  if (!plain(input) || (keys !== 'default,overrides,schema' && keys !== 'admission,default,overrides,schema') || input.schema !== COPILOT_SETTINGS_SCHEMA
+    || !plain(input.overrides)) return fail('COPILOT_SETTINGS_SHAPE_INVALID');
+  let admission: CopilotAdmissionOverrides | undefined;
+  if (input.admission !== undefined) {
+    try { admission = validateAdmissionOverrides(input.admission); }
+    catch (error) { return fail('COPILOT_SETTINGS_ADMISSION_INVALID', `admission.${String((error as Error).message).split(':')[1] ?? ''}`); }
+  }
   const overrides: Partial<Record<CopilotScope, CopilotRuntimeSettings>> = {};
   for (const [scope, value] of Object.entries(input.overrides)) {
     if (!(COPILOT_SCOPES as readonly string[]).includes(scope)) return fail('COPILOT_SETTINGS_SCOPE_INVALID', `overrides.${scope}`);
     overrides[scope as CopilotScope] = validateRuntimeSettings(value, `overrides.${scope}`);
   }
-  return Object.freeze({ schema: COPILOT_SETTINGS_SCHEMA, default: validateRuntimeSettings(input.default), overrides: Object.freeze(overrides) });
+  return Object.freeze({ schema: COPILOT_SETTINGS_SCHEMA, default: validateRuntimeSettings(input.default), overrides: Object.freeze(overrides),
+    ...admission && Object.keys(admission).length ? { admission } : {} });
 }
 export const effectiveSettings = (document: CopilotSettingsDocument, scope: CopilotScope): CopilotRuntimeSettings => document.overrides[scope] ?? document.default;
 /** The providers a document uses (default and every override). */
@@ -151,7 +164,8 @@ export const documentProviders = (document: CopilotSettingsDocument): CopilotPro
 export function storedDocument(document: CopilotSettingsDocument): Record<string, unknown> {
   const stored = (settings: CopilotRuntimeSettings) => { const { provider, ...rest } = settings; return provider === 'OPENAI' ? { ...rest } : { ...rest, provider }; };
   return { schema: document.schema, default: stored(document.default),
-    overrides: Object.fromEntries(Object.entries(document.overrides).filter(([, value]) => value).map(([scope, value]) => [scope, stored(value!)])) };
+    overrides: Object.fromEntries(Object.entries(document.overrides).filter(([, value]) => value).map(([scope, value]) => [scope, stored(value!)])),
+    ...document.admission && Object.keys(document.admission).length ? { admission: { ...document.admission } } : {} };
 }
 
 /** The environment bootstrap expressed as settings, for display and as the editor's starting point. It is always OpenAI. */

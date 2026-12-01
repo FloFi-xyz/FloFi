@@ -28,7 +28,7 @@ export type PrivyServerConfig = { readonly appId: string; readonly appSecret: st
   readonly botProtection?: 'turnstile' | 'hcaptcha' };
 /** What the browser needs to start Privy. Contains no secret. */
 export type PrivyBrowserConfig = { readonly appId: string; readonly apple: boolean; readonly e2e: boolean;
-  /** BUILD-FLOFI-SECURITY-HARDENING-001: Privy's invisible CAPTCHA is mounted on /login only when declared (it must match the Privy dashboard). */
+  /** Declared provider for the login and sign-in methods CAPTCHA. It must match the Privy dashboard. */
   readonly botProtection?: 'turnstile' | 'hcaptcha' };
 export type PrivyToken = { readonly userId: string; readonly sessionId: string; readonly issuedAt: number; readonly expiresAt: number };
 /** One wallet held in the person's Privy embedded wallet (public metadata only). */

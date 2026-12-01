@@ -10,17 +10,19 @@ It fails on:
 - a shipped source map, or a `sourceMappingURL` reference in a delivered script;
 - a credential-shaped value of a known family (provider API keys, database URLs with a password, bot tokens, payment tokens, keyed RPC URLs,
   complete private-key blocks, private keys or recovery phrases in an assignment);
-- the actual value of any server-secret environment variable present while scanning (raw, JSON-escaped, URL-encoded or base64), so a CI
-  or operator run with synthetic sentinel values proves that bundling and RSC serialization of a server secret are caught.
+- the actual value of each named server secret (raw, JSON-escaped, URL-encoded, HTML-escaped or base64 at any alignment): CI builds with
+  synthetic per-run values for server-only secrets (scripts/ci-build-sentinels.sh), so bundling or RSC serialization of such a secret fails
+  the build whatever its format. An operator may add `--from-env` to check every secret-like variable of their own environment.
 
-It never prints a matched value: findings name the file, the family and the byte offset. A PEM header without a key payload (code that
+It never prints a matched value: findings name the file, the family and the character offset. A PEM header without a key payload (code that
 parses keys) is counted, not failed. Intentionally public identifiers (NEXT_PUBLIC_* values, Mercado Pago public keys, addresses, public
 keys, transaction hashes, wordlists) do not match any family.
 
-  python3 scripts/client_artifact_scan.py <app dir> [--sentinel NAME ...]
+  python3 scripts/client_artifact_scan.py <app dir> [--sentinel NAME ...] [--from-env]
 """
 
 import base64
+import html
 import json
 import os
 from pathlib import Path
@@ -36,12 +38,14 @@ FAMILIES = {
     "Mercado Pago access token": r"\b(?:APP_USR|TEST)-\d{10,20}-\d{6}-[0-9a-f]{32}-\d{6,12}\b",
     "Woovi application id": r"\bQ2xpZW50X0lkXz[A-Za-z0-9+/=]{40,}",
     "Resend API key": r"\bre_[A-Za-z0-9]{8,}_[A-Za-z0-9]{16,}\b",
-    "Telegram bot token": r"\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b",
+    "Telegram bot token": r"(?<![0-9])\d{8,10}:AA[A-Za-z0-9_-]{33}(?![A-Za-z0-9_-])",
     "GitHub token": r"\bgh[pousr]_[A-Za-z0-9]{36,}\b",
     "AWS access key": r"\bAKIA[0-9A-Z]{16}\b",
     "Slack token": r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b",
-    "Google API key": r"\bAIza[0-9A-Za-z_-]{35}\b",
-    "PostgreSQL URL with password": r"\bpostgres(?:ql)?://[^\s:@/\"'`]{1,64}:[^\s@/\"'`]{6,}@[A-Za-z0-9.-]+",
+    "Google API key": r"\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])",
+    # Loopback and RFC 2606 reserved hosts are disposable local databases in documentation, not credentials.
+    "PostgreSQL URL with password": r"\bpostgres(?:ql)?://[^\s:@/\"'`]{1,64}:[^\s@/\"'`]{6,}@(?!(?:127\.0\.0\.1|localhost|\[::1\]|[A-Za-z0-9.-]*\.(?:example|test|invalid|localhost)"
+                                    r"|(?:[A-Za-z0-9-]+\.)*example\.(?:com|net|org))(?:[:/\"'`\s]|$))[A-Za-z0-9.-]+",
     "keyed RPC URL": r"(?:alchemy\.com/v2/[A-Za-z0-9_-]{20,}|infura\.io/v3/[0-9a-f]{32}|quiknode\.pro/[0-9a-f]{32,}"
                      r"|helius-rpc\.com/?\?api-key=[0-9a-f-]{32,}|\bpim_[A-Za-z0-9]{20,})",
     "URL credential parameter": r"[?&](?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token)=[A-Za-z0-9_-]{24,}",
@@ -51,10 +55,13 @@ FAMILIES = {
     "JSON Web Token": r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{16,}",
 }
 PEM_MARKER = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
-SOURCE_MAP_REFERENCE = re.compile(r"[#@]\s*sourceMappingURL=(?!data:)")
+# Match trailing JS and CSS directives, including inline URLs, without matching quoted strings in library code.
+SOURCE_MAP_REFERENCE = re.compile(r"""(?m)(?://[#@][ \t]*sourceMappingURL=[^\s"'\x60]+[ \t]*$|/\*[#@][ \t]*sourceMappingURL=[^\s"'\x60]+?[ \t]*\*/[ \t]*$)""")
 # Server-only configuration whose VALUE must never reach a browser. NEXT_PUBLIC_* is public by definition and never checked.
 SECRET_NAME = re.compile(r"(?:SECRET|TOKEN|PASSWORD|PRIVATE_KEY|API_KEY|ACCESS_KEY|APP_ID|DATABASE_URL|_RPC_URL|RPC_URL_)")
-TEXT_SUFFIXES = {".js", ".mjs", ".cjs", ".css", ".json", ".html", ".htm", ".rsc", ".txt", ".body", ".meta", ".svg", ".xml", ".webmanifest", ".map"}
+# Binary assets are checked for exact sentinel encodings. Credential format patterns are applied to text assets.
+BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp4", ".webm", ".mp3",
+                   ".wav", ".ogg", ".wasm", ".zip", ".gz", ".br", ".pdf"}
 MIN_SENTINEL = 16
 
 
@@ -68,7 +75,10 @@ def delivered_files(app):
         if not root.is_dir():
             continue
         for path in sorted(root.rglob("*")):
-            if not path.is_file() or path.is_symlink():
+            if path.is_symlink():
+                yield path  # reported: a link in served output can expose any file it points to
+                continue
+            if not path.is_file():
                 continue
             server = root.parent.name == "server"
             if server and path.suffix not in {".html", ".rsc", ".body", ".meta", ".json"}:
@@ -78,12 +88,14 @@ def delivered_files(app):
             yield path
 
 
-def sentinels(names):
-    """Server-secret values to look for: named explicitly, or any non-public secret-like variable set while scanning."""
+def sentinels(names, from_env=False):
+    """Server-secret values to look for: the names given (`--sentinel`, or `FLOFI_CLIENT_SCAN_SENTINELS` as CI's sentinel step sets it), plus,
+    only with `--from-env` (an operator's own run), every non-public secret-like variable of the environment."""
+    names = set(names) | {name for name in os.environ.get("FLOFI_CLIENT_SCAN_SENTINELS", "").split(",") if name}
     chosen = {}
     for name, value in os.environ.items():
         explicit = name in names
-        if not explicit and (name.startswith("NEXT_PUBLIC_") or not SECRET_NAME.search(name)):
+        if not explicit and (not from_env or name.startswith("NEXT_PUBLIC_") or not SECRET_NAME.search(name)):
             continue
         if len(value) < MIN_SENTINEL or len(set(value)) < 6:
             if explicit:
@@ -98,38 +110,49 @@ def sentinels(names):
 
 def encodings(value):
     raw = value.encode()
-    forms = {value, json.dumps(value)[1:-1], json.dumps(json.dumps(value))[3:-3], quote(value, safe=""),
-             base64.b64encode(raw).decode().rstrip("="), base64.urlsafe_b64encode(raw).decode().rstrip("=")}
+    forms = {value, json.dumps(value)[1:-1], json.dumps(json.dumps(value))[3:-3], quote(value, safe=""), html.escape(value, quote=True)}
+    # Base64 of the value on its own and inside a larger encoded blob: at each of the three byte alignments, the characters that encode
+    # only the value's own bytes (the edge characters that mix in neighbouring bytes are dropped).
+    for offset in range(3):
+        for encode in (base64.b64encode, base64.urlsafe_b64encode):
+            encoded = encode(b"\0" * offset + raw + b"\0" * 3).decode()
+            start = 0 if offset == 0 else 4
+            end = (offset + len(raw)) // 3 * 4
+            forms.add(encoded[start:end])
     return {form for form in forms if len(form) >= MIN_SENTINEL}
 
 
-def scan(app, names=()):
+def scan(app, names=(), from_env=False):
     findings, counts = [], {"files": 0, "bytes": 0, "pem_markers_without_key": 0}
-    secrets = {name: encodings(value) for name, value in sentinels(set(names)).items()}
+    secrets = {name: encodings(value) for name, value in sentinels(set(names), from_env).items()}
+    encoded = {name: [form.encode() for form in forms] for name, forms in secrets.items()}
     patterns = {family: re.compile(pattern) for family, pattern in FAMILIES.items()}
     for path in delivered_files(app):
         relative = path.relative_to(app).as_posix()
+        if any(form in relative for forms in secrets.values() for form in forms) or any(pattern.search(relative) for pattern in patterns.values()):
+            relative = "[redacted artifact path]"
+            findings.append(f"{relative}: possible credential in a delivered filename")
+        if path.is_symlink():
+            findings.append(f"{relative}: symbolic link in served output")
+            continue
         if path.suffix == ".map":
             findings.append(f"{relative}: source map shipped to browsers")
-        if path.suffix and path.suffix not in TEXT_SUFFIXES:
-            continue
         data = path.read_bytes()
         counts["files"] += 1
         counts["bytes"] += len(data)
+        for name, forms in encoded.items():
+            if any(form in data for form in forms):
+                findings.append(f"{relative}: value of server secret {name}")
+        if path.suffix.lower() in BINARY_SUFFIXES or b"\0" in data[:8192]:
+            continue
         text = data.decode("utf-8", errors="ignore")
-        if path.suffix in {".js", ".mjs", ".cjs"} and SOURCE_MAP_REFERENCE.search(text):
+        if path.suffix in {".js", ".mjs", ".cjs", ".css"} and SOURCE_MAP_REFERENCE.search(text):
             findings.append(f"{relative}: sourceMappingURL reference in a delivered script")
         for family, pattern in patterns.items():
             for match in pattern.finditer(text):
                 findings.append(f"{relative}:{match.start()}: possible {family}")
         blocks = len(patterns["private key block"].findall(text))
         counts["pem_markers_without_key"] += max(0, len(PEM_MARKER.findall(text)) - blocks)
-        for name, forms in secrets.items():
-            for form in forms:
-                at = text.find(form)
-                if at >= 0:
-                    findings.append(f"{relative}:{at}: value of server secret {name}")
-                    break
     return findings, counts, sorted(secrets)
 
 
@@ -137,15 +160,17 @@ def main(argv):
     if not argv or argv[0].startswith("-"):
         print(__doc__.strip().splitlines()[-1].strip(), file=sys.stderr)
         return 64
-    app, names = Path(argv[0]).resolve(), []
+    app, names, from_env = Path(argv[0]).resolve(), [], False
     rest = argv[1:]
     while rest:
         if rest[0] == "--sentinel" and len(rest) > 1:
             names.append(rest[1]); rest = rest[2:]
+        elif rest[0] == "--from-env":
+            from_env = True; rest = rest[1:]
         else:
             print(f"CLIENT_SCAN_ARGUMENT_INVALID: {rest[0]}", file=sys.stderr)
             return 64
-    findings, counts, checked = scan(app, names)
+    findings, counts, checked = scan(app, names, from_env)
     summary = (f"client artifact scan: {counts['files']} files, {counts['bytes']} bytes, {len(FAMILIES)} credential families, "
                f"{len(checked)} server-secret values checked ({', '.join(checked) or 'none present'}), "
                f"{counts['pem_markers_without_key']} PEM headers without a key payload")

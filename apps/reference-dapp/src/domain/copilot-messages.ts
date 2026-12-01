@@ -501,7 +501,7 @@ const EN = {
     COPILOT_UPSTREAM_MODEL_UNAVAILABLE: 'The AI service is unavailable right now.',
     COPILOT_REPLAY_MISS: 'No recorded Copilot answer matches this message (replay mode, no model is called).',
     // BUILD-FLOFI-SECURITY-HARDENING-001: paid interpretation needs a FloFi account and passes FloFi's shared usage limits.
-    COPILOT_SIGN_IN_REQUIRED: 'Sign in to your FloFi account to use Flofi Copilot. A connected wallet alone is not an account. Exact commands still work.',
+    COPILOT_SIGN_IN_REQUIRED: 'FloFi Copilot requires a verified wallet or a signed-in FloFi account.',
     COPILOT_RATE_LIMITED: 'You are sending messages to Flofi Copilot too quickly. Wait a moment and try again.',
     COPILOT_DAILY_LIMIT: 'You reached today\'s Flofi Copilot allowance. It renews at 00:00 UTC.',
     COPILOT_CAPACITY_EXHAUSTED: 'Flofi Copilot reached its usage limit for today. It renews at 00:00 UTC.',
@@ -778,7 +778,7 @@ const PT: CopilotCopy = {
     COPILOT_UPSTREAM_BILLING: 'O serviço de IA está indisponível agora.',
     COPILOT_UPSTREAM_MODEL_UNAVAILABLE: 'O serviço de IA está indisponível agora.',
     COPILOT_REPLAY_MISS: 'Nenhuma resposta gravada do Copilot corresponde a esta mensagem (modo replay, nenhum modelo é chamado).',
-    COPILOT_SIGN_IN_REQUIRED: 'Entre na sua conta FloFi para usar o Flofi Copilot. Uma carteira conectada sozinha não é uma conta. Comandos exatos continuam funcionando.',
+    COPILOT_SIGN_IN_REQUIRED: 'O FloFi Copilot requer uma carteira verificada ou uma sessão na sua conta FloFi.',
     COPILOT_RATE_LIMITED: 'Você está enviando mensagens ao Flofi Copilot rápido demais. Espere um pouco e tente de novo.',
     COPILOT_DAILY_LIMIT: 'Você atingiu o limite de hoje do Flofi Copilot. Ele renova às 00:00 UTC.',
     COPILOT_CAPACITY_EXHAUSTED: 'O Flofi Copilot atingiu o limite de uso de hoje. Ele renova às 00:00 UTC.',

@@ -36,7 +36,7 @@ const checkNonce = (nonce: string) => { if (!/^[A-Za-z0-9+/]{22}==$/.test(nonce)
 /** The script rules shared by every page hosting the Privy signer. */
 function signerScripts(nonce: string, env: Env, signIn: boolean, evaluation = true): string[] {
   checkNonce(nonce);
-  // Privy's bot-check loader is needed only to sign in: it may run on `/login` (when declared), never on the import screen or the product.
+  // Privy's bot-check loader may run on login and sign-in methods when declared.
   const bot = signIn ? privyScriptSources(env) : [];
   return [`script-src 'self' 'nonce-${nonce}'${evaluation ? " 'unsafe-eval'" : ''}${bot.map(source => ` ${source}`).join('')}`, "script-src-attr 'none'",
     "object-src 'none'", "base-uri 'none'"];
@@ -64,7 +64,7 @@ export function accountPagePolicy(nonce: string, env: Env = process.env, options
 
 /**
  * The product pages' policy. Next.js serves one policy per response and this one replaces `next.config.ts`'s, so it is complete: the
- * signer's script rules (never the bot-check loader, which only `/login` may load), the network the product uses (itself and Privy), and
+ * signer's script rules, the network the product uses (itself and Privy), and
  * who may frame the page (`'none'` for the sensitive pages, the MCP hosts for `/mcp/approve`, FloFi itself for the workspace; `null`
  * leaves it unrestricted). Frames, images and fonts keep the product's existing freedom; none of them runs script in this origin.
  */

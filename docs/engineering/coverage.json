@@ -2541,6 +2541,14 @@
     "scripts.test_ci_client_artifact_scan": {
       "path": "scripts/test_ci_client_artifact_scan.py",
       "stage": "governance"
+    },
+    "app.server.copilot-subject": {
+      "path": "apps/reference-dapp/src/server/copilot-subject.test.ts",
+      "stage": "unit"
+    },
+    "app.accounts.privy-captcha": {
+      "path": "apps/reference-dapp/src/accounts/privy-captcha.test.tsx",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -2996,7 +3004,8 @@
         "app.components.account.sign-in-methods",
         "app.domain.flofi-wallet-bridge",
         "app.app.recipient-action",
-        "app.domain.copilot-bitcoin-recipients"
+        "app.domain.copilot-bitcoin-recipients",
+        "app.accounts.privy-captcha"
       ],
       "gaps": [
         "Live Privy is unverified: the suites verify real ES256 access tokens with the official @privy-io/node SDK against a local key, and the browser suite uses the MOCKED loopback Privy stand-in (e2e/privy-emulator.ts). They certify FloFi's verification, linking, isolation and signing-gate rules, not Privy itself; docs/deploy/LIVE-VERIFICATION-PRIVY.md is the owner's live check.",
@@ -6852,7 +6861,8 @@
         "turbo.json",
         "vitest.config.ts",
         "scripts/bitcoin-route-matrix.mjs",
-        "scripts/client_artifact_scan.py"
+        "scripts/client_artifact_scan.py",
+        "scripts/ci-build-sentinels.sh"
       ],
       "suites": [
         "scripts.test_ci_agent_evolution",
@@ -8457,7 +8467,8 @@
         "apps/reference-dapp/src/server/copilot-toolkit.ts",
         "apps/reference-dapp/src/server/conversation-scope.ts",
         "apps/reference-dapp/src/server/chat-initiation.ts",
-        "apps/reference-dapp/src/server/copilot-admission.ts"
+        "apps/reference-dapp/src/server/copilot-admission.ts",
+        "apps/reference-dapp/src/server/copilot-subject.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -8471,7 +8482,8 @@
         "app.server.chat-initiation",
         "app.server.copilot-admission.pg",
         "app.server.copilot-admission-coverage",
-        "app.server.copilot-service-admission"
+        "app.server.copilot-service-admission",
+        "app.server.copilot-subject"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",

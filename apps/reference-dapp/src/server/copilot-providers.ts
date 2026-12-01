@@ -21,7 +21,7 @@
  * invoices exist only in the provider's console.
  */
 import { createHash } from 'node:crypto';
-import { COPILOT_SERVER_LIMITS, CopilotServiceError, copilotConfig, createOpenAITransport, readCapped, type CopilotHttpResponse, type CopilotTransport } from './copilot-service.ts';
+import { COPILOT_SERVER_LIMITS, CopilotServiceError, copilotConfig, createOpenAITransport, paidTransport, readCapped, type CopilotHttpResponse, type CopilotTransport } from './copilot-service.ts';
 import type { CopilotProvider } from './copilot-settings.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -369,7 +369,7 @@ export function anthropicRejection(status: number, body: string): { readonly cod
 /** The live Anthropic transport: one fixed HTTPS endpoint, no redirects, a hard timeout and a byte cap. Errors carry codes only. */
 export function createAnthropicTransport(apiKey: string, fetchImpl: typeof fetch = fetch,
   limits: { readonly timeoutMs: number; readonly maxResponseBytes: number } = COPILOT_SERVER_LIMITS): CopilotTransport {
-  return async ({ body }) => {
+  return paidTransport(async ({ body }) => {
     let parsed: unknown;
     try { parsed = JSON.parse(body); } catch { return fail('COPILOT_REQUEST_INVALID'); }
     if (!record(parsed)) return fail('COPILOT_REQUEST_INVALID');
@@ -393,7 +393,7 @@ export function createAnthropicTransport(apiKey: string, fetchImpl: typeof fetch
     const translated = responsesBodyFromAnthropic(text, { prompted: plan.structure.output === 'PROMPTED' });
     if (translated.length > limits.maxResponseBytes) return fail('COPILOT_RESPONSE_TOO_LARGE');
     return { status: response.status, body: translated, retryAfter } satisfies CopilotHttpResponse;
-  };
+  });
 }
 
 // ── Model discovery ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

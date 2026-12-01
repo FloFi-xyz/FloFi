@@ -2,6 +2,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { approvalFrameAncestors } from './server/embedded-approval';
 import { accountPagePolicy, cspNonce, isAccountPage, isProductPage, productPagePolicy } from './accounts/account-csp';
+import { isPrivyCaptchaPage } from './accounts/signer-pages';
 import { isWalletAsset, isWalletPath, reservedWalletHosts, walletOrigin, walletPagePolicy } from './accounts/wallet-origin';
 import { cardOrigin, cardPagePolicy, isCardAsset, isCardPath, reservedCardHosts } from './server/card-origin';
 
@@ -65,7 +66,7 @@ export function proxy(request: NextRequest) {
   if (isCardPath(pathname)) return notFound();
   // BUILD-FLOFI-AUTH-WALLETS-001: sign-in and wallet onboarding get a per-request nonce policy. Next.js reads the request's policy to put
   // the nonce on its own scripts; the root layout reads `x-nonce` for its theme bootstrap.
-  if (isAccountPage(pathname)) return withNonce(request, nonce => accountPagePolicy(nonce, process.env, { signIn: pathname === '/login' }));
+  if (isAccountPage(pathname)) return withNonce(request, nonce => accountPagePolicy(nonce, process.env, { signIn: isPrivyCaptchaPage(pathname) }));
   // BUILD-FLOFI-PRIVY-UX-001: every product page hosts the Privy signer, so it runs only FloFi's own scripts (account-csp.ts). This policy
   // replaces next.config.ts's for these paths, so it carries their framing rules too.
   if (isProductPage(pathname)) {
@@ -81,6 +82,10 @@ export function proxy(request: NextRequest) {
   // BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001: the native signing transit pages send their own stricter policy (no script, or one fixed script by hash,
   // no frame, no form); the product's nonce policy must not be applied on top of it.
   if (pathname.startsWith('/api/native-signing/')) return passThrough(request);
+  // BUILD-FLOFI-SECURITY-HARDENING-001: OAuth authorization sends its own complete policy (the script-free consent page allows its form to post
+  // to FloFi and to the client's registered redirect origin only). Next.js keeps the first Content-Security-Policy a response receives, so the
+  // product's nonce policy (with `form-action 'self'`) set here would replace it and block the consent redirect to the MCP client.
+  if (pathname === '/oauth/authorize') return passThrough(request);
   // BUILD-FLOFI-SECURITY-HARDENING-001: the Admin console loads no workflow validators and links into no signer page: no 'unsafe-eval' there.
   if (pathname === '/admin' || pathname.startsWith('/admin/')) return withNonce(request, nonce => productPagePolicy(nonce, { frameAncestors: "'none'", evaluation: false }));
   // Privy's trust boundary is the entire product origin. Public pages, admin pages and even error documents must carry the same

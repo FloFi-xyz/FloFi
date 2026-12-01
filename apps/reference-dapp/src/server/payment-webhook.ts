@@ -17,43 +17,45 @@ export type WebhookOutcome = { readonly status: number; readonly code: string; r
 export type PaymentRunLocator = { readonly runForOrder: (providerOrderId: string) => Promise<string | null>;
   readonly observe: (runId: string) => Promise<{ readonly state: string }> };
 
-const KEY_TTL_MS = 600_000;
-/**
- * BUILD-FLOFI-SECURITY-HARDENING-001: the endpoint is public, so a failed check refreshes Woovi's keys only for a well-formed signature and at
- * most once per minute per instance. Unsigned or malformed requests (and floods of them) never cost an authenticated Woovi API call or evict
- * the cached keys real webhooks verify with; a genuine key rotation is still picked up within a minute.
- */
+const KEY_TTL_MS = 3_600_000;
+const KEY_MAX_AGE_MS = 2 * KEY_TTL_MS;
 const KEY_REFRESH_MIN_MS = 60_000;
 const SIGNATURE_SHAPE = /^[A-Za-z0-9+/=]{16,2048}$/;
-let keyCache: { readonly appId: string; readonly keys: readonly string[]; readonly at: number } | null = null;
-let lastForcedRefresh = -Infinity;
+type KeyCache = { keys: readonly string[]; loadedAt: number; attemptedAt: number; pending?: Promise<boolean> };
+const keyCaches = new Map<string, KeyCache>();
 
-export async function receiveWooviWebhook(input: { readonly rawBody: string; readonly signature: string | null; readonly env: Env;
+export async function receiveWooviWebhook(input: { readonly rawBody: string | Uint8Array; readonly signature: string | null; readonly env: Env;
   readonly locator: () => Promise<PaymentRunLocator | WebhookOutcome>; readonly fetchImpl?: typeof fetch; readonly now?: () => number }): Promise<WebhookOutcome> {
   const now = input.now ?? Date.now;
   if (paymentMode(input.env) === 'off') return { status: 503, code: 'PAYMENT_NOT_ENABLED' };
   const woovi = wooviConfiguration(input.env);
   if (!woovi.configured) return { status: 503, code: woovi.code };
-  if (new TextEncoder().encode(input.rawBody).length > WOOVI_WEBHOOK_MAX_BYTES) return { status: 413, code: 'WEBHOOK_TOO_LARGE' };
-  const adapter = createWooviPixPaymentAdapter(woovi, { fetchImpl: input.fetchImpl ?? fetch });
-  const keys = async (fresh: boolean) => {
-    if (fresh || !keyCache || keyCache.appId !== woovi.appId || now() - keyCache.at > KEY_TTL_MS)
-      keyCache = { appId: woovi.appId, keys: await adapter.webhookPublicKeys(), at: now() };
-    return keyCache.keys;
-  };
+  const raw = typeof input.rawBody === 'string' ? Buffer.from(input.rawBody, 'utf8') : input.rawBody;
+  if (raw.byteLength > WOOVI_WEBHOOK_MAX_BYTES) return { status: 413, code: 'WEBHOOK_TOO_LARGE' };
   if (typeof input.signature !== 'string' || !SIGNATURE_SHAPE.test(input.signature)) return { status: 401, code: 'WEBHOOK_SIGNATURE_INVALID' };
-  let verified: boolean;
-  try {
-    verified = verifyWooviWebhook(input.rawBody, input.signature, await keys(false));
-    // Key rotation: one refresh of Woovi's published keys before refusing, rate-limited (see KEY_REFRESH_MIN_MS).
-    if (!verified && now() - lastForcedRefresh >= KEY_REFRESH_MIN_MS) {
-      lastForcedRefresh = now();
-      verified = verifyWooviWebhook(input.rawBody, input.signature, await keys(true));
+  const cache = keyCaches.get(woovi.apiBase) ?? { keys: [], loadedAt: -Infinity, attemptedAt: -Infinity };
+  keyCaches.set(woovi.apiBase, cache);
+  const verify = () => now() - cache.loadedAt < KEY_MAX_AGE_MS && verifyWooviWebhook(raw, input.signature, cache.keys);
+  const cached = verify();
+  if (!cached || now() - cache.loadedAt >= KEY_TTL_MS) {
+    // Cold loads, expiry and rotation share one attempt and one cooldown. Only a successful refresh replaces the keys.
+    if (!cache.pending && now() - cache.attemptedAt >= KEY_REFRESH_MIN_MS) {
+      cache.attemptedAt = now();
+      const adapter = createWooviPixPaymentAdapter(woovi, { fetchImpl: input.fetchImpl ?? fetch });
+      cache.pending = adapter.webhookPublicKeys().then(keys => {
+        cache.keys = keys;
+        cache.loadedAt = now();
+        return true;
+      }, () => false).finally(() => { delete cache.pending; });
     }
-  } catch { return { status: 503, code: 'WEBHOOK_KEYS_UNAVAILABLE' }; }
-  if (!verified) return { status: 401, code: 'WEBHOOK_SIGNATURE_INVALID' };
+    const refreshed = await cache.pending;
+    if (!verify()) {
+      if (refreshed === true) return { status: 401, code: 'WEBHOOK_SIGNATURE_INVALID' };
+      return cache.keys.length ? { status: 503, code: 'WEBHOOK_KEYS_REFRESH_DEFERRED' } : { status: 503, code: 'WEBHOOK_KEYS_UNAVAILABLE' };
+    }
+  }
   let body: unknown;
-  try { body = JSON.parse(input.rawBody); } catch { return { status: 400, code: 'WEBHOOK_BODY_INVALID' }; }
+  try { body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)); } catch { return { status: 400, code: 'WEBHOOK_BODY_INVALID' }; }
   const correlationId = wooviWebhookCorrelationId(body);
   // Verified but not a FloFi payout event (for example Woovi's registration test): acknowledged, nothing else happens.
   if (!correlationId) return { status: 200, code: 'WEBHOOK_IGNORED' };

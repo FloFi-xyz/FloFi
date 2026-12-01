@@ -12,6 +12,8 @@ import { ExistingAccountFound, type MaskedMethod } from '../accounts/account-ser
 import type { IdentityKind } from '../accounts/account-model';
 import type { RetirementBlocker } from '../accounts/account-store';
 import { platformStateHost } from '../server/platform-state-host';
+import { headers } from 'next/headers';
+import { publicRequestAllowed, SIGN_IN_LIMIT } from '../server/public-request-limit';
 import { safeReturnPath, type AccountSessionToken } from '../accounts/account-session';
 import { parseAccountWalletId, type AccountView, type AccountWallet } from '../accounts/account-model';
 import type { PrivyBrowserConfig } from '../accounts/privy-server';
@@ -107,6 +109,13 @@ export async function privySignIn(accessToken: string, returnTo = '/app', option
   if (!options || typeof options !== 'object' || (mode !== undefined && mode !== 'reauth' && mode !== 'move'))
     return { ok: false, code: 'ACCOUNT_REQUEST_FAILED' };
   const logMode = mode ?? 'sign-in';
+  // BUILD-FLOFI-SECURITY-HARDENING-001: a distributed per-client and global limit on FloFi sign-ins (each may create an account) before the token
+  // is verified; set far above any person's sign-ins, it bounds scripted mass account creation (which would multiply per-account allowances).
+  if (!await publicRequestAllowed({ headers: await headers() }, SIGN_IN_LIMIT, process.env,
+    { host: async () => process.env.DATABASE_URL ? platformStateHost(process.env) : null })) {
+    logAccount({ event: 'account.sign_in', mode: logMode, result: 'ACCOUNT_SIGN_IN_RATE_LIMITED' });
+    return { ok: false, code: 'ACCOUNT_SIGN_IN_RATE_LIMITED' };
+  }
   try {
     const h = await host(), previous = await currentAccountSession(h);
     // A move sign-in needs this browser's own move intent (checked before anything is consumed).
@@ -159,19 +168,16 @@ export async function privySignIn(accessToken: string, returnTo = '/app', option
  * in recently (linking needs it), whether it may be retired as an empty duplicate (and what blocks it), and the move this browser started.
  */
 export type SignInMethodsState = { readonly signedIn: boolean; readonly methods: readonly MaskedMethod[]; readonly fresh: boolean; readonly privy: boolean;
-  readonly retirement: readonly RetirementBlocker[]; readonly move: { readonly methods: readonly MaskedMethod[]; readonly mine: boolean } | null;
-  readonly emailLink: boolean };
+  readonly retirement: readonly RetirementBlocker[]; readonly move: { readonly methods: readonly MaskedMethod[]; readonly mine: boolean } | null };
 export async function signInMethodsState(): Promise<SignInMethodsState> {
   const move = await currentMoveIntent().catch(() => null);
   let h: AccountHost | null;
   try { h = await accountHost(); } catch { h = null; }
   const session = await currentAccountSession(h);
   const moving = move ? { methods: move.methods as readonly MaskedMethod[], mine: session?.accountId === move.retiring } : null;
-  // Privy's bot protection runs a captcha FloFi's link page cannot show: linking an email is then not offered (stated on the page).
-  const emailLink = !process.env.FLOFI_PRIVY_BOT_PROTECTION;
-  if (!h || !session) return { signedIn: false, methods: [], fresh: false, privy: false, retirement: [], move: moving, emailLink };
+  if (!h || !session) return { signedIn: false, methods: [], fresh: false, privy: false, retirement: [], move: moving };
   const view = await h.service.signInMethods(session);
-  return { signedIn: true, ...view, move: moving, emailLink };
+  return { signedIn: true, ...view, move: moving };
 }
 /** Step-up before linking a sign-in method in Privy (see `AccountService.linkReadiness`). */
 export async function linkReadiness(accessToken: string): Promise<Result<null>> {

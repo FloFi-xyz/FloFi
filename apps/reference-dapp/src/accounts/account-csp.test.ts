@@ -103,6 +103,10 @@ describe('product page Content Security Policy (BUILD-FLOFI-PRIVY-UX-001: every 
       expect(policy.get('script-src'), path).toMatch(/^'self' 'nonce-[A-Za-z0-9+/]{22}=='$/);
       expect(policy.get('frame-ancestors'), path).toBe("'none'");
     }
+    // The OAuth consent form sends its own CSP. Machine routes retain the generic proxy headers.
+    const policyFor = (path: string) => proxy(new NextRequest(`https://flofi.xyz${path}`, { headers: { host: 'flofi.xyz' } })).headers.get('content-security-policy');
+    expect(policyFor('/oauth/authorize')).toBeNull();
+    for (const path of ['/oauth/token', '/oauth/register', '/oauth/revoke']) expect(policyFor(path), path).toContain("form-action 'self'");
     // Pages that can navigate client-side into the workspace keep the validators' eval.
     for (const path of ['/', '/docs', '/app', '/developers/console'])
       expect(proxy(new NextRequest(`https://flofi.xyz${path}`, { headers: { host: 'flofi.xyz' } })).headers.get('content-security-policy'), path).toContain("'unsafe-eval'");

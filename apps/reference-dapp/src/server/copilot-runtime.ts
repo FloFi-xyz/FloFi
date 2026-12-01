@@ -24,11 +24,14 @@ import { copilotConfig, copilotTuning } from './copilot-service.ts';
 import { anyProviderKey, providerApiKey } from './copilot-providers.ts';
 import { effectiveSettings, environmentSettings, validateSettingsDocument, type CopilotProvider, type CopilotRuntimeSettings, type CopilotScope } from './copilot-settings.ts';
 import { readActiveSettings, type SettingsVersion } from './runtime-settings-store.ts';
+import type { CopilotAdmissionOverrides } from './copilot-admission.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export type CopilotSettingsSource = 'ENVIRONMENT' | 'RUNTIME';
 export type ResolvedCopilot = { readonly ok: true; readonly provider: CopilotProvider; readonly apiKey: string; readonly settings: CopilotRuntimeSettings;
-  readonly source: CopilotSettingsSource; readonly version: number | null }
+  readonly source: CopilotSettingsSource; readonly version: number | null;
+  /** BUILD-FLOFI-SECURITY-HARDENING-001: the operator's admission overrides from the same active document (absent: environment defaults). */
+  readonly admission?: CopilotAdmissionOverrides }
   | { readonly ok: false; readonly code: 'COPILOT_NOT_CONFIGURED' | 'COPILOT_PROVIDER_NOT_CONFIGURED' | 'COPILOT_CONFIG_UNAVAILABLE' | 'COPILOT_CONFIG_INVALID' };
 /** Reads the active settings version (null when none was ever written). */
 export type CopilotSettingsReader = () => Promise<SettingsVersion | null>;
@@ -74,11 +77,12 @@ export async function resolveCopilotLive(env: Env, scope: CopilotScope, reader: 
     const bootstrap = environmentCopilot(env);
     return bootstrap.ok ? { ...bootstrap, version: active?.version ?? null } : bootstrap;
   }
-  let settings: CopilotRuntimeSettings;
-  try { settings = effectiveSettings(validateSettingsDocument(active.document), scope); } catch { return { ok: false, code: 'COPILOT_CONFIG_INVALID' }; }
+  let settings: CopilotRuntimeSettings, admission: CopilotAdmissionOverrides | undefined;
+  try { const document = validateSettingsDocument(active.document); settings = effectiveSettings(document, scope); admission = document.admission; }
+  catch { return { ok: false, code: 'COPILOT_CONFIG_INVALID' }; }
   const apiKey = providerApiKey(env, settings.provider);
   if (!apiKey) return { ok: false, code: 'COPILOT_PROVIDER_NOT_CONFIGURED' };
-  return { ok: true, provider: settings.provider, apiKey, source: 'RUNTIME', version: active.version, settings };
+  return { ok: true, provider: settings.provider, apiKey, source: 'RUNTIME', version: active.version, settings, ...admission ? { admission } : {} };
 }
 
 /** The browser-facing code: users keep seeing the existing messages; the precise reason goes to the server log. */

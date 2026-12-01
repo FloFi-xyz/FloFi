@@ -14,7 +14,8 @@
  * VERCEL_AUTOMATION_BYPASS_SECRET in your own shell; it is sent as a header and never printed. Without it a protected
  * deployment is reported as PROTECTED_BY_VERCEL_AUTHENTICATION. *
  * BUILD-FLOFI-SECURITY-HARDENING-001: the readiness detail and its network probe need the operator's readiness token. Export it as
- * FLOFI_READINESS_TOKEN in your own shell (sent as a bearer header, never printed); without it only the public contract (ok + commit) is checked.
+ * FLOFI_READINESS_TOKEN in your own shell (sent as a bearer header, never printed) — only to an origin listed in FLOFI_READINESS_TOKEN_ORIGINS
+ * (comma-separated; default https://flofi.xyz), so a Preview running branch code never receives it; otherwise only the public contract is checked.
  */
 import { createNativeTransferNode } from '../packages/workflow-contracts/dist/index.js';
 
@@ -36,7 +37,9 @@ async function get(path, extra = {}) {
   const response = await globalThis.fetch(url(path), { redirect: 'manual', headers: { ...base, ...extra }, signal: globalThis.AbortSignal.timeout(60_000) });
   return { response, text: await response.text() };
 }
-const readinessToken = process.env.FLOFI_READINESS_TOKEN;
+// The token goes only to origins the operator names (default: production): a Preview built from branch code never receives it.
+const tokenOrigins = (process.env.FLOFI_READINESS_TOKEN_ORIGINS ?? 'https://flofi.xyz').split(',').map(value => value.trim()).filter(Boolean);
+const readinessToken = tokenOrigins.includes(origin.origin) ? process.env.FLOFI_READINESS_TOKEN : undefined;
 
 // 1. The page.
 const page = await get('/');

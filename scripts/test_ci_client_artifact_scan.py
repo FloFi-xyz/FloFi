@@ -94,14 +94,17 @@ class ClientArtifactScan(unittest.TestCase):
                 self.assertNotIn(value[-16:], result.stdout + result.stderr)
 
     def test_a_server_secret_value_is_found_however_it_was_serialized(self):
-        sentinel = "flofi-sentinel-" + secrets.token_hex(16) + "/+=&\"x"
-        env = {"FLOFI_SESSION_SECRET": sentinel}
+        sentinel = "flofi-sentinel-" + secrets.token_hex(16) + "/+=&\"x<"
+        env = {"FLOFI_SESSION_SECRET": sentinel, "FLOFI_CLIENT_SCAN_SENTINELS": "FLOFI_SESSION_SECRET"}
         encoded = {
             ".next/static/chunks/bundled.js": f'const k="{sentinel}";',
             ".next/server/app/docs.rsc": "1:" + json.dumps({"props": {"config": sentinel}}),
             ".next/server/app/docs.html": "<script>self.__next_f.push([1," + json.dumps(json.dumps({"k": sentinel})) + "])</script>",
             ".next/static/chunks/encoded.js": 'atob("' + base64.b64encode(sentinel.encode()).decode() + '")',
             "public/config.txt": "url=https://x.example/?s=" + __import__("urllib.parse").parse.quote(sentinel, safe=""),
+            ".next/server/pages/legacy.html": "<p>" + __import__("html").escape(sentinel, quote=True) + "</p>",
+            # Inside a larger encoded blob, at an alignment where the value does not start a base64 group.
+            ".next/static/chunks/blob.js": 'atob("' + base64.b64encode(b'{"cfg":"' + sentinel.encode() + b'","x":1}').decode() + '")',
         }
         for relative, content in encoded.items():
             with self.subTest(where=relative):
@@ -118,10 +121,15 @@ class ClientArtifactScan(unittest.TestCase):
         sentinel = "flofi-sentinel-" + secrets.token_hex(16)
         self.write(".next/server/app/page.js", f'const key="{sentinel}";' + FAMILY_SAMPLES["OpenAI API key"])
         self.write(".next/static/chunks/public.js", f'const appId="{sentinel}";')
-        result = self.run_scan(env={"API_AUTH_TOKEN": "x" * 40, "NEXT_PUBLIC_PRIVY_APP_ID": sentinel, "OPENAI_API_KEY": "short"})
-        self.assertEqual(result.returncode, 0, result.stderr)
-        # A low-entropy value is never a sentinel, a NEXT_PUBLIC_ value is public by definition.
-        self.assertIn("0 server-secret values checked", result.stdout)
+        env = {"API_AUTH_TOKEN": "x" * 40, "NEXT_PUBLIC_PRIVY_APP_ID": sentinel, "OPENAI_API_KEY": "short", "TEST_DATABASE_URL": sentinel}
+        # By default only named sentinels are checked: CI's environment (loopback test URLs, CI tokens) is never treated as secret.
+        self.assertIn("0 server-secret values checked", self.run_scan(env=env).stdout)
+        # An operator's --from-env run: a low-entropy value is never a sentinel, a NEXT_PUBLIC_ value is public by definition.
+        result = self.run_scan("--from-env", env=env)
+        self.assertEqual(result.returncode, 1, result.stdout)  # TEST_DATABASE_URL is secret-like by name and its value is in public.js
+        self.assertIn("value of server secret TEST_DATABASE_URL", result.stderr)
+        self.assertNotIn("NEXT_PUBLIC_PRIVY_APP_ID", result.stderr)
+        self.assertNotIn("API_AUTH_TOKEN", result.stderr + result.stdout)
 
     def test_source_maps_are_refused(self):
         self.write(".next/static/chunks/main.js.map", '{"version":3}')
@@ -129,6 +137,21 @@ class ClientArtifactScan(unittest.TestCase):
         (self.app / ".next/static/chunks/main.js.map").unlink()
         self.write(".next/static/chunks/other.js", "x();\n//# sourceMappingURL=other.js.map")
         self.assertIn("sourceMappingURL reference in a delivered script", self.run_scan().stderr)
+        self.write(".next/static/chunks/other.js", "x();//# sourceMappingURL=data:application/json;base64,e30=")
+        self.assertIn("sourceMappingURL reference in a delivered script", self.run_scan().stderr)
+        (self.app / ".next/static/chunks/other.js").unlink()
+        self.write(".next/static/chunks/main.css", "body{}/*# sourceMappingURL=main.css.map */")
+        self.assertIn("sourceMappingURL reference in a delivered script", self.run_scan().stderr)
+
+    def test_sentinels_in_delivered_filenames_and_binary_files(self):
+        value = "flofi-sentinel-" + secrets.token_hex(16)
+        self.write(f"public/{value}.map", "")
+        self.write("public/test.png", "\0" + value)
+        result = self.run_scan("--sentinel", "ANY_NAME", env={"ANY_NAME": value})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("[redacted artifact path]", result.stderr)
+        self.assertIn("public/test.png: value of server secret ANY_NAME", result.stderr)
+        self.assertNotIn(value, result.stderr + result.stdout)
 
     def test_explicit_sentinels_must_be_present_and_strong_and_a_build_must_exist(self):
         self.assertIn("CLIENT_SCAN_SENTINEL_MISSING: FLOFI_LEAK_SENTINEL", self.run_scan("--sentinel", "FLOFI_LEAK_SENTINEL").stderr)
@@ -142,12 +165,46 @@ class ClientArtifactScan(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("CLIENT_SCAN_NO_BUILD", result.stdout + result.stderr)
 
-    def test_gate_runs_after_every_production_build(self):
+    def test_review_boundary_cases_are_detected_and_public_lookalikes_are_not(self):
+        telegram = "123456789" + ":AA" + "b" * 32 + "-"
+        google = "AI" + "za" + "c" * 34 + "-"
+        cases = {"Telegram bot token": [f'x="{telegram}";', f'u="https://api.telegram.org/bot{telegram}/sendMessage"'],
+                 "Google API key": [f'k="{google}";']}
+        for family, texts in cases.items():
+            for text in texts:
+                with self.subTest(family=family, text=text[:12]):
+                    self.write(".next/static/chunks/leak.js", text)
+                    self.assertIn(f"possible {family}", self.run_scan().stderr)
+        (self.app / ".next/static/chunks/leak.js").unlink()
+        self.write(".next/static/chunks/docs.js", 'const hint="postgres' + '://flofi:password@127.0.0.1:5432/flofi";const d="postgres' + '://u:secretpw@db.example.com/x";'
+                   + 'const s="//# sourceMappingURL=app.js.map";')
+        self.assertEqual(self.run_scan().returncode, 0)
+
+    def test_every_served_text_file_is_read_and_links_are_reported(self):
+        self.write("public/backup/server.pem", FAMILY_SAMPLES["private key block"])
+        self.assertIn("public/backup/server.pem:", self.run_scan().stderr)
+        (self.app / "public/backup/server.pem").unlink()
+        self.write("public/logo.png", FAMILY_SAMPLES["OpenAI API key"])  # binary media is not text
+        self.assertEqual(self.run_scan().returncode, 0)
+        (self.app / "public/linked").symlink_to(self.app / ".next")
+        self.assertIn("symbolic link in served output", self.run_scan().stderr)
+
+    def test_gate_runs_after_every_production_build_with_ci_sentinels(self):
         for path in (".circleci/config.yml", ".github/workflows/contracts.yml", "scripts/gcp-ci-full.sh"):
             with self.subTest(path=path):
                 lines = [line.strip() for line in (ROOT / path).read_text().splitlines()]
                 self.assertEqual(lines.count(COMMAND), 1)
                 self.assertEqual(lines[lines.index(COMMAND) - 1], "python3 scripts/function_traces.py apps/reference-dapp")
+                self.assertEqual(lines[lines.index("pnpm build") - 1], "source scripts/ci-build-sentinels.sh")
+
+    def test_ci_sentinels_are_random_named_and_never_overwrite(self):
+        script = 'source scripts/ci-build-sentinels.sh; printf "%s\\n" "$FLOFI_CLIENT_SCAN_SENTINELS" "${#OPENAI_API_KEY}" "$API_AUTH_TOKEN"'
+        first = subprocess.run(["bash", "-c", script], cwd=ROOT, capture_output=True, text=True, env={"PATH": os.environ.get("PATH", ""), "API_AUTH_TOKEN": "keep-me"}).stdout.split("\n")
+        self.assertIn("OPENAI_API_KEY", first[0].split(","))
+        self.assertGreater(int(first[1]), 40)
+        self.assertEqual(first[2], "keep-me")
+        build = json.loads((ROOT / "turbo.json").read_text())["tasks"]["@defi-workflow-engine/reference-dapp#build"]
+        self.assertEqual(set(first[0].split(",")), set(build["env"]))
 
 
 if __name__ == "__main__":

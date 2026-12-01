@@ -147,11 +147,12 @@ export function createWooviPixPaymentAdapter(configuration: Extract<WooviConfigu
   options: { readonly fetchImpl: typeof fetch; readonly now?: () => number }): PaymentAdapter & {
     webhookPublicKeys(): Promise<readonly string[]>; correlationId(authorization: ReviewedPaymentAuthorization): string } {
   const clock = options.now ?? (() => Math.floor(Date.now() / 1000));
-  async function call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Response> {
+  async function call(method: 'GET' | 'POST', path: string, body?: unknown, authenticated = true): Promise<Response> {
     let response: globalThis.Response;
     try {
       response = await options.fetchImpl(`${configuration.apiBase}${path}`, { method, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(15_000),
-        headers: { authorization: configuration.appId, accept: 'application/json', ...body === undefined ? {} : { 'content-type': 'application/json' } },
+        headers: { ...authenticated ? { authorization: configuration.appId } : {}, accept: 'application/json',
+          ...body === undefined ? {} : { 'content-type': 'application/json' } },
         ...body === undefined ? {} : { body: JSON.stringify(body) } });
     } catch { return fail('WOOVI_UNREACHABLE'); }
     const raw = await response.text().catch(() => fail('WOOVI_UNREACHABLE'));
@@ -270,7 +271,7 @@ export function createWooviPixPaymentAdapter(configuration: Extract<WooviConfigu
       try { return wooviProgress(await readPayout(providerOrderId), context); } catch { return wooviProgress(null, { ...context, unreachable: true }); }
     },
     async webhookPublicKeys() {
-      const response = await call('GET', '/api/v1/webhook/public-keys');
+      const response = await call('GET', '/api/v1/webhook/public-keys', undefined, false);
       if (response.status !== 200) refused(response, 'WEBHOOK_KEYS');
       const keys = object(response.body).public_keys;
       if (!Array.isArray(keys) || !keys.length || keys.length > 8) fail('WOOVI_RESPONSE_INVALID');

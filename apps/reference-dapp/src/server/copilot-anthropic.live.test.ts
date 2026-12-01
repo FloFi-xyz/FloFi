@@ -19,7 +19,7 @@ describe.skipIf(!key)('Anthropic live probe (real Messages API, harmless fixed r
       const records: CopilotTelemetry[] = [];
       let structure: string | null = null;
       const live = createAnthropicTransport(key);
-      const result = await interpretCopilotV2(PROBE_TRANSCRIPT, { mode: 'live', settings: { model, temperature: null, maxOutputTokens: 4096, reasoningEffort },
+      const result = await interpretCopilotV2(PROBE_TRANSCRIPT, { mode: 'live', admission: async () => ({ ok: true, release: async () => undefined }), settings: { model, temperature: null, maxOutputTokens: 4096, reasoningEffort },
         transport: async input => { structure = anthropicRequestPlan(JSON.parse(input.body) as Record<string, unknown>).structure.output; return live(input); },
         telemetry: record => records.push(record) });
       console.info('[anthropic-live-probe]', JSON.stringify({ model, reasoningEffort, structure, outcome: records[0]?.outcome, intentKind: records[0]?.intentKind,

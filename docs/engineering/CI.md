@@ -7,7 +7,7 @@ submits a source snapshot). This page describes the topology introduced by
 ## Topology
 
 ```
-t=0      governance (small) ─────────┐            certification-build (large: install, pnpm build, function traces, pack)
+t=0      governance (small) ─────────┐            certification-build (large: install, pnpm build, function traces, client artifact scan, pack)
                                      │                         │  workspace: build.tar + manifest (this revision only)
 after governance:                    ├─ certification-supply-chain (small): dependency security, production audit, SBOM
                                      ├─ certification-checks (large + PostgreSQL): typecheck, lint, schema drift,
@@ -22,7 +22,7 @@ fan-in:  certification (small): `python3 scripts/ci-observe.py verify` (the ledg
 | Job | Runner | Work |
 | --- | --- | --- |
 | `governance` | small | governance unit tests, CI tests, `governance_lite.py`, whitespace over every commit the branch adds and the advisory engineering knowledge report |
-| `certification-build` | large, no database | the one production build of the revision, its function-trace gate (which also re-proves that contained advisories do not ship); `scripts/ci_build_artifact.py pack` |
+| `certification-build` | large, no database | the one production build of the revision (with synthetic server-secret sentinels, `scripts/ci-build-sentinels.sh`), its function-trace gate (which also re-proves that contained advisories do not ship), the client artifact credential gate (`scripts/client_artifact_scan.py`: credential formats, source maps and the sentinels in every client-delivered file; it never prints a value); `scripts/ci_build_artifact.py pack` |
 | `certification-supply-chain` | small | dependency security policy (whole graph; DEC-0058 containment), `pnpm audit --prod --audit-level low`, SBOM: a new upstream advisory blocks certification without hiding any other job's results |
 | `certification-checks` | large + PostgreSQL | typecheck, lint, schema drift, PostgreSQL suites, fork suite |
 | `certification-unit` | large, no database | `turbo run build` of the packages, then the unit and contract suites with their result guard |

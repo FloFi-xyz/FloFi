@@ -6,6 +6,7 @@ import { CARD_ENTRY_PATH, CARD_ORIGIN_PREREQUISITE, cardOrigin } from '../server
 import { headers } from 'next/headers';
 import { CARD_SAVE_LIMIT, publicRequestAllowed } from '../server/public-request-limit';
 import { platformStateHost } from '../server/platform-state-host';
+import { copilotSubject } from '../server/copilot-subject';
 
 /**
  * Credentials → Add card. The browser mounts the provider's own secure fields and sends FloFi only the provider's one-time card
@@ -45,11 +46,13 @@ export async function addProviderCard(input: { readonly token: string; readonly 
   try {
     const provider = cardProvider();
     if (!provider) return { ok: false, code: 'CARD_TOKENIZATION_PROVIDER_REQUIRED' };
-    if (!await publicRequestAllowed({ headers: await headers() }, CARD_SAVE_LIMIT, process.env,
-      { host: async () => process.env.DATABASE_URL ? platformStateHost(process.env) : null })) return { ok: false, code: 'CARD_RATE_LIMITED' };
     const keys = input && typeof input === 'object' ? Object.keys(input).sort().join(',') : '';
     if (keys !== 'email,token') return { ok: false, code: 'CARD_INPUT_INVALID' };
-    return { ok: true, value: await provider.finalizeTokenizedCard({ token: input.token, email: input.email }) };
+    const validated = provider.validateCardSetup(input);
+    if (!await publicRequestAllowed({ headers: await headers() }, CARD_SAVE_LIMIT, process.env,
+      { host: async () => process.env.DATABASE_URL ? platformStateHost(process.env) : null,
+        subject: async () => (await copilotSubject(process.env))?.subject ?? null })) return { ok: false, code: 'CARD_RATE_LIMITED' };
+    return { ok: true, value: await provider.finalizeTokenizedCard(validated) };
   } catch (cause) { return failure(cause); }
 
   });

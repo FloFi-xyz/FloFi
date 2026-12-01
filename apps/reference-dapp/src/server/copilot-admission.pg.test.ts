@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createDatabase, type Database } from '@defi-workflow-engine/cloud-runtime';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
-import { admissionSubject, COPILOT_ADMISSION_DEFAULTS, copilotAdmissionGate, copilotAdmissionLimits, createCopilotAdmission, LEASE_SECONDS,
+import { admissionSubject, COPILOT_ADMISSION_DEFAULTS, copilotAdmissionGate, copilotAdmissionLimits, createCopilotAdmission, LEASE_SECONDS, RESERVED_TOKENS,
   type CopilotAdmissionDecision, type CopilotAdmissionLimits } from './copilot-admission.ts';
 
 let t: TestDatabase;
@@ -22,7 +22,7 @@ const gate = (limits: Partial<CopilotAdmissionLimits>, db: Database = t.db) =>
   createCopilotAdmission({ db, tenantId, limits: { ...WIDE, ...limits }, cleanupEvery: Infinity, log: () => undefined });
 const admittedOf = (decisions: readonly CopilotAdmissionDecision[]) => decisions.filter((d): d is Extract<CopilotAdmissionDecision, { ok: true }> => d.ok);
 const codes = (decisions: readonly CopilotAdmissionDecision[]) => decisions.filter(d => !d.ok).map(d => (d as { code: string }).code);
-const counted = async (bucket: string) => Number((await t.db.query<{ n: string }>(`SELECT coalesce(sum(count), 0)::text AS n FROM mcp_rate_limits
+const counted = async (bucket: string) => Number((await t.db.query<{ n: string }>(`SELECT coalesce(sum(count - CASE WHEN bucket LIKE '%.t' THEN 1 ELSE 0 END), 0)::text AS n FROM mcp_rate_limits
   WHERE tenant_id = $1 AND bucket = $2`, [tenantId, bucket])).rows[0]!.n);
 const subjectBucket = (subject: string, kind: 'm' | 'd' | 'a' | 't') => `copilot.s.${admissionSubject(subject)}.${kind}`;
 /** Windows follow the database clock: keep each test well inside one minute and one UTC day. */
@@ -76,8 +76,9 @@ describe('BUILD-FLOFI-SECURITY-HARDENING-001 distributed Copilot admission', () 
     const c1 = await admission.admit('account:c');
     expect(c1.ok).toBe(true);
     for (const d of [a2!, b1, c1] as Extract<CopilotAdmissionDecision, { ok: true }>[]) await d.release({ providerCalls: 0, tokens: 0 });
-    expect(await counted('copilot.g.a')).toBe(0); // every lease row was deleted with its last holder (count >= 1 constraint)
-    expect(await counted(subjectBucket('account:a', 'a'))).toBe(0);
+    // Monotonic counters: every start has its release (nothing decremented or deleted, so concurrent releases cannot race).
+    expect(await counted('copilot.g.a') - await counted('copilot.g.r')).toBe(0);
+    expect(await counted(subjectBucket('account:a', 'a'))).toBe(await counted(`copilot.s.${admissionSubject('account:a')}.r`));
   });
 
   it('a crashed holder\'s lease stops counting after two lease windows', async () => {
@@ -88,7 +89,7 @@ describe('BUILD-FLOFI-SECURITY-HARDENING-001 distributed Copilot admission', () 
   });
 
   it('enforces subject and global daily token ceilings from released usage, and the global request ceiling', async () => {
-    const admission = gate({ subjectTokensPerDay: 1_000, globalTokensPerDay: 5_000, globalPerDay: 6 });
+    const admission = gate({ subjectTokensPerDay: RESERVED_TOKENS + 1_000, globalTokensPerDay: RESERVED_TOKENS + 5_000, globalPerDay: 6 });
     const first = await admission.admit('account:tokens');
     if (!first.ok) throw new Error('expected an admission');
     await first.release({ providerCalls: 2, tokens: 1_200 });
@@ -103,6 +104,49 @@ describe('BUILD-FLOFI-SECURITY-HARDENING-001 distributed Copilot admission', () 
     await t.db.query("DELETE FROM mcp_rate_limits WHERE bucket LIKE 'copilot.%'");
     for (let i = 0; i < 4; i += 1) expect(await requests.admit(`account:r${i}`)).toMatchObject({ ok: true });
     expect(await requests.admit('account:r4')).toMatchObject({ ok: false, code: 'COPILOT_CAPACITY_EXHAUSTED' });
+  });
+
+  it('reserves tokens at admission so a killed request still counts, and settles them at release', async () => {
+    const admission = gate({});
+    const killed = await admission.admit('account:killed');
+    expect(killed.ok).toBe(true);
+    // Never released (the instance died): the reservation stays on both daily token counters.
+    expect(await counted(subjectBucket('account:killed', 't'))).toBe(RESERVED_TOKENS);
+    const small = await admission.admit('account:small');
+    if (!small.ok) throw new Error('expected an admission');
+    await small.release({ providerCalls: 1, tokens: 300 });
+    expect(await counted(subjectBucket('account:small', 't'))).toBe(300);
+    const large = await admission.admit('account:large');
+    if (!large.ok) throw new Error('expected an admission');
+    await large.release({ providerCalls: 4, tokens: RESERVED_TOKENS + 5_000 });
+    expect(await counted(subjectBucket('account:large', 't'))).toBe(RESERVED_TOKENS + 5_000);
+    expect(await counted('copilot.g.t')).toBe(RESERVED_TOKENS + 300 + RESERVED_TOKENS + 5_000);
+    const refused = await admission.admit('account:none');
+    if (!refused.ok) throw new Error('expected an admission');
+    await refused.release({ providerCalls: 0, tokens: 0 }); // no contact with the provider
+    expect(await counted(subjectBucket('account:none', 't'))).toBe(0);
+  });
+
+  it('settles only once when the first commit acknowledgement is lost', async () => {
+    let writes = 0;
+    const connection: Database = {
+      ...t.db,
+      query: async <R extends Record<string, unknown>>(sql: string, params?: readonly unknown[], timeoutMs?: number) => {
+        const result = await t.db.query<R>(sql, params, timeoutMs);
+        if (sql.startsWith('WITH reservation AS') && ++writes === 1) {
+          throw Object.assign(new Error('connection lost after commit'), { code: 'ECONNRESET' });
+        }
+        return result;
+      },
+    };
+    const admission = gate({ globalConcurrent: 1 }, connection);
+    const decision = await admission.admit('account:ack');
+    if (!decision.ok) throw new Error('expected an admission');
+    await decision.release({ providerCalls: 1, tokens: 960 });
+    expect(writes).toBe(2);
+    expect(await counted('copilot.g.t')).toBe(960);
+    expect(await counted('copilot.g.r')).toBe(1);
+    expect(await admission.admit('account:next')).toMatchObject({ ok: true });
   });
 
   it('fails closed: invalid configuration, no platform state and an unreachable database refuse without throwing', async () => {
@@ -128,7 +172,9 @@ describe('BUILD-FLOFI-SECURITY-HARDENING-001 distributed Copilot admission', () 
     expect(buckets.join(' ')).not.toContain('acct_secretish');
     await t.db.query(`INSERT INTO mcp_rate_limits (tenant_id, bucket, window_start, count) VALUES ($1, 'copilot.s.old.m', now() - interval '4 days', 1),
       ($1, 'dev:keep:old', now() - interval '4 days', 1)`, [tenantId]);
-    await createCopilotAdmission({ db: t.db, tenantId, limits: WIDE, cleanupEvery: 1, random: () => 0, log: () => undefined }).admit('account:cleanup');
+    const admitted = await createCopilotAdmission({ db: t.db, tenantId, limits: WIDE, cleanupEvery: 1, random: () => 0, log: () => undefined }).admit('account:cleanup');
+    if (!admitted.ok) throw new Error('expected an admission');
+    await admitted.release({ providerCalls: 1, tokens: 10 });
     expect(await counted('copilot.s.old.m')).toBe(0);
     expect(await counted('dev:keep:old')).toBe(1);
   });

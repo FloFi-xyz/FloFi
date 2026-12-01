@@ -22,7 +22,7 @@ import { defaultSolanaRpcsPlugin, toSolanaWalletConnectors, useCreateWallet as u
   useImportWallet as useImportSolanaWallet, useSignMessage as useSignSolanaMessage, useSignTransaction as useSignSolanaTransaction,
   useWallets as useSolanaWallets } from '@privy-io/react-auth/solana';
 import type { PrivyBrowserConfig } from './privy-server';
-import { signerPolicy } from './signer-pages';
+import { isPrivyCaptchaPage, signerPolicy } from './signer-pages';
 import { PRIVY_WALLET_LIST } from './privy-hosts';
 import { usePathname } from 'next/navigation';
 import { createLoginChannel, FloFiAccountsContext as AccountsContext, FloFiPrivyContext as Context, privyCanSign, privyErrorCode, privyExportErrorCode, Registrar, useFloFiPrivy, type FloFiPrivy,
@@ -373,14 +373,17 @@ export function signerDocument(pathname: string, loaded: string | null): { reado
 const CaptchaContext = createContext(false);
 /**
  * BUILD-FLOFI-SECURITY-HARDENING-001: Privy's invisible CAPTCHA for FloFi's own sign-in form. With bot protection on in the Privy dashboard, a custom
- * UI must mount Privy's `<Captcha />` for email codes and OAuth (Privy, "CAPTCHA on login"); without it those sign-ins fail. It renders only on
- * `/login` (the only page whose policy admits the provider's loader, account-csp.ts), only when this deployment declares the protection
- * (`FLOFI_PRIVY_BOT_PROTECTION`, which must match the dashboard), and the caller unmounts it while Privy's own wallet modal (which mounts its own;
- * only one may exist) is open. Nothing is rendered otherwise, so a deployment without the declaration behaves exactly as before.
+ * UI must mount Privy's `<Captcha />` for email codes and OAuth sign-in. Login and sign-in methods render it when the deployment declares protection
+ * (`FLOFI_PRIVY_BOT_PROTECTION`, which must match the dashboard), and never while Privy's own modal (wallet sign-in, which mounts its own CAPTCHA;
+ * only one may exist) is open (`usePrivy().isModalOpen`). Nothing is rendered otherwise, so a deployment without the declaration behaves exactly as before.
  */
 export function PrivyCaptcha() {
   const enabled = useContext(CaptchaContext), pathname = usePathname();
-  return enabled && pathname === '/login' ? <Captcha /> : null;
+  return enabled && isPrivyCaptchaPage(pathname) ? <ModalAwareCaptcha /> : null;
+}
+/** Inside the real provider only: Privy's own modal (wallet sign-in) mounts its CAPTCHA, and only one may exist at a time. */
+function ModalAwareCaptcha() {
+  return usePrivy().isModalOpen ? null : <Captcha />;
 }
 
 /**

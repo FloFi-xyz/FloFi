@@ -49,8 +49,11 @@ const config: NextConfig = {
     // chunk uses them; `payment` and passkeys keep their defaults). Hardware wallets connect through their own extensions, not page APIs.
     const permissions = 'camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), bluetooth=(), midi=(), magnetometer=(), gyroscope=(), '
       + 'accelerometer=(), display-capture=(), browsing-topics=()';
-    return [{ source: '/:path*', headers: [{ key: 'Content-Security-Policy', value: `connect-src 'self' ${privyConnect}` }, { key: 'X-Content-Type-Options', value: 'nosniff' },
-      { key: 'Permissions-Policy', value: permissions }] },
+    // BUILD-FLOFI-SECURITY-HARDENING-001: Next.js keeps the first Content-Security-Policy a response receives, so this default policy would replace
+    // the complete policies the OAuth endpoints and the native signing transit pages send themselves (no script or one hashed script, forms only to
+    // FloFi and the client's redirect origin). Those paths get only their own; every other path keeps this default.
+    return [{ source: '/:path*', headers: [{ key: 'X-Content-Type-Options', value: 'nosniff' }, { key: 'Permissions-Policy', value: permissions }] },
+      { source: '/:path((?!oauth/authorize$|api/native-signing/).*)', headers: [{ key: 'Content-Security-Policy', value: `connect-src 'self' ${privyConnect}` }] },
       { source: '/developers/console', headers: sensitive }, { source: '/approve', headers: sensitive }, { source: '/connections', headers: sensitive },
       // BUILD-FLOFI-AUTH-WALLETS-001: sign-in, wallet onboarding and Credentials (wallet import/export) are never framed by another site.
       // BUILD-FLOFI-IDENTITY-RECOVERY-UX-001: Sign-in methods (linking, duplicate-account move) too.

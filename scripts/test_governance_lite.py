@@ -19,7 +19,7 @@ def safety_files():
              "scripts/bootstrap-ci.py", "CLAUDE.md", "docs/SCOPE_GUARD.md", "package.json",
              "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", DEPENDENCY_POLICY, SBOM_SCRIPT,
              "scripts/dependency_security.py", "scripts/sbom_verify.py", "scripts/function_traces.py",
-             "scripts/client_artifact_scan.py", "LICENSES/Apache-2.0.txt", "LICENSES/AGPL-3.0-only.txt"]
+             "scripts/client_artifact_scan.py", "scripts/ci-build-sentinels.sh", "LICENSES/Apache-2.0.txt", "LICENSES/AGPL-3.0-only.txt"]
     return {path: (ROOT / path).read_text() for path in paths}
 
 
@@ -172,7 +172,7 @@ class GovernanceLite(unittest.TestCase):
                         "python3 scripts/dependency_security.py verify", "bash scripts/ci-sbom.sh",
                         "python3 scripts/function_traces.py apps/reference-dapp",
                         # BUILD-FLOFI-SECURITY-HARDENING-001: the client artifact credential gate.
-                        "python3 scripts/client_artifact_scan.py apps/reference-dapp",
+                        "python3 scripts/client_artifact_scan.py apps/reference-dapp", "source scripts/ci-build-sentinels.sh",
                         "node scripts/guarded-release-browser.mjs critical",
                         "node scripts/guarded-release-browser.mjs extended",
                         "node scripts/guarded-release-browser.mjs composition"):

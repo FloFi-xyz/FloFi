@@ -40,6 +40,7 @@ export interface CardProvider {
   readonly environment: CardProviderEnvironment;
   /** Starts secure card setup: the public configuration the browser mounts the provider's own fields with. */
   beginSecureCardSetup(): CardProviderClient;
+  validateCardSetup(input: { readonly token: string; readonly email: string }): { readonly token: string; readonly email: string };
   /** Exchanges the provider's one-time card token for a saved card at the provider (no charge, no authorization). */
   finalizeTokenizedCard(input: { readonly token: string; readonly email: string }): Promise<SafeProviderCard>;
   /** The bound cards that still exist at the provider. Only cards whose bindings are presented are ever returned. */

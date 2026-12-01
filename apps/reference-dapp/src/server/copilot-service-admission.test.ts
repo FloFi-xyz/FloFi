@@ -7,7 +7,8 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { channelInterpreter } from '../channels/core/interpreter';
-import { copilotCallTokens, interpretCopilot, interpretCopilotV2, type CopilotHttpResponse } from './copilot-service';
+import { copilotCallTokens, CopilotServiceError, createCopilotLimiter, createOpenAITransport, interpretCopilot, interpretCopilotV2, type CopilotHttpResponse } from './copilot-service';
+import { createAnthropicTransport } from './copilot-providers';
 import { UNREPORTED_CALL_TOKENS, type CopilotAdmissionDecision } from './copilot-admission';
 import { failureText } from '../domain/copilot-conversation';
 
@@ -38,15 +39,47 @@ describe('BUILD-FLOFI-SECURITY-HARDENING-001 admission inside the interpreters',
     const release = vi.fn(async () => undefined), admission = async (): Promise<CopilotAdmissionDecision> => ({ ok: true, release });
     await interpretCopilotV2(V2, { transport: async () => answer({ input_tokens: 900, output_tokens: 100 }), settings, mode: 'live', admission });
     expect(release).toHaveBeenLastCalledWith({ providerCalls: 1, tokens: 1_000 });
-    await interpretCopilotV2(V2, { transport: async () => { throw new Error('timeout'); }, settings, mode: 'live', admission });
+    // Timeouts and failures without usage leave the provider charge unknown.
+    await interpretCopilotV2(V2, { transport: async () => { throw new CopilotServiceError('COPILOT_TIMEOUT'); }, settings, mode: 'live', admission });
+    expect(release).toHaveBeenLastCalledWith({ providerCalls: 1, tokens: UNREPORTED_CALL_TOKENS });
+    await interpretCopilotV2(V2, { transport: async () => { throw new CopilotServiceError('COPILOT_UPSTREAM_UNAVAILABLE'); }, settings, mode: 'live', admission });
     expect(release).toHaveBeenLastCalledWith({ providerCalls: 1, tokens: UNREPORTED_CALL_TOKENS });
     await interpretCopilotV2(V2, { transport: async () => ({ status: 429, body: '{}', retryAfter: '3' }), settings, mode: 'live', admission });
-    expect(release).toHaveBeenLastCalledWith({ providerCalls: 1, tokens: 0 });
+    expect(release).toHaveBeenLastCalledWith({ providerCalls: 1, tokens: UNREPORTED_CALL_TOKENS });
     await interpretCopilot(V1, { transport: async () => answer({ input_tokens: 10, output_tokens: 5 }), model: 'test-model', temperature: 0, admission });
     expect(release).toHaveBeenLastCalledWith({ providerCalls: 1, tokens: 15 });
-    expect(release).toHaveBeenCalledTimes(4);
+    expect(release).toHaveBeenCalledTimes(5);
     expect(copilotCallTokens(answer(null))).toBe(UNREPORTED_CALL_TOKENS);
-    expect(copilotCallTokens({ status: 500, body: 'upstream' })).toBe(0);
+    expect(copilotCallTokens({ status: 500, body: 'upstream' })).toBe(UNREPORTED_CALL_TOKENS);
+  });
+
+  it('estimates unknown Anthropic usage and counts reported input without cache fields', async () => {
+    const release = vi.fn(async () => undefined), admission = async (): Promise<CopilotAdmissionDecision> => ({ ok: true, release });
+    const claude = { model: 'claude-sonnet-5-5', temperature: null, maxOutputTokens: 4096, reasoningEffort: 'medium' as const };
+    let sent = 0;
+    for (const status of [529, 400, 500]) {
+      const fetchImpl = (async () => { sent += 1; return new Response(JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'x' } }), { status }); }) as typeof fetch;
+      await interpretCopilotV2(V2, { transport: createAnthropicTransport('test-key', fetchImpl), settings: claude, mode: 'live', admission });
+      expect(release).toHaveBeenLastCalledWith({ providerCalls: 1, tokens: UNREPORTED_CALL_TOKENS });
+    }
+    expect(sent).toBe(3); // each request reached the (fake) provider, which refused it
+    const answered = (async () => { sent += 1; return new Response(JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-sonnet-5-5',
+      stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ version: '2', language: 'EN', kind: 'UNSUPPORTED', reason: 'Not available in this test.' }) }],
+      usage: { input_tokens: 900, output_tokens: 60 } }), { status: 200, headers: { 'content-type': 'application/json' } }); }) as typeof fetch;
+    await interpretCopilotV2(V2, { transport: createAnthropicTransport('test-key', answered), settings: claude, mode: 'live', admission });
+    expect(sent).toBe(4);
+    expect(release).toHaveBeenLastCalledWith({ providerCalls: 1, tokens: 960 }); // no cache fields: input and output still counted
+  });
+
+  it('a paid transport without an admission is refused at run time, and a refused admission returns its process window slot', async () => {
+    const fetchSpy = vi.fn(async () => { throw new Error('no network in this test'); }) as unknown as typeof fetch;
+    expect(await interpretCopilotV2(V2, { transport: createOpenAITransport('test-key', fetchSpy), settings, mode: 'live' })).toEqual({ ok: false, code: 'COPILOT_ADMISSION_UNAVAILABLE' });
+    expect(await interpretCopilot(V1, { transport: createAnthropicTransport('test-key', fetchSpy), model: 'm', temperature: 0 })).toEqual({ ok: false, code: 'COPILOT_ADMISSION_UNAVAILABLE' });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    const limiter = createCopilotLimiter({ windowMs: 60_000, maxConcurrent: 1, maxPerWindow: 1 });
+    const refused = async (): Promise<CopilotAdmissionDecision> => ({ ok: false, code: 'COPILOT_DAILY_LIMIT' });
+    for (let i = 0; i < 3; i += 1) expect(await interpretCopilotV2(V2, { transport: async () => answer(null), settings, mode: 'live', limiter, admission: refused }))
+      .toEqual({ ok: false, code: 'COPILOT_DAILY_LIMIT' }); // never COPILOT_BUSY: refused requests did not use the instance's window
   });
 
   it('a live channel turn needs a subject and an admission from its entry point', async () => {
@@ -70,7 +103,7 @@ describe('BUILD-FLOFI-SECURITY-HARDENING-001 admission inside the interpreters',
     for (const code of ['COPILOT_SIGN_IN_REQUIRED', 'COPILOT_RATE_LIMITED', 'COPILOT_DAILY_LIMIT', 'COPILOT_CAPACITY_EXHAUSTED', 'COPILOT_ADMISSION_UNAVAILABLE'] as const) {
       for (const language of ['EN', 'PT'] as const) expect(failureText(code, language)).not.toBe(failureText('COPILOT_SOMETHING_UNKNOWN', language));
     }
-    expect(failureText('COPILOT_SIGN_IN_REQUIRED', 'PT')).toContain('Entre na sua conta FloFi');
+    expect(failureText('COPILOT_SIGN_IN_REQUIRED', 'PT')).toContain('carteira verificada');
     expect(failureText('COPILOT_RATE_LIMITED', 'EN', 9)).toContain('Try again in about 9 s.');
   });
 });

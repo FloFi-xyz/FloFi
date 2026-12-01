@@ -445,15 +445,18 @@ export function createNativeSigning(deps: NativeDeps) {
      */
     async confirm(input: { readonly handoffId: string; readonly sessionId: string; readonly confirmRef: string; readonly requester?: RequesterScope }):
       Promise<{ readonly kind: 'WALLET'; readonly url: string } | { readonly kind: 'REFRESHED'; readonly session: NativeSession }> {
-      // BUILD-FLOFI-SECURITY-HARDENING-001: the confirm URL is reachable without authentication, and the lock is a durable lease row. An unknown
-      // approval or session is refused before any lock, so arbitrary path values cannot add rows; the read inside the lock stays authoritative.
-      if (!await deps.store.read(input.handoffId, input.sessionId)) fail('NATIVE_SESSION_NOT_FOUND');
-      return lock(`${input.handoffId}.confirm`, async () => {
+      const readConfirmation = async () => {
         const found = await deps.store.read(input.handoffId, input.sessionId) ?? fail('NATIVE_SESSION_NOT_FOUND');
-        const { session: s, version } = found;
+        const { session: s } = found;
         if (input.requester && (input.requester.kind !== s.requester.kind || input.requester.ref !== s.requester.ref)) fail('NATIVE_SESSION_NOT_FOUND');
         const kind = typeof input.confirmRef === 'string' ? confirmationOf(s, input.confirmRef) : null;
         if (!kind) fail('NATIVE_CONFIRMATION_INVALID');
+        return { ...found, kind };
+      };
+      // Check the reference before taking a durable lease. Re-read inside the lease before changing state.
+      await readConfirmation();
+      return lock(`${input.handoffId}.confirm`, async () => {
+        const { session: s, version, kind } = await readConfirmation();
         if (kind === 'REPEATED') {
           // The same request again only while its Review can still be broadcast (a lapsed one would be signed for nothing).
           if (s.state === 'AWAITING_SIGNATURE' && s.walletRequest && s.review && now().getTime() < Date.parse(s.review.expiresAt)) return { kind: 'WALLET' as const, url: s.walletRequest };

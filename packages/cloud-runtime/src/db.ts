@@ -12,6 +12,8 @@ export interface Queryable {
   readonly query: <R extends Row = Row>(text: string, values?: readonly unknown[]) => Promise<{ rows: R[]; rowCount: number }>;
 }
 export interface Database extends Queryable {
+  /** Bounds pool checkout and one SQL statement together. A lost acknowledgement leaves its commit outcome unknown. */
+  readonly query: <R extends Row = Row>(text: string, values?: readonly unknown[], timeoutMs?: number) => Promise<{ rows: R[]; rowCount: number }>;
   /** Runs `work` in one READ COMMITTED transaction; rolls back on any rejection. */
   readonly transaction: <T>(work: (tx: Queryable) => Promise<T>) => Promise<T>;
   readonly close: () => Promise<void>;
@@ -27,8 +29,29 @@ export function createDatabase(input: { connectionString: string; maxConnections
     const result = await client.query<R>(text, values as unknown[] | undefined);
     return { rows: result.rows, rowCount: result.rowCount ?? 0 };
   };
+  function boundedQuery<R extends Row>(text: string, values: readonly unknown[] | undefined, timeoutMs: number) {
+    return new Promise<{ rows: R[]; rowCount: number }>((resolve, reject) => {
+      let client: pg.PoolClient | undefined;
+      let expired = false;
+      const timer = setTimeout(() => {
+        expired = true;
+        client?.release(true);
+        reject(Object.assign(new Error('DATABASE_QUERY_DEADLINE'), { code: 'FLOFI_QUERY_DEADLINE' }));
+      }, timeoutMs);
+      void pool.connect().then(async acquired => {
+        if (expired) { acquired.release(); return; }
+        client = acquired;
+        try { resolve(await run<R>(acquired, text, values)); }
+        catch (error) { reject(error); }
+        finally {
+          clearTimeout(timer);
+          if (!expired) acquired.release();
+        }
+      }, error => { clearTimeout(timer); reject(error); });
+    });
+  }
   return {
-    query: (text, values) => run(pool, text, values),
+    query: (text, values, timeoutMs) => timeoutMs === undefined ? run(pool, text, values) : boundedQuery(text, values, timeoutMs),
     async transaction(work) {
       for (let attempt = 0; ; attempt++) {
         const client = await pool.connect();

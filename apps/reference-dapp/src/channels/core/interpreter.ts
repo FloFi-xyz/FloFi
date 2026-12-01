@@ -23,12 +23,12 @@ import { copilotToolkitOf, copilotToolsEnabled, type CopilotToolkit } from '../.
 import { scopeOfEnv } from '../../domain/network-scope';
 import { logCopilotTurn } from '../../server/copilot-service.ts';
 import type { TurnMetrics } from '../../domain/intelligence/turn-metrics';
-import type { CopilotAdmissionGate } from '../../server/copilot-admission.ts';
+import type { CopilotAdmissionGate, CopilotAdmissionOverrides } from '../../server/copilot-admission.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 /** One turn's live settings, or the browser-safe code to answer with. */
 export type ChannelLiveCopilot = () => Promise<{ readonly ok: true; readonly provider: CopilotProvider; readonly apiKey: string;
-  readonly settings: CopilotModelSettings & { readonly timeoutMs: number } }
+  readonly settings: CopilotModelSettings & { readonly timeoutMs: number }; readonly admission?: CopilotAdmissionOverrides }
   | { readonly ok: false; readonly code: string }>;
 const REPLAY_FILE_V2 = join('e2e', 'copilot', 'replay-v2.json');
 /** The process-wide admission limiter FloFi's chat uses (`copilot-action.ts` holds it under the same key). */
@@ -47,7 +47,7 @@ export function channelInterpreter(env: Env, options: { readonly enabled: boolea
    * BUILD-FLOFI-SECURITY-HARDENING-001: the distributed admission (`copilot-admission.ts`) for a turn's subject, supplied by the authenticated
    * entry point. A live interpreter without it, or a turn without a subject, refuses before any provider call (fail closed).
    */
-  readonly admission?: (subject: string) => CopilotAdmissionGate } =
+  readonly admission?: (subject: string, overrides?: CopilotAdmissionOverrides) => CopilotAdmissionGate } =
   { enabled: true }): ChannelInterpreter | null {
   if (!options.enabled) return null;
   const billingSurface = options.billingSurface ?? 'CHANNEL';
@@ -66,8 +66,8 @@ export function channelInterpreter(env: Env, options: { readonly enabled: boolea
       settings: { model: 'replay', temperature: 0, maxOutputTokens: COPILOT_TUNING_DEFAULTS.maxOutputTokens, reasoningEffort: null } });
   }
   const config = copilotConfig(env), tuning = copilotTuning(env), live = options.live, admissionFor = options.admission;
-  const admission = (subject: string | undefined): CopilotAdmissionGate => async () => admissionFor && subject ? admissionFor(subject)()
-    : { ok: false, code: 'COPILOT_ADMISSION_UNAVAILABLE' };
+  const admission = (subject: string | undefined, overrides?: CopilotAdmissionOverrides): CopilotAdmissionGate => async () =>
+    admissionFor && subject ? admissionFor(subject, overrides)() : { ok: false, code: 'COPILOT_ADMISSION_UNAVAILABLE' };
   if (config.mode === 'off') return null;
   if (live && env.FLOFI_COPILOT === 'live') {
     return async (request, options) => {
@@ -77,7 +77,7 @@ export function channelInterpreter(env: Env, options: { readonly enabled: boolea
       const { provider, apiKey, settings } = resolved;
       return interpret(request, { transport: createProviderTransport(provider, apiKey, fetch, { timeoutMs: settings.timeoutMs, maxResponseBytes: COPILOT_SERVER_LIMITS.maxResponseBytes }),
         mode: 'live', limiter: sharedLimiter(), telemetry: copilotTelemetrySink(env, 'live'), glossary: options?.glossary ?? null, toolkit, surface: 'CHANNEL',
-        billing: { provider, surface: billingSurface }, admission: admission(options?.subject),
+        billing: { provider, surface: billingSurface }, admission: admission(options?.subject, resolved.admission),
         settings: { model: settings.model, temperature: settings.temperature, maxOutputTokens: settings.maxOutputTokens, reasoningEffort: settings.reasoningEffort } });
     };
   }

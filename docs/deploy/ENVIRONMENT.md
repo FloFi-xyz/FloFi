@@ -154,22 +154,25 @@ provider's key; a missing key makes that channel unavailable (fail closed) and i
 `OPENAI_COPILOT_*` bootstrap stays OpenAI-only. Both keys are server-side Vercel variables (Production, and Preview only if a Preview
 should call the provider); neither belongs on the Railway API or worker, and neither may be `NEXT_PUBLIC_*`.
 
-BUILD-FLOFI-SECURITY-HARDENING-001: live interpretation in the web chat requires a signed-in FloFi account (a connected wallet is not an account),
-whatever `FLOFI_BETA_ACCESS` says, and every live request (web, Telegram/WhatsApp, Admin probe) first passes a distributed admission on the
-platform database (`mcp_rate_limits`, no migration). It fails closed: without platform state, or with an invalid value below, no paid
-interpretation runs. Rationale and capacity planning: [BUILD-FLOFI-SECURITY-HARDENING-001](../security/BUILD-FLOFI-SECURITY-HARDENING-001.md#copilot-admission-thresholds).
-"Subject" is the signed-in account (web) or the channel conversation (Telegram/WhatsApp; channels keep their own budgets below on top).
+BUILD-FLOFI-SECURITY-HARDENING-001: paid Web Copilot accepts an existing verified FloFi account or SIWE/SIWS wallet session. A linked wallet
+uses the account's allowance. Channels use their authenticated conversation, and the Admin probe uses its authorized operator. All paid
+inference passes PostgreSQL admission. Exact commands, Editor operations, simulation and execution are independent of this gate.
+**Admin → AI Settings → Abuse protection** applies validated, versioned overrides on the next request. Environment variables supply
+unconfigured values. See the [security release review](../security/BUILD-FLOFI-SECURITY-HARDENING-001.md#copilot-admission-thresholds)
+for the first-connection blocker, effective limits and exposure.
 
 | Variable (Vercel web) | Purpose | Default |
 | --- | --- | --- |
-| `FLOFI_COPILOT_SUBJECT_PER_MINUTE` / `FLOFI_COPILOT_SUBJECT_PER_DAY` | Copilot requests per subject per minute / per UTC day (`COPILOT_RATE_LIMITED` / `COPILOT_DAILY_LIMIT`) | `10` / `150` |
-| `FLOFI_COPILOT_SUBJECT_CONCURRENT` | Requests of one subject in flight at once, across every instance (`COPILOT_BUSY`) | `2` |
-| `FLOFI_COPILOT_SUBJECT_TOKENS_PER_DAY` | Provider tokens (input + output) per subject per UTC day (`COPILOT_DAILY_LIMIT`) | `1500000` |
-| `FLOFI_COPILOT_GLOBAL_PER_MINUTE` / `FLOFI_COPILOT_GLOBAL_PER_DAY` | All Copilot requests of the deployment per minute (`COPILOT_BUSY`) / per UTC day (`COPILOT_CAPACITY_EXHAUSTED`) | `120` / `6000` |
-| `FLOFI_COPILOT_GLOBAL_CONCURRENT` | Requests in flight across every instance (`COPILOT_BUSY`) | `24` |
-| `FLOFI_COPILOT_GLOBAL_TOKENS_PER_DAY` | The deployment's daily provider-token ceiling (`COPILOT_CAPACITY_EXHAUSTED`); exceeded at most by the requests already admitted when it was reached | `40000000` |
+| `FLOFI_COPILOT_SUBJECT_PER_MINUTE` / `FLOFI_COPILOT_SUBJECT_PER_DAY` | Requests per subject per minute / per UTC day (`COPILOT_RATE_LIMITED` / `COPILOT_DAILY_LIMIT`) | `30` / `1000` |
+| `FLOFI_COPILOT_SUBJECT_CONCURRENT` | Requests of one subject in flight across every instance (`COPILOT_BUSY`) | `3` |
+| `FLOFI_COPILOT_SUBJECT_TOKENS_PER_DAY` | Provider tokens (input + output) per subject per UTC day (`COPILOT_DAILY_LIMIT`) | `10000000` |
+| `FLOFI_COPILOT_GLOBAL_PER_MINUTE` / `FLOFI_COPILOT_GLOBAL_PER_DAY` | All requests per minute (`COPILOT_BUSY`) / per UTC day (`COPILOT_CAPACITY_EXHAUSTED`) | `600` / `50000` |
+| `FLOFI_COPILOT_GLOBAL_CONCURRENT` | Requests in flight across every instance (`COPILOT_BUSY`) | `100` |
+| `FLOFI_COPILOT_GLOBAL_TOKENS_PER_DAY` | Emergency daily provider-token ceiling (`COPILOT_CAPACITY_EXHAUSTED`); not a monetary cap (see the report) | `250000000` |
 
 Each value is a positive integer; anything else makes the live Copilot unavailable (`COPILOT_ADMISSION_UNAVAILABLE`), never silently the default.
+The pre-existing per-instance limiter (2 requests in flight, 30 per minute, shared by web and channels on one instance) and the channel budgets
+below still apply on top.
 
 ## 5b. Remote MCP gateway (BUILD-MCP-001 / BUILD-MCP-002, `POST /api/mcp`, OAuth, `/approve`)
 
@@ -443,8 +446,7 @@ BUILD-FLOFI-SECURITY-HARDENING-001: `/api/flofi/readiness` without credentials r
 | Variable | Where | Default |
 | --- | --- | --- |
 | `FLOFI_READINESS_TOKEN` | Vercel web, **sensitive**, Production (and Preview if checked there): a random value of at least 32 characters (`openssl rand -hex 32`). Keep it in the operator's shell for `scripts/cloud-preview-smoke.mjs`; never in CI or `NEXT_PUBLIC_*` | unset: detail and probe answer 401 |
-| (build estimate limit) | `/api/build-estimate` admits 240 requests per client address and 6000 per deployment per minute (`ESTIMATE_RATE_LIMITED`, 429); code constants in `server/public-request-limit.ts` | — |
-| (card save limit) | Credentials → Add card admits 5 saves per client address and 60 per deployment per minute before FloFi's Mercado Pago credential is used (`CARD_RATE_LIMITED`); same module | — |
+| (public limits) | Code constants in `server/public-request-limit.ts`, per client address (IPv4, or IPv6 /64) and per deployment; only requests within their address's limit count globally. `/api/build-estimate`: 600 / 20000 per minute (`ESTIMATE_RATE_LIMITED`, 429). Credentials → Add card: 5 / 60 per minute and 1000 per UTC day (`CARD_RATE_LIMITED`). FloFi sign-in: 60 / 1200 per minute (`ACCOUNT_SIGN_IN_RATE_LIMITED`) | — |
 
 | Variable | Vercel web (Editor, Chat, MCP, `/approve`, Developer API) | Railway `flofi-api` | Railway `flofi-worker` |
 | --- | --- | --- | --- |
