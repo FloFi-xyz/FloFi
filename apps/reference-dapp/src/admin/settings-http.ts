@@ -27,9 +27,10 @@ import { appendSettingsVersion, readActiveSettings, readSettingsVersion, type Se
 import { networkScope } from '../server/network-scope.ts';
 import { COPILOT_TOOL_DEFINITIONS, copilotToolsEnabled, type CopilotToolkit } from '../platform/copilot-tools.ts';
 import { adminMutation, codeOf, json, readJsonObject, type AdminHttpOptions } from './http.ts';
-import { copilotAdmissionGate, type CopilotAdmissionGate } from '../server/copilot-admission.ts';
+import { copilotAdmissionGate, effectiveAdmissionLimits, type CopilotAdmissionGate } from '../server/copilot-admission.ts';
 import { runtimeSettingsEnabled } from '../server/copilot-runtime.ts';
 import { copilotMetricsEnabled, persistCopilotBilling, recordCopilotMetrics } from '../server/copilot-metrics-store.ts';
+import { platformStateHost } from '../server/platform-state-host.ts';
 
 export type SettingsHttpOptions = AdminHttpOptions & { readonly fetch?: typeof fetch;
   /** Test seam: the probe's distributed admission (default: this deployment's, `copilot-admission.ts`). */ readonly admission?: CopilotAdmissionGate };
@@ -127,8 +128,12 @@ export async function handleCopilotSettings(request: Request, options: SettingsH
       settings: { model: settings.model, temperature: settings.temperature, maxOutputTokens: settings.maxOutputTokens, reasoningEffort: settings.reasoningEffort },
       telemetry: record => { billingRequests = record.billingRequests ?? []; telemetry = { outcome: record.outcome, durationMs: record.durationMs, inputTokens: record.inputTokens, outputTokens: record.outputTokens,
         reasoningTokens: record.reasoningTokens, responseModel: record.responseModel }; } });
-    if (billingRequests.length && copilotMetricsEnabled(env, 'live')) await recordCopilotMetrics(() =>
-      persistCopilotBilling({ db, tenantId }, { mode: 'live', billingRequests }));
+    if (billingRequests.length && copilotMetricsEnabled(env, 'live')) await recordCopilotMetrics(async () => {
+      // The Admin role can read FinOps. Provider usage is written through the existing runtime pool.
+      const metricsHost = await platformStateHost(env);
+      if (metricsHost.tenantId !== tenantId) throw new Error('COPILOT_METRICS_TENANT_MISMATCH');
+      await persistCopilotBilling(metricsHost, { mode: 'live', billingRequests });
+    });
     const rejected = provider as AnthropicRejection | null;
     const rejection = result.ok ? null : rejected ? { code: rejected.type, param: rejected.param, status: rejected.status, reason: rejected.reason ?? null } : upstreamRejection(last);
     const used = telemetry as { inputTokens: number | null; outputTokens: number | null } | null;
@@ -206,6 +211,11 @@ export async function handleCopilotSettings(request: Request, options: SettingsH
   const stored = document === null ? null : storedDocument(document);
   if (active && same(active.document, stored)) return json(409, { ok: false, code: 'ADMIN_SETTINGS_UNCHANGED' });
   if (!active && document === null) return json(409, { ok: false, code: 'ADMIN_SETTINGS_UNCHANGED' });
+  if (!effectiveAdmissionLimits(env, document?.admission)) {
+    const code = 'COPILOT_SETTINGS_ADMISSION_BOOTSTRAP_INVALID';
+    await audit(kind, 'REFUSED', code, { restoredFrom });
+    return json(409, { ok: false, code });
+  }
   try {
     const written = await appendSettingsVersion(db, tenantId, { key: 'copilot', expectedVersion: expected, document: stored, restoredFrom, createdBy: actor, reason });
     await audit(kind, 'OK', null, { version: written.version, restoredFrom, model: document?.default.model ?? null,

@@ -39,7 +39,7 @@ const okBody = (model: string) => JSON.stringify({ id: 'resp_test', object: 'res
 
 let t: TestDatabase;
 const now = new Date('2026-10-14T12:00:00.000Z');
-const options = (): AdminHttpOptions => ({ env: { ...adminEnv, ...copilotEnv }, host: { db: t.db, tenantId: 'default' }, now: () => now });
+const options = (): AdminHttpOptions => ({ env: { ...adminEnv, ...copilotEnv, DATABASE_URL: t.url }, host: { db: t.db, tenantId: 'default' }, now: () => now });
 type Session = { cookie: string; csrf: string };
 async function adminSession(role: 'VIEWER' | 'OPERATOR'): Promise<Session> {
   const wallet = createTestWallet();
@@ -161,6 +161,23 @@ describe('BUILD-ADMIN-001 Copilot settings API (PostgreSQL)', () => {
     expect(results.find(r => r.status === 409)!.body.code).toBe('ADMIN_SETTINGS_VERSION_CONFLICT');
   });
 
+  it('keeps the active version when a save, rollback or reset would expose an invalid deployment limit', async () => {
+    const operator = await adminSession('OPERATOR');
+    const reader = hostSettingsReader({ db: t.db, tenantId: 'default' });
+    const prior = (await reader())!.version;
+    const env = { ...adminEnv, ...copilotEnv, FLOFI_COPILOT_SUBJECT_CONCURRENT: 'invalid' };
+    const document = { ...documentWith('gpt-5-mini'), admission: { subjectConcurrent: 3 } };
+    expect(await settings(operator, { action: 'save', expectedVersion: prior, document }, { env }))
+      .toEqual({ status: 200, body: { ok: true, version: prior + 1 } });
+    const expectedVersion = prior + 1;
+    const active = await reader();
+    for (const action of [{ action: 'save', document: documentWith('gpt-5-mini') }, { action: 'reset' }, { action: 'rollback', toVersion: prior }]) {
+      expect(await settings(operator, { ...action, expectedVersion }, { env }))
+        .toEqual({ status: 409, body: { ok: false, code: 'COPILOT_SETTINGS_ADMISSION_BOOTSTRAP_INVALID' } });
+      expect(await reader()).toEqual(active);
+    }
+  });
+
   it('a change applies to the next request of every independent instance — channels and the web chat — and a reset restores the bootstrap', async () => {
     stubOpenAI();
     const operator = await adminSession('OPERATOR');
@@ -224,12 +241,17 @@ describe('BUILD-ADMIN-001 Copilot settings API (PostgreSQL)', () => {
 
   it('probes candidate settings with one strict live request, reporting only allow-listed upstream fields, rate-limited', async () => {
     const operator = await adminSession('OPERATOR');
+    const schema = await t.db.query<{ usage: string | null }>("SELECT to_regclass('finops_ai_daily_usage')::text AS usage");
+    if (!schema.rows[0]?.usage) await runAdminCommand('finops-migrate', {}, t.db, 'default');
     const calls: string[] = [];
     const ok = await settings(operator, { action: 'probe', settings: { ...runtime, model: 'gpt-5-nano' } },
       { fetch: async (_url, init) => { calls.push(String(init?.body)); return new Response(okBody('gpt-5-nano-2025-08-07'), { status: 200 }); } });
     expect(ok).toMatchObject({ status: 200, body: { ok: true, probe: { ok: true, code: null, intentKind: 'ACTION', upstream: null, inputTokens: 1200, outputTokens: 80,
       reasoningTokens: 16, responseModel: 'gpt-5-nano-2025-08-07' } } });
     expect(JSON.parse(calls[0]!)).toMatchObject({ model: 'gpt-5-nano', store: false, text: { format: { type: 'json_schema', strict: true } }, reasoning: { effort: 'low' } });
+    const usage = await t.db.query(`SELECT requests::int, input_tokens::int, output_tokens::int FROM finops_ai_daily_usage
+      WHERE tenant_id = 'default' AND surface = 'WEB' AND provider = 'OPENAI' AND model = 'gpt-5-nano-2025-08-07'`);
+    expect(usage.rows).toEqual([{ requests: 1, input_tokens: 1200, output_tokens: 80 }]);
     const rejected = await settings(operator, { action: 'probe', settings: { ...runtime, model: 'my-model', temperature: 0.5, reasoningEffort: null, acknowledgedUnverified: true } },
       { fetch: async () => new Response(JSON.stringify({ error: { message: 'Unsupported parameter: temperature … sk-should-not-echo', type: 'invalid_request_error',
         param: 'temperature', code: 'unsupported_parameter' } }), { status: 400 }) });

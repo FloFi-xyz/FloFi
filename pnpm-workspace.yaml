@@ -19,12 +19,15 @@ overrides:
   '@modelcontextprotocol/core@2.3.0>zod': 4.6.6
   # GHSA-w74x-v6f9-j3xg, GHSA-wjr9-j795-jxcr (moderate), GHSA-xhq7-xmqj-769h, GHSA-333x-w4r6-6crp (low): fast-uri < 3.1.9.
   'ajv@8.20.0>fast-uri': 3.1.9
-  # GHSA-g3hv-75wg-m249 (moderate): minimatch < 11.0.1 lets a crafted glob amplify brace expansion (globparts). ESLint's three
-  # consumers only build `new Minimatch()` matchers from configuration and call `.match`; 11.0.3 keeps that API.
-  'eslint@10.10.0>minimatch': 11.0.3
-  '@eslint/config-array@0.23.5>minimatch': 11.0.3
-  '@typescript-eslint/typescript-estree@8.70.0>minimatch': 11.0.3
-  'minimatch@11.0.3>@isaacs/nonrecursive-glob-match': 1.0.3
+  # GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 and GHSA-hqmv-qgp3-jx75: update existing lint consumers within minimatch 11.
+  'eslint@10.10.0>minimatch': 11.0.8
+  '@eslint/config-array@0.23.5>minimatch': 11.0.8
+  '@typescript-eslint/typescript-estree@8.70.0>minimatch': 11.0.8
+  # GHSA-ghv9-86vm-4v8m: update ESLint's command runner.
+  'eslint@10.10.0>cross-spawn': 7.1.0
+  # GHSA-37g9-w4hg-h9qr: retain the existing WebSocket consumers and upgrade within ws 8.
+  '@solana/rpc-subscriptions-channel-websocket@8.5.0>ws': 8.23.0
+  'viem@2.57.8>ws': 8.23.0
   # BUILD-FLOFI-PRIVY-UX-001: Privy's React SDK lists packages for features FloFi does not use. FloFi removes them (owner review,
   # docs/builds/BUILD-FLOFI-PRIVY-UX-001.md §Dependencies); next.config.ts resolves their lazy imports to a module that refuses to run.
   # - WalletConnect (also disabled in FloFi's Privy config, `externalWallets.walletConnect.enabled: false`): WalletConnect Community

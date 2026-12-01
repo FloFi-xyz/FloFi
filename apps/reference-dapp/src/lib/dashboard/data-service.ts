@@ -9,6 +9,7 @@ import { betaIdentityHeaders, currentBetaIdentity } from '../../flight/beta-cont
 import { dashboardRunId, object, optionalText, textValue, toDashboardAttempts, toDashboardRun, workflowRunId } from './run-mapping';
 import { attemptDependentStatus } from '../../domain/landed-attempts';
 import { settledWithEvidence } from '../../domain/canonical-execution-status';
+import { orcaLiquidityResponse } from '../../server/orca-liquidity-response';
 import type { DashboardDetailResponse, DashboardRun, DashboardSnapshot } from './types';
 
 async function connection(expectedAccount: string): Promise<{ connection: DashboardSnapshot['connection']; account: string | null; base: URL | null }> {
@@ -107,7 +108,7 @@ export async function loadDashboardRunDetail(expectedAccount: string, runId: str
         : callCloudFlow<unknown>(run.flow, 'status', [runId], { principal: scope.account }),
     ]);
     const evidenceRaw = evidence.status === 'fulfilled' && Array.isArray(evidence.value) ? evidence.value : null;
-    const recordRaw = record.status === 'fulfilled' && record.value.ok ? record.value.value : null;
+    const recordRaw = record.status === 'fulfilled' && record.value.ok ? orcaLiquidityResponse(record.value.value) : null;
     return { ...empty, detail: { run, record: recordRaw, recordUnavailable: recordRaw === null, evidenceUnavailable: evidenceRaw === null,
       attempts: toDashboardAttempts(raw.attempts),
       evidence: (evidenceRaw ?? []).filter(object).filter(item => optionalText(item.bundleHash)).map(item => ({ bundleHash: textValue(item.bundleHash), environment: textValue(item.environment),

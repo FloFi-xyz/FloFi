@@ -63,6 +63,7 @@ const MESSAGES: Record<string, string> = {
   COPILOT_SETTINGS_REASONING_UNSUPPORTED: 'This model does not accept that reasoning effort.',
   COPILOT_SETTINGS_OUT_OF_RANGE: 'A value is outside its allowed range.',
   COPILOT_SETTINGS_MODEL_INVALID: 'Enter a model identifier (letters, digits, . _ : -).',
+  COPILOT_SETTINGS_ADMISSION_BOOTSTRAP_INVALID: 'The resulting limits would use an invalid deployment value. Keep the corresponding override or correct the deployment value before saving.',
   COPILOT_PROVIDER_NOT_CONFIGURED: 'That provider is not connected on this deployment (its API key is not installed), so it cannot be tested or activated.',
   COPILOT_NOT_LIVE: 'The Copilot is not in live mode on this deployment, so no live test can run.',
   ADMIN_PROBE_RATE_LIMITED: 'At most 10 tests (or model list refreshes) run per 10 minutes. Try again later.',

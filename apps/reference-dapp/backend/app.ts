@@ -29,6 +29,7 @@ import { executionRefusal, isNewExecutionMethod } from '../src/server/execution-
 import { DEVELOPER_LIVE_HEADER, externalWalletRequestRefusal, isExternalStepWorkflow, issuesWalletRequest, loadedOwnerStepDeliveryRefusal } from '../src/workflow-runs/external-step.ts';
 import { installSourceResolution } from './source-resolution.ts';
 import { isFlightRecoveryMethod } from '../src/server/flight-access.ts';
+import { orcaLiquidityResponse } from '../src/server/orca-liquidity-response.ts';
 
 import { createSavedWorkflowStore, EXECUTED_WORKFLOW_RUN, validWorkflowId } from '../src/server/saved-workflow-store.ts';
 import { validateSavedWorkflow, workflowOwner, WORKFLOW_OWNER_HEADER, type WorkflowOwner } from '../src/domain/saved-workflow.ts';
@@ -80,6 +81,11 @@ export function previewTransport(deps: FlowDeps, signal: AbortSignal): FlowDeps 
 }
 
 export type FlowResult = { ok: true; value: unknown } | { ok: false; code: string; correlationId?: string };
+function flowResponse<T>(flow: FlowName, response: T): T {
+  if (flow !== 'orca-liquidity' && flow !== 'orca-liquidity-mainnet' && flow !== 'solana-devnet-composition') return response;
+  if (!response || typeof response !== 'object' || !('value' in response)) return response;
+  return { ...response, value: orcaLiquidityResponse(response.value) };
+}
 export type BackendOptions = {
   readonly db: Database; readonly env: Readonly<Record<string, string | undefined>>; readonly logger: Logger; readonly tenantId: string;
   readonly holderId: string; readonly evidenceStore: EvidenceStore | null;
@@ -672,21 +678,22 @@ export function createBackend(options: BackendOptions) {
       const developerLive = request.headers[DEVELOPER_LIVE_HEADER] === 'enabled';
       // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001: set only by FloFi's own server (this API requires its bearer token), from server-held facts.
       const surface = originContextOf(request.headers);
-      if (typeof key !== 'string' || !mutates) return { status: 200, body: await callFlow(flow, method, args, tenantId, principal, identity, developerLive, surface) };
+      if (typeof key !== 'string' || !mutates) return { status: 200, body: flowResponse(flow, await callFlow(flow, method, args, tenantId, principal, identity, developerLive, surface)) };
       // The principal is part of the request identity: a key replayed under another wallet session is a conflict, never a replay.
       const scope = `flows/${flow}/${method.toLowerCase()}`, hash = requestHash(scope, principal === null ? args : [{ principal }, ...args]), store = idempotency(tenantId);
       let claim;
       try { claim = await store.begin(scope, key, hash); } catch (error) { if ((error as Error).message === 'IDEMPOTENCY_KEY_INVALID') throw new HttpError(400, 'IDEMPOTENCY_KEY_INVALID'); throw error; }
       if (claim.kind === 'REPLAY') {
         const code = await walletRequestRefusal(flow, method, args, tenantId, principal, developerLive);
-        return { status: 200, body: code ? { ok: false, code } : claim.response };
+        return { status: 200, body: code ? { ok: false, code } : flowResponse(flow, claim.response) };
       }
       if (claim.kind === 'CONFLICT') throw new HttpError(409, 'IDEMPOTENCY_KEY_REUSED');
       if (claim.kind === 'IN_PROGRESS') throw new HttpError(409, 'IDEMPOTENCY_IN_PROGRESS');
       let result: FlowResult;
       try { result = await callFlow(flow, method, args, tenantId, principal, identity, developerLive, surface); } catch (error) { await store.release(scope, key, hash).catch(() => undefined); throw error; }
-      if (result.ok) await store.complete(scope, key, hash, result); else await store.release(scope, key, hash);
-      return { status: 200, body: result };
+      const response = flowResponse(flow, result);
+      if (response.ok) await store.complete(scope, key, hash, response); else await store.release(scope, key, hash);
+      return { status: 200, body: response };
     }) },
     // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (completion): one execution's platform fee for its own wallet, and the start of its collection.
     { method: 'POST', name: 'platform-fee.status', pattern: /^\/v1\/platform-fees\/status$/, handler: wrap(async request => {
@@ -742,7 +749,7 @@ export function createBackend(options: BackendOptions) {
     { method: 'GET', name: 'run.record', pattern: /^\/v1\/runs\/([^/]+)\/record$/, handler: wrap(async (request, match) => {
       const run = await visibleRun(request, runIdOf(match[1]));
       if (!isFlowName(run.flow)) throw new HttpError(404, 'FLOW_NOT_FOUND');
-      return { status: 200, body: { ok: true, value: await service(run.flow, options.tenantId, true).load(run.runId) } };
+      return { status: 200, body: flowResponse(run.flow, { ok: true, value: await service(run.flow, options.tenantId, true).load(run.runId) }) };
     }) },
     { method: 'GET', name: 'run.journal', pattern: /^\/v1\/runs\/([^/]+)\/journal$/, handler: wrap(async (request, match) => {
       const runId = runIdOf(match[1]), q = queries(options.tenantId);

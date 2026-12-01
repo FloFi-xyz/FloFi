@@ -4,6 +4,7 @@ import { withFlightAccess, withFlightOwner } from '../server/flight-access';
 import { ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as profile } from '@defi-workflow-engine/action-registry';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { createOrcaLiquidityService, type OrcaLiquidityService, type OrcaLiquidityWalletDiagnostic } from '../server/orca-liquidity-service';
+import { orcaLiquidityResponse } from '../server/orca-liquidity-response';
 import { createSolanaRpc, solanaRpcOverride } from '../server/solana-rpc';
 import { ORCA_MAINNET_HARNESS_RPC as HARNESS } from '../server/orca-mainnet-harness';
 import { cloudFlow } from './cloud-flow';
@@ -29,8 +30,8 @@ function current(): OrcaLiquidityService {
 async function run<T>(method: string, args: readonly unknown[], action: (service: OrcaLiquidityService) => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; code: string }> {
   // Cloud deployment: the remote Flofi API (BUILD-CLOUD-001) or the embedded PostgreSQL runtime (BUILD-CLOUD-PARITY-001).
   const cloud = await cloudFlow<T>('orca-liquidity-mainnet', method, args);
-  if (cloud) return cloud;
-  try { return { ok: true, value: await action(current()) }; }
+  if (cloud) return cloud.ok ? { ok: true, value: orcaLiquidityResponse(cloud.value) } : cloud;
+  try { return { ok: true, value: orcaLiquidityResponse(await action(current())) }; }
   catch (cause) { const code = cause instanceof Error ? cause.message : ''; return { ok: false, code: /^[A-Z][A-Z0-9_]{2,80}$/.test(code) ? code : 'ORCA_LIQUIDITY_SERVICE_UNAVAILABLE' }; }
 }
 type Request = { operation: 'OPEN' | 'DECREASE_PARTIAL' | 'EXIT' | 'COLLECT'; positionMint: string; partBps?: number };

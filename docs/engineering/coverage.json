@@ -1822,6 +1822,10 @@
       "path": "apps/reference-dapp/backend/solana-lending-purge.pg.test.ts",
       "stage": "postgres"
     },
+    "app.backend.solana-cloud.pg": {
+      "path": "apps/reference-dapp/backend/solana-cloud.pg.test.ts",
+      "stage": "postgres"
+    },
     "cloud-runtime.certificate-0032.pg": {
       "path": "packages/cloud-runtime/test/certificate-0032.pg.test.ts",
       "stage": "postgres"
@@ -3806,7 +3810,8 @@
         "app.e2e.liquidity-position-management",
         "app.server.defi-positions-cache",
         "app.e2e.chat-liquidity-positions",
-        "app.e2e.orca-position-management"
+        "app.e2e.orca-position-management",
+        "app.backend.solana-cloud.pg"
       ],
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",
@@ -8580,6 +8585,7 @@
       "sharedFinancialCore": false,
       "sources": [
         "apps/reference-dapp/src/server/liquidity-service.ts",
+        "apps/reference-dapp/src/server/orca-liquidity-response.ts",
         "apps/reference-dapp/src/server/orca-liquidity-service.ts",
         "apps/reference-dapp/src/server/uniswap-liquidity-mock.ts",
         "apps/reference-dapp/src/server/uniswap-liquidity-service.ts",
@@ -8612,7 +8618,8 @@
         "app.e2e.liquidity-position-management",
         "app.server.defi-positions-cache",
         "app.e2e.chat-liquidity-positions",
-        "app.e2e.orca-position-management"
+        "app.e2e.orca-position-management",
+        "app.backend.solana-cloud.pg"
       ],
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",

@@ -6,6 +6,7 @@ import { createFileExecutionStorage } from '@defi-workflow-engine/reference-exec
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { createSolanaDevnetService } from '../server/jupiter-service';
 import { createOrcaLiquidityService } from '../server/orca-liquidity-service';
+import { orcaLiquidityResponse } from '../server/orca-liquidity-response';
 import { createSolanaCompositionService, type SolanaCompositionDiagnostic, type SolanaCompositionService } from '../server/solana-composition-service';
 import { createSolanaRpc, solanaRpcOverride } from '../server/solana-rpc';
 import { cloudFlow } from './cloud-flow';
@@ -33,8 +34,8 @@ function current(): SolanaCompositionService {
 async function run<T>(method: string, args: readonly unknown[], action: (service: SolanaCompositionService) => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; code: string }> {
   // Cloud deployment: the remote Flofi API (BUILD-CLOUD-001) or the embedded PostgreSQL runtime (BUILD-CLOUD-PARITY-001).
   const cloud = await cloudFlow<T>('solana-devnet-composition', method, args);
-  if (cloud) return cloud;
-  try { return { ok: true, value: await action(current()) }; }
+  if (cloud) return cloud.ok ? { ok: true, value: orcaLiquidityResponse(cloud.value) } : cloud;
+  try { return { ok: true, value: orcaLiquidityResponse(await action(current())) }; }
   catch (cause) { const code = cause instanceof Error ? cause.message : ''; return { ok: false, code: /^[A-Z][A-Z0-9_]{2,80}$/.test(code) ? code : 'SOLANA_COMPOSITION_SERVICE_UNAVAILABLE' }; }
 }
 export async function solanaCompositionInfo() {

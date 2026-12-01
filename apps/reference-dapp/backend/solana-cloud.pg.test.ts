@@ -98,11 +98,24 @@ describe('BUILD-CLOUD-001 Solana flows on durable cloud state (MOCKED Solana env
     const begin = ok<{ unsignedTransaction: string; signers: string[] }>(await api.call('orca-liquidity', 'begin', record.id, wallet.owner, liquidityWorkflow));
     const walletSigned = wallet.sign(begin.unsignedTransaction), { signatures, message } = parseTransaction(fromBase64(walletSigned, 2048));
     const signed = toBase64(serializeSignedTransaction([signatures[0]!, await key.sign(message)], message));
-    ok(await api.call('orca-liquidity', 'submit', record.id, signed));
+    const submitPath = '/v1/flows/orca-liquidity/submit';
+    const submitRoute = api.backend.routes.find(route => route.name === 'flow')!;
+    const submit = () => submitRoute.handler({ method: 'POST', path: submitPath, query: new URLSearchParams(),
+      headers: { 'idempotency-key': 'orca-liquidity-projection' }, body: { args: [record.id, signed] }, requestId: 'orca-submit' }, submitRoute.pattern.exec(submitPath)!);
+    const first = await submit();
+    const posted = ok<OrcaLiquidityRecord>(first.body as FlowResult);
+    expect(posted.attempt).toMatchObject({ transaction: null, signature: expect.any(String) });
+    expect(await submit()).toEqual(first);
     const worker = await deployment({ 'orca-liquidity': chain.rpc }, { evidenceDir: api.evidenceDir });
     await due(worker.db); await worker.worker.drainOnce(); await worker.worker.drainOnce();
     const final = ok<OrcaLiquidityRecord>(await worker.call('orca-liquidity', 'status', record.id));
     expect(final).toMatchObject({ verdict: 'RECONCILED', operation: 'OPEN', attempt: { reconciled: true } });
+    expect(final.attempt?.transaction).toBe(signed);
+    const recordPath = `/v1/runs/${record.id}/record`;
+    const recordRoute = api.backend.routes.find(route => route.name === 'run.record')!;
+    const detail = await recordRoute.handler({ method: 'GET', path: recordPath, query: new URLSearchParams(),
+      headers: { 'x-flofi-workflow-owner': `solana:${wallet.owner}` }, body: null, requestId: 'orca-detail' }, recordRoute.pattern.exec(recordPath)!);
+    expect(ok<OrcaLiquidityRecord>(detail.body as FlowResult).attempt).toMatchObject({ transaction: null, signature: final.attempt?.signature, reconciled: true });
     const positions = ok<{ positionMint: string; status: string }[]>(await (await deployment({ 'orca-liquidity': chain.rpc })).call('orca-liquidity', 'positions', wallet.owner));
     expect(positions).toEqual([expect.objectContaining({ positionMint: key.address, status: 'ACTIVE' })]);
     expect(chain.state.sent).toHaveLength(1);
