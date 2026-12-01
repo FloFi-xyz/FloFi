@@ -23,6 +23,7 @@ import { copilotToolkitOf, copilotToolsEnabled, type CopilotToolkit } from '../.
 import { scopeOfEnv } from '../../domain/network-scope';
 import { logCopilotTurn } from '../../server/copilot-service.ts';
 import type { TurnMetrics } from '../../domain/intelligence/turn-metrics';
+import type { CopilotAdmissionGate } from '../../server/copilot-admission.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 /** One turn's live settings, or the browser-safe code to answer with. */
@@ -41,7 +42,12 @@ function sharedLimiter(): CopilotLimiter {
 export function channelInterpreter(env: Env, options: { readonly enabled: boolean; readonly transport?: CopilotTransport; readonly live?: ChannelLiveCopilot;
   readonly billingSurface?: Exclude<AiBillingSurface, 'WEB'>;
   /** Awaited durable server telemetry, supplied only by the authenticated entry point. */ readonly metrics?: (record: CopilotTelemetry) => Promise<void>;
-  /** BUILD-FLOFI-INTELLIGENCE-001: test seam for the read-only tools (default: this deployment's, `copilotToolkit`). */ readonly toolkit?: CopilotToolkit | null } =
+  /** BUILD-FLOFI-INTELLIGENCE-001: test seam for the read-only tools (default: this deployment's, `copilotToolkit`). */ readonly toolkit?: CopilotToolkit | null;
+  /**
+   * BUILD-FLOFI-SECURITY-HARDENING-001: the distributed admission (`copilot-admission.ts`) for a turn's subject, supplied by the authenticated
+   * entry point. A live interpreter without it, or a turn without a subject, refuses before any provider call (fail closed).
+   */
+  readonly admission?: (subject: string) => CopilotAdmissionGate } =
   { enabled: true }): ChannelInterpreter | null {
   if (!options.enabled) return null;
   const billingSurface = options.billingSurface ?? 'CHANNEL';
@@ -59,7 +65,9 @@ export function channelInterpreter(env: Env, options: { readonly enabled: boolea
     return (request, options) => interpret(request, { transport, mode: 'replay', limiter: sharedLimiter(), glossary: options?.glossary ?? null, toolkit, surface: 'CHANNEL',
       settings: { model: 'replay', temperature: 0, maxOutputTokens: COPILOT_TUNING_DEFAULTS.maxOutputTokens, reasoningEffort: null } });
   }
-  const config = copilotConfig(env), tuning = copilotTuning(env), live = options.live;
+  const config = copilotConfig(env), tuning = copilotTuning(env), live = options.live, admissionFor = options.admission;
+  const admission = (subject: string | undefined): CopilotAdmissionGate => async () => admissionFor && subject ? admissionFor(subject)()
+    : { ok: false, code: 'COPILOT_ADMISSION_UNAVAILABLE' };
   if (config.mode === 'off') return null;
   if (live && env.FLOFI_COPILOT === 'live') {
     return async (request, options) => {
@@ -69,7 +77,7 @@ export function channelInterpreter(env: Env, options: { readonly enabled: boolea
       const { provider, apiKey, settings } = resolved;
       return interpret(request, { transport: createProviderTransport(provider, apiKey, fetch, { timeoutMs: settings.timeoutMs, maxResponseBytes: COPILOT_SERVER_LIMITS.maxResponseBytes }),
         mode: 'live', limiter: sharedLimiter(), telemetry: copilotTelemetrySink(env, 'live'), glossary: options?.glossary ?? null, toolkit, surface: 'CHANNEL',
-        billing: { provider, surface: billingSurface },
+        billing: { provider, surface: billingSurface }, admission: admission(options?.subject),
         settings: { model: settings.model, temperature: settings.temperature, maxOutputTokens: settings.maxOutputTokens, reasoningEffort: settings.reasoningEffort } });
     };
   }
@@ -78,7 +86,7 @@ export function channelInterpreter(env: Env, options: { readonly enabled: boolea
     const transport = createOpenAITransport(config.apiKey, fetch, { timeoutMs: tuning.timeoutMs, maxResponseBytes: COPILOT_SERVER_LIMITS.maxResponseBytes });
     return (request, options) => interpret(request, { transport, mode: 'live', limiter: sharedLimiter(), telemetry: copilotTelemetrySink(env, 'live'),
       glossary: options?.glossary ?? null, toolkit, surface: 'CHANNEL',
-      billing: { provider: 'OPENAI', surface: billingSurface },
+      billing: { provider: 'OPENAI', surface: billingSurface }, admission: admission(options?.subject),
       settings: { model: config.model, temperature: config.temperature, maxOutputTokens: tuning.maxOutputTokens, reasoningEffort: tuning.reasoningEffort } });
   }
   return async (request, options) => {

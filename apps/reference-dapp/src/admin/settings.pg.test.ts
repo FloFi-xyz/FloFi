@@ -15,6 +15,10 @@ import type { Database } from '@defi-workflow-engine/cloud-runtime';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
 import { createTestWallet } from '../../../../packages/reference-reconciler/test/test-wallet.ts';
 import { channelInterpreter } from '../channels/core/interpreter.ts';
+import { copilotAdmissionGate } from '../server/copilot-admission.ts';
+// BUILD-FLOFI-SECURITY-HARDENING-001: the web chat's live interpretation requires a verified FloFi account (verified-account.test.ts covers that
+// boundary); this suite is about settings propagation, so its server action runs as a signed-in account. Admission uses this real database.
+vi.mock('../server/verified-account.ts', () => ({ verifiedAccount: async () => ({ accountId: 'acct_' + 'c'.repeat(32), sessionId: 'd'.repeat(32) }) }));
 import { channelLiveCopilot, hostSettingsReader, resolveCopilotLive } from '../server/copilot-runtime.ts';
 import { COPILOT_SETTINGS_SCHEMA, type StoredRuntimeSettings } from '../server/copilot-settings.ts';
 import { runAdminCommand } from './cli-commands.ts';
@@ -144,9 +148,10 @@ describe('BUILD-ADMIN-001 Copilot settings API (PostgreSQL)', () => {
     await settings(operator, { action: 'reset', expectedVersion: baseline });
     // Two runtime instances: separate pools, separate interpreters, nothing shared but the database.
     const instances = [t.open(2), t.open(2)].map(db => ({ db,
-      telegram: channelInterpreter(copilotEnv, { enabled: true, live: channelLiveCopilot(copilotEnv, 'TELEGRAM', { db, tenantId: 'default' }) })!,
+      telegram: channelInterpreter(copilotEnv, { enabled: true, live: channelLiveCopilot(copilotEnv, 'TELEGRAM', { db, tenantId: 'default' }),
+        admission: subject => copilotAdmissionGate(copilotEnv, async () => ({ db, tenantId: 'default' }), subject) })!,
       web: () => resolveCopilotLive(copilotEnv, 'WEB', hostSettingsReader({ db, tenantId: 'default' })) }));
-    for (const instance of instances) expect(await instance.telegram(request)).toMatchObject({ ok: true, intent: { kind: 'ACTION' } });
+    for (const instance of instances) expect(await instance.telegram(request, { subject: 'channel:settings-propagation' })).toMatchObject({ ok: true, intent: { kind: 'ACTION' } });
     expect(sent.map(s => s.model)).toEqual(['gpt-4.1-mini', 'gpt-4.1-mini']);
     expect(sent[0]).toMatchObject({ temperature: 0, max_output_tokens: 4096 });
 
@@ -154,7 +159,7 @@ describe('BUILD-ADMIN-001 Copilot settings API (PostgreSQL)', () => {
     expect((await settings(operator, { action: 'save', expectedVersion: active, document: documentWith('gpt-5-mini', 'gpt-4o-mini') })).status).toBe(200);
     sent.length = 0;
     for (const instance of instances) {
-      expect(await instance.telegram(request)).toMatchObject({ ok: true });
+      expect(await instance.telegram(request, { subject: 'channel:settings-propagation' })).toMatchObject({ ok: true });
       expect(await instance.web()).toMatchObject({ ok: true, source: 'RUNTIME', version: active + 1, settings: { model: 'gpt-5-mini' } });
     }
     expect(sent).toEqual([expect.objectContaining({ model: 'gpt-4o-mini', temperature: 0.2, max_output_tokens: 6000 }),
@@ -175,7 +180,7 @@ describe('BUILD-ADMIN-001 Copilot settings API (PostgreSQL)', () => {
     // Rollback to the bootstrap: every instance, on its next request.
     await settings(operator, { action: 'reset', expectedVersion: active + 1 });
     sent.length = 0;
-    for (const instance of instances) await instance.telegram(request);
+    for (const instance of instances) await instance.telegram(request, { subject: 'channel:settings-propagation' });
     await copilotInterpret(request);
     expect(sent.map(s => s.model)).toEqual(['gpt-4.1-mini', 'gpt-4.1-mini', 'gpt-4.1-mini']);
 

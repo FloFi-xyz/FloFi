@@ -19,6 +19,8 @@ import { parseTurnMetrics } from '../domain/intelligence/turn-metrics';
 import { copilotMetricsEnabled, persistCopilotBilling, persistCopilotInterpretation, persistCopilotTurn, recordCopilotMetrics } from '../server/copilot-metrics-store';
 import { platformStateHost } from '../server/platform-state-host';
 import { actionLanguage } from '../server/request-language';
+import { verifiedAccount } from '../server/verified-account';
+import { copilotAdmissionGate } from '../server/copilot-admission';
 
 /**
  * BUILD-COPILOT-001: Flofi Copilot interpretation. The browser sends only its short clarification thread and receives
@@ -36,6 +38,12 @@ import { actionLanguage } from '../server/request-language';
  * BUILD-CHAT-LEARNING-001: with learning enabled, a V2 request carries a bounded glossary of the meanings matched in its open request (the
  * verified wallet's own, then FloFi's reviewed global glossary; `options` may name which proven wallet and this conversation's own aliases),
  * and one content-free INTERPRETED event is recorded. Without learning, or when it is unavailable, the request is exactly as before.
+ *
+ * BUILD-FLOFI-SECURITY-HARDENING-001: live interpretation spends FloFi's OpenAI/Anthropic credit, so it requires a verified FloFi account session
+ * (`verified-account.ts`) whatever the Flight rollout mode — public rollout makes `withFlightAccess` inert — checked before settings, glossary,
+ * metrics or any provider call, for direct Server Action calls exactly as for the chat. Each admitted request then passes the distributed
+ * admission (`copilot-admission.ts`: per account, global and daily token ceilings across every instance). A wallet connection is not an account.
+ * Replay mode reads a committed fixture and calls no provider; it keeps its behavior.
  */
 const REPLAY_FILE = join('e2e', 'copilot', 'replay.json');
 const REPLAY_FILE_V2 = join('e2e', 'copilot', 'replay-v2.json');
@@ -121,6 +129,9 @@ export async function copilotInterpret(raw: unknown, options?: unknown): Promise
   const config = copilotConfig(process.env);
   if (config.mode === 'off') return { ok: false, code: 'COPILOT_OFF' };
   if (process.env.FLOFI_COPILOT === 'live') {
+    const account = await verifiedAccount(process.env);
+    if (!account) return { ok: false, code: 'COPILOT_SIGN_IN_REQUIRED' };
+    const admission = copilotAdmissionGate(process.env, () => platformStateHost(process.env), `account:${account.accountId}`);
     const resolved = await live();
     if (!resolved.ok) return { ok: false, code: publicCopilotCode(resolved.code) };
     // BUILD-ADMIN-AI-PROVIDERS-001: the resolved settings' provider, with that provider's own key; never another provider.
@@ -130,11 +141,12 @@ export async function copilotInterpret(raw: unknown, options?: unknown): Promise
       const result = await interpretWithMetrics(input, { transport: createProviderTransport(provider, apiKey, fetch, { timeoutMs: settings.timeoutMs, maxResponseBytes: COPILOT_SERVER_LIMITS.maxResponseBytes }),
         settings: { model: settings.model, temperature: settings.temperature, maxOutputTokens: settings.maxOutputTokens, reasoningEffort: settings.reasoningEffort },
         mode: 'live', limiter: limiter(), telemetry: copilotTelemetrySink(process.env, 'live'), glossary: learning?.glossary ?? null,
-        toolkit: copilotToolkit(process.env), surface: 'WEB', billing: { provider, surface: 'WEB' } });
+        toolkit: copilotToolkit(process.env), surface: 'WEB', billing: { provider, surface: 'WEB' }, admission });
       await learning?.record(result);
       return result;
     }
-    return interpretCopilot(input, { transport: createProviderTransport(provider, apiKey), model: settings.model, temperature: settings.temperature, limiter: limiter() });
+    return interpretCopilot(input, { transport: createProviderTransport(provider, apiKey), model: settings.model, temperature: settings.temperature, limiter: limiter(),
+      admission });
   }
   if (config.mode === 'unavailable') return { ok: false, code: 'COPILOT_NOT_CONFIGURED' };
   if (isV2(input)) {
@@ -171,6 +183,9 @@ export async function copilotTurnReport(input: unknown): Promise<void> {
   // BUILD-ADMIN-AI-PROVIDERS-001: a live Copilot whose only key is Anthropic's is live here too (its model comes from the runtime settings).
   const config = { mode: copilotConfiguredMode(process.env) }, record = parseTurnMetrics(input);
   if (config.mode === 'off' || config.mode === 'unavailable' || !record || record.surface !== 'WEB') return;
+  // BUILD-FLOFI-SECURITY-HARDENING-001: a live turn exists only for a signed-in account (copilotInterpret), so an anonymous report is dropped
+  // instead of becoming a durable write anyone could repeat.
+  if (config.mode === 'live' && !await verifiedAccount(process.env)) return;
   const release = turnLimiter().acquire();
   if (!release) return;
   try {

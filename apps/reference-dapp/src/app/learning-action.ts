@@ -6,6 +6,8 @@ import { applyAction, applyObservations, applySettings, parseClientEvents, statu
 import { createCopilotLimiter, type CopilotLimiter } from '../server/copilot-service';
 import { namespaceOf, webLearningService } from '../server/learning-web';
 import { memoryPrincipals } from '../server/history-principals';
+import { currentWalletPrincipals } from '../server/session-principal';
+import { verifiedAccount } from '../server/verified-account';
 
 /**
  * BUILD-CHAT-LEARNING-001: the Copilot's Memory for FloFi's web chat. Every action reads the wallet sessions proven in this browser from their
@@ -107,6 +109,9 @@ export async function learningFeedback(events: unknown): Promise<void> {
   return withFlightAccess(async () => {
   const parsed = parseClientEvents(events);
   if (!parsed.length) return;
+  // BUILD-FLOFI-SECURITY-HARDENING-001: no durable write from a fully anonymous caller (public rollout makes withFlightAccess inert): a wallet
+  // proven in this browser or a verified account session is required. The events stay content-free and unattributed, as before.
+  if (!(await currentWalletPrincipals().catch(() => [])).length && !await verifiedAccount(process.env)) return;
   const release = feedbackLimiter().acquire();
   if (!release) return;
   try {

@@ -27,8 +27,10 @@ import { appendSettingsVersion, readActiveSettings, readSettingsVersion, type Se
 import { networkScope } from '../server/network-scope.ts';
 import { COPILOT_TOOL_DEFINITIONS, copilotToolsEnabled, type CopilotToolkit } from '../platform/copilot-tools.ts';
 import { adminMutation, codeOf, json, readJsonObject, type AdminHttpOptions } from './http.ts';
+import { copilotAdmissionGate, type CopilotAdmissionGate } from '../server/copilot-admission.ts';
 
-export type SettingsHttpOptions = AdminHttpOptions & { readonly fetch?: typeof fetch };
+export type SettingsHttpOptions = AdminHttpOptions & { readonly fetch?: typeof fetch;
+  /** Test seam: the probe's distributed admission (default: this deployment's, `copilot-admission.ts`). */ readonly admission?: CopilotAdmissionGate };
 export const PROBE_WINDOW_MS = 600_000, PROBE_LIMIT = 10;
 /**
  * BUILD-FLOFI-UNIFIED-COPILOT-001: the probe's fixed, harmless request names a network of the deployment's own scope (a mainnet in the public
@@ -106,6 +108,8 @@ export async function handleCopilotSettings(request: Request, options: SettingsH
     let telemetry: { outcome: string; durationMs: number; inputTokens: number | null; outputTokens: number | null; reasoningTokens: number | null; responseModel: string | null } | null = null;
     const result = await interpretCopilotV2(networkScope(env) === 'ENGINEERING' ? ENGINEERING_PROBE_TRANSCRIPT : PROBE_TRANSCRIPT, { transport, mode: 'live',
       surface: scope === 'WEB' ? 'WEB' : 'CHANNEL', toolkit: tools, orchestration: { maxRounds: 0 },
+      // BUILD-FLOFI-SECURITY-HARDENING-001: an operator probe spends the same credit, so it counts against the same global ceilings.
+      admission: options.admission ?? copilotAdmissionGate(env, async () => ({ db, tenantId }), `admin:${actor}`),
       settings: { model: settings.model, temperature: settings.temperature, maxOutputTokens: settings.maxOutputTokens, reasoningEffort: settings.reasoningEffort },
       telemetry: record => { telemetry = { outcome: record.outcome, durationMs: record.durationMs, inputTokens: record.inputTokens, outputTokens: record.outputTokens,
         reasoningTokens: record.reasoningTokens, responseModel: record.responseModel }; } });

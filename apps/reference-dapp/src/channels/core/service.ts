@@ -259,7 +259,7 @@ export function createChannelService(ctx: ChannelContext) {
     const interpret: TurnInterpreter | null = ctx.interpreter && core.copilot ? async (request, hints) => {
       if (!await modelAllowed(conversationId, now)) return { ok: false, code: 'COPILOT_BUSY' };
       const glossary = session ? ctx.learning!.glossary(session, request.messages, hints?.aliases ?? [], hints?.adapted ?? []) : null;
-      const result = await ctx.interpreter!(request, glossary?.glossary ? { glossary: glossary.glossary } : undefined);
+      const result = await ctx.interpreter!(request, { ...glossary?.glossary ? { glossary: glossary.glossary } : {}, subject: `channel:${conversationId}` });
       if (session && glossary) await ctx.learning!.record([{ kind: 'INTERPRETED', outcome: result.ok ? 'OK' : result.code, language: result.ok ? languageOf(result.intent) : null,
         privateEntries: glossary.privateEntries, globalEntries: glossary.globalEntries, knowledgeVersion: session.learning.globalVersion }], session.subjectId);
       return result;

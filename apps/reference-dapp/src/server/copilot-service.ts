@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createAdmissionLimiter, type AdmissionLimits } from './admission-limiter.ts';
+import { UNREPORTED_CALL_TOKENS, type CopilotAdmissionDecision, type CopilotAdmissionGate } from './copilot-admission.ts';
 import { COPILOT_LIMITS, COPILOT_OUTPUT_SCHEMA, CopilotIntentError, hasUnsafeCharacters, parseCopilotOutput, type CopilotIntentV1,
   type CopilotThreadMessage } from '../domain/copilot-intent';
 import { COPILOT_OUTPUT_SCHEMA_V2, COPILOT_TRANSCRIPT, COPILOT_V2_LIMITS, parseCopilotOutputV2, type CopilotIntentV2 } from '../domain/copilot-intent-v2';
@@ -216,18 +217,41 @@ export function createCopilotLimiter(limits: AdmissionLimits = COPILOT_SERVER_LI
 }
 export type CopilotLimiter = ReturnType<typeof createCopilotLimiter>;
 
+/**
+ * BUILD-FLOFI-SECURITY-HARDENING-001: the distributed admission (`copilot-admission.ts`) of one request, decided after the request is valid and
+ * the process limiter admitted it, and before the first provider call. A refusal returns before any provider is contacted.
+ */
+async function admitted(gate: CopilotAdmissionGate | undefined): Promise<CopilotAdmissionDecision | null> {
+  if (!gate) return null;
+  try { return await gate(); } catch { return { ok: false, code: 'COPILOT_ADMISSION_UNAVAILABLE' }; }
+}
+/** The tokens one provider call counts against the daily token ceilings: reported usage, or an estimate when a billable call reported none. */
+export function copilotCallTokens(response: CopilotHttpResponse | null, provider: CopilotProvider = 'OPENAI'): number {
+  if (response && (response.status < 200 || response.status >= 300)) return 0; // refused or failed upstream: not billed
+  const usage = billingRequest(response, { provider, surface: 'WEB' }, 0);
+  if (!response || (usage.inputTokens === null && usage.outputTokens === null)) return UNREPORTED_CALL_TOKENS;
+  return (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
+}
+
 export async function interpretCopilot(input: unknown, deps: { readonly transport: CopilotTransport; readonly model: string;
-  readonly temperature: number | null; readonly limiter?: CopilotLimiter }): Promise<CopilotResult> {
+  readonly temperature: number | null; readonly limiter?: CopilotLimiter; readonly admission?: CopilotAdmissionGate }): Promise<CopilotResult> {
   let messages: CopilotThreadMessage[];
   try { messages = validateCopilotRequest(input); } catch { return { ok: false, code: 'COPILOT_INPUT_INVALID' }; }
   const release = deps.limiter ? deps.limiter.acquire() : () => undefined;
   if (!release) return { ok: false, code: 'COPILOT_BUSY' };
+  const admission = await admitted(deps.admission);
+  if (admission && !admission.ok) { release(); return { ok: false, code: admission.code }; }
+  let response: CopilotHttpResponse | null = null, calls = 0;
   try {
-    const response = await deps.transport({ body: JSON.stringify(buildCopilotRequest(deps.model, deps.temperature, messages)) });
+    calls = 1;
+    response = await deps.transport({ body: JSON.stringify(buildCopilotRequest(deps.model, deps.temperature, messages)) });
     return { ok: true, intent: readCopilotResponse(response) };
   } catch (cause) {
     return { ok: false, code: cause instanceof CopilotServiceError && /^COPILOT_[A-Z_]{2,60}$/.test(cause.message) ? cause.message : 'COPILOT_UNAVAILABLE' };
-  } finally { release(); }
+  } finally {
+    release();
+    if (admission?.ok) await admission.release({ providerCalls: calls, tokens: calls ? copilotCallTokens(response) : 0 });
+  }
 }
 
 // ── BUILD-COPILOT-002: protocol V2 (bounded conversation, CopilotIntentV2) ─────────────────────────────────────────────
@@ -488,16 +512,22 @@ export async function interpretCopilotV2(input: unknown, deps: { readonly transp
   readonly billing?: Pick<BillingRequest, 'provider' | 'surface'>;
   /** BUILD-CHAT-LEARNING-001: the rendered glossary for this request (`copilot-glossary.ts`), or none. */ readonly glossary?: string | null;
   /** BUILD-FLOFI-INTELLIGENCE-001: FloFi's read-only tools for this turn (`copilot-tools.ts`); absent, the turn is one request without tools. */
-  readonly toolkit?: CopilotToolkit | null; readonly orchestration?: Partial<Record<keyof typeof COPILOT_ORCHESTRATION_LIMITS, number>>; readonly surface?: 'WEB' | 'CHANNEL' }): Promise<CopilotResultV2> {
+  readonly toolkit?: CopilotToolkit | null; readonly orchestration?: Partial<Record<keyof typeof COPILOT_ORCHESTRATION_LIMITS, number>>; readonly surface?: 'WEB' | 'CHANNEL';
+  /** BUILD-FLOFI-SECURITY-HARDENING-001: the distributed admission of this request (required for every live caller; see copilot-admission-coverage.test.ts). */
+  readonly admission?: CopilotAdmissionGate }): Promise<CopilotResultV2> {
   const now = deps.now ?? (() => performance.now()), started = now(), glossary = deps.glossary ?? null;
   const billing = deps.mode === 'live' && deps.telemetry ? deps.billing : undefined;
   const billingRequests: BillingRequest[] = [];
+  const spent = { calls: 0, tokens: 0 };
   async function callProvider(body: string) {
-    if (!billing) return deps.transport({ body });
     const start = now();
     let result: CopilotHttpResponse | null = null;
+    spent.calls += 1;
     try { result = await deps.transport({ body }); return result; }
-    finally { billingRequests.push(billingRequest(result, billing, Math.max(0, Math.round(now() - start)))); }
+    finally {
+      if (deps.admission) spent.tokens += copilotCallTokens(result, deps.billing?.provider);
+      if (billing) billingRequests.push(billingRequest(result, billing, Math.max(0, Math.round(now() - start))));
+    }
   }
   let messages: CopilotThreadMessage[] = [];
   const report = (outcome: string, extra: Partial<CopilotTelemetry> = {}) => deps.telemetry?.({ event: 'flofi.copilot.interpret', protocol: 'v2', mode: deps.mode,
@@ -513,6 +543,13 @@ export async function interpretCopilotV2(input: unknown, deps: { readonly transp
   try { messages = validateCopilotRequestV2(input); context = requestContext(input); language = replyLanguageOf(input) ?? 'EN'; } catch { report('COPILOT_INPUT_INVALID'); return { ok: false, code: 'COPILOT_INPUT_INVALID' }; }
   const release = deps.limiter ? deps.limiter.acquire() : () => undefined;
   if (!release) { report('COPILOT_BUSY'); return { ok: false, code: 'COPILOT_BUSY' }; }
+  const admission = await admitted(deps.admission);
+  if (admission && !admission.ok) {
+    release(); report(admission.code);
+    // A short wait is shown as "try again in about N s"; a daily limit says when it renews instead.
+    const retry = admission.retryAfterSeconds && admission.retryAfterSeconds <= 120 ? admission.retryAfterSeconds : null;
+    return retry ? { ok: false, code: admission.code, retryAfterSeconds: retry } : { ok: false, code: admission.code };
+  }
   const toolkit = deps.toolkit ?? null, limits = { ...COPILOT_ORCHESTRATION_LIMITS, ...deps.orchestration };
   // Grounding facts: the user's words, FloFi's context card, and every tool output of this turn.
   const facts: string[] = [...messages.filter(message => message.role === 'user').map(message => message.text), ...context.card ? [JSON.stringify(context.card)] : []];
@@ -563,7 +600,10 @@ export async function interpretCopilotV2(input: unknown, deps: { readonly transp
     // code, so a user can never tell the operator's billing state or which model is unavailable.
     const shown = PUBLIC_CODES[code] ?? code;
     return retry ? { ok: false, code: shown, retryAfterSeconds: retry } : { ok: false, code: shown };
-  } finally { release(); }
+  } finally {
+    release();
+    if (admission?.ok) await admission.release({ providerCalls: spent.calls, tokens: spent.tokens });
+  }
 }
 /**
  * BUILD-FLOFI-INTELLIGENCE-001: one content-free turn record (`intelligence/turn-metrics.ts`), under the same switch as the interpretation records
