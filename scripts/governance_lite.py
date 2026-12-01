@@ -18,6 +18,17 @@ SECRET_PATTERNS = {
     "Slack token": r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b",
     "API token": r"\bsk-[A-Za-z0-9_-]{20,}\b",
     "seed phrase": r"(?i)\b(?:mnemonic|seed[_-]?phrase)\s*[:=]\s*[\"']((?:[a-z]+\s+){11,23}[a-z]+)[\"']",
+    # BUILD-FLOFI-SECURITY-HARDENING-001: provider formats the generic families above miss (shared with scripts/client_artifact_scan.py).
+    "Anthropic API key": r"\bsk-ant-(?:api|admin)\d{2}-[A-Za-z0-9_-]{20,}",
+    "Stripe secret key": r"\b(?:sk|rk)_live_[A-Za-z0-9]{20,}",
+    "Mercado Pago access token": r"\b(?:APP_USR|TEST)-\d{10,20}-\d{6}-[0-9a-f]{32}-\d{6,12}\b",
+    "Resend API key": r"\bre_[A-Za-z0-9]{8,}_[A-Za-z0-9]{16,}\b",
+    "Telegram bot token": r"\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b",
+    "Google API key": r"\bAIza[0-9A-Za-z_-]{35}\b",
+    # Loopback and RFC 2606 reserved hosts (`.example`, `.test`, `.invalid`, `localhost`) are disposable test databases, not credentials.
+    "database URL with password": r"\bpostgres(?:ql)?://[^\s:@/\"'`]{1,64}:([^\s@/\"'`$]{8,})@"
+                                  r"(?!(?:127\.0\.0\.1|localhost|\[::1\]|[A-Za-z0-9.-]*\.(?:example|test|invalid|localhost))(?:[:/\"'`\s]|$))",
+    "keyed RPC URL": r"(?:alchemy\.com/v2/|infura\.io/v3/|quiknode\.pro/|helius-rpc\.com/?\?api-key=)([A-Za-z0-9_-]{20,})",
 }
 PLACEHOLDER = re.compile(r"(?i)^(?:YOUR[_-].*|REPLACE[_-]ME.*|EXAMPLE[_-].*|PLACEHOLDER[_-].*|<[^>]+>)$")
 AUTO_MERGE = re.compile(
@@ -121,14 +132,16 @@ def control_errors(files):
     required = (GOVERNANCE, CONTRACTS, "scripts/guarded-release-browser.mjs", "scripts/governance_lite.py",
                 "scripts/test_governance_lite.py", "CLAUDE.md", "docs/SCOPE_GUARD.md",
                 "scripts/bootstrap-ci.py", "pnpm-lock.yaml", "pnpm-workspace.yaml", DEPENDENCY_POLICY,
-                "scripts/dependency_security.py", "scripts/sbom_verify.py", SBOM_SCRIPT, "scripts/function_traces.py")
+                "scripts/dependency_security.py", "scripts/sbom_verify.py", SBOM_SCRIPT, "scripts/function_traces.py",
+                "scripts/client_artifact_scan.py")
     errors.extend("Missing safety control: " + path for path in required if not files.get(path))
     for path, commands in {
         GOVERNANCE: ("python3 -m unittest discover -s scripts -p 'test_governance_lite.py'",
                      "python3 scripts/governance_lite.py", "git diff --check", "git diff --check HEAD^1 HEAD"),
         CONTRACTS: ("python3 scripts/bootstrap-ci.py", "pnpm install --frozen-lockfile --ignore-scripts",
                     "python3 scripts/dependency_security.py verify", "bash scripts/ci-sbom.sh", "pnpm typecheck", "pnpm lint",
-                    "pnpm build", "python3 scripts/function_traces.py apps/reference-dapp", "pnpm schemas:check", "python3 scripts/agent_guard.py check",
+                    "pnpm build", "python3 scripts/function_traces.py apps/reference-dapp",
+                    "python3 scripts/client_artifact_scan.py apps/reference-dapp", "pnpm schemas:check", "python3 scripts/agent_guard.py check",
                     'pnpm test --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/flofi-agent-unit.json"',
                     'python3 scripts/agent_guard.py verify-results "$RUNNER_TEMP/flofi-agent-unit.json"', "pnpm test:anvil",
                     "pnpm test:fork --testTimeout=30000", "pnpm audit --prod --audit-level low",

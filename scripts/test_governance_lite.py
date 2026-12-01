@@ -19,7 +19,7 @@ def safety_files():
              "scripts/bootstrap-ci.py", "CLAUDE.md", "docs/SCOPE_GUARD.md", "package.json",
              "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", DEPENDENCY_POLICY, SBOM_SCRIPT,
              "scripts/dependency_security.py", "scripts/sbom_verify.py", "scripts/function_traces.py",
-             "LICENSES/Apache-2.0.txt", "LICENSES/AGPL-3.0-only.txt"]
+             "scripts/client_artifact_scan.py", "LICENSES/Apache-2.0.txt", "LICENSES/AGPL-3.0-only.txt"]
     return {path: (ROOT / path).read_text() for path in paths}
 
 
@@ -150,6 +150,20 @@ class GovernanceLite(unittest.TestCase):
             files["scripts/merge.sh"] = command
             self.assertTrue(any("automated merge" in e for e in control_errors(files)))
 
+    def test_provider_credential_formats_are_secrets_and_test_hosts_are_not(self):
+        # BUILD-FLOFI-SECURITY-HARDENING-001: assembled at run time so this file holds no credential-shaped literal.
+        samples = {"Anthropic API key": "sk" + "-ant-api03-" + "Q" * 40, "Stripe secret key": "sk" + "_live_" + "Q" * 24,
+                   "Mercado Pago access token": "APP" + "_USR-1234567890123456-123456-" + "a" * 32 + "-1234567890",
+                   "Resend API key": "re" + "_Abcdefgh12_" + "Q" * 24, "Telegram bot token": "123456789" + ":AA" + "Q" * 33,
+                   "Google API key": "AI" + "za" + "Q" * 35, "database URL with password": "postgres" + "://app:" + "Q" * 20 + "@ep-x.neon.tech/db",
+                   "keyed RPC URL": "https://base-mainnet.g.alchemy" + ".com/v2/" + "Q" * 32}
+        for family, value in samples.items():
+            with self.subTest(family=family):
+                self.assertTrue(any(family in error for error in secret_errors("src/config.ts", f'const v = "{value}";')))
+        for host in ("127.0.0.1:5432", "localhost", "db.internal.example:5432", "ci.test", "x.invalid"):
+            with self.subTest(host=host):
+                self.assertEqual(secret_errors("x.test.ts", "postgres" + f"://flofi:{'Q' * 20}@{host}/flofi"), [])
+
     def test_ci_dependency_test_browser_and_evidence_gates_remain(self):
         for command in ("pnpm typecheck", "pnpm lint", "pnpm build", "pnpm schemas:check", "python3 scripts/agent_guard.py check",
                         'pnpm test --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/flofi-agent-unit.json"',
@@ -157,6 +171,8 @@ class GovernanceLite(unittest.TestCase):
                         "pnpm install --frozen-lockfile --ignore-scripts", "pnpm audit --prod --audit-level low",
                         "python3 scripts/dependency_security.py verify", "bash scripts/ci-sbom.sh",
                         "python3 scripts/function_traces.py apps/reference-dapp",
+                        # BUILD-FLOFI-SECURITY-HARDENING-001: the client artifact credential gate.
+                        "python3 scripts/client_artifact_scan.py apps/reference-dapp",
                         "node scripts/guarded-release-browser.mjs critical",
                         "node scripts/guarded-release-browser.mjs extended",
                         "node scripts/guarded-release-browser.mjs composition"):

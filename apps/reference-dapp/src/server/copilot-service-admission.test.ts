@@ -52,7 +52,7 @@ describe('BUILD-FLOFI-SECURITY-HARDENING-001 admission inside the interpreters',
   it('a live channel turn needs a subject and an admission from its entry point', async () => {
     const env = { FLOFI_COPILOT: 'live', OPENAI_API_KEY: 'test-key-not-real', OPENAI_COPILOT_MODEL: 'test-model', FLOFI_COPILOT_TOOLS: 'off' };
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => { throw new Error('no network in this test'); });
-    const live = async () => ({ ok: true as const, provider: 'OPENAI' as const, apiKey: 'test-key-not-real', settings: { ...settings, timeoutMs: 5_000 } });
+    const live = async () => ({ ok: true as const, provider: 'OPENAI' as const, apiKey: 'test-key', settings: { ...settings, timeoutMs: 5_000 } });
     try {
       const unwired = channelInterpreter(env, { enabled: true, live, toolkit: null })!;
       expect(await unwired(V2 as never, { subject: 'channel:c1' })).toEqual({ ok: false, code: 'COPILOT_ADMISSION_UNAVAILABLE' });

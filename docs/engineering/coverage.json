@@ -2509,6 +2509,38 @@
     "app.components.universal-bridge-bitcoin-address": {
       "path": "apps/reference-dapp/src/components/universal-bridge-bitcoin-address.test.tsx",
       "stage": "unit"
+    },
+    "app.server.copilot-admission.pg": {
+      "path": "apps/reference-dapp/src/server/copilot-admission.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.server.copilot-admission-coverage": {
+      "path": "apps/reference-dapp/src/server/copilot-admission-coverage.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-service-admission": {
+      "path": "apps/reference-dapp/src/server/copilot-service-admission.test.ts",
+      "stage": "unit"
+    },
+    "app.copilot-action": {
+      "path": "apps/reference-dapp/src/app/copilot-action.test.ts",
+      "stage": "unit"
+    },
+    "app.server.verified-account": {
+      "path": "apps/reference-dapp/src/server/verified-account.test.ts",
+      "stage": "unit"
+    },
+    "app.server.public-request-limit.pg": {
+      "path": "apps/reference-dapp/src/server/public-request-limit.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.api.flofi-readiness": {
+      "path": "apps/reference-dapp/src/app/api/flofi/readiness/route.test.ts",
+      "stage": "unit"
+    },
+    "scripts.test_ci_client_artifact_scan": {
+      "path": "scripts/test_ci_client_artifact_scan.py",
+      "stage": "governance"
     }
   },
   "requiredUnitSuites": [
@@ -3572,7 +3604,9 @@
         "app.platform.engineering-continuity",
         "app.state.flofi-conversation",
         "app.server.chat-initiation",
-        "app.state.chat-initiation"
+        "app.state.chat-initiation",
+        "app.server.copilot-admission-coverage",
+        "app.copilot-action"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity."
@@ -4019,7 +4053,8 @@
         "app.app.api.dashboard.history.route",
         "app.app.api.dashboard.activity.route",
         "app.api.dashboard-positions",
-        "app.app.api.build-estimate.route"
+        "app.app.api.build-estimate.route",
+        "app.api.flofi-readiness"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -6816,12 +6851,14 @@
         "tsconfig.base.json",
         "turbo.json",
         "vitest.config.ts",
-        "scripts/bitcoin-route-matrix.mjs"
+        "scripts/bitcoin-route-matrix.mjs",
+        "scripts/client_artifact_scan.py"
       ],
       "suites": [
         "scripts.test_ci_agent_evolution",
         "scripts.test_ci_agent_guard",
         "scripts.test_ci_claude_agents",
+        "scripts.test_ci_client_artifact_scan",
         "scripts.test_ci_dependency_security",
         "scripts.test_ci_function_traces",
         "scripts.test_ci_gcp_orchestration",
@@ -8419,7 +8456,8 @@
         "apps/reference-dapp/src/server/copilot-service.ts",
         "apps/reference-dapp/src/server/copilot-toolkit.ts",
         "apps/reference-dapp/src/server/conversation-scope.ts",
-        "apps/reference-dapp/src/server/chat-initiation.ts"
+        "apps/reference-dapp/src/server/chat-initiation.ts",
+        "apps/reference-dapp/src/server/copilot-admission.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -8430,7 +8468,10 @@
         "app.server.copilot-prompt-scope",
         "app.state.flofi-conversation",
         "app.server.conversation-scope",
-        "app.server.chat-initiation"
+        "app.server.chat-initiation",
+        "app.server.copilot-admission.pg",
+        "app.server.copilot-admission-coverage",
+        "app.server.copilot-service-admission"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",
@@ -8808,6 +8849,7 @@
         "apps/reference-dapp/src/server/engineering-ui.ts",
         "apps/reference-dapp/src/server/flow-runtime.ts",
         "apps/reference-dapp/src/server/platform-state-host.ts",
+        "apps/reference-dapp/src/server/public-request-limit.ts",
         "apps/reference-dapp/src/server/public-testnet-service.ts",
         "apps/reference-dapp/src/server/readiness.ts",
         "apps/reference-dapp/src/server/simulation-observer.ts",
@@ -8842,7 +8884,8 @@
         "reference-reconciler.evidence",
         "workflow-contracts.revision-state",
         "app.server.build-estimate-latency",
-        "app.platform.state-host.pg"
+        "app.platform.state-host.pg",
+        "app.server.public-request-limit.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -9988,7 +10031,8 @@
         "apps/reference-dapp/src/server/flight-access.ts",
         "apps/reference-dapp/src/app/flight-wallet-action.ts",
         "apps/reference-dapp/src/server/execution-guard.ts",
-        "apps/reference-dapp/src/server/flight-gate.ts"
+        "apps/reference-dapp/src/server/flight-gate.ts",
+        "apps/reference-dapp/src/server/verified-account.ts"
       ],
       "suites": [
         "app.flight.beta-access",
@@ -9997,7 +10041,9 @@
         "app.server.execution-guard",
         "app.backend.beta-access.pg",
         "app.domain.flight-refusal",
-        "app.flight.board-access-http"
+        "app.flight.board-access-http",
+        "app.copilot-action",
+        "app.server.verified-account"
       ],
       "gaps": [
         "Temporary team policy is tested in the required beta-access unit/PostgreSQL suites and guarded flight-team-early-access browser profile. Its e2e/flight-team-clock.mjs preload is an engineering-only fixture excluded from the maintained production source inventory; no hosted-clock or real-wallet acceptance is established.",

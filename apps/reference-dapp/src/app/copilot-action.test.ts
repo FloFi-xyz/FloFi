@@ -23,7 +23,7 @@ vi.mock('../server/platform-state-host', () => ({ platformStateHost: async (...a
 vi.mock('../server/copilot-runtime', () => ({
   runtimeSettingsEnabled: () => false, logCopilotSettingsFailure: () => undefined, publicCopilotCode: () => 'COPILOT_UNAVAILABLE',
   resolveCopilotLive: async (...args: unknown[]) => { fake.resolve(...args);
-    return { ok: true, provider: 'OPENAI', apiKey: 'test-key-not-real', settings: { model: 'test-model', temperature: 0, maxOutputTokens: 512, reasoningEffort: null, timeoutMs: 5_000 } }; },
+    return { ok: true, provider: 'OPENAI', apiKey: 'test-key', settings: { model: 'test-model', temperature: 0, maxOutputTokens: 512, reasoningEffort: null, timeoutMs: 5_000 } }; },
 }));
 vi.mock('../server/copilot-providers', async importOriginal => ({ ...await importOriginal<typeof import('../server/copilot-providers')>(),
   createProviderTransport: (...args: unknown[]) => { fake.factory(...args); return fake.transport; } }));
