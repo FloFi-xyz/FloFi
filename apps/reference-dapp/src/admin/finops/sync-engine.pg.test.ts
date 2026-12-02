@@ -44,8 +44,9 @@ async function due(tenant: string, id?: FinancialProviderId) {
     WHERE tenant_id = $1 AND ($2::text IS NULL OR provider = $2)`, [tenant, id ?? null]);
 }
 
-async function plan(tenant: Awaited<ReturnType<typeof host>>, id: FinancialProviderId, periods: readonly { period: Period; historical: boolean }[]) {
-  await configureFinancialSync(tenant, [id]);
+async function plan(tenant: Awaited<ReturnType<typeof host>>, id: FinancialProviderId, periods: readonly { period: Period; historical: boolean }[],
+  enabled: readonly FinancialProviderId[] = [id]) {
+  await configureFinancialSync(tenant, enabled);
   await tenant.db.query(`UPDATE finops_sync_jobs SET next_run_at = clock_timestamp() - interval '1 second',
     cycle_started_at = clock_timestamp(), periods = $3::jsonb WHERE tenant_id = $1 AND provider = $2`,
   [tenant.tenantId, id, JSON.stringify(periods)]);
@@ -133,12 +134,14 @@ describe('autonomous Financial Sync on disposable PostgreSQL', () => {
       throw new Error('upstream response with private detail');
     });
     const worker = engine(h.tenantId, [target('openai', down), target('circleci', async ({ period }) => metered(period))]);
-    await configureFinancialSync(h, ['openai', 'circleci']);
+    const planned = [{ period: { from: '2026-11-01', to: '2026-11-02' }, historical: false }];
+    await plan(h, 'openai', planned, ['openai', 'circleci']);
+    await plan(h, 'circleci', planned, ['openai', 'circleci']);
     await h.db.query(`UPDATE finops_sync_jobs SET next_run_at = clock_timestamp() - interval '2 seconds'
       WHERE tenant_id = $1 AND provider = 'openai'`, [h.tenantId]);
     const blocked = worker.runOnce();
     try {
-      await entered.promise;
+      await Promise.race([entered.promise, blocked.then(() => { throw new Error('OpenAI did not acquire the first lease'); })]);
       expect(await worker.runOnce()).toBe(true);
       await h.db.query("INSERT INTO work_items (tenant_id, kind, dedupe_key, state) VALUES ($1, 'workflow-run.advance', 'fixture-run', 'READY')", [h.tenantId]);
       const executionQueue = createPostgresWorkQueue({ db: h.db, ownerId: 'fixture-worker', tenantId: h.tenantId });
@@ -187,6 +190,9 @@ describe('autonomous Financial Sync on disposable PostgreSQL', () => {
     const h = await host();
     const wrong = engine(h.tenantId, [target('neon', async ({ period }) => monetary(period)),
       target('openai', async () => { throw new Error('FINOPS_PROVIDER_NO_COST_DATA'); })]);
+    const planned = [{ period: { from: '2026-11-01', to: '2026-11-02' }, historical: false }];
+    await plan(h, 'neon', planned, ['neon', 'openai']);
+    await plan(h, 'openai', planned, ['neon', 'openai']);
     for (let index = 0; index < 5; index++) await wrong.runOnce();
     const { providers } = await readFinancialSync(h);
     expect(providers.find(provider => provider.id === 'neon')).toMatchObject({ errorCode: 'FINOPS_PROVIDER_RESPONSE_INVALID', coverage: [] });

@@ -57,6 +57,8 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Res
       return html(walletPage(outcome.url, session ? DEEPLINK_WALLETS[session.wallet].name : 'wallet', language)); }
     return html(statusPage(outcome.page, outcome.session, language, { telegramBot: telegramBot(), ended: endedLine(outcome.session, language) }));
   } catch (error) {
+    const code = codeOf(error);
+    if (code === 'NATIVE_CONFIRMATION_INVALID' || code === 'NATIVE_SESSION_NOT_FOUND') return html(statusPage('IGNORED', null, language));
     const session = await nativeSigningService(process.env).then(s => s.latestById(handoffId, sessionId)).catch(() => null);
     // After the signed bytes arrived, never "nothing changed": the page says it was signed and the status follows in the conversation.
     if (session && (session.state === 'SUBMITTING' || session.state === 'SUBMITTED')) return html(statusPage('RETURN', session, language, { telegramBot: telegramBot() }));

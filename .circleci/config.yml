@@ -143,8 +143,10 @@ commands:
           command: |
             set -euo pipefail
             source scripts/ci-observe.sh 'Production build'
+            source scripts/ci-build-sentinels.sh
             pnpm build
             python3 scripts/function_traces.py apps/reference-dapp
+            python3 scripts/client_artifact_scan.py apps/reference-dapp
   bootstrap-anvil:
     description: "The exact approved anvil"
     steps:

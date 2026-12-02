@@ -45,7 +45,13 @@ const config: NextConfig = {
     // proxy's complete nonce policy instead (src/accounts/account-csp.ts), which replaces this one. `nosniff` everywhere: with a
     // `script-src 'self'` policy no same-origin response that is not JavaScript can ever run as a script.
     const privyConnect = PRIVY_CONNECT_SOURCES.join(' ');
-    return [{ source: '/:path*', headers: [{ key: 'Content-Security-Policy', value: `connect-src 'self' ${privyConnect}` }, { key: 'X-Content-Type-Options', value: 'nosniff' }] },
+    // Keep wallet, authentication and payment providers' device permissions at the browser defaults.
+    const permissions = 'midi=(), magnetometer=(), gyroscope=(), accelerometer=(), browsing-topics=()';
+    // BUILD-FLOFI-SECURITY-HARDENING-001: Next.js keeps the first Content-Security-Policy a response receives, so this default policy would replace
+    // the complete policies the OAuth endpoints and the native signing transit pages send themselves (no script or one hashed script, forms only to
+    // FloFi and the client's redirect origin). Those paths get only their own; every other path keeps this default.
+    return [{ source: '/:path*', headers: [{ key: 'X-Content-Type-Options', value: 'nosniff' }, { key: 'Permissions-Policy', value: permissions }] },
+      { source: '/:path((?!oauth/authorize$|api/native-signing/).*)', headers: [{ key: 'Content-Security-Policy', value: `connect-src 'self' ${privyConnect}` }] },
       { source: '/developers/console', headers: sensitive }, { source: '/approve', headers: sensitive }, { source: '/connections', headers: sensitive },
       // BUILD-FLOFI-AUTH-WALLETS-001: sign-in, wallet onboarding and Credentials (wallet import/export) are never framed by another site.
       // BUILD-FLOFI-IDENTITY-RECOVERY-UX-001: Sign-in methods (linking, duplicate-account move) too.

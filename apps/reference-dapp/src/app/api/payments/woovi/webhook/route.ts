@@ -13,7 +13,19 @@ const headers = { 'cache-control': 'no-store', 'x-content-type-options': 'nosnif
 export async function POST(request: Request): Promise<Response> {
   if (Number(request.headers.get('content-length') ?? '0') > WOOVI_WEBHOOK_MAX_BYTES) return Response.json({ code: 'WEBHOOK_TOO_LARGE' }, { status: 413, headers });
   try {
-    const outcome = await receiveWooviWebhook({ rawBody: await request.text(), signature: request.headers.get('x-webhook-signature'), env: process.env,
+    const reader = request.body?.getReader(), chunks: Uint8Array[] = [];
+    let bytes = 0;
+    while (reader) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > WOOVI_WEBHOOK_MAX_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        return Response.json({ code: 'WEBHOOK_TOO_LARGE' }, { status: 413, headers });
+      }
+      chunks.push(value);
+    }
+    const outcome = await receiveWooviWebhook({ rawBody: Buffer.concat(chunks, bytes), signature: request.headers.get('x-webhook-signature'), env: process.env,
       locator: () => paymentRunLocator(process.env) });
     return Response.json({ code: outcome.code }, { status: outcome.status, headers });
   } catch {

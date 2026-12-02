@@ -159,14 +159,20 @@ export function createMercadoPagoCardProvider(configuration: Extract<MercadoPago
     return typeof match?.id === 'string' && CUSTOMER_ID.test(match.id) ? match.id : fail('CARD_PROVIDER_RESPONSE_INVALID');
   }
 
+  function validateCardSetup({ token, email }: { token: string; email: string }) {
+    if (typeof token !== 'string' || !TOKEN.test(token) || containsCardNumber(token)) fail('CARD_TOKEN_INVALID');
+    const address = typeof email === 'string' ? email.trim() : '';
+    if (address.length > 254 || !EMAIL.test(address) || containsCardNumber(address)) fail('CARD_EMAIL_INVALID');
+    return { token, email: address };
+  }
+
   return {
     id: PROVIDER.id, name: PROVIDER.name, environment,
     beginSecureCardSetup: (): CardProviderClient => ({ kind: 'mercado_pago_secure_fields', publicKey: configuration.publicKey, locale: 'pt-BR', sdkUrl: MERCADO_PAGO_SDK }),
-    async finalizeTokenizedCard({ token, email }) {
-      if (typeof token !== 'string' || !TOKEN.test(token) || containsCardNumber(token)) fail('CARD_TOKEN_INVALID');
-      const address = typeof email === 'string' ? email.trim() : '';
-      if (address.length > 254 || !EMAIL.test(address) || containsCardNumber(address)) fail('CARD_EMAIL_INVALID');
-      const customerId = await customerFor(address);
+    validateCardSetup,
+    async finalizeTokenizedCard(input) {
+      const { token, email } = validateCardSetup(input);
+      const customerId = await customerFor(email);
       // The card token is single-use at Mercado Pago, so a repeated request cannot save the card twice.
       const saved = await call({ method: 'POST', path: `/v1/customers/${encodeURIComponent(customerId)}/cards`, body: { token } });
       if (saved.status < 200 || saved.status >= 300) providerFailure(saved);

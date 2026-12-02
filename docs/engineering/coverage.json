@@ -1822,6 +1822,10 @@
       "path": "apps/reference-dapp/backend/solana-lending-purge.pg.test.ts",
       "stage": "postgres"
     },
+    "app.backend.solana-cloud.pg": {
+      "path": "apps/reference-dapp/backend/solana-cloud.pg.test.ts",
+      "stage": "postgres"
+    },
     "cloud-runtime.certificate-0032.pg": {
       "path": "packages/cloud-runtime/test/certificate-0032.pg.test.ts",
       "stage": "postgres"
@@ -2509,6 +2513,26 @@
     "app.components.universal-bridge-bitcoin-address": {
       "path": "apps/reference-dapp/src/components/universal-bridge-bitcoin-address.test.tsx",
       "stage": "unit"
+    },
+    "app.copilot-action": {
+      "path": "apps/reference-dapp/src/app/copilot-action.test.ts",
+      "stage": "unit"
+    },
+    "app.card-action": {
+      "path": "apps/reference-dapp/src/app/card-action.test.ts",
+      "stage": "unit"
+    },
+    "app.server.public-request-limit.pg": {
+      "path": "apps/reference-dapp/src/server/public-request-limit.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.api.flofi-readiness": {
+      "path": "apps/reference-dapp/src/app/api/flofi/readiness/route.test.ts",
+      "stage": "unit"
+    },
+    "scripts.test_ci_client_artifact_scan": {
+      "path": "scripts/test_ci_client_artifact_scan.py",
+      "stage": "governance"
     }
   },
   "requiredUnitSuites": [
@@ -3572,7 +3596,8 @@
         "app.platform.engineering-continuity",
         "app.state.flofi-conversation",
         "app.server.chat-initiation",
-        "app.state.chat-initiation"
+        "app.state.chat-initiation",
+        "app.copilot-action"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity."
@@ -3763,7 +3788,8 @@
         "app.e2e.liquidity-position-management",
         "app.server.defi-positions-cache",
         "app.e2e.chat-liquidity-positions",
-        "app.e2e.orca-position-management"
+        "app.e2e.orca-position-management",
+        "app.backend.solana-cloud.pg"
       ],
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",
@@ -4019,7 +4045,8 @@
         "app.app.api.dashboard.history.route",
         "app.app.api.dashboard.activity.route",
         "app.api.dashboard-positions",
-        "app.app.api.build-estimate.route"
+        "app.app.api.build-estimate.route",
+        "app.api.flofi-readiness"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -6816,12 +6843,15 @@
         "tsconfig.base.json",
         "turbo.json",
         "vitest.config.ts",
-        "scripts/bitcoin-route-matrix.mjs"
+        "scripts/bitcoin-route-matrix.mjs",
+        "scripts/client_artifact_scan.py",
+        "scripts/ci-build-sentinels.sh"
       ],
       "suites": [
         "scripts.test_ci_agent_evolution",
         "scripts.test_ci_agent_guard",
         "scripts.test_ci_claude_agents",
+        "scripts.test_ci_client_artifact_scan",
         "scripts.test_ci_dependency_security",
         "scripts.test_ci_function_traces",
         "scripts.test_ci_gcp_orchestration",
@@ -8527,6 +8557,7 @@
       "sharedFinancialCore": false,
       "sources": [
         "apps/reference-dapp/src/server/liquidity-service.ts",
+        "apps/reference-dapp/src/server/orca-liquidity-response.ts",
         "apps/reference-dapp/src/server/orca-liquidity-service.ts",
         "apps/reference-dapp/src/server/uniswap-liquidity-mock.ts",
         "apps/reference-dapp/src/server/uniswap-liquidity-service.ts",
@@ -8559,7 +8590,8 @@
         "app.e2e.liquidity-position-management",
         "app.server.defi-positions-cache",
         "app.e2e.chat-liquidity-positions",
-        "app.e2e.orca-position-management"
+        "app.e2e.orca-position-management",
+        "app.backend.solana-cloud.pg"
       ],
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",
@@ -8662,9 +8694,11 @@
       "id": "server--security",
       "primary": "flofi-security",
       "dependencies": [
+        "flofi-chat",
         "flofi-data-privacy",
         "flofi-developers",
         "flofi-mcp",
+        "flofi-payments-billing",
         "flofi-wallet-execution",
         "flofi-workflow"
       ],
@@ -8674,7 +8708,8 @@
         "apps/reference-dapp/src/server/delegation-operation.ts",
         "apps/reference-dapp/src/server/run-ownership.ts",
         "apps/reference-dapp/src/server/session-principal.ts",
-        "apps/reference-dapp/src/server/history-principals.ts"
+        "apps/reference-dapp/src/server/history-principals.ts",
+        "apps/reference-dapp/src/server/public-request-limit.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -8682,7 +8717,10 @@
         "app.mcp.oauth.foundation",
         "app.state.review-authorization",
         "cloud-runtime.tenancy.pg",
-        "app.server.history-principals"
+        "app.server.history-principals",
+        "app.copilot-action",
+        "app.server.public-request-limit.pg",
+        "app.card-action"
       ],
       "gaps": [
         "Adversarial fixtures and isolation tests are not a penetration test or proof against all attacks."

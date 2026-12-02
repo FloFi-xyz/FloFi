@@ -217,12 +217,13 @@ export function createCopilotLimiter(limits: AdmissionLimits = COPILOT_SERVER_LI
 export type CopilotLimiter = ReturnType<typeof createCopilotLimiter>;
 
 export async function interpretCopilot(input: unknown, deps: { readonly transport: CopilotTransport; readonly model: string;
-  readonly temperature: number | null; readonly limiter?: CopilotLimiter }): Promise<CopilotResult> {
+  readonly temperature: number | null; readonly limiter?: CopilotLimiter; readonly allowRequest?: () => Promise<boolean> }): Promise<CopilotResult> {
   let messages: CopilotThreadMessage[];
   try { messages = validateCopilotRequest(input); } catch { return { ok: false, code: 'COPILOT_INPUT_INVALID' }; }
   const release = deps.limiter ? deps.limiter.acquire() : () => undefined;
   if (!release) return { ok: false, code: 'COPILOT_BUSY' };
   try {
+    if (deps.allowRequest && !await deps.allowRequest()) return { ok: false, code: 'COPILOT_BUSY' };
     const response = await deps.transport({ body: JSON.stringify(buildCopilotRequest(deps.model, deps.temperature, messages)) });
     return { ok: true, intent: readCopilotResponse(response) };
   } catch (cause) {
@@ -488,7 +489,8 @@ export async function interpretCopilotV2(input: unknown, deps: { readonly transp
   readonly billing?: Pick<BillingRequest, 'provider' | 'surface'>;
   /** BUILD-CHAT-LEARNING-001: the rendered glossary for this request (`copilot-glossary.ts`), or none. */ readonly glossary?: string | null;
   /** BUILD-FLOFI-INTELLIGENCE-001: FloFi's read-only tools for this turn (`copilot-tools.ts`); absent, the turn is one request without tools. */
-  readonly toolkit?: CopilotToolkit | null; readonly orchestration?: Partial<Record<keyof typeof COPILOT_ORCHESTRATION_LIMITS, number>>; readonly surface?: 'WEB' | 'CHANNEL' }): Promise<CopilotResultV2> {
+  readonly toolkit?: CopilotToolkit | null; readonly orchestration?: Partial<Record<keyof typeof COPILOT_ORCHESTRATION_LIMITS, number>>;
+  readonly surface?: 'WEB' | 'CHANNEL'; readonly allowRequest?: () => Promise<boolean> }): Promise<CopilotResultV2> {
   const now = deps.now ?? (() => performance.now()), started = now(), glossary = deps.glossary ?? null;
   const billing = deps.mode === 'live' && deps.telemetry ? deps.billing : undefined;
   const billingRequests: BillingRequest[] = [];
@@ -522,6 +524,7 @@ export async function interpretCopilotV2(input: unknown, deps: { readonly transp
     toolRounds: trace.rounds } : {}, ...toolkit || context.card ? { contextCard: Boolean(context.card) } : {}, ...grounding ? { answerGrounding: grounding } : {} });
   let response: CopilotHttpResponse | null = null, usage: CopilotUsage = { inputTokens: null, outputTokens: null, reasoningTokens: null };
   try {
+    if (deps.allowRequest && !await deps.allowRequest()) { report('COPILOT_BUSY'); return { ok: false, code: 'COPILOT_BUSY' }; }
     const base = buildCopilotRequestV2(deps.settings, messages, glossary, toolkit?.definitions ?? null, replyLanguageOf(input));
     let items = [...base.input as Record<string, unknown>[]];
     for (let round = 0; ; round += 1) {

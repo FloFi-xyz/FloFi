@@ -4,6 +4,7 @@ import { withFlightAccess } from '../server/flight-access';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after } from 'next/server';
+import { headers } from 'next/headers';
 import { COPILOT_REPLAY_FORMAT_V2, copilotConfig, copilotTelemetrySink, createCopilotLimiter, createReplayTransport, interpretCopilot,
   interpretCopilotV2, parseCopilotReplay, COPILOT_SERVER_LIMITS, COPILOT_TUNING_DEFAULTS, type CopilotLimiter, type CopilotMode, type CopilotResult, type CopilotResultV2,
   type CopilotTelemetry } from '../server/copilot-service';
@@ -19,6 +20,9 @@ import { parseTurnMetrics } from '../domain/intelligence/turn-metrics';
 import { copilotMetricsEnabled, persistCopilotBilling, persistCopilotInterpretation, persistCopilotTurn, recordCopilotMetrics } from '../server/copilot-metrics-store';
 import { platformStateHost } from '../server/platform-state-host';
 import { actionLanguage } from '../server/request-language';
+import { publicRequestAllowed, WEB_COPILOT_LIMIT } from '../server/public-request-limit';
+
+const allowLiveRequest = () => publicRequestAllowed(headers, WEB_COPILOT_LIMIT, process.env, { host: () => platformStateHost(process.env) });
 
 /**
  * BUILD-COPILOT-001: Flofi Copilot interpretation. The browser sends only its short clarification thread and receives
@@ -130,11 +134,12 @@ export async function copilotInterpret(raw: unknown, options?: unknown): Promise
       const result = await interpretWithMetrics(input, { transport: createProviderTransport(provider, apiKey, fetch, { timeoutMs: settings.timeoutMs, maxResponseBytes: COPILOT_SERVER_LIMITS.maxResponseBytes }),
         settings: { model: settings.model, temperature: settings.temperature, maxOutputTokens: settings.maxOutputTokens, reasoningEffort: settings.reasoningEffort },
         mode: 'live', limiter: limiter(), telemetry: copilotTelemetrySink(process.env, 'live'), glossary: learning?.glossary ?? null,
-        toolkit: copilotToolkit(process.env), surface: 'WEB', billing: { provider, surface: 'WEB' } });
+        toolkit: copilotToolkit(process.env), surface: 'WEB', billing: { provider, surface: 'WEB' }, allowRequest: allowLiveRequest });
       await learning?.record(result);
       return result;
     }
-    return interpretCopilot(input, { transport: createProviderTransport(provider, apiKey), model: settings.model, temperature: settings.temperature, limiter: limiter() });
+    return interpretCopilot(input, { transport: createProviderTransport(provider, apiKey), model: settings.model, temperature: settings.temperature,
+      limiter: limiter(), allowRequest: allowLiveRequest });
   }
   if (config.mode === 'unavailable') return { ok: false, code: 'COPILOT_NOT_CONFIGURED' };
   if (isV2(input)) {

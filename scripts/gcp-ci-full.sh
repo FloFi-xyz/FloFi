@@ -107,8 +107,10 @@ export PATH="$toolbin:$PATH"
 bash scripts/ci-sbom.sh
 (
   source scripts/ci-observe.sh 'Production build'
+  source scripts/ci-build-sentinels.sh
   pnpm build
   python3 scripts/function_traces.py apps/reference-dapp
+  python3 scripts/client_artifact_scan.py apps/reference-dapp
 )
 (
   source scripts/ci-observe.sh 'Anvil bootstrap'

@@ -12,7 +12,10 @@
  *
  * Vercel Authentication: when the owner has created a "Protection Bypass for Automation" secret, export it as
  * VERCEL_AUTOMATION_BYPASS_SECRET in your own shell; it is sent as a header and never printed. Without it a protected
- * deployment is reported as PROTECTED_BY_VERCEL_AUTHENTICATION.
+ * deployment is reported as PROTECTED_BY_VERCEL_AUTHENTICATION. *
+ * BUILD-FLOFI-SECURITY-HARDENING-001: the readiness detail and its network probe need the operator's readiness token. Export it as
+ * FLOFI_READINESS_TOKEN in your own shell (sent as a bearer header, never printed) — only to an origin listed in FLOFI_READINESS_TOKEN_ORIGINS
+ * (comma-separated; default https://flofi.xyz), so a Preview running branch code never receives it; otherwise only the public contract is checked.
  */
 import { createNativeTransferNode } from '../packages/workflow-contracts/dist/index.js';
 
@@ -30,10 +33,13 @@ const url = path => new URL(path, origin).href;
 const results = [];
 const record = (name, pass, detail) => { results.push({ name, pass, ...detail }); };
 
-async function get(path) {
-  const response = await globalThis.fetch(url(path), { redirect: 'manual', headers: base, signal: globalThis.AbortSignal.timeout(60_000) });
+async function get(path, extra = {}) {
+  const response = await globalThis.fetch(url(path), { redirect: 'manual', headers: { ...base, ...extra }, signal: globalThis.AbortSignal.timeout(60_000) });
   return { response, text: await response.text() };
 }
+// The token goes only to origins the operator names (default: production): a Preview built from branch code never receives it.
+const tokenOrigins = (process.env.FLOFI_READINESS_TOKEN_ORIGINS ?? 'https://flofi.xyz').split(',').map(value => value.trim()).filter(Boolean);
+const readinessToken = tokenOrigins.includes(origin.origin) ? process.env.FLOFI_READINESS_TOKEN : undefined;
 
 // 1. The page.
 const page = await get('/');
@@ -45,16 +51,18 @@ if (page.response.status >= 300 && page.response.status < 400 && /vercel\.com\/s
 record('page', page.response.status === 200 && /<title>Flofi/.test(page.text), { status: page.response.status });
 record('csp-connect-self', /connect-src 'self'/.test(page.response.headers.get('content-security-policy') ?? ''), {});
 
-// 2. Readiness, with the network probe.
-const ready = await get('/api/flofi/readiness?probe=networks');
+// 2. Readiness: the detail with the network probe when the operator's token is available, otherwise the public contract only.
+const ready = readinessToken ? await get('/api/flofi/readiness?probe=networks', { authorization: `Bearer ${readinessToken}` }) : await get('/api/flofi/readiness');
 let report = null;
 try { report = JSON.parse(ready.text); } catch { /* recorded below */ }
 const secretShaped = /postgres(ql)?:\/\/|https?:\/\/|sk-[A-Za-z0-9]{8,}|Bearer /;
 record('readiness', report !== null && report.service === 'flofi-web' && !secretShaped.test(ready.text), { status: ready.response.status,
   runtime: report?.runtime, deployment: report?.deployment, session: report?.session, copilot: report?.copilot });
 if (expectedCommit) record('commit', report?.deployment?.commit === expectedCommit, { expected: expectedCommit, actual: report?.deployment?.commit ?? null });
-record('runtime-ready', report?.runtime?.status === 'READY', { kind: report?.runtime?.kind, status: report?.runtime?.status });
-record('flows', true, { flows: report?.flows ?? null, localOnly: report?.localOnly ?? null });
+if (readinessToken) {
+  record('runtime-ready', report?.runtime?.status === 'READY', { kind: report?.runtime?.kind, status: report?.runtime?.status });
+  record('flows', true, { flows: report?.flows ?? null, localOnly: report?.localOnly ?? null });
+} else record('runtime-ready', report?.ok === true, { detail: 'FLOFI_READINESS_TOKEN not set: public readiness only' });
 for (const [name, network] of Object.entries(report?.networks ?? {})) record(`network:${name}`, network.status === 'REACHABLE', network);
 
 // 3. Read-only server actions declared by this deployment's own client bundle.

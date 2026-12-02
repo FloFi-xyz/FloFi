@@ -16,6 +16,11 @@
  * `'unsafe-eval'` remains: `@defi-workflow-engine/action-registry` and the workflow contracts compile their Ajv validators with
  * `new Function` when they load (only their own static schemas). It lets an already-running FloFi script evaluate strings; it lets
  * nothing new load. Removing it needs those validators precompiled (build report, follow-ups).
+ *
+ * BUILD-FLOFI-SECURITY-HARDENING-001: the Admin console (`/admin*`) loads no Ajv chunk and never navigates client-side into a signer page, so
+ * its documents carry no `'unsafe-eval'` (`evaluation: false`). Pages that can reach the workspace by a client-side navigation keep it: a
+ * document keeps the policy it was loaded with, and the workspace's chunks would fail before the signer pages' reload. Every policy here now
+ * restricts forms to FloFi itself (`form-action 'self'`); route handlers with their own stricter policy (the OAuth consent form) keep theirs.
  */
 import { privyBotConnectSources, privyScriptSources, PRIVY_CONNECT_SOURCES, PRIVY_FRAME_SOURCES, PRIVY_IMAGE_SOURCES } from './privy-hosts';
 
@@ -29,11 +34,12 @@ export function cspNonce(): string {
 
 const checkNonce = (nonce: string) => { if (!/^[A-Za-z0-9+/]{22}==$/.test(nonce)) throw new Error('CSP_NONCE_INVALID'); };
 /** The script rules shared by every page hosting the Privy signer. */
-function signerScripts(nonce: string, env: Env, signIn: boolean): string[] {
+function signerScripts(nonce: string, env: Env, signIn: boolean, evaluation = true): string[] {
   checkNonce(nonce);
-  // Privy's bot-check loader is needed only to sign in: it may run on `/login` (when declared), never on the import screen or the product.
+  // Privy's bot-check loader may run on login when declared.
   const bot = signIn ? privyScriptSources(env) : [];
-  return [`script-src 'self' 'nonce-${nonce}' 'unsafe-eval'${bot.map(source => ` ${source}`).join('')}`, "script-src-attr 'none'", "object-src 'none'", "base-uri 'none'"];
+  return [`script-src 'self' 'nonce-${nonce}'${evaluation ? " 'unsafe-eval'" : ''}${bot.map(source => ` ${source}`).join('')}`, "script-src-attr 'none'",
+    "object-src 'none'", "base-uri 'none'"];
 }
 
 export function accountPagePolicy(nonce: string, env: Env = process.env, options: { readonly signIn?: boolean } = {}): string {
@@ -41,7 +47,8 @@ export function accountPagePolicy(nonce: string, env: Env = process.env, options
   return [
     "default-src 'self'",
     scripts!, attributes!,
-    "style-src 'self' 'unsafe-inline'",
+    // hCaptcha's widget also loads its stylesheet (Privy's CSP guide); Turnstile needs none.
+    `style-src 'self' 'unsafe-inline'${signIn ? privyBotConnectSources(env).map(source => ` ${source}`).join('') : ''}`,
     `img-src 'self' data: blob: ${PRIVY_IMAGE_SOURCES.join(' ')}`,
     "font-src 'self'",
     `connect-src 'self' ${[...PRIVY_CONNECT_SOURCES, ...signIn ? privyBotConnectSources(env) : []].join(' ')}`,
@@ -57,14 +64,15 @@ export function accountPagePolicy(nonce: string, env: Env = process.env, options
 
 /**
  * The product pages' policy. Next.js serves one policy per response and this one replaces `next.config.ts`'s, so it is complete: the
- * signer's script rules (never the bot-check loader, which only `/login` may load), the network the product uses (itself and Privy), and
+ * signer's script rules, the network the product uses (itself and Privy), and
  * who may frame the page (`'none'` for the sensitive pages, the MCP hosts for `/mcp/approve`, FloFi itself for the workspace; `null`
  * leaves it unrestricted). Frames, images and fonts keep the product's existing freedom; none of them runs script in this origin.
  */
-export function productPagePolicy(nonce: string, options: { readonly frameAncestors: string | null }, env: Env = process.env): string {
+export function productPagePolicy(nonce: string, options: { readonly frameAncestors: string | null; readonly evaluation?: boolean }, env: Env = process.env): string {
   return [
-    ...signerScripts(nonce, env, false),
+    ...signerScripts(nonce, env, false, options.evaluation ?? true),
     `connect-src 'self' ${PRIVY_CONNECT_SOURCES.join(' ')}`,
+    "form-action 'self'",
     ...options.frameAncestors ? [`frame-ancestors ${options.frameAncestors}`] : [],
   ].join('; ');
 }

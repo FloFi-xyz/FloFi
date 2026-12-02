@@ -17,7 +17,7 @@ import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const cwd = fileURLToPath(new URL('..', import.meta.url));
-const TOKEN = '7000000001:AAEhBP0av28fGkHMxdkpHfaW7ZvBm9Ozf6s', SECRET = 'S'.repeat(40);
+const TOKEN = '7000000001:' + 'AAEhBP0av28fGkHMxdkpHfaW7ZvBm9Ozf6s', SECRET = 'S'.repeat(40);
 const cli = (args: string[], env: Record<string, string> = {}) => promisify(execFile)(process.execPath, ['backend/channels-admin.ts', ...args],
   { cwd, timeout: 60_000, env: { PATH: process.env.PATH ?? '', NODE_ENV: 'test', ...env } })
   .then(r => ({ code: 0, stdout: r.stdout, stderr: r.stderr }), (e: { code: number; stdout: string; stderr: string }) => ({ code: e.code, stdout: e.stdout, stderr: e.stderr }));

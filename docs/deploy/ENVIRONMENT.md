@@ -416,8 +416,13 @@ Quote and preview deadlines are coordinated in code, not configured: the browser
 30 s for the API, and the API stops the preview 1.5 s earlier (`x-flofi-deadline-ms`) with `CLOUD_PREVIEW_TIMEOUT`. A browser that cancels (a newer
 edit) cancels the API preview behind it, identical concurrent previews share one computation, and reads queued for an abandoned preview are dropped.
 
-**Multi-step workflow gates are read by each service from its own environment.** `/api/flofi/readiness` reports this web tier's own view under
-`workflows` (`runs`, `userFunded`, `editorRuns`, `simulation`).
+**Multi-step workflow gates are read by each service from its own environment.** The token-authenticated `/api/flofi/readiness?detail=1`
+reports this web tier's own view under `workflows` (`runs`, `userFunded`, `editorRuns`, `simulation`). The public route returns health and
+the deployment commit. Detail and `?probe=networks` require `Authorization: Bearer $FLOFI_READINESS_TOKEN`.
+
+| Variable | Where | Default |
+| --- | --- | --- |
+| `FLOFI_READINESS_TOKEN` | Vercel web, **sensitive**, Production (and Preview if checked there). Use a random value of at least 32 characters. Keep it in the operator's shell for `scripts/cloud-preview-smoke.mjs`. | Unset. Detail and probe return 401. |
 
 | Variable | Vercel web (Editor, Chat, MCP, `/approve`, Developer API) | Railway `flofi-api` | Railway `flofi-worker` |
 | --- | --- | --- | --- |

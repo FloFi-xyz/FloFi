@@ -172,10 +172,13 @@ describe('post-#254 hotfix: an edit ends the authorization, never the transactio
     expect(store.record?.attempts.map(a => [a.step, a.state])).toEqual([['APPROVE_TOKEN0', 'PENDING']]);
     const pendingError = store.record!.error;
     f.workflow = workflow2();
-    read(); await settle(); await settle();
+    read();
     expect(store.retired).toBe(true);
+    await vi.waitFor(() => {
+      read();
+      expect(store.record?.authorization).toBeNull();
+    }, { timeout: 5_000 });
     expect(f.invalidations).toBe(1);
-    expect(store.record?.authorization).toBeNull();
     expect(store.record?.attempts.map(a => [a.step, a.state])).toEqual([['APPROVE_TOKEN0', 'PENDING']]);
     expect(store.record?.error).toBe(pendingError);
     // The approval lands and is reconciled from the same run; nothing asks again, and the mint is never prepared on the old authorization.

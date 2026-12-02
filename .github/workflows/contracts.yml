@@ -164,8 +164,10 @@ jobs:
         run: |
           set -euo pipefail
           source scripts/ci-observe.sh 'Production build'
+          source scripts/ci-build-sentinels.sh
           pnpm build
           python3 scripts/function_traces.py apps/reference-dapp
+          python3 scripts/client_artifact_scan.py apps/reference-dapp
 
       - name: Schema drift
         shell: bash
