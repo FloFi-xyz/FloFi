@@ -555,6 +555,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       if (AVAILABILITY.test(code) || !CODE.test(code)) fail('UNIVERSAL_ROUTE_REVALIDATION_UNAVAILABLE');
       return invalidate('ROUTE_CHANGED', ['PROTOCOL_CHANGED']);
     }
+    if (now().getTime() >= Date.parse(review.expiresAt)) return invalidate('UNIVERSAL_REVIEW_EXPIRED');
     const changes = compareUniversalRoutes(route, fresh, 'REQUOTE');
     if (changes.length) await invalidate('ROUTE_CHANGED', changes);
   }
@@ -711,10 +712,10 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     let record = record0;
     const review = record.review, src = review.source as SolanaReviewSource;
     const invalidate = async (code: string, changes: readonly RouteChange[] = []): Promise<never> => { await save(deauthorized(record, code, changes, true)); return fail(code); };
+    await revalidateRoute(record, invalidate);
     const height = await blockHeight('confirmed');
     if (height >= src.lastValidBlockHeight) return invalidate('UNIVERSAL_REVIEW_EXPIRED');
     try { await sol.assertSolanaRelayProgram(input.solanaRpc, D.solana); } catch { return invalidate('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED'); }
-    await revalidateRoute(record, invalidate);
     await claimSolana('message', src.messageHash, record.id);
     const attempt: UniversalSolanaAttempt = { ecosystem: 'SOLANA', attemptId: `${record.id}.deposit.${record.attempts.length + 1}`, step: 'DEPOSIT', state: 'PREPARED',
       reviewCommitment: review.commitment, createdAt: now().toISOString(), transactionHash: null, reconciled: false, note: null, messageHash: src.messageHash,
@@ -1098,13 +1099,18 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       if (!executionEnabled || attempt?.ecosystem !== 'EVM' || attempt.state !== 'PREPARED' || record.authorization !== attempt.reviewCommitment ||
           now().getTime() >= Date.parse(record.review.expiresAt)) fail('UNIVERSAL_WALLET_HANDOFF_NOT_AUTHORIZED');
       const a = attempt as UniversalEvmAttempt, { d, rpc } = evmOf(record.review.route.sourceChain);
+      const invalidate = async (code: string, changes: readonly RouteChange[] = []): Promise<never> => {
+        await save(replaceAttempt(deauthorized(record, code, changes, true), { ...a, state: 'CANCELLED', note: code }));
+        return fail(code);
+      };
+      if (a.step === 'DEPOSIT' && isBitcoin(record.review.route.destinationChain)) {
+        await revalidateRoute(record, invalidate);
+      }
       const [latest, pending] = await Promise.all([rpc('eth_getTransactionCount', [record.owner, 'latest']).then(evm.quantity),
         rpc('eth_getTransactionCount', [record.owner, 'pending']).then(evm.quantity)]);
       if (pending !== BigInt(a.nonce) || latest > pending) fail('UNIVERSAL_NONCE_CHANGED');
-      await assertRequestFees(record.review, a.tx, rpc, d, 'latest', async code => {
-        await save(replaceAttempt(deauthorized(record, code, [], true), { ...a, state: 'CANCELLED', note: code }));
-        return fail(code);
-      });
+      await assertRequestFees(record.review, a.tx, rpc, d, 'latest', invalidate);
+      if (now().getTime() >= Date.parse(record.review.expiresAt)) return invalidate('UNIVERSAL_REVIEW_EXPIRED');
       const next = replaceAttempt(record, { ...a, state: 'SUBMITTING' });
       return save(a.step === 'DEPOSIT' ? transition(next, 'SOURCE_SUBMITTED') : next);
     }); },

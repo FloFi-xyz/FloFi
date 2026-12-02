@@ -361,6 +361,12 @@ export function UniversalRouterProvider({ children, approvalDestination = null }
     } catch (cause) {
       const send = diagnostic.calls.find(c => c.submission), sendError = send?.error as { code?: unknown } | undefined;
       const refused = Boolean(send) && send!.result === undefined && typeof sendError?.code === 'number' && REFUSALS.includes(sendError.code);
+      // A server-side handoff revalidation already retired this prepared request. Use the resulting Review state.
+      if (prepared && !handedOff && cause instanceof Error && ['ROUTE_CHANGED', 'UNIVERSAL_REVIEW_EXPIRED'].includes(cause.message)) {
+        const status = await universalStatus('EVM', id);
+        if (status.ok) throw Object.assign(cause, { interim: status.value });
+        throw cause;
+      }
       if (refused) diagnostic.rejectionCode = sendError!.code as number;
       diagnostic.code = refused ? sendError!.code === 4001 ? 'UNIVERSAL_REJECTED' : sendError!.code === 4100 ? 'UNIVERSAL_WALLET_UNAUTHORIZED' : 'UNIVERSAL_WALLET_METHOD_UNSUPPORTED' : !diagnostic.invoked ? (cause instanceof Error && /^UNIVERSAL_[A-Z0-9_]+$/.test(cause.message) ? cause.message
         : 'UNIVERSAL_RPC_ERROR_BEFORE_WALLET_SUBMISSION') : 'UNIVERSAL_SUBMISSION_UNKNOWN';
@@ -441,6 +447,7 @@ export function UniversalRouterProvider({ children, approvalDestination = null }
             throw new Error('UNIVERSAL_REQUOTED_REVIEW_REQUIRED', { cause });
           }
           fallback();
+          if (refreshed.code === 'RELAY_AMOUNT_TOO_LOW' || refreshed.code.startsWith('RELAY_BITCOIN_DUST_')) throw new Error(refreshed.code, { cause });
         }
       }
       throw cause;

@@ -15,7 +15,7 @@
  * Server-side and read-only: nothing here can sign or send.
  */
 import { createHash } from 'node:crypto';
-import { canonicalizeUniversalRoute, EVM_ZERO_ADDRESS, SOLANA_SYSTEM_PROGRAM, type UniversalNetwork, type UniversalRoute, type UniversalRouteFee,
+import { BITCOIN_CORE_DUST_SATOSHIS, canonicalizeUniversalRoute, EVM_ZERO_ADDRESS, parseBitcoinAddress, SOLANA_SYSTEM_PROGRAM, type UniversalNetwork, type UniversalRoute, type UniversalRouteFee,
   type UniversalToken } from '@defi-workflow-engine/workflow-contracts';
 import { encodeErc20ApproveExact, encodeRelayDepositErc20, encodeRelayDepositNative, relaySolanaDepositInstruction, verifyRelayOrder, RELAY_BITCOIN_NATIVE_CURRENCY,
   RELAY_EVM_DEPOSITORY, RELAY_SOLANA_DEPOSITORY_PROGRAM, type RelayOrderData } from '@defi-workflow-engine/reference-compiler';
@@ -69,9 +69,15 @@ export function relayRefusal(message: string): string {
       : /amount.*(?:too (?:high|large)|maximum)|exceeds/i.test(message) ? 'RELAY_AMOUNT_TOO_HIGH' : /invalid address/i.test(message) ? 'RELAY_ADDRESS_REFUSED' : 'RELAY_QUOTE_REFUSED';
 }
 
+export function relayQuoteRefusal(refused: NonNullable<ReturnType<typeof providerHttpError>>): string {
+  if ([401, 403, 408, 425, 429].includes(refused.status) || refused.status >= 500) return providerRefusalCode('RELAY', refused);
+  if (refused.errorCode === 'AMOUNT_TOO_LOW') return 'RELAY_AMOUNT_TOO_LOW';
+  return relayRefusal(refused.message);
+}
+
 export function normalizeRelayQuote(raw: unknown, r: UniversalQuoteRequest): UniversalRoute {
   const refused = providerHttpError(raw);
-  if (refused) fail([401, 403, 408, 425, 429].includes(refused.status) || refused.status >= 500 ? providerRefusalCode('RELAY', refused) : relayRefusal(refused.message));
+  if (refused) fail(relayQuoteRefusal(refused));
   const q = rec(raw, 'RELAY_RESPONSE_INVALID'), protocol = rec(rec(q.protocol, 'RELAY_PROTOCOL_UNSUPPORTED').v2, 'RELAY_PROTOCOL_UNSUPPORTED');
   const requestId = typeof q.requestId === 'string' ? q.requestId.toLowerCase() : fail('RELAY_RESPONSE_INVALID');
   if (!HASH32.test(requestId)) fail('RELAY_RESPONSE_INVALID');
@@ -109,6 +115,13 @@ export function normalizeRelayQuote(raw: unknown, r: UniversalQuoteRequest): Uni
   const ownerKey = S.ecosystem === 'EVM' ? r.owner.toLowerCase() : r.owner, recipientKey = D.ecosystem === 'EVM' ? r.recipient.toLowerCase() : r.recipient;
   if (details.sender !== undefined && !sameCurrency(S, details.sender, ownerKey) || details.recipient !== undefined && !sameCurrency(D, details.recipient, recipientKey))
     fail('RELAY_PARTY_MISMATCH');
+  if (D.ecosystem === 'BITCOIN') {
+    // The response can give a minimum for this exact input quote. Relay does not publish a solver-wide deposit floor.
+    if (cin.minimumAmount !== undefined && BigInt(units(cin.minimumAmount, 'RELAY_INPUT_MISMATCH')) > BigInt(r.amount)) fail('RELAY_AMOUNT_TOO_LOW');
+    const recipient = parseBitcoinAddress(r.recipient) ?? fail('RELAY_PARTY_MISMATCH');
+    // Relay policy applies to the actual output. The signed minimum is a slippage bound, not an output.
+    if (BigInt(order.expectedOutput) < BigInt(BITCOIN_CORE_DUST_SATOSHIS[recipient.type])) fail(`RELAY_BITCOIN_DUST_${recipient.type}`);
+  }
 
   // The source step: rebuilt by FloFi, Relay's must match exactly. Anything beyond approve + deposit (EVM) or one deposit (Solana) is refused.
   const steps = list(q.steps, 'RELAY_STEPS_UNSUPPORTED').map(s => rec(s, 'RELAY_STEPS_UNSUPPORTED'));

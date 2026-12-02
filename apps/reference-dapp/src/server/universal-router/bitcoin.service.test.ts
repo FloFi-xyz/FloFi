@@ -17,6 +17,7 @@ import { createBitcoinMock, createEvmMockChain, createRelayMock, createSolanaMoc
 
 const T0 = Date.parse('2026-11-30T12:00:00.000Z');
 const USDC_BASE = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', USDC_SOLANA = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+const USDC_ARBITRUM = '0xaf88d065e77c8cc2239327c5edb3a432268e5831';
 const EVM_OWNER = '0x1111111111111111111111111111111111111111';
 const BTC_RECIPIENT = 'bc1p2zffkaxp5py4fdutfdsrt6t6tcrc5ks09rkfd428hlhf4n5q8tqqwv7ahk', OTHER_BTC = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
 const RELAY_BTC = 'bc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmql8k8';
@@ -27,18 +28,19 @@ function workflow(fields: Partial<UniversalBridgeFields> = {}): SemanticWorkflow
     slippageBps: 100, providers: ['relay'], selection: 'BEST_MINIMUM_OUTPUT', ...fields });
   return { schemaVersion: '1.0.0', workflowId: 'wf-btc', revision: 1, nodes: [node], resourceEdges: [] } as SemanticWorkflow;
 }
-async function setup(options: { bitcoin?: boolean } = {}) {
+async function setup(options: { bitcoin?: boolean; incidentPricing?: boolean } = {}) {
   let clock = T0;
   const now = () => clock, D = mockedUniversalDeployment();
   const evm: Record<string, EvmMock> = Object.fromEntries(Object.keys(D.evm).map(chain => [chain, createEvmMockChain(D.evm[chain]!, { now,
-    tokens: chain === UNIVERSAL_NETWORKS.base.chain ? { [USDC_BASE]: 6 } : {} })]));
+    tokens: chain === UNIVERSAL_NETWORKS.base.chain ? { [USDC_BASE]: 6 } : chain === UNIVERSAL_NETWORKS['arbitrum-one'].chain ? { [USDC_ARBITRUM]: 6 } : {} })]));
   const solana = createSolanaMock(D.solana, { mints: { [USDC_SOLANA]: 6 } });
   const bitcoin = createBitcoinMock();
   // 1 BTC = 60,000 USDC = 15 ETH; decimals: USDC 6, ETH 18, BTC 8.
   const SOL = '11111111111111111111111111111111';
-  const price = (c: string) => c === RELAY_BTC ? 60_000n : c === '0x0000000000000000000000000000000000000000' ? 4_000n : c === SOL ? 150n : 1n;
+  const price = (c: string) => c === RELAY_BTC ? options.incidentPricing ? 61_000n : 60_000n : c === '0x0000000000000000000000000000000000000000' ? 4_000n : c === SOL ? 150n : 1n;
   const decimals = (_chainId: number, c: string) => c === RELAY_BTC ? 8 : c === '0x0000000000000000000000000000000000000000' ? 18 : c === SOL ? 9 : 6;
   const relayMock = createRelayMock({ now, decimals, rate: (i, o) => 10n ** 18n * price(i) / price(o),
+    ...options.incidentPricing ? { feeUnits: 473_562n, serviceFeeUnits: 20_450n } : {},
     symbol: (_id, c) => c === RELAY_BTC ? 'BTC' : c.startsWith('0x0000') ? 'ETH' : c === SOL ? 'SOL' : 'USDC' });
   const dir = await mkdtemp(join(tmpdir(), 'flofi-btc-'));
   const restart = () => createUniversalRouterService({ storage: createFileExecutionStorage(dir, 'UNIVERSAL_BUSY'),
@@ -47,10 +49,13 @@ async function setup(options: { bitcoin?: boolean } = {}) {
   const base = evm[UNIVERSAL_NETWORKS.base.chain]!;
   base.setNative(EVM_OWNER, 10n ** 18n);
   base.setToken(USDC_BASE, EVM_OWNER, 1_000_000_000n);
+  const arbitrum = evm[UNIVERSAL_NETWORKS['arbitrum-one'].chain]!;
+  arbitrum.setNative(EVM_OWNER, 10n ** 18n);
+  arbitrum.setToken(USDC_ARBITRUM, EVM_OWNER, 1_000_000_000n);
   const wallet = solanaTestWallet();
   solana.setLamports(wallet.publicKey, 2_000_000_000n);
   solana.setToken(wallet.publicKey, USDC_SOLANA, 500_000_000n);
-  return { service: restart(), restart, base, evm, solana, bitcoin, relayMock, wallet, storage: createFileExecutionStorage(dir, 'UNIVERSAL_BUSY'), tick: (ms: number) => { clock += ms; } };
+  return { service: restart(), restart, base, arbitrum, evm, solana, bitcoin, relayMock, wallet, storage: createFileExecutionStorage(dir, 'UNIVERSAL_BUSY'), tick: (ms: number) => { clock += ms; } };
 }
 type Ctx = Awaited<ReturnType<typeof setup>>;
 async function executeBase(c: Ctx, w = workflow()): Promise<UniversalRecord> {
@@ -74,6 +79,54 @@ const fillAndReport = (c: Ctx, record: UniversalRecord, patch: { amount?: bigint
   c.relayMock.setStatus(route.quote.id, { status: 'success', inTxHashes: [record.source?.transactionHash], txHashes: [txid] });
   return txid;
 };
+
+// Incident economics only. Recipient, order, owner and transactions are all synthetic.
+const incident = (recipient = BTC_RECIPIENT) => workflow({ sourceChain: UNIVERSAL_NETWORKS['arbitrum-one'].chain,
+  inputAsset: { kind: 'TOKEN', address: USDC_ARBITRUM, decimals: 6 }, amount: '746507', slippageBps: 89, recipient });
+
+describe('BTC purchase minimums and fresh wallet authorization', () => {
+  it('refuses 443 sats to legacy scripts and keeps the same expensive Taproot route available', async () => {
+    const c = await setup({ incidentPricing: true });
+    await expect(c.service.simulate(incident('1BoatSLRHtKNngkdXEeobR76b53LETtpyT'), EVM_OWNER)).rejects.toThrow('RELAY_BITCOIN_DUST_P2PKH');
+    await expect(c.service.simulate(incident('3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy'), EVM_OWNER)).rejects.toThrow('RELAY_BITCOIN_DUST_P2SH');
+    const { review } = await c.service.simulate(incident(), EVM_OWNER);
+    expect(review.route).toMatchObject({ inputAmount: '746507', expectedOutput: '447', minimumOutput: '443',
+      fees: expect.arrayContaining([expect.objectContaining({ kind: 'RELAYER_SERVICE', amount: '20450' }),
+        expect.objectContaining({ kind: 'RELAYER_DESTINATION_GAS', amount: '453112' })]) });
+  });
+  it('applies Relay’s quote-specific input minimum without raising the requested amount', async () => {
+    const c = await setup({ incidentPricing: true });
+    c.relayMock.setTamper(raw => { raw.details.currencyIn.minimumAmount = '746508'; });
+    await expect(c.service.simulate(incident(), EVM_OWNER)).rejects.toThrow('RELAY_AMOUNT_TOO_LOW');
+    c.relayMock.setTamper(raw => { raw.details.currencyIn.minimumAmount = '746507'; });
+    expect((await c.service.simulate(incident(), EVM_OWNER)).review.route.inputAmount).toBe('746507');
+  });
+  it('accepts a relayable Taproot output even if the signed slippage bound is lower than the relay floor', async () => {
+    const c = await setup({ incidentPricing: true });
+    const run = await c.service.simulate(workflow({ amount: '674863' }), EVM_OWNER);
+    expect(run.review.route).toMatchObject({ expectedOutput: '330', minimumOutput: '326' });
+  });
+  it('cancels the prepared deposit and clears Review if a fee changes before wallet handoff', async () => {
+    const c = await setup({ incidentPricing: true });
+    const w = incident();
+    const prepared = await c.service.simulate(w, EVM_OWNER);
+    await c.service.review(prepared.id, prepared.review.commitment, w);
+    const approval = await c.service.begin(prepared.id, EVM_OWNER, w);
+    if (approval.ecosystem !== 'EVM') throw new Error('expected EVM');
+    await c.service.handoff(prepared.id, approval.attempt.attemptId);
+    const { hash } = c.arbitrum.wallet.send(approval.transaction);
+    await c.service.report(prepared.id, { kind: 'HASH', hash });
+    await c.service.observe(prepared.id);
+
+    const deposit = await c.service.begin(prepared.id, EVM_OWNER, w);
+    expect(deposit.attempt.step).toBe('DEPOSIT');
+    c.relayMock.setTamper(raw => { raw.fees.relayerGas.amount = '453113'; });
+    await expect(c.service.handoff(prepared.id, deposit.attempt.attemptId)).rejects.toThrow('ROUTE_CHANGED');
+    const retired = await c.service.observe(prepared.id);
+    expect(retired).toMatchObject({ phase: 'PREPARED', authorization: null, requote: true, source: null, routeChanges: ['FEES_OUT_OF_BOUNDS'] });
+    expect(retired.attempts.at(-1)).toMatchObject({ step: 'DEPOSIT', state: 'CANCELLED', transactionHash: null });
+  });
+});
 
 describe('BTC-NATIVE-001 Review: native BTC to an explicit Bitcoin address', () => {
   it('quotes, verifies and simulates Base USDC → BTC; the Review binds the recipient, minimum, fees, expiry and the FloFi fee policy', async () => {

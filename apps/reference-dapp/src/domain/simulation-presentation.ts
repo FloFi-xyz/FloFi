@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Product projections of existing records. No quoting, fee aggregation or execution decisions. */
-import { hashArtifactBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { BITCOIN_MAINNET, hashArtifactBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { bridgeFailureMessage } from './bridge-failure';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import type { useSupply } from '../state/supply-store';
 import type { useLending } from '../state/lending-store';
@@ -249,6 +250,10 @@ export function solanaLendingRefusal(error: string): string | null {
   return SOLANA_LENDING_REFUSALS[suffix] ?? (suffix.startsWith('PROVIDER_') ? SOLANA_LENDING_REFUSALS.PROVIDER! : null);
 }
 export function simulationError(error: string, kind?: SimulationSource['kind']): string {
+  if (error.startsWith('RELAY_BITCOIN_DUST_')) {
+    const message = bridgeFailureMessage(error);
+    if (message) return message;
+  }
   // P0 (owner test 2026-11-12): a Flight Beta refusal (e.g. BETA_WALLET_NOT_LINKED) says what to do; it used to fall through to "Simulation failed".
   const refusal = flightRefusalMessage(error) ?? (kind === 'public' ? stockTradingRefusal(error) : null);
   if (refusal) return refusal;
@@ -641,10 +646,11 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       const r = source.state.record; if (!r) break; const q = r.review, route = q.route;
       if (!guard(same(r.workflow) && boundHash(q.workflowHash, q.revision), r.provenance, Math.min(iso(q.expiresAt), iso(route.quote.expiresAt)), r.error ?? (r.requote ? 'REQUOTE' : null))) break;
       const s = step(q.nodeId), provider = { relay: 'Relay', lifi: 'LI.FI', mayan: 'Mayan', across: 'Across' }[route.provider] ?? route.provider;
+      const bitcoin = route.destinationChain === BITCOIN_MAINNET;
       result(s, simulationAmount(route.inputAmount, route.inputToken.decimals, route.inputToken.symbol), simulationAmount(route.expectedOutput, route.outputToken.decimals, route.outputToken.symbol),
         provider, simulationAmount(route.minimumOutput, route.outputToken.decimals, route.outputToken.symbol), route.slippageBps);
       if (s) {
-        s.resultLabel = 'Quoted destination output';
+        s.resultLabel = bitcoin ? 'Estimated BTC' : 'Quoted destination output';
         for (const segment of route.steps ?? []) {
           if (segment.protocol) s.details.push({ label: 'Route segment', value: `${segment.protocol} · ${routeNetwork(segment.fromChain)} → ${routeNetwork(segment.toChain)}` });
         }
@@ -683,7 +689,8 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
         const own = 'ownDestinations' in source.state ? (source.state as { readonly ownDestinations?: readonly string[] }).ownDestinations ?? [] : [];
         s.destination = q.recipient; s.destinationOwned = boundRecipientOwned(q.recipientKind, q.recipient, own);
       }
-      warn('attention', 'Destination delivery is guaranteed by the provider order and proven on chain after it lands. The simulation checks the source transaction; delivery and refunds are not simulated.', true);
+      if (bitcoin) warn('info', 'Relay checks whether it can fill the order after deposit and does not publish a separate fill minimum. The simulation checks the source transaction. FloFi verifies any Bitcoin delivery or refund on chain.');
+      else warn('attention', 'Destination delivery is guaranteed by the provider order and proven on chain after it lands. The simulation checks the source transaction; delivery and refunds are not simulated.', true);
       break;
     }
     case 'public': {

@@ -148,6 +148,10 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
     })}
     {/* ADR-0010: a network fee 0x takes out of the swap is shown as such, in the swap's token (never "free", never added on top). */}
     {sim.fees.filter(isIncludedNetworkFee).map(line => <div key={`${line.label}:${line.value}`}><dt>{t(line.label)}</dt><dd className="numeric"><TokenAmountText value={line.value} rounding="up"/></dd></div>)}
+    {step?.resultLabel === 'Estimated BTC' && sim.fees.filter(line => ['COMPONENT', 'INCLUDED', 'OBLIGATION'].includes(line.treatment)).map(line =>
+      <div key={`${line.label}:${line.value}`}><dt>{t(line.label)}</dt><dd><TokenAmountText value={line.value} rounding="up"/>
+        <small className="review-block-qualifier">{t(line.treatment === 'OBLIGATION' ? 'Recorded on completion. No charge in this route.'
+          : line.treatment === 'COMPONENT' ? 'Part of the fees included in the quote.' : line.note || 'Included in the quoted output.')}</small></dd></div>)}
   </>;
   const warnings = sim.warnings.filter(warning => !warning.technical && !(poolQuote && warning.message === 'This is a pool quote. Network fees and exact transaction simulation are not available yet.'))
     .map((warning, index) => <p className="review-panel-note review-panel-warning" key={index}>{t(warning.message)}</p>);

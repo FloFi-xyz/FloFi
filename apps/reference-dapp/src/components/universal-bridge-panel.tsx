@@ -437,18 +437,20 @@ export function UniversalBridgePanel({ view }: { view: 'simulate' | 'execute' })
       <dt>{tr('You send')}</dt><dd>{inp(route.inputAmount)} {tr('on')} {net(route.sourceChain)}</dd>
       <dt>{tr(record?.evidence ? 'Actual received' : bitcoinRoute ? 'Estimated BTC' : 'Expected to receive')}</dt><dd>{outp(record?.evidence?.received ?? route.expectedOutput)} {tr('on')} {net(route.destinationChain)}</dd>
       <dt>{tr(bitcoinRoute ? 'Minimum received' : 'Guaranteed minimum')}</dt><dd>{outp(route.minimumOutput, 'down')} {tr('— fixed in the provider order; a smaller delivery is a mismatch')}</dd>
-      <dt>{tr('Provider fees')}</dt><dd>{route.fees.length ? route.fees.map((f, i) => <span key={i}>{f.label}: {amountOf(f.amount, f.decimals, f.symbol, 'up')}{tr(f.included ? ' (included in the quote)' : ' (paid separately)')}. </span>) : tr('none listed')}</dd>
+      <dt>{tr('Provider fees')}</dt><dd>{route.fees.some(f => f.kind !== 'SOURCE_NETWORK_FEE') ? route.fees.filter(f => f.kind !== 'SOURCE_NETWORK_FEE')
+        .map((f, i) => <span key={i}>{tr(f.label)}{' · '}{amountOf(f.amount, f.decimals, f.symbol, 'up')}{tr(f.included ? ' (included in the quote)' : ' (paid separately)')}. </span>) : tr('none listed')}</dd>
       {/* BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001: the rate THIS Review disclosed (a run reviewed under the earlier policy keeps 0.1%). */}
       <dt>{tr('FloFi fee')}</dt><dd>{tr(reviewedFeeRate(r.feePolicy) === 10 ? '0.1% of the completed workflow input — obligation recorded at reconciliation; not charged at this time.'
         : '0.80% of the completed workflow input — obligation recorded at reconciliation; not charged at this time.')}</dd>
-      <dt>{tr('Network fees')}</dt><dd>{tr('at most')} {nativeFee} {tr('on')} {net(route.sourceChain)}</dd>
+      <dt>{tr('Network fees')}</dt><dd>{tr('at most')} {nativeFee} {tr('on')} {net(route.sourceChain)}{tr(' (paid separately)')}</dd>
       <dt>{tr('Estimated duration')}</dt><dd>{tr('about')} {route.quote.estimatedDurationSeconds}s {tr('after the deposit confirms (provider estimate)')}
         {bitcoinRoute && <>{tr('; completion then waits for 6 Bitcoin network confirmations (usually about an hour).')}</>}</dd>
       <dt>{tr('Signatures')}</dt><dd>{r.authorizations.sourceSignatures} {tr(r.authorizations.sourceSignatures === 1 ? 'wallet signature on the source network' : 'wallet signatures on the source network (an exact approval, then the deposit)')}{tr('; nothing to sign on the destination network.')}</dd>
       {src.ecosystem === 'EVM' && src.approvals.map((a, i) => <dd key={i}>{tr(a.required ? 'Approval: exactly the amount, never unlimited, to the Relay Depository' : 'Existing allowance is sufficient; no approval')}</dd>)}
       <dt>{tr('Recipient')}</dt><dd><code>{r.recipient}</code> {tr('on')} {net(route.destinationChain)}{tr(recipientOrigin(r.recipientKind, r.recipient, recipientInventory))}{tr(r.recipientHasCode ? ' · this address is a contract' : '')}</dd>
       {route.destinationChain === UNIVERSAL_NETWORKS.bitcoin.chain && <><dt>{tr('Bitcoin delivery')}</dt>
-        <dd>{tr('Native BTC on the Bitcoin network (never a token such as WBTC or cbBTC). Complete only after 6 Bitcoin confirmations of the payment to this address. A Bitcoin payment cannot be reversed: check the address.')}</dd></>}
+        <dd>{tr('Native BTC on the Bitcoin network (never a token such as WBTC or cbBTC). Complete only after 6 Bitcoin confirmations of the payment to this address. A Bitcoin payment cannot be reversed: check the address.')}
+          {' '}{tr('Relay checks whether it can fill the order after deposit and does not publish a separate fill minimum.')}</dd></>}
       <dt>{tr('Refunds')}</dt><dd>{tr('If the order is not filled, the provider refunds to')} <code>{short(route.refundAddress)}</code> {tr('on')} {net(route.sourceChain)}.</dd>
       <dt>{tr('Simulation')}</dt><dd>{src.ecosystem === 'EVM' ? `eth_simulateV1 · block ${src.simulation.block}` : `simulateTransaction · slot ${src.simulation.slot}`} · {tr('debit')} {inp(src.simulation.ownerDebit)}{tr('. Not simulated: the destination delivery and refunds.')}</dd>
       <dt>{tr('Review valid')}</dt><dd>{fresh > 0 ? `${fresh}s` : tr('no longer — get a fresh route')}</dd>

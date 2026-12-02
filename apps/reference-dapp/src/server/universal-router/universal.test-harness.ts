@@ -347,7 +347,7 @@ export type RelayMock = ReturnType<typeof createRelayMock>;
  * Quotes priced by `rate` (output units per input unit, scaled 1e18) minus a relayer fee in input units; orders hashed for real.
  * `tamper` lets a test corrupt a response before the adapter sees it.
  */
-export function createRelayMock(options: { now: () => number; feeUnits?: bigint; rate?: (input: string, output: string) => bigint; orderLifetimeSeconds?: () => number;
+export function createRelayMock(options: { now: () => number; feeUnits?: bigint; serviceFeeUnits?: bigint; rate?: (input: string, output: string) => bigint; orderLifetimeSeconds?: () => number;
   decimals: (chainId: number, currency: string) => number; symbol?: (chainId: number, currency: string) => string;
   /** BUILD-FLOFI-MAINNET-EXEC-002: currencies Relay answers with a NATIVE-paid order (live 2026-11-13 for each network's WETH): the order's input and the
    * payment are the native coin, and Relay's own steps go through its approval proxy and router (never used by FloFi). */
@@ -361,6 +361,7 @@ export function createRelayMock(options: { now: () => number; feeUnits?: bigint;
     const S = network(body.originChainId), Dn = network(body.destinationChainId), amount = BigInt(body.amount), slip = BigInt(body.slippageTolerance);
     const inDec = options.decimals(body.originChainId, body.originCurrency), outDec = options.decimals(body.destinationChainId, body.destinationCurrency);
     const fee = options.feeUnits ?? amount / 1000n, net = amount - fee;
+    const serviceFee = options.serviceFeeUnits ?? fee / 2n;
     const rate = options.rate?.(body.originCurrency, body.destinationCurrency) ?? 10n ** 18n;
     const expected = net * rate * 10n ** BigInt(outDec) / 10n ** BigInt(inDec) / 10n ** 18n * expectedFactor / 10_000n;
     const minimum = expected * (10_000n - slip) / 10_000n, deadline = Math.floor(options.now() / 1000) + (options.orderLifetimeSeconds?.() ?? 7 * 86_400);
@@ -389,8 +390,8 @@ export function createRelayMock(options: { now: () => number; feeUnits?: bigint;
     const cur = (chainId: number, address: string, decimals: number) => ({ chainId, address, symbol: options.symbol?.(chainId, address) ?? 'TKN', name: 'Token', decimals, metadata: { verified: true } });
     const raw: Record<string, any> = { requestId, steps, // eslint-disable-line @typescript-eslint/no-explicit-any
       fees: { gas: { currency: cur(body.originChainId, NATIVE(S), S.native.decimals), amount: '30000', minimumAmount: '30000' },
-        relayerService: { currency: cur(body.originChainId, body.originCurrency, inDec), amount: (fee / 2n).toString() },
-        relayerGas: { currency: cur(body.originChainId, body.originCurrency, inDec), amount: (fee - fee / 2n).toString() },
+        relayerService: { currency: cur(body.originChainId, body.originCurrency, inDec), amount: serviceFee.toString() },
+        relayerGas: { currency: cur(body.originChainId, body.originCurrency, inDec), amount: (fee - serviceFee).toString() },
         app: { currency: cur(body.originChainId, body.originCurrency, inDec), amount: '0' } },
       details: { operation: 'swap', sender: body.user, recipient: body.recipient, currencyIn: { currency: cur(body.originChainId, body.originCurrency, inDec), amount: body.amount },
         currencyOut: { currency: cur(body.destinationChainId, body.destinationCurrency, outDec), amount: expected.toString(), minimumAmount: minimum.toString() }, timeEstimate: 5 },
