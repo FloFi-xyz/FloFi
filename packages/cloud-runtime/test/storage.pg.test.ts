@@ -150,6 +150,65 @@ describe('BUILD-CLOUD-001 fenced PostgreSQL leases', () => {
     await leases('next-request').hold('aborted-acquire', async () => { calls++; });
     expect(calls).toBe(1);
   });
+  it('release waits for the purge lock without blocking the replica that already holds it', async () => {
+    const runId = 'release-order', key = `lock.${runId}`, logName = `${runId}.jsonl`;
+    const log = createPostgresLogStore({ db, tenantId: 'default', namespace: 'ns', projector: () => ({
+      run: { runId, workflowId: runId, flow: 'test', status: 'SIMULATED', provenance: 'MOCKED', ownerAccount: null,
+        recoveryOf: null, errorCode: null, needsObservation: false, hasEvidence: false, attempts: [], journal: [] },
+      work: [],
+    }) });
+    await log.extend(logName, bytes('a\n'), lines());
+    const owner = leases('release-owner'), rivalDb = t.open(2), rival = leases('release-rival', rivalDb);
+    let finish!: () => void, entered!: () => void;
+    const finishAction = new Promise<void>(resolve => { finish = resolve; });
+    const enteredAction = new Promise<void>(resolve => { entered = resolve; });
+    const held = owner.hold(key, async () => { entered(); await finishAction; return 'owner'; });
+    await Promise.race([enteredAction, held]);
+    try {
+      await rivalDb.transaction(async tx => {
+        const { rows } = await tx.query<{ pid: number }>(`SELECT pg_backend_pid() AS pid,
+          pg_advisory_xact_lock(hashtextextended($1, 0))`, [`default:ns:${logName}`]);
+        finish();
+        await expect.poll(async () => (await db.query(`SELECT 1 FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event = 'advisory' AND $1 = ANY(pg_blocking_pids(pid))`,
+        [rows[0]!.pid])).rowCount).toBe(1);
+        // The acquiring replica already holds the advisory lock when UPSERT tries to lock
+        // this row. The former direct release UPDATE held it while waiting for that advisory
+        // lock. NOWAIT exposes the reversed order without depending on deadlock victim timing.
+        await expect(tx.query(`SELECT fence::text AS fence FROM execution_leases
+          WHERE tenant_id = 'default' AND namespace = 'ns' AND lease_key = $1 FOR UPDATE NOWAIT`, [key]))
+          .resolves.toMatchObject({ rows: [{ fence: '1' }] });
+      });
+    } finally { finish(); await held; }
+    expect(await held).toBe('owner');
+    let callbacks = 0;
+    await rival.hold(key, async () => { callbacks++; });
+    expect(callbacks).toBe(1);
+    expect((await db.query(`SELECT fence::text AS fence, expires_at <= clock_timestamp() AS released
+      FROM execution_leases WHERE tenant_id = 'default' AND namespace = 'ns' AND lease_key = $1`, [key])).rows)
+      .toEqual([{ fence: '2', released: true }]);
+  });
+  it('recovers a PostgreSQL release abort without repeating the action', async () => {
+    await db.query(`CREATE SEQUENCE test_lease_release_count;
+      CREATE FUNCTION test_lease_release_abort() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF OLD.lease_key = 'release-retry' AND NEW.expires_at < OLD.expires_at THEN
+          IF nextval('test_lease_release_count') = 1 THEN
+            RAISE EXCEPTION 'test release aborted' USING ERRCODE = '40P01';
+          END IF;
+        END IF;
+        RETURN NEW;
+      END; $$;
+      CREATE TRIGGER test_lease_release_abort BEFORE UPDATE ON execution_leases
+        FOR EACH ROW EXECUTE FUNCTION test_lease_release_abort()`);
+    const owner = leases('abort-owner'), rival = leases('abort-rival', t.open(2));
+    let calls = 0;
+    await owner.hold('release-retry', async () => { calls++; });
+    expect(calls).toBe(1);
+    expect((await db.query(`SELECT last_value::int AS updates FROM test_lease_release_count`)).rows).toEqual([{ updates: 2 }]);
+    await rival.hold('release-retry', async () => { calls++; });
+    expect(calls).toBe(2);
+  });
   it('an expired holder is fenced out: its writes fail after takeover', async () => {
     const log = createPostgresLogStore({ db, tenantId: 'default', namespace: 'ns' });
     await log.extend('fenced.jsonl', bytes('a\n'), lines());
@@ -164,10 +223,21 @@ describe('BUILD-CLOUD-001 fenced PostgreSQL leases', () => {
       return log.extend('fenced.jsonl', bytes('a\nfresh\nstale\n'), lines());
     });
     await isPaused;
-    // Meanwhile another worker (a separate execution context) legitimately takes over and writes.
-    await fresh.hold('fenced', () => log.extend('fenced.jsonl', bytes('a\nfresh\n'), lines()));
-    resume();
-    await expect(outcome).rejects.toThrow('EXECUTION_LEASE_LOST');
+    // Keep the new holder live while the stale action exits and tries to release.
+    let entered!: () => void, finish!: () => void;
+    const enteredAction = new Promise<void>(resolve => { entered = resolve; });
+    const finishAction = new Promise<void>(resolve => { finish = resolve; });
+    const freshest = fresh.hold('fenced', async () => {
+      await log.extend('fenced.jsonl', bytes('a\nfresh\n'), lines());
+      entered();
+      await finishAction;
+    });
+    try {
+      await Promise.race([enteredAction, freshest]);
+      resume();
+      await expect(outcome).rejects.toThrow('EXECUTION_LEASE_LOST');
+      await expect(leases('intruder').hold('fenced', async () => undefined)).rejects.toThrow('TEST_BUSY');
+    } finally { resume(); finish(); await Promise.allSettled([outcome, freshest]); }
     expect(text(await log.read('fenced.jsonl'))).toBe('a\nfresh\n');
     const { rows } = await db.query<{ fence: string }>(`SELECT fence::text AS fence FROM execution_leases WHERE lease_key = 'fenced'`);
     expect(Number(rows[0]?.fence)).toBe(2);
