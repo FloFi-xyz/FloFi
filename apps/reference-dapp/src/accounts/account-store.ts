@@ -287,19 +287,28 @@ export function createAccountStore(db: Database, tenantId: string) {
     async signInPreview(privyUser: string, identities: readonly IdentityClaim[], emails: readonly string[]): Promise<{ readonly reaches: string | null;
       readonly sameEmail: readonly { readonly accountId: string; readonly kinds: readonly IdentityKind[] }[] }> {
       const claims = [{ kind: 'privy' as const, subject: privyUser, label: null }, ...identities.filter(identity => identity.kind !== 'privy')].filter(validIdentity).slice(0, 33);
-      const held = claims.length ? (await db.query<{ account_id: string }>(`SELECT DISTINCT account_id FROM flofi_account_identities WHERE tenant_id=$1
-        AND (kind, subject) IN (SELECT * FROM unnest($2::text[], $3::text[]))`, [tenantId, claims.map(claim => KIND_SQL[claim.kind]), claims.map(claim => claim.subject)])).rows : [];
-      if (held.length) return { reaches: held.length === 1 ? held[0]!.account_id : null, sameEmail: [] };
       const addresses = [...new Set(emails.map(email => email.toLowerCase()))].filter(email => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254).slice(0, 8);
-      if (!addresses.length) return { reaches: null, sameEmail: [] };
-      const rows = (await db.query<{ account_id: string; kind: string }>(`WITH owners AS (
-          SELECT account_id FROM flofi_account_identities WHERE tenant_id=$1 AND ((kind='EMAIL' AND subject = ANY($2::text[])) OR (kind='GOOGLE' AND lower(label) = ANY($2::text[]) AND lower(label) ~ '@(gmail|googlemail)\\.com$'))
+      // Use one snapshot so a concurrent sign-in cannot create a holder between the exact match and the email hint.
+      const rows = (await db.query<{ account_id: string; kind: string | null }>(`WITH held AS (
+          SELECT DISTINCT account_id FROM flofi_account_identities WHERE tenant_id=$1
+            AND (kind, subject) IN (SELECT * FROM unnest($2::text[], $3::text[]))
+        ), owners AS (
+          SELECT account_id FROM flofi_account_identities WHERE tenant_id=$1 AND ((kind='EMAIL' AND subject = ANY($4::text[])) OR (kind='GOOGLE' AND lower(label) = ANY($4::text[]) AND lower(label) ~ '@(gmail|googlemail)\\.com$'))
           UNION SELECT c.account_id FROM flight_access_claims c JOIN flight_list_entries e ON e.tenant_id=c.tenant_id AND e.entry_id=c.entry_id
-            WHERE c.tenant_id=$1 AND e.email = ANY($2::text[]))
-        SELECT DISTINCT o.account_id, i.kind FROM owners o JOIN flofi_account_identities i ON i.tenant_id=$1 AND i.account_id=o.account_id AND i.kind <> 'PRIVY'
-        ORDER BY 1, 2 LIMIT 40`, [tenantId, addresses])).rows;
+            WHERE c.tenant_id=$1 AND e.email = ANY($4::text[])
+        ), hints AS (
+          SELECT DISTINCT o.account_id, i.kind FROM owners o JOIN flofi_account_identities i ON i.tenant_id=$1 AND i.account_id=o.account_id AND i.kind <> 'PRIVY'
+          WHERE NOT EXISTS (SELECT 1 FROM held)
+          ORDER BY 1, 2 LIMIT 40
+        )
+        SELECT account_id, NULL::text AS kind FROM held
+        UNION ALL SELECT account_id, kind FROM hints
+        ORDER BY 1, 2`, [tenantId, claims.map(claim => KIND_SQL[claim.kind]), claims.map(claim => claim.subject), addresses])).rows;
+      if (rows[0]?.kind === null) return { reaches: rows.length === 1 ? rows[0].account_id : null, sameEmail: [] };
       const accounts = new Map<string, IdentityKind[]>();
-      for (const row of rows) accounts.set(row.account_id, [...accounts.get(row.account_id) ?? [], KIND_OF[row.kind]!]);
+      for (const row of rows) {
+        if (row.kind !== null) accounts.set(row.account_id, [...accounts.get(row.account_id) ?? [], KIND_OF[row.kind]!]);
+      }
       return { reaches: null, sameEmail: [...accounts].slice(0, 3).map(([accountId, kinds]) => ({ accountId, kinds })) };
     },
     /** What keeps this account from being retired as an empty duplicate (none: it holds nothing but its sign-in identities). */

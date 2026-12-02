@@ -8,7 +8,7 @@
 import { beforeEach, afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness';
 import { createAccountStore, RETIREMENT_CHECKS } from './account-store';
-import { ensureTenant } from '@defi-workflow-engine/cloud-runtime';
+import { ensureTenant, type Database, type Row } from '@defi-workflow-engine/cloud-runtime';
 import { createAccountService } from './account-service';
 import { createPrivyServer, type PrivyApi, type PrivyServerConfig } from './privy-server';
 
@@ -58,7 +58,7 @@ let failDelete = false;
 let issued = 0;
 const tokenOf = (id: string, issuedAtSeconds?: number) => `h.${Buffer.from(JSON.stringify({ user: id, serial: ++issued })).toString('base64url')}.${issuedAtSeconds === undefined ? `s${issued}` : `t${issuedAtSeconds}`}`;
 const store = () => createAccountStore(t.db, 'default');
-const service = () => createAccountService({ store: store(), privy: createPrivyServer(config, api), now: () => clock });
+const service = (accountStore = store()) => createAccountService({ store: accountStore, privy: createPrivyServer(config, api), now: () => clock });
 const signIn = (id: string) => service().completePrivy(tokenOf(id));
 const identities = async (accountId: string) => (await t.db.query<{ kind: string; subject: string }>(
   'SELECT kind, subject FROM flofi_account_identities WHERE account_id=$1 ORDER BY kind, subject', [accountId])).rows;
@@ -202,6 +202,28 @@ describe('Privy sign-in reaches exactly one FloFi account', () => {
     const [one, two] = await Promise.all([signIn(did(11)), signIn(did(11))]);
     expect(one.session.accountId).toBe(two.session.accountId);
     expect((await t.db.query('SELECT count(*)::int AS n FROM flofi_accounts')).rows).toEqual([{ n: 1 }]);
+  });
+
+  it('reaches the same account when another sign-in commits just after the identity preview reads', async () => {
+    const user = did(11);
+    users.set(user, [email('preview-race@example.com')]);
+    let sibling: ReturnType<typeof signIn> | undefined;
+    const db: Database = {
+      ...t.db,
+      async query<R extends Row = Row>(text: string, values?: readonly unknown[], timeoutMs?: number) {
+        const result = await t.db.query<R>(text, values, timeoutMs);
+        if (!sibling && text.includes('unnest(')) {
+          sibling = signIn(user);
+          await sibling;
+        }
+        return result;
+      },
+    };
+    const result = await service(createAccountStore(db, 'default')).completePrivy(tokenOf(user));
+    const first = await sibling;
+    expect(first?.created).toBe(true);
+    expect(result).toMatchObject({ created: false, session: { accountId: first?.session.accountId } });
+    expect(result.session.sessionId).not.toBe(first?.session.sessionId);
   });
 
   it('never links two Privy users to one existing account, even when they sign in at the same time through different identities', async () => {
