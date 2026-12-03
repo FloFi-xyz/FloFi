@@ -1300,7 +1300,7 @@ export function catalogTokenPolicy(P: CatalogSwapProfile, codePins: Partial<Reco
 export async function verifyCatalogToken(rpc: Rpc, policy: CatalogTokenPolicy, asset: CanonicalAsset, side: StockQuoteState['side'],
   block: string, headTime: number, reviewTtlSeconds: number, now: () => Date,
   facts: { readonly cache: DeploymentFactCache; readonly chainId: number; readonly learn: (key: string) => void } | null = null,
-  indicative = false): Promise<StockQuoteState | null> {
+  indicative = false, overlap = false): Promise<StockQuoteState | null> {
   const call = async (to: string, data: string) => hex(await rpc('eth_call', [{ to, data }, block]));
   const word0 = (value: string) => value.length >= 66 ? BigInt(value.slice(0, 66)) : fail('RPC_RESPONSE_INVALID');
   const addressOf = (value: string) => address('0x' + value.slice(-40));
@@ -1310,9 +1310,11 @@ export async function verifyCatalogToken(rpc: Rpc, policy: CatalogTokenPolicy, a
     ? `${facts.chainId}:token-code:${asset.address!.toLowerCase()}:${pin ?? 'listed'}` : null;
   const known = factKey !== null && facts!.cache.has(factKey, now().getTime());
   const decimals = async () => { if (BigInt(await call(asset.address!, '0x313ce567')) !== BigInt(asset.decimals)) fail('TOKEN_METADATA_MISMATCH'); };
-  // BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: a Review asks the token's decimals beside its code and judges them after it, in
-  // the order they were always judged (a token without code is still CONTRACT_CODE_MISSING, never a decimals failure).
-  const codeRead = known ? null : started(rpc('eth_getCode', [asset.address, block])), decimalsRead = indicative ? null : started(decimals());
+  // BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: with `overlap` (the catalog swap Review, whose reads share one read scope and
+  // the Review client) the token's decimals are asked beside its code and judged after it, in the order they were always judged (a token
+  // without code is still CONTRACT_CODE_MISSING, never a decimals failure). Every other caller (liquidity) reads one after another, as before:
+  // without a read scope a read asked ahead would still be sent after an earlier verdict failed.
+  const codeRead = known ? null : started(rpc('eth_getCode', [asset.address, block])), decimalsRead = overlap && !indicative ? started(decimals()) : null;
   const code = codeRead ? await codeRead() : null;
   if (!known && (typeof code !== 'string' || !/^0x(?:[0-9a-fA-F]{2})*$/.test(code))) fail('RPC_RESPONSE_INVALID');
   if (!known && code === '0x') fail('CONTRACT_CODE_MISSING');
@@ -1337,8 +1339,9 @@ export async function verifyCatalogToken(rpc: Rpc, policy: CatalogTokenPolicy, a
   const readWord = async (selector: string) => word0(await call(asset.address!, selector));
   const [, , , multiplier, scheduled, activation] = indicative
     ? await Promise.all([decimals(), beacon(), identity(), readWord('0xa60bf13d'), readWord('0xdc767007'), readWord('0x97a4064f')])
-    // The Review's Stock Token reads are independent at the pinned block: asked together, judged in this order.
-    : await inOrder<[void, void, void, bigint, bigint, bigint]>([decimalsRead!(), beacon(), identity(), readWord('0xa60bf13d'), readWord('0xdc767007'), readWord('0x97a4064f')]);
+    // The swap Review's Stock Token reads are independent at the pinned block: asked together, judged in this order.
+    : decimalsRead ? await inOrder<[void, void, void, bigint, bigint, bigint]>([decimalsRead(), beacon(), identity(), readWord('0xa60bf13d'), readWord('0xdc767007'), readWord('0x97a4064f')])
+    : [await decimals(), await beacon(), await identity(), await readWord('0xa60bf13d'), await readWord('0xdc767007'), await readWord('0x97a4064f')] as const;
   const effectiveAt = Number(activation);
   if (multiplier <= 0n || !Number.isSafeInteger(effectiveAt)) fail('STOCK_MULTIPLIER_INVALID');
   // The registry and the chain must agree on the multiplier the Review shows; a disagreement is not resolved by guessing.
@@ -1453,7 +1456,7 @@ async function readCatalogQuote(workflow: SemanticWorkflow, executionId: string,
   }
   const stocks = (await together(([['input', input], ['output', output]] as const).map(([side, asset]) => async () =>
     asset.kind === 'NATIVE' ? null : verifyCatalogToken(rpc, policy, asset, side, block, headTime, P.reviewTtlSeconds, now,
-      facts ? { cache: facts, chainId: P.chainId, learn: key => verified.push(key) } : null, indicative)))).filter(stock => stock !== null);
+      facts ? { cache: facts, chainId: P.chainId, learn: key => verified.push(key) } : null, indicative, !indicative)))).filter(stock => stock !== null);
   // Native ETH travels through the router's WETH9 (the router's own `WETH9()`, checked above): it must carry its pinned code.
   const wethKey = `weth-code:${P.weth}:${pins.weth}`;
   if (native && !known(wethKey)) { if (sha256Hex(await code(P.weth)) !== pins.weth) fail('TOKEN_DEPLOYMENT_MISMATCH'); learn(wethKey); }

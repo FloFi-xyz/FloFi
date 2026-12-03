@@ -122,7 +122,7 @@
     }
   ],
   "guidance": "SKILL.md",
-  "guidanceDigest": "sha256:f193874ebea2f8823e4cf334b177e37e244bd458a5d58c19fae98f980ef0b849",
+  "guidanceDigest": "sha256:c3efcbcb65cdffb5148ecb30708167b01a68872ea04674254bdc14e281ab6fab",
   "reviewIntervalDays": 90,
   "authority": "ENGINEERING_REFERENCE_ONLY",
   "performance": []

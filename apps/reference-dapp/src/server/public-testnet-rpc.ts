@@ -105,7 +105,8 @@ const REVIEW_COALESCED_METHODS = Object.freeze(['eth_chainId', 'eth_getBlockByNu
  * allowlisted read methods, the same pacing and the same retries as the regular transport (`pacedReadRpc(createBaseSepoliaReadRpc(...))`); the
  * one difference is that state reads a caller asks for at the same moment travel in one paced JSON-RPC envelope instead of one pacing slot
  * each (production, public pacing: a Review's reads waited 250 ms each, while the indicative quote's 17 reads took 5 envelopes). A read asked
- * alone is sent alone, so sequential callers (observation, reconciliation) are unchanged (reads that carry no cancellation signal and are
+ * alone is sent alone. Observation and reconciliation use this client too: where they already asked several pinned-block reads at once,
+ * those reads now share an envelope as well, with the same validation and the same fallback to single reads (reads that carry no cancellation signal and are
  * asked in the very same microtask by unrelated callers of this one transport can share an envelope: their answers stay bound by id, they
  * only share the envelope's fate). Every item of an envelope is validated by id and by
  * the single-read result rules; an envelope the provider does not answer completely is never used: its reads are asked again one by one.
