@@ -197,7 +197,10 @@ test.describe('BUILD-MCP-002 in-chat execution (mocked MCP Apps host)', () => {
       if (shareWithoutCookie) await share.check();
       await next.click();
       await expect.poll(() => client.tool('get_approval_status', { approvalId })).toMatchObject({ status: 'APPLIED', statusShared: shareWithoutCookie });
-      expect((await walletRequests(host)).filter(method => method === 'personal_sign')).toHaveLength(1);
+      // The proof is signed inside the embedded signing frame (its own injected wallet): exactly one signature, none for the sharing choice.
+      const signingFrame = host.frames().find(frame => new URL(frame.url()).pathname === '/mcp/approve')!;
+      expect((await signingFrame.evaluate(() => (window as unknown as { flofiJourneyWallet: { state: { requests: { method: string }[] } } })
+        .flofiJourneyWallet.state.requests.map(request => request.method))).filter(method => method === 'personal_sign')).toHaveLength(1);
     }
     await expect(region.getByRole('status')).toContainText('Ready for your review.');
     await expect(signing.getByRole('button', { name: AUTHORIZE_IN_WALLET, exact: true })).toBeDisabled({ timeout: 30_000 });
