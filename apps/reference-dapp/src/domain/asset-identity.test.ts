@@ -34,6 +34,16 @@ const withLogo = (catalog: AssetCatalog, symbol: string, logoUrl: string | null)
   ({ ...catalog, assets: catalog.assets.map(asset => asset.symbol === symbol ? { ...asset, logoUrl } : asset) });
 
 describe('BUILD-BASE-001 network and asset visual identity', () => {
+  it('shows the local Bitcoin icon for the network and native BTC', () => {
+    const bitcoin = { kind: 'image', src: '/brand/crypto/bitcoin.svg' };
+    for (const network of ['bitcoin', 'Bitcoin', 'Bitcoin Mainnet', 'bip122:000000000019d6689c085ae165831e93']) {
+      expect(networkMark(network)).toEqual(bitcoin);
+      expect(mark('BTC', network)).toEqual(bitcoin);
+    }
+    expect(mark('BTC')).toEqual(bitcoin);
+    expect(mark('BTC', 'Solana', 'example-mint')).toMatchObject({ kind: 'monogram' });
+    expect(mark('WBTC', 'Bitcoin')).toMatchObject({ kind: 'monogram' });
+  });
   it('shows local marks only for the code-pinned assets of a catalog network', () => {
     const usdc = BASE_BASE_ASSETS.assets.find(a => a.symbol === 'USDC')!;
     expect(mark('USDC', 'Base')).toEqual({ kind: 'image', src: '/brand/crypto/usdc.png' });

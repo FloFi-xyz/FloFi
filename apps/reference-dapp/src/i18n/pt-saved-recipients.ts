@@ -18,8 +18,8 @@ export const portugueseSavedRecipients: Readonly<Record<string, string>> = {
   'Paste an EVM (0x…), Solana or Bitcoin (bc1…, 1… or 3…) address.': 'Cole um endereço EVM (0x…), Solana ou Bitcoin (bc1…, 1… ou 3…).',
   'Detected: {0} address': 'Detectado: endereço {0}',
   'This is not an EVM, Solana or Bitcoin address yet.': 'Isto ainda não é um endereço EVM, Solana ou Bitcoin.',
-  'A saved Bitcoin address is used only as the destination of Buy Bitcoin (native BTC). FloFi does not connect Bitcoin wallets.':
-    'Um endereço Bitcoin salvo só é usado como destino de Comprar Bitcoin (BTC nativo). A FloFi não conecta carteiras Bitcoin.',
+  'A saved Bitcoin address can be used as the destination of Buy Bitcoin (native BTC).':
+    'Um endereço Bitcoin salvo pode ser usado como destino de Comprar Bitcoin (BTC nativo).',
   'Saved recipient: {0}': 'Destinatário salvo: {0}',
   'Save recipient': 'Salvar destinatário',
   'Recipient renamed.': 'Destinatário renomeado.',
