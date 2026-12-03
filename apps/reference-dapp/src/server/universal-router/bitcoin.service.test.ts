@@ -240,20 +240,16 @@ describe('BTC-NATIVE-001 Review: native BTC to an explicit Bitcoin address', () 
     expect(run.review).toMatchObject({ recipient: BTC_RECIPIENT, source: { ecosystem: 'SOLANA' }, feePolicy: { networkFeeSymbol: 'SOL' },
       route: { sourceChain: UNIVERSAL_NETWORKS.solana.chain, destinationChain: BITCOIN_MAINNET, expectedOutput: '83249' } });
   });
-  it('refuses a new Relay minimum after the Solana wallet prompt and before broadcast', async () => {
+  it('refuses a new Relay minimum before the Solana wallet prompt; a signed deposit is never discarded for a re-quote', async () => {
     const c = await setup();
     const w = workflow({ sourceChain: UNIVERSAL_NETWORKS.solana.chain, inputAsset: { kind: 'TOKEN', address: USDC_SOLANA, decimals: 6 }, amount: '50000000' });
     const run = await c.service.simulate(w, c.wallet.publicKey);
     await c.service.review(run.id, run.review.commitment, w);
-    const begun = await c.service.begin(run.id, c.wallet.publicKey, w);
-    if (begun.ecosystem !== 'SOLANA') throw new Error('expected Solana');
-    c.relayMock.setTamper(raw => {
-      raw.__httpStatus = 400;
-      raw.__body = { errorCode: 'AMOUNT_TOO_LOW', message: 'Route not available' };
-    });
-    await expect(c.service.submit(run.id, c.wallet.sign(begun.unsignedTransaction))).rejects.toThrow('RELAY_AMOUNT_TOO_LOW');
-    expect(await c.service.load(run.id)).toMatchObject({ phase: 'PREPARED', authorization: null, requote: true, source: null,
-      attempts: [{ state: 'CANCELLED', transactionHash: null, note: 'RELAY_AMOUNT_TOO_LOW' }] });
+    const tooLow = (raw: Record<string, unknown>) => { raw.__httpStatus = 400; raw.__body = { errorCode: 'AMOUNT_TOO_LOW', message: 'Route not available' }; };
+    c.relayMock.setTamper(tooLow);
+    // The re-check runs before any transaction exists for the wallet to sign.
+    await expect(c.service.begin(run.id, c.wallet.publicKey, w)).rejects.toThrow('RELAY_AMOUNT_TOO_LOW');
+    expect(await c.service.load(run.id)).toMatchObject({ phase: 'PREPARED', authorization: null, requote: true, source: null, attempts: [] });
   });
 });
 

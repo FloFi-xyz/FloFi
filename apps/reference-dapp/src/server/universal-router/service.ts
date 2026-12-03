@@ -963,8 +963,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
             ? 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_NO_AUTOMATIC_REFUND' : 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED';
           return save({ ...(record.phase === 'RECOVERY_REQUIRED' ? record : transition(record, 'RECOVERY_REQUIRED')), error });
         }
-        const refundAfterFailure = record.error === 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED'
-          || record.error === 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_NO_AUTOMATIC_REFUND';
+        // Only an expected refund can move on to "processing"; a reported refund impossibility stays visible until a fill or refund is verified.
+        const refundAfterFailure = record.error === 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED';
         if (!late && fresh?.status === 'PENDING' && (refundAfterFailure || bitcoin && record.source!.final && record.phase !== 'RECOVERY_REQUIRED'))
           return save({ ...record, error: 'UNIVERSAL_PROVIDER_PROCESSING' });
         if (late && record.phase !== 'RECOVERY_REQUIRED')
@@ -1174,13 +1174,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       if (!executionEnabled || attempt?.ecosystem !== 'SOLANA' || attempt.state !== 'PREPARED' || record.authorization !== attempt.reviewCommitment)
         fail('UNIVERSAL_WALLET_HANDOFF_NOT_AUTHORIZED');
       const a = attempt as UniversalSolanaAttempt, src = record.review.source as SolanaReviewSource;
-      if (isBitcoin(record.review.route.destinationChain)) {
-        // The owner may take time in the wallet. Verify admission again before the first broadcast.
-        await revalidateRoute(record, async (code, changes) => {
-          await save(replaceAttempt(deauthorized(record, code, changes, true), { ...a, state: 'CANCELLED', note: code }));
-          return fail(code);
-        });
-      }
+      // Provider admission was re-checked when this transaction was prepared, immediately before the wallet prompt (`beginSolana`), and the
+      // blockhash bounds the time since. A signed deposit is never discarded for a re-quote: it stays valid until its last valid block height.
       let signed: SignedSolanaTransaction;
       try {
         signed = verifySignedSolanaSwap({ message: src.message, owner: record.owner }, signedTransaction, 'UNIVERSAL');
