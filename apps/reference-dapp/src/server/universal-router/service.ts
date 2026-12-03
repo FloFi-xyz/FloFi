@@ -37,9 +37,10 @@ import { observeEvmAllowance, retainAllowanceObservation } from '../allowance-ob
 import * as evm from './evm-chain.ts';
 import { discoverEvmNonce, legacyUnprovenApproval, sameEvmIntent } from '../evm-submission-discovery.ts';
 import * as sol from './solana-chain.ts';
-import type { ProviderStatusHint, UniversalProviderAdapter, UniversalQuoteRequest } from './relay-provider.ts';
+import { relayBitcoinOutputRefusal, type ProviderStatusHint, type UniversalProviderAdapter, type UniversalQuoteRequest } from './relay-provider.ts';
 import { feeObligationFor, flofiFeePolicy, reviewedFeeRate } from './fee-obligation.ts';
 import { refusalNote, WALLET_NONCE_REFUSAL } from '../../domain/wallet-nonce.ts';
+import { isBitcoinQuotePolicyRefusal } from '../../domain/bridge-failure.ts';
 import { chainRelationOf, type WalletNonceCheck } from './nonce-check.ts';
 import { assertUnwrapEffects, unwrapCall, wrappedNativeOf } from './wrapped-native.ts';
 import { bitcoinTip, verifyBitcoinCredit, type BitcoinReader } from './bitcoin-chain.ts';
@@ -165,6 +166,10 @@ export type UniversalRouterServiceInput = {
 export const settlementHashes = (h: ProviderStatusHint | null) => h?.status === 'FILLED' ? h.destinationTxHashes : h?.status === 'REFUNDED' ? h.refundTxHashes : [];
 export function retainSettlementHint(prior: ProviderStatusHint | null, fresh: ProviderStatusHint | null): ProviderStatusHint | null {
   if (!fresh) return prior;
+  // Relay may retry a failed fill before reporting a refund. Keep its last reported reason through the intermediate statuses.
+  if (fresh.status !== 'FILLED' && !fresh.failReason && prior?.status !== 'FILLED' && prior?.failReason) {
+    fresh = { ...fresh, failReason: prior.failReason };
+  }
   const earlier = settlementHashes(prior);
   if (!prior || !earlier.length) return fresh;
   // Keep independently checkable candidates through weak responses. An explicit opposite settlement status supersedes the old
@@ -545,6 +550,9 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
   }
   async function revalidateRoute(record: UniversalRecord, invalidate: (code: string, changes?: readonly RouteChange[]) => Promise<never>): Promise<void> {
     const review = record.review, route = review.route, f = intentOf(record.workflow);
+    // The wallet receives the saved order even when a fresh candidate improves. Apply current output policy to those saved terms too.
+    const outputRefusal = relayBitcoinOutputRefusal(route);
+    if (outputRefusal) return invalidate(outputRefusal);
     let fresh: UniversalRoute;
     try {
       fresh = await relay.quote({ source: f.source, destination: f.destination, inputToken: { ...route.inputToken }, outputToken: { ...route.outputToken }, amount: route.inputAmount,
@@ -553,8 +561,12 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     } catch (cause) {
       const code = cause instanceof Error ? cause.message : '';
       if (AVAILABILITY.test(code) || !CODE.test(code)) fail('UNIVERSAL_ROUTE_REVALIDATION_UNAVAILABLE');
+      if (isBitcoin(route.destinationChain) && isBitcoinQuotePolicyRefusal(code)) {
+        return invalidate(code);
+      }
       return invalidate('ROUTE_CHANGED', ['PROTOCOL_CHANGED']);
     }
+    if (now().getTime() >= Date.parse(review.expiresAt)) return invalidate('UNIVERSAL_REVIEW_EXPIRED');
     const changes = compareUniversalRoutes(route, fresh, 'REQUOTE');
     if (changes.length) await invalidate('ROUTE_CHANGED', changes);
   }
@@ -711,10 +723,11 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     let record = record0;
     const review = record.review, src = review.source as SolanaReviewSource;
     const invalidate = async (code: string, changes: readonly RouteChange[] = []): Promise<never> => { await save(deauthorized(record, code, changes, true)); return fail(code); };
+    await revalidateRoute(record, invalidate);
     const height = await blockHeight('confirmed');
     if (height >= src.lastValidBlockHeight) return invalidate('UNIVERSAL_REVIEW_EXPIRED');
     try { await sol.assertSolanaRelayProgram(input.solanaRpc, D.solana); } catch { return invalidate('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED'); }
-    await revalidateRoute(record, invalidate);
+    if (now().getTime() >= Date.parse(review.expiresAt)) return invalidate('UNIVERSAL_REVIEW_EXPIRED');
     await claimSolana('message', src.messageHash, record.id);
     const attempt: UniversalSolanaAttempt = { ecosystem: 'SOLANA', attemptId: `${record.id}.deposit.${record.attempts.length + 1}`, step: 'DEPOSIT', state: 'PREPARED',
       reviewCommitment: review.commitment, createdAt: now().toISOString(), transactionHash: null, reconciled: false, note: null, messageHash: src.messageHash,
@@ -945,8 +958,18 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
         return save({ ...record, error: 'UNIVERSAL_REFUND_NOT_OBSERVED' });
       } else {
         // No delivery yet: past the attention window (or a provider failure report) the run needs attention; it keeps observing and verifies a late fill or a refund.
-        if ((late || h?.status === 'FAILED') && record.phase !== 'RECOVERY_REQUIRED')
-          return save({ ...transition(record, 'RECOVERY_REQUIRED'), error: h?.status === 'FAILED' ? 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED' : 'UNIVERSAL_DELIVERY_DELAYED' });
+        if (h?.status === 'FAILED') {
+          const error = h.refundFailReason || h.failReason === 'AMOUNT_TOO_LOW_TO_REFUND' || h.failReason === 'REFUND_RECIPIENT_IS_VASP'
+            ? 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_NO_AUTOMATIC_REFUND' : 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED';
+          return save({ ...(record.phase === 'RECOVERY_REQUIRED' ? record : transition(record, 'RECOVERY_REQUIRED')), error });
+        }
+        // Only an expected refund can move on to "processing"; a reported refund impossibility stays visible until a fill or refund is verified.
+        const refundAfterFailure = record.error === 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED';
+        if (!late && fresh?.status === 'PENDING' && (refundAfterFailure || bitcoin && record.source!.final && record.phase !== 'RECOVERY_REQUIRED'))
+          return save({ ...record, error: 'UNIVERSAL_PROVIDER_PROCESSING' });
+        if (late && record.phase !== 'RECOVERY_REQUIRED')
+          return save({ ...transition(record, 'RECOVERY_REQUIRED'), error: 'UNIVERSAL_DELIVERY_DELAYED' });
+        if (late && record.error === 'UNIVERSAL_PROVIDER_PROCESSING') return save({ ...record, error: 'UNIVERSAL_DELIVERY_DELAYED' });
         return save({ ...record, error: h?.status === 'DELAYED' ? 'UNIVERSAL_DELIVERY_DELAYED' : record.phase === 'RECOVERY_REQUIRED' ? record.error : 'UNIVERSAL_DESTINATION_PENDING' });
       }
     }
@@ -1058,6 +1081,11 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       if (record.requote) fail('UNIVERSAL_REQUOTE_REQUIRED');
       if (commitment !== record.review.commitment) fail('UNIVERSAL_REVIEW_CHANGED');
       if (now().getTime() >= Date.parse(record.review.expiresAt)) fail('UNIVERSAL_REVIEW_EXPIRED');
+      const outputRefusal = relayBitcoinOutputRefusal(record.review.route);
+      if (outputRefusal) {
+        await save(deauthorized(record, outputRefusal, [], true));
+        return fail(outputRefusal);
+      }
       return save({ ...record, phase: 'AUTHORIZED', authorization: commitment, error: null });
     }); },
     /** Retires an unused authorization: a workflow edit or a wallet account change in the owner's browser after Review. */
@@ -1098,13 +1126,21 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       if (!executionEnabled || attempt?.ecosystem !== 'EVM' || attempt.state !== 'PREPARED' || record.authorization !== attempt.reviewCommitment ||
           now().getTime() >= Date.parse(record.review.expiresAt)) fail('UNIVERSAL_WALLET_HANDOFF_NOT_AUTHORIZED');
       const a = attempt as UniversalEvmAttempt, { d, rpc } = evmOf(record.review.route.sourceChain);
+      const invalidate = async (code: string, changes: readonly RouteChange[] = []): Promise<never> => {
+        await save(replaceAttempt(deauthorized(record, code, changes, true), { ...a, state: 'CANCELLED', note: code }));
+        return fail(code);
+      };
+      if (a.step === 'DEPOSIT' && isBitcoin(record.review.route.destinationChain)) {
+        await revalidateRoute(record, invalidate);
+      } else {
+        const outputRefusal = relayBitcoinOutputRefusal(record.review.route);
+        if (outputRefusal) return invalidate(outputRefusal);
+      }
       const [latest, pending] = await Promise.all([rpc('eth_getTransactionCount', [record.owner, 'latest']).then(evm.quantity),
         rpc('eth_getTransactionCount', [record.owner, 'pending']).then(evm.quantity)]);
       if (pending !== BigInt(a.nonce) || latest > pending) fail('UNIVERSAL_NONCE_CHANGED');
-      await assertRequestFees(record.review, a.tx, rpc, d, 'latest', async code => {
-        await save(replaceAttempt(deauthorized(record, code, [], true), { ...a, state: 'CANCELLED', note: code }));
-        return fail(code);
-      });
+      await assertRequestFees(record.review, a.tx, rpc, d, 'latest', invalidate);
+      if (now().getTime() >= Date.parse(record.review.expiresAt)) return invalidate('UNIVERSAL_REVIEW_EXPIRED');
       const next = replaceAttempt(record, { ...a, state: 'SUBMITTING' });
       return save(a.step === 'DEPOSIT' ? transition(next, 'SOURCE_SUBMITTED') : next);
     }); },
@@ -1138,6 +1174,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       if (!executionEnabled || attempt?.ecosystem !== 'SOLANA' || attempt.state !== 'PREPARED' || record.authorization !== attempt.reviewCommitment)
         fail('UNIVERSAL_WALLET_HANDOFF_NOT_AUTHORIZED');
       const a = attempt as UniversalSolanaAttempt, src = record.review.source as SolanaReviewSource;
+      // Provider admission was re-checked when this transaction was prepared, immediately before the wallet prompt (`beginSolana`), and the
+      // blockhash bounds the time since. A signed deposit is never discarded for a re-quote: it stays valid until its last valid block height.
       let signed: SignedSolanaTransaction;
       try {
         signed = verifySignedSolanaSwap({ message: src.message, owner: record.owner }, signedTransaction, 'UNIVERSAL');

@@ -7,7 +7,8 @@
  * implicitly — linking an identity that already belongs to another account fails closed. The store holds no secret: only
  * identity subjects, session records and public wallet metadata (see the migration's CHECK constraints).
  */
-import type { Database, Queryable } from '@defi-workflow-engine/cloud-runtime';
+import { CERTIFIED_FORWARD_MIGRATIONS, isUniqueViolation, type Database, type Queryable } from '@defi-workflow-engine/cloud-runtime';
+import { parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
 import { accountWalletId, ACCOUNT_ID, canonicalAddress, exportOf, isManagedProvider, LEGACY_MANAGED_PROVIDER, MANAGED_PROVIDER, MANAGED_PROVIDER_NAME, PRIVY_USER_ID,
   readAccountWallet, validProvider, writableWalletLabel,
   walletLabel, type AccountIdentity, type AccountWallet, type IdentityKind, type ManagedLogin, type Onboarding, type SessionMethod, type WalletExport,
@@ -93,6 +94,22 @@ export const RETIREMENT_CHECKS: readonly (readonly [RetirementBlocker, string])[
   ['IDENTITIES', `SELECT 1 WHERE (SELECT count(*) FROM flofi_account_identities WHERE tenant_id=$1 AND account_id=$2 AND kind='PRIVY') <> 1
     OR EXISTS (SELECT 1 FROM flofi_account_identities WHERE tenant_id=$1 AND account_id=$2 AND kind NOT IN ('PRIVY','GOOGLE','APPLE','EMAIL','EIP155','SOLANA'))`],
 ];
+
+const BITCOIN_WALLET_LINK_MIGRATION = CERTIFIED_FORWARD_MIGRATIONS.flatMap(c => c.migrations).find(m => m.version === 41 && m.name === 'bitcoin_wallet_links');
+/**
+ * Links are used only once the exact certified 0041 is in the ledger AND this connection holds the grants the store needs. Between the owner's
+ * activation and the re-applied least-privilege policy (RELEASE-BITCOIN-WALLET-LINKS-0041.md), the deployment keeps working as on schema 40.
+ */
+async function bitcoinWalletLinksActive(q: Queryable): Promise<boolean> {
+  const migration = BITCOIN_WALLET_LINK_MIGRATION;
+  return !!migration && (await q.query(`SELECT 1 FROM schema_migrations WHERE version=$1 AND name=$2 AND sha256=$3
+    AND CASE WHEN to_regclass('public.flofi_bitcoin_wallet_links') IS NULL THEN false
+      ELSE has_table_privilege('public.flofi_bitcoin_wallet_links', 'SELECT') AND has_table_privilege('public.flofi_bitcoin_wallet_links', 'INSERT')
+        AND has_table_privilege('public.flofi_bitcoin_wallet_links', 'DELETE')
+        AND has_column_privilege('public.flofi_bitcoin_wallet_links', 'address', 'UPDATE')
+        AND has_column_privilege('public.flofi_bitcoin_wallet_links', 'linked_at', 'UPDATE') END`,
+    [migration.version, migration.name, migration.sha256])).rowCount === 1;
+}
 
 export function createAccountStore(db: Database, tenantId: string) {
   async function sessionRow(tx: Queryable, accountId: string, method: SessionMethod, now: Date, verifiedAt?: number | null): Promise<AccountSessionToken> {
@@ -255,6 +272,37 @@ export function createAccountStore(db: Database, tenantId: string) {
       return (await db.query('INSERT INTO flofi_account_used_proofs (tenant_id, digest, expires_at) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',
         [tenantId, digest, expiresAt > now ? expiresAt : new Date(now.getTime() + 60_000)])).rowCount === 1;
     },
+    /** A null result means this deployment still uses display-only browser proofs (schema 40 or earlier). */
+    async bitcoinWalletLink(accountId: string): Promise<{ readonly address: string | null } | null> {
+      if (!await bitcoinWalletLinksActive(db)) return null;
+      const { rows } = await db.query<{ address: string }>('SELECT address FROM flofi_bitcoin_wallet_links WHERE tenant_id=$1 AND account_id=$2', [tenantId, accountId]);
+      return { address: rows[0]?.address ?? null };
+    },
+    /** The caller verifies the exact challenge signature before recording its single use and durable association. */
+    async linkBitcoinWallet(session: AccountSessionToken, proof: { readonly address: string; readonly proof: string; readonly expiresAt: Date }, now: Date): Promise<void> {
+      if (parseBitcoinAddress(proof.address)?.type !== 'P2WPKH' || !/^[0-9a-f]{64}$/.test(proof.proof) || proof.expiresAt <= now) fail('BITCOIN_WALLET_PROOF_INVALID');
+      try {
+        await db.transaction(async tx => {
+          const args = [tenantId, session.accountId];
+          if (!(await tx.query('SELECT 1 FROM flofi_accounts WHERE tenant_id=$1 AND account_id=$2 FOR UPDATE', args)).rowCount) fail('ACCOUNT_SESSION_REQUIRED');
+          if (!(await tx.query(`SELECT 1 FROM flofi_account_sessions WHERE tenant_id=$1 AND account_id=$2 AND session_id=$3
+            AND revoked_at IS NULL AND expires_at > $4 FOR UPDATE`, [...args, session.sessionId, now])).rowCount) fail('ACCOUNT_SESSION_REQUIRED');
+          await tx.query('DELETE FROM flofi_account_used_proofs WHERE tenant_id=$1 AND expires_at <= $2', [tenantId, now]);
+          const used = await tx.query('INSERT INTO flofi_account_used_proofs (tenant_id, digest, expires_at) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',
+            [tenantId, proof.proof, proof.expiresAt]);
+          if (used.rowCount !== 1) fail('BITCOIN_WALLET_PROOF_USED');
+          if (await bitcoinWalletLinksActive(tx)) await tx.query(`INSERT INTO flofi_bitcoin_wallet_links (tenant_id, account_id, address, linked_at)
+            VALUES ($1,$2,$3,$4) ON CONFLICT (tenant_id, account_id) DO UPDATE SET address=EXCLUDED.address, linked_at=EXCLUDED.linked_at
+            WHERE flofi_bitcoin_wallet_links.address <> EXCLUDED.address`, [...args, proof.address, now]);
+        });
+      } catch (error) {
+        if (isUniqueViolation(error)) fail('BITCOIN_WALLET_ALREADY_LINKED');
+        throw error;
+      }
+    },
+    async unlinkBitcoinWallet(accountId: string): Promise<void> {
+      if (await bitcoinWalletLinksActive(db)) await db.query('DELETE FROM flofi_bitcoin_wallet_links WHERE tenant_id=$1 AND account_id=$2', [tenantId, accountId]);
+    },
     /** Releases a single-use proof again. Only for a claim whose use provably never happened (see `releaseAttempt`). */
     async releaseProof(digest: string): Promise<void> {
       if (!/^[0-9a-f]{64}$/.test(digest)) fail('ACCOUNT_PROOF_INVALID');
@@ -315,6 +363,8 @@ export function createAccountStore(db: Database, tenantId: string) {
     async retirementBlockers(accountId: string, q: Queryable = db): Promise<RetirementBlocker[]> {
       const out: RetirementBlocker[] = [];
       for (const [blocker, sql] of RETIREMENT_CHECKS) if ((await q.query(`${sql} LIMIT 1`, [tenantId, accountId])).rowCount) out.push(blocker);
+      if (!out.includes('WALLETS') && await bitcoinWalletLinksActive(q) && (await q.query(
+        'SELECT 1 FROM flofi_bitcoin_wallet_links WHERE tenant_id=$1 AND account_id=$2', [tenantId, accountId])).rowCount) out.push('WALLETS');
       const ownership = await q.query<{ installed: boolean }>("SELECT to_regclass('developer_project_owners') IS NOT NULL AS installed");
       if (ownership.rows[0]?.installed && (await q.query("SELECT 1 FROM developer_project_owners o JOIN developer_projects p USING (tenant_id,project_id) WHERE o.tenant_id=$1 AND o.account_id=$2 AND p.status='ACTIVE' LIMIT 1", [tenantId, accountId])).rowCount)
         out.push('DEVELOPER_PROJECTS');

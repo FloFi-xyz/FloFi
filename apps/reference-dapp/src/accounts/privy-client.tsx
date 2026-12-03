@@ -18,6 +18,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { PrivyProvider, useCreateWallet, useExportWallet, useImportWallet, useLinkEmail, useLinkWithOAuth, useLogin, useLoginWithEmail, useLoginWithOAuth, useLogout, usePrivy,
   useSign7702Authorization, useSignMessage, useSignTransaction, useSignTypedData, useWallets as useEvmWallets, type PrivyClientConfig, type User } from '@privy-io/react-auth';
+import { useCreateWallet as useCreateExtendedWallet, useExportWallet as useExportExtendedWallet } from '@privy-io/react-auth/extended-chains';
 import { defaultSolanaRpcsPlugin, toSolanaWalletConnectors, useCreateWallet as useCreateSolanaWallet, useExportWallet as useExportSolanaWallet,
   useImportWallet as useImportSolanaWallet, useSignMessage as useSignSolanaMessage, useSignTransaction as useSignSolanaTransaction,
   useWallets as useSolanaWallets } from '@privy-io/react-auth/solana';
@@ -164,6 +165,8 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
   }, [linkPage, returning, privy.ready, linkAllowed]); // `logout` is stable.
   const { logout } = useLogout();
   const { createWallet: createEvm } = useCreateWallet();
+  const { createWallet: createExtended } = useCreateExtendedWallet();
+  const { exportWallet: exportExtended } = useExportExtendedWallet();
   const { createWallet: createSolana } = useCreateSolanaWallet();
   const { importWallet: importEvm } = useImportWallet();
   const { importWallet: importSolana } = useImportSolanaWallet();
@@ -211,6 +214,8 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
       sendEmailCode: address => wrap(() => email.sendCode({ email: address }), 'PRIVY_EMAIL_CODE_FAILED'),
       loginWithEmailCode: code => wrap(() => email.loginWithCode({ code }), 'PRIVY_EMAIL_CODE_INVALID'),
       loginWithWallet: () => login({ loginMethods: ['wallet'] }), // the wallet families the Privy app accepts (see `appearance`)
+      createBitcoinWallet: () => wrap(async () => { await createExtended({ chainType: 'bitcoin-segwit' }); }, 'PRIVY_WALLET_CREATE_FAILED'),
+      exportBitcoinWallet: address => wrap(() => exportExtended({ address }), 'PRIVY_WALLET_EXPORT_FAILED'),
       createWallet: ecosystem => wrap(async () => {
         const wallet = ecosystem === 'evm' ? await createEvm() : (await createSolana()).wallet;
         return { address: ecosystem === 'evm' ? wallet.address.toLowerCase() : wallet.address };
@@ -257,7 +262,7 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
         'FLOFI_WALLET_SIGNATURE_UNKNOWN'),
       logout: () => logout().catch(() => undefined),
     };
-  }, [privy, email, login, logout, createEvm, createSolana, importEvm, importSolana, exportEvm, exportSolana, signEvm, signEvmText, signEvmTyped, signEvm7702, signSolana,
+  }, [privy, email, login, logout, createEvm, createExtended, exportExtended, createSolana, importEvm, importSolana, exportEvm, exportSolana, signEvm, signEvmText, signEvmTyped, signEvm7702, signSolana,
     signSolanaText, solanaWallet, solanaWallets, solanaReady, evmWalletsReady]);
   return <Context.Provider value={value}><Registrar/>
     {/* Privy's login completer can link an OAuth return to the active user. Wait for the session check before mounting it. */}

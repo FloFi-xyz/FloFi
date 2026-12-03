@@ -11,6 +11,7 @@
  * it cannot sign with anyone's wallet, and nothing here adds a signer or delegates a permission.
  */
 import type { PrivyClient } from '@privy-io/node';
+import { parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
 import { canonicalAddress, normalizeEmail, PRIVY_USER_ID, type SessionMethod } from './account-model.ts';
 import type { IdentityClaim } from './account-store.ts';
 import { isHostedDeployment } from '../server/deployment.ts';
@@ -47,7 +48,8 @@ export type PrivyUser = { readonly id: string;
    * not from the access token's: Privy refreshes access tokens silently, so a fresh token alone proves no new sign-in by the person.
    */
   readonly verifiedAt: number | null;
-  readonly wallets: readonly PrivyEmbeddedWallet[] };
+  readonly wallets: readonly PrivyEmbeddedWallet[];
+  readonly bitcoinWallets?: readonly string[] };
 /** The two calls FloFi makes to Privy (the official SDK by default; a test double in unit tests). */
 export type PrivyApi = {
   readonly verifyAccessToken: (token: string) => Promise<{ app_id: string; user_id: string; session_id: string; issued_at: number; expiration: number }>;
@@ -128,7 +130,7 @@ const since = (account: Json): number | null => seconds(account.first_verified_a
 export function readPrivyUser(value: unknown, userId: string, options: { readonly apple?: boolean } = {}): PrivyUser {
   const user = record(value);
   if (user.id !== userId || !PRIVY_USER_ID.test(userId) || !Array.isArray(user.linked_accounts)) return fail('PRIVY_RESPONSE_INVALID');
-  const identities: IdentityClaim[] = [], wallets: PrivyEmbeddedWallet[] = [];
+  const identities: IdentityClaim[] = [], wallets: PrivyEmbeddedWallet[] = [], bitcoinWallets = new Set<string>();
   let method: SessionMethod | null = null, latest = -1;
   let loginWallet: string | undefined, login: IdentityClaim | null = null;
   const seen = (kind: SessionMethod, at: unknown, address?: string) => {
@@ -157,6 +159,9 @@ export function readPrivyUser(value: unknown, userId: string, options: { readonl
         identities.push({ kind, subject: account.subject, label: normalizeEmail(account.email), since: since(account) });
         seen(kind, at);
       }
+    } else if (account.type === 'wallet' && account.chain_type === 'bitcoin-segwit' && account.wallet_client_type === 'privy' && account.connector_type === 'embedded') {
+      const address = parseBitcoinAddress(account.address);
+      if (address?.type === 'P2WPKH' && account.delegated === false && account.user_can_sign === true) bitcoinWallets.add(address.address);
     } else if (account.type === 'wallet' && (account.chain_type === 'ethereum' || account.chain_type === 'solana')) {
       const ecosystem: WalletEcosystem = account.chain_type === 'ethereum' ? 'evm' : 'solana', address = canonicalAddress(ecosystem, account.address);
       if (!address) continue;
@@ -171,7 +176,7 @@ export function readPrivyUser(value: unknown, userId: string, options: { readonl
       }
     }
   }
-  return { id: userId, identities, method, wallets, verifiedAt: method === null || latest <= 0 ? null : latest,
+  return { id: userId, identities, method, wallets, ...(bitcoinWallets.size ? { bitcoinWallets: [...bitcoinWallets] } : {}), verifiedAt: method === null || latest <= 0 ? null : latest,
     ...(loginWallet && latest > 0 ? { loginWallet } : {}), login: method === null || latest <= 0 ? null : login };
 }
 

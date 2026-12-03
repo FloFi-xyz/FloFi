@@ -34,7 +34,9 @@ export function createEsploraIndexer(base: string, fetcher: typeof fetch = fetch
     fail('UNIVERSAL_BITCOIN_INDEXER_INVALID');
   const prefix = root.toString().replace(/\/+$/, '');
   return Object.freeze({ name: root.hostname, get: async (path: string) => {
-    if (!/^\/[a-z0-9/-]{1,120}$/.test(path)) fail('UNIVERSAL_BITCOIN_PATH_INVALID');
+    // Address reads preserve Base58 case. Only the history endpoint accepts a transaction cursor.
+    const addressRead = /^\/address\/[a-zA-Z0-9]{1,90}(?:\/txs(?:\/chain\/[a-f0-9]{64}|\?after_txid=[a-f0-9]{64})?)?$/;
+    if (!/^\/[a-z0-9/-]{1,120}$/.test(path) && !addressRead.test(path)) fail('UNIVERSAL_BITCOIN_PATH_INVALID');
     let response: Response;
     try {
       response = await fetcher(prefix + path, { headers: { Accept: 'text/plain, application/json', 'User-Agent': 'Flofi/BTC-NATIVE-001' }, cache: 'no-store', redirect: 'error',

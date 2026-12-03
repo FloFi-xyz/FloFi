@@ -39,6 +39,7 @@ export function automationRunLabel(run: Pick<RunView, 'status' | 'reconciled' | 
     case 'PARTIALLY_COMPLETED': return 'Partially completed — earlier actions confirmed';
     case 'REVERTED': return 'Transaction reverted';
     case 'FAILED': return 'Execution failed';
+    case 'REFUNDED': return 'Refunded';
     case 'INCONCLUSIVE': return 'Status unresolved — no transaction is repeated';
     case 'INTERVENTION_REQUIRED': return 'Needs your review — open the run';
   }
@@ -48,4 +49,4 @@ export const AUTOMATION_RUN_LABELS = Object.freeze(['Execution reconciled', 'Sim
   'Wallet request prepared — no submission recorded; open the run to check', 'Refused or not submitted — nothing was sent', 'Submitted — awaiting confirmation',
   'Transaction sent — awaiting onchain confirmation', 'Confirmed onchain — reconciling', 'Origin confirmed — settlement pending',
   'Outcome recorded — not yet verified as reconciled', 'Partially completed — earlier actions confirmed', 'Transaction reverted', 'Execution failed',
-  'Status unresolved — no transaction is repeated', 'Needs your review — open the run']);
+  'Status unresolved — no transaction is repeated', 'Needs your review — open the run', 'Refunded']);

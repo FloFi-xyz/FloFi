@@ -2,6 +2,7 @@
 'use client';
 import { WalletAddress } from './wallet-address';
 import { useLocale } from '../i18n/locale';
+import { BITCOIN_MARK } from '../domain/network-registry';
 
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { SecondaryWorkspace } from '../domain/secondary-workspaces';
@@ -21,6 +22,7 @@ import { ECOSYSTEM_LABEL } from '../wallet/wallet-registry';
 import { addProviderCard, cardProviderStatus, removeProviderCard, type CardEntryStatus } from '../app/card-action';
 import { parseCardFrameMessage, type CardParentMessage } from './card-frame-protocol';
 import { DeleteAccount, ExportWalletDialog, isPrivyExportPending } from './account/account-wallets';
+import { BitcoinWallet } from './dashboard/bitcoin-wallet';
 import { accountMessage } from './account/account-messages';
 import { accountState, removeAccountWallet, renameAccountWallet, type AccountState } from '../app/account-action';
 import { exportActions, isLegacyWallet, WALLET_LABEL_MAX } from '../accounts/account-model';
@@ -330,7 +332,7 @@ function CardEntryDialog({ onClose, onAdded }: { onClose(): void; onAdded(label:
 
 const RECIPIENT_ECOSYSTEM: Readonly<Record<SavedRecipientEcosystem, string>> = SAVED_RECIPIENT_ECOSYSTEM_NAME;
 /** BTC-NATIVE-001: each ecosystem's mark (Bitcoin's is the existing CC0 public/brand/crypto/bitcoin.svg, provenance in sources.md). */
-const RECIPIENT_ICON: Readonly<Record<SavedRecipientEcosystem, string>> = { EVM: ecosystemIcons.evm, SOLANA: ecosystemIcons.solana, BITCOIN: '/brand/crypto/bitcoin.svg' };
+const RECIPIENT_ICON: Readonly<Record<SavedRecipientEcosystem, string>> = { EVM: ecosystemIcons.evm, SOLANA: ecosystemIcons.solana, BITCOIN: BITCOIN_MARK };
 const RECIPIENT_STATUS: Readonly<Record<SavedRecipientStatus, string>> = { EXTERNAL: 'External', ACCOUNT_WALLET: 'Your account wallet', CONNECTED: 'Connected' };
 const SIGN_IN_HERE = '/login?returnTo=%2Fapp%2Fcredentials';
 /**
@@ -400,7 +402,7 @@ export function AddRecipientForm({ onCancel, onSaved, initialAddress = '' }: { o
       onChange={event => setAddress(event.currentTarget.value)}/>
     <p id={`${id}-detected`} aria-live="polite">{!typed ? tr('Paste an EVM (0x…), Solana or Bitcoin (bc1…, 1… or 3…) address.')
       : detected ? tr('Detected: {0} address', RECIPIENT_ECOSYSTEM[detected]) : tr('This is not an EVM, Solana or Bitcoin address yet.')}
-      {detected === 'BITCOIN' && <> {tr('A saved Bitcoin address is used only as the destination of Buy Bitcoin (native BTC). FloFi does not connect Bitcoin wallets.')}</>}</p>
+      {detected === 'BITCOIN' && <> {tr('A saved Bitcoin address can be used as the destination of Buy Bitcoin (native BTC).')}</>}</p>
     {error && <p className="workspace-inline-error" role="alert">{error}</p>}
     <div className="ux-inline-actions"><button type="submit" className="ux-button ux-button-small" disabled={busy}>{tr('Save recipient')}</button>
       <button type="button" className="ux-button ux-button-small" onClick={onCancel}>{tr('Cancel')}</button></div>
@@ -548,6 +550,7 @@ function CredentialsWorkspace({ access }: { access?: DelegationAccess | undefine
         : walletsLoading ? <p className="ux-panel-text" role="status">{tr('Loading wallets…')}</p>
           : <p className="ux-panel-text">{tr("Add a wallet to save its public address here. FloFi never holds your keys.")}</p>}
     </section>
+    {signedIn && <BitcoinWallet key={account?.account?.accountId}/>}
     <SavedRecipientsSection account={account}/>
     {/* BUILD-FLOFI-IDENTITY-RECOVERY-UX-001: the account's sign-in methods (Google, email, wallet) live on their own page, outside the product. */}
     {signedIn && <section className="ux-panel ux-panel-row" aria-labelledby="credentials-sign-in">

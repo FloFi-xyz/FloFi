@@ -74,6 +74,10 @@
 .identity dd { display: flex; align-items: center; gap: 10px; margin: 0; }
 .identity code { font-size: 13px; }
 .networkIcon { display: grid; place-items: center; width: 18px; height: 18px; flex: none; }
+.bitcoinAddress { display: block; margin: 8px 0; overflow-wrap: anywhere; }
+.bitcoinQr { display: block; margin-top: 12px; max-width: 100%; height: auto; }
+.bitcoinTx { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 8px 0; }
+.bitcoinTx strong { margin-inline-start: auto; }
 .tableWrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
 .table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.5; }
 .table th, .table td { padding: 9px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; white-space: nowrap; }

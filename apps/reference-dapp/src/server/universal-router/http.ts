@@ -41,13 +41,15 @@ export function createUniversalHttp(fetcher: typeof fetch = fetch, timeoutMs = 2
   };
 }
 /** A provider's non-2xx JSON answer, as returned by `createUniversalHttp` (status and body), or null. */
-export function providerHttpError(value: unknown): { status: number; message: string } | null {
+export function providerHttpError(value: unknown): { status: number; message: string; errorCode?: string } | null {
   if (!value || typeof value !== 'object' || !('__httpStatus' in value)) return null;
   const body = (value as { __body?: unknown }).__body as Record<string, unknown> | undefined;
   // Relay answers `message`; Mayan answers `code` and `msg` (e.g. SDK_VERSION_TOO_OLD).
   const text = (key: string) => body && typeof body === 'object' && typeof body[key] === 'string' ? body[key] as string : '';
   const message = (text('message') || [text('code'), text('msg')].filter(Boolean).join(': ')).slice(0, 300);
-  return { status: Number((value as { __httpStatus: unknown }).__httpStatus), message };
+  const errorCode = text('errorCode');
+  return { status: Number((value as { __httpStatus: unknown }).__httpStatus), message,
+    .../^[A-Z][A-Z0-9_]{2,80}$/.test(errorCode) ? { errorCode } : {} };
 }
 
 /** Closed technical codes only: never propagate provider bodies, URLs or credentials. */

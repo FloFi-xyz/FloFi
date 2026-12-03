@@ -14,6 +14,7 @@ function Icon({ visual }: { visual: CanvasNodeExecution['visual'] }) {
   switch (visual) {
     case 'done': return <svg {...common}><path d="m3.5 8.5 3 3 6-7"/></svg>;
     case 'failed': return <svg {...common}><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>;
+    case 'refunded': return <svg {...common}><path d="M6 3.5 2.5 7 6 10.5M2.5 7h7a3 3 0 0 1 0 6H8"/></svg>;
     case 'attention': return <svg {...common}><path d="M8 2.5 14 13H2Z"/><path d="M8 6.5v3m0 2v.01"/></svg>;
     case 'wallet': return <svg {...common}><rect x="2" y="4" width="12" height="9" rx="1.5"/><path d="M10 8.5h4M4 4l6-2v2"/></svg>;
     case 'authorize': return <svg {...common}><circle cx="8" cy="5.5" r="2.5"/><path d="M3.5 14a4.5 4.5 0 0 1 9 0"/></svg>;

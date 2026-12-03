@@ -49,7 +49,7 @@ import { networkIdentity } from '../domain/network-registry';
 import { canonicalNetworkFields } from './network-aliases.ts';
 import type { CopilotLiquidityAction } from '../domain/copilot-intent';
 import { simulateWorkflowPreview } from '../platform/preview.ts';
-import { LEGACY_PANEL_URI, OLDER_PANEL_URI, PANEL_MIME, PANEL_URI, PREVIOUS_PANEL_URI, panelHtml, panelResourceMeta } from './app/panel.ts';
+import { LEGACY_PANEL_URI, NATIVE_SIGNING_PANEL_URI, OLDER_PANEL_URI, PANEL_MIME, PANEL_URI, PREVIOUS_PANEL_URI, panelHtml, panelResourceMeta } from './app/panel.ts';
 import { MCP_HANDOFF_RULES, mcpApprovalLinkScheme } from './approval-profile.ts';
 import { OWNER_PRE_EXECUTION_FINDINGS, readHandoffPolicy, workflowPlan, type HandoffPolicy } from './execution.ts';
 import type { McpScope, OAuthConfig } from './oauth/config.ts';
@@ -1041,8 +1041,9 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
       const meta = panelResourceMeta(ctx.oauth.origin, { claudeDomain: ctx.ui.claudeDomain ?? null }), html = panelHtml({ origin: ctx.oauth.origin, inFrameProbeHosts: ctx.ui.inFrameProbeHosts, frameAncestors: ctx.ui.frameAncestors ?? [] });
       // New tool results use a versioned resource so host HTML caches cannot retain the external-only adapter.
       // Keep the old resource readable for existing conversations; no approval or financial API changes.
-      for (const uri of [PANEL_URI, PREVIOUS_PANEL_URI, OLDER_PANEL_URI, LEGACY_PANEL_URI]) server.registerResource(uri === PANEL_URI ? 'flofi-approval-panel'
-        : uri === PREVIOUS_PANEL_URI ? 'flofi-approval-panel-v2' : uri === OLDER_PANEL_URI ? 'flofi-approval-panel-v1' : 'flofi-approval-panel-legacy', uri,
+      const versions = [[PANEL_URI, 'flofi-approval-panel'], [NATIVE_SIGNING_PANEL_URI, 'flofi-approval-panel-v3'],
+        [PREVIOUS_PANEL_URI, 'flofi-approval-panel-v2'], [OLDER_PANEL_URI, 'flofi-approval-panel-v1'], [LEGACY_PANEL_URI, 'flofi-approval-panel-legacy']] as const;
+      for (const [uri, name] of versions) server.registerResource(name, uri,
         { title: 'FloFi approval', description: 'The in-chat FloFi approval panel.', mimeType: PANEL_MIME, _meta: meta },
         async () => ({ contents: [{ uri, mimeType: PANEL_MIME, text: html, _meta: meta }] }));
     }
@@ -1147,7 +1148,8 @@ function registerApprovalTools(ctx: ToolContext, register: Register) {
     'step FloFi runs as one wallet batch: executionPlan SEQUENTIAL; its receipt is in workflowRun.steps[].outcome) also returns ' +
     '`workflowRun`: every step\'s state, the next action (OWNER_SIGNS_STEP or OWNER_SIGNS_GROUP: share the approvalUrl again; OWNER_CONFIRMS_BATCH: the owner ' +
     'reopens FloFi so their wallet reports its batch), and — when the owner shares status — each step\'s ' +
-    'transaction hashes, explorer links, reconciled amounts and evidence. HALTED means stopped and the owner decides in FloFi: `workflowRun.halted` says whether ' +
+    'transaction hashes, explorer links, reconciled amounts and evidence. An applied approval without sharing can return `receiptSharingUrl` for owner consent in FloFi. ' +
+    'HALTED means stopped and the owner decides in FloFi: `workflowRun.halted` says whether ' +
     'steps reconciled (PARTIAL: they stay done; a later step may have been sent and failed, so read the step that stopped), nothing was sent (NOTHING_SENT) or ' +
     'neither is claimed (STOPPED); Resume is possible only while `workflowRun.resumable` is true. A step or group code WALLET_BATCH_OUTCOME_UNKNOWN means a batch ' +
     'handed to the owner\'s wallet may have executed: never report it as not run. Poll this tool when asked; no callback or push is promised. ' +
@@ -1162,7 +1164,8 @@ function registerApprovalTools(ctx: ToolContext, register: Register) {
     'Where the approval is signed natively in a wallet app, also its wallet signing session: the in-conversation Review and its outcome.',
     ApprovalSchemas.byId, { ...pure, idempotentHint: false }, async args => { const value = await progress(args.approvalId);
       // Only for an approval that can be signed natively, within the read budget; any failure leaves the approval's own status as it is.
-      const eligible = native ? await owned(args.approvalId).then(nativeSigningEligible).catch(() => false) : false;
+      const eligible = native && (value.status === 'PENDING' || value.statusShared)
+        ? await owned(args.approvalId).then(nativeSigningEligible).catch(() => false) : false;
       const session = eligible ? await withinBudget(ctx.budget, toolCap(ctx.budget, MCP_TOOL_TIMEOUTS.default), () => native!.latest(args.approvalId, requesterScope(requester)))
         .catch(() => null) : null;
       return { ok: true, ...value, ...session ? { walletSigning: session.public, walletPanel: session.panel } : {}, conversationState: approvalState(value) }; }, appOnly);

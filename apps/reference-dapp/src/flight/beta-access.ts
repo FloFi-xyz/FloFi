@@ -44,7 +44,7 @@ const HELD_WALLETS = `WITH held AS (
   UNION ALL SELECT account_id, CASE kind WHEN 'EIP155' THEN 'eip155' ELSE 'solana' END, subject
     FROM flofi_account_identities WHERE tenant_id = $1 AND kind IN ('EIP155', 'SOLANA')
 )`;
-const PROVEN_WALLETS = `${HELD_WALLETS}, proven_wallets AS (
+export const PROVEN_WALLETS = `${HELD_WALLETS}, proven_wallets AS (
   SELECT DISTINCT namespace, address FROM held mine WHERE mine.account_id = $2
     AND NOT EXISTS (SELECT 1 FROM held other WHERE other.namespace = mine.namespace AND other.address = mine.address AND other.account_id <> $2)
 )`;

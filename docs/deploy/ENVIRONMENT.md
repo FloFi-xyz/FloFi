@@ -133,6 +133,13 @@ after the owner applies the certified migration 0040 (`bitcoin-recipients-migrat
 then a Bitcoin save answers `RECIPIENT_ECOSYSTEM_UNAVAILABLE` and EVM/Solana recipients are unaffected. See
 [RELEASE-BITCOIN-RECIPIENTS-0040.md](./RELEASE-BITCOIN-RECIPIENTS-0040.md).
 
+**Bitcoin wallet in the Dashboard and Credentials (BUILD-BITCOIN-WALLET-002).** No new variable is involved. The receive address, QR code,
+confirmed and pending balance and history of a proven Native SegWit address are read from the same `GRYLOO_BITCOIN_ESPLORA_URLS` indexers by the
+web server (display only, never settlement or spending proof). An external wallet is proven with a signed message (UniSat) and stays bound to the
+browser session that proved it. Embedded Bitcoin wallets use the existing Privy configuration. A durable account link becomes available only after
+the owner applies the certified migration 0041 (`bitcoin-wallet-links-migrate`, exact schema 40); see
+[RELEASE-BITCOIN-WALLET-LINKS-0041.md](./RELEASE-BITCOIN-WALLET-LINKS-0041.md). FloFi still has no Bitcoin send path.
+
 ## 5. Copilot
 
 | Variable | Purpose | Secret | Preview | Prod | Default |

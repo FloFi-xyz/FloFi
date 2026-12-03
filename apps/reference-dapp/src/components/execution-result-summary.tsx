@@ -35,12 +35,16 @@ export function ExecutionResultSummary({ live, fees = true }: { live: ExecutionL
         {step.values.length > 0 && <dl className="execution-receipt-step-values">{step.values.map(row => <div key={`${row.label}:${row.value}`} data-observed={row.observed || undefined}>
           <dt>{t(row.label, ...row.args ?? [])}</dt><dd><Amount row={row}/></dd></div>)}</dl>}
         {step.transaction && <TransactionLink link={step.transaction}/>}
+        {step.settlementTransaction && <TransactionLink link={step.settlementTransaction}/>}
       </div>
     </li>)}</ol>}
     {costs.length > 0 && <dl className="execution-receipt-facts">
       {costs.map(fee => <div key={`${fee.label}:${fee.args?.join() ?? ''}`}><dt>{t(fee.label, ...fee.args ?? [])}</dt><dd><Amount row={fee}/></dd></div>)}
     </dl>}
     {live.state === 'complete' && live.runKey && <PlatformFeeLine runKey={live.runKey}/>}
-    {result.transaction?.explorer && <div className="execution-receipt-actions"><TransactionLink link={result.transaction}/></div>}
+    {(result.transaction?.explorer || result.settlementTransaction?.explorer) && <div className="execution-receipt-actions">
+      {result.transaction && <TransactionLink link={result.transaction}/>}
+      {result.settlementTransaction && <TransactionLink link={result.settlementTransaction}/>}
+    </div>}
   </div>;
 }

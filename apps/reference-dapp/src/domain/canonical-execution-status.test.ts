@@ -31,7 +31,7 @@ describe('BUILD-FLOFI-EXECUTION-PERFORMANCE-001 canonical execution status', () 
     expect(canonicalRunLifecycle(run('SOMETHING_NEW')).status).toBe('INTERVENTION_REQUIRED');
     expect(canonicalRunLifecycle(run('SUBMISSION_RESULT_UNKNOWN'))).toMatchObject({ status: 'INCONCLUSIVE', final: false });
     expect(canonicalRunLifecycle(run('SOURCE_SUBMITTED')).status).toBe('SUBMITTED');
-    expect(canonicalRunLifecycle(run('REFUNDED'))).toMatchObject({ status: 'FAILED', final: true, completed: false });
+    expect(canonicalRunLifecycle(run('REFUNDED'))).toMatchObject({ status: 'REFUNDED', final: true, completed: false });
     expect(canonicalRunLifecycle(run('NOT_SUBMITTED')).status).toBe('REJECTED');
     expect(canonicalRunLifecycle(run('PARTIAL', { needsObservation: true }))).toMatchObject({ status: 'PARTIALLY_COMPLETED', final: false });
     expect(canonicalRunLifecycle(run('NOT_EXECUTED'))).toMatchObject({ status: 'REJECTED', final: true });
@@ -121,7 +121,7 @@ describe('BUILD-FLOFI-EXECUTION-PERFORMANCE-001 canonical execution status', () 
       .toMatchObject({ status: 'PARTIALLY_COMPLETED', final: true });
     expect(canonicalRunLifecycle({ status: 'SIMULATED', attempts: [{ state: 'REVERTED', transactionHash: '0xabc' }] }).status).toBe('REVERTED');
     // A refunded bridge stays a failure even after its deposit confirmed: the funds came back.
-    expect(canonicalRunLifecycle({ status: 'REFUNDED', attempts: [{ state: 'CONFIRMED' }, { state: 'CONFIRMED' }] }).status).toBe('FAILED');
+    expect(canonicalRunLifecycle({ status: 'REFUNDED', attempts: [{ state: 'CONFIRMED' }, { state: 'CONFIRMED' }] }).status).toBe('REFUNDED');
     // A lending run between steps is resumable, not final.
     expect(canonicalRunLifecycle({ status: 'PARTIALLY_COMPLETED', attempts: [{ state: 'CONFIRMED', reconciled: true }] })).toMatchObject({ status: 'CONFIRMED_ONCHAIN', final: false });
     // A routine recovery while a step is still observed follows the attempt; a mismatch never does.

@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { BITCOIN_ADDRESS_TYPES, BITCOIN_CORE_DUST_SATOSHIS } from '@defi-workflow-engine/workflow-contracts';
+
+export const isBitcoinQuotePolicyRefusal = (code: string) => code === 'RELAY_AMOUNT_TOO_LOW'
+  || BITCOIN_ADDRESS_TYPES.some(type => code === `RELAY_BITCOIN_DUST_${type}`);
+
 /** Shared safe messages: technical codes stay available separately for support. */
 export function bridgeFailureMessage(code: string): string | null {
+  const script = BITCOIN_ADDRESS_TYPES.find(type => code === `RELAY_BITCOIN_DUST_${type}`);
+  if (script) return `The estimated Bitcoin output is below the standard relay minimum of ${BITCOIN_CORE_DUST_SATOSHIS[script]} satoshis for this address type.`;
   if (code.endsWith('_AMOUNT_TOO_LOW')) return 'The amount is below the provider minimum. Choose a larger amount or another provider.';
   if (code.endsWith('_AMOUNT_TOO_HIGH')) return 'The amount is above the provider maximum. Choose a smaller amount or another provider.';
   if (code.endsWith('_INSUFFICIENT_LIQUIDITY')) return 'The provider has insufficient liquidity for these assets and this amount. Try another provider or try again later.';

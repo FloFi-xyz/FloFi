@@ -26,9 +26,7 @@ import { assertMcpHarness, CLIENT_NAME, connectViaBrowser, hostLog, mcpClient, o
 import { routerControl } from './router-fixtures';
 import { installLendingWallet, LENDING_OWNER, lendingRpc, lendingSends } from './lending-fixtures';
 import { devnetControl, devnetPanel, installDevnetWallet } from './solana-devnet-fixtures';
-import { panelHtml } from '../src/mcp/app/panel';
-
-const PANEL_URI = 'ui://flofi/approval-panel-chat-first-v3.html';
+import { PANEL_URI, panelHtml } from '../src/mcp/app/panel';
 /** The newest durable run of one flow owned by one wallet, read from the disposable loopback database. */
 async function latestRun(flow: string, owner: string): Promise<string> {
   const db = createDatabase({ connectionString: process.env.FLOFI_E2E_DATABASE_URL!, maxConnections: 1 });
@@ -152,7 +150,9 @@ async function proposalIntoWorkflow(signing: Page, url: string, wallet: 'evm' | 
 test.describe('BUILD-MCP-002 in-chat execution (mocked MCP Apps host)', () => {
   test.beforeAll(assertMcpHarness);
 
-  for (const namespace of ['evm', 'solana'] as const) test(`embedded wallet proof (${namespace}): fresh review stays in chat; no open-link or Canvas`, async ({ browser }) => {
+  for (const { namespace, shareWithoutCookie } of [{ namespace: 'evm' }, { namespace: 'solana' },
+    { namespace: 'evm', shareWithoutCookie: true }, { namespace: 'evm', shareWithoutCookie: false }] as const) test(
+    `embedded wallet proof (${namespace}): ${shareWithoutCookie === undefined ? 'same account' : shareWithoutCookie ? 'explicit sharing' : 'explicit opt-out'}`, async ({ browser }) => {
     const { context, unexpected } = await guardedContext(browser);
     const host = await context.newPage(), consent = await context.newPage();
     const owner = createTestWallet(), solana = createMockedSolanaWallet();
@@ -164,6 +164,7 @@ test.describe('BUILD-MCP-002 in-chat execution (mocked MCP Apps host)', () => {
       await installDevnetWallet(host, solana, { signMessage: true });
     }
     const client = mcpClient(context.request, (await connectViaBrowser(consent, context.request)).accessToken);
+    if (shareWithoutCookie !== undefined) await context.clearCookies({ name: /^(?:__Host-)?flofi_mcp_account$/ });
     const capabilities = await client.tool('get_capabilities', {});
     expect(capabilities).toMatchObject({ ok: true });
     expect(capabilities.conversationExecution).toMatchObject({ surface: 'MCP_APP_EMBEDDED_SIGNING', canvasRequired: false, hostAndWalletVerified: false });
@@ -186,6 +187,21 @@ test.describe('BUILD-MCP-002 in-chat execution (mocked MCP Apps host)', () => {
     await expect(signing.getByRole('region', { name: 'Workflow canvas', exact: true })).toHaveCount(0);
     await region.getByRole('button', { name: namespace === 'evm' ? 'Connect wallet and prove ownership' : 'Connect Solana wallet and prove ownership' }).click();
     if (namespace === 'solana') await signing.getByRole('button', { name: `${MOCKED_SOLANA_WALLET} on Solana`, exact: true }).click();
+    if (shareWithoutCookie !== undefined) {
+      const share = region.getByRole('checkbox', { name: `Share status and evidence with ${CLIENT_NAME}` });
+      await expect(share).not.toBeChecked();
+      const next = region.getByRole('button', { name: 'Continue to review' });
+      await expect(next).toBeVisible();
+      const approvalId = result.structuredContent!.approvalId;
+      expect(await client.tool('get_approval_status', { approvalId })).toMatchObject({ status: 'PENDING', statusShared: false });
+      if (shareWithoutCookie) await share.check();
+      await next.click();
+      await expect.poll(() => client.tool('get_approval_status', { approvalId })).toMatchObject({ status: 'APPLIED', statusShared: shareWithoutCookie });
+      // The proof is signed inside the embedded signing frame (its own injected wallet): exactly one signature, none for the sharing choice.
+      const signingFrame = host.frames().find(frame => new URL(frame.url()).pathname === '/mcp/approve')!;
+      expect((await signingFrame.evaluate(() => (window as unknown as { flofiJourneyWallet: { state: { requests: { method: string }[] } } })
+        .flofiJourneyWallet.state.requests.map(request => request.method))).filter(method => method === 'personal_sign')).toHaveLength(1);
+    }
     await expect(region.getByRole('status')).toContainText('Ready for your review.');
     await expect(signing.getByRole('button', { name: AUTHORIZE_IN_WALLET, exact: true })).toBeDisabled({ timeout: 30_000 });
     // The iframe persists through the panel's authoritative status refresh, preserving the wallet/runtime instance.

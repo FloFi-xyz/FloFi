@@ -93,6 +93,7 @@ export interface HandoffStore {
   /** The claimant's choice to share run status with the requester. */
   readonly setSharing: (digest: Buffer, wallet: WalletRef, share: boolean, now: Date, kinds?: Kinds) => Promise<HandoffRecord | null>;
   readonly setLiveDeveloperSharing: (handoffId: string, wallet: WalletRef, share: boolean) => Promise<HandoffRecord | null>;
+  readonly setAppliedMcpSharing: (handoffId: string, accountId: string | null, wallet: WalletRef, share: boolean) => Promise<HandoffRecord | null>;
   /** One requester's handoffs, newest first. */
   readonly listForRequester: (requester: RequesterScope, now: Date, limit: number) => Promise<readonly HandoffRecord[]>;
   /** BUILD-MCP-002 forms, kept for its callers: the requester is the MCP account. */
@@ -242,6 +243,7 @@ export function createPgHandoffStore(db: Database, tenantId: string): HandoffSto
     setSharing: (digest, wallet, share, now, kinds) => db.transaction(async tx => {
       const h = await locked(tx, digest, now, kinds);
       if (!h || !sameWallet(h.claimed, wallet) || (h.status !== 'CLAIMED' && h.status !== 'APPLIED')) return null;
+      if (h.requesterKind === 'MCP_ACCOUNT' && h.status !== 'CLAIMED') return null;
       await tx.query('UPDATE mcp_handoffs SET share_status = $3 WHERE tenant_id = $1 AND handoff_id = $2', [tenantId, h.handoffId, share]);
       return { ...h, shareStatus: share };
     }),
@@ -250,6 +252,13 @@ export function createPgHandoffStore(db: Database, tenantId: string): HandoffSto
         WHERE tenant_id=$1 AND handoff_id=$2 AND claimed_namespace=$3 AND claimed_address=$4
           AND status='APPLIED' AND requester_kind='DEVELOPER_PROJECT' AND requester_ref LIKE '%.production'
         RETURNING *`, [tenantId, handoffId, wallet.namespace, wallet.address, share])).rows[0];
+      return row ? recordOf(row) : null;
+    },
+    async setAppliedMcpSharing(handoffId, accountId, wallet, share) {
+      const row = (await db.query(`UPDATE mcp_handoffs SET share_status=$6
+        WHERE tenant_id=$1 AND handoff_id=$2 AND requester_kind='MCP_ACCOUNT' AND (NOT $6::boolean OR requester_ref=$3)
+          AND claimed_namespace=$4 AND claimed_address=$5 AND status='APPLIED'
+        RETURNING *`, [tenantId, handoffId, accountId, wallet.namespace, wallet.address, share])).rows[0];
       return row ? recordOf(row) : null;
     },
     listForRequester,

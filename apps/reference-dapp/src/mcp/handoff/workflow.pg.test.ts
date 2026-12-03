@@ -6,8 +6,10 @@
  * The owner's flow runs come from the isolated flow-runtime test double. Nothing here signs, submits or authorizes anything.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { hashArtifactBytes, type EvidenceBundle } from '@defi-workflow-engine/workflow-contracts';
 import { createTestDatabase, type TestDatabase } from '../../../../../packages/cloud-runtime/test/pg-harness.ts';
 import { applyApproval, claimApproval, type WalletRef } from '../../platform/index.ts';
+import { shareAppliedMcpApproval } from '../../platform/approve.ts';
 import { approvalSurface } from '../../server/approval-surface.ts';
 import { createPgWorkflowRunStore } from '../../workflow-runs/pg-store.ts';
 import { advanceRun } from '../../workflow-runs/runner.ts';
@@ -15,6 +17,7 @@ import { ownerFlowRuntime } from '../../workflow-runs/workflow-run.test-harness.
 import { session } from '../gateway.test-harness.ts';
 import { oauthClient, oauthEnv, signIn } from '../oauth/oauth-test-harness.ts';
 import { createPgOAuthStore } from '../oauth/pg-store.ts';
+import { ACCOUNT_COOKIE } from '../oauth/server.ts';
 import { stateOf } from '../oauth/state.ts';
 
 let t: TestDatabase;
@@ -27,9 +30,11 @@ const SWAP = { action: 'swap', network: 'base-sepolia', inputAsset: 'USDC', outp
 async function consumer() {
   const env = { FLOFI_MCP: 'enabled', FLOFI_WORKFLOW_RUNS: 'enabled', ...oauthEnv() };
   const flows = ownerFlowRuntime(['crosschain-router-testnet', 'base-sepolia-swap'], { enabled: true, delegation: null }, () => new Date());
-  const tokens = await signIn(oauthClient({ env, store: createPgOAuthStore(t.db, 'default') }), { scope: 'flofi.strategy flofi.approval' });
+  const oauth = oauthClient({ env, store: createPgOAuthStore(t.db, 'default') });
+  const tokens = await signIn(oauth, { scope: 'flofi.strategy flofi.approval' });
   const client = session({ env, token: tokens.access_token, state: stateOf({ db: t.db, tenantId: 'default' }), runtime: flows.runtime });
-  const host = { db: t.db, tenantId: 'default' }, surface = () => approvalSurface(env, () => undefined, { host, runtime: flows.runtime });
+  const host = { db: t.db, tenantId: 'default' }, surface = (signedIn = false) => approvalSurface(env,
+    name => signedIn && name === ACCOUNT_COOKIE ? oauth.jar.get(name) : undefined, { host, runtime: flows.runtime });
   return { env, flows, client, surface };
 }
 
@@ -81,5 +86,38 @@ describe('BUILD-CHAT-E2E-001 multi-step workflows over MCP (PostgreSQL)', () => 
           recommended: 'CONFIRM_EACH_STEP' },
         gates: { supportedByCode: { modes: { confirmEachStep: null, delegated: 'EXECUTOR_FUNDED_GAS_RETIRED' } } } });
     expect((await client.callTool('get_capabilities', {})).output).toMatchObject({ stepLists: { sequences: expect.stringContaining('one wallet interaction') } });
+  });
+
+  it('shares exact reconciled swap facts and the verified network fee after the proven owner updates consent', async () => {
+    const { client, flows, surface } = await consumer();
+    const composed = (await client.callTool('compose_strategy', { strategy: { version: 2, steps: [SWAP, BRIDGE] } })).output;
+    const requested = await client.callTool('request_user_approval', { strategy: composed.strategy, workflowHash: composed.workflowHash });
+    expect(requested.output).toMatchObject({ ok: true, executionPlan: 'SEQUENTIAL' });
+    const approvalId = String(requested.output.approvalId);
+    const secret = decodeURIComponent(new URL(String((requested.meta['flofi/approval'] as { approvalUrl: string }).approvalUrl)).hash.slice(1));
+    const claimed = await claimApproval(await surface(true), secret, [OWNER], false);
+    await applyApproval(await surface(true), secret, [OWNER], claimed.workflow);
+    const chain = 'eip155:84532', asset = `${chain}/erc20:0x4200000000000000000000000000000000000006`;
+    const received = [{ asset, amount: '1338970' }], fee = { asset: { chainId: chain, nativeId: 'ETH', decimals: 18 }, amount: '2796220000000' };
+    const receipt = flows.ownerExecutes('base-sepolia-swap', OWNER.address, claimed.workflow, 'RECONCILED', { received });
+    const hash = receipt.attempts[0]!.transactionHash, digest = `0x${'a'.repeat(64)}`;
+    const bundle: EvidenceBundle = { schemaVersion: '1.0.0', evidenceBundleId: 'mocked-swap-receipt', version: 1, supersedes: null,
+      semanticWorkflowHash: digest, artifactSetHash: digest, simulationHash: digest, policyHash: digest, manifestHash: digest,
+      executionPlanHash: digest, journalHeadHash: digest, observedAt: receipt.updatedAt, environment: 'MOCKED', outcome: 'RECONCILED',
+      receipts: [{ receiptId: hash, contentHash: digest }], differences: [], evidence: [],
+      reconciliation: { balances: [], allowances: [], debt: [], positions: [], ownership: [], residualAssets: [], fees: [fee], limitations: [] } };
+    const bundleHash = hashArtifactBytes('evidence-bundle', new TextEncoder().encode(JSON.stringify(bundle)));
+    receipt.evidence = { bundleHash, environment: 'MOCKED', outcome: 'RECONCILED', content: { evidence: bundle, gasCostWei: fee.amount } };
+    const store = createPgWorkflowRunStore(t.db, 'default'), run = (await store.byHandoff(approvalId))!;
+    await advanceRun({ store, runtime: flows.runtime, delegation: null, policyFor: () => null, now: () => new Date(), log: () => undefined }, run.runId);
+    const tools = ['get_approval_status', 'get_execution_progress'];
+    for (const tool of tools) expect(JSON.stringify((await client.callTool(tool, { approvalId })).output)).not.toContain(hash);
+    await expect(shareAppliedMcpApproval(await surface(), approvalId, [OWNER], true)).rejects.toThrow('HANDOFF_NOT_FOUND');
+    expect(await shareAppliedMcpApproval(await surface(true), approvalId, [OWNER], true)).toEqual({ statusShared: true });
+    for (const tool of tools) expect((await client.callTool(tool, { approvalId })).output).toMatchObject({ statusShared: true,
+      workflowRun: { steps: [expect.objectContaining({ state: 'RECONCILED', outcome: expect.objectContaining({ received, networkFee: fee,
+        evidence: { bundleHash, environment: 'MOCKED', outcome: 'RECONCILED' }, submissions: [{ chain, hash, explorerUrl: null }],
+        receiptUrl: expect.stringContaining(`/app/dashboard/runs/${receipt.runId}`) }) }), expect.anything()] } });
+    expect(flows.ownerRuns).toHaveLength(1);
   });
 });

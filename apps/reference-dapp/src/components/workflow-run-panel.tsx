@@ -154,7 +154,7 @@ const stepText = (run: WorkflowRunClaim['run'], step: WorkflowRunClaim['run']['s
   return group?.signed ? 'Signed in your wallet' : ['RUNNING', 'ATTENTION'].includes(run.state) ? 'Waiting for your wallet' : 'Not signed';
 };
 
-export function WorkflowRunPanel({ claim, approvalId, secret, onProposal, onError }: { claim: WorkflowRunClaim; approvalId: string; secret: string | null;
+export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = false, onProposal, onError }: { claim: WorkflowRunClaim; approvalId: string; secret: string | null; statusShared?: boolean;
   onProposal: (proposal: ClaimedProposal) => void; onError: (code: string) => void }) {
   const { language, t: tr } = useLocale();
   const [review, setReview] = useState<WalletWorkflowReviewView | null>(null);
@@ -409,7 +409,8 @@ export function WorkflowRunPanel({ claim, approvalId, secret, onProposal, onErro
   return <section className="workflow-run" aria-label={tr('Workflow steps')} data-run-state={run.state}>
     <div className="workflow-run-head">
       <strong>{tr('{0}-step workflow', String(run.stepCount))}</strong>
-      <span className="status-badge info">{tr(halted ? HALTED_BADGE[halted] : RUN_STATE[run.state] ?? run.state)}</span>
+      <span className="status-badge info">{tr(run.state === 'FAILED' && run.code === 'BRIDGE_REFUNDED' ? 'Refunded'
+        : halted ? HALTED_BADGE[halted] : RUN_STATE[run.state] ?? run.state)}</span>
       {run.mode && <span className="muted">{tr(run.mode === 'DELEGATED' ? 'Authorized once with your wallet' : run.mode === 'USER_FUNDED'
         ? 'You authorize each group with your own wallet' : 'You confirm each step in your wallet')}</span>}
     </div>
@@ -593,7 +594,7 @@ export function WorkflowRunPanel({ claim, approvalId, secret, onProposal, onErro
     {run.state === 'ATTENTION' && ((run.groups ?? []).some(g => g.code === KORA_RECOVERY_INCOMPLETE)
       ? <p role="status" data-attention={KORA_RECOVERY_INCOMPLETE}>{tr(KORA_RECOVERY_INCOMPLETE_TEXT)}</p>
       : <p role="status">{tr('A submitted step has no final outcome yet. FloFi keeps observing it and never resubmits it.')}</p>)}
-    {run.state === 'COMPLETED' && <p role="status"><strong>{tr('Every step reconciled.')}</strong> {tr('Your conversation can show the result.')}</p>}
+    {run.state === 'COMPLETED' && <p role="status"><strong>{tr('Every step reconciled.')}</strong> {statusShared && tr('Your conversation can show the result.')}</p>}
     {/* The fee note describes this build's modes; a legacy delegated run was paid by FloFi's (now retired) executor. */}
     {run.mode !== 'DELEGATED' && <p className="muted workflow-run-note">{tr(plan.notes[0] ?? '')}</p>}
   </section>;

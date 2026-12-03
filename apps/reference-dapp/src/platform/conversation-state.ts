@@ -16,6 +16,7 @@
  *   PENDING_CONFIRMATION         a hash is known or a step landed; the outcome is not reconciled yet
  *   PARTIALLY_EXECUTED           earlier steps reconciled and stay done; a later step did not complete
  *   CONFIRMED                    the outcome is reconciled (the only "completed" state)
+ *   REFUNDED                     a refund of the operation was verified on chain (final)
  *   FAILED                       the action failed or reverted (final)
  *   CANCELLED                    cancelled, withdrawn, replaced by a newer request, or the wallet request was rejected
  *   EXPIRED                      the request or its quote expired, or is no longer reproducible: a fresh review is required
@@ -25,12 +26,13 @@
  * `final` means nothing changes without a new action by the person. Only CONFIRMED is ever reported as completion.
  */
 import { canonicalRunLifecycle, type CanonicalExecutionStatus, type CanonicalLifecycle } from '../domain/canonical-execution-status.ts';
+import { bridgeObservationPhase } from '../domain/execution-phase.ts';
 import { BATCH_PAYMENT_MAX_RECIPIENTS, BATCH_PAYMENT_MIN_RECIPIENTS } from '@defi-workflow-engine/workflow-contracts';
 import { MAX_WORKFLOW_STEPS } from '../engine/strategy-spec';
 
 export const CONVERSATION_STATES = Object.freeze(['DRAFT_CREATED', 'MISSING_INFORMATION', 'VALIDATION_REQUIRED', 'SIMULATION_COMPLETED', 'REVIEW_REQUIRED',
   'AWAITING_WALLET_CONNECTION', 'AWAITING_SIGNATURE', 'SUBMITTED', 'PENDING_CONFIRMATION', 'PARTIALLY_EXECUTED', 'CONFIRMED', 'FAILED', 'CANCELLED', 'EXPIRED',
-  'NEEDS_ATTENTION', 'STATUS_UNKNOWN'] as const);
+  'NEEDS_ATTENTION', 'STATUS_UNKNOWN', 'REFUNDED'] as const);
 export type ConversationStateName = (typeof CONVERSATION_STATES)[number];
 /** What the person (or the assistant on their behalf) can do next; never an action FloFi or a model performs for them. */
 export type NextStep = 'PROVIDE_DETAILS' | 'FIX_REQUEST' | 'REVIEW_OR_SIMULATE' | 'REQUEST_APPROVAL' | 'OPEN_SIGNING_LINK' | 'CONFIRM_IN_WALLET' | 'WAIT_AND_CHECK_STATUS'
@@ -39,12 +41,12 @@ export type ConversationState = { readonly state: ConversationStateName; readonl
   /** A closed reason qualifying the state (e.g. SUPERSEDED, NOT_SHARED, SIGNATURE_REJECTED); never free text. */
   readonly reason: string | null };
 
-const FINAL: ReadonlySet<ConversationStateName> = new Set(['CONFIRMED', 'FAILED', 'CANCELLED', 'EXPIRED']);
+const FINAL: ReadonlySet<ConversationStateName> = new Set(['CONFIRMED', 'FAILED', 'CANCELLED', 'EXPIRED', 'REFUNDED']);
 const NEXT: Readonly<Record<ConversationStateName, NextStep>> = Object.freeze({
   DRAFT_CREATED: 'REVIEW_OR_SIMULATE', MISSING_INFORMATION: 'PROVIDE_DETAILS', VALIDATION_REQUIRED: 'FIX_REQUEST', SIMULATION_COMPLETED: 'REQUEST_APPROVAL',
   REVIEW_REQUIRED: 'REQUEST_APPROVAL', AWAITING_WALLET_CONNECTION: 'OPEN_SIGNING_LINK', AWAITING_SIGNATURE: 'CONFIRM_IN_WALLET', SUBMITTED: 'WAIT_AND_CHECK_STATUS',
   PENDING_CONFIRMATION: 'WAIT_AND_CHECK_STATUS', PARTIALLY_EXECUTED: 'OWNER_DECIDES_IN_SIGNING_PAGE', CONFIRMED: 'NONE', FAILED: 'NEW_REQUEST',
-  CANCELLED: 'NEW_REQUEST', EXPIRED: 'NEW_REQUEST', NEEDS_ATTENTION: 'OWNER_DECIDES_IN_SIGNING_PAGE', STATUS_UNKNOWN: 'WAIT_AND_CHECK_STATUS' });
+  CANCELLED: 'NEW_REQUEST', EXPIRED: 'NEW_REQUEST', NEEDS_ATTENTION: 'OWNER_DECIDES_IN_SIGNING_PAGE', STATUS_UNKNOWN: 'WAIT_AND_CHECK_STATUS', REFUNDED: 'NONE' });
 export function conversationState(state: ConversationStateName, reason: string | null = null, overrides: { readonly final?: boolean; readonly nextStep?: NextStep } = {}): ConversationState {
   return Object.freeze({ state, final: overrides.final ?? FINAL.has(state), completed: state === 'CONFIRMED', nextStep: overrides.nextStep ?? NEXT[state], reason });
 }
@@ -80,6 +82,7 @@ export function executionState(lifecycle: CanonicalLifecycle, options: { readonl
     RECONCILED_WITH_ATTENTION: () => options.reconciled === false ? conversationState('NEEDS_ATTENTION', 'RECONCILED_WITH_ATTENTION')
       : conversationState('CONFIRMED', 'RECONCILED_WITH_ATTENTION'),
     PARTIALLY_COMPLETED: () => conversationState('PARTIALLY_EXECUTED', null, { final: lifecycle.final }),
+    REFUNDED: () => conversationState('REFUNDED'),
     REVERTED: () => conversationState('FAILED', 'REVERTED'),
     FAILED: () => conversationState('FAILED'),
     INCONCLUSIVE: () => conversationState('NEEDS_ATTENTION', 'OUTCOME_NOT_PROVEN'),
@@ -89,12 +92,14 @@ export function executionState(lifecycle: CanonicalLifecycle, options: { readonl
 }
 
 export type ApprovalRunFacts = { readonly status: string; readonly reconciled: boolean; readonly errorCode?: string | null; readonly evidenceOutcome?: string | null;
-  readonly updatedAt?: string; readonly terminal?: boolean; readonly landed?: string | null;
+  readonly updatedAt?: string; readonly terminal?: boolean; readonly landed?: string | null; readonly refundVerified?: true;
   /** FloFi still observes the run (`sharedRunsRead`): a final-looking outcome is not final yet. */
   readonly observing?: boolean;
   /** A run's own canonical lifecycle when its reader computed it from the full facts (Pix); otherwise it is derived from the summary. */
   readonly lifecycle?: CanonicalLifecycle };
 export type WorkflowRunFacts = { readonly state: string; readonly nextAction: string; readonly halted: 'PARTIAL' | 'NOTHING_SENT' | 'STOPPED' | null; readonly resumable: boolean;
+  readonly code?: string | null;
+  readonly stepsVisible?: boolean;
   readonly currentStep?: number; readonly steps?: readonly { readonly index?: number; readonly state: string; readonly code?: string | null }[];
   readonly groups?: readonly { readonly state: string; readonly steps: readonly [number, number]; readonly code?: string | null }[] };
 /** A wallet batch handed to the owner's wallet that FloFi never heard back about: it may have executed (`workflow-runs/state-machine.ts`). */
@@ -120,9 +125,17 @@ export type ApprovalFacts = { readonly status: string; readonly runs?: readonly 
 /** A multi-step workflow run (`workflow-runs/service.ts` RunView) in the conversational vocabulary. */
 export function workflowRunState(run: WorkflowRunFacts): ConversationState {
   const reconciledSteps = (run.steps ?? []).some(step => step.state === 'RECONCILED');
+  if (run.stepsVisible !== false && run.code === 'BRIDGE_REFUNDED' && run.state === 'FAILED' && !reconciledSteps) return conversationState('REFUNDED', 'BRIDGE_REFUNDED');
   // An ended or stopped run that handed a batch to the wallet and never heard back: it may have executed — never "cancelled" or "not run".
   if (run.state !== 'COMPLETED' && ((run.groups ?? []).some(g => g.code === BATCH_OUTCOME_UNKNOWN) || (run.steps ?? []).some(s => s.code === BATCH_OUTCOME_UNKNOWN)))
     return conversationState('NEEDS_ATTENTION', 'BATCH_OUTCOME_UNKNOWN', { final: false, nextStep: 'OWNER_DECIDES_IN_SIGNING_PAGE' });
+  // The same rule as the channels' workflow observation: only while the run waits on the current step's reconciliation, never for a partly executed batch.
+  const partlyExecuted = [run, ...run.groups ?? [], ...run.steps ?? []].some(item => item.code === 'WALLET_BATCH_PARTIALLY_EXECUTED');
+  if (run.stepsVisible !== false && (run.state === 'ATTENTION' || run.state === 'RUNNING') && run.nextAction === 'WAITING_FOR_RECONCILIATION' && !partlyExecuted) {
+    const step = run.steps?.find((value, index) => (value.index ?? index) === run.currentStep);
+    const code = step?.state === 'UNCERTAIN' ? step.code : null;
+    if (code && bridgeObservationPhase(code)) return conversationState('PENDING_CONFIRMATION', code);
+  }
   switch (run.state) {
     case 'COMPLETED': return conversationState('CONFIRMED');
     case 'CANCELLED': return reconciledSteps ? conversationState('PARTIALLY_EXECUTED', 'CANCELLED_AFTER_PARTIAL', { final: true }) : conversationState('CANCELLED');
@@ -184,8 +197,13 @@ export function approvalState(approval: ApprovalFacts): ConversationState {
  * final outcome that FloFi still observes (`terminal` false) is not final yet.
  */
 function runState(run: ApprovalRunFacts): ConversationState {
+  if (run.status === 'REFUNDED' && !run.refundVerified && run.lifecycle?.status !== 'REFUNDED') return run.observing
+    ? conversationState('PENDING_CONFIRMATION', 'UNIVERSAL_REFUND_NOT_OBSERVED')
+    : conversationState('NEEDS_ATTENTION', 'REFUND_VERIFICATION_PENDING', { nextStep: 'WAIT_AND_CHECK_STATUS' });
   const lifecycle = run.lifecycle ?? canonicalRunLifecycle({ status: run.status, errorCode: run.errorCode ?? null, hasEvidence: run.evidenceOutcome != null,
     needsObservation: run.observing === true });
+  if (run.observing && lifecycle.status === 'SETTLEMENT_PENDING' && bridgeObservationPhase(run.errorCode))
+    return conversationState('PENDING_CONFIRMATION', run.errorCode);
   if (!run.lifecycle && (lifecycle.status === 'NOT_STARTED' || lifecycle.status === 'AUTHORIZATION_PENDING')) return conversationState('STATUS_UNKNOWN', 'READ_EXECUTION_STATUS');
   const state = executionState(lifecycle, { reconciled: run.reconciled });
   if (run.landed && (state.state === 'CANCELLED' || state.state === 'FAILED')) return conversationState('NEEDS_ATTENTION', 'EARLIER_ACTION_CONFIRMED');

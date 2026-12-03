@@ -17,7 +17,7 @@ import { canonicalJson } from './canonical.js';
 import { BRIDGE_ACTION } from './bridge.js';
 import type { SemanticWorkflow } from './semantic-workflow.js';
 import { feeRecipients, type RouteChange } from './router.js';
-import { canonicalUniversalAddress, canonicalUniversalToken, UNIVERSAL_ROUTE_SELECTIONS, UNIVERSAL_ROUTER_ADAPTER, UNIVERSAL_ROUTER_CAPABILITY,
+import { BITCOIN_MAINNET, canonicalUniversalAddress, canonicalUniversalToken, UNIVERSAL_ROUTE_SELECTIONS, UNIVERSAL_ROUTER_ADAPTER, UNIVERSAL_ROUTER_CAPABILITY,
   UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, UNIVERSAL_ROUTING_PROVIDERS, universalNetworkOfChain, type UniversalNetwork, type UniversalRouteSelection,
   type UniversalRoutingProvider } from './universal-router-networks.js';
 
@@ -371,9 +371,14 @@ export function compareUniversalRoutes(reviewedInput: UniversalRoute, candidateI
       changes.add('QUOTE_CHANGED');
     if (a.order.deadline !== b.order.deadline) changes.add('DEADLINE_CHANGED');
   } else {
-    // A provider re-quote may move fees with gas prices; only a rise that eats into the reviewed minimum is material (checked above).
     const fa = includedFees(a), fb = includedFees(b);
     if (Object.keys(fb).some(k => !(k in fa))) changes.add('FEES_OUT_OF_BOUNDS');
+    if (a.destinationChain === BITCOIN_MAINNET && b.destinationChain === BITCOIN_MAINNET) {
+      // Check for a worsening provider quote before handing off the original order. Source gas has its own reviewed ceiling.
+      if (BigInt(b.minimumOutput) < BigInt(a.minimumOutput)) changes.add('MINIMUM_OUTPUT_DECREASED');
+      if (Object.entries(fb).some(([key, amount]) => amount > (fa[key] ?? 0n))) changes.add('FEES_OUT_OF_BOUNDS');
+      if (a.order.solver !== b.order.solver) changes.add('PROTOCOL_CHANGED');
+    }
   }
   return [...changes].sort();
 }

@@ -15,7 +15,7 @@
  * Server-side and read-only: nothing here can sign or send.
  */
 import { createHash } from 'node:crypto';
-import { canonicalizeUniversalRoute, EVM_ZERO_ADDRESS, SOLANA_SYSTEM_PROGRAM, type UniversalNetwork, type UniversalRoute, type UniversalRouteFee,
+import { BITCOIN_CORE_DUST_SATOSHIS, BITCOIN_MAINNET, BITCOIN_MAXIMUM_SATOSHIS, canonicalizeUniversalRoute, EVM_ZERO_ADDRESS, parseBitcoinAddress, SOLANA_SYSTEM_PROGRAM, type UniversalNetwork, type UniversalRoute, type UniversalRouteFee,
   type UniversalToken } from '@defi-workflow-engine/workflow-contracts';
 import { encodeErc20ApproveExact, encodeRelayDepositErc20, encodeRelayDepositNative, relaySolanaDepositInstruction, verifyRelayOrder, RELAY_BITCOIN_NATIVE_CURRENCY,
   RELAY_EVM_DEPOSITORY, RELAY_SOLANA_DEPOSITORY_PROGRAM, type RelayOrderData } from '@defi-workflow-engine/reference-compiler';
@@ -34,7 +34,8 @@ export type UniversalQuoteRequest = {
 export type ProviderStatus = 'WAITING' | 'PENDING' | 'FILLED' | 'REFUNDED' | 'FAILED' | 'DELAYED' | 'NOT_FOUND' | 'UNKNOWN';
 /** A provider's settlement claim. Never settlement proof: FloFi verifies every referenced transaction on chain. */
 export type ProviderStatusHint = { readonly source: 'relay.status'; readonly status: ProviderStatus; readonly sourceTxHashes: readonly string[];
-  readonly destinationTxHashes: readonly string[]; readonly refundTxHashes: readonly string[]; readonly failReason: string | null; readonly rawHash: string };
+  readonly destinationTxHashes: readonly string[]; readonly refundTxHashes: readonly string[]; readonly failReason: string | null;
+  readonly refundFailReason?: string; readonly rawHash: string };
 export type UniversalProviderAdapter = { readonly id: 'relay'; readonly quote: (request: UniversalQuoteRequest) => Promise<UniversalRoute>;
   readonly status: (route: UniversalRoute) => Promise<ProviderStatusHint> };
 
@@ -69,9 +70,26 @@ export function relayRefusal(message: string): string {
       : /amount.*(?:too (?:high|large)|maximum)|exceeds/i.test(message) ? 'RELAY_AMOUNT_TOO_HIGH' : /invalid address/i.test(message) ? 'RELAY_ADDRESS_REFUSED' : 'RELAY_QUOTE_REFUSED';
 }
 
+export function relayQuoteRefusal(refused: NonNullable<ReturnType<typeof providerHttpError>>): string {
+  if ([401, 403, 408, 425, 429].includes(refused.status) || refused.status >= 500) return providerRefusalCode('RELAY', refused);
+  if (refused.errorCode === 'AMOUNT_TOO_LOW') return 'RELAY_AMOUNT_TOO_LOW';
+  if (refused.errorCode === 'AMOUNT_TOO_HIGH') return 'RELAY_AMOUNT_TOO_HIGH';
+  return relayRefusal(refused.message);
+}
+
+/** Bitcoin Core's default dust policy applies to the quoted payment output. The signed minimum is a slippage bound. */
+export function relayBitcoinOutputRefusal(route: Pick<UniversalRoute, 'destinationChain' | 'recipient' | 'expectedOutput'>): string | null {
+  if (route.destinationChain !== BITCOIN_MAINNET) return null;
+  const recipient = parseBitcoinAddress(route.recipient);
+  if (!recipient) return 'RELAY_PARTY_MISMATCH';
+  const expected = BigInt(route.expectedOutput);
+  if (expected > BITCOIN_MAXIMUM_SATOSHIS) return 'RELAY_AMOUNT_TOO_HIGH';
+  return expected < BigInt(BITCOIN_CORE_DUST_SATOSHIS[recipient.type]) ? `RELAY_BITCOIN_DUST_${recipient.type}` : null;
+}
+
 export function normalizeRelayQuote(raw: unknown, r: UniversalQuoteRequest): UniversalRoute {
   const refused = providerHttpError(raw);
-  if (refused) fail([401, 403, 408, 425, 429].includes(refused.status) || refused.status >= 500 ? providerRefusalCode('RELAY', refused) : relayRefusal(refused.message));
+  if (refused) fail(relayQuoteRefusal(refused));
   const q = rec(raw, 'RELAY_RESPONSE_INVALID'), protocol = rec(rec(q.protocol, 'RELAY_PROTOCOL_UNSUPPORTED').v2, 'RELAY_PROTOCOL_UNSUPPORTED');
   const requestId = typeof q.requestId === 'string' ? q.requestId.toLowerCase() : fail('RELAY_RESPONSE_INVALID');
   if (!HASH32.test(requestId)) fail('RELAY_RESPONSE_INVALID');
@@ -109,6 +127,11 @@ export function normalizeRelayQuote(raw: unknown, r: UniversalQuoteRequest): Uni
   const ownerKey = S.ecosystem === 'EVM' ? r.owner.toLowerCase() : r.owner, recipientKey = D.ecosystem === 'EVM' ? r.recipient.toLowerCase() : r.recipient;
   if (details.sender !== undefined && !sameCurrency(S, details.sender, ownerKey) || details.recipient !== undefined && !sameCurrency(D, details.recipient, recipientKey))
     fail('RELAY_PARTY_MISMATCH');
+  // CurrencyAmount.minimumAmount is an amount bound in the quote summary. Relay reports its quote admission floor via AMOUNT_TOO_LOW.
+  if (D.ecosystem === 'BITCOIN' && cin.minimumAmount !== undefined
+      && BigInt(units(cin.minimumAmount, 'RELAY_INPUT_MISMATCH')) > BigInt(r.amount)) fail('RELAY_INPUT_MISMATCH');
+  const bitcoinRefusal = relayBitcoinOutputRefusal({ destinationChain: D.chain, recipient: r.recipient, expectedOutput: order.expectedOutput });
+  if (bitcoinRefusal) fail(bitcoinRefusal);
 
   // The source step: rebuilt by FloFi, Relay's must match exactly. Anything beyond approve + deposit (EVM) or one deposit (Solana) is refused.
   const steps = list(q.steps, 'RELAY_STEPS_UNSUPPORTED').map(s => rec(s, 'RELAY_STEPS_UNSUPPORTED'));
@@ -201,10 +224,13 @@ export function normalizeRelayStatus(raw: unknown): ProviderStatusHint {
     && /^(0x[0-9a-fA-F]{64}|[0-9a-fA-F]{64}|[1-9A-HJ-NP-Za-km-z]{64,90})$/.test(h)).map(h => h.startsWith('0x') || /^[0-9a-fA-F]{64}$/.test(h) ? h.toLowerCase() : h))].slice(0, 8) : [];
   const s = String(v.status ?? '');
   const status: ProviderStatus = s === 'success' ? 'FILLED' : s === 'refund' || s === 'refunded' ? 'REFUNDED' : s === 'failure' ? 'FAILED' : s === 'delayed' ? 'DELAYED'
-    : s === 'waiting' ? 'WAITING' : s === 'pending' || s === 'submitted' ? 'PENDING' : 'UNKNOWN';
+    : s === 'waiting' ? 'WAITING' : ['pending', 'submitted', 'depositing'].includes(s) ? 'PENDING' : 'UNKNOWN';
   const out = hashes(v.txHashes);
+  const refundFailReason = status === 'FAILED' && typeof v.refundFailReason === 'string'
+    && /^[A-Z][A-Z0-9_]{2,80}$/.test(v.refundFailReason) && v.refundFailReason !== 'NONE' ? v.refundFailReason : null;
   return { source: 'relay.status', status, sourceTxHashes: hashes(v.inTxHashes), destinationTxHashes: status === 'FILLED' ? out : [], refundTxHashes: status === 'REFUNDED' ? out : [],
-    failReason: typeof v.failReason === 'string' && v.failReason !== 'N/A' ? v.failReason.slice(0, 120) : null, rawHash: rawHash(raw) };
+    failReason: typeof v.failReason === 'string' && v.failReason !== 'N/A' ? v.failReason.slice(0, 120) : null,
+    ...refundFailReason ? { refundFailReason } : {}, rawHash: rawHash(raw) };
 }
 
 export function createRelayProvider(config: { readonly http: UniversalHttp; readonly api?: string; readonly apiKey?: string }): UniversalProviderAdapter {

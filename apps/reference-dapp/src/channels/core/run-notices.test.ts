@@ -10,6 +10,8 @@
 import { describe, expect, it } from 'vitest';
 import type { HandoffRecord } from '../../platform/index.ts';
 import { plannedNotifications, statusReplies } from './status.ts';
+import { workflowRunState } from '../../platform/conversation-state.ts';
+import { approvalNoticePhase } from '../../domain/approval-notice.ts';
 
 const handoff = { handoffId: 'apr_' + 'd'.repeat(26), shareStatus: true } as HandoffRecord;
 const ORIGIN = 'https://flofi.test', CONTINUE = `${ORIGIN}/approve#${handoff.handoffId}`;
@@ -31,6 +33,57 @@ const status = (run: Run, language: 'EN' | 'PT' = 'EN') => statusReplies(languag
 const haltNotice = (run: Run, language: 'EN' | 'PT' = 'EN') => notices(run, language).find(n => n.key.includes(':wfr:halted:'))!;
 
 describe('channel run notices (P0 universal execution)', () => {
+  it('shows a consented sequential bridge refund and its receipt without classifying the step as failed', () => {
+    const receiptUrl = `${ORIGIN}/app/dashboard/runs/xuni_test`;
+    const refunded = runOf({ state: 'FAILED', code: 'BRIDGE_REFUNDED', steps: [
+      { ...step(0, 'FAILED', 'BRIDGE_REFUNDED'), action: 'bridge', outcome: { submissions: [], receiptUrl } }, step(1, 'SKIPPED'),
+    ] });
+    expect(status(refunded)).toContain(`Workflow: refunded\n1. Bridge — refund confirmed\nReceipt: ${receiptUrl}`);
+    expect(status(refunded, 'PT')).toContain(`1. Ponte entre redes — reembolso confirmado\nRecibo: ${receiptUrl}`);
+    expect(notices(refunded)).toEqual([{ key: expect.stringMatching(/:step:0:refunded$/), text: expect.stringContaining(receiptUrl) }]);
+    const hidden = { ...refunded, stepsVisible: false };
+    expect(status(hidden)).not.toMatch(/refund|xuni_test/);
+    expect(notices(hidden)).toEqual([]);
+    // A refund after an earlier step reconciled is never announced as a refunded workflow (MCP reads it as partially executed too).
+    const afterSwap = runOf({ state: 'FAILED', code: 'BRIDGE_REFUNDED', steps: [
+      { ...step(0, 'RECONCILED'), action: 'swap' }, { ...step(1, 'FAILED', 'BRIDGE_REFUNDED'), action: 'bridge', outcome: { submissions: [], receiptUrl } },
+    ] });
+    expect(status(afterSwap)).not.toContain('Workflow: refunded');
+    expect(status(afterSwap, 'PT')).not.toContain('Fluxo: reembolsado');
+    expect(status(afterSwap)).toContain('2. Bridge — refund confirmed');
+    expect(workflowRunState(afterSwap as unknown as Parameters<typeof workflowRunState>[0])).toMatchObject({ state: 'PARTIALLY_EXECUTED' });
+    expect(approvalNoticePhase(null, afterSwap)).not.toBe('refunded');
+    expect(approvalNoticePhase(null, refunded)).toBe('refunded');
+  });
+
+  it('distinguishes bridge observations per step in both languages and deduplicates each observation', () => {
+    const cases = [
+      ['UNIVERSAL_PROVIDER_PROCESSING', 'The provider is processing the recorded operation', 'O provedor está processando a operação registrada'],
+      ['UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS', 'waiting for network confirmations', 'aguardando confirmações da rede'],
+      ['UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED', 'A refund is expected', 'O reembolso é esperado'],
+      ['UNIVERSAL_REFUND_NOT_OBSERVED', 'The provider reported a refund', 'O provedor informou um reembolso'],
+      ['UNIVERSAL_PROVIDER_REPORTED_FAILURE_NO_AUTOMATIC_REFUND', 'an automatic refund is unavailable', 'o reembolso automático está indisponível'],
+    ] as const;
+    const sent = new Set<string>();
+    for (const [code, en, pt] of cases) {
+      const waiting = runOf({ state: 'ATTENTION', currentStep: 1, code, nextAction: 'WAITING_FOR_RECONCILIATION', mode: 'CONFIRM_EACH_STEP',
+        steps: [step(0, 'RECONCILED'), { ...step(1, 'UNCERTAIN', code), action: 'bridge' }, step(2, 'PENDING')] });
+      const notice = (language: 'EN' | 'PT') => notices(waiting, language).filter(n => n.key.includes(':step:1:'));
+      for (const [language, words] of [['EN', en], ['PT', pt]] as const) {
+        expect(status(waiting, language)).toContain(words);
+        expect(notice(language)).toEqual([{ key: expect.stringMatching(OUTBOX_KEY), text: expect.stringContaining(words) }]);
+        expect(notice(language)[0]!.text).not.toMatch(/Receipt:|Recibo:|✅/);
+        expect(status({ ...waiting, stepsVisible: false }, language)).not.toContain(words);
+      }
+      const deliver = () => notice('EN').filter(n => !sent.has(n.key) && (sent.add(n.key), true));
+      expect(deliver()).toHaveLength(1);
+      expect(deliver()).toEqual([]);
+      expect(notices(waiting).some(n => n.key.includes(':attention:'))).toBe(false);
+      expect(notices({ ...waiting, stepsVisible: false })).toEqual([]);
+      expect(status({ ...waiting, nextAction: 'OWNER_DECIDES' })).not.toContain(en);
+    }
+  });
+
   it('a partial completion says the reconciled steps stay done and points to the step that stopped — never "nothing later was submitted" (EN/PT)', () => {
     // Step 2's group was sent and failed on chain after step 1 reconciled: something later WAS submitted.
     const partial = runOf({ state: 'HALTED', halted: 'PARTIAL', currentStep: 1, code: 'USER_FUNDED_BATCH_REVERTED', nextAction: 'OWNER_DECIDES',

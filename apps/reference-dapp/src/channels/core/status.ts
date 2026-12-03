@@ -12,7 +12,7 @@ import { composeWorkflowBound } from '../../engine/strategy-engine';
 import { batchPaymentViews, type HandoffRecord } from '../../platform/index.ts';
 import type { channelApprovalProgress } from './approval.ts';
 import type { ChannelLanguage } from './config.ts';
-import { channelCopy, runLandedKind, shorten, type RunFacts, type RunLine } from './copy.ts';
+import { channelCopy, runObservationCode, runLandedKind, shorten, type RunFacts, type RunLine, type RunObservationCode } from './copy.ts';
 import { solanaLendingMarketOption } from '../../domain/solana-lending-authoring';
 import type { ChannelReply } from './types.ts';
 
@@ -47,6 +47,7 @@ const batchOutcomeUnknown = (run: WorkflowRunProgress) => [...run.groups ?? [], 
  * unsigned grouped step reads a neutral "not signed".
  */
 const stepState = (run: WorkflowRunProgress, step: WorkflowRunProgress['steps'][number], unprovable: readonly [number, number] | null = null) => {
+  if (run.stepsVisible && step.state === 'FAILED' && step.code === 'BRIDGE_REFUNDED') return 'REFUNDED';
   // A step stopped at the run's expiry (BLOCKED) or skipped when the run ended (SKIPPED) while its wallet batch was in the owner's wallet without
   // an answer may have executed: never "stopped before submission", never "not run".
   if ((step.state === 'BLOCKED' || step.state === 'SKIPPED') && mayHaveExecuted(step.code)) return 'OUTCOME_UNKNOWN';
@@ -66,7 +67,9 @@ const stepState = (run: WorkflowRunProgress, step: WorkflowRunProgress['steps'][
  * server's word (an older view, an unknown value) it is a plain HALTED, worded neutrally: never "partially completed", never "nothing was sent".
  * A batch whose outcome is unknown may have executed, so such a run is never "stopped before anything was sent", whatever the view says.
  */
-const haltedState = (run: WorkflowRunProgress) => run.state !== 'HALTED' ? run.state : run.halted === 'PARTIAL' ? 'HALTED_PARTIAL'
+const workflowState = (run: WorkflowRunProgress, observation: RunObservationCode | null) => observation && observation !== 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_NO_AUTOMATIC_REFUND' ? 'RUNNING'
+  : run.stepsVisible && run.state === 'FAILED' && run.code === 'BRIDGE_REFUNDED' && !run.steps.some(step => step.state === 'RECONCILED') ? 'REFUNDED'
+  : run.state !== 'HALTED' ? run.state : run.halted === 'PARTIAL' ? 'HALTED_PARTIAL'
   : batchOutcomeUnknown(run) ? 'HALTED' : run.halted === 'NOTHING_SENT' || run.halted === 'STOPPED' ? `HALTED_${run.halted}` : 'HALTED';
 
 /**
@@ -126,13 +129,15 @@ const UNIT_STATE_ORDER = ['OUTCOME_UNKNOWN', 'UNCERTAIN', 'AWAITING_OWNER', 'FAI
   'PENDING', 'SKIPPED', 'RECONCILED'];
 const unitState = (states: readonly string[]) => states.every(s => s === states[0]) ? states[0]!
   : states.find(s => !UNIT_STATE_ORDER.includes(s)) ?? UNIT_STATE_ORDER.find(s => states.includes(s))!;
-const unitFact = (run: WorkflowRunProgress, unit: Unit, unprovable: readonly [number, number] | null = null): RunFacts['steps'][number] => unit.batch === null
-  ? { index: unit.index, action: unit.legs[0]!.action, state: stepState(run, unit.legs[0]!, unprovable), transaction: unit.legs[0]!.outcome?.submissions[0]?.hash ?? null }
+const unitFact = (run: WorkflowRunProgress, unit: Unit, unprovable: readonly [number, number] | null, observation: RunObservationCode | null): RunFacts['steps'][number] => unit.batch === null
+  ? { index: unit.index, action: unit.legs[0]!.action, state: stepState(run, unit.legs[0]!, unprovable), transaction: unit.legs[0]!.outcome?.submissions[0]?.hash ?? null,
+    ...observation && unit.legs[0]!.index === run.currentStep ? { observation } : {},
+    ...unit.legs[0]!.outcome?.receiptUrl ? { receiptUrl: unit.legs[0]!.outcome.receiptUrl } : {} }
   : { index: unit.index, action: unit.batch, state: unitState(unit.legs.map(leg => stepState(run, leg, unprovable))),
     transaction: unit.legs.map(leg => leg.outcome?.submissions[0]?.hash ?? null).find(Boolean) ?? null };
 const runFacts = (run: WorkflowRunProgress, people: PersonSteps = LEG_BY_LEG): RunFacts => {
-  const unprovable = unprovableBatchRequest(run, people);
-  return { state: haltedState(run), steps: people.units(run).map(unit => unitFact(run, unit, unprovable)) };
+  const unprovable = unprovableBatchRequest(run, people), observation = workflowObservation(run);
+  return { state: workflowState(run, observation), steps: people.units(run).map(unit => unitFact(run, unit, unprovable, observation)) };
 };
 
 /**
@@ -142,6 +147,13 @@ const runFacts = (run: WorkflowRunProgress, people: PersonSteps = LEG_BY_LEG): R
 const WALLET_BATCH_PARTIALLY_EXECUTED = 'WALLET_BATCH_PARTIALLY_EXECUTED';
 const batchPartlyExecuted = (run: WorkflowRunProgress) => run.code === WALLET_BATCH_PARTIALLY_EXECUTED
   || [...run.groups ?? [], ...run.steps].some(item => item.code === WALLET_BATCH_PARTIALLY_EXECUTED);
+/** Use the current owner step's recorded observation while the shared workflow is waiting on it. */
+function workflowObservation(run: WorkflowRunProgress): RunObservationCode | null {
+  if (!run.stepsVisible || run.nextAction !== 'WAITING_FOR_RECONCILIATION' || (run.state !== 'RUNNING' && run.state !== 'ATTENTION')
+    || batchOutcomeUnknown(run) || batchPartlyExecuted(run)) return null;
+  const step = run.steps.find(step => step.index === run.currentStep);
+  return step?.state === 'UNCERTAIN' ? runObservationCode({ errorCode: step.code, terminal: false }) : null;
+}
 const PARTLY_EXECUTED: Readonly<Record<ChannelLanguage, string>> = {
   EN: 'Part of a batch executed: your wallet sent it as several transactions and only some of them succeeded. FloFi never sends it again. Check each of its '
     + 'transactions in your wallet\'s activity.',
@@ -244,8 +256,10 @@ export function plannedNotifications(language: ChannelLanguage, handoff: Handoff
     // A landed label keys its own notice by what it means (not sent, pending, failed, unresolved, …), so a later outcome under the same summary
     // status (e.g. Uniswap falling back to AUTHORIZED after a reverted mint) is still sent once, and never shadowed by an earlier notice.
     const landed = runLandedKind(run);
-    if (!run.terminal) due.push({ key: `notify:${handoff.handoffId}:run:${id}:state:${run.status.toLowerCase()}${landed ? `:landed:${landed}` : ''}`, text: shorten(m.run(runLine(handoff, run))) });
-    else due.push({ key: `notify:${handoff.handoffId}:run:${id}:${run.reconciled ? 'reconciled' : 'ended'}`, text: shorten(m.run(runLine(handoff, run))) });
+    const observation = runObservationCode(run);
+    if (!run.terminal) due.push({ key: `notify:${handoff.handoffId}:run:${id}:state:${run.status.toLowerCase()}${observation ? `:${keyPart(observation)}` : landed ? `:landed:${landed}` : ''}`, text: shorten(m.run(runLine(handoff, run))) });
+    else due.push({ key: `notify:${handoff.handoffId}:run:${id}:${run.reconciled ? 'reconciled' : run.status === 'REFUNDED' && !run.refundVerified ? 'ended:refund_unverified' : 'ended'}`,
+      text: shorten(m.run(runLine(handoff, run))) });
   }
   // An incomplete run read never ends the follow-up (an unread run may still be in flight).
   return { due, done: progress.runsComplete !== false && runs.length > 0 && runs.every(r => r.terminal) };
@@ -273,11 +287,14 @@ function workflowNotifications(language: ChannelLanguage, handoff: HandoffRecord
   if (!handoff.shareStatus || !run.stepsVisible) return { due, done };
   // Review CH-3: numbered as the person's steps (a Batch Payment is one step, announced once for all its legs); keyed by that step.
   const people = personSteps(language, handoff, run), current = people.stepOf(run.currentStep), unprovable = unprovableBatchRequest(run, people);
+  const observation = workflowObservation(run), presentedState = workflowState(run, observation);
   for (const unit of people.units(run)) {
-    const state = unitState(unit.legs.map(leg => leg.state)), code = unit.legs.find(leg => leg.state === state)?.code ?? null;
-    if (['RECONCILED', 'FAILED', 'UNCERTAIN', 'BLOCKED'].includes(state))
-      due.push({ key: key(`step:${unit.index}:${state.toLowerCase()}${state === 'BLOCKED' ? `:${keyPart(code)}` : ''}`),
-        text: shorten(m.workflowRun({ state: haltedState(run), steps: [unitFact(run, unit, unprovable)] })) });
+    const fact = unitFact(run, unit, unprovable, observation);
+    const state = fact.state === 'REFUNDED' ? fact.state : unitState(unit.legs.map(leg => leg.state));
+    const code = unit.legs.find(leg => leg.state === state)?.code ?? null;
+    if (['RECONCILED', 'REFUNDED', 'FAILED', 'UNCERTAIN', 'BLOCKED'].includes(state))
+      due.push({ key: key(`step:${unit.index}:${state.toLowerCase()}${fact.observation || state === 'BLOCKED' ? `:${keyPart(fact.observation ?? code)}` : ''}`),
+        text: shorten(m.workflowRun({ state: presentedState, steps: [fact] })) });
   }
   if (run.nextAction === 'OWNER_SIGNS_STEP' && current > 0 && origin)
     due.push({ key: key(`ready:${run.currentStep}`), text: m.stepReady(current + 1, continuationUrl(origin, handoff.handoffId)) });
@@ -309,8 +326,8 @@ function workflowNotifications(language: ChannelLanguage, handoff: HandoffRecord
   } else if (run.state === 'ATTENTION') {
     // Once per step: a later step's submission without a final outcome is a new fact (the run goes back to RUNNING when a step settles).
     // Review CH-4: a batch that executed in part is keyed apart and said as such, never "no final outcome yet".
-    due.push(partly ? { key: key(`attention:${run.currentStep}:partial`), text: PARTLY_EXECUTED[language] } : { key: key(`attention:${run.currentStep}`), text: m.runAttention });
-  } else if (done) due.push(!unknown && partly ? { key: key('ended:partial'), text: PARTLY_EXECUTED[language] }
+    if (!observation) due.push(partly ? { key: key(`attention:${run.currentStep}:partial`), text: PARTLY_EXECUTED[language] } : { key: key(`attention:${run.currentStep}`), text: m.runAttention });
+  } else if (done && presentedState !== 'REFUNDED') due.push(!unknown && partly ? { key: key('ended:partial'), text: PARTLY_EXECUTED[language] }
     : { key: key('ended'), text: unknown ? m.runEndedBatchUnknown : m.runEnded(run.code ?? run.state) });
   return { due, done };
 }

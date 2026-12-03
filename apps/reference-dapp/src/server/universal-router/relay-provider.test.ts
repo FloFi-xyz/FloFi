@@ -153,6 +153,13 @@ describe('Relay status is a hint', () => {
       failReason: 'EXECUTION_REVERTED' })).toMatchObject({ status: 'REFUNDED', destinationTxHashes: [], failReason: 'EXECUTION_REVERTED' });
     expect(normalizeRelayStatus({ status: 'waiting' }).status).toBe('WAITING');
     expect(normalizeRelayStatus({ __httpStatus: 404, __body: {} }).status).toBe('NOT_FOUND');
+    // BUILD-BITCOIN-WALLET-002: Relay's intermediate deposit state is pending; a refund failure reason is kept only on a failure report.
+    expect(normalizeRelayStatus({ status: 'depositing' }).status).toBe('PENDING');
+    expect(normalizeRelayStatus({ status: 'failure', failReason: 'DEPOSITED_AMOUNT_TOO_LOW_TO_FILL', refundFailReason: 'AMOUNT_TOO_LOW_TO_REFUND' }))
+      .toMatchObject({ status: 'FAILED', failReason: 'DEPOSITED_AMOUNT_TOO_LOW_TO_FILL', refundFailReason: 'AMOUNT_TOO_LOW_TO_REFUND' });
+    expect(normalizeRelayStatus({ status: 'failure', refundFailReason: 'NONE' })).not.toHaveProperty('refundFailReason');
+    expect(normalizeRelayStatus({ status: 'failure', refundFailReason: 'not a code' })).not.toHaveProperty('refundFailReason');
+    expect(normalizeRelayStatus({ status: 'pending', refundFailReason: 'AMOUNT_TOO_LOW_TO_REFUND' })).not.toHaveProperty('refundFailReason');
   });
 });
 

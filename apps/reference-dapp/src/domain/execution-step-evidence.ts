@@ -4,6 +4,7 @@ import type { ExecutionJournal } from '@defi-workflow-engine/workflow-contracts'
 import type { ExecutionLifecycle, ExecutionLifecycleSource, LifecycleStep } from './execution-lifecycle';
 import { isUniswapPositionRecord, simulationAmount } from './simulation-presentation';
 import { quoteDecimals } from './public-testnet-swap';
+import { REFUND_CONFIRMED_MESSAGE } from './financial-observation';
 
 export type EvidenceComparison = { label: string; planned: string; actual: string };
 export type ExecutionStepEvidence = {
@@ -34,6 +35,7 @@ export function executionStepEvidence(step: LifecycleStep, restored = false, fac
   const declined = step.operations.some(operation => operation.label === 'Wallet request declined' && !operation.hash);
   const label = reconciled ? 'Reconciled' : step.state === 'uncertain' ? 'Unresolved' : declined && step.state === 'failed' ? 'Wallet confirmation declined' : step.label;
   const message = recovered ? 'A previously uncertain request is now confirmed from its recorded execution.'
+    : step.state === 'refunded' ? REFUND_CONFIRMED_MESSAGE
     : reconciled ? 'Reconciliation confirmed this step’s execution effects.'
     : confirmed ? business.some(operation => operation.intent) ? 'Order settlement is confirmed in the execution record.' : 'The recorded requests for this step are confirmed.'
     : step.state === 'uncertain' ? 'FloFi has not yet confirmed the final state of this step.'

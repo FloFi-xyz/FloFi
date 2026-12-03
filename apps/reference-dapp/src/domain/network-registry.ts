@@ -6,6 +6,9 @@
  * capability and profile registries. Nothing here grants authority: a mainnet entry only marks real funds.
  */
 import { ARBITRUM_ONE, BASE_MAINNET, ETHEREUM_MAINNET, ETHEREUM_SEPOLIA, ROBINHOOD_CHAIN_MAINNET, ROBINHOOD_CHAIN_TESTNET, SOLANA_DEVNET_CHAIN } from '@defi-workflow-engine/action-registry';
+import { BITCOIN_MAINNET } from '@defi-workflow-engine/workflow-contracts';
+
+export const BITCOIN_MARK = '/brand/crypto/bitcoin.svg';
 
 export type NetworkEnvironment = 'MAINNET' | 'TESTNET';
 /**
@@ -62,8 +65,10 @@ export const NETWORKS: readonly NetworkIdentity[] = Object.freeze([
     environment: 'TESTNET', mark: '/brand/robinhood-avatar.jpg', catalog: false, copilot: 'ROBINHOOD_TESTNET', family: 'robinhood',
     mention: /\brobinhood[\s-]*(?:chain[\s-]*)?testnet\b/i, chatName: /Robinhood(?: Chain)? Testnet/ }),
 ]);
-/** Networks FloFi only names (to explain or refuse), never authors on. */
+/** Additional networks with presentation identities outside the catalog authoring grammar. */
 const NAMED_ONLY: readonly NetworkIdentity[] = Object.freeze([
+  network({ key: 'bitcoin', chain: BITCOIN_MAINNET, name: 'Bitcoin', aliases: ['Bitcoin Mainnet'], environment: 'MAINNET', mark: BITCOIN_MARK,
+    catalog: false, copilot: null, family: 'bitcoin', mention: null, chatName: null }),
   network({ key: 'optimism', chain: 'eip155:10', name: 'Optimism', aliases: ['OP Mainnet'], environment: 'MAINNET', mark: '/brand/crypto/optimism.png',
     catalog: false, copilot: null, family: 'optimism', mention: null, chatName: null }),
 ]);

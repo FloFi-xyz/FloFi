@@ -83,6 +83,31 @@ test('partial, failed, declined, unresolved, and recovered records retain their 
   await expect(page.locator('.dashboard-recovery-tags')).not.toContainText('Recovered');
 });
 
+test('a refunded Bitcoin purchase has two transaction references and a readable mobile network row', async ({ page, networkGuard }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.evaluate(() => window.flofiRunDetailAcceptance.show('bitcoin-refunded'));
+  const receipt = page.locator('.execution-receipt');
+  await expect(receipt.getByRole('heading', { level: 1 })).toHaveText('Buy Bitcoin — Refunded');
+  await expect(receipt).toContainText('0.744628 USDC');
+  await expect(receipt).toContainText('0.001879 USDC');
+  await expect(receipt).toContainText('Waived');
+  await expect(receipt).not.toContainText('You received');
+  await expect(receipt.getByRole('button', { name: /authorize|retry/i })).toHaveCount(0);
+  const network = receipt.locator('.execution-receipt-network').filter({ hasText: 'Bitcoin' });
+  const mark = network.locator('img[src="/brand/crypto/bitcoin.svg"]');
+  await expect(mark).toBeVisible();
+  await expect.poll(() => mark.evaluate(el => {
+    const { width, height } = el.getBoundingClientRect();
+    return width > 0 && Math.abs(width - height) < 1;
+  })).toBe(true);
+  await expect(network).toHaveCSS('white-space', 'nowrap');
+  const links = receipt.locator('.execution-receipt-actions');
+  await expect(links.getByRole('link', { name: /^View source deposit/ })).toHaveAttribute('href', new RegExp(`${detailHash}$`));
+  await expect(links.getByRole('link', { name: /^View refund transaction/ })).toHaveAttribute('href', new RegExp(`${detailDestinationHash}$`));
+  await expect(links.getByRole('link', { name: /^View Bitcoin delivery/ })).toHaveCount(0);
+  networkGuard.assertClean();
+});
+
 test('bridge settlement and CoW order IDs keep correct labels, amounts, networks and limitations', async ({ page }) => {
   await page.evaluate(() => window.flofiRunDetailAcceptance.show('bridge-pending'));
   await expect(page.locator('.execution-receipt')).toContainText('In progress');

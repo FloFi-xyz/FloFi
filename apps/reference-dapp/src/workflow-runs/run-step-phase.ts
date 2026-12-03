@@ -7,7 +7,7 @@
  *
  * Presentation only, client-safe (no server import): a phase is never authority, and nothing here signs, submits or retries.
  */
-import { workflowProgress, type ExecutionPhase } from '../domain/execution-phase';
+import { bridgeObservationPhase, workflowProgress, type ExecutionPhase } from '../domain/execution-phase';
 
 /** The network a delivery lands on, by CAIP-2 chain (FloFi's EVM mainnets; anything else is shown as its chain id). */
 const NETWORK_LABEL: Readonly<Record<string, string>> = Object.freeze({ 'eip155:1': 'Ethereum', 'eip155:8453': 'Base', 'eip155:42161': 'Arbitrum One',
@@ -28,8 +28,11 @@ export function presentedDeliveryState<S extends string>(group: { readonly state
 /** The closed codes of a bridge delivery that disagrees with what was signed (bridge-delivery.ts, across-route.ts). */
 const DIVERGED_DELIVERY = /^(BRIDGE_DEPOSIT_EVENT_MISMATCH|ROUTER_SOURCE_REORGANIZED|ROUTER_DESTINATION_REORGANIZED|ROUTER_FILL_[A-Z_]+)$/;
 /** The phase of one step, with the network its label names (`{0}`), or null when the step's own state words apply. */
-export function runStepPhase(run: RunLike, step: { readonly index: number; readonly state: string }): { readonly phase: ExecutionPhase; readonly network: string | null } | null {
+export function runStepPhase(run: RunLike, step: { readonly index: number; readonly state: string; readonly code?: string | null }): { readonly phase: ExecutionPhase; readonly network: string | null } | null {
   if (step.state === 'RECONCILED') return { phase: 'RECONCILED', network: null };
+  if (step.state === 'FAILED' && step.code === 'BRIDGE_REFUNDED') return { phase: 'REFUNDED', network: null };
+  const observation = step.state === 'UNCERTAIN' ? bridgeObservationPhase(step.code) : null;
+  if (observation) return { phase: observation, network: null };
   if (run.mode !== 'USER_FUNDED') return null;
   const group = run.groups.find(g => g.steps[0] <= step.index && step.index <= g.steps[1]);
   const delivery = group?.delivery;

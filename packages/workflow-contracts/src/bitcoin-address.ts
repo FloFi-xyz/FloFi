@@ -15,6 +15,17 @@ export type BitcoinAddressType = 'P2PKH' | 'P2SH' | 'P2WPKH' | 'P2WSH' | 'P2TR';
 export type BitcoinAddress = { readonly address: string; readonly type: BitcoinAddressType; readonly scriptPubKey: string; readonly relayBytes: string };
 export const BITCOIN_ADDRESS_TYPES: readonly BitcoinAddressType[] = Object.freeze(['P2PKH', 'P2SH', 'P2WPKH', 'P2WSH', 'P2TR']);
 
+/** Bitcoin Core's default dust relay policy (3 sat/vB). Serialized output plus estimated spending input.
+ * https://github.com/bitcoin/bitcoin/blob/master/src/policy/policy.cpp
+ */
+export const BITCOIN_CORE_DUST_SATOSHIS: Readonly<Record<BitcoinAddressType, number>> = Object.freeze({
+  P2PKH: (34 + 148) * 3,
+  P2SH: (32 + 148) * 3,
+  P2WPKH: (31 + 67) * 3,
+  P2WSH: (43 + 67) * 3,
+  P2TR: (43 + 67) * 3,
+});
+
 // --- SHA-256 (FIPS 180-4), for Base58Check only ------------------------------------------------------------------------
 const K = Uint32Array.from([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,

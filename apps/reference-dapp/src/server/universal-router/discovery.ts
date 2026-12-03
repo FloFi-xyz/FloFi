@@ -18,7 +18,7 @@ import { UNIVERSAL_NETWORKS, UNIVERSAL_QUOTE_SUBJECTS, UNIVERSAL_ROUTER_MAXIMUM_
 import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-registry';
 import { createLogger } from '@defi-workflow-engine/cloud-runtime';
 import { providerHttpError, providerRefusalCode, type UniversalHttp, type UniversalHttpOptions } from './http.ts';
-import { normalizeRelayQuote, relayCurrency, relayQuoteBody, relayRefusal, RELAY_API, type UniversalQuoteRequest } from './relay-provider.ts';
+import { normalizeRelayQuote, relayCurrency, relayQuoteBody, relayQuoteRefusal, RELAY_API, type UniversalQuoteRequest } from './relay-provider.ts';
 
 export type DiscoveryStatus = 'EXECUTABLE' | 'LIVE_QUOTE' | 'SUPPORTED_BY_PROVIDER' | 'TEMPORARILY_UNAVAILABLE' | 'NO_ROUTE' | 'BELOW_MINIMUM' | 'ABOVE_MAXIMUM' | 'INSUFFICIENT_LIQUIDITY' | 'INTERNAL_ERROR';
 export type DiscoveryFee = { readonly label: string; readonly amount: string; readonly symbol: string; readonly decimals: number; readonly included: boolean; readonly chainId: string };
@@ -69,7 +69,7 @@ async function discoverRelay(http: UniversalHttp, api: string, r: UniversalQuote
   try { raw = await http.post(`${api}/quote/v2`, relayQuoteBody(r, recommendSlippage), headers, o); } catch (cause) { return failed('relay', 'relay-depository', cause); }
   const refused = providerHttpError(raw);
   if (refused) {
-    const code = [401, 403, 408, 425, 429].includes(refused.status) || refused.status >= 500 ? providerRefusalCode('RELAY', refused) : relayRefusal(refused.message);
+    const code = relayQuoteRefusal(refused);
     return candidate('relay', 'relay-depository', refusalStatus(code), { reason: code });
   }
   try {
@@ -83,6 +83,8 @@ async function discoverRelay(http: UniversalHttp, api: string, r: UniversalQuote
       estimatedDurationSeconds: route.quote.estimatedDurationSeconds, quoteId: route.quote.id,
       fees: route.fees.map(f => ({ label: f.label, amount: f.amount, symbol: f.symbol, decimals: f.decimals, included: f.included, chainId: f.chainId })) });
   } catch (cause) {
+    const code = codeOf(cause);
+    if (code === 'RELAY_AMOUNT_TOO_LOW' || code.startsWith('RELAY_BITCOIN_DUST_')) return candidate('relay', 'relay-depository', 'BELOW_MINIMUM', { reason: code });
     // A real quote FloFi refused to execute (e.g. an origin swap through a router contract): shown with its reason, never executed.
     const details = isObject(raw) && isObject(raw.details) ? raw.details : {}, out = isObject(details.currencyOut) ? details.currencyOut : {};
     const inp = isObject(details.currencyIn) ? details.currencyIn : {}, it = isObject(inp.currency) ? inp.currency : {}, ot = isObject(out.currency) ? out.currency : {};
@@ -90,8 +92,8 @@ async function discoverRelay(http: UniversalHttp, api: string, r: UniversalQuote
       sameAddress(r.source, it.address, relayCurrency(r.source, r.inputToken)) && sameAddress(r.destination, ot.address, relayCurrency(r.destination, r.outputToken)) &&
       it.decimals === r.inputToken.decimals && ot.decimals === r.outputToken.decimals &&
       (details.sender === undefined || sameAddress(r.source, details.sender, r.owner)) && (details.recipient === undefined || sameAddress(r.destination, details.recipient, r.recipient));
-    const valid = matches && positiveQuote(out.amount, out.minimumAmount) && !/MISMATCH|INVALID|EXPIRED/.test(codeOf(cause));
-    return candidate('relay', 'relay-depository', valid ? 'LIVE_QUOTE' : 'NO_ROUTE', { reason: codeOf(cause), expectedOutput: valid ? units(out.amount) : null, minimumOutput: valid ? units(out.minimumAmount) : null,
+    const valid = matches && positiveQuote(out.amount, out.minimumAmount) && !/MISMATCH|INVALID|EXPIRED/.test(code);
+    return candidate('relay', 'relay-depository', valid ? 'LIVE_QUOTE' : 'NO_ROUTE', { reason: code, expectedOutput: valid ? units(out.amount) : null, minimumOutput: valid ? units(out.minimumAmount) : null,
       estimatedDurationSeconds: seconds(details.timeEstimate) });
   }
 }

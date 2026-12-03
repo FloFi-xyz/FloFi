@@ -145,7 +145,7 @@ async function acceptAndExecute(page: Page) {
 async function observeUntil(page: Page, done: () => Promise<boolean>) {
   for (let i = 0; i < 12 && !(await done()); i++) {
     await control('MOCK_mine', [{ blocks: 3 }]);
-    const observe = panel(page).getByRole('button', { name: 'Observe bridge' });
+    const observe = panel(page).getByRole('button', { name: 'Check status' });
     if (await observe.isVisible()) await observe.click();
     await expect(panel(page).getByText('Working…')).toHaveCount(0);
   }
@@ -408,8 +408,8 @@ test('financial truth: an unresolved EVM wallet stays navigable and recoverable,
   await openEditorSection(page, 'Build');
   await expect(page.locator('.build-flow-surface')).toBeVisible();
   await openEditorSection(page, 'Simulate'); await openSimulationDetails(page);
-  await expect(panel(page).getByRole('button', { name: 'Observe bridge', exact: true })).toBeEnabled();
-  await panel(page).getByRole('button', { name: 'Observe bridge', exact: true }).click();
+  await expect(panel(page).getByRole('button', { name: 'Check status', exact: true })).toBeEnabled();
+  await panel(page).getByRole('button', { name: 'Check status', exact: true }).click();
   expect(await counters()).toEqual({ solanaSends: 0, evmSends: 0 });
   await page.evaluate(() => (window as unknown as { rejectEvmRequest: () => void }).rejectEvmRequest());
   await expect(page.locator('[data-universal-wallet-pending="true"]')).toHaveCount(0);

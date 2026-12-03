@@ -249,16 +249,16 @@ describe('BTC-NATIVE-001 Credentials → Saved recipients: Bitcoin Mainnet addre
     expect(html).toContain(`<code class="ux-mono" data-recipient-address="">${P2PKH}</code>`);
     expect(html).not.toMatch(/Your account wallet|data-tone="soon"/);
   });
-  it('the form names Bitcoin (bc1…, 1… or 3…), detects a Bitcoin address in any type or Bech32 case, and says it is only for Buy Bitcoin', () => {
+  it('the form detects Bitcoin addresses and describes their use as a Buy Bitcoin destination', () => {
     expect(form('')).toContain('Paste an EVM (0x…), Solana or Bitcoin (bc1…, 1… or 3…) address.');
     for (const address of [P2WPKH, P2WPKH.toUpperCase(), P2PKH]) {
       const html = form(address);
-      expect(html, address).toContain('Detected: Bitcoin address A saved Bitcoin address is used only as the destination of Buy Bitcoin (native BTC). FloFi does not connect Bitcoin wallets.');
+      expect(html, address).toContain('Detected: Bitcoin address A saved Bitcoin address can be used as the destination of Buy Bitcoin (native BTC).');
     }
     expect(form('tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx')).toContain('This is not an EVM, Solana or Bitcoin address yet.');
     expect(form('0x52908400098527886e0f7030069857d2e4169ee7')).toContain('Detected: EVM address');
     expect(form('0x52908400098527886e0f7030069857d2e4169ee7')).not.toContain('Buy Bitcoin');
-    expect(form(P2WPKH, 'PT')).toContain('Detectado: endereço Bitcoin Um endereço Bitcoin salvo só é usado como destino de Comprar Bitcoin (BTC nativo).');
+    expect(form(P2WPKH, 'PT')).toContain('Detectado: endereço Bitcoin Um endereço Bitcoin salvo pode ser usado como destino de Comprar Bitcoin (BTC nativo).');
     expect(form('', 'PT')).toContain('Cole um endereço EVM (0x…), Solana ou Bitcoin (bc1…, 1… ou 3…).');
   });
   it('the 0040 refusal is its own inline message (EN/PT), not "recipients unavailable"; an invalid address names Bitcoin too', () => {

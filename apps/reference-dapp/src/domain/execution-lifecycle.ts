@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Observations only. This module cannot submit, retry, reconcile or recover an execution. */
-import { BITCOIN_MAINNET, UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
+import { BITCOIN_MAINNET, UNIVERSAL_NETWORKS, universalNetworkOfChain } from '@defi-workflow-engine/workflow-contracts';
 import { financialAttemptState } from './financial-run-status';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { CROSSCHAIN_ROUTER_PROFILES, ROBINHOOD_TESTNET_TRANSFER, solanaSwapRuntime } from '@defi-workflow-engine/action-registry';
 import { isPristineDraft, type Workflow } from './initial-workflow';
 import { composerActions, composerSummary } from './composer-presentation';
+import { universalBridgeDetails } from './universal-bridge-authoring';
 import { isUniswapPositionRecord, liquidityPositionActionLabel, simulationAmount, simulationProvider } from './simulation-presentation';
 import { shellChainLabel } from './product-shell';
 import type { ExecutionStepEvidence } from './execution-step-evidence';
 import { EXECUTION_PHASE_LABEL, type ExecutionPhase } from './execution-phase';
-import { awaitsNetworkFinality, DESTINATION_FINALITY_MESSAGE } from './financial-observation';
+import { awaitsNetworkFinality, DESTINATION_FINALITY_MESSAGE, REFUND_CONFIRMED_MESSAGE, REFUND_RECORDED_MESSAGE, refundObservationMessage } from './financial-observation';
 import type { ExecutionEvidence } from './execution-evidence';
 import type { useSupply } from '../state/supply-store';
 import type { useLending } from '../state/lending-store';
@@ -64,10 +65,10 @@ export type ExecutionLifecycleSource =
   | { kind: 'composition'; state: ReadonlyStore<ReturnType<typeof useComposition>> }
   | { kind: 'cow'; state: ReadonlyStore<ReturnType<typeof useCow>> }
   | { kind: 'unavailable'; state: { busy: boolean | string | null; error: string | null } };
-export type LifecycleState = 'waiting' | 'preparing' | 'wallet' | 'submitting' | 'submitted' | 'pending' | 'confirmed' | 'failed' | 'uncertain' | 'signed' | 'posted' | 'settling' | 'partial' | 'cancelled' | 'expired' | 'not-submitted';
+export type LifecycleState = 'waiting' | 'preparing' | 'wallet' | 'submitting' | 'submitted' | 'pending' | 'confirmed' | 'failed' | 'uncertain' | 'signed' | 'posted' | 'settling' | 'partial' | 'cancelled' | 'expired' | 'not-submitted' | 'refunded';
 const labels: Record<LifecycleState, string> = {
   'not-submitted': 'Not submitted', waiting: 'Waiting', preparing: 'Preparing request', wallet: 'Confirm in wallet', submitting: 'Submitting', submitted: 'Transaction submitted', pending: 'Pending confirmation',
-  confirmed: 'Confirmed', failed: 'Failed', uncertain: 'Execution status uncertain', signed: 'Order signed', posted: 'Order posted', settling: 'Settlement pending', partial: 'Partially settled', cancelled: 'Cancelled', expired: 'Transaction expired',
+  confirmed: 'Confirmed', failed: 'Failed', uncertain: 'Execution status uncertain', signed: 'Order signed', posted: 'Order posted', settling: 'Settlement pending', partial: 'Partially settled', cancelled: 'Cancelled', expired: 'Transaction expired', refunded: 'Refunded',
 };
 /** BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 (EXEC-02): a bridge whose delivery is verified on the destination and not yet definitively reconciled. */
 export const DESTINATION_OBSERVED_LABEL = 'Transfer observed on destination chain';
@@ -83,6 +84,7 @@ export function transactionLifecycle(state: string | null, hash: string | null, 
   if (['REVERTED', 'FAILED', 'REJECTED'].includes(state ?? '')) return 'failed';
   if (state === 'EXPIRED') return 'expired';
   if (state === 'CANCELLED') return 'cancelled';
+  if (state === 'REFUNDED') return 'refunded';
   if (state === 'NOT_SUBMITTED') return 'not-submitted';
   if (['SUBMISSION_RESULT_UNKNOWN', 'UNKNOWN', 'INCONCLUSIVE', 'DIVERGENT', 'NOT_FOUND', 'RECONCILIATION_REQUIRED'].includes(state ?? '') && !verified) return 'uncertain';
   if (verified || state === 'CONFIRMED' || state === 'RECONCILED') return 'confirmed';
@@ -109,7 +111,8 @@ export function executionExplorer(chain: string, hash: string, local = false): s
     if (profile.source.chain === chain) return `${profile.source.explorer.replace(/\/$/, '')}/tx/${hash}`;
     if (profile.destination.chain === chain) return `${profile.destination.explorer.replace(/\/$/, '')}/tx/${hash}`;
   }
-  return null;
+  const network = universalNetworkOfChain(chain);
+  return network?.ecosystem === 'EVM' ? `${network.explorer}tx/${hash}` : null;
 }
 /**
  * BUILD-FLOFI-BRIDGE-LIVE-FIX-003: `wallet` — whether the operation is a request the owner's wallet signs (an approval, deposit, swap, wrap or
@@ -133,7 +136,7 @@ export type LifecycleStep = { id: string; number: number; action: string; input:
   recipient?: string };
 export type ExecutionLifecycle = { started: boolean; restored: boolean; local: boolean; matchesWorkflow?: boolean;
   /** BUILD-P0-MAINNET-EXECUTION-RELIABILITY (Incident F): the run belongs to another workflow identity than an explicitly created new Canvas. */
-  detached?: boolean; planUnavailable?: boolean; stepEvidence?: Record<string, ExecutionStepEvidence>; evidence?: ExecutionEvidence; steps: LifecycleStep[]; active: LifecycleStep | null; completed: number; label: string; message: string; state: 'idle' | 'active' | 'complete' | 'attention' | 'uncertain'; runKey: string | null; fingerprint: string; busy: boolean };
+  detached?: boolean; planUnavailable?: boolean; stepEvidence?: Record<string, ExecutionStepEvidence>; evidence?: ExecutionEvidence; steps: LifecycleStep[]; active: LifecycleStep | null; completed: number; label: string; message: string; state: 'idle' | 'active' | 'complete' | 'attention' | 'uncertain' | 'refunded'; runKey: string | null; fingerprint: string; busy: boolean };
 
 /**
  * BUILD-FLOFI-MAINNET-EXEC-002 review round 3: a router or universal attempt that was CANCELLED (a proven pre-broadcast refusal: the wallet
@@ -237,8 +240,10 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
         notSubmittedReason(operations.at(-1)!, a);
       }
       const settling = ['SOURCE_CONFIRMED', 'IN_FLIGHT', 'DESTINATION_OBSERVED'].includes(r.phase);
-      const destinationState = r.verdict === 'RECONCILED' ? 'CONFIRMED' : ['RECOVERY_REQUIRED', 'RECONCILIATION_REQUIRED'].includes(r.phase) || r.verdict === 'DIVERGENT' ? 'INCONCLUSIVE' : r.verdict === 'FAILED' ? 'FAILED' : r.verdict === 'REFUNDED' ? 'CANCELLED' : settling ? 'PENDING' : null;
-      add('destination', nodeId, 'Destination settlement', r.review.intent.destinationChain, destinationState, r.destination?.transactionHash ?? null, r.verdict === 'RECONCILED');
+      const destinationState = r.verdict === 'RECONCILED' ? 'CONFIRMED' : r.verdict === 'REFUNDED' ? 'REFUNDED'
+        : ['RECOVERY_REQUIRED', 'RECONCILIATION_REQUIRED'].includes(r.phase) || r.verdict === 'DIVERGENT' ? 'INCONCLUSIVE' : r.verdict === 'FAILED' ? 'FAILED' : settling ? 'PENDING' : null;
+      add('destination', nodeId, r.refund ? 'Refund' : 'Destination settlement', r.refund ? r.review.intent.sourceChain : r.review.intent.destinationChain,
+        destinationState, r.destination?.transactionHash ?? r.refund?.transactionHash ?? null, r.verdict === 'RECONCILED');
       // P0 hotfix: the deposit confirmed at the source and the fill not reconciled yet reads "Waiting for delivery on <destination>".
       // BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 (EXEC-02): once the fill is verified on the destination (the record holds it) and only finality
       // and the definitive reconciliation remain, it reads "Transfer observed on <destination>" — still pending, never completed.
@@ -261,17 +266,34 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
         add(step, nodeId, step === 'APPROVAL' ? `Approve ${r.review.route.inputToken.symbol}` : step === 'UNWRAP' ? `Unwrap ${r.review.route.inputToken.symbol} to ETH` : 'Bridge deposit', chain, financialAttemptState(a),
           a?.ecosystem === 'EVM' ? a.replacementHash ?? a.transactionHash : a?.transactionHash ?? null, Boolean(a?.reconciled), step === 'APPROVAL', gas);
         notSubmittedReason(operations.at(-1)!, a);
+        if (step === 'DEPOSIT' && r.source?.final === false) operations.at(-1)!.label = 'Source transaction confirmed · awaiting source finality';
       }
+      const processing = r.verdict === 'PENDING' && r.error === 'UNIVERSAL_PROVIDER_PROCESSING';
       const settling = ['SOURCE_CONFIRMED', 'IN_FLIGHT', 'DESTINATION_OBSERVED'].includes(r.phase);
-      const destinationState = r.verdict === 'RECONCILED' ? 'CONFIRMED' : ['RECOVERY_REQUIRED', 'RECONCILIATION_REQUIRED'].includes(r.phase) || r.verdict === 'DIVERGENT' ? 'INCONCLUSIVE'
-        : r.verdict === 'FAILED' ? 'FAILED' : r.verdict === 'REFUNDED' ? 'CANCELLED' : settling ? 'PENDING' : null;
+      const refundStatus = r.verdict === 'PENDING' ? refundObservationMessage(r.error) : null;
+      const awaitingRefund = refundStatus && r.error !== 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_NO_AUTOMATIC_REFUND';
+      const observedBitcoin = r.verdict === 'PENDING' && r.error === 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS' ? r.bitcoinDelivery : undefined;
+      const destinationState = r.verdict === 'RECONCILED' ? 'CONFIRMED' : r.verdict === 'REFUNDED' ? 'REFUNDED' : awaitingRefund || observedBitcoin || processing ? 'PENDING'
+        : ['RECOVERY_REQUIRED', 'RECONCILIATION_REQUIRED'].includes(r.phase) || r.verdict === 'DIVERGENT' ? 'INCONCLUSIVE'
+        : r.verdict === 'FAILED' ? 'FAILED' : settling ? 'PENDING' : null;
       add('destination', nodeId, r.refund ? 'Refund' : 'Destination delivery', r.refund?.chainId ?? r.review.route.destinationChain, destinationState,
-        r.destination?.transactionHash ?? r.refund?.transactionHash ?? null, r.verdict === 'RECONCILED');
+        r.refund?.transactionHash ?? r.destination?.transactionHash ?? observedBitcoin?.transactionHash ?? null, r.verdict === 'RECONCILED');
       const op = operations.at(-1)!;
-      // Settled or divergent outcomes first; then, while pending, the most specific unverified claim; a recovery without one needs attention.
-      if (r.verdict === 'REFUNDED') op.label = 'Refunded';
-      else if (r.verdict === 'DIVERGENT') op.label = 'Manual attention required';
-      else if (r.verdict === 'PENDING' && r.lastHint?.status === 'REFUNDED') op.label = 'Refund pending verification';
+      if (r.verdict === 'DIVERGENT') op.label = 'Manual attention required';
+      else if (r.verdict === 'PENDING' && r.lastHint?.status === 'REFUNDED') {
+        const hash = r.lastHint.refundTxHashes[0];
+        op.label = hash ? 'Refund pending verification' : 'Refund reported · awaiting transaction reference';
+        // A Bitcoin purchase can only verify a refund on its origin network. Keep the provider's candidate distinct from a verified hash.
+        const link = hash && r.review.route.destinationChain === BITCOIN_MAINNET && executionExplorer(r.review.route.sourceChain, hash, local);
+        if (link) op.providerExplorer = link;
+      }
+      else if (refundStatus) op.label = r.error === 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_NO_AUTOMATIC_REFUND' ? 'Provider rejected · automatic refund unavailable' : 'Provider rejected · refund expected';
+      else if (observedBitcoin && !r.destination) {
+        op.phase = 'DESTINATION_OBSERVED';
+        op.label = observedBitcoin.confirmations === 0 ? 'Bitcoin transaction observed' : 'Awaiting Bitcoin confirmations: {0}/{1}';
+        if (observedBitcoin.confirmations > 0) op.labelArgs = [String(observedBitcoin.confirmations), String(observedBitcoin.required)];
+        op.awaitingFinality = true;
+      }
       else if (r.verdict === 'PENDING' && r.destination) {
         // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (§9.2): the delivery is verified on the destination (never "Waiting for delivery", never a
         // wallet request to confirm): the shared DESTINATION_OBSERVED phase, still pending, worded by what remains — finality, then reconciliation.
@@ -289,7 +311,10 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
         const link = hash && executionExplorer(op.chain, hash, r.provenance === 'MOCKED');
         if (link) op.providerExplorer = link;
       }
+      else if (processing) op.label = 'Provider processing';
       else if (r.phase === 'RECOVERY_REQUIRED') op.label = 'Manual attention required';
+      else if (destinationState === 'PENDING' && r.source?.final === false) op.label = 'Awaiting source finality';
+      else if (destinationState === 'PENDING' && r.lastHint?.status === 'PENDING') op.label = 'Provider processing';
       else if (destinationState === 'PENDING') phrase(op, 'AWAITING_DESTINATION');
       break;
     }
@@ -418,7 +443,10 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
     const completed = own.length > 0 && own.every(op => op.state === 'confirmed');
     const status = completed ? 'confirmed' : live?.state ?? 'waiting';
     const intent = own.some(op => op.intent);
-    return { id: node.nodeId, number: index + 1, action: card.action.includes('.') ? 'Action' : card.action, input: card.amount === 'Amount not available' ? '—' : card.amount, pair: card.bridgePair ?? card.detail ?? null, network: card.chain,
+    // BUILD-BITCOIN-WALLET-002: a universal bridge that delivers native BTC on Bitcoin is named as the operation the owner chose (Buy Bitcoin) in
+    // receipts, run details and History. Presentation only: the node's action type and the Canvas card's own behavior are unchanged.
+    const universal = universalBridgeDetails(node), buysBitcoin = universal?.destination === 'bitcoin' && universal.outputSymbol === 'BTC';
+    return { id: node.nodeId, number: index + 1, action: buysBitcoin ? 'Buy Bitcoin' : card.action.includes('.') ? 'Action' : card.action, input: card.amount === 'Amount not available' ? '—' : card.amount, pair: card.bridgePair ?? card.detail ?? null, network: card.chain,
       provider: source.kind === 'universal' ? simulationProvider(source.state.record?.review.route.provider ?? '') ?? card.provider ?? null
         : source.kind === 'router' ? simulationProvider(source.state.record?.review.route.routingProvider ?? '') ?? card.provider ?? null : source.kind === 'cow' ? 'CoW Protocol' : card.provider === 'Provider not specified' ? null : card.provider ?? null,
       tokens: [...new Set(`${card.amount} ${card.detail ?? ''} ${card.bridgePair ?? ''}`.match(/\b(?:devUSDC|USDC|WETH|ETH|WSOL|SOL|USDT)\b/g) ?? [])],
@@ -443,9 +471,10 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
   const started = operations.some(op => op.state !== 'waiting'), completed = steps.filter(step => step.state === 'confirmed').length;
   const uncertain = Boolean(runUncertain) || operations.some(op => op.state === 'uncertain'), failed = runFailed || operations.some(op => ['failed', 'cancelled', 'expired', 'not-submitted'].includes(op.state));
   const complete = started && steps.length > 0 && completed === steps.length;
-  const lifecycleState = !started ? 'idle' : uncertain ? 'uncertain' : failed ? 'attention' : complete ? 'complete' : 'active';
+  const refunded = operations.some(op => op.state === 'refunded');
+  const lifecycleState = !started ? 'idle' : refunded ? 'refunded' : uncertain ? 'uncertain' : failed ? 'attention' : complete ? 'complete' : 'active';
   const active = steps.find(step => step.state !== 'confirmed') ?? null;
-  const label = lifecycleState === 'uncertain' ? 'Execution status uncertain' : lifecycleState === 'attention' ? 'Execution needs attention' : lifecycleState === 'complete' ? 'Execution confirmed' : lifecycleState === 'active' ? 'Execution in progress' : 'Not started';
+  const label = refunded ? 'Refunded' : lifecycleState === 'uncertain' ? 'Execution status uncertain' : lifecycleState === 'attention' ? 'Execution needs attention' : lifecycleState === 'complete' ? 'Execution confirmed' : lifecycleState === 'active' ? 'Execution in progress' : 'Not started';
   // BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 (EXEC-02): every wallet request confirmed and the delivery verified on the destination network, with
   // finality and the definitive reconciliation still pending: said as exactly that (never "completed", never "0 of N" alone, nothing to sign).
   const deliveryObserved = lifecycleState === 'active' && operations.some(op => !op.wallet && op.phase === 'DESTINATION_OBSERVED')
@@ -456,11 +485,18 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
   // BUILD-FLOFI-E2E-RELIABILITY-001: a confirmed token approval of the active step is named as such — it only allows the spend — and the step's
   // own request is said to be not sent yet, so a landed approval is never read as the completed action nor as "nothing was sent".
   const approvalLanded = Boolean(active?.operations.some(op => op.approval && /^Approve\b/.test(op.title) && op.state === 'confirmed') && active?.operations.some(op => !op.approval && op.wallet && op.state === 'waiting'));
-  const message = lifecycleState === 'uncertain' ? 'The current request cannot be confirmed or ruled out. No transaction is repeated.' : lifecycleState === 'attention' ? 'The current step could not complete. Any confirmed actions remain recorded. Nothing is retried automatically.' : lifecycleState === 'complete' ? planUnavailable ? 'The saved requests are confirmed. Original workflow details remain unavailable.' : 'All workflow actions are confirmed in the current execution record.'
+  const universal = source.kind === 'universal' ? source.state.record : null;
+  const refundMessage = refundObservationMessage(universal?.error, universal?.lastHint?.failReason);
+  const deliveryWait = universal?.source && (universal.source.final
+    ? 'FloFi is checking delivery on the destination network. Checking status requires no signature.'
+    : 'The deposit was observed. FloFi is waiting for source network finality. Checking status requires no signature.');
+  const message = refunded ? source.kind === 'universal' ? REFUND_CONFIRMED_MESSAGE : REFUND_RECORDED_MESSAGE : refundMessage ? refundMessage
+    : lifecycleState === 'uncertain' ? 'The current request cannot be confirmed or ruled out. No transaction is repeated.' : lifecycleState === 'attention' ? 'The current step could not complete. Any confirmed actions remain recorded. Nothing is retried automatically.' : lifecycleState === 'complete' ? planUnavailable ? 'The saved requests are confirmed. Original workflow details remain unavailable.' : 'All workflow actions are confirmed in the current execution record.'
     : lifecycleState === 'idle' ? superseded ? source.kind === 'uniswap-pool' ? 'An earlier wallet request was not sent and the Review was refreshed. Check the updated Review and authorize it again.'
       : 'An earlier wallet request was not sent and the route was re-quoted. Review the fresh quote and authorize it again.'
       : 'Simulated or reviewed only: no wallet request was made, so nothing was sent.'
     : deliveryObserved ? operations.some(op => op.awaitingFinality) ? DESTINATION_FINALITY_MESSAGE : DESTINATION_OBSERVED_MESSAGE
+    : deliveryWait ? deliveryWait
     : approvalLanded ? `${completed} of ${steps.length} actions completed. The token approval is confirmed on-chain; it only allows the spend. The action itself has not been sent yet and needs its own confirmation in your wallet.`
     : `${completed} of ${steps.length} actions completed. Each new wallet request requires your explicit confirmation.`;
   // The selected runtime restores into the visit's untouched draft. Terminal results must attach there too, just as pending results do.

@@ -21,7 +21,7 @@
 import { AAVE_V3_LENDING_PROFILES, ROBINHOOD_BASE_ASSETS, TOKEN_LIST_NETWORKS, trustedAssetLogo, type AssetCatalog,
   type CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import { resolveNetworkAsset } from './asset-catalogs';
-import { networkIdentity, type NetworkIdentity } from './network-registry';
+import { BITCOIN_MARK, networkIdentity, type NetworkIdentity } from './network-registry';
 
 export type MonogramMark = { readonly kind: 'monogram'; readonly text: string; readonly hue: number };
 /** `image`: a reviewed local mark. `logo`: a provider logo its rule accepted for this exact asset, with the monogram shown if it fails to load. */
@@ -110,6 +110,9 @@ function boundMark(network: NetworkIdentity, label: string, address: string | nu
 }
 export function assetIdentity(input: AssetIdentityInput): AssetIdentity {
   const network = networkIdentity(input.network ?? null), symbol = input.symbol;
+  if (symbol === 'BTC' && !input.address && (!input.network || network?.key === 'bitcoin')) {
+    return { symbol, network, mark: image(BITCOIN_MARK), fallback: monogram(symbol, `${network?.chain ?? ''}|native`) };
+  }
   if (network && input.address) {
     // Exact identity: the monogram text is the caller's label and the seed is chain + address, so it never changes when the catalog loads.
     const address = addressOn(network, input.address);

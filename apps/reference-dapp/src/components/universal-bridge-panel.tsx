@@ -11,6 +11,7 @@ import type { DestinationInventory } from '../domain/destination-wallet';
 import { useOptionalBuild009Wallet } from '../state/build009-wallet-store';
 import { ROUTER_PHASES, UNIVERSAL_NETWORKS, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, type RouteChange, type RouterPhase, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { bridgeFailureMessage } from '../domain/bridge-failure';
+import { refundObservationMessage, relayRejectionMessage } from '../domain/financial-observation';
 import { bridgeEstimateRequest } from '../domain/bridge-estimate';
 import { universalDiscover } from '../app/universal-router-action';
 import { slippageRangeMessage } from '../domain/slippage-policy';
@@ -70,6 +71,7 @@ const REASONS: Readonly<Record<string, string>> = {
   MAYAN_NO_ROUTE: 'Mayan has no route for this pair right now.',
 };
 const MESSAGES: Readonly<Record<string, string>> = {
+  UNIVERSAL_PROVIDER_PROCESSING: 'Provider processing',
   UNIVERSAL_ROUTER_NOT_ENABLED: 'The universal Cross-chain Router is not enabled on this server.', UNIVERSAL_STORAGE_NOT_CONFIGURED: 'Execution storage is not configured on this server.',
   UNIVERSAL_EXECUTION_NOT_ENABLED: 'Owner execution is not enabled on this server. Route discovery, quotes, simulation and Review remain read-only.',
   UNIVERSAL_WALLET_REQUIRED: 'Connect your wallet first.', UNIVERSAL_SOLANA_WALLET_REQUIRED: 'Connect your Solana wallet first.',
@@ -104,7 +106,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   UNIVERSAL_DESTINATION_PENDING: 'The deposit is confirmed. Waiting for the delivery on the destination network.',
   // BTC-NATIVE-001
   UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS: 'BTC was sent to the Bitcoin address. Waiting for Bitcoin network confirmations before completion.',
-  UNIVERSAL_BITCOIN_RECIPIENT_REQUIRED: 'Enter the Bitcoin address that receives the BTC. FloFi does not connect Bitcoin wallets.',
+  UNIVERSAL_BITCOIN_RECIPIENT_REQUIRED: 'Enter the Bitcoin address that receives the BTC.',
   UNIVERSAL_RPC_BITCOIN_UNAVAILABLE: 'Bitcoin network data is temporarily unavailable. FloFi keeps observing; nothing is resent.',
   UNIVERSAL_RPC_BITCOIN_INVALID: 'Bitcoin network data could not be verified. FloFi keeps observing; nothing is resent.',
   UNIVERSAL_DELIVERY_DELAYED: 'The delivery is taking longer than expected. FloFi keeps observing and will verify a late delivery or a refund.',
@@ -207,7 +209,7 @@ export function UniversalBridgeForm({ nodeId, onDone, options = false }: { nodeI
   const destinationCheck = input.recipient.trim() ? checkDestinationAddress(input.destination, input.recipient) : null, destinationMessageId = useId();
   const destinationMessage = destinationCheck && !destinationCheck.ok ? tr(destinationCheck.code === 'DESTINATION_WRONG_ECOSYSTEM' ? 'This is not a {0} address.'
       : bitcoinDestination ? 'Enter a valid Bitcoin Mainnet address (bc1…, 1… or 3…). Testnet addresses are not accepted.' : 'Enter a valid {0} address.', UNIVERSAL_NETWORKS[input.destination].name)
-    : !input.recipient && bitcoinDestination ? tr('Required: the Bitcoin address that receives the BTC (bc1…, 1… or 3…). FloFi does not connect Bitcoin wallets.')
+    : !input.recipient && bitcoinDestination ? tr('Required: the Bitcoin address that receives the BTC (bc1…, 1… or 3…).')
     : !input.recipient && cross && destinationResolution.kind === 'CHOOSE' && !destinationResolution.unconfirmed ? tr('Choose which of your {1} wallets receives on {0}, or enter its public address.', UNIVERSAL_NETWORKS[input.destination].name, destinationEcosystem === 'solana' ? 'Solana' : 'EVM')
     : !input.recipient && cross && destinationResolution.kind === 'NONE' ? tr('Required: a wallet that can receive on {0} ({1} address). Connect one or enter its public address.', UNIVERSAL_NETWORKS[input.destination].name, destinationEcosystem === 'solana' ? 'Solana' : 'EVM')
     : !input.recipient && cross && (destinationResolution.kind === 'UNAVAILABLE' || destinationResolution.kind === 'CHOOSE' && destinationResolution.unconfirmed)
@@ -396,7 +398,7 @@ export function UniversalBridgePanel({ view }: { view: 'simulate' | 'execute' })
   const canExecute = Boolean(authorized && !router.retired && !pending && fresh > 0 && router.executionEnabled);
   const canRefresh = Boolean(record && record.verdict === 'PENDING' && !pending && ['PREPARED', 'AUTHORIZED'].includes(record.phase) &&
     !record.attempts.some(a => a.step === 'DEPOSIT' && !['CANCELLED', 'NOT_FOUND'].includes(a.state)) && (record.requote || fresh === 0));
-  const message = (code: string | null | undefined) => code ? destinationWalletMessage(code) ?? walletNonceMessage(code) ?? MESSAGES[code]
+  const message = (code: string | null | undefined) => code ? destinationWalletMessage(code) ?? walletNonceMessage(code) ?? refundObservationMessage(code) ?? MESSAGES[code]
     ?? slippageRangeMessage(code, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS) ?? bridgeFailureMessage(code) : null;
   const info = router.error ?? record?.error;
   const inp = route ? (u: string | null | undefined) => amountOf(u, route.inputToken.decimals, route.inputToken.symbol) : () => '--';
@@ -437,18 +439,20 @@ export function UniversalBridgePanel({ view }: { view: 'simulate' | 'execute' })
       <dt>{tr('You send')}</dt><dd>{inp(route.inputAmount)} {tr('on')} {net(route.sourceChain)}</dd>
       <dt>{tr(record?.evidence ? 'Actual received' : bitcoinRoute ? 'Estimated BTC' : 'Expected to receive')}</dt><dd>{outp(record?.evidence?.received ?? route.expectedOutput)} {tr('on')} {net(route.destinationChain)}</dd>
       <dt>{tr(bitcoinRoute ? 'Minimum received' : 'Guaranteed minimum')}</dt><dd>{outp(route.minimumOutput, 'down')} {tr('— fixed in the provider order; a smaller delivery is a mismatch')}</dd>
-      <dt>{tr('Provider fees')}</dt><dd>{route.fees.length ? route.fees.map((f, i) => <span key={i}>{f.label}: {amountOf(f.amount, f.decimals, f.symbol, 'up')}{tr(f.included ? ' (included in the quote)' : ' (paid separately)')}. </span>) : tr('none listed')}</dd>
+      <dt>{tr('Provider fees')}</dt><dd>{route.fees.some(f => f.kind !== 'SOURCE_NETWORK_FEE') ? route.fees.filter(f => f.kind !== 'SOURCE_NETWORK_FEE')
+        .map((f, i) => <span key={i}>{tr(f.label)}{' · '}{amountOf(f.amount, f.decimals, f.symbol, 'up')}{tr(f.included ? ' (included in the quote)' : ' (paid separately)')}. </span>) : tr('none listed')}</dd>
       {/* BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001: the rate THIS Review disclosed (a run reviewed under the earlier policy keeps 0.1%). */}
       <dt>{tr('FloFi fee')}</dt><dd>{tr(reviewedFeeRate(r.feePolicy) === 10 ? '0.1% of the completed workflow input — obligation recorded at reconciliation; not charged at this time.'
         : '0.80% of the completed workflow input — obligation recorded at reconciliation; not charged at this time.')}</dd>
-      <dt>{tr('Network fees')}</dt><dd>{tr('at most')} {nativeFee} {tr('on')} {net(route.sourceChain)}</dd>
+      <dt>{tr('Network fees')}</dt><dd>{tr('at most')} {nativeFee} {tr('on')} {net(route.sourceChain)}{tr(' (paid separately)')}</dd>
       <dt>{tr('Estimated duration')}</dt><dd>{tr('about')} {route.quote.estimatedDurationSeconds}s {tr('after the deposit confirms (provider estimate)')}
         {bitcoinRoute && <>{tr('; completion then waits for 6 Bitcoin network confirmations (usually about an hour).')}</>}</dd>
       <dt>{tr('Signatures')}</dt><dd>{r.authorizations.sourceSignatures} {tr(r.authorizations.sourceSignatures === 1 ? 'wallet signature on the source network' : 'wallet signatures on the source network (an exact approval, then the deposit)')}{tr('; nothing to sign on the destination network.')}</dd>
       {src.ecosystem === 'EVM' && src.approvals.map((a, i) => <dd key={i}>{tr(a.required ? 'Approval: exactly the amount, never unlimited, to the Relay Depository' : 'Existing allowance is sufficient; no approval')}</dd>)}
       <dt>{tr('Recipient')}</dt><dd><code>{r.recipient}</code> {tr('on')} {net(route.destinationChain)}{tr(recipientOrigin(r.recipientKind, r.recipient, recipientInventory))}{tr(r.recipientHasCode ? ' · this address is a contract' : '')}</dd>
       {route.destinationChain === UNIVERSAL_NETWORKS.bitcoin.chain && <><dt>{tr('Bitcoin delivery')}</dt>
-        <dd>{tr('Native BTC on the Bitcoin network (never a token such as WBTC or cbBTC). Complete only after 6 Bitcoin confirmations of the payment to this address. A Bitcoin payment cannot be reversed: check the address.')}</dd></>}
+        <dd>{tr('Native BTC on the Bitcoin network (never a token such as WBTC or cbBTC). Complete only after 6 Bitcoin confirmations of the payment to this address. A Bitcoin payment cannot be reversed: check the address.')}
+          {' '}{tr('Relay checks whether it can fill the order after deposit and does not publish a separate fill minimum.')}</dd></>}
       <dt>{tr('Refunds')}</dt><dd>{tr('If the order is not filled, the provider refunds to')} <code>{short(route.refundAddress)}</code> {tr('on')} {net(route.sourceChain)}.</dd>
       <dt>{tr('Simulation')}</dt><dd>{src.ecosystem === 'EVM' ? `eth_simulateV1 · block ${src.simulation.block}` : `simulateTransaction · slot ${src.simulation.slot}`} · {tr('debit')} {inp(src.simulation.ownerDebit)}{tr('. Not simulated: the destination delivery and refunds.')}</dd>
       <dt>{tr('Review valid')}</dt><dd>{fresh > 0 ? `${fresh}s` : tr('no longer — get a fresh route')}</dd>
@@ -465,18 +469,21 @@ export function UniversalBridgePanel({ view }: { view: 'simulate' | 'execute' })
       {authorized && !router.executionEnabled && <p role="status">{tr(MESSAGES.UNIVERSAL_EXECUTION_NOT_ENABLED!)}</p>}
       {canExecute && <button type="button" className="primary" disabled={router.busy} onClick={() => void router.execute()}>{tr('Execute with your wallet')}</button>}
       {canRefresh && <button type="button" disabled={router.busy} onClick={() => void router.refresh()}>{tr('Get a fresh route and review')}</button>}
-      {(pending || settling) && <button type="button" disabled={router.busy} onClick={() => void router.observe()}>{tr('Observe bridge')}</button>}
+      {(pending || settling) && <><button type="button" disabled={router.busy} onClick={() => void router.observe()}>{tr('Check status')}</button>
+        <p>{tr('Checking status reads the recorded operation. No transaction is sent.')}</p></>}
       {record.attempts.length > 0 && <ol aria-label={tr('Source transactions')}>{record.attempts.map(a => <li key={a.attemptId}>{tr(a.step === 'APPROVAL' ? 'Approval' : a.step === 'UNWRAP' ? 'Unwrap' : 'Bridge deposit')}:
         {' '}{tr(a.state.toLowerCase().replaceAll('_', ' '))}{a.transactionHash && <> · <a href={explorer(record.review.route.sourceChain, a.transactionHash)} target="_blank" rel="noreferrer">{tr('view transaction')}</a></>}
         {a.note ? ` · ${tr(message(a.note) ?? a.note)}` : ''}</li>)}</ol>}
       {record.source && <p>{tr('Deposit confirmed on')} {net(record.source.chainId)}{tr(record.source.final ? ' (final)' : '')}: {inp(record.source.ownerDebit)}.</p>}
-      {record.verdict === 'PENDING' && !record.destination && record.lastHint?.status === 'FILLED' && !record.bitcoinDelivery &&
+      {record.verdict === 'PENDING' && !record.destination && record.lastHint?.status === 'FILLED' && record.error !== 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS' &&
         <p role="status">{tr('Provider reports delivery · awaiting independent verification')}</p>}
       {/* BTC-NATIVE-001: a verified, order-bound Bitcoin payment that is not final yet (never success before six confirmations). */}
-      {record.verdict === 'PENDING' && !record.destination && record.bitcoinDelivery && <p role="status">{tr('BTC sent to the Bitcoin address: {0} of {1} network confirmations.',
+      {record.verdict === 'PENDING' && !record.destination && record.error === 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS' && record.bitcoinDelivery && <p role="status">{tr('BTC sent to the Bitcoin address: {0} of {1} network confirmations.',
         String(record.bitcoinDelivery.confirmations), String(record.bitcoinDelivery.required))} {outp(record.bitcoinDelivery.amount)} ·
         {' '}<a href={explorer(record.review.route.destinationChain, record.bitcoinDelivery.transactionHash)} target="_blank" rel="noreferrer">{tr('view transaction')}</a></p>}
-      {record.verdict === 'PENDING' && record.lastHint?.status === 'REFUNDED' && <p role="status">{tr('Refund pending verification')}</p>}
+      {record.verdict === 'PENDING' && record.lastHint?.status === 'REFUNDED' && <p role="status">
+        {record.lastHint.refundTxHashes.length ? tr('Refund pending verification') : tr('Refund reported · awaiting transaction reference')}</p>}
+      {relayRejectionMessage(record.lastHint?.failReason) && <p>{tr(relayRejectionMessage(record.lastHint?.failReason)!)}</p>}
       {record.destination && <p>{tr('Delivery observed on')} {net(record.destination.chainId)}{tr(record.destination.final ? ' (final)' : '')}: {outp(record.destination.amount)} {tr('to')} <code>{record.destination.recipient}</code> ·
         {' '}<a href={explorer(record.destination.chainId, record.destination.transactionHash)} target="_blank" rel="noreferrer">{tr('view transaction')}</a></p>}
       {record.evidence && <section aria-label={tr('Bridge result')} className="swap-result"><h3>{tr('Bridge reconciled')}</h3>

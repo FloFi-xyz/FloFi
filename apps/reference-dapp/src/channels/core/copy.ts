@@ -46,6 +46,7 @@ export type ReadyFacts = { readonly lines: readonly string[]; readonly networks:
   readonly native?: boolean };
 export type RunLine = { readonly status: string; readonly reconciled: boolean; readonly terminal: boolean; readonly errorCode: string | null;
   readonly evidenceEnvironment: string | null; readonly evidenceOutcome: string | null; readonly evidenceBundleHash: string | null; readonly receiptUrl?: string | null;
+  readonly refundVerified?: true;
   /** BUILD-FLOFI-E2E-RELIABILITY-001: what of this run is confirmed onchain while it is not reconciled (the label of what landed). */
   readonly landed?: string | null;
   /**
@@ -54,6 +55,45 @@ export type RunLine = { readonly status: string; readonly reconciled: boolean; r
    */
   readonly repayOutcome?: 'FULLY_REPAID' | 'RESIDUAL_DEBT' | 'PARTIAL' | 'NOT_CONFIRMED' | null; readonly residualDebt?: string | null;
   readonly repaid?: { readonly symbol: string; readonly decimals: number } | null };
+
+const RUN_OBSERVATION = {
+  UNIVERSAL_PROVIDER_PROCESSING: {
+    EN: 'The provider is processing the recorded operation. FloFi keeps checking its status.',
+    PT: 'O provedor está processando a operação registrada. A FloFi continua verificando o status.',
+  },
+  UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS: {
+    EN: 'FloFi observed the Bitcoin delivery and is waiting for network confirmations.',
+    PT: 'A FloFi observou a entrega de Bitcoin e está aguardando confirmações da rede.',
+  },
+  UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED: {
+    EN: 'The provider rejected the operation. A refund is expected, and FloFi is checking its status.',
+    PT: 'O provedor recusou a operação. O reembolso é esperado, e a FloFi está verificando o status.',
+  },
+  UNIVERSAL_REFUND_NOT_OBSERVED: {
+    EN: 'The provider reported a refund. FloFi is verifying it on chain.',
+    PT: 'O provedor informou um reembolso. A FloFi está verificando na rede.',
+  },
+  UNIVERSAL_PROVIDER_REPORTED_FAILURE_NO_AUTOMATIC_REFUND: {
+    EN: 'The provider rejected the operation and reported that an automatic refund is unavailable. FloFi keeps checking the existing operation.',
+    PT: 'O provedor recusou a operação e informou que o reembolso automático está indisponível. A FloFi continua verificando a operação registrada.',
+  },
+} as const;
+export type RunObservationCode = keyof typeof RUN_OBSERVATION;
+export function runObservationCode(run: Pick<RunLine, 'errorCode' | 'terminal'>): RunObservationCode | null {
+  const code = run.errorCode;
+  return !run.terminal && code && Object.hasOwn(RUN_OBSERVATION, code) ? code as RunObservationCode : null;
+}
+function observationLine(run: RunLine, language: ChannelLanguage): string | null {
+  if (run.status === 'REFUNDED') {
+    if (!run.terminal) return RUN_OBSERVATION.UNIVERSAL_REFUND_NOT_OBSERVED[language];
+    if (!run.refundVerified) return language === 'EN' ? 'The provider reported a refund that FloFi has not verified on chain. Check the operation in FloFi.'
+      : 'O provedor informou um reembolso que a FloFi não verificou na rede. Confira a operação na FloFi.';
+    const text = language === 'EN' ? 'Refund confirmed. FloFi verified the return on chain.' : 'Reembolso confirmado. A FloFi verificou a devolução na rede.';
+    return run.receiptUrl ? `${text}\n${language === 'EN' ? 'Receipt' : 'Recibo'}: ${run.receiptUrl}` : text;
+  }
+  const code = runObservationCode(run);
+  return code ? RUN_OBSERVATION[code][language] : null;
+}
 /** Raw units as an exact decimal (never rounded: a debt still owed is never understated). */
 function exactUnits(raw: string, decimals: number): string {
   if (!/^(0|[1-9][0-9]*)$/.test(raw) || decimals === 0) return raw;
@@ -160,13 +200,13 @@ const EN = {
   noRuns: 'No simulation or execution record is available from this proposal yet.',
   runsOlder: 'No run of this proposal is among the wallet\'s most recent runs; older runs were not checked here. Open FloFi to see all your runs.',
   runsUnknown: 'Some run records of this proposal could not be read right now, so their status is unknown — this is not evidence that nothing was sent. Send STATUS again in a moment.',
-  run: (r: RunLine) => r.reconciled ? `Execution reconciled ✅ · evidence: ${r.evidenceEnvironment ?? 'unknown'} · outcome: ${r.evidenceOutcome ?? 'unknown'}${r.evidenceBundleHash ? ` · bundle ${shorten(r.evidenceBundleHash)}` : ''}${repayLine(r, 'EN')}${r.receiptUrl ? `\nReceipt: ${r.receiptUrl}` : ''}`
+  run: (r: RunLine) => observationLine(r, 'EN') ?? (r.reconciled ? `Execution reconciled ✅ · evidence: ${r.evidenceEnvironment ?? 'unknown'} · outcome: ${r.evidenceOutcome ?? 'unknown'}${r.evidenceBundleHash ? ` · bundle ${shorten(r.evidenceBundleHash)}` : ''}${repayLine(r, 'EN')}${r.receiptUrl ? `\nReceipt: ${r.receiptUrl}` : ''}`
     // A terminal run keeps its terminal sentence (never "continue"); the landed label only says what is confirmed onchain.
     : r.terminal ? `${r.landed ? `${r.landed}. ` : ''}Workflow ended without verified execution (${r.errorCode ?? r.status}). See FloFi for details.`
     // §9.2: the finality wait is said as such, before what landed at the source (the delivery is already found on the destination).
     : r.status === 'DESTINATION_OBSERVED' ? RUN_EN.DESTINATION_OBSERVED!
     : r.landed ? `${r.landed}. ${LANDED_EN[runLandedKind(r)!]}`
-      : RUN_EN[r.status] ?? `Workflow status: ${r.status}. No verified execution receipt is available yet.`,
+      : RUN_EN[r.status] ?? `Workflow status: ${r.status}. No verified execution receipt is available yet.`),
   loaded: 'Your proposal is loaded in FloFi for the connected wallet. Loading it does not authorize or submit a transaction. Check FloFi for the current workflow status.',
   secret: 'Never send a private key or seed phrase — FloFi never needs one. I did not store this message or send it to any AI, but it already reached the messaging provider: if it was real, treat it as compromised and move your funds to a new wallet.',
   unsupported: 'I can only read text messages. Please write what you want to do.',
@@ -210,7 +250,8 @@ const EN = {
       + `interaction${a.groups.interactions === 1 ? '' : 's'} in FloFi. ${a.confirm !== null ? 'Either way your' : 'Your'} own wallet pays every network fee; FloFi never pays gas.`]
       : ['One authorization is not one transaction: each step pays its own network fees.']],
   workflowRun: (r: RunFacts) => [`Workflow: ${RUN_STATE_EN[r.state] ?? r.state}`, ...r.steps.map(step => `${step.index + 1}. ${ACTION_EN[step.action] ?? step.action} — `
-    + `${STEP_STATE_EN[step.state] ?? step.state}${step.transaction ? ` · tx ${shorten(step.transaction)}` : ''}`)].join('\n'),
+    + `${step.observation ? RUN_OBSERVATION[step.observation].EN : STEP_STATE_EN[step.state] ?? step.state}`
+    + `${step.transaction ? ` · tx ${shorten(step.transaction)}` : ''}${step.receiptUrl ? `\nReceipt: ${step.receiptUrl}` : ''}`)].join('\n'),
   stepReady: (n: number, url: string) => `Step ${n} is ready for your signature in FloFi: ${url}\nYour wallet proves it is you there; nothing is authorized until you sign.`,
   batchAnswered: (from: number, to: number, url: string) => `Your wallet answered the batch request for ${from === to ? `step ${from}` : `steps ${from}–${to}`}; FloFi has `
     + `not recorded its transactions yet. If FloFi is not open, open it so your wallet can report them and FloFi can reconcile them: ${url}\n`
@@ -234,23 +275,24 @@ const EN = {
 };
 /** `groups`: the user-funded execution groups the owner is offered in FloFi (null: not offered); `atLeast` while the count is a lower bound. */
 export type AuthorizationFacts = { readonly confirm: number | null; readonly groups: { readonly interactions: number; readonly atLeast: boolean } | null };
-export type RunFacts = { readonly state: string; readonly steps: readonly { readonly index: number; readonly action: string; readonly state: string; readonly transaction: string | null }[] };
+export type RunFacts = { readonly state: string; readonly steps: readonly { readonly index: number; readonly action: string; readonly state: string; readonly transaction: string | null;
+  readonly receiptUrl?: string; readonly observation?: RunObservationCode }[] };
 /** A bare HALTED (how it stopped is not known here) is worded neutrally: never "partially completed", never "nothing was sent". */
 const RUN_STATE_EN: Readonly<Record<string, string>> = { PENDING: 'waiting for you to choose how to authorize it', RUNNING: 'running', COMPLETED: 'completed ✅',
   HALTED: 'stopped', HALTED_PARTIAL: 'partially completed', HALTED_NOTHING_SENT: 'stopped before anything was sent', HALTED_STOPPED: 'stopped', FAILED: 'failed',
-  ATTENTION: 'needs attention', CANCELLED: 'ended', EXPIRED: 'expired' };
+  REFUNDED: 'refunded', ATTENTION: 'needs attention', CANCELLED: 'ended', EXPIRED: 'expired' };
 const STEP_STATE_EN: Readonly<Record<string, string>> = { PENDING: 'waiting', READY: 'ready for your signature', AWAITING_OWNER: 'in your wallet', DELEGATED: 'authorized',
   GROUP_WAITING: 'waiting for your wallet', GROUP_SIGNED: 'signed in your wallet', GROUP_NOT_SIGNED: 'not signed', OUTCOME_UNKNOWN: 'outcome unknown — it may have executed; check your wallet\'s activity',
-  RECONCILED: 'reconciled ✅', FAILED: 'failed', UNCERTAIN: 'outcome pending', SKIPPED: 'not run', BLOCKED: 'stopped before submission' };
+  RECONCILED: 'reconciled ✅', REFUNDED: 'refund confirmed', FAILED: 'failed', UNCERTAIN: 'outcome pending', SKIPPED: 'not run', BLOCKED: 'stopped before submission' };
 const ACTION_EN: Readonly<Record<string, string>> = { swap: 'Swap', bridge: 'Bridge', supply: 'Supply', borrow: 'Borrow', repay: 'Repay', withdraw: 'Withdraw',
   add_liquidity: 'Add liquidity', transfer: 'Transfer', lending_composition: 'Lending composition', batch_payment: 'Batch Payment' };
 const RUN_STATE_PT: Readonly<Record<string, string>> = { PENDING: 'esperando você escolher como autorizar', RUNNING: 'em execução', COMPLETED: 'concluído ✅',
   HALTED: 'interrompido', HALTED_PARTIAL: 'parcialmente concluído', HALTED_NOTHING_SENT: 'interrompido antes de qualquer envio', HALTED_STOPPED: 'interrompido', FAILED: 'falhou',
-  ATTENTION: 'requer atenção', CANCELLED: 'encerrado', EXPIRED: 'expirado' };
+  REFUNDED: 'reembolsado', ATTENTION: 'requer atenção', CANCELLED: 'encerrado', EXPIRED: 'expirado' };
 const STEP_STATE_PT: Readonly<Record<string, string>> = { PENDING: 'em espera', READY: 'pronta para sua assinatura', AWAITING_OWNER: 'na sua carteira', DELEGATED: 'autorizada',
   GROUP_WAITING: 'aguardando a sua carteira', GROUP_SIGNED: 'assinada na sua carteira', GROUP_NOT_SIGNED: 'não assinada', OUTCOME_UNKNOWN: 'resultado desconhecido — pode ter sido executada; confira a atividade da sua carteira',
-  RECONCILED: 'reconciliada ✅', FAILED: 'falhou', UNCERTAIN: 'resultado pendente', SKIPPED: 'não executada', BLOCKED: 'parada antes do envio' };
-const ACTION_PT: Readonly<Record<string, string>> = { swap: 'Troca', bridge: 'Ponte entre redes', supply: 'Depósito', borrow: 'Empréstimo', repay: 'Reembolso', withdraw: 'Saque',
+  RECONCILED: 'reconciliada ✅', REFUNDED: 'reembolso confirmado', FAILED: 'falhou', UNCERTAIN: 'resultado pendente', SKIPPED: 'não executada', BLOCKED: 'parada antes do envio' };
+const ACTION_PT: Readonly<Record<string, string>> = { swap: 'Troca', bridge: 'Ponte entre redes', supply: 'Depósito', borrow: 'Empréstimo', repay: 'Pagamento de dívida', withdraw: 'Saque',
   add_liquidity: 'Liquidez', transfer: 'Transferência', lending_composition: 'Composição de empréstimo', batch_payment: 'Pagamento em lote' };
 const REFUSALS_EN: Readonly<Record<string, string>> = {
   MAINNET_HANDOFF_DISABLED_BY_POLICY: 'This strategy uses a mainnet (real funds). Proposals with real funds are disabled for this channel.',
@@ -304,11 +346,11 @@ const PT: Copy = {
   noRuns: 'Ainda não há registro de simulação ou execução disponível para esta proposta.',
   runsOlder: 'Nenhuma execução desta proposta está entre as execuções mais recentes da carteira; as mais antigas não foram verificadas aqui. Abra o FloFi para ver todas as suas execuções.',
   runsUnknown: 'Alguns registros de execução desta proposta não puderam ser lidos agora, então o status deles é desconhecido — isso não é prova de que nada foi enviado. Envie ESTADO de novo em instantes.',
-  run: r => r.reconciled ? `Execução reconciliada ✅ · evidência: ${r.evidenceEnvironment ?? 'desconhecida'} · resultado: ${r.evidenceOutcome ?? 'desconhecido'}${r.evidenceBundleHash ? ` · bundle ${shorten(r.evidenceBundleHash)}` : ''}${repayLine(r, 'PT')}${r.receiptUrl ? `\nRecibo: ${r.receiptUrl}` : ''}`
+  run: r => observationLine(r, 'PT') ?? (r.reconciled ? `Execução reconciliada ✅ · evidência: ${r.evidenceEnvironment ?? 'desconhecida'} · resultado: ${r.evidenceOutcome ?? 'desconhecido'}${r.evidenceBundleHash ? ` · bundle ${shorten(r.evidenceBundleHash)}` : ''}${repayLine(r, 'PT')}${r.receiptUrl ? `\nRecibo: ${r.receiptUrl}` : ''}`
     : r.terminal ? `${r.landed ? `${LANDED_LABELS_PT[r.landed] ?? r.landed}. ` : ''}Workflow terminou sem execução verificada (${r.errorCode ?? r.status}). Veja os detalhes no FloFi.`
     : r.status === 'DESTINATION_OBSERVED' ? RUN_PT.DESTINATION_OBSERVED!
     : r.landed ? `${LANDED_LABELS_PT[r.landed] ?? r.landed}. ${LANDED_PT[runLandedKind(r)!]}`
-      : RUN_PT[r.status] ?? `Estado do workflow: ${r.status}. Ainda não há recibo de execução verificado.`,
+      : RUN_PT[r.status] ?? `Estado do workflow: ${r.status}. Ainda não há recibo de execução verificado.`),
   loaded: 'Sua proposta foi carregada no FloFi para a carteira conectada. Carregá-la não autoriza nem envia uma transação. Confira o estado atual do workflow no FloFi.',
   secret: 'Nunca envie chave privada ou frase-semente — o FloFi nunca precisa disso. Não guardei esta mensagem nem a enviei para nenhuma IA, mas ela já passou pelo provedor de mensagens: se era real, considere-a comprometida e mova seus fundos para uma nova carteira.',
   unsupported: 'Só consigo ler mensagens de texto. Escreva o que você quer fazer.',
@@ -349,7 +391,8 @@ const PT: Copy = {
       + 'de rede; o FloFi nunca paga gas.']
       : ['Uma autorização não é uma transação: cada etapa paga as suas próprias taxas de rede.']],
   workflowRun: r => [`Fluxo: ${RUN_STATE_PT[r.state] ?? r.state}`, ...r.steps.map(step => `${step.index + 1}. ${ACTION_PT[step.action] ?? step.action} — `
-    + `${STEP_STATE_PT[step.state] ?? step.state}${step.transaction ? ` · tx ${shorten(step.transaction)}` : ''}`)].join('\n'),
+    + `${step.observation ? RUN_OBSERVATION[step.observation].PT : STEP_STATE_PT[step.state] ?? step.state}`
+    + `${step.transaction ? ` · tx ${shorten(step.transaction)}` : ''}${step.receiptUrl ? `\nRecibo: ${step.receiptUrl}` : ''}`)].join('\n'),
   stepReady: (n, url) => `A etapa ${n} está pronta para a sua assinatura no FloFi: ${url}\nA sua carteira prova que é você lá; nada é autorizado até você assinar.`,
   batchAnswered: (from, to, url) => `A sua carteira respondeu ao pedido do lote ${from === to ? `da etapa ${from}` : `das etapas ${from}–${to}`}; o FloFi ainda não `
     + `registrou as transações dele. Se o FloFi não estiver aberto, abra-o para que a sua carteira as informe e o FloFi possa reconciliá-las: ${url}\n`

@@ -21,7 +21,8 @@
  *   OUTCOME_UNKNOWN          it may have been sent and its outcome is not known yet: observed only, never sent again
  */
 export const EXECUTION_PHASES = ['PREPARED', 'AWAITING_AUTHORIZATION', 'SENT_TO_WALLET', 'SUBMITTED', 'CONFIRMED_AT_SOURCE', 'AWAITING_DESTINATION',
-  'DESTINATION_OBSERVED', 'RECONCILED', 'COMPLETED', 'FAILED', 'OUTCOME_UNKNOWN'] as const;
+  'DESTINATION_OBSERVED', 'PROVIDER_PROCESSING', 'BITCOIN_CONFIRMATIONS_PENDING', 'REFUND_EXPECTED', 'REFUND_VERIFICATION_PENDING',
+  'RECONCILED', 'COMPLETED', 'REFUNDED', 'FAILED', 'OUTCOME_UNKNOWN'] as const;
 export type ExecutionPhase = (typeof EXECUTION_PHASES)[number];
 
 /** English presentation keys (translated through the locale catalog; `{0}` is a network name where the phase names one). */
@@ -33,8 +34,13 @@ export const EXECUTION_PHASE_LABEL: Readonly<Record<ExecutionPhase, string>> = O
   CONFIRMED_AT_SOURCE: 'Confirmed on {0}',
   AWAITING_DESTINATION: 'Waiting for delivery on {0}',
   DESTINATION_OBSERVED: 'Transfer observed on {0}',
+  PROVIDER_PROCESSING: 'Provider processing',
+  BITCOIN_CONFIRMATIONS_PENDING: 'Awaiting Bitcoin network confirmations',
+  REFUND_EXPECTED: 'Provider rejected · refund expected',
+  REFUND_VERIFICATION_PENDING: 'Refund reported · verifying on chain',
   RECONCILED: 'Reconciled',
   COMPLETED: 'Completed',
+  REFUNDED: 'Refunded',
   FAILED: 'Failed',
   OUTCOME_UNKNOWN: 'Outcome unknown',
 });
@@ -42,14 +48,30 @@ export const EXECUTION_PHASE_LABEL: Readonly<Record<ExecutionPhase, string>> = O
 /** The tone a surface may give a phase (never green before RECONCILED/COMPLETED). */
 export const EXECUTION_PHASE_TONE: Readonly<Record<ExecutionPhase, 'neutral' | 'active' | 'done' | 'attention' | 'blocked'>> = Object.freeze({
   PREPARED: 'neutral', AWAITING_AUTHORIZATION: 'attention', SENT_TO_WALLET: 'active', SUBMITTED: 'active', CONFIRMED_AT_SOURCE: 'active',
-  AWAITING_DESTINATION: 'active', DESTINATION_OBSERVED: 'active', RECONCILED: 'done', COMPLETED: 'done', FAILED: 'blocked', OUTCOME_UNKNOWN: 'attention',
+  AWAITING_DESTINATION: 'active', DESTINATION_OBSERVED: 'active', PROVIDER_PROCESSING: 'active', BITCOIN_CONFIRMATIONS_PENDING: 'active',
+  REFUND_EXPECTED: 'active', REFUND_VERIFICATION_PENDING: 'active', RECONCILED: 'done', COMPLETED: 'done', REFUNDED: 'neutral', FAILED: 'blocked', OUTCOME_UNKNOWN: 'attention',
 });
+
+const OBSERVATION_PHASES = {
+  UNIVERSAL_PROVIDER_PROCESSING: 'PROVIDER_PROCESSING',
+  UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS: 'BITCOIN_CONFIRMATIONS_PENDING',
+  UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED: 'REFUND_EXPECTED',
+  UNIVERSAL_REFUND_NOT_OBSERVED: 'REFUND_VERIFICATION_PENDING',
+} as const satisfies Record<string, ExecutionPhase>;
+
+/** Routine continuation of an already recorded operation, based on a closed set of observation codes. */
+export function bridgeObservationPhase(code: unknown): ExecutionPhase | null {
+  return typeof code === 'string' && Object.hasOwn(OBSERVATION_PHASES, code)
+    ? OBSERVATION_PHASES[code as keyof typeof OBSERVATION_PHASES] : null;
+}
 
 /** A phase that counts as a finished step in "X of N steps completed" (only a reconciled outcome counts). */
 export const phaseCompletesStep = (phase: ExecutionPhase): boolean => phase === 'RECONCILED' || phase === 'COMPLETED';
 /** A phase in which nothing may be offered to the wallet again (it may already be on its way or on chain). */
 export const phaseLocksResubmission = (phase: ExecutionPhase): boolean =>
-  phase === 'SENT_TO_WALLET' || phase === 'SUBMITTED' || phase === 'CONFIRMED_AT_SOURCE' || phase === 'AWAITING_DESTINATION' || phase === 'DESTINATION_OBSERVED' || phase === 'OUTCOME_UNKNOWN';
+  phase === 'SENT_TO_WALLET' || phase === 'SUBMITTED' || phase === 'CONFIRMED_AT_SOURCE' || phase === 'AWAITING_DESTINATION' || phase === 'DESTINATION_OBSERVED'
+    || phase === 'PROVIDER_PROCESSING' || phase === 'BITCOIN_CONFIRMATIONS_PENDING' || phase === 'REFUND_EXPECTED' || phase === 'REFUND_VERIFICATION_PENDING'
+    || phase === 'OUTCOME_UNKNOWN';
 
 /** "X of N steps completed": counted from per-step phases only (never from a group or a transaction count). */
 export function workflowProgress(phases: readonly ExecutionPhase[]): { readonly completed: number; readonly total: number } {

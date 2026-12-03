@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
+import { BITCOIN_MAINNET, hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
 import type { RouterRecord } from '../server/router-service';
 import type { UniversalRecord } from '../server/universal-router/service';
 import type { EditorState } from './editor';
@@ -55,6 +55,14 @@ export function bridgeReviewChanges(previous: RouterReviewShape | UniversalRevie
     token(b.route.minimumOutput, b.route.outputToken.decimals, b.route.outputToken.symbol, 'down'));
   compare('Receives ≈', token(a.route.expectedOutput, a.route.outputToken.decimals, a.route.outputToken.symbol, 'down'),
     token(b.route.expectedOutput, b.route.outputToken.decimals, b.route.outputToken.symbol, 'down'));
+  if (a.route.destinationChain === BITCOIN_MAINNET && b.route.destinationChain === BITCOIN_MAINNET) {
+    const fee = (r: UniversalReviewShape, kind: string) => {
+      const line = r.route.fees.find(f => f.kind === kind);
+      return line ? token(line.amount, line.decimals, line.symbol, 'up') : '—';
+    };
+    compare('Relay service fee', fee(a, 'RELAYER_SERVICE'), fee(b, 'RELAYER_SERVICE'));
+    compare('Relay destination network fee', fee(a, 'RELAYER_DESTINATION_GAS'), fee(b, 'RELAYER_DESTINATION_GAS'));
+  }
   compare('Network fee, at most', token(a.feePolicy.networkFeeUpperBound, a.feePolicy.networkFeeDecimals, a.feePolicy.networkFeeSymbol, 'up'),
     token(b.feePolicy.networkFeeUpperBound, b.feePolicy.networkFeeDecimals, b.feePolicy.networkFeeSymbol, 'up'));
   compare('Destination', a.recipient, b.recipient);
