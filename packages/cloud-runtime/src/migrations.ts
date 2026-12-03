@@ -112,8 +112,9 @@ export const CERTIFIED_FORWARD_MIGRATIONS: readonly ForwardCompatibilityCertific
       { version: 37, name: 'execution_origins_platform_fees', sha256: '03e82a3120d3d71c32f5315dcaf39d86bbc2266d00264a024884e0b4eecd7074' },
       { version: 38, name: 'platform_fee_authorizations', sha256: '1e6fe62635642fca5266c43e019193be6092fdba36d2e87abc3fae46438ee69f' },
       { version: 39, name: 'lending_history_purge', sha256: '41e7f8e0c981a69ffe1ab3513a6069e8a2386eac107ba81a9c935beb1fa9e916' },
-      { version: 40, name: 'bitcoin_recipients', sha256: 'eb8d1d7c5c29dc92b89a2bdc644f624c00eb9df55389d4181aaef7f66cddc682' }],
-    assessment: 'docs/deploy/SCHEMA-COMPATIBILITY.md#32-certificate-0040_bitcoin_recipients',
+      { version: 40, name: 'bitcoin_recipients', sha256: 'eb8d1d7c5c29dc92b89a2bdc644f624c00eb9df55389d4181aaef7f66cddc682' },
+      { version: 41, name: 'bitcoin_wallet_links', sha256: '539817f7e7ce91778112440c1c971d8e44a4cb7fcd0d73a28cbb04d719090e03' }],
+    assessment: 'docs/deploy/SCHEMA-COMPATIBILITY.md#33-certificate-0041_bitcoin_wallet_links',
   },
   {
     // BUILD-FLOFI-UNIFIED-COPILOT-001 (Release A): the v27 build keeps working on a database with 0028 — one new table, flofi_account_recipients

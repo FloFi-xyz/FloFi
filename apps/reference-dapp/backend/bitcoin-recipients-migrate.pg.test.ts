@@ -75,8 +75,9 @@ it('applies only the certified 0040 on exact schema 39; refuses below 39; reruns
   expect(applied).toMatchObject({ code: 0, stderr: '' });
   expect(JSON.parse(applied.stdout)).toEqual({ tenantId: 'default', applied: [40] });
   expect(await ecosystemCheck()).toEqual([ECOSYSTEM_AFTER]);
+  // BUILD-BITCOIN-WALLET-002 extended the certificate with 0041 (its own command); this command stops at 0040.
   expect((await db.query('SELECT version, name, sha256 FROM schema_migrations WHERE version >= 29 ORDER BY version')).rows)
-    .toEqual(CERTIFICATE.migrations.map(m => ({ ...m })));
+    .toEqual(CERTIFICATE.migrations.slice(0, 12).map(m => ({ ...m })));
   expect(CERTIFICATE.migrations[11]).toEqual({ version: 40, name: 'bitcoin_recipients', sha256: 'eb8d1d7c5c29dc92b89a2bdc644f624c00eb9df55389d4181aaef7f66cddc682' });
 
   // A rerun, and every earlier operator command on schema 40, verifies the ledger and applies nothing; so does the ordinary deployment migration.

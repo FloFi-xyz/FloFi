@@ -22,6 +22,7 @@
  *   revenue-collection-migrate                                          applies certified 0038 on exact schema 37 (authorized fee basis)
  *   lending-purge-migrate                                               applies certified 0039 on exact schema 38 (lending History deletion)
  *   bitcoin-recipients-migrate                                          applies certified 0040 on exact schema 39 (Bitcoin saved recipients)
+ *   bitcoin-wallet-links-migrate                                        applies certified 0041 on exact schema 40 (verified Bitcoin wallet links)
  *   origin-backfill [--approvals-complete-since ISO] [--assert-approvals-never-purged] [--apply --approval-ref REF]
  *                                                                         dry run by default; --apply records only missing origins (audited)
  *   origin-correct --run <run id> --origin <origin> --reason-code <CODE> --approval-ref <ref>
@@ -89,7 +90,8 @@ async function main(): Promise<void> {
   const migration = command === 'finops-migrate' || command === 'finops-sync-migrate' || command === 'position-purge-migrate'
     || command === 'single-step-runs-migrate' || command === 'workflow-run-purge-migrate' || command === 'developer-projects-migrate'
     || command === 'studio-migrate' || command === 'studio-certification-migrate' || command === 'revenue-origins-migrate'
-    || command === 'revenue-collection-migrate' || command === 'lending-purge-migrate' || command === 'bitcoin-recipients-migrate';
+    || command === 'revenue-collection-migrate' || command === 'lending-purge-migrate' || command === 'bitcoin-recipients-migrate'
+    || command === 'bitcoin-wallet-links-migrate';
   const connection = migration ? 'DATABASE_MIGRATION_URL' : 'DATABASE_ADMIN_OPERATIONS_URL';
   const tenantId = tenantOf(values), databaseUrl = process.env[connection] ?? '';
   if (!/^postgres(ql)?:\/\//.test(databaseUrl)) throw new Error(`${connection}_REQUIRED`);

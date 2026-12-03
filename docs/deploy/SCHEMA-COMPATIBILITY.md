@@ -1520,3 +1520,21 @@ PostgreSQL server.
 build. Once 0040 is active, a build carrying only the §31 certificate (0029–0039) refuses the database: the rollback targets become builds
 carrying this certificate. Emergency reversal (0040 as head only, and only while no Bitcoin recipient exists; it never deletes a saved
 recipient): `RELEASE-BITCOIN-RECIPIENTS-0040.reversal.sql` restores 0028's two CHECKs byte for byte and removes only the 0040 ledger row.
+
+## 33. Certificate 0041_bitcoin_wallet_links
+
+| Base history | Certified forward migration | SHA-256 |
+| --- | --- | --- |
+| 0028 `saved_recipients` plus certified 0029–0040 | 0041 `bitcoin_wallet_links` | `539817f7e7ce91778112440c1c971d8e44a4cb7fcd0d73a28cbb04d719090e03` |
+
+Release A carries the exact SQL and can continue serving schema 40. When schema 41 is present, a fresh proof can persist one external Native SegWit payment address per account. A tenant can associate an address with only one account. The application still requires the live browser proof to read that address. The new table holds public addresses and link timestamps and follows account deletion through its foreign key. The duplicate-account retirement check treats a Bitcoin link as a wallet.
+
+The migration creates one empty table, its constraints and indexes. The foreign key briefly locks `flofi_accounts` with a five-second lock timeout. The ordinary migration still ships schema 28. No production migration is part of Release A. A build whose certificate stops at 0040 rejects schema 41.
+
+- 0041 is applied only by `bitcoin-wallet-links-migrate` on exact schema 40 (`BITCOIN_WALLET_LINKS_REQUIRES_SCHEMA_40` below it; a rerun on 41 applies nothing). Release B is that owner-run command after every database consumer runs this certificate ([RELEASE-BITCOIN-WALLET-LINKS-0041.md](./RELEASE-BITCOIN-WALLET-LINKS-0041.md)).
+- The least-privilege policy is pinned to the schema-41 ledger. The runtime role reads, inserts and deletes links and updates only `address` and `linked_at`. No other role has access.
+- `packages/cloud-runtime/test/certificate-0041.pg.test.ts` proves the exact bytes, the catalog diff (exactly the new table), the address shape, uniqueness, the account-deletion cascade, complete rollback on failure or lock timeout, and the emergency reversal.
+- `apps/reference-dapp/backend/bitcoin-wallet-links-migrate.pg.test.ts` proves the operator command in-process and through the real CLI.
+- `apps/reference-dapp/src/accounts/bitcoin-wallet-links.pg.test.ts` proves the store on both schema heads: tenant isolation, concurrent linking, replay protection, session binding, unlinking and account deletion.
+
+Emergency reversal (0041 as head only, and only while no link exists; it never deletes a link): `RELEASE-BITCOIN-WALLET-LINKS-0041.reversal.sql` drops only the 0041 table and removes only its ledger row.
