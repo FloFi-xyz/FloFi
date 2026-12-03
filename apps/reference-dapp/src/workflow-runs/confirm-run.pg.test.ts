@@ -299,7 +299,9 @@ describe('BUILD-CHAT-E2E-001 confirm-each-step workflow run (PostgreSQL)', () =>
     } finally { await t.drop(); }
   });
 
-  it.each(['RECONCILED', 'REFUNDED'] as const)('a native bridge %s before a swap settles the run according to its delivery evidence', async verdict => {
+  // BUILD-BITCOIN-WALLET-002 (flofi-workflow review): the server also verifies a universal refund on the destination chain (to the recipient).
+  it.each(['RECONCILED', 'REFUNDED', 'REFUNDED_ON_DESTINATION'] as const)('a native bridge %s before a swap settles the run according to its delivery evidence', async outcome => {
+    const verdict = outcome === 'RECONCILED' ? 'RECONCILED' : 'REFUNDED';
     const t = await createTestDatabase();
     try {
       const h = await workflowRunHarness(t.db, { flows: ['base-swap', 'crosschain-universal'], delegation: false,
@@ -315,7 +317,8 @@ describe('BUILD-CHAT-E2E-001 confirm-each-step workflow run (PostgreSQL)', () =>
 
       const hash = '0x' + '54'.repeat(32);
       if (verdict === 'REFUNDED') {
-        const refund = { transactionHash: hash, chainId: sourceChain };
+        const refundChain = outcome === 'REFUNDED_ON_DESTINATION' ? destinationChain : sourceChain;
+        const refund = { transactionHash: hash, chainId: refundChain };
         Object.assign(execution, { status: 'REFUNDED', needsObservation: false, recordExtras: { verdict, source: { final: false }, refund } });
         await h.drain(run.runId);
         expect((await progressOf(h, approval.approvalId)).workflowRun).toMatchObject({ state: 'ATTENTION', steps: [{ state: 'UNCERTAIN' }, { state: 'PENDING' }] });
@@ -324,7 +327,7 @@ describe('BUILD-CHAT-E2E-001 confirm-each-step workflow run (PostgreSQL)', () =>
         await h.drain(run.runId);
         const view = (await progressOf(h, approval.approvalId)).workflowRun!;
         expect(view).toMatchObject({ state: 'FAILED', code: 'BRIDGE_REFUNDED', steps: [{ state: 'FAILED', outcome: { received: [],
-          submissions: [{ chain: sourceChain, hash: execution.attempts[0]!.transactionHash }, { chain: sourceChain, hash }] } }, { state: 'PENDING' }] });
+          submissions: [{ chain: sourceChain, hash: execution.attempts[0]!.transactionHash }, { chain: refundChain, hash }] } }, { state: 'PENDING' }] });
         expect((await continued(h, approval.approvalId)).command).toBeNull();
       } else {
         h.flows.reconcile(execution);

@@ -68,7 +68,8 @@ function bridgeSettlement(flow: FlowName, value: unknown, sourceChain: string): 
   if (!refunded && record?.verdict !== 'RECONCILED') return null;
   const settlement = object(refunded ? record?.refund : record?.destination);
   if (!settlement || !refunded && (universal ? settlement.final !== true : settlement.safe !== true)) return null;
-  if (refunded && universal && (object(record?.source)?.final !== true || settlement.chainId !== sourceChain)) return null;
+  // A universal refund counts only once the source deposit is final (the server verifies the refund itself on the source or destination chain).
+  if (refunded && universal && object(record?.source)?.final !== true) return null;
   const chain = universal ? settlement.chainId : refunded ? sourceChain : object(object(record?.review)?.intent)?.destinationChain;
   const hash = settlement.transactionHash;
   if (typeof chain !== 'string' || typeof hash !== 'string') return null;

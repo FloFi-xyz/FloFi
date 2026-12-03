@@ -129,7 +129,9 @@ export function workflowRunState(run: WorkflowRunFacts): ConversationState {
   // An ended or stopped run that handed a batch to the wallet and never heard back: it may have executed — never "cancelled" or "not run".
   if (run.state !== 'COMPLETED' && ((run.groups ?? []).some(g => g.code === BATCH_OUTCOME_UNKNOWN) || (run.steps ?? []).some(s => s.code === BATCH_OUTCOME_UNKNOWN)))
     return conversationState('NEEDS_ATTENTION', 'BATCH_OUTCOME_UNKNOWN', { final: false, nextStep: 'OWNER_DECIDES_IN_SIGNING_PAGE' });
-  if (run.stepsVisible !== false && (run.state === 'ATTENTION' || run.state === 'RUNNING' && run.nextAction === 'WAITING_FOR_RECONCILIATION')) {
+  // The same rule as the channels' workflow observation: only while the run waits on the current step's reconciliation, never for a partly executed batch.
+  const partlyExecuted = [run, ...run.groups ?? [], ...run.steps ?? []].some(item => item.code === 'WALLET_BATCH_PARTIALLY_EXECUTED');
+  if (run.stepsVisible !== false && (run.state === 'ATTENTION' || run.state === 'RUNNING') && run.nextAction === 'WAITING_FOR_RECONCILIATION' && !partlyExecuted) {
     const step = run.steps?.find((value, index) => (value.index ?? index) === run.currentStep);
     const code = step?.state === 'UNCERTAIN' ? step.code : null;
     if (code && bridgeObservationPhase(code)) return conversationState('PENDING_CONFIRMATION', code);
@@ -195,8 +197,9 @@ export function approvalState(approval: ApprovalFacts): ConversationState {
  * final outcome that FloFi still observes (`terminal` false) is not final yet.
  */
 function runState(run: ApprovalRunFacts): ConversationState {
-  if (run.status === 'REFUNDED' && !run.refundVerified && run.lifecycle?.status !== 'REFUNDED')
-    return conversationState('NEEDS_ATTENTION', 'REFUND_VERIFICATION_PENDING', { nextStep: 'WAIT_AND_CHECK_STATUS' });
+  if (run.status === 'REFUNDED' && !run.refundVerified && run.lifecycle?.status !== 'REFUNDED') return run.observing
+    ? conversationState('PENDING_CONFIRMATION', 'UNIVERSAL_REFUND_NOT_OBSERVED')
+    : conversationState('NEEDS_ATTENTION', 'REFUND_VERIFICATION_PENDING', { nextStep: 'WAIT_AND_CHECK_STATUS' });
   const lifecycle = run.lifecycle ?? canonicalRunLifecycle({ status: run.status, errorCode: run.errorCode ?? null, hasEvidence: run.evidenceOutcome != null,
     needsObservation: run.observing === true });
   if (run.observing && lifecycle.status === 'SETTLEMENT_PENDING' && bridgeObservationPhase(run.errorCode))

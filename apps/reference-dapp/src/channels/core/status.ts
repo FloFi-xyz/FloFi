@@ -68,7 +68,7 @@ const stepState = (run: WorkflowRunProgress, step: WorkflowRunProgress['steps'][
  * A batch whose outcome is unknown may have executed, so such a run is never "stopped before anything was sent", whatever the view says.
  */
 const workflowState = (run: WorkflowRunProgress, observation: RunObservationCode | null) => observation && observation !== 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_NO_AUTOMATIC_REFUND' ? 'RUNNING'
-  : run.stepsVisible && run.state === 'FAILED' && run.code === 'BRIDGE_REFUNDED' ? 'REFUNDED'
+  : run.stepsVisible && run.state === 'FAILED' && run.code === 'BRIDGE_REFUNDED' && !run.steps.some(step => step.state === 'RECONCILED') ? 'REFUNDED'
   : run.state !== 'HALTED' ? run.state : run.halted === 'PARTIAL' ? 'HALTED_PARTIAL'
   : batchOutcomeUnknown(run) ? 'HALTED' : run.halted === 'NOTHING_SENT' || run.halted === 'STOPPED' ? `HALTED_${run.halted}` : 'HALTED';
 
@@ -258,7 +258,8 @@ export function plannedNotifications(language: ChannelLanguage, handoff: Handoff
     const landed = runLandedKind(run);
     const observation = runObservationCode(run);
     if (!run.terminal) due.push({ key: `notify:${handoff.handoffId}:run:${id}:state:${run.status.toLowerCase()}${observation ? `:${keyPart(observation)}` : landed ? `:landed:${landed}` : ''}`, text: shorten(m.run(runLine(handoff, run))) });
-    else due.push({ key: `notify:${handoff.handoffId}:run:${id}:${run.reconciled ? 'reconciled' : 'ended'}`, text: shorten(m.run(runLine(handoff, run))) });
+    else due.push({ key: `notify:${handoff.handoffId}:run:${id}:${run.reconciled ? 'reconciled' : run.status === 'REFUNDED' && !run.refundVerified ? 'ended:refund_unverified' : 'ended'}`,
+      text: shorten(m.run(runLine(handoff, run))) });
   }
   // An incomplete run read never ends the follow-up (an unread run may still be in flight).
   return { due, done: progress.runsComplete !== false && runs.length > 0 && runs.every(r => r.terminal) };

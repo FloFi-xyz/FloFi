@@ -10,6 +10,8 @@
 import { describe, expect, it } from 'vitest';
 import type { HandoffRecord } from '../../platform/index.ts';
 import { plannedNotifications, statusReplies } from './status.ts';
+import { workflowRunState } from '../../platform/conversation-state.ts';
+import { approvalNoticePhase } from '../../domain/approval-notice.ts';
 
 const handoff = { handoffId: 'apr_' + 'd'.repeat(26), shareStatus: true } as HandoffRecord;
 const ORIGIN = 'https://flofi.test', CONTINUE = `${ORIGIN}/approve#${handoff.handoffId}`;
@@ -42,6 +44,16 @@ describe('channel run notices (P0 universal execution)', () => {
     const hidden = { ...refunded, stepsVisible: false };
     expect(status(hidden)).not.toMatch(/refund|xuni_test/);
     expect(notices(hidden)).toEqual([]);
+    // A refund after an earlier step reconciled is never announced as a refunded workflow (MCP reads it as partially executed too).
+    const afterSwap = runOf({ state: 'FAILED', code: 'BRIDGE_REFUNDED', steps: [
+      { ...step(0, 'RECONCILED'), action: 'swap' }, { ...step(1, 'FAILED', 'BRIDGE_REFUNDED'), action: 'bridge', outcome: { submissions: [], receiptUrl } },
+    ] });
+    expect(status(afterSwap)).not.toContain('Workflow: refunded');
+    expect(status(afterSwap, 'PT')).not.toContain('Fluxo: reembolsado');
+    expect(status(afterSwap)).toContain('2. Bridge — refund confirmed');
+    expect(workflowRunState({ ...afterSwap, steps: afterSwap.steps })).toMatchObject({ state: 'PARTIALLY_EXECUTED' });
+    expect(approvalNoticePhase(null, afterSwap)).not.toBe('refunded');
+    expect(approvalNoticePhase(null, refunded)).toBe('refunded');
   });
 
   it('distinguishes bridge observations per step in both languages and deduplicates each observation', () => {

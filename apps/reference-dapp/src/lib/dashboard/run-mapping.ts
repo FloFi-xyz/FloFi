@@ -3,7 +3,7 @@
 import { DESTINATION_OBSERVED_MESSAGE, type ExecutionLifecycle } from '../../domain/execution-lifecycle';
 import type { ExecutionRecovery } from '../../domain/execution-recovery';
 import { projectExecutionResult } from '../../domain/execution-result';
-import { REFUND_CONFIRMED_MESSAGE, refundObservationMessage } from '../../domain/financial-observation';
+import { REFUND_CONFIRMED_MESSAGE, REFUND_RECORDED_MESSAGE, refundObservationMessage } from '../../domain/financial-observation';
 import { shellChainLabel } from '../../domain/product-shell';
 import { canonicalRunLifecycle, recordedResultUnknown, settledWithEvidence, type CanonicalLifecycle } from '../../domain/canonical-execution-status';
 import { landedAttempts, type LandedEvidence } from '../../domain/landed-attempts';
@@ -61,7 +61,7 @@ function fromLifecycle(lifecycle: CanonicalLifecycle, landed: LandedEvidence, ru
         : keep('Partially completed', 'Earlier completed actions remain recorded.');
     case 'PARTIALLY_COMPLETED': return landed.approvalOnly ? { status: 'Partially completed', message: APPROVAL_ONLY } : keep('Partially completed', 'Earlier completed actions remain recorded.');
     case 'REVERTED': case 'FAILED': return keep('Needs attention', 'A failed action is recorded. Open the run to review any earlier completed actions.');
-    case 'REFUNDED': return { status: 'Refunded', message: REFUND_CONFIRMED_MESSAGE };
+    case 'REFUNDED': return { status: 'Refunded', message: run.flow === 'crosschain-universal' ? REFUND_CONFIRMED_MESSAGE : REFUND_RECORDED_MESSAGE };
     case 'INCONCLUSIVE': return keep('Unresolved', 'A recorded request still needs verification. No transaction is repeated.');
     case 'INTERVENTION_REQUIRED': return summary.status === 'Unresolved' || summary.status === 'Needs attention' ? summary
       : { status: 'Needs attention', message: 'A recorded transaction needs review before anything else happens. Open the run.' };
@@ -131,6 +131,7 @@ function projectWorkflowRunAttempt(run: DashboardRun, title: string, current: bo
     // A cancellation whose wallet batch went unanswered carries WALLET_BATCH_OUTCOME_UNKNOWN (Unresolved above); otherwise nothing more is sent.
     : run.status === 'CANCELLED' ? said('Canceled', 'This run was cancelled. FloFi sends nothing more for it.')
     : run.status === 'FAILED' && run.errorCode === 'WORKFLOW_RUN_EXPIRED' && !run.attentionRequired ? said('Expired', 'This request expired without executing.')
+    : run.status === 'FAILED' && run.errorCode === 'BRIDGE_REFUNDED' && !run.attentionRequired ? said('Refunded', REFUND_RECORDED_MESSAGE)
     : run.status === 'FAILED' ? said('Needs attention', unknown, ['Review the incomplete action'])
     : said('Unresolved', unknown, ['Execution status unresolved']);
   return { run, title, status, message, attention, landed: null, networks: [], completed: null, total: null, recovered: false,
@@ -206,7 +207,7 @@ export function projectDashboardRun(run: DashboardRun, progress: ExecutionLifecy
     if (status === 'Transaction not submitted' && (notSubmittedChip === 'The request expired without executing' ||
       run.status === 'NOT_EXECUTED' && /_TRANSACTION_EXPIRED_NOT_EXECUTED$/.test(run.errorCode ?? ''))) status = 'Expired';
     if (status === 'Transaction not submitted' && notSubmittedChip === 'The request was cancelled') status = 'Canceled';
-    if (run.status === 'REFUNDED' && (run.flow === 'crosschain-universal' || run.flow.startsWith('crosschain-router'))) { status = 'Refunded'; message = REFUND_CONFIRMED_MESSAGE; }
+    if (run.status === 'REFUNDED' && (run.flow === 'crosschain-universal' || run.flow.startsWith('crosschain-router'))) { status = 'Refunded'; message = run.flow === 'crosschain-universal' ? REFUND_CONFIRMED_MESSAGE : REFUND_RECORDED_MESSAGE; }
     if (run.status === 'REVERTED' && status !== 'Partially completed' && canonicalRunLifecycle(run).status === 'REVERTED') status = 'Failed';
   }
   if (run.flow === 'crosschain-universal') {

@@ -10,12 +10,13 @@ const WAITING = new Set(['WAITING_FOR_RECONCILIATION', 'NONE']);
 
 type CodedList = readonly { readonly code?: string | null }[] | undefined;
 export function approvalNoticePhase(execution: ApprovalNoticeExecution, run: { readonly state?: string; readonly nextAction?: string; readonly code?: string | null;
-  readonly steps?: CodedList; readonly groups?: CodedList } | null | undefined): ApprovalNoticePhase {
+  readonly steps?: readonly { readonly code?: string | null; readonly state?: string }[]; readonly groups?: CodedList } | null | undefined): ApprovalNoticePhase {
   // A batch handed to the wallet whose answer never arrived may have executed: never "Ended" or "Nothing more" (flofi-workflow/security reviews).
   const unknown = (list: CodedList) => (list ?? []).some(item => item?.code === 'WALLET_BATCH_OUTCOME_UNKNOWN');
   if (run && (run.code === 'WALLET_BATCH_OUTCOME_UNKNOWN' || unknown(run.steps) || unknown(run.groups))) return 'attention';
   if (run?.state === 'COMPLETED') return 'complete';
-  if (execution === 'refunded' || (run?.state === 'FAILED' && run.code === 'BRIDGE_REFUNDED')) return 'refunded';
+  // A refund after an earlier step reconciled is a partial outcome, never "Refunded" (as conversation-state and the channels word it).
+  if (execution === 'refunded' || (run?.state === 'FAILED' && run.code === 'BRIDGE_REFUNDED' && !(run.steps ?? []).some(step => step.state === 'RECONCILED'))) return 'refunded';
   if (run?.state === 'FAILED' || run?.state === 'CANCELLED' || run?.state === 'EXPIRED') return 'ended';
   if (run?.state === 'HALTED' || run?.state === 'ATTENTION') return 'attention';
   if (run?.state === 'RUNNING' && WAITING.has(run.nextAction ?? '')) return 'active';

@@ -85,7 +85,9 @@ export function runObservationCode(run: Pick<RunLine, 'errorCode' | 'terminal'>)
 }
 function observationLine(run: RunLine, language: ChannelLanguage): string | null {
   if (run.status === 'REFUNDED') {
-    if (!run.terminal || !run.refundVerified) return RUN_OBSERVATION.UNIVERSAL_REFUND_NOT_OBSERVED[language];
+    if (!run.terminal) return RUN_OBSERVATION.UNIVERSAL_REFUND_NOT_OBSERVED[language];
+    if (!run.refundVerified) return language === 'EN' ? 'The provider reported a refund that FloFi has not verified on chain. Check the operation in FloFi.'
+      : 'O provedor informou um reembolso que a FloFi não verificou na rede. Confira a operação na FloFi.';
     const text = language === 'EN' ? 'Refund confirmed. FloFi verified the return on chain.' : 'Reembolso confirmado. A FloFi verificou a devolução na rede.';
     return run.receiptUrl ? `${text}\n${language === 'EN' ? 'Receipt' : 'Recibo'}: ${run.receiptUrl}` : text;
   }
@@ -290,7 +292,7 @@ const RUN_STATE_PT: Readonly<Record<string, string>> = { PENDING: 'esperando voc
 const STEP_STATE_PT: Readonly<Record<string, string>> = { PENDING: 'em espera', READY: 'pronta para sua assinatura', AWAITING_OWNER: 'na sua carteira', DELEGATED: 'autorizada',
   GROUP_WAITING: 'aguardando a sua carteira', GROUP_SIGNED: 'assinada na sua carteira', GROUP_NOT_SIGNED: 'não assinada', OUTCOME_UNKNOWN: 'resultado desconhecido — pode ter sido executada; confira a atividade da sua carteira',
   RECONCILED: 'reconciliada ✅', REFUNDED: 'reembolso confirmado', FAILED: 'falhou', UNCERTAIN: 'resultado pendente', SKIPPED: 'não executada', BLOCKED: 'parada antes do envio' };
-const ACTION_PT: Readonly<Record<string, string>> = { swap: 'Troca', bridge: 'Ponte entre redes', supply: 'Depósito', borrow: 'Empréstimo', repay: 'Reembolso', withdraw: 'Saque',
+const ACTION_PT: Readonly<Record<string, string>> = { swap: 'Troca', bridge: 'Ponte entre redes', supply: 'Depósito', borrow: 'Empréstimo', repay: 'Pagamento de dívida', withdraw: 'Saque',
   add_liquidity: 'Liquidez', transfer: 'Transferência', lending_composition: 'Composição de empréstimo', batch_payment: 'Pagamento em lote' };
 const REFUSALS_EN: Readonly<Record<string, string>> = {
   MAINNET_HANDOFF_DISABLED_BY_POLICY: 'This strategy uses a mainnet (real funds). Proposals with real funds are disabled for this channel.',

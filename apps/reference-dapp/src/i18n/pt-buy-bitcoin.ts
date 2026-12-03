@@ -35,6 +35,7 @@ export const portugueseBuyBitcoin: Readonly<Record<string, string>> = {
   'Included in the quoted output.': 'Incluída no valor de saída da cotação.',
   'Waived': 'Isenta',
   'FloFi verified the refund on chain. The intended purchase or transfer did not complete.': 'A FloFi verificou o reembolso na rede. A compra ou transferência não foi concluída.',
+  'The provider refunded this operation on chain. The intended purchase or transfer did not complete.': 'O provedor reembolsou esta operação na rede. A compra ou transferência não foi concluída.',
   'Relay reported that the deposited amount was below what it needed to fill the route.': 'A Relay informou que o valor depositado ficou abaixo do que precisava para executar a rota.',
   'The provider could not complete this operation because the deposited amount was too low for the route. A refund was reported and is being verified.':
     'O provedor não conseguiu concluir a operação porque o valor depositado ficou abaixo do necessário para esta rota. Um reembolso foi informado e está sendo verificado.',

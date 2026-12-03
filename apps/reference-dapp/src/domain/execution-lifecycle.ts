@@ -11,7 +11,7 @@ import { isUniswapPositionRecord, liquidityPositionActionLabel, simulationAmount
 import { shellChainLabel } from './product-shell';
 import type { ExecutionStepEvidence } from './execution-step-evidence';
 import { EXECUTION_PHASE_LABEL, type ExecutionPhase } from './execution-phase';
-import { awaitsNetworkFinality, DESTINATION_FINALITY_MESSAGE, REFUND_CONFIRMED_MESSAGE, refundObservationMessage } from './financial-observation';
+import { awaitsNetworkFinality, DESTINATION_FINALITY_MESSAGE, REFUND_CONFIRMED_MESSAGE, REFUND_RECORDED_MESSAGE, refundObservationMessage } from './financial-observation';
 import type { ExecutionEvidence } from './execution-evidence';
 import type { useSupply } from '../state/supply-store';
 import type { useLending } from '../state/lending-store';
@@ -490,7 +490,7 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
   const deliveryWait = universal?.source && (universal.source.final
     ? 'FloFi is checking delivery on the destination network. Checking status requires no signature.'
     : 'The deposit was observed. FloFi is waiting for source network finality. Checking status requires no signature.');
-  const message = refunded ? REFUND_CONFIRMED_MESSAGE : refundMessage ? refundMessage
+  const message = refunded ? source.kind === 'universal' ? REFUND_CONFIRMED_MESSAGE : REFUND_RECORDED_MESSAGE : refundMessage ? refundMessage
     : lifecycleState === 'uncertain' ? 'The current request cannot be confirmed or ruled out. No transaction is repeated.' : lifecycleState === 'attention' ? 'The current step could not complete. Any confirmed actions remain recorded. Nothing is retried automatically.' : lifecycleState === 'complete' ? planUnavailable ? 'The saved requests are confirmed. Original workflow details remain unavailable.' : 'All workflow actions are confirmed in the current execution record.'
     : lifecycleState === 'idle' ? superseded ? source.kind === 'uniswap-pool' ? 'An earlier wallet request was not sent and the Review was refreshed. Check the updated Review and authorize it again.'
       : 'An earlier wallet request was not sent and the route was re-quoted. Review the fresh quote and authorize it again.'
