@@ -51,7 +51,7 @@ describe('channel run notices (P0 universal execution)', () => {
     expect(status(afterSwap)).not.toContain('Workflow: refunded');
     expect(status(afterSwap, 'PT')).not.toContain('Fluxo: reembolsado');
     expect(status(afterSwap)).toContain('2. Bridge — refund confirmed');
-    expect(workflowRunState({ ...afterSwap, steps: afterSwap.steps })).toMatchObject({ state: 'PARTIALLY_EXECUTED' });
+    expect(workflowRunState(afterSwap as unknown as Parameters<typeof workflowRunState>[0])).toMatchObject({ state: 'PARTIALLY_EXECUTED' });
     expect(approvalNoticePhase(null, afterSwap)).not.toBe('refunded');
     expect(approvalNoticePhase(null, refunded)).toBe('refunded');
   });
