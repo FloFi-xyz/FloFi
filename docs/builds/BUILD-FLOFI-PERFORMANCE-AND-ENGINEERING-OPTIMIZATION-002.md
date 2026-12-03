@@ -124,6 +124,11 @@ PRs #148, #260, #261, #268, #269, #270 and #271 are all merged on `main` (merge 
   infrastructure checks, not of the person's input) now has already sent the provider the quote request (owner, recipient, amount),
   the same data every successful Review sends. Rollback is one expression: add `headRead()` and `depositoryRead()` to the gate of
   `routeRead` in `readReview`.
+- Bridge Review, what the RPC nodes see. The same overlap applies to FloFi's own chain reads: the recipient is read on the destination
+  chain before the input-token verdict is judged, and the owner's balances and nonce are read on the source chain before the
+  output-token and recipient verdicts. A Review refused for one of those has therefore already asked the configured RPC endpoints about
+  these addresses, as every successful Review does. The privacy notice names blockchain and routing data providers generically and
+  is not contradicted; the data-privacy review classes both points as a small data-minimization regression for the owner to decide.
 - Not done: legacy router flow, liquidity flows, Batch Payment, Jupiter, Bitcoin delivery verification. The fee plan is computed in
   quote and again in prepare; it was left alone because it is fee-policy code.
 
