@@ -44,16 +44,29 @@ export function redactFields(fields: LogFields): Record<string, FieldValue> {
   return result;
 }
 
+/**
+ * The environment of the deployment writing a line: the application's own rule (`deploymentEnvironment`, apps/reference-dapp
+ * src/server/deployment.ts; a test there keeps the two equal). Vercel's environment name when present; any other hosted deployment
+ * (Railway's project/environment ids, `FLOFI_DEPLOYMENT=hosted`) is production; everything else is local.
+ */
+export function logDeploymentEnvironment(env: Readonly<Record<string, string | undefined>>): 'production' | 'preview' | 'development' | 'local' {
+  const vercel = env.VERCEL_ENV;
+  if (vercel === 'production' || vercel === 'preview' || vercel === 'development') return vercel;
+  return env.VERCEL === '1' || env.RAILWAY_PROJECT_ID || env.RAILWAY_ENVIRONMENT_ID || env.FLOFI_DEPLOYMENT === 'hosted' ? 'production' : 'local';
+}
+
 export function createLogger(input: { service: string; sink?: LogSink; fields?: LogFields; now?: () => Date }): Logger {
   const sink = input.sink ?? (line => { process.stdout.write(line + '\n'); });
   const now = input.now ?? (() => new Date());
   // P0 catalog reliability: every line names the deployment that wrote it (the platform's commit, shortened; absent locally) so latency and
   // refusal metrics can be compared across releases.
   const deployment = (process.env.RAILWAY_GIT_COMMIT_SHA || process.env.VERCEL_GIT_COMMIT_SHA || '').slice(0, 12) || undefined;
+  // BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: and the environment of that deployment, read per line, so a latency report can
+  // refuse server-measured lines of another environment exactly as it refuses journey lines (scripts/journey-latency-report.mjs).
   const base = { service: input.service, deployment, ...input.fields };
   const write = (severity: 'INFO' | 'WARN' | 'ERROR', event: string, fields: LogFields = {}) => {
     const context = trace.getStore();
-    const record = redactFields({ ...base, ...fields });
+    const record = redactFields({ ...base, deployment_environment: logDeploymentEnvironment(process.env), ...fields });
     sink(JSON.stringify({ timestamp: now().toISOString(), severity, event, ...record,
       ...context ? { trace_id: context.traceId, span_id: context.spanId, parent_span_id: context.parentSpanId ?? undefined } : {} }));
   };

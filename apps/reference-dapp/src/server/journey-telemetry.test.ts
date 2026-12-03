@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { createJourney, JOURNEY_MARKS, JOURNEY_METRICS } from '../domain/journey-metrics';
 import { createJourneyReceiver } from './journey-telemetry';
+import { deploymentEnvironment } from './deployment';
 import { sealAccountSession } from '../accounts/account-session';
 
 const event = () => {
@@ -88,11 +89,13 @@ describe('BUILD-FLOFI-EXECUTION-PERFORMANCE-001 journey receiver', () => {
 describe('BUILD-FLOFI-EXECUTION-PERFORMANCE-001 latency report over the existing log stream', () => {
   type Row = { metric: string; dimension: string; value: string; networkEnvironment?: string; count: number; p50?: number; p95?: number; result?: string;
     scope?: string; timedOut?: number; discoveries?: number };
-  type Report = { environment: string; evidence: Record<string, string>; minimumSample: number;
-    inputs: { journeys: number; discoveryWindows: number; excludedJourneyLines: { otherDeployment: number; unlabelled: number } }; rows: Row[] };
+  type Excluded = { otherDeployment: number; unlabelled: number };
+  type Report = { format: string; environment: string; evidence: Record<string, string>; minimumSample: number;
+    inputs: { journeys: number; discoveryWindows: number; serverOperations: number; excludedJourneyLines: Excluded; excludedServerLines: Excluded;
+      unlabelledServerLinesAccepted: number }; rows: Row[] };
   // @ts-expect-error -- plain ESM operations script without type declarations (linted; its API is asserted here)
   const load = async () => await import('../../../../scripts/journey-latency-report.mjs') as unknown as {
-    summarize: (lines: string[], o: { environment: string; minimum?: number }) => Report; METRICS: readonly string[] };
+    summarize: (lines: string[], o: { environment: string; minimum?: number; acceptUnlabelledServerLines?: boolean }) => Report; METRICS: readonly string[] };
 
   it('turns logged journeys into labelled p50/p95, and says INSUFFICIENT_SAMPLE instead of inventing percentiles', async () => {
     const { summarize, METRICS } = await load();
@@ -106,7 +109,7 @@ describe('BUILD-FLOFI-EXECUTION-PERFORMANCE-001 latency report over the existing
     const report = summarize(lines, { environment: 'MOCKED' });
     expect(report.environment).toBe('MOCKED');
     // Signed-in senders, but the timings are still the client's word: never upgraded to server-measured evidence.
-    expect(report.evidence).toEqual({ journeyTimings: 'CLIENT_REPORTED', quoteDiscovery: 'SERVER_MEASURED' });
+    expect(report.evidence).toEqual({ journeyTimings: 'CLIENT_REPORTED', quoteDiscovery: 'SERVER_MEASURED', serverOperations: 'SERVER_MEASURED' });
     expect(report.rows.find(r => r.metric === 'wallet_open_to_user_decision_ms' && r.dimension === 'all'))
       .toMatchObject({ networkEnvironment: 'MAINNET', count: 25, p50: 250, p95: 250 });
     expect(report.rows.find(r => r.metric === 'wallet_open_to_user_decision_ms' && r.dimension === 'outcome')).toMatchObject({ value: 'in_progress', count: 25 });
@@ -130,7 +133,7 @@ describe('BUILD-FLOFI-EXECUTION-PERFORMANCE-001 latency report over the existing
       journey('00000000-0000-4000-8000-0000000000ff', 'eip155:84532', 'TESTNET', { intent_to_first_quote_ms: 50 }),
       JSON.stringify({ event: 'journey.timing', journey_id: 'x', intent_to_first_quote_ms: 1 }),
       // A provider returning many routes is still one sample; a provider pending at the deadline is a timeout, not a missing row.
-      ...Array.from({ length: 3 }, () => JSON.stringify({ event: 'quote.discovery_window', source_chain: 'eip155:8453', destination_chain: 'eip155:42161',
+      ...Array.from({ length: 3 }, () => JSON.stringify({ event: 'quote.discovery_window', deployment_environment: 'production', source_chain: 'eip155:8453', destination_chain: 'eip155:42161',
         completeness: 'PARTIAL', asked_providers: 'relay,lifi,mayan', pending_providers: 'mayan', answer_ms_relay: 400, answer_ms_lifi: 900, answer_ms_mayan: null,
         first_executable_ms: 400, duration_ms: 12_000 })),
       ...Array.from({ length: 12 }, () => JSON.stringify({ event: 'quote.provider_result', provider: 'lifi', status: 'EXECUTABLE' })),
@@ -143,6 +146,54 @@ describe('BUILD-FLOFI-EXECUTION-PERFORMANCE-001 latency report over the existing
     expect(report.rows.find(r => r.metric === 'provider_answer_ms' && r.value === 'lifi')).toMatchObject({ count: 3, timedOut: 0, scope: 'ANSWERED_WITHIN_WINDOW' });
     expect(report.rows.find(r => r.metric === 'provider_answer_ms' && r.value === 'mayan')).toMatchObject({ count: 0, timedOut: 3, result: 'INSUFFICIENT_SAMPLE' });
     expect(report.rows.find(r => r.metric === 'discovery_first_executable_ms')).toMatchObject({ value: 'eip155:8453>eip155:42161', count: 3, discoveries: 3 });
+  });
+  it('holds server-measured lines to the requested environment: another deployment or an unlabelled line is excluded and counted', async () => {
+    const { summarize } = await load();
+    const { createLogger } = await import('@defi-workflow-engine/cloud-runtime');
+    const window = (label: string | null, ms: number) => JSON.stringify({ event: 'quote.discovery_window', ...label ? { deployment_environment: label } : {},
+      deployment: '74952d746bd9', source_chain: 'eip155:8453', destination_chain: 'eip155:42161', completeness: 'COMPLETE', asked_providers: 'relay',
+      pending_providers: '', answer_ms_relay: ms, first_executable_ms: ms, duration_ms: ms });
+    const lines = [...Array.from({ length: 20 }, () => window('production', 400)), ...Array.from({ length: 7 }, () => window('preview', 9_000)),
+      ...Array.from({ length: 5 }, () => window(null, 30_000))];
+    const production = summarize(lines, { environment: 'PRODUCTION' });
+    expect(production.format).toBe('flofi.journey-latency-report.v3');
+    // The preview's slow answers and the unlabelled lines never enter production's percentiles.
+    expect(production.inputs).toMatchObject({ discoveryWindows: 20, excludedServerLines: { otherDeployment: 7, unlabelled: 5 }, unlabelledServerLinesAccepted: 0 });
+    expect(production.rows.find(r => r.metric === 'provider_answer_ms' && r.value === 'relay')).toMatchObject({ count: 20, p50: 400, p95: 400 });
+    expect(summarize(lines, { environment: 'PREVIEW' }).inputs).toMatchObject({ discoveryWindows: 7, excludedServerLines: { otherDeployment: 20, unlabelled: 5 } });
+    // Lines written before the label existed are admitted only on the operator's explicit word, and the report says how many.
+    const admitted = summarize(lines, { environment: 'PRODUCTION', acceptUnlabelledServerLines: true });
+    expect(admitted.inputs).toMatchObject({ discoveryWindows: 25, excludedServerLines: { otherDeployment: 7, unlabelled: 0 }, unlabelledServerLinesAccepted: 5 });
+    // The logger itself labels every line it writes, with the application's own environment rule.
+    const written: string[] = [];
+    createLogger({ service: 'flofi-quotes', sink: line => written.push(line) }).info('quote.discovery_window', { duration_ms: 1 });
+    expect(JSON.parse(written[0]!)).toMatchObject({ deployment_environment: deploymentEnvironment(process.env) });
+    const { logDeploymentEnvironment } = await import('@defi-workflow-engine/cloud-runtime');
+    for (const VERCEL_ENV of [undefined, 'production', 'preview', 'development', 'staging']) for (const VERCEL of [undefined, '1'])
+      for (const RAILWAY_PROJECT_ID of [undefined, 'p']) for (const RAILWAY_ENVIRONMENT_ID of [undefined, 'e']) for (const FLOFI_DEPLOYMENT of [undefined, 'hosted', 'local']) {
+        const env = { VERCEL_ENV, VERCEL, RAILWAY_PROJECT_ID, RAILWAY_ENVIRONMENT_ID, FLOFI_DEPLOYMENT };
+        expect(logDeploymentEnvironment(env), JSON.stringify(env)).toBe(deploymentEnvironment(env));
+      }
+  });
+  it('reports server operations with every outcome in the latency sample and the failure rate beside it', async () => {
+    const { summarize } = await load();
+    const span = (event: string, fields: Record<string, unknown>) => JSON.stringify({ event, deployment_environment: 'production', ...fields });
+    const lines = [
+      ...Array.from({ length: 18 }, () => span('flow.call', { flow: 'crosschain-universal', action: 'discover', outcome: 'ok', duration_ms: 1_000 })),
+      // Slow refusals and errors stay in the sample: leaving them out would make the operation look faster than it is.
+      span('flow.call', { flow: 'crosschain-universal', action: 'discover', outcome: 'refused', result_code: 'ROUTE_DISCOVERY_TIMEOUT', duration_ms: 8_000 }),
+      span('flow.call', { flow: 'crosschain-universal', action: 'discover', outcome: 'error', error_code: 'UNCLASSIFIED_ERROR', duration_ms: 9_000 }),
+      ...Array.from({ length: 19 }, () => span('mcp.tool', { tool: 'get_quote', outcome: 'OK', duration_ms: 300 })),
+      span('mcp.tool', { tool: 'get_quote', outcome: 'MCP_TOOL_TIMEOUT', duration_ms: 25_000 }),
+      span('flow.call', { flow: 'x'.repeat(80), action: 'discover', outcome: 'ok', duration_ms: 1 }),
+      span('flow.call', { flow: 'swap', action: 'review', outcome: 'ok' }),
+    ];
+    const report = summarize(lines, { environment: 'PRODUCTION' });
+    expect(report.inputs.serverOperations).toBe(40);
+    expect(report.rows.find(r => r.metric === 'server_operation_ms' && r.value === 'flow.call crosschain-universal discover'))
+      .toMatchObject({ count: 20, p50: 1_000, p95: 8_000, scope: 'ALL_OUTCOMES', outcomes: { ok: 18, refused: 1, error: 1, other: 0 }, failureRate: 0.1 });
+    expect(report.rows.find(r => r.metric === 'server_operation_ms' && r.value === 'mcp.tool get_quote'))
+      .toMatchObject({ count: 20, p50: 300, p95: 300, outcomes: { ok: 19, other: 1 }, failureRate: 0.05 });
   });
 });
 

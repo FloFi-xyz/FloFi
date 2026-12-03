@@ -404,7 +404,10 @@ content-free timings until its cookie expires; the account is used only as an in
 Bounds per server instance: 60 events per account per 10 minutes, 600 per minute overall, 4 KiB per body, each journey id logged once. The
 line's retention is the log platform's. Purpose, proposed legal basis (LGPD art. 7 IX / GDPR art. 6(1)(f), pending owner and legal
 review), retention, deletion, access and the prerequisites before opting in: [docs/privacy/JOURNEY-TELEMETRY.md](../privacy/JOURNEY-TELEMETRY.md). `node scripts/journey-latency-report.mjs --environment
-<label>` turns these lines into p50/p95 (at least 20 samples per group) and refuses lines written by another deployment.
+<label>` turns these lines into p50/p95 (at least 20 samples per group) and refuses lines written by another deployment. Server-measured
+lines (`quote.discovery_window`, flow and RPC timings) carry `deployment_environment` since
+BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002 and are filtered by the same label; lines written before it have no label and are
+left out unless `--accept-unlabelled-server-lines` is passed, in which case the report says so (report format v3).
 
 Release order for this build: deploy the API (Railway) before the web (Vercel). A newer web against an older API still
 works (chat route discovery falls back to the old call shape), but only the newer API applies the conversational

@@ -3,15 +3,22 @@
 /**
  * BUILD-FLOFI-EXECUTION-PERFORMANCE-001: p50/p95 of the end-user journey from FloFi's existing structured logs (no second analytics system).
  *
- *   node scripts/journey-latency-report.mjs --environment PRODUCTION|PREVIEW|LOCAL|MOCKED [--min-sample 20] [file.ndjson ...]   (stdin without files)
+ *   node scripts/journey-latency-report.mjs --environment PRODUCTION|PREVIEW|LOCAL|MOCKED [--min-sample 20] [--accept-unlabelled-server-lines]
+ *        [file.ndjson ...]   (stdin without files)
  *
- * Reads the JSON lines `createLogger` writes (`journey.timing` from /api/flofi/journey, `quote.discovery_window` from route discovery) and
- * prints, per metric and per breakdown, the sample count and nearest-rank p50/p95. A group below the minimum sample (at least 20; it can be
- * raised, never lowered) prints INSUFFICIENT_SAMPLE instead of a percentile. The environment label is mandatory and copied verbatim; journey
- * lines written by another deployment (their `deployment` field) or without one are excluded and counted, never relabelled. Journey rows are
- * split by the network's registry environment (MAINNET or TESTNET), and a journey reported more than once counts once (its most complete
- * report). Provider answer times count one sample per provider per discovery, and providers still pending when the window closed are
- * counted as timeouts next to those percentiles. Content-free inputs only; other log lines are ignored.
+ * Reads the JSON lines `createLogger` writes (`journey.timing` from /api/flofi/journey, `quote.discovery_window` from route discovery and the
+ * server's own operation spans: `flow.call`, `flow.preview`, `quote.endpoint`, `mcp.tool`) and prints, per metric and per breakdown, the
+ * sample count and nearest-rank p50/p95. A group below the minimum sample (at least 20; it can be raised, never lowered) prints
+ * INSUFFICIENT_SAMPLE instead of a percentile. The environment label is mandatory and copied verbatim. Every line is held to it: a line written
+ * by another deployment environment (`deployment_environment`; a journey line's own `deployment` label on older receivers) or without a label is
+ * excluded and counted, never relabelled. BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002 closed the gap that let discovery lines of any
+ * environment into a report. Server lines written before that build carry no label: `--accept-unlabelled-server-lines` admits them when the
+ * operator knows which deployment's log stream was supplied, and the report states how many it admitted. Journey rows are split by the
+ * network's registry environment (MAINNET or TESTNET), and a journey reported more than once counts once (its most complete report). Provider
+ * answer times count one sample per provider per discovery, and providers still pending when the window closed are counted as timeouts next to
+ * those percentiles. A server operation counts every outcome in its latency sample (`ok`, `refused` and `error`), with the outcome counts and
+ * the failure rate beside the percentiles, so a faster report can never come from leaving failures out. Content-free inputs only; other log
+ * lines are ignored.
  */
 import { createReadStream, realpathSync } from 'node:fs';
 import { createInterface } from 'node:readline';
@@ -25,6 +32,10 @@ export const METRICS = Object.freeze(['intent_to_first_quote_ms', 'intent_to_bes
   'submission_to_confirmation_ms', 'confirmation_to_reconciliation_ms', 'workflow_total_duration_ms', 'user_ms', 'system_ms']);
 const BREAKDOWNS = ['network', 'operation', 'provider', 'wallet', 'outcome'];
 const PROVIDER = /^[a-z]{2,16}$/;
+/** Server-measured operation spans (`withSpan`): the event, and the fields that name the operation. */
+export const SERVER_OPERATIONS = Object.freeze({ 'flow.call': ['flow', 'action'], 'flow.preview': ['flow', 'action'], 'quote.endpoint': [], 'mcp.tool': ['tool'] });
+const LABEL = /^[A-Za-z0-9_.:-]{1,64}$/;
+const OUTCOMES = ['ok', 'refused', 'error'];
 
 export function percentiles(samples, minimum) {
   const values = samples.filter(n => Number.isFinite(n) && n >= 0).sort((a, b) => a - b);
@@ -33,9 +44,15 @@ export function percentiles(samples, minimum) {
   return { count: values.length, p50: rank(0.5), p95: rank(0.95) };
 }
 
+const ENVIRONMENT_NAMES = new Set(Object.values(ENVIRONMENTS).flat());
+/** Refusals and errors over every outcome, to four decimals; null without a sample. */
+const failureRate = counts => {
+  const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
+  return total ? Math.round(10_000 * (total - counts.ok) / total) / 10_000 : null;
+};
 const measured = record => METRICS.filter(metric => typeof record[metric] === 'number').length;
 
-export function summarize(lines, { environment, minimum = MINIMUM_SAMPLE }) {
+export function summarize(lines, { environment, minimum = MINIMUM_SAMPLE, acceptUnlabelledServerLines = false }) {
   if (!Object.hasOwn(ENVIRONMENTS, environment)) throw new Error('--environment must be PRODUCTION, PREVIEW, LOCAL or MOCKED');
   if (!Number.isSafeInteger(minimum) || minimum < MINIMUM_SAMPLE) throw new Error(`--min-sample must be an integer of at least ${MINIMUM_SAMPLE}`);
   const groups = new Map();
@@ -45,20 +62,37 @@ export function summarize(lines, { environment, minimum = MINIMUM_SAMPLE }) {
     return groups.get(key);
   };
   const journeys = new Map(), excluded = { otherDeployment: 0, unlabelled: 0 };
-  const timeouts = new Map(), routeDiscoveries = new Map();
-  let windows = 0;
+  const excludedServer = { otherDeployment: 0, unlabelled: 0 };
+  const timeouts = new Map(), routeDiscoveries = new Map(), outcomes = new Map();
+  let windows = 0, operations = 0, unlabelledAccepted = 0;
+  // A server-measured line belongs to the report only when its own environment label says so. An unlabelled line (written before the
+  // label existed) is admitted only on the operator's explicit word, and counted.
+  const serverLine = record => {
+    const label = record.deployment_environment;
+    if (typeof label !== 'string') {
+      if (!acceptUnlabelledServerLines) { excludedServer.unlabelled++; return false; }
+      unlabelledAccepted++;
+      return true;
+    }
+    if (ENVIRONMENTS[environment].includes(label)) return true;
+    excludedServer.otherDeployment++;
+    return false;
+  };
   for (const line of lines) {
     let record;
     try { record = JSON.parse(line); } catch { continue; }
     if (!record || typeof record !== 'object') continue;
     if (record.event === 'journey.timing') {
-      if (typeof record.deployment !== 'string') { excluded.unlabelled++; continue; }
-      if (!ENVIRONMENTS[environment].includes(record.deployment)) { excluded.otherDeployment++; continue; }
+      // The receiver writes its environment as `deployment`; the logger's own `deployment_environment` says the same on newer lines.
+      const label = ENVIRONMENT_NAMES.has(record.deployment) ? record.deployment : record.deployment_environment;
+      if (typeof label !== 'string') { excluded.unlabelled++; continue; }
+      if (!ENVIRONMENTS[environment].includes(label)) { excluded.otherDeployment++; continue; }
       // One journey counts once: keep its most complete report (the later one on a tie).
       const id = typeof record.journey_id === 'string' ? record.journey_id : `line-${journeys.size}`;
       const previous = journeys.get(id);
       if (!previous || measured(record) >= measured(previous)) journeys.set(id, record);
     } else if (record.event === 'quote.discovery_window') {
+      if (!serverLine(record)) continue;
       windows++;
       const route = `${record.source_chain}>${record.destination_chain}`;
       routeDiscoveries.set(route, (routeDiscoveries.get(route) ?? 0) + 1);
@@ -70,6 +104,18 @@ export function summarize(lines, { environment, minimum = MINIMUM_SAMPLE }) {
       }
       if (typeof record.first_executable_ms === 'number') group('discovery_first_executable_ms', 'route', route).samples.push(record.first_executable_ms);
       if (typeof record.duration_ms === 'number') group('discovery_total_ms', 'completeness', String(record.completeness ?? 'unknown')).samples.push(record.duration_ms);
+    } else if (Object.hasOwn(SERVER_OPERATIONS, record.event) && typeof record.duration_ms === 'number') {
+      const names = SERVER_OPERATIONS[record.event].map(field => record[field]);
+      if (names.some(name => typeof name !== 'string' || !LABEL.test(name)) || !serverLine(record)) continue;
+      operations++;
+      const value = [record.event, ...names].join(' ');
+      // Every outcome is a latency sample: a refusal or an error took the time it took.
+      group('server_operation_ms', 'operation', value).samples.push(record.duration_ms);
+      const counts = outcomes.get(value) ?? Object.fromEntries([...OUTCOMES, 'other'].map(outcome => [outcome, 0]));
+      // `withSpan` writes ok/refused/error; the MCP gateway writes OK or its classified code, which counts as `other` (a failure).
+      const outcome = String(record.outcome ?? '').toLowerCase();
+      counts[OUTCOMES.includes(outcome) ? outcome : 'other']++;
+      outcomes.set(value, counts);
     }
   }
   for (const record of journeys.values()) {
@@ -85,13 +131,15 @@ export function summarize(lines, { environment, minimum = MINIMUM_SAMPLE }) {
     .map(({ samples, ...row }) => ({ ...row, ...percentiles(samples, minimum),
       // Answer times are only the answers that arrived inside the window: the providers' timeouts are counted beside them, never hidden.
       ...row.metric === 'provider_answer_ms' ? { scope: 'ANSWERED_WITHIN_WINDOW', timedOut: timeouts.get(row.value) ?? 0 } : {},
-      ...row.metric === 'discovery_first_executable_ms' ? { scope: 'DISCOVERIES_WITH_AN_EXECUTABLE_ROUTE', discoveries: routeDiscoveries.get(row.value) ?? 0 } : {} }));
+      ...row.metric === 'discovery_first_executable_ms' ? { scope: 'DISCOVERIES_WITH_AN_EXECUTABLE_ROUTE', discoveries: routeDiscoveries.get(row.value) ?? 0 } : {},
+      ...row.metric === 'server_operation_ms' ? { scope: 'ALL_OUTCOMES', outcomes: outcomes.get(row.value), failureRate: failureRate(outcomes.get(row.value)) } : {} }));
   for (const [provider, count] of timeouts) if (!groups.has(JSON.stringify(['provider_answer_ms', 'provider', provider, null])))
     rows.push({ metric: 'provider_answer_ms', dimension: 'provider', value: provider, count: 0, result: 'INSUFFICIENT_SAMPLE', scope: 'ANSWERED_WITHIN_WINDOW', timedOut: count });
   // Journey timings come from a signed-in session but are the client's own measurements; discovery timings are measured by the server.
-  return { format: 'flofi.journey-latency-report.v2', environment, provenance: 'STRUCTURED_LOGS_AS_SUPPLIED',
-    evidence: { journeyTimings: 'CLIENT_REPORTED', quoteDiscovery: 'SERVER_MEASURED' }, minimumSample: minimum,
-    inputs: { journeys: journeys.size, discoveryWindows: windows, excludedJourneyLines: excluded }, rows };
+  return { format: 'flofi.journey-latency-report.v3', environment, provenance: 'STRUCTURED_LOGS_AS_SUPPLIED',
+    evidence: { journeyTimings: 'CLIENT_REPORTED', quoteDiscovery: 'SERVER_MEASURED', serverOperations: 'SERVER_MEASURED' }, minimumSample: minimum,
+    inputs: { journeys: journeys.size, discoveryWindows: windows, serverOperations: operations, excludedJourneyLines: excluded,
+      excludedServerLines: excludedServer, unlabelledServerLinesAccepted: unlabelledAccepted }, rows };
 }
 
 async function main(argv) {
@@ -99,6 +147,7 @@ async function main(argv) {
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--environment') options.environment = argv[++i];
     else if (argv[i] === '--min-sample') options.minimum = Number(argv[++i]);
+    else if (argv[i] === '--accept-unlabelled-server-lines') options.acceptUnlabelledServerLines = true;
     else files.push(argv[i]);
   }
   const lines = [];
