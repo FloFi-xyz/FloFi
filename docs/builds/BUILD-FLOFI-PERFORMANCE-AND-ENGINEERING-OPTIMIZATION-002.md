@@ -353,7 +353,21 @@ Local gates on the reviewed head: TBD-GATES
 
 ## 17. Certification evidence
 
-TBD-CERT
+CircleCI is the certification authority and certifies the exact head of the branch. This file cannot contain the result of the
+pipeline that certifies it: adding the result would be a new commit, which supersedes that certification. The certification status of
+the final head is therefore reported in the pull request and in the delivery message, not here.
+
+What this file can state:
+
+- The branch was pushed once, after the reviews and the local gates, so that one certification covers the whole build.
+- The first certification of this topology is also its measurement: the projected figures of sections 5 to 7 (job durations, wall
+  clock, credits) are to be replaced by the pipeline's own numbers, read with the same method as the baseline (job durations from
+  CircleCI, credits estimated as duration times class rate).
+- Not run locally and left to CircleCI: the fork suite (no Anvil bootstrapped here), every browser profile (no headless shell
+  bootstrapped here), the dependency security policy, the production build's function-trace and client-artifact gates, the SBOM.
+- `agent_guard.py review --base origin/main` lists all 19 specialists as completed and, truthfully, each as having reviewed an
+  earlier revision than the final head: fixes were made after each review. Workflow, swap and security gave a final verdict after
+  their fixes; the other specialists did not re-read the later commits.
 
 ## 18. Remaining bottlenecks
 
