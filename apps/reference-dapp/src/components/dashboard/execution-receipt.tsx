@@ -16,7 +16,7 @@ import { historyStatusLabel } from './dashboard-status';
 import { NetworkBrandIcon } from '../brand-icon';
 
 const ICON: Readonly<Record<string, Parameters<typeof ActionIcon>[0]['action']>> = {
-  Swap: 'swap', Bridge: 'bridge', 'Pool / Liquidity': 'pool', 'Prepare liquidity': 'pool', Send: 'transfer', Supply: 'supply', Borrow: 'borrow',
+  Swap: 'swap', Bridge: 'bridge', 'Buy Bitcoin': 'bridge', 'Pool / Liquidity': 'pool', 'Prepare liquidity': 'pool', Send: 'transfer', Supply: 'supply', Borrow: 'borrow',
   Repay: 'repay', Withdraw: 'withdraw', Stocks: 'stocks',
 };
 

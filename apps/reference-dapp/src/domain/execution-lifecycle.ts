@@ -6,6 +6,7 @@ import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { CROSSCHAIN_ROUTER_PROFILES, ROBINHOOD_TESTNET_TRANSFER, solanaSwapRuntime } from '@defi-workflow-engine/action-registry';
 import { isPristineDraft, type Workflow } from './initial-workflow';
 import { composerActions, composerSummary } from './composer-presentation';
+import { universalBridgeDetails } from './universal-bridge-authoring';
 import { isUniswapPositionRecord, liquidityPositionActionLabel, simulationAmount, simulationProvider } from './simulation-presentation';
 import { shellChainLabel } from './product-shell';
 import type { ExecutionStepEvidence } from './execution-step-evidence';
@@ -442,7 +443,10 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
     const completed = own.length > 0 && own.every(op => op.state === 'confirmed');
     const status = completed ? 'confirmed' : live?.state ?? 'waiting';
     const intent = own.some(op => op.intent);
-    return { id: node.nodeId, number: index + 1, action: card.action.includes('.') ? 'Action' : card.action, input: card.amount === 'Amount not available' ? '—' : card.amount, pair: card.bridgePair ?? card.detail ?? null, network: card.chain,
+    // BUILD-BITCOIN-WALLET-002: a universal bridge that delivers native BTC on Bitcoin is named as the operation the owner chose (Buy Bitcoin) in
+    // receipts, run details and History. Presentation only: the node's action type and the Canvas card's own behavior are unchanged.
+    const universal = universalBridgeDetails(node), buysBitcoin = universal?.destination === 'bitcoin' && universal.outputSymbol === 'BTC';
+    return { id: node.nodeId, number: index + 1, action: buysBitcoin ? 'Buy Bitcoin' : card.action.includes('.') ? 'Action' : card.action, input: card.amount === 'Amount not available' ? '—' : card.amount, pair: card.bridgePair ?? card.detail ?? null, network: card.chain,
       provider: source.kind === 'universal' ? simulationProvider(source.state.record?.review.route.provider ?? '') ?? card.provider ?? null
         : source.kind === 'router' ? simulationProvider(source.state.record?.review.route.routingProvider ?? '') ?? card.provider ?? null : source.kind === 'cow' ? 'CoW Protocol' : card.provider === 'Provider not specified' ? null : card.provider ?? null,
       tokens: [...new Set(`${card.amount} ${card.detail ?? ''} ${card.bridgePair ?? ''}`.match(/\b(?:devUSDC|USDC|WETH|ETH|WSOL|SOL|USDT)\b/g) ?? [])],
