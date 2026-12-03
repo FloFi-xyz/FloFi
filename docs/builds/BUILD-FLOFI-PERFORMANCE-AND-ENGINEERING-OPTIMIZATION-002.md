@@ -115,8 +115,9 @@ PRs #148, #260, #261, #268, #269, #270 and #271 are all merged on `main` (merge 
 - `createCatalogReviewReadRpc` (`public-testnet-rpc.ts`): the Review client sends small state reads in JSON-RPC batch envelopes under
   the same pacing and the same retry budget. Receipts, transactions by hash, logs and `eth_blockNumber` are never batched. Each item
   is validated by id; an incomplete envelope is asked again one read at a time.
-- Catalog swap (`public-testnet-service.ts`): `catalogQuote`, `bindSwapOwner`, `bindSwapGas`, `verifyCatalogToken` on the Review
-  path. The indicative path is untouched.
+- Catalog swap (`public-testnet-service.ts`): `catalogQuote`, `bindSwapOwner`, `bindSwapGas`, and `verifyCatalogToken` when the swap
+  Review asks for the overlap. The indicative path is untouched, and the liquidity service, which shares `verifyCatalogToken`, reads
+  one after another as before.
 - Universal router (`universal-router/service.ts`, `evm-chain.ts`): `buildReview`, `assertRequestFees`, `beginEvm`. This is the bridge
   and Bitcoin-destination Review.
 - Nothing is cached. No provider timeout changed. No route, fee, limit or policy changed.
@@ -298,7 +299,57 @@ shown by reading the code.
 
 ## 16. Regression and specialist review results
 
-TBD-REVIEW
+`agent_guard.py impact --base origin/main` selects all 19 specialists as must-review (every role file changed). Each was run read-only,
+at most three at a time, with its domain report and the changed paths given inline (the review hook does not let a specialist read a
+file outside the repository). Specialists cannot run commands; every search and test they asked for was run by the main session.
+
+| Specialist | Verdict | What it changed |
+| --- | --- | --- |
+| flofi-workflow | OK with notes | Source network verdict before the provider ask; quote expiry judged at the original point; a non-numeric fan-out is sequential |
+| flofi-security | OK with notes | A PARTIAL route comparison is not reused inside a turn |
+| flofi-swap | OK with notes | Retry budget pinned by a test; abandoned envelope reads answered as abandoned; the dead-pool extra reads stated in this report |
+| flofi-protocol-integrations | OK with notes | Envelope given up after three attempts and asked as single reads; full-transaction blocks never batched; Bitcoin skill wording |
+| flofi-mcp | OK with notes | `off` and unknown deployment facts are read again within a request |
+| flofi-infrastructure-ci | BLOCKING, fixed | The PostgreSQL job had lost its package build (it would have failed the first certification); diagnostics matched the logger's `WARN` |
+| flofi-bridge | OK with notes | Same provider-ask ordering point as workflow; the remaining early ask is disclosed in section 4 |
+| flofi-wallet-execution | OK with notes | Missing history refused at once on the Review client; docstring corrected |
+| flofi-chat | BLOCKING, fixed | A comparison with a provider that failed for now is not reused inside a turn |
+| flofi-channels | OK with notes | Owner-scoped reads two at a time instead of three (connection pool of the embedded runtime) |
+| flofi-admin-analytics | OK with notes | Environment label written last; baseline method and sample flags stated in this report |
+| flofi-data-privacy | OK with notes | The telemetry privacy document names the new field; early RPC and provider asks disclosed |
+| flofi-transfer-payments | OK with notes | The on-top fee sentence of the skill scoped to EVM |
+| flofi-developers | OK with notes | Role text corrected (production key refusal codes) |
+| flofi-lending | OK with notes | none (notes below) |
+| flofi-liquidity | OK with notes | Token verification overlap limited to the swap Review; liquidity reads sequentially as before |
+| flofi-automations | OK with notes | Docstring corrected (observation uses the Review client) |
+| flofi-payments-billing | No findings | Skill citation corrected |
+| flofi-frontend-ux | TBD-FRONTEND | TBD-FRONTEND |
+
+Notes left open, for the owner:
+
+- `sharedRunsRead` with `evidenceOfRecord`: a run whose second `status` read failed used to be listed as unreconciled with the status
+  INCOMPLETE; that second read no longer exists, so the case is gone (the record read either succeeds or the run is omitted and the
+  status is INCOMPLETE). Same durable record, safe direction, but it is a lifecycle difference.
+- `observeRuntime` keeps the first failure by arrival. With two runs read at once, a deadline may surface as INCOMPLETE instead of
+  STATUS_UNKNOWN when failures are mixed. Both outcomes existed before and both say the state is unknown.
+- `src/automations/service.ts` calls `sharedRunsRead` for an unbounded number of occurrences at once (as before); each occurrence
+  now reads two runs at a time instead of one.
+- Coverage gaps named by reviewers: no ordering test for a disabled source network, a wrong chain, or the Solana and Bitcoin branches
+  of the bridge Review; no Solana lending repay case through `evidenceOfRecord`; no durable worker suite observes a swap through
+  the Review client (the harness and fork suites bypass it, see section 19).
+
+Existing assertions changed on purpose (no test was removed):
+
+| Test | Change | Why |
+| --- | --- | --- |
+| `src/server/journey-telemetry.test.ts` | fixtures carry `deployment_environment`; report format v3 | the report filters server lines by the label |
+| `src/platform/state-host.pg.test.ts` (2 key lists) | `deployment_environment` added, value asserted | the test pins the exact fields of the line |
+| `backend/cloud-execution.pg.test.ts` | same | same |
+| `backend/workflow-run-worker-startup.pg.test.ts` | same | same |
+| `scripts/test_ci_optimization.py` | job sets include `certification-static`; one list comparison sorts both sides as text | topology change; `10/10` sorts before `2/10` |
+| `backend/api-failover.pg.test.ts` | no assertion changed; failure-only diagnostics added | section 18 |
+
+Local gates on the reviewed head: TBD-GATES
 
 ## 17. Certification evidence
 
@@ -323,6 +374,14 @@ TBD-CERT
 
 ## 19. Evidence limitations
 
+- The Review read client exists only in live mode (`evm-catalog-runtime.ts`, `robinhood-mainnet.ts`). The MOCKED harness, the fork
+  suites and the browser suites bypass it, so certification proves that nothing else regressed, not that the batched client works
+  against a real node. Its evidence is unit tests against a mocked `fetch` (envelope validation, refusals, fallbacks, retries) and the
+  fact that the indicative quote client has used the same envelope code in production. Swap Review, Execute, observation and
+  reconciliation on the four catalog networks will meet a real node for the first time on a hosted deployment. Recommended before
+  production: one swap Review and one status observation per network on a Preview deployment. No log line reports a Review envelope
+  fallback today (the envelope counters are recorded only around the indicative quote), so the check is the outcome and the
+  `flow.call` duration of `prepare` and `begin`.
 - The environment label is only as good as its rule: any Railway environment, `FLOFI_DEPLOYMENT=hosted`, or a Vercel deployment with
   an unknown environment name is labelled `production` (the application's existing rule, now relied on by the report). A
   non-production Railway environment would be counted as PRODUCTION. LOCAL and MOCKED accept the same labels, so that distinction is
