@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: Apache-2.0
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- BUILD-BITCOIN-WALLET-002: verified external Bitcoin Mainnet wallet associations.
 SET LOCAL lock_timeout = '5s';
 

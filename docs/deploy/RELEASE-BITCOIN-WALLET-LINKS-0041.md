@@ -16,7 +16,7 @@ not shown.
 | --- | --- | --- | --- |
 | Shipped by this build (unchanged) | 28 | `saved_recipients` | `ee73e909b6747c47c0bca877c8621d55229348177f0e7c6d68e47000a8fca64f` |
 | Certified earlier (optional, each with its own procedure) | 29–40 | `finops_ledger` … `bitcoin_recipients` | see `CERTIFIED_FORWARD_MIGRATIONS` |
-| **Certified by this build** | 41 | `bitcoin_wallet_links` | `539817f7e7ce91778112440c1c971d8e44a4cb7fcd0d73a28cbb04d719090e03` |
+| **Certified by this build** | 41 | `bitcoin_wallet_links` | `135b284c540fd73a8b6ca4b810ed271350d43d98a58375494797b5fd43616dea` |
 
 Exact bytes: `packages/cloud-runtime/optional-migrations/0041_bitcoin_wallet_links.sql`. Assessment:
 [SCHEMA-COMPATIBILITY.md §33](./SCHEMA-COMPATIBILITY.md#33-certificate-0041_bitcoin_wallet_links). Emergency reversal:
@@ -54,32 +54,66 @@ cannot move funds from, a linked address.
 
 ## Stages
 
-1. **Certificate rollout (Release A).** Merge and deploy this build to every consumer. Confirm each reports `schema.compatible` at version 40.
-2. **Rehearsal.** On a disposable branch of the production database, run the command below and the verification queries. Then run the
-   reversal script on the same branch and confirm the schema-40 catalog returns.
-3. **Activation (Release B, owner only).** With `DATABASE_MIGRATION_URL` set to the direct owner connection:
+1. **Certificate rollout (Release A).** Merge and deploy this build to every database consumer: Vercel Production, the Railway API, the Railway
+   worker, any preview sharing a database and every operator CLI checkout. Confirm each deployment's commit and that each reports
+   `schema.compatible` at version 40. A consumer left on the 0040-era certificate would refuse schema 41 after activation.
+2. **Rehearsal on a dedicated disposable Neon branch** (never a shared Preview database). From the reviewed checkout, with a direct
+   `DATABASE_MIGRATION_URL` for that branch in the operator shell only (never committed, never pasted into chat or logs): record the read-only
+   verification below, run the command of stage 3, record the verification again, apply this build's least-privilege policy if the branch uses
+   it, restart the API and worker against the branch and confirm they start. Then run the emergency reversal on the same branch and confirm the
+   schema-40 catalog returns. **Delete the rehearsal branch once verified:** it is a copy of production personal data and must not outlive the
+   rehearsal.
+3. **Activation (Release B, owner decision, not authorized by this build).** Precondition: production is at **exactly schema 40** (re-read
+   `schema_migrations` read-only first) and stage 1 holds everywhere. Take a Neon restore point. Then, with the direct production
+   `DATABASE_MIGRATION_URL`:
 
    ```
    node apps/reference-dapp/backend/admin-cli.ts bitcoin-wallet-links-migrate --tenant default
    ```
 
-   The result is `{"tenantId":"default","applied":[41]}`; a rerun answers `"applied":[]`. A lock timeout (five seconds on `flofi_accounts`
-   for the foreign key) rolls the transaction back completely and can be retried in a quieter moment.
-4. **Least privilege.** If the database uses the least-privilege policy, re-apply this build's policy, now pinned to the schema-41 ledger. The
-   runtime role receives SELECT, INSERT and DELETE on the new table and UPDATE on `address` and `linked_at` (the upsert). No other role has access.
+   The result is `{"tenantId":"default","applied":[41]}`; a rerun answers `"applied":[]`. The command checks schema compatibility, refuses below
+   schema 40, verifies the file's SHA-256 against the certificate (`BITCOIN_WALLET_LINKS_MIGRATION_DIGEST_MISMATCH`,
+   `BITCOIN_WALLET_LINKS_MIGRATION_NOT_CERTIFIED`) and applies only 0041 in one transaction under the migration advisory lock. Its foreign key
+   takes a SHARE ROW EXCLUSIVE lock on `flofi_accounts` for the duration of the transaction, so first sign-ins, onboarding and account deletion
+   wait briefly; on its five-second lock timeout it rolls back completely and can be retried in a quieter moment. The restore point exists only
+   to undo a failed activation before any link is written; delete it once activation is verified.
+4. **Least privilege, in the same window.** If the database enforces the least-privilege policy, re-apply this build's policy (pinned to the
+   schema-41 ledger) immediately after stage 3. Until it is applied the runtime role has no privilege on the new table; this build then keeps
+   working exactly as on schema 40 (it uses links only when the ledger holds 0041 and the connection holds the grants it needs: SELECT, INSERT,
+   DELETE and UPDATE of `address` and `linked_at`). No other role receives access.
 5. **Verification (read-only).**
 
    ```sql
    SELECT version, name, sha256 FROM schema_migrations WHERE version >= 40 ORDER BY version;
+   SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'flofi_bitcoin_wallet_links'::regclass ORDER BY conname;
+   SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'flofi_bitcoin_wallet_links' ORDER BY indexname;
+   SELECT grantee, privilege_type FROM information_schema.role_table_grants WHERE table_name = 'flofi_bitcoin_wallet_links' ORDER BY 1, 2;
    SELECT count(*) FROM flofi_bitcoin_wallet_links;
    ```
 
+   Expected constraints: the address CHECK (`^bc1q[02-9ac-hj-np-z]{38}$`), the primary key `(tenant_id, account_id)`, the foreign key to
+   `flofi_accounts(tenant_id, account_id) ON DELETE CASCADE`, `UNIQUE (tenant_id, address)` and, on PostgreSQL 18, one NOT NULL constraint per
+   column. Expected indexes: `flofi_bitcoin_wallet_links_pkey` and `flofi_bitcoin_wallet_links_tenant_id_address_key`.
+
 ## Rollback
 
-- Application rollback after Release A and before Release B: any earlier build that serves schema 40.
-- After Release B: builds whose certificate stops at 0040 refuse schema 41. Roll back to a build that carries this certificate, or run the
-  emergency reversal. The reversal refuses while any link exists (`BITCOIN_WALLET_LINKS_PRESENT`) and only when 0041 is the ledger head
-  (`NOT_CERTIFIED_0041_HEAD`). Then re-apply the schema-40 least-privilege policy of the previous release.
+- **Before Release B:** any earlier build that serves schema 40.
+- **After activation, application rollback:** only to a build carrying this certificate (this release or later). A build whose certificate
+  stops at 0040 refuses schema 41 (`MIGRATION_HISTORY_MISMATCH`) and must not be deployed.
+- **Never revert the certificate after activation.** `main` auto-deploys the Railway API, the Railway worker and Vercel. Once 0041 is applied, a
+  revert of this build on `main` must keep the 0041 certificate entry (`CERTIFIED_FORWARD_MIGRATIONS`), the frozen SQL and their pins, and
+  revert feature code only. Otherwise every component refuses schema 41 at its next cold start (an outage). Certificates are never removed
+  (§2 of SCHEMA-COMPATIBILITY.md); run the emergency reversal first if the schema itself must go back.
+- **A partial revert after activation must keep the disconnect path.** While any link exists, a revert keeps the code that reads and removes a
+  link (`bitcoinWalletLink`, `unlinkBitcoinWallet` and the disconnect action) and the retirement blocker, and removes only new links. Otherwise
+  owners could no longer remove an association short of deleting their account. A full revert needs the emergency reversal first.
+- **Emergency reversal (owner decision, last resort):** valid only while 0041 is the newest migration and no link exists
+  (`NOT_CERTIFIED_0041_HEAD`, `BITCOIN_WALLET_LINKS_PRESENT`); it never deletes a link. Run
+  `psql "$DATABASE_MIGRATION_URL" -v ON_ERROR_STOP=1 -f docs/deploy/RELEASE-BITCOIN-WALLET-LINKS-0041.reversal.sql`. Dropping the table also
+  removes its foreign-key triggers on `flofi_accounts`, which takes a brief exclusive lock on that table (five-second lock timeout). Afterwards
+  re-apply the schema-40 least-privilege policy of the previous release (`git show 4b546b43:docs/deploy/database-privileges/policy.sql`, ledger
+  `0c57e152…`). Asserted on disposable PostgreSQL by `certificate-0041.pg.test.ts`, which runs this exact file.
+- Never edit the ledger by hand, delete links on owners' behalf, or run other ad hoc DDL.
 
 ## Privacy
 

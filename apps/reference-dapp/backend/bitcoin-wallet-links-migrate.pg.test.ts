@@ -63,7 +63,7 @@ it('applies only the certified 0041 on exact schema 40; refuses below 40; reruns
   expect(await installed()).toBe(true);
   expect((await db.query('SELECT version, name, sha256 FROM schema_migrations WHERE version >= 29 ORDER BY version')).rows)
     .toEqual(CERTIFICATE.migrations.map(m => ({ ...m })));
-  expect(CERTIFICATE.migrations[12]).toEqual({ version: 41, name: 'bitcoin_wallet_links', sha256: '539817f7e7ce91778112440c1c971d8e44a4cb7fcd0d73a28cbb04d719090e03' });
+  expect(CERTIFICATE.migrations[12]).toEqual({ version: 41, name: 'bitcoin_wallet_links', sha256: '135b284c540fd73a8b6ca4b810ed271350d43d98a58375494797b5fd43616dea' });
   await db.query(`INSERT INTO flofi_bitcoin_wallet_links (tenant_id, account_id, address, linked_at) VALUES ('default', $1, $2, now())`, [ACCOUNT, ADDRESS]);
 
   // A rerun, and every earlier operator command on schema 41, verifies the ledger and applies nothing; so does the ordinary deployment migration.

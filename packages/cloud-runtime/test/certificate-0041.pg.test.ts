@@ -17,7 +17,7 @@ import { assertSchemaCompatible, assertSchemaCurrent, CERTIFIED_FORWARD_MIGRATIO
 import { createTestDatabase, type TestDatabase } from './pg-harness.js';
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
-const SHA_0041 = '539817f7e7ce91778112440c1c971d8e44a4cb7fcd0d73a28cbb04d719090e03';
+const SHA_0041 = '135b284c540fd73a8b6ca4b810ed271350d43d98a58375494797b5fd43616dea';
 const CERTIFICATE = CERTIFIED_FORWARD_MIGRATIONS.find(c => c.base.version === 28)!;
 const V28 = SHIPPED_MIGRATIONS.slice(0, 28);
 /** The certificate as it stood at 0040 (main before this build). A build with it must refuse schema 41. */

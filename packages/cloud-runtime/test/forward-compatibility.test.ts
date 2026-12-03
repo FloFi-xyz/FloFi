@@ -146,7 +146,7 @@ describe('BUILD-DB-COMPAT-001 schema decision rule', () => {
       { version: 39, name: 'lending_history_purge', sha256: '41e7f8e0c981a69ffe1ab3513a6069e8a2386eac107ba81a9c935beb1fa9e916' },
       // BTC-NATIVE-001: Saved Recipients may hold a canonical Bitcoin Mainnet address; 0028's two CHECKs widened (certificate-0040.pg.test.ts).
       { version: 40, name: 'bitcoin_recipients', sha256: 'eb8d1d7c5c29dc92b89a2bdc644f624c00eb9df55389d4181aaef7f66cddc682' },
-      { version: 41, name: 'bitcoin_wallet_links', sha256: '539817f7e7ce91778112440c1c971d8e44a4cb7fcd0d73a28cbb04d719090e03' }]);
+      { version: 41, name: 'bitcoin_wallet_links', sha256: '135b284c540fd73a8b6ca4b810ed271350d43d98a58375494797b5fd43616dea' }]);
   });
   it('classifies each FinOps-era certificate prefix and keeps the legacy refusal messages', async () => {
     const shipped = SHIPPED_MIGRATIONS.slice(0, 28);

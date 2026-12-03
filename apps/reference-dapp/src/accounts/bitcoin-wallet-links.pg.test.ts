@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { assertSchemaCompatible, CERTIFIED_FORWARD_MIGRATIONS, forwardMigrationSqlUrl, loadMigrations, migrate } from '@defi-workflow-engine/cloud-runtime';
+import { assertSchemaCompatible, CERTIFIED_FORWARD_MIGRATIONS, createDatabase, forwardMigrationSqlUrl, loadMigrations, migrate } from '@defi-workflow-engine/cloud-runtime';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
 import { createAccountStore } from './account-store.ts';
 
@@ -52,4 +52,39 @@ it('serves schema 40 without wallet links and pins the opt-in schema 41 associat
   expect(await otherTenant.bitcoinWalletLink(other.accountId)).toEqual({ address });
   await otherTenant.deleteAccount(other.accountId);
   expect(await otherTenant.bitcoinWalletLink(other.accountId)).toEqual({ address: null });
+});
+
+it('behaves as schema 40 while the runtime lacks the 0041 grants (after activation, before the re-applied least-privilege policy)', async () => {
+  const t = await createTestDatabase({ migrated: false });
+  const role = `flofi_links_probe_${Math.random().toString(36).slice(2, 10)}`;
+  let limited: ReturnType<typeof createDatabase> | undefined;
+  try {
+    const chain = [...await loadMigrations(), ...await Promise.all(certificate.migrations.map(async identity =>
+      ({ ...identity, sql: await readFile(forwardMigrationSqlUrl(identity), 'utf8') })))];
+    await migrate(t.db, chain);
+    await t.db.query("INSERT INTO tenants (tenant_id) VALUES ('default') ON CONFLICT DO NOTHING");
+    const owner = createAccountStore(t.db, 'default');
+    const account = await owner.signIn({ kind: 'google', subject: 'grant-window', label: null });
+    // A runtime that can read and write the existing tables but has no privilege on the new one, as an enforced schema-40 policy leaves it.
+    await t.db.query(`CREATE ROLE ${role} NOLOGIN; GRANT USAGE ON SCHEMA public TO ${role};
+      GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${role}; REVOKE ALL ON flofi_bitcoin_wallet_links FROM ${role};
+      GRANT ${role} TO CURRENT_USER`);
+    const url = new URL(t.url);
+    url.searchParams.set('options', `-c role=${role}`);
+    limited = createDatabase({ connectionString: url.toString(), maxConnections: 1 });
+    const runtime = createAccountStore(limited, 'default');
+    expect(await runtime.bitcoinWalletLink(account.accountId)).toBeNull();
+    expect(await runtime.retirementBlockers(account.accountId)).not.toContain('WALLETS');
+    const now = new Date();
+    await expect(runtime.linkBitcoinWallet(account, { proof: 'f'.repeat(64), address, expiresAt: new Date(now.getTime() + 300_000) }, now)).resolves.toBeUndefined();
+    await expect(runtime.unlinkBitcoinWallet(account.accountId)).resolves.toBeUndefined();
+    // Nothing was written to the new table; the owner connection (full grants) sees no link.
+    expect(await owner.bitcoinWalletLink(account.accountId)).toEqual({ address: null });
+  } finally {
+    await limited?.close();
+    await t.drop();
+    await createTestDatabase({ migrated: false }).then(async cleanup => {
+      try { await cleanup.db.query(`DROP ROLE IF EXISTS ${role}`); } finally { await cleanup.drop(); }
+    });
+  }
 });

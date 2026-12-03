@@ -96,9 +96,18 @@ export const RETIREMENT_CHECKS: readonly (readonly [RetirementBlocker, string])[
 ];
 
 const BITCOIN_WALLET_LINK_MIGRATION = CERTIFIED_FORWARD_MIGRATIONS.flatMap(c => c.migrations).find(m => m.version === 41 && m.name === 'bitcoin_wallet_links');
+/**
+ * Links are used only once the exact certified 0041 is in the ledger AND this connection holds the grants the store needs. Between the owner's
+ * activation and the re-applied least-privilege policy (RELEASE-BITCOIN-WALLET-LINKS-0041.md), the deployment keeps working as on schema 40.
+ */
 async function bitcoinWalletLinksActive(q: Queryable): Promise<boolean> {
   const migration = BITCOIN_WALLET_LINK_MIGRATION;
-  return !!migration && (await q.query('SELECT 1 FROM schema_migrations WHERE version=$1 AND name=$2 AND sha256=$3',
+  return !!migration && (await q.query(`SELECT 1 FROM schema_migrations WHERE version=$1 AND name=$2 AND sha256=$3
+    AND CASE WHEN to_regclass('public.flofi_bitcoin_wallet_links') IS NULL THEN false
+      ELSE has_table_privilege('public.flofi_bitcoin_wallet_links', 'SELECT') AND has_table_privilege('public.flofi_bitcoin_wallet_links', 'INSERT')
+        AND has_table_privilege('public.flofi_bitcoin_wallet_links', 'DELETE')
+        AND has_column_privilege('public.flofi_bitcoin_wallet_links', 'address', 'UPDATE')
+        AND has_column_privilege('public.flofi_bitcoin_wallet_links', 'linked_at', 'UPDATE') END`,
     [migration.version, migration.name, migration.sha256])).rowCount === 1;
 }
 

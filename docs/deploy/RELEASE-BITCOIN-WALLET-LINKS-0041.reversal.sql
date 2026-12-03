@@ -10,7 +10,7 @@ SET LOCAL lock_timeout = '5s';
 SELECT pg_advisory_xact_lock(7340032001);
 DO $$ BEGIN
   IF (SELECT max(version) FROM schema_migrations) <> 41 OR NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 41 AND name = 'bitcoin_wallet_links'
-    AND sha256 = '539817f7e7ce91778112440c1c971d8e44a4cb7fcd0d73a28cbb04d719090e03') THEN RAISE EXCEPTION 'NOT_CERTIFIED_0041_HEAD'; END IF;
+    AND sha256 = '135b284c540fd73a8b6ca4b810ed271350d43d98a58375494797b5fd43616dea') THEN RAISE EXCEPTION 'NOT_CERTIFIED_0041_HEAD'; END IF;
 END $$;
 -- No wallet can be linked between the check below and the drop.
 LOCK TABLE flofi_bitcoin_wallet_links IN ACCESS EXCLUSIVE MODE;
@@ -19,5 +19,5 @@ DO $$ BEGIN
 END $$;
 DROP TABLE flofi_bitcoin_wallet_links;
 DELETE FROM schema_migrations WHERE version = 41 AND name = 'bitcoin_wallet_links'
-  AND sha256 = '539817f7e7ce91778112440c1c971d8e44a4cb7fcd0d73a28cbb04d719090e03';
+  AND sha256 = '135b284c540fd73a8b6ca4b810ed271350d43d98a58375494797b5fd43616dea';
 COMMIT;
