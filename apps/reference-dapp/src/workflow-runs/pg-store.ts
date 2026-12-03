@@ -32,6 +32,7 @@ export type BoundResolution = { readonly amountFrom: number; readonly asset: { r
 export type StepOutcome = {
   /** BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: USER_FUNDED_GROUP — the step ran inside an owner-authorized execution group (`executionId` = `<run>:g<k>`). */
   readonly kind: 'OWNER_RUN' | 'DELEGATED_STEP' | 'USER_FUNDED_GROUP'; readonly executionId: string; readonly flow: string | null; readonly status: string;
+  readonly provenance?: string;
   readonly transactions: readonly { readonly chain: string; readonly hash: string }[];
   readonly evidence: { readonly environment: string; readonly outcome: string; readonly bundleHash: string | null } | null;
   readonly spent: readonly { readonly asset: string; readonly amount: string }[];

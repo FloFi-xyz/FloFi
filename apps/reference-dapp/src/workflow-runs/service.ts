@@ -1205,6 +1205,7 @@ export type RunStepView = { readonly index: number; readonly action: string; rea
     /** Transaction hashes / signatures the step submitted (public references only; never transaction bytes). */
     readonly submissions: readonly { readonly chain: string; readonly hash: string; readonly explorerUrl: string | null }[];
     readonly spent: readonly { readonly asset: string; readonly amount: string }[]; readonly received: readonly { readonly asset: string; readonly amount: string }[];
+    readonly networkFee?: import('../platform/approval-workflow-results.ts').ApprovalNetworkFee;
     readonly receiptUrl: string | null } | null };
 export type RunView = { readonly workflowRunId: string; readonly approvalId: string; readonly state: string; readonly mode: string | null; readonly stepCount: number;
   readonly currentStep: number; readonly code: string | null; readonly workflowHash: string; readonly expiresAt: string; readonly completedAt: string | null;
@@ -1379,13 +1380,16 @@ export async function runView(deps: { readonly store: Pick<WorkflowRunStore, 'st
       ...g.strategy === 'SOLANA_SIGN_ALL' && hasEarlierSolanaBatchRequest(g.outcome) ? { mayHaveExecuted: true as const } : {} };
   });
   const views: RunStepView[] = steps.map(s => {
-    const local = s.outcome?.evidence?.environment === 'MOCKED';
+    const local = s.outcome?.evidence?.environment === 'MOCKED' || s.outcome?.kind === 'OWNER_RUN' && s.outcome.provenance === 'MOCKED';
     const outcome = options.outcomes && s.outcome ? { executionId: s.outcome.executionId, kind: s.outcome.kind, status: s.outcome.status, evidence: s.outcome.evidence,
-      submissions: s.outcome.transactions.map(t => ({ chain: t.chain, hash: t.hash, explorerUrl: executionExplorer(t.chain, t.hash, local) })),
+      submissions: s.outcome.transactions.map(t => ({ chain: t.chain, hash: t.hash,
+        explorerUrl: s.code === 'BRIDGE_REFUNDED' && !s.outcome?.evidence && s.outcome?.kind === 'OWNER_RUN' && !s.outcome.provenance
+          ? null : executionExplorer(t.chain, t.hash, local) })),
       // BUILD-FLOFI-MAINNET-BRIDGE-RECONCILIATION-003 (flofi-mcp review): the published status keeps its declared { asset, amount } shape; the
       // internal Relay order-proof marker stays a funding fact, never a field of MCP, Developer API or channel responses.
       spent: s.outcome.spent, received: s.outcome.received.map(({ asset, amount }) => ({ asset, amount })),
-      receiptUrl: options.origin && s.outcome.kind === 'OWNER_RUN' && s.state === 'RECONCILED' ? `${options.origin}/app/dashboard/runs/${encodeURIComponent(s.outcome.executionId)}` : null } : null;
+      receiptUrl: options.origin && s.outcome.kind === 'OWNER_RUN' && (s.state === 'RECONCILED' || s.code === 'BRIDGE_REFUNDED')
+        ? `${options.origin}/app/dashboard/runs/${encodeURIComponent(s.outcome.executionId)}` : null } : null;
     return { index: s.stepIndex, action: composed.ok ? composed.steps[s.stepIndex]?.strategy.action ?? 'unknown' : 'unknown', state: s.state, flow: s.flow,
       // A bound step's own hash encodes the amount it resolved to: withheld with the amounts when status is not shared.
       stepWorkflowHash: options.outcomes || !s.bound ? s.workflowHash : null, code: s.code, bound: options.outcomes ? s.bound : null, outcome };

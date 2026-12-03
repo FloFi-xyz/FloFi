@@ -68,6 +68,7 @@ function bridgeSettlement(flow: FlowName, value: unknown, sourceChain: string): 
   if (!refunded && record?.verdict !== 'RECONCILED') return null;
   const settlement = object(refunded ? record?.refund : record?.destination);
   if (!settlement || !refunded && (universal ? settlement.final !== true : settlement.safe !== true)) return null;
+  if (refunded && universal && (object(record?.source)?.final !== true || settlement.chainId !== sourceChain)) return null;
   const chain = universal ? settlement.chainId : refunded ? sourceChain : object(object(record?.review)?.intent)?.destinationChain;
   const hash = settlement.transactionHash;
   if (typeof chain !== 'string' || typeof hash !== 'string') return null;
@@ -92,7 +93,7 @@ export async function observeOwnerStep(runtime: EngineRuntime, input: { readonly
     if (!listed.ok) return { verdict: 'UNAVAILABLE', code: listed.code };
     candidates = listed.value.filter(r => r.flow === flow && Date.parse(r.updatedAt) >= since).slice(0, MAX_CANDIDATES);
   }
-  type Seen = { refunded: boolean; runId: string; createdAt: number; status: string; errorCode: string | null; needsObservation: boolean; submitted: readonly string[];
+  type Seen = { refunded: boolean; runId: string; createdAt: number; status: string; provenance: string; errorCode: string | null; needsObservation: boolean; submitted: readonly string[];
     refusedBeforeSend: string | null;
     evidence: { environment: string; outcome: string; bundleHash: string } | null; settlement: Transaction | null; spent: StepOutcome['spent']; received: StepOutcome['received'] };
   const seen: Seen[] = [];
@@ -115,7 +116,8 @@ export async function observeOwnerStep(runtime: EngineRuntime, input: { readonly
     const ownerOfDestination = amounts.recipientChain && input.ownerWallets ? input.ownerWallets[amounts.recipientChain.startsWith('solana:') ? 'solana' : 'eip155'] : undefined;
     const foreign = amounts.recipient !== undefined && ownerOfDestination !== undefined
       && (amounts.recipientChain?.startsWith('solana:') ? amounts.recipient !== ownerOfDestination : amounts.recipient.toLowerCase() !== ownerOfDestination.toLowerCase());
-    seen.push({ refunded: verdict === 'REFUNDED', runId: run.value.runId, createdAt: Date.parse(run.value.createdAt), status: run.value.status, errorCode: run.value.errorCode,
+    seen.push({ refunded: verdict === 'REFUNDED' || run.value.status === 'REFUNDED', runId: run.value.runId, createdAt: Date.parse(run.value.createdAt),
+      status: run.value.status, provenance: run.value.provenance, errorCode: run.value.errorCode,
       needsObservation: run.value.needsObservation, submitted: hashes(Array.isArray(run.value.attempts) ? run.value.attempts : []), evidence,
       refusedBeforeSend: input.pinnedExecutionId && (flow === 'crosschain-router' || flow.startsWith('crosschain-router-')) ? refusedRouterCode(record.value) : null,
       settlement: bridgeSettlement(flow, record.value, input.chain),
@@ -126,7 +128,7 @@ export async function observeOwnerStep(runtime: EngineRuntime, input: { readonly
   const outcomeOf = (s: Seen, settlement: Transaction | null = null): OwnerStepOutcome => {
     const transactions = [...new Set(s.submitted)].map(hash => ({ chain: input.chain, hash }));
     if (settlement && !transactions.some(tx => tx.chain === settlement.chain && tx.hash === settlement.hash)) transactions.push(settlement);
-    return { kind: 'OWNER_RUN', executionId: s.runId, flow: input.flow, status: s.status, transactions, evidence: s.evidence,
+    return { kind: 'OWNER_RUN', executionId: s.runId, flow: input.flow, status: s.status, provenance: s.provenance, transactions, evidence: s.evidence,
       spent: s.spent, received: s.received, observedAt: input.now.toISOString() };
   };
   const pendingOutcome = (s: Seen): OwnerStepOutcome => ({ kind: 'OWNER_RUN', executionId: s.runId, flow: input.flow,
@@ -144,8 +146,10 @@ export async function observeOwnerStep(runtime: EngineRuntime, input: { readonly
   const refused = seen.find(s => s.refusedBeforeSend && s.refusedBeforeSend === s.errorCode && !s.evidence && s.submitted.length === 0);
   if (refused?.refusedBeforeSend) return { verdict: 'FAILED', outcome: pendingOutcome(refused), code: refused.refusedBeforeSend };
   // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: a bridge whose provider refunded the deposit delivered nothing: the step failed (it is never left open).
-  const refunded = seen.find(s => s.refunded && !s.needsObservation && s.submitted.length > 0);
+  const refunded = seen.find(s => s.refunded && s.status === 'REFUNDED' && !s.needsObservation && s.settlement !== null && s.submitted.length > 0);
   if (refunded) return { verdict: 'FAILED', outcome: outcomeOf(refunded, refunded.settlement), code: 'BRIDGE_REFUNDED' };
+  const unverifiedRefund = seen.find(s => s.refunded);
+  if (unverifiedRefund) return { verdict: 'UNCERTAIN', outcome: pendingOutcome(unverifiedRefund), code: 'STEP_RECONCILIATION_EVIDENCE_UNAVAILABLE' };
   // A run that failed AFTER submitting something reconciled as a failure: irreversible (fees were paid), never retried by the run.
   const failed = seen.find(s => s.errorCode !== null && s.submitted.length > 0);
   if (failed) return { verdict: 'FAILED', outcome: outcomeOf(failed), code: failed.errorCode! };

@@ -26,8 +26,8 @@ export const TRANSIENT_RETRY_MS = 60_000;
 /**
  * How long a settling run keeps the settlement cadence, from the later of the work item's creation and the source confirmation: covers the fill
  * and both chains' safe heads (an L2 safe head follows its batch posting and the parent chain's own safe head). Past it the backoff resumes.
- * Budget: at most 300 deliveries (60 min at the shortest jittered 12 s) of the 500 (`MAX_DELIVERIES`). A refund wait (`RECOVERY_REQUIRED`) is
- * not settling here: it keeps the backoff, so its observation budget lasts.
+ * Budget: at most 300 deliveries (60 min at the shortest jittered 12 s) of the 500 (`MAX_DELIVERIES`). A provider-reported failure with an
+ * expected refund and a provider-reported refund both get the one-minute cadence while FloFi checks for independently verifiable evidence.
  */
 export const SETTLEMENT_WINDOW_MS = 60 * 60_000;
 /**
@@ -48,6 +48,8 @@ export function reconcileDelayMs(input: { readonly outcome: string | null | unde
   if (input.reason === 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS') return jitter(BITCOIN_CONFIRMATION_CADENCE_MS);
   if (inWindow && typeof input.outcome === 'string' && SETTLING_OUTCOMES.includes(input.outcome) && input.phase !== 'RECOVERY_REQUIRED')
     return Math.min(backoff, jitter(SETTLEMENT_CADENCE_MS));
-  if (inWindow && input.outcome === 'TEMPORARY_FAILURE') return Math.min(backoff, jitter(TRANSIENT_RETRY_MS));
+  if (inWindow && (input.outcome === 'TEMPORARY_FAILURE' || input.reason === 'UNIVERSAL_REFUND_NOT_OBSERVED'
+    || input.reason === 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED' || input.reason === 'UNIVERSAL_PROVIDER_PROCESSING'))
+    return Math.min(backoff, jitter(TRANSIENT_RETRY_MS));
   return backoff;
 }

@@ -315,7 +315,12 @@ describe('BUILD-CHAT-E2E-001 confirm-each-step workflow run (PostgreSQL)', () =>
 
       const hash = '0x' + '54'.repeat(32);
       if (verdict === 'REFUNDED') {
-        Object.assign(execution, { status: 'REFUNDED', needsObservation: false, recordExtras: { verdict, refund: { transactionHash: hash, chainId: sourceChain } } });
+        const refund = { transactionHash: hash, chainId: sourceChain };
+        Object.assign(execution, { status: 'REFUNDED', needsObservation: false, recordExtras: { verdict, source: { final: false }, refund } });
+        await h.drain(run.runId);
+        expect((await progressOf(h, approval.approvalId)).workflowRun).toMatchObject({ state: 'ATTENTION', steps: [{ state: 'UNCERTAIN' }, { state: 'PENDING' }] });
+        expect((await continued(h, approval.approvalId)).command).toBeNull();
+        execution.recordExtras = { verdict, source: { final: true }, refund };
         await h.drain(run.runId);
         const view = (await progressOf(h, approval.approvalId)).workflowRun!;
         expect(view).toMatchObject({ state: 'FAILED', code: 'BRIDGE_REFUNDED', steps: [{ state: 'FAILED', outcome: { received: [],

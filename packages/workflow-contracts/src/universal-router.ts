@@ -374,11 +374,9 @@ export function compareUniversalRoutes(reviewedInput: UniversalRoute, candidateI
     const fa = includedFees(a), fb = includedFees(b);
     if (Object.keys(fb).some(k => !(k in fa))) changes.add('FEES_OUT_OF_BOUNDS');
     if (a.destinationChain === BITCOIN_MAINNET && b.destinationChain === BITCOIN_MAINNET) {
-      // On buy-Bitcoin routes small absolute changes can determine whether a fill is relayable.
-      // Compare the amounts and individual provider fee lines. Source gas has its own reviewed ceiling.
-      if (a.expectedOutput !== b.expectedOutput || a.minimumOutput !== b.minimumOutput) changes.add('QUOTE_CHANGED');
-      const costs = (r: UniversalRoute) => r.fees.filter(f => f.included && f.amount !== '0').map(f => [f.kind, f.chainId, f.token, f.decimals, f.amount]);
-      if (!same(costs(a), costs(b))) changes.add('FEES_OUT_OF_BOUNDS');
+      // Check for a worsening provider quote before handing off the original order. Source gas has its own reviewed ceiling.
+      if (BigInt(b.minimumOutput) < BigInt(a.minimumOutput)) changes.add('MINIMUM_OUTPUT_DECREASED');
+      if (Object.entries(fb).some(([key, amount]) => amount > (fa[key] ?? 0n))) changes.add('FEES_OUT_OF_BOUNDS');
       if (a.order.solver !== b.order.solver) changes.add('PROTOCOL_CHANGED');
     }
   }

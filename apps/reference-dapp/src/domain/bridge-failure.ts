@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { BITCOIN_ADDRESS_TYPES, BITCOIN_CORE_DUST_SATOSHIS } from '@defi-workflow-engine/workflow-contracts';
 
+export const isBitcoinQuotePolicyRefusal = (code: string) => code === 'RELAY_AMOUNT_TOO_LOW'
+  || BITCOIN_ADDRESS_TYPES.some(type => code === `RELAY_BITCOIN_DUST_${type}`);
+
 /** Shared safe messages: technical codes stay available separately for support. */
 export function bridgeFailureMessage(code: string): string | null {
   const script = BITCOIN_ADDRESS_TYPES.find(type => code === `RELAY_BITCOIN_DUST_${type}`);

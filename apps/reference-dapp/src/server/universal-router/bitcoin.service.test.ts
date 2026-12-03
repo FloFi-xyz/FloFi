@@ -9,9 +9,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
-import { BITCOIN_MAINNET, createUniversalBridgeNode, UNIVERSAL_NETWORKS, type SemanticWorkflow, type UniversalBridgeFields } from '@defi-workflow-engine/workflow-contracts';
-import { createRelayProvider } from './relay-provider.ts';
-import { createUniversalRouterService, universalExplorerTx, universalNeedsObservation, type UniversalRecord } from './service.ts';
+import { BITCOIN_MAINNET, compareUniversalRoutes, createUniversalBridgeNode, UNIVERSAL_NETWORKS, type SemanticWorkflow, type UniversalBridgeFields } from '@defi-workflow-engine/workflow-contracts';
+import { encodeRelayDepositErc20, relayOrderId, type RelayOrderData } from '@defi-workflow-engine/reference-compiler';
+import { createBaseSepoliaReviewContext } from '@defi-workflow-engine/reference-linter';
+import { lifecycleCanvasExecution } from '../../domain/canvas-execution';
+import { executionQuestion, executionStatusAnswer, type LifecycleView } from '../../domain/conversation-lifecycle';
+import { projectExecutionEvidence } from '../../domain/execution-evidence';
+import { projectExecutionLifecycle, type ExecutionLifecycleSource } from '../../domain/execution-lifecycle';
+import { projectExecutionReceipt, projectLiveExecutionResult } from '../../domain/execution-receipt';
+import type { Workflow } from '../../domain/initial-workflow';
+import { projectDashboardRun } from '../../lib/dashboard/run-mapping';
+import { createRelayProvider, type UniversalProviderAdapter } from './relay-provider.ts';
+import { createUniversalRouterService, universalExplorerTx, universalNeedsObservation, validateUniversalLog, type UniversalRecord } from './service.ts';
 import { createBitcoinReader } from './bitcoin-chain.ts';
 import { createBitcoinMock, createEvmMockChain, createRelayMock, createSolanaMock, mockedUniversalDeployment, solanaTestWallet, type EvmMock } from './universal.test-harness.ts';
 
@@ -43,9 +52,10 @@ async function setup(options: { bitcoin?: boolean; incidentPricing?: boolean } =
     ...options.incidentPricing ? { feeUnits: 473_562n, serviceFeeUnits: 20_450n } : {},
     symbol: (_id, c) => c === RELAY_BTC ? 'BTC' : c.startsWith('0x0000') ? 'ETH' : c === SOL ? 'SOL' : 'USDC' });
   const dir = await mkdtemp(join(tmpdir(), 'flofi-btc-'));
-  const restart = () => createUniversalRouterService({ storage: createFileExecutionStorage(dir, 'UNIVERSAL_BUSY'),
+  const provider = createRelayProvider({ http: relayMock.http });
+  const restart = (relay = provider) => createUniversalRouterService({ storage: createFileExecutionStorage(dir, 'UNIVERSAL_BUSY'),
     evmRpcs: Object.fromEntries(Object.entries(evm).map(([c, m]) => [c, m.rpc])), solanaRpc: solana.rpc, ...options.bitcoin === false ? {} : { bitcoin: bitcoin.reader },
-    providers: { relay: createRelayProvider({ http: relayMock.http }) }, provenance: 'MOCKED', executionEnabled: true, now: () => new Date(clock), mockedDeployment: D });
+    providers: { relay }, provenance: 'MOCKED', executionEnabled: true, now: () => new Date(clock), mockedDeployment: D });
   const base = evm[UNIVERSAL_NETWORKS.base.chain]!;
   base.setNative(EVM_OWNER, 10n ** 18n);
   base.setToken(USDC_BASE, EVM_OWNER, 1_000_000_000n);
@@ -55,7 +65,7 @@ async function setup(options: { bitcoin?: boolean; incidentPricing?: boolean } =
   const wallet = solanaTestWallet();
   solana.setLamports(wallet.publicKey, 2_000_000_000n);
   solana.setToken(wallet.publicKey, USDC_SOLANA, 500_000_000n);
-  return { service: restart(), restart, base, arbitrum, evm, solana, bitcoin, relayMock, wallet, storage: createFileExecutionStorage(dir, 'UNIVERSAL_BUSY'), tick: (ms: number) => { clock += ms; } };
+  return { service: restart(), restart, provider, base, arbitrum, evm, solana, bitcoin, relayMock, wallet, storage: createFileExecutionStorage(dir, 'UNIVERSAL_BUSY'), tick: (ms: number) => { clock += ms; } };
 }
 type Ctx = Awaited<ReturnType<typeof setup>>;
 async function executeBase(c: Ctx, w = workflow()): Promise<UniversalRecord> {
@@ -80,12 +90,21 @@ const fillAndReport = (c: Ctx, record: UniversalRecord, patch: { amount?: bigint
   return txid;
 };
 
+/** Use synthetic chain evidence to exercise the production receipt links. */
+function progressOf(record: UniversalRecord) {
+  const source = { kind: 'universal', state: { record: { ...record, provenance: 'PUBLIC_MAINNET' }, busy: false,
+    signing: false, recovered: false } } as ExecutionLifecycleSource;
+  const progress = projectExecutionLifecycle(record.workflow as unknown as Workflow, createBaseSepoliaReviewContext(), source);
+  progress.evidence = projectExecutionEvidence(source, progress);
+  return progress;
+}
+
 // Incident economics only. Recipient, order, owner and transactions are all synthetic.
 const incident = (recipient = BTC_RECIPIENT) => workflow({ sourceChain: UNIVERSAL_NETWORKS['arbitrum-one'].chain,
   inputAsset: { kind: 'TOKEN', address: USDC_ARBITRUM, decimals: 6 }, amount: '746507', slippageBps: 89, recipient });
 
 describe('BTC purchase minimums and fresh wallet authorization', () => {
-  it('refuses 443 sats to legacy scripts and keeps the same expensive Taproot route available', async () => {
+  it('refuses 447 sats to legacy scripts and keeps the same expensive Taproot route available', async () => {
     const c = await setup({ incidentPricing: true });
     await expect(c.service.simulate(incident('1BoatSLRHtKNngkdXEeobR76b53LETtpyT'), EVM_OWNER)).rejects.toThrow('RELAY_BITCOIN_DUST_P2PKH');
     await expect(c.service.simulate(incident('3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy'), EVM_OWNER)).rejects.toThrow('RELAY_BITCOIN_DUST_P2SH');
@@ -94,10 +113,15 @@ describe('BTC purchase minimums and fresh wallet authorization', () => {
       fees: expect.arrayContaining([expect.objectContaining({ kind: 'RELAYER_SERVICE', amount: '20450' }),
         expect.objectContaining({ kind: 'RELAYER_DESTINATION_GAS', amount: '453112' })]) });
   });
-  it('applies Relay’s quote-specific input minimum without raising the requested amount', async () => {
+  it('distinguishes Relay’s quote refusal from a contradictory exact-input summary', async () => {
     const c = await setup({ incidentPricing: true });
-    c.relayMock.setTamper(raw => { raw.details.currencyIn.minimumAmount = '746508'; });
+    c.relayMock.setTamper(raw => {
+      raw.__httpStatus = 400;
+      raw.__body = { errorCode: 'AMOUNT_TOO_LOW', message: 'Route not available' };
+    });
     await expect(c.service.simulate(incident(), EVM_OWNER)).rejects.toThrow('RELAY_AMOUNT_TOO_LOW');
+    c.relayMock.setTamper(raw => { raw.details.currencyIn.minimumAmount = '746508'; });
+    await expect(c.service.simulate(incident(), EVM_OWNER)).rejects.toThrow('RELAY_INPUT_MISMATCH');
     c.relayMock.setTamper(raw => { raw.details.currencyIn.minimumAmount = '746507'; });
     expect((await c.service.simulate(incident(), EVM_OWNER)).review.route.inputAmount).toBe('746507');
   });
@@ -105,6 +129,33 @@ describe('BTC purchase minimums and fresh wallet authorization', () => {
     const c = await setup({ incidentPricing: true });
     const run = await c.service.simulate(workflow({ amount: '674863' }), EVM_OWNER);
     expect(run.review.route).toMatchObject({ expectedOutput: '330', minimumOutput: '326' });
+  });
+  it('refuses the original below-dust order from a saved Review even after the current quote improves', async () => {
+    const c = await setup({ incidentPricing: true });
+    c.relayMock.setExpectedFactor(13_000n);
+    const w = incident('1BoatSLRHtKNngkdXEeobR76b53LETtpyT');
+    const legacyProvider: UniversalProviderAdapter = { ...c.provider, async quote(request) {
+      const current = await c.provider.quote(request);
+      if (current.source.ecosystem !== 'EVM') throw new Error('expected EVM');
+      // Re-create the old adapter's accepted output with a real order commitment and matching deposit data.
+      const expectedOutput = '447', minimumOutput = '443';
+      const data = current.order.orderData as unknown as RelayOrderData;
+      const orderData = { ...data, output: { ...data.output, payments: data.output.payments.map(payment =>
+        ({ ...payment, expectedAmount: expectedOutput, minimumAmount: minimumOutput })) } };
+      const orderId = relayOrderId(orderData, slug => slug === 'bitcoin' ? 'bitcoin-vm' : 'ethereum-vm');
+      const deposit = { ...current.source.deposit, data: encodeRelayDepositErc20(EVM_OWNER, USDC_ARBITRUM, BigInt(request.amount), orderId) };
+      return { ...current, expectedOutput, minimumOutput, order: { ...current.order, orderData, orderId }, source: { ...current.source, deposit } };
+    } };
+    const historical = await c.restart(legacyProvider).simulate(w, EVM_OWNER);
+    const healthy = await c.service.simulate(w, EVM_OWNER);
+    expect(healthy.review.route.expectedOutput).toBe('581');
+    expect(compareUniversalRoutes(historical.review.route, healthy.review.route, 'REQUOTE')).toEqual([]);
+    const authorized = { ...historical, phase: 'AUTHORIZED', authorization: historical.review.commitment };
+    const history = new TextEncoder().encode([historical, authorized].map(record => JSON.stringify(record) + '\n').join(''));
+    await c.storage.log.extend(`${historical.id}.jsonl`, history, validateUniversalLog);
+
+    await expect(c.restart().begin(historical.id, EVM_OWNER, w)).rejects.toThrow('RELAY_BITCOIN_DUST_P2PKH');
+    expect(await c.service.load(historical.id)).toMatchObject({ phase: 'PREPARED', authorization: null, requote: true, attempts: [], source: null });
   });
   it('cancels the prepared deposit and clears Review if a fee changes before wallet handoff', async () => {
     const c = await setup({ incidentPricing: true });
@@ -189,9 +240,96 @@ describe('BTC-NATIVE-001 Review: native BTC to an explicit Bitcoin address', () 
     expect(run.review).toMatchObject({ recipient: BTC_RECIPIENT, source: { ecosystem: 'SOLANA' }, feePolicy: { networkFeeSymbol: 'SOL' },
       route: { sourceChain: UNIVERSAL_NETWORKS.solana.chain, destinationChain: BITCOIN_MAINNET, expectedOutput: '83249' } });
   });
+  it('refuses a new Relay minimum after the Solana wallet prompt and before broadcast', async () => {
+    const c = await setup();
+    const w = workflow({ sourceChain: UNIVERSAL_NETWORKS.solana.chain, inputAsset: { kind: 'TOKEN', address: USDC_SOLANA, decimals: 6 }, amount: '50000000' });
+    const run = await c.service.simulate(w, c.wallet.publicKey);
+    await c.service.review(run.id, run.review.commitment, w);
+    const begun = await c.service.begin(run.id, c.wallet.publicKey, w);
+    if (begun.ecosystem !== 'SOLANA') throw new Error('expected Solana');
+    c.relayMock.setTamper(raw => {
+      raw.__httpStatus = 400;
+      raw.__body = { errorCode: 'AMOUNT_TOO_LOW', message: 'Route not available' };
+    });
+    await expect(c.service.submit(run.id, c.wallet.sign(begun.unsignedTransaction))).rejects.toThrow('RELAY_AMOUNT_TOO_LOW');
+    expect(await c.service.load(run.id)).toMatchObject({ phase: 'PREPARED', authorization: null, requote: true, source: null,
+      attempts: [{ state: 'CANCELLED', transactionHash: null, note: 'RELAY_AMOUNT_TOO_LOW' }] });
+  });
 });
 
 describe('BTC-NATIVE-001 reconciliation on Bitcoin Mainnet', () => {
+  it('replays a rejected exact-input purchase through independent source and refund finality, without resending', async () => {
+    const c = await setup({ incidentPricing: true });
+    const w = incident();
+    const run = await c.service.simulate(w, EVM_OWNER);
+    await c.service.review(run.id, run.review.commitment, w);
+    for (const step of ['APPROVAL', 'DEPOSIT']) {
+      const request = await c.service.begin(run.id, EVM_OWNER, w);
+      if (request.ecosystem !== 'EVM') throw new Error('expected EVM');
+      expect(request.attempt.step).toBe(step);
+      await c.service.handoff(run.id, request.attempt.attemptId);
+      await c.service.report(run.id, { kind: 'HASH', hash: c.arbitrum.wallet.send(request.transaction).hash });
+      await c.service.observe(run.id);
+    }
+    const included = await c.service.load(run.id);
+    expect(included.source).toMatchObject({ final: false, ownerDebit: '746507' });
+    const reason = 'DEPOSITED_AMOUNT_TOO_LOW_TO_FILL';
+    const { route } = run.review;
+    c.relayMock.setStatus(route.quote.id, { status: 'failure', failReason: reason });
+    const expected = await c.service.observe(run.id);
+    expect(expected).toMatchObject({ verdict: 'PENDING', error: 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED' });
+    expect(progressOf(expected).active?.label).toBe('Provider rejected · refund expected');
+
+    c.relayMock.setStatus(route.quote.id, { status: 'pending' });
+    const retrying = await c.restart().observe(run.id);
+    expect(retrying).toMatchObject({ phase: 'RECOVERY_REQUIRED', verdict: 'PENDING', error: 'UNIVERSAL_PROVIDER_PROCESSING', refund: null,
+      lastHint: { status: 'PENDING', failReason: reason } });
+    expect(universalNeedsObservation(retrying)).toBe(true);
+    c.tick(24 * 3_600_000);
+    expect(await c.restart().observe(run.id)).toMatchObject({ phase: 'RECOVERY_REQUIRED', error: 'UNIVERSAL_DELIVERY_DELAYED' });
+
+    c.relayMock.setStatus(route.quote.id, { status: 'refund' });
+    const announced = await c.service.observe(run.id);
+    expect(progressOf(announced).active?.label).toBe('Refund reported · awaiting transaction reference');
+    const refund = c.arbitrum.deliver({ recipient: EVM_OWNER, token: USDC_ARBITRUM, amount: 744628n, orderId: route.order.orderId });
+    c.relayMock.setStatus(route.quote.id, { status: 'refund', txHashes: [refund] });
+    const reported = await c.restart().observe(run.id);
+    expect(reported).toMatchObject({ verdict: 'PENDING', source: { final: false }, refund: null,
+      error: 'UNIVERSAL_REFUND_NOT_OBSERVED', lastHint: { failReason: reason } });
+    const pending = progressOf(reported);
+    expect(pending.active?.operations.at(-1)).toMatchObject({ label: 'Refund pending verification', hash: null, explorer: null,
+      providerExplorer: `https://arbiscan.io/tx/${refund}` });
+    expect(projectLiveExecutionResult(pending).settlementTransaction).toBeNull();
+    const conversation = { source: { kind: 'universal', state: { record: reported } }, progress: pending } as LifecycleView;
+    expect(executionQuestion('Meu reembolso chegou?')).toBe('RECEIVED');
+    expect(executionStatusAnswer(conversation, 'RECEIVED', 'PT')?.text).toContain('Um reembolso foi informado e está sendo verificado.');
+    expect(executionStatusAnswer(conversation, 'SIGNATURE', 'EN')?.text).toBe('No. Nothing in this execution needs your signature right now.');
+    expect(universalNeedsObservation(reported)).toBe(true);
+    c.arbitrum.mine();
+    expect(await c.restart().observe(run.id)).toMatchObject({ verdict: 'PENDING', source: { final: true }, refund: null });
+    c.arbitrum.mine();
+    const confirmed = await c.restart().observe(run.id);
+    expect(confirmed).toMatchObject({ verdict: 'REFUNDED', refund: { transactionHash: refund, recipient: EVM_OWNER, amount: '744628' },
+      destination: null, error: null, feeObligation: { status: 'WAIVED', feeAmount: '0', reason: 'WORKFLOW_REFUNDED' } });
+    expect(universalNeedsObservation(confirmed)).toBe(false);
+    await expect(c.service.begin(run.id, EVM_OWNER, w)).rejects.toThrow('UNIVERSAL_DEPOSIT_ALREADY_CONFIRMED');
+    expect(confirmed.attempts.filter(a => a.step === 'DEPOSIT')).toHaveLength(1);
+
+    const flow = w as unknown as Workflow;
+    const progress = progressOf(confirmed);
+    expect(lifecycleCanvasExecution(flow, progress)).toMatchObject({ settled: true, nodes: { 'node-bridge': { visual: 'refunded', text: { key: 'Refunded' } } } });
+    const receipt = projectExecutionReceipt(projectDashboardRun({ runId: run.id, workflowId: w.workflowId, flow: 'crosschain-universal',
+      status: 'REFUNDED', provenance: 'PUBLIC_MAINNET', ownerAccount: EVM_OWNER, needsObservation: false, errorCode: null,
+      attentionRequired: false, hasEvidence: false, createdAt: null, updatedAt: null }, progress));
+    expect(receipt).toMatchObject({ status: 'Refunded', completed: 0,
+      transaction: { label: 'View source deposit', explorer: `https://arbiscan.io/tx/${confirmed.source!.transactionHash}` },
+      settlementTransaction: { label: 'View refund transaction', explorer: `https://arbiscan.io/tx/${refund}` },
+      values: expect.arrayContaining([expect.objectContaining({ label: 'You sent', value: '0.746507 USDC' }),
+        expect.objectContaining({ label: 'Refunded', value: '0.744628 USDC' }), expect.objectContaining({ label: 'FloFi fee', value: 'Waived' }),
+        expect.objectContaining({ label: 'Difference between sent and refunded', value: '0.001879 USDC' })]),
+      fees: [{ label: 'Network fee', value: expect.stringMatching(/^0\.[0-9]+ ETH$/), observed: true }] });
+    expect(receipt.values.some(row => row.label === 'Delivered')).toBe(false);
+  });
   it('is not complete when the source confirms; awaits six confirmations of the order-bound payment, then reconciles once with on-chain evidence', async () => {
     const c = await setup();
     const confirmed = await executeBase(c);
@@ -202,6 +340,10 @@ describe('BTC-NATIVE-001 reconciliation on Bitcoin Mainnet', () => {
     expect(mempool).toMatchObject({ verdict: 'PENDING', destination: null, error: 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS',
       bitcoinDelivery: { transactionHash: txid, confirmations: 0, required: 6, amount: confirmed.review.route.expectedOutput } });
     expect(universalNeedsObservation(mempool)).toBe(true);
+    const live = projectLiveExecutionResult(progressOf(mempool));
+    expect(live.settlementTransaction).toMatchObject({ label: 'View Bitcoin delivery', explorer: `https://mempool.space/tx/${txid}` });
+    expect(live.values).toContainEqual({ label: 'Destination amount observed · awaiting reconciliation', value: '0.00166499 BTC', observed: true });
+    expect(live.values.some(row => row.label === 'Delivered')).toBe(false);
     c.bitcoin.mine(1);
     expect(await c.service.observe(confirmed.id)).toMatchObject({ verdict: 'PENDING', bitcoinDelivery: { confirmations: 1 } });
     // Review finding: repeated checks at an unchanged depth append nothing to the run's log (no unbounded growth while confirming).

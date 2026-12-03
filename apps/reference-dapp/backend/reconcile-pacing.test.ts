@@ -29,8 +29,16 @@ describe('reconcile pacing (execution reconciliation regression)', () => {
     // An unparseable confirmation time falls back to the work item's creation.
     expect(reconcileDelayMs({ outcome: 'CONFIRMED', settlingSince: 'not-a-date', deliveries: 30, createdAt, now: at(61 * 60_000), random: mid })).toBe(backoffMs(30, mid));
   });
-  it('a refund wait (RECOVERY_REQUIRED) keeps the backoff, so the observation budget lasts for it', () => {
+  it('an unclassified recovery keeps the backoff, so the observation budget lasts for it', () => {
     expect(reconcileDelayMs({ outcome: 'CONFIRMED', phase: 'RECOVERY_REQUIRED', deliveries: 9, createdAt, now: at(60_000), random: mid })).toBe(backoffMs(9, mid));
+  });
+  it('checks an expected or reported refund at the one-minute cadence inside the settlement window', () => {
+    const pending = { outcome: 'CONFIRMED', phase: 'RECOVERY_REQUIRED', deliveries: 24, createdAt, random: mid };
+    for (const reason of ['UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED', 'UNIVERSAL_REFUND_NOT_OBSERVED']) {
+      expect(reconcileDelayMs({ ...pending, reason, now: at(6 * 60_000) })).toBe(TRANSIENT_RETRY_MS);
+      expect(reconcileDelayMs({ ...pending, reason, now: at(SETTLEMENT_WINDOW_MS) })).toBe(backoffMs(24, mid));
+    }
+    expect(reconcileDelayMs({ ...pending, reason: 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_NO_AUTOMATIC_REFUND', now: at(6 * 60_000) })).toBe(backoffMs(24, mid));
   });
   it('a transient network failure inside the window is retried within a minute, never after the long backoff', () => {
     expect(reconcileDelayMs({ outcome: 'TEMPORARY_FAILURE', deliveries: 24, createdAt, now: at(6 * 60_000), random: mid })).toBe(TRANSIENT_RETRY_MS);
