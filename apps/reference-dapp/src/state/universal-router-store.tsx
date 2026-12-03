@@ -16,6 +16,7 @@ import { universalBridgeOfWorkflow, type UniversalBridgeDetails } from '../domai
 import { resolvedAddress, useDestinationWallets } from './destination-wallets';
 import { DESTINATION_ISSUE, destinationIssue, destinationRequirement, type DestinationIssue, type DestinationRequirement } from '../domain/destination-wallet';
 import { bridgeReviewChanges, REQUOTE_IN_PLACE, requotableInPlace, type BridgeReviewChange } from '../domain/bridge-review-recovery';
+import { isBitcoinQuotePolicyRefusal } from '../domain/bridge-failure';
 import { observeWalletNonce, walletNonceRefusal } from '../domain/wallet-nonce';
 import { useSettlementSync } from './settlement-sync';
 import type { DiscoveryResult } from '../server/universal-router/discovery';
@@ -359,6 +360,7 @@ export function UniversalRouterProvider({ children, approvalDestination = null }
       acceptCurrent(reported);
       if (walletReportRecorded(reported, { attemptId, kind: 'HASH', hash: hash.toLowerCase() })) forgetWalletReport(walletResultStorage(), attemptId);
     } catch (cause) {
+      if (!handedOff && cause instanceof Error && isBitcoinQuotePolicyRefusal(cause.message)) throw cause;
       const send = diagnostic.calls.find(c => c.submission), sendError = send?.error as { code?: unknown } | undefined;
       const refused = Boolean(send) && send!.result === undefined && typeof sendError?.code === 'number' && REFUSALS.includes(sendError.code);
       // A server-side handoff revalidation already retired this prepared request. Use the resulting Review state.
@@ -430,6 +432,11 @@ export function UniversalRouterProvider({ children, approvalDestination = null }
     const eco = ecosystemOfRecord(record), reviewed = record;
     try { await (eco === 'EVM' ? executeEvm(record) : executeSolana(record)); }
     catch (cause) {
+      if (cause instanceof Error && isBitcoinQuotePolicyRefusal(cause.message)) {
+        const status = await universalStatus(eco, reviewed.id).catch(() => null);
+        if (status?.ok && visibleRun.current === reviewed.id) accept(status.value);
+        throw cause;
+      }
       // BUILD-FLOFI-MAINNET-EXEC-002: a refusal before any wallet request (route or fee moved, Review expired) leaves the run re-quotable in place:
       // fresh quote, simulation and Review on the same run and workflow; only the material values that moved are shown, then a new authorization.
       if (cause instanceof Error && REQUOTE_IN_PLACE.test(cause.message)) {
@@ -447,7 +454,7 @@ export function UniversalRouterProvider({ children, approvalDestination = null }
             throw new Error('UNIVERSAL_REQUOTED_REVIEW_REQUIRED', { cause });
           }
           fallback();
-          if (refreshed.code === 'RELAY_AMOUNT_TOO_LOW' || refreshed.code.startsWith('RELAY_BITCOIN_DUST_')) throw new Error(refreshed.code, { cause });
+          if (isBitcoinQuotePolicyRefusal(refreshed.code)) throw new Error(refreshed.code, { cause });
         }
       }
       throw cause;

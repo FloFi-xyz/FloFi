@@ -25,13 +25,13 @@ export function Amount({ row }: { row: ReceiptValue }) {
   // The amount the owner configured stays exactly as set; recorded amounts read at six significant digits with the exact value one tap away.
   if (row.label === 'Configured amount') return <span className="execution-receipt-amount">{t(row.value)}</span>;
   // BUILD-FLOFI-LIQUIDITY-RELIABILITY-GLOBAL-PRECISION-001: six significant digits; the exact recorded amount one tap away (and in Technical details).
-  return <TokenAmountText className="execution-receipt-amount" value={row.value}/>;
+  return <TokenAmountText className="execution-receipt-amount" value={t(row.value)}/>;
 }
 
 export function TransactionLink({ link }: { link: ReceiptLink }) {
   const { t } = useLocale();
   if (!link.explorer) return null;
-  return <a className="execution-receipt-link" href={link.explorer} target="_blank" rel="noopener noreferrer">{t('View transaction')}
+  return <a className="execution-receipt-link" href={link.explorer} target="_blank" rel="noopener noreferrer">{t(link.label ?? 'View transaction')}
     <svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
     <span className="sr-only"> ({t('opens in a new tab')})</span></a>;
 }
@@ -72,6 +72,7 @@ export function ExecutionReceipt({ view, execute }: { view: DashboardRunView; ex
           <dt>{t(row.label, ...row.args ?? [])}</dt><dd><Amount row={row}/></dd></div>)}</dl>}
         {step.recipient && <p className="execution-receipt-step-recipient">{t('Recipient')}: <CopyValue value={step.recipient} shown={shortAddress(step.recipient)} label="Recipient" step={step.number}/></p>}
         {step.transaction && <TransactionLink link={step.transaction}/>}
+        {step.settlementTransaction && <TransactionLink link={step.settlementTransaction}/>}
       </div>
     </li>)}</ol>}
     <dl className="execution-receipt-facts">
@@ -84,8 +85,9 @@ export function ExecutionReceipt({ view, execute }: { view: DashboardRunView; ex
       {receipt.wallet && <div><dt>{t('Wallet')}</dt><dd><CopyValue value={receipt.wallet} shown={shortAddress(receipt.wallet)} label="Wallet"/></dd></div>}
       {receipt.total !== null && <div><dt>{t('Steps completed')}</dt><dd>{t('{0} of {1}', String(receipt.completed ?? 0), String(receipt.total))}</dd></div>}
     </dl>
-    {(receipt.transaction?.explorer || view.current) && <div className="execution-receipt-actions">
+    {(receipt.transaction?.explorer || receipt.settlementTransaction?.explorer || view.current) && <div className="execution-receipt-actions">
       {receipt.transaction && <TransactionLink link={receipt.transaction}/>}
+      {receipt.settlementTransaction && <TransactionLink link={receipt.settlementTransaction}/>}
       {view.current && <button type="button" className="dashboard-primary" onClick={execute}>{t(view.status === 'Completed' || view.status === 'Completed with attention' ? 'View execution result' : 'Open current execution')}</button>}
     </div>}
   </section>;

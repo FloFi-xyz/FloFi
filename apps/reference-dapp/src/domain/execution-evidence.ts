@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Presentation of recorded evidence only. No runtime calls or state changes. */
 import { supersededUnsent } from './execution-lifecycle';
-import { financialObservationMessage, type AllowanceObservation } from './financial-observation';
-import type { EvidenceBundle } from '@defi-workflow-engine/workflow-contracts';
+import { financialObservationMessage, relayRejectionMessage, type AllowanceObservation } from './financial-observation';
+import { universalNetworkOfChain, type EvidenceBundle } from '@defi-workflow-engine/workflow-contracts';
 import { baseAssetRegistry } from '@defi-workflow-engine/action-registry';
 import { executionExplorer, type ExecutionLifecycle, type ExecutionLifecycleSource } from './execution-lifecycle';
 import type { EvidenceComparison } from './execution-step-evidence';
@@ -101,7 +101,8 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
   const allowance = (units: unknown) => { if (validUnits(units) && BigInt(units) > 0n && !evidence.attention.length) evidence.attention.push('A token allowance remains in the execution record. Review it before authorizing another workflow.'); };
   detail('Run ID', progress.runKey, true);
   for (const step of progress.steps) for (const operation of step.operations) {
-    identifier(operation.id, operation.approval ? 'Approval transaction' : operation.id === 'destination' ? 'Destination transaction' : operation.id === 'DEPOSIT' ? 'Source transaction' : 'Action transaction', operation.hash, 'transaction', operation.chain, operation.label, operation.labelArgs);
+    identifier(operation.id, operation.approval ? 'Approval transaction' : operation.state === 'refunded' ? 'Refund transaction'
+      : operation.id === 'destination' ? 'Destination transaction' : operation.id === 'DEPOSIT' ? 'Source transaction' : 'Action transaction', operation.hash, 'transaction', operation.chain, operation.label, operation.labelArgs);
   }
   switch (source.kind) {
     case 'public': {
@@ -218,7 +219,25 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
       if (record.source) amount('DEPOSIT', record.source.final ? 'Executed input' : 'Source debit confirmed · awaiting finality', record.source.ownerDebit, route.inputToken.decimals, route.inputToken.symbol, route.inputAmount);
       if (record.verdict === 'RECONCILED' && record.destination?.final) amount('destination', 'Actual received', record.destination.amount, route.outputToken.decimals, route.outputToken.symbol, route.expectedOutput);
       if (record.destination && record.verdict !== 'RECONCILED') amount('destination', 'Destination amount observed · awaiting reconciliation', record.destination.amount, route.outputToken.decimals, route.outputToken.symbol);
-      if (record.refund) amount('destination', 'Verified refund', record.refund.amount, route.inputToken.decimals, route.inputToken.symbol);
+      if (!record.destination && record.verdict === 'PENDING' && record.error === 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS' && record.bitcoinDelivery)
+        amount('destination', 'Destination amount observed · awaiting reconciliation', record.bitcoinDelivery.amount, route.outputToken.decimals, route.outputToken.symbol);
+      if (record.refund && record.verdict === 'REFUNDED') {
+        const refund = record.refund;
+        const asset = refund.token === 'native' ? universalNetworkOfChain(refund.chainId)?.native
+          : refund.chainId === route.sourceChain ? route.inputToken : route.outputToken;
+        if (asset) amount('destination', 'Verified refund', refund.amount, asset.decimals, asset.symbol);
+        const returnedInInput = refund.chainId === route.sourceChain && refund.token === (route.inputToken.address ?? 'native');
+        if (returnedInInput && validUnits(record.source?.ownerDebit) && validUnits(refund.amount)) {
+          const difference = BigInt(record.source.ownerDebit) - BigInt(refund.amount);
+          if (difference >= 0n) amount('destination', 'Difference between sent and refunded', String(difference), route.inputToken.decimals, route.inputToken.symbol);
+        }
+        op('destination').values.push({ label: 'Refund network', value: shellChainLabel(refund.chainId) },
+          { label: 'Intended destination network', value: shellChainLabel(route.destinationChain) },
+          { label: 'Intended destination asset', value: route.outputToken.symbol });
+        if (record.feeObligation?.status === 'WAIVED') op('destination').values.push({ label: 'FloFi fee', value: 'Waived' });
+        const reason = relayRejectionMessage(record.lastHint?.failReason);
+        if (reason) op('destination').values.push({ label: 'Provider rejection reason', value: reason });
+      }
       // BUILD-FLOFI-MAINNET-EXEC-002 review round 2: an unwrapping route (its source calls unwrap WETH to ETH and approve nothing) grants no token
       // allowance, so it shows no allowance facts and its pending-deposit note speaks of the unwrap, never of an approval or an open allowance.
       // Review round 3: after a confirmed unwrap a re-quote in place plans only the deposit; the route's own unwrap still marks it as unwrapping.

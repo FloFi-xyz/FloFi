@@ -3,6 +3,7 @@
 import { DESTINATION_OBSERVED_MESSAGE, type ExecutionLifecycle } from '../../domain/execution-lifecycle';
 import type { ExecutionRecovery } from '../../domain/execution-recovery';
 import { projectExecutionResult } from '../../domain/execution-result';
+import { REFUND_CONFIRMED_MESSAGE, refundObservationMessage } from '../../domain/financial-observation';
 import { shellChainLabel } from '../../domain/product-shell';
 import { canonicalRunLifecycle, recordedResultUnknown, settledWithEvidence, type CanonicalLifecycle } from '../../domain/canonical-execution-status';
 import { landedAttempts, type LandedEvidence } from '../../domain/landed-attempts';
@@ -60,6 +61,7 @@ function fromLifecycle(lifecycle: CanonicalLifecycle, landed: LandedEvidence, ru
         : keep('Partially completed', 'Earlier completed actions remain recorded.');
     case 'PARTIALLY_COMPLETED': return landed.approvalOnly ? { status: 'Partially completed', message: APPROVAL_ONLY } : keep('Partially completed', 'Earlier completed actions remain recorded.');
     case 'REVERTED': case 'FAILED': return keep('Needs attention', 'A failed action is recorded. Open the run to review any earlier completed actions.');
+    case 'REFUNDED': return { status: 'Refunded', message: REFUND_CONFIRMED_MESSAGE };
     case 'INCONCLUSIVE': return keep('Unresolved', 'A recorded request still needs verification. No transaction is repeated.');
     case 'INTERVENTION_REQUIRED': return summary.status === 'Unresolved' || summary.status === 'Needs attention' ? summary
       : { status: 'Needs attention', message: 'A recorded transaction needs review before anything else happens. Open the run.' };
@@ -142,7 +144,7 @@ export function projectDashboardRun(run: DashboardRun, progress: ExecutionLifecy
   const unproven = recordedResultUnknown(run.errorCode);
   let status: DashboardStatus = 'Unresolved', message = 'FloFi has not established the final workflow outcome.', notSubmittedChip = 'Wallet confirmation was declined';
   if (progress) {
-    status = progress.state === 'active' ? 'In progress' : progress.state === 'idle' ? 'Not started'
+    status = progress.state === 'refunded' ? 'Refunded' : progress.state === 'active' ? 'In progress' : progress.state === 'idle' ? 'Not started'
       : progress.state === 'complete' ? progress.planUnavailable ? 'Needs attention' : progress.evidence?.attention.length ? 'Completed with attention' : 'Completed'
       : progress.state === 'uncertain' ? 'Unresolved' : result?.label === 'Execution partially completed' ? 'Partially completed'
       : result?.label === 'Transaction not submitted' ? 'Transaction not submitted' : result?.label === 'Execution failed' ? 'Failed' : 'Needs attention';
@@ -204,16 +206,26 @@ export function projectDashboardRun(run: DashboardRun, progress: ExecutionLifecy
     if (status === 'Transaction not submitted' && (notSubmittedChip === 'The request expired without executing' ||
       run.status === 'NOT_EXECUTED' && /_TRANSACTION_EXPIRED_NOT_EXECUTED$/.test(run.errorCode ?? ''))) status = 'Expired';
     if (status === 'Transaction not submitted' && notSubmittedChip === 'The request was cancelled') status = 'Canceled';
-    if (run.status === 'REFUNDED' && (run.flow === 'crosschain-universal' || run.flow.startsWith('crosschain-router'))) { status = 'Refunded'; message = 'Refunded'; }
+    if (run.status === 'REFUNDED' && (run.flow === 'crosschain-universal' || run.flow.startsWith('crosschain-router'))) { status = 'Refunded'; message = REFUND_CONFIRMED_MESSAGE; }
     if (run.status === 'REVERTED' && status !== 'Partially completed' && canonicalRunLifecycle(run).status === 'REVERTED') status = 'Failed';
   }
   if (run.flow === 'crosschain-universal') {
     if (run.needsObservation && (run.status === 'RECOVERY_REQUIRED' || run.attentionRequired)) status = 'Needs attention';
-    if (run.needsObservation && run.errorCode === 'UNIVERSAL_REFUND_NOT_OBSERVED') message = 'Refund pending verification';
+    const refund = run.needsObservation && refundObservationMessage(run.errorCode);
+    if (run.needsObservation && run.errorCode === 'UNIVERSAL_PROVIDER_PROCESSING') {
+      status = 'In progress';
+      message = 'Provider processing';
+    } else if (refund) {
+      status = run.errorCode === 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_NO_AUTOMATIC_REFUND' ? 'Needs attention' : 'In progress';
+      message = progress?.message ?? refund;
+    }
     else if (run.needsObservation && ['UNIVERSAL_DELIVERY_NOT_INDEPENDENTLY_VERIFIABLE', 'UNIVERSAL_DELIVERY_ORDER_NOT_BOUND'].includes(run.errorCode ?? ''))
       message = 'Provider reports delivery · awaiting independent verification';
     // BTC-NATIVE-001: a verified Bitcoin payment that is not final yet is "awaiting network confirmations", never completed.
-    else if (run.needsObservation && run.errorCode === 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS') message = 'Awaiting Bitcoin network confirmations';
+    else if (run.needsObservation && run.errorCode === 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS') {
+      status = 'In progress';
+      message = 'Awaiting Bitcoin network confirmations';
+    }
   }
   const attention: string[] = [];
   if (status === 'Unresolved') attention.push('Execution status unresolved');

@@ -16,6 +16,7 @@ import { projectReview, type ReviewAuthorization, type ReviewWallet } from './re
 import { projectSimulation, type SimulationLine, type SimulationSource, type SimulationWarning } from './simulation-presentation';
 import { DESTINATION_OBSERVED_LABEL, type ExecutionLifecycle, type LifecycleOperation } from './execution-lifecycle';
 import { currentExecution, isFinalExecutionResult, projectExecutionResult } from './execution-result';
+import { refundObservationMessage } from './financial-observation';
 import { shellChainLabel } from './product-shell';
 import type { Command } from './commands';
 import { conversationCopy } from './conversation-copy';
@@ -30,7 +31,7 @@ import { detectLanguage } from './conversation-language';
 export type ConversationLanguage = 'EN' | 'PT';
 /** Conceptual chat states. They name what the conversation waits for; the runtimes' own state machines stay the source of truth. */
 export type ConversationPhase = 'AUTHORING' | 'AWAITING_MISSING_FIELDS' | 'READY_TO_REVIEW' | 'SIMULATING' | 'REVIEW_AVAILABLE' | 'AWAITING_WORKFLOW_CONFIRMATION'
-  | 'WORKFLOW_CONFIRMED' | 'AWAITING_EXECUTION_CONFIRMATION' | 'AWAITING_WALLET' | 'EXECUTING' | 'RECONCILING' | 'COMPLETED' | 'PARTIAL' | 'FAILED' | 'UNCERTAIN';
+  | 'WORKFLOW_CONFIRMED' | 'AWAITING_EXECUTION_CONFIRMATION' | 'AWAITING_WALLET' | 'EXECUTING' | 'RECONCILING' | 'COMPLETED' | 'PARTIAL' | 'FAILED' | 'UNCERTAIN' | 'REFUNDED';
 /** What the chat reads from the shell: the same values the Canvas lifecycle action and the Review/Execute workspaces present. */
 export type LifecycleView = {
   readonly workflow: Workflow; readonly context: ReviewContext; readonly source: SimulationSource; readonly authorization: ReviewAuthorization;
@@ -192,8 +193,9 @@ const ASKED_SIGNATURE = pattern(['preciso assinar novamente', 'preciso assinar d
   'do i need to sign again', 'do i have to sign again', 'should i sign again', 'do i need to sign anything', 'do i need to sign anything else',
   'do i need to sign', 'need to sign again']);
 const ASKED_RECEIVED = pattern(['recebi os tokens', 'recebi', 'recebi os fundos', 'os tokens chegaram', 'os fundos chegaram', 'chegou', 'chegaram',
+  'meu bitcoin chegou', 'meu reembolso chegou', 'recebi o reembolso',
   'did i receive the tokens', 'did i receive the funds', 'did i receive them', 'did i get the tokens', 'did i get the funds', 'did the tokens arrive',
-  'did the funds arrive', 'have the tokens arrived', 'have the funds arrived']);
+  'did the funds arrive', 'have the tokens arrived', 'have the funds arrived', 'did my bitcoin arrive', 'did my refund arrive', 'did i get my refund']);
 const ASKED_OUTCOME = pattern(['deu certo', 'funcionou', 'já terminou', 'ja terminou', 'terminou', 'já acabou', 'ja acabou', 'acabou', 'foi concluída',
   'foi concluida', 'concluiu', 'já concluiu', 'ja concluiu', 'qual o status', 'qual é o status', 'qual e o status', 'qual o status da execução',
   'qual o status da execucao', 'como está a execução', 'como esta a execucao', 'a bridge foi concluída', 'a bridge foi concluida', 'a bridge terminou',
@@ -220,6 +222,11 @@ export function executionStatusAnswer(view: LifecycleView, asked: ExecutionQuest
   const live = currentExecution(view.progress);
   if (!live?.started) return null;
   const c = conversationCopy(language), phase = conversationPhase(view, null, false), result = projectExecutionResult(live);
+  if (phase === 'REFUNDED') return { text: asked === 'SIGNATURE' ? c.signNone : translate(language, live.message), notes: [c.statusReadOnly] };
+  const universal = view.source.kind === 'universal' ? view.source.state.record : null;
+  const refund = universal && universal.id === live.runKey && refundObservationMessage(universal.error, universal.lastHint?.failReason);
+  if (refund) return { text: asked === 'SIGNATURE' ? c.signNone : translate(language, refund),
+    notes: [...readFailed ? [c.statusLastRead] : [], c.statusReadOnly] };
   const operations = live.steps.flatMap(step => step.operations), wallet = operations.filter(op => op.wallet);
   const observed = live.label === DESTINATION_OBSERVED_LABEL;
   const whole = view.workflowProgress && view.workflowProgress.total > 0 ? view.workflowProgress : null;
@@ -274,6 +281,7 @@ export function conversationPhase(view: LifecycleView, question: PendingQuestion
     if (operations.some(operation => operation.state === 'wallet')) return 'AWAITING_WALLET';
     if (live.state === 'uncertain') return 'UNCERTAIN';
     if (live.state === 'complete') return 'COMPLETED';
+    if (live.state === 'refunded') return 'REFUNDED';
     if (live.state === 'attention') return projectExecutionResult(live)?.label === 'Execution partially completed' ? 'PARTIAL' : 'FAILED';
     if (question?.kind === 'CONFIRM_CONTINUE' || question?.kind === 'CONFIRM_CONTINUE_REVIEW') return 'AWAITING_EXECUTION_CONFIRMATION';
     // BUILD-FLOFI-E2E-RELIABILITY-001: reconciling means a submitted request is being observed. A runtime that is merely busy (preparing the next

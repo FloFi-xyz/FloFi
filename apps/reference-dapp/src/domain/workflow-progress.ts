@@ -36,6 +36,7 @@ const SENT = ['signed', 'submitting', 'submitted', 'posted', 'pending', 'settlin
 export function operationPhase(op: LifecycleOperation): ExecutionPhase | null {
   if (op.phase) return op.phase;
   if (op.state === 'confirmed') return op.wallet ? 'CONFIRMED_AT_SOURCE' : 'RECONCILED';
+  if (op.state === 'refunded') return 'REFUNDED';
   if (op.state === 'wallet') return 'SENT_TO_WALLET';
   if (op.state === 'preparing') return 'PREPARED';
   if (SENT.includes(op.state)) return op.wallet ? 'SUBMITTED' : 'AWAITING_DESTINATION';
@@ -50,6 +51,7 @@ export function operationPhase(op: LifecycleOperation): ExecutionPhase | null {
 export function lifecycleStepPhase(step: LifecycleStep, reconciled: boolean): ExecutionPhase | null {
   const ops = step.operations;
   if (!ops.length || ops.every(op => op.state === 'waiting')) return null;
+  if (ops.some(op => op.state === 'refunded')) return 'REFUNDED';
   if (ops.some(op => op.state === 'uncertain')) return 'OUTCOME_UNKNOWN';
   if (ops.some(op => FAILED.includes(op.state))) return 'FAILED';
   if (ops.every(op => op.state === 'confirmed')) return reconciled ? 'RECONCILED' : 'CONFIRMED_AT_SOURCE';
@@ -68,6 +70,10 @@ export function lifecycleStepPhase(step: LifecycleStep, reconciled: boolean): Ex
 /** The words for a phase: its catalog key and, where it names one, the network (the step's source, or its destination while delivery is awaited). */
 export function phaseText(phase: ExecutionPhase | null, step?: LifecycleStep | null): PhaseText {
   if (!phase) return { key: 'Not started', args: [] };
+  const pending = step?.operations.find(op => !op.wallet && op.state === 'pending' && operationPhase(op) === phase);
+  if (pending && (phase === 'AWAITING_DESTINATION' || phase === 'DESTINATION_OBSERVED' && pending.chain.startsWith('bip122:'))) {
+    return { key: pending.label, args: pending.labelArgs ?? [] };
+  }
   const key = EXECUTION_PHASE_LABEL[phase];
   if (!key.includes('{0}')) return { key, args: [] };
   const ops = step?.operations ?? [];

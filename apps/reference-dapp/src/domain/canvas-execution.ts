@@ -25,7 +25,7 @@ import { WALLET_BATCH_OUTCOME_UNKNOWN } from '../workflow-runs/state-machine';
 import { isFinalExecutionResult } from './execution-result';
 
 /** The visual state of one card. Presentation only: it is never written back to any execution record. */
-export const CANVAS_EXECUTION_VISUALS = ['waiting', 'active', 'wallet', 'authorize', 'pending', 'done', 'attention', 'failed'] as const;
+export const CANVAS_EXECUTION_VISUALS = ['waiting', 'active', 'wallet', 'authorize', 'pending', 'done', 'attention', 'failed', 'refunded'] as const;
 export type CanvasExecutionVisual = (typeof CANVAS_EXECUTION_VISUALS)[number];
 /** The visual state of one connection (a workflow dependency or resource edge). */
 export type CanvasEdgeVisual = 'waiting' | 'active' | 'done' | 'attention' | 'failed';
@@ -62,6 +62,7 @@ const text = (key: string, args: readonly string[] = []): PhaseText => ({ key, a
 export function visualOfPhase(phase: ExecutionPhase | null): CanvasExecutionVisual {
   if (!phase || phase === 'PREPARED') return 'waiting';
   if (phaseCompletesStep(phase)) return 'done';
+  if (phase === 'REFUNDED') return 'refunded';
   if (phase === 'FAILED') return 'failed';
   if (phase === 'OUTCOME_UNKNOWN') return 'attention';
   if (phase === 'SENT_TO_WALLET') return 'wallet';
@@ -138,7 +139,8 @@ export function sequenceCanvasExecution(workflow: CanvasWorkflow, sequence: Sequ
   });
   // A step-by-step workflow between steps is not a result: it is final once every step completed, or its current run ended needing attention.
   return { key: `sequence:${workflow.workflowId}`, workflowId: workflow.workflowId, revision: workflow.revision, nodes, started: true,
-    settled: sequence.finished || Boolean(ownLive && isFinalExecutionResult(ownLive) && ownLive.state === 'attention' && !open(nodes)), runKeys: ownLive?.runKey ? [ownLive.runKey] : [] };
+    settled: sequence.finished || Boolean(ownLive && isFinalExecutionResult(ownLive) && ['attention', 'refunded'].includes(ownLive.state) && !open(nodes)),
+    runKeys: ownLive?.runKey ? [ownLive.runKey] : [] };
 }
 
 /** The run view fields this projection reads (client-safe; `workflow-runs/service.ts` `RunView`). */
@@ -302,5 +304,5 @@ export function canvasExecutionFor(execution: CanvasExecution | null | undefined
 
 /** The short label a card's execution badge reads (catalog key and parameters); the full phase words are its accessible description. */
 export const CANVAS_VISUAL_LABEL: Readonly<Record<CanvasExecutionVisual, string>> = Object.freeze({
-  waiting: 'Waiting', active: 'Executing', wallet: 'Confirm in wallet', authorize: 'Your authorization', pending: 'In progress', done: 'Completed', attention: 'Needs attention', failed: 'Failed',
+  waiting: 'Waiting', active: 'Executing', wallet: 'Confirm in wallet', authorize: 'Your authorization', pending: 'In progress', done: 'Completed', attention: 'Needs attention', failed: 'Failed', refunded: 'Refunded',
 });

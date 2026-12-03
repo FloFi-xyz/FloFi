@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Explicit normalized fixtures exercise UX-005 projections without RPC, signing, or execution.
 import { baseAssetRegistry } from '@defi-workflow-engine/action-registry';
+import { BITCOIN_MAINNET } from '@defi-workflow-engine/workflow-contracts';
 import { projectExecutionLifecycle, type ExecutionLifecycleSource } from '../domain/execution-lifecycle';
 import { projectExecutionEvidence } from '../domain/execution-evidence';
 import { projectExecutionStepEvidence } from '../domain/execution-step-evidence';
 import { createRouterNode } from '../domain/router-authoring';
+import { createUniversalBridgeFromInput } from '../domain/universal-bridge-authoring';
 import { createAuthoredSupply } from '../domain/supply-authoring';
 import { createAuthoredLending } from '../domain/lending-authoring';
 import { projectDashboardRecord } from '../lib/dashboard/record-projection';
@@ -15,7 +17,7 @@ import { reviewFixture, reviewOwner } from './review-fixture';
 export const detailHash = '0x' + 'b'.repeat(64), detailApprovalHash = '0x' + 'a'.repeat(64), detailDestinationHash = '0x' + 'c'.repeat(64);
 export const detailOrderId = '0x' + 'd'.repeat(112);
 export type RunDetailCase = 'completed' | 'pending' | 'partial' | 'failed' | 'declined' | 'unresolved' | 'recovered' | 'restored'
-  | 'bridge-pending' | 'bridge-completed' | 'cow-pending' | 'cow-reconciled' | 'cow-cancelled' | 'legacy' | 'record-unavailable' | 'archive-unavailable' | 'archive-unverified';
+  | 'bridge-pending' | 'bridge-completed' | 'bitcoin-refunded' | 'cow-pending' | 'cow-reconciled' | 'cow-cancelled' | 'legacy' | 'record-unavailable' | 'archive-unavailable' | 'archive-unverified';
 const bundle = { evidenceBundleId: 'fixture-evidence-bundle', semanticWorkflowHash: 'fixture-workflow-hash', manifestHash: 'fixture-manifest-hash',
   outcome: 'RECONCILED', environment: 'PUBLIC_TESTNET', observedAt: '2026-10-06T12:01:00.000Z', receipts: [], reconciliation: { limitations: [] } };
 
@@ -70,6 +72,25 @@ export function runDetailFixture(mode: RunDetailCase = 'completed', stress = fal
       attempts: [{ step: 'DEPOSIT', state: 'CONFIRMED', transactionHash: detailHash, reconciled: true }],
       source: { transactionHash: detailHash, depositId: 'fixture-provider-deposit'.repeat(stress ? 32 : 1), inputAmount: '5000000', safe: true },
       destination: { transactionHash: detailDestinationHash, transferAmount: stress ? '9'.repeat(96) : '4890000', safe: true } };
+    progress = projectDashboardRecord(detail, fixture.context);
+  }
+  if (mode === 'bitcoin-refunded') {
+    // Recorded-shaped presentation fixture. No browser request visits either explorer.
+    run.flow = 'crosschain-universal'; run.status = 'REFUNDED'; run.provenance = 'PUBLIC_MAINNET';
+    const sourceChain = 'eip155:42161', recipient = 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu';
+    const node = createUniversalBridgeFromInput('fixture-bitcoin', { source: 'arbitrum-one', destination: 'bitcoin', inputAsset: 'USDC', outputAsset: 'BTC',
+      amount: '0.746507', recipient, slippage: '100', routing: 'RELAY' })!;
+    const workflow = { ...fixture.workflow, nodes: [node], resourceEdges: [] };
+    const inputToken = { chainId: sourceChain, kind: 'TOKEN', symbol: 'USDC', decimals: 6, address: '0xaf88d065e77c8cc2239327c5edb3a432268e5831' };
+    detail.record = { id: run.runId, workflow, owner: reviewOwner, provenance: run.provenance, verdict: 'REFUNDED', phase: 'REFUNDED',
+      review: { nodeId: node.nodeId, source: { ecosystem: 'EVM', calls: [{ purpose: 'BRIDGE_DEPOSIT' }] },
+        route: { sourceChain, destinationChain: BITCOIN_MAINNET, inputToken, outputToken: { chainId: BITCOIN_MAINNET, symbol: 'BTC', decimals: 8 },
+          quote: { provider: 'relay' }, order: { orderId: detailOrderId }, inputAmount: '746507', expectedOutput: '447', minimumOutput: '443', recipient } },
+      attempts: [{ ecosystem: 'EVM', step: 'DEPOSIT', state: 'CONFIRMED', transactionHash: detailHash, reconciled: true,
+        receipt: { transactionHash: detailHash, gasCostWei: '2796220000000', from: reviewOwner } }],
+      source: { chainId: sourceChain, transactionHash: detailHash, ownerDebit: '746507', final: true },
+      refund: { chainId: sourceChain, transactionHash: detailDestinationHash, recipient: reviewOwner, token: inputToken.address, amount: '744628' },
+      destination: null, feeObligation: { status: 'WAIVED', feeAmount: '0', reason: 'WORKFLOW_REFUNDED' }, error: null };
     progress = projectDashboardRecord(detail, fixture.context);
   }
   if (mode.startsWith('cow-')) {

@@ -190,7 +190,7 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
         </dl>
         {/* Execution UX regression fixes: the same compact result beside the Canvas in this summary (its known costs are listed above). */}
         {live && <ExecutionResultSummary live={live} fees={false}/>}
-        {live?.active && <section className="execute-next" aria-label={tr("Current step")}><h3>{tr(result ? 'Needs attention' : 'Current step')}</h3><p>{tr(live.active.number)}. {tr(live.active.action)}</p><p>{tr([live.active.provider, live.active.network].filter(Boolean).join(' · '))}</p><p>{tr(live.active.label)}</p></section>}
+        {live?.active && live.state !== 'refunded' && <section className="execute-next" aria-label={tr("Current step")}><h3>{tr(result ? 'Needs attention' : 'Current step')}</h3><p>{tr(live.active.number)}. {tr(live.active.action)}</p><p>{tr([live.active.provider, live.active.network].filter(Boolean).join(' · '))}</p><p>{tr(live.active.label, ...live.active.labelArgs ?? [])}</p></section>}
         {progressList}
         {!grouped && notices}
         {!live && !continuation && props.workflowRun}

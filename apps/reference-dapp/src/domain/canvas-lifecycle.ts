@@ -49,7 +49,11 @@ export function projectCanvasAction(props: ExecutionControlsState, controls: {
   if (controls.verifying) return { kind: 'status', label: 'Reconciling…', disabled: true };
   if (progress) {
     if (controls.canContinue) return { kind: 'continue', label: props.execution.nextLabel ?? 'Continue to wallet', disabled: false };
-    if (controls.canCheck) return { kind: 'recover', label: progress.restored || progress.state === 'uncertain' ? 'Recover execution' : props.recovery?.recordOnly ? 'Refresh status' : props.recovery ? 'Check status' : 'Check confirmation', disabled: false };
+    if (controls.canCheck) {
+      const submittedBridge = props.source.kind === 'universal' && Boolean(props.source.state.record?.source);
+      return { kind: 'recover', label: submittedBridge ? 'Check status' : progress.restored || progress.state === 'uncertain' ? 'Recover execution'
+        : props.recovery?.recordOnly ? 'Refresh status' : props.recovery ? 'Check status' : 'Check confirmation', disabled: false };
+    }
     // BUILD-FIX-UX-001: a public swap whose wallet request was declined before submission submitted nothing; starting over needs a fresh
     // quote, Review and wallet confirmation and cannot repeat anything (its record stays saved). The Solana runs record the same
     // pre-submission outcome (declined, wallet error, changed or stale bytes refused before any broadcast) and recover the same way.

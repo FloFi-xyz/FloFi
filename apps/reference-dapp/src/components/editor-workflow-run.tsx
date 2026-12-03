@@ -1294,7 +1294,8 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
   };
   const progress = run ? runProgress(run) : null, awaited = run ? awaitedDelivery(run) : null;
   const groupWords = (g: RunView['groups'][number]) => g.delivery?.state === 'AWAITING_DESTINATION' && (g.state === 'SUBMITTED' || g.state === 'UNCERTAIN') && awaited
-    ? `${tr(EXECUTION_PHASE_LABEL.CONFIRMED_AT_SOURCE, tr(awaited.source))} · ${tr(EXECUTION_PHASE_LABEL.AWAITING_DESTINATION, tr(awaited.destination))}` : tr(stateText(GROUP_STATE, g));
+    ? `${tr(EXECUTION_PHASE_LABEL.CONFIRMED_AT_SOURCE, tr(awaited.source))} · ${tr(EXECUTION_PHASE_LABEL.AWAITING_DESTINATION, tr(awaited.destination))}`
+    : g.state === 'FAILED' && g.code === 'BRIDGE_REFUNDED' ? tr('Refunded') : tr(stateText(GROUP_STATE, g));
   const bridgeTo = review?.steps.find(step => step.action === 'bridge')?.destination ?? null;
   // Board 06: before any run exists (nothing authorized yet), the Review reads as what the owner is authorizing, in plain words; everything else it
   // said before stays one click away under "Technical details". A run, or one that cannot be loaded, keeps its own view.

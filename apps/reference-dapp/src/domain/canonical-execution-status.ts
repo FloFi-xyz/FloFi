@@ -21,14 +21,16 @@
  * `final` means nothing changes without a new owner action (a declined run may still be authorized again by its owner).
  * Origin confirmation is never settlement, and a hash or a provider's "success" is never completion.
  */
+import { bridgeObservationPhase } from './execution-phase';
+
 export const CANONICAL_EXECUTION_STATUSES = Object.freeze(['NOT_STARTED', 'AUTHORIZATION_PENDING', 'REJECTED', 'SUBMITTED', 'HASH_KNOWN', 'CONFIRMED_ONCHAIN',
-  'SETTLEMENT_PENDING', 'RECONCILED', 'RECONCILED_WITH_ATTENTION', 'PARTIALLY_COMPLETED', 'REVERTED', 'FAILED', 'INCONCLUSIVE', 'INTERVENTION_REQUIRED'] as const);
+  'SETTLEMENT_PENDING', 'RECONCILED', 'RECONCILED_WITH_ATTENTION', 'PARTIALLY_COMPLETED', 'REFUNDED', 'REVERTED', 'FAILED', 'INCONCLUSIVE', 'INTERVENTION_REQUIRED'] as const);
 export type CanonicalExecutionStatus = typeof CANONICAL_EXECUTION_STATUSES[number];
 export type CanonicalLifecycle = { readonly status: CanonicalExecutionStatus; readonly final: boolean; readonly completed: boolean };
 export type RunSummaryFacts = { readonly status: string; readonly needsObservation?: unknown; readonly attentionRequired?: unknown; readonly errorCode?: unknown;
   readonly hasEvidence?: unknown; readonly attempts?: readonly unknown[] };
 
-const FINAL: ReadonlySet<CanonicalExecutionStatus> = new Set(['REJECTED', 'RECONCILED', 'RECONCILED_WITH_ATTENTION', 'PARTIALLY_COMPLETED', 'REVERTED', 'FAILED']);
+const FINAL: ReadonlySet<CanonicalExecutionStatus> = new Set(['REJECTED', 'RECONCILED', 'RECONCILED_WITH_ATTENTION', 'PARTIALLY_COMPLETED', 'REFUNDED', 'REVERTED', 'FAILED']);
 // Recorded statuses, grouped as FloFi's flows emit them (run verdicts, flow phases and attempt states; domain/financial-run-status.ts).
 const NOT_STARTED = new Set(['DRAFT', 'PREPARED', 'SIMULATED', 'AUTHORIZED', 'REVIEWED', 'QUOTED']);
 const DECLINED = new Set(['CANCELLED', 'REJECTED', 'NOT_SUBMITTED', 'NOT_EXECUTED', 'EXPIRED']);
@@ -111,10 +113,12 @@ export function canonicalRunLifecycle(run: RunSummaryFacts): CanonicalLifecycle 
   if ((status === 'REVERTED' || status === 'FAILED') && !observing && confirmedBeforeLatest(run)) return of('PARTIALLY_COMPLETED');
   if (status === 'REVERTED' && !observing) return of('REVERTED');
   // A bridge refunded on its origin chain: the transfer did not settle; the funds came back (final, never completion).
-  if ((status === 'FAILED' || status === 'REFUNDED') && !observing) return of('FAILED');
+  if (status === 'REFUNDED' && !observing) return of('REFUNDED');
+  if (status === 'FAILED' && !observing) return of('FAILED');
   // An unknown result nothing will observe again (e.g. a Pix source that moved, but not as instructed): a person has to act.
   if (status === 'UNKNOWN' && !observing) return of('INTERVENTION_REQUIRED');
   if (INCONCLUSIVE.has(status)) return of('INCONCLUSIVE');
+  if (status === 'RECOVERY_REQUIRED' && observing && bridgeObservationPhase(run.errorCode)) return of('SETTLEMENT_PENDING');
   // A routine recovery while FloFi still observes an in-flight step (e.g. lending awaiting confirmations): what is happening is the attempt's.
   if (status === 'RECOVERY_REQUIRED' && observing && attempt && ['PENDING', 'HASH', 'SUBMITTING', 'SUBMISSION_RESULT_UNKNOWN'].includes(attempt.state)
     && !landedUnreconciled(run, attempt)) return of(attemptLifecycle(attempt, confirmed));

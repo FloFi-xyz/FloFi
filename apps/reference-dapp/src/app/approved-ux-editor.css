@@ -261,6 +261,7 @@
 .canvas-execution-badge[data-visual="done"]{color:var(--canvas-exec-done)}
 .canvas-execution-badge[data-visual="attention"]{color:var(--canvas-exec-attention-ink)}
 .canvas-execution-badge[data-visual="failed"]{color:var(--canvas-exec-failed)}
+.canvas-execution-badge[data-visual="refunded"]{color:var(--muted)}
 .canvas-execution-edge-done .react-flow__edge-path,.canvas-execution-edge-active .react-flow__edge-path,.canvas-execution-edge-failed .react-flow__edge-path,.canvas-execution-edge-attention .react-flow__edge-path{stroke-width:2}
 @media(prefers-reduced-motion:no-preference){
   .composer-card[data-execution]{transition:border-color 220ms ease,box-shadow 220ms ease,background-color 220ms ease}

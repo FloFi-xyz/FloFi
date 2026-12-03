@@ -40,6 +40,23 @@ describe.each(['EN', 'PT'] as const)('truthful channel lifecycle (%s)', language
     }
   });
 
+  it('announces expected, reported and independently verified refunds as distinct outcomes', () => {
+    const receiptUrl = 'https://flofi.test/app/dashboard/runs/xuni_test';
+    const recordings = [
+      { ...run, status: 'RECOVERY_REQUIRED', flow: 'crosschain-universal', errorCode: 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED' },
+      { ...run, status: 'RECOVERY_REQUIRED', flow: 'crosschain-universal', errorCode: 'UNIVERSAL_REFUND_NOT_OBSERVED' },
+      { ...run, status: 'REFUNDED', flow: 'crosschain-universal', terminal: true, refundVerified: true as const, receiptUrl },
+    ];
+    const notices = recordings.map(record => plannedNotifications(language, handoff, { ...progress, runs: [record] }).due.at(-1)!);
+    expect(new Set(notices.map(notice => notice.key)).size).toBe(3);
+    expect(notices[0]!.text).toContain(language === 'EN' ? 'A refund is expected' : 'O reembolso é esperado');
+    expect(notices[1]!.text).toContain(language === 'EN' ? 'reported a refund' : 'informou um reembolso');
+    expect(notices[0]!.text + notices[1]!.text).not.toContain(receiptUrl);
+    expect(notices[2]!.text).toContain(language === 'EN' ? 'Refund confirmed' : 'Reembolso confirmado');
+    expect(notices[2]!.text).toContain(receiptUrl);
+    expect(notices[2]!.text).not.toContain('✅');
+  });
+
   it('reports reconciled evidence without upgrading MOCKED to public execution', () => {
     const result: RunLine = { ...run, status: 'RECONCILED', reconciled: true, terminal: true, evidenceEnvironment: 'MOCKED',
       evidenceOutcome: 'RECONCILED', evidenceBundleHash: 'sha256:' + 'a'.repeat(64), receiptUrl: 'https://flofi.test/app/dashboard/runs/rhx_test' };

@@ -975,7 +975,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         : translate(language, '{0}. {1}', translate(language, view.label), translate(language, view.message));
       if (phase === 'AWAITING_WALLET') say(followed.scope, language, language => translate(language, 'Confirm or decline the reviewed request in your wallet.'));
       else if (phase === 'UNCERTAIN') say(followed.scope, language, (language, c) => [status(language), check ? { options: [c.checkStatus] } : {}]);
-      else if (phase === 'COMPLETED' || phase === 'PARTIAL' || phase === 'FAILED') {
+      else if (phase === 'COMPLETED' || phase === 'PARTIAL' || phase === 'FAILED' || phase === 'REFUNDED') {
         watch.current = null;
         // BUILD-FLOFI-CHAT-E2E-FIX-002: a completed step of a sequence is not the workflow's result. The next step gets its own fresh Review once
         // the shell records this step's reconciled delivery (`handover`); a step that did not complete stops the sequence there.

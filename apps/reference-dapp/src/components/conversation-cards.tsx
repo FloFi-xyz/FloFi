@@ -128,7 +128,7 @@ export function ConversationReviewCard({ review, language }: { review: Conversat
     {step.result && <div><dt>{t(step.resultLabel === 'Estimated BTC' ? 'Estimated BTC' : 'Receives')}</dt><dd title={step.result}>{/^\d/.test(step.result) ? t('≈ {0}', shortAmount(step.result, 'down')) : t(step.result)}</dd></div>}
     {step.minimum && <div><dt>{t('Minimum')}</dt><dd title={step.minimum}>{shortAmount(step.minimum, 'down')}</dd></div>}
     {stepFee && <div><dt>{t('Network fee')}</dt><dd>{stepFee}</dd></div>}
-    {step.resultLabel === 'Estimated BTC' && review.fees.filter(line => ['COMPONENT', 'INCLUDED', 'OBLIGATION'].includes(line.treatment)).map(line =>
+    {step.resultLabel === 'Estimated BTC' && review.fees.filter(line => line.treatment && ['COMPONENT', 'INCLUDED', 'OBLIGATION'].includes(line.treatment)).map(line =>
       <div key={`${line.label}:${line.value}`} data-wrap="true"><dt>{t(line.label)}</dt><dd>{shortAmount(line.value, 'up')} · {t(line.treatment === 'OBLIGATION'
         ? 'Recorded on completion. No charge in this route.' : line.treatment === 'COMPONENT' ? 'Part of the fees included in the quote.' : 'Included in the quoted output.')}</dd></div>)}
     {step.destination && <div data-wrap="true" data-destination-owned={owned(step) || undefined}><dt>{t('Destination')}</dt>

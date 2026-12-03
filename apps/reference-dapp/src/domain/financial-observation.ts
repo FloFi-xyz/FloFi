@@ -13,6 +13,37 @@ export type AllowanceObservation = {
 const FINALITY_WAIT = /^(UNIVERSAL|ROUTER)_AWAITING_FINALITY$/;
 /** The finality wait in plain words (§9.2): delivery found, network finality pending, nothing for the owner to do. */
 export const DESTINATION_FINALITY_MESSAGE = 'A delivery was found on the destination network and is waiting for network finality. This wait is network finality, not a FloFi delay. FloFi checks it again automatically; no action or signature is needed.';
+export const REFUND_CONFIRMED_MESSAGE = 'FloFi verified the refund on chain. The intended purchase or transfer did not complete.';
+export function relayRejectionMessage(reason: string | null | undefined): string | null {
+  switch (reason) {
+    case 'DEPOSITED_AMOUNT_TOO_LOW_TO_FILL': return 'Relay reported that the deposited amount was below what it needed to fill the route.';
+    case 'TTL_EXPIRED': case 'ORDER_EXPIRED': case 'PROTOCOL_DEADLINE_EXPIRED': case 'DEPOSIT_CONFIRMATION_TIMEOUT':
+      return 'The provider could not complete the operation before the order expired.';
+    case 'SLIPPAGE': case 'TOO_LITTLE_RECEIVED': case 'SWAP_IMPACT_TOO_HIGH':
+      return 'The provider could not fill the route within its price limits.';
+    case 'NO_QUOTES': case 'NO_INTERNAL_SWAP_ROUTES_FOUND': case 'INSUFFICIENT_POOL_LIQUIDITY': case 'SOLVER_CAPACITY_EXCEEDED': case 'SOLVER_BALANCE_TOO_LOW':
+      return 'The provider did not have the route or liquidity it needed to complete the operation.';
+    case 'DEPOSIT_CHAIN_MISMATCH': case 'INCORRECT_DEPOSIT_CURRENCY': case 'ORIGIN_CURRENCY_MISMATCH':
+      return 'The provider reported that the deposit network or asset did not match the quote.';
+    case 'NEGATIVE_NEW_AMOUNT_AFTER_FEES': return 'The provider reported that no amount was left after route fees.';
+    case 'DEPOSIT_REORGED': return 'The provider reported that a network reorganization removed the deposit.';
+    case 'BLOCKED_WALLET': return 'The provider blocked the operation during its wallet screening.';
+    case 'TRANSACTION_REVERTED': case 'EXECUTION_REVERTED': case 'MISSING_REVERT_DATA':
+      return 'The provider reported that the destination transaction reverted.';
+    case 'TRANSACTION_SUBMISSION_FAILED': case 'TRANSACTION_NOT_INCLUDED':
+      return 'The provider reported a problem submitting or confirming the destination transaction.';
+    default: return null;
+  }
+}
+
+export function refundObservationMessage(code: string | null | undefined, reason?: string | null): string | null {
+  if (code === 'UNIVERSAL_REFUND_NOT_OBSERVED' && reason === 'DEPOSITED_AMOUNT_TOO_LOW_TO_FILL')
+    return 'The provider could not complete this operation because the deposited amount was too low for the route. A refund was reported and is being verified.';
+  if (code === 'UNIVERSAL_REFUND_NOT_OBSERVED') return 'The provider reported a refund. FloFi is waiting for independent verification.';
+  if (code === 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED') return 'The provider reported a rejection. A refund is expected, and FloFi is checking its status.';
+  if (code === 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_NO_AUTOMATIC_REFUND') return 'The provider reported a rejection and says no automatic refund will follow. FloFi continues to check the recorded operation.';
+  return null;
+}
 /**
  * BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (§9.2): the recorded observation says the verified delivery waits only for network finality (the
  * bridge services' own code). Wording only: it never decides completion, which stays with reconciliation.
@@ -20,6 +51,9 @@ export const DESTINATION_FINALITY_MESSAGE = 'A delivery was found on the destina
 export const awaitsNetworkFinality = (observation: FinancialObservation | null | undefined) =>
   observation?.outcome === 'DESTINATION_OBSERVED' && FINALITY_WAIT.test(observation.reason);
 export function financialObservationMessage(observation: FinancialObservation): string {
+  const refund = refundObservationMessage(observation.reason);
+  if (refund) return refund;
+  if (observation.reason === 'UNIVERSAL_PROVIDER_PROCESSING') return 'The provider is processing the recorded deposit. Checking status requires no signature.';
   switch (observation.outcome) {
     case 'APPROVAL_CONFIRMED': return 'The token approval is confirmed. Approval does not transfer your tokens. The source deposit needs its own wallet request.';
     // BUILD-FLOFI-MAINNET-EXEC-002 (review round 2): the owner's own unwrap landed; nothing was bridged yet.

@@ -31,7 +31,8 @@ const record = (over: Over = {}) => ({ id: 'xroute-' + 'c'.repeat(32), workflow,
     { step: 'DEPOSIT', state: 'CONFIRMED', transactionHash: hash.replace('a', 'd'), reconciled: true, receipt: null }], ...over });
 const lifecycle = (over: Over = {}, kind: 'router' | 'universal' = 'router') => projectExecutionLifecycle(workflow, reviewFixture().context,
   { kind, state: { record: record(over), busy: false, signing: false, recovered: false } } as unknown as ExecutionLifecycleSource);
-const view = (live: ExecutionLifecycle): LifecycleView => ({ progress: live, workflowProgress: workflowProgressView({ sequence: null, live }) } as unknown as LifecycleView);
+const view = (live: ExecutionLifecycle): LifecycleView => ({ source: { kind: 'unavailable', state: { error: null, busy: false } },
+  progress: live, workflowProgress: workflowProgressView({ sequence: null, live }) } as unknown as LifecycleView);
 
 // BUILD-FLOFI-BETA-REGRESSION-FIX-001 (FIX-09): every simulation resolves into a defined outcome — bounded waits, truthful differentiated
 // refusals (route unavailable / provider minimum / liquidity / timeout), and late answers that are dropped, never adopted.
@@ -174,12 +175,12 @@ describe('CHAT-01: status questions about the current execution', () => {
   it('a run whose requests confirmed but whose steps are not reconciled yet is "confirmed, still reconciling", never "yes"', () => {
     const confirmed = lifecycle({ phase: 'RECONCILED', verdict: 'RECONCILED', destination: { transactionHash: fill, safe: true } });
     const unreconciled = { ...confirmed, stepEvidence: Object.fromEntries(confirmed.steps.map(step => [step.id, { reconciled: false }])) } as unknown as ExecutionLifecycle;
-    expect(executionStatusAnswer({ progress: unreconciled, workflowProgress: null } as unknown as LifecycleView, 'OUTCOME', 'EN')!.text)
+    expect(executionStatusAnswer({ ...view(unreconciled), workflowProgress: null }, 'OUTCOME', 'EN')!.text)
       .toBe('Its requests are confirmed on-chain. FloFi is still reconciling the outcome before calling it complete.');
   });
   it('while later steps remain, "do I need to sign again?" says the next step needs its own confirmation', () => {
     const live = lifecycle(), progress = workflowProgressView({ sequence: null, live })!;
-    const multi = { progress: live, workflowProgress: { ...progress, total: 2 } } as unknown as LifecycleView;
+    const multi = { ...view(live), workflowProgress: { ...progress, total: 2 } };
     const pt = executionStatusAnswer(multi, 'SIGNATURE', 'PT')!.text;
     expect(pt).toMatch(/^Transferência observada no destino\. Não para o que já foi enviado\./); expect(pt).not.toContain('Não precisa assinar novamente');
     const done = view(lifecycle({ phase: 'RECONCILED', verdict: 'RECONCILED', destination: { transactionHash: fill, safe: true } }));

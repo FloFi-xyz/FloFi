@@ -17,11 +17,11 @@ export type ReceiptTone = 'success' | 'attention' | 'progress' | 'failed' | 'neu
 /** A row of the receipt. `observed`: the record observed this value (an execution effect), as opposed to the configured plan. */
 export type ReceiptValue = { readonly label: string; readonly value: string; readonly observed: boolean;
   /** Parameters of a templated label ("Network fee · {0}"), translated by the catalog. */ readonly args?: readonly string[] };
-export type ReceiptLink = { readonly hash: string; readonly explorer: string | null; readonly network: string };
+export type ReceiptLink = { readonly hash: string; readonly explorer: string | null; readonly network: string; readonly label?: string };
 export type ReceiptStep = {
   readonly number: number; readonly action: string; readonly network: string; readonly provider: string | null;
   readonly status: string; readonly tone: ReceiptTone;
-  readonly values: readonly ReceiptValue[]; readonly transaction: ReceiptLink | null; readonly recipient: string | null;
+  readonly values: readonly ReceiptValue[]; readonly transaction: ReceiptLink | null; readonly settlementTransaction?: ReceiptLink | null; readonly recipient: string | null;
 };
 export type ExecutionReceipt = {
   /** The operation ("Swap") for one step; the workflow's name for several. */
@@ -39,6 +39,7 @@ export type ExecutionReceipt = {
   readonly completed: number | null; readonly total: number | null;
   /** The main transaction of a one-step execution. */
   readonly transaction: ReceiptLink | null;
+  readonly settlementTransaction?: ReceiptLink | null;
   /** Several steps: the ordered list, each with its own result and status. */
   readonly steps: readonly ReceiptStep[];
   /** What happened and what (if anything) needs the owner, for anything but a clean completion. */
@@ -78,13 +79,22 @@ const mainOperation = (operations: readonly LifecycleOperation[]) => [...operati
   ?? [...operations].reverse().find(op => !op.approval && op.hash)
   ?? [...operations].reverse().find(op => op.hash) ?? null;
 const link = (operation: LifecycleOperation | null): ReceiptLink | null => operation?.hash
-  ? { hash: operation.hash, explorer: operation.explorer, network: networkName(operation.chain ? shellChainLabel(operation.chain) : '') } : null;
+  ? { hash: operation.hash, explorer: operation.explorer, network: networkName(operation.chain ? shellChainLabel(operation.chain) : ''),
+    ...operation.id === 'DEPOSIT' ? { label: 'View source deposit' } : {} } : null;
+const settlementLink = (step: LifecycleStep): ReceiptLink | null => {
+  const operation = step.operations.find(op => op.id === 'destination' && op.hash);
+  if (!operation) return null;
+  const related = link(operation);
+  if (!related || related.hash === mainOperation(step.operations)?.hash) return null;
+  return { ...related, label: operation.state === 'refunded' ? 'View refund transaction'
+    : operation.chain.startsWith('bip122:') ? 'View Bitcoin delivery' : 'View destination transaction' };
+};
 
 function stepTone(step: LifecycleStep): { status: string; tone: ReceiptTone } {
   if (step.state === 'confirmed') return { status: 'Completed', tone: 'success' };
   if (step.state === 'waiting') return { status: 'Not run', tone: 'neutral' };
   // A refund, an expiry and a cancellation keep their own word (never "Failed"); a failure is "Failed" only once something was sent.
-  if (step.operations.some(op => op.label === 'Refunded')) return { status: 'Refunded', tone: 'attention' };
+  if (step.state === 'refunded' || step.operations.some(op => op.label === 'Refunded')) return { status: 'Refunded', tone: 'neutral' };
   if (step.state === 'expired') return { status: 'Expired', tone: 'neutral' };
   if (step.state === 'cancelled') return { status: 'Cancelled', tone: 'neutral' };
   if (step.state === 'failed') return { status: step.operations.some(op => op.hash) ? 'Failed' : 'Not submitted', tone: step.operations.some(op => op.hash) ? 'failed' : 'neutral' };
@@ -161,8 +171,9 @@ export function projectExecutionReceipt(view: DashboardRunView): ExecutionReceip
     wallet: evidence?.wallet ?? view.run.ownerAccount ?? null,
     completed: view.completed, total: view.total,
     transaction: single ? link(mainOperation(single.operations)) : null,
+    settlementTransaction: single ? settlementLink(single) : null,
     steps: single ? [] : steps.map(step => ({ number: step.number, action: step.action, network: networkName(step.network), provider: step.provider,
-      ...stepTone(step), values: stepValues(step, observed(step), status), transaction: link(mainOperation(step.operations)), recipient: ownRecipient(step.recipient ?? null, evidence?.wallet ?? view.run.ownerAccount ?? null) })),
+      ...stepTone(step), values: stepValues(step, observed(step), status), transaction: link(mainOperation(step.operations)), settlementTransaction: settlementLink(step), recipient: ownRecipient(step.recipient ?? null, evidence?.wallet ?? view.run.ownerAccount ?? null) })),
     // A saved record never calls itself the current execution record (the wording the former run summary also rewrote).
     notice: clean ? null : { message: view.current ? view.message : view.message.replaceAll('current execution record', 'saved execution record'),
       items: view.attention.filter(item => item !== view.message) },
@@ -179,6 +190,7 @@ export function projectExecutionReceipt(view: DashboardRunView): ExecutionReceip
  * A delivery observed but not yet final keeps its own interim label (never the result). Presentation only: every value is the live record's own.
  */
 export type LiveExecutionResult = { readonly values: readonly ReceiptValue[]; readonly fees: readonly ReceiptValue[]; readonly transaction: ReceiptLink | null;
+  readonly settlementTransaction: ReceiptLink | null;
   readonly steps: readonly ReceiptStep[] };
 const INTERIM_DELIVERY = 'Destination amount observed · awaiting reconciliation';
 export function projectLiveExecutionResult(live: ExecutionLifecycle): LiveExecutionResult {
@@ -194,12 +206,13 @@ export function projectLiveExecutionResult(live: ExecutionLifecycle): LiveExecut
   const single = live.steps.length === 1 && !live.planUnavailable ? live.steps[0]! : null;
   return {
     values: single ? values(single) : [], fees: feesOf(evidence, live.steps), transaction: single ? link(mainOperation(single.operations)) : null,
+    settlementTransaction: single ? settlementLink(single) : null,
     // A step whose transactions are confirmed is "Completed" only once its record is reconciled (the Canvas's own rule, `stepReconciled`).
     steps: single ? [] : live.steps.map(step => {
       const tone = stepTone(step);
       return { number: step.number, action: step.action, network: networkName(step.network), provider: step.provider,
         ...tone.status === 'Completed' && !stepReconciled(live, step.id) ? { status: 'In progress', tone: 'progress' as const } : tone,
-        values: values(step), transaction: link(mainOperation(step.operations)), recipient: null };
+        values: values(step), transaction: link(mainOperation(step.operations)), settlementTransaction: settlementLink(step), recipient: null };
     }),
   };
 }

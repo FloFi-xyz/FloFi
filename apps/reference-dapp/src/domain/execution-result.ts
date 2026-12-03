@@ -7,7 +7,7 @@ import { walletNonceMessage } from './wallet-nonce';
 export type ExecutionResult = {
   label: string;
   message: string;
-  tone: 'ready' | 'attention';
+  tone: 'ready' | 'attention' | 'neutral';
   completed: number;
   total: number;
   countLabel: string;
@@ -24,6 +24,7 @@ export function projectExecutionResult(progress: ExecutionLifecycle | null | und
   const completed = progress.completed, total = progress.steps.length;
   const countLabel = progress.planUnavailable ? 'Recorded actions confirmed' : 'Steps confirmed';
   const networks = [...new Set(progress.steps.flatMap(step => step.operations.map(operation => operation.chain)).filter(Boolean))].map(shellChainLabel);
+  if (progress.state === 'refunded') return { label: 'Refunded', message: progress.message, tone: 'neutral', completed, total, countLabel, networks };
   if (progress.state === 'complete') return {
     label: progress.planUnavailable ? 'Recorded requests confirmed' : progress.evidence?.attention.length ? 'Execution completed with attention' : 'Execution completed',
     message: progress.planUnavailable ? 'The saved requests are confirmed. Original workflow details remain unavailable.' : progress.evidence?.attention.length ? 'All workflow steps are confirmed. A recorded allowance still needs attention.' : 'All workflow steps are confirmed in the current execution record.',
@@ -65,7 +66,7 @@ const IN_FLIGHT = ['wallet', 'signed', 'preparing', 'submitting', 'submitted', '
  * observable run is never final: its recovery stays in place and "Create new workflow" is not offered.
  */
 export function isFinalExecutionResult(progress: ExecutionLifecycle | null | undefined): boolean {
-  return Boolean(progress?.started && (progress.state === 'complete' || progress.state === 'attention') &&
+  return Boolean(progress?.started && (progress.state === 'complete' || progress.state === 'attention' || progress.state === 'refunded') &&
     !progress.steps.some(step => step.operations.some(operation => IN_FLIGHT.includes(operation.state))));
 }
 
