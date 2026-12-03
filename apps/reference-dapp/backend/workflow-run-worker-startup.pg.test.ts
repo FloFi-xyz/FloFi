@@ -144,7 +144,7 @@ describe('HOTFIX the real worker process loads and runs the workflow-run subsyst
         records => records.some(r => r.event === 'workflow_run.worker_disabled') && records.some(r => r.event === 'work.sweep'), ['--import', BROKEN_PAYMASTER]);
       expect(exit).toEqual({ code: 0, signal: null });
       const disabled = records.find(r => r.event === 'workflow_run.worker_disabled')!;
-      expect(disabled).toEqual({ timestamp: expect.any(String), severity: 'ERROR', event: 'workflow_run.worker_disabled', service: 'flofi-worker',
+      expect(disabled).toEqual({ timestamp: expect.any(String), severity: 'ERROR', event: 'workflow_run.worker_disabled', service: 'flofi-worker', deployment_environment: 'local',
         error_code: 'WORKFLOW_RUN_WORKER_LOAD_FAILED', cause_code: 'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX', node_error: 'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX',
         error_type: 'SyntaxError', module: 'apps/reference-dapp/src/gas-sponsorship/paymaster-service.ts' });
       expect(records.some(r => r.event === 'workflow_run.worker_enabled')).toBe(false);

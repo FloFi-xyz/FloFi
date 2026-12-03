@@ -303,6 +303,14 @@ jobs:
     steps:
       - prepare-certification
       - wait-for-postgres
+      # The PostgreSQL and fork suites import the workspace packages through their built `dist`. Typecheck (turbo `^build`) produced it while
+      # it ran at the head of this job; it now runs in certification-static, so this job builds the packages itself, as the unit job does.
+      - run:
+          name: "Build the workspace packages the PostgreSQL and fork suites import"
+          command: |
+            set -euo pipefail
+            source scripts/ci-observe.sh 'Package build (checks)'
+            pnpm exec turbo run build --filter='./packages/*'
       - run:
           name: "PostgreSQL durability, concurrency, recovery and tenant-isolation suites (disposable loopback database)"
           command: |

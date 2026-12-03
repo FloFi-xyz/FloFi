@@ -2,7 +2,7 @@
   "kind": "flofi-browser-profile-timings",
   "version": 1,
   "unit": "seconds",
-  "note": "Median CircleCI guarded-browser seconds per profile on the medium browser runners (BUILD-FLOFI-CI-ARCHITECTURE-002 pipelines a0752ae4 and e8e4b4d6). Only shard placement reads them; refresh with scripts/ci_timings.py.",
+  "note": "Median CircleCI guarded-browser seconds per profile on the medium browser runners (refreshed in BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002 from the green certifications before 2026-12-03). Only shard placement reads them; refresh with scripts/ci_timings.py.",
   "fixedShardSeconds": {
     "composition": 30.0
   },

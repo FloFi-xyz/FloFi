@@ -161,7 +161,7 @@ afterEach(context => {
   delays.clear(); openGate();
   if (context.task.result?.state !== 'fail') return;
   for (const proc of procs) for (const record of proc.records) {
-    if (record.severity === 'WARNING' || record.severity === 'ERROR' || record.event === 'flow.refused') console.error(`replica ${proc.name}: ${JSON.stringify(record)}`);
+    if (record.severity === 'WARN' || record.severity === 'ERROR' || record.event === 'flow.refused') console.error(`replica ${proc.name}: ${JSON.stringify(record)}`);
   }
 });
 afterAll(async () => {

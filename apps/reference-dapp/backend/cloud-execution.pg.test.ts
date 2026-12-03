@@ -224,7 +224,9 @@ describe('BUILD-CLOUD-001 Robinhood transfer on durable cloud state', () => {
     expect(refused.ok).toBe(false);
     const logged = lines.map(line => JSON.parse(line) as Record<string, unknown>).filter(line => line.event === 'flow.refused');
     expect(logged).toEqual([expect.objectContaining({ flow: 'robinhood-transfer', action: 'begin', run_id: record.id, code: (refused as { code: string }).code })]);
-    expect(Object.keys(logged[0]!).sort()).toEqual(['action', 'code', 'event', 'flow', 'run_id', 'service', 'severity', 'timestamp', ...Object.keys(logged[0]!).filter(key => /^(trace_id|span_id|parent_span_id)$/.test(key))].sort());
+    // `deployment_environment`: the logger's closed environment label (BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002), on every line.
+    expect(logged[0]!.deployment_environment).toBe('local');
+    expect(Object.keys(logged[0]!).sort()).toEqual(['action', 'code', 'deployment_environment', 'event', 'flow', 'run_id', 'service', 'severity', 'timestamp', ...Object.keys(logged[0]!).filter(key => /^(trace_id|span_id|parent_span_id)$/.test(key))].sort());
   });
 
   it('KAN-31: GET /v1/runs/:id answers a single-card (wfr_) id only for the History view, and an execution read keeps its own rules', async () => {
