@@ -46,6 +46,15 @@ describe('requestFacts: deployment facts are read once per request', () => {
     expect(c.calls).toEqual(['run:A', 'record', 'evidence', 'journal', 'preview', 'run:A', 'record', 'evidence', 'journal', 'preview']);
   });
 
+  it('`off` and unknown are not remembered either: that is also how a failed read answers, so the next ask reads again', async () => {
+    const modes: ('off' | null | 'live')[] = ['off', null, 'live'], infos: ({ executionEnabled: boolean } | null)[] = [null, { executionEnabled: true }];
+    const c = counting({ mode: async () => modes.length ? modes.shift()! : 'live', info: async () => infos.length ? infos.shift()! : null } as Partial<McpRuntime>);
+    const facts = requestFacts(c.runtime);
+    expect([await facts.mode('base-swap'), await facts.mode('base-swap'), await facts.mode('base-swap'), await facts.mode('base-swap')]).toEqual(['off', null, 'live', 'live']);
+    expect(modes).toEqual([]);
+    expect([await facts.info!('base-swap'), await facts.info!('base-swap'), await facts.info!('base-swap')]).toEqual([null, { executionEnabled: true }, { executionEnabled: true }]);
+  });
+
   it('a failed read is not remembered: the next ask reads again, as it did before', async () => {
     let attempt = 0;
     const c = counting({ mode: async () => { attempt += 1; if (attempt === 1) throw new Error('MCP_REQUEST_TIMEOUT'); return 'live'; } });
