@@ -343,13 +343,15 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     const destinationRead = started(outputRead().then(output => destinationObservation(f.destination, recipient, output, bind)));
     // The provider is asked only once both tokens and the destination (the recipient included) passed their own checks, as before: a Review
     // refused for its tokens or its recipient never sends the owner and the recipient to a provider. It no longer waits for the source chain.
-    const routeRead = started(inOrder<[TokenFacts, TokenFacts, unknown]>([inputRead(), outputRead(), destinationRead()])
+    // A source network that is not enabled is refused where it always was: after the token and destination verdicts, never ahead of them,
+    // and before the provider is asked.
+    const enabledRead = f.source.ecosystem === 'EVM' ? started((async () => evmOf(f.source.chain))()) : null;
+    const routeRead = started(inOrder<[TokenFacts, TokenFacts, unknown, unknown]>([inputRead(), outputRead(), destinationRead(), enabledRead ? enabledRead() : null])
       .then(([input, output]) => selectRoute(f, quoteRequest(f, input, output, owner, recipient))));
     // When the token and destination reads were judged: where the sequential code took its observation time. A quote must outlive this moment.
     let judged: Date;
-    if (f.source.ecosystem === 'EVM') {
-      // A source network that is not enabled is refused where it always was: after the token and destination verdicts, never ahead of them.
-      const enabled = started((async () => evmOf(f.source.chain))());
+    if (enabledRead) {
+      const enabled = enabledRead;
       const headRead = started(enabled().then(({ d, rpc }) => evm.evmHead(bind(rpc), d)));
       const depositoryRead = started(inOrder<[{ d: UniversalEvmDeployment; rpc: Rpc }, evm.EvmBlock]>([enabled(), headRead()])
         .then(([source, h]) => evm.assertEvmDepository(bind(source.rpc), source.d, evm.tag(h.number))));

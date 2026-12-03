@@ -199,13 +199,16 @@ function coalescingReadRpc(url: string, chainId: number, pacing: ReturnType<type
         }
       }));
     } catch (cause) {
-      if (cause instanceof Error && cause.message === ENVELOPE_GIVEN_UP && !abandoned(context)) {
+      const givenUp = cause instanceof Error && cause.message === ENVELOPE_GIVEN_UP;
+      if (givenUp && !abandoned(context)) {
         batchDisabledUntil = Date.now() + 30_000;
         if (metrics) metrics.fallbacks += entries.length;
         await Promise.all(entries.map(solo));
         return;
       }
-      for (const entry of entries) entry.reject(cause);
+      // The caller left while the envelope was being given up: its reads are abandoned, never answered with the transport's internal code.
+      const reason = givenUp ? new Error(READ_ABANDONED, { cause }) : cause;
+      for (const entry of entries) entry.reject(reason);
     }
   }
   return chainBoundRpc(async (method, params, context) => {
