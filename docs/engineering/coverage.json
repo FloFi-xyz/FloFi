@@ -2561,6 +2561,22 @@
     "scripts.test_ci_client_artifact_scan": {
       "path": "scripts/test_ci_client_artifact_scan.py",
       "stage": "governance"
+    },
+    "app.server.ordered-reads": {
+      "path": "apps/reference-dapp/src/server/ordered-reads.test.ts",
+      "stage": "unit"
+    },
+    "app.platform.bounded-reads": {
+      "path": "apps/reference-dapp/src/platform/bounded-reads.test.ts",
+      "stage": "unit"
+    },
+    "app.platform.shared-runs-read": {
+      "path": "apps/reference-dapp/src/platform/shared-runs-read.test.ts",
+      "stage": "unit"
+    },
+    "app.platform.execution-reads": {
+      "path": "apps/reference-dapp/src/platform/execution-reads.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -2827,7 +2843,11 @@
     "app.channels.core.conversation-bitcoin",
     "app.app.recipient-action",
     "app.domain.copilot-bitcoin-recipients",
-    "app.components.universal-bridge-bitcoin-address"
+    "app.components.universal-bridge-bitcoin-address",
+    "app.server.ordered-reads",
+    "app.platform.bounded-reads",
+    "app.platform.shared-runs-read",
+    "app.platform.execution-reads"
   ],
   "modules": [
     {
@@ -6762,7 +6782,8 @@
         "apps/reference-dapp/src/platform/workflow-visual-layout.ts",
         "apps/reference-dapp/src/platform/workflow-visual.ts",
         "apps/reference-dapp/src/platform/external-single-step.ts",
-        "apps/reference-dapp/src/platform/native-signing.ts"
+        "apps/reference-dapp/src/platform/native-signing.ts",
+        "apps/reference-dapp/src/platform/bounded-reads.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -6782,7 +6803,10 @@
         "app.editor.single-card-strategy",
         "app.server.native-signing.pg",
         "app.platform.batch-payment-capabilities",
-        "app.platform.native-signing"
+        "app.platform.native-signing",
+        "app.platform.bounded-reads",
+        "app.platform.shared-runs-read",
+        "app.platform.execution-reads"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -8717,7 +8741,8 @@
         "apps/reference-dapp/src/server/wallet-activity.ts",
         "apps/reference-dapp/src/server/defi-positions.ts",
         "apps/reference-dapp/src/server/defi-positions-cache.ts",
-        "apps/reference-dapp/src/server/admission-limiter.ts"
+        "apps/reference-dapp/src/server/admission-limiter.ts",
+        "apps/reference-dapp/src/server/ordered-reads.ts"
       ],
       "suites": [
         "action-registry.asset-registry",
@@ -8735,7 +8760,8 @@
         "app.e2e.orca-position-management",
         "app.server.catalog-quote-rpc",
         "app.server.solana-rpc",
-        "app.server.defi-positions-solana-lending"
+        "app.server.defi-positions-solana-lending",
+        "app.server.ordered-reads"
       ],
       "gaps": [
         "Catalog/discovery and offline provider responses do not certify provider uptime or real execution.",
@@ -9078,6 +9104,7 @@
       "sources": [
         "skills/networks/arbitrum/skill.json",
         "skills/networks/base/skill.json",
+        "skills/networks/bitcoin/skill.json",
         "skills/networks/ethereum/skill.json",
         "skills/networks/evm-core/skill.json",
         "skills/networks/solana/skill.json",
