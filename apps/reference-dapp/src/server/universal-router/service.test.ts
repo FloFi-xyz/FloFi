@@ -1355,8 +1355,14 @@ describe('BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: a Review rea
     recipient: EVM_RECIPIENT });
   /** Lets every already-answered read be consumed: event-loop turns, never a clock. */
   const settle = async (turns = 40) => { for (let i = 0; i < turns; i++) await new Promise<void>(resolve => { setImmediate(resolve); }); };
-  /** Waits (in event-loop turns) for something the service does after its own file reads; fails the test if it never happens. */
-  const eventually = async (happened: () => boolean) => { for (let i = 0; !happened() && i < 5_000; i++) await new Promise<void>(resolve => { setImmediate(resolve); }); };
+  /**
+   * Waits for something the service does after its own file reads; the caller's assertion fails the test if it never happens. Bounded by
+   * time, not by a number of event-loop turns: on a loaded runner a file read can outlast thousands of turns (the first version of this
+   * helper counted 5,000 turns and failed once in a full local run). The bound is a give-up limit, never a measured duration.
+   */
+  const eventually = async (happened: () => boolean) => {
+    for (const start = performance.now(); !happened() && performance.now() - start < 20_000;) await new Promise<void>(resolve => { setImmediate(resolve); });
+  };
   const gated = () => { let open!: () => void; const closed = new Promise<void>(resolve => { open = resolve; }); return { closed, open }; };
   afterEach(() => { vi.useRealTimers(); });
 
@@ -1368,6 +1374,7 @@ describe('BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: a Review rea
       return rpc(method, params, context);
     } });
     const pending = c.service.simulate(bridge(), EVM_OWNER);
+    await eventually(() => c.relayMock.quotes.length === 1 && asked.filter(a => a.startsWith('destination:')).length >= 6);
     await settle();
     // The provider has quoted and the destination is fully observed; on the source only the token facts and the (held) head were asked.
     expect(c.relayMock.quotes).toHaveLength(1);
