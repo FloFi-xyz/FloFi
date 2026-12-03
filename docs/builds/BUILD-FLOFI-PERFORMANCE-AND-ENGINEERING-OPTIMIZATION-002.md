@@ -19,21 +19,21 @@ No number below is a production "after" measurement: nothing in this build has b
 | Metric | Baseline | Optimized | Improvement | Evidence level |
 | --- | --- | --- | --- | --- |
 | CI duration (clean run, first job start to green) | median 980 s over 7 first-attempt-green runs | about 800 s (critical path: governance 93 + unit 671 + fan-in 17) | about -18% | Baseline CI; optimized PROJECTED until the PR pipeline of the final head is read (section 17) |
-| CircleCI credits (clean run) | about 1,369 estimated | about 1,400 estimated (+22 for two more browser jobs, +13 for the second install of the split job) | about +2.5% (worse) | Baseline CI estimate; optimized PROJECTED |
+| CircleCI credits (clean run) | about 1,369 estimated | about 1,415 estimated (+22 for two more browser jobs, +13 for the second install of the split job, +10 for the package build the PostgreSQL job now does itself) | about +3% (worse) | Baseline CI estimate; optimized PROJECTED |
 | Agent token consumption | 15,529,256 bytes of domain reports and 2,863,888 bytes of impact reports over the last 45 merged PRs | 5,635,394 and 713,543 bytes | -63.7% and -75.1% of report bytes | LOCAL replay of the two tool versions over real merges. Bytes, not tokens: no token meter exists in the repository |
 | First executable quote p50/p95 | not instrumented as one metric. Nearest: universal discovery window p50 578 ms / p95 1,252 ms (n=105) | unchanged (discovery path not modified) | none | PRODUCTION baseline; no change claimed |
 | Swap quote p50/p95 (indicative, `prepare` purpose QUOTE) | arbitrum p50 1,091 / p95 2,829 ms (n=53); base p50 1,527 / p95 5,052 ms (n=36) | unchanged (indicative path not modified) | none | PRODUCTION baseline |
 | Swap Review (`prepare`, owner-bound) | arbitrum-swap p50 7,166 ms (n=8, INSUFFICIENT_SAMPLE). Model on public pacing: warm 5,750 ms, cold 9,040 ms | Model: warm 1,750 ms, cold 2,540 ms; same 23 / 37 reads in 7 / 11 HTTP requests | model -69.6% warm, -71.9% cold | Baseline PRODUCTION (small sample) and LOCAL MOCKED; optimized LOCAL MOCKED only |
 | Swap Execute (`begin`) | arbitrum-swap p50 9,274 ms (n=7, INSUFFICIENT_SAMPLE). Model: 8,000 ms | Model: 2,750 ms; same 32 reads in 11 HTTP requests | model -65.6% | same as above |
 | Bridge quote p50/p95 (discovery) | p50 578 / p95 1,252 ms (n=105) | unchanged | none | PRODUCTION baseline |
-| Bridge Review (universal router) | Model on public pacing 4,120 ms; dedicated profile 850 ms | Model 3,040 ms; dedicated 420 ms | model -26.2%; -50.6% | LOCAL MOCKED |
+| Bridge Review (universal router) | Model on public pacing 4,120 ms; dedicated profile 850 ms | Model 3,040 ms; dedicated 515 ms | model -26.2%; -39.4% | LOCAL MOCKED |
 | Bitcoin quote p50/p95 | eip155:42161 to bip122 discovery p50 296 ms (n=2, INSUFFICIENT_SAMPLE) | discovery unchanged; the Bitcoin-destination Review uses the same universal-router Review as the bridge row | see bridge Review | PRODUCTION baseline (2 samples); LOCAL MOCKED |
 | Batch Payment preparation p50/p95 | | | | NOT MEASURED: no Batch Payment preparation sample in the 7-day log window, and the path was not changed |
 | Workflow simulation p50/p95 | `simulate` p50 1,284 / p95 7,013 ms (n=8, INSUFFICIENT_SAMPLE) | unchanged (not modified) | none | PRODUCTION baseline (small sample) |
 | MCP response p50/p95 | `mcp.request` p50 127 / p95 396 ms (n=436); `mcp.tool` p50 106 / p95 169 ms (n=249) | not measured after. Request-count evidence: shared status reads 36 to 24 per 12 runs; schema copies per request 18 to 0 | counts only | PRODUCTION baseline; optimized LOCAL MOCKED (counts and virtual time) |
 | Provider coverage | every provider, route, network and asset of `main` | identical (no provider, timeout or selection code changed) | none | Code review of the diff |
-| Quote economic quality | route selection of `main` | identical: same reads, same fee tiers compared, same selection rule; the model tests assert equal quote facts and an equal transaction | none | LOCAL MOCKED equality assertions |
-| Test coverage | TBD-UNIT-BASELINE | TBD-UNIT-AFTER | | LOCAL run of `pnpm check` and the CI unit job |
+| Quote economic quality | route selection of `main` | identical: every fee tier is still compared with the same selection rule; the model tests assert equal quote facts and an equal transaction; a PARTIAL comparison is never reused | none | LOCAL MOCKED equality assertions |
+| Test coverage | unit: 12,019 tests in 2,808 suites (CI unit job of `main`, 2 pending) | unit: 12,105 tests in 935 files, 12,103 passed, 2 skipped (local `pnpm check`). No test removed; the existing assertions changed on purpose are listed in section 16 | +86 unit tests | Baseline CI; optimized LOCAL |
 
 ## 1. Current architecture and baseline
 
@@ -86,7 +86,8 @@ PRs #148, #260, #261, #268, #269, #270 and #271 are all merged on `main` (merge 
 - `scripts/ci-browser-timings.json` refreshed from recent green certifications (63 profiles).
 - Browser shards 8 to 10 (`BROWSER_SHARDS`, `certification-browser-9` and `-10`; the composition step moved to the last job).
 - New job `certification-static` (typecheck, lint, schema drift; no database). `certification-checks` keeps the PostgreSQL and fork
-  suites. Same commands, same ledger stages, same fan-in gate.
+  suites and now builds the workspace packages itself (typecheck used to produce their `dist` at the head of the job; the CI review
+  caught that the split would otherwise have failed the first certification). Same commands, same ledger stages, same fan-in gate.
 - `scripts/test_ci_optimization.py` and `docs/engineering/CI.md` follow the topology.
 - `backend/api-failover.pg.test.ts`: on a failed test only, prints the replicas' WARNING/ERROR records (diagnostics; see section 18).
 
@@ -112,6 +113,17 @@ PRs #148, #260, #261, #268, #269, #270 and #271 are all merged on `main` (merge 
 - Universal router (`universal-router/service.ts`, `evm-chain.ts`): `buildReview`, `assertRequestFees`, `beginEvm`. This is the bridge
   and Bitcoin-destination Review.
 - Nothing is cached. No provider timeout changed. No route, fee, limit or policy changed.
+- The envelope is only a faster way to ask: after three unanswered attempts it is given up, batching pauses for 30 s and each read is
+  asked alone with the regular deadline and six retries, which is the transport the Review had before. A Review cannot fail for a
+  reason single reads would have survived (a node that rate-limits batches, one deadline too short for many reads).
+- One exception to "same reads": for a pool that has code but is not live, the Review now also asks `slot0` and the tier's quote beside
+  the liquidity and drops them (up to two extra reads per dead tier). The verdict order is unchanged.
+- Bridge Review, what the provider sees. As before, the provider is asked only after both tokens, the destination (recipient included)
+  and the source network passed their checks. Deliberate change for owner review: it is no longer held until the source head freshness,
+  the Depository pin and the Solana cluster and program checks are judged. A Review refused by one of those (a failure of FloFi's own
+  infrastructure checks, not of the person's input) now has already sent the provider the quote request (owner, recipient, amount),
+  the same data every successful Review sends. Rollback is one expression: add `headRead()` and `depositoryRead()` to the gate of
+  `routeRead` in `readReview`.
 - Not done: legacy router flow, liquidity flows, Batch Payment, Jupiter, Bitcoin delivery verification. The fee plan is computed in
   quote and again in prepare; it was left alone because it is fee-policy code.
 
@@ -120,11 +132,12 @@ PRs #148, #260, #261, #268, #269, #270 and #271 are all merged on `main` (merge 
 - `src/platform/bounded-reads.ts` (new): `mapBounded`, `firstInOrder`, at most 3 reads in flight (the default PostgreSQL pool size).
 - `sharedRunsRead`: runs read 3 at a time, evidence derived from the record already read (`evidenceOfRecord`).
 - `requestFacts`: a flow's `mode`, `info` and `sequences` are read once per MCP request (a memo created per request, never
-  owner-scoped data, failures forgotten).
+  owner-scoped data). Only a definite answer is kept: a failure, `off` or an unknown fact is read again, as before.
 - MCP tool schemas serialized once per process; panel HTML rendered only on `resources/read`; `validate_strategy` composes once.
 - `findOwnedRun` reads up to 3 of the caller's own wallets ahead, verdict strictly in wallet order; `executionStatusView` starts the
   journal and the lending evidence together.
-- Chat tools: identical route discoveries inside one model turn are read once (`forTurn`); catalogs load 3 at a time.
+- Chat tools: identical route discoveries inside one model turn are read once (`forTurn`); a failure, a timeout or a PARTIAL comparison
+  is never reused. Catalogs load 3 at a time.
 - Not done: wallet beta gating, Copilot learning session, Anthropic prompt caching in the model loop, channel core. Reasons in
   section 18.
 
@@ -133,7 +146,10 @@ PRs #148, #260, #261, #268, #269, #270 and #271 are all merged on `main` (merge 
 - `packages/cloud-runtime/src/telemetry.ts`: every structured line carries `deployment_environment`.
 - `scripts/journey-latency-report.mjs` (format v3): server lines are filtered by that label; unlabelled lines (written before this
   build) are excluded unless `--accept-unlabelled-server-lines`, and the report says how many were accepted.
-- Intentional test change for owner review: `src/server/journey-telemetry.test.ts` fixtures now carry the label and expect format v3.
+- Intentional test changes for owner review: `src/server/journey-telemetry.test.ts` fixtures carry the label and expect format v3. Three
+  database tests pin the exact fields of a log line so that a new field cannot slip in unreviewed (`platform/state-host.pg.test.ts`,
+  `backend/cloud-execution.pg.test.ts`, `backend/workflow-run-worker-startup.pg.test.ts`): each now names `deployment_environment`
+  and asserts its value (`local`). The field is a closed label (production, preview, development, local) and holds no identifier.
 
 ## 5. CI topology before and after
 
@@ -166,15 +182,15 @@ medium class at 10 credits per minute):
 | --- | --- | --- |
 | governance | 93 s | 93 s |
 | certification-build | 245 s | 245 s |
-| certification-checks | 730 s | about 600 s (PostgreSQL 517 + fork 39 + setup) |
+| certification-checks | 730 s | about 630 s (setup 38 + package build 31 + PostgreSQL 517 + fork 39) |
 | certification-static | none | about 270 s |
 | certification-unit | 671 s | 671 s |
 | browser jobs | 533 to 700 s | about 495 s each |
 | clean wall clock | 980 s | about 800 s |
-| estimated credits | about 1,369 | about 1,400 |
+| estimated credits | about 1,369 | about 1,415 |
 
 The targets of the specification (25 to 40% wall clock, 20 to 30% credits) are not met by this build: projected wall clock is about
--18% and credits are about flat. The remaining critical path is the unit job; shortening it means sharding the unit suites with a
+-18% and credits rise by about 3%. The remaining critical path is the unit job; shortening it means sharding the unit suites with a
 merged result guard, which was not attempted. Credits are dominated by the browser test seconds themselves (about 800 of 1,369),
 which only shrink if profiles get faster or fewer. The largest avoidable credit cost in the baseline is reruns: 3 of 10 green runs
 needed one (278 and 460 estimated credits in the two inspected).
@@ -221,7 +237,8 @@ worktree of `origin/main` with the same test.
 | Swap Execute (begin) | 32 | 32 / 11 | 8,000 / 2,750 |
 | Universal-router Review | same | same | 4,120 / 3,040 |
 
-Dedicated read profile: swap Review cold 1,075 to 440, warm 680 to 280, begin 965 to 440; universal-router Review 850 to 420.
+Dedicated read profile: swap Review cold 1,075 to 440, warm 680 to 280, begin 965 to 440; universal-router Review 850 to 515 (420 was
+measured with the provider asked before the destination checks; that ordering was withdrawn in review).
 
 Against the specification's p50 targets: swap at most 3 s is plausible for a warm Review on this model (1,750 ms plus provider and
 application time) but is not demonstrated in production. Bridge at most 5 s and first executable quote at most 2 s: the production
@@ -232,7 +249,7 @@ discovery p50 is already 578 ms. Simulation at most 8 s: production p50 1,284 ms
 No provider adapter, provider timeout, provider set or selection rule was changed. Per-provider answer times of the baseline are in
 the production logs (`quote.provider_result`, 1,118 lines) and were not re-measured. Quote quality: the swap model tests assert that
 the Review client returns the same quote facts and the same transaction as the regular client for the same chain state, and every
-fee tier is still quoted (the reads are the same set, only their transport changed).
+fee tier is still quoted (for live pools the reads are the same set; only their transport changed).
 
 ## 13. Batch Payment performance results
 
@@ -240,7 +257,8 @@ Not changed and not measured. No Batch Payment preparation appears in the 7-day 
 
 ## 14. Bitcoin performance results
 
-Bitcoin Mainnet is a destination only. Its Review is the universal-router Review (model 4,120 to 3,040 ms on public pacing). The
+Bitcoin Mainnet is a destination only. Its Review is the universal-router Review (model 4,120 to 3,040 ms on public pacing; the model's
+fixture is an EVM to EVM route, no Bitcoin-destination model was written). The
 delivery verification (Esplora reads) was not changed. Production: 2 discovery samples to `bip122` (p50 296 ms), insufficient.
 
 ## 15. MCP and Chat performance results
