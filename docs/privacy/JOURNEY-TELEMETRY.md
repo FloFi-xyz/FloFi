@@ -58,8 +58,11 @@ user agent, time) seen by the hosting platform.
 
 **Logged by FloFi** (only when the server switch is on), one line per accepted event through the existing structured logger
 (`apps/reference-dapp/src/server/journey-telemetry.ts`): the fields above, `evidence: CLIENT_REPORTED`, the deployment label
-and the network's registry environment (MAINNET/TESTNET), plus the logger's timestamp, severity, event name and service. The
-route runs outside any trace span, so no trace id is attached.
+and the network's registry environment (MAINNET/TESTNET), plus the logger's timestamp, severity, event name, service and
+`deployment_environment` (the logger's own closed label on every structured line since
+BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: `production`, `preview`, `development` or `local`; the same value as the
+deployment label, derived from the platform's environment, never an identifier). The route runs outside any trace span, so no trace id
+is attached.
 
 **Never collected or logged by FloFi**: wallet address, amount, asset or token, transaction hash, signature, chat text,
 account or session identifier, IP address, user agent, cookie. The signed-in account is used only as an in-memory rate-limit
@@ -150,6 +153,7 @@ handed off unsuccessfully or settled. With the switch unset, `off` or anything b
 | --- | --- |
 | `schema` / `evidence` | `flofi.liquidity-lifecycle.v1` / `OPERATIONAL_SIGNAL` |
 | `deployment` | `production`, `preview`, `development` or `local` |
+| `deployment_environment` | the logger's own label on every structured line; the same four values |
 | `outcome` | `POSITIONS_DISCOVERED`, `INSPECTION_UNAVAILABLE`, `COLLECTION_PREPARED`, `WITHDRAWAL_PREPARED`, `EXIT_PREPARED`, `SIMULATION_REJECTED`, `WALLET_HANDOFF_FAILED`, `PARTIAL_COMPLETION`, `RECONCILED`, `RECONCILIATION_REQUIRED` |
 | `protocol` / `network` | `UNISWAP_V3` or `ORCA` / one of `Base`, `Arbitrum One`, `Ethereum`, `Robinhood Chain`, `Solana` (testnets are never logged) |
 | `operation` | `COLLECT`, `DECREASE`, `EXIT`, `CLOSE` or null |

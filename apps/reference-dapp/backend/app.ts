@@ -54,8 +54,16 @@ export function observeOnly(rpc: Rpc): Rpc {
 export function untilAborted(rpc: Rpc, signal: AbortSignal): Rpc {
   // P0 catalog reliability: the preview's signal also travels with each read, so a read already queued on the shared paced transport is dropped
   // when its turn comes (and stops retrying) once the preview is abandoned — not only reads started after the abort.
+  // BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: one joined signal per caller signal (not one per read), so the reads of one
+  // operation that carry their own cancellation still share an envelope on a coalescing transport (it groups reads by their signal).
+  const joined = new WeakMap<AbortSignal, AbortSignal>();
+  const join = (caller: AbortSignal): AbortSignal => {
+    let both = joined.get(caller);
+    if (!both) { both = AbortSignal.any([signal, caller]); joined.set(caller, both); }
+    return both;
+  };
   return (method, params, context) => signal.aborted ? Promise.reject(new Error('CLOUD_PREVIEW_TIMEOUT'))
-    : rpc(method, params, { signal: context?.signal ? AbortSignal.any([signal, context.signal]) : signal });
+    : rpc(method, params, { signal: context?.signal ? join(context.signal) : signal });
 }
 export function previewTransport(deps: FlowDeps, signal: AbortSignal): FlowDeps {
   const http = deps.http;

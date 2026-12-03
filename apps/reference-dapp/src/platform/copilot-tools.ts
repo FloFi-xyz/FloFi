@@ -65,7 +65,18 @@ export type CopilotToolPorts = {
   readonly lendingMarkets?: (query: { readonly operation: 'supply' | 'borrow'; readonly mint: string; readonly collateralMint?: string }) =>
     Promise<{ readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly code: string }>;
 };
-export type CopilotToolContext = { readonly scope: NetworkScope; readonly card: CopilotContextCard | null; readonly ports: CopilotToolPorts; readonly language: 'EN' | 'PT' };
+type DiscoveryAnswer = Awaited<ReturnType<NonNullable<CopilotToolPorts['discover']>>>;
+/**
+ * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the route discoveries of ONE model turn, by their exact request. `find_routes` and
+ * `get_quote` of the same pair and amount in the same turn read the same live discovery, so the second asks for the first's answer instead of
+ * a second discovery. Created per turn (`CopilotToolkit.forTurn`), never module-level, and dropped with the turn; only an answered discovery
+ * stays (a failure, a refusal, a timeout, a PARTIAL comparison or one with a provider that failed for now is forgotten, so the next ask
+ * discovers again). The answer is indicative and carries its own
+ * observation time; nothing here reaches a Review, a simulation or an execution, which always quote again.
+ */
+export type CopilotTurn = Map<string, Promise<DiscoveryAnswer>>;
+export type CopilotToolContext = { readonly scope: NetworkScope; readonly card: CopilotContextCard | null; readonly ports: CopilotToolPorts; readonly language: 'EN' | 'PT';
+  /** The turn's discoveries; absent: every ask discovers again. */ readonly turn?: CopilotTurn };
 export type ToolRun = { readonly name: CopilotToolName | null; readonly category: ToolCategory | null; readonly outcome: string; readonly output: Record<string, unknown> };
 
 const SCHEMA_STRING = (description: string, maxLength = 160) => ({ type: 'string', description, maxLength });
@@ -196,6 +207,24 @@ async function withTimeout<T>(run: Promise<T>, ms: number): Promise<T | 'TIMEOUT
   try { return await Promise.race([run, new Promise<'TIMEOUT'>(resolve => { timer = setTimeout(() => resolve('TIMEOUT'), ms); })]); }
   finally { if (timer) clearTimeout(timer); }
 }
+/** Every asked provider gave its own answer: none is pending and none failed for a reason that a second ask could cure. */
+const fullyCompared = (discovery: RouteDiscovery) => discovery.completeness !== 'PARTIAL'
+  && !discovery.candidates.some(candidate => candidate.status === 'TEMPORARILY_UNAVAILABLE' || candidate.status === 'INTERNAL_ERROR');
+/** The discovery for `request`: the turn's own for the same request when it has one in flight or answered, otherwise a new one. */
+function turnDiscovery(discover: NonNullable<CopilotToolPorts['discover']>, request: Record<string, unknown>, turn: CopilotTurn | undefined):
+  { readonly read: Promise<DiscoveryAnswer>; readonly forget: () => void } {
+  if (!turn) return { read: discover(request), forget: () => undefined };
+  // The request is built field by field in one fixed order (`discoveryRequest`), so its JSON is its identity: pair, tokens, amount, slippage.
+  const key = JSON.stringify(request), held = turn.get(key);
+  const read = held ?? discover(request), forget = () => { if (turn.get(key) === read) turn.delete(key); };
+  if (!held) {
+    turn.set(key, read);
+    // Only a full comparison is kept. A PARTIAL answer (the window closed before every provider answered) or one in which a provider failed
+    // for now (unreachable, rate-limited, invalid response) is forgotten: the next ask of the turn asks every provider again, as before.
+    read.then(answer => { if (!answer.ok || !fullyCompared(answer.value)) forget(); }, forget);
+  }
+  return { read, forget };
+}
 const certifiedOn = (source: string, destination: string) => bridgeOffers().filter(route => route.source.key === source && route.destination.key === destination).map(route => route.asset);
 const KNOWN_CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 /**
@@ -261,8 +290,10 @@ export async function runCopilotTool(name: string, rawArguments: string, ctx: Co
         if (!prepared.ok) return done({ ok: false, code: prepared.code });
         const certified = certifiedOn(prepared.source, prepared.destination);
         if (!ctx.ports.discover) return done({ ok: false, code: 'ROUTE_DISCOVERY_UNAVAILABLE', certifiedRouteAssets: certified });
-        const result = await withTimeout(ctx.ports.discover(prepared.request), COPILOT_TOOL_LIMITS.timeoutMs);
-        if (result === 'TIMEOUT') return done({ ok: false, code: 'ROUTE_DISCOVERY_TIMEOUT', certifiedRouteAssets: certified });
+        const discovery = turnDiscovery(ctx.ports.discover, prepared.request, ctx.turn);
+        const result = await withTimeout(discovery.read, COPILOT_TOOL_LIMITS.timeoutMs);
+        // A discovery that outlived the tool's limit is not waited for again: the next ask of this turn starts its own, as before.
+        if (result === 'TIMEOUT') { discovery.forget(); return done({ ok: false, code: 'ROUTE_DISCOVERY_TIMEOUT', certifiedRouteAssets: certified }); }
         if (!result.ok) return done({ ok: false, code: KNOWN_CODE.test(result.code) ? result.code : 'ROUTE_DISCOVERY_FAILED', certifiedRouteAssets: certified });
         const view = routeView(result.value, prepared.outputSymbol, prepared.decimals);
         if (known === 'find_routes') return done({ ok: true, ...view, certifiedRouteAssets: certified });
@@ -352,10 +383,16 @@ export async function runCopilotTool(name: string, rawArguments: string, ctx: Co
 export type CopilotToolResult = { readonly name: string | null; readonly category: string | null; readonly outcome: string; readonly output: Record<string, unknown> };
 /** The read-only tools of a turn: their definitions and a runner bound to the request's sanitized context. */
 export type CopilotToolkit = { readonly definitions: readonly Record<string, unknown>[];
-  readonly run: (name: string, args: string, context: { readonly card: CopilotContextCard | null; readonly language: 'EN' | 'PT' }) => Promise<CopilotToolResult> };
+  readonly run: (name: string, args: string, context: { readonly card: CopilotContextCard | null; readonly language: 'EN' | 'PT' }) => Promise<CopilotToolResult>;
+  /** The same tools for ONE model turn: identical route discoveries of that turn are read once (`CopilotTurn`). Each call starts a new turn. */
+  readonly forTurn?: () => CopilotToolkit };
+/** The toolkit as one turn uses it (`forTurn`), or the toolkit itself where it has no turn scope (a test double, tools off). */
+export const turnToolkit = <T extends CopilotToolkit | null | undefined>(toolkit: T): T | CopilotToolkit => toolkit?.forTurn?.() ?? toolkit;
 /** `FLOFI_COPILOT_TOOLS=off` is the operator's break-glass: no tools are offered and every turn is the single structured request it was before. */
 export const copilotToolsEnabled = (env: Readonly<Record<string, string | undefined>>) => env.FLOFI_COPILOT_TOOLS?.trim() !== 'off';
 /** The toolkit over `ports` in `scope`. A port that is absent makes its tools answer with a closed `*_UNAVAILABLE` code. */
 export function copilotToolkitOf(scope: NetworkScope, ports: CopilotToolPorts): CopilotToolkit {
-  return { definitions: COPILOT_TOOL_DEFINITIONS, run: (name, args, context) => runCopilotTool(name, args, { scope, card: context.card, ports, language: context.language }) };
+  const run = (turn?: CopilotTurn): CopilotToolkit['run'] => (name, args, context) =>
+    runCopilotTool(name, args, { scope, card: context.card, ports, language: context.language, ...turn ? { turn } : {} });
+  return { definitions: COPILOT_TOOL_DEFINITIONS, run: run(), forTurn: () => ({ definitions: COPILOT_TOOL_DEFINITIONS, run: run(new Map()) }) };
 }

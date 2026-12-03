@@ -5,7 +5,7 @@
  * evidence only): no provider, network, wallet or model is reached.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { COPILOT_TOOL_DEFINITIONS, COPILOT_TOOL_NAMES, COPILOT_TOOL_NOTES, copilotToolkitOf, runCopilotTool, type CopilotToolContext, type RouteDiscovery } from './copilot-tools';
+import { COPILOT_TOOL_DEFINITIONS, COPILOT_TOOL_NAMES, COPILOT_TOOL_NOTES, copilotToolkitOf, runCopilotTool, turnToolkit, type CopilotToolContext, type RouteDiscovery } from './copilot-tools';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from '../domain/intelligence/intelligence.test-harness';
 import type { CopilotContextCard } from '../domain/intelligence/operational-state';
 
@@ -167,5 +167,104 @@ describe('case 15: route discovery facts and provider failures', () => {
     expect(toolkit.definitions).toBe(COPILOT_TOOL_DEFINITIONS);
     expect((await toolkit.run('find_routes', args, { card: null, language: 'EN' })).outcome).toBe('ROUTE_DISCOVERY_UNAVAILABLE');
     expect((await toolkit.run('get_workflow_context', '{}', { card, language: 'EN' })).output).toMatchObject({ ok: true, revision: 3 });
+  });
+});
+
+describe('BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: identical route discoveries of one model turn are read once', () => {
+  const pair = { sourceNetwork: 'base', destinationNetwork: 'solana', inputAsset: 'USDC', outputAsset: 'USDC' };
+  const args = (amount = '25') => JSON.stringify({ ...pair, amount }), context = { card, language: 'EN' as const };
+  const counted = (answer: () => unknown = () => ({ ok: true as const, value: discovery() })) => {
+    const requests: string[] = [];
+    const discover = vi.fn(async (request: unknown) => { requests.push((request as { amount: string }).amount); return answer() as never; });
+    return { discover, requests, toolkit: copilotToolkitOf('PUBLIC_MAINNET', { discover }) };
+  };
+
+  it('find_routes and get_quote of the same pair and amount make ONE discovery in a turn (without a turn scope: two, as before)', async () => {
+    const before = counted();
+    await before.toolkit.run('find_routes', args(), context); await before.toolkit.run('get_quote', args(), context);
+    expect(before.discover).toHaveBeenCalledTimes(2);
+
+    const after = counted(), turn = after.toolkit.forTurn!();
+    const routes = await turn.run('find_routes', args(), context), quote = await turn.run('get_quote', args(), context);
+    expect(after.discover).toHaveBeenCalledTimes(1);
+    // The same facts as two separate discoveries of the same answer, with the discovery's own observation time.
+    expect(routes.output).toEqual((await before.toolkit.run('find_routes', args(), context)).output);
+    expect(quote.output).toEqual((await before.toolkit.run('get_quote', args(), context)).output);
+    expect(quote.output).toMatchObject({ ok: true, observedAt: '2026-10-30T04:00:00.000Z', freshness: 'LIVE_AT_OBSERVATION_RE_QUOTED_AT_REVIEW' });
+  });
+
+  it('two tool calls of one round share the discovery in flight', async () => {
+    let answer!: (value: unknown) => void;
+    const discover = vi.fn(() => new Promise<never>(resolve => { answer = resolve as never; }));
+    const turn = copilotToolkitOf('PUBLIC_MAINNET', { discover }).forTurn!();
+    const both = Promise.all([turn.run('find_routes', args(), context), turn.run('get_quote', args(), context)]);
+    await vi.waitFor(() => expect(discover).toHaveBeenCalledTimes(1));
+    answer({ ok: true, value: discovery() });
+    const [routes, quote] = await both;
+    expect(routes.output).toMatchObject({ ok: true }); expect(quote.output).toMatchObject({ ok: true, quote: { provider: 'RELAY' } });
+    expect(discover).toHaveBeenCalledTimes(1);
+  });
+
+  it('a different amount or turn is its own discovery: nothing is shared between two turns or two toolkits', async () => {
+    const c = counted(), first = c.toolkit.forTurn!(), second = c.toolkit.forTurn!();
+    await first.run('find_routes', args('25'), context); await first.run('find_routes', args('26'), context); await first.run('get_quote', args('25'), context);
+    expect(c.requests).toEqual(['25000000', '26000000']);
+    // The next turn (another message, another person) discovers again, and so does another toolkit over the same port.
+    await second.run('get_quote', args('25'), context);
+    await turnToolkit(copilotToolkitOf('PUBLIC_MAINNET', { discover: c.discover })).run('get_quote', args('25'), context);
+    expect(c.requests).toEqual(['25000000', '26000000', '25000000', '25000000']);
+  });
+
+  it('a discovery that failed, was refused or threw is not remembered: the next ask of the turn discovers again', async () => {
+    const answers: (() => unknown)[] = [() => ({ ok: false, code: 'UNIVERSAL_RELAY_RATE_LIMITED' }), () => { throw new Error('boom'); }, () => ({ ok: true, value: discovery() })];
+    const c = counted(() => answers.shift()!()), turn = c.toolkit.forTurn!();
+    expect((await turn.run('find_routes', args(), context)).output).toMatchObject({ ok: false, code: 'UNIVERSAL_RELAY_RATE_LIMITED' });
+    expect((await turn.run('find_routes', args(), context)).output).toMatchObject({ ok: false });
+    expect((await turn.run('find_routes', args(), context)).output).toMatchObject({ ok: true });
+    expect((await turn.run('get_quote', args(), context)).output).toMatchObject({ ok: true });
+    expect(c.discover).toHaveBeenCalledTimes(3);
+  });
+
+  it('a comparison in which a provider failed for now is not remembered: the next ask of the turn asks every provider again', async () => {
+    for (const status of ['TEMPORARILY_UNAVAILABLE', 'INTERNAL_ERROR']) {
+      const failing = () => { const d = discovery(); return { ok: true, value: { ...d, completeness: 'COMPLETE', candidates: [...d.candidates, { ...d.candidates[0]!, provider: 'lifi', bridge: 'lifi', status,
+        executableBy: null, expectedOutput: null, minimumOutput: null, reason: 'LIFI_RATE_LIMITED' }] } }; };
+      const answers: (() => unknown)[] = [failing, () => ({ ok: true, value: discovery() })];
+      const c = counted(() => answers.shift()!()), turn = c.toolkit.forTurn!();
+      await turn.run('find_routes', args(), context);
+      await turn.run('get_quote', args(), context);
+      await turn.run('get_quote', args(), context);
+      expect(c.discover, status).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it('a PARTIAL comparison is not remembered: the next ask of the turn compares again, and a COMPLETE one is then kept', async () => {
+    const answers: (() => unknown)[] = [() => ({ ok: true, value: { ...discovery(), completeness: 'PARTIAL', pendingProviders: ['LIFI'] } }),
+      () => ({ ok: true, value: { ...discovery(), completeness: 'COMPLETE' } })];
+    const c = counted(() => answers.shift()!()), turn = c.toolkit.forTurn!();
+    await turn.run('find_routes', args(), context);
+    await turn.run('find_routes', args(), context);
+    await turn.run('get_quote', args(), context);
+    expect(c.discover).toHaveBeenCalledTimes(2);
+  });
+
+  it('a discovery that outlived the tool\'s limit is forgotten: the next ask starts its own', async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      const discover = vi.fn(() => { calls += 1; return calls === 1 ? new Promise<never>(() => undefined) : Promise.resolve({ ok: true as const, value: discovery() }); });
+      const turn = copilotToolkitOf('PUBLIC_MAINNET', { discover }).forTurn!();
+      const pending = turn.run('find_routes', args(), context);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect((await pending).output).toMatchObject({ ok: false, code: 'ROUTE_DISCOVERY_TIMEOUT' });
+      expect((await turn.run('get_quote', args(), context)).output).toMatchObject({ ok: true });
+      expect(discover).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('turnToolkit leaves a toolkit without a turn scope (a test double) and no toolkit as they are', () => {
+    const double = { definitions: [], run: async () => ({ name: null, category: null, outcome: 'X', output: {} }) };
+    expect(turnToolkit(double)).toBe(double);
+    expect(turnToolkit(null)).toBeNull();
   });
 });

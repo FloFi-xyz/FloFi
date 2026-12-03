@@ -28,6 +28,7 @@ import type { EvidenceRecord, McpRuntime as EngineRuntime } from '../mcp/runtime
 import { developerReturnTarget, mintApprovalSecret, type ApprovalLinkScheme } from './approval-links.ts';
 import { REQUESTER_REF, type ApprovalRequesterKind, type HandoffRecord, type HandoffStore, type RequesterScope, type WalletRef } from './handoff-store.ts';
 import { refuse } from './refusal.ts';
+import { mapBounded, READ_FAN_OUT } from './bounded-reads.ts';
 import { lendingRepayFacts, SOLANA_LENDING_FLOWS, type LendingRepayFacts } from './executions.ts';
 import type { WorkflowRunClaim } from './workflow-run-approvals.ts';
 import type { WorkflowRunStore } from '../workflow-runs/pg-store.ts';
@@ -338,7 +339,7 @@ export type SharedRunsRead = {
 const CANDIDATES_OLDEST = 4, CANDIDATES_NEWEST = 4, BOUND_READS = 16, LISTING_PAGE = 25;
 export async function sharedRunsRead(h: HandoffRecord, runtime: EngineRuntime, handoffs: HandoffStore): Promise<SharedRunsRead | null> {
   if (h.status !== 'APPLIED' || !h.shareStatus || !h.claimed || !h.claimedAt || !h.plan.flow || !runtime.runs || !runtime.record) return null;
-  const flow = h.plan.flow, owner = h.claimed.address, listed = await runtime.runs(flow, owner);
+  const flow = h.plan.flow, owner = h.claimed.address, claimedAt = h.claimedAt, readRecord = runtime.record, listed = await runtime.runs(flow, owner);
   if (!listed.ok) return { runs: [], complete: false, truncated: false };
   // Runs already bound to this approval are its own: they are always read again (whatever newer runs the wallet made since), so a run that
   // executed is never dropped from the window by later activity. Unbound runs after the claim are examined in a bounded window.
@@ -348,21 +349,24 @@ export async function sharedRunsRead(h: HandoffRecord, runtime: EngineRuntime, h
     : [...unbound.slice(0, CANDIDATES_NEWEST), ...unbound.slice(-CANDIDATES_OLDEST)];
   const truncated = h.runIds.length > BOUND_READS || unbound.length > window.length
     || listed.value.length >= LISTING_PAGE && afterClaim.length === listed.value.length;
-  const out: RunProgress[] = [];
-  let complete = true;
-  for (const runId of [...bound, ...window]) {
+  // BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: each run is read on its own (its summary, then its record), at most
+  // READ_FAN_OUT runs at a time; the runs are then taken in the order they were examined, so the list, the INCOMPLETE verdict and the runs
+  // bound below are exactly those of reading one run after another. A read that throws still ends the status with the first failure in order.
+  const examined = await mapBounded([...bound, ...window], READ_FAN_OUT, async (runId): Promise<{ readonly complete: boolean; readonly progress: RunProgress | null }> => {
     const run = await runtime.run(runId, owner);
-    if (!run.ok) { complete = false; continue; }
+    if (!run.ok) return { complete: false, progress: null };
     // A run bound to this approval is its own even when it was simulated just before the claim (BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001: native
     // signing simulates for the proven wallet first, so a refusal leaves the approval unclaimed, then claims and binds that run).
-    if (!run.value || !h.runIds.includes(runId) && Date.parse(run.value.createdAt) < h.claimedAt.getTime() - 1_000) continue;
-    const record = await runtime.record(flow, runId, owner);
-    if (!record.ok) { complete = false; continue; }
-    if (!reviewedWorkflows(record.value).some(w => { try { return semanticWorkflowHash(w as Workflow) === h.workflowHash; } catch { return false; } })) continue;
-    let evidence: EvidenceRecord | null = null;
+    if (!run.value || !h.runIds.includes(runId) && Date.parse(run.value.createdAt) < claimedAt.getTime() - 1_000) return { complete: true, progress: null };
+    const record = await readRecord(flow, runId, owner);
+    if (!record.ok) return { complete: false, progress: null };
+    if (!reviewedWorkflows(record.value).some(w => { try { return semanticWorkflowHash(w as Workflow) === h.workflowHash; } catch { return false; } })) return { complete: true, progress: null };
+    let evidence: EvidenceRecord | null = null, complete = true;
     let repay: LendingRepayFacts | null = SOLANA_LENDING_FLOWS.has(run.value.flow) ? { repayOutcome: null, residualDebt: null } : null;
     if (run.value.hasEvidence) {
-      const e = await runtime.evidence(flow, runId, owner);
+      // The evidence of the durable record just read as the owner: where the runtime derives it from that record, the flow's `status` is read
+      // once for this run instead of twice (the same record, so the same evidence); any other runtime reads its evidence as before.
+      const e = runtime.evidenceOfRecord ? await runtime.evidenceOfRecord(flow, record.value) : await runtime.evidence(flow, runId, owner);
       if (e.ok && e.value) evidence = e.value;
       if (repay && e.ok && e.value) repay = lendingRepayFacts(e.value.content);
       // A run with evidence whose evidence could not be read is not "unreconciled": its outcome is unknown, and the read is incomplete.
@@ -378,14 +382,15 @@ export async function sharedRunsRead(h: HandoffRecord, runtime: EngineRuntime, h
       ? record.value as { format?: string; verdict?: string; refund?: { transactionHash?: string } | null; source?: { final?: boolean } | null } | null : null;
     const refundVerified = !run.value.needsObservation && run.value.status === 'REFUNDED' && bridge?.verdict === 'REFUNDED'
       && Boolean(bridge.refund?.transactionHash) && (bridge.format === 'flofi.router-run.v1' || bridge.source?.final === true);
-    out.push({ executionId: run.value.runId, flow: run.value.flow, status: run.value.status, reconciled, errorCode: run.value.errorCode,
+    return { complete, progress: { executionId: run.value.runId, flow: run.value.flow, status: run.value.status, reconciled, errorCode: run.value.errorCode,
       ...landed?.label ? { landed: landed.label } : {},
       terminal: !run.value.needsObservation && (reconciled || refundVerified || run.value.errorCode !== null),
       ...refundVerified ? { refundVerified: true } : {},
       // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: FloFi still observes this run (its outcome can change); present only when true.
       ...run.value.needsObservation === true ? { observing: true as const } : {}, evidenceEnvironment: evidence?.environment ?? null,
-      evidenceOutcome: evidence?.outcome ?? null, evidenceBundleHash: evidence?.bundleHash ?? null, updatedAt: run.value.updatedAt, ...repay ?? {} });
-  }
+      evidenceOutcome: evidence?.outcome ?? null, evidenceBundleHash: evidence?.bundleHash ?? null, updatedAt: run.value.updatedAt, ...repay ?? {} } };
+  });
+  const out = examined.flatMap(read => read.progress ? [read.progress] : []), complete = examined.every(read => read.complete);
   const known = new Set(h.runIds), fresh = out.map(r => r.executionId).filter(id => !known.has(id));
   if (fresh.length) await handoffs.bindRuns(h.handoffId, fresh);
   // Newest first, as the listing orders them (bound runs are read first, but are not listed first).

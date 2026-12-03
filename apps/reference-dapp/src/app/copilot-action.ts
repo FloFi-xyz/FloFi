@@ -15,6 +15,8 @@ import { parseInterpretOptions, requestGlossary } from '../learning/web-actions'
 import { webLearningService, pickPrincipal } from '../server/learning-web';
 import { memoryPrincipals } from '../server/history-principals';
 import { copilotToolkit } from '../server/copilot-toolkit';
+// BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: one interpretation is one model turn, and its tools read identical route discoveries once.
+import { turnToolkit } from '../platform/copilot-tools';
 import { logCopilotTurn } from '../server/copilot-service';
 import { parseTurnMetrics } from '../domain/intelligence/turn-metrics';
 import { copilotMetricsEnabled, persistCopilotBilling, persistCopilotInterpretation, persistCopilotTurn, recordCopilotMetrics } from '../server/copilot-metrics-store';
@@ -134,7 +136,7 @@ export async function copilotInterpret(raw: unknown, options?: unknown): Promise
       const result = await interpretWithMetrics(input, { transport: createProviderTransport(provider, apiKey, fetch, { timeoutMs: settings.timeoutMs, maxResponseBytes: COPILOT_SERVER_LIMITS.maxResponseBytes }),
         settings: { model: settings.model, temperature: settings.temperature, maxOutputTokens: settings.maxOutputTokens, reasoningEffort: settings.reasoningEffort },
         mode: 'live', limiter: limiter(), telemetry: copilotTelemetrySink(process.env, 'live'), glossary: learning?.glossary ?? null,
-        toolkit: copilotToolkit(process.env), surface: 'WEB', billing: { provider, surface: 'WEB' }, allowRequest: allowLiveRequest });
+        toolkit: turnToolkit(copilotToolkit(process.env)), surface: 'WEB', billing: { provider, surface: 'WEB' }, allowRequest: allowLiveRequest });
       await learning?.record(result);
       return result;
     }
@@ -148,7 +150,7 @@ export async function copilotInterpret(raw: unknown, options?: unknown): Promise
     const learning = await learningFor(input, options);
     const result = await interpretWithMetrics(input, { transport: createReplayTransport(replay, 'segment'), settings: { model: 'replay', temperature: 0,
       maxOutputTokens: COPILOT_TUNING_DEFAULTS.maxOutputTokens, reasoningEffort: null }, mode: 'replay', limiter: limiter(), telemetry: copilotTelemetrySink(process.env, 'replay'),
-      glossary: learning?.glossary ?? null, toolkit: copilotToolkit(process.env), surface: 'WEB' });
+      glossary: learning?.glossary ?? null, toolkit: turnToolkit(copilotToolkit(process.env)), surface: 'WEB' });
     await learning?.record(result);
     return result;
   }

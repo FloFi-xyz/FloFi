@@ -8,7 +8,7 @@ execution capability registry remain the financial authority; tests remain the e
 ```
 skills/
   registry.json                 index + official publisher locations (URL prefixes)
-  networks/{evm-core,ethereum,base,arbitrum,solana,robinhood}/
+  networks/{evm-core,ethereum,base,arbitrum,solana,robinhood,bitcoin}/
   protocols/{uniswap,aave,jupiter,orca,across,lifi,relay,0x}/
   operations/{swap,bridge,liquidity,lending,execution,account-abstraction,gas-abstraction,wallet-infrastructure,token-transfers}/
   engineering/{mcp,ai-orchestration,finops,web3-security,neon-postgresql,infrastructure-cicd}/
@@ -22,7 +22,7 @@ skills/
 python3 scripts/skill_registry.py verify                          # also part of agent_guard.py check (CI)
 python3 scripts/skill_registry.py select --base origin/main       # skills + specialists for the current diff
 python3 scripts/skill_registry.py select --task "speed up the Jupiter build" --network solana
-python3 scripts/agent_guard.py domain flofi-swap --base origin/main   # the domain contract now lists its skills
+python3 scripts/agent_guard.py domain flofi-swap --base origin/main   # the focused domain report lists its skills
 ```
 
 `agent_guard.py impact` and `domain` include a `skills` section: the `SKILL.md` files a read-only specialist should Read

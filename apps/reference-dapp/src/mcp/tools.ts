@@ -40,7 +40,7 @@ import { arbitrumAuthoringCatalog } from '../server/arbitrum-mainnet.ts';
 import { baseAuthoringCatalog } from '../server/base-mainnet.ts';
 import { approvalForRequester, approvalProgress, approvalStatus, batchPaymentViews, capabilityFacts, composeWorkflowOrRefuse, evidenceView, executionStatusView, findOwnedRun,
   NATIVE_SIGNING_WALLETS, nativeSigningEligible, openApprovalSession, PlatformRefusal, refuse, requestApproval, requesterScope, reviewWorkflow, simulatePreview, stepViews,
-  validateStrategy, type ApprovalDeps, type ApprovalRequester, type NativeSigningWallet, type RequesterScope } from '../platform/index.ts';
+  validateStrategyReviewed, type ApprovalDeps, type ApprovalRequester, type NativeSigningWallet, type RequesterScope } from '../platform/index.ts';
 import { principalOwners, principalScopes, type McpOAuthPrincipal, type McpPrincipal } from './config.ts';
 import { previewDisplay } from './financial-display.ts';
 import { GOAL_PREFERENCES, GOAL_USES, planGoal, type Goal } from '../domain/intelligence/goal-planner';
@@ -221,9 +221,26 @@ function stepListGuard(args: unknown): void {
       'Compose again with every step the person asked for, in their order, and pass that step count; never drop a step. A Batch Payment is one step ' +
       'however many recipients it pays; never split it into transfers. If they asked for more than the maximum, tell them and ask which to remove.' });
 }
+/**
+ * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the JSON Schema form of a tool's argument schema (what `tools/list` shows), made
+ * once per schema object instead of once per tool for every request (the gateway builds a server per request). A tool's argument schema is a
+ * module constant of this build: it names no principal, wallet, account or request, and never changes while the process lives, so every
+ * request may read the same document. It is deeply frozen (nothing can alter what another request lists) and kept by the schema object's
+ * identity, so a schema built for one request is never found by another and is collected with it.
+ */
+const SCHEMA_JSON = new WeakMap<TSchema, Readonly<Record<string, unknown>>>();
+const deepFrozen = <V>(value: V): V => {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) { Object.freeze(value); for (const item of Object.values(value)) deepFrozen(item); }
+  return value;
+};
+export function toolSchemaJson(schema: TSchema): Readonly<Record<string, unknown>> {
+  let json = SCHEMA_JSON.get(schema);
+  if (!json) { json = deepFrozen(JSON.parse(JSON.stringify(schema)) as Record<string, unknown>); SCHEMA_JSON.set(schema, json); }
+  return json;
+}
 function standard<T>(schema: TSchema, networks: readonly string[] = PUBLIC_NETWORK_IDS,
   networksFor: (action: unknown) => readonly string[] = () => networks, onRefused?: () => void): StandardSchemaWithJSON<T, T> {
-  const compiled = compileSchema<T>(schema), json = JSON.parse(JSON.stringify(schema)) as Record<string, unknown>;
+  const compiled = compileSchema<T>(schema), json = toolSchemaJson(schema);
   // Only a tool whose arguments carry a strategy takes the oversized-list path; every other tool keeps its whole schema.
   const takesStrategy = Object.hasOwn((json.properties ?? {}) as Record<string, unknown>, 'strategy');
   // P0 catalog reliability: a network field naming a network of this scope by its registry name, alias or CAIP-2 id is read as that network's id.
@@ -796,11 +813,12 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
 
   register('validate_strategy', 'Validate strategy', 'Check a strategy against FloFi\'s authoring rules (networks, assets, amounts, limits) and, when given, the workflowHash ' +
     'from compose_strategy (a mismatch means the strategy changed or FloFi\'s rules changed: compose again).', Schemas.bound, pure, args => {
-    const validation = validateStrategy(args.strategy, args.workflowHash, scope);
+    // BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: one composition and one review. The readiness reads the findings the validation
+    // counted (every step's, in order): composing and reviewing the same strategy again gave exactly these.
+    const { validation, findings } = validateStrategyReviewed(args.strategy, args.workflowHash, scope);
     // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (review MCP-6): the platform validation names each Batch Payment (`batchPayments`) itself.
-    const w = validation.valid ? composeWorkflowOrRefuse(args.strategy, args.workflowHash, scope) : null;
     return { ok: true, ...validation, conversationState: validationState(validation),
-      readiness: readiness(w ? { review: reviewReadiness(reviewWorkflow(w).steps.flatMap(step => step.findings)) } : { authoring: 'INVALID' }) };
+      readiness: readiness(validation.valid ? { review: reviewReadiness(findings) } : { authoring: 'INVALID' }) };
   });
 
   register('review_strategy', 'Review strategy', 'FloFi\'s deterministic Strategy Review: linter findings, capability blockers for the network\'s public environment and ' +
@@ -1038,14 +1056,18 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
   if (ctx.principal.kind === 'mcp-oauth' && ctx.state && ctx.oauth) {
     registerApprovalTools(ctx, register);
     if (ctx.ui) {
-      const meta = panelResourceMeta(ctx.oauth.origin, { claudeDomain: ctx.ui.claudeDomain ?? null }), html = panelHtml({ origin: ctx.oauth.origin, inFrameProbeHosts: ctx.ui.inFrameProbeHosts, frameAncestors: ctx.ui.frameAncestors ?? [] });
+      const meta = panelResourceMeta(ctx.oauth.origin, { claudeDomain: ctx.ui.claudeDomain ?? null }), { origin } = ctx.oauth, { inFrameProbeHosts, frameAncestors = [] } = ctx.ui;
+      // BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the panel's document is rendered when a host reads it (`resources/read`), not for
+      // every request of an OAuth client (a tool call never needs it). The same document as before, from this request's own settings.
+      let rendered: string | undefined;
+      const html = () => rendered ??= panelHtml({ origin, inFrameProbeHosts, frameAncestors });
       // New tool results use a versioned resource so host HTML caches cannot retain the external-only adapter.
       // Keep the old resource readable for existing conversations; no approval or financial API changes.
       const versions = [[PANEL_URI, 'flofi-approval-panel'], [NATIVE_SIGNING_PANEL_URI, 'flofi-approval-panel-v3'],
         [PREVIOUS_PANEL_URI, 'flofi-approval-panel-v2'], [OLDER_PANEL_URI, 'flofi-approval-panel-v1'], [LEGACY_PANEL_URI, 'flofi-approval-panel-legacy']] as const;
       for (const [uri, name] of versions) server.registerResource(name, uri,
         { title: 'FloFi approval', description: 'The in-chat FloFi approval panel.', mimeType: PANEL_MIME, _meta: meta },
-        async () => ({ contents: [{ uri, mimeType: PANEL_MIME, text: html, _meta: meta }] }));
+        async () => ({ contents: [{ uri, mimeType: PANEL_MIME, text: html(), _meta: meta }] }));
     }
   }
   return server;

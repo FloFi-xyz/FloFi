@@ -34,7 +34,7 @@ import { readHandoffPolicy } from './execution.ts';
 import { DEFAULT_SCOPES, readOAuthConfig, type McpScope, type OAuthConfig } from './oauth/config.ts';
 import { credentialDigest, credentialOf } from './oauth/crypto.ts';
 import { mcpState, type McpState } from './oauth/state.ts';
-import { boundedRuntime, deploymentRuntime, type McpRuntime } from './runtime.ts';
+import { boundedRuntime, requestFacts, deploymentRuntime, type McpRuntime } from './runtime.ts';
 import { APPROVAL_TOOL_NAMES, createFlofiMcpServer, timeoutResult, TOOL_SCOPES, userMessageContent, type McpNativeSigning, type ToolContext, type ToolName } from './tools.ts';
 
 /** BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001: the deployment's native signing service behind the panel's app-only tools (loaded on first use). */
@@ -263,8 +263,9 @@ async function serve(request: Request, options: GatewayOptions, budget: RequestB
     // beneficiary the person left out).
     accountWallets = async () => (await wallets())?.owners ?? [];
   }
-  // Every runtime call of this request is bounded by its budget (an injected runtime too).
-  const runtime = options.runtime ? boundedRuntime(options.runtime, budget) : deploymentRuntime(env, budget), active = principal;
+  // Every runtime call of this request is bounded by its budget (an injected runtime too). Its deployment facts (a flow's mode and info, the
+  // sequence facts) are read once for this request (`requestFacts`: a memo created here, per request, never shared with another one).
+  const runtime = requestFacts(options.runtime ? boundedRuntime(options.runtime, budget) : deploymentRuntime(env, budget)), active = principal;
   const policy = readHandoffPolicy(env), ui = panelConfig(env);
   // BUILD-FLOFI-MAINNET-PRODUCT-001: the deployment's network scope (the route passes `process.env`; a hosted deployment is always Mainnet-only).
   const scope = networkScope({ ...process.env, ...env });

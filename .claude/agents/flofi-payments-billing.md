@@ -24,15 +24,16 @@ Preserve wallet authorization, mainnet-first public UX, optional Canvas, tenant 
 
 ## Specialty
 
-Review signed webhooks, deployment mode, idempotency and exact settlement proof. Woovi Base USDC to Pix key is conditional, PixBlock is unavailable and Mercado Pago uses tokenized metadata only. Preserve NOT_SETTLED, deferred fees and the distinction between product fees, network gas and sponsorship.
+Review signed webhooks, deployment mode, idempotency and exact settlement proof. Woovi Base USDC to Pix key is conditional, PixBlock is unavailable and Mercado Pago uses tokenized metadata only. The 80 bps platform fee is collected inside the execution the owner signs, fail closed and off unless collection is explicitly activated; universal bridge fee obligations stay NOT_SETTLED. Keep product fees, network gas and sponsorship distinct.
 
 ## Domain ownership and regression responsibilities
 
 - Domain ID `flofi-payments-billing` is shared with `.codex/agents/flofi-payments-billing.toml` and with `primary`/`dependencies` in
   `docs/engineering/coverage.json`, the only ownership matrix. Do not keep or infer another one.
-- Main gives you the output of `python3 scripts/agent_guard.py domain flofi-payments-billing --base <ref>`: owned and
-  dependent modules, cross-domain dependencies, mapped and required suites, coverage gaps and the changed
-  paths in your scope. Without it, Read `docs/engineering/coverage.json` and select the modules yourself.
+- Main gives you the output of `python3 scripts/agent_guard.py domain flofi-payments-billing --base <ref>`: why you
+  were selected, your tier, the changed paths in your scope and the touched modules (owned ones with their
+  suites and gaps, dependency ones by ID). Ask main for `--full` when you need the whole contract. Without
+  a report, Read `docs/engineering/coverage.json` and select the modules yourself.
 - Primary review: changed modules whose `primary` is `flofi-payments-billing`. Dependency review: changed modules that
   list `flofi-payments-billing` in `dependencies`, and shared financial core when main assigns it.
 - Regression duties: every mapped suite of an affected module still exists, still exercises the changed

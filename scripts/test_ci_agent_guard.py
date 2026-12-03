@@ -283,6 +283,213 @@ class EngineeringGuard(unittest.TestCase):
         with self.assertRaises(ValueError):
             guard.domain_contract(self.data, "flofi-invented")
 
+    # --- BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: manifest diff, tiers and focused reports ---
+
+    def manifest_plan(self, edit, extra=()):
+        previous = copy.deepcopy(self.data)
+        edit(self.data)
+        return guard.impact(self.data, [guard.MANIFEST, *extra], previous)
+
+    def test_manifest_edit_selects_only_the_changed_module_records(self):
+        plan = self.manifest_plan(lambda data: data["modules"][0]["gaps"].append("Hosted acceptance not run."))
+        self.assertEqual(plan["domains"], ["flofi-bridge", "flofi-infrastructure-ci", "flofi-swap"])
+        self.assertEqual(plan["reasons"], {"flofi-bridge": ["dependency"],
+                                           "flofi-infrastructure-ci": ["coverage manifest changed"],
+                                           "flofi-swap": ["manifest record changed"]})
+        self.assertEqual(plan["manifest"], {"mode": "diff", "modules": ["flofi-swap"], "suites": []})
+        self.assertEqual((plan["modules"], plan["unmapped"]), (["flofi-swap"], []))
+        self.assertEqual(plan["gaps"], {"flofi-swap": ["Hosted acceptance not run."]})
+        # A manifest whose records did not change still reaches the manifest's owner, and nobody else.
+        same = guard.impact(self.data, [guard.MANIFEST], copy.deepcopy(self.data))
+        self.assertEqual((same["domains"], same["modules"]), (["flofi-infrastructure-ci"], []))
+
+    def test_manifest_diff_uses_previous_and_current_owner_and_dependencies(self):
+        def move(data):
+            data["modules"][0].update(primary="flofi-chat", dependencies=["flofi-mcp"])
+        plan = self.manifest_plan(move)
+        self.assertEqual(plan["domains"], ["flofi-bridge", "flofi-chat", "flofi-infrastructure-ci", "flofi-mcp", "flofi-swap"])
+        self.assertEqual(plan["tiers"], {"must-review": ["flofi-chat", "flofi-infrastructure-ci", "flofi-swap"],
+                                         "dependency-only": ["flofi-bridge", "flofi-mcp"]})
+
+    def test_manifest_diff_covers_added_and_removed_modules_and_shared_core(self):
+        def edit(data):
+            data["modules"] = [m for m in data["modules"] if m["id"] != "flofi-lending"]
+            data["modules"].append({"id": "new-boundary", "primary": "flofi-mcp", "dependencies": ["flofi-developers"],
+                                    "sources": ["packages/new/src/index.ts"], "suites": ["boundary"], "gaps": []})
+            next(m for m in data["modules"] if m["id"] == "flofi-chat")["sharedFinancialCore"] = True
+        plan = self.manifest_plan(edit)
+        self.assertEqual(plan["manifest"]["modules"], ["flofi-chat", "flofi-lending", "new-boundary"])
+        self.assertEqual(plan["modules"], ["flofi-chat", "flofi-lending", "new-boundary"])
+        # Removed lending (dependency liquidity), added MCP module (dependency developers), chat promoted to shared core.
+        self.assertEqual(plan["reasons"]["flofi-lending"], ["manifest record changed", "shared financial core"])
+        self.assertEqual(plan["reasons"]["flofi-developers"], ["dependency", "shared financial core"])
+        self.assertEqual(plan["reasons"]["flofi-chat"], ["manifest record changed", "shared financial core"])
+        self.assertTrue(guard.SHARED_CORE_DOMAINS <= set(plan["domains"]))
+        self.assertNotIn("flofi-payments-billing", plan["domains"])
+        self.assertNotIn("flofi-admin-analytics", plan["domains"])
+
+    def test_manifest_suite_contract_and_required_set_changes_select_the_mapping_modules(self):
+        self.write("packages/example/test/second.test.ts", "// second suite\n")
+        self.data["suites"]["second"] = {"path": "packages/example/test/second.test.ts", "stage": "unit"}
+        self.data["modules"][2]["suites"].append("second")  # flofi-lending, dependency flofi-liquidity
+        expected = ["flofi-infrastructure-ci", "flofi-lending", "flofi-liquidity"]
+        moved = self.manifest_plan(lambda data: data["suites"]["second"].update(path="packages/example/test/moved.test.ts"))
+        self.assertEqual((moved["domains"], moved["manifest"]["suites"]), (expected, ["second"]))
+        self.assertEqual(moved["reasons"]["flofi-lending"], ["manifest suite contract changed"])
+        required = self.manifest_plan(lambda data: data["requiredUnitSuites"].append("second"))
+        self.assertEqual((required["domains"], required["manifest"]["suites"]), (expected, ["second"]))
+        dropped = self.manifest_plan(lambda data: data["requiredUnitSuites"].remove("second"))
+        self.assertEqual((dropped["domains"], dropped["manifest"]["suites"]), (expected, ["second"]))
+        # A suite every module maps still selects every owner: nothing is filtered by the diff itself.
+        everyone = self.manifest_plan(lambda data: data["suites"]["boundary"].update(stage="postgres"))
+        self.assertEqual(set(everyone["domains"]), set(guard.DOMAINS))
+        self.assertEqual(everyone["manifest"]["mode"], "diff")
+
+    def test_manifest_diff_never_hides_another_changed_path(self):
+        plan = self.manifest_plan(lambda data: data["modules"][0]["gaps"].append("Gap."),
+                                  extra=[self.data["modules"][6]["sources"][0], "new-service/api.ts"])
+        self.assertEqual(plan["reasons"]["flofi-chat"], ["primary owner"])
+        self.assertEqual(plan["reasons"]["flofi-mcp"], ["dependency"])
+        self.assertEqual(plan["reasons"]["flofi-swap"], ["manifest record changed"])
+        self.assertEqual(plan["unmapped"], ["new-service/api.ts"])
+
+    def test_manifest_fallbacks_select_every_module_and_say_why(self):
+        def reordered(data):
+            data["modules"].reverse()  # same records: a pure reordering is not a fallback
+
+        def duplicate(data):
+            data["modules"].append(copy.deepcopy(data["modules"][0]))
+        current = copy.deepcopy(self.data)
+        cases = [
+            (None, None, "the base revision's manifest is unreadable"),
+            (["not", "a", "manifest"], None, "the base revision's manifest is unreadable"),
+            ({**copy.deepcopy(current), "version": 2}, None, "top-level manifest field changed (version)"),
+            ({**copy.deepcopy(current), "basis": "older inventory"}, None, "top-level manifest field changed (basis)"),
+            ({key: value for key, value in copy.deepcopy(current).items() if key != "modules"}, None, "a manifest revision is malformed"),
+            ({**copy.deepcopy(current), "suites": []}, None, "a manifest revision is malformed"),
+            ({**copy.deepcopy(current), "modules": [{"id": "flofi-swap"}]}, None, "a manifest revision is malformed"),
+            ({**copy.deepcopy(current), "requiredUnitSuites": "boundary"}, None, "a manifest revision is malformed"),
+            (copy.deepcopy(current), duplicate, "a manifest revision is malformed"),
+        ]
+        for previous, edit, why in cases:
+            with self.subTest(why=why, previous=str(previous)[:40]):
+                data = copy.deepcopy(current)
+                if edit:
+                    edit(data)
+                plan = guard.impact(data, [guard.MANIFEST], previous)
+                self.assertEqual(set(plan["domains"]), set(guard.DOMAINS))
+                self.assertEqual(plan["manifest"], {"mode": "blanket", "fallback": why})
+                self.assertEqual(len(plan["modules"]), len({m["id"] for m in data["modules"]}))
+                for domain in guard.DOMAINS:
+                    self.assertEqual(plan["reasons"][domain], [f"manifest fallback: {why}"])
+                self.assertEqual(plan["tiers"], {"must-review": sorted(guard.DOMAINS), "dependency-only": []})
+        data = copy.deepcopy(current)
+        reordered(data)
+        self.assertEqual(guard.impact(data, [guard.MANIFEST], current)["domains"], ["flofi-infrastructure-ci"])
+
+    def test_instruction_files_stay_blanket_even_with_a_readable_previous_manifest(self):
+        for path in ["AGENTS.md", "CLAUDE.md", "docs/SCOPE_GUARD.md"]:
+            with self.subTest(path=path):
+                plan = guard.impact(self.data, [path, guard.MANIFEST], copy.deepcopy(self.data))
+                self.assertEqual(set(plan["domains"]), set(guard.DOMAINS))
+                self.assertEqual(plan["reasons"]["flofi-swap"], ["governance change"])
+                self.assertEqual(plan["tiers"]["dependency-only"], [])
+                self.assertEqual(plan["manifest"]["mode"], "diff")
+
+    def test_tiers_partition_the_selected_domains_by_reason(self):
+        direct = guard.impact(self.data, self.data["modules"][0]["sources"][:1])
+        self.assertEqual(direct["tiers"], {"must-review": ["flofi-swap"], "dependency-only": ["flofi-bridge"]})
+        core = guard.impact(self.data, next(m for m in self.data["modules"] if m.get("sharedFinancialCore"))["sources"])
+        self.assertEqual(core["tiers"]["must-review"], ["flofi-workflow"])
+        self.assertEqual(set(core["tiers"]["dependency-only"]), guard.SHARED_CORE_DOMAINS - {"flofi-workflow"})
+        suite = guard.impact(self.data, [self.data["suites"]["boundary"]["path"]])
+        self.assertEqual(suite["tiers"], {"must-review": sorted(guard.DOMAINS), "dependency-only": []})
+        agent = guard.impact(self.data, [".codex/agents/flofi-mcp.toml", self.data["modules"][0]["sources"][0]])
+        self.assertEqual(agent["tiers"], {"must-review": ["flofi-infrastructure-ci", "flofi-mcp", "flofi-swap"],
+                                          "dependency-only": ["flofi-bridge"]})
+        self.assertEqual(guard.impact(self.data, ["docs/notes.md"])["tiers"], {"must-review": [], "dependency-only": []})
+        for plan in (direct, core, suite, agent):
+            self.assertEqual(sorted(plan["tiers"]["must-review"] + plan["tiers"]["dependency-only"]), plan["domains"])
+            self.assertFalse(set(plan["tiers"]["must-review"]) & set(plan["tiers"]["dependency-only"]))
+            for domain in plan["tiers"]["dependency-only"]:
+                self.assertTrue(set(plan["reasons"][domain]) <= guard.DEPENDENCY_ONLY_REASONS)
+
+    def test_review_still_expects_dependency_only_specialists(self):
+        plan = {**guard.impact(self.data, self.data["modules"][0]["sources"][:1]), "base": "origin/main"}
+        done = {"result": "no-findings", "findings": 0, "highest": "none"}
+        run = self.runs({"event": "subagent_start", "agent": "flofi-swap", "agentId": "s1"},
+                        {"event": "subagent_stop", "agent": "flofi-swap", "agentId": "s1", "review": done})
+        summary = guard.review_summary(self.data, plan, [run], root=self.root)
+        self.assertEqual({row["domain"]: row["tier"] for row in summary["specialists"]},
+                         {"flofi-bridge": "dependency-only", "flofi-swap": "must-review"})
+        self.assertIn("flofi-bridge: expected specialist not invoked and no skip justification", summary["problems"])
+        markdown = guard.review_markdown(summary)
+        self.assertIn("| flofi-bridge | dependency-only | dependency |", markdown)
+        self.assertIn("| flofi-swap | must-review | primary owner |", markdown)
+        skipped = guard.review_summary(self.data, plan, [run], {"flofi-bridge": "No bridge boundary in this diff"}, root=self.root)
+        self.assertFalse(any(problem.startswith("flofi-bridge: expected") for problem in skipped["problems"]))
+
+    def test_focused_domain_report_lists_only_what_the_change_touches(self):
+        core = next(m for m in self.data["modules"] if m.get("sharedFinancialCore"))
+        changed = [self.data["modules"][0]["sources"][0], core["sources"][0], self.data["modules"][18]["sources"][0]]
+        full = guard.domain_contract(self.data, "flofi-swap", changed)
+        focused = guard.domain_contract(self.data, "flofi-swap", changed, focused=True)
+        self.assertEqual(focused["report"], "focused")
+        for key in ("ownedModules", "dependencyReviewOf", "dependsOn"):
+            self.assertIn(key, full)
+            self.assertNotIn(key, focused)
+        for key in ("domain", "codexAgent", "claudeAgent", "changedPaths", "selectedBecause", "tier"):
+            self.assertEqual(focused[key], full[key], key)
+        self.assertEqual(focused["tier"], "must-review")
+        self.assertEqual(focused["touchedModules"], {
+            "owned": [{"id": "flofi-swap", "dependencies": ["flofi-bridge"], "sharedFinancialCore": False,
+                       "changed": ["packages/flofi-swap/src/index.ts"], "suites": ["boundary"], "gaps": []}],
+            # flofi-payments-billing lists flofi-swap as its dependency; workflow is shared core only for swap.
+            "dependencyByPrimaryOwner": {"flofi-payments-billing": ["flofi-payments-billing"]},
+            "sharedFinancialCore": ["flofi-workflow"]})
+        self.assertEqual(focused["suites"], {"boundary": self.data["suites"]["boundary"]})
+        self.assertEqual(focused["requiredSuites"], ["boundary"])
+        self.assertEqual(focused["totals"], {"ownedModules": 1, "ownedSuites": 1, "ownedRequiredSuites": 1,
+                                             "dependencyReviewOf": 1, "dependsOn": 1})
+        self.assertNotIn("allModulesSelected", focused)
+        # A domain the change does not reach gets no module, no suite and an explicit tier.
+        untouched = guard.domain_contract(self.data, "flofi-lending", changed, focused=True)
+        self.assertEqual((untouched["tier"], untouched["selectedBecause"], untouched["suites"], untouched["requiredSuites"]),
+                         ("dependency-only", ["shared financial core"], {}, []))
+        outside = guard.domain_contract(self.data, "flofi-admin-analytics", changed, focused=True)
+        self.assertEqual((outside["tier"], outside["selectedBecause"]), ("not-selected", []))
+        self.assertEqual(outside["touchedModules"], {"owned": [], "dependencyByPrimaryOwner": {}, "sharedFinancialCore": []})
+        # The inventory form (no changed paths) is the complete contract whatever `focused` says.
+        self.assertEqual(guard.domain_contract(self.data, "flofi-swap", focused=True), guard.domain_contract(self.data, "flofi-swap"))
+        self.assertEqual({key: full[key] for key in guard.domain_contract(self.data, "flofi-swap")},
+                         guard.domain_contract(self.data, "flofi-swap"))
+
+    def test_focused_domain_report_explains_mapped_suite_manifest_and_blanket_selection(self):
+        suite = guard.domain_contract(self.data, "flofi-mcp", [self.data["suites"]["boundary"]["path"]], focused=True)
+        self.assertEqual(suite["touchedModules"]["owned"][0]["changedSuites"], ["packages/example/test/boundary.test.ts"])
+        self.assertEqual(suite["touchedModules"]["owned"][0]["changed"], [])
+        self.assertEqual(suite["touchedModules"]["dependencyByPrimaryOwner"], {"flofi-chat": ["flofi-chat"]})
+        previous = copy.deepcopy(self.data)
+        self.data["modules"][0]["sources"].append("packages/flofi-swap/src/new.ts")
+        self.data["modules"][0]["gaps"].append("Gap.")
+        self.data["modules"][18]["dependencies"] = ["flofi-mcp"]  # payments-billing no longer lists flofi-swap
+        changed = [guard.MANIFEST, "packages/flofi-swap/src/new.ts"]
+        owned = guard.domain_contract(self.data, "flofi-swap", changed, focused=True, previous=previous)
+        self.assertEqual(owned["touchedModules"]["owned"][0]["manifestChange"],
+                         {"gaps": "changed", "sources": {"added": ["packages/flofi-swap/src/new.ts"], "removed": []}})
+        self.assertEqual(owned["touchedModules"]["owned"][0]["changed"], ["packages/flofi-swap/src/new.ts"])
+        # The previous record still names flofi-swap as a dependency, so it reviews its own removal.
+        self.assertEqual(owned["touchedModules"]["dependencyByPrimaryOwner"], {"flofi-payments-billing": ["flofi-payments-billing"]})
+        self.assertEqual(owned["touchedModules"]["dependencyRecordsChanged"], ["flofi-payments-billing"])
+        self.assertEqual(owned["selectedBecause"], ["dependency", "manifest record changed", "primary owner"])
+        # Without the previous manifest, or for an instruction file, every module is selected and none is enumerated.
+        for paths, reason in [(changed[:1], "manifest fallback: the base revision's manifest is unreadable"),
+                              (["CLAUDE.md"], "governance change")]:
+            blanket = guard.domain_contract(self.data, "flofi-swap", paths, focused=True)
+            self.assertEqual((blanket["allModulesSelected"], blanket["selectedBecause"]), ([reason], [reason]))
+            self.assertEqual(blanket["touchedModules"], {"owned": [], "dependencyByPrimaryOwner": {}, "sharedFinancialCore": []})
+            self.assertEqual(blanket["totals"]["ownedModules"], 1)
+
     def runs(self, *events, session="11111111-2222-3333-4444-555555555555"):
         return {"session": session, "found": True, "events": list(events), "malformed": 0, "full": False}
 
@@ -796,6 +1003,100 @@ class EngineeringGuardCLI(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("unrecognized arguments", result.stderr)
                 self.assertNotIn("PASS", result.stdout)
+
+
+class EngineeringGuardSelectionCLI(unittest.TestCase):
+    """`impact` and `domain` through the real entry point, against a committed base manifest."""
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        (self.root / "scripts").mkdir()
+        self.script = self.root / "scripts/agent_guard.py"
+        shutil.copy(Path(__file__).with_name("agent_guard.py"), self.script)
+        self.manifest = self.root / guard.MANIFEST
+        self.manifest.parent.mkdir(parents=True)
+        self.data = {"version": 1, "suites": {"swap.unit": {"path": "packages/swap/test/swap.test.ts", "stage": "unit"}},
+                     "requiredUnitSuites": ["swap.unit"], "requiredPostgresSuites": [], "modules": [
+                         {"id": "swap-core", "primary": "flofi-swap", "dependencies": ["flofi-security"],
+                          "sources": ["packages/swap/src/index.ts"], "suites": ["swap.unit"], "gaps": []},
+                         {"id": "mcp-core", "primary": "flofi-mcp", "dependencies": ["flofi-security"],
+                          "sources": ["packages/mcp/src/index.ts"], "suites": [], "gaps": ["No suite."]}]}
+        for path in ("packages/swap/src/index.ts", "packages/mcp/src/index.ts", "packages/swap/test/swap.test.ts"):
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text("// fixture\n")
+        self.git("init", "-q")
+
+    def git(self, *args):
+        return subprocess.run(["git", "-c", "user.email=f@example.invalid", "-c", "user.name=f", *args], cwd=self.root,
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, manifest_text=None):
+        self.manifest.write_text(json.dumps(self.data) if manifest_text is None else manifest_text)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        return self.git("rev-parse", "HEAD")
+
+    def run_cli(self, *args):
+        result = subprocess.run([sys.executable, str(self.script), *args], cwd=self.root, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout, json.loads(result.stdout)
+
+    def test_impact_compares_the_manifest_with_its_base_revision(self):
+        base = self.commit()
+        self.data["modules"][1]["gaps"] = ["Still no suite."]
+        self.manifest.write_text(json.dumps(self.data))
+        _, plan = self.run_cli("impact", "--base", base)
+        self.assertEqual(plan["domains"], ["flofi-infrastructure-ci", "flofi-mcp", "flofi-security"])
+        self.assertEqual(plan["tiers"], {"must-review": ["flofi-infrastructure-ci", "flofi-mcp"], "dependency-only": ["flofi-security"]})
+        self.assertEqual(plan["manifest"], {"mode": "diff", "modules": ["mcp-core"], "suites": []})
+        self.data["basis"] = "re-audited"
+        self.manifest.write_text(json.dumps(self.data))
+        _, plan = self.run_cli("impact", "--base", base)
+        self.assertEqual(plan["manifest"], {"mode": "blanket", "fallback": "top-level manifest field changed (basis)"})
+        self.assertEqual(plan["domains"], ["flofi-mcp", "flofi-security", "flofi-swap"])
+        self.assertEqual(plan["reasons"]["flofi-swap"], ["manifest fallback: top-level manifest field changed (basis)"])
+
+    def test_an_unreadable_base_manifest_falls_back_to_every_module(self):
+        for broken in ("{not json", "[]"):
+            with self.subTest(broken=broken):
+                base = self.commit(broken)
+                self.manifest.write_text(json.dumps(self.data))
+                _, plan = self.run_cli("impact", "--base", base)
+                why = "the base revision's manifest is unreadable"
+                self.assertEqual(plan["manifest"], {"mode": "blanket", "fallback": why})
+                self.assertEqual((plan["domains"], plan["modules"]),
+                                 (["flofi-mcp", "flofi-security", "flofi-swap"], ["mcp-core", "swap-core"]))
+                self.assertEqual(set(map(tuple, plan["reasons"].values())), {(f"manifest fallback: {why}",)})
+        # A base revision that has no manifest at all is unreadable too.
+        self.git("rm", "-q", "--cached", guard.MANIFEST)
+        self.git("commit", "-qm", "no manifest")
+        _, plan = self.run_cli("impact", "--base", self.git("rev-parse", "HEAD"))
+        self.assertEqual(plan["manifest"], {"mode": "blanket", "fallback": "the base revision's manifest is unreadable"})
+
+    def test_domain_is_focused_by_default_and_complete_with_full_or_without_a_base(self):
+        base = self.commit()
+        (self.root / "packages/swap/src/index.ts").write_text("// changed\n")
+        text, focused = self.run_cli("domain", "flofi-security", "--base", base)
+        self.assertEqual(focused["report"], "focused")
+        self.assertEqual((focused["tier"], focused["selectedBecause"]), ("dependency-only", ["dependency"]))
+        self.assertEqual(focused["changedPaths"]["dependency"], ["packages/swap/src/index.ts"])
+        self.assertEqual(focused["touchedModules"], {"owned": [], "dependencyByPrimaryOwner": {"flofi-swap": ["swap-core"]},
+                                                     "sharedFinancialCore": []})
+        self.assertEqual(focused["totals"]["dependencyReviewOf"], 2)
+        self.assertNotIn("mcp-core", text)  # an untouched module is counted, never listed
+        full_text, full = self.run_cli("domain", "flofi-security", "--base", base, "--full")
+        self.assertEqual(full["dependencyReviewOf"], ["mcp-core", "swap-core"])
+        self.assertEqual((full["changedPaths"], full["selectedBecause"], full["tier"]),
+                         (focused["changedPaths"], focused["selectedBecause"], focused["tier"]))
+        self.assertNotIn("report", full)
+        _, owner = self.run_cli("domain", "flofi-swap", "--base", base)
+        self.assertEqual((owner["tier"], owner["requiredSuites"], owner["suites"]),
+                         ("must-review", ["swap.unit"], self.data["suites"]))
+        _, inventory = self.run_cli("domain", "flofi-security")
+        self.assertEqual(inventory, guard.domain_contract(self.data, "flofi-security"))
+        self.assertEqual(self.run_cli("domain", "flofi-security", "--full")[1], inventory)
 
 
 if __name__ == "__main__":

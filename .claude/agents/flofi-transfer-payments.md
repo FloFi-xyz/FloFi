@@ -24,15 +24,16 @@ Preserve wallet authorization, mainnet-first public UX, optional Canvas, tenant 
 
 ## Specialty
 
-Validate recipient, network/asset identity, decimals and memo rules across native EVM, ERC-20, SOL and SPL paths. Separate public transfer authority from conditional payment providers. Bind the destination and fee payer to Review and require path-specific receipt proof and recovery before completion.
+Validate recipient, network/asset identity, decimals and memo rules across native EVM, ERC-20, SOL and SPL paths. Batch Payment (asset.transfer.batch) pays 2 to 8 recipients one asset from one wallet as one atomic EVM authorization or one Solana transaction (SOL, USDC, USDT), refused rather than split. Separate public transfer authority from conditional payment providers. Bind the destination and fee payer to Review and require path-specific receipt proof and recovery before completion.
 
 ## Domain ownership and regression responsibilities
 
 - Domain ID `flofi-transfer-payments` is shared with `.codex/agents/flofi-transfer-payments.toml` and with `primary`/`dependencies` in
   `docs/engineering/coverage.json`, the only ownership matrix. Do not keep or infer another one.
-- Main gives you the output of `python3 scripts/agent_guard.py domain flofi-transfer-payments --base <ref>`: owned and
-  dependent modules, cross-domain dependencies, mapped and required suites, coverage gaps and the changed
-  paths in your scope. Without it, Read `docs/engineering/coverage.json` and select the modules yourself.
+- Main gives you the output of `python3 scripts/agent_guard.py domain flofi-transfer-payments --base <ref>`: why you
+  were selected, your tier, the changed paths in your scope and the touched modules (owned ones with their
+  suites and gaps, dependency ones by ID). Ask main for `--full` when you need the whole contract. Without
+  a report, Read `docs/engineering/coverage.json` and select the modules yourself.
 - Primary review: changed modules whose `primary` is `flofi-transfer-payments`. Dependency review: changed modules that
   list `flofi-transfer-payments` in `dependencies`, and shared financial core when main assigns it.
 - Regression duties: every mapped suite of an affected module still exists, still exercises the changed

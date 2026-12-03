@@ -10,6 +10,7 @@ import { validateArtifact } from '@defi-workflow-engine/workflow-contracts/schem
 import type { CloudRun } from '../server/flow-runtime.ts';
 import type { McpRuntime as EngineRuntime } from '../mcp/runtime.ts';
 import { refuse } from './refusal.ts';
+import { firstInOrder, READ_FAN_OUT, started } from './bounded-reads.ts';
 import { canonicalRunLifecycle } from '../domain/canonical-execution-status.ts';
 // The Developer API reads the same lifecycle through the platform surface.
 export { canonicalRunLifecycle };
@@ -18,14 +19,20 @@ export type OwnedRun = { readonly run: CloudRun; readonly owner: string };
 type Row = Record<string, unknown>;
 
 /** The run as the first of `wallets` that owns it, or `RUN_NOT_FOUND`; a runtime failure is refused with its own code. */
+/**
+ * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the wallets are the caller's own and each read is independent, so up to
+ * `READ_FAN_OUT` of them are read ahead of the verdicts. The verdicts are still taken strictly in wallet order: the owner is the first wallet
+ * in order that owns the run, and a failed read of an earlier wallet refuses before a later wallet's answer is looked at. A read past the
+ * answer is dropped (the sequential loop never made it); one wallet is one read, exactly as before.
+ */
 export async function findOwnedRun(runtime: EngineRuntime, wallets: readonly string[], executionId: string): Promise<OwnedRun> {
-  for (const wallet of wallets) {
+  const found = await firstInOrder(wallets, READ_FAN_OUT, async (wallet): Promise<OwnedRun | null> => {
     const result = await runtime.run(executionId, wallet);
-    if (!result.ok) refuse(result.code);
-    if (result.ok && result.value) return { run: result.value, owner: wallet };
-  }
+    if (!result.ok) return refuse(result.code);
+    return result.value ? { run: result.value, owner: wallet } : null;
+  });
   // Absent and not-granted are indistinguishable: an execution id is never an access grant.
-  return refuse('RUN_NOT_FOUND');
+  return found ?? refuse('RUN_NOT_FOUND');
 }
 /** Copies exactly `keys` whose values are scalars, null or dates (as ISO strings); anything else is dropped. */
 export const pickRow = (value: unknown, keys: readonly string[]): Row => {
@@ -62,12 +69,16 @@ async function lendingRepayFactsOf(runtime: EngineRuntime, run: CloudRun, execut
 /** Status, attempts and one journal page of an owned run, as FloFi's durable state records them. */
 export async function executionStatusView(runtime: EngineRuntime, found: OwnedRun, executionId: string, accessBasis: string, journal: JournalPageRequest = {}) {
   const { run, owner } = found;
-  const page = await runtime.journal(executionId, owner, journal.after ?? null, journal.limit ?? 25);
+  // BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: a Solana lending run's repay evidence does not depend on its journal page, so the
+  // two owner-scoped reads start together. The journal is still judged first: its refusal wins, and the evidence read is then dropped.
+  const journalPage = started(runtime.journal(executionId, owner, journal.after ?? null, journal.limit ?? 25));
+  const repay = SOLANA_LENDING_FLOWS.has(run.flow) ? started(lendingRepayFactsOf(runtime, run, executionId, owner)) : null;
+  const page = await journalPage();
   if (!page.ok) return refuse(page.code);
   // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the canonical lifecycle (domain/canonical-execution-status.ts) beside the flow's own status, so a client
   // never has to infer completion from a hash or a provider answer; `completed` is true only for a reconciled outcome.
   // A Solana lending run also states its repay outcome (allowlisted), so no surface says "repaid in full" unless the evidence does.
-  const lending = SOLANA_LENDING_FLOWS.has(run.flow) ? await lendingRepayFactsOf(runtime, run, executionId, owner) : null;
+  const lending = repay ? await repay() : null;
   return { executionId: run.runId, flow: run.flow, status: run.status, lifecycle: canonicalRunLifecycle(run), provenance: run.provenance, owner, accessBasis,
     ...pickRow(run, ['errorCode', 'needsObservation', 'attentionRequired', 'hasEvidence', 'createdAt', 'updatedAt']), ...lending ?? {},
     attempts: (Array.isArray(run.attempts) ? run.attempts : []).slice(0, 64).map(a => pickRow(a, ['attemptId', 'step', 'state', 'transactionHash', 'reconciled', 'preparedAtBlock', 'updatedAt'])),

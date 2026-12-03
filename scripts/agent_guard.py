@@ -58,6 +58,13 @@ SHARED_CORE_DOMAINS = frozenset({
 })
 MAX_CONCURRENT_REVIEWS = 3
 LEDGER_LIMIT = 1 << 20  # the hook stops appending at this size
+# Instruction files: any edit selects every module. The manifest is compared with its base revision instead.
+GOVERNANCE_PATHS = frozenset({"AGENTS.md", "CLAUDE.md", "docs/SCOPE_GUARD.md"})
+MANIFEST_DIFF_KEYS = frozenset({"modules", "suites", "requiredUnitSuites", "requiredPostgresSuites"})
+MANIFEST_OWNER = "flofi-infrastructure-ci"
+# A domain selected only for these reasons is a dependency-only reviewer; any other reason makes it must-review.
+# Both tiers stay expected by `review`; the tier only orders the batches.
+DEPENDENCY_ONLY_REASONS = frozenset({"dependency", "shared financial core"})
 
 
 def git_paths(root=ROOT):
@@ -130,9 +137,10 @@ def claude_agent_text(agent):
         "## Domain ownership and regression responsibilities", "",
         f"- Domain ID `{name}` is shared with `.codex/agents/{name}.toml` and with `primary`/`dependencies` in",
         "  `docs/engineering/coverage.json`, the only ownership matrix. Do not keep or infer another one.",
-        f"- Main gives you the output of `python3 scripts/agent_guard.py domain {name} --base <ref>`: owned and",
-        "  dependent modules, cross-domain dependencies, mapped and required suites, coverage gaps and the changed",
-        "  paths in your scope. Without it, Read `docs/engineering/coverage.json` and select the modules yourself.",
+        f"- Main gives you the output of `python3 scripts/agent_guard.py domain {name} --base <ref>`: why you",
+        "  were selected, your tier, the changed paths in your scope and the touched modules (owned ones with their",
+        "  suites and gaps, dependency ones by ID). Ask main for `--full` when you need the whole contract. Without",
+        "  a report, Read `docs/engineering/coverage.json` and select the modules yourself.",
         f"- Primary review: changed modules whose `primary` is `{name}`. Dependency review: changed modules that",
         f"  list `{name}` in `dependencies`, and shared financial core when main assigns it.",
         "- Regression duties: every mapped suite of an affected module still exists, still exercises the changed",
@@ -344,72 +352,238 @@ def validate(data, paths, root=ROOT):
     return errors
 
 
-def impact(data, changed):
+def previous_manifest(revision, root=ROOT):
+    """coverage.json at a revision, or None when it cannot be read; impact then selects every module."""
+    try:
+        data = json.loads(subprocess.check_output(["git", "show", f"{revision}:{MANIFEST}"], cwd=root,
+                                                  stderr=subprocess.DEVNULL))
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _module_index(manifest):
+    """Module records by id, or None when a revision is not shaped like a manifest (never guess a diff from it)."""
+    modules, suites = manifest.get("modules"), manifest.get("suites")
+    lists = ("dependencies", "sources", "suites")
+    if not isinstance(modules, list) or not isinstance(suites, dict) or any(
+            not isinstance(manifest.get(key, []), list) or any(not isinstance(item, str) for item in manifest.get(key, []))
+            for key in ("requiredUnitSuites", "requiredPostgresSuites")):
+        return None
+    index = {}
+    for module in modules:
+        if (not isinstance(module, dict) or not isinstance(module.get("id"), str) or module["id"] in index
+                or not isinstance(module.get("primary"), str)
+                or any(not isinstance(module.get(key), list) or any(not isinstance(item, str) for item in module[key])
+                       for key in lists)):
+            return None
+        index[module["id"]] = module
+    return index
+
+
+def manifest_delta(previous, data):
+    """Module and suite records that differ between two manifests.
+
+    Returns (delta, None), or (None, reason) when the difference cannot be bounded and every module is selected:
+    an unreadable or malformed revision, or a changed top-level field other than modules, suites and required sets.
+    """
+    if not isinstance(previous, dict):
+        return None, "the base revision's manifest is unreadable"
+    missing = object()
+    other = sorted(key for key in previous.keys() | data.keys() if key not in MANIFEST_DIFF_KEYS
+                   and previous.get(key, missing) != data.get(key, missing))
+    if other:
+        return None, f"top-level manifest field changed ({', '.join(other)})"
+    before, after = _module_index(previous), _module_index(data)
+    if before is None or after is None:
+        return None, "a manifest revision is malformed"
+    suites = {key for key in previous["suites"].keys() | data["suites"].keys()
+              if previous["suites"].get(key) != data["suites"].get(key)}
+    for field in ("requiredUnitSuites", "requiredPostgresSuites"):
+        suites |= set(previous.get(field, [])) ^ set(data.get(field, []))
+    modules = {}
+    for key in before.keys() | after.keys():
+        why = set()
+        if before.get(key) != after.get(key):
+            why.add("manifest record changed")
+        if any(suites.intersection(record["suites"]) for record in (before.get(key), after.get(key)) if record):
+            why.add("manifest suite contract changed")
+        if why:
+            modules[key] = {"before": before.get(key), "after": after.get(key), "why": sorted(why)}
+    return {"modules": modules, "suites": sorted(suites)}, None
+
+
+def _record_change(before, after, suites):
+    """What differs in one module record, without repeating unchanged lists."""
+    if before is None or after is None:
+        return {"record": "added" if before is None else "removed"}
+    change = {}
+    for key in sorted(before.keys() | after.keys()):
+        old, new = before.get(key), after.get(key)
+        if old == new:
+            continue
+        if key != "gaps" and all(isinstance(side, list) and all(isinstance(item, str) for item in side) for side in (old, new)):
+            change[key] = {"added": sorted(set(new) - set(old)), "removed": sorted(set(old) - set(new))}
+        else:
+            change[key] = "changed" if key == "gaps" else {"from": old, "to": new}
+    contracts = sorted(set(suites).intersection(before["suites"] + after["suites"]))
+    return {**change, **({"suiteContracts": contracts} if contracts else {})}
+
+
+def _selection(data, changed, previous=None):
+    """The review plan, and per touched module why it is touched (read by the focused domain report)."""
     owners = {path: module for module in data["modules"] for path in module["sources"]}
-    modules, domains, suites, unmapped, reasons = {}, set(), set(), [], {}
+    modules, domains, suites, unmapped, reasons, touched, blanket, manifest = {}, set(), set(), [], {}, {}, [], None
 
     def mark(names, reason):
         for name in names:
             domains.add(name)
             reasons.setdefault(name, set()).add(reason)
 
+    def select(module, primary, other=None):
+        mark([module["primary"]], primary)
+        mark(module["dependencies"], other or "dependency")
+        if module.get("sharedFinancialCore"):
+            mark(SHARED_CORE_DOMAINS, other or "shared financial core")
+
+    def touch(records, key, value=None):
+        row = touched.setdefault(records[-1]["id"], {"records": records, "sources": set(), "suites": set(), "manifest": None})
+        if key == "manifest":
+            row["records"], row["manifest"] = records, value
+        else:
+            row[key].add(value)
+
     for path in changed:
         affected = [owners[path]] if path in owners else [
             module for module in data["modules"]
             if any(data["suites"][suite]["path"] == path for suite in module["suites"])
         ]
-        governance = path == MANIFEST or path in {"AGENTS.md", "CLAUDE.md", "docs/SCOPE_GUARD.md"}
-        if governance:
-            affected = data["modules"]
+        if path in GOVERNANCE_PATHS:
+            blanket.append("governance change")
+        elif path == MANIFEST:
+            delta, fallback = manifest_delta(previous, data)
+            if delta is None:
+                # Never under-select silently: the reason every module is selected travels with each domain.
+                blanket.append(f"manifest fallback: {fallback}")
+                manifest = {"mode": "blanket", "fallback": fallback}
+            else:
+                manifest = {"mode": "diff", "modules": sorted(delta["modules"]), "suites": delta["suites"]}
+                mark([MANIFEST_OWNER], "coverage manifest changed")
+                for key, row in sorted(delta["modules"].items()):
+                    records = [record for record in (row["before"], row["after"]) if record is not None]
+                    for record in records:  # previous and current owner and dependencies both review the change
+                        for reason in row["why"]:
+                            select(record, reason)
+                        suites.update(suite for suite in record["suites"] if suite in data["suites"])
+                    modules[key] = records[-1]
+                    touch(records, "manifest", _record_change(row["before"], row["after"], delta["suites"]))
         if path.startswith((".codex/agents/", ".claude/agents/")):
             domain = PurePosixPath(path).stem
             mark([domain if domain in DOMAINS else "flofi-infrastructure-ci", "flofi-infrastructure-ci"],
                  "agent definition")
         for module in affected:
             modules[module["id"]] = module
-            mark([module["primary"]], "governance change" if governance
-                 else "primary owner" if path in owners else "mapped suite changed")
-            mark(module["dependencies"], "governance change" if governance else "dependency")
+            select(module, "primary owner" if path in owners else "mapped suite changed")
             suites.update(module["suites"])
-            if module.get("sharedFinancialCore"):
-                mark(SHARED_CORE_DOMAINS, "governance change" if governance else "shared financial core")
+            touch([module], "sources" if path in owners else "suites", path)
         if not affected and maintained(path):
             unmapped.append(path)
-    return {"domains": sorted(domains), "modules": sorted(modules), "suites": sorted(suites),
+    for reason in dict.fromkeys(blanket):
+        for module in data["modules"]:
+            modules[module["id"]] = module
+            select(module, reason, reason)
+            suites.update(module["suites"])
+    tiers = {"must-review": sorted(name for name in domains if reasons[name] - DEPENDENCY_ONLY_REASONS),
+             "dependency-only": sorted(name for name in domains if not reasons[name] - DEPENDENCY_ONLY_REASONS)}
+    plan = {"domains": sorted(domains), "tiers": tiers, "modules": sorted(modules), "suites": sorted(suites),
             "unmapped": sorted(unmapped), "maxConcurrentSubagents": MAX_CONCURRENT_REVIEWS,
             "reasons": {name: sorted(items) for name, items in sorted(reasons.items())},
-            "gaps": {name: row["gaps"] for name, row in sorted(modules.items()) if row["gaps"]},
-            "note": "Review selection only. Existing full CI coverage is never filtered by this plan."}
+            "gaps": {name: row["gaps"] for name, row in sorted(modules.items()) if row.get("gaps")},
+            **({"manifest": manifest} if manifest else {}),
+            "note": "Review selection only. Existing full CI coverage is never filtered by this plan. Batch must-review "
+                    "specialists first; dependency-only ones are selected through a dependency or shared financial core."}
+    return plan, {"touched": touched, "blanket": list(dict.fromkeys(blanket))}
 
 
-def domain_contract(data, domain, changed=None):
-    """One domain's live view of coverage.json, shared by its Codex and Claude roles."""
+def impact(data, changed, previous=None):
+    """Specialists to ask for these changed paths.
+
+    `previous` is the base revision's manifest. With it, a coverage.json edit selects only the module records that
+    differ; without it (or when the difference cannot be bounded) every module is selected and the reasons say so.
+    """
+    return _selection(data, changed, previous)[0]
+
+
+def review_tier(plan, domain):
+    return next((tier for tier, names in plan.get("tiers", {}).items() if domain in names), None)
+
+
+def domain_contract(data, domain, changed=None, focused=False, previous=None):
+    """One domain's live view of coverage.json, shared by its Codex and Claude roles.
+
+    Without `changed` this is the whole inventory. With it, the complete contract plus the changed paths; `focused`
+    replaces the complete lists with the modules this change touches and totals for the rest (the CLI default).
+    """
     if domain not in DOMAINS:
         raise ValueError(f"Unknown domain {domain}")
     required = set(data["requiredUnitSuites"]) | set(data["requiredPostgresSuites"])
     owned = [m for m in data["modules"] if m["primary"] == domain]
     suite_ids = sorted({suite for module in owned for suite in module["suites"]})
-    result = {
-        "domain": domain, "codexAgent": f".codex/agents/{domain}.toml", "claudeAgent": f".claude/agents/{domain}.md",
-        "ownedModules": [{"id": m["id"], "files": len(m["sources"]), "dependencies": m["dependencies"],
-                          "sharedFinancialCore": bool(m.get("sharedFinancialCore")), "suites": m["suites"],
-                          "gaps": m["gaps"]} for m in owned],
-        "dependencyReviewOf": sorted(m["id"] for m in data["modules"] if domain in m["dependencies"]),
-        "dependsOn": sorted({name for module in owned for name in module["dependencies"]}),
-        "suites": {suite: data["suites"][suite] for suite in suite_ids},
-        "requiredSuites": sorted(set(suite_ids) & required),
+    result = {"domain": domain, "codexAgent": f".codex/agents/{domain}.toml", "claudeAgent": f".claude/agents/{domain}.md"}
+    review_of = sorted(m["id"] for m in data["modules"] if domain in m["dependencies"])
+    if changed is None or not focused:
+        result.update({
+            "ownedModules": [{"id": m["id"], "files": len(m["sources"]), "dependencies": m["dependencies"],
+                              "sharedFinancialCore": bool(m.get("sharedFinancialCore")), "suites": m["suites"],
+                              "gaps": m["gaps"]} for m in owned],
+            "dependencyReviewOf": review_of,
+            "dependsOn": sorted({name for module in owned for name in module["dependencies"]}),
+            "suites": {suite: data["suites"][suite] for suite in suite_ids},
+            "requiredSuites": sorted(set(suite_ids) & required),
+        })
+    if changed is None:
+        return result
+    plan, detail = _selection(data, changed, previous)
+    owners = {path: module for module in data["modules"] for path in module["sources"]}
+    suite_paths = {data["suites"][suite]["path"] for suite in suite_ids}
+    paths = {
+        "owned": sorted(p for p in changed if p in owners and owners[p]["primary"] == domain),
+        "dependency": sorted(p for p in changed if p in owners and domain in owners[p]["dependencies"]),
+        "sharedFinancialCore": sorted(p for p in changed if p in owners and owners[p].get("sharedFinancialCore")),
+        "mappedSuites": sorted(p for p in changed if p in suite_paths),
     }
-    if changed is not None:
-        owners = {path: module for module in data["modules"] for path in module["sources"]}
-        suite_paths = {data["suites"][suite]["path"] for suite in suite_ids}
-        result["changedPaths"] = {
-            "owned": sorted(p for p in changed if p in owners and owners[p]["primary"] == domain),
-            "dependency": sorted(p for p in changed if p in owners and domain in owners[p]["dependencies"]),
-            "sharedFinancialCore": sorted(p for p in changed if p in owners and owners[p].get("sharedFinancialCore")),
-            "mappedSuites": sorted(p for p in changed if p in suite_paths),
-        }
-        result["selectedBecause"] = impact(data, changed)["reasons"].get(domain, [])
-    return result
+    because, tier = plan["reasons"].get(domain, []), review_tier(plan, domain) or "not-selected"
+    if not focused:
+        return {**result, "changedPaths": paths, "selectedBecause": because, "tier": tier}
+    touched_owned, touched_dependency, dependency_changes, touched_core = [], {}, [], []
+    for key, row in sorted(detail["touched"].items()):
+        records, module = row["records"], row["records"][-1]
+        if any(record["primary"] == domain for record in records):
+            touched_owned.append({
+                "id": key, "dependencies": module["dependencies"], "sharedFinancialCore": bool(module.get("sharedFinancialCore")),
+                "changed": sorted(row["sources"]), **({"changedSuites": sorted(row["suites"])} if row["suites"] else {}),
+                **({"manifestChange": row["manifest"]} if row["manifest"] else {}),
+                "suites": module["suites"], "gaps": module.get("gaps", [])})
+        elif any(domain in record["dependencies"] for record in records):
+            touched_dependency.setdefault(module["primary"], []).append(key)
+            if row["manifest"]:
+                dependency_changes.append(key)
+        elif domain in SHARED_CORE_DOMAINS and any(record.get("sharedFinancialCore") for record in records):
+            touched_core.append(key)
+    owned_suites = sorted({suite for row in touched_owned for suite in row["suites"] if suite in data["suites"]})
+    return {
+        **result, "report": "focused", "selectedBecause": because, "tier": tier, "changedPaths": paths,
+        **({"allModulesSelected": detail["blanket"]} if detail["blanket"] else {}),
+        "touchedModules": {"owned": touched_owned, "dependencyByPrimaryOwner": touched_dependency,
+                           **({"dependencyRecordsChanged": dependency_changes} if dependency_changes else {}),
+                           "sharedFinancialCore": touched_core},
+        "suites": {suite: data["suites"][suite] for suite in owned_suites},
+        "requiredSuites": sorted(set(owned_suites) & required),
+        "totals": {"ownedModules": len(owned), "ownedSuites": len(suite_ids),
+                   "ownedRequiredSuites": len(set(suite_ids) & required), "dependencyReviewOf": len(review_of),
+                   "dependsOn": len({name for module in owned for name in module["dependencies"]})},
+        "note": "Touched modules only; Read coverage.json for a dependency module's record. --full: whole contract.",
+    }
 
 
 def review_fields(value):
@@ -615,7 +789,8 @@ def review_summary(data, plan, runs, skips=None, reports=(), root=ROOT, streams=
         # Clean review of HEAD: started and finished on HEAD with a known-clean worktree.
         current_review = any(a.get("start") == a.get("stop") == head_now and a.get("startDirty") is False
                              and a.get("stopDirty") is False and isinstance(a["review"], dict) for a in done)
-        rows.append({"domain": domain, "selectedBecause": plan.get("reasons", {}).get(domain, []),
+        rows.append({"domain": domain, "tier": review_tier(plan, domain),
+                     "selectedBecause": plan.get("reasons", {}).get(domain, []),
                      "reviewedCommits": reviewed,
                      "defined": current.get(domain) is not None,
                      "discovered": any(domain in s["agents"] for s in streams.values()) if streams else None,
@@ -720,8 +895,9 @@ def review_markdown(summary):
         lines += ["No maintained source, suite or governance contract changed: documentation-only, "
                   "specialist review not required.", ""]
     lines += ["## Changed domains and specialists", "",
-              "| Domain | Selected because | Defined | Discovered | Status | Result |",
-              "| --- | --- | --- | --- | --- | --- |"]
+              "Every listed specialist is expected, whatever its tier: review it or skip it with a reason.", "",
+              "| Domain | Tier | Selected because | Defined | Discovered | Status | Result |",
+              "| --- | --- | --- | --- | --- | --- | --- |"]
     for row in summary["specialists"]:
         result = "; ".join(f"{r.get('result')} ({r.get('findings')} findings, highest {r.get('highest')})"
                            for r in row["reviews"]) or ("unstructured" if row["unstructured"] else "")
@@ -734,7 +910,7 @@ def review_markdown(summary):
         if row["reviewedCommits"]:
             result += " @ " + ", ".join(row["reviewedCommits"])
         seen = {True: "yes", False: "no", None: "not observed"}
-        lines.append(f"| {row['domain']} | {', '.join(row['selectedBecause'])} | {seen[row['defined']]} | "
+        lines.append(f"| {row['domain']} | {row.get('tier') or '—'} | {', '.join(row['selectedBecause'])} | {seen[row['defined']]} | "
                      f"{seen[row['discovered']]} | {row['status']} | {result or '—'} |")
     lines += ["", f"Agents invoked outside the plan: {', '.join(summary['unexpectedAgents']) or 'none'}.",
               f"Peak concurrent flofi-* reviewers: {summary['peakConcurrentReviewers']} (limit {MAX_CONCURRENT_REVIEWS}).",
@@ -869,6 +1045,8 @@ def main():
     parser.add_argument("command", choices=["check", "impact", "report", "verify-results", "domain", "review", "claude-agents"])
     parser.add_argument("result_file", nargs="?", help="verify-results: Vitest JSON report; domain: domain ID")
     parser.add_argument("--base", help="Explicit Git ref to compare using merge-base; no network fetch")
+    parser.add_argument("--full", action="store_true",
+                        help="domain --base: print the complete contract instead of the modules this change touches")
     parser.add_argument("--stage", choices=["unit", "postgres"], default="unit", help="Test report's existing certification stage")
     parser.add_argument("--session", action="append", help="review: Claude session ID (default $CLAUDE_CODE_SESSION_ID)")
     parser.add_argument("--skip", action="append", default=[], metavar="DOMAIN=REASON", help="review: justified skipped specialist")
@@ -899,12 +1077,14 @@ def main():
         if args.command == "domain" and not args.result_file:
             parser.error("domain requires a FloFi domain ID")
         merge_base, changed = changed_paths(args.base) if args.base else (None, None)
+        # Only a manifest edit needs the base revision's manifest; an unreadable one selects every module.
+        previous = previous_manifest(merge_base) if changed and MANIFEST in changed else None
         if args.command == "domain":
-            contract = domain_contract(data, args.result_file, changed)
+            contract = domain_contract(data, args.result_file, changed, focused=not args.full, previous=previous)
             skills = skill_selection(changed or [], args.result_file)
             print(json.dumps({**contract, **({"skills": skills} if skills is not None else {})}, indent=2))
             return 0
-        result = impact(data, changed)
+        result = impact(data, changed, previous)
         if args.command == "impact":
             skills = skill_selection(changed)
             print(json.dumps({**result, **({"skills": skills} if skills is not None else {})}, indent=2))

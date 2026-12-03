@@ -7,7 +7,7 @@
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createBaseSepoliaReviewContext } from '@defi-workflow-engine/reference-linter';
 import { projectExecutionLifecycle, type ExecutionLifecycleSource } from '../../domain/execution-lifecycle';
 import { projectExecutionEvidence } from '../../domain/execution-evidence';
@@ -23,6 +23,7 @@ import { applyMockedPhantomLighthouseGuards, compileMessageV0, parseMessageV0, d
   RELAY_SOLANA_VAULT, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { createUniversalBridgeNode, UNIVERSAL_DIRECTED_PAIRS, UNIVERSAL_NETWORKS, UNIVERSAL_QUOTE_SUBJECTS, type SemanticWorkflow, type UniversalAssetRef, type UniversalBridgeFields, type UniversalNetworkKey, type UniversalSourceNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { createRelayProvider } from './relay-provider.ts';
+import { pacedReadRpc } from '../public-testnet-rpc.ts';
 import { executionGasUsed } from './evm-chain.ts';
 import { createUniversalRouterService, retainSettlementHint, universalNeedsObservation, validateUniversalLog, type UniversalRecord } from './service.ts';
 import type { ProviderStatusHint } from './relay-provider.ts';
@@ -45,7 +46,8 @@ function workflow(fields: Partial<UniversalBridgeFields> & Pick<UniversalBridgeF
 /** BUILD-FLOFI-MAINNET-EXEC-002: each network's pinned wrapped-native token (Base: WETH9; Arbitrum One: aeWETH) and how it logs a burn. */
 const WETH = { base: '0x4200000000000000000000000000000000000006', 'arbitrum-one': '0x82af49447d8a07e3bd95bd0d56f35241523fbab1' } as const;
 async function setup(options: { executionEnabled?: boolean; extraTokens?: Record<string, Record<string, number>>; wethPaidInNative?: boolean;
-  evmRpc?: (chain: string, rpc: EvmMock['rpc']) => EvmMock['rpc']; solanaRpc?: (rpc: SolanaRpc) => SolanaRpc } = {}) {
+  evmRpc?: (chain: string, rpc: EvmMock['rpc']) => EvmMock['rpc']; solanaRpc?: (rpc: SolanaRpc) => SolanaRpc;
+  relayHttp?: (http: ReturnType<typeof createRelayMock>['http']) => ReturnType<typeof createRelayMock>['http'] } = {}) {
   let clock = T0;
   const now = () => clock;
   const D = mockedUniversalDeployment();
@@ -66,7 +68,7 @@ async function setup(options: { executionEnabled?: boolean; extraTokens?: Record
   const dir = await mkdtemp(join(tmpdir(), 'flofi-universal-'));
   const restart = () => createUniversalRouterService({ storage: createFileExecutionStorage(dir, 'UNIVERSAL_BUSY'),
     evmRpcs: Object.fromEntries(Object.entries(evm).map(([c, m]) => [c, options.evmRpc?.(c, m.rpc) ?? m.rpc])),
-    solanaRpc: options.solanaRpc?.(solana.rpc) ?? solana.rpc, providers: { relay: createRelayProvider({ http: relayMock.http }) },
+    solanaRpc: options.solanaRpc?.(solana.rpc) ?? solana.rpc, providers: { relay: createRelayProvider({ http: options.relayHttp?.(relayMock.http) ?? relayMock.http }) },
     provenance: 'MOCKED', executionEnabled: options.executionEnabled ?? true,
     now: () => new Date(clock), mockedDeployment: D });
   const wallet = solanaTestWallet();
@@ -1344,5 +1346,165 @@ describe('BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 R01/R05: Nitro destination
     expect(executionGasUsed({ gasUsed: '0x650f', gasUsedForL1: '0x1107' }, 8453)).toBe(25_871n);
     for (const bad of [undefined, '0x', '1107', 4359, '0x' + 'f'.repeat(65), '0x7000'])
       expect(executionGasUsed({ gasUsed: '0x650f', gasUsedForL1: bad }, 4663)).toBe(25_871n);
+  });
+});
+
+describe('BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: a Review reads its chains and its provider together', () => {
+  const SOURCE = UNIVERSAL_NETWORKS.base.chain, DESTINATION = UNIVERSAL_NETWORKS['arbitrum-one'].chain;
+  const bridge = () => workflow({ sourceChain: SOURCE, destinationChain: DESTINATION, inputAsset: token('base'), outputAsset: token('arbitrum-one'), amount: '10000000',
+    recipient: EVM_RECIPIENT });
+  /** Lets every already-answered read be consumed: event-loop turns, never a clock. */
+  const settle = async (turns = 40) => { for (let i = 0; i < turns; i++) await new Promise<void>(resolve => { setImmediate(resolve); }); };
+  /**
+   * Waits for something the service does after its own file reads; the caller's assertion fails the test if it never happens. Bounded by
+   * time, not by a number of event-loop turns: on a loaded runner a file read can outlast thousands of turns (the first version of this
+   * helper counted 5,000 turns and failed once in a full local run). The bound is a give-up limit, never a measured duration.
+   */
+  const eventually = async (happened: () => boolean) => {
+    for (const start = performance.now(); !happened() && performance.now() - start < 20_000;) await new Promise<void>(resolve => { setImmediate(resolve); });
+  };
+  const gated = () => { let open!: () => void; const closed = new Promise<void>(resolve => { open = resolve; }); return { closed, open }; };
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('asks the provider and the destination chain while the source head is still unread', async () => {
+    const head = gated(), asked: string[] = [];
+    const c = await setup({ evmRpc: (chain, rpc) => async (method, params, context) => {
+      if (chain === SOURCE || chain === DESTINATION) asked.push(`${chain === SOURCE ? 'source' : 'destination'}:${method}`);
+      if (chain === SOURCE && (method === 'eth_chainId' || method === 'eth_getBlockByNumber')) await head.closed;
+      return rpc(method, params, context);
+    } });
+    const pending = c.service.simulate(bridge(), EVM_OWNER);
+    await eventually(() => c.relayMock.quotes.length === 1 && asked.filter(a => a.startsWith('destination:')).length >= 6);
+    await settle();
+    // The provider has quoted and the destination is fully observed; on the source only the token facts and the (held) head were asked.
+    expect(c.relayMock.quotes).toHaveLength(1);
+    expect(asked.filter(a => a.startsWith('destination:'))).toEqual(['destination:eth_getCode', 'destination:eth_call', 'destination:eth_chainId',
+      'destination:eth_getBlockByNumber', 'destination:eth_getCode', 'destination:eth_call']);
+    expect(asked.filter(a => a.startsWith('source:')).sort()).toEqual(['source:eth_call', 'source:eth_chainId', 'source:eth_getBlockByNumber', 'source:eth_getCode']);
+    head.open();
+    const run = await pending, block = c.chainOf('base').state.head;
+    // One block for every source fact, exactly as before: the simulation, the balances and the nonce are the head's.
+    expect(run.review.source).toMatchObject({ ecosystem: 'EVM', block: { number: block }, simulation: { block } });
+    expect(run.review.selection.considered.map(x => [x.provider, x.outcome])).toEqual([['relay', 'SELECTED']]);
+    expect(c.relayMock.quotes).toHaveLength(1);
+  });
+
+  it('reports the failure the sequential Review reported, whichever read fails first', async () => {
+    // The Review's order of judgment: input token, output token, recipient on the destination, source head, Depository, provider.
+    const ORDER = ['SOURCE_TOKEN_DOWN', 'DESTINATION_TOKEN_DOWN', 'DESTINATION_RECIPIENT_DOWN', 'SOURCE_HEAD_DOWN', 'SOURCE_DEPOSITORY_DOWN', 'RELAY_INSUFFICIENT_LIQUIDITY'] as const;
+    const D = mockedUniversalDeployment();
+    for (let first = 0; first < ORDER.length; first++) {
+      const failing = new Set<string>(ORDER.slice(first));
+      const down = async (code: string): Promise<never> => {
+        // The earliest failure in the order answers last: it must still be the one reported.
+        if (code === ORDER[first]) await settle(8);
+        throw new Error(code);
+      };
+      const c = await setup({ evmRpc: (chain, rpc) => async (method, params, context) => {
+        const target = method === 'eth_getCode' ? String(params[0]).toLowerCase() : null;
+        if (chain === SOURCE && target === USDC.base && failing.has('SOURCE_TOKEN_DOWN')) return down('SOURCE_TOKEN_DOWN');
+        if (chain === DESTINATION && target === USDC['arbitrum-one'] && failing.has('DESTINATION_TOKEN_DOWN')) return down('DESTINATION_TOKEN_DOWN');
+        if (chain === DESTINATION && target === EVM_RECIPIENT && failing.has('DESTINATION_RECIPIENT_DOWN')) return down('DESTINATION_RECIPIENT_DOWN');
+        if (chain === SOURCE && method === 'eth_getBlockByNumber' && failing.has('SOURCE_HEAD_DOWN')) return down('SOURCE_HEAD_DOWN');
+        if (chain === SOURCE && target === D.evm[SOURCE]!.relayDepository && failing.has('SOURCE_DEPOSITORY_DOWN')) return down('SOURCE_DEPOSITORY_DOWN');
+        return rpc(method, params, context);
+      } });
+      if (failing.has('RELAY_INSUFFICIENT_LIQUIDITY')) c.relayMock.setRefusal('Insufficient liquidity');
+      await expect(c.service.simulate(bridge(), EVM_OWNER), ORDER[first]).rejects.toThrow(ORDER[first]!);
+      await settle();
+    }
+  });
+
+  it('a Review refused for its tokens or its recipient never asks the provider (the owner and recipient are not sent for a refused Review)', async () => {
+    for (const refusal of ['SOURCE_TOKEN_DOWN', 'DESTINATION_TOKEN_DOWN', 'DESTINATION_RECIPIENT_DOWN'] as const) {
+      const c = await setup({ evmRpc: (chain, rpc) => async (method, params, context) => {
+        const target = method === 'eth_getCode' ? String(params[0]).toLowerCase() : null;
+        if (chain === SOURCE && target === USDC.base && refusal === 'SOURCE_TOKEN_DOWN') throw new Error(refusal);
+        if (chain === DESTINATION && target === USDC['arbitrum-one'] && refusal === 'DESTINATION_TOKEN_DOWN') throw new Error(refusal);
+        if (chain === DESTINATION && target === EVM_RECIPIENT && refusal === 'DESTINATION_RECIPIENT_DOWN') throw new Error(refusal);
+        return rpc(method, params, context);
+      } });
+      await expect(c.service.simulate(bridge(), EVM_OWNER), refusal).rejects.toThrow(refusal);
+      await settle(8);
+      expect(c.relayMock.quotes, refusal).toHaveLength(0);
+    }
+  });
+
+  it('a stale source head is refused before the provider answer is judged', async () => {
+    const c = await setup({ evmRpc: (chain, rpc) => async (method, params, context) => {
+      const answer = await rpc(method, params, context);
+      return chain === SOURCE && method === 'eth_getBlockByNumber' && params[0] === 'latest'
+        ? { ...answer as Record<string, unknown>, timestamp: '0x' + Math.floor((T0 - 600_000) / 1000).toString(16) } : answer;
+    } });
+    c.relayMock.setRefusal('Insufficient liquidity');
+    await expect(c.service.simulate(bridge(), EVM_OWNER)).rejects.toThrow('UNIVERSAL_STALE_SOURCE_HEAD');
+  });
+
+  it('begin asks the provider again while the source chain is read, and still judges the chain first', async () => {
+    const head = gated(); let hold = false, depositoryChanged = false;
+    const D = mockedUniversalDeployment();
+    const c = await setup({ evmRpc: (chain, rpc) => async (method, params, context) => {
+      if (chain === SOURCE && hold && (method === 'eth_chainId' || method === 'eth_getBlockByNumber')) await head.closed;
+      if (chain === SOURCE && depositoryChanged && method === 'eth_getCode' && String(params[0]).toLowerCase() === D.evm[SOURCE]!.relayDepository) return '0x60016000';
+      return rpc(method, params, context);
+    } });
+    const w = bridge(), run = await reviewed(c, w, EVM_OWNER);
+    expect(c.relayMock.quotes).toHaveLength(1);
+    hold = true;
+    const begun = c.service.begin(run.id, EVM_OWNER, w);
+    await eventually(() => c.relayMock.quotes.length === 2);
+    expect(c.relayMock.quotes).toHaveLength(2);
+    hold = false; head.open();
+    expect(await begun).toMatchObject({ ecosystem: 'EVM', attempt: { step: 'APPROVAL', state: 'PREPARED' } });
+    expect(c.relayMock.quotes).toHaveLength(2);
+
+    // A changed Depository and a refusing provider together: the chain's verdict is the one saved, as when the provider was asked after it.
+    const other = await setup({ evmRpc: (chain, rpc) => async (method, params, context) =>
+      chain === SOURCE && depositoryChanged && method === 'eth_getCode' && String(params[0]).toLowerCase() === D.evm[SOURCE]!.relayDepository
+        ? '0x60016000' : rpc(method, params, context) });
+    const second = await reviewed(other, w, EVM_OWNER);
+    depositoryChanged = true; other.relayMock.setRefusal('Insufficient liquidity');
+    await expect(other.service.begin(second.id, EVM_OWNER, w)).rejects.toThrow('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED');
+    expect((await other.service.load(second.id)).error).toBe('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED');
+  });
+
+  /**
+   * The production pacing wrapper over the mocked chains, a fixed wire time per read and per provider answer, on a faked clock. No wall-clock
+   * time is measured or asserted: the numbers are a property of the code (which reads it issues, and which of them wait for each other).
+   */
+  async function reviewModel(pacing: Parameters<typeof pacedReadRpc>[1]) {
+    const WIRE = 40, RELAY = 150, reads: Record<string, number> = {};
+    const wired = <A extends unknown[], R>(ms: number, inner: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => {
+      await new Promise<void>(resolve => { setTimeout(resolve, ms); });
+      return inner(...args);
+    };
+    const c = await setup({ evmRpc: (chain, rpc) => pacedReadRpc(wired(WIRE, async (method, params, context) => { reads[chain] = (reads[chain] ?? 0) + 1; return rpc(method, params, context); }), pacing),
+      relayHttp: http => ({ get: wired(RELAY, http.get), post: wired(RELAY, http.post) }) });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: T0 });
+    const started = Date.now(); let outcome: { run: UniversalRecord } | { error: unknown } | null = null;
+    void c.service.simulate(bridge(), EVM_OWNER).then(run => { outcome = { run }; }, (error: unknown) => { outcome = { error }; });
+    // Faked timers move the virtual clock; the service's own file writes are real and only need event-loop turns (they cost no virtual time).
+    while (outcome === null) { if (vi.getTimerCount() > 0) await vi.advanceTimersToNextTimerAsync(); else await new Promise<void>(resolve => { setImmediate(resolve); }); }
+    const elapsed = Date.now() - started;
+    vi.useRealTimers();
+    expect(outcome).toMatchObject({ run: { review: { source: { ecosystem: 'EVM' } } } });
+    return { source: reads[SOURCE]!, destination: reads[DESTINATION]!, elapsed, WIRE };
+  }
+  it('virtual-time model, public pacing (250 ms, one read at a time): a Review waits for its slowest lane, not for the sum of them', async () => {
+    const { source, destination, elapsed, WIRE } = await reviewModel({});
+    // Base USDC to Arbitrum USDC with an approval: 13 reads of the source chain, 6 of the destination, one provider quote. A read added to
+    // either chain changes these counts and must be a decision, not an accident.
+    expect({ source, destination }).toEqual({ source: 13, destination: 6 });
+    // The source chain's own paced queue is the whole wait: the destination's six reads and the provider's answer finish inside it. Asked one
+    // after another (the code before this build), the same Review took 4 120 ms on this model (build report, benchmark methodology).
+    expect(elapsed).toBe((source - 1) * 250 + WIRE);
+  });
+  it('virtual-time model, dedicated pacing (25 ms, six in flight): independent reads of one chain overlap as well', async () => {
+    const { source, destination, elapsed } = await reviewModel({ minIntervalMs: 25, maxInFlight: 6 });
+    expect({ source, destination }).toEqual({ source: 13, destination: 6 });
+    // Before this build the same Review took 850 ms on this model: its reads were asked one after another even where the transport allows six.
+    // The provider is asked only after the destination (the recipient included) passed its checks, as the sequential code did; asking it
+    // beside the token reads instead would model 420 ms, and would send the owner and recipient to a provider for a Review FloFi refuses.
+    expect(elapsed).toBe(515);
   });
 });

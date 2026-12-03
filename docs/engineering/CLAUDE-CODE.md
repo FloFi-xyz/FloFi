@@ -16,7 +16,27 @@ transaction agents. They are generated twins of the Codex roles in
 
 No Claude file lists owned paths. The main session runs
 `python3 scripts/agent_guard.py domain <name> --base origin/main` and hands the live
-contract to the specialist, which can also Read `docs/engineering/coverage.json`.
+report to the specialist, which can also Read `docs/engineering/coverage.json`.
+
+With `--base` the report is focused on the change: `selectedBecause`, `tier`, the
+changed paths in the domain's scope, the touched modules (owned ones with their
+suites and gaps, dependency ones as IDs grouped by primary owner, touched shared
+financial core) and `totals` for everything left out. Add `--full` for the complete
+contract (every owned module and suite) plus the same changed paths. Without `--base`
+the command prints the whole inventory, as before.
+
+`impact` reports `tiers`: `must-review` domains own a changed path, a changed mapped
+suite, a changed manifest record or an agent definition; `dependency-only` domains
+are selected only through a module dependency or shared financial core. Both tiers
+are expected by `review`; the tier orders batches and never excuses a review.
+
+A `docs/engineering/coverage.json` edit is compared with the base revision's manifest
+(`manifest.mode: diff`): only modules whose record, suite contract or required-set
+membership changed are selected, through their previous and current owner and
+dependencies, plus flofi-infrastructure-ci. When the base manifest is unreadable or
+malformed, or another top-level field changed, every module is selected and each
+reason starts with `manifest fallback:`. AGENTS.md, CLAUDE.md and
+docs/SCOPE_GUARD.md always select every module (`governance change`).
 
 ## Codex and Claude differences
 
@@ -59,10 +79,11 @@ python3 scripts/agent_guard.py impact --base origin/main
 ```
 
 Ask the main session, for example: "Review this branch against origin/main with
-the specialists selected by the impact report. Include flofi-workflow for shared
-core and flofi-security for authorization, wallet or identity boundaries; keep at
-most three running. Give each the base, the changed paths, the relevant diff and the
-output of `agent_guard.py domain <name> --base origin/main`." The domain report includes a `skills` list (BUILD-FLOFI-EXECUTION-PERFORMANCE-001):
+the specialists selected by the impact report, must-review tier first. Include
+flofi-workflow for shared core and flofi-security for authorization, wallet or
+identity boundaries; keep at most three running. Give each the base, the changed
+paths, the relevant diff and the output of
+`agent_guard.py domain <name> --base origin/main`." The domain report includes a `skills` list (BUILD-FLOFI-EXECUTION-PERFORMANCE-001):
 hand those `SKILL.md` paths to the specialist as well. Specialists Read the
 files they need and return any search, diff or test they want as a request. The main
 session runs those, the focused tests and the normal gates (`pnpm check`, the

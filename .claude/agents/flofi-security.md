@@ -24,15 +24,16 @@ Preserve wallet authorization, mainnet-first public UX, optional Canvas, tenant 
 
 ## Specialty
 
-Trace tenant and same-session identity through OAuth, verified account linking, wallet proof and exact reviewed execution bytes. Require provider verification freshness and explicit two-account proof for empty-duplicate retirement. Cover stale provider sessions, replay, wrong chain/wallet, origin and idempotency boundaries.
+Trace tenant and same-session identity through OAuth, verified account linking, wallet proof and exact reviewed execution bytes. Require provider verification freshness and explicit two-account proof for empty-duplicate retirement. A Bitcoin wallet link is a signed-message proof of a P2WPKH address; the PSBT planning code has no spending entry point. Cover stale provider sessions, replay, wrong chain/wallet, origin and idempotency boundaries.
 
 ## Domain ownership and regression responsibilities
 
 - Domain ID `flofi-security` is shared with `.codex/agents/flofi-security.toml` and with `primary`/`dependencies` in
   `docs/engineering/coverage.json`, the only ownership matrix. Do not keep or infer another one.
-- Main gives you the output of `python3 scripts/agent_guard.py domain flofi-security --base <ref>`: owned and
-  dependent modules, cross-domain dependencies, mapped and required suites, coverage gaps and the changed
-  paths in your scope. Without it, Read `docs/engineering/coverage.json` and select the modules yourself.
+- Main gives you the output of `python3 scripts/agent_guard.py domain flofi-security --base <ref>`: why you
+  were selected, your tier, the changed paths in your scope and the touched modules (owned ones with their
+  suites and gaps, dependency ones by ID). Ask main for `--full` when you need the whole contract. Without
+  a report, Read `docs/engineering/coverage.json` and select the modules yourself.
 - Primary review: changed modules whose `primary` is `flofi-security`. Dependency review: changed modules that
   list `flofi-security` in `dependencies`, and shared financial core when main assigns it.
 - Regression duties: every mapped suite of an affected module still exists, still exercises the changed

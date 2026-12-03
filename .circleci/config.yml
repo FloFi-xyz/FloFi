@@ -6,12 +6,15 @@
 # - `governance` and `certification-build` start together. The build job makes the one production build of this revision and
 #   hands it to the browser jobs through the workflow workspace (scripts/ci_build_artifact.py: bound to this revision and lockfile,
 #   digest-verified, extracted only into build-output paths). A workspace never crosses workflows, and no cache is involved.
-# - After governance: `certification-supply-chain` (dependency security, audit, SBOM; small runner), `certification-checks` (typecheck,
-#   lint, schema drift, PostgreSQL and fork suites) and `certification-unit` (its own package build, then the unit and contract suites),
-#   on large runners.
-# - After governance and the build: eight browser jobs on medium runners (the browser suites wait on loopback lifecycles and use under
+# - After governance: `certification-supply-chain` (dependency security, audit, SBOM; small runner), `certification-static` (typecheck,
+#   lint, schema drift; no database), `certification-checks` (PostgreSQL and fork suites) and `certification-unit` (its own package
+#   build, then the unit and contract suites), on large runners.
+# - After governance and the build: ten browser jobs on medium runners (the browser suites wait on loopback lifecycles and use under
 #   half of a large runner's CPU). Job 1 runs the critical tier first. The shards come from scripts/guarded-release-browser.mjs, which
-#   balances every profile on measured seconds (scripts/ci-browser-timings.json); job 8 also runs the composition step.
+#   balances every profile on measured seconds (scripts/ci-browser-timings.json); job 10 also runs the composition step.
+# BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002 (docs/builds/BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002.md):
+# the static checks left the PostgreSQL job (it was the longest path after the browser jobs and its first 4 minutes used no
+# database), and the browser profiles moved from eight shards to ten on refreshed timings. Same commands, same gates, same ledger.
 # - Each container has its own loopback ports and disposable PostgreSQL. A job of a pull-request revision that a newer push of the same
 #   branch superseded stops (scripts/ci_supersede.py, never on main) and never counts as a pass.
 # It fans in at `certification`, which runs only when every job passed and then verifies the ledger: every required stage and every
@@ -269,11 +272,11 @@ jobs:
           paths:
             - flofi-build
       - record-certification
-  certification-checks:
-    executor: certification
+  # Typecheck, lint and schema drift need no database or fork runtime, so they report beside the PostgreSQL job, not before it.
+  certification-static:
+    executor: certification-no-database
     steps:
       - prepare-certification
-      - wait-for-postgres
       - run:
           name: "Typecheck"
           command: |
@@ -294,6 +297,20 @@ jobs:
             set -euo pipefail
             source scripts/ci-observe.sh 'Schema drift'
             pnpm schemas:check
+      - record-certification
+  certification-checks:
+    executor: certification
+    steps:
+      - prepare-certification
+      - wait-for-postgres
+      # The PostgreSQL and fork suites import the workspace packages through their built `dist`. Typecheck (turbo `^build`) produced it while
+      # it ran at the head of this job; it now runs in certification-static, so this job builds the packages itself, as the unit job does.
+      - run:
+          name: "Build the workspace packages the PostgreSQL and fork suites import"
+          command: |
+            set -euo pipefail
+            source scripts/ci-observe.sh 'Package build (checks)'
+            pnpm exec turbo run build --filter='./packages/*'
       - run:
           name: "PostgreSQL durability, concurrency, recovery and tenant-isolation suites (disposable loopback database)"
           command: |
@@ -377,7 +394,7 @@ jobs:
             export GRYLOO_COW_RUNTIME="$RUNNER_TEMP/gryloo-cow-e2e"
             node scripts/guarded-release-browser.mjs critical
       - run:
-          name: "Run guarded browser suite, part 1 of 8"
+          name: "Run guarded browser suite, part 1 of 10"
           no_output_timeout: 30m
           command: |
             set -euo pipefail
@@ -386,7 +403,7 @@ jobs:
             export GRYLOO_ANVIL_BIN="$RUNNER_TEMP/gryloo-anvil/foundry-v1.8.3/anvil"
             export GRYLOO_MODE_A_RUNTIME="$RUNNER_TEMP/gryloo-mode-a-e2e"
             export GRYLOO_COW_RUNTIME="$RUNNER_TEMP/gryloo-cow-e2e"
-            node scripts/guarded-release-browser.mjs extended --shard 1/8
+            node scripts/guarded-release-browser.mjs extended --shard 1/10
       # The archive cache before the ledger records: a failed save never leaves records a rerun would persist again.
       - browser-results
       - save_cache:
@@ -401,7 +418,7 @@ jobs:
       - wait-for-postgres
       - prepare-browser
       - run:
-          name: "Run guarded browser suite, part 2 of 8"
+          name: "Run guarded browser suite, part 2 of 10"
           no_output_timeout: 30m
           command: |
             set -euo pipefail
@@ -410,7 +427,7 @@ jobs:
             export GRYLOO_ANVIL_BIN="$RUNNER_TEMP/gryloo-anvil/foundry-v1.8.3/anvil"
             export GRYLOO_MODE_A_RUNTIME="$RUNNER_TEMP/gryloo-mode-a-e2e"
             export GRYLOO_COW_RUNTIME="$RUNNER_TEMP/gryloo-cow-e2e"
-            node scripts/guarded-release-browser.mjs extended --shard 2/8
+            node scripts/guarded-release-browser.mjs extended --shard 2/10
       # The archive cache before the ledger records: a failed save never leaves records a rerun would persist again.
       - browser-results
       - save_cache:
@@ -425,7 +442,7 @@ jobs:
       - wait-for-postgres
       - prepare-browser
       - run:
-          name: "Run guarded browser suite, part 3 of 8"
+          name: "Run guarded browser suite, part 3 of 10"
           no_output_timeout: 30m
           command: |
             set -euo pipefail
@@ -434,7 +451,7 @@ jobs:
             export GRYLOO_ANVIL_BIN="$RUNNER_TEMP/gryloo-anvil/foundry-v1.8.3/anvil"
             export GRYLOO_MODE_A_RUNTIME="$RUNNER_TEMP/gryloo-mode-a-e2e"
             export GRYLOO_COW_RUNTIME="$RUNNER_TEMP/gryloo-cow-e2e"
-            node scripts/guarded-release-browser.mjs extended --shard 3/8
+            node scripts/guarded-release-browser.mjs extended --shard 3/10
       - browser-results
       - record-certification
   certification-browser-4:
@@ -444,7 +461,7 @@ jobs:
       - wait-for-postgres
       - prepare-browser
       - run:
-          name: "Run guarded browser suite, part 4 of 8"
+          name: "Run guarded browser suite, part 4 of 10"
           no_output_timeout: 30m
           command: |
             set -euo pipefail
@@ -453,7 +470,7 @@ jobs:
             export GRYLOO_ANVIL_BIN="$RUNNER_TEMP/gryloo-anvil/foundry-v1.8.3/anvil"
             export GRYLOO_MODE_A_RUNTIME="$RUNNER_TEMP/gryloo-mode-a-e2e"
             export GRYLOO_COW_RUNTIME="$RUNNER_TEMP/gryloo-cow-e2e"
-            node scripts/guarded-release-browser.mjs extended --shard 4/8
+            node scripts/guarded-release-browser.mjs extended --shard 4/10
       - browser-results
       - record-certification
   certification-browser-5:
@@ -463,7 +480,7 @@ jobs:
       - wait-for-postgres
       - prepare-browser
       - run:
-          name: "Run guarded browser suite, part 5 of 8"
+          name: "Run guarded browser suite, part 5 of 10"
           no_output_timeout: 30m
           command: |
             set -euo pipefail
@@ -472,7 +489,7 @@ jobs:
             export GRYLOO_ANVIL_BIN="$RUNNER_TEMP/gryloo-anvil/foundry-v1.8.3/anvil"
             export GRYLOO_MODE_A_RUNTIME="$RUNNER_TEMP/gryloo-mode-a-e2e"
             export GRYLOO_COW_RUNTIME="$RUNNER_TEMP/gryloo-cow-e2e"
-            node scripts/guarded-release-browser.mjs extended --shard 5/8
+            node scripts/guarded-release-browser.mjs extended --shard 5/10
       - browser-results
       - record-certification
   certification-browser-6:
@@ -482,7 +499,7 @@ jobs:
       - wait-for-postgres
       - prepare-browser
       - run:
-          name: "Run guarded browser suite, part 6 of 8"
+          name: "Run guarded browser suite, part 6 of 10"
           no_output_timeout: 30m
           command: |
             set -euo pipefail
@@ -491,7 +508,7 @@ jobs:
             export GRYLOO_ANVIL_BIN="$RUNNER_TEMP/gryloo-anvil/foundry-v1.8.3/anvil"
             export GRYLOO_MODE_A_RUNTIME="$RUNNER_TEMP/gryloo-mode-a-e2e"
             export GRYLOO_COW_RUNTIME="$RUNNER_TEMP/gryloo-cow-e2e"
-            node scripts/guarded-release-browser.mjs extended --shard 6/8
+            node scripts/guarded-release-browser.mjs extended --shard 6/10
       - browser-results
       - record-certification
   certification-browser-7:
@@ -501,7 +518,7 @@ jobs:
       - wait-for-postgres
       - prepare-browser
       - run:
-          name: "Run guarded browser suite, part 7 of 8"
+          name: "Run guarded browser suite, part 7 of 10"
           no_output_timeout: 30m
           command: |
             set -euo pipefail
@@ -510,7 +527,7 @@ jobs:
             export GRYLOO_ANVIL_BIN="$RUNNER_TEMP/gryloo-anvil/foundry-v1.8.3/anvil"
             export GRYLOO_MODE_A_RUNTIME="$RUNNER_TEMP/gryloo-mode-a-e2e"
             export GRYLOO_COW_RUNTIME="$RUNNER_TEMP/gryloo-cow-e2e"
-            node scripts/guarded-release-browser.mjs extended --shard 7/8
+            node scripts/guarded-release-browser.mjs extended --shard 7/10
       - browser-results
       - record-certification
   certification-browser-8:
@@ -520,7 +537,7 @@ jobs:
       - wait-for-postgres
       - prepare-browser
       - run:
-          name: "Run guarded browser suite, part 8 of 8"
+          name: "Run guarded browser suite, part 8 of 10"
           no_output_timeout: 30m
           command: |
             set -euo pipefail
@@ -529,7 +546,45 @@ jobs:
             export GRYLOO_ANVIL_BIN="$RUNNER_TEMP/gryloo-anvil/foundry-v1.8.3/anvil"
             export GRYLOO_MODE_A_RUNTIME="$RUNNER_TEMP/gryloo-mode-a-e2e"
             export GRYLOO_COW_RUNTIME="$RUNNER_TEMP/gryloo-cow-e2e"
-            node scripts/guarded-release-browser.mjs extended --shard 8/8
+            node scripts/guarded-release-browser.mjs extended --shard 8/10
+      - browser-results
+      - record-certification
+  certification-browser-9:
+    executor: certification-browser
+    steps:
+      - prepare-certification
+      - wait-for-postgres
+      - prepare-browser
+      - run:
+          name: "Run guarded browser suite, part 9 of 10"
+          no_output_timeout: 30m
+          command: |
+            set -euo pipefail
+            source scripts/ci-observe.sh 'Guarded browser suites'
+            export BUILD002_BROWSER_CACHE="$RUNNER_TEMP/gryloo-playwright/chromium_headless_shell-1243"
+            export GRYLOO_ANVIL_BIN="$RUNNER_TEMP/gryloo-anvil/foundry-v1.8.3/anvil"
+            export GRYLOO_MODE_A_RUNTIME="$RUNNER_TEMP/gryloo-mode-a-e2e"
+            export GRYLOO_COW_RUNTIME="$RUNNER_TEMP/gryloo-cow-e2e"
+            node scripts/guarded-release-browser.mjs extended --shard 9/10
+      - browser-results
+      - record-certification
+  certification-browser-10:
+    executor: certification-browser
+    steps:
+      - prepare-certification
+      - wait-for-postgres
+      - prepare-browser
+      - run:
+          name: "Run guarded browser suite, part 10 of 10"
+          no_output_timeout: 30m
+          command: |
+            set -euo pipefail
+            source scripts/ci-observe.sh 'Guarded browser suites'
+            export BUILD002_BROWSER_CACHE="$RUNNER_TEMP/gryloo-playwright/chromium_headless_shell-1243"
+            export GRYLOO_ANVIL_BIN="$RUNNER_TEMP/gryloo-anvil/foundry-v1.8.3/anvil"
+            export GRYLOO_MODE_A_RUNTIME="$RUNNER_TEMP/gryloo-mode-a-e2e"
+            export GRYLOO_COW_RUNTIME="$RUNNER_TEMP/gryloo-cow-e2e"
+            node scripts/guarded-release-browser.mjs extended --shard 10/10
       - run:
           name: "Composition fork and browser suites"
           no_output_timeout: 30m
@@ -559,6 +614,9 @@ workflows:
       - governance
       # Starts with governance: its ~4 large-runner minutes are the only work spent when governance fails.
       - certification-build
+      - certification-static:
+          requires:
+            - governance
       - certification-checks:
           requires:
             - governance
@@ -600,9 +658,18 @@ workflows:
           requires:
             - governance
             - certification-build
+      - certification-browser-9:
+          requires:
+            - governance
+            - certification-build
+      - certification-browser-10:
+          requires:
+            - governance
+            - certification-build
       - certification:
           requires:
             - certification-build
+            - certification-static
             - certification-checks
             - certification-unit
             - certification-supply-chain
@@ -614,3 +681,5 @@ workflows:
             - certification-browser-6
             - certification-browser-7
             - certification-browser-8
+            - certification-browser-9
+            - certification-browser-10

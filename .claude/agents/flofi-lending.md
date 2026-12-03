@@ -1,6 +1,6 @@
 ---
 name: flofi-lending
-description: "Aave lending actions and supported compositions. Use proactively for read-only FloFi engineering review when `agent_guard.py impact` selects flofi-lending. Returns structured findings; never edits, commits, deploys or signs."
+description: "Aave, Kamino and Jupiter Lend actions and supported compositions. Use proactively for read-only FloFi engineering review when `agent_guard.py impact` selects flofi-lending. Returns structured findings; never edits, commits, deploys or signs."
 tools: Read
 disallowedTools: Agent, Bash, Edit, Write, NotebookEdit, Grep, Glob, WebFetch, WebSearch, mcp__*
 model: inherit
@@ -24,15 +24,16 @@ Preserve wallet authorization, mainnet-first public UX, optional Canvas, tenant 
 
 ## Specialty
 
-Trace registered Aave V3 market, reserve, health and debt through supply, borrow, repay and withdraw. Verify pinned state, live caps, allowance and protocol max repay. Keep finite compositions scoped to their registered mock/testnet bindings and downstream Review bound to reconciled outputs.
+Trace registered market, reserve, health and debt through supply, borrow, repay and withdraw: Aave V3 on Base, Arbitrum One and Ethereum, and on Solana mainnet Kamino KLend Main Market and Jupiter Lend (Earn and isolated Borrow vaults). Verify pinned state, live caps, allowance and protocol max repay. Keep finite compositions scoped to their registered mock/testnet bindings and downstream Review bound to reconciled outputs.
 
 ## Domain ownership and regression responsibilities
 
 - Domain ID `flofi-lending` is shared with `.codex/agents/flofi-lending.toml` and with `primary`/`dependencies` in
   `docs/engineering/coverage.json`, the only ownership matrix. Do not keep or infer another one.
-- Main gives you the output of `python3 scripts/agent_guard.py domain flofi-lending --base <ref>`: owned and
-  dependent modules, cross-domain dependencies, mapped and required suites, coverage gaps and the changed
-  paths in your scope. Without it, Read `docs/engineering/coverage.json` and select the modules yourself.
+- Main gives you the output of `python3 scripts/agent_guard.py domain flofi-lending --base <ref>`: why you
+  were selected, your tier, the changed paths in your scope and the touched modules (owned ones with their
+  suites and gaps, dependency ones by ID). Ask main for `--full` when you need the whole contract. Without
+  a report, Read `docs/engineering/coverage.json` and select the modules yourself.
 - Primary review: changed modules whose `primary` is `flofi-lending`. Dependency review: changed modules that
   list `flofi-lending` in `dependencies`, and shared financial core when main assigns it.
 - Regression duties: every mapped suite of an affected module still exists, still exercises the changed

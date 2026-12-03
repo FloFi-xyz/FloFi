@@ -24,15 +24,16 @@ Preserve wallet authorization, mainnet-first public UX, optional Canvas, tenant 
 
 ## Specialty
 
-Follow Semantic Workflow IR revision, invalidation, simulation and exact Review/payload to the durable run. CONFIRM_EACH_STEP is baseline; USER_FUNDED requires a supported flow and wallet. Reconcile each group before consuming reviewed outputs and retain the settled prefix through recovery.
+Follow Semantic Workflow IR revision, invalidation, simulation and exact Review/payload to the durable run. CONFIRM_EACH_STEP is baseline; USER_FUNDED requires a supported flow and wallet. A Batch Payment is one step whose ordered manifest is bound by the workflow hash. Reconcile each group before consuming reviewed outputs and retain the settled prefix through recovery.
 
 ## Domain ownership and regression responsibilities
 
 - Domain ID `flofi-workflow` is shared with `.codex/agents/flofi-workflow.toml` and with `primary`/`dependencies` in
   `docs/engineering/coverage.json`, the only ownership matrix. Do not keep or infer another one.
-- Main gives you the output of `python3 scripts/agent_guard.py domain flofi-workflow --base <ref>`: owned and
-  dependent modules, cross-domain dependencies, mapped and required suites, coverage gaps and the changed
-  paths in your scope. Without it, Read `docs/engineering/coverage.json` and select the modules yourself.
+- Main gives you the output of `python3 scripts/agent_guard.py domain flofi-workflow --base <ref>`: why you
+  were selected, your tier, the changed paths in your scope and the touched modules (owned ones with their
+  suites and gaps, dependency ones by ID). Ask main for `--full` when you need the whole contract. Without
+  a report, Read `docs/engineering/coverage.json` and select the modules yourself.
 - Primary review: changed modules whose `primary` is `flofi-workflow`. Dependency review: changed modules that
   list `flofi-workflow` in `dependencies`, and shared financial core when main assigns it.
 - Regression duties: every mapped suite of an affected module still exists, still exercises the changed

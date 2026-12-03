@@ -186,7 +186,10 @@ describe('BUILD-PLATFORM-STATE-001 direct durable state with remote flows', () =
     expect(events()).toHaveLength(1);
     const [ready] = events();
     expect(ready).toMatchObject({ event: 'platform_state.ready', severity: 'INFO', service: 'flofi-web', pool: 'flofi-platform-state' });
-    expect(fieldsOf(ready!)).toEqual(['connect_and_schema_ms', 'event', 'import_ms', 'pool', 'service', 'severity', 'tenant_ms', 'timestamp', 'total_ms']);
+    // BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002 (reviewed addition): every line names its deployment environment, a closed label
+    // (production, preview, development or local) that lets a latency report refuse lines of another environment. It holds no identifier.
+    expect(fieldsOf(ready!)).toEqual(['connect_and_schema_ms', 'deployment_environment', 'event', 'import_ms', 'pool', 'service', 'severity', 'tenant_ms', 'timestamp', 'total_ms']);
+    expect(ready!.deployment_environment).toBe('local');
     for (const field of ['import_ms', 'connect_and_schema_ms', 'tenant_ms', 'total_ms']) expect(Number.isSafeInteger(ready![field]) && (ready![field] as number) >= 0).toBe(true);
     const text = JSON.stringify(ready);
     for (const secret of [t.url, new URL(t.url).hostname + ':' + new URL(t.url).port, 'platform-startup-timing']) expect(text).not.toContain(secret);
@@ -195,7 +198,7 @@ describe('BUILD-PLATFORM-STATE-001 direct durable state with remote flows', () =
       lines.length = 0;
       await expect(platformStateHost({ ...remoteEnv('platform-startup-refused'), DATABASE_URL: behind.url })).rejects.toThrow('SCHEMA_NOT_MIGRATED');
       expect(events()).toEqual([expect.objectContaining({ event: 'platform_state.failed', severity: 'WARN', pool: 'flofi-platform-state', stage: 'schema' })]);
-      expect(fieldsOf(events()[0]!)).toEqual(['event', 'pool', 'service', 'severity', 'stage', 'timestamp', 'total_ms']);
+      expect(fieldsOf(events()[0]!)).toEqual(['deployment_environment', 'event', 'pool', 'service', 'severity', 'stage', 'timestamp', 'total_ms']);
       for (const secret of ['platform-startup-refused', behind.url, new URL(behind.url).hostname + ':' + new URL(behind.url).port]) expect(JSON.stringify(events())).not.toContain(secret);
     } finally { await behind.drop(); }
     // Diagnostics never decide the outcome: a log line that cannot be written leaves the pool open and served.

@@ -24,15 +24,16 @@ Preserve wallet authorization, mainnet-first public UX, optional Canvas, tenant 
 
 ## Specialty
 
-Trace exact grammar and configured OpenAI/Anthropic behavior within bounded deadlines and retries. Preserve network and native/wrapped intent across chat and optional Canvas. Match conversation/workflow identity and invalidate stale wallet authority independently. Scripted intents establish deterministic coverage.
+Trace exact grammar and configured OpenAI/Anthropic behavior within bounded deadlines and retries. Preserve network and native/wrapped intent across chat and optional Canvas. A Batch Payment stays one card; its recipients resolve locally from explicit addresses or exact saved names, never from a model, and a saved Bitcoin address is refused. Match conversation/workflow identity and invalidate stale wallet authority independently. Scripted intents establish deterministic coverage.
 
 ## Domain ownership and regression responsibilities
 
 - Domain ID `flofi-chat` is shared with `.codex/agents/flofi-chat.toml` and with `primary`/`dependencies` in
   `docs/engineering/coverage.json`, the only ownership matrix. Do not keep or infer another one.
-- Main gives you the output of `python3 scripts/agent_guard.py domain flofi-chat --base <ref>`: owned and
-  dependent modules, cross-domain dependencies, mapped and required suites, coverage gaps and the changed
-  paths in your scope. Without it, Read `docs/engineering/coverage.json` and select the modules yourself.
+- Main gives you the output of `python3 scripts/agent_guard.py domain flofi-chat --base <ref>`: why you
+  were selected, your tier, the changed paths in your scope and the touched modules (owned ones with their
+  suites and gaps, dependency ones by ID). Ask main for `--full` when you need the whole contract. Without
+  a report, Read `docs/engineering/coverage.json` and select the modules yourself.
 - Primary review: changed modules whose `primary` is `flofi-chat`. Dependency review: changed modules that
   list `flofi-chat` in `dependencies`, and shared financial core when main assigns it.
 - Regression duties: every mapped suite of an affected module still exists, still exercises the changed

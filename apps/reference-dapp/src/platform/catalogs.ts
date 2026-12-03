@@ -13,13 +13,30 @@ import type { AssetCatalog } from '@defi-workflow-engine/action-registry';
 import { registerNetworkCatalog } from '../domain/asset-catalogs';
 import { registerSolanaDisplayCatalog, clearSolanaDisplayCatalog, type SolanaAssetCatalog } from '../domain/solana-asset-catalog';
 import { CATALOG_NETWORK_IDENTITIES, catalogNetworksNamed } from '../domain/network-registry';
+import { mapBounded, SOURCE_FAN_OUT } from './bounded-reads';
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 export type CatalogNetworkId = 'robinhood' | 'base' | 'arbitrum-one' | 'ethereum';
 type CatalogLoaders = Readonly<Partial<Record<CatalogNetworkId, () => Promise<AssetCatalog>>> & { solana?: () => Promise<SolanaAssetCatalog> }>;
-async function prepareSolana(load: (() => Promise<SolanaAssetCatalog>) | undefined): Promise<void> {
-  if (!load) return;
-  try { registerSolanaDisplayCatalog(await load()); } catch { clearSolanaDisplayCatalog(); }
+/** One catalog to prepare: its source, and what registering it (or failing to) does. */
+type Preparation = { readonly load: () => Promise<unknown>; readonly register: (catalog: never) => void; readonly unavailable?: () => void };
+const solanaPreparation = (load: () => Promise<SolanaAssetCatalog>): Preparation => ({ load, register: registerSolanaDisplayCatalog, unavailable: clearSolanaDisplayCatalog });
+const networkPreparation = (load: () => Promise<AssetCatalog>): Preparation => ({ load, register: registerNetworkCatalog });
+/**
+ * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the sources are independent, so they are read together, at most `SOURCE_FAN_OUT` at a
+ * time (a strategy naming five networks waited for five sources one after another). Each catalog is then registered in the order given, the
+ * order the sequential code registered them in, and a source that fails (or a catalog its registry refuses) leaves exactly what it left
+ * before: nothing registered for that network (Solana: its catalog cleared), and no other network affected. Never throws.
+ */
+async function prepare(preparations: readonly Preparation[]): Promise<void> {
+  const loaded = await mapBounded(preparations, SOURCE_FAN_OUT, async preparation => {
+    try { return { ok: true as const, catalog: await preparation.load() }; } catch { return { ok: false as const }; }
+  });
+  preparations.forEach((preparation, index) => {
+    const result = loaded[index]!;
+    try { if (!result.ok) throw new Error('ASSET_CATALOG_UNAVAILABLE'); preparation.register(result.catalog as never); }
+    catch { preparation.unavailable?.(); /* unavailable source: composition refuses that network's listed symbols */ }
+  });
 }
 /** Whether a v1 strategy or a v2 step list names a network anywhere (network, bridge source or destination). */
 export function strategyNamesNetwork(strategy: unknown, network: CatalogNetworkId | 'solana'): boolean {
@@ -30,25 +47,27 @@ export function strategyNamesNetwork(strategy: unknown, network: CatalogNetworkI
 export const strategyNamesRobinhood = (strategy: unknown) => strategyNamesNetwork(strategy, 'robinhood');
 /** Registers the catalog of every named catalog network that has a loader. Never throws: a failure only leaves its listed symbols unresolvable. */
 export async function prepareNetworkCatalogs(strategy: unknown, loaders: CatalogLoaders): Promise<void> {
-  if (strategyNamesNetwork(strategy, 'solana')) await prepareSolana(loaders.solana);
+  const preparations: Preparation[] = [];
+  if (loaders.solana && strategyNamesNetwork(strategy, 'solana')) preparations.push(solanaPreparation(loaders.solana));
   for (const identity of CATALOG_NETWORK_IDENTITIES) {
     const network = identity.key as CatalogNetworkId;
     const load = loaders[network];
-    if (!load || !strategyNamesNetwork(strategy, network)) continue;
-    try { registerNetworkCatalog(await load()); } catch { /* unavailable source: composition refuses that network's listed symbols */ }
+    if (load && strategyNamesNetwork(strategy, network)) preparations.push(networkPreparation(load));
   }
+  await prepare(preparations);
 }
 /**
  * BUILD-BASE-001: registers the catalog of every catalog network a message names (channels: before the exact grammar and the Copilot plan
  * read it). Never throws: a failure only leaves that network's listed symbols unresolvable (pinned assets always resolve).
  */
 export async function prepareCatalogsForText(text: string, loaders: CatalogLoaders, intent?: unknown): Promise<void> {
-  if (/\bsolana\b/i.test(text)) await prepareSolana(loaders.solana);
+  const preparations: Preparation[] = [];
+  if (loaders.solana && /\bsolana\b/i.test(text)) preparations.push(solanaPreparation(loaders.solana));
   for (const network of catalogNetworksNamed(text, intent)) {
     const load = loaders[network.key as CatalogNetworkId];
-    if (!load) continue;
-    try { registerNetworkCatalog(await load()); } catch { /* unavailable source: that network's listed symbols stay unresolvable */ }
+    if (load) preparations.push(networkPreparation(load));
   }
+  await prepare(preparations);
 }
 /** Registers the Robinhood Chain catalog `load` returns when `strategy` names Robinhood Chain. Never throws: a failure only leaves Stock Token symbols unresolvable. */
 export async function prepareStrategyCatalogs(strategy: unknown, load: () => Promise<AssetCatalog>): Promise<void> {
