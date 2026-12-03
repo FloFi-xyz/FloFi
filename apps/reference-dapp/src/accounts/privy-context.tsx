@@ -46,6 +46,9 @@ export type FloFiPrivy = {
   /** Opens Privy's wallet chooser (injected EVM and Solana wallets) for Sign-In With Ethereum / Solana. */
   readonly loginWithWallet: () => void;
   readonly createWallet: (ecosystem: WalletEcosystem) => Promise<{ readonly address: string }>;
+  /** Create a user-owned native SegWit wallet. The server verifies its association with the current FloFi account. */
+  readonly createBitcoinWallet?: () => Promise<void>;
+  readonly exportBitcoinWallet?: (address: string) => Promise<void>;
   readonly importWallet: (ecosystem: WalletEcosystem, privateKey: string) => Promise<{ readonly address: string }>;
   /** Opens Privy's own export screen (the key is shown in Privy's frame, never to FloFi). */
   readonly exportWallet: (ecosystem: WalletEcosystem, address: string) => Promise<void>;

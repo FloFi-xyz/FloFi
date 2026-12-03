@@ -1,13 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
-import { freshlyAuthenticated, newOidcFlow, readAccountSession, readEmailFlow, readOidcFlow, safeReturnPath, sealAccountSession, sealEmailFlow,
-  sealOidcFlow, type AccountSessionToken } from './account-session';
+import { freshlyAuthenticated, newBitcoinWalletChallenge, newOidcFlow, readAccountSession, readBitcoinWalletChallenge, readBitcoinWalletSession,
+  readEmailFlow, readOidcFlow, safeReturnPath, sealAccountSession, sealBitcoinWalletSession, sealEmailFlow, sealOidcFlow, type AccountSessionToken } from './account-session';
 
 const env = { FLOFI_SESSION_SECRET: 'k'.repeat(40) }, other = { FLOFI_SESSION_SECRET: 'z'.repeat(40) };
 const now = new Date('2026-10-31T12:00:00.000Z'), at = Math.floor(now.getTime() / 1000);
 const session: AccountSessionToken = { accountId: 'acct_' + 'a'.repeat(32), sessionId: 'b'.repeat(32), method: 'google', authenticatedAt: at, expiresAt: at + 3600 };
 const key = '02' + 'c'.repeat(64);
+
+it('binds a Bitcoin ownership proof to its account, browser session, host and expiry', () => {
+  const domain = 'flofi.xyz', address = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
+  const { challenge, message } = newBitcoinWalletChallenge(env, session, domain, address, now);
+  const cookie = sealBitcoinWalletSession(env, session, domain, address);
+  expect(readBitcoinWalletChallenge(env, session, domain, challenge, now)).toMatchObject({ address, message, proof: expect.stringMatching(/^[a-f0-9]{64}$/) });
+  expect(readBitcoinWalletSession(env, session, domain, cookie, now)).toBe(address);
+  expect(readBitcoinWalletSession(env, session, domain, challenge, now)).toBeNull();
+  expect(readBitcoinWalletChallenge(env, session, domain, cookie, now)).toBeNull();
+  for (const [principal, host] of [[{ ...session, sessionId: 'c'.repeat(32) }, domain],
+    [{ ...session, accountId: 'acct_' + 'f'.repeat(32) }, domain], [session, 'preview.flofi.xyz']] as const) {
+    expect(readBitcoinWalletChallenge(env, principal, host, challenge, now)).toBeNull();
+    expect(readBitcoinWalletSession(env, principal, host, cookie, now)).toBeNull();
+  }
+  expect(readBitcoinWalletChallenge(env, session, domain, challenge, new Date(now.getTime() + 300_001))).toBeNull();
+  expect(readBitcoinWalletSession(env, session, domain, cookie, new Date(now.getTime() + 3_600_001))).toBeNull();
+});
 
 describe('sealed account session cookie', () => {
   it('round-trips only for the same key, host and lifetime', () => {

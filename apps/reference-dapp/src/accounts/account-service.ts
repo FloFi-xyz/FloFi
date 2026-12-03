@@ -105,6 +105,9 @@ export function createAccountService(input: { readonly store: AccountStore; read
 
   const service = {
     privyConfigured: () => privy !== null,
+    async ownedBitcoinWallets(session: AccountSessionToken, token: unknown): Promise<readonly string[]> {
+      return (await ownPrivyUser(session, token)).bitcoinWallets ?? [];
+    },
     /**
      * Privy sign-in (Google, email code or an external Web3 wallet, all completed in Privy). FloFi verifies the access token, reads the
      * user's verified identities from Privy's API, and signs in to the one account they belong to (account-store.ts `signInPrivy`), then

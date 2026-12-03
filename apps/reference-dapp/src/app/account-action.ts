@@ -6,18 +6,24 @@
  * server-side and never stored or logged), wallet ids, addresses, labels and choices: never a key, phrase or code. None of these actions
  * signs, submits or authorizes a transaction, and none creates or imports a wallet: that happens in Privy, in the person's browser.
  */
-import { accountAvailability, accountHost, clearAccountCookie, clearMoveCookie, currentAccountSession, currentMoveIntent, nextPath, setAccountCookie, setMoveCookie,
+import { accountAvailability, accountCookieOptions, accountHost, clearAccountCookie, clearMoveCookie, currentAccountSession, currentMoveIntent, nextPath, setAccountCookie, setMoveCookie,
   supersede, type AccountAvailability, type AccountHost } from '../accounts/account-host';
 import { ExistingAccountFound, type MaskedMethod } from '../accounts/account-service';
 import type { IdentityKind } from '../accounts/account-model';
 import type { RetirementBlocker } from '../accounts/account-store';
 import { platformStateHost } from '../server/platform-state-host';
-import { safeReturnPath, type AccountSessionToken } from '../accounts/account-session';
+import { BITCOIN_WALLET_COOKIE, newBitcoinWalletChallenge, readBitcoinWalletChallenge, readBitcoinWalletSession, safeReturnPath, sealBitcoinWalletSession, type AccountSessionToken } from '../accounts/account-session';
 import { parseAccountWalletId, type AccountView, type AccountWallet } from '../accounts/account-model';
 import type { PrivyBrowserConfig } from '../accounts/privy-server';
 import type { PrivyWalletSync } from '../accounts/account-service';
-import { currentSolanaSession, currentWalletSession } from '../server/session-principal';
+import { currentSolanaSession, currentWalletSession, requestOrigin } from '../server/session-principal';
 import { publicOrigin } from '../server/deployment';
+import { cookies } from 'next/headers';
+import { parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
+import { sessionCookieName } from '../server/session-cookie';
+import { readBitcoinWallet, type BitcoinWalletSnapshot } from '../server/bitcoin-wallet/read';
+import { verifyBitcoinWalletMessage } from '../server/bitcoin-wallet/proof';
+import { bitcoinIndexerUrls, createEsploraIndexer } from '../server/universal-router/bitcoin-chain';
 import { WALLET_SESSION_TTL_SECONDS } from '../server/wallet-session';
 import { ACCOUNT_REAUTH_SECONDS } from '../accounts/account-session';
 import { solanaSignOut, walletSignOut } from './wallet-session-action';
@@ -266,6 +272,87 @@ export async function syncPrivyWallets(accessToken: string): Promise<Result<Priv
   } catch (cause) { return failure(cause, 'ACCOUNT_WALLET_SAVE_FAILED'); }
 }
 
+async function externalBitcoinWallet(host: AccountHost, session: AccountSessionToken): Promise<{ readonly address: string | null; readonly linked: boolean }> {
+  const { domain, secure } = await requestOrigin();
+  const cookie = (await cookies()).get(sessionCookieName(BITCOIN_WALLET_COOKIE, secure))?.value;
+  const address = readBitcoinWalletSession(process.env, session, domain, cookie, new Date());
+  const link = await host.store.bitcoinWalletLink(session.accountId);
+  return { address: link === null || link.address === address ? address : null, linked: Boolean(link === null ? address : link.address) };
+}
+
+export async function beginBitcoinWalletConnection(address: unknown): Promise<Result<{ challenge: string; message: string }>> {
+  try {
+    const wallet = parseBitcoinAddress(address);
+    if (wallet?.type !== 'P2WPKH') return failure(new Error('BITCOIN_WALLET_ADDRESS_UNSUPPORTED'));
+    const { session } = await signedIn(), { domain } = await requestOrigin();
+    return { ok: true, value: newBitcoinWalletChallenge(process.env, session, domain, wallet.address, new Date()) };
+  } catch (cause) { return failure(cause, 'BITCOIN_WALLET_CONNECTION_FAILED'); }
+}
+
+export async function finishBitcoinWalletConnection(token: unknown, publicKey: unknown, signature: unknown): Promise<Result<string>> {
+  try {
+    const { host: h, session } = await signedIn(), { secure, domain } = await requestOrigin(), now = new Date();
+    const proof = readBitcoinWalletChallenge(process.env, session, domain, token, now);
+    if (!proof || !verifyBitcoinWalletMessage(proof.address, publicKey, proof.message, signature)) return failure(new Error('BITCOIN_WALLET_PROOF_INVALID'));
+    await h.store.linkBitcoinWallet(session, proof, now);
+    (await cookies()).set(sessionCookieName(BITCOIN_WALLET_COOKIE, secure), sealBitcoinWalletSession(process.env, session, domain, proof.address),
+      accountCookieOptions(secure, Math.max(0, session.expiresAt - Math.floor(now.getTime() / 1000))));
+    return { ok: true, value: proof.address };
+  } catch (cause) { return failure(cause, 'BITCOIN_WALLET_CONNECTION_FAILED'); }
+}
+
+export async function disconnectBitcoinWallet(): Promise<Result<null>> {
+  try {
+    const { host: h, session } = await signedIn();
+    await h.store.unlinkBitcoinWallet(session.accountId);
+    await clearBitcoinWalletCookie();
+    return { ok: true, value: null };
+  } catch (cause) { return failure(cause, 'BITCOIN_WALLET_CONNECTION_FAILED'); }
+}
+
+async function clearBitcoinWalletCookie(): Promise<void> {
+  const { secure } = await requestOrigin();
+  (await cookies()).set(sessionCookieName(BITCOIN_WALLET_COOKIE, secure), '', accountCookieOptions(secure, 0));
+}
+
+export async function bitcoinWalletList(accessToken: string | null): Promise<Result<{ embedded: readonly string[]; external: string | null; externalLinked: boolean }>> {
+  try {
+    const { host: h, session } = await signedIn();
+    const [external, embedded] = await Promise.all([externalBitcoinWallet(h, session), accessToken ? h.service.ownedBitcoinWallets(session, accessToken) : []]);
+    return { ok: true, value: { embedded, external: external.address, externalLinked: external.linked } };
+  } catch (cause) { return failure(cause, 'BITCOIN_WALLET_UNAVAILABLE'); }
+}
+
+async function verifiedBitcoinReceivingAddress(accessToken: string | null, address: unknown): Promise<string> {
+  const wallet = parseBitcoinAddress(address);
+  if (wallet?.type !== 'P2WPKH') return fail('BITCOIN_WALLET_ADDRESS_UNSUPPORTED');
+  const { host: h, session } = await signedIn();
+  if ((await externalBitcoinWallet(h, session)).address === wallet.address) return wallet.address;
+  if (!accessToken || !(await h.service.ownedBitcoinWallets(session, accessToken)).includes(wallet.address)) return fail('BITCOIN_WALLET_PROOF_REQUIRED');
+  return wallet.address;
+}
+
+export async function bitcoinReceivingAddress(accessToken: string | null, address: unknown): Promise<Result<string>> {
+  try { return { ok: true, value: await verifiedBitcoinReceivingAddress(accessToken, address) }; }
+  catch (cause) { return failure(cause, 'BITCOIN_WALLET_UNAVAILABLE'); }
+}
+
+export async function bitcoinWalletSnapshot(accessToken: string | null, address: unknown, cursor?: string): Promise<Result<BitcoinWalletSnapshot>> {
+  try {
+    const verified = await verifiedBitcoinReceivingAddress(accessToken, address);
+    const indexers = bitcoinIndexerUrls(process.env.GRYLOO_BITCOIN_ESPLORA_URLS).map(url => createEsploraIndexer(url));
+    return { ok: true, value: await readBitcoinWallet({ indexers }, verified, cursor) };
+  } catch (cause) { return failure(cause, 'BITCOIN_WALLET_UNAVAILABLE'); }
+}
+
+export async function bitcoinReceivingQr(accessToken: string | null, address: unknown): Promise<Result<string>> {
+  try {
+    const verified = await verifiedBitcoinReceivingAddress(accessToken, address);
+    const { toDataURL } = await import('qrcode');
+    return { ok: true, value: await toDataURL(`bitcoin:${verified}`, { width: 176, margin: 4 }) };
+  } catch (cause) { return failure(cause, 'BITCOIN_WALLET_UNAVAILABLE'); }
+}
+
 /**
  * Disconnect: revokes this browser's FloFi session server-side (or every session of the account), clears the session cookie and this
  * browser's wallet proofs (EIP-4361 / Sign-In With Solana sessions). Returns the sign-in page to go to. Nothing about the account, its
@@ -281,6 +368,7 @@ export async function accountSignOut(everywhere = false): Promise<{ readonly nex
   } catch { /* the cookies are cleared regardless */ }
   await clearAccountCookie();
   await clearMoveCookie().catch(() => undefined);
+  await clearBitcoinWalletCookie().catch(() => undefined);
   await walletSignOut().catch(() => undefined);
   await solanaSignOut().catch(() => undefined);
   return { next: await loginUrl() };
@@ -324,6 +412,7 @@ export async function deleteFloFiAccount(): Promise<Result<null>> {
     const { host: h, session } = await signedIn();
     await h.service.deleteAccount(session);
     await clearAccountCookie();
+    await clearBitcoinWalletCookie().catch(() => undefined);
     return { ok: true, value: null };
   } catch (cause) { return failure(cause); }
 }

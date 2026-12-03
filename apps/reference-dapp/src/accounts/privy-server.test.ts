@@ -46,6 +46,15 @@ function server(answer: (url: URL, init: RequestInit) => Response, overrides: Pa
 }
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
 
+it('lists only native SegWit wallets that the Privy user can control independently', () => {
+  const address = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
+  const wallet = { ...embeddedEvm, address, chain_type: 'bitcoin-segwit' };
+  expect(readPrivyUser(user([google, wallet, wallet]), USER)).toMatchObject({ bitcoinWallets: [address], method: 'google' });
+  for (const flags of [{ user_can_sign: false }, { user_can_sign: undefined }, { delegated: true }, { delegated: undefined }]) {
+    expect(readPrivyUser(user([google, { ...wallet, ...flags }]), USER).bitcoinWallets).toBeUndefined();
+  }
+});
+
 describe('Privy configuration', () => {
   it('needs the app id and the server secret, and never offers the loopback emulator on a hosted deployment', () => {
     expect(privyConfig({})).toBeNull();

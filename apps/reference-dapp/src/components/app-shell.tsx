@@ -137,6 +137,7 @@ import { UniversalBridgePanel } from './universal-bridge-panel';
 import { useUniversalRouter } from '../state/universal-router-store';
 import { DashboardWorkspace } from './dashboard/dashboard-workspace';
 import { PortfolioWidget } from './dashboard/portfolio-widget';
+import { BitcoinWallet } from './dashboard/bitcoin-wallet';
 import { DefiPositions } from './dashboard/defi-positions';
 import { dashboardRoute as resolveDashboardRoute } from '../lib/dashboard/routes';
 import { secondaryWorkspaceRoute } from '../domain/secondary-workspaces';
@@ -173,7 +174,7 @@ type ProductNavigation = { engineering?: boolean; pathname?: string | null; navi
    * the signing surface stops saying "Ready for your review." once anything was requested from the wallet (presentation only; null: nothing yet).
    */
   onExecutionPhase?: ((phase: ApprovalExecutionPhase | null) => void) | undefined };
-export type ApprovalExecutionPhase = 'active' | 'complete' | 'attention';
+export type ApprovalExecutionPhase = 'active' | 'complete' | 'refunded' | 'attention';
 export function AppShell(props: ProductNavigation = {}) { return <ModeBProvider><CompositionProvider><CanvasCardInputsProvider><PoolPriceRangeProvider><UniswapPositionProvider><AppShellContent {...props}/></UniswapPositionProvider></PoolPriceRangeProvider></CanvasCardInputsProvider></CompositionProvider></ModeBProvider>; }
 
 /**
@@ -227,7 +228,7 @@ function PublishedStudioMetadata() {
 function AppShellContent({ engineering = false, pathname, navigate, approvalSlot, approvalGate = false, surface = 'workspace', approvalWallet = null, autoPrepare = false, onViewInFloFi,
   onExecutionPhase }: ProductNavigation) {
   const { t: tr, language } = useLocale();
-  const { conversationScope = null } = useProductBootstrap();
+  const { conversationScope = null, accountPresence } = useProductBootstrap();
   // Server HTML is visible before handlers and initial canvas preferences are ready.
   const [interactive, setInteractive] = useState(false);
   useEffect(() => { setInteractive(true); }, []);
@@ -667,7 +668,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const lifecycleControls = useExecutionControls(lifecycleState);
   const shownLive = lifecycleControls.live;
   const executionPhase: ApprovalExecutionPhase | null = !shownLive?.started ? null : !isFinalExecutionResult(shownLive) ? 'active'
-    : shownLive.state === 'complete' ? 'complete' : 'attention';
+    : shownLive.state === 'complete' || shownLive.state === 'refunded' ? shownLive.state : 'attention';
   useEffect(() => { onExecutionPhase?.(executionPhase); }, [executionPhase, onExecutionPhase]);
   // BUILD-FLOFI-UNIVERSAL-SINGLE-AUTH-MAINNET-001: "Run workflow" — a multi-step Canvas workflow that has not started here, valid and simulated at its
   // current revision, starts the shared workflow run on /approve (the server re-reads and re-gates it). The revision whose simulation last made it
@@ -1184,7 +1185,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   if (tab === 'Dashboard') return <div className="app-shell" inert={!interactive}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a><TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow}/>{betaNotice}
     <main id="workspace" className="main" tabIndex={-1} aria-label={tr("Dashboard")}><DashboardWorkspace workflowName={workflowName} progress={executionProgress} recovery={executionProgress.recovery} wallet={reviewBinding.wallet} historyOwner={owner?.address ?? null} context={context} restoring={walletRestoring}
       workflowProgress={workflowProgress} runId={dashboardRoute?.runId ?? null} portfolio={<PortfolioWidget evm={connectedWallet.account} solana={solanaSession?.account.address ?? null}/>}
-      positions={<DefiPositions evm={connectedWallet.account} solana={solanaSession?.account.address ?? null} prepare={prepareLiquidityPosition} prepareLending={prepareLendingPosition}/>}
+      positions={<>{!engineering && accountPresence?.signedIn && <BitcoinWallet key={conversationScope}/>}
+        <DefiPositions evm={connectedWallet.account} solana={solanaSession?.account.address ?? null} prepare={prepareLiquidityPosition} prepareLending={prepareLendingPosition}/></>}
       build={() => setTab('Build')} execute={() => setTab('Execute')} navigate={navigate ?? (() => undefined)} create={entry ? startNewChatWorkflow : undefined}/></main>
   </div>;
   // BUILD0-UX-001: Build 0 has no Canvas, chat panel or summary bar; its request continues in the same conversation, shown in Build 1.

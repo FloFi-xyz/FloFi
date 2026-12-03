@@ -14,6 +14,7 @@
 import { createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { walletSessionKey } from '../server/wallet-session.ts';
 import { ACCOUNT_ID, canonicalAddress, type SessionMethod } from './account-model.ts';
+import { parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export const ACCOUNT_SESSION_COOKIE = 'flofi_account_session';
@@ -39,7 +40,7 @@ export type EmailFlow = { readonly challengeId: string; readonly intent: Account
  * a1 account session, o1 OIDC flow, m1 email flow, h1 FloFi Wallet handoff, w1 FloFi Wallet session, f1 FloFi Wallet unlock flow, x1 duplicate
  * account move intent (BUILD-FLOFI-IDENTITY-RECOVERY-UX-001). The kind is part of the MAC input: one kind never reads as another.
  */
-type Kind = 'a1' | 'o1' | 'm1' | 'h1' | 'w1' | 'f1' | 'x1';
+type Kind = 'a1' | 'o1' | 'm1' | 'h1' | 'w1' | 'f1' | 'x1' | 'bc1' | 'bw1';
 const seconds = (now: Date) => Math.floor(now.getTime() / 1000);
 const METHODS: readonly SessionMethod[] = ['google', 'apple', 'email', 'eip155', 'solana'];
 const HEX32 = /^[0-9a-f]{32}$/, B64URL = /^[A-Za-z0-9_-]{43,128}$/;
@@ -82,6 +83,39 @@ export function unsealWalletToken(env: Env, kind: 'h1' | 'w1' | 'f1', token: unk
 
 export function newSessionId(): string { return randomBytes(16).toString('hex'); }
 export function newAccountId(): string { return `acct_${randomBytes(16).toString('hex')}`; }
+
+export const BITCOIN_WALLET_COOKIE = 'flofi_bitcoin_wallet';
+
+function bitcoinWalletMessage(domain: string, address: string, nonce: string, expiresAt: number): string {
+  return `FloFi Bitcoin wallet verification\nDomain: ${domain}\nNetwork: Bitcoin Mainnet\nAddress: ${address}\nNonce: ${nonce}\nExpires: ${new Date(expiresAt * 1000).toISOString()}\n\nThis message proves wallet ownership. It authorizes no transaction.`;
+}
+
+export function newBitcoinWalletChallenge(env: Env, session: AccountSessionToken, domain: string, address: string, now: Date) {
+  const nonce = randomBytes(32).toString('base64url'), expiresAt = Math.min(session.expiresAt, seconds(now) + 300);
+  return { challenge: seal('bc1', { a: session.accountId, s: session.sessionId, d: domain, e: expiresAt, w: address, n: nonce }, accountKey(env)),
+    message: bitcoinWalletMessage(domain, address, nonce, expiresAt) };
+}
+
+export function readBitcoinWalletChallenge(env: Env, session: AccountSessionToken, domain: string, token: unknown, now: Date) {
+  const key = keyOrNull(env), value = key && unseal('bc1', token, key, now, domain);
+  if (!value || value.a !== session.accountId || value.s !== session.sessionId || typeof value.n !== 'string' || !B64URL.test(value.n)) return null;
+  const address = parseBitcoinAddress(value.w);
+  if (address?.type !== 'P2WPKH') return null;
+  const expiresAt = Number(value.e);
+  return { address: address.address, message: bitcoinWalletMessage(domain, address.address, value.n, expiresAt), expiresAt: new Date(expiresAt * 1000),
+    proof: createHash('sha256').update(`flofi/verify-bitcoin-wallet/${value.n}`).digest('hex') };
+}
+
+export function sealBitcoinWalletSession(env: Env, session: AccountSessionToken, domain: string, address: string): string {
+  return seal('bw1', { a: session.accountId, s: session.sessionId, d: domain, e: session.expiresAt, w: address }, accountKey(env));
+}
+
+export function readBitcoinWalletSession(env: Env, session: AccountSessionToken, domain: string, token: unknown, now: Date): string | null {
+  const key = keyOrNull(env), value = key && unseal('bw1', token, key, now, domain);
+  if (!value || value.a !== session.accountId || value.s !== session.sessionId) return null;
+  const address = parseBitcoinAddress(value.w);
+  return address?.type === 'P2WPKH' ? address.address : null;
+}
 
 export function sealAccountSession(env: Env, session: AccountSessionToken, domain: string, now: Date): string {
   if (!ACCOUNT_ID.test(session.accountId) || !HEX32.test(session.sessionId) || !METHODS.includes(session.method)) throw new Error('ACCOUNT_SESSION_INVALID');
