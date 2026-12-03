@@ -2,29 +2,33 @@
 
 ## Current checkpoint (2026-12-03, session 5)
 
-Branch `build/bitcoin-wallet-002`, HEAD `649d5ce2` on `origin/main` `4b546b43` (unchanged upstream). No remote branch or PR yet. The working tree
-holds the recovered workstream changes plus this session's additions; nothing has been reset, cleaned or discarded.
+Branch `build/bitcoin-wallet-002` on `origin/main` `4b546b43` (unchanged upstream). All work is committed in logically separated commits; the
+final gates run on the head before the push. One PR will be opened from this branch.
 
-| Workstream | State at this checkpoint | Remaining |
+| Workstream | State | Remaining |
 | --- | --- | --- |
-| A. Purchase reliability | Recovered changes plus `f5c1f53c`. Unit gate green. | Specialist review on the final head; CircleCI. |
-| B. Refund lifecycle and receipts | Recovered changes. Fixed the `bitcoin-refunded` run-detail fixture (`arbitrum-one`, `RELAY`), which blocked typecheck. | Browser profiles; review; CircleCI. |
-| C. MCP receipts | Recovered changes. | MCP PostgreSQL suites (running) and the `mcp-in-chat` browser profile; review; CircleCI. |
-| D. Icons and layout | Recovered changes. | Browser/mobile receipt checks; CircleCI. |
-| E. KAN-32 | Committed in `649d5ce2`. | CircleCI on the final head. |
-| F. Native wallet | Recovered receive/QR/balance/history, UniSat proof, Privy embedded wallet, PSBT primitives (not reachable). Completed the 0041 Release A that was missing: `bitcoin-wallet-links-migrate` command, `certificate-0041.pg.test.ts`, operator-command PostgreSQL test, release doc and reversal, least-privilege policy re-pinned to schema 41 (120 tables, ledger `141d9042…`), chain pins 40→41 in eight PostgreSQL suites, coverage registry. | Spending, BTC-origin routes and surface parity remain unavailable (blockers below). |
+| A. Purchase reliability | Relay admission/dust/supply checks at authorize, EVM handoff and Solana prepare; no post-signing Solana re-quote (a signed deposit is never discarded). | CircleCI. |
+| B. Refund lifecycle and receipts | Distinct refund/observation states; Refunded (not Failed) everywhere; receipts name native BTC purchases "Buy Bitcoin". Review fixes: destination-chain universal refunds settle workflow steps; router refunds no longer claim finality-verified wording; partial outcomes are never announced as "Refunded"; channel "verifying" wording only while observed; MCP observation states aligned with the channels. | CircleCI. |
+| C. MCP receipts | Claim-time same-account default; applied-approval consent page; withdrawals use the claimant's proof; strangers learn a taken proposal at once. | CircleCI. Pre-existing gap (owner decision): a user-funded run never applies its handoff; after the 600 s claim window the handoff is EXPIRED and immutable (trigger `MCP_HANDOFF_TERMINAL`), so its consent cannot be repaired without a lifecycle change or a migration. |
+| D. Icons and layout | Local Bitcoin SVG; one-line receipt network row; Buy Bitcoin naming. | CircleCI. |
+| E. KAN-32 | `649d5ce2`; storage 15/15 and six consecutive failover runs 5/5 on the final code. | CircleCI. |
+| F. Native wallet | 0041 Release A (AGPL header, digest `135b284c…`, ledger pin `8e23f265…`); links used only with the runtime grants; fresh sign-in for durable links; wallet actions behind the beta gate. | Spending/BTC-origin blockers unchanged (below). |
 
-Evidence this session: `pnpm check` passed on the recovered tree (typecheck, lint, build, 11 schema exports, 925 unit files / 12,015 tests, 2 skipped).
-`dependency_security.py verify` PASS (504 packages; `qrcode@1.5.4` was already locked). Migration/certificate/privilege PostgreSQL batch: 19 files,
-109 tests passed on disposable PostgreSQL 18.6 (127.0.0.1:55842). `agent_guard.py check` PASS after mapping the 0041 reversal.
+Evidence before the batch-2 fixes: `pnpm check` green; PostgreSQL migrations/certificates/privileges 19 files/109 tests and application 38 files/308
+tests; browser default-product-2 114/114, universal-bridge 13/13, mcp-in-chat 26/26, mcp-embedded-signing 5/5, default-product-1 87 passed with 2
+`build009` failures that need a live LI.FI quote (the private namespace has no internet). After the batch-2 fixes: channel/platform/domain/
+dashboard unit suites 3,738 passed; migration suites 26/26; workflow-run suites 47/47 (incl. destination-chain refund). Final-head gates: see
+the PR.
 
-Blockers (Workstream F spending): no verified classifier for inscription/rune-bearing outputs is configured (a new provider and production
-configuration need an owner decision), durable outpoint reservations and a reviewed broadcast/reconciliation lifecycle are not built, and
-hosted Privy Bitcoin provisioning/export and UniSat extension acceptance are unverified. BTC-origin bridge routes depend on the same send path and
-stay unavailable.
+Specialist reviews on the committed head: flofi-security (3 low, fixed), flofi-bridge (3 low: 2 fixed, dust-on-expected-output documented),
+flofi-mcp (low fixed; medium pre-existing gap documented), flofi-data-privacy (4 low, fixed), flofi-channels (1 medium + 3 low, fixed),
+flofi-workflow (2 medium + 3 low: fixed except "unshared run reads FAILED", a privacy wording choice left for the owner).
 
-Next exact step: finish the application PostgreSQL batch, run the guarded browser profiles touched by this build, commit in logical groups,
-run specialist reviews on the committed diff, push the branch, open one PR and obtain CircleCI certification for its exact head.
+Blockers (Workstream F spending): no verified inscription/rune-bearing output classifier is configured (needs an owner decision on a provider and
+production configuration), durable outpoint reservations and a reviewed broadcast/reconciliation lifecycle are not built, and hosted Privy
+Bitcoin provisioning/export and UniSat extension acceptance are unverified. BTC-origin routes depend on the same send path and stay unavailable.
+
+Next exact step: final-head gates, push, open the PR, certify its exact head on CircleCI, and read every failing job before any further push.
 
 ## Earlier checkpoints
 
