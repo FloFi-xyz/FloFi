@@ -9,6 +9,7 @@ import type { UniversalEvmDeployment } from '@defi-workflow-engine/action-regist
 import { decodeRelayDepositLog, RELAY_TOPICS, type RelayEvmLog } from '@defi-workflow-engine/reference-compiler';
 import type { UniversalRoute } from '@defi-workflow-engine/workflow-contracts';
 import { nitroGasLimit, nitroMaxFeePerGas, nitroPostingGas } from '../arbitrum-fees.ts';
+import { started } from '../ordered-reads.ts';
 import { verifyOwnerSubmission, type Rpc } from '../public-testnet-service.ts';
 
 const HEX = /^0x[0-9a-fA-F]*$/, HASH = /^0x[0-9a-f]{64}$/, ADDRESS = /^0x[0-9a-f]{40}$/;
@@ -25,8 +26,10 @@ export const SEL = Object.freeze({ balanceOf: '0x70a08231', allowance: '0xdd62ed
 export type EvmBlock = { number: number; hash: string; timestamp: number; baseFee: bigint };
 
 export async function evmHead(rpc: Rpc, d: UniversalEvmDeployment): Promise<EvmBlock> {
-  if (quantity(await rpc('eth_chainId', [])) !== BigInt(d.chainId)) fail('UNIVERSAL_WRONG_CHAIN');
-  const block = await rpc('eth_getBlockByNumber', ['latest', false]);
+  // BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the chain id and the latest block are asked together; the chain is still judged first.
+  const chainId = started(rpc('eth_chainId', [])), latest = started(rpc('eth_getBlockByNumber', ['latest', false]));
+  if (quantity(await chainId()) !== BigInt(d.chainId)) fail('UNIVERSAL_WRONG_CHAIN');
+  const block = await latest();
   if (!isObject(block)) fail('UNIVERSAL_RPC_INVALID');
   const b = block as Record<string, unknown>, number = Number(quantity(b.number)), hash = hex(b.hash);
   if (!Number.isSafeInteger(number) || !HASH.test(hash)) fail('UNIVERSAL_RPC_INVALID');

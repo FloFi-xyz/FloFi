@@ -9,7 +9,7 @@ import { ARBITRUM_ONE, ARBITRUM_ONE_TRANSFER, ARBITRUM_TOKEN_LIST, catalogAsset,
 import { createCatalogSwapNode, createNativeTransferNode, createTokenTransferNode, type CatalogAssetRef, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { decodeNativeSwap, fromHex } from '@defi-workflow-engine/reference-compiler';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
-import { createPublicTestnetService, createDurablePublicTestnetService, NATIVE_ETH, relayedNonceRelease, reviewPublicRun, validatePublicRunLog, type PublicRun } from './public-testnet-service';
+import { createDeploymentFactCache, createPublicTestnetService, createDurablePublicTestnetService, NATIVE_ETH, relayedNonceRelease, reviewPublicRun, validatePublicRunLog, type PublicRun } from './public-testnet-service';
 import { createRobinhoodTransferService } from './robinhood-transfer-service';
 import { createRobinhoodMockChain, mockCatalogRuntime } from './robinhood-mainnet.test-harness';
 import { arbitrumMainnetMode, arbitrumOwnerExecutionEnabled, arbitrumMainnetRpc, arbitrumRpcUrl, createArbitrumCatalogLoader } from './arbitrum-mainnet';
@@ -745,5 +745,93 @@ describe('BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001 relayed MetaMask Smart Account
     chain.state.codeOverride.set(owner, '0xef0100' + metaMaskDeleGator.slice(2));
     s.report(id, approve.attempt.attemptId, { kind: 'HASH', txHash: chain.relay(approve.tx, { relayer }) });
     expect(await s.observe(id)).toMatchObject({ divergence: expect.stringMatching(/^(TRANSACTION_MISMATCH|OWNER_SUBMISSION_UNSUPPORTED)$/), outcome: null });
+  });
+});
+
+/**
+ * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the latency model of a catalog swap's Review (`prepare`) and Execute (`begin`) on
+ * the public read pacing (one read every 250 ms, one in flight). The mock chain sits behind HTTP with a fixed wire delay; time is virtual, so
+ * the figures are exact and repeatable and nothing here is a wall-clock assertion. LOCAL, MOCKED: it measures FloFi's own waiting (how many
+ * pacing slots a Review takes), not a provider.
+ */
+describe('BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: swap Review and Execute on the public read pacing', () => {
+  const WIRE_MS = 40;
+  type Wire = { jsonrpc: '2.0'; id: number; method: string; params: unknown[] };
+  /** One JSON-RPC request or one batch envelope per fetch, answered by the mock chain after the wire delay. */
+  function wire() {
+    const sent: (string | string[])[] = [];
+    const answer = async (item: Wire) => {
+      try { return { jsonrpc: '2.0', id: item.id, result: await chain.rpc(item.method, item.params) }; }
+      catch (cause) {
+        const message = cause instanceof Error ? cause.message : 'error';
+        return { jsonrpc: '2.0', id: item.id, error: { code: message.startsWith('execution reverted') ? 3 : -32000, message } };
+      }
+    };
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Wire | Wire[];
+      sent.push(Array.isArray(body) ? body.map(item => item.method) : body.method);
+      await new Promise<void>(resolve => { setTimeout(resolve, WIRE_MS); });
+      return Response.json(Array.isArray(body) ? await Promise.all(body.map(answer)) : await answer(body));
+    });
+    return sent;
+  }
+  async function virtual<T>(run: () => Promise<T>): Promise<{ value: T; elapsed: number }> {
+    const start = Date.now();
+    let outcome: { ok: true; value: T } | { ok: false; error: unknown } | null = null;
+    void run().then(value => { outcome = { ok: true, value }; }, (error: unknown) => { outcome = { ok: false, error }; });
+    while (outcome === null) { if (vi.getTimerCount() > 0) await vi.advanceTimersToNextTimerAsync(); else await new Promise<void>(resolve => { setImmediate(resolve); }); }
+    const settled = outcome as { ok: true; value: T } | { ok: false; error: unknown };
+    if (!settled.ok) throw settled.error;
+    return { value: settled.value, elapsed: Date.now() - start };
+  }
+  /** Review, warm Review (deployment facts known, as in a running process), then Execute, on one read client. */
+  async function measure(purpose: 'EXECUTION' | 'REVIEW', env: Record<string, string> = {}) {
+    chain = createRobinhoodMockChain(catalog, { now: () => now });
+    chain.fundNative(owner, 10n ** 18n); chain.fund(UNI.usdc, owner, 1_000_000_000n); chain.fund(UNI.weth, owner, 10n ** 18n);
+    chain.addPool(UNI.usdc, UNI.weth, { fee: 500, liquidity: 10n ** 20n, rate: { [UNI.usdc]: 4n * 10n ** 26n, [UNI.weth]: 2_500_000n } });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const sent = wire(), rpc = arbitrumMainnetRpc('live', env, undefined, purpose);
+      const service = createPublicTestnetService({ rpc: async () => { throw Error('NO_FALLBACK'); }, rpcs: { [chainId]: rpc }, idPrefix: 'ars', journalDir: dir(),
+        now: () => new Date(now), catalog: { ...mockCatalogRuntime(catalog, true), deploymentFacts: createDeploymentFactCache() } });
+      const step = async <T,>(run: () => Promise<T>) => { const before = sent.length, { value, elapsed } = await virtual(run);
+        const requests = sent.slice(before); return { value, elapsed, requests: requests.length, reads: requests.reduce((n, r) => n + (Array.isArray(r) ? r.length : 1), 0) }; };
+      const cold = await step(() => service.prepare(swap(), owner));
+      const warm = await step(() => service.prepare(swap(), owner));
+      service.review(warm.value.quote.executionId, warm.value.quote.manifestHash);
+      const begin = await step(() => service.begin(warm.value.quote.executionId, owner));
+      return { cold, warm, begin, quote: warm.value.quote, attempt: begin.value.attempt };
+    } finally { vi.useRealTimers(); }
+  }
+  /** [reads, HTTP requests, virtual ms] of each step. */
+  const figures = (m: Awaited<ReturnType<typeof measure>>) => ({ cold: [m.cold.reads, m.cold.requests, m.cold.elapsed], warm: [m.warm.reads, m.warm.requests, m.warm.elapsed],
+    begin: [m.begin.reads, m.begin.requests, m.begin.elapsed] });
+  /** The financial facts of a Review: route, amounts, block, owner preflight (ids and the hash over them aside). */
+  const facts = (q: Awaited<ReturnType<typeof measure>>['quote']) => Object.fromEntries(Object.entries(q).filter(([key]) => key !== 'executionId' && key !== 'manifestHash'));
+  const DEDICATED = { GRYLOO_ARBITRUM_RPC_URL: 'https://operator.fixture.invalid/rpc', GRYLOO_RPC_READ_PROFILE: 'dedicated' };
+
+  it('regular read client: every read of a Review takes its own pacing slot', async () => {
+    const m = await measure('EXECUTION');
+    expect(m.attempt.state).toBe('PREPARED');
+    // One HTTP request per read, 250 ms apart: (37 - 1) × 250 + 40 = 9040 ms for a first Review.
+    expect(figures(m)).toEqual({ cold: [37, 37, 9040], warm: [23, 23, 5750], begin: [32, 32, 8000] });
+  });
+
+  it('Review read client: reads asked together share a pacing slot; the Review binds the same quote and the same transaction', async () => {
+    const regular = await measure('EXECUTION'), review = await measure('REVIEW');
+    // The same 37, 23 and 32 reads in 11, 7 and 11 paced envelopes.
+    expect(figures(review)).toEqual({ cold: [37, 11, 2540], warm: [23, 7, 1750], begin: [32, 11, 2750] });
+    // Not one read fewer: the Review client asks the node for exactly what the regular client asks.
+    expect([review.cold.reads, review.warm.reads, review.begin.reads]).toEqual([regular.cold.reads, regular.warm.reads, regular.begin.reads]);
+    expect(facts(review.quote)).toEqual(facts(regular.quote));
+    expect(review.attempt.tx).toEqual(regular.attempt.tx);
+  });
+
+  it('operator endpoint on the dedicated read profile: the same Review, on both clients', async () => {
+    const regular = await measure('EXECUTION', DEDICATED), review = await measure('REVIEW', DEDICATED);
+    expect(figures(regular)).toEqual({ cold: [37, 37, 1075], warm: [23, 23, 680], begin: [32, 32, 965] });
+    expect(figures(review)).toEqual({ cold: [37, 11, 440], warm: [23, 7, 280], begin: [32, 11, 440] });
+    expect(facts(review.quote)).toEqual(facts(regular.quote));
+    expect(review.attempt.tx).toEqual(regular.attempt.tx);
   });
 });

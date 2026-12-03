@@ -90,9 +90,30 @@ export async function measureQuoteRpc<T>(run: () => Promise<T>, log: (metrics: Q
   finally { log(metrics); }
 }
 
-/** Coalesce independent reads from one indicative quote into a paced HTTP envelope. Review uses the regular transport. */
+/** Coalesce independent reads from one indicative quote into a paced HTTP envelope. */
 export function createCatalogQuoteReadRpc(url: string, chainId: number, pacing: ReturnType<typeof readPacingFor>): Rpc {
-  const single = createBaseSepoliaReadRpc(url, QUOTE_READ_METHODS);
+  return coalescingReadRpc(url, chainId, pacing, { methods: QUOTE_READ_METHODS, coalesced: QUOTE_READ_METHODS, retries: 2 });
+}
+/**
+ * State reads small enough to share an envelope. Receipts, transactions and logs (large, and read one at a time by observation) and anything
+ * else a caller allowlists are always sent alone, exactly as on the regular transport.
+ */
+const REVIEW_COALESCED_METHODS = Object.freeze(['eth_chainId', 'eth_getBlockByNumber', 'eth_getCode', 'eth_getStorageAt', 'eth_call', 'eth_getBalance',
+  'eth_getTransactionCount', 'eth_estimateGas', 'eth_gasPrice', 'eth_maxPriorityFeePerGas']);
+/**
+ * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the Review and Execute read client of a catalog network. The same node, the same
+ * allowlisted read methods, the same pacing and the same retries as the regular transport (`pacedReadRpc(createBaseSepoliaReadRpc(...))`); the
+ * one difference is that state reads a caller asks for at the same moment travel in one paced JSON-RPC envelope instead of one pacing slot
+ * each (production, public pacing: a Review's reads waited 250 ms each, while the indicative quote's 17 reads took 5 envelopes). A read asked
+ * alone is sent alone, so sequential callers (observation, reconciliation) are unchanged. Every item of an envelope is validated by id and by
+ * the single-read result rules; an envelope the provider does not answer completely is never used: its reads are asked again one by one.
+ */
+export function createCatalogReviewReadRpc(url: string, chainId: number, pacing: ReturnType<typeof readPacingFor>, methods: readonly string[]): Rpc {
+  return coalescingReadRpc(url, chainId, pacing, { methods, coalesced: REVIEW_COALESCED_METHODS.filter(method => methods.includes(method)) });
+}
+function coalescingReadRpc(url: string, chainId: number, pacing: ReturnType<typeof readPacingFor>,
+  options: { readonly methods: readonly string[]; readonly coalesced: readonly string[]; readonly retries?: number }): Rpc {
+  const single = createBaseSepoliaReadRpc(url, options.methods), allowed = new Set(options.methods), coalesced = new Set(options.coalesced);
   const pending = new Map<AbortSignal | undefined, PendingRead[]>();
   // Public Base counts items even when they arrive in one envelope (25/second limit).
   const batchLimit = chainId === 8453 && !pacing.maxInFlight ? 5 : BATCH_LIMIT;
@@ -122,7 +143,7 @@ export function createCatalogQuoteReadRpc(url: string, chainId: number, pacing: 
     }
     try { return await send(method, params, context); }
     finally { if (metrics) metrics.provider_ms += Math.round(performance.now() - start); }
-  }, { ...pacing, retries: 2 });
+  }, { ...pacing, ...options.retries === undefined ? {} : { retries: options.retries } });
   const dispatch: Rpc = async (method, params, context) => {
     const metrics = quoteRpcMetrics.getStore(), start = performance.now();
     try { return await paced(method, params, context); }
@@ -162,10 +183,10 @@ export function createCatalogQuoteReadRpc(url: string, chainId: number, pacing: 
     }
   }
   return chainBoundRpc(async (method, params, context) => {
-    if (!QUOTE_READ_METHODS.some(allowed => allowed === method)) throw new Error('PUBLIC_RPC_METHOD_DENIED');
+    if (!allowed.has(method)) throw new Error('PUBLIC_RPC_METHOD_DENIED');
     const metrics = quoteRpcMetrics.getStore();
     if (metrics) metrics.logical_calls++;
-    if (Date.now() < batchDisabledUntil) return dispatch(method, params, context);
+    if (Date.now() < batchDisabledUntil || !coalesced.has(method)) return dispatch(method, params, context);
     const scope = context?.signal;
     return new Promise<unknown>((resolve, reject) => {
       let queue = pending.get(scope);

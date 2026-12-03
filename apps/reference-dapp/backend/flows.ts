@@ -419,7 +419,9 @@ function catalogSwapFlow(network: CatalogNetworkRuntime): FlowDefinition {
     status: { mutates: false, validate: shape(id(RUN)) },
     ...gasless,
   },
-  transport: (mode, env) => ({ rpc: network.rpc(mode, env), quoteRpc: network.rpc(mode, env, undefined, 'QUOTE'), catalog: network.catalogFor(mode) }),
+  // BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: Review and Execute read through the `REVIEW` client (the regular reads, with
+  // those asked together sharing one paced envelope); the indicative quote keeps its own client.
+  transport: (mode, env) => ({ rpc: network.rpc(mode, env, undefined, 'REVIEW'), quoteRpc: network.rpc(mode, env, undefined, 'QUOTE'), catalog: network.catalogFor(mode) }),
   async quote(workflow, { rpc, quoteRpc, mode, env, catalog }) {
     const swap = workflow.nodes.find(node => node.actionType === 'asset.swap.exact-input');
     if (swap?.chainId !== network.chain) throw new Error('PUBLIC_WORKFLOW_UNSUPPORTED');

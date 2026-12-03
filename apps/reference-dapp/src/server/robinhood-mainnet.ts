@@ -11,7 +11,7 @@
  */
 import { ROBINHOOD_CHAIN_MAINNET, ROBINHOOD_STOCK_TOKEN_REGISTRY, parseRobinhoodStockTokenRegistry, robinhoodNetworkCatalog,
   type AssetCatalog } from '@defi-workflow-engine/action-registry';
-import { chainBoundRpc, createBaseSepoliaReadRpc, createCatalogQuoteReadRpc, pacedReadRpc, readPacingFor } from './public-testnet-rpc.ts';
+import { chainBoundRpc, createBaseSepoliaReadRpc, createCatalogQuoteReadRpc, createCatalogReviewReadRpc, pacedReadRpc, readPacingFor } from './public-testnet-rpc.ts';
 import type { CatalogSwapRuntime, Rpc } from './public-testnet-service.ts';
 import { createOfficialCatalogLoader, type RegistryFetch } from './network-catalog.ts';
 import { readZeroExGaslessConfig } from '../gas-abstraction/config.ts';
@@ -44,10 +44,11 @@ export function robinhoodRpcUrl(override: string | undefined): string {
   return url.href;
 }
 /** The chain-bound read client: an `eth_chainId` for any chain but 4663 is refused, never followed. */
-export function robinhoodMainnetRpc(mode: 'live' | 'harness', env: Env, methods: readonly string[] = ROBINHOOD_MAINNET_RPC_METHODS, purpose: 'QUOTE' | 'EXECUTION' = 'EXECUTION'): Rpc {
+export function robinhoodMainnetRpc(mode: 'live' | 'harness', env: Env, methods: readonly string[] = ROBINHOOD_MAINNET_RPC_METHODS, purpose: 'QUOTE' | 'EXECUTION' | 'REVIEW' = 'EXECUTION'): Rpc {
   if (mode === 'harness') return chainBoundRpc(createBaseSepoliaReadRpc(ROBINHOOD_MAINNET_HARNESS.rpc, methods), ROBINHOOD_CHAIN_MAINNET.chainId);
   const url = robinhoodRpcUrl(env.GRYLOO_ROBINHOOD_RPC_URL), pacing = readPacingFor(env, Boolean(env.GRYLOO_ROBINHOOD_RPC_URL));
   if (purpose === 'QUOTE') return createCatalogQuoteReadRpc(url, ROBINHOOD_CHAIN_MAINNET.chainId, pacing);
+  if (purpose === 'REVIEW') return createCatalogReviewReadRpc(url, ROBINHOOD_CHAIN_MAINNET.chainId, pacing, methods);
   return chainBoundRpc(pacedReadRpc(createBaseSepoliaReadRpc(url, methods), pacing), ROBINHOOD_CHAIN_MAINNET.chainId);
 }
 

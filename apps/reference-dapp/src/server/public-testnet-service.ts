@@ -9,6 +9,7 @@
  */
 import { nitroFeeWithinCeiling, nitroGasLimit, nitroMaxFeePerGas } from './arbitrum-fees.ts';
 import { readNotAnswered } from './public-testnet-rpc.ts';
+import { inOrder, started, withReadScope } from './ordered-reads.ts';
 import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
@@ -1308,13 +1309,16 @@ export async function verifyCatalogToken(rpc: Rpc, policy: CatalogTokenPolicy, a
   const factKey = facts && !asset.stock && (pin !== undefined || policy.listedTokens === 'CODE_AND_DECIMALS')
     ? `${facts.chainId}:token-code:${asset.address!.toLowerCase()}:${pin ?? 'listed'}` : null;
   const known = factKey !== null && facts!.cache.has(factKey, now().getTime());
-  const code = known ? null : await rpc('eth_getCode', [asset.address, block]);
+  const decimals = async () => { if (BigInt(await call(asset.address!, '0x313ce567')) !== BigInt(asset.decimals)) fail('TOKEN_METADATA_MISMATCH'); };
+  // BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: a Review asks the token's decimals beside its code and judges them after it, in
+  // the order they were always judged (a token without code is still CONTRACT_CODE_MISSING, never a decimals failure).
+  const codeRead = known ? null : started(rpc('eth_getCode', [asset.address, block])), decimalsRead = indicative ? null : started(decimals());
+  const code = codeRead ? await codeRead() : null;
   if (!known && (typeof code !== 'string' || !/^0x(?:[0-9a-fA-F]{2})*$/.test(code))) fail('RPC_RESPONSE_INVALID');
   if (!known && code === '0x') fail('CONTRACT_CODE_MISSING');
   const tokenCode = known ? null : sha256Hex((code as string).toLowerCase());
-  const decimals = async () => { if (BigInt(await call(asset.address!, '0x313ce567')) !== BigInt(asset.decimals)) fail('TOKEN_METADATA_MISMATCH'); };
   if (!asset.stock) {
-    await decimals();
+    await (decimalsRead ? decimalsRead() : decimals());
     if (!known && (pin !== undefined ? tokenCode !== pin : policy.listedTokens !== 'CODE_AND_DECIMALS')) fail('TOKEN_DEPLOYMENT_MISMATCH');
     // An EIP-7702 delegation designator (`0xef0100‖delegate`) is code an account can later change or clear: never remembered as a fact.
     if (factKey !== null && !known && !(code as string).toLowerCase().startsWith('0xef0100')) facts!.learn(factKey);
@@ -1333,7 +1337,8 @@ export async function verifyCatalogToken(rpc: Rpc, policy: CatalogTokenPolicy, a
   const readWord = async (selector: string) => word0(await call(asset.address!, selector));
   const [, , , multiplier, scheduled, activation] = indicative
     ? await Promise.all([decimals(), beacon(), identity(), readWord('0xa60bf13d'), readWord('0xdc767007'), readWord('0x97a4064f')])
-    : [await decimals(), await beacon(), await identity(), await readWord('0xa60bf13d'), await readWord('0xdc767007'), await readWord('0x97a4064f')] as const;
+    // The Review's Stock Token reads are independent at the pinned block: asked together, judged in this order.
+    : await inOrder<[void, void, void, bigint, bigint, bigint]>([decimalsRead!(), beacon(), identity(), readWord('0xa60bf13d'), readWord('0xdc767007'), readWord('0x97a4064f')]);
   const effectiveAt = Number(activation);
   if (multiplier <= 0n || !Number.isSafeInteger(effectiveAt)) fail('STOCK_MULTIPLIER_INVALID');
   // The registry and the chain must agree on the multiplier the Review shows; a disagreement is not resolved by guessing.
@@ -1379,6 +1384,13 @@ function catalogSwapRead(workflow: SemanticWorkflow, P: CatalogSwapProfile): { n
  */
 async function catalogQuote(workflow: SemanticWorkflow, executionId: string, P: CatalogSwapProfile, rpc: Rpc, runtime: CatalogSwapRuntime, now: () => Date,
   indicative: boolean, platformFee: QuotePlatformFee | null = null): Promise<PublicQuote> {
+  if (indicative) return readCatalogQuote(workflow, executionId, P, rpc, runtime, now, true, platformFee);
+  // BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: a Review's independent reads are asked together (see `together`); once its verdict is
+  // known, a read still waiting for its turn is dropped instead of asked.
+  return withReadScope(bind => readCatalogQuote(workflow, executionId, P, bind(rpc), runtime, now, false, platformFee));
+}
+async function readCatalogQuote(workflow: SemanticWorkflow, executionId: string, P: CatalogSwapProfile, rpc: Rpc, runtime: CatalogSwapRuntime, now: () => Date,
+  indicative: boolean, platformFee: QuotePlatformFee | null): Promise<PublicQuote> {
   const { node, fields } = catalogSwapRead(workflow, P);
   // BUILD-FLOFI-BRIDGE-LIVE-FIX-003: a side may be the network's native ETH; ETH ⇄ WETH9 is a WETH9 conversion (its own adapter, no pool).
   const kind = catalogSwapKind(fields), native = fields.input.address === null ? 'INPUT' as const : fields.output.address === null ? 'OUTPUT' as const : null;
@@ -1399,8 +1411,11 @@ async function catalogQuote(workflow: SemanticWorkflow, executionId: string, P: 
       const settled = await Promise.allSettled(tasks.map(task => task()));
       return settled.map(result => { if (result.status === 'rejected') throw result.reason; return result.value; });
     }
-    const values: T[] = [];
-    for (const task of tasks) values.push(await task());
+    // Review (BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002): the same independent reads, asked together and judged one by one in
+    // task order, so a Review that fails reports the failure it reported when each read waited for the one before it. On the Review client
+    // (`createCatalogReviewReadRpc`) reads asked together share one paced envelope; on any other client they queue exactly as before.
+    const reads = tasks.map(task => started(task())), values: T[] = [];
+    for (const read of reads) values.push(await read());
     return values;
   };
   const [, head] = await together<unknown>([
@@ -1464,16 +1479,23 @@ async function catalogQuote(workflow: SemanticWorkflow, executionId: string, P: 
           addressOf(second) !== token1 || BigInt(fee) !== BigInt(tier.fee)) fail('POOL_METADATA_MISMATCH');
       learn(poolKey);
     }
-    const [liquidity, slot] = indicative
-      ? await together(['0x1a686502', '0x3850c7bd'].map(data => () => call(pool, data, block)))
-      : [await call(pool, '0x1a686502', block), null];
-    if (BigInt(liquidity) === 0n || word0(slot ?? await call(pool, '0x3850c7bd', block)) === 0n) return { fee: tier.fee, pool, expectedOut: null };
+    let quoted: (() => Promise<string>) | null = null;
+    if (indicative) {
+      const [liquidity, slot] = await together(['0x1a686502', '0x3850c7bd'].map(data => () => call(pool, data, block)));
+      if (BigInt(liquidity!) === 0n || word0(slot!) === 0n) return { fee: tier.fee, pool, expectedOut: null };
+    } else {
+      // Review: `slot0` and the tier's quote are asked beside the liquidity. Each is judged only where it always was: `slot0` for a pool that
+      // has liquidity, the quote for a pool that is live (a quote asked of a pool that turns out not to be is never read).
+      const liquidity = started(call(pool, '0x1a686502', block)), slot = started(call(pool, '0x3850c7bd', block));
+      quoted = started(call(P.quoter, quoteData(inRoute, outRoute, amountIn, tier.fee), block));
+      if (BigInt(await liquidity()) === 0n || word0(await slot()) === 0n) return { fee: tier.fee, pool, expectedOut: null };
+    }
     // A tier whose quote reverts (no usable liquidity for this size) is simply not a candidate. BUILD-FLOFI-EXECUTION-PERFORMANCE-001: a read the
     // node never answered (after the transport's own retries) is not a revert — the tier's price is unknown, so the quote fails closed instead of
     // silently binding another tier. An explicit revert (code 3, or revert text under any code, -32603 included) still only removes this tier;
     // a bare -32603 without revert text is an internal error, so it is treated as unanswered (public-testnet-rpc.ts).
     let out: bigint | null;
-    try { out = word0(await call(P.quoter, quoteData(inRoute, outRoute, amountIn, tier.fee), block)); }
+    try { out = word0(await (quoted ? quoted() : call(P.quoter, quoteData(inRoute, outRoute, amountIn, tier.fee), block))); }
     catch (cause) {
       const reverted = isObject(cause) && cause.rpcReverted === true || cause instanceof Error && cause.message === 'execution reverted';
       if (readNotAnswered(cause) || indicative && !reverted) throw cause;
@@ -1553,10 +1575,18 @@ function pinReviewedBounds(fresh: PublicQuote, reviewed: PublicQuote): PublicQuo
 }
 
 /** Read-only exact owner transaction preflight, hashed into Review before any wallet request is prepared. */
-async function bindSwapOwner(q: PublicQuote, rpc: Rpc, ownerValue: string, expiresAt = q.expiresAt, reviewedBudgetWei?: bigint): Promise<PublicQuote> {
+function bindSwapOwner(q: PublicQuote, rpc: Rpc, ownerValue: string, expiresAt = q.expiresAt, reviewedBudgetWei?: bigint): Promise<PublicQuote> {
+  return withReadScope(bind => readSwapOwner(q, bind(rpc), ownerValue, expiresAt, reviewedBudgetWei));
+}
+/**
+ * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the preflight's independent reads are asked together and judged in the order they
+ * were always judged: the chain, then the owner's state, then the exact-call simulation before its gas estimate, then the chain and the pinned
+ * block once more after every other read. No read was removed; the final reorganization check is still the last thing asked.
+ */
+async function readSwapOwner(q: PublicQuote, rpc: Rpc, ownerValue: string, expiresAt: string, reviewedBudgetWei: bigint | undefined): Promise<PublicQuote> {
   const P = profileOf(q.chainId), account = address(ownerValue), at = blockHex(q.blockNumber);
   if (account === '0x' + '0'.repeat(40)) fail('ADDRESS_INVALID');
-  if (quantity(await rpc('eth_chainId', [])) !== BigInt(P.chainId)) fail('WRONG_PROVIDER_CHAIN');
+  const chainRead = started(rpc('eth_chainId', []));
   // BUILD-FLOFI-BRIDGE-LIVE-FIX-003: native ETH in is spent from the account's own balance (no allowance); an ERC-20 in keeps its allowance read.
   const nativeIn = q.native === 'INPUT' || q.conversion === 'WRAP', allowanceRead = needsAllowance(q);
   // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the owner's native balance at the pinned block is read once (it was read twice for native ETH in).
@@ -1564,13 +1594,15 @@ async function bindSwapOwner(q: PublicQuote, rpc: Rpc, ownerValue: string, expir
   // BUILD-FLOFI-UX-FIX-003: only Arbitrum Nitro ignores the priority fee. Ethereum L1 (the other owner-bound swap network) needs a real tip: a
   // zero-tip transaction is refused or left unmined by L1 nodes and builders, which MetaMask then reports as "not found on network after timeout".
   const nitro = P.chainId === ARBITRUM_ONE.chainId;
-  const [nonce, pending, allowed, input, native, gasPrice, code, suggestedTip] = await Promise.all([
+  const stateRead = started(inOrder<[bigint, bigint, bigint, bigint, bigint, bigint, unknown, bigint]>([
     rpc('eth_getTransactionCount', [account, at]).then(quantity), rpc('eth_getTransactionCount', [account, 'pending']).then(quantity),
     allowanceRead ? rpc('eth_call', [{ to: q.inputToken, data: allowanceData(account, P) }, at]).then(quantity) : Promise.resolve(grossIn(q)),
     nativeIn ? nativeAt : rpc('eth_call', [{ to: q.inputToken, data: balanceData(account) }, at]).then(quantity),
     nativeAt, rpc('eth_gasPrice', []).then(quantity), rpc('eth_getCode', [account, at]),
     nitro ? Promise.resolve(0n) : rpc('eth_maxPriorityFeePerGas', []).then(quantity),
-  ]);
+  ]));
+  if (quantity(await chainRead()) !== BigInt(P.chainId)) fail('WRONG_PROVIDER_CHAIN');
+  const [nonce, pending, allowed, input, native, gasPrice, code, suggestedTip] = await stateRead();
   // BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001: an EIP-7702 delegated EOA (MetaMask Smart Account) still signs and originates this ordinary
   // transaction with its own key; the exact-call simulation and gas estimate below run with its delegate code at the pinned block. Only a
   // reviewed delegate is accepted (an unknown one could forward the swap's ETH elsewhere); contract wallets cannot originate it at all.
@@ -1588,10 +1620,11 @@ async function bindSwapOwner(q: PublicQuote, rpc: Rpc, ownerValue: string, expir
   const data = step === 'approval' ? approveData(grossIn(q), P) : main.data;
   const to = step === 'approval' ? q.inputToken : main.to;
   const call = { from: account, to, data, value: step === 'approval' ? '0x0' : main.value };
-  const simulation = await rpc('eth_call', [call, at]);
+  const simulationRead = started(rpc('eth_call', [call, at])), gasRead = started(rpc('eth_estimateGas', [call, at]));
+  const simulation = await simulationRead();
   if (typeof simulation !== 'string' || !/^0x(?:[0-9a-fA-F]{2})*$/.test(simulation) ||
       step === 'approval' && simulation !== '0x' && simulation !== '0x' + word(1n)) fail('SWAP_SIMULATION_INVALID');
-  const gas = quantity(await rpc('eth_estimateGas', [call, at]));
+  const gas = quantity(await gasRead());
   if (gas < 21_000n || gas > 30_000_000n || gasPrice <= 0n || gasPrice >= 1n << 128n) fail('SWAP_FEE_INVALID');
   // Nitro: estimate includes posting gas. No separate OP Stack l1Fee, no quoter-only gas estimate. The fee ceiling (and so the reviewed budget) is the
   // same on both networks; on L1 the tip is the node's suggestion, bounded by that ceiling (the effective price never exceeds the reviewed ceiling).
@@ -1611,8 +1644,9 @@ async function bindSwapOwner(q: PublicQuote, rpc: Rpc, ownerValue: string, expir
   const { manifestHash, ...fields } = q;
   if (!HASH.test(manifestHash)) fail('QUOTE_BINDING_INVALID');
   const bound = { ...fields, expiresAt, estimatedGas: gas.toString(), ownerReview };
-  if (quantity(await rpc('eth_chainId', [])) !== BigInt(P.chainId)) fail('WRONG_PROVIDER_CHAIN');
-  const head = await rpc('eth_getBlockByNumber', [at, false]);
+  const chainAfter = started(rpc('eth_chainId', [])), headAfter = started(rpc('eth_getBlockByNumber', [at, false]));
+  if (quantity(await chainAfter()) !== BigInt(P.chainId)) fail('WRONG_PROVIDER_CHAIN');
+  const head = await headAfter();
   if (!isObject(head) || head.hash !== q.blockHash) fail('QUOTE_BLOCK_REORG');
   return { ...bound, manifestHash: digest(canonical(bound)) };
 }
@@ -1648,12 +1682,17 @@ async function swapNativeCoverage(q: PublicQuote, owner: string, rpc: Rpc, block
  * native, short, with 0x's closed reason (the Review says what is missing before anything is signed). With 0x, the Review's amounts are 0x's
  * (net of every fee) and it closes before the signed trade's deadline. Read-only.
  */
-async function bindSwapGas(q: PublicQuote, ownerValue: string, rpc: Rpc, runtime: CatalogSwapRuntime, now: () => Date): Promise<PublicQuote> {
+function bindSwapGas(q: PublicQuote, ownerValue: string, rpc: Rpc, runtime: CatalogSwapRuntime, now: () => Date): Promise<PublicQuote> {
+  return withReadScope(bind => readSwapGas(q, ownerValue, bind(rpc), runtime, now));
+}
+async function readSwapGas(q: PublicQuote, ownerValue: string, rpc: Rpc, runtime: CatalogSwapRuntime, now: () => Date): Promise<PublicQuote> {
   const P = profileOf(q.chainId), owner = address(ownerValue), at = blockHex(q.blockNumber);
   if (P.kind !== 'CATALOG' || ownerBoundSwapReview(P)) fail('PUBLIC_WORKFLOW_UNSUPPORTED');
   if (owner === '0x' + '0'.repeat(40)) fail('ADDRESS_INVALID');
-  if (quantity(await rpc('eth_chainId', [])) !== BigInt(P.chainId)) fail('WRONG_PROVIDER_CHAIN');
-  const native = await swapNativeCoverage(q, owner, rpc, at);
+  // BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the chain is asked beside the owner's coverage and judged before it.
+  const chainRead = started(rpc('eth_chainId', [])), coverageRead = started(swapNativeCoverage(q, owner, rpc, at));
+  if (quantity(await chainRead()) !== BigInt(P.chainId)) fail('WRONG_PROVIDER_CHAIN');
+  const native = await coverageRead();
   // `q` is FloFi's own catalog quote (never a bound one): its Uniswap v3 route and minimum are the reference 0x's quote must not fall below.
   const evaluated = native.covers === false ? await gaslessCandidate(runtime.gasless, rpc, { chainId: P.chainId, owner, block: at,
     sellToken: q.inputToken, buyToken: q.outputToken, sellAmount: q.amountIn, slippageBps: q.slippageBps, conversion: Boolean(q.conversion), nowMs: now().getTime(),

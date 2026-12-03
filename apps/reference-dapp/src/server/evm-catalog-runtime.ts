@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { AssetCatalog } from '@defi-workflow-engine/action-registry';
-import { chainBoundRpc, createBaseSepoliaReadRpc, createCatalogQuoteReadRpc, pacedReadRpc, readPacingFor } from './public-testnet-rpc.ts';
+import { chainBoundRpc, createBaseSepoliaReadRpc, createCatalogQuoteReadRpc, createCatalogReviewReadRpc, pacedReadRpc, readPacingFor } from './public-testnet-rpc.ts';
 import { createOfficialCatalogLoader, type RegistryFetch } from './network-catalog.ts';
 import type { CatalogSwapRuntime, Rpc } from './public-testnet-service.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export type EvmCatalogMode = 'live' | 'harness' | 'off';
+export type CatalogRpcPurpose = 'QUOTE' | 'EXECUTION' | 'REVIEW';
 export const EVM_CATALOG_RPC_METHODS = Object.freeze(['eth_chainId', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getCode', 'eth_call',
   'eth_getStorageAt', 'eth_getBalance', 'eth_getTransactionCount', 'eth_estimateGas', 'eth_gasPrice', 'eth_maxPriorityFeePerGas',
   'eth_getTransactionReceipt', 'eth_getTransactionByHash', 'eth_getLogs']);
@@ -25,11 +26,14 @@ export function createEvmCatalogRuntime(profile: { chain: string; chainId: numbe
     if (url.protocol !== 'https:' || url.username || url.password || url.hash) throw new Error(`${profile.prefix}_RPC_CONFIGURATION_INVALID`);
     return url.href;
   }
-  const rpc = (m: 'live' | 'harness', env: Env, methods: readonly string[] = EVM_CATALOG_RPC_METHODS, purpose: 'QUOTE' | 'EXECUTION' = 'EXECUTION'): Rpc => {
+  // `REVIEW` (BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002): the same reads as `EXECUTION`, with the state reads a Review asks
+  // together sharing one paced envelope (`createCatalogReviewReadRpc`). The harness transport is unpaced and unchanged.
+  const rpc = (m: 'live' | 'harness', env: Env, methods: readonly string[] = EVM_CATALOG_RPC_METHODS, purpose: CatalogRpcPurpose = 'EXECUTION'): Rpc => {
     if (m === 'harness' && !profile.harness) throw new Error(`${profile.prefix}_MAINNET_NOT_ENABLED`);
     const override = env[`${envPrefix}_RPC_URL`], url = m === 'harness' ? profile.harness!.rpc : rpcUrl(override);
     const pacing = readPacingFor(env, Boolean(override));
     if (m === 'live' && purpose === 'QUOTE') return createCatalogQuoteReadRpc(url, profile.chainId, pacing);
+    if (m === 'live' && purpose === 'REVIEW') return createCatalogReviewReadRpc(url, profile.chainId, pacing, methods);
     const read = createBaseSepoliaReadRpc(url, methods);
     return chainBoundRpc(m === 'harness' ? read : pacedReadRpc(read, pacing), profile.chainId);
   };

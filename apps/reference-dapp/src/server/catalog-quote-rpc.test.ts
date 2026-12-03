@@ -5,7 +5,8 @@
  * per-item outage is retried alone, an answer (revert) is never retried, the method allowlist and chain binding still hold inside a batch.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createCatalogQuoteReadRpc, measureQuoteRpc } from './public-testnet-rpc.ts';
+import { createCatalogQuoteReadRpc, createCatalogReviewReadRpc, measureQuoteRpc } from './public-testnet-rpc.ts';
+import { withReadScope } from './ordered-reads.ts';
 
 afterEach(() => { vi.restoreAllMocks(); });
 type Item = { jsonrpc: '2.0'; id: number; method: string; params: unknown[] };
@@ -196,5 +197,115 @@ describe('createCatalogQuoteReadRpc keeps the read-only and chain boundaries', (
     await Promise.all([rpc('eth_call', ['a0'], { signal: first.signal }), rpc('eth_call', ['a1'], { signal: first.signal }),
       rpc('eth_call', ['b0'], { signal: second.signal }), rpc('eth_call', ['b1'], { signal: second.signal })]);
     expect(sent.map(envelope => (envelope as Item[]).map(item => item.params[0]))).toEqual([['a0', 'a1'], ['b0', 'b1']]);
+  });
+});
+
+/**
+ * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the Review and Execute read client. The regular transport's methods, pacing and
+ * retries; the one difference is that state reads asked at the same moment share one envelope. Everything the Live Quote transport proves
+ * about envelopes (validation by id, no partial trust, per-item retry, chain binding) is the same code and is asserted again here for the
+ * reads only a Review makes.
+ */
+describe('createCatalogReviewReadRpc', () => {
+  const METHODS = ['eth_chainId', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getCode', 'eth_call', 'eth_getStorageAt', 'eth_getBalance', 'eth_getTransactionCount',
+    'eth_estimateGas', 'eth_gasPrice', 'eth_maxPriorityFeePerGas', 'eth_getTransactionReceipt', 'eth_getTransactionByHash', 'eth_getLogs'];
+  const review = (chainId = 1, pacing: { minIntervalMs?: number; maxInFlight?: number } = FAST) => createCatalogReviewReadRpc('https://review.fixture.invalid', chainId, pacing, METHODS);
+  const shape = (sent: (Item | Item[])[]) => sent.map(envelope => Array.isArray(envelope) ? envelope.map(item => item.method) : envelope.method);
+
+  it('the owner state reads a Review asks together share one envelope, answered by id', async () => {
+    const sent = provider(echo);
+    const rpc = review();
+    const asked = [['eth_getTransactionCount', 'latest'], ['eth_getTransactionCount', 'pending'], ['eth_call', 'allowance'], ['eth_call', 'balance'], ['eth_getBalance', 'owner'],
+      ['eth_gasPrice', ''], ['eth_getCode', 'owner'], ['eth_maxPriorityFeePerGas', ''], ['eth_estimateGas', 'call']] as const;
+    const answers = await Promise.all(asked.map(([method, tag]) => rpc(method, [tag])));
+    expect(answers).toEqual(asked.map(([method, tag]) => `${method}:${tag}`));
+    expect(shape(sent)).toEqual([asked.map(([method]) => method)]);
+  });
+
+  it('reads asked one after another are each sent alone, exactly as on the regular transport', async () => {
+    const sent = provider(echo);
+    const rpc = review();
+    await rpc('eth_getBalance', ['a']); await rpc('eth_call', ['b']); await rpc('eth_getTransactionReceipt', ['c']);
+    expect(shape(sent)).toEqual(['eth_getBalance', 'eth_call', 'eth_getTransactionReceipt']);
+  });
+
+  it('receipts, transactions, logs and block numbers never join an envelope, even when asked beside reads that do', async () => {
+    const sent = provider(echo);
+    const rpc = review();
+    await Promise.all([rpc('eth_call', ['a']), rpc('eth_getTransactionReceipt', ['h']), rpc('eth_getBalance', ['b']), rpc('eth_getLogs', ['f']),
+      rpc('eth_getTransactionByHash', ['h']), rpc('eth_blockNumber', [])]);
+    expect(shape(sent).filter(Array.isArray)).toEqual([['eth_call', 'eth_getBalance']]);
+    expect(shape(sent).filter(entry => !Array.isArray(entry)).sort()).toEqual(['eth_blockNumber', 'eth_getLogs', 'eth_getTransactionByHash', 'eth_getTransactionReceipt']);
+  });
+
+  it('keeps the caller method allowlist: a method outside it is refused and never sent, and a send method cannot be allowlisted', async () => {
+    const sent = provider(echo);
+    const narrow = createCatalogReviewReadRpc('https://review.fixture.invalid', 1, FAST, ['eth_chainId', 'eth_call']);
+    await expect(narrow('eth_getBalance', ['a'])).rejects.toThrow('PUBLIC_RPC_METHOD_DENIED');
+    await expect(narrow('eth_sendRawTransaction', ['0x'])).rejects.toThrow('PUBLIC_RPC_METHOD_DENIED');
+    expect(sent).toEqual([]);
+    expect(() => createCatalogReviewReadRpc('https://review.fixture.invalid', 1, FAST, ['eth_call', 'eth_sendRawTransaction'])).toThrow('PUBLIC_RPC_METHOD_DENIED');
+  });
+
+  it('a revert inside an envelope is an answer about that call only: it is not retried and the reads beside it stand', async () => {
+    const sent = provider(item => item.params[0] === 'simulate' ? { error: { code: 3, message: 'execution reverted' } } : echo(item));
+    const rpc = review();
+    const [simulation, estimate, balance] = await Promise.allSettled([rpc('eth_call', ['simulate']), rpc('eth_estimateGas', ['other']), rpc('eth_getBalance', ['owner'])]);
+    expect(simulation).toMatchObject({ status: 'rejected', reason: expect.objectContaining({ message: 'PUBLIC_RPC_RESPONSE_INVALID', rpcReverted: true }) });
+    expect(estimate).toEqual({ status: 'fulfilled', value: 'eth_estimateGas:other' });
+    expect(balance).toEqual({ status: 'fulfilled', value: 'eth_getBalance:owner' });
+    expect(sent).toHaveLength(1);
+  });
+
+  it('an envelope the provider does not answer completely is never used: every read is asked again alone', async () => {
+    const sent = provider(echo, (_items, replies) => replies.slice(1));
+    const rpc = review();
+    const answers = await Promise.all([rpc('eth_getBalance', ['a']), rpc('eth_getTransactionCount', ['b']), rpc('eth_gasPrice', [])]);
+    expect(answers).toEqual(['eth_getBalance:a', 'eth_getTransactionCount:b', 'eth_gasPrice:']);
+    expect(shape(sent)).toEqual([['eth_getBalance', 'eth_getTransactionCount', 'eth_gasPrice'], 'eth_getBalance', 'eth_getTransactionCount', 'eth_gasPrice']);
+  });
+
+  it('binds eth_chainId inside an envelope: a provider on another chain is refused', async () => {
+    provider(item => item.method === 'eth_chainId' ? { result: '0x2105' } : echo(item));
+    const rpc = review(42161);
+    const [chain, block] = await Promise.allSettled([rpc('eth_chainId', []), rpc('eth_getBlockByNumber', ['latest', false])]);
+    expect(chain).toMatchObject({ status: 'rejected', reason: expect.objectContaining({ message: 'WRONG_PROVIDER_CHAIN' }) });
+    expect(block.status).toBe('fulfilled');
+  });
+
+  it('keeps the regular transport retries: an envelope answered HTTP 429 is asked again after the backoff (the Live Quote client gives up after two retries)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      let refusals = 4;
+      const sent = provider(echo, (_items, replies) => refusals-- > 0 ? 429 : replies);
+      const rpc = review();
+      let outcome: unknown = null;
+      void Promise.all([rpc('eth_getBalance', ['a']), rpc('eth_gasPrice', [])]).then(value => { outcome = value; }, (error: unknown) => { outcome = error; });
+      while (outcome === null) { if (vi.getTimerCount() > 0) await vi.advanceTimersToNextTimerAsync(); else await new Promise<void>(resolve => { setImmediate(resolve); }); }
+      expect(outcome).toEqual(['eth_getBalance:a', 'eth_gasPrice:']);
+      // Four refused envelopes, then the answered one: the same reads, never split or multiplied by the retries.
+      expect(shape(sent)).toEqual(Array.from({ length: 5 }, () => ['eth_getBalance', 'eth_gasPrice']));
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('public Base keeps its 5-item envelopes', async () => {
+    const sent = provider(echo);
+    await Promise.all(calls(review(8453), 9, 'eth_getBalance'));
+    expect(sent.map(envelope => Array.isArray(envelope) ? envelope.length : 1)).toEqual([5, 4]);
+  });
+
+  it('reads an operation drops when its verdict is known are never sent', async () => {
+    const sent = provider(echo);
+    // One read per pacing slot would be queued behind the first; ending the scope abandons the ones not yet sent.
+    const rpc = createCatalogReviewReadRpc('https://review.fixture.invalid', 1, { minIntervalMs: 50 }, METHODS);
+    const late: Promise<unknown>[] = [];
+    await withReadScope(async bind => {
+      const scoped = bind(rpc);
+      await scoped('eth_getBalance', ['first']);
+      late.push(scoped('eth_getTransactionReceipt', ['never-1']), scoped('eth_getLogs', ['never-2']));
+      for (const read of late) read.catch(() => undefined);
+    });
+    for (const read of late) await expect(read).rejects.toThrow('RPC_READ_ABANDONED');
+    expect(shape(sent)).toEqual(['eth_getBalance']);
   });
 });

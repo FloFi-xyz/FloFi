@@ -35,6 +35,7 @@ import type { Rpc } from '../public-testnet-service.ts';
 import { solanaTransactionClaim } from '../solana-transaction-claim.ts';
 import { observeEvmAllowance, retainAllowanceObservation } from '../allowance-observation.ts';
 import * as evm from './evm-chain.ts';
+import { inOrder, started, withReadScope, type Started } from '../ordered-reads.ts';
 import { discoverEvmNonce, legacyUnprovenApproval, sameEvmIntent } from '../evm-submission-discovery.ts';
 import * as sol from './solana-chain.ts';
 import { relayBitcoinOutputRefusal, type ProviderStatusHint, type UniversalProviderAdapter, type UniversalQuoteRequest } from './relay-provider.ts';
@@ -249,11 +250,14 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     return { ...fields, source: universalNetworkOfChain(fields.sourceChain)!, destination: universalNetworkOfChain(fields.destinationChain)! };
   }
   /** Token facts read on chain; the node's decimals must be the chain's. */
-  async function tokenFacts(network: UniversalNetwork, asset: UniversalBridgeFields['inputAsset']): Promise<TokenFacts> {
+  /** `bind`: the read scope of the operation asking (a Review drops its queued EVM reads once its verdict is known); the identity otherwise. */
+  type Bind = (rpc: Rpc) => Rpc;
+  const unscoped: Bind = rpc => rpc;
+  async function tokenFacts(network: UniversalNetwork, asset: UniversalBridgeFields['inputAsset'], bind: Bind = unscoped): Promise<TokenFacts> {
     if (asset.kind === 'NATIVE') return { chainId: network.chain, kind: 'NATIVE', address: null, decimals: network.native.decimals, symbol: network.native.symbol, program: null,
       verifiedOnChain: true };
     if (network.ecosystem === 'EVM') {
-      const decimals = await evm.evmTokenDecimals(evmOf(network.chain).rpc, asset.address);
+      const decimals = await evm.evmTokenDecimals(bind(evmOf(network.chain).rpc), asset.address);
       if (decimals !== asset.decimals) fail('UNIVERSAL_TOKEN_DECIMALS_MISMATCH');
       return { chainId: network.chain, kind: 'TOKEN', address: asset.address, decimals, symbol: 'TOKEN', program: null, verifiedOnChain: true };
     }
@@ -274,15 +278,14 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     if (isUniversalQuoteSubject(fields.recipient)) fail('UNIVERSAL_RECIPIENT_INVALID');
     return { recipient: canonicalUniversalAddress(destination, fields.recipient, 'UNIVERSAL_RECIPIENT_INVALID'), kind: 'EXPLICIT' as const };
   }
-  async function destinationObservation(destination: UniversalNetwork, recipient: string, output: TokenFacts) {
+  async function destinationObservation(destination: UniversalNetwork, recipient: string, output: TokenFacts, bind: Bind = unscoped) {
     // BTC-NATIVE-001: the Bitcoin tip both indexers agree on. FloFi does not read or track the recipient's Bitcoin holdings (no portfolio).
     if (destination.ecosystem === 'BITCOIN') return { position: { kind: 'BLOCK' as const, height: await bitcoinTip(bitcoinOf()) }, recipientBalance: 'NOT_OBSERVED',
       hasCode: false, tokenAccount: null };
     if (destination.ecosystem === 'EVM') {
-      const { d, rpc } = evmOf(destination.chain), head = await evm.evmHead(rpc, d), at = evm.tag(head.number);
-      const code = evm.hex(await rpc('eth_getCode', [recipient, at]));
-      return { position: { kind: 'BLOCK' as const, height: head.number }, recipientBalance: (await evm.evmBalance(rpc, recipient, output.address, at)).toString(), hasCode: code.length > 2,
-        tokenAccount: null };
+      const { d, rpc: chainRpc } = evmOf(destination.chain), rpc = bind(chainRpc), head = await evm.evmHead(rpc, d), at = evm.tag(head.number);
+      const [code, balance] = await inOrder<[string, bigint]>([rpc('eth_getCode', [recipient, at]).then(evm.hex), evm.evmBalance(rpc, recipient, output.address, at)]);
+      return { position: { kind: 'BLOCK' as const, height: head.number }, recipientBalance: balance.toString(), hasCode: code.length > 2, tokenAccount: null };
     }
     await sol.assertSolanaRecipient(input.solanaRpc, recipient);
     const ata = output.kind === 'TOKEN' ? associatedTokenAddress(recipient, output.address!, programIdOf(output)!, SOLANA_ASSOCIATED_TOKEN_PROGRAM_ID) : null;
@@ -323,19 +326,36 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
 
   // --- Review -----------------------------------------------------------------------------------------------------------
   /** `unwrapped`: a refresh of a run whose own unwrap is confirmed — the owner already holds the input as native ETH; only the deposit remains. */
-  async function buildReview(workflow: SemanticWorkflow, ownerInput: string, destinationWallet?: string, unwrapped = false): Promise<UniversalReview> {
+  function buildReview(workflow: SemanticWorkflow, ownerInput: string, destinationWallet?: string, unwrapped = false): Promise<UniversalReview> {
+    // The Review's EVM reads share one cancellation: once its verdict is known, a read still waiting for its turn is dropped, not asked.
+    return withReadScope(bind => readReview(bind, workflow, ownerInput, destinationWallet, unwrapped));
+  }
+  async function readReview(bind: Bind, workflow: SemanticWorkflow, ownerInput: string, destinationWallet: string | undefined, unwrapped: boolean): Promise<UniversalReview> {
     if (isUniversalQuoteSubject(ownerInput)) fail('UNIVERSAL_OWNER_INVALID');
     const f = intentOf(workflow), owner = canonicalUniversalAddress(f.source, ownerInput, 'UNIVERSAL_OWNER_INVALID');
     const { recipient, kind } = bindRecipient(f, f.destination, owner, destinationWallet);
-    const inputFacts = await tokenFacts(f.source, f.inputAsset), outputFacts = await tokenFacts(f.destination, f.outputAsset);
-    const destination = await destinationObservation(f.destination, recipient, outputFacts);
+    // BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the source chain, the destination chain and the provider do not wait for each
+    // other. Every read below is started as soon as what it needs is known and judged in the order this function always judged them, so a Review
+    // that fails still fails with the same code; one that succeeds reads the same facts at the same block. Nothing here saves, claims or signs.
+    // The observation time is taken before the first read: the Review's expiry is never later than it was when the reads were sequential.
     const observed = now();
+    const inputRead = started(tokenFacts(f.source, f.inputAsset, bind)), outputRead = started(tokenFacts(f.destination, f.outputAsset, bind));
+    const destinationRead = started(outputRead().then(output => destinationObservation(f.destination, recipient, output, bind)));
+    const routeRead = started(inOrder<[TokenFacts, TokenFacts]>([inputRead(), outputRead()])
+      .then(([input, output]) => selectRoute(f, quoteRequest(f, input, output, owner, recipient))));
     if (f.source.ecosystem === 'EVM') {
-      const { d, rpc } = evmOf(f.source.chain), head = await evm.evmHead(rpc, d), at = evm.tag(head.number);
+      const { d, rpc: chainRpc } = evmOf(f.source.chain), rpc = bind(chainRpc), headRead = started(evm.evmHead(rpc, d));
+      const depositoryRead = started(headRead().then(h => evm.assertEvmDepository(rpc, d, evm.tag(h.number))));
+      // The owner's balances and nonce depend on the head alone, not on the route: they share the source chain's queue with the Depository
+      // check while the provider answers. The allowance waits for the route (an unwrapping route needs none).
+      const stateRead = started(inOrder<[TokenFacts, evm.EvmBlock]>([inputRead(), headRead()]).then(([input, h]) => { const block = evm.tag(h.number);
+        return Promise.all([evm.evmBalance(rpc, owner, input.address, block), evm.evmBalance(rpc, owner, null, block), rpc('eth_getTransactionCount', [owner, block]).then(evm.quantity)]); }));
+      const inputFacts = await inputRead(), outputFacts = await outputRead(), destination = await destinationRead();
+      const head = await headRead(), at = evm.tag(head.number);
       const age = observed.getTime() - head.timestamp * 1000;
       if (age > 120_000 || age < -30_000) fail('UNIVERSAL_STALE_SOURCE_HEAD');
-      const depositoryCodeSha256 = await evm.assertEvmDepository(rpc, d, at);
-      const { route, considered } = await selectRoute(f, quoteRequest(f, inputFacts, outputFacts, owner, recipient));
+      const depositoryCodeSha256 = await depositoryRead();
+      const { route, considered } = await routeRead();
       if (route.source.ecosystem !== 'EVM') return fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID');
       if (route.source.deposit.to !== d.relayDepository) fail('UNIVERSAL_UNEXPECTED_CONTRACT');
       const token = inputFacts.address, amount = BigInt(f.amount);
@@ -345,23 +365,26 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       // Review P2: the owner already holds this input as ETH after their own unwrap. A fresh route that no longer takes native ETH for it cannot be
       // paid from what the owner now holds: refused with a code that says so (the ETH stays in the owner's wallet), never a misleading balance error.
       if (unwrapped && !pin) fail('UNIVERSAL_UNWRAP_DONE_ROUTE_CHANGED');
-      if (pin) await evm.evmCodeSha256(rpc, pin.address, at);
-      const [balance, native, allowance, nonce] = await Promise.all([evm.evmBalance(rpc, owner, token, at), evm.evmBalance(rpc, owner, null, at),
-        token && !pin ? evm.evmAllowance(rpc, token, owner, d.relayDepository, at) : Promise.resolve(null), rpc('eth_getTransactionCount', [owner, at]).then(evm.quantity)]);
+      const pinRead = started(pin ? evm.evmCodeSha256(rpc, pin.address, at) : Promise.resolve(null));
+      const allowanceRead = started(token && !pin ? evm.evmAllowance(rpc, token, owner, d.relayDepository, at) : Promise.resolve(null));
+      await pinRead();
+      const [[balance, native, nonce], allowance] = await inOrder<[[bigint, bigint, bigint], bigint | null]>([stateRead(), allowanceRead()]);
       const done = Boolean(pin && unwrapped);
       if ((done ? native : balance) < amount) fail(done ? 'UNIVERSAL_INSUFFICIENT_NATIVE' : token ? 'UNIVERSAL_INSUFFICIENT_TOKEN' : 'UNIVERSAL_INSUFFICIENT_NATIVE');
       const approvalRequired = token !== null && !pin && allowance! < amount;
       const plan: evm.EvmCall[] = [...approvalRequired ? [{ purpose: 'APPROVAL' as const, to: token!, data: encodeErc20ApproveExact(d.relayDepository, amount), value: '0' }] : [],
         ...pin && !done ? [unwrapCall(pin, f.amount)] : [],
         { purpose: 'BRIDGE_DEPOSIT', to: route.source.deposit.to, data: route.source.deposit.data, value: route.source.deposit.value }];
+      // The fee price and each call's L1 data-fee bound do not depend on the simulation: they are asked beside it and judged after it.
+      const feeRead = started(evm.evmFeePrice(rpc, d, head.baseFee)), l1Reads = plan.map(c => started(evm.evmL1FeeUpperBound(rpc, d, (c.data.length - 2) / 2, at)));
       const simulated = await evm.evmSimulate(rpc, owner, plan, head.number);
       if (pin && !done) assertUnwrapEffects(pin, simulated[0]!.logs, owner, f.amount);
       const { ownerDebit } = evm.assertDepositEffects(route, d, simulated.at(-1)!.logs, owner);
-      const { priority, maximum } = await evm.evmFeePrice(rpc, d, head.baseFee);
+      const { priority, maximum } = await feeRead();
       const calls = await Promise.all(plan.map(async (c, i) => {
         const gasUsed = simulated[i]!.gasUsed, gasLimit = await evm.evmGasLimit(rpc, d, owner, c, gasUsed, at);
         // BUILD-FLOFI-MAINNET-EXEC-002: the reviewed L1 bound carries the same 2× headroom as the execution part's max fee per gas.
-        const l1 = await evm.evmL1FeeUpperBound(rpc, d, (c.data.length - 2) / 2, at);
+        const l1 = await l1Reads[i]!();
         return { ...c, gasUsed: gasUsed.toString(), gasLimit: gasLimit.toString(), l1FeeUpperBoundWei: l1 === null ? null : l1FeeReviewBound(l1).toString() };
       }));
       const gasLimitTotal = calls.reduce((s, c) => s + BigInt(c.gasLimit), 0n), execution = gasLimitTotal * maximum;
@@ -385,9 +408,10 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
         networkFee, signatures: plan.length });
     }
     const S = D.solana;
+    const inputFacts = await inputRead(), outputFacts = await outputRead(), destination = await destinationRead();
     await verifySolanaCluster(input.solanaRpc, S.genesisHash).catch((cause: unknown) => fail(cause instanceof Error && cause.message === 'SOLANA_WRONG_CLUSTER' ? 'UNIVERSAL_WRONG_CHAIN' : 'UNIVERSAL_RPC_UNAVAILABLE'));
     const program = await sol.assertSolanaRelayProgram(input.solanaRpc, S);
-    const { route, considered } = await selectRoute(f, quoteRequest(f, inputFacts, outputFacts, owner, recipient));
+    const { route, considered } = await routeRead();
     if (route.source.ecosystem !== 'SOLANA' || route.source.instruction.programId !== S.relayProgram) fail('UNIVERSAL_UNEXPECTED_CONTRACT');
     const deposit = await sol.simulateSolanaDeposit(input.solanaRpc, S, route, programIdOf(inputFacts)).catch((cause: unknown) => {
       // ADR-0010 §4: the owner's SOL cannot pay the deposit's fee (too little SOL, or no account at all: a wallet that never held SOL); where Kora
@@ -467,22 +491,31 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
   };
 
   // --- EVM attempts -----------------------------------------------------------------------------------------------------
-  async function assertRequestFees(review: UniversalReview, tx: EvmTx, rpc: Rpc, d: UniversalEvmDeployment, at: string, invalid: (code: string) => Promise<never>) {
+  function assertRequestFees(review: UniversalReview, tx: EvmTx, rpc: Rpc, d: UniversalEvmDeployment, at: string, invalid: (code: string) => Promise<never>): Promise<void> {
+    return withReadScope(bind => readRequestFees(review, tx, bind(rpc), d, at, invalid));
+  }
+  async function readRequestFees(review: UniversalReview, tx: EvmTx, rpc: Rpc, d: UniversalEvmDeployment, at: string, invalid: (code: string) => Promise<never>): Promise<void> {
     const src = review.source as EvmReviewSource;
-    if (evm.quantity(await rpc('eth_chainId', [])) !== BigInt(d.chainId)) fail('UNIVERSAL_WRONG_CHAIN');
-    const block = await rpc('eth_getBlockByNumber', [at, false]);
+    // BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the six reads of this check are independent of each other. They are asked
+    // together and judged one by one in the order they were always judged, so the refusal (and the invalidation it saves) is the same one.
+    const chainRead = started(rpc('eth_chainId', [])), blockRead = started(rpc('eth_getBlockByNumber', [at, false]));
+    const gasPriceRead = d.nitro ? started(rpc('eth_gasPrice', [])) : null;
+    const estimateRead = started(rpc('eth_estimateGas', [{ from: tx.from, to: tx.to, value: tx.value, data: tx.data }, at]));
+    const l1Read = started(evm.evmL1FeeUpperBound(rpc, d, (tx.data.length - 2) / 2, at)), balanceRead = started(rpc('eth_getBalance', [tx.from, at]));
+    if (evm.quantity(await chainRead()) !== BigInt(d.chainId)) fail('UNIVERSAL_WRONG_CHAIN');
+    const block = await blockRead();
     if (!isObject(block)) fail('UNIVERSAL_RPC_INVALID');
-    const price = d.nitro ? evm.quantity(await rpc('eth_gasPrice', [])) : evm.quantity((block as Record<string, unknown>).baseFeePerGas) + BigInt(tx.maxPriorityFeePerGas);
+    const price = gasPriceRead ? evm.quantity(await gasPriceRead()) : evm.quantity((block as Record<string, unknown>).baseFeePerGas) + BigInt(tx.maxPriorityFeePerGas);
     if (price <= 0n || price > BigInt(tx.maxFeePerGas) || BigInt(tx.maxFeePerGas) > BigInt(src.fees.maxFeePerGas)) return invalid('UNIVERSAL_FEES_CHANGED_REVIEW_REQUIRED');
-    const estimate = evm.quantity(await rpc('eth_estimateGas', [{ from: tx.from, to: tx.to, value: tx.value, data: tx.data }, at]));
+    const estimate = evm.quantity(await estimateRead());
     if (estimate <= 0n || estimate > BigInt(tx.gas)) return invalid('UNIVERSAL_GAS_CHANGED_REVIEW_REQUIRED');
-    const l1 = await evm.evmL1FeeUpperBound(rpc, d, (tx.data.length - 2) / 2, at), reviewed = src.calls.find(c => c.to === tx.to && c.data === tx.data);
+    const l1 = await l1Read(), reviewed = src.calls.find(c => c.to === tx.to && c.data === tx.data);
     // BUILD-FLOFI-MAINNET-EXEC-002: one authorized network-fee maximum per call (gas × max fee + reviewed L1 bound); the request stands while its
     // fee at the current price and L1 estimate is within it.
     if (!reviewed || l1 === null || reviewed.l1FeeUpperBoundWei === null ||
         !networkFeeWithinAuthorization({ gasLimit: BigInt(tx.gas), maxFeePerGas: BigInt(tx.maxFeePerGas), l1FeeBound: BigInt(reviewed.l1FeeUpperBoundWei) }, { gasPrice: price, l1Fee: l1 }))
       return invalid('UNIVERSAL_L1_FEES_CHANGED_REVIEW_REQUIRED');
-    const balance = evm.quantity(await rpc('eth_getBalance', [tx.from, at]));
+    const balance = evm.quantity(await balanceRead());
     if (balance < BigInt(tx.gas) * BigInt(tx.maxFeePerGas) + l1 + BigInt(tx.value)) fail('UNIVERSAL_INSUFFICIENT_GAS');
   }
   /** Bounded, validated evidence of a pre-send nonce refusal. A browser value that is not the attempt's own nonce or a canonical count is dropped. */
@@ -505,6 +538,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     let record = record0;
     const review = record.review, route = review.route, src = review.source as EvmReviewSource, { d, rpc } = evmOf(route.sourceChain);
     const invalidate = async (code: string, changes: readonly RouteChange[] = []): Promise<never> => { await save(deauthorized(record, code, changes, true)); return fail(code); };
+    // The provider is asked for its fresh quote while the source chain is read; it is judged where it always was (after the chain state).
+    const requote = askRequote(record);
     const head = await evm.evmHead(rpc, d), at = evm.tag(head.number);
     try { await evm.assertEvmDepository(rpc, d, at, src.depositoryCodeSha256); } catch { return invalidate('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED'); }
     const token = route.inputToken.address, amount = BigInt(route.inputAmount);
@@ -517,7 +552,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       rpc('eth_getTransactionCount', [owner, at]).then(evm.quantity)]);
     if (pendingNonce < latestNonce) fail('UNIVERSAL_RPC_INVALID');
     // The same provider re-quotes the same intent; any material change is ROUTE_CHANGED, never a substitution.
-    await revalidateRoute(record, invalidate);
+    await revalidateRoute(record, invalidate, requote);
     const step = pin ? unwrapped ? 'DEPOSIT' as const : 'UNWRAP' as const : token !== null && allowance! < amount ? 'APPROVAL' as const : 'DEPOSIT' as const;
     const purpose = step === 'APPROVAL' ? 'APPROVAL' : step === 'UNWRAP' ? 'UNWRAP' : 'BRIDGE_DEPOSIT';
     const index = src.calls.findIndex(c => c.purpose === purpose);
@@ -548,16 +583,30 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       'UNIVERSAL_ORDER_IN_FLIGHT_SIMULATE_AGAIN', record, attempt.attemptId, nonceClaim) : await nonceClaim();
     return { record, attempt, ecosystem: 'EVM', transaction: tx };
   }
-  async function revalidateRoute(record: UniversalRecord, invalidate: (code: string, changes?: readonly RouteChange[]) => Promise<never>): Promise<void> {
+  /** The same provider's fresh quote of the saved intent: a read, asked once per revalidation. */
+  const requoteOf = (record: UniversalRecord, f: ReturnType<typeof intentOf>): Promise<UniversalRoute> => {
+    const review = record.review, route = review.route;
+    return relay.quote({ source: f.source, destination: f.destination, inputToken: { ...route.inputToken }, outputToken: { ...route.outputToken }, amount: route.inputAmount,
+      owner: route.depositor, recipient: route.recipient, slippageBps: route.slippageBps, nowMs: now().getTime(), reviewTtlSeconds: D.reviewTtlSeconds,
+      inputTokenProgram: programIdOf(review.tokens.input) });
+  };
+  /**
+   * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: asks that quote ahead of `revalidateRoute`, which still judges it at its own place.
+   * Nothing is asked when the revalidation would stop before quoting (an intent that no longer validates, a refused saved output): it then
+   * stops there itself, exactly as before.
+   */
+  function askRequote(record: UniversalRecord): Started<UniversalRoute> | undefined {
+    try { const f = intentOf(record.workflow); return relayBitcoinOutputRefusal(record.review.route) ? undefined : started(requoteOf(record, f)); } catch { return undefined; }
+  }
+  async function revalidateRoute(record: UniversalRecord, invalidate: (code: string, changes?: readonly RouteChange[]) => Promise<never>,
+    asked?: Started<UniversalRoute>): Promise<void> {
     const review = record.review, route = review.route, f = intentOf(record.workflow);
     // The wallet receives the saved order even when a fresh candidate improves. Apply current output policy to those saved terms too.
     const outputRefusal = relayBitcoinOutputRefusal(route);
     if (outputRefusal) return invalidate(outputRefusal);
     let fresh: UniversalRoute;
     try {
-      fresh = await relay.quote({ source: f.source, destination: f.destination, inputToken: { ...route.inputToken }, outputToken: { ...route.outputToken }, amount: route.inputAmount,
-        owner: route.depositor, recipient: route.recipient, slippageBps: route.slippageBps, nowMs: now().getTime(), reviewTtlSeconds: D.reviewTtlSeconds,
-        inputTokenProgram: programIdOf(review.tokens.input) });
+      fresh = asked ? await asked() : await requoteOf(record, f);
     } catch (cause) {
       const code = cause instanceof Error ? cause.message : '';
       if (AVAILABILITY.test(code) || !CODE.test(code)) fail('UNIVERSAL_ROUTE_REVALIDATION_UNAVAILABLE');
