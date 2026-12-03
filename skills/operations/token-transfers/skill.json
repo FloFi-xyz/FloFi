@@ -2,7 +2,7 @@
   "format": "flofi.engineering-skill.v1",
   "id": "operations/token-transfers",
   "title": "Token standards and transfer review",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "networks": [],
   "protocols": [],
   "operations": [
@@ -28,7 +28,10 @@
       "apps/reference-dapp/src/user-funded/universal-batch.test.ts",
       "packages/action-registry/src/solana-transfer.ts",
       "packages/workflow-contracts/src/solana-transfer.ts",
-      "packages/reference-executor/src/solana-transfer.ts"
+      "packages/reference-executor/src/solana-transfer.ts",
+      "packages/*batch-payment*",
+      "apps/reference-dapp/src/*batch-payment*",
+      "apps/reference-dapp/src/user-funded/groups-solana-batch.test.ts"
     ],
     "keywords": [
       "token transfer",
@@ -43,7 +46,9 @@
       "swap-to-transfer",
       "bridge-to-transfer",
       "wallet-relayed transfer",
-      "transfer reconciliation"
+      "transfer reconciliation",
+      "batch payment",
+      "asset.transfer.batch"
     ]
   },
   "capabilities": [
@@ -65,6 +70,16 @@
     {
       "actionType": "asset.transfer",
       "adapterId": "solana.spl-transfer",
+      "chainId": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
+    },
+    {
+      "actionType": "asset.transfer.batch",
+      "adapterId": "evm.batch-payment",
+      "chainId": "eip155:8453"
+    },
+    {
+      "actionType": "asset.transfer.batch",
+      "adapterId": "solana.batch-payment",
       "chainId": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
     }
   ],
@@ -107,7 +122,7 @@
     }
   ],
   "guidance": "SKILL.md",
-  "guidanceDigest": "sha256:86b6cf05bdce6624acd7283f7b1bb67b3ea5a2c468d31d9723c7211e91cd1ad2",
+  "guidanceDigest": "sha256:4f8afe5ee0746f933d1c8dec0a9892a97591c492eb93c7b14fe6565788affd60",
   "reviewIntervalDays": 90,
   "authority": "ENGINEERING_REFERENCE_ONLY",
   "performance": []

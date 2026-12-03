@@ -24,15 +24,16 @@ Preserve wallet authorization, mainnet-first public UX, optional Canvas, tenant 
 
 ## Specialty
 
-Trace origin and destination CAIP/asset, recipient and wallet identities, and quote expiry. Universal Router executes verified Relay paths; comparison quotes and separately certified router paths have distinct authority. Reconcile delivery before downstream spending and observe ambiguous submission without replay.
+Trace origin and destination CAIP/asset, recipient and wallet identities, and quote expiry. Universal Router executes verified Relay paths; comparison quotes and separately certified router paths have distinct authority. Bitcoin is a destination only: native BTC to an explicit address, quoted by Relay, delivered when the raw transaction, order OP_RETURN, header work, Merkle branch and every configured indexer agree, final after six confirmations. Reconcile delivery before downstream spending and observe ambiguous submission without replay.
 
 ## Domain ownership and regression responsibilities
 
 - Domain ID `flofi-bridge` is shared with `.codex/agents/flofi-bridge.toml` and with `primary`/`dependencies` in
   `docs/engineering/coverage.json`, the only ownership matrix. Do not keep or infer another one.
-- Main gives you the output of `python3 scripts/agent_guard.py domain flofi-bridge --base <ref>`: owned and
-  dependent modules, cross-domain dependencies, mapped and required suites, coverage gaps and the changed
-  paths in your scope. Without it, Read `docs/engineering/coverage.json` and select the modules yourself.
+- Main gives you the output of `python3 scripts/agent_guard.py domain flofi-bridge --base <ref>`: why you
+  were selected, your tier, the changed paths in your scope and the touched modules (owned ones with their
+  suites and gaps, dependency ones by ID). Ask main for `--full` when you need the whole contract. Without
+  a report, Read `docs/engineering/coverage.json` and select the modules yourself.
 - Primary review: changed modules whose `primary` is `flofi-bridge`. Dependency review: changed modules that
   list `flofi-bridge` in `dependencies`, and shared financial core when main assigns it.
 - Regression duties: every mapped suite of an affected module still exists, still exercises the changed

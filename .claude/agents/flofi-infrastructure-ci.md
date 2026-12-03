@@ -24,15 +24,16 @@ Preserve wallet authorization, mainnet-first public UX, optional Canvas, tenant 
 
 ## Specialty
 
-Preserve CircleCI's exact-revision ledger and existing dependency, schema, PostgreSQL, fork and browser gates. Exercise Railway's native Node TypeScript import closure and replica drain; check Vercel backend routing and Neon compatibility separately. Consolidate failed jobs before pushing and use same-SHA reruns only for proven transients.
+Preserve CircleCI's exact-revision ledger: governance, one certification-build artifact, supply-chain, checks, unit and browser shard jobs fan in to certification, and a push supersedes the branch's running certification. Keep the dependency, schema, PostgreSQL, fork and browser gates. Exercise Railway's native Node TypeScript import closure and replica drain; check Vercel backend routing and Neon compatibility separately. Consolidate failed jobs before pushing and use same-SHA reruns only for proven transients.
 
 ## Domain ownership and regression responsibilities
 
 - Domain ID `flofi-infrastructure-ci` is shared with `.codex/agents/flofi-infrastructure-ci.toml` and with `primary`/`dependencies` in
   `docs/engineering/coverage.json`, the only ownership matrix. Do not keep or infer another one.
-- Main gives you the output of `python3 scripts/agent_guard.py domain flofi-infrastructure-ci --base <ref>`: owned and
-  dependent modules, cross-domain dependencies, mapped and required suites, coverage gaps and the changed
-  paths in your scope. Without it, Read `docs/engineering/coverage.json` and select the modules yourself.
+- Main gives you the output of `python3 scripts/agent_guard.py domain flofi-infrastructure-ci --base <ref>`: why you
+  were selected, your tier, the changed paths in your scope and the touched modules (owned ones with their
+  suites and gaps, dependency ones by ID). Ask main for `--full` when you need the whole contract. Without
+  a report, Read `docs/engineering/coverage.json` and select the modules yourself.
 - Primary review: changed modules whose `primary` is `flofi-infrastructure-ci`. Dependency review: changed modules that
   list `flofi-infrastructure-ci` in `dependencies`, and shared financial core when main assigns it.
 - Regression duties: every mapped suite of an affected module still exists, still exercises the changed

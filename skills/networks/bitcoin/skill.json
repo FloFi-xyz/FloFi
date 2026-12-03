@@ -1,0 +1,87 @@
+{
+  "format": "flofi.engineering-skill.v1",
+  "id": "networks/bitcoin",
+  "title": "Bitcoin Mainnet destination, addresses, dust and delivery proof",
+  "version": "1.0.0",
+  "networks": [
+    "bitcoin"
+  ],
+  "protocols": [],
+  "operations": [
+    "bridge"
+  ],
+  "domains": [
+    "flofi-bridge",
+    "flofi-protocol-integrations",
+    "flofi-security",
+    "flofi-wallet-execution",
+    "flofi-workflow"
+  ],
+  "dependsOn": [],
+  "appliesTo": {
+    "paths": [
+      "apps/reference-dapp/src/server/universal-router/bitcoin*",
+      "apps/reference-dapp/src/server/bitcoin-wallet/*",
+      "apps/reference-dapp/src/domain/buy-bitcoin*",
+      "packages/reference-compiler/src/bitcoin-settlement.ts",
+      "packages/workflow-contracts/src/bitcoin-address.ts",
+      "scripts/bitcoin-route-matrix.mjs"
+    ],
+    "keywords": [
+      "bitcoin",
+      "btc",
+      "bip122",
+      "bech32",
+      "bech32m",
+      "taproot",
+      "psbt",
+      "esplora",
+      "op_return",
+      "buy bitcoin"
+    ]
+  },
+  "capabilities": [],
+  "sources": [
+    {
+      "url": "https://raw.githubusercontent.com/bitcoin/bips/13283d7a644ba8e98efe41b937e921aa25328352/bip-0173.mediawiki",
+      "publisher": "Bitcoin Improvement Proposals",
+      "kind": "OFFICIAL_DOCS",
+      "license": "BSD-2-Clause",
+      "status": "VERIFIED",
+      "reviewedRevision": "13283d7a644ba8e98efe41b937e921aa25328352",
+      "reviewedDigest": "sha256:b19eab06b264bbd15ad7f7d640fa34de8f4a8809fba8a6ecc3e165545b27a543",
+      "reviewedAt": "2026-12-03",
+      "crossCheckedAgainst": [],
+      "notes": "BIP-173: Bech32 encoding and native witness version 0 addresses. Its preamble records License: BSD-2-Clause."
+    },
+    {
+      "url": "https://raw.githubusercontent.com/bitcoin/bips/13283d7a644ba8e98efe41b937e921aa25328352/bip-0350.mediawiki",
+      "publisher": "Bitcoin Improvement Proposals",
+      "kind": "OFFICIAL_DOCS",
+      "license": "BSD-2-Clause",
+      "status": "VERIFIED",
+      "reviewedRevision": "13283d7a644ba8e98efe41b937e921aa25328352",
+      "reviewedDigest": "sha256:63634b06aa8bae88b31929674736e74964c4598684269ac2b0b140c43a7a0dec",
+      "reviewedAt": "2026-12-03",
+      "crossCheckedAgainst": [],
+      "notes": "BIP-350: Bech32m checksum for witness version 1 and later addresses. Its preamble records License: BSD-2-Clause."
+    },
+    {
+      "url": "https://raw.githubusercontent.com/bitcoin/bitcoin/0bc1e88dd332476e143eaee3c74911f4ce91f0a1/src/policy/policy.cpp",
+      "publisher": "Bitcoin Core",
+      "kind": "OFFICIAL_SDK",
+      "license": "MIT",
+      "status": "VERIFIED",
+      "reviewedRevision": "0bc1e88dd332476e143eaee3c74911f4ce91f0a1",
+      "reviewedDigest": "sha256:1b719c930ee4b0df32e641fe51ce43b6927c5c874977b58c81da2071775035b3",
+      "reviewedAt": "2026-12-03",
+      "crossCheckedAgainst": [],
+      "notes": "Bitcoin Core relay policy: GetDustThreshold and IsDust (546 and 294 satoshis at the default 3000 sat/kvB). MIT header; COPYING at the pinned revision."
+    }
+  ],
+  "guidance": "SKILL.md",
+  "guidanceDigest": "sha256:178020fa19f22b55aa589afb54ba8b91217b142c941a11b7b48fcdfb3108c1d4",
+  "reviewIntervalDays": 90,
+  "authority": "ENGINEERING_REFERENCE_ONLY",
+  "performance": []
+}

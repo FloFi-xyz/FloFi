@@ -6,7 +6,9 @@ untracked files. CircleCI publishes the report in the governance job after the
 existing gate. Review the highlights in the PR and record which knowledge
 changed, which claims still hold, and any open gaps. Use `agent_guard.py impact`
 and `agent_guard.py domain` to select reviewers and the relevant skills and
-suites. Keep at most three specialists active and give each the relevant diff.
+suites: `impact` names each domain's tier, and `domain <name> --base <ref>` is the
+focused report for that change (`--full` for the whole contract). Keep at most three
+specialists active and give each the relevant diff.
 
 | Report field | Disposition |
 | --- | --- |

@@ -248,6 +248,41 @@ class SkillRegistry(unittest.TestCase):
         ):
             self.assertIn(skill_id, {row["id"] for row in skills.select(ROOT, **{facet: [value]})["skills"]})
 
+    def test_bitcoin_is_a_reference_only_destination_skill_without_capabilities(self):
+        _, loaded = skills.load(ROOT)
+        bitcoin = loaded["networks/bitcoin"]
+        # Bitcoin is a destination only: the execution capability registry holds no bip122 row, so the skill names none.
+        self.assertEqual((["bitcoin"], []), (bitcoin["networks"], bitcoin["capabilities"]))
+        self.assertTrue({"flofi-bridge", "flofi-security", "flofi-wallet-execution"} <= set(bitcoin["domains"]))
+        for source in bitcoin["sources"]:
+            with self.subTest(source=source["url"]):
+                self.assertEqual(("VERIFIED", True), (source["status"], source["kind"] != "THIRD_PARTY"))
+                self.assertTrue(source["url"].startswith("https://raw.githubusercontent.com/bitcoin/"))
+                # The pinned revision is part of the URL, so the digest names one immutable upstream file.
+                self.assertIn(f"/{source['reviewedRevision']}/", source["url"])
+        for path in ("apps/reference-dapp/src/server/universal-router/bitcoin-chain.ts",
+                     "packages/reference-compiler/src/bitcoin-settlement.ts",
+                     "apps/reference-dapp/src/server/bitcoin-wallet/transfer-plan.ts"):
+            with self.subTest(path=path):
+                self.assertIn("networks/bitcoin", {row["id"] for row in skills.select(ROOT, paths=[path])["skills"]})
+        self.assertIn("networks/bitcoin", {row["id"] for row in skills.select(ROOT, networks=["bitcoin"])["skills"]})
+        self.assertIn("networks/bitcoin", {row["id"] for row in skills.select(ROOT, task="Buy Bitcoin delivery proof")["skills"]})
+        # A specialist outside the skill's domains is not handed it.
+        selection = guard.skill_selection(["packages/reference-compiler/src/bitcoin-settlement.ts"], "flofi-lending", root=ROOT)
+        self.assertNotIn("networks/bitcoin", {row["id"] for row in selection["skills"]})
+
+    def test_batch_payment_paths_and_words_select_the_transfer_skill(self):
+        _, loaded = skills.load(ROOT)
+        batch = {(c["adapterId"], c["chainId"]) for c in loaded["operations/token-transfers"]["capabilities"]
+                 if c["actionType"] == "asset.transfer.batch"}
+        self.assertEqual({("evm.batch-payment", "eip155:8453"),
+                          ("solana.batch-payment", "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp")}, batch)
+        for path in ("packages/workflow-contracts/src/batch-payment.ts", "packages/reference-compiler/src/solana-batch-payment.ts",
+                     "apps/reference-dapp/src/domain/batch-payment-authoring.ts"):
+            with self.subTest(path=path):
+                self.assertIn("operations/token-transfers", {row["id"] for row in skills.select(ROOT, paths=[path])["skills"]})
+        self.assertIn("operations/token-transfers", {row["id"] for row in skills.select(ROOT, task="Fix the Batch Payment review")["skills"]})
+
     def test_upstream_change_detection_is_offline_and_proposal_only(self):
         manifest = self.manifest("protocols/jupiter")
         pinned = next(s for s in manifest["sources"] if s["reviewedDigest"])

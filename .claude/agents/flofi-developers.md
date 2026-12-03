@@ -24,15 +24,16 @@ Preserve wallet authorization, mainnet-first public UX, optional Canvas, tenant 
 
 ## Specialty
 
-Check API v1/OpenAPI/SDK parity for project scopes, request identity, idempotency, stable causes, opt-in result sharing and signed webhook delivery. Sandbox-only keys can discover public profiles; their execution authority remains test-only. Preserve exact workflow and Review continuity to the app.
+Check API v1/OpenAPI/SDK parity for project scopes, request identity, idempotency, stable causes, opt-in result sharing and signed webhook delivery. Keys are sandbox or production: sandbox keys can discover public profiles and stay test-funds only; a production key is refused (LIVE_MODE_DISABLED) unless live mode and project ownership hold, and never approves a Batch Payment. Preserve exact workflow and Review continuity to the app.
 
 ## Domain ownership and regression responsibilities
 
 - Domain ID `flofi-developers` is shared with `.codex/agents/flofi-developers.toml` and with `primary`/`dependencies` in
   `docs/engineering/coverage.json`, the only ownership matrix. Do not keep or infer another one.
-- Main gives you the output of `python3 scripts/agent_guard.py domain flofi-developers --base <ref>`: owned and
-  dependent modules, cross-domain dependencies, mapped and required suites, coverage gaps and the changed
-  paths in your scope. Without it, Read `docs/engineering/coverage.json` and select the modules yourself.
+- Main gives you the output of `python3 scripts/agent_guard.py domain flofi-developers --base <ref>`: why you
+  were selected, your tier, the changed paths in your scope and the touched modules (owned ones with their
+  suites and gaps, dependency ones by ID). Ask main for `--full` when you need the whole contract. Without
+  a report, Read `docs/engineering/coverage.json` and select the modules yourself.
 - Primary review: changed modules whose `primary` is `flofi-developers`. Dependency review: changed modules that
   list `flofi-developers` in `dependencies`, and shared financial core when main assigns it.
 - Regression duties: every mapped suite of an affected module still exists, still exercises the changed

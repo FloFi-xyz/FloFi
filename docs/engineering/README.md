@@ -47,6 +47,14 @@ before authorizing edits; the main agent resolves integration conflicts.
 
 For each selected specialist, provide the merge base, its relevant changed
 paths and diff, and `python3 scripts/agent_guard.py domain <domain> --base origin/main`.
+That report is focused on the change (why the domain is selected, its tier, the
+touched modules with their suites and gaps, and totals for the rest); `--full`
+adds the complete contract. `impact` splits the selected domains into `must-review`
+and `dependency-only` tiers: batch the first tier first, and review or explicitly
+skip every listed specialist whatever its tier. A coverage.json edit selects only
+the module records that differ from the base revision's manifest; when that
+cannot be bounded every module is selected and the reasons say
+`manifest fallback:`. Details: [Claude Code guide](CLAUDE-CODE.md).
 Send only the selected guidance and suites needed for that review. Record the
 disposition of Agent Evolution recommendations in the PR, with links to any
 knowledge changes or the current evidence for retaining the existing guidance.
@@ -81,7 +89,7 @@ Project trust/managed settings can restrict availability; do not weaken them.
 
 [skills/](../../skills/README.md) holds versioned network, protocol, operation and engineering knowledge. `impact`
 and `domain` list skills for changed paths. Main gives each read-only specialist the relevant `SKILL.md` paths and
-domain contract. `skill_registry.py select --task "MCP authentication regression"` can select guidance before work
+its focused domain report. `skill_registry.py select --task "MCP authentication regression"` can select guidance before work
 creates a diff. `check` validates the shared reference registry offline, and `skill_registry.py check-upstream --fetch`
 observes changes in the linked public sources for normal review.
 The [weekly maintenance procedure](AGENT-EVOLUTION.md) combines those results with
@@ -152,10 +160,14 @@ explicit limitations and are not designated required unit regressions.
 
 Capabilities must be resolved from `executionCapabilityRegistry` and applicable
 runtime gates. Discovery/reference catalogs are not evidence of execution.
-Developer credentials are sandbox-only; WhatsApp is fixture-only; automation
-proposals do not imply production delegated signing. Payment provider support
-is conditional, Mercado Pago does not charge, and existing 10 bps obligations
-remain `NOT_SETTLED`. This build does not activate fee collection.
+Developer keys are sandbox (test funds only) or production; a production key is
+refused unless the deployment's live mode and project ownership hold. WhatsApp
+is fixture-only; automation proposals do not imply production delegated signing.
+Payment provider support is conditional and Mercado Pago does not charge. The
+platform fee is 80 bps, collected inside the execution the owner signs, and off
+unless collection is explicitly activated; universal bridge fee obligations are
+recorded `NOT_SETTLED`, and a Review made under the earlier policy keeps 10 bps.
+The specialists never activate fee collection.
 
 Offline fixtures, replay, injected wallets and disposable forks establish their
 stated test behavior only. They do not establish public-chain settlement, live

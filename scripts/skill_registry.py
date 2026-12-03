@@ -44,7 +44,7 @@ SKILL_FORMAT = "flofi.engineering-skill.v1"
 REGISTRY_FORMAT = "flofi.engineering-skill-registry.v1"
 AUTHORITY = "ENGINEERING_REFERENCE_ONLY"
 CATEGORIES = ("networks", "protocols", "operations", "engineering")
-NETWORKS = frozenset({"evm", "ethereum", "base", "arbitrum-one", "solana", "robinhood"})
+NETWORKS = frozenset({"evm", "ethereum", "base", "arbitrum-one", "solana", "robinhood", "bitcoin"})
 PROTOCOLS = frozenset({"uniswap", "aave", "jupiter", "orca", "across", "lifi", "relay", "mayan", "0x"})
 OPERATIONS = frozenset({"swap", "bridge", "liquidity", "lending", "execution", "transfer",
                         "account-abstraction", "gas-abstraction", "wallet-infrastructure"})

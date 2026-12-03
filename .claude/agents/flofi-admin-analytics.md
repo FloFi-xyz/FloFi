@@ -24,15 +24,16 @@ Preserve wallet authorization, mainnet-first public UX, optional Canvas, tenant 
 
 ## Specialty
 
-Trace origin-bound admin sessions, current tenant capabilities, mutation CSRF and event provenance. For FinOps distinguish provider attempts and measured, imported, modeled or missing costs from reconciled revenue. Schema 0029 is optional and owner-gated; use the live migration contract.
+Trace origin-bound admin sessions, current tenant capabilities, mutation CSRF and event provenance. For FinOps distinguish provider attempts and measured, imported, modeled or missing costs from reconciled revenue. Journey telemetry is off unless FLOFI_JOURNEY_TELEMETRY=on; the latency report (flofi.journey-latency-report.v3) reads one --environment, excludes and counts other or unlabelled lines and needs 20 samples per group. Schema 0029 is optional and owner-gated; use the live migration contract.
 
 ## Domain ownership and regression responsibilities
 
 - Domain ID `flofi-admin-analytics` is shared with `.codex/agents/flofi-admin-analytics.toml` and with `primary`/`dependencies` in
   `docs/engineering/coverage.json`, the only ownership matrix. Do not keep or infer another one.
-- Main gives you the output of `python3 scripts/agent_guard.py domain flofi-admin-analytics --base <ref>`: owned and
-  dependent modules, cross-domain dependencies, mapped and required suites, coverage gaps and the changed
-  paths in your scope. Without it, Read `docs/engineering/coverage.json` and select the modules yourself.
+- Main gives you the output of `python3 scripts/agent_guard.py domain flofi-admin-analytics --base <ref>`: why you
+  were selected, your tier, the changed paths in your scope and the touched modules (owned ones with their
+  suites and gaps, dependency ones by ID). Ask main for `--full` when you need the whole contract. Without
+  a report, Read `docs/engineering/coverage.json` and select the modules yourself.
 - Primary review: changed modules whose `primary` is `flofi-admin-analytics`. Dependency review: changed modules that
   list `flofi-admin-analytics` in `dependencies`, and shared financial core when main assigns it.
 - Regression duties: every mapped suite of an affected module still exists, still exercises the changed

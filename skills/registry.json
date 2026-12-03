@@ -1,6 +1,6 @@
 {
   "format": "flofi.engineering-skill-registry.v1",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "publishers": {
     "Jupiter": {
       "urlPrefixes": [
@@ -179,6 +179,16 @@
       "urlPrefixes": [
         "https://raw.githubusercontent.com/OWASP/ASVS/"
       ]
+    },
+    "Bitcoin Improvement Proposals": {
+      "urlPrefixes": [
+        "https://raw.githubusercontent.com/bitcoin/bips/"
+      ]
+    },
+    "Bitcoin Core": {
+      "urlPrefixes": [
+        "https://raw.githubusercontent.com/bitcoin/bitcoin/"
+      ]
     }
   },
   "skills": [
@@ -187,6 +197,7 @@
     "networks/base",
     "networks/arbitrum",
     "networks/solana",
+    "networks/bitcoin",
     "protocols/uniswap",
     "protocols/jupiter",
     "protocols/orca",
