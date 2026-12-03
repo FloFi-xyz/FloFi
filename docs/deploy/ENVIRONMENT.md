@@ -405,7 +405,7 @@ Bounds per server instance: 60 events per account per 10 minutes, 600 per minute
 line's retention is the log platform's. Purpose, proposed legal basis (LGPD art. 7 IX / GDPR art. 6(1)(f), pending owner and legal
 review), retention, deletion, access and the prerequisites before opting in: [docs/privacy/JOURNEY-TELEMETRY.md](../privacy/JOURNEY-TELEMETRY.md). `node scripts/journey-latency-report.mjs --environment
 <label>` turns these lines into p50/p95 (at least 20 samples per group) and refuses lines written by another deployment. Server-measured
-lines (`quote.discovery_window`, flow and RPC timings) carry `deployment_environment` since
+lines (`quote.discovery_window` and the operation spans `flow.call`, `flow.preview`, `quote.endpoint`, `mcp.tool`) carry `deployment_environment` since
 BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002 and are filtered by the same label; lines written before it have no label and are
 left out unless `--accept-unlabelled-server-lines` is passed, in which case the report says so (report format v3).
 

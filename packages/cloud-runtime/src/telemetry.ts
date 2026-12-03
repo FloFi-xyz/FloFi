@@ -66,7 +66,8 @@ export function createLogger(input: { service: string; sink?: LogSink; fields?: 
   const base = { service: input.service, deployment, ...input.fields };
   const write = (severity: 'INFO' | 'WARN' | 'ERROR', event: string, fields: LogFields = {}) => {
     const context = trace.getStore();
-    const record = redactFields({ ...base, deployment_environment: logDeploymentEnvironment(process.env), ...fields });
+    // Written last: a caller's own fields can never replace the label a latency report filters on.
+    const record = redactFields({ ...base, ...fields, deployment_environment: logDeploymentEnvironment(process.env) });
     sink(JSON.stringify({ timestamp: now().toISOString(), severity, event, ...record,
       ...context ? { trace_id: context.traceId, span_id: context.spanId, parent_span_id: context.parentSpanId ?? undefined } : {} }));
   };

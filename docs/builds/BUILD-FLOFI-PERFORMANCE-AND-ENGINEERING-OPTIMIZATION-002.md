@@ -21,7 +21,7 @@ No number below is a production "after" measurement: nothing in this build has b
 | CI duration (clean run, first job start to green) | median 980 s over 7 first-attempt-green runs | about 800 s (critical path: governance 93 + unit 671 + fan-in 17) | about -18% | Baseline CI; optimized PROJECTED until the PR pipeline of the final head is read (section 17) |
 | CircleCI credits (clean run) | about 1,369 estimated | about 1,415 estimated (+22 for two more browser jobs, +13 for the second install of the split job, +10 for the package build the PostgreSQL job now does itself) | about +3% (worse) | Baseline CI estimate; optimized PROJECTED |
 | Agent token consumption | 15,529,256 bytes of domain reports and 2,863,888 bytes of impact reports over the last 45 merged PRs | 5,635,394 and 713,543 bytes | -63.7% and -75.1% of report bytes | LOCAL replay of the two tool versions over real merges. Bytes, not tokens: no token meter exists in the repository |
-| First executable quote p50/p95 | not instrumented as one metric. Nearest: universal discovery window p50 578 ms / p95 1,252 ms (n=105) | unchanged (discovery path not modified) | none | PRODUCTION baseline; no change claimed |
+| First executable quote p50/p95 | the journey report defines it (`first_executable_ms`, client-reported journey telemetry), but no journey line was in the collected logs. Nearest server figure: universal discovery window p50 578 ms / p95 1,252 ms (n=105) | unchanged (discovery path not modified) | none | PRODUCTION baseline; no change claimed |
 | Swap quote p50/p95 (indicative, `prepare` purpose QUOTE) | arbitrum p50 1,091 / p95 2,829 ms (n=53); base p50 1,527 / p95 5,052 ms (n=36) | unchanged (indicative path not modified) | none | PRODUCTION baseline |
 | Swap Review (`prepare`, owner-bound) | arbitrum-swap p50 7,166 ms (n=8, INSUFFICIENT_SAMPLE). Model on public pacing: warm 5,750 ms, cold 9,040 ms | Model: warm 1,750 ms, cold 2,540 ms; same 23 / 37 reads in 7 / 11 HTTP requests | model -69.6% warm, -71.9% cold | Baseline PRODUCTION (small sample) and LOCAL MOCKED; optimized LOCAL MOCKED only |
 | Swap Execute (`begin`) | arbitrum-swap p50 9,274 ms (n=7, INSUFFICIENT_SAMPLE). Model: 8,000 ms | Model: 2,750 ms; same 32 reads in 11 HTTP requests | model -65.6% | same as above |
@@ -43,9 +43,16 @@ No number below is a production "after" measurement: nothing in this build has b
 - The indicative quote path already used a coalescing client (`createCatalogQuoteReadRpc`: JSON-RPC batch envelopes). The owner-bound
   Review and Execute paths did not: every read was its own paced HTTP request, one after another.
 - Production baseline (7-day Railway window, Vercel lines from 2026-11-26): `flow.call` by action: `discover` p50 579 ms (n=105),
-  `prepare` p50 6,668 ms (n=18), `begin` p50 7,174 ms (n=21), `simulate` p50 1,284 ms (n=8), `status` p50 60 ms (n=409).
+  `prepare` p50 6,668 ms (n=18, INSUFFICIENT_SAMPLE), `begin` p50 7,174 ms (n=21), `simulate` p50 1,284 ms (n=8,
+  INSUFFICIENT_SAMPLE), `status` p50 60 ms (n=409).
   `mcp.request` p50 127 ms, p95 396 ms (n=436). `/api/build-estimate` p50 1,072 ms, p95 2,723 ms (n=180). Chat turn
   (`flofi.copilot.interpret`, model and tool rounds included) p50 3,500 ms, p95 7,932 ms (n=199).
+- Method of that baseline: it is not the output of `scripts/journey-latency-report.mjs` (those lines predate the environment label, and
+  `mcp.request`, `/api/build-estimate` and `flofi.copilot.interpret` are not report metrics). The lines were read through the Railway
+  and Vercel log tools and aggregated by an ad hoc script: nearest-rank percentiles, refused and failed samples kept in every count,
+  groups under 20 flagged. The environment is asserted from the log source: Railway lines come from the production services
+  (`flofi-api`, `flofi-worker`); for the Vercel lines the exclusion of preview deployments was not verified, so the MCP, quote
+  endpoint and chat figures are hosted figures, not proven production-only.
 - Cold versus warm: the server caches only immutable deployment facts (contract code and token decimals already verified,
   `createDeploymentFactCache`). "Cold" below is a Review with that cache empty, "warm" with it filled. Hosted cold starts of the Vercel
   functions are not separable from the logs.
@@ -247,8 +254,9 @@ Dedicated read profile: swap Review cold 1,075 to 440, warm 680 to 280, begin 96
 measured with the provider asked before the destination checks; that ordering was withdrawn in review).
 
 Against the specification's p50 targets: swap at most 3 s is plausible for a warm Review on this model (1,750 ms plus provider and
-application time) but is not demonstrated in production. Bridge at most 5 s and first executable quote at most 2 s: the production
-discovery p50 is already 578 ms. Simulation at most 8 s: production p50 1,284 ms on 8 samples.
+application time) but is not demonstrated in production. Bridge at most 5 s and first executable quote at most 2 s: the only
+production figure is the indicative discovery window (p50 578 ms), which is the bridge quote before Review; the owner-bound bridge
+Review has no production sample large enough to quote (`crosschain-universal` begin: 4 samples). Simulation at most 8 s: production p50 1,284 ms on 8 samples.
 
 ## 12. Provider comparison and quote-quality evidence
 
@@ -315,6 +323,10 @@ TBD-CERT
 
 ## 19. Evidence limitations
 
+- The environment label is only as good as its rule: any Railway environment, `FLOFI_DEPLOYMENT=hosted`, or a Vercel deployment with
+  an unknown environment name is labelled `production` (the application's existing rule, now relied on by the report). A
+  non-production Railway environment would be counted as PRODUCTION. LOCAL and MOCKED accept the same labels, so that distinction is
+  the operator's assertion. With `--accept-unlabelled-server-lines` only the count shows that unlabelled lines were admitted.
 - No production measurement after the change exists. Every "optimized" latency is a model or a count.
 - Production samples for `prepare`, `begin` and `simulate` are below 20 per flow. Railway retains 7 days.
 - No event times model calls, simulation or Review separately; no Batch Payment sample exists.
