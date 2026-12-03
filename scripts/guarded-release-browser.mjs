@@ -204,7 +204,7 @@ const critical = ['copilot-learning', 'canvas-corrections', 'solana-wallet-refus
 // first) and the last shard the composition step, so both count as fixed load there. A profile without a measurement counts as the
 // median measured profile, so a new profile needs no manual placement. Every extended profile lands in exactly one shard, and each
 // shard runs shortest first, so fast financial boundaries report before long suites. GitHub Actions and Cloud Build run every shard.
-const BROWSER_SHARDS = 8;
+const BROWSER_SHARDS = 10;
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const timings = JSON.parse(readFileSync(join(root, 'scripts/ci-browser-timings.json'), 'utf8'));
 if (timings.kind !== 'flofi-browser-profile-timings' || timings.version !== 1 || !timings.profiles || typeof timings.profiles !== 'object'

@@ -675,7 +675,8 @@ class CiParity(unittest.TestCase):
         self.assertEqual(actions, ['node scripts/guarded-release-browser.mjs extended'])
         circle = sorted(line for _, _, _, lines in self.circle_lines() for line in lines if line.startswith('node scripts/guarded-release-browser.mjs extended'))
         total = len(self.plan['shards'])
-        self.assertEqual(circle, [f'node scripts/guarded-release-browser.mjs extended --shard {index}/{total}' for index in range(1, total + 1)])
+        # Both sides sorted as text: with ten shards or more, `10/10` sorts before `2/10`. Same set, each exactly once.
+        self.assertEqual(circle, sorted(f'node scripts/guarded-release-browser.mjs extended --shard {index}/{total}' for index in range(1, total + 1)))
 
     def test_circleci_scripts_are_exact_copies_of_the_actions_steps(self):
         steps = dict(self.actions)
@@ -691,12 +692,12 @@ class CiParity(unittest.TestCase):
                     for match in re.finditer(r'(?m)^      - ([\w-]+)(?::\n((?:        .*\n)*))?', workflow)}
         browsers = [f'certification-browser-{index}' for index in range(1, len(self.plan['shards']) + 1)]
         self.assertEqual(set(requires), {'governance', 'certification', *self.certification})
-        self.assertEqual(set(self.certification), {'certification-build', 'certification-checks', 'certification-unit', 'certification-supply-chain',
-                                                   *browsers})
+        self.assertEqual(set(self.certification), {'certification-build', 'certification-static', 'certification-checks', 'certification-unit',
+                                                   'certification-supply-chain', *browsers})
         # BUILD-FLOFI-CI-ARCHITECTURE-002: the build starts with governance (when governance fails, only the build's own minutes are
         # spent); every other job waits for governance, and each browser job also for the build whose artifact it verifies.
         self.assertEqual(requires['certification-build'], [])
-        for job in ('certification-checks', 'certification-unit', 'certification-supply-chain'):
+        for job in ('certification-static', 'certification-checks', 'certification-unit', 'certification-supply-chain'):
             self.assertEqual(requires[job], ['governance'])
         for job in browsers:
             self.assertEqual(requires[job], ['governance', 'certification-build'])
@@ -801,7 +802,7 @@ class CiParity(unittest.TestCase):
         for index in range(2, total + 1):
             self.assertEqual(runner_lines(f'certification-browser-{index}'), [f'node scripts/guarded-release-browser.mjs extended --shard {index}/{total}']
                              + (['node scripts/guarded-release-browser.mjs composition'] if index == total else []))
-        for job in ('certification-build', 'certification-checks', 'certification-unit', 'certification-supply-chain'):
+        for job in ('certification-build', 'certification-static', 'certification-checks', 'certification-unit', 'certification-supply-chain'):
             self.assertEqual(runner_lines(job), [], job)
 
     def test_failure_artifacts_test_reports_and_timings_are_kept(self):

@@ -154,8 +154,16 @@ beforeAll(async () => {
   await serveChain();
   [a, b] = await Promise.all([startApi('a'), startApi('b')]);
 }, 120_000);
-// A failed scenario never leaves chain latency behind for the next one.
-afterEach(() => { delays.clear(); openGate(); });
+// A failed scenario never leaves chain latency behind for the next one. BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: it also prints
+// what the replicas themselves reported (their structured warning and error records, which carry codes only), so an intermittent failure in
+// certification can be diagnosed from its own log instead of from a rerun that passes.
+afterEach(context => {
+  delays.clear(); openGate();
+  if (context.task.result?.state !== 'fail') return;
+  for (const proc of procs) for (const record of proc.records) {
+    if (record.severity === 'WARNING' || record.severity === 'ERROR' || record.event === 'flow.refused') console.error(`replica ${proc.name}: ${JSON.stringify(record)}`);
+  }
+});
 afterAll(async () => {
   try {
     for (const proc of procs) if (proc.child.exitCode === null && proc.child.signalCode === null) proc.child.kill('SIGKILL');

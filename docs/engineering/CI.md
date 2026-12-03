@@ -2,7 +2,9 @@
 
 CircleCI is the certification authority (GitHub Actions stays disabled; Cloud Build runs the same plan on one worker when the owner
 submits a source snapshot). This page describes the topology introduced by
-[BUILD-FLOFI-CI-ARCHITECTURE-002](../builds/BUILD-FLOFI-CI-ARCHITECTURE-002.md) and the rules that keep pipelines from being wasted.
+[BUILD-FLOFI-CI-ARCHITECTURE-002](../builds/BUILD-FLOFI-CI-ARCHITECTURE-002.md), as adjusted by
+[BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002](../builds/BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002.md)
+(static checks in their own job, ten browser shards), and the rules that keep pipelines from being wasted.
 
 ## Topology
 
@@ -10,12 +12,12 @@ submits a source snapshot). This page describes the topology introduced by
 t=0      governance (small) ─────────┐            certification-build (large: install, pnpm build, function traces, client artifact scan, pack)
                                      │                         │  workspace: build.tar + manifest (this revision only)
 after governance:                    ├─ certification-supply-chain (small): dependency security, production audit, SBOM
-                                     ├─ certification-checks (large + PostgreSQL): typecheck, lint, schema drift,
-                                     │     PostgreSQL suites, anvil + fork suite
+                                     ├─ certification-static (large): typecheck, lint, schema drift
+                                     ├─ certification-checks (large + PostgreSQL): PostgreSQL suites, anvil + fork suite
                                      ├─ certification-unit (large): package build, unit and contract suites, exported API
-after governance + build:            └─ certification-browser-1 … -8 (medium + PostgreSQL): verify and unpack the build,
-                                           anvil, headless shell; job 1 runs the critical tier first; job k runs shard k/8;
-                                           job 8 then runs the composition fork and browser step
+after governance + build:            └─ certification-browser-1 … -10 (medium + PostgreSQL): verify and unpack the build,
+                                           anvil, headless shell; job 1 runs the critical tier first; job k runs shard k/10;
+                                           job 10 then runs the composition fork and browser step
 fan-in:  certification (small): `python3 scripts/ci-observe.py verify` (the ledger)
 ```
 
@@ -24,9 +26,10 @@ fan-in:  certification (small): `python3 scripts/ci-observe.py verify` (the ledg
 | `governance` | small | governance unit tests, CI tests, `governance_lite.py`, whitespace over every commit the branch adds and the advisory engineering knowledge report |
 | `certification-build` | large, no database | the one production build of the revision (with synthetic server-secret sentinels, `scripts/ci-build-sentinels.sh`), its function-trace gate (which also re-proves that contained advisories do not ship), the client artifact credential gate (`scripts/client_artifact_scan.py`: credential formats, source maps and the sentinels in every client-delivered file; it never prints a value); `scripts/ci_build_artifact.py pack` |
 | `certification-supply-chain` | small | dependency security policy (whole graph; DEC-0058 containment), `pnpm audit --prod --audit-level low`, SBOM: a new upstream advisory blocks certification without hiding any other job's results |
-| `certification-checks` | large + PostgreSQL | typecheck, lint, schema drift, PostgreSQL suites, fork suite |
+| `certification-static` | large, no database | typecheck, lint, schema drift |
+| `certification-checks` | large + PostgreSQL | PostgreSQL suites, fork suite |
 | `certification-unit` | large, no database | `turbo run build` of the packages, then the unit and contract suites with their result guard |
-| `certification-browser-1..8` | medium + PostgreSQL | `ci_build_artifact.py unpack`, then the browser shards (critical tier first in job 1, composition last in job 8) |
+| `certification-browser-1..10` | medium + PostgreSQL | `ci_build_artifact.py unpack`, then the browser shards (critical tier first in job 1, composition last in job 10) |
 | `certification` | small | the ledger: every required stage and every planned browser profile, each exactly once, all for this revision |
 
 Every job keeps its own loopback ports and disposable PostgreSQL. Status contexts keep their names
@@ -102,5 +105,6 @@ in 60 consecutive pipelines). Every `main` revision is certified; nothing cancel
 | Medium browser runners | `resource_class: large` in the `certification-browser` executor (one line). |
 | Supersede guard | `FLOFI_CI_SUPERSEDE_CHECK: "0"` in the shared executor environment (one line). |
 | Shared build | In `prepare-browser`, replace the attach/unpack steps with `production-build` and drop `certification-build` from the browser jobs' `requires` (the CI tests document the expected shape). |
-| Shard count | Change `BROWSER_SHARDS` and the browser jobs together. |
+| Shard count | Change `BROWSER_SHARDS` and the browser jobs together (eight until BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002). |
+| Static checks job | Move the typecheck, lint and schema drift steps back to the head of `certification-checks` and drop `certification-static` from the workflow and the fan-in. |
 | Advisory containment (DEC-0058) | Revert its commit (the whole-graph audit step and BLOCK-only advisories return); removing one `contained_advisories` record makes that advisory BLOCK again. |
