@@ -33,7 +33,7 @@ No number below is a production "after" measurement: nothing in this build has b
 | MCP response p50/p95 | `mcp.request` p50 127 / p95 396 ms (n=436); `mcp.tool` p50 106 / p95 169 ms (n=249) | not measured after. Request-count evidence: shared status reads 36 to 24 per 12 runs; schema copies per request 18 to 0 | counts only | PRODUCTION baseline; optimized LOCAL MOCKED (counts and virtual time) |
 | Provider coverage | every provider, route, network and asset of `main` | identical (no provider, timeout or selection code changed) | none | Code review of the diff |
 | Quote economic quality | route selection of `main` | identical: every fee tier is still compared with the same selection rule; the model tests assert equal quote facts and an equal transaction; a PARTIAL comparison is never reused | none | LOCAL MOCKED equality assertions |
-| Test coverage | unit: 12,019 tests in 2,808 suites (CI unit job of `main`, 2 pending) | unit: 12,105 tests in 935 files, 12,103 passed, 2 skipped (local `pnpm check`). No test removed; the existing assertions changed on purpose are listed in section 16 | +86 unit tests | Baseline CI; optimized LOCAL |
+| Test coverage | unit: 12,019 tests in 2,808 suites (CI unit job of `main`, 2 pending) | unit: 12,107 tests in 935 files, 12,105 passed, 2 skipped (local `pnpm check`). No test removed; the existing assertions changed on purpose are listed in section 16 | +88 unit tests | Baseline CI; optimized LOCAL |
 
 ## 1. Current architecture and baseline
 
@@ -349,7 +349,20 @@ Existing assertions changed on purpose (no test was removed):
 | `scripts/test_ci_optimization.py` | job sets include `certification-static`; one list comparison sorts both sides as text | topology change; `10/10` sorts before `2/10` |
 | `backend/api-failover.pg.test.ts` | no assertion changed; failure-only diagnostics added | section 18 |
 
-Local gates on the reviewed head: TBD-GATES
+Local gates, run on the final code head `c5df9792` (the commits after it change only this report):
+
+| Gate | Result |
+| --- | --- |
+| `pnpm check` (typecheck, lint, build, schema drift, unit tests) | exit 0; 935 test files, 12,105 tests passed, 2 skipped |
+| `pnpm test:postgres` on a local PostgreSQL 16.15 | 1,161 passed, 7 failed. The 7 need PostgreSQL 17 or 18 (`MAINTAIN` privilege in `database-privileges.pg.test.ts`, NOT NULL constraints listed in the catalog in `certificate-0041` and `forward-compatibility`); CI runs 18.6. They are not counted as passes |
+| `python3 scripts/governance_lite.py` and `test_governance_lite.py` | passed; 22 tests |
+| `python3 -m unittest discover -s scripts -p 'test_ci_*.py'` | 364 tests passed |
+| `python3 scripts/agent_guard.py check` | PASS (19 domains, 190 modules) |
+| `python3 scripts/skill_registry.py verify` | PASS (30 skills) |
+| Fork suite, browser profiles, dependency security, SBOM | not run locally (section 17) |
+
+One of this build's own new tests failed once in a full local run under load (a wait counted in event-loop turns). It was changed to
+give up after a time limit instead and then passed three runs under six CPU hogs and the full run above.
 
 ## 17. Certification evidence
 
