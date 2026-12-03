@@ -38,6 +38,10 @@
       "path": "apps/reference-dapp/src/accounts/account-store-schema19.pg.test.ts",
       "stage": "postgres"
     },
+    "app.accounts.bitcoin-wallet-links.pg": {
+      "path": "apps/reference-dapp/src/accounts/bitcoin-wallet-links.pg.test.ts",
+      "stage": "postgres"
+    },
     "app.accounts.account-store.pg": {
       "path": "apps/reference-dapp/src/accounts/account-store.pg.test.ts",
       "stage": "postgres"
@@ -2486,6 +2490,22 @@
       "path": "apps/reference-dapp/src/server/universal-router/bitcoin.service.test.ts",
       "stage": "unit"
     },
+    "app.server.bitcoin-wallet.proof": {
+      "path": "apps/reference-dapp/src/server/bitcoin-wallet/proof.test.ts",
+      "stage": "unit"
+    },
+    "app.server.bitcoin-wallet.read": {
+      "path": "apps/reference-dapp/src/server/bitcoin-wallet/read.test.ts",
+      "stage": "unit"
+    },
+    "app.server.bitcoin-wallet.spendable": {
+      "path": "apps/reference-dapp/src/server/bitcoin-wallet/spendable.test.ts",
+      "stage": "unit"
+    },
+    "app.server.bitcoin-wallet.transfer-plan": {
+      "path": "apps/reference-dapp/src/server/bitcoin-wallet/transfer-plan.test.ts",
+      "stage": "unit"
+    },
     "app.domain.buy-bitcoin": {
       "path": "apps/reference-dapp/src/domain/buy-bitcoin.test.ts",
       "stage": "unit"
@@ -2500,6 +2520,14 @@
     },
     "app.backend.bitcoin-recipients-migrate.pg": {
       "path": "apps/reference-dapp/backend/bitcoin-recipients-migrate.pg.test.ts",
+      "stage": "postgres"
+    },
+    "cloud-runtime.certificate-0041.pg": {
+      "path": "packages/cloud-runtime/test/certificate-0041.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.backend.bitcoin-wallet-links-migrate.pg": {
+      "path": "apps/reference-dapp/backend/bitcoin-wallet-links-migrate.pg.test.ts",
       "stage": "postgres"
     },
     "app.app.recipient-action": {
@@ -2791,6 +2819,10 @@
     "workflow-contracts.bitcoin-address",
     "reference-compiler.bitcoin-settlement",
     "app.server.universal-router.bitcoin-service",
+    "app.server.bitcoin-wallet.proof",
+    "app.server.bitcoin-wallet.read",
+    "app.server.bitcoin-wallet.spendable",
+    "app.server.bitcoin-wallet.transfer-plan",
     "app.domain.buy-bitcoin",
     "app.channels.core.conversation-bitcoin",
     "app.app.recipient-action",
@@ -2881,6 +2913,13 @@
         "apps/reference-dapp/src/app/flofi-wallet-action.ts",
         "apps/reference-dapp/src/app/flofi-wallet-signing.ts",
         "apps/reference-dapp/src/app/recipient-action.ts",
+        "apps/reference-dapp/src/qrcode.d.ts",
+        "apps/reference-dapp/src/server/bitcoin-wallet/proof.ts",
+        "apps/reference-dapp/src/server/bitcoin-wallet/read.ts",
+        "apps/reference-dapp/src/server/bitcoin-wallet/signed-transfer.ts",
+        "apps/reference-dapp/src/server/bitcoin-wallet/spendable.ts",
+        "apps/reference-dapp/src/server/bitcoin-wallet/transfer-plan.ts",
+        "apps/reference-dapp/src/components/dashboard/bitcoin-wallet.tsx",
         "apps/reference-dapp/src/components/account/account-icons.tsx",
         "apps/reference-dapp/src/components/account/account-messages.ts",
         "apps/reference-dapp/src/components/account/account-shell.tsx",
@@ -2983,15 +3022,21 @@
         "cloud-runtime.flofi-accounts-migration.pg",
         "cloud-runtime.privy-accounts-migration.pg",
         "app.accounts.account-store-schema19.pg",
+        "app.accounts.bitcoin-wallet-links.pg",
         "app.components.account.account-shell",
         "app.app.api.account.presence.route",
         "app.components.account.sign-in-methods",
         "app.domain.flofi-wallet-bridge",
         "app.app.recipient-action",
+        "app.server.bitcoin-wallet.proof",
+        "app.server.bitcoin-wallet.read",
+        "app.server.bitcoin-wallet.spendable",
+        "app.server.bitcoin-wallet.transfer-plan",
         "app.domain.copilot-bitcoin-recipients"
       ],
       "gaps": [
         "Live Privy is unverified: the suites verify real ES256 access tokens with the official @privy-io/node SDK against a local key, and the browser suite uses the MOCKED loopback Privy stand-in (e2e/privy-emulator.ts). They certify FloFi's verification, linking, isolation and signing-gate rules, not Privy itself; docs/deploy/LIVE-VERIFICATION-PRIVY.md is the owner's live check.",
+        "Native Bitcoin wallet balance and proof contracts are offline. Live Privy Bitcoin provisioning, user export, and the UniSat extension are unverified.",
         "Privy's embedded wallet trusts the whole product origin. All product-origin HTML, including public, admin and error pages, carries a nonce script policy; the signer additionally mounts only in a document loaded with its route's policy class. This mitigates injected script but is not a cryptographic restriction on trusted page code or browser extensions. Live Privy and owner device acceptance remain separate.",
         "Legacy FloFi Wallet (Turnkey) is export-only; its unlock and export remain covered by the wallet-app and wallet-relay suites with the in-process provider stand-in. Current hosted reliance is unverified."
       ]
@@ -3352,7 +3397,8 @@
         "app.admin.analytics.channels.pg",
         "app.platform-fee.revenue-origins.pg",
         "app.backend.execution-origins-cloud.pg",
-        "app.backend.bitcoin-recipients-migrate.pg"
+        "app.backend.bitcoin-recipients-migrate.pg",
+        "app.backend.bitcoin-wallet-links-migrate.pg"
       ],
       "gaps": [
         "Synthetic events verify projection contracts, not production metrics completeness or telemetry delivery.",
@@ -4466,7 +4512,9 @@
         "docs/deploy/database-privileges/apply.sql",
         "docs/deploy/database-privileges/verify.sql",
         "packages/cloud-runtime/optional-migrations/0040_bitcoin_recipients.sql",
-        "docs/deploy/RELEASE-BITCOIN-RECIPIENTS-0040.reversal.sql"
+        "packages/cloud-runtime/optional-migrations/0041_bitcoin_wallet_links.sql",
+        "docs/deploy/RELEASE-BITCOIN-RECIPIENTS-0040.reversal.sql",
+        "docs/deploy/RELEASE-BITCOIN-WALLET-LINKS-0041.reversal.sql"
       ],
       "suites": [
         "app.learning.automatic",
@@ -4496,7 +4544,10 @@
         "cloud-runtime.security-0016-runtime-privileges.pg",
         "app.backend.database-privileges.pg",
         "cloud-runtime.certificate-0040.pg",
-        "app.backend.bitcoin-recipients-migrate.pg"
+        "app.accounts.bitcoin-wallet-links.pg",
+        "app.backend.bitcoin-recipients-migrate.pg",
+        "cloud-runtime.certificate-0041.pg",
+        "app.backend.bitcoin-wallet-links-migrate.pg"
       ],
       "gaps": [
         "Disposable PostgreSQL does not establish hosted Neon operational compatibility, retention operations or legal LGPD compliance."
@@ -4584,7 +4635,8 @@
         "cloud-runtime.certificate-0032.pg",
         "cloud-runtime.certificate-0033.pg",
         "cloud-runtime.list-runs-single-card.pg",
-        "cloud-runtime.certificate-0040.pg"
+        "cloud-runtime.certificate-0040.pg",
+        "cloud-runtime.certificate-0041.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -10327,6 +10379,7 @@
   ],
   "requiredPostgresSuites": [
     "app.accounts.account-store-schema19.pg",
+    "app.accounts.bitcoin-wallet-links.pg",
     "app.accounts.recipient-store.pg",
     "app.admin.flight.pg",
     "app.admin.http.pg",
@@ -10418,6 +10471,8 @@
     "cloud-runtime.certificate-0038.pg",
     "cloud-runtime.certificate-0039.pg",
     "cloud-runtime.certificate-0040.pg",
-    "app.backend.bitcoin-recipients-migrate.pg"
+    "app.backend.bitcoin-recipients-migrate.pg",
+    "cloud-runtime.certificate-0041.pg",
+    "app.backend.bitcoin-wallet-links-migrate.pg"
   ]
 }
