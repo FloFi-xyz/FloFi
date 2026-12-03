@@ -359,6 +359,17 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
     if (!SECRET.test(secret)) return;
     void approvalHandoffView(secret).then(result => { if (current === generation.current && result.ok) setView(result.value); }).catch(() => undefined);
   }, [recheckFor, secret, sharingOnly]);
+  // A proposal waiting for the sharing choice was read before this browser proved a wallet. Read it again once one is proven: another wallet
+  // may have taken it meanwhile (reported at once, as an automatic load would), and a delayed same-account session may have resolved since.
+  const sharingRecheckFor = needsSharingChoice && allProven && secret && SECRET.test(secret) ? `${allProven}:${secondProof.proven ?? ''}` : null;
+  useEffect(() => {
+    if (!sharingRecheckFor || !secret) return;
+    const current = generation.current;
+    void approvalHandoffView(secret).then(result => {
+      if (current !== generation.current) return;
+      if (result.ok) setView(result.value); else setError(result.code);
+    }).catch(() => undefined);
+  }, [sharingRecheckFor, secret]);
   // A proposal already applied for this wallet is restored only when its owner chooses to.
   const recoverable = !internal && !claimed && (recovery !== null || secret !== null && SECRET.test(secret) && view?.status === 'APPLIED' && view.claimedByYou);
   const loaded = claimed && view?.status === 'APPLIED';
@@ -513,7 +524,8 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
       onProposal={onRunProposal} onError={setError}/>}
     {!fromAutomation && !fromEditor && <label className="approval-share"><input type="checkbox" disabled={busy || mcpSharingUnavailable || Boolean(recovery && !appliedDeveloper && !appliedMcp)} checked={sharing}
       onChange={e => toggleShare(e.target.checked)}/>{tr("Share status and evidence with {0}", view.clientName)}</label>}
-    {needsSharingChoice && allProven && <button type="button" className="primary" disabled={busy || !available} onClick={() => void claim(sharing)}>
+    {needsSharingChoice && allProven && <button type="button" className="primary"
+      disabled={busy || !available || Boolean(error && /^HANDOFF_(NOT_FOUND|ALREADY_CLAIMED|STALE)$/.test(error))} onClick={() => void claim(sharing)}>
       {language === 'PT' ? 'Continuar para a revisão' : 'Continue to review'}</button>}
     <details className="approval-details"><summary>{tr('Proposal details')}</summary>
       {facts}

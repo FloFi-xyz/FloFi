@@ -416,7 +416,9 @@ export async function workflowRunUserFundedReport(surface: ApprovalSurface, appr
 export async function shareApproval(surface: ApprovalSurface, secret: unknown, wallets: readonly WalletRef[], share: boolean, now = new Date()): Promise<{ statusShared: boolean }> {
   const { handoff: current, digest, kinds, profile } = await locate(surface, secret, now);
   if (current.requesterKind === 'MCP_ACCOUNT' && current.status !== 'CLAIMED') return refuse('HANDOFF_NOT_FOUND');
-  const updated = await surface.handoffs.setSharing(digest, claimantOf(current, await mcpConsentWallets(profile, wallets)), share === true, now, kinds) ?? refuse('HANDOFF_NOT_FOUND');
+  // Turning sharing on needs a wallet this account owns (gated deployments); the claimant can always turn it off with their proven wallet.
+  const claimants = share === true ? await mcpConsentWallets(profile, wallets) : wallets;
+  const updated = await surface.handoffs.setSharing(digest, claimantOf(current, claimants), share === true, now, kinds) ?? refuse('HANDOFF_NOT_FOUND');
   return { statusShared: updated.shareStatus };
 }
 
@@ -437,7 +439,7 @@ export async function shareAppliedMcpApproval(surface: ApprovalSurface, approval
   const profile = surface.profiles.MCP_ACCOUNT;
   const requester = enable || profile?.receiptRecovery ? await profile?.viewerRequester?.() : null;
   if (enable && requester?.kind !== 'MCP_ACCOUNT') return refuse('HANDOFF_NOT_FOUND');
-  for (const wallet of await mcpConsentWallets(profile, wallets)) {
+  for (const wallet of enable ? await mcpConsentWallets(profile, wallets) : wallets) {
     const updated = await surface.handoffs.setAppliedMcpSharing(approvalId, requester?.ref ?? null, wallet, enable);
     if (updated) return { statusShared: updated.shareStatus };
   }

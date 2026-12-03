@@ -145,6 +145,11 @@ describe('BUILD-DEVELOPER-001 the deployment approval surface', () => {
       await t.db.query(`UPDATE flofi_account_sessions SET revoked_at = now() WHERE tenant_id = 'default' AND session_id = $1`, [sessionId]);
       expect(await read()).not.toHaveProperty('receiptConsentAllowed');
       await expect(change(true)).rejects.toThrow('HANDOFF_NOT_FOUND');
+      // The claimant can always withdraw consent with their proven wallet, even once this account no longer qualifies to enable it.
+      await t.db.query(`UPDATE mcp_handoffs SET share_status = true WHERE tenant_id = 'default' AND handoff_id = $1`, [approval.approvalId]);
+      await expect(shareAppliedMcpApproval(browser, approval.approvalId, [owner], true)).rejects.toThrow('HANDOFF_NOT_FOUND');
+      expect(await shareAppliedMcpApproval(browser, approval.approvalId, [owner], false)).toEqual({ statusShared: false });
+      expect(await shareAppliedMcpApproval(browser, approval.approvalId, [evm(8)], false).catch((error: Error) => error.message)).toBe('HANDOFF_NOT_FOUND');
     });
   });
 });
