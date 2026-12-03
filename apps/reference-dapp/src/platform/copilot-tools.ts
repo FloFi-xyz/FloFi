@@ -70,7 +70,7 @@ type DiscoveryAnswer = Awaited<ReturnType<NonNullable<CopilotToolPorts['discover
  * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the route discoveries of ONE model turn, by their exact request. `find_routes` and
  * `get_quote` of the same pair and amount in the same turn read the same live discovery, so the second asks for the first's answer instead of
  * a second discovery. Created per turn (`CopilotToolkit.forTurn`), never module-level, and dropped with the turn; only an answered discovery
- * stays (a failure, a refusal or a timeout is forgotten, so the next ask discovers again). The answer is indicative and carries its own
+ * stays (a failure, a refusal, a timeout or a PARTIAL comparison is forgotten, so the next ask discovers again). The answer is indicative and carries its own
  * observation time; nothing here reaches a Review, a simulation or an execution, which always quote again.
  */
 export type CopilotTurn = Map<string, Promise<DiscoveryAnswer>>;
@@ -215,7 +215,8 @@ function turnDiscovery(discover: NonNullable<CopilotToolPorts['discover']>, requ
   const read = held ?? discover(request), forget = () => { if (turn.get(key) === read) turn.delete(key); };
   if (!held) {
     turn.set(key, read);
-    read.then(answer => { if (!answer.ok) forget(); }, forget);
+    // A PARTIAL answer (the window closed before every provider answered) is not kept either: the next ask compares again.
+    read.then(answer => { if (!answer.ok || answer.value.completeness === 'PARTIAL') forget(); }, forget);
   }
   return { read, forget };
 }

@@ -225,6 +225,16 @@ describe('BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: identical ro
     expect(c.discover).toHaveBeenCalledTimes(3);
   });
 
+  it('a PARTIAL comparison is not remembered: the next ask of the turn compares again, and a COMPLETE one is then kept', async () => {
+    const answers: (() => unknown)[] = [() => ({ ok: true, value: { ...discovery(), completeness: 'PARTIAL', pendingProviders: ['LIFI'] } }),
+      () => ({ ok: true, value: { ...discovery(), completeness: 'COMPLETE' } })];
+    const c = counted(() => answers.shift()!()), turn = c.toolkit.forTurn!();
+    await turn.run('find_routes', args(), context);
+    await turn.run('find_routes', args(), context);
+    await turn.run('get_quote', args(), context);
+    expect(c.discover).toHaveBeenCalledTimes(2);
+  });
+
   it('a discovery that outlived the tool\'s limit is forgotten: the next ask starts its own', async () => {
     vi.useFakeTimers();
     try {
