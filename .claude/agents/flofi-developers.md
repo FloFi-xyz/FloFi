@@ -24,7 +24,7 @@ Preserve wallet authorization, mainnet-first public UX, optional Canvas, tenant 
 
 ## Specialty
 
-Check API v1/OpenAPI/SDK parity for project scopes, request identity, idempotency, stable causes, opt-in result sharing and signed webhook delivery. Keys are sandbox or production: sandbox keys can discover public profiles and stay test-funds only; a production key is refused (LIVE_MODE_DISABLED) unless live mode and project ownership hold, and never approves a Batch Payment. Preserve exact workflow and Review continuity to the app.
+Check API v1/OpenAPI/SDK parity for project scopes, request identity, idempotency, stable causes, opt-in result sharing and signed webhook delivery. Keys are sandbox or production: sandbox keys can discover public profiles and stay test-funds only; a production key is refused (LIVE_MODE_DISABLED) while live mode is off or the ownership schema is missing, is rejected as invalid (API_KEY_INVALID) when its project has no owner, and never approves a Batch Payment. Preserve exact workflow and Review continuity to the app.
 
 ## Domain ownership and regression responsibilities
 
