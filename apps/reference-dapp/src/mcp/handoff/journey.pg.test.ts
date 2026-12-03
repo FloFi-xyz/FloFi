@@ -27,6 +27,9 @@ import { createPgOAuthStore } from '../oauth/pg-store.ts';
 import { stateOf } from '../oauth/state.ts';
 import { embeddedMcpRuntime } from '../runtime.ts';
 import { CLAIM_SECONDS, verifyHandoff } from './service.ts';
+import { ACCOUNT_COOKIE } from '../oauth/server.ts';
+import { mcpApprovalContributor } from '../approval-profile.ts';
+import { applyApproval, assembleApprovalSurface, claimApproval, openBrowserApproval, shareAppliedMcpApproval, shareApproval, viewApproval } from '../../platform/approve.ts';
 
 const FLOW = 'crosschain-router-testnet';
 const STRATEGY = { action: 'bridge', sourceNetwork: 'base-sepolia', destinationNetwork: 'arbitrum-sepolia', asset: 'USDC', amount: '5', routing: 'auto' };
@@ -47,8 +50,17 @@ function deployment(h: RouterHarness) {
     .callTool(tool, args));
   const state = <T>(work: (s: ReturnType<typeof stateOf>, runtime: ReturnType<typeof embeddedMcpRuntime>) => Promise<T>) =>
     within(i => work(stateOf({ db: i.db, tenantId: i.tenantId }), embeddedMcpRuntime(i)));
-  const connect = (scope: string) => within(i => signIn(oauthClient({ env, store: createPgOAuthStore(i.db, i.tenantId) }), { scope }));
-  return { env, owner, mcp, state, connect };
+  const connect = (scope: string) => within(async i => {
+    const client = oauthClient({ env, store: createPgOAuthStore(i.db, i.tenantId) });
+    return { ...await signIn(client, { scope }), cookie: client.jar.get(ACCOUNT_COOKIE)! };
+  });
+  const approve = <T>(cookie: string | undefined, work: (surface: ReturnType<typeof assembleApprovalSurface>) => Promise<T>, tenant?: string) =>
+    within(i => {
+      const host = { db: i.db, tenantId: tenant ?? i.tenantId };
+      const profile = mcpApprovalContributor(env)!(host, name => name === ACCOUNT_COOKIE ? cookie : undefined);
+      return work(assembleApprovalSurface([profile], stateOf(host).handoffs, embeddedMcpRuntime(i)));
+    });
+  return { env, owner, mcp, state, connect, approve };
 }
 async function ownerJourney(d: ReturnType<typeof deployment>, h: RouterHarness, w: SemanticWorkflow) {
   const run = await d.owner<RouterRecord>('simulate', w, ROUTER_OWNER);
@@ -77,17 +89,17 @@ describe('BUILD-MCP-002 in-chat execution journey (embedded runtime, MOCKED chai
     expect(approval).toMatchObject({ ok: true, status: 'PENDING', authority: 'NONE', gates: { enabledByDeployment: { enabled: true, mockedHarness: true } } });
     expect(h.counters.sends).toBe(0);
 
-    // FloFi /approve: the owner proved ROUTER_OWNER (EIP-4361 session); the server re-verifies and the claim binds that wallet.
-    const digest = credentialDigest(HANDOFF_KEY, credentialOf('handoff', decodeURIComponent(new URL(approval.approvalUrl).hash.slice(1)))!);
+    // Use the short-lived signing link issued to the original browser, exactly as the Open FloFi path does.
+    const opened = await d.approve(tokens.cookie, surface => openBrowserApproval(surface, approval.approvalId, 'https://flofi.test'));
+    const secret = decodeURIComponent(new URL(opened.approvalUrl).hash.slice(1));
     const wallet = { namespace: 'eip155' as const, address: ROUTER_OWNER };
-    const claimed = await d.state(async (s, runtime) => {
-      const h0 = (await s.handoffs.bySecret(digest, new Date()))!, verified = await verifyHandoff(h0, runtime, readHandoffPolicy({}));
-      if (!verified.ok) throw new Error(verified.code);
-      expect(verified.composition.workflow).toEqual(composed.workflow);
-      return { result: await s.handoffs.claim(digest, wallet, new Date(), CLAIM_SECONDS, () => ({ ok: true, share: true })), workflow: verified.composition.workflow };
-    });
-    expect(claimed.result).toMatchObject({ ok: true, handoff: { status: 'CLAIMED', shareStatus: true } });
-    expect((await d.state(s => s.handoffs.apply(digest, wallet, new Date()))).ok).toBe(true);
+    expect(await d.approve(undefined, surface => viewApproval(surface, secret, []))).toMatchObject({ sameAccount: false, statusShared: false });
+    await expect(d.approve(tokens.cookie, surface => claimApproval(surface, secret, [], null))).rejects.toThrow('EVM_WALLET_PROOF_REQUIRED');
+    const claimed = await d.approve(tokens.cookie, surface => claimApproval(surface, secret, [wallet], null));
+    expect(claimed.view).toMatchObject({ status: 'CLAIMED', statusShared: true });
+    expect(claimed.workflow).toEqual(composed.workflow);
+    expect(await d.approve(tokens.cookie, surface => applyApproval(surface, secret, [wallet], claimed.workflow)))
+      .toMatchObject({ status: 'APPLIED', statusShared: true });
     expect((await d.mcp(tokens.access_token, 'get_execution_progress', { approvalId: approval.approvalId })).output)
       .toMatchObject({ ok: true, status: 'APPLIED', runs: [], runsVisible: true, authority: 'NONE' });
 
@@ -112,10 +124,25 @@ describe('BUILD-MCP-002 in-chat execution journey (embedded runtime, MOCKED chai
     const again = (await d.mcp(tokens.access_token, 'get_execution_progress', { approvalId: approval.approvalId })).output as { runs: { executionId: string }[] };
     expect(again.runs.map(r => r.executionId)).toEqual([final.id]);
 
-    // The owner stops sharing: the chat sees the approval but no run.
-    await d.state(s => s.handoffs.setSharing(digest, wallet, false, new Date()));
+    // The signing link was consumed. Receipt consent remains editable by the proven claimant and the originating account together.
+    await expect(d.approve(tokens.cookie, surface => shareApproval(surface, secret, [wallet], false))).rejects.toThrow('HANDOFF_NOT_FOUND');
+    const stranger = await d.connect('flofi.strategy flofi.approval flofi.runs');
+    const share = (cookie: string | undefined, wallets: readonly typeof wallet[], enabled: boolean, tenant?: string) =>
+      d.approve(cookie, surface => shareAppliedMcpApproval(surface, approval.approvalId, wallets, enabled), tenant);
+    await expect(share(undefined, [wallet], true)).rejects.toThrow('HANDOFF_NOT_FOUND');
+    await expect(share(stranger.cookie, [wallet], true)).rejects.toThrow('HANDOFF_NOT_FOUND');
+    await expect(share(tokens.cookie, [], false)).rejects.toThrow('HANDOFF_NOT_FOUND');
+    await expect(share(tokens.cookie, [{ ...wallet, address: '0x' + '6'.repeat(40) }], false)).rejects.toThrow('HANDOFF_NOT_FOUND');
+    await expect(share(tokens.cookie, [wallet], false, 'another-tenant')).rejects.toThrow('HANDOFF_NOT_FOUND');
+    expect(await share(undefined, [wallet], false)).toEqual({ statusShared: false });
     expect((await d.mcp(tokens.access_token, 'get_execution_progress', { approvalId: approval.approvalId })).output)
       .toMatchObject({ runs: [], runsVisible: false, note: expect.stringContaining('not shared') });
+    expect(await share(tokens.cookie, [wallet], true)).toEqual({ statusShared: true });
+    for (const tool of ['get_execution_progress', 'get_approval_status']) {
+      expect((await d.mcp(tokens.access_token, tool, { approvalId: approval.approvalId })).output).toMatchObject({ runs: progress.runs });
+      expect((await d.mcp(stranger.access_token, tool, { approvalId: approval.approvalId })).output).toEqual({ ok: false, code: 'APPROVAL_NOT_FOUND' });
+    }
+    expect(await share(tokens.cookie, [wallet], false)).toEqual({ statusShared: false });
 
     // Run reads through MCP need a wallet the account linked on FloFi; an execution id alone grants nothing.
     const read = () => d.mcp(tokens.access_token, 'get_execution_status', { executionId: final.id });
@@ -126,7 +153,6 @@ describe('BUILD-MCP-002 in-chat execution journey (embedded runtime, MOCKED chai
     expect((await read()).output).toMatchObject({ ok: true, executionId: final.id, status: 'RECONCILED', owner: ROUTER_OWNER, accessBasis: 'ACCOUNT_LINKED_WALLET' });
     expect((await d.mcp(tokens.access_token, 'get_evidence', { executionId: final.id })).output).toMatchObject({ ok: true, evidence: { environment: 'MOCKED', canonical: true } });
     // Another account, even with the run id and its own token, sees nothing.
-    const stranger = await d.connect('flofi.strategy flofi.approval flofi.runs');
     expect((await d.mcp(stranger.access_token, 'get_execution_status', { executionId: final.id })).output).toEqual({ ok: false, code: 'RUN_NOT_FOUND' });
     expect((await d.mcp(stranger.access_token, 'get_execution_progress', { approvalId: approval.approvalId })).output).toEqual({ ok: false, code: 'APPROVAL_NOT_FOUND' });
     // Revoking the link removes the access at once.

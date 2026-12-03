@@ -122,18 +122,21 @@ describe('BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001: the one-step conse
   const handoff = (requesterKind: string, shareStatus: boolean) => ({ handoffId: 'apr_' + 'a'.repeat(26), requesterKind, requesterRef: 'ref', status: 'CLAIMED',
     workflowHash: composed.workflowHash, expiresAt: new Date(), networkEnvironment: 'MAINNET', fundsClass: 'REAL_FUNDS', plan: workflowPlan(composed, { run: true }),
     claimed: { namespace: 'eip155', address: '0x' + '1'.repeat(40) }, appliedAt: null, shareStatus, runIds: [] }) as unknown as HandoffRecord;
-  const run = { runId: 'wfr_' + 'a'.repeat(26), state: 'COMPLETED' };
-  const runs = { byHandoff: async () => run, steps: async () => { throw new Error('RUN_READ'); }, groups: async () => [] } as never;
+  const runs = (h: HandoffRecord) => ({ byHandoff: async () => ({ runId: 'wfr_' + 'a'.repeat(26), state: 'COMPLETED',
+    handoffId: h.handoffId, requester: { kind: h.requesterKind, ref: h.requesterRef }, workflowHash: h.workflowHash, owner: h.claimed }),
+    steps: async () => { throw new Error('RUN_READ'); }, groups: async () => [] }) as never;
   it('without status sharing the requester reads NOT_SHARED, never the run\'s outcome (as for a SINGLE_FLOW proposal)', async () => {
     for (const kind of ['MCP_ACCOUNT', 'CHANNEL_CONVERSATION']) {
-      const progress = await approvalProgress(handoff(kind, false), runtime(null), untouched, 'https://flofi.test', runs);
+      const h = handoff(kind, false);
+      const progress = await approvalProgress(h, runtime(null), untouched, 'https://flofi.test', runs(h));
       expect(progress, kind).toMatchObject({ workflowRun: null, runsVisible: false, statusHidden: true, runs: [] });
       expect(approvalState(progress)).toMatchObject({ state: 'STATUS_UNKNOWN', reason: 'NOT_SHARED' });
     }
   });
   it('a shared one-step run, and any multi-step or Editor run, still reads its run (the existing rule)', async () => {
     // Shared: the run is read (the double throws on the step read, proving it is consulted).
-    await expect(approvalProgress(handoff('MCP_ACCOUNT', true), runtime(null), untouched, 'https://flofi.test', runs)).rejects.toThrow('RUN_READ');
-    await expect(approvalProgress(handoff('EDITOR_SESSION', false), runtime(null), untouched, 'https://flofi.test', runs)).rejects.toThrow('RUN_READ');
+    for (const h of [handoff('MCP_ACCOUNT', true), handoff('EDITOR_SESSION', false)]) {
+      await expect(approvalProgress(h, runtime(null), untouched, 'https://flofi.test', runs(h))).rejects.toThrow('RUN_READ');
+    }
   });
 });

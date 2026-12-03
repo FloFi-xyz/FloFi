@@ -9,8 +9,9 @@ import { trustedFlofiUrl } from '../../platform/navigation.ts';
 
 // BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001: hosts cache a panel by its URI, so the bounded signing frame and state-aware panel ship under a
 // new one (flofi-mcp review). The earlier URIs stay registered and serve the same document for existing conversations.
-// BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001: native wallet signing ships under v3; v2 stays registered (same document) for existing conversations.
-export const PANEL_URI = 'ui://flofi/approval-panel-chat-first-v3.html';
+// Old resource URIs stay readable by existing conversations.
+export const PANEL_URI = 'ui://flofi/approval-panel-chat-first-v4.html';
+export const NATIVE_SIGNING_PANEL_URI = 'ui://flofi/approval-panel-chat-first-v3.html';
 export const PREVIOUS_PANEL_URI = 'ui://flofi/approval-panel-chat-first-v2.html';
 export const OLDER_PANEL_URI = 'ui://flofi/approval-panel-chat-first-v1.html';
 export const LEGACY_PANEL_URI = 'ui://flofi/approval-panel.html';
@@ -54,6 +55,12 @@ export function panelPresentation(input: { readonly status: string; readonly pro
     'Confira a simulação recente e confirme na sua carteira. Este painel acompanha o resultado registrado.'), t('Awaiting signature', 'Aguardando assinatura'), false, true);
   const ENDED: Record<string, [string, string]> = { EXPIRED: ['Expired', 'Expirada'], SUPERSEDED: ['Replaced by a newer request', 'Substituída por um pedido mais recente'],
     REVOKED: ['Withdrawn', 'Retirada'], STALE: ['No longer reproducible', 'Não é mais reproduzível'], CANCELLED: ['Ended', 'Encerrado'] };
+  const OBSERVING: Readonly<Record<string, readonly [string, string]>> = {
+    UNIVERSAL_PROVIDER_PROCESSING: ['The provider is processing the operation.', 'O provedor está processando a operação.'],
+    UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS: ['Awaiting Bitcoin network confirmations.', 'Aguardando confirmações da rede Bitcoin.'],
+    UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED: ['The provider rejected the operation. A refund is expected.', 'O provedor recusou a operação. O reembolso é esperado.'],
+    UNIVERSAL_REFUND_NOT_OBSERVED: ['The provider reported a refund. FloFi is verifying it on chain.', 'O provedor informou um reembolso. A FloFi está verificando na rede.'],
+  };
   if (!cs) {
     if (ENDED[status]) return make('ENDED', t(ENDED[status]![0], ENDED[status]![1]), t('This approval can no longer be authorized. Ask for a new proposal to continue.',
       'Esta aprovação não pode mais ser autorizada. Peça uma nova proposta para continuar.'), t(ENDED[status]![0], ENDED[status]![1]), true);
@@ -63,8 +70,10 @@ export function panelPresentation(input: { readonly status: string; readonly pro
   switch (state) {
     case 'CONFIRMED': return make('COMPLETED', t('Completed', 'Concluído'), t('Reconciled on chain by FloFi. Nothing else needs your wallet.',
       'Reconciliado na rede pela FloFi. Nada mais precisa da sua carteira.'), t('Completed', 'Concluído'), final);
+    case 'REFUNDED': return make('ENDED', t('Refunded', 'Reembolsado'), t('FloFi verified that the source funds were returned.',
+      'A FloFi verificou que os fundos de origem foram devolvidos.'), t('Refunded', 'Reembolsado'), final);
     case 'SUBMITTED': case 'PENDING_CONFIRMATION': return make('IN_PROGRESS', t('Confirming on chain', 'Confirmando na rede'),
-      reason === 'WALLET_BATCH_REPORT_PENDING' ? t('Your wallet was asked to send this batch. Reopen FloFi in this browser so your wallet can report it; never sign it again.',
+      Object.hasOwn(OBSERVING, reason) ? t(...OBSERVING[reason]!) : reason === 'WALLET_BATCH_REPORT_PENDING' ? t('Your wallet was asked to send this batch. Reopen FloFi in this browser so your wallet can report it; never sign it again.',
         'A carteira foi chamada para enviar este lote. Reabra a FloFi neste navegador para a carteira informá-lo; nunca assine de novo.')
         : t('FloFi follows the network and reconciles automatically. Nothing is sent again.', 'A FloFi acompanha a rede e reconcilia automaticamente. Nada é enviado de novo.'),
       t('In progress', 'Em andamento'), false, reason === 'WALLET_BATCH_REPORT_PENDING');
@@ -225,7 +234,7 @@ export function panelMain(settings: PanelSettings, trustedUrl: typeof trustedFlo
       ? /^#flofi_hs_[A-Za-z0-9_-]{43}$/.test(url.hash) : url.hash === `#${approvalId}`) ? url : null;
   };
   const receipt = (run: Json): string | null => {
-    if (run.reconciled !== true || typeof run.receiptUrl !== 'string' || typeof run.executionId !== 'string') return null;
+    if (run.reconciled !== true && !(run.status === 'REFUNDED' && run.refundVerified === true) || typeof run.receiptUrl !== 'string' || typeof run.executionId !== 'string') return null;
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(run.executionId)) return null;
     const url = trustedUrl(run.receiptUrl, settings.origin);
     return url?.href === `${settings.origin}/app/dashboard/runs/${encodeURIComponent(run.executionId)}` ? url.href : null;
@@ -371,8 +380,14 @@ export function panelMain(settings: PanelSettings, trustedUrl: typeof trustedFlo
       const progress = await callTool('get_execution_progress', { approvalId });
       if (disposed || view.approval?.approvalId !== approvalId) return;
       view.progress = progress;
-      view.walletSigning = progress.walletSigning && typeof progress.walletSigning === 'object' ? progress.walletSigning as unknown as WalletSigning : view.walletSigning;
-      view.walletPanel = isWalletPanel(progress.walletPanel) ? progress.walletPanel : view.walletPanel;
+      if (progress.statusShared === false && progress.status !== 'PENDING') {
+        view.walletSigning = null;
+        view.walletPanel = null;
+        view.walletNote = null;
+      } else {
+        view.walletSigning = progress.walletSigning && typeof progress.walletSigning === 'object' ? progress.walletSigning as unknown as WalletSigning : view.walletSigning;
+        view.walletPanel = isWalletPanel(progress.walletPanel) ? progress.walletPanel : view.walletPanel;
+      }
       view.error = null;
       report();
     } catch (error) { view.error = error instanceof Error ? error.message : 'PROGRESS_FAILED'; }
@@ -396,15 +411,19 @@ export function panelMain(settings: PanelSettings, trustedUrl: typeof trustedFlo
     if (!progress) return;
     // Explicit projection: even a malformed progress response cannot smuggle a capability/payload into model context.
     const token = (v: unknown) => typeof v === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(v) && !v.startsWith('flofi_') ? v : null;
-    const hash = (v: unknown) => typeof v === 'string' && /^0x[0-9a-f]{64}$/.test(v) ? v : null;
+    const hash = (v: unknown) => typeof v === 'string' && /^(?:0x|sha256:)[0-9a-f]{64}$/.test(v) ? v : null;
     const runs = (Array.isArray(progress.runs) ? progress.runs as Json[] : []).filter(r => r && typeof r === 'object').map(r => ({
       executionId: token(r.executionId), flow: token(r.flow), status: token(r.status), reconciled: r.reconciled === true,
       terminal: r.terminal === true, evidenceEnvironment: token(r.evidenceEnvironment), evidenceBundleHash: hash(r.evidenceBundleHash), receiptUrl: receipt(r) }));
     // BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001: a run approval (one step or several) reports its run's state, next action and step states.
     const wr = progress.workflowRun && typeof progress.workflowRun === 'object' ? progress.workflowRun as Json : null;
     const workflowRun = wr ? { state: token(wr.state), nextAction: token(wr.nextAction), code: token(wr.code), halted: token(wr.halted), steps: (Array.isArray(wr.steps) ? wr.steps as Json[] : []).slice(0, 8)
-      .filter(step => step && typeof step === 'object').map(step => ({ index: Number.isInteger(step.index) ? step.index as number : null, action: token(step.action), state: token(step.state),
-        code: token(step.code), receiptUrl: stepReceipt(step) })) } : null;
+      .filter(step => step && typeof step === 'object').map(step => {
+        const outcome = step.outcome && typeof step.outcome === 'object' ? step.outcome as Json : null;
+        const evidence = outcome?.evidence && typeof outcome.evidence === 'object' ? outcome.evidence as Json : null;
+        return { index: Number.isInteger(step.index) ? step.index as number : null, action: token(step.action), state: token(stepStatus(step)),
+          code: token(step.code), receiptUrl: stepReceipt(step), evidenceEnvironment: token(evidence?.environment), evidenceBundleHash: hash(evidence?.bundleHash) };
+      }) } : null;
     const status = token(progress.status), runsComplete = progress.runsComplete !== false, phase = presentation().phase;
     // The canonical lifecycle the model is told to report (closed tokens only); the panel's phase is presentation.
     const csRaw = progress.conversationState && typeof progress.conversationState === 'object' ? progress.conversationState as Json : null;
@@ -417,7 +436,7 @@ export function panelMain(settings: PanelSettings, trustedUrl: typeof trustedFlo
     const lines = [`FloFi approval ${view.approval?.approvalId}: ${String(status)}${conversationState ? `, conversationState ${String(conversationState.state)}${conversationState.reason ? ` (${conversationState.reason})` : ''}, final ${String(conversationState.final)}` : ''}.`, ...runs.map(r =>
       `Run ${String(r.executionId)} (${String(r.flow)}): ${String(r.status)}${r.evidenceEnvironment ? `, evidence ${String(r.evidenceEnvironment)} ${String(r.evidenceBundleHash ?? '')}` : ''}.${r.receiptUrl ? ` Receipt: ${r.receiptUrl}` : ''}`),
       ...workflowRun ? [`Workflow run: ${String(workflowRun.state)}, next ${String(workflowRun.nextAction)}${workflowRun.code ? `, code ${workflowRun.code}` : ''}${workflowRun.halted ? `, halted ${workflowRun.halted}` : ''}.`,
-        ...workflowRun.steps.map(step => `Step ${String((step.index ?? 0) + 1)} (${String(step.action)}): ${String(step.state)}${step.code ? ` (${step.code})` : ''}.${step.receiptUrl ? ` Receipt: ${step.receiptUrl}` : ''}`),
+        ...workflowRun.steps.map(step => `Step ${String((step.index ?? 0) + 1)} (${String(step.action)}): ${String(step.state)}${step.code ? ` (${step.code})` : ''}.${step.receiptUrl ? ` Receipt: ${step.receiptUrl}` : ''}${step.evidenceBundleHash ? ` Evidence: ${step.evidenceBundleHash}` : ''}`),
         ...workflowRun.code === 'WALLET_BATCH_OUTCOME_UNKNOWN' || workflowRun.steps.some(step => step.code === 'WALLET_BATCH_OUTCOME_UNKNOWN')
           ? ['A batch handed to the owner\'s wallet may have executed: never report it as not run and never propose it again before the owner checks the wallet activity.'] : []] : [],
       ...runsComplete ? [] : ['Some runs of this approval could not be read now: their state is UNKNOWN — this is not evidence that nothing was sent.'],
@@ -429,12 +448,16 @@ export function panelMain(settings: PanelSettings, trustedUrl: typeof trustedFlo
   /** A step's verified receipt: only FloFi's own Dashboard run page for that execution (the page itself still requires the owner's wallet). */
   function stepReceipt(step: Json): string | null {
     const outcome = step.outcome && typeof step.outcome === 'object' ? step.outcome as Json : null;
-    if (step.state !== 'RECONCILED' || !outcome || typeof outcome.receiptUrl !== 'string' || typeof outcome.executionId !== 'string') return null;
-    return receipt({ reconciled: true, receiptUrl: outcome.receiptUrl, executionId: outcome.executionId });
+    if (!outcome || typeof outcome.receiptUrl !== 'string' || typeof outcome.executionId !== 'string') return null;
+    return receipt({ reconciled: step.state === 'RECONCILED', status: outcome.status,
+      refundVerified: stepStatus(step) === 'REFUNDED', receiptUrl: outcome.receiptUrl, executionId: outcome.executionId });
+  }
+  function stepStatus(step: Json): unknown {
+    return step.state === 'FAILED' && step.code === 'BRIDGE_REFUNDED' && step.outcome != null ? 'REFUNDED' : step.state;
   }
   const STEP_STATE: Record<string, [string, string]> = { PENDING: ['Waiting', 'Aguardando'], READY: ['Ready for your wallet', 'Pronto para sua carteira'],
     AWAITING_OWNER: ['Awaiting your signature', 'Aguardando sua assinatura'], DELEGATED: ['Authorized', 'Autorizado'], RECONCILED: ['Reconciled', 'Reconciliado'],
-    FAILED: ['Failed', 'Falhou'], UNCERTAIN: ['Outcome unknown: never sent again', 'Resultado desconhecido: nunca reenviado'], SKIPPED: ['Not run', 'Não executado'],
+    FAILED: ['Failed', 'Falhou'], REFUNDED: ['Refunded', 'Reembolsado'], UNCERTAIN: ['Outcome unknown: never sent again', 'Resultado desconhecido: nunca reenviado'], SKIPPED: ['Not run', 'Não executado'],
     BLOCKED: ['Blocked', 'Bloqueado'] };
   // `SKIPPED` means never ran (workflow-runs/state-machine.ts), e.g. the remaining steps of an ended run.
 
@@ -480,8 +503,8 @@ export function panelMain(settings: PanelSettings, trustedUrl: typeof trustedFlo
     if (runSteps.length) {
       const list = el('ul', undefined, 'runs');
       for (const step of runSteps) {
-        const words = STEP_STATE[String(step.state)];
-        const row = el('li', `${L('Step', 'Etapa')} ${Number(step.index) + 1} · ${String(step.action)} · ${words ? L(words[0], words[1]) : String(step.state)}`), link = stepReceipt(step);
+        const status = String(stepStatus(step)), words = STEP_STATE[status];
+        const row = el('li', `${L('Step', 'Etapa')} ${Number(step.index) + 1} · ${String(step.action)} · ${words ? L(words[0], words[1]) : status}`), link = stepReceipt(step);
         if (link) row.append(button(L('View receipt', 'Ver recibo'), () => { void openLink(link).catch(() => { view.error = 'OPEN_LINK_REFUSED'; render(); }); }));
         list.append(row);
       }
@@ -547,6 +570,12 @@ export function panelMain(settings: PanelSettings, trustedUrl: typeof trustedFlo
         root.append(el('p', L('In-chat authorization needs a wallet that is available in this host. If your wallet is unavailable here, Open FloFi is an optional external fallback; that fallback is not completion inside the chat.',
           'A autorização no chat precisa de uma carteira disponível neste aplicativo. Se a sua carteira não estiver disponível aqui, Abrir a FloFi é uma alternativa externa opcional, que não conclui a operação dentro do chat.'), 'muted'));
       }
+    }
+    if (status === 'APPLIED' && view.progress?.statusShared === false) {
+      // Initial tool content validates the public approval id. The mutable approval URL can carry a consumed signing secret.
+      const manage = new URL(`/approve?view=receipt-sharing#${a.approvalId}`, settings.origin);
+      root.append(button(L('Manage sharing in FloFi', 'Gerenciar compartilhamento na FloFi'), () => void openLink(manage.href)
+        .catch(() => { view.error = 'OPEN_LINK_REFUSED'; render(); })));
     }
     if (!signingFrame && a.approvalUrl && shown.actionable && !terminal(status)) {
       const fallback = el('p', L('Or open this link in a browser with your wallet: ', 'Ou abra este link num navegador com a sua carteira: '), 'muted');

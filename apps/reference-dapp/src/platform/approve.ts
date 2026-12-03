@@ -41,6 +41,11 @@ export type ApprovalKindProfile = {
   readonly claimPolicy?: ClaimPolicy;
   /** The requester this browser itself is, if any (an MCP account's own browser): its status sharing defaults on. */
   readonly viewerRequester?: () => Promise<RequesterScope | null>;
+  readonly receiptRecovery?: {
+    readonly ownedWallets: (wallets: readonly WalletRef[]) => Promise<readonly WalletRef[]>;
+    readonly canShare: (approvalId: string, requester: string) => Promise<boolean>;
+    readonly setSharing: (approvalId: string, requester: string, share: boolean) => Promise<boolean>;
+  };
 };
 export type ApprovalContribution = { readonly scheme: ApprovalLinkScheme; readonly profiles: Partial<Readonly<Record<ApprovalRequesterKind, ApprovalKindProfile>>> };
 /** Where the deployment's approval handoffs live, and how a contribution reads this request's cookies (its own sign-in cookie, if any). */
@@ -105,6 +110,19 @@ export async function openBrowserApproval(surface: ApprovalSurface, approvalId: 
     grantId: h.grantId!, clientId: h.clientId, displayName: h.clientName }, approvalId);
 }
 
+/** An applied approval can show the requesting browser which wallet proof is needed to manage receipt consent. */
+export async function viewAppliedMcpApproval(surface: ApprovalSurface, approvalId: unknown, wallets: readonly WalletRef[]): Promise<ApprovalView & { readonly receiptConsentAllowed?: true }> {
+  if (typeof approvalId !== 'string' || !/^apr_[a-z2-7]{26}$/.test(approvalId)) return refuse('HANDOFF_NOT_FOUND');
+  const profile = surface.profiles.MCP_ACCOUNT;
+  const requester = await profile?.viewerRequester?.();
+  if (requester?.kind !== 'MCP_ACCOUNT') return refuse('HANDOFF_NOT_FOUND');
+  const h = await surface.handoffs.forRequester(approvalId, requester, new Date());
+  if (h?.status !== 'APPLIED') return refuse('HANDOFF_NOT_FOUND');
+  const view = approvalView(h, null, { wallets: await mcpConsentWallets(profile, wallets), requester });
+  const allowed = await profile?.receiptRecovery?.canShare(approvalId, requester.ref);
+  return { ...view, ...allowed ? { receiptConsentAllowed: true as const } : {} };
+}
+
 /** An APPLIED link is consumed. Recovery uses its public id plus the claimant's proven wallet, re-verifying the exact proposal.
  * No capability is reissued, no status changes, no simulation/Review/authorization survives a reload. */
 export async function resumeApproval(surface: ApprovalSurface, approvalId: unknown, wallets: readonly WalletRef[]): Promise<ClaimedProposal> {
@@ -132,7 +150,7 @@ export async function viewApproval(surface: ApprovalSurface, secret: unknown, wa
   const { handoff: h, profile } = await locate(surface, secret, now);
   const sequenceStarted = h.plan.kind === 'SEQUENTIAL' && h.status !== 'PENDING';
   const verified = !sequenceStarted && (h.status === 'PENDING' || h.status === 'CLAIMED' || h.status === 'APPLIED') ? await verifyHandoff(h, surface.runtime, profile.policy) : null;
-  const view = approvalView(h, verified, await viewerOf(profile, wallets));
+  const view = approvalView(h, verified, await viewerOf(profile, await mcpConsentWallets(profile, wallets)));
   // BUILD-CHAT-E2E-001: once a sequence's run exists, its owner (and only its owner) sees the run here.
   const run = sequenceStarted && surface.workflowRuns ? await surface.workflowRuns.store.byHandoff(h.handoffId) : null;
   if (!run || !surface.workflowRuns) return view;
@@ -165,7 +183,7 @@ export async function previewApproval(surface: ApprovalSurface, secret: unknown,
  * Claims the proposal for the wallet this browser proved (the namespace the workflow needs) and returns the re-composed authoring
  * command. `share` is the owner's choice to let the requester see the status of runs started from it.
  */
-export async function claimApproval(surface: ApprovalSurface, secret: unknown, wallets: readonly WalletRef[], share: boolean, now = new Date()): Promise<ClaimedProposal> {
+export async function claimApproval(surface: ApprovalSurface, secret: unknown, wallets: readonly WalletRef[], share: boolean | null, now = new Date()): Promise<ClaimedProposal> {
   const { handoff: current, digest, kinds, profile } = await locate(surface, secret, now);
   const namespace = planNamespace(current.plan), sequence = current.plan.kind === 'SEQUENTIAL';
   const wallet = wallets.find(w => w.namespace === namespace) ?? refuse(namespace === 'solana' ? 'SOLANA_WALLET_PROOF_REQUIRED' : 'EVM_WALLET_PROOF_REQUIRED');
@@ -179,9 +197,12 @@ export async function claimApproval(surface: ApprovalSurface, secret: unknown, w
   // The requester's own rule reads only the handoff's immutable requester data, so deciding it before the row lock is exact.
   const rule = profile.claimPolicy ? await profile.claimPolicy(current, wallet) : { ok: true } as const;
   if (current.requesterKind === 'DEVELOPER_PROJECT' && current.requesterRef.endsWith('.production') && !rule.ok) return refuse(rule.code);
+  // An untouched checkbox is distinct from an opt-out. Resolve the same-account default using this claim's authenticated session.
+  const requester = share === null && current.requesterKind === 'MCP_ACCOUNT' ? await profile.viewerRequester?.() : null;
+  const shareStatus = share === true || (requester?.kind === 'MCP_ACCOUNT' && requester.ref === current.requesterRef);
   const claimed = await surface.handoffs.claim(digest, wallet, now, CLAIM_SECONDS, h => h.workflowHash !== current.workflowHash ? { ok: false, code: 'HANDOFF_STALE', stale: true }
     : !verified.ok ? { ok: false, code: verified.code, ...'stale' in verified && verified.stale ? { stale: true } : {} }
-      : !rule.ok ? { ok: false, code: rule.code } : { ok: true, share: share === true }, kinds);
+      : !rule.ok ? { ok: false, code: rule.code } : { ok: true, share: shareStatus }, kinds);
   if (!claimed.ok) return refuse(claimed.code);
   if (!verified.ok) return refuse(verified.code);
   const view = approvalView(claimed.handoff, verified, await viewerOf(profile, wallets));
@@ -393,8 +414,9 @@ export async function workflowRunUserFundedReport(surface: ApprovalSurface, appr
 
 /** The claimant turns status sharing with the requester on or off. */
 export async function shareApproval(surface: ApprovalSurface, secret: unknown, wallets: readonly WalletRef[], share: boolean, now = new Date()): Promise<{ statusShared: boolean }> {
-  const { handoff: current, digest, kinds } = await locate(surface, secret, now);
-  const updated = await surface.handoffs.setSharing(digest, claimantOf(current, wallets), share === true, now, kinds) ?? refuse('HANDOFF_NOT_FOUND');
+  const { handoff: current, digest, kinds, profile } = await locate(surface, secret, now);
+  if (current.requesterKind === 'MCP_ACCOUNT' && current.status !== 'CLAIMED') return refuse('HANDOFF_NOT_FOUND');
+  const updated = await surface.handoffs.setSharing(digest, claimantOf(current, await mcpConsentWallets(profile, wallets)), share === true, now, kinds) ?? refuse('HANDOFF_NOT_FOUND');
   return { statusShared: updated.shareStatus };
 }
 
@@ -407,3 +429,21 @@ export async function shareAppliedDeveloperApproval(surface: ApprovalSurface, ap
   }
   return refuse('HANDOFF_NOT_FOUND');
 }
+
+/** Enabling receipt sharing requires the requester and claimant. The claimant can withdraw their consent. */
+export async function shareAppliedMcpApproval(surface: ApprovalSurface, approvalId: unknown, wallets: readonly WalletRef[], share: boolean) {
+  if (typeof approvalId !== 'string' || !/^apr_[a-z2-7]{26}$/.test(approvalId)) return refuse('HANDOFF_NOT_FOUND');
+  const enable = share === true;
+  const profile = surface.profiles.MCP_ACCOUNT;
+  const requester = enable || profile?.receiptRecovery ? await profile?.viewerRequester?.() : null;
+  if (enable && requester?.kind !== 'MCP_ACCOUNT') return refuse('HANDOFF_NOT_FOUND');
+  for (const wallet of await mcpConsentWallets(profile, wallets)) {
+    const updated = await surface.handoffs.setAppliedMcpSharing(approvalId, requester?.ref ?? null, wallet, enable);
+    if (updated) return { statusShared: updated.shareStatus };
+  }
+  if (requester?.kind === 'MCP_ACCOUNT' && await profile?.receiptRecovery?.setSharing(approvalId, requester.ref, enable)) return { statusShared: enable };
+  return refuse('HANDOFF_NOT_FOUND');
+}
+
+const mcpConsentWallets = (profile: ApprovalKindProfile | undefined, wallets: readonly WalletRef[]) =>
+  profile?.receiptRecovery?.ownedWallets(wallets) ?? wallets;

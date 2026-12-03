@@ -21,7 +21,7 @@ import { developerApprovalChanged } from '../developer/dispatch';
 import { applyApproval, claimApproval, openBrowserApproval, previewApproval, resumeApproval, shareAppliedDeveloperApproval, shareApproval, viewApproval, workflowRunAuthorize, workflowRunCancel,
   workflowRunContinue, workflowRunResume, workflowRunReview, workflowRunStart, workflowRunStatus, type ApprovalPreview, type ApprovalView,
   type ApprovalSurface, type ClaimedProposal } from '../platform/index';
-import { workflowRunUserFundedAuthorize, workflowRunUserFundedConsent, workflowRunUserFundedDecline, workflowRunUserFundedPermit, workflowRunUserFundedUpgrade, workflowRunUserFundedPrepare,
+import { shareAppliedMcpApproval, viewAppliedMcpApproval, workflowRunUserFundedAuthorize, workflowRunUserFundedConsent, workflowRunUserFundedDecline, workflowRunUserFundedPermit, workflowRunUserFundedUpgrade, workflowRunUserFundedPrepare,
   workflowRunUserFundedReport, workflowRunUserFundedStart, workflowRunUserFundedWalletRefused, workflowRunUserFundedWalletRejected } from '../platform/approve';
 import type { PreparedGroupView } from '../workflow-runs/service';
 import { canvasWorkflowOfStrategy } from '../editor/workflow-strategy';
@@ -97,12 +97,12 @@ export async function approvalHandoffPreview(secret: string): Promise<Result<App
  * Claims the proposal for the wallet this browser proved (the namespace the workflow needs) and returns the re-composed authoring
  * command. `share` is the owner's choice to let the requester see the status of runs started from it.
  */
-export async function claimApprovalHandoff(secret: string, share: boolean): Promise<Result<ClaimedProposal>> {
+export async function claimApprovalHandoff(secret: string, share: boolean | null): Promise<Result<ClaimedProposal>> {
   return withFlightProductAccess(async () => {
   try {
     if (remoteAutomationApproval(secret)) return await withFlightAccess(async () =>
       ({ ok: true, value: await remoteApproval<ClaimedProposal>('claim', [secret, share === true]) }));
-    const value = await claimApproval(await surface(), secret, await flightProposalWallets(await currentWalletPrincipals()), share === true);
+    const value = await claimApproval(await surface(), secret, await flightProposalWallets(await currentWalletPrincipals()), share === null ? null : share === true);
     notify(secret); return { ok: true, value };
   } catch (cause) { return failure(cause); }
 
@@ -147,6 +147,12 @@ const runAction = async <T>(work: (approvals: ApprovalSurface, wallets: Awaited<
 
 export async function setAppliedDeveloperSharing(approvalId: string, share: boolean): Promise<Result<{ statusShared: boolean }>> {
   return withFlightOwner(() => runAction((s, w) => shareAppliedDeveloperApproval(s, approvalId, w, share)));
+}
+export async function setAppliedMcpSharing(approvalId: string, share: boolean): Promise<Result<{ statusShared: boolean }>> {
+  return withFlightOwner(() => runAction((surface, wallets) => shareAppliedMcpApproval(surface, approvalId, wallets, share)));
+}
+export async function appliedMcpApprovalView(approvalId: string): Promise<Result<Awaited<ReturnType<typeof viewAppliedMcpApproval>>>> {
+  return withFlightOwner(() => runAction((s, w) => viewAppliedMcpApproval(s, approvalId, w)));
 }
 /** The run's status for its owner, read-only (it never loads or resolves a step). */
 export async function workflowRunStatusHandoff(approvalId: string): Promise<Result<ClaimedProposal>> {

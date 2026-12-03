@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../../../../packages/cloud-runtime/test/pg-harness.ts';
 import type { FlowName } from '../../../backend/flows.ts';
 import { composeStrategy } from '../../engine/strategy-engine';
+import { PANEL_URI } from '../app/panel.ts';
 import { readHandoffPolicy, type HandoffPolicy } from '../execution.ts';
 import { credential, gatewayEnv, session } from '../gateway.test-harness.ts';
 import { deriveKey } from '../oauth/config.ts';
@@ -141,7 +142,7 @@ describe('BUILD-MCP-002 request_user_approval', () => {
     expect(oauthTools.map(x => x.name)).toEqual(expect.arrayContaining(['request_user_approval', 'get_approval_status', 'open_approval_session', 'get_execution_progress']));
     for (const name of ['open_approval_session', 'get_execution_progress']) expect(oauthTools.find(x => x.name === name)?._meta).toMatchObject({ ui: { visibility: ['app'] } });
     // The model-visible approval tool carries the panel pointer only (no visibility restriction).
-    expect(oauthTools.find(x => x.name === 'request_user_approval')?._meta?.ui).toEqual({ resourceUri: 'ui://flofi/approval-panel-chat-first-v3.html' });
+    expect(oauthTools.find(x => x.name === 'request_user_approval')?._meta?.ui).toEqual({ resourceUri: PANEL_URI });
   });
 });
 

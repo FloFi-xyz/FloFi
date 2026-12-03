@@ -24,7 +24,7 @@ import { ENGINE_VERSION, evaluateWorkflowGates, handoffFindings, workflowPlan, t
 import { compositionChain, externalOneStepPlan, oneStepFactsAllow, ONE_STEP_RUN_REQUESTERS } from './external-single-step.ts';
 import { assertSafeOutput } from '../mcp/simulation.ts';
 import { newId } from '../mcp/oauth/crypto.ts';
-import type { McpRuntime as EngineRuntime } from '../mcp/runtime.ts';
+import type { EvidenceRecord, McpRuntime as EngineRuntime } from '../mcp/runtime.ts';
 import { developerReturnTarget, mintApprovalSecret, type ApprovalLinkScheme } from './approval-links.ts';
 import { REQUESTER_REF, type ApprovalRequesterKind, type HandoffRecord, type HandoffStore, type RequesterScope, type WalletRef } from './handoff-store.ts';
 import { refuse } from './refusal.ts';
@@ -39,6 +39,7 @@ import { APPROVAL_SECRET_FORMAT } from './approval-link-format.ts';
 import { trustedFlofiUrl } from './navigation.ts';
 import { landedAttempts, type AttemptFacts } from '../domain/landed-attempts.ts';
 import { reviewedWorkflows } from '../workflow-runs/approval-page-origin.ts';
+import { belongsToApproval, sharedWorkflowReceiptFees } from './approval-workflow-results.ts';
 
 export const HANDOFF_SECONDS = 900;
 export const CLAIM_SECONDS = 600;
@@ -301,6 +302,7 @@ export type ClaimedProposal = { readonly view: ApprovalView & { readonly workflo
   readonly workflowHash: string; readonly workflowId: string | null };
 
 export type RunProgress = { readonly executionId: string; readonly flow: string; readonly status: string; readonly reconciled: boolean; readonly terminal: boolean;
+  readonly refundVerified?: true;
   readonly errorCode: string | null; readonly evidenceEnvironment: string | null; readonly evidenceOutcome: string | null; readonly evidenceBundleHash: string | null;
   readonly updatedAt: string; readonly receiptUrl?: string | null;
   /**
@@ -319,7 +321,7 @@ export type RunProgress = { readonly executionId: string; readonly flow: string;
 /**
  * The runs started from an APPLIED handoff whose owner chose to share them: runs of the claimant wallet, on the plan's flow, created
  * after the claim, whose reviewed workflow hashes EXACTLY to the handoff's workflow hash (an edited strategy is not this proposal).
- * Everything is read server-side as the owner; only public facts leave (ids, states, evidence environment and bundle hash).
+ * Everything is read server-side as the owner; only allowlisted status and receipt facts leave.
  */
 /**
  * BUILD-FLOFI-E2E-RELIABILITY-001: the shared runs and whether every read that decides them answered. A listing or run/record read that
@@ -357,11 +359,11 @@ export async function sharedRunsRead(h: HandoffRecord, runtime: EngineRuntime, h
     const record = await runtime.record(flow, runId, owner);
     if (!record.ok) { complete = false; continue; }
     if (!reviewedWorkflows(record.value).some(w => { try { return semanticWorkflowHash(w as Workflow) === h.workflowHash; } catch { return false; } })) continue;
-    let evidence: { environment: string; outcome: string; bundleHash: string } | null = null;
+    let evidence: EvidenceRecord | null = null;
     let repay: LendingRepayFacts | null = SOLANA_LENDING_FLOWS.has(run.value.flow) ? { repayOutcome: null, residualDebt: null } : null;
     if (run.value.hasEvidence) {
       const e = await runtime.evidence(flow, runId, owner);
-      if (e.ok && e.value) evidence = { environment: e.value.environment, outcome: e.value.outcome, bundleHash: e.value.bundleHash };
+      if (e.ok && e.value) evidence = e.value;
       if (repay && e.ok && e.value) repay = lendingRepayFacts(e.value.content);
       // A run with evidence whose evidence could not be read is not "unreconciled": its outcome is unknown, and the read is incomplete.
       else if (!e.ok) complete = false;
@@ -372,9 +374,14 @@ export async function sharedRunsRead(h: HandoffRecord, runtime: EngineRuntime, h
       (evidence.outcome === 'RECONCILED' && ['RECONCILED', 'COMPLETED'].includes(run.value.status)
         || run.value.flow === 'pix-payment' && evidence.outcome === 'PAYMENT_SETTLED' && run.value.status === 'PAYMENT_SETTLED'));
     const landed = reconciled ? null : landedAttempts(Array.isArray(run.value.attempts) ? run.value.attempts as readonly AttemptFacts[] : []);
+    const bridge = flow === 'crosschain-universal' || flow === 'crosschain-router' || flow.startsWith('crosschain-router-')
+      ? record.value as { format?: string; verdict?: string; refund?: { transactionHash?: string } | null; source?: { final?: boolean } | null } | null : null;
+    const refundVerified = !run.value.needsObservation && run.value.status === 'REFUNDED' && bridge?.verdict === 'REFUNDED'
+      && Boolean(bridge.refund?.transactionHash) && (bridge.format === 'flofi.router-run.v1' || bridge.source?.final === true);
     out.push({ executionId: run.value.runId, flow: run.value.flow, status: run.value.status, reconciled, errorCode: run.value.errorCode,
       ...landed?.label ? { landed: landed.label } : {},
-      terminal: !run.value.needsObservation && (reconciled || run.value.errorCode !== null),
+      terminal: !run.value.needsObservation && (reconciled || refundVerified || run.value.errorCode !== null),
+      ...refundVerified ? { refundVerified: true } : {},
       // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: FloFi still observes this run (its outcome can change); present only when true.
       ...run.value.needsObservation === true ? { observing: true as const } : {}, evidenceEnvironment: evidence?.environment ?? null,
       evidenceOutcome: evidence?.outcome ?? null, evidenceBundleHash: evidence?.bundleHash ?? null, updatedAt: run.value.updatedAt, ...repay ?? {} });
@@ -427,22 +434,27 @@ export type ApprovalProgress = ReturnType<typeof approvalStatus> & { readonly ru
   readonly runsComplete?: false; readonly runsReadError?: string;
   /** Present (true) only when no run of this approval was found but older runs of the wallet were not examined: never read as "no run". */
   readonly runsTruncated?: true;
+  readonly receiptSharingUrl?: string;
   /** BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001: present (true) when a one-step run's state is withheld because the owner did not share it. */
   readonly statusHidden?: true };
 export async function approvalProgress(h: HandoffRecord, runtime: EngineRuntime, handoffs: HandoffStore, origin?: string,
   workflowRuns?: Pick<WorkflowRunStore, 'byHandoff' | 'steps' | 'groups'> | null): Promise<ApprovalProgress> {
+  const status = approvalStatus(h);
+  const sharing = origin && h.requesterKind === 'MCP_ACCOUNT' && h.status === 'APPLIED' && !h.shareStatus
+    ? { receiptSharingUrl: `${origin}/approve?view=receipt-sharing#${encodeURIComponent(h.handoffId)}` } : {};
   // BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001 (flofi-workflow/security reviews): an MCP or channel proposal of ONE step keeps its one-step
   // consent contract when FloFi runs it as a run: without the owner's status sharing the requester learns nothing of what ran (as for SINGLE_FLOW).
-  if (externalOneStepPlan(h.requesterKind, h.plan) && !h.shareStatus && h.status !== 'PENDING') return { ...approvalStatus(h), runs: [], runsVisible: false,
+  if (externalOneStepPlan(h.requesterKind, h.plan) && !h.shareStatus && h.status !== 'PENDING') return { ...status, ...sharing, runs: [], runsVisible: false,
     workflowRun: null, statusHidden: true as const, note: 'The owner has not shared the status of runs started from this proposal.' };
   const run = h.plan.kind === 'SEQUENTIAL' && workflowRuns ? await workflowRuns.byHandoff(h.handoffId) : null;
-  const workflowRun = run && workflowRuns ? await runView({ store: workflowRuns }, run, { outcomes: h.shareStatus, origin: origin ?? null }) : null;
-  if (h.plan.kind === 'SEQUENTIAL') return { ...approvalStatus(h), runs: [], runsVisible: h.shareStatus, workflowRun,
+  const workflowRun = run && workflowRuns && belongsToApproval(h, run) ? await sharedWorkflowReceiptFees(h, run,
+    await runView({ store: workflowRuns }, run, { outcomes: h.shareStatus, origin: origin ?? null }), runtime) : null;
+  if (h.plan.kind === 'SEQUENTIAL') return { ...status, ...sharing, runs: [], runsVisible: h.shareStatus, workflowRun,
     note: run ? null : h.status === 'PENDING' ? 'Waiting for the owner to open the approval and prove their wallets.' : null };
   const shared = await sharedRunsRead(h, runtime, handoffs);
   // A receipt link grants no read access: the existing Dashboard still requires the execution owner's authenticated wallet.
-  const runs = shared?.runs.map(run => origin ? { ...run, receiptUrl: run.reconciled ? `${origin}/app/dashboard/runs/${encodeURIComponent(run.executionId)}` : null } : run);
-  return { ...approvalStatus(h), runs: runs ?? [], runsVisible: shared !== null, workflowRun: null,
+  const runs = shared?.runs.map(run => origin ? { ...run, receiptUrl: run.reconciled || run.refundVerified ? `${origin}/app/dashboard/runs/${encodeURIComponent(run.executionId)}` : null } : run);
+  return { ...status, ...sharing, runs: runs ?? [], runsVisible: shared !== null, workflowRun: null,
     ...shared && !shared.complete ? { runsComplete: false as const, runsReadError: 'RUNS_READ_FAILED' } : {},
     ...shared?.truncated && !shared.runs.length ? { runsTruncated: true as const } : {},
     note: shared && !shared.complete ? 'Some runs of this approval could not be read now; their state is UNKNOWN (not "not started"). Read the status again.'

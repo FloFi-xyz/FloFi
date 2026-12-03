@@ -21,7 +21,7 @@ import { useLocale } from '../i18n/locale';
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { approvalHandoffPreview, approvalHandoffView, claimApprovalHandoff, markApprovalApplied, openBrowserApprovalHandoff, resumeApprovalHandoff, setAppliedDeveloperSharing, setApprovalSharing } from '../app/approve-action';
+import { appliedMcpApprovalView, approvalHandoffPreview, approvalHandoffView, claimApprovalHandoff, markApprovalApplied, openBrowserApprovalHandoff, resumeApprovalHandoff, setAppliedDeveloperSharing, setAppliedMcpSharing, setApprovalSharing } from '../app/approve-action';
 import { DEVELOPER_LINK_PREFIX } from '../developer/link-format';
 import { AUTOMATION_LINK_PREFIX } from '../automations/link-format';
 import { EDITOR_LINK_PREFIX } from '../editor/link-format';
@@ -39,7 +39,7 @@ import { useWalletProof, WalletProof, walletProofMessage } from './wallet-proof'
 import { activeNetworkScope, mainnetCounterpart, TEST_NETWORK_NOT_AVAILABLE } from '../domain/network-scope';
 import { networkIdentity } from '../domain/network-registry';
 import { WorkflowRunPanel } from './workflow-run-panel';
-import { McpRouteState } from './mcp-route-state';
+import { McpRoutePage, McpRouteState } from './mcp-route-state';
 import { APPROVAL_NOTICE, approvalNoticePhase, type ApprovalNoticeExecution } from '../domain/approval-notice';
 
 // BUILD-DEVELOPER-001: any FloFi approval link (MCP's `flofi_hs_…` and later surfaces' own tags); the server resolves which one.
@@ -148,14 +148,15 @@ function takeSecret(presented = typeof window === 'undefined' ? '' : window.loca
 export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChange, onAvailabilityChange, onGateChange, onClaimedWallet, onClaimedDestination, execution = null }: { slot?: HTMLElement | null;
   /** BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001: the shown execution's phase (AppShell), so a loaded proposal's notice follows it. */
   execution?: ApprovalNoticeExecution;
-  surface?: 'signing' | 'canvas'; onSurfaceChange?: ((surface: 'signing' | 'canvas') => void) | undefined; onAvailabilityChange?: (available: boolean) => void;
+  surface?: 'signing' | 'canvas'; embedded?: boolean; onSurfaceChange?: ((surface: 'signing' | 'canvas') => void) | undefined; onAvailabilityChange?: (available: boolean) => void;
   onGateChange?: (blocked: boolean) => void; onClaimedWallet?: (wallet: string | null) => void;
   onClaimedDestination?: (wallet: { workflowId: string; address: string } | null) => void }) {
-  const { t: tr } = useLocale();
+  const { language, t: tr } = useLocale();
   const { state, restoreWorkflow } = useWorkflow();
   const [secret, setSecret] = useState<string | null>(null);
   // BUILD-CHAT-E2E-001: a multi-step approval's view carries its run (`workflowRun`) once claimed.
-  const [view, setView] = useState<ClaimedProposal['view'] | null>(null);
+  const [view, setView] = useState<(ClaimedProposal['view'] & { readonly receiptConsentAllowed?: true }) | null>(null);
+  const [sharingOnly, setSharingOnly] = useState(false);
   const [preview, setPreview] = useState<ApprovalPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -180,23 +181,38 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
   const otherNamespace = view?.walletNamespaces?.find(namespace => namespace !== view.walletNamespace) ?? null;
   const secondProof = useWalletProof(otherNamespace, chain), allProven = proven && (!otherNamespace || secondProof.proven) ? proven : null;
   const internal = view?.requesterKind === 'AUTOMATION_RULE';
-  const available = resolved && view !== null && !TERMINAL.includes(view.status) && !view.refusal;
+  const available = resolved && !sharingOnly && view !== null && !TERMINAL.includes(view.status) && !view.refusal;
 
   useEffect(() => {
     let request = 0;
     const load = async (presented?: string) => {
       const current = ++request, found = takeSecret(presented);
+      const manage = new URLSearchParams(window.location.search).get('view') === 'receipt-sharing';
       generation.current++;
       onAvailabilityChange?.(false);
       setSecret(found); setView(null); setPreview(null); setResolved(false); setError(null); setClaimed(false); setShare(null); setRecovery(null); setClosed(false); setClaimedBy(null);
+      setSharingOnly(manage);
       if (!found) { setResolved(true); return; }
       try {
+        if (manage) {
+          if (!REFERENCE.test(found)) throw new Error('HANDOFF_NOT_FOUND');
+          const applied = await appliedMcpApprovalView(found);
+          if (current === request) setView(unwrap(applied));
+          return;
+        }
         let capability = found;
         if (REFERENCE.test(found)) {
           const resumed = await resumeApprovalHandoff(found);
           if (current !== request) return;
-          if (resumed.ok) { setRecovery(resumed.value); setView(resumed.value.view); setShare(resumed.value.view.statusShared); return; }
-          capability = decodeURIComponent(new URL(unwrap(await openBrowserApprovalHandoff(found)).approvalUrl).hash.slice(1));
+          if (resumed.ok) { setRecovery(resumed.value); setView(resumed.value.view); return; }
+          const opened = await openBrowserApprovalHandoff(found);
+          if (current !== request) return;
+          if (!opened.ok && opened.code === 'APPROVAL_APPLIED') {
+            const applied = await appliedMcpApprovalView(found);
+            if (current === request) setView(unwrap(applied));
+            return;
+          }
+          capability = decodeURIComponent(new URL(unwrap(opened).approvalUrl).hash.slice(1));
         }
         if (current !== request) return;
         setSecret(capability);
@@ -204,7 +220,7 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
         const result = await approvalHandoffView(capability);
         if (current !== request) return;
         if (result.ok) {
-          setView(result.value); setShare(result.value.claimedByYou ? result.value.statusShared : result.value.sameAccount);
+          setView(result.value);
           try { sessionStorage.setItem(RECOVERY_KEY, result.value.approvalId); } catch { /* optional recovery hint */ }
           // BUILD-FLOFI-UX-UI-002: an open proposal's cards go straight onto the Canvas; only the exact proposal behind this link is accepted.
           if (result.value.status === 'PENDING' && !result.value.refusal) {
@@ -217,7 +233,7 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
           try { id = sessionStorage.getItem(RECOVERY_KEY); } catch { /* no recovery hint */ }
           const resumed = id && REFERENCE.test(id) ? await resumeApprovalHandoff(id) : null;
           if (current !== request) return;
-          if (resumed?.ok) { setRecovery(resumed.value); setView(resumed.value.view); setShare(resumed.value.view.statusShared); }
+          if (resumed?.ok) { setRecovery(resumed.value); setView(resumed.value.view); }
           else setError(result.code);
         }
       } catch (cause) { if (current === request) setError(cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : 'APPROVAL_UNAVAILABLE'); }
@@ -276,9 +292,12 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
     }
     finally { acting.current = false; setBusy(false); }
   }
-  const claim = () => run(async () => {
+  const claim = (confirmedShare?: boolean) => run(async () => {
     const current = generation.current, claimant = proof.proven;
-    const result = recovery ?? unwrap(await claimApprovalHandoff(secret!, share === true));
+    // A displayed same-account default is verified again in the claim; a displayed unchecked box stays off until explicitly changed.
+    const defaultShare = view?.sameAccount === true;
+    const choice = confirmedShare ?? share ?? (defaultShare && view?.requesterKind === 'MCP_ACCOUNT' ? null : defaultShare);
+    const result = recovery ?? unwrap(await claimApprovalHandoff(secret!, choice));
     if (current !== generation.current) return;
     // BUILD-CHAT-E2E-001: a multi-step workflow's step is signed by the run's wallet of that step's own namespace.
     setView(result.view); setClaimed(true); setClaimedBy(result.view.workflowRun?.stepWallet ?? claimant);
@@ -302,7 +321,9 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
   // A proven wallet loads an open proposal (or finishes an interrupted claim) without a further click: the proof was the owner's action and
   // the server still re-verifies the owner, the claim rule and the exact canonical workflow. Each wallet is tried once per link.
   const reloadable = view !== null && (view.status === 'PENDING' || view.status === 'CLAIMED' && view.claimedByYou);
-  const autoLoad = available && !claimed && !view!.claimedByAnotherWallet && (internal || !recovery && reloadable);
+  // An unresolved requester can be a delayed same-account session or a cross-site frame without the requester cookie.
+  const needsSharingChoice = view?.requesterKind === 'MCP_ACCOUNT' && view.status === 'PENDING' && !view.sameAccount;
+  const autoLoad = available && !claimed && !needsSharingChoice && !view!.claimedByAnotherWallet && (internal || !recovery && reloadable);
   useEffect(() => {
     if (!autoLoad || !allProven || busy) return;
     const key = `${generation.current}:${proven}:${secondProof.proven ?? ''}`;
@@ -322,12 +343,24 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
   // Another wallet's claim is relative to the wallets proven when the proposal was read: after a new proof, read it again.
   const recheckFor = view?.claimedByAnotherWallet && proven ? proven : null;
   useEffect(() => {
-    if (!recheckFor || !secret || !SECRET.test(secret)) return;
+    if (!recheckFor || !secret) return;
     const current = generation.current;
+    if (REFERENCE.test(secret)) {
+      void (sharingOnly ? appliedMcpApprovalView(secret).then(result => {
+        if (current === generation.current && result.ok) setView(result.value);
+      }) : resumeApprovalHandoff(secret).then(async result => {
+        if (current !== generation.current) return;
+        if (result.ok) { setRecovery(result.value); setView(result.value.view); return; }
+        const applied = await appliedMcpApprovalView(secret);
+        if (current === generation.current && applied.ok) setView(applied.value);
+      })).catch(() => undefined);
+      return;
+    }
+    if (!SECRET.test(secret)) return;
     void approvalHandoffView(secret).then(result => { if (current === generation.current && result.ok) setView(result.value); }).catch(() => undefined);
-  }, [recheckFor, secret]);
+  }, [recheckFor, secret, sharingOnly]);
   // A proposal already applied for this wallet is restored only when its owner chooses to.
-  const recoverable = !internal && !claimed && (recovery !== null || view?.status === 'APPLIED' && view.claimedByYou);
+  const recoverable = !internal && !claimed && (recovery !== null || secret !== null && SECRET.test(secret) && view?.status === 'APPLIED' && view.claimedByYou);
   const loaded = claimed && view?.status === 'APPLIED';
   const loadedFor = loaded ? claimedBy : null;
   const blocked = available && !loaded;
@@ -337,15 +370,24 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
   }, [blocked, onGateChange]);
   const appliedDeveloper = view?.requesterKind === 'DEVELOPER_PROJECT' && view.fundsClass === 'REAL_FUNDS'
     && view.status === 'APPLIED' && view.claimedByYou;
+  const appliedMcp = view?.requesterKind === 'MCP_ACCOUNT' && view.status === 'APPLIED' && (view.receiptConsentAllowed === true
+    || view.claimedByYou && Boolean(proven) && (view.sameAccount || view.statusShared));
+  const mcpSharingUnavailable = view?.requesterKind === 'MCP_ACCOUNT' && (claimed && view.status === 'CLAIMED' || view.status === 'APPLIED' && !appliedMcp);
+  const persistedShare = Boolean(appliedMcp || view?.claimedByYou || claimed);
+  const sharing = persistedShare ? view?.statusShared === true : share ?? view?.sameAccount === true;
   const toggleShare = (next: boolean) => {
-    const current = generation.current;
-    if (!claimed && !appliedDeveloper) { setShare(next); return; }
-    const result = appliedDeveloper ? setAppliedDeveloperSharing(view.approvalId, next)
-      : secret && !recovery ? setApprovalSharing(secret, next) : null;
-    if (result) void result.then(r => {
-      if (current !== generation.current) return;
-      if (r.ok) setView(v => v && { ...v, statusShared: r.value.statusShared }); else setError(r.code);
-    }).catch(() => { if (current === generation.current) setError('APPROVAL_UNAVAILABLE'); });
+    if (!persistedShare) { setShare(next); return; }
+    void run(async () => {
+      const current = generation.current;
+      const result = appliedMcp ? await setAppliedMcpSharing(view.approvalId, next)
+        : appliedDeveloper ? await setAppliedDeveloperSharing(view.approvalId, next)
+          : secret && !recovery ? await setApprovalSharing(secret, next) : null;
+      if (result && current === generation.current) {
+        const { statusShared } = unwrap(result);
+        setView(v => v && { ...v, statusShared });
+        setRecovery(r => r && { ...r, view: { ...r.view, statusShared } });
+      }
+    });
   };
   const close = () => {
     generation.current++;
@@ -372,6 +414,22 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
   if (!resolved) return <McpRouteState label="Approval" title={tr("Opening your approval")} loading
     description={fromAutomation ? 'Getting the proposal your automation prepared…' : fromEditor ? 'Getting the workflow you started in the Editor…'
       : fromApp ? 'Getting the proposal from the app that sent you this link…' : 'Getting the proposal from your connected assistant…'}/>;
+  if (sharingOnly) {
+    const text = (en: string, pt: string) => language === 'PT' ? pt : en;
+    const title = text('Receipt sharing', 'Compartilhamento do recibo');
+    if (!view) return <McpRouteState label={title} title={title}
+      description={text('Open this link in the browser you used to connect FloFi to your assistant.', 'Abra este link no navegador em que você conectou a FloFi ao seu assistente.')}/>;
+    return <McpRoutePage label={title} centered><section className="workspace-empty mcp-route-state">
+      <h1>{title}</h1>
+      <p>{text('Choose whether the requesting conversation can read this operation’s status and receipt.', 'Escolha se a conversa de origem pode consultar o status e o recibo desta operação.')}</p>
+      {!appliedMcp && <WalletProof namespace={view.walletNamespace} proof={proof}/>}
+      {!appliedMcp && proven && view.claimedByAnotherWallet && <button type="button" className="secondary" disabled={proof.busy}
+        onClick={() => void (view.walletNamespace === 'solana' ? proof.proveSolana(true) : proof.proveEvm(true))}>{tr('Use another wallet')}</button>}
+      <label className="approval-share"><input type="checkbox" disabled={busy || !appliedMcp} checked={view.statusShared}
+        onChange={event => toggleShare(event.target.checked)}/>{tr('Share status and evidence with {0}', view.clientName)}</label>
+      {(error || proof.error) && <p role="alert">{error ? tr(error) : tr(walletProofMessage(proof.error!, view.walletNamespace))}</p>}
+    </section></McpRoutePage>;
+  }
   if (!view && error && /^APPROVAL_(EXPIRED|REVOKED|SUPERSEDED|STALE)$/.test(error)) return <McpRouteState label="Approval"
     title="This approval is no longer available" description={fromAutomation ? 'Open the proposal again from FloFi → Automations if it is still waiting for you.'
       : 'Return to the conversation that sent this link and ask for a new proposal.'}/>;
@@ -427,6 +485,7 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
   else if (claimed || busy) message = <p role="status"><strong>{tr("Nothing is authorized yet.")}</strong> {tr('Loading your exact proposal…')}</p>;
   else if (recoverable) message = <p><strong>{tr("Nothing is authorized yet.")}</strong>{tr(" This proposal is already in a FloFi workflow for your wallet. Restore it to continue. An interrupted run stays in Your runs: reconcile it before starting again.")}</p>;
   else if (view.claimedByAnotherWallet) message = <p><strong>{tr("Nothing is authorized yet.")}</strong>{tr(" Another wallet already opened this proposal. If it was yours, connect that wallet; otherwise ask for a new proposal.")}</p>;
+  else if (needsSharingChoice && allProven) message = <p>{language === 'PT' ? 'Escolha se este chat pode consultar o status e o recibo da operação.' : 'Choose whether this chat can read the operation status and receipt.'}</p>;
   else message = <p><strong>{tr("Nothing is authorized yet.")}</strong>{tr(" Connect your wallet to load this proposal for a fresh simulation and your signature.")}</p>;
   return createPortal(<section className="approval-notice approval-compact" data-surface={surface} aria-label={tr('Proposal from {0}', view.clientName)} data-approval-state={loaded ? 'loaded' : recoverable ? 'recoverable' : 'waiting'}>
     <div className="approval-notice-row">
@@ -439,7 +498,7 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
         {!loaded && !claimed && otherNamespace && <WalletProof namespace={otherNamespace} proof={secondProof}/>}
         {wrongWallet && <button type="button" className="secondary" disabled={proof.busy} onClick={prove}>{tr('Use another wallet')}</button>}
         {recoverable && allProven && <button type="button" className="primary" disabled={busy} onClick={() => void claim()}>{tr('Restore proposal')}</button>}
-        {error && !wrongWallet && !loaded && proven && !recoverable && <button type="button" className="secondary" disabled={busy} onClick={() => void (claimed
+        {error && !needsSharingChoice && !wrongWallet && !loaded && proven && !recoverable && <button type="button" className="secondary" disabled={busy} onClick={() => void (claimed
           ? run(async () => { const current = generation.current, result = unwrap(await markApprovalApplied(secret!, state.workflow)); if (current === generation.current) setView(result); })
           : claim())}>{tr('Retry loading proposal')}</button>}
         {!claimed && <button type="button" className="quiet" disabled={busy} onClick={close}>{tr('Close approval')}</button>}
@@ -450,10 +509,12 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
     </div>
     {errorText && <p className="error-banner" role="alert">{tr(errorText, shown ?? '')}</p>}
     {otherNamespace && !claimed && <p className="muted">{tr('This workflow uses an EVM wallet and a Solana wallet: both must be proven before it starts.')}</p>}
-    {view.workflowRun && <WorkflowRunPanel claim={view.workflowRun} approvalId={view.approvalId} secret={secret && SECRET.test(secret) ? secret : null}
+    {view.workflowRun && <WorkflowRunPanel claim={view.workflowRun} approvalId={view.approvalId} secret={secret && SECRET.test(secret) ? secret : null} statusShared={view.statusShared}
       onProposal={onRunProposal} onError={setError}/>}
-    {!fromAutomation && !fromEditor && <label className="approval-share"><input type="checkbox" disabled={busy || Boolean(recovery && !appliedDeveloper)} checked={claimed || appliedDeveloper ? view.statusShared : share === true}
+    {!fromAutomation && !fromEditor && <label className="approval-share"><input type="checkbox" disabled={busy || mcpSharingUnavailable || Boolean(recovery && !appliedDeveloper && !appliedMcp)} checked={sharing}
       onChange={e => toggleShare(e.target.checked)}/>{tr("Share status and evidence with {0}", view.clientName)}</label>}
+    {needsSharingChoice && allProven && <button type="button" className="primary" disabled={busy || !available} onClick={() => void claim(sharing)}>
+      {language === 'PT' ? 'Continuar para a revisão' : 'Continue to review'}</button>}
     <details className="approval-details"><summary>{tr('Proposal details')}</summary>
       {facts}
       {view.developerProjectId && <p className="muted">{tr('Developer project ID')} <code>{view.developerProjectId}</code></p>}
