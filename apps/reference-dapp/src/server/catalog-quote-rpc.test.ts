@@ -247,6 +247,15 @@ describe('createCatalogReviewReadRpc', () => {
     expect(() => createCatalogReviewReadRpc('https://review.fixture.invalid', 1, FAST, ['eth_call', 'eth_sendRawTransaction'])).toThrow('PUBLIC_RPC_METHOD_DENIED');
   });
 
+  it('missing history inside an envelope is refused at once, as the regular transport refuses it: never asked again alone', async () => {
+    const sent = provider(item => item.params[0] === 'pinned' ? { error: { code: -32000, message: 'header not found' } } : echo(item));
+    const rpc = review();
+    const [pinned, balance] = await Promise.allSettled([rpc('eth_call', ['pinned']), rpc('eth_getBalance', ['owner'])]);
+    expect(pinned).toMatchObject({ status: 'rejected', reason: expect.objectContaining({ message: 'PUBLIC_RPC_HISTORY_UNAVAILABLE' }) });
+    expect(balance).toEqual({ status: 'fulfilled', value: 'eth_getBalance:owner' });
+    expect(sent).toHaveLength(1);
+  });
+
   it('a revert inside an envelope is an answer about that call only: it is not retried and the reads beside it stand', async () => {
     const sent = provider(item => item.params[0] === 'simulate' ? { error: { code: 3, message: 'execution reverted' } } : echo(item));
     const rpc = review();

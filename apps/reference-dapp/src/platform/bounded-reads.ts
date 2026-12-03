@@ -8,16 +8,19 @@
  *   order      results come back in the order the reads were written, whatever order they answered in
  *   verdict    when several reads fail, the failure the caller sees is the first in written order (the one the sequential code reported);
  *              a later read's failure is observed and dropped, never left as an unhandled rejection
- *   bound      at most `READ_FAN_OUT` reads are in flight (the PostgreSQL pool holds 3 connections by default, `DATABASE_POOL_MAX`), and
- *              one read never needs a second connection while it holds one
+ *   bound      at most `READ_FAN_OUT` owner-scoped reads are in flight: one fewer than the default PostgreSQL pool (3 connections,
+ *              `DATABASE_POOL_MAX`), so on the embedded runtime a read that needs a second connection while it holds one can always get
+ *              it and the reads of one request can never hold the whole pool waiting for each other
  *
  * Reads only. A step with an effect (a save, a claim, a counter, a rate window) is never started ahead of the verdicts that precede it, and
  * nothing here remembers a result: every call reads again. The server layer has the same rule for the reads of a Review
  * (`server/ordered-reads.ts`, which takes `started` from here: the shared platform never imports a surface or the server layer, `boundary.test.ts`).
  */
 
-/** The most reads one request keeps in flight at once: the default size of the PostgreSQL pool (`DATABASE_POOL_MAX`). */
-export const READ_FAN_OUT = 3;
+/** The most owner-scoped runtime reads one request keeps in flight at once: one fewer than the default PostgreSQL pool (`DATABASE_POOL_MAX`, 3). */
+export const READ_FAN_OUT = 2;
+/** The most independent catalog sources (HTTP, no database connection) one request loads at once. */
+export const SOURCE_FAN_OUT = 3;
 
 /** A read already in flight. Calling it waits for that read and returns its value or throws its failure; it never starts a second read. */
 export type Started<T> = () => Promise<T>;

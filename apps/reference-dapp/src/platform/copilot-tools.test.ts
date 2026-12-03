@@ -205,7 +205,7 @@ describe('BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: identical ro
     expect(discover).toHaveBeenCalledTimes(1);
   });
 
-  it('a different amount, pair or turn is its own discovery: nothing is shared between two turns or two toolkits', async () => {
+  it('a different amount or turn is its own discovery: nothing is shared between two turns or two toolkits', async () => {
     const c = counted(), first = c.toolkit.forTurn!(), second = c.toolkit.forTurn!();
     await first.run('find_routes', args('25'), context); await first.run('find_routes', args('26'), context); await first.run('get_quote', args('25'), context);
     expect(c.requests).toEqual(['25000000', '26000000']);
@@ -223,6 +223,19 @@ describe('BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: identical ro
     expect((await turn.run('find_routes', args(), context)).output).toMatchObject({ ok: true });
     expect((await turn.run('get_quote', args(), context)).output).toMatchObject({ ok: true });
     expect(c.discover).toHaveBeenCalledTimes(3);
+  });
+
+  it('a comparison in which a provider failed for now is not remembered: the next ask of the turn asks every provider again', async () => {
+    for (const status of ['TEMPORARILY_UNAVAILABLE', 'INTERNAL_ERROR']) {
+      const failing = () => { const d = discovery(); return { ok: true, value: { ...d, completeness: 'COMPLETE', candidates: [...d.candidates, { ...d.candidates[0]!, provider: 'lifi', bridge: 'lifi', status,
+        executableBy: null, expectedOutput: null, minimumOutput: null, reason: 'LIFI_RATE_LIMITED' }] } }; };
+      const answers: (() => unknown)[] = [failing, () => ({ ok: true, value: discovery() })];
+      const c = counted(() => answers.shift()!()), turn = c.toolkit.forTurn!();
+      await turn.run('find_routes', args(), context);
+      await turn.run('get_quote', args(), context);
+      await turn.run('get_quote', args(), context);
+      expect(c.discover, status).toHaveBeenCalledTimes(2);
+    }
   });
 
   it('a PARTIAL comparison is not remembered: the next ask of the turn compares again, and a COMPLETE one is then kept', async () => {

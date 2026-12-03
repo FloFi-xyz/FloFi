@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
  * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002 (WS04): the shared runs of an approval are read with one status read per run (the
- * run's record and its evidence come from the same durable record) and at most three runs at a time, with the answer unchanged: the same runs,
+ * run's record and its evidence come from the same durable record) and at most two runs at a time, with the answer unchanged: the same runs,
  * the same order, the same INCOMPLETE verdict when a read fails.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -90,7 +90,7 @@ describe('one status read per run: the record and its evidence come from the sam
   });
 });
 
-describe('at most three runs at a time, the answer in the same order with the same verdicts', () => {
+describe('at most two runs at a time, the answer in the same order with the same verdicts', () => {
   const COST = 100;
   /** A runtime whose every read costs `COST` virtual milliseconds; `fail` names reads that fail (`run:<n>`, `record:<n>`, `evidence:<n>`). */
   function timed(runs: readonly number[], fail: ReadonlySet<string> = new Set(), bound: readonly number[] = runs) {
@@ -122,7 +122,7 @@ describe('at most three runs at a time, the answer in the same order with the sa
     return { value: await running, ms };
   }
 
-  it('twelve bound runs: 24 reads in 4 rounds of three runs (before: 36 reads, one after another)', async () => {
+  it('twelve bound runs: 24 reads in 6 rounds of two runs (before: 36 reads, one after another)', async () => {
     const runs = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], { runtime, calls, peak } = timed(runs);
     const { value, ms } = await virtual(() => sharedRunsRead(handoffOf(runs), runtime, handoffs()));
     expect(value!.complete).toBe(true);
@@ -130,9 +130,9 @@ describe('at most three runs at a time, the answer in the same order with the sa
     expect(value!.runs.every(r => r.reconciled)).toBe(true);
     expect(calls).toHaveLength(24);
     expect(calls.filter(c => c.startsWith('evidence:'))).toEqual([]);
-    expect(peak()).toBe(3);
-    // Each run costs two reads in a row (its summary, then its record); three runs overlap: 12 / 3 rounds × 2 × 100 ms.
-    expect(ms).toBe(800);
+    expect(peak()).toBe(2);
+    // Each run costs two reads in a row (its summary, then its record); two runs overlap: 12 / 2 rounds × 2 × 100 ms.
+    expect(ms).toBe(1200);
   });
 
   it('a failed read leaves that run out and makes the list INCOMPLETE, exactly as before; the other runs keep their place', async () => {

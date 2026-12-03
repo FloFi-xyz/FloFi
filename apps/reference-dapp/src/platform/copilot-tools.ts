@@ -70,7 +70,8 @@ type DiscoveryAnswer = Awaited<ReturnType<NonNullable<CopilotToolPorts['discover
  * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the route discoveries of ONE model turn, by their exact request. `find_routes` and
  * `get_quote` of the same pair and amount in the same turn read the same live discovery, so the second asks for the first's answer instead of
  * a second discovery. Created per turn (`CopilotToolkit.forTurn`), never module-level, and dropped with the turn; only an answered discovery
- * stays (a failure, a refusal, a timeout or a PARTIAL comparison is forgotten, so the next ask discovers again). The answer is indicative and carries its own
+ * stays (a failure, a refusal, a timeout, a PARTIAL comparison or one with a provider that failed for now is forgotten, so the next ask
+ * discovers again). The answer is indicative and carries its own
  * observation time; nothing here reaches a Review, a simulation or an execution, which always quote again.
  */
 export type CopilotTurn = Map<string, Promise<DiscoveryAnswer>>;
@@ -206,6 +207,9 @@ async function withTimeout<T>(run: Promise<T>, ms: number): Promise<T | 'TIMEOUT
   try { return await Promise.race([run, new Promise<'TIMEOUT'>(resolve => { timer = setTimeout(() => resolve('TIMEOUT'), ms); })]); }
   finally { if (timer) clearTimeout(timer); }
 }
+/** Every asked provider gave its own answer: none is pending and none failed for a reason that a second ask could cure. */
+const fullyCompared = (discovery: RouteDiscovery) => discovery.completeness !== 'PARTIAL'
+  && !discovery.candidates.some(candidate => candidate.status === 'TEMPORARILY_UNAVAILABLE' || candidate.status === 'INTERNAL_ERROR');
 /** The discovery for `request`: the turn's own for the same request when it has one in flight or answered, otherwise a new one. */
 function turnDiscovery(discover: NonNullable<CopilotToolPorts['discover']>, request: Record<string, unknown>, turn: CopilotTurn | undefined):
   { readonly read: Promise<DiscoveryAnswer>; readonly forget: () => void } {
@@ -215,8 +219,9 @@ function turnDiscovery(discover: NonNullable<CopilotToolPorts['discover']>, requ
   const read = held ?? discover(request), forget = () => { if (turn.get(key) === read) turn.delete(key); };
   if (!held) {
     turn.set(key, read);
-    // A PARTIAL answer (the window closed before every provider answered) is not kept either: the next ask compares again.
-    read.then(answer => { if (!answer.ok || answer.value.completeness === 'PARTIAL') forget(); }, forget);
+    // Only a full comparison is kept. A PARTIAL answer (the window closed before every provider answered) or one in which a provider failed
+    // for now (unreachable, rate-limited, invalid response) is forgotten: the next ask of the turn asks every provider again, as before.
+    read.then(answer => { if (!answer.ok || !fullyCompared(answer.value)) forget(); }, forget);
   }
   return { read, forget };
 }

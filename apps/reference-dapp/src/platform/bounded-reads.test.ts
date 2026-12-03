@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { firstInOrder, mapBounded, READ_FAN_OUT, started } from './bounded-reads';
+import { firstInOrder, mapBounded, READ_FAN_OUT, SOURCE_FAN_OUT, started } from './bounded-reads';
 
 /** A read the test answers by hand, so order and concurrency are observed without a clock. */
 function deferred<T>() {
@@ -21,7 +21,10 @@ function probe<T>(count: number) {
 }
 
 describe('BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002 bounded, ordered reads', () => {
-  it('the fan-out is the default PostgreSQL pool size', () => { expect(READ_FAN_OUT).toBe(3); });
+  it('owner-scoped reads leave one connection of the default pool free; catalog sources (no connection) load three at a time', () => {
+    expect(READ_FAN_OUT).toBe(2);
+    expect(SOURCE_FAN_OUT).toBe(3);
+  });
 
   it('started: judging later returns the value or throws the failure, and a failure nobody judges is not an unhandled rejection', async () => {
     const ok = started(Promise.resolve(7)), bad = started(Promise.reject(new Error('READ_FAILED')));

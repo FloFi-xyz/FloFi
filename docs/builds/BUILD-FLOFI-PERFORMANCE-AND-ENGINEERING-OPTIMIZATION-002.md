@@ -129,12 +129,13 @@ PRs #148, #260, #261, #268, #269, #270 and #271 are all merged on `main` (merge 
 
 ### WS04 MCP, chat and channels
 
-- `src/platform/bounded-reads.ts` (new): `mapBounded`, `firstInOrder`, at most 3 reads in flight (the default PostgreSQL pool size).
-- `sharedRunsRead`: runs read 3 at a time, evidence derived from the record already read (`evidenceOfRecord`).
+- `src/platform/bounded-reads.ts` (new): `mapBounded`, `firstInOrder`; owner-scoped reads at most 2 in flight (one fewer than the default
+  PostgreSQL pool), catalog sources (HTTP) at most 3.
+- `sharedRunsRead`: runs read 2 at a time, evidence derived from the record already read (`evidenceOfRecord`).
 - `requestFacts`: a flow's `mode`, `info` and `sequences` are read once per MCP request (a memo created per request, never
   owner-scoped data). Only a definite answer is kept: a failure, `off` or an unknown fact is read again, as before.
 - MCP tool schemas serialized once per process; panel HTML rendered only on `resources/read`; `validate_strategy` composes once.
-- `findOwnedRun` reads up to 3 of the caller's own wallets ahead, verdict strictly in wallet order; `executionStatusView` starts the
+- `findOwnedRun` reads up to 2 of the caller's own wallets ahead, verdict strictly in wallet order; `executionStatusView` starts the
   journal and the lending evidence together.
 - Chat tools: identical route discoveries inside one model turn are read once (`forTurn`); a failure, a timeout or a PARTIAL comparison
   is never reused. Catalogs load 3 at a time.
@@ -267,18 +268,20 @@ All figures are request counts and virtual time from unit tests (each read costs
 
 | Path | Before | After |
 | --- | --- | --- |
-| Shared approval status, 12 bound runs | 36 reads, 3,600 ms | 24 reads, 800 ms |
+| Shared approval status, 12 bound runs | 36 reads, 3,600 ms | 24 reads, 1,200 ms |
 | `status` reads per run with evidence | 2 | 1 |
 | Tool schema deep copies per request | 18 | 0 after the first request of the process |
 | Panel render | every OAuth request | only `resources/read` |
 | `review_strategy` mode reads (swap with catalog) | 2 | 1 |
 | `validate_strategy` compositions | 2 | 1 |
 | `find_routes` + `get_quote`, same pair, one turn | 2 discoveries | 1 |
-| Owned run is the 3rd of 5 wallets | 300 ms | 100 ms (5 reads started instead of 3) |
+| Owned run is the 3rd of 5 wallets | 300 ms | 200 ms (4 reads started instead of 3) |
 | 5 network catalogs | 500 ms | 200 ms |
 
-Cost stated plainly: when the first wallet owns the run and the person has more wallets, `findOwnedRun` now starts up to 2 extra
-owner-scoped reads that the old loop never made.
+Cost stated plainly: when the first wallet owns the run and the person has more wallets, `findOwnedRun` now starts one extra
+owner-scoped read that the old loop never made. Owner-scoped reads run two at a time, one fewer than the default connection pool, so on
+the embedded runtime they can never hold the whole pool; three at a time was withdrawn in review because that property could not be
+shown by reading the code.
 
 ## 16. Regression and specialist review results
 

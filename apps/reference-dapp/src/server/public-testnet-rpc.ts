@@ -105,14 +105,16 @@ const REVIEW_COALESCED_METHODS = Object.freeze(['eth_chainId', 'eth_getBlockByNu
  * allowlisted read methods, the same pacing and the same retries as the regular transport (`pacedReadRpc(createBaseSepoliaReadRpc(...))`); the
  * one difference is that state reads a caller asks for at the same moment travel in one paced JSON-RPC envelope instead of one pacing slot
  * each (production, public pacing: a Review's reads waited 250 ms each, while the indicative quote's 17 reads took 5 envelopes). A read asked
- * alone is sent alone, so sequential callers (observation, reconciliation) are unchanged. Every item of an envelope is validated by id and by
+ * alone is sent alone, so sequential callers (observation, reconciliation) are unchanged (reads that carry no cancellation signal and are
+ * asked in the very same microtask by unrelated callers of this one transport can share an envelope: their answers stay bound by id, they
+ * only share the envelope's fate). Every item of an envelope is validated by id and by
  * the single-read result rules; an envelope the provider does not answer completely is never used: its reads are asked again one by one.
  *
  * The envelope is only a faster way to ask. Where it does not get through (the node refuses or rate-limits batches, or one deadline is too
  * short for many reads at once), a Review must not fail where single reads would have answered: after `REVIEW_ENVELOPE_ATTEMPTS` unanswered
  * attempts the envelope is given up, batching pauses for 30 s and every read is asked alone with the regular transport's own deadline and
  * retries, which is exactly the transport the Review had before. An item the node left unanswered inside an answered envelope is asked alone
- * once more as well. A block read that returns full transactions is never put in an envelope (its size could void the whole envelope).
+ * as well; an item refused for missing history is refused at once, as a single read is. A block read that returns full transactions is never put in an envelope (its size could void the whole envelope).
  */
 const REVIEW_ENVELOPE_ATTEMPTS = 3;
 export function createCatalogReviewReadRpc(url: string, chainId: number, pacing: ReturnType<typeof readPacingFor>, methods: readonly string[]): Rpc {
@@ -193,7 +195,10 @@ function coalescingReadRpc(url: string, chainId: number, pacing: ReturnType<type
       await Promise.all(entries.map(async (entry, index) => {
         try { entry.resolve(rpcResult(byId.get(index + 1))); }
         catch (cause) {
-          if (!readNotAnswered(cause)) { entry.reject(cause); return; }
+          // The Review client answers an item as the regular transport answers a read: missing history (a lagging backend) is refused at
+          // once, never asked again in the hope of another backend; only an item the node did not answer at all is asked alone.
+          const historyRefused = options.envelopeAttempts !== undefined && cause instanceof Error && cause.message === 'PUBLIC_RPC_HISTORY_UNAVAILABLE';
+          if (!readNotAnswered(cause) || historyRefused) { entry.reject(cause); return; }
           if (metrics) metrics.fallbacks++;
           await solo(entry);
         }

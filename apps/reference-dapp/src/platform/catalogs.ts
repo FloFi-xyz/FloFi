@@ -13,7 +13,7 @@ import type { AssetCatalog } from '@defi-workflow-engine/action-registry';
 import { registerNetworkCatalog } from '../domain/asset-catalogs';
 import { registerSolanaDisplayCatalog, clearSolanaDisplayCatalog, type SolanaAssetCatalog } from '../domain/solana-asset-catalog';
 import { CATALOG_NETWORK_IDENTITIES, catalogNetworksNamed } from '../domain/network-registry';
-import { mapBounded, READ_FAN_OUT } from './bounded-reads';
+import { mapBounded, SOURCE_FAN_OUT } from './bounded-reads';
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 export type CatalogNetworkId = 'robinhood' | 'base' | 'arbitrum-one' | 'ethereum';
@@ -23,13 +23,13 @@ type Preparation = { readonly load: () => Promise<unknown>; readonly register: (
 const solanaPreparation = (load: () => Promise<SolanaAssetCatalog>): Preparation => ({ load, register: registerSolanaDisplayCatalog, unavailable: clearSolanaDisplayCatalog });
 const networkPreparation = (load: () => Promise<AssetCatalog>): Preparation => ({ load, register: registerNetworkCatalog });
 /**
- * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the sources are independent, so they are read together, at most `READ_FAN_OUT` at a
+ * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the sources are independent, so they are read together, at most `SOURCE_FAN_OUT` at a
  * time (a strategy naming five networks waited for five sources one after another). Each catalog is then registered in the order given, the
  * order the sequential code registered them in, and a source that fails (or a catalog its registry refuses) leaves exactly what it left
  * before: nothing registered for that network (Solana: its catalog cleared), and no other network affected. Never throws.
  */
 async function prepare(preparations: readonly Preparation[]): Promise<void> {
-  const loaded = await mapBounded(preparations, READ_FAN_OUT, async preparation => {
+  const loaded = await mapBounded(preparations, SOURCE_FAN_OUT, async preparation => {
     try { return { ok: true as const, catalog: await preparation.load() }; } catch { return { ok: false as const }; }
   });
   preparations.forEach((preparation, index) => {

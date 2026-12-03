@@ -47,15 +47,15 @@ const code = (outcome: { readonly value: unknown } | { readonly error: unknown }
 afterEach(() => { vi.useRealTimers(); });
 
 describe('findOwnedRun: the wallets are read a bounded window ahead and judged in order', () => {
-  it('finds the run as the third wallet in one round of reads (before: three rounds, one wallet after another)', async () => {
+  it('finds the run as the third wallet in two rounds of reads (before: three rounds, one wallet after another)', async () => {
     const t = timed({ run: wallet => ({ ok: true, value: wallet === 'W3' ? run('W3') : null }) });
     const { outcome, ms } = await virtual(() => findOwnedRun(t.runtime, wallets, RUN_ID));
     expect(outcome).toEqual({ value: { run: run('W3'), owner: 'W3' } });
-    // Three reads start together (the pool's size). Each verdict that is not the answer lets one more wallet start, so two reads past the
-    // answer were started here; they are the same principal's own wallets, and what they answer is dropped.
-    expect(t.calls).toEqual(['run:W1', 'run:W2', 'run:W3', 'run:W4', 'run:W5']);
-    expect(t.peak()).toBe(3);
-    expect(ms).toBe(100);
+    // Two reads start together (one fewer than the pool). Each verdict that is not the answer lets one more wallet start, so one read past
+    // the answer was started here; it is the same principal's own wallet, and what it answers is dropped.
+    expect(t.calls).toEqual(['run:W1', 'run:W2', 'run:W3', 'run:W4']);
+    expect(t.peak()).toBe(2);
+    expect(ms).toBe(200);
   });
 
   it('answers with the FIRST wallet in order that owns the run, even when a later wallet owns it too', async () => {
@@ -63,7 +63,7 @@ describe('findOwnedRun: the wallets are read a bounded window ahead and judged i
     const { outcome, ms } = await virtual(() => findOwnedRun(t.runtime, wallets, RUN_ID));
     expect(outcome).toEqual({ value: { run: run('W1'), owner: 'W1' } });
     expect(ms).toBe(100);
-    expect(t.calls).toEqual(['run:W1', 'run:W2', 'run:W3']);
+    expect(t.calls).toEqual(['run:W1', 'run:W2']);
   });
 
   it('a single wallet is read exactly once, as before', async () => {
@@ -87,9 +87,9 @@ describe('findOwnedRun: the wallets are read a bounded window ahead and judged i
     const { outcome, ms } = await virtual(() => findOwnedRun(t.runtime, wallets, RUN_ID));
     expect(code(outcome)).toBe('RUN_NOT_FOUND');
     expect(t.calls).toEqual(wallets.map(wallet => `run:${wallet}`));
-    expect(t.peak()).toBe(3);
-    // Five wallets, three in flight, the window sliding one wallet per verdict: 2 rounds (before: 5 rounds, 500 ms).
-    expect(ms).toBe(200);
+    expect(t.peak()).toBe(2);
+    // Five wallets, two in flight, the window sliding one wallet per verdict: 3 rounds (before: 5 rounds, 500 ms).
+    expect(ms).toBe(300);
     // No wallets, no reads, no access.
     const none = timed({});
     expect(code((await virtual(() => findOwnedRun(none.runtime, [], RUN_ID))).outcome)).toBe('RUN_NOT_FOUND');
