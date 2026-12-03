@@ -323,7 +323,7 @@ file outside the repository). Specialists cannot run commands; every search and 
 | flofi-liquidity | OK with notes | Token verification overlap limited to the swap Review; liquidity reads sequentially as before |
 | flofi-automations | OK with notes | Docstring corrected (observation uses the Review client) |
 | flofi-payments-billing | No findings | Skill citation corrected |
-| flofi-frontend-ux | TBD-FRONTEND | TBD-FRONTEND |
+| flofi-frontend-ux | OK with notes | none (no component, copy or baseline changed; chat tool outputs reach the model only) |
 
 Notes left open, for the owner:
 
