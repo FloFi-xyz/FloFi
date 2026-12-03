@@ -189,23 +189,25 @@ export function boundedRuntime(runtime: McpRuntime, budget: RequestBudget): McpR
  * Only facts that take no principal are remembered, and only inside the object this call returns: the gateway builds one per request, so
  * nothing is shared between requests, principals or wallets, and a fact the operator changes is seen by the next request. Owner-scoped reads
  * (runs, records, evidence, journals, history, previews) are never remembered. A read that fails is forgotten at once, so the next ask reads
- * again as it did before; asks that overlap share the one read in flight, and its outcome. Within the request a fact reads the same from the
- * first ask to the last (a flow read as `off` stays `off`: the fail-closed direction).
+ * again as it did before; asks that overlap share the one read in flight, and its outcome. A flow read as `off`, or a fact read as unknown, is
+ * not kept either: that is also how a failed read answers, so the next ask reads again.
  */
 export function requestFacts(runtime: McpRuntime): McpRuntime {
   const memo = new Map<string, Promise<unknown>>();
-  const once = <T>(key: string, read: () => Promise<T>): Promise<T> => {
+  // `definite`: only an answer that states the fact is kept. `off` and `null` are also what a failed read looks like here (the runtimes read
+  // any upstream failure as `off`), so they are forgotten: the next ask reads again, exactly as it did before this memo existed.
+  const once = <T>(key: string, read: () => Promise<T>, definite: (value: T) => boolean): Promise<T> => {
     const held = memo.get(key) as Promise<T> | undefined;
     if (held) return held;
-    const reading = (async () => read())();
+    const reading = (async () => read())(), forget = () => { if (memo.get(key) === reading) memo.delete(key); };
     memo.set(key, reading);
-    reading.catch(() => { if (memo.get(key) === reading) memo.delete(key); });
+    reading.then(value => { if (!definite(value)) forget(); }, forget);
     return reading;
   };
   return { ...runtime,
-    mode: flow => once(`mode:${flow}`, () => runtime.mode(flow)),
-    ...runtime.info ? { info: (flow: FlowName) => once(`info:${flow}`, () => runtime.info!(flow)) } : {},
-    ...runtime.sequences ? { sequences: () => once('sequences', () => runtime.sequences!()) } : {} };
+    mode: flow => once(`mode:${flow}`, () => runtime.mode(flow), mode => mode === 'live' || mode === 'harness'),
+    ...runtime.info ? { info: (flow: FlowName) => once(`info:${flow}`, () => runtime.info!(flow), info => info !== null) } : {},
+    ...runtime.sequences ? { sequences: () => once('sequences', () => runtime.sequences!(), facts => facts !== null && facts !== undefined) } : {} };
 }
 
 /**
