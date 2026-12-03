@@ -12,12 +12,13 @@ import { ExistingAccountFound, type MaskedMethod } from '../accounts/account-ser
 import type { IdentityKind } from '../accounts/account-model';
 import type { RetirementBlocker } from '../accounts/account-store';
 import { platformStateHost } from '../server/platform-state-host';
-import { BITCOIN_WALLET_COOKIE, newBitcoinWalletChallenge, readBitcoinWalletChallenge, readBitcoinWalletSession, safeReturnPath, sealBitcoinWalletSession, type AccountSessionToken } from '../accounts/account-session';
+import { BITCOIN_WALLET_COOKIE, freshlyAuthenticated, newBitcoinWalletChallenge, readBitcoinWalletChallenge, readBitcoinWalletSession, safeReturnPath, sealBitcoinWalletSession, type AccountSessionToken } from '../accounts/account-session';
 import { parseAccountWalletId, type AccountView, type AccountWallet } from '../accounts/account-model';
 import type { PrivyBrowserConfig } from '../accounts/privy-server';
 import type { PrivyWalletSync } from '../accounts/account-service';
 import { currentSolanaSession, currentWalletSession, requestOrigin } from '../server/session-principal';
 import { publicOrigin } from '../server/deployment';
+import { withFlightProductAccess } from '../server/flight-access';
 import { cookies } from 'next/headers';
 import { parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
 import { sessionCookieName } from '../server/session-cookie';
@@ -280,25 +281,28 @@ async function externalBitcoinWallet(host: AccountHost, session: AccountSessionT
   return { address: link === null || link.address === address ? address : null, linked: Boolean(link === null ? address : link.address) };
 }
 
+// New Bitcoin wallet use follows the product's access gate (closed beta). Disconnecting only removes an association and is always possible.
 export async function beginBitcoinWalletConnection(address: unknown): Promise<Result<{ challenge: string; message: string }>> {
-  try {
+  try { return await withFlightProductAccess(async () => {
     const wallet = parseBitcoinAddress(address);
     if (wallet?.type !== 'P2WPKH') return failure(new Error('BITCOIN_WALLET_ADDRESS_UNSUPPORTED'));
     const { session } = await signedIn(), { domain } = await requestOrigin();
-    return { ok: true, value: newBitcoinWalletChallenge(process.env, session, domain, wallet.address, new Date()) };
-  } catch (cause) { return failure(cause, 'BITCOIN_WALLET_CONNECTION_FAILED'); }
+    return { ok: true as const, value: newBitcoinWalletChallenge(process.env, session, domain, wallet.address, new Date()) };
+  }); } catch (cause) { return failure(cause, 'BITCOIN_WALLET_CONNECTION_FAILED'); }
 }
 
 export async function finishBitcoinWalletConnection(token: unknown, publicKey: unknown, signature: unknown): Promise<Result<string>> {
-  try {
+  try { return await withFlightProductAccess(async () => {
     const { host: h, session } = await signedIn(), { secure, domain } = await requestOrigin(), now = new Date();
     const proof = readBitcoinWalletChallenge(process.env, session, domain, token, now);
     if (!proof || !verifyBitcoinWalletMessage(proof.address, publicKey, proof.message, signature)) return failure(new Error('BITCOIN_WALLET_PROOF_INVALID'));
+    // A durable account link (schema 41) outlives this session, so it needs a recent sign-in, as linking an EVM or Solana wallet does.
+    if (await h.store.bitcoinWalletLink(session.accountId) !== null && !freshlyAuthenticated(session, now)) return failure(new Error('ACCOUNT_REAUTHENTICATION_REQUIRED'));
     await h.store.linkBitcoinWallet(session, proof, now);
     (await cookies()).set(sessionCookieName(BITCOIN_WALLET_COOKIE, secure), sealBitcoinWalletSession(process.env, session, domain, proof.address),
       accountCookieOptions(secure, Math.max(0, session.expiresAt - Math.floor(now.getTime() / 1000))));
-    return { ok: true, value: proof.address };
-  } catch (cause) { return failure(cause, 'BITCOIN_WALLET_CONNECTION_FAILED'); }
+    return { ok: true as const, value: proof.address };
+  }); } catch (cause) { return failure(cause, 'BITCOIN_WALLET_CONNECTION_FAILED'); }
 }
 
 export async function disconnectBitcoinWallet(): Promise<Result<null>> {
@@ -316,14 +320,15 @@ async function clearBitcoinWalletCookie(): Promise<void> {
 }
 
 export async function bitcoinWalletList(accessToken: string | null): Promise<Result<{ embedded: readonly string[]; external: string | null; externalLinked: boolean }>> {
-  try {
+  try { return await withFlightProductAccess(async () => {
     const { host: h, session } = await signedIn();
     const [external, embedded] = await Promise.all([externalBitcoinWallet(h, session), accessToken ? h.service.ownedBitcoinWallets(session, accessToken) : []]);
-    return { ok: true, value: { embedded, external: external.address, externalLinked: external.linked } };
-  } catch (cause) { return failure(cause, 'BITCOIN_WALLET_UNAVAILABLE'); }
+    return { ok: true as const, value: { embedded, external: external.address, externalLinked: external.linked } };
+  }); } catch (cause) { return failure(cause, 'BITCOIN_WALLET_UNAVAILABLE'); }
 }
 
 async function verifiedBitcoinReceivingAddress(accessToken: string | null, address: unknown): Promise<string> {
+  await withFlightProductAccess(async () => undefined);
   const wallet = parseBitcoinAddress(address);
   if (wallet?.type !== 'P2WPKH') return fail('BITCOIN_WALLET_ADDRESS_UNSUPPORTED');
   const { host: h, session } = await signedIn();

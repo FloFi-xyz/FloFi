@@ -57,6 +57,7 @@ const walletError = (error: unknown) => {
     case 'BITCOIN_WALLET_ALREADY_LINKED': return 'This Bitcoin address is already linked to another FloFi account.';
     case 'PRIVY_ACCOUNT_MISMATCH': case 'PRIVY_ACCOUNT_NOT_LINKED': return 'Sign in to the FloFi account that owns this wallet.';
     case 'ACCOUNT_SESSION_REQUIRED': return 'Sign in to manage your Bitcoin wallets.';
+    case 'ACCOUNT_REAUTHENTICATION_REQUIRED': return 'For your security, confirm it’s you by signing in again.';
     default: return 'The Bitcoin wallet request could not finish. Try again.';
   }
 };
