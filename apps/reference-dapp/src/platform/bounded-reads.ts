@@ -47,7 +47,9 @@ export async function mapBounded<T, R>(items: readonly T[], limit: number, work:
       catch (error) { settled[index] = { ok: false, error }; failed = true; }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(Math.max(1, Math.floor(limit)), items.length) }, lane));
+  // A limit that is not a number is the sequential loop, never "no lanes" (which would return an empty list for items that were never read).
+  const width = Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 1;
+  await Promise.all(Array.from({ length: Math.min(width, items.length) }, lane));
   const values: R[] = [];
   for (const result of settled) {
     // Never reached before a failure: an item that did not start comes after every item that did.
@@ -64,7 +66,7 @@ export async function mapBounded<T, R>(items: readonly T[], limit: number, work:
  * answer did (a value or a failure) is dropped, as the sequential loop never made that read.
  */
 export async function firstInOrder<T, R>(items: readonly T[], limit: number, work: (item: T, index: number) => Promise<R | null>): Promise<R | null> {
-  const width = Math.max(1, Math.floor(limit)), reads: Started<R | null>[] = [];
+  const width = Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 1, reads: Started<R | null>[] = [];
   const start = (index: number) => { reads[index] = started((async () => work(items[index]!, index))()); };
   for (let index = 0; index < items.length; index += 1) {
     // Keep the window `[index, index + width)` in flight: one new read per verdict.

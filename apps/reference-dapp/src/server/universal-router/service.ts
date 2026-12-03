@@ -341,16 +341,26 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     const observed = now();
     const inputRead = started(tokenFacts(f.source, f.inputAsset, bind)), outputRead = started(tokenFacts(f.destination, f.outputAsset, bind));
     const destinationRead = started(outputRead().then(output => destinationObservation(f.destination, recipient, output, bind)));
-    const routeRead = started(inOrder<[TokenFacts, TokenFacts]>([inputRead(), outputRead()])
+    // The provider is asked only once both tokens and the destination (the recipient included) passed their own checks, as before: a Review
+    // refused for its tokens or its recipient never sends the owner and the recipient to a provider. It no longer waits for the source chain.
+    const routeRead = started(inOrder<[TokenFacts, TokenFacts, unknown]>([inputRead(), outputRead(), destinationRead()])
       .then(([input, output]) => selectRoute(f, quoteRequest(f, input, output, owner, recipient))));
+    // When the token and destination reads were judged: where the sequential code took its observation time. A quote must outlive this moment.
+    let judged: Date;
     if (f.source.ecosystem === 'EVM') {
-      const { d, rpc: chainRpc } = evmOf(f.source.chain), rpc = bind(chainRpc), headRead = started(evm.evmHead(rpc, d));
-      const depositoryRead = started(headRead().then(h => evm.assertEvmDepository(rpc, d, evm.tag(h.number))));
+      // A source network that is not enabled is refused where it always was: after the token and destination verdicts, never ahead of them.
+      const enabled = started((async () => evmOf(f.source.chain))());
+      const headRead = started(enabled().then(({ d, rpc }) => evm.evmHead(bind(rpc), d)));
+      const depositoryRead = started(inOrder<[{ d: UniversalEvmDeployment; rpc: Rpc }, evm.EvmBlock]>([enabled(), headRead()])
+        .then(([source, h]) => evm.assertEvmDepository(bind(source.rpc), source.d, evm.tag(h.number))));
       // The owner's balances and nonce depend on the head alone, not on the route: they share the source chain's queue with the Depository
       // check while the provider answers. The allowance waits for the route (an unwrapping route needs none).
-      const stateRead = started(inOrder<[TokenFacts, evm.EvmBlock]>([inputRead(), headRead()]).then(([input, h]) => { const block = evm.tag(h.number);
+      const stateRead = started(inOrder<[{ d: UniversalEvmDeployment; rpc: Rpc }, TokenFacts, evm.EvmBlock]>([enabled(), inputRead(), headRead()]).then(([source, input, h]) => {
+        const block = evm.tag(h.number), rpc = bind(source.rpc);
         return Promise.all([evm.evmBalance(rpc, owner, input.address, block), evm.evmBalance(rpc, owner, null, block), rpc('eth_getTransactionCount', [owner, block]).then(evm.quantity)]); }));
       const inputFacts = await inputRead(), outputFacts = await outputRead(), destination = await destinationRead();
+      judged = now();
+      const { d, rpc: chainRpc } = await enabled(), rpc = bind(chainRpc);
       const head = await headRead(), at = evm.tag(head.number);
       const age = observed.getTime() - head.timestamp * 1000;
       if (age > 120_000 || age < -30_000) fail('UNIVERSAL_STALE_SOURCE_HEAD');
@@ -392,7 +402,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       const l1Total = l1.every(v => v !== null) ? l1.reduce((s, v) => s + v!, 0n) : null;
       if (native < execution + (l1Total ?? 0n) + (token && !done ? 0n : amount)) fail('UNIVERSAL_INSUFFICIENT_GAS');
       const expiresMs = Math.min(observed.getTime() + D.reviewTtlSeconds * 1000, Date.parse(route.quote.expiresAt));
-      if (expiresMs <= observed.getTime()) fail('UNIVERSAL_QUOTE_EXPIRED');
+      if (expiresMs <= judged.getTime()) fail('UNIVERSAL_QUOTE_EXPIRED');
       const expiresAt = new Date(expiresMs).toISOString(), commitment = universalRouteCommitment(route), networkFee = (execution + (l1Total ?? 0n)).toString();
       const artifacts = compileUniversalArtifacts({ workflow, nodeId: f.nodeId, route, routeCommitment: commitment, owner,
         payload: { ecosystem: 'EVM', calls: plan.map(c => ({ purpose: c.purpose, to: c.to, data: c.data, value: c.value })) },
@@ -409,6 +419,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     }
     const S = D.solana;
     const inputFacts = await inputRead(), outputFacts = await outputRead(), destination = await destinationRead();
+    judged = now();
     await verifySolanaCluster(input.solanaRpc, S.genesisHash).catch((cause: unknown) => fail(cause instanceof Error && cause.message === 'SOLANA_WRONG_CLUSTER' ? 'UNIVERSAL_WRONG_CHAIN' : 'UNIVERSAL_RPC_UNAVAILABLE'));
     const program = await sol.assertSolanaRelayProgram(input.solanaRpc, S);
     const { route, considered } = await routeRead();
@@ -423,7 +434,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       throw cause;
     });
     const expiresMs = Math.min(observed.getTime() + D.reviewTtlSeconds * 1000, Date.parse(route.quote.expiresAt));
-    if (expiresMs <= observed.getTime()) fail('UNIVERSAL_QUOTE_EXPIRED');
+    if (expiresMs <= judged.getTime()) fail('UNIVERSAL_QUOTE_EXPIRED');
     const expiresAt = new Date(expiresMs).toISOString(), commitment = universalRouteCommitment(route);
     const networkFee = (BigInt(deposit.estimatedFeeLamports) + BigInt(deposit.vaultTokenCreationLamports)).toString();
     const artifacts = compileUniversalArtifacts({ workflow, nodeId: f.nodeId, route, routeCommitment: commitment, owner,

@@ -1408,6 +1408,21 @@ describe('BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: a Review rea
     }
   });
 
+  it('a Review refused for its tokens or its recipient never asks the provider (the owner and recipient are not sent for a refused Review)', async () => {
+    for (const refusal of ['SOURCE_TOKEN_DOWN', 'DESTINATION_TOKEN_DOWN', 'DESTINATION_RECIPIENT_DOWN'] as const) {
+      const c = await setup({ evmRpc: (chain, rpc) => async (method, params, context) => {
+        const target = method === 'eth_getCode' ? String(params[0]).toLowerCase() : null;
+        if (chain === SOURCE && target === USDC.base && refusal === 'SOURCE_TOKEN_DOWN') throw new Error(refusal);
+        if (chain === DESTINATION && target === USDC['arbitrum-one'] && refusal === 'DESTINATION_TOKEN_DOWN') throw new Error(refusal);
+        if (chain === DESTINATION && target === EVM_RECIPIENT && refusal === 'DESTINATION_RECIPIENT_DOWN') throw new Error(refusal);
+        return rpc(method, params, context);
+      } });
+      await expect(c.service.simulate(bridge(), EVM_OWNER), refusal).rejects.toThrow(refusal);
+      await settle(8);
+      expect(c.relayMock.quotes, refusal).toHaveLength(0);
+    }
+  });
+
   it('a stale source head is refused before the provider answer is judged', async () => {
     const c = await setup({ evmRpc: (chain, rpc) => async (method, params, context) => {
       const answer = await rpc(method, params, context);
@@ -1481,6 +1496,8 @@ describe('BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: a Review rea
     const { source, destination, elapsed } = await reviewModel({ minIntervalMs: 25, maxInFlight: 6 });
     expect({ source, destination }).toEqual({ source: 13, destination: 6 });
     // Before this build the same Review took 850 ms on this model: its reads were asked one after another even where the transport allows six.
-    expect(elapsed).toBe(420);
+    // The provider is asked only after the destination (the recipient included) passed its checks, as the sequential code did; asking it
+    // beside the token reads instead would model 420 ms, and would send the owner and recipient to a provider for a Review FloFi refuses.
+    expect(elapsed).toBe(515);
   });
 });

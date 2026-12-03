@@ -55,6 +55,11 @@ describe('BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002 bounded, orde
     expect(p.peak()).toBe(1);
   });
 
+  it('mapBounded and firstInOrder: a limit that is not a number reads every item one after another, never none', async () => {
+    expect(await mapBounded(['x', 'y'], Number.NaN, async item => item.toUpperCase())).toEqual(['X', 'Y']);
+    expect(await firstInOrder(['x', 'y'], Number.NaN, async item => item === 'y' ? 'found' : null)).toBe('found');
+  });
+
   it('mapBounded: the failure thrown is the first in item order, later items never start, and a later failure is observed and dropped', async () => {
     const p = probe<string>(6), done = mapBounded([0, 1, 2, 3, 4, 5], 3, p.work);
     const outcome = done.then(value => ({ value }), (error: Error) => ({ error: error.message }));
