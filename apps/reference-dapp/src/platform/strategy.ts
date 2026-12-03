@@ -70,13 +70,23 @@ export type StrategyValidation =
       readonly batchPayments?: readonly ReturnType<typeof batchPaymentViews>[number][] };
 /** Authoring rules plus, when given, the workflow hash the caller saw: never a refusal, always a verdict. */
 export function validateStrategy(strategy: unknown, workflowHash: string | undefined, scope: NetworkScope = networkScope()): StrategyValidation {
+  return validateStrategyReviewed(strategy, workflowHash, scope).validation;
+}
+/**
+ * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the same validation with the review findings it was counted from (every step's,
+ * in step order; none when the strategy is not valid). A surface that also states a readiness from those findings reads them here instead of
+ * composing and reviewing the same strategy a second time: composition and review are pure, so a second pass over the same strategy, hash and
+ * scope can only repeat the first.
+ */
+export function validateStrategyReviewed(strategy: unknown, workflowHash: string | undefined, scope: NetworkScope = networkScope()):
+  { readonly validation: StrategyValidation; readonly findings: readonly StrategyFinding[] } {
   const result = composeWorkflowBound(strategy, workflowHash);
-  if (!result.ok) return { valid: false, code: result.code, issues: result.issues };
+  if (!result.ok) return { validation: { valid: false, code: result.code, issues: result.issues }, findings: [] };
   const test = scope === 'ENGINEERING' ? [] : strategyTestNetworks(result);
-  if (test.length) return { valid: false, code: TEST_NETWORK_NOT_AVAILABLE, issues: test.map(t => ({ path: t.path, rule: 'mainnetOnly' })) };
+  if (test.length) return { validation: { valid: false, code: TEST_NETWORK_NOT_AVAILABLE, issues: test.map(t => ({ path: t.path, rule: 'mainnetOnly' })) }, findings: [] };
   const findings = result.steps.flatMap(c => reviewComposition(c).findings), counts = reviewCounts(findings), batches = batchPaymentViews(result);
-  return { valid: true, workflowHash: result.workflowHash, fundsClass: result.fundsClass, notes: result.notes, stepCount: result.steps.length,
-    reviewSummary: { block: counts.block, warning: counts.warning }, ...batches.length ? { batchPayments: batches } : {} };
+  return { findings, validation: { valid: true, workflowHash: result.workflowHash, fundsClass: result.fundsClass, notes: result.notes, stepCount: result.steps.length,
+    reviewSummary: { block: counts.block, warning: counts.warning }, ...batches.length ? { batchPayments: batches } : {} } };
 }
 
 export type StepReview = { readonly index: number; readonly workflowHash: string; readonly environment: ReturnType<typeof reviewComposition>['environment'];

@@ -38,6 +38,14 @@ export type McpRuntime = {
   readonly journal: (runId: string, owner: string, after: number | null, limit: number) => Promise<Result<CloudJournalPage | null>>;
   /** The evidence the flow derives from its durable record (`FLOWS[flow].evidence`), read with the owner's read-only `status`. */
   readonly evidence: (flow: FlowName, runId: string, owner: string) => Promise<Result<EvidenceRecord | null>>;
+  /**
+   * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the evidence `evidence` would return for a run whose durable record (`record`'s
+   * value) this request has just read as its owner: derived from that record, with no second read of it. Present only where `record` and
+   * `evidence` read the same durable record (the flow's read-only `status`), so the answer is the one `evidence` gives for that same record.
+   * Nothing is kept: it is a pure derivation, never a cache. A runtime that changes what `record` or `evidence` reads must not offer it; where it
+   * is absent the caller reads `evidence` as before.
+   */
+  readonly evidenceOfRecord?: (flow: FlowName, record: unknown) => Promise<Result<EvidenceRecord | null>>;
   /** BUILD-MCP-002: one wallet's most recent runs of one flow (owner-scoped). */
   readonly runs?: (flow: FlowName, owner: string) => Promise<Result<readonly CloudRunSummary[]>>;
   /**
@@ -94,6 +102,7 @@ export function deploymentRuntime(env: Env = process.env, budget?: RequestBudget
     run: async (runId, owner) => await cloudRun(runId, owner, { env }) ?? REQUIRED,
     journal: async (runId, owner, after, limit) => await cloudRunJournal(runId, owner, after, limit, { env }) ?? REQUIRED,
     evidence: async (flow, runId, owner) => evidenceOf(flow, await cloudFlow(flow, 'status', [runId], { env, principal: owner })),
+    evidenceOfRecord: (flow, record) => evidenceOf(flow, { ok: true, value: record }),
     runs: async (flow, owner) => await cloudRuns(flow, owner, env) ?? REQUIRED,
     ...flowRuntimeKind(env) === 'remote' ? { history: (owner: string, cursor: string | null) => listOwnerRuns(owner, { env, cursor }) } : {},
     record: async (flow, runId, owner) => await cloudFlow<unknown>(flow, 'status', [runId], { env, principal: owner }) ?? REQUIRED,
@@ -129,6 +138,8 @@ function budgetedDeploymentRuntime(env: Env, budget: RequestBudget): McpRuntime 
     journal: async (runId, owner, after, limit) => checked<CloudJournalPage | null>(await cloudRunJournal(runId, owner, after, limit,
       { env, transport, timeoutMs: cap(MCP_UPSTREAM_TIMEOUTS.read) }) ?? REQUIRED),
     evidence: async (flow, runId, owner) => checked(await evidenceOf(flow, await cloudFlow(flow, 'status', [runId], { ...read(), principal: owner }))),
+    // The same derivation over the record `record` already read with the request's deadline (an answered record is never a deadline answer).
+    evidenceOfRecord: (flow, record) => evidenceOf(flow, { ok: true, value: record }),
     // `cloudRuns` takes no transport: the remote read is made here with the same client, so it carries the deadline too.
     runs: async (flow, owner) => checked<readonly CloudRunSummary[]>(kind === 'remote' ? await listCloudRuns(flow, owner, { env, transport, timeoutMs: cap(MCP_UPSTREAM_TIMEOUTS.read), signal: budget.signal })
       : await cloudRuns(flow, owner, env) ?? REQUIRED),
@@ -161,11 +172,40 @@ export function boundedRuntime(runtime: McpRuntime, budget: RequestBudget): McpR
     run: (runId, owner) => bounded(read, () => runtime.run(runId, owner)),
     journal: (runId, owner, after, limit) => bounded(read, () => runtime.journal(runId, owner, after, limit)),
     evidence: (flow, runId, owner) => bounded(read, () => runtime.evidence(flow, runId, owner)),
+    // A derivation from a record this request already holds: no upstream call to bound.
+    ...runtime.evidenceOfRecord ? { evidenceOfRecord: (flow: FlowName, record: unknown) => runtime.evidenceOfRecord!(flow, record) } : {},
     ...runtime.runs ? { runs: (flow: FlowName, owner: string) => bounded(read, () => runtime.runs!(flow, owner)) } : {},
     ...runtime.history ? { history: (owner: string, cursor: string | null) => bounded(read, () => runtime.history!(owner, cursor)) } : {},
     ...runtime.record ? { record: (flow: FlowName, runId: string, owner: string) => bounded(read, () => runtime.record!(flow, runId, owner)) } : {},
     ...runtime.sequences ? { sequences: () => withinBudget(budget, read, () => runtime.sequences!()) } : {},
   };
+}
+
+/**
+ * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the same runtime for ONE request, reading each deployment fact (a flow's mode, its
+ * info, the sequence facts) at most once. One tool call asks for the same fact several times (the catalog and the review both read a flow's
+ * mode; every step of a workflow reads its flow's mode and info), and each ask was its own remote read.
+ *
+ * Only facts that take no principal are remembered, and only inside the object this call returns: the gateway builds one per request, so
+ * nothing is shared between requests, principals or wallets, and a fact the operator changes is seen by the next request. Owner-scoped reads
+ * (runs, records, evidence, journals, history, previews) are never remembered. A read that fails is forgotten at once, so the next ask reads
+ * again as it did before; asks that overlap share the one read in flight, and its outcome. Within the request a fact reads the same from the
+ * first ask to the last (a flow read as `off` stays `off`: the fail-closed direction).
+ */
+export function requestFacts(runtime: McpRuntime): McpRuntime {
+  const memo = new Map<string, Promise<unknown>>();
+  const once = <T>(key: string, read: () => Promise<T>): Promise<T> => {
+    const held = memo.get(key) as Promise<T> | undefined;
+    if (held) return held;
+    const reading = (async () => read())();
+    memo.set(key, reading);
+    reading.catch(() => { if (memo.get(key) === reading) memo.delete(key); });
+    return reading;
+  };
+  return { ...runtime,
+    mode: flow => once(`mode:${flow}`, () => runtime.mode(flow)),
+    ...runtime.info ? { info: (flow: FlowName) => once(`info:${flow}`, () => runtime.info!(flow)) } : {},
+    ...runtime.sequences ? { sequences: () => once('sequences', () => runtime.sequences!()) } : {} };
 }
 
 /**
@@ -202,6 +242,7 @@ export function embeddedMcpRuntime(runtime: Pick<EmbeddedRuntime, 'backend' | 'r
     run: (runId, owner) => guard(() => runtime.run(runId, owner)),
     journal: (runId, owner, after, limit) => guard(() => runtime.journal(runId, owner, after, limit)),
     evidence: async (flow, runId, owner) => evidenceOf(flow, await record(flow, runId, owner)),
+    evidenceOfRecord: (flow, value) => evidenceOf(flow, { ok: true, value }),
     ...runtime.runs ? { runs: (flow: FlowName, owner: string) => guard(async () => (await runtime.runs!(flow, owner)).filter(r => r.ownerAccount === owner && r.flow === flow)) } : {},
     record,
   };

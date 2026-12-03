@@ -19,7 +19,7 @@ import { COPILOT_REPLAY_FORMAT_V2, COPILOT_SERVER_LIMITS, COPILOT_TUNING_DEFAULT
 import type { ChannelInterpreter } from './conversation.ts';
 import { createProviderTransport } from '../../server/copilot-providers.ts';
 type CopilotProvider = Parameters<typeof createProviderTransport>[0];
-import { copilotToolkitOf, copilotToolsEnabled, type CopilotToolkit } from '../../platform/copilot-tools.ts';
+import { copilotToolkitOf, copilotToolsEnabled, turnToolkit, type CopilotToolkit } from '../../platform/copilot-tools.ts';
 import { scopeOfEnv } from '../../domain/network-scope';
 import { logCopilotTurn } from '../../server/copilot-service.ts';
 import type { TurnMetrics } from '../../domain/intelligence/turn-metrics';
@@ -50,7 +50,10 @@ export function channelInterpreter(env: Env, options: { readonly enabled: boolea
   const toolkit = options.toolkit !== undefined ? options.toolkit : copilotToolsEnabled(env) ? copilotToolkitOf(scopeOfEnv(env), {}) : null;
   const interpret = async (request: Parameters<ChannelInterpreter>[0], deps: Parameters<typeof interpretCopilotV2>[1]) => {
     const records: CopilotTelemetry[] = [];
-    const result = await interpretCopilotV2(request, { ...deps, telemetry: record => { deps.telemetry?.(record); records.push(record); } });
+    // BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: one interpretation is one model turn; its tools share that turn's identical route
+    // discoveries and nothing outlives it (`CopilotToolkit.forTurn`: a new scope per message, never per conversation, account or process).
+    const result = await interpretCopilotV2(request, { ...deps, ...deps.toolkit ? { toolkit: turnToolkit(deps.toolkit) } : {},
+      telemetry: record => { deps.telemetry?.(record); records.push(record); } });
     for (const record of records) await options.metrics?.(record);
     return result;
   };
