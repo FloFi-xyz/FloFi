@@ -23,6 +23,7 @@ import { workflowRunCancel, workflowRunResume, workflowRunUserFundedAuthorize, w
   workflowRunUserFundedStart } from '../platform/approve.ts';
 import { ownedRun } from '../platform/workflow-run-approvals.ts';
 import { ARBITRUM_MAINNET_SWAP } from '../domain/public-testnet-swap.ts';
+import { checkHistoricalWalletBatch, walletBatchCheckPanel } from '../admin/support/wallet-batch-investigation.ts';
 import { createEvmDouble } from '../delegation/harness/evm-double.ts';
 import { delegationAavePool, delegationAaveReserve } from '../delegation/profiles.ts';
 import { evmCallsOf, type EvmGroupCalls } from '../user-funded/evm-calls.ts';
@@ -180,6 +181,32 @@ describe('an answer for a group FloFi stopped while its handed-out batch was una
     expect((await s.h.store.groups(s.run.runId))[0]).toMatchObject({ state: 'BLOCKED', code: 'WALLET_BATCH_OUTCOME_UNKNOWN', authorization: null });
     return { ...s, id: artifact.request.id, hash };
   }
+
+  it('audits a historical check without rearming the workflow or recording a late submission', async () => {
+    const { t, h, wallets, run, current, id, hash } = await stoppedAtExpiry();
+    try {
+      const host = { db: t.db, tenantId: 'default' };
+      const halted = await current(), groups = await h.store.groups(run.runId), steps = await h.store.steps(run.runId);
+      const work = () => t.db.query(`SELECT id::text, state FROM work_items WHERE tenant_id = $1 AND kind = 'workflow-run.advance'
+        AND dedupe_key = $2 ORDER BY id`, ['default', run.runId]);
+      const jobs = (await work()).rows;
+      expect(jobs).not.toHaveLength(0);
+      const actor = 'adm_' + 'b'.repeat(26);
+      const input = { runId: run.runId, index: 0, actor, walletStatus: { batchId: id, hash }, now: h.d.now() };
+      const finding = await checkHistoricalWalletBatch(host, input, () => null);
+      expect(finding.outcome).toBe('UNRESOLVED');
+      const panel = await walletBatchCheckPanel(host, run.runId, false);
+      expect(panel.groups).toEqual([{ index: 0, chain: CHAIN, batchId: null }]);
+      expect(panel.history).toMatchObject([{ actor, index: 0, ...finding }]);
+      expect(JSON.stringify(panel.history)).not.toContain(hash);
+      expect(JSON.stringify(panel.history)).not.toContain(id);
+      await expect(reportUserFundedBatch(h.runs, halted, wallets, 0, [hash])).rejects.toThrow('WALLET_BATCH_ANSWERED_AFTER_STOP');
+      expect(await current()).toEqual(halted);
+      expect(await h.store.groups(run.runId)).toEqual(groups);
+      expect(await h.store.steps(run.runId)).toEqual(steps);
+      expect((await work()).rows).toEqual(jobs);
+    } finally { await t.drop(); }
+  });
 
   it('BLOCKED at the run\'s expiry: authorize (its id, or another) and report (its transactions, or "not sent") are each refused and logged', async () => {
     const { t, h, wallets, run, current, id, hash } = await stoppedAtExpiry();

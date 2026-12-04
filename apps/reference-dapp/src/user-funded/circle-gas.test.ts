@@ -200,7 +200,7 @@ describe('ADR-0010 review C2: a Circle-paid operation is never (re)sent at or af
     if (!guard) throw new Error('GUARD_EXPECTED');
     return { f, authorization: authorization.value, deadline: Number(guard.deadline) };
   }
-  it('records the calls\' deadline; a lost operation is resent only before it; past it, unconsumed and unknown to the bundler: FAILED, nothing charged', async () => {
+  it('records the calls\' deadline, stops resending and keeps an unobserved operation pending after it', async () => {
     const ctx = await setup({ chainId: 8453, account: 'DELEGATOR' });
     const { f, authorization, deadline } = await authorized(ctx);
     // The facts carry the deadline of the very calls the operation executes (the batch's deadline guard here).
@@ -215,11 +215,19 @@ describe('ADR-0010 review C2: a Circle-paid operation is never (re)sent at or af
     expect(await reconcileEvmGroup(ctx.deps, f, submitted.value, authorization)).toEqual({ status: 'PENDING' });
     expect(await relayUserOperation(ctx.deps, f, authorization)).toEqual({ ok: false, code: 'CIRCLE_OPERATION_DEADLINE_PASSED', stepIndex: null });
     expect(ctx.circle.control.sends()).toBe(1);
-    // Past the deadline and the margin, its nonce still unconsumed and the bundler not knowing it: the group FAILED — nothing executed, nothing paid.
+    // A late inclusion can still charge the fee even after the calls' deadline.
     const usdc = ctx.evm.control.tokenBalance(ctx.usdc, ctx.address);
     ctx.setNow((deadline + CIRCLE_RELAY_MARGIN_SECONDS) * 1000);
-    expect(await reconcileEvmGroup(ctx.deps, f, submitted.value, authorization)).toEqual({ status: 'FAILED', code: 'CIRCLE_OPERATION_DEADLINE_PASSED', gasPaid: null,
-      transactions: [] });
+    const reader = ctx.deps.evm(ctx.chain)!;
+    const stale: UserFundedDeps = { ...ctx.deps, evm: chain => chain === ctx.chain ? { ...reader, rpc: async (method, params) => {
+      if (method === 'eth_getBlockByNumber' && params[0] === 'finalized') {
+        const block = await reader.rpc(method, params) as Record<string, unknown>;
+        return { ...block, timestamp: '0x' + (deadline - 1).toString(16) };
+      }
+      return reader.rpc(method, params);
+    } } : null };
+    expect(await reconcileEvmGroup(stale, f, submitted.value, authorization)).toEqual({ status: 'PENDING' });
+    expect(await reconcileEvmGroup(ctx.deps, f, submitted.value, authorization)).toEqual({ status: 'PENDING' });
     expect(ctx.circle.control.sends()).toBe(1);
     expect(ctx.evm.control.tokenBalance(ctx.usdc, ctx.address)).toBe(usdc);
     expect(ctx.circle.control.permitNonce(ctx.address)).toBe(0n);

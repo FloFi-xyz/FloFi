@@ -68,6 +68,7 @@
   const base64ToBytes = text => Uint8Array.from(atob(text), char => char.charCodeAt(0));
   window.__FLOFI_PRIVY_E2E__ = {
     snapshot: () => snapshot,
+    setExternalWallets(value) { state.externalWallets = value; publish(); },
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     attachFloFi(value) { flofi = value; },
     get flofi() { return flofi; },
@@ -128,7 +129,7 @@
     async logout() {
       await call('logout').catch(() => undefined);
       try { localStorage.removeItem(KEY); } catch { /* nothing kept */ }
-      state.authenticated = false; state.userId = null; state.embedded = []; publish();
+      state.authenticated = false; state.userId = null; state.embedded = []; state.externalWallets = undefined; publish();
     },
   };
   // Like Privy's SDK, the session left in this browser is restored on load; FloFi decides whether to use it.

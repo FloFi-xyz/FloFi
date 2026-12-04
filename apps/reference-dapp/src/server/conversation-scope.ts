@@ -9,6 +9,7 @@
 import { createHmac, hkdfSync } from 'node:crypto';
 import { walletSessionKey } from './wallet-session.ts';
 import type { PublishedStudioIntegration } from '../platform/studio-catalog.ts';
+import type { WalletHintEcosystem } from '../wallet/wallet-hint.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 /** The digest key: derived from the same deployment secret as the account session cookie, for this purpose only. */
@@ -24,10 +25,11 @@ export async function currentConversationScope(env: Env = process.env): Promise<
  * BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001 (My Account): the SAME verified-session read also tells the page whether this deployment offers
  * accounts and whether this browser holds a valid FloFi session — what the Settings menu's `accountPresence()` asks — so My Account is known
  * with the page's first HTML instead of after a request queued behind the page's Server Actions. `accountPresence` null: not known (a failed
- * read), and the menu reads it itself as before; never assumed signed in. No account data leaves the server.
+ * read), and the menu reads it itself as before. On the product page, a wallet sign-in also names the exact public wallet for the header.
  */
 export async function currentAccountBootstrap(env: Env = process.env, includeStudio = false): Promise<{ readonly conversationScope: string | null;
   readonly accountPresence: { readonly accounts: boolean; readonly signedIn: boolean } | null;
+  readonly loginWallet?: { readonly ecosystem: WalletHintEcosystem; readonly address?: string };
   readonly publishedIntegrations?: readonly PublishedStudioIntegration[] }> {
   try {
     if (!env.DATABASE_URL) return { conversationScope: null, accountPresence: { accounts: false, signedIn: false } };
@@ -45,6 +47,8 @@ export async function currentAccountBootstrap(env: Env = process.env, includeStu
     // The chat scope needs the deployment's key; a key that cannot be derived keeps the chat in memory only, without hiding the verified session.
     let conversationScope: string | null = null;
     try { if (state) conversationScope = conversationScopeOf(conversationScopeKey(env), state.tenantId, session.accountId); } catch { conversationScope = null; }
-    return { conversationScope, accountPresence: { accounts: true, signedIn: true }, ...studio };
+    const ecosystem = session.method === 'solana' ? 'solana' : session.method === 'eip155' ? 'evm' : null;
+    const loginWallet = ecosystem ? { ecosystem, ...session.loginWallet ? { address: session.loginWallet } : {} } as const : null;
+    return { conversationScope, accountPresence: { accounts: true, signedIn: true }, ...loginWallet ? { loginWallet } : {}, ...studio };
   } catch { return { conversationScope: null, accountPresence: null }; }
 }

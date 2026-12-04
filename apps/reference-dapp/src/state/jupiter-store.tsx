@@ -20,7 +20,7 @@ import { solanaTransferDetails } from '../domain/solana-transfer-authoring';
 import type { JupiterRecord } from '../server/jupiter-service';
 import { isPristineDraft } from '../domain/initial-workflow';
 import { useProductBootstrap } from './product-bootstrap';
-import { rememberWalletHint } from '../wallet/wallet-hint';
+import { beginWalletSelection, forgetWalletSelection, rememberWalletHint } from '../wallet/wallet-hint';
 import { WALLET_RESTORE_TIMEOUT_MS } from './wallet-restore';
 import { bindFloFiSigning, usesFloFiWallet } from '../wallet/flofi-wallet-channel';
 import { signingContextOf } from '../wallet/flofi-signing';
@@ -65,7 +65,7 @@ type Store = { record: JupiterRecord | null; owner: string | null; network: Sola
   /** Connects one Wallet Standard wallet by its selector key. Returns the session, or null when the wallet refused. */
   connectWith(name: string, chain: SolanaWalletChain): Promise<SolanaSession | null>;
   /** The same connection with the failure's closed code (for an actionable message). */
-  connectWithResult(name: string, chain: SolanaWalletChain): Promise<{ readonly ok: true; readonly session: SolanaSession } | { readonly ok: false; readonly code: string }>;
+  connectWithResult(name: string, chain: SolanaWalletChain, explicit?: boolean): Promise<{ readonly ok: true; readonly session: SolanaSession } | { readonly ok: false; readonly code: string }>;
   /** Ends FloFi's use of the Solana session (and asks the wallet to forget it when supported). */
   disconnect(): Promise<void>;
   /**
@@ -208,14 +208,16 @@ export function JupiterProvider({ children }: { children: ReactNode }) {
     const choice = await selector.choose({ ecosystems: ['solana'], solanaChain: chain });
     return choice ? connectWith(choice.key, chain) : null;
   }
-  async function connectWithResult(name: string, chain: SolanaWalletChain): Promise<{ readonly ok: true; readonly session: SolanaSession } | { readonly ok: false; readonly code: string }> {
+  async function connectWithResult(name: string, chain: SolanaWalletChain, explicit = true): Promise<{ readonly ok: true; readonly session: SolanaSession } | { readonly ok: false; readonly code: string }> {
     if (busyRef.current) return { ok: false, code: `${runtime.prefix}_BUSY` };
+    const selectForHeader = explicit ? beginWalletSelection('solana') : null;
     let result: { ok: true; session: SolanaSession } | { ok: false; code: string } = { ok: false, code: `${runtime.prefix}_SOLANA_WALLET_REQUIRED` };
     await operation(async () => {
       try {
         const next = await connectSolanaWallet(name, chain, runtime.prefix);
         updateWalletPreference({ solana: name, solanaDisconnected: false });
         latestSession.current = next; setSession(next); result = { ok: true, session: next };
+        selectForHeader?.();
       } catch (cause) {
         result = { ok: false, code: cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message
           : cause instanceof Error && /reject|declin|denied|cancel/i.test(cause.message + cause.name) || (cause as { code?: unknown } | null)?.code === 4001 ? `${runtime.prefix}_WALLET_REJECTED`
@@ -253,6 +255,7 @@ export function JupiterProvider({ children }: { children: ReactNode }) {
     setSession(null); setError(null);
     // No silent reconnect until the owner picks a Solana wallet again (the EVM store's rule).
     updateWalletPreference({ solanaDisconnected: true }); forgetAccountWalletReconnect('solana'); rememberWalletHint('solana', false); setRestoring(false);
+    forgetWalletSelection('solana');
     if (current) await disconnectSolanaWallet(current);
   }
   async function poll(id: string, seen?: (value: JupiterRecord) => void) {

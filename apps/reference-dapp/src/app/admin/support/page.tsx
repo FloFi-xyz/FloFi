@@ -6,6 +6,7 @@ import { FEATURE_LABELS, INCIDENT_LIFECYCLE_LABELS, SEVERITY_LABELS, type Incide
 import { OBSERVATION_LABELS } from '../../../admin/support/lifecycle';
 import { ELIGIBILITY_LABELS, ELIGIBILITY_ORDER, RECOVERY_ACTIONS, type EligibilityState } from '../../../admin/support/registry';
 import { countIncidents, HISTORY_ROWS, inIncidentScope, supportFilters, supportView } from '../../../admin/support/view';
+import { resolutionPageCursor } from '../../../admin/support/resolution';
 import { AdminShell, AdminUnavailable } from '../../../components/admin/admin-shell';
 import { Kpi, Section, Status, TechnicalDetails, type Tone } from '../../../components/admin/admin-ui';
 import { fmt } from '../../../components/admin/charts';
@@ -22,11 +23,14 @@ const FUNDS: Record<Incident['funds'], string> = { NONE: 'No funds involved', PO
   UNKNOWN: 'Funds: unknown' };
 const ENVIRONMENT: Record<string, string> = { MAINNET: 'Mainnet', TESTNET: 'Testnet / Devnet', MOCKED: 'Mocked (local)' };
 const SOURCE_LABELS: Record<string, string> = { EXECUTION: 'Executions', BACKGROUND_TASK: 'Background tasks', WORKFLOW_RUN: 'Multi-step workflows',
-  DELEGATED_EXECUTION: 'Delegated executions', PLATFORM: 'System Health', AI_COPILOT: 'AI Copilot' };
+  DELEGATED_EXECUTION: 'Delegated executions', PLATFORM: 'System Health', AI_COPILOT: 'AI Copilot', ADMINISTRATIVE_RESOLUTION: 'Administrative resolutions' };
 const incidentHref = (id: string) => `/admin/support/incident?id=${encodeURIComponent(id)}`;
-const LIFECYCLE_TONE: Record<Incident['lifecycle'], Tone> = { ACTIVE: 'warn', UNDER_INVESTIGATION: 'info', HISTORICAL: 'neutral', VERIFIED_RESOLVED: 'ok', FINAL: 'neutral' };
+const LIFECYCLE_TONE: Record<Incident['lifecycle'], Tone> = {
+  ACTIVE: 'warn', UNDER_INVESTIGATION: 'info', HISTORICAL: 'neutral', VERIFIED_RESOLVED: 'ok', ADMIN_CLOSED: 'neutral', FINAL: 'neutral',
+};
 const LIFECYCLE_OPTIONS = [['OPEN', 'Open (active + under investigation)'], ['ACTIVE', 'Active'], ['UNDER_INVESTIGATION', 'Under investigation'],
-  ['HISTORICAL', 'Historical attention'], ['VERIFIED_RESOLVED', 'Verified resolved'], ['FINAL', 'Final failures (informational)'], ['ALL', 'All']] as const;
+  ['HISTORICAL', 'Historical attention'], ['VERIFIED_RESOLVED', 'Verified resolved'], ['ADMIN_CLOSED', 'Administratively closed'],
+  ['FINAL', 'Final failures (informational)'], ['ALL', 'All']] as const;
 const EVIDENCE = { ARCHIVED: 'Evidence archived', RECORDED: 'Evidence recorded', NO_BUNDLE: 'No Evidence Bundle', UNAVAILABLE: 'Evidence status unavailable' } as const;
 
 function IncidentList({ incidents, notes, language }: { incidents: readonly Incident[]; notes: ReadonlyMap<string, readonly Note[]>; language: Language }) {
@@ -55,7 +59,10 @@ function IncidentList({ incidents, notes, language }: { incidents: readonly Inci
       </div>
       <div className="admin-incident-side">
         <Status tone={LIFECYCLE_TONE[incident.lifecycle]}>{copy(INCIDENT_LIFECYCLE_LABELS[incident.lifecycle])}</Status>
-        <Status tone={ELIGIBILITY_TONE[incident.eligibility]}>{copy(check?.state ? OBSERVATION_LABELS[check.state] : ELIGIBILITY_LABELS[incident.eligibility])}</Status>
+        {incident.lifecycle === 'ADMIN_CLOSED' ? null
+          : <Status tone={ELIGIBILITY_TONE[incident.eligibility]}>{copy(check?.state ? OBSERVATION_LABELS[check.state] : ELIGIBILITY_LABELS[incident.eligibility])}</Status>}
+        {incident.administrativeResolution?.state === 'CLOSED' && incident.lifecycle !== 'ADMIN_CLOSED'
+          ? <Status tone="neutral">{copy('Administratively closed')}</Status> : null}
         {status !== 'NEW' ? <span className="admin-diff">{copy(STATUS_LABELS[status])}</span> : null}
         <a className="admin-button" data-size="sm" href={incidentHref(incident.id)} aria-label={copy('Diagnose: {0}, {1}', copy(incident.title), incident.component)}>{copy('Diagnose')}</a>
       </div>
@@ -72,7 +79,14 @@ export default async function SupportPage({ searchParams }: { searchParams: Sear
   if (!page.ok) return <AdminUnavailable code={page.code}/>;
   const raw = await searchParams, params = Object.fromEntries(Object.entries(raw).flatMap(([k, v]) => typeof v === 'string' ? [[k, v]] : []));
   const filters = supportFilters(params);
-  const [{ language }, view] = await Promise.all([requestLanguage(), supportView(process.env, page.host, page.now, filters)]);
+  const closedBefore = filters.lifecycle === 'ADMIN_CLOSED' ? resolutionPageCursor(params.closedBefore) : null;
+  const [{ language }, view] = await Promise.all([requestLanguage(), supportView(process.env, page.host, page.now, filters, closedBefore)]);
+  const closedPageHref = (before: string | null) => {
+    const query = new URLSearchParams(params);
+    if (before) query.set('closedBefore', before);
+    else query.delete('closedBefore');
+    return `/admin/support?${query}#support-incidents`;
+  };
   const { copy, count, time } = finopsCopy(language);
   const { counts, historyCounts, attention } = view;
   const unavailable = view.sources.filter(source => !source.ok), truncated = view.sources.filter(source => source.truncated);
@@ -95,6 +109,8 @@ export default async function SupportPage({ searchParams }: { searchParams: Sear
     ['waiting', 'Awaiting external evidence', '?lifecycle=OPEN&observation=WAITING_EXTERNAL'],
     ['HISTORICAL', 'Historical attention', '?lifecycle=HISTORICAL'],
     ['VERIFIED_RESOLVED', 'Verified resolved', '?lifecycle=VERIFIED_RESOLVED'],
+    ...(view.all.some(incident => incident.administrativeResolution?.state === 'CLOSED') || activeView === 'ADMIN_CLOSED'
+      ? [['ADMIN_CLOSED', 'Administratively closed', '?lifecycle=ADMIN_CLOSED']] as const : []),
     ['testnet', 'Testnet audit', '?lifecycle=OPEN&network=TESTNET'],
   ] as const;
   return <AdminShell active="support" context={page.context} title="Support & Recovery"
@@ -131,6 +147,10 @@ export default async function SupportPage({ searchParams }: { searchParams: Sear
       {view.incidents.length === 0 ? <p className="admin-empty" role="status">{copy(matchingUnavailable || truncated.length ? 'No matching records in the available results.' : 'No incidents match this view.')}</p>
         : <IncidentList incidents={view.incidents.slice(0, 100)} notes={view.notes} language={language}/>}
       {view.incidents.length > 100 ? <p className="admin-diff">{copy('Showing the first 100. Use filters to narrow the results.')}</p> : null}
+      {filters.lifecycle === 'ADMIN_CLOSED' && (closedBefore || view.nextClosedPage) ? <div className="admin-actions">
+        {closedBefore ? <a className="admin-button" href={closedPageHref(null)}>{copy('Most recent closures')}</a> : null}
+        {view.nextClosedPage ? <a className="admin-button" href={closedPageHref(view.nextClosedPage)}>{copy('Older closures')}</a> : null}
+      </div> : null}
     </Section>
 
     <Section id="support-search" title={copy('Find a user’s execution')} description={copy('Exact identifier. Each lookup is audited.')}>

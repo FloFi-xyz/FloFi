@@ -3,13 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountWalletReconnectAllowed, forgetAccountWalletReconnect, rememberSignIn, walletPreferenceAfterSignIn } from './sign-in-wallet';
 import { floFiWalletKey } from './evm-discovery';
 import { walletPreference } from './wallet-registry';
+import { beginWalletSelection, currentSelectedWallet, forgetWalletSelection, subscribeSelectedWallet } from './wallet-hint';
 
 const disconnected = { evm: 'io.metamask', solana: 'Phantom', evmDisconnected: true, solanaDisconnected: true };
 function memoryStorage() {
   const values = new Map<string, string>();
   return { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); }, removeItem: (key: string) => { values.delete(key); } };
 }
-beforeEach(() => { vi.stubGlobal('window', { localStorage: memoryStorage() }); });
+beforeEach(() => { vi.stubGlobal('window', { localStorage: memoryStorage() }); forgetWalletSelection(); });
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001 a verified sign-in re-allows only what the person just used (P1-06, T06/T08)', () => {
@@ -31,5 +32,21 @@ describe('BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001 a verified sign-in re-allows o
     expect([accountWalletReconnectAllowed('evm'), accountWalletReconnectAllowed('solana')]).toEqual([true, true]);
     forgetAccountWalletReconnect('evm');
     expect([accountWalletReconnectAllowed('evm'), accountWalletReconnectAllowed('solana')]).toEqual([false, true]);
+  });
+  it('only a current explicit connection can change the header and a new sign-in forgets the old selection', () => {
+    const observed: unknown[] = [];
+    const unsubscribe = subscribeSelectedWallet(() => observed.push(currentSelectedWallet()));
+    try {
+      const lateEvm = beginWalletSelection('evm');
+      const solana = beginWalletSelection('solana');
+      solana();
+      lateEvm();
+      expect(currentSelectedWallet()).toBe('solana');
+      const lateAfterLogout = beginWalletSelection('evm');
+      rememberSignIn('eip155');
+      lateAfterLogout();
+      expect(currentSelectedWallet()).toBeNull();
+      expect(observed).toEqual(['solana', null]);
+    } finally { unsubscribe(); }
   });
 });

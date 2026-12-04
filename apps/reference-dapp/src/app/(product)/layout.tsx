@@ -14,7 +14,7 @@ import { copilotConfiguredMode } from '../../server/copilot-providers';
 import { ProductWorkspace } from '../../components/product-workspace';
 import { LocaleProvider } from '../../i18n/locale';
 import { requestLanguage } from '../../server/request-language';
-import { parseWalletHint, WALLET_HINT_COOKIE } from '../../wallet/wallet-hint';
+import { parseSelectedWallet, parseWalletHint, SELECTED_WALLET_COOKIE, WALLET_HINT_COOKIE } from '../../wallet/wallet-hint';
 import { parsePrivacyNotice, PRIVACY_NOTICE_COOKIE } from '../../domain/privacy-notice';
 import { FloFiPrivyProvider } from '../../accounts/privy-client';
 import { privyBrowserConfig } from '../../accounts/privy-server';
@@ -62,6 +62,7 @@ export default async function ProductLayout({ children }: { children: ReactNode 
   const configured = copilotConfiguredMode(process.env);
   const account = await currentAccountBootstrap(process.env, true);
   const bootstrap = { walletHint: parseWalletHint(jar.get(WALLET_HINT_COOKIE)?.value), copilotMode: configured,
+    loginWallet: account.loginWallet, selectedWallet: parseSelectedWallet(jar.get(SELECTED_WALLET_COOKIE)?.value),
     // HOTFIX-P1-CHAT-RECOVERY: the signed-in account's opaque chat scope (null: memory only), so a reload keeps this account's conversation.
     conversationScope: account.conversationScope,
     // BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: the Settings menu's account presence from the same verified-session read (null: unknown).

@@ -14,7 +14,9 @@ import type { Database } from '@defi-workflow-engine/cloud-runtime';
 import { betaAccessMode, createBetaAccessStore } from '../flight/beta-access.ts';
 import { flightCalendarFrom } from '../flight/campaign.ts';
 import { CROSSCHAIN_ROUTER_PROFILES, JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
-import { guarded, httpRpc } from '../delegation/chains.ts';
+import { allowedMethods, guarded } from '../delegation/chains.ts';
+import { configuredEvmReadRpc } from '../server/bridge-read-rpc.ts';
+import { RPC_METHOD_UNAVAILABLE } from '../server/public-testnet-rpc.ts';
 import type { UserFundedFacts } from '../workflow-runs/execution-groups.ts';
 import { createJupiterHttp } from '../server/jupiter-http.ts';
 import { createSolanaRpc, solanaRpcOverride } from '../server/solana-rpc.ts';
@@ -61,7 +63,22 @@ export function userFundedRuntime(env: Env, fetchImpl: typeof fetch = fetch, hos
   const config = readUserFundedConfig(env);
   if (!config.enabled) return { facts: { enabled: false, code: config.code, chains: [], bundlerChains: [], solanaNonceAccounts: false, ...flowTokenGas(env) }, deps: null };
   const evm = new Map<string, ReturnType<typeof guarded>>(), bundlers = new Map<string, BundlerClient>();
-  for (const [chain, url] of Object.entries(config.rpc)) if (config.chains.includes(chain)) evm.set(chain, guarded(chain, 'read', 'PUBLIC', httpRpc(url, fetchImpl)));
+  for (const [chain, urls] of Object.entries(config.rpc)) {
+    const methodScope = 'user-funded-read';
+    const pool = configuredEvmReadRpc(Number(chain.slice('eip155:'.length)), urls, [...allowedMethods(chain, methodScope)], env, fetchImpl);
+    const transport = guarded(chain, methodScope, 'PUBLIC', async (method, params, context) => {
+      try { return await pool.read(method, params, context); }
+      catch (cause) {
+        if (cause instanceof Error && (cause.message === 'PUBLIC_RPC_UNAVAILABLE' || cause.message === 'PUBLIC_RPC_HISTORY_UNAVAILABLE'
+          || cause.message === RPC_METHOD_UNAVAILABLE && method !== 'eth_simulateV1'))
+          throw new Error('DELEGATION_RPC_UNAVAILABLE', { cause });
+        throw cause;
+      }
+    });
+    evm.set(chain, { ...transport, withReadProvider: (key, observe, context) => pool.within(key,
+      rpc => observe(guarded(chain, methodScope, 'PUBLIC', rpc).rpc),
+      { ...context, signal: context?.signal ?? AbortSignal.timeout(24_000) }) });
+  }
   for (const [chain, url] of Object.entries(config.bundlers)) if (config.chains.includes(chain) && evm.has(chain))
     bundlers.set(chain, createBundlerClient(Number(chain.slice('eip155:'.length)), bundlerRpc(url, fetchImpl)));
   const solanaEnabled = config.chains.includes(JUPITER_SOLANA_MAINNET.chain);

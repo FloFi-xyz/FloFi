@@ -51,11 +51,11 @@ const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
 const EVM_ADDRESS = /^0x[0-9a-f]{40}$/;
 /**
  * Whether a failed quote is the chain's own answer that this pool offers nothing: the quoter reverted (geth/Anvil/Erigon "execution
- * reverted…", Hardhat "…revert…", Nethermind "Reverted …") or quoted zero (`QUOTE_INVALID`). The JSON-RPC client passes only the provider's
- * error message on (`httpRpc`, not its code 3), so the message is the one signal; a rate limit, a timeout or a malformed answer is not one.
+ * reverted…", Hardhat "…revert…", Nethermind "Reverted …") or quoted zero (`QUOTE_INVALID`). The read transport supplies typed revert
+ * metadata. In-process and legacy transports can report a revert by message. Rate limits, timeouts and malformed answers are unavailable.
  */
 const quoteAnsweredNothing = (cause: unknown): boolean =>
-  cause instanceof Error && (cause.message === 'QUOTE_INVALID' || /\brevert(?:ed)?\b/i.test(cause.message));
+  cause instanceof Error && ('rpcReverted' in cause && cause.rpcReverted === true || cause.message === 'QUOTE_INVALID' || /\brevert(?:ed)?\b/i.test(cause.message));
 /** A user-funded call as persisted (amounts as decimal strings): the delegation templates plus the two transfer kinds. */
 export type UserCall =
   | { readonly kind: 'ERC20_APPROVE'; readonly token: string; readonly spender: string; readonly amount: string }

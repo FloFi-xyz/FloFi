@@ -8,9 +8,11 @@ import { RESOLUTION_LABELS } from '../../../../admin/support/lifecycle';
 import { ELIGIBILITY_LABELS, RECOVERY_ACTIONS } from '../../../../admin/support/registry';
 import { incidentDetail, notesByIncident, type IncidentDetail } from '../../../../admin/support/view';
 import { nonceConflictView, type RunCheckContext } from '../../../../admin/support/nonce-conflict-view';
+import { walletBatchCheckPanel } from '../../../../admin/support/wallet-batch-investigation';
 import { AdminShell, AdminUnavailable } from '../../../../components/admin/admin-shell';
 import { Section, Status, TechnicalDetails, type Tone } from '../../../../components/admin/admin-ui';
-import { NoteForm, RecoveryPanel } from '../../../../components/admin/support-console';
+import { WalletBatchCheck } from '../../../../components/admin/wallet-batch-check';
+import { IncidentResolutionForm, NoteForm, RecoveryPanel } from '../../../../components/admin/support-console';
 
 type Search = Promise<Record<string, string | string[] | undefined>>;
 const when = (iso: string | null) => iso ? iso.replace('T', ' ').slice(0, 19) + ' UTC' : '—';
@@ -26,7 +28,9 @@ const VERIFICATION_LABELS: Record<string, string> = { PENDING_VERIFICATION: 'Pen
 const ELIGIBILITY_TONE: Record<string, Tone> = { RECOVERABLE_NOW: 'ok', REQUIRES_CONFIRMATION: 'info', WAITING_EXTERNAL: 'neutral', USER_ACTION: 'info', ENGINEERING: 'bad',
   INVESTIGATION: 'warn', NONE: 'neutral' };
 
-const LIFECYCLE_TONE: Record<Incident['lifecycle'], Tone> = { ACTIVE: 'warn', UNDER_INVESTIGATION: 'info', HISTORICAL: 'neutral', VERIFIED_RESOLVED: 'ok', FINAL: 'neutral' };
+const LIFECYCLE_TONE: Record<Incident['lifecycle'], Tone> = {
+  ACTIVE: 'warn', UNDER_INVESTIGATION: 'info', HISTORICAL: 'neutral', VERIFIED_RESOLVED: 'ok', ADMIN_CLOSED: 'neutral', FINAL: 'neutral',
+};
 const STOPPED_STATUS: Record<string, string> = { UNRESOLVED: 'Unresolved', RETRYING: 'Queued again — not finished', RESOLVED: 'Resolved', NOT_REQUIRED: 'No longer needed — not verified' };
 
 function Summary({ incident }: { incident: Incident }) {
@@ -34,7 +38,9 @@ function Summary({ incident }: { incident: Incident }) {
     description={incident.summary}>
     <dl className="admin-dl">
       <dt>Incident lifecycle</dt><dd><Status tone={LIFECYCLE_TONE[incident.lifecycle]}>{INCIDENT_LIFECYCLE_LABELS[incident.lifecycle]}</Status>
-        {incident.attention ? <div className="admin-diff" style={{ marginTop: 4 }}>{incident.attention.explanation}</div> : null}
+        {incident.attention ? <div className="admin-diff" style={{ marginTop: 4 }}>
+          {incident.administrativeResolution ? <strong>Technical attention </strong> : null}{incident.attention.explanation}
+        </div> : null}
         {incident.attention?.flagged ? <div className="admin-diff">The original attention flag is kept as recorded.</div> : null}</dd>
       <dt>Recovery</dt><dd><Status tone={ELIGIBILITY_TONE[incident.eligibility] ?? 'neutral'}>{ELIGIBILITY_LABELS[incident.eligibility]}</Status></dd>
       <dt>Recommended next step</dt><dd>{incident.recommended}</dd>
@@ -123,10 +129,40 @@ function NonceConflicts({ rows, context }: { rows: Extract<IncidentDetail, { typ
   </Section>;
 }
 
+function AdministrativeResolution({ detail, csrf, canWrite }: { detail: Extract<IncidentDetail, { type: 'run' }>; csrf: string; canWrite: boolean }) {
+  const { resolution, run, nonceConflicts, incident } = detail;
+  if (!resolution?.latest && !nonceConflicts?.length) return null;
+  const current = resolution?.latest, reopening = current?.state === 'CLOSED', reviewToken = resolution?.review?.token ?? null;
+  const history = resolution?.history ?? [];
+  return <Section id="support-incident-resolution" title="Administrative resolution"
+    description="Record the Support decision separately from the transaction outcome and technical evidence.">
+    {!resolution ? <p className="admin-alert" data-tone="warn">Administrative resolution is unavailable.</p> : <>
+      <div className="admin-actions">
+        <Status tone="neutral">{reopening ? 'Administratively closed' : current ? 'Reopened' : 'Open'}</Status>
+        {current ? <a href="/admin/support?lifecycle=ADMIN_CLOSED#support-incidents">Administratively closed incidents</a> : null}
+      </div>
+      {reopening && (incident?.lifecycle === 'ACTIVE' || incident?.lifecycle === 'UNDER_INVESTIGATION') ? <p className="admin-alert" data-tone="warn">
+        The case also appears in the open feed while observation or new investigation evidence needs attention.</p> : null}
+      {history.length ? <ul className="admin-note-list">{history.map(entry => <li key={entry.eventId}>
+        <strong>{entry.state === 'CLOSED' ? 'Closed administratively' : 'Reopened'}</strong>
+        <span className="admin-diff"> · {when(entry.at)} · <code>{entry.actor}</code></span>
+        <div>{entry.rationale ?? <span className="admin-diff">Rationale removed under the support text retention or erasure policy.</span>}</div>
+      </li>)}</ul> : null}
+      {resolution.truncated ? <p className="admin-diff">Showing the most recent administrative decisions.</p> : null}
+      {canWrite && (reopening || reviewToken) ? <IncidentResolutionForm key={current?.eventId ?? run.runId}
+        csrf={csrf} runId={run.runId} reopening={reopening} expectedEventId={current?.eventId ?? null} reviewToken={reviewToken}/>
+        : !canWrite ? <p className="admin-diff">Administrative resolution requires the OPERATOR role.</p>
+        : <p className="admin-diff">{resolution.review?.activeWork ? 'Observation is queued or running. Wait for it to finish.'
+          : 'Closure requires a completed nonce-conflict investigation on final evidence and a stopped observation.'}</p>}
+    </>}
+  </Section>;
+}
+
 function RunDetail({ detail, csrf, canRecover }: { detail: Extract<IncidentDetail, { type: 'run' }>; csrf: string; canRecover: boolean }) {
   const { run, incident } = detail;
   const actions = (incident?.actions ?? []).map(action => ({ ...action, name: RECOVERY_ACTIONS[action.id].name }));
   return <>
+    <AdministrativeResolution detail={detail} csrf={csrf} canWrite={canRecover}/>
     {actions.length ? <Section id="support-recovery" title="Recovery" description={canRecover ? 'Preview first. The server re-checks everything immediately before running it.'
       : 'Your role can preview but not run recoveries.'}>
       <RecoveryPanel csrf={csrf} runId={run.runId} actions={actions}/>
@@ -206,6 +242,8 @@ export default async function SupportIncidentPage({ searchParams }: { searchPara
     <p className="admin-alert" data-tone="warn">No record matches <code>{id}</code>. It may have been resolved, or the identifier is wrong.</p>
     <Notes notes={notes} incidentId={id} csrf={csrf} canWrite={canWrite}/></>);
   const incident = detail.incident;
+  const batchChecks = detail.type === 'workflow-run' && detail.row.mode === 'USER_FUNDED'
+    ? await walletBatchCheckPanel(page.host, detail.row.runId, canWrite).catch(() => null) : null;
   return shell(incident?.title ?? 'Diagnostics', <>
     {incident ? <Summary incident={incident}/> : <p className="admin-alert" role="status">Support’s checks found no open condition for <code>{id}</code> right now. That does not
       establish that it is healthy; the diagnostics below are still shown.</p>}
@@ -222,6 +260,7 @@ export default async function SupportIncidentPage({ searchParams }: { searchPara
       <dl className="admin-dl"><dt>Run</dt><dd><code>{detail.row.runId}</code></dd><dt>State</dt><dd><code>{detail.row.state}</code>{detail.row.code ? <> · <code>{detail.row.code}</code></> : null}</dd>
         <dt>Mode</dt><dd>{detail.row.mode ?? '—'} · requested by {detail.row.requesterKind}</dd><dt>Created / updated</dt><dd>{when(detail.row.createdAt)} / {when(detail.row.updatedAt.toISOString())}</dd></dl>
       <Steps steps={detail.steps}/></Section> : null}
+    {detail.type === 'workflow-run' && batchChecks ? <WalletBatchCheck {...batchChecks} runId={detail.row.runId} csrf={csrf} canCheck={canWrite}/> : null}
     {detail.type === 'delegated' ? <Section id="support-dex" title="Delegated execution">
       <dl className="admin-dl"><dt>Execution</dt><dd><code>{detail.row.executionId}</code></dd><dt>State</dt><dd><code>{detail.row.state}</code>{detail.row.attention ? ' · flagged' : ''}
         {detail.row.code ? <> · <code>{detail.row.code}</code></> : null}</dd><dt>Created / updated</dt><dd>{when(detail.row.createdAt)} / {when(detail.row.updatedAt.toISOString())}</dd></dl>

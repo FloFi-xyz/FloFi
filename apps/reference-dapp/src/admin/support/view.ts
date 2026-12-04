@@ -13,8 +13,9 @@ import { buildTimeline, incidentStatus, isIncidentId, listNotes, loadTimelineFac
   type TaskRow } from './diagnostics.ts';
 import { copilotIncidents, delegatedIncident, discoverIncidents, executionIncident, FEATURE_LABELS, loadExecutions, platformIncidents, sortIncidents, taskIncident,
   workflowRunIncident, type DelegatedRow, type ExecutionSnapshot, type Feature, type Incident, type Severity, type SourceStatus, type WorkflowRunRow } from './incidents.ts';
-import { investigationOf, latestNoteKinds, loadExecutionAttention, runAttention, type ExecutionAttention, type LatestNote, type Lifecycle } from './lifecycle.ts';
-import { loadRunFacts, recoveryHistory, recoverySummary, type HistoryEntry, type HistorySummary } from './recovery.ts';
+import { investigationOf, latestNoteKinds, loadExecutionAttention, runAttention, type ExecutionAttention, type LatestNote } from './lifecycle.ts';
+import { loadRunFacts, loadRunsFacts, recoveryHistory, recoverySummary, type HistoryEntry, type HistorySummary } from './recovery.ts';
+import { closedIncidentEvents, incidentResolutionDetail, resolutionMatches, resolutionReviews, type ResolutionReview } from './resolution.ts';
 import { ELIGIBILITY_ORDER, type EligibilityState, type RunRecoveryFacts } from './registry.ts';
 import { listNonceConflicts, type NonceConflictRow } from '../../server/nonce-conflict-store.ts';
 
@@ -22,8 +23,8 @@ type Env = Readonly<Record<string, string | undefined>>;
 type Host = { readonly db: Database; readonly tenantId: string };
 export type RangeFilter = 'all' | '24h' | '7d' | '30d';
 /** OPEN = active + under investigation (the default view); FINAL = executions that failed on chain, shown for diagnosis only. */
-export type LifecycleFilter = 'OPEN' | Lifecycle | 'FINAL' | 'ALL';
-export const LIFECYCLE_FILTERS: readonly LifecycleFilter[] = ['OPEN', 'ACTIVE', 'UNDER_INVESTIGATION', 'HISTORICAL', 'VERIFIED_RESOLVED', 'FINAL', 'ALL'];
+export type LifecycleFilter = 'OPEN' | Incident['lifecycle'] | 'ALL';
+export const LIFECYCLE_FILTERS: readonly LifecycleFilter[] = ['OPEN', 'ACTIVE', 'UNDER_INVESTIGATION', 'HISTORICAL', 'VERIFIED_RESOLVED', 'ADMIN_CLOSED', 'FINAL', 'ALL'];
 export type SupportFilters = { readonly lifecycle: LifecycleFilter; readonly status: IncidentStatus | 'ALL'; readonly severity: Severity | 'ALL'; readonly category: IncidentCategory | 'ALL';
   readonly feature: Feature | 'ALL'; readonly network: 'PRODUCTION' | 'ALL' | 'MAINNET' | 'TESTNET' | 'MOCKED'; readonly range: RangeFilter; readonly eligibility: EligibilityState | 'ALL';
   readonly observation: 'ALL' | 'WAITING_EXTERNAL' };
@@ -48,8 +49,13 @@ export const inIncidentScope = (incident: Incident, network: SupportFilters['net
 
 export function applyFilters(list: readonly Incident[], filters: SupportFilters, notes: ReadonlyMap<string, readonly Note[]>, now: Date): Incident[] {
   const since = RANGE_MS[filters.range];
-  const lifecycle = (incident: Incident) => filters.lifecycle === 'ALL' || (filters.lifecycle === 'OPEN'
-    ? incident.lifecycle === 'ACTIVE' || incident.lifecycle === 'UNDER_INVESTIGATION' : incident.lifecycle === filters.lifecycle);
+  const lifecycle = (incident: Incident) => {
+    if (filters.lifecycle === 'ALL') return true;
+    if (filters.lifecycle === 'OPEN') return incident.lifecycle === 'ACTIVE' || incident.lifecycle === 'UNDER_INVESTIGATION';
+    if (filters.lifecycle === 'ADMIN_CLOSED') return incident.administrativeResolution?.state === 'CLOSED';
+    if (filters.lifecycle === 'HISTORICAL' && incident.lifecycle === 'ADMIN_CLOSED') return true;
+    return incident.lifecycle === filters.lifecycle;
+  };
   return list.filter(incident => lifecycle(incident) && (filters.severity === 'ALL' || incident.severity === filters.severity)
     && (filters.category === 'ALL' || incident.category === filters.category)
     && (filters.feature === 'ALL' || incident.feature === filters.feature)
@@ -61,18 +67,22 @@ export function applyFilters(list: readonly Incident[], filters: SupportFilters,
 }
 
 /** Counts over OPEN incidents (active + under investigation); historical, verified-resolved and final ones are counted separately. */
-export type SupportCounts = { readonly open: number; readonly underInvestigation: number; readonly historical: number; readonly resolved: number; readonly final: number;
+export type SupportCounts = { readonly open: number; readonly underInvestigation: number; readonly historical: number; readonly resolved: number;
+  readonly administrativelyClosed: number; readonly final: number;
   readonly high: number; readonly recoverable: number; readonly guided: number; readonly userAction: number; readonly engineering: number;
   readonly investigation: number; readonly waiting: number };
 export function countIncidents(all: readonly Incident[]): SupportCounts {
   const list = all.filter(incident => incident.lifecycle === 'ACTIVE' || incident.lifecycle === 'UNDER_INVESTIGATION'), n = (l: Incident['lifecycle']) => all.filter(i => i.lifecycle === l).length;
   const by = (states: readonly EligibilityState[]) => list.filter(incident => states.includes(incident.eligibility)).length;
-  return { open: list.length, underInvestigation: n('UNDER_INVESTIGATION'), historical: n('HISTORICAL'), resolved: n('VERIFIED_RESOLVED'), final: n('FINAL'), high: list.filter(incident => incident.severity === 'HIGH').length, recoverable: by(['RECOVERABLE_NOW']), guided: by(['REQUIRES_CONFIRMATION']),
+  return { open: list.length, underInvestigation: n('UNDER_INVESTIGATION'), historical: n('HISTORICAL'), resolved: n('VERIFIED_RESOLVED'),
+    administrativelyClosed: all.filter(incident => incident.administrativeResolution?.state === 'CLOSED').length, final: n('FINAL'),
+    high: list.filter(incident => incident.severity === 'HIGH').length, recoverable: by(['RECOVERABLE_NOW']), guided: by(['REQUIRES_CONFIRMATION']),
     userAction: by(['USER_ACTION']), engineering: by(['ENGINEERING']), investigation: by(['INVESTIGATION']), waiting: by(['WAITING_EXTERNAL']) };
 }
 export type SupportView = { readonly incidents: Incident[]; readonly all: Incident[]; readonly counts: SupportCounts; readonly sources: SourceStatus[];
   readonly platform: { readonly ok: boolean }; readonly notes: ReadonlyMap<string, readonly Note[]>; readonly notesOk: boolean; readonly history: HistoryEntry[] | null;
   readonly historyCounts: HistorySummary | null; readonly checkedAt: string;
+  readonly nextClosedPage: string | null;
   /** The shared execution-attention model (same figures as System Health, the Overview and Workflows); null when unreadable. */
   readonly attention: ExecutionAttention | null };
 export const HISTORY_ROWS = 50;
@@ -93,27 +103,67 @@ export function withInvestigation(list: readonly Incident[], latest: ReadonlyMap
     ? { ...incident, lifecycle: 'UNDER_INVESTIGATION' } : incident);
 }
 
-export async function allIncidents(env: Env, host: Host, now: Date): Promise<{ incidents: Incident[]; sources: SourceStatus[]; platformOk: boolean;
-  attention: ExecutionAttention | null }> {
+type ResolutionDetail = Awaited<ReturnType<typeof incidentResolutionDetail>>;
+function withAdministrativeResolution(incident: Incident, event: NonNullable<ResolutionDetail['latest']>, review: ResolutionReview | undefined): Incident {
+  const { eventId, state, at, actor } = event;
+  const administrativeResolution = { eventId, state, at, actor };
+  if (state === 'REOPENED') return { ...incident, administrativeResolution };
+  const open = incident.lifecycle === 'ACTIVE' || incident.lifecycle === 'UNDER_INVESTIGATION';
+  // A new check or changed findings remain visible in the open feed even when the last operator decision was closure.
+  if (review?.activeWork && (open || incident.lifecycle === 'HISTORICAL'))
+    return { ...incident, administrativeResolution, lifecycle: open ? incident.lifecycle : 'ACTIVE' };
+  if (!resolutionMatches(event, review)) return { ...incident, administrativeResolution };
+  return { ...incident, administrativeResolution, lifecycle: 'ADMIN_CLOSED',
+    recommended: 'Reopen this incident if material new evidence becomes available.' };
+}
+
+async function applyAdministrativeHistory(host: Host, now: Date, current: Incident[], closedBefore: string | null) {
+  const byRun = new Map(current.map(incident => [incident.resource.id, incident]));
+  const closed = await closedIncidentEvents(host, [...byRun.keys()], closedBefore);
+  const ids = closed.events.map(event => event.runId), missing = ids.filter(id => !byRun.has(id));
+  const [reviews, runs, facts] = await Promise.all([resolutionReviews(host.db, host.tenantId, ids),
+    loadExecutions(host.db, host.tenantId, missing), loadRunsFacts(host.db, host.tenantId, missing, now)]);
+  for (const run of runs) {
+    const savedFacts = facts.get(run.runId);
+    const incident = executionIncident(run, savedFacts, now, runAttention(run, savedFacts, null, now), true);
+    if (incident) byRun.set(run.runId, incident);
+  }
+  for (const event of closed.events) {
+    const incident = byRun.get(event.runId);
+    if (incident) byRun.set(event.runId, withAdministrativeResolution(incident, event, reviews.get(event.runId)));
+  }
+  return { incidents: [...byRun.values()], pageRunIds: closed.pageRunIds, next: closed.next };
+}
+
+export async function allIncidents(env: Env, host: Host, now: Date, closedBefore: string | null = null) {
   // One read of the execution-attention model feeds both the incident list and System Health, so they cannot show different snapshots.
-  const shared = loadExecutionAttention(host.db, host.tenantId, now).catch(() => null);
+  const shared = loadExecutionAttention(host.db, host.tenantId, now, true).catch(() => null);
   const [discovery, report, copilot] = await Promise.all([discoverIncidents(host.db, host.tenantId, now, shared),
     healthReport(env, host, now, fetch, shared).catch(() => null), copilotSettingsView(env, host).catch(() => null)]);
   const extra = [...report ? platformIncidents(healthAttention(report), now) : [], ...copilot ? copilotIncidents(copilotStatus(copilot).items, now) : []];
   const sources: SourceStatus[] = [...discovery.sources, { source: 'PLATFORM', ok: report !== null, code: report ? null : 'HEALTH_UNAVAILABLE', truncated: false },
     { source: 'AI_COPILOT', ok: copilot !== null, code: copilot ? null : 'COPILOT_VIEW_UNAVAILABLE', truncated: false }];
   const others = [...discovery.incidents.filter(i => i.source !== 'EXECUTION'), ...extra];
-  const kinds = await latestNoteKinds(host.db, host.tenantId, others.map(i => i.id), now).catch(() => new Map<string, LatestNote>());
-  return { incidents: sortIncidents([...discovery.incidents.filter(i => i.source === 'EXECUTION'), ...withInvestigation(others, kinds)]), sources, platformOk: report !== null,
-    attention: discovery.attention };
+  const executions = discovery.incidents.filter(i => i.source === 'EXECUTION');
+  const [kinds, administrative] = await Promise.all([
+    latestNoteKinds(host.db, host.tenantId, others.map(i => i.id), now).catch(() => new Map<string, LatestNote>()),
+    applyAdministrativeHistory(host, now, executions, closedBefore).catch(() => null),
+  ]);
+  sources.push({ source: 'ADMINISTRATIVE_RESOLUTION', ok: administrative !== null, code: administrative ? null : 'SUPPORT_RESOLUTION_UNAVAILABLE',
+    truncated: false });
+  return { incidents: sortIncidents([...(administrative?.incidents ?? executions), ...withInvestigation(others, kinds)]), sources, platformOk: report !== null,
+    attention: discovery.attention, administrative };
 }
 
-export async function supportView(env: Env, host: Host, now: Date, filters: SupportFilters): Promise<SupportView> {
-  const [{ incidents, sources, platformOk, attention }, notes, history, historyCounts] = await Promise.all([allIncidents(env, host, now),
+export async function supportView(env: Env, host: Host, now: Date, filters: SupportFilters, closedBefore: string | null = null): Promise<SupportView> {
+  const [{ incidents, sources, platformOk, attention, administrative }, notes, history, historyCounts] = await Promise.all([allIncidents(env, host, now, closedBefore),
     notesByIncident(host, now, null).catch(() => null), recoveryHistory(host, now, { days: 30, limit: HISTORY_ROWS }).catch(() => null),
     recoverySummary(host, now, 30).catch(() => null)]);
   const notesMap = notes ?? new Map<string, Note[]>();
-  return { all: incidents, incidents: applyFilters(incidents, filters, notesMap, now), counts: countIncidents(incidents), sources, platform: { ok: platformOk },
+  const selected = filters.lifecycle === 'ADMIN_CLOSED' && administrative
+    ? incidents.filter(incident => administrative.pageRunIds.has(incident.resource.id)) : incidents;
+  return { all: incidents, incidents: applyFilters(selected, filters, notesMap, now), counts: countIncidents(incidents), sources, platform: { ok: platformOk },
+    nextClosedPage: administrative?.next ?? null,
     notes: notesMap, notesOk: notes !== null, history, historyCounts, checkedAt: now.toISOString(), attention };
 }
 
@@ -122,6 +172,7 @@ export type IncidentDetail =
   | { readonly type: 'run'; readonly incident: Incident | null; readonly run: ExecutionSnapshot; readonly facts: RunRecoveryFacts | null; readonly milestones: Milestone[];
       readonly journal: JournalRow[]; readonly journalTruncated: boolean; readonly attempts: AttemptRow[]; readonly attemptsTruncated: boolean; readonly tasks: TaskRow[];
       readonly tasksTruncated: boolean; readonly history: HistoryEntry[];
+      readonly resolution: ResolutionDetail | null;
       /** BUILD-FLOFI-RECONCILIATION-PRIVACY-UX-001: the worker's nonce-conflict investigations of this run; null when they could not be read. */
       readonly nonceConflicts: NonceConflictRow[] | null }
   | { readonly type: 'work'; readonly incident: Incident | null; readonly task: TaskRow & { readonly runId: string | null; readonly superseded: boolean } }
@@ -139,11 +190,13 @@ export async function incidentDetail(env: Env, host: Host, now: Date, id: string
   if (prefix === 'run') {
     const [run] = await loadExecutions(db, tenantId, [key]);
     if (!run) return { type: 'not-found' };
-    const [facts, timeline, tasks, history, kinds, nonceConflicts] = await Promise.all([loadRunFacts(db, tenantId, key, now), loadTimelineFacts(host, key), runTasks(host, key),
+    const [facts, timeline, tasks, history, kinds, nonceConflicts, resolution] = await Promise.all([loadRunFacts(db, tenantId, key, now), loadTimelineFacts(host, key), runTasks(host, key),
       recoveryHistory(host, now, { runId: key, days: 90, limit: 50 }), latestNoteKinds(db, tenantId, [id], now).catch(() => new Map<string, LatestNote>()),
-      listNonceConflicts(db, tenantId, key).catch(() => null)]);
+      listNonceConflicts(db, tenantId, key).catch(() => null), incidentResolutionDetail(host, key).catch(() => null)]);
     const note = kinds.get(id), attention = runAttention(run, facts ?? undefined, investigationOf(note?.kind), now, note?.at ?? null);
-    return { type: 'run', run, facts, incident: executionIncident(run, facts ?? undefined, now, attention), milestones: buildTimeline(run, timeline.journal, timeline.attempts),
+    const projected = executionIncident(run, facts ?? undefined, now, attention, resolution?.latest?.state === 'CLOSED');
+    const incident = projected && resolution?.latest ? withAdministrativeResolution(projected, resolution.latest, resolution.review) : projected;
+    return { type: 'run', run, facts, incident, resolution, milestones: buildTimeline(run, timeline.journal, timeline.attempts),
       journal: timeline.journal, journalTruncated: timeline.journalTruncated, attempts: timeline.attempts, attemptsTruncated: timeline.attemptsTruncated,
       tasks: tasks.tasks, tasksTruncated: tasks.truncated, history, nonceConflicts };
   }

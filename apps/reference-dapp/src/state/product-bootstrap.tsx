@@ -12,6 +12,10 @@ import type { PrivacyNoticeChoice } from '../domain/privacy-notice';
 import type { PublishedStudioIntegration } from '../platform/studio-catalog';
 
 export type ProductBootstrap = { readonly walletHint: readonly WalletHintEcosystem[]; readonly copilotMode: CopilotMode | null;
+  /** Presentation only. The wallet that signed in, from the verified account session. */
+  readonly loginWallet?: { readonly ecosystem: WalletHintEcosystem; readonly address?: string } | undefined;
+  /** The ecosystem the person last selected explicitly, as read from the browser's presentation-only cookie. */
+  readonly selectedWallet?: WalletHintEcosystem | null | undefined;
   /** BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: this browser's answer to the Privacy & Memory notice, as the server read it (absent: unknown, not shown). */
   readonly privacyNotice?: PrivacyNoticeChoice | 'UNANSWERED' | undefined;
   /** BUILD-FLOFI-UX-FIX-003: the deployment's learning tier (configuration, no database read), so Settings knows its rows at first paint. */

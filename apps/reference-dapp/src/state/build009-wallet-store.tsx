@@ -8,7 +8,7 @@ import { updateWalletPreference, walletPreference, type WalletChoice } from '../
 import { useWalletSelector } from '../components/wallet-selector';
 import { evmWalletNotice, walletNoticeText, type WalletNotice } from '../wallet/wallet-errors';
 import { useProductBootstrap } from './product-bootstrap';
-import { rememberWalletHint } from '../wallet/wallet-hint';
+import { beginWalletSelection, forgetWalletSelection, rememberWalletHint } from '../wallet/wallet-hint';
 import { forgetAccountWalletReconnect } from '../wallet/sign-in-wallet';
 import { WALLET_RESTORE_TIMEOUT_MS } from './wallet-restore';
 
@@ -29,6 +29,8 @@ export type SimulateOptions = { readonly interactive?: boolean };
 type Wallet = { readonly available: boolean; readonly account: string | null; readonly chainId: string | null;
   /** Public identity of the provider in use (explicit choice, or the passive provider of an already-authorized wallet). */
   readonly provider: Pick<WalletChoice, 'key' | 'name' | 'icon'> | null;
+  /** Object identity used by the header to keep following an already-bound wallet across account changes. */
+  readonly providerRef: EvmProvider | null;
   readonly providerError: string | null;
   readonly error: string | null;
   /** The same notice as a catalog message and its values (P0 hotfix, locale contract): render it with `tr(...notice)`. */
@@ -44,7 +46,7 @@ type Wallet = { readonly available: boolean; readonly account: string | null; re
   /** Opens the canonical wallet selector (EVM wallets) and connects only the wallet the owner picks. */
   connect(): Promise<WalletSession | null>;
   /** Connects one selector choice. Only this path sends `eth_requestAccounts`, and only to that provider. */
-  connectWith(choiceId: string): Promise<WalletSession | null>;
+  connectWith(choiceId: string, explicit?: boolean): Promise<WalletSession | null>;
   switchTo(chain: Chain): Promise<void>; reset(): void };
 const Context = createContext<Wallet | null>(null);
 const validAccount = (value: unknown): value is string => typeof value === 'string' && /^0x[0-9a-fA-F]{40}$/.test(value);
@@ -170,10 +172,11 @@ export function Build009WalletProvider({ children }: { children: ReactNode }) {
       return session;
     } catch { return null; }
   }, [updateAuthority]);
-  const connectWith = useCallback(async (choiceId: string) => {
+  const connectWith = useCallback(async (choiceId: string, explicit = true) => {
     // Recording the choice rebinds listeners to this provider before the single account request below.
     const provider = chooseEvmWallet(choiceId);
     if (!provider) { setError('That wallet is no longer available. Refresh the page and choose it again.'); return null; }
+    const selectForHeader = explicit ? beginWalletSelection('evm') : null;
     suppressed.current = false;
     setBusy(true); setError(null); const op = ++generation.current, epoch = events.current, chainEpoch = chainEvents.current;
     try {
@@ -189,6 +192,7 @@ export function Build009WalletProvider({ children }: { children: ReactNode }) {
       if (epoch !== events.current && (chainEvents.current !== chainEpoch || authority.current.account !== session.account)) return null;
       updateAuthority(session);
       setIdentity(evmWalletIdentity(provider));
+      selectForHeader?.();
       return session;
     } catch (cause) { if (op === generation.current) setError(evmWalletNotice(cause, evmWalletIdentity(provider)?.name ?? null, 'connect')); }
     finally { if (op === generation.current) setBusy(false); }
@@ -215,9 +219,10 @@ export function Build009WalletProvider({ children }: { children: ReactNode }) {
   // Disconnect ends FloFi's use of the wallet: no silent reuse until the owner picks a wallet again.
   const reset = useCallback(() => { ++generation.current; ++events.current; updateAuthority({ account: null, chainId: null }, true);
     updateWalletPreference({ evmDisconnected: true }); forgetAccountWalletReconnect('evm'); clearChosenEvmWallet(); suppressed.current = true;
+    forgetWalletSelection('evm');
     rememberWalletHint('evm', false); setRestoring(false);
     setError(null); setBusy(false); }, [updateAuthority]);
-  return <Context.Provider value={{ available, providerError, account, chainId, provider: identity, error, notice, revision, networkRevision, busy, restoring, session, connect, connectWith, switchTo, reset }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ available, providerError, account, chainId, provider: identity, providerRef: authority.current.provider, error, notice, revision, networkRevision, busy, restoring, session, connect, connectWith, switchTo, reset }}>{children}</Context.Provider>;
 }
 export function useBuild009Wallet(): Wallet { const value = useContext(Context); if (!value) throw new Error('BUILD009_WALLET_MISSING'); return value; }
 /** The operational EVM wallet where the product shell provides one; null elsewhere (e.g. `/connections`, outside the shell). */

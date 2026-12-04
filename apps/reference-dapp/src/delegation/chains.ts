@@ -10,19 +10,24 @@
  *             `sendTransaction`). User-funded execution relays only what the owner signed, through `src/user-funded` (fee payer = owner).
  */
 import { assertExecutionEnabled } from '../server/execution-guard.ts';
-type Rpc = (method: string, params: readonly unknown[]) => Promise<unknown>;
-export type TransportPurpose = 'read' | 'owner' | 'executor';
-export type ChainTransport = { readonly chain: string; readonly provenance: 'MOCKED' | 'PUBLIC'; readonly rpc: Rpc };
+import type { Rpc, RpcContext } from '../server/public-testnet-service.ts';
+export type TransportPurpose = 'read' | 'owner' | 'executor' | 'user-funded-read';
+export type ChainTransport = {
+  readonly chain: string; readonly provenance: 'MOCKED' | 'PUBLIC'; readonly rpc: Rpc;
+  readonly withReadProvider?: <T>(key: string, observe: (rpc: Rpc) => Promise<T>, context?: RpcContext) => Promise<T>;
+};
 // eth_getStorageAt: the Aave reads pin the Pool implementation (ERC-1967 slot), exactly as the owner-signed lending flows do (read-only).
 // eth_simulateV1 (P0 workflow execution): a user-funded wallet batch is simulated whole, read-only, before the owner is asked to sign it.
 // eth_getLogs (P0 hotfix E1, read-only): a batched bridge's Across fill is found on the destination chain by its (origin chain, deposit id) topics,
 // as the Certified Router's own settlement observation does; a forgotten user operation's own event is searched the same way.
 const EVM_READ = new Set(['eth_chainId', 'eth_blockNumber', 'eth_call', 'eth_getCode', 'eth_getStorageAt', 'eth_getBalance', 'eth_getTransactionCount', 'eth_gasPrice',
   'eth_maxPriorityFeePerGas', 'eth_estimateGas', 'eth_getBlockByNumber', 'eth_getTransactionReceipt', 'eth_getTransactionByHash', 'eth_simulateV1', 'eth_getLogs']);
+const USER_FUNDED_EVM_READ = new Set([...EVM_READ, 'debug_traceTransaction', 'trace_transaction']);
 const SOL_READ = new Set(['getLatestBlockhash', 'getAccountInfo', 'getBalance', 'getSignatureStatuses', 'getGenesisHash']);
 export function allowedMethods(chain: string, purpose: TransportPurpose): ReadonlySet<string> {
   const evm = chain.startsWith('eip155:');
   const read = evm ? EVM_READ : SOL_READ;
+  if (purpose === 'user-funded-read') return evm ? USER_FUNDED_EVM_READ : read;
   if (purpose === 'read') return read;
   if (purpose === 'owner') return evm ? read : new Set([...read, 'sendTransaction']);
   // `executor`: S1 — no send method at all (a session-signed transaction would be FloFi-funded).
@@ -31,10 +36,10 @@ export function allowedMethods(chain: string, purpose: TransportPurpose): Readon
 /** Wraps `inner` so only `purpose`'s methods reach it (DELEGATION_RPC_METHOD_FORBIDDEN otherwise). */
 export function guarded(chain: string, purpose: TransportPurpose, provenance: ChainTransport['provenance'], inner: Rpc): ChainTransport {
   const allowed = allowedMethods(chain, purpose);
-  return { chain, provenance, rpc: async (method, params) => {
+  return { chain, provenance, rpc: async (method, params, context) => {
     if (!allowed.has(method)) throw new Error('DELEGATION_RPC_METHOD_FORBIDDEN');
     if (method === 'sendTransaction') assertExecutionEnabled();
-    return inner(method, params);
+    return context ? inner(method, params, context) : inner(method, params);
   } };
 }
 /** A JSON-RPC 2.0 client over HTTP(S) with a timeout; an error response throws its message (bounded, never a body echo beyond 200 chars). */

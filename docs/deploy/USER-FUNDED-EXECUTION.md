@@ -60,12 +60,19 @@ User-funded execution is off until enabled. Set on **Vercel** (web tier: prepare
 | `FLOFI_WORKFLOW_RUNS` | `enabled` | existing |
 | `FLOFI_USER_FUNDED_EXECUTION` | `enabled` | `disabled` (default) turns the mode off everywhere |
 | `FLOFI_USER_FUNDED_CHAINS` | e.g. `eip155:1,eip155:8453,eip155:42161,eip155:4663,solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` | CAIP-2 mainnets only; an unknown value disables the feature (`USER_FUNDED_CONFIGURATION_INVALID`) |
-| `FLOFI_USER_FUNDED_RPC_<chainId>` | https read RPC per EVM chain | falls back to `FLOFI_DELEGATION_RPC_<chainId>`; a chain without one is not offered. It must answer `eth_simulateV1` (whole-batch simulation, §10): without it a batch with Aave calls, and a batch in which a later call spends a swap's output, are refused `USER_FUNDED_SIMULATION_UNAVAILABLE` (the steps then run step by step); the readiness probe `?probe=networks` reports `simulateV1` per user-funded chain |
+| `FLOFI_USER_FUNDED_RPC_<chainId>` | HTTPS primary read RPC per EVM chain | Uses `FLOFI_DELEGATION_RPC_<chainId>` as the primary when unset. A chain without a primary is unavailable. Whole-batch simulation (§10) requires a configured reader that offers `eth_simulateV1`. The authenticated readiness probe `?probe=networks` reports support per chain. |
+| `GRYLOO_<NETWORK>_FALLBACK_RPC_URLS`, `GRYLOO_ALCHEMY_API_KEY` | Existing optional server-side configuration | User-Funded readers try the distinct HTTPS fallbacks in list order after the primary, then the keyed Alchemy endpoint when supported. Supported EVM network names are `ETHEREUM`, `BASE`, `ARBITRUM` and `ROBINHOOD`. The pool accepts up to six distinct paths, including its primary. |
 | `FLOFI_BUNDLER_RPC_<chainId>` | https ERC-4337 bundler (optional) | delayed EVM groups signed upfront, and (ADR-0010) groups whose fee the owner pays in USDC through Circle's paymaster ([GAS-ABSTRACTION.md](GAS-ABSTRACTION.md)); the bundler must serve the EntryPoint each operation needs — v0.7 `0x0000000071727De22E5E9d8BAf0edAc6f37da032` (MetaMask smart accounts) and, for Circle on Ethereum or a `Simple7702Account`, v0.8 `0x4337084D9E255Ff0702461CF8895CE9E3b5Ff108` — verified at first use. The bundler itself is never configured with a paymaster: an owner-paid operation is repaid by the EntryPoint from the **owner's** prefund, a Circle operation from Circle's deposit (charged back to the owner in USDC); FloFi refuses any other paymaster |
 | `GRYLOO_SOLANA_RPC_URL`, `JUPITER_API_KEY` | existing | Solana groups |
 
 No new secret is required for EVM batches (the wallet sends them). A bundler URL that embeds an API key is a credential: store it as a
 Railway/Vercel secret, never in the repository.
+
+The web tier uses the fallback pool for `/approve`, the network probe and Admin Wallet Batch evidence checks. The worker uses it for observation and reconciliation. The API continues to use its existing bridge read configuration. Configure the providers on each service where the corresponding runtime runs.
+
+Reads verify the chain ID and use one attempt per path with a three-second transport timeout. Rate limits, unavailable methods and missing historical state can advance to another path. A revert is a definitive answer for that call. Compound observations stay on one provider per attempt and persistent bridge scans bind their cursor to a canonical block hash. Pacing limits apply within a process and endpoint. Provider quotas shared by chains or instances can still return rate limits. Wallet and bundler broadcasts use their existing transports.
+
+This change needs no migration. A rollback to the parent release can read the existing workflow rows and ignores the optional bridge checkpoint. Historical support decisions and evidence checks remain in the audit store.
 
 ## 5. The AWS KMS executor key **[OWNER]** — keep, do not delete, do not fund
 

@@ -23,6 +23,7 @@ import { loadExecutions, type ExecutionSnapshot } from './executions.ts';
 import { LIFECYCLE_LABELS, loadExecutionAttention, runAttention, type ConditionCode, type ExecutionAttention, type Lifecycle, type RunAttention,
   type StoppedTaskView } from './lifecycle.ts';
 import { loadRunsFacts } from './recovery.ts';
+import type { ResolutionEvent } from './resolution.ts';
 export { EXECUTION_SELECT, loadExecutions, snapshotOf, type ExecutionSnapshot } from './executions.ts';
 import { GUIDED_RECOVERY, RECOVERY_ACTIONS, type EligibilityState, type GuidedRecovery, type RecoveryActionId, type RunRecoveryFacts } from './registry.ts';
 
@@ -47,10 +48,13 @@ export const FEATURE_LABELS: Readonly<Record<Feature, string>> = { swap: 'Swap',
  * The incident's lifecycle (`lifecycle.ts`): ACTIVE, UNDER_INVESTIGATION, HISTORICAL or VERIFIED_RESOLVED, or FINAL for an execution that failed
  * on chain with nothing left to intervene on (shown for diagnosis only). Separate from the transaction outcome (`outcome`).
  */
-export type IncidentLifecycle = Lifecycle | 'FINAL';
-export const INCIDENT_LIFECYCLE_LABELS: Readonly<Record<IncidentLifecycle, string>> = { ...LIFECYCLE_LABELS, FINAL: 'Final outcome (informational)' };
+export type IncidentLifecycle = Lifecycle | 'FINAL' | 'ADMIN_CLOSED';
+export const INCIDENT_LIFECYCLE_LABELS: Readonly<Record<IncidentLifecycle, string>> = {
+  ...LIFECYCLE_LABELS, FINAL: 'Final outcome (informational)', ADMIN_CLOSED: 'Administratively closed',
+};
 export type Incident = {
   readonly id: string; readonly lifecycle: IncidentLifecycle;
+  readonly administrativeResolution?: ResolutionEvent;
   /** Why the lifecycle is what it is, the active conditions and the stopped-task history (execution incidents only). */
   readonly attention: { readonly explanation: string; readonly conditions: readonly ConditionCode[]; readonly stopped: readonly StoppedTaskView[];
     readonly flagged: boolean; readonly ownerReviewPending: boolean } | null; readonly kind: IncidentKind; readonly source: IncidentSource; readonly category: IncidentCategory; readonly severity: Severity;
@@ -122,7 +126,8 @@ function actionStates(facts: RunRecoveryFacts | undefined, ids: readonly Recover
  * The incident one execution run represents right now, or null. Pure: every input is a durable fact. Its kind and lifecycle come from the shared
  * attention model (`lifecycle.ts`), so Support, Workflows, System Health and the Overview count the same runs the same way.
  */
-export function executionIncident(run: ExecutionSnapshot, facts: RunRecoveryFacts | undefined, now: Date, attention: RunAttention = runAttention(run, facts, null, now)): Incident | null {
+export function executionIncident(run: ExecutionSnapshot, facts: RunRecoveryFacts | undefined, now: Date,
+  attention: RunAttention = runAttention(run, facts, null, now), includeHistorical = false): Incident | null {
   const c = classifyRun(run), submitted = submissionOf(run), environment = environmentOf(run.provenance);
   const realFunds = environment === 'MAINNET' || environment === null;
   const funds: FundsExposure = submitted === 'NO' ? 'NONE' : realFunds ? 'POSSIBLE' : 'TEST_ONLY';
@@ -139,8 +144,9 @@ export function executionIncident(run: ExecutionSnapshot, facts: RunRecoveryFact
   else if (has('TASK_STOPPED') || has('RETRY_PENDING') || has('FACTS_UNAVAILABLE')) kind = 'ATTENTION_FLAGGED';
   else if (attention.lifecycle === 'HISTORICAL' || attention.lifecycle === 'VERIFIED_RESOLVED') kind = 'ATTENTION_HISTORICAL';
   else if (c.outcome === 'FAILED') kind = 'EXECUTION_FAILED';
+  else if (includeHistorical) kind = 'ATTENTION_HISTORICAL';
   if (!kind) return null;
-  const lifecycle: IncidentLifecycle = attention.lifecycle ?? 'FINAL';
+  const lifecycle: IncidentLifecycle = attention.lifecycle ?? (kind === 'ATTENTION_HISTORICAL' ? 'HISTORICAL' : 'FINAL');
 
   const code = explainCode(run.errorCode), stopped = kind === 'EVIDENCE_ARCHIVE_STOPPED' ? evidence : reconcile;
   const codes = [...new Set([run.errorCode, stopped?.state === 'DEAD' ? stopped.lastError : null, ...attention.stopped.map(s => s.code)]
@@ -340,7 +346,7 @@ export function copilotIncidents(items: readonly AttentionItem[], at: Date): Inc
 }
 
 export const LIMITS = Object.freeze({ recent: 300, tasks: 100, workflowRuns: 100, delegated: 100 });
-export type SourceStatus = { readonly source: IncidentSource; readonly ok: boolean; readonly code: string | null; readonly truncated: boolean };
+export type SourceStatus = { readonly source: IncidentSource | 'ADMINISTRATIVE_RESOLUTION'; readonly ok: boolean; readonly code: string | null; readonly truncated: boolean };
 export type Discovery = { readonly incidents: Incident[]; readonly sources: SourceStatus[];
   /** The shared execution-attention model (null when it could not be read). The same figures System Health, the Overview and Workflows show. */
   readonly attention: ExecutionAttention | null };

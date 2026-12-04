@@ -35,7 +35,12 @@ import { useWalletConnection } from '../state/wallet-connection';
 import { WalletMark } from './wallet-selector';
 import { BUILD_ENTRY, type BuildEntrySection } from '../domain/build-entry';
 import { PRODUCT_AREAS, productArea } from '../domain/product-areas';
-import type { ReactNode } from 'react';
+import { currentSelectedWallet, isNativeWalletSelection, privySolanaWalletHint, rememberNativeWalletSelection, rememberPrivySolanaWallet,
+  subscribeSelectedWallet } from '../wallet/wallet-hint';
+import { connectSolanaWallet, solanaWallets, subscribeSolanaDiscovery, subscribeSolanaSession, subscribeSolanaWalletAccounts, type SolanaSession } from '../wallet/solana-wallet';
+import { safeWalletIcon, safeWalletName } from '../wallet/wallet-registry';
+import { WALLET_RESTORE_TIMEOUT_MS } from '../state/wallet-restore';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import Link from 'next/link';
 
 export type Tab = WorkflowStage;
@@ -47,6 +52,50 @@ export type Tab = WorkflowStage;
  */
 export type ProductSection = Tab | 'Dashboard' | BuildEntrySection;
 
+const providerNameKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+function usePrivySolanaDisplay(address: string | undefined, enabled: boolean) {
+  const restore = useMemo(() => ({ address, enabled }), [address, enabled]);
+  const [restored, setRestored] = useState<{ restore: typeof restore; session: SolanaSession } | null>(null);
+  useEffect(() => {
+    const { address, enabled } = restore;
+    if (!address || !enabled) return;
+    const hint = privySolanaWalletHint(address);
+    if (!hint) return;
+    const key = providerNameKey(hint);
+    let live = true, inFlight = false, retry = false, connected = false;
+    let stopSession: (() => void) | undefined;
+    let stopAccounts: (() => void) | undefined;
+    let watchedName: string | null = null;
+    const attempt = () => {
+      if (connected) return;
+      if (inFlight) { retry = true; return; }
+      const wallets = solanaWallets().filter(wallet => providerNameKey(wallet.name) === key);
+      if (wallets.length !== 1) return;
+      const wallet = wallets[0]!;
+      if (watchedName !== wallet.name) {
+        stopAccounts?.();
+        watchedName = wallet.name;
+        stopAccounts = subscribeSolanaWalletAccounts(wallet.name, attempt);
+      }
+      inFlight = true; retry = false;
+      // Only the original provider and verified address may answer. This never updates the operational Solana session.
+      void connectSolanaWallet(wallet.name, 'solana:mainnet', 'JUPITER', { silent: true, account: address }).then(session => {
+        if (!live || session.wallet !== wallet || !solanaWallets().includes(wallet)) return;
+        const update = (next: SolanaSession | null) => {
+          connected = next?.account.address === address;
+          setRestored(connected && next ? { restore, session: next } : null);
+          if (!connected) { stopSession?.(); stopSession = undefined; }
+        };
+        update(session);
+        stopSession = subscribeSolanaSession(session, update);
+      }).catch(() => undefined).finally(() => { inFlight = false; if (retry && live && !connected) attempt(); });
+    };
+    const unsubscribe = subscribeSolanaDiscovery(attempt);
+    attempt();
+    return () => { live = false; stopSession?.(); stopAccounts?.(); unsubscribe(); };
+  }, [restore]);
+  return enabled && restored?.restore === restore ? restored.session : null;
+}
 
 /** `compact` (BUILD-SOLANA-TRANSFER-UX-001, the `/approve` signing surface): brand, wallet and settings only — no stage navigation and no
  * Mainnet/Testnet switch, because the proposal fixes its own network. `entry` (BUILD0-UX-001) offers Chat (the intent entry) before the Editor
@@ -93,36 +142,90 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
   const switchTarget = networkAllowed(requiredChain, activeNetworkScope()) ? EVM_WALLET_NETWORKS.find(network => network.chain === requiredChain && network.switchable) : undefined;
   const solanaActive = walletKind === 'solana';
   const connection = useWalletConnection();
-  const solanaDisconnect = () => { void jupiter.disconnect(); };
-  const closeWallet = solanaActive ? solanaDisconnect : build009.reset;
   // BUILD-FLOFI-PRIVY-UX-001: where FloFi accounts exist, Disconnect always ends the FloFi session and Privy too and lands on the sign-in
   // page; a deployment without accounts has no sign-in to return to, so there it only closes the wallet connection, as before.
   const privy = useFloFiPrivy(), accounts = useAccountsOffered();
-  const disconnect = accounts ? () => { void disconnectToLogin(privy, closeWallet); } : closeWallet;
+  const lifecycle = useAccountWalletLifecycle(), bootstrap = useProductBootstrap();
+  const selected = useSyncExternalStore(subscribeSelectedWallet, currentSelectedWallet, () => bootstrap.selectedWallet ?? null);
+  // The account's sign-in wallet chooses the header until the person connects another wallet explicitly. The compact signer still
+  // names the wallet of its workflow. An unrelated session restoring faster cannot replace a chosen wallet in the global header.
+  const login = !compact && !selected ? bootstrap.loginWallet : undefined;
+  const connectedKind = requiredChain ? walletKind : jupiter.restoring && !jupiter.session ? 'solana'
+    : build009.account && jupiter.session ? walletKind : jupiter.session ? 'solana' : walletKind;
+  const displayedKind = compact ? walletKind : selected ?? login?.ecosystem ?? connectedKind;
+  const evm = build009.account ? { ecosystem: 'evm' as const, address: build009.account, chainId: build009.chainId, provider: build009.provider } : null;
+  const solana = jupiter.session ? { ecosystem: 'solana' as const, address: jupiter.session.account.address, chainId: jupiter.session.chain,
+    provider: { name: jupiter.session.wallet.name, icon: jupiter.session.wallet.icon ?? null } } : null;
+  const session = displayedKind === 'solana' ? solana : evm;
+  const loginKey = login?.address ? `${login.ecosystem}:${login.address}` : null;
+  const sdkCandidates = login && privy?.ready && privy.authenticated && privy.externalWallets?.ready[login.ecosystem]
+    ? privy.externalWallets.connected.filter(item => item.ecosystem === login.ecosystem) : [];
+  const sdkProviderKey = (name: string) => `privy:${providerNameKey(name)}`;
+  const boundSdk = useRef<{ key: string; provider: object } | null>(null);
+  const sdkSwitches = loginKey ? sdkCandidates.filter(item => item.address !== login?.address &&
+    (item.connectionRef && boundSdk.current?.key === loginKey && item.connectionRef === boundSdk.current.provider ||
+      isNativeWalletSelection(loginKey, sdkProviderKey(item.name), item.address))) : [];
+  const sdkMatches = sdkCandidates.filter(item => item.address === login?.address);
+  const sdkWallet = sdkSwitches.length === 1 && !sdkMatches.some(item => item.connectionRef === sdkSwitches[0]?.connectionRef)
+    ? sdkSwitches[0] : sdkMatches.length === 1 ? sdkMatches[0] : null;
+  useEffect(() => {
+    if (!loginKey || !sdkWallet || !privy?.authenticated) return;
+    if (sdkWallet.connectionRef) boundSdk.current = { key: loginKey, provider: sdkWallet.connectionRef };
+    if (sdkWallet.address !== login?.address)
+      rememberNativeWalletSelection(loginKey, sdkProviderKey(sdkWallet.name), sdkWallet.address);
+  }, [loginKey, login?.address, privy?.authenticated, sdkWallet]);
+  const connectionRef = displayedKind === 'solana' ? jupiter.session?.wallet : build009.providerRef;
+  const providerKey = displayedKind === 'solana' ? jupiter.session?.wallet.name : build009.provider?.key;
+  const sessionAddress = session?.address;
+  const boundConnection = useRef<{ key: string; provider: object } | null>(null);
+  const initialMatch = Boolean(loginKey && session?.address === login?.address &&
+    (!sdkWallet || session?.provider?.name === sdkWallet.name));
+  const restoredSwitch = Boolean(loginKey && connectionRef && providerKey && sessionAddress &&
+    isNativeWalletSelection(loginKey, providerKey, sessionAddress));
+  const nativeSwitch = Boolean(loginKey && connectionRef && (restoredSwitch || boundConnection.current?.key === loginKey &&
+    boundConnection.current.provider === connectionRef && sessionAddress !== login?.address));
+  useEffect(() => {
+    if (loginKey && connectionRef && (initialMatch || restoredSwitch)) boundConnection.current = { key: loginKey, provider: connectionRef };
+    if (nativeSwitch && loginKey && providerKey && sessionAddress) rememberNativeWalletSelection(loginKey, providerKey, sessionAddress);
+  }, [loginKey, connectionRef, initialMatch, restoredSwitch, nativeSwitch, providerKey, sessionAddress]);
+  const activeSession = session && (!login?.address || nativeSwitch || session.address === login.address) ? session : null;
+  const solanaLoginAddress = login?.ecosystem === 'solana' ? login.address : undefined;
+  const sdkSolanaName = sdkWallet?.ecosystem === 'solana' ? sdkWallet.name : null;
+  useEffect(() => {
+    if (solanaLoginAddress && sdkSolanaName) rememberPrivySolanaWallet(solanaLoginAddress, sdkSolanaName);
+  }, [solanaLoginAddress, sdkSolanaName]);
+  const passiveSolana = usePrivySolanaDisplay(solanaLoginAddress, Boolean(privy?.ready && privy.authenticated && !activeSession && !sdkWallet));
+  const active = nativeSwitch ? activeSession : sdkWallet ? { ...sdkWallet, provider: { name: sdkWallet.name, icon: sdkWallet.icon } }
+    : activeSession ?? (passiveSolana ? { ecosystem: 'solana' as const, address: passiveSolana.account.address, chainId: passiveSolana.chain,
+      provider: { name: safeWalletName(passiveSolana.wallet.name, 'Solana wallet'), icon: safeWalletIcon(passiveSolana.wallet.icon) } } : null);
+  const closeWallet = displayedKind === 'solana' ? () => { void jupiter.disconnect(); } : build009.reset;
+  const closesOperationalSession = activeSession && (!sdkWallet || nativeSwitch || initialMatch);
+  const disconnect = accounts ? () => { void disconnectToLogin(privy, closesOperationalSession ? closeWallet : undefined); } : closeWallet;
   // BUILD-FLOFI-MAINNET-PRODUCT-001: there is no Mainnet/Testnet selector. FloFi runs on mainnets; a wallet on another network is offered the
   // workflow's own network below ("Switch to …"), and nothing moves a wallet to a test network.
-  const disconnectDisabled = accounts ? (solanaActive ? jupiter.busy : build009.busy)
-    : solanaActive ? !jupiter.session || jupiter.busy : !build009.account || build009.busy;
+  const walletBusy = displayedKind === 'solana' ? jupiter.busy : build009.busy;
+  const disconnectDisabled = walletBusy || !accounts && !active;
   const walletError = solanaActive ? connection.error : build009.error ?? connection.error;
   // P0 hotfix (locale contract): the notice as a catalog message and its values, in the current language (never English spliced into Portuguese).
   const walletNotice = solanaActive ? connection.notice : build009.notice ?? connection.notice;
-  const provider = solanaActive ? jupiter.session ? { name: jupiter.session.wallet.name, icon: jupiter.session.wallet.icon ?? null } : null
-    : build009.account ? build009.provider : null;
-  const restoring = (solanaActive ? jupiter.restoring : build009.restoring)
-    || (!build009.account && !jupiter.session && jupiter.restoring);
+  const restoreKey = login && !active ? `${login.ecosystem}:${login.address ?? ''}` : null;
+  const [timedOut, setTimedOut] = useState<string | null>(null);
+  useEffect(() => {
+    if (!restoreKey) return;
+    const timer = window.setTimeout(() => setTimedOut(restoreKey), WALLET_RESTORE_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [restoreKey]);
+  const restoring = Boolean(restoreKey && timedOut !== restoreKey)
+    || (displayedKind === 'solana' ? jupiter.restoring : build009.restoring);
   // BUILD-FLOFI-BETA-UX-INTELLIGENCE-001 (WS01): while FloFi reads, recovers or creates the account's own wallets the slot says so, never
   // "Wallet not connected"; a failure offers Try again (no Credentials visit needed).
-  const lifecycle = useAccountWalletLifecycle(), bootstrap = useProductBootstrap();
   // A ready lifecycle whose auto-connect is still connecting is still "setting up" (no brief false "Wallet not connected").
   // The compact approval header never shows or retries the account wallet lifecycle (channels review).
-  const slot = !accounts || compact ? 'disconnected' : lifecycle.status === 'ready' && lifecycle.provisioned.length && (build009.busy || jupiter.busy) ? 'initializing'
+  const slot = !accounts || compact || restoreKey && timedOut === restoreKey ? 'disconnected' : lifecycle.status === 'ready' && lifecycle.provisioned.length && (build009.busy || jupiter.busy) ? 'initializing'
     : walletSlotState(lifecycle, bootstrap.accountPresence?.signedIn ?? null, Boolean(privy && !privy.ready));
   const fork = info?.available ? info : null;
-  const solanaAddress = jupiter.session?.account.address;
-  const solanaTitle = solanaAddress && jupiter.session
-    ? `${jupiter.session.wallet.name} · ${solanaAddress} · ${jupiter.session.chain === 'solana:devnet' ? 'Solana Devnet' : jupiter.session.chain === 'solana:mainnet' ? 'Solana mainnet-beta' : jupiter.session.chain}`
-    : undefined;
-  const evmTitle = build009.account ? `${provider?.name ?? 'EVM'} · ${build009.account} · ${chainName(build009.chainId)}` : undefined;
+  const title = active ? `${active.provider?.name ?? 'EVM'} · ${active.address} · ${active.ecosystem === 'evm' ? chainName(active.chainId)
+    : active.chainId === 'solana:devnet' ? 'Solana Devnet' : active.chainId === 'solana:mainnet' ? 'Solana mainnet-beta' : 'Solana'}` : undefined;
   // The wallet is on another network than the workflow's: the one attention strip with the existing user-driven switch (never automatic).
   const networkAttention = Boolean(!solanaActive && build009.account && switchTarget && build009.chainId !== switchTarget.hex);
   const walletProviderError = Boolean(!solanaActive && !build009.account && build009.providerError);
@@ -141,17 +244,17 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
     {!compact && center ? <div className="top-bar-center">{center}</div> : null}
     <div className="top-meta">
       <div className="header-wallet" role="group" aria-label={tr("Wallet connection")}>
-      {provider && <span className="header-wallet-provider" title={provider.name}><WalletMark icon={provider.icon}/><span className="sr-only">{provider.name}</span></span>}
-      {solanaActive && solanaAddress ? <span className="wallet-connection" title={solanaTitle}><WalletAddress address={solanaAddress} ecosystem="solana"/></span>
-        : !solanaActive && build009.account ? <span className="build009-wallet-info wallet-connection" title={evmTitle}><span className="wallet-status-dot" aria-hidden="true"/><WalletAddress address={build009.account} ecosystem="evm" showEcosystem={false}/>
-          {build009.chainId && <span className="wallet-network">{' · '}{tr(networkName(build009.chainId))}</span>}</span>
+      {active?.provider && <span className="header-wallet-provider" title={active.provider.name}><WalletMark icon={active.provider.icon}/><span className="sr-only">{active.provider.name}</span></span>}
+      {active?.ecosystem === 'solana' ? <span className="wallet-connection" title={title}><WalletAddress address={active.address} ecosystem="solana"/></span>
+        : active?.ecosystem === 'evm' ? <span className="build009-wallet-info wallet-connection" title={title}><span className="wallet-status-dot" aria-hidden="true"/><WalletAddress address={active.address} ecosystem="evm" showEcosystem={false}/>
+          {active.chainId && <span className="wallet-network">{' · '}{tr(networkName(active.chainId))}</span>}</span>
           : restoring ? <span className="wallet-connection" role="status">{tr("Restoring wallet…")}</span>
           : slot === 'initializing' ? <span className="wallet-connection" role="status" data-wallet-lifecycle="initializing">{tr("Setting up your wallet…")}</span>
           : slot === 'failed' ? <><span className="wallet-connection" role="status" data-wallet-lifecycle="failed">{tr(lifecycle.code === 'ACCOUNT_WALLET_LINKED_ELSEWHERE' ? 'That wallet already belongs to another FloFi account. Nothing was merged or moved.' : "Your wallet couldn't be set up.")}</span>
             {lifecycle.code !== 'ACCOUNT_WALLET_LINKED_ELSEWHERE' && <button type="button" onClick={lifecycle.retry}>{tr(lifecycle.code === 'PRIVY_ACCOUNT_MISMATCH' ? 'Sign in again' : 'Try again')}</button>}
             {/* Any other wallet (MetaMask, Phantom) can still be connected: it does not depend on FloFi's own wallets. */}
             <button type="button" onClick={() => void connection.connect()} disabled={build009.busy || jupiter.busy}>{tr("Connect Wallet")}</button></>
-            : <><span className="wallet-connection">{tr(solanaActive ? 'Solana wallet not connected' : 'Wallet not connected')}</span><button type="button" onClick={() => void connection.connect()} disabled={build009.busy || jupiter.busy}>{tr("Connect Wallet")}</button></>}
+            : <><span className="wallet-connection">{tr(displayedKind === 'solana' ? 'Solana wallet not connected' : 'Wallet not connected')}</span><button type="button" onClick={() => void connection.connect()} disabled={build009.busy || jupiter.busy}>{tr("Connect Wallet")}</button></>}
       </div>
       {/* BUILD-P0-MAINNET-EXECUTION-RELIABILITY (Incident F): Log out is under the gear on every surface again (the drawer keeps its own entry to
           the same flow). */}

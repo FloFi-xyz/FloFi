@@ -20,6 +20,9 @@ import { decideStudioCertification, parseStudioDecision, studioCertificationQueu
 import type { StudioEvidence } from '../src/studio/integration-probe.ts';
 import { createStudioStore } from '../src/studio/integration-store.ts';
 import { persistCopilotInterpretation, persistCopilotTurn } from '../src/server/copilot-metrics-store.ts';
+import { fixtureRpc, INCIDENT_B, incidentBChain, incidentBRecord } from '../src/server/nonce-conflict.fixtures.ts';
+import { investigateNonceConflict, nonceConflictSubject, STABLE_ESCALATION_CODE } from '../src/server/nonce-conflict.ts';
+import { recordNonceConflict } from '../src/server/nonce-conflict-store.ts';
 import { expect, test } from './fixtures';
 import { installJourneyWallet } from './journey-fixtures';
 import { chooseLanguage } from './app-origin';
@@ -696,4 +699,55 @@ test('Studio certification: an independent operator publishes, suspends and revo
     await cleanup?.().catch(() => undefined);
     await db.close();
   }
+});
+
+test('Support & Recovery closes and reopens a completed investigation while its transaction stays unknown', async ({ page, networkGuard }) => {
+  const db = createDatabase({ connectionString: process.env.FLOFI_E2E_DATABASE_URL!, maxConnections: 2 });
+  const runId = 'e2e-incident-resolution', flow = INCIDENT_B.flow;
+  try {
+    await seedRun(db, { id: runId, flow, status: 'SUBMISSION_RESULT_UNKNOWN', provenance: 'PUBLIC_MAINNET',
+      node: { nodeId: 'b', actionType: 'asset.bridge', chainId: 'eip155:42161' }, attempt: { state: 'SUBMISSION_RESULT_UNKNOWN', hash: null, reconciled: false } });
+    const record = incidentBRecord();
+    const subject = nonceConflictSubject(flow, { ...record, id: runId, attempts: [{ ...record.attempts[0], attemptId: `${runId}.MAIN` }] })!;
+    await db.query(`UPDATE execution_runs SET needs_observation = true, attention_required = true, error_code = $2 WHERE tenant_id = 'default' AND run_id = $1`,
+      [runId, record.error]);
+    await db.query(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, last_error, completed_at)
+      VALUES ('default', 'reconcile', $1 || ':' || $2, $2, jsonb_build_object('namespace', $1::text, 'runId', $2::text), 'DEAD', $3, now())`,
+    [flow, runId, STABLE_ESCALATION_CODE]);
+    const report = await investigateNonceConflict({ rpc: fixtureRpc(incidentBChain()).rpc, subject, peers: [] });
+    await recordNonceConflict(db, 'default', subject, report, new Date());
+
+    const operator = createTestWallet();
+    await runAdminCommand('grant', { wallet: operator.address, role: 'OPERATOR', label: 'Incident resolution operator' }, db, 'default');
+    await installJourneyWallet(page, [operator], { chain: '0x14a34' });
+    await page.goto('/admin/support');
+    await page.getByRole('listitem').filter({ hasText: 'Browser wallet' }).click();
+    await page.waitForURL(url => url.pathname === '/admin');
+    await page.goto(`/admin/support/incident?id=${encodeURIComponent(`run:${runId}`)}`);
+    const resolution = page.getByRole('region', { name: 'Administrative resolution' });
+    const summary = page.getByRole('region', { name: 'Summary' });
+    await expect(summary).toContainText('Outcome unknown (not established)');
+    const close = resolution.getByRole('button', { name: 'Close administratively' });
+    await expect(close).toBeDisabled();
+    const rationale = 'Reviewed the conflicting approval and complete alternate nonce scan.';
+    await resolution.getByLabel('Document the evidence and rationale for closure').fill(rationale);
+    await close.click();
+    await expect(resolution).toContainText(rationale);
+    await expect(summary).toContainText('Outcome unknown (not established)');
+    await expect(summary).toContainText('The original attention flag is kept as recorded.');
+    await resolution.getByRole('link', { name: 'Administratively closed incidents' }).click();
+    const card = page.locator('.admin-incident').filter({ hasText: flow });
+    await expect(card).toContainText('Administratively closed');
+    await expect(card).toContainText('Outcome unknown');
+    await card.getByRole('link', { name: /^Diagnose/ }).click();
+    const updated = 'The provider made a separate trace available for investigation.';
+    await resolution.getByLabel('Describe the material new evidence').fill(updated);
+    await resolution.getByRole('button', { name: 'Reopen incident' }).click();
+    await expect(resolution).toContainText(updated);
+    await expect(resolution).toContainText(rationale);
+    await expect(summary).toContainText('Outcome unknown (not established)');
+    await page.goto('/admin/support?lifecycle=OPEN');
+    await expect(card).toBeVisible();
+    networkGuard.assertClean();
+  } finally { await db.close(); }
 });

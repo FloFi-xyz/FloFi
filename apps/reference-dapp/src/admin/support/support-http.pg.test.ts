@@ -25,6 +25,10 @@ import { healthReport } from '../health.ts';
 import { healthAttention } from '../attention.ts';
 import { workflowView } from '../analytics/view.ts';
 import { loadExecutionAttention } from './lifecycle.ts';
+import { fixtureRpc, INCIDENT_B, incidentBChain, incidentBRecord } from '../../server/nonce-conflict.fixtures.ts';
+import { investigateNonceConflict, nonceConflictSubject, STABLE_ESCALATION_CODE } from '../../server/nonce-conflict.ts';
+import { recordNonceConflict } from '../../server/nonce-conflict-store.ts';
+import { INCIDENT_RESOLUTION_AUDIT_KIND } from './resolution.ts';
 
 const ORIGIN = 'https://admin.flofi.example', DOMAIN = 'admin.flofi.example';
 const adminEnv = { FLOFI_ADMIN: 'enabled', FLOFI_ADMIN_SESSION_SECRET: randomBytes(32).toString('hex') };
@@ -130,6 +134,14 @@ describe('discovery and diagnostics from persisted data', () => {
 });
 
 describe('authorization and request integrity', () => {
+  it('requires an operator session and CSRF for Wallet Batch evidence checks', async () => {
+    const body = { action: 'wallet-batch-check', runId: 'wfr_' + 'a'.repeat(26), groupIndex: 0 };
+    expect(await call(viewer, body)).toMatchObject({ status: 403, body: { code: 'ADMIN_ROLE_INSUFFICIENT' } });
+    expect(await call(operator, body, { csrf: null })).toMatchObject({ status: 403, body: { code: 'ADMIN_CSRF_INVALID' } });
+    expect(await call(operator, body)).toMatchObject({ status: 404, body: { code: 'WALLET_BATCH_NOT_AVAILABLE' } });
+    expect(await call(operator, { ...body, hash: '0x' + '11'.repeat(32) })).toMatchObject({ status: 400, body: { code: 'ADMIN_REQUEST_INVALID' } });
+  });
+
   it('a VIEWER can preview but never recover or write notes; refusals are audited', async () => {
     await seed({ runId: 'sup-viewer' });
     const p = await preview(viewer, 'sup-viewer');
@@ -438,5 +450,118 @@ describe('BUILD-FLOFI-ADMIN-SUPPORT-RECOVERY-001 addendum: one attention model a
     await expect(t.db.query(`UPDATE admin_audit_events SET detail = '{}'::jsonb WHERE kind = 'SUPPORT_NOTE'`)).rejects.toThrow();
     await expect(t.db.query(`DELETE FROM admin_audit_events WHERE kind = 'SUPPORT_NOTE'`)).rejects.toThrow();
     expect((await audits('SUPPORT_NOTE')).filter(a => a.detail?.incidentId === 'run:lc-ack').map(a => a.detail?.noteKind)).toEqual(['ACKNOWLEDGEMENT', 'RESOLUTION']);
+  });
+});
+
+describe('administrative incident resolution', () => {
+  const reason = 'Reviewed the final conflicting approval and complete alternate nonce scan. No matching candidate was found.';
+  async function seedInvestigation(runId: string, opts: { tenant?: string; unavailable?: boolean; unfinishedJob?: 'READY' | 'LEASED' } = {}) {
+    const stopped = { kind: 'reconcile', state: 'DEAD', lastError: STABLE_ESCALATION_CODE } as const;
+    await seed({ runId, ...opts.tenant ? { tenant: opts.tenant } : {}, flow: INCIDENT_B.flow, provenance: 'PUBLIC_MAINNET', errorCode: 'ROUTER_NONCE_CONSUMED_BY_DIFFERENT_TRANSACTION',
+      work: opts.unfinishedJob ? [{ kind: 'reconcile', state: opts.unfinishedJob }, stopped] : [stopped] });
+    const shape = incidentBRecord();
+    const subject = nonceConflictSubject(INCIDENT_B.flow, { ...shape, id: runId, attempts: [{ ...shape.attempts[0], attemptId: `${runId}.0` }] })!;
+    const chain = incidentBChain();
+    const { rpc } = fixtureRpc(opts.unavailable ? { ...chain, failing: new Set(['eth_getLogs']) } : chain);
+    const report = await investigateNonceConflict({ rpc, subject, peers: [{ runId: INCIDENT_B.peerRunId, flow: 'arbitrum-swap', step: 'APPROVAL',
+      state: 'CONFIRMED', transactionHash: INCIDENT_B.conflictHash }] });
+    await recordNonceConflict(t.db, opts.tenant ?? 'default', subject, report, new Date());
+  }
+  async function detailFor(runId: string) {
+    const detail = await incidentDetail({}, host(), new Date(), `run:${runId}`);
+    expect(detail.type).toBe('run');
+    if (detail.type !== 'run' || !detail.resolution) throw new Error('Expected incident and administrative resolution detail');
+    return { ...detail, resolution: detail.resolution };
+  }
+  const closeRequest = (runId: string, reviewToken: string | null) => ({ action: 'incident-close', runId, reviewToken, expectedEventId: null, rationale: reason });
+  const finance = async (runId: string) => Promise.all([
+    t.db.query(`SELECT * FROM execution_runs WHERE tenant_id = 'default' AND run_id = $1`, [runId]),
+    t.db.query(`SELECT * FROM execution_attempts WHERE tenant_id = 'default' AND run_id = $1`, [runId]),
+    t.db.query(`SELECT * FROM execution_nonce_conflicts WHERE tenant_id = 'default' AND run_id = $1`, [runId]),
+    t.db.query(`SELECT * FROM work_items WHERE tenant_id = 'default' AND run_id = $1 ORDER BY id`, [runId]),
+  ]).then(results => results.map(result => result.rows));
+
+  it('requires operator permission, origin and CSRF validation, a rationale, and a tenant-local run', async () => {
+    const runId = 'sup-resolution-permission';
+    await seedInvestigation(runId);
+    await seedInvestigation('sup-resolution-foreign', { tenant: 'other' });
+    const initial = await detailFor(runId);
+    const close = closeRequest(runId, initial.resolution.review?.token ?? null);
+    expect(close.reviewToken).toMatch(/^[a-f0-9]{64}$/);
+    expect(await call(viewer, close)).toMatchObject({ status: 403, body: { code: 'ADMIN_ROLE_INSUFFICIENT' } });
+    expect(await call(operator, close, { csrf: null })).toMatchObject({ status: 403, body: { code: 'ADMIN_CSRF_INVALID' } });
+    expect(await call(operator, close, { origin: 'https://evil.example' })).toMatchObject({ status: 403, body: { code: 'ADMIN_ORIGIN_INVALID' } });
+    expect(await call(operator, { ...close, rationale: '  ' })).toMatchObject({ status: 400, body: { code: 'SUPPORT_RESOLUTION_RATIONALE_REQUIRED' } });
+    expect(await call(operator, { ...close, runId: 'sup-resolution-foreign' })).toMatchObject({ status: 404, body: { code: 'SUPPORT_RUN_NOT_FOUND' } });
+    expect((await detailFor(runId)).resolution.history).toEqual([]);
+  });
+
+  it('preserves transaction outcome, evidence, work state and flags across audited closure and reopening', async () => {
+    const runId = 'sup-resolution-history', id = `run:${runId}`;
+    await seedInvestigation(runId);
+    const before = await finance(runId), initial = await detailFor(runId);
+    expect(initial.incident).toMatchObject({ lifecycle: 'ACTIVE', outcome: 'Outcome unknown', outcomeKnown: false });
+    const close = closeRequest(runId, initial.resolution.review?.token ?? null);
+    expect(await call(operator, { ...close, reviewToken: '0'.repeat(64) })).toMatchObject({ status: 409, body: { code: 'SUPPORT_RESOLUTION_STALE' } });
+    const concurrent = await Promise.all([call(operator, close), call(operator, close)]);
+    expect(concurrent.map(response => response.status).sort()).toEqual([200, 409]);
+    const closed = await detailFor(runId);
+    expect(closed.incident).toMatchObject({ lifecycle: 'ADMIN_CLOSED', outcome: 'Outcome unknown', outcomeKnown: false, submitted: 'UNKNOWN', attention: { flagged: true } });
+    expect(closed.resolution.history).toEqual([{ state: 'CLOSED', eventId: expect.any(String), at: expect.stringMatching(/^\d{4}-/), actor: operator.principalId, rationale: reason }]);
+    expect(await finance(runId)).toEqual(before);
+    const view = (lifecycle: string) => supportView({}, host(), new Date(), supportFilters({ lifecycle })).then(result => result.incidents.some(incident => incident.id === id));
+    expect(await view('OPEN')).toBe(false);
+    expect(await view('HISTORICAL')).toBe(true);
+    expect(await view('ADMIN_CLOSED')).toBe(true);
+    expect(await view('VERIFIED_RESOLVED')).toBe(false);
+    const expectedEventId = closed.resolution.history[0]!.eventId;
+    const reopen = { action: 'incident-reopen', runId, expectedEventId, rationale: 'New independent evidence became available for operator review.' };
+    expect(await call(viewer, reopen)).toMatchObject({ status: 403, body: { code: 'ADMIN_ROLE_INSUFFICIENT' } });
+    expect(await call(operator, { ...reopen, rationale: '' })).toMatchObject({ status: 400, body: { code: 'SUPPORT_RESOLUTION_RATIONALE_REQUIRED' } });
+    expect(await call(operator, reopen)).toMatchObject({ status: 200, body: { ok: true } });
+    expect(await call(operator, reopen)).toMatchObject({ status: 409, body: { code: 'SUPPORT_RESOLUTION_STALE' } });
+    const reopened = await detailFor(runId);
+    expect(reopened.incident).toMatchObject({ lifecycle: 'ACTIVE', outcomeKnown: false, administrativeResolution: { state: 'REOPENED' } });
+    expect(reopened.resolution.history.map(({ state, actor, rationale }) => ({ state, actor, rationale }))).toEqual([
+      { state: 'REOPENED', actor: operator.principalId, rationale: reopen.rationale }, { state: 'CLOSED', actor: operator.principalId, rationale: reason },
+    ]);
+    expect(await view('OPEN')).toBe(true);
+    expect(await view('ADMIN_CLOSED')).toBe(false);
+    expect(await finance(runId)).toEqual(before);
+    const events = (await audits(INCIDENT_RESOLUTION_AUDIT_KIND)).filter(event => event.target === id);
+    expect(events).toHaveLength(2);
+    expect(events[1]!.detail).toMatchObject({ priorEventId: expectedEventId, reasonRef: expect.stringMatching(/^stx_/), reasonDigest: expect.stringMatching(/^[0-9a-f]{32}$/) });
+    expect(JSON.stringify(events)).not.toContain(reason);
+  });
+
+  it('refuses closure if a check is queued, leased or missing chain evidence', async () => {
+    for (const [runId, opts, code] of [
+      ['sup-resolution-ready', { unfinishedJob: 'READY' }, 'SUPPORT_RESOLUTION_OBSERVATION_ACTIVE'],
+      ['sup-resolution-leased', { unfinishedJob: 'LEASED' }, 'SUPPORT_RESOLUTION_OBSERVATION_ACTIVE'],
+      ['sup-resolution-unreadable', { unavailable: true }, 'SUPPORT_RESOLUTION_INVESTIGATION_INCOMPLETE'],
+    ] as const) {
+      await seedInvestigation(runId, opts);
+      expect((await detailFor(runId)).resolution.review?.token).toBeNull();
+      const before = await finance(runId);
+      expect(await call(operator, closeRequest(runId, '0'.repeat(64)))).toMatchObject({ status: 409, body: { code } });
+      expect((await detailFor(runId)).resolution.history).toEqual([]);
+      expect(await finance(runId)).toEqual(before);
+    }
+  });
+
+  it('keeps new observation visible after closure and gives the worker its original ready job', async () => {
+    const runId = 'sup-resolution-observe', id = `run:${runId}`;
+    await seedInvestigation(runId);
+    expect(await call(operator, closeRequest(runId, (await detailFor(runId)).resolution.review?.token ?? null))).toMatchObject({ status: 200 });
+    const previewed = await preview(operator, runId);
+    const resumed = await recover(operator, runId, previewed.body.preview.stateToken, { reason: 'Read new evidence on the original chain' });
+    expect(resumed).toMatchObject({ status: 200, body: { verification: { status: 'PENDING_VERIFICATION' } } });
+    expect(await openItems(runId)).toBe(1);
+    const details = await detailFor(runId);
+    expect(details.incident).toMatchObject({ lifecycle: 'ACTIVE', transactionCheck: { state: 'RETRYING' }, administrativeResolution: { state: 'CLOSED' }, outcomeKnown: false });
+    for (const lifecycle of ['OPEN', 'ADMIN_CLOSED']) {
+      const view = await supportView({}, host(), new Date(), supportFilters({ lifecycle }));
+      expect(view.incidents.some(incident => incident.id === id)).toBe(true);
+    }
   });
 });
