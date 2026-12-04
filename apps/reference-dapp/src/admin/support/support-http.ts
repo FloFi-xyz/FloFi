@@ -58,7 +58,7 @@ export async function handleSupport(request: Request, options: SupportHttpOption
     try {
       const { userFundedRuntime } = await import('../../user-funded/runtime.ts');
       const transport = options.walletBatchTransport ?? userFundedRuntime(options.env ?? process.env).deps?.evm ?? (() => null);
-      const finding = await checkHistoricalWalletBatch(host, { runId, index, actor, now: base.now,
+      const finding = await checkHistoricalWalletBatch(host, { runId, index, actor, now: base.now, auditKey: base.key,
         walletStatus: batchId ? { batchId, hash, ...(requestId ? { requestId } : {}) } : null }, transport);
       return json(200, { ok: true, finding });
     } catch (error) {

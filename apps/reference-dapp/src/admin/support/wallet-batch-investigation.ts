@@ -5,6 +5,7 @@ import { walletBatchId } from '../../user-funded/groups.ts';
 import { inspectWalletBatch, type ReportedWalletStatus, type WalletBatchFinding } from '../../user-funded/wallet-batch-investigation.ts';
 import { WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_SETTLE_MS, WALLET_REQUEST_REJECTED } from '../../workflow-runs/state-machine.ts';
 import { recordAudit } from '../store.ts';
+import { periodFingerprinter } from './privacy.ts';
 import { RECOVERY_RATE_LIMIT, RECOVERY_RATE_WINDOW_MS, RecoveryRefusal } from './recovery.ts';
 
 const AUDIT_KIND = 'SUPPORT_WALLET_BATCH_CHECK';
@@ -39,7 +40,7 @@ const takeGroup = async (tx: Queryable, tenantId: string, runId: string, index: 
     AND group_index = $5`, [...argsFor(tenantId, runId), index])).rows[0];
 
 export async function checkHistoricalWalletBatch(host: Host, input: { readonly runId: string; readonly index: number; readonly actor: string;
-  readonly walletStatus: ReportedWalletStatus | null; readonly now: Date },
+  readonly walletStatus: ReportedWalletStatus | null; readonly now: Date; readonly auditKey?: Buffer },
 transport: (chain: string) => ChainTransport | null): Promise<WalletBatchFinding> {
   const { db, tenantId } = host, { runId, index, actor, now, walletStatus } = input;
   const target = `wfr:${runId}`;
@@ -78,9 +79,15 @@ transport: (chain: string) => ChainTransport | null): Promise<WalletBatchFinding
           walletStatus.hash]);
       if (duplicate.rows[0]?.conflicting) finding = { outcome: 'UNRESOLVED', code: 'WALLET_BATCH_EVIDENCE_ALREADY_ASSOCIATED' };
     }
+    const evidence = finding.candidate && finding.blockHash && walletStatus && input.auditKey
+      ? await periodFingerprinter(tx, tenantId, input.auditKey, () => now)(JSON.stringify([
+        'wallet-batch', tenantId, runId, index, group.version, group.chain, walletStatus.hash, finding.blockHash,
+      ]))
+      : null;
     await recordAudit(tx, tenantId, { actor, kind: AUDIT_KIND, outcome: 'OK', code: finding.code, target,
       detail: { groupIndex: index, groupVersion: group.version, chain: group.chain, finding: finding.outcome, block: finding.block ?? null,
-        candidate: finding.candidate ?? null, walletStatusSupplied: walletStatus !== null } });
+        candidate: finding.candidate ?? null, walletStatusSupplied: walletStatus !== null,
+        ...evidence ? { evidenceFingerprint: evidence.fingerprint, evidencePeriod: evidence.period, evidenceKeyId: evidence.kid } : {} } });
     return finding;
   });
 }

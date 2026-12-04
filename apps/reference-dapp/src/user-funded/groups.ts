@@ -307,7 +307,7 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
   // Any transaction the owner's account sends afterwards (this batch included) carries this nonce or a later one; it is what lets the server prove
   // a batch the wallet rejected was never sent (`user-funded/decline-proof.ts`). Not readable: the group is prepared as before, never deletable.
   const [ownerNonce, fromBlockHash] = await Promise.all([
-    t.rpc('eth_getTransactionCount', [group.owner, 'pending']).then(v => big(v).toString(), () => null),
+    t.rpc('eth_getTransactionCount', [group.owner, 'pending'], { primaryOnly: true }).then(v => big(v).toString(), () => null),
     t.rpc('eth_getBlockByNumber', [hex(BigInt(fromBlock)), false]).then(value => {
       const block = value as { number?: unknown; hash?: unknown } | null;
       return block?.number === hex(BigInt(fromBlock)) && typeof block.hash === 'string' && /^0x[0-9a-fA-F]{64}$/.test(block.hash) ? block.hash.toLowerCase() : null;

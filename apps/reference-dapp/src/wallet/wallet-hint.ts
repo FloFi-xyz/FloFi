@@ -90,8 +90,14 @@ export function forgetPrivySolanaWallet(): void {
 
 /** Match only against the live provider and account while this tab still has the same verified login. */
 export function isNativeWalletSelection(login: string, provider: string, address: string): boolean {
-  try { return window.sessionStorage.getItem(NATIVE_WALLET_SELECTION) === JSON.stringify([login, provider, address]); }
-  catch { return false; }
+  return nativeWalletSelection(login, provider) === address;
+}
+export function nativeWalletSelection(login: string, provider: string): string | null {
+  try {
+    const saved: unknown = JSON.parse(window.sessionStorage.getItem(NATIVE_WALLET_SELECTION) ?? 'null');
+    return Array.isArray(saved) && saved.length === 3 && saved[0] === login && saved[1] === provider && typeof saved[2] === 'string'
+      ? saved[2] : null;
+  } catch { return null; }
 }
 export function rememberNativeWalletSelection(login: string, provider: string, address: string): void {
   try { window.sessionStorage.setItem(NATIVE_WALLET_SELECTION, JSON.stringify([login, provider, address])); }

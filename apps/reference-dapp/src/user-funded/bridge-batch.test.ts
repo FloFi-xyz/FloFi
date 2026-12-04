@@ -25,6 +25,7 @@ import { ARBITRUM_MAINNET_SWAP, BASE_MAINNET_SWAP } from '../domain/public-testn
 import { planExecutionGroups, type UserFundedFacts, type WalletProfile } from '../workflow-runs/execution-groups.ts';
 import { userFundedBuildable } from '../workflow-runs/service.ts';
 import { reviewEditorExecution } from '../editor/workflow-execution.ts';
+import { configuredEvmReadRpc } from '../server/bridge-read-rpc.ts';
 import { canvasWorkflowOfStrategy } from '../editor/workflow-strategy.ts';
 import { evmCallsOf, evmStepBuildable, type EvmGroupCalls } from './evm-calls.ts';
 import { prepareGroup, reconcileEvmGroup, type Prepared, type UserFundedDeps } from './groups.ts';
@@ -277,6 +278,28 @@ describe('P0 hotfix E1: the bridge step reconciles only with its verified delive
     expect(pending).toMatchObject({ status: 'PENDING', progress: { sourceSafe: false } });
     d.arb.control.mineBlocks(3);
     expect(await observeBridgeDelivery(d.deps, p.group, r.receipts ?? [], (pending as { progress: BridgeProgress }).progress)).toMatchObject({ status: 'DELIVERED' });
+  });
+
+  it('checks source finality with a fallback when the primary returns a malformed safe block', async () => {
+    const { d, p, r, call } = await executed();
+    fill(d, call, 7n);
+    const primary = 'https://primary.test/rpc', fallback = 'https://archive.test/rpc';
+    const reads: [string, string, unknown][] = [];
+    const source = configuredEvmReadRpc(42161, [primary, fallback], ['eth_chainId', 'eth_getBlockByNumber'],
+      { GRYLOO_RPC_READ_PROFILE: 'dedicated' }, async (url, init) => {
+        const { method, params } = JSON.parse(String(init?.body)) as { method: string; params: readonly unknown[] };
+        reads.push([String(url), method, params[0]]);
+        const result = url === primary && params[0] === 'safe' ? {} : await d.arb.rpc(method, params);
+        return Response.json({ jsonrpc: '2.0', id: 1, result });
+      });
+    const evm = (chain: string) => chain === ARB ? { ...guarded(ARB, 'read', 'MOCKED', source.read), withReadProvider: source.within } : d.transport(chain);
+    expect(await observeBridgeDelivery({ ...d.deps, evm }, p.group, r.receipts ?? [], null)).toMatchObject({
+      status: 'DELIVERED', progress: { sourceSafe: true },
+    });
+    expect(reads.map(([url, method]) => [url, method])).toEqual([
+      [primary, 'eth_chainId'], [primary, 'eth_getBlockByNumber'], [fallback, 'eth_chainId'],
+      [fallback, 'eth_getBlockByNumber'], [fallback, 'eth_getBlockByNumber'],
+    ]);
   });
 
   it('a fill of this deposit that disagrees with it (amount, recipient) is divergent, never a delivery', async () => {

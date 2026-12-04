@@ -35,7 +35,7 @@ import { useWalletConnection } from '../state/wallet-connection';
 import { WalletMark } from './wallet-selector';
 import { BUILD_ENTRY, type BuildEntrySection } from '../domain/build-entry';
 import { PRODUCT_AREAS, productArea } from '../domain/product-areas';
-import { currentSelectedWallet, isNativeWalletSelection, privySolanaWalletHint, rememberNativeWalletSelection, rememberPrivySolanaWallet,
+import { currentSelectedWallet, isNativeWalletSelection, nativeWalletSelection, privySolanaWalletHint, rememberNativeWalletSelection, rememberPrivySolanaWallet,
   subscribeSelectedWallet } from '../wallet/wallet-hint';
 import { connectSolanaWallet, solanaWallets, subscribeSolanaDiscovery, subscribeSolanaSession, subscribeSolanaWalletAccounts, type SolanaSession } from '../wallet/solana-wallet';
 import { safeWalletIcon, safeWalletName } from '../wallet/wallet-registry';
@@ -53,15 +53,18 @@ export type Tab = WorkflowStage;
 export type ProductSection = Tab | 'Dashboard' | BuildEntrySection;
 
 const providerNameKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
-function usePrivySolanaDisplay(address: string | undefined, enabled: boolean) {
-  const restore = useMemo(() => ({ address, enabled }), [address, enabled]);
+const sdkProviderKey = (name: string) => `privy:${providerNameKey(name)}`;
+function usePrivySolanaDisplay(address: string | undefined, loginKey: string | null, enabled: boolean) {
+  const restore = useMemo(() => ({ address, loginKey, enabled }), [address, loginKey, enabled]);
   const [restored, setRestored] = useState<{ restore: typeof restore; session: SolanaSession } | null>(null);
   useEffect(() => {
-    const { address, enabled } = restore;
-    if (!address || !enabled) return;
+    const { address, loginKey, enabled } = restore;
+    if (!address || !loginKey || !enabled) return;
     const hint = privySolanaWalletHint(address);
     if (!hint) return;
     const key = providerNameKey(hint);
+    const selectionKey = sdkProviderKey(hint);
+    let activeAddress = nativeWalletSelection(loginKey, selectionKey) ?? address;
     let live = true, inFlight = false, retry = false, connected = false;
     let stopSession: (() => void) | undefined;
     let stopAccounts: (() => void) | undefined;
@@ -78,12 +81,17 @@ function usePrivySolanaDisplay(address: string | undefined, enabled: boolean) {
         stopAccounts = subscribeSolanaWalletAccounts(wallet.name, attempt);
       }
       inFlight = true; retry = false;
-      // Only the original provider and verified address may answer. This never updates the operational Solana session.
-      void connectSolanaWallet(wallet.name, 'solana:mainnet', 'JUPITER', { silent: true, account: address }).then(session => {
+      // Bind the live provider to the verified or previously selected account before following account changes.
+      void connectSolanaWallet(wallet.name, 'solana:mainnet', 'JUPITER', { silent: true, account: activeAddress }).then(session => {
         if (!live || session.wallet !== wallet || !solanaWallets().includes(wallet)) return;
         const update = (next: SolanaSession | null) => {
-          connected = next?.account.address === address;
-          setRestored(connected && next ? { restore, session: next } : null);
+          if (!live) return;
+          connected = next !== null;
+          if (next && next.account.address !== activeAddress) {
+            activeAddress = next.account.address;
+            rememberNativeWalletSelection(loginKey, selectionKey, activeAddress);
+          }
+          setRestored(next ? { restore, session: next } : null);
           if (!connected) { stopSession?.(); stopSession = undefined; }
         };
         update(session);
@@ -164,7 +172,6 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
   const loginKey = login?.address ? `${login.ecosystem}:${login.address}` : null;
   const sdkCandidates = login && privy?.ready && privy.authenticated && privy.externalWallets?.ready[login.ecosystem]
     ? privy.externalWallets.connected.filter(item => item.ecosystem === login.ecosystem) : [];
-  const sdkProviderKey = (name: string) => `privy:${providerNameKey(name)}`;
   const boundSdk = useRef<{ key: string; provider: object } | null>(null);
   const sdkSwitches = loginKey ? sdkCandidates.filter(item => item.address !== login?.address &&
     (item.connectionRef && boundSdk.current?.key === loginKey && item.connectionRef === boundSdk.current.provider ||
@@ -198,7 +205,7 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
   useEffect(() => {
     if (solanaLoginAddress && sdkSolanaName) rememberPrivySolanaWallet(solanaLoginAddress, sdkSolanaName);
   }, [solanaLoginAddress, sdkSolanaName]);
-  const passiveSolana = usePrivySolanaDisplay(solanaLoginAddress, Boolean(privy?.ready && privy.authenticated && !activeSession && !sdkWallet));
+  const passiveSolana = usePrivySolanaDisplay(solanaLoginAddress, loginKey, Boolean(privy?.ready && privy.authenticated && !activeSession && !sdkWallet));
   const active = nativeSwitch ? activeSession : sdkWallet ? { ...sdkWallet, provider: { name: sdkWallet.name, icon: sdkWallet.icon } }
     : activeSession ?? (passiveSolana ? { ecosystem: 'solana' as const, address: passiveSolana.account.address, chainId: passiveSolana.chain,
       provider: { name: safeWalletName(passiveSolana.wallet.name, 'Solana wallet'), icon: safeWalletIcon(passiveSolana.wallet.icon) } } : null);

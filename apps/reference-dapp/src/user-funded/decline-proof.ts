@@ -110,9 +110,9 @@ export async function proveDeclinedBatchUnsent(t: ChainTransport | null, prepare
   if ('reason' in facts) return no(facts.reason);
   const verify = (rpc: ChainTransport['rpc']) => checkDecline({ ...t, rpc }, facts, anchored);
   try {
-    // Keep the nonce, safe head, log coverage and recheck on one provider. Mixing empty
-    // logs from other readers into this checkpoint could produce a false absence proof.
-    return await (t.withReadProvider ? t.withReadProvider(`wallet-decline:${anchored}`, verify, context) : verify(t.rpc));
+    // The pending nonce reflects the primary's own mempool. A fallback's pending nonce
+    // cannot establish absence when that primary is unavailable.
+    return await (t.withReadProvider ? t.withReadProvider(`wallet-decline:${anchored}`, verify, { ...context, primaryOnly: true }) : verify(t.rpc));
   } catch {
     return no('DECLINE_PROOF_RPC_UNAVAILABLE');
   }

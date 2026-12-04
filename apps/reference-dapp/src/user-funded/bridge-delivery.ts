@@ -71,7 +71,15 @@ function profileOf(call: AcrossDepositUserCall, sourceChain: string): RouterProf
     && p.destination.spokePool === call.destinationSpokePool && p.destination.token === call.outputToken && p.destination.chainId === call.destinationChainId ? p : null;
 }
 function withProvider<T>(t: ChainTransport, key: string, observe: (rpc: ChainTransport['rpc']) => Promise<T>): Promise<T> {
-  return t.withReadProvider ? t.withReadProvider(key, observe) : observe(t.rpc);
+  if (!t.withReadProvider) return observe(t.rpc);
+  return t.withReadProvider(key, async rpc => {
+    try { return await observe(rpc); }
+    catch (cause) {
+      if (cause instanceof Error && cause.message === 'BRIDGE_RPC_INVALID')
+        throw new Error('PUBLIC_RPC_UNAVAILABLE', { cause });
+      throw cause;
+    }
+  });
 }
 async function safeHead(rpc: ChainTransport['rpc'], finality: RouterProfile['finality']): Promise<bigint> {
   return quantity(record(await rpc('eth_getBlockByNumber', [finality, false])).number);

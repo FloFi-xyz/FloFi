@@ -25,7 +25,8 @@ function backoff(sleep: (ms: number) => Promise<void>, ms: number, context: RpcC
 
 const SEND_METHODS = new Set(['eth_sendTransaction', 'eth_sendRawTransaction', 'eth_sendUserOperation', 'sendTransaction', 'eth_sign', 'eth_signTransaction', 'personal_sign']);
 export const RPC_METHOD_UNAVAILABLE = 'PUBLIC_RPC_METHOD_UNAVAILABLE';
-function rpcResult(result: unknown, read?: { readonly method: string; readonly params: readonly unknown[]; readonly status: number }): unknown {
+function rpcResult(result: unknown, read?: { readonly method: string; readonly params: readonly unknown[]; readonly status: number;
+  readonly historicalTransaction: boolean }): unknown {
   const error = result && typeof result === 'object' && 'error' in result && result.error && typeof result.error === 'object'
     ? result.error as { code?: unknown; message?: unknown } : null;
   const code = error && 'code' in error ? Number(error.code) : undefined, message = error && typeof error.message === 'string' ? error.message : '';
@@ -34,12 +35,17 @@ function rpcResult(result: unknown, read?: { readonly method: string; readonly p
   // explicit revert is an answer (never retried as an outage, whatever code the provider uses for it), and a rate limit reported in the body
   // is an outage like an HTTP 429.
   if (error && (code === 3 || /revert/i.test(message))) throw Object.assign(new Error('PUBLIC_RPC_RESPONSE_INVALID'), { rpcErrorCode: code, rpcReverted: true });
+  if (error && read && /insufficient funds|intrinsic gas|gas required exceeds allowance|nonce too (?:low|high)|fee cap|underpriced/i.test(message))
+    throw Object.assign(new Error('PUBLIC_RPC_RESPONSE_INVALID'), { rpcErrorCode: code });
   if (error && (/missing trie node|historical state (?:is )?(?:unavailable|not available)|state .* is not available|header not found|unknown block|block not found/i.test(message)
-    || read && /pruned|archive (?:node|state|data)|(?:header|block) unavailable|block not (?:yet )?(?:available|synced)/i.test(message)))
+    || read && (/pruned|archive (?:node|state|data)|(?:header|block) unavailable|block not (?:yet )?(?:available|synced)/i.test(message)
+      || (read.method === 'debug_traceTransaction' || read.method === 'trace_transaction'
+        || read.historicalTransaction && (read.method === 'eth_getTransactionReceipt' || read.method === 'eth_getTransactionByHash'))
+        && /(?:transaction|tx) (?:was )?not found|unknown (?:transaction|tx)/i.test(message))))
     throw Object.assign(new Error('PUBLIC_RPC_HISTORY_UNAVAILABLE'), { rpcErrorCode: code });
   if (error && (code === -32005 || code === -32007 || code === -32011 || code === -32016 || code === 429 || /rate limit|request limit|too many requests/i.test(message)
     || code === -32603 && (!read || /^internal(?: json-rpc| server)? error[.!]?$/i.test(message))
-    || read && ([401, 403, 408, 429, 502, 503, 504].includes(read.status)
+    || read && ([401, 403, 408, 429].includes(read.status) || read.status >= 500
       || /timed out|request timeout|deadline exceeded|service unavailable|bad gateway|upstream (?:error|unavailable)|server overloaded/i.test(message))
     || read?.method === 'eth_getLogs' && /(?:block )?range (?:is )?too (?:large|wide)|(?:max(?:imum)?|limit(?:ed)?|exceed)[^.]*block range|query returned more than|log response size exceeded/i.test(message)))
     throw Object.assign(new Error('PUBLIC_RPC_UNAVAILABLE'), { rpcErrorCode: code });
@@ -77,7 +83,7 @@ export function createBaseSepoliaReadRpc(url: string, methods: readonly string[]
       if (text.length > limit) throw new Error('PUBLIC_RPC_RESPONSE_TOO_LARGE');
       const result: unknown = JSON.parse(text);
       if (failover && !response.ok && (!result || typeof result !== 'object' || !('error' in result))) throw new Error('PUBLIC_RPC_UNAVAILABLE');
-      return rpcResult(result, failover ? { method, params, status: response.status } : undefined);
+      return rpcResult(result, failover ? { method, params, status: response.status, historicalTransaction: context?.historicalTransaction === true } : undefined);
     } catch (cause) {
       if (cause instanceof Error && /^[A-Z_]+$/.test(cause.message)) throw cause;
       if (abandoned(context)) throw new Error(READ_ABANDONED, { cause });

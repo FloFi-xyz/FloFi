@@ -97,15 +97,18 @@ describe('User-Funded EVM read failover', () => {
     expect(config).toMatchObject({ enabled: true, rpc: { 'eip155:8453': [primary, ...extra, 'https://base-mainnet.g.alchemy.com/v2/test-key'] } });
   });
 
-  it('only treats an empty result as missing history for a transaction already observed', async () => {
+  it.each([{ result: null }, { error: { code: -32000, message: 'transaction not found' } }])(
+    'only seeks a missing receipt on other providers for a transaction already observed (%j)', async missing => {
     const calls: string[] = [];
     const fetcher = transport((url, method) => {
       if (method === 'eth_chainId') return { result: '0x1' };
       calls.push(url);
-      return { result: url === primary ? null : { status: '0x1' } };
+      return url === primary ? missing : { result: { status: '0x1' } };
     });
     const rpc = userFundedRuntime(chainConfig(1, 'ETHEREUM'), fetcher).deps!.evm('eip155:1')!.rpc;
-    await expect(rpc('eth_getTransactionReceipt', ['0x1234'])).resolves.toBeNull();
+    const pending = rpc('eth_getTransactionReceipt', ['0x1234']);
+    if ('error' in missing) await expect(pending).rejects.toThrow('PUBLIC_RPC_RESPONSE_INVALID');
+    else await expect(pending).resolves.toBeNull();
     expect(calls).toEqual([primary]);
     await expect(rpc('eth_getTransactionReceipt', ['0x1234'], { historicalTransaction: true })).resolves.toEqual({ status: '0x1' });
     expect(calls).toEqual([primary, primary, fallback]);
@@ -129,6 +132,20 @@ describe('User-Funded EVM read failover', () => {
     });
     const rpc = userFundedRuntime(chainConfig(1, 'ETHEREUM'), fetcher).deps!.evm('eip155:1')!.rpc;
     await expect(rpc('eth_getBalance', [OWNER, 'latest'])).resolves.toBe('0x23');
+  });
+
+  it('tries another read provider after an HTTP 500 or an unindexed historical trace', async () => {
+    const fetcher = transport((url, method) => {
+      if (method === 'eth_chainId') return { result: '0x1' };
+      if (url === primary) {
+        return method === 'debug_traceTransaction' ? { error: { code: -32000, message: 'transaction not found' } }
+          : Response.json({ error: { code: -32000, message: 'Internal error' } }, { status: 500 });
+      }
+      return { result: method === 'debug_traceTransaction' ? { type: 'CALL', from: OWNER, calls: [] } : '0x23' };
+    });
+    const rpc = userFundedRuntime(chainConfig(1, 'ETHEREUM'), fetcher).deps!.evm('eip155:1')!.rpc;
+    await expect(rpc('eth_getBalance', [OWNER, 'latest'])).resolves.toBe('0x23');
+    await expect(rpc('debug_traceTransaction', ['0x1234', { tracer: 'callTracer' }])).resolves.toMatchObject({ type: 'CALL' });
   });
 
   it('keeps a safe head and its canonical block on one read provider even after a method-specific fallback', async () => {
@@ -182,7 +199,7 @@ describe('User-Funded EVM read failover', () => {
       if (method === 'eth_getLogs') return rateLimit;
       if (method === 'eth_simulateV1' || method === 'debug_traceTransaction') return notOffered;
       if (method === 'eth_call') return Response.json({ error: { code: 3, message: 'execution reverted: private provider detail' } }, { status: 400 });
-      if (method === 'eth_estimateGas') return { error: { code: -32603, message: 'insufficient funds for gas' } };
+      if (method === 'eth_estimateGas') return Response.json({ error: { code: -32603, message: 'insufficient funds for gas' } }, { status: 500 });
       return { result: method === 'eth_getTransactionReceipt' ? null : '0x10' };
     });
     const rpc = userFundedRuntime(chainConfig(8453, 'BASE'), fetcher).deps!.evm('eip155:8453')!.rpc;

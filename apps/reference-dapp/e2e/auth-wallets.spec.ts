@@ -585,7 +585,7 @@ test('BETA-UX-INTELLIGENCE: Privy Solana login keeps the header on the verified 
         } },
         'solana:signTransaction': { signTransaction: () => { throw Error('Header cannot sign'); } },
       } };
-      Object.assign(window, { unlockPrivySolana: () => { authorized = true; publish(accounts); } });
+      Object.assign(window, { unlockPrivySolana: () => { authorized = true; publish(accounts); }, switchPrivySolana: () => publish(other) });
       window.addEventListener('wallet-standard:app-ready', event => (event as CustomEvent).detail.register(wallet));
     }
     new MutationObserver(() => {
@@ -632,6 +632,9 @@ test('BETA-UX-INTELLIGENCE: Privy Solana login keeps the header on the verified 
   const restored = await page.evaluate(() => (window as unknown as { walletHeaderEvidence: { shown: string[]; solanaReads: boolean[] } }).walletHeaderEvidence);
   expect(restored.shown.join('\n')).not.toMatch(/Base|MetaMask/);
   expect(restored.solanaReads).toEqual([true, true, true]);
+  await page.evaluate(() => (window as unknown as { switchPrivySolana: () => void }).switchPrivySolana());
+  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', replacement);
+  await expect(header.getByText('Solana', { exact: true })).toBeVisible();
   // An explicit switch in Credentials takes precedence over the earlier sign-in wallet and stays selected after refresh.
   await page.goto('/app/credentials');
   await page.getByRole('button', { name: 'Add wallet', exact: true }).and(page.locator('[aria-haspopup="menu"]')).click();

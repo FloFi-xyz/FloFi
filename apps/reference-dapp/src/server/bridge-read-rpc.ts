@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Bounded read failover. A provider's answer about execution is authoritative; unavailable reads can use another configured path. */
-import { chainBoundRpc, createBaseSepoliaReadRpc, pacedReadRpc, readPacingFor, RPC_METHOD_UNAVAILABLE } from './public-testnet-rpc.ts';
+import { chainBoundRpc, createBaseSepoliaReadRpc, pacedReadRpc, READ_ABANDONED, readPacingFor, RPC_METHOD_UNAVAILABLE } from './public-testnet-rpc.ts';
 import type { Rpc, RpcContext } from './public-testnet-service.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -10,6 +10,7 @@ const BRIDGE_READ_LIMIT = 4;
 // User-Funded may add its own primary and the keyed fallback to an existing four-endpoint list.
 const USER_FUNDED_READ_LIMIT = 6;
 const USER_FUNDED_PREFERRED_MS = 60_000;
+const USER_FUNDED_READ_BUDGET_MS = 24_000;
 
 export function bridgeRpcUrls(chainId: number, primary: string, env: Env, userFunded = false): readonly string[] {
   const extra = env[`GRYLOO_${names[chainId]}_FALLBACK_RPC_URLS`]?.split(',').map(s => s.trim()).filter(Boolean) ?? [];
@@ -50,6 +51,7 @@ function readRpcPool(providers: readonly Rpc[], chainId: number, preferByRead: b
     const count = context?.primaryOnly ? 1 : clients.length;
     let unanswered: Error | undefined;
     for (let turn = 0; turn < count; turn++) {
+      if (context?.signal?.aborted) throw new Error(READ_ABANDONED);
       const index = (start + turn) % clients.length, rpc = clients[index]!;
       try {
         // Bind each candidate before any financial read, including a fallback first used mid-observation.
@@ -77,14 +79,22 @@ function readRpcPool(providers: readonly Rpc[], chainId: number, preferByRead: b
         const verifiedAt = bound.get(index);
         if (key !== 'eth_chainId' && (verifiedAt === undefined || preferByRead && Date.now() - verifiedAt >= USER_FUNDED_PREFERRED_MS)) {
           const bind = async () => {
-            try { await read('eth_chainId', []); }
+            const signal = preferByRead ? AbortSignal.timeout(USER_FUNDED_READ_BUDGET_MS) : undefined;
+            try {
+              if (!signal) await read('eth_chainId', []);
+              else {
+                await rpc('eth_chainId', [], { signal });
+                bound.set(index, Date.now());
+              }
+            }
             catch (cause) {
               // An unidentified candidate did not answer the original method, even if it explicitly refused the chain identity request.
-              if (cause instanceof Error && cause.message === RPC_METHOD_UNAVAILABLE) throw new Error('PUBLIC_RPC_UNAVAILABLE', { cause });
+              if (signal?.aborted || cause instanceof Error && cause.message === RPC_METHOD_UNAVAILABLE)
+                throw new Error('PUBLIC_RPC_UNAVAILABLE', { cause });
               throw cause;
             }
           };
-          if (context?.signal) await bind();
+          if (!preferByRead && context?.signal) await bind();
           else {
             let pending = binding.get(index);
             if (!pending) {
@@ -151,5 +161,24 @@ export function configuredEvmReadRpc(chainId: number, urls: readonly string[], m
     cache.set(key, client);
     return client;
   });
-  return readRpcPool(clients, chainId, true);
+  const pool = readRpcPool(clients, chainId, true);
+  function bounded<T>(run: (ctx: RpcContext) => Promise<T>, context?: RpcContext): Promise<T> {
+    const deadline = AbortSignal.timeout(USER_FUNDED_READ_BUDGET_MS);
+    const signal = context?.signal ? AbortSignal.any([context.signal, deadline]) : deadline;
+    const refusal = () => new Error(context?.signal?.aborted ? READ_ABANDONED : 'PUBLIC_RPC_UNAVAILABLE');
+    if (signal.aborted) return Promise.reject(refusal());
+    let cancel!: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+      cancel = () => reject(refusal());
+      signal.addEventListener('abort', cancel, { once: true });
+    });
+    // The budget includes queue time. A cancelled queued read keeps its pacing order but never starts on the wire.
+    return Promise.race([cancelled, run({ ...context, signal })]).finally(() => signal.removeEventListener('abort', cancel));
+  }
+  const read: Rpc = (method, params, context) => bounded(ctx => pool.read(method, params, ctx), context);
+  return {
+    read,
+    within: <T>(key: string, observe: (rpc: Rpc) => Promise<T>, context?: RpcContext) =>
+      bounded(ctx => pool.within(key, observe, ctx), context),
+  };
 }

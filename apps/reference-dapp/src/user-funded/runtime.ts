@@ -76,8 +76,7 @@ export function userFundedRuntime(env: Env, fetchImpl: typeof fetch = fetch, hos
       }
     });
     evm.set(chain, { ...transport, withReadProvider: (key, observe, context) => pool.within(key,
-      rpc => observe(guarded(chain, methodScope, 'PUBLIC', rpc).rpc),
-      { ...context, signal: context?.signal ?? AbortSignal.timeout(24_000) }) });
+      rpc => observe(guarded(chain, methodScope, 'PUBLIC', rpc).rpc), context) });
   }
   for (const [chain, url] of Object.entries(config.bundlers)) if (config.chains.includes(chain) && evm.has(chain))
     bundlers.set(chain, createBundlerClient(Number(chain.slice('eip155:'.length)), bundlerRpc(url, fetchImpl)));

@@ -144,7 +144,8 @@ export default async function SupportPage({ searchParams }: { searchParams: Sear
           {filtered ? <a className="admin-button" href="/admin/support#support-incidents">{copy('Clear')}</a> : null}
         </form>
       </TechnicalDetails>
-      {view.incidents.length === 0 ? <p className="admin-empty" role="status">{copy(matchingUnavailable || truncated.length ? 'No matching records in the available results.' : 'No incidents match this view.')}</p>
+      {view.incidents.length === 0 ? <p className="admin-empty" role="status">{copy(matchingUnavailable || truncated.length || view.nextClosedPage
+        ? 'No matching records in the available results.' : 'No incidents match this view.')}</p>
         : <IncidentList incidents={view.incidents.slice(0, 100)} notes={view.notes} language={language}/>}
       {view.incidents.length > 100 ? <p className="admin-diff">{copy('Showing the first 100. Use filters to narrow the results.')}</p> : null}
       {filters.lifecycle === 'ADMIN_CLOSED' && (closedBefore || view.nextClosedPage) ? <div className="admin-actions">
