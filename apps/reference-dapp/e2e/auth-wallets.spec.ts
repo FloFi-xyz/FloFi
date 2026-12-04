@@ -555,12 +555,17 @@ test('BETA-UX-INTELLIGENCE: Privy Solana login keeps the header on the verified 
   await context.addInitScript(({ address, baseAddress, replacement }) => {
     // A previous EVM connection answers immediately. The Solana wallet belongs to Privy's connector, with no direct Phantom session.
     const calls: string[] = [], shown: string[] = [], solanaReads: Array<boolean | undefined> = [];
-    Object.assign(window, { privySolanaConnector: {}, ethereum: { isMetaMask: true, request({ method }: { method: string }) {
+    const provider = { isMetaMask: true, request({ method }: { method: string }) {
       calls.push(method);
       if (method === 'eth_accounts' || method === 'eth_requestAccounts') return Promise.resolve([baseAddress]);
       if (method === 'eth_chainId') return Promise.resolve('0x2105');
       return Promise.reject(Error('Only passive wallet requests are allowed'));
-    } }, walletHeaderEvidence: { calls, shown, solanaReads } });
+    } };
+    Object.assign(window, { privySolanaConnector: {}, ethereum: provider, walletHeaderEvidence: { calls, shown, solanaReads } });
+    const announce = () => window.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail: {
+      provider, info: { uuid: '5d1b0a68-1f19-4c55-8b7f-000000000001', name: 'MetaMask', rdns: 'io.metamask' },
+    } }));
+    window.addEventListener('eip6963:requestProvider', announce);
     if (sessionStorage.getItem('wallet-header:restore-phantom') === '1') {
       const chains = ['solana:mainnet'], accounts = [{ address, chains, features: ['solana:signTransaction'] }];
       const other = [{ ...accounts[0]!, address: replacement }];
