@@ -1,59 +1,137 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-/** Bounded read failover. A provider refusal/revert is authoritative; transport outages can use another configured path. */
-import { chainBoundRpc, createBaseSepoliaReadRpc, pacedReadRpc, readPacingFor } from './public-testnet-rpc.ts';
-import type { Rpc } from './public-testnet-service.ts';
+/** Bounded read failover. A provider's answer about execution is authoritative; unavailable reads can use another configured path. */
+import { chainBoundRpc, createBaseSepoliaReadRpc, pacedReadRpc, READ_ABANDONED, readPacingFor, RPC_METHOD_UNAVAILABLE } from './public-testnet-rpc.ts';
+import type { Rpc, RpcContext } from './public-testnet-service.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 const names: Readonly<Record<number, string>> = { 1: 'ETHEREUM', 8453: 'BASE', 42161: 'ARBITRUM', 4663: 'ROBINHOOD', 84532: 'BASE_SEPOLIA', 421614: 'ARBITRUM_SEPOLIA', 11155111: 'ETHEREUM_SEPOLIA' };
 const alchemy: Readonly<Record<number, string>> = { 1: 'eth-mainnet', 8453: 'base-mainnet', 42161: 'arb-mainnet' };
+const BRIDGE_READ_LIMIT = 4;
+// User-Funded may add its own primary and the keyed fallback to an existing four-endpoint list.
+const USER_FUNDED_READ_LIMIT = 6;
+const USER_FUNDED_PREFERRED_MS = 60_000;
+const USER_FUNDED_READ_BUDGET_MS = 24_000;
 
-export function bridgeRpcUrls(chainId: number, primary: string, env: Env): readonly string[] {
+export function bridgeRpcUrls(chainId: number, primary: string, env: Env, userFunded = false): readonly string[] {
   const extra = env[`GRYLOO_${names[chainId]}_FALLBACK_RPC_URLS`]?.split(',').map(s => s.trim()).filter(Boolean) ?? [];
   const keyed = env.GRYLOO_ALCHEMY_API_KEY && alchemy[chainId]
     ? [`https://${alchemy[chainId]}.g.alchemy.com/v2/${encodeURIComponent(env.GRYLOO_ALCHEMY_API_KEY)}`] : [];
-  const urls = [...new Set([primary, ...extra, ...keyed])];
-  if (urls.length > 4) throw Error('ROUTER_RPC_CONFIGURATION_INVALID');
-  for (const value of urls) {
+  const resolved = [primary, ...extra, ...keyed].map(value => {
     let url: URL; try { url = new URL(value); } catch { throw Error('ROUTER_RPC_CONFIGURATION_INVALID'); }
     if (url.protocol !== 'https:' || url.username || url.password || url.hash) throw Error('ROUTER_RPC_CONFIGURATION_INVALID');
-  }
+    return url.href;
+  });
+  const urls = [...new Set(resolved)];
+  if (urls.length > (userFunded ? USER_FUNDED_READ_LIMIT : BRIDGE_READ_LIMIT)) throw Error('ROUTER_RPC_CONFIGURATION_INVALID');
   return urls;
 }
 
 const TRACE_METHODS = new Set(['trace_transaction', 'debug_traceTransaction']);
-export function failoverReadRpc(providers: readonly Rpc[], chainId: number): Rpc {
-  if (!providers.length || providers.length > 4) throw Error('ROUTER_RPC_CONFIGURATION_INVALID');
+const STATE_READ_TAG_INDEX: Readonly<Record<string, number>> = {
+  eth_call: 1, eth_getCode: 1, eth_getBalance: 1, eth_getTransactionCount: 1, eth_getStorageAt: 2, eth_getBlockByNumber: 0,
+};
+function readKey(method: string, params: readonly unknown[]): string {
+  const tag = params[STATE_READ_TAG_INDEX[method] ?? -1];
+  if (tag === 'safe' || tag === 'finalized') return `${method}:${tag}`;
+  if (tag === 'earliest' || typeof tag === 'string' && /^0x[0-9a-f]+$/i.test(tag) || tag && typeof tag === 'object')
+    return `${method}:historical`;
+  return method;
+}
+
+function readRpcPool(providers: readonly Rpc[], chainId: number, preferByRead: boolean) {
+  if (!providers.length || providers.length > (preferByRead ? USER_FUNDED_READ_LIMIT : BRIDGE_READ_LIMIT)) throw Error('ROUTER_RPC_CONFIGURATION_INVALID');
   const clients = providers.map(rpc => chainBoundRpc(rpc, chainId));
-  const bound = new Set<number>();
-  // Trace namespaces are optional node features: each keeps its own preferred path.
-  let preferred = 0;
-  const preferredTrace = new Map<string, number>();
-  return async (method, params, context) => {
-    const tracing = TRACE_METHODS.has(method), start = tracing ? preferredTrace.get(method) ?? 0 : preferred;
-    for (let turn = 0; turn < clients.length; turn++) {
+  const bound = new Map<number, number>();
+  const binding = new Map<number, Promise<void>>();
+  // An archive, finality-tag or simulation refusal does not displace a healthy primary for other reads.
+  const preferred = new Map<string, { index: number; since: number }>();
+  async function within<T>(key: string, observe: (rpc: Rpc) => Promise<T>, context?: RpcContext, tracing = false): Promise<T> {
+    const last = preferred.get(key);
+    const start = !context?.primaryOnly && last && (!preferByRead || Date.now() - last.since < USER_FUNDED_PREFERRED_MS) ? last.index : 0;
+    const count = context?.primaryOnly ? 1 : clients.length;
+    let unanswered: Error | undefined;
+    for (let turn = 0; turn < count; turn++) {
+      if (context?.signal?.aborted) throw new Error(READ_ABANDONED);
       const index = (start + turn) % clients.length, rpc = clients[index]!;
       try {
         // Bind each candidate before any financial read, including a fallback first used mid-observation.
         // The caller's context (an abandoned preview's signal) is forwarded only when there is one.
-        const read = (m: string, p: readonly unknown[]) => context ? rpc(m, p, context) : rpc(m, p);
-        if (method !== 'eth_chainId' && !bound.has(index)) { await read('eth_chainId', []); bound.add(index); }
-        const result = await read(method, params);
-        if (tracing && (method === 'trace_transaction' ? !Array.isArray(result) || result.length === 0 : !result || typeof result !== 'object' || Array.isArray(result)))
-          throw Error('PUBLIC_RPC_RESPONSE_INVALID');
-        if (method === 'eth_chainId') bound.add(index);
-        if (tracing) preferredTrace.set(method, index);
-        else preferred = index;
+        const read: Rpc = async (method, params, callContext) => {
+          const ctx = callContext && context ? {
+            ...context, ...callContext,
+            ...context.signal && callContext.signal && context.signal !== callContext.signal
+              ? { signal: AbortSignal.any([context.signal, callContext.signal]) } : {},
+          } : callContext ?? context;
+          const result = await (ctx ? rpc(method, params, ctx) : rpc(method, params));
+          if (method === 'eth_chainId') bound.set(index, Date.now());
+          if (TRACE_METHODS.has(method) && (method === 'trace_transaction' ? !Array.isArray(result) || result.length === 0
+            : !result || typeof result !== 'object' || Array.isArray(result)))
+            throw Error(preferByRead ? 'PUBLIC_RPC_HISTORY_UNAVAILABLE' : 'PUBLIC_RPC_RESPONSE_INVALID');
+          if (preferByRead && method === 'eth_getBlockByNumber' && result === null && readKey(method, params) !== method)
+            throw Error('PUBLIC_RPC_HISTORY_UNAVAILABLE');
+          if (preferByRead && (method === 'eth_getLogs' || method === 'eth_simulateV1') && !Array.isArray(result))
+            throw Error('PUBLIC_RPC_UNAVAILABLE');
+          if (preferByRead && ctx?.historicalTransaction && result === null &&
+              (method === 'eth_getTransactionReceipt' || method === 'eth_getTransactionByHash'))
+            throw Error('PUBLIC_RPC_HISTORY_UNAVAILABLE');
+          return result;
+        };
+        const verifiedAt = bound.get(index);
+        if (key !== 'eth_chainId' && (verifiedAt === undefined || preferByRead && Date.now() - verifiedAt >= USER_FUNDED_PREFERRED_MS)) {
+          const bind = async () => {
+            const signal = preferByRead ? AbortSignal.timeout(USER_FUNDED_READ_BUDGET_MS) : undefined;
+            try {
+              if (!signal) await read('eth_chainId', []);
+              else {
+                await rpc('eth_chainId', [], { signal });
+                bound.set(index, Date.now());
+              }
+            }
+            catch (cause) {
+              // An unidentified candidate did not answer the original method, even if it explicitly refused the chain identity request.
+              if (signal?.aborted || cause instanceof Error && cause.message === RPC_METHOD_UNAVAILABLE)
+                throw new Error('PUBLIC_RPC_UNAVAILABLE', { cause });
+              throw cause;
+            }
+          };
+          if (!preferByRead && context?.signal) await bind();
+          else {
+            let pending = binding.get(index);
+            if (!pending) {
+              pending = bind().finally(() => binding.delete(index));
+              binding.set(index, pending);
+            }
+            await pending;
+          }
+        }
+        const result = await observe(read);
+        if (!context?.primaryOnly && (index !== start || index !== last?.index || preferByRead && Date.now() - last.since >= USER_FUNDED_PREFERRED_MS))
+          preferred.set(key, { index, since: Date.now() });
         return result;
       } catch (cause) {
-        // A node that declines a read-only trace can still be the best primary
-        // for ordinary reads. Never change normal revert or wrong-chain handling.
-        const unavailable = cause instanceof Error && (['PUBLIC_RPC_UNAVAILABLE', 'PUBLIC_RPC_HISTORY_UNAVAILABLE'].includes(cause.message)
-          || tracing && cause.message === 'PUBLIC_RPC_RESPONSE_INVALID');
-        if (!unavailable || turn === clients.length - 1) throw cause;
+        if (!(cause instanceof Error) || 'rpcReverted' in cause && cause.rpcReverted === true) throw cause;
+        const unavailable = cause.message === 'PUBLIC_RPC_UNAVAILABLE' || cause.message === 'PUBLIC_RPC_HISTORY_UNAVAILABLE';
+        const unsupported = cause.message === RPC_METHOD_UNAVAILABLE;
+        const wrongChain = preferByRead && cause.message === 'WRONG_PROVIDER_CHAIN';
+        if (!unavailable && !unsupported && !wrongChain && !(!preferByRead && tracing && cause.message === 'PUBLIC_RPC_RESPONSE_INVALID')) throw cause;
+        if (unavailable) unanswered ??= cause;
+        // "Unsupported" is conclusive only if no candidate had a transient outage.
+        if (turn === count - 1) throw unsupported ? unanswered ?? cause : cause;
       }
     }
     throw Error('PUBLIC_RPC_UNAVAILABLE');
+  }
+  const read: Rpc = (method, params, context) => {
+    const tracing = TRACE_METHODS.has(method);
+    const key = preferByRead ? (context?.historicalTransaction ? `${method}:historical-transaction` : readKey(method, params))
+      : tracing || method === 'eth_chainId' ? method : '';
+    return within(key, rpc => rpc(method, params), context, tracing);
   };
+  return { read, within };
+}
+
+export function failoverReadRpc(providers: readonly Rpc[], chainId: number): Rpc {
+  return readRpcPool(providers, chainId, false).read;
 }
 
 export function bridgeReadRpc(chainId: number, primary: string, methods: readonly string[], env: Env, primaryIsOperatorEndpoint = false): Rpc {
@@ -63,4 +141,44 @@ export function bridgeReadRpc(chainId: number, primary: string, methods: readonl
   const clients = bridgeRpcUrls(chainId, primary, env).map((url, index) => pacedReadRpc(createBaseSepoliaReadRpc(url, methods, 3_000),
     { retries: 0, ...readPacingFor(env, index > 0 || primaryIsOperatorEndpoint) }));
   return failoverReadRpc(clients, chainId);
+}
+
+/** User-Funded read methods share the bridge's pacing and one-attempt-per-provider policy. */
+const configuredClients = new WeakMap<typeof fetch, Map<string, Rpc>>();
+export function configuredEvmReadRpc(chainId: number, urls: readonly string[], methods: readonly string[], env: Env, fetchImpl: typeof fetch) {
+  // Calls to the same endpoint in one process share its pacing queue, including concurrent browser requests.
+  const cache = configuredClients.get(fetchImpl) ?? new Map<string, Rpc>();
+  configuredClients.set(fetchImpl, cache);
+  const pacing = readPacingFor(env, true);
+  const clients = urls.map(url => {
+    const key = JSON.stringify([url, methods, pacing]);
+    const existing = cache.get(key);
+    if (existing) return existing;
+    // Full mainnet blocks and trace responses can exceed the public preview client's cap.
+    const client = pacedReadRpc(createBaseSepoliaReadRpc(url, methods, 3_000, { fetch: fetchImpl, maxResponseChars: 16_777_216 }),
+      { retries: 0, ...pacing });
+    if (cache.size >= 64) cache.delete(cache.keys().next().value!);
+    cache.set(key, client);
+    return client;
+  });
+  const pool = readRpcPool(clients, chainId, true);
+  function bounded<T>(run: (ctx: RpcContext) => Promise<T>, context?: RpcContext): Promise<T> {
+    const deadline = AbortSignal.timeout(USER_FUNDED_READ_BUDGET_MS);
+    const signal = context?.signal ? AbortSignal.any([context.signal, deadline]) : deadline;
+    const refusal = () => new Error(context?.signal?.aborted ? READ_ABANDONED : 'PUBLIC_RPC_UNAVAILABLE');
+    if (signal.aborted) return Promise.reject(refusal());
+    let cancel!: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+      cancel = () => reject(refusal());
+      signal.addEventListener('abort', cancel, { once: true });
+    });
+    // The budget includes queue time. A cancelled queued read keeps its pacing order but never starts on the wire.
+    return Promise.race([cancelled, run({ ...context, signal })]).finally(() => signal.removeEventListener('abort', cancel));
+  }
+  const read: Rpc = (method, params, context) => bounded(ctx => pool.read(method, params, ctx), context);
+  return {
+    read,
+    within: <T>(key: string, observe: (rpc: Rpc) => Promise<T>, context?: RpcContext) =>
+      bounded(ctx => pool.within(key, observe, ctx), context),
+  };
 }

@@ -255,7 +255,9 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
       else r = await reconcileSolanaGroup(deps.userFunded, prepared, latest, g.chain, g.feePayer);
     } else {
       const observeOnly = g.strategy === 'EVM_USER_OPERATION' && preparedGroupDeliveryRefusal(run, g, steps) !== null;
-      r = await reconcileEvmGroup(deps.userFunded, prepared, submission, g.authorization, run.owner, { observeOnly });
+      const observedSource = bridgeProgressOf(g.outcome)?.sourceTransaction;
+      r = await reconcileEvmGroup(deps.userFunded, prepared, submission, g.authorization, run.owner,
+        { observeOnly, ...observedSource ? { observedSource } : {} });
     }
   } catch (cause) {
     const code = cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : 'RECONCILIATION_FAILED';

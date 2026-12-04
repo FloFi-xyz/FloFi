@@ -34,12 +34,12 @@ export function healthAttention(report: HealthReport): AttentionItem[] {
   else {
     const a = runs.value.attention, open = a.active + a.underInvestigation;
     if (open) items.push({ key: 'attention', tone: a.activeRealFunds ? 'bad' : 'warn',
-      title: `${plural(open, 'execution run')} with an active incident${a.underInvestigation ? ` (${a.underInvestigation} under investigation)` : ''}`,
+      title: `${plural(open, 'execution run')} with unresolved monitoring flags${a.underInvestigation ? ` (${a.underInvestigation} under investigation)` : ''}`,
       detail: [a.unknownOutcome && `${a.unknownOutcome} outcome unknown`, a.observationExhausted && `${a.observationExhausted} observation exhausted`,
         a.notScheduled && `${a.notScheduled} check not scheduled`, a.partial && `${a.partial} partial`, a.unclassified && `${a.unclassified} unclassified`,
         a.evidence && `${a.evidence} evidence archiving stopped`, a.tasks && `${a.tasks} stopped or retrying task`, a.activeRealFunds && `${a.activeRealFunds} on mainnet or an unrecognised network`]
         .filter(Boolean).join(' · ') || 'Review them before anything else.',
-      href: '/admin/support?lifecycle=OPEN', action: 'Open Support & Recovery' });
+      href: '/admin/support?lifecycle=ALL', action: 'Open Support & Recovery' });
     if (runs.value.truncated) items.push({ key: 'attention-partial', tone: 'warn', title: 'Execution attention was only partly classified',
       detail: 'More candidate executions exist than one check reads; the counts shown are lower bounds.', href: '/admin/support', action: 'Open Support & Recovery' });
   }

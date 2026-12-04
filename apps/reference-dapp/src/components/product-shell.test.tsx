@@ -12,10 +12,16 @@ import { WORKFLOW_STAGES } from '../domain/product-shell';
 import { BUILD_ENTRY } from '../domain/build-entry';
 import { translate } from '../i18n/locale';
 import { portuguese } from '../i18n/pt';
+import { ProductBootstrapProvider } from '../state/product-bootstrap';
+import { FloFiPrivyContext, type FloFiPrivy } from '../accounts/privy-context';
+import type { SolanaSession } from '../wallet/solana-wallet';
 
 const fixture = vi.hoisted(() => ({ workflow: null as unknown as Workflow, diagnosticsAvailable: false }));
 const wallet = vi.hoisted(() => ({ account: null as string | null, chainId: null as string | null,
+  provider: null as { name: string; icon: string | null } | null,
   busy: false, restoring: false, providerError: null, error: null, connect: vi.fn(), switchTo: vi.fn(), reset: vi.fn() }));
+const solana = vi.hoisted(() => ({ record: null, recovered: false, owner: null, network: 'Solana', session: null as SolanaSession | null,
+  busy: false, restoring: false, disconnect: vi.fn() }));
 vi.mock('../state/workflow-store', () => ({ useWorkflow: () => ({ state: { workflow: fixture.workflow } }) }));
 vi.mock('./header-settings', async importOriginal => {
   const actual = await importOriginal<typeof import('./header-settings')>();
@@ -38,7 +44,7 @@ vi.mock('../state/composition-store', () => ({ useComposition: () => ({}) }));
 vi.mock('../state/lending-store', () => ({ useLending: () => ({ record: null, recovered: false, retired: false }) }));
 vi.mock('../state/bridge-swap-store', () => ({ useBridgeSwap: () => ({ run: null, recovered: false }) }));
 vi.mock('../state/router-store', () => ({ useRouter: () => ({ record: null, recovered: false, network: 'testnet' }) }));
-vi.mock('../state/jupiter-store', () => ({ useJupiter: () => ({ record: null, recovered: false, owner: null, network: 'Solana', session: null, busy: false, restoring: false, disconnect: vi.fn() }) }));
+vi.mock('../state/jupiter-store', () => ({ useJupiter: () => solana }));
 // Header → Connect Wallet goes through the canonical selector hook; rendering never opens it or touches a wallet.
 vi.mock('../state/wallet-connection', () => ({ useWalletConnection: () => ({ connect: wallet.connect, error: null, solanaChain: 'solana:devnet' }) }));
 
@@ -46,13 +52,78 @@ beforeEach(() => {
   fixture.workflow = initialWorkflow();
   fixture.diagnosticsAvailable = false;
   wallet.account = null; wallet.chainId = null;
+  wallet.provider = null;
   wallet.busy = false;
+  solana.session = null; solana.restoring = false;
   vi.clearAllMocks();
 });
 afterEach(() => setActiveNetworkScope(null));
 
 
 describe('product shell rendering', () => {
+  it('keeps a verified Privy Solana login neutral while Solana hydrates and then renders that wallet on a mixed-wallet account', () => {
+    const address = 'So11111111111111111111111111111111111111112';
+    const bootstrap = { copilotMode: null, walletHint: ['evm', 'solana'] as const,
+      accountPresence: { accounts: true, signedIn: true }, loginWallet: { ecosystem: 'solana', address } as const };
+    const render = () => renderToStaticMarkup(createElement(ProductBootstrapProvider, { value: bootstrap,
+      children: createElement(TopBar, { tab: 'Dashboard', setTab: vi.fn() }) }));
+    // The sign-in is verified before /app. A previously authorized Base wallet answers before the Solana wallet hydrates.
+    solana.restoring = true;
+    wallet.account = '0x1111111111111111111111111111111111111111'; wallet.chainId = '0x2105';
+    expect.soft(render()).toContain('Restoring wallet…');
+    expect.soft(render()).not.toContain(' · Base</span>');
+    const chains = ['solana:mainnet'], features = ['solana:signTransaction'];
+    solana.session = { wallet: { name: 'Phantom', chains, accounts: [], features: {} }, account: { address, chains, features }, chain: 'solana:mainnet' };
+    solana.restoring = false;
+    const connected = render();
+    expect(connected).toContain('title="Phantom"');
+    expect(connected).toContain(`data-wallet-address="${address}" data-ecosystem="solana"`);
+    expect(connected).toContain('>Solana</span>');
+    expect(connected).not.toContain(' · Base</span>');
+    expect(wallet.switchTo).not.toHaveBeenCalled();
+    const switched = renderToStaticMarkup(createElement(ProductBootstrapProvider, { value: { ...bootstrap, selectedWallet: 'evm' },
+      children: createElement(TopBar, { tab: 'Dashboard', setTab: vi.fn() }) }));
+    expect(switched).toContain(`data-wallet-address="${wallet.account}" data-ecosystem="evm"`);
+    expect(switched).toContain(' · Base</span>');
+  });
+  it.each([['0x1', 'Ethereum Mainnet'], ['0x2105', 'Base'], ['0xa4b1', 'Arbitrum'], ['0x1237', 'Robinhood Chain']])(
+    'renders the current EVM connection %s as %s', (chainId, label) => {
+      const address = '0x1111111111111111111111111111111111111111';
+      const bootstrap = { copilotMode: null, walletHint: [], loginWallet: { ecosystem: 'evm', address } as const };
+      const render = () => renderToStaticMarkup(createElement(ProductBootstrapProvider, { value: bootstrap,
+        children: createElement(TopBar, { tab: 'Dashboard', setTab: vi.fn() }) }));
+      wallet.account = address;
+      expect(render()).not.toContain('class="wallet-network"');
+      wallet.chainId = chainId;
+      expect(render()).toContain(` · ${label}</span>`);
+      expect(wallet.switchTo).not.toHaveBeenCalled();
+    });
+  it('uses the verified Privy connection when a different provider has the same EVM address', () => {
+    const address = '0x1111111111111111111111111111111111111111';
+    wallet.account = address; wallet.chainId = '0x2105'; wallet.provider = { name: 'MetaMask', icon: null };
+    const snapshot: Pick<FloFiPrivy, 'ready' | 'authenticated' | 'externalWallets'> = {
+      ready: true, authenticated: true, externalWallets: { ready: { evm: true, solana: false },
+        connected: [{ ecosystem: 'evm', address, name: 'Rabby Wallet', icon: null, chainId: '0x1' }] },
+    };
+    const props = { copilotMode: null, walletHint: [], loginWallet: { ecosystem: 'evm', address } as const };
+    const render = (value: typeof snapshot) => renderToStaticMarkup(createElement(FloFiPrivyContext.Provider, { value: value as FloFiPrivy, children:
+      createElement(ProductBootstrapProvider, { value: props, children: createElement(TopBar, { tab: 'Dashboard', setTab: vi.fn() }) }) }));
+    const pending = render({ ...snapshot, ready: false });
+    expect(pending).toContain('Restoring wallet…');
+    expect(pending).not.toContain(' · Base</span>');
+    expect(render({ ...snapshot, authenticated: false })).toContain(' · Base</span>');
+    const markup = render(snapshot);
+    expect(markup).toContain('title="Rabby Wallet"');
+    expect(markup).toContain(' · Ethereum Mainnet</span>');
+    expect(markup).not.toContain(' · Base</span>');
+  });
+  it('keeps older Solana logins neutral even if the verified session has no address', () => {
+    wallet.account = '0x1111111111111111111111111111111111111111'; wallet.chainId = '0x2105';
+    const value = { copilotMode: null, walletHint: ['evm'] as const, loginWallet: { ecosystem: 'solana' } as const };
+    const markup = renderToStaticMarkup(createElement(ProductBootstrapProvider, { value, children: createElement(TopBar, { tab: 'Dashboard', setTab: vi.fn() }) }));
+    expect(markup).toContain('Restoring wallet…');
+    expect(markup).not.toContain(' · Base</span>');
+  });
   it.each(['Build', 'Simulate', 'Execute'] as const)('keeps available fork diagnostics out of normal %s and preserves the engineering disclosure', tab => {
     fixture.diagnosticsAvailable = true;
     const normal = renderToStaticMarkup(createElement(TopBar, { tab, setTab: vi.fn() }));

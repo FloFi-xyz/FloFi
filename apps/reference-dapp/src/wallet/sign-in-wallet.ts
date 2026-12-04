@@ -18,6 +18,7 @@
 import type { SessionMethod } from '../accounts/account-model';
 import { isFloFiWalletKey } from './evm-discovery';
 import { updateWalletPreference, walletPreference, type WalletEcosystem, type WalletPreference } from './wallet-registry';
+import { forgetWalletSelection } from './wallet-hint';
 
 export function walletPreferenceAfterSignIn(method: SessionMethod, current: WalletPreference): Partial<WalletPreference> {
   if (method === 'eip155') return { evmDisconnected: false, ...isFloFiWalletKey(current.evm) ? { evm: null } : {} };
@@ -44,6 +45,7 @@ export function forgetAccountWalletReconnect(...ecosystems: readonly WalletEcosy
 }
 /** Applies a verified sign-in to this browser (a convenience: storage failures change nothing else). */
 export function rememberSignIn(method: SessionMethod): void {
+  forgetWalletSelection();
   updateWalletPreference(walletPreferenceAfterSignIn(method, walletPreference()));
   try { storage()?.setItem(ACCOUNT_RECONNECT_KEY, JSON.stringify({ evm: true, solana: true })); } catch { /* see above */ }
 }

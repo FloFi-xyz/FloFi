@@ -1922,6 +1922,14 @@
       "path": "apps/reference-dapp/e2e/editor-single-card.spec.ts",
       "stage": "browser"
     },
+    "app.user-funded.wallet-batch-investigation": {
+      "path": "apps/reference-dapp/src/user-funded/wallet-batch-investigation.test.ts",
+      "stage": "unit"
+    },
+    "app.workflow-runs.user-funded-expiry.pg": {
+      "path": "apps/reference-dapp/src/workflow-runs/user-funded-expiry.pg.test.ts",
+      "stage": "postgres"
+    },
     "app.user-funded.decline-proof": {
       "path": "apps/reference-dapp/src/user-funded/decline-proof.test.ts",
       "stage": "unit"
@@ -2577,9 +2585,22 @@
     "app.platform.execution-reads": {
       "path": "apps/reference-dapp/src/platform/execution-reads.test.ts",
       "stage": "unit"
+    },
+    "app.components.product-shell": {
+      "path": "apps/reference-dapp/src/components/product-shell.test.tsx",
+      "stage": "unit"
+    },
+    "app.server.readiness": {
+      "path": "apps/reference-dapp/src/server/readiness.test.ts",
+      "stage": "unit"
+    },
+    "app.workflow-runs.bridge-batch-run.pg": {
+      "path": "apps/reference-dapp/src/workflow-runs/bridge-batch-run.pg.test.ts",
+      "stage": "postgres"
     }
   },
   "requiredUnitSuites": [
+    "app.user-funded.wallet-batch-investigation",
     "action-registry.engineering-regression",
     "app.accounts.account-csp",
     "app.accounts.account-host",
@@ -3480,7 +3501,10 @@
         "apps/reference-dapp/src/app/admin/support/page.tsx",
         "apps/reference-dapp/src/components/admin/support-console.tsx",
         "apps/reference-dapp/src/admin/support/nonce-conflict-view.ts",
-        "apps/reference-dapp/src/admin/support/historical-reconciliation.ts"
+        "apps/reference-dapp/src/admin/support/historical-reconciliation.ts",
+        "apps/reference-dapp/src/admin/support/resolution.ts",
+        "apps/reference-dapp/src/admin/support/wallet-batch-investigation.ts",
+        "apps/reference-dapp/src/components/admin/wallet-batch-check.tsx"
       ],
       "suites": [
         "app.admin.http.pg",
@@ -3490,11 +3514,14 @@
         "app.backend.support-recovery-cloud.pg",
         "app.backend.nonce-conflict-cloud.pg",
         "app.server.nonce-conflict",
-        "app.admin.support.historical-reconciliation.pg"
+        "app.admin.support.historical-reconciliation.pg",
+        "app.user-funded.wallet-batch-investigation",
+        "app.workflow-runs.user-funded-expiry.pg",
+        "app.e2e.admin-console"
       ],
       "gaps": [
         "Recovery is proven against loopback PostgreSQL, the real worker reconcile handler and a MOCKED chain; no production incident or public network was exercised.",
-        "Only two recovery actions exist (re-queue reconcile and evidence.archive); every other incident is diagnostic or guided only."
+        "Administrative decisions and Wallet Batch evidence checks are append-only and do not rewrite historical outcomes. Older wallets may have lost the response needed to bind a candidate transaction."
       ]
     },
     {
@@ -5029,7 +5056,8 @@
         "app.components.editor-workflow-run-solana-batch",
         "app.components.editor-workflow-run-solana-batch-panel",
         "app.components.editor-workflow-run-mixed-namespace",
-        "app.components.solana-lending-card"
+        "app.components.solana-lending-card",
+        "app.components.product-shell"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps."
@@ -8480,7 +8508,8 @@
         "app.server.router-capability",
         "app.server.universal-router.incident-replay",
         "app.platform.settlement-regression-matrix",
-        "app.server.universal-router.bitcoin-service"
+        "app.server.universal-router.bitcoin-service",
+        "app.workflow-runs.bridge-batch-run.pg"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -8958,7 +8987,8 @@
         "reference-reconciler.evidence",
         "workflow-contracts.revision-state",
         "app.server.build-estimate-latency",
-        "app.platform.state-host.pg"
+        "app.platform.state-host.pg",
+        "app.server.readiness"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -9540,11 +9570,14 @@
         "apps/reference-dapp/src/user-funded/circle-gas.ts",
         "apps/reference-dapp/src/user-funded/gasless-groups.ts",
         "apps/reference-dapp/src/workflow-runs/owner-step-circle.ts",
-        "apps/reference-dapp/src/user-funded/decline-proof.ts"
+        "apps/reference-dapp/src/user-funded/decline-proof.ts",
+        "apps/reference-dapp/src/user-funded/wallet-batch-investigation.ts"
       ],
       "suites": [
         "app.user-funded.groups",
         "app.user-funded.bundler",
+        "app.user-funded.wallet-batch-investigation",
+        "app.workflow-runs.user-funded-expiry.pg",
         "app.user-funded.solana-nonce-codec",
         "app.workflow-runs.user-funded-run.pg",
         "app.user-funded.universal-batch",
@@ -9576,7 +9609,8 @@
         "app.user-funded.groups-solana-batch",
         "app.workflow-runs.solana-batch-payment-run.pg",
         "app.editor.editor-solana-batch-run.pg",
-        "app.components.editor-workflow-run-solana-batch"
+        "app.components.editor-workflow-run-solana-batch",
+        "app.workflow-runs.bridge-batch-run.pg"
       ],
       "gaps": [
         "MOCKED loopback chain doubles and fakes only: no owner-signed mainnet user-funded execution recorded. The browser suite (app.e2e.editor-wallet-batch) proves the Editor sends ONE EIP-5792 wallet_sendCalls batch to a scripted wallet double on the MOCKED Base chain; real wallet behaviour (MetaMask EIP-5792 atomic batches and 7702 upgrade prompts, Phantom/Solflare multi-input solana:signTransaction prompts) and real bundlers are not exercised in CI."
@@ -10405,6 +10439,7 @@
     }
   ],
   "requiredPostgresSuites": [
+    "app.workflow-runs.user-funded-expiry.pg",
     "app.accounts.account-store-schema19.pg",
     "app.accounts.bitcoin-wallet-links.pg",
     "app.accounts.recipient-store.pg",
@@ -10500,6 +10535,7 @@
     "cloud-runtime.certificate-0040.pg",
     "app.backend.bitcoin-recipients-migrate.pg",
     "cloud-runtime.certificate-0041.pg",
-    "app.backend.bitcoin-wallet-links-migrate.pg"
+    "app.backend.bitcoin-wallet-links-migrate.pg",
+    "app.workflow-runs.bridge-batch-run.pg"
   ]
 }

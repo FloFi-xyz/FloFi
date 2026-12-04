@@ -11,6 +11,7 @@ import type { FloFiPrivy } from './privy-context';
 
 const EVM = '0xABCDEF0123456789ABCDEF0123456789ABCDEF01', SOLANA = '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV';
 const sdk = vi.hoisted(() => ({ ready: true, authenticated: true, evmWalletsReady: false, solanaReady: false,
+  evmWallets: [] as { address: string; chainId: string; connectorType: string; meta: { name: string } }[],
   solanaWallets: [] as { address: string; standardWallet: unknown }[] }));
 const unused = () => { throw new Error('not used by this test'); };
 vi.mock('@privy-io/react-auth', () => ({
@@ -18,7 +19,7 @@ vi.mock('@privy-io/react-auth', () => ({
   usePrivy: () => ({ ready: sdk.ready, authenticated: sdk.authenticated, getAccessToken: async () => null, user: { id: 'did:privy:test', linkedAccounts: [
     { type: 'wallet', walletClientType: 'privy', chainType: 'ethereum', address: EVM, imported: false },
     { type: 'wallet', walletClientType: 'privy', chainType: 'solana', address: SOLANA, imported: false }] } }),
-  useWallets: () => ({ wallets: [], ready: sdk.evmWalletsReady }),
+  useWallets: () => ({ wallets: sdk.evmWallets, ready: sdk.evmWalletsReady }),
   useLogin: () => ({ login: unused }), useLoginWithOAuth: () => ({ initOAuth: unused }), useLoginWithEmail: () => ({ sendCode: unused, loginWithCode: unused }),
   useLogout: () => ({ logout: unused }), useCreateWallet: () => ({ createWallet: unused }), useImportWallet: () => ({ importWallet: unused }),
   useExportWallet: () => ({ exportWallet: unused }), useSignTransaction: () => ({ signTransaction: unused }), useSignMessage: () => ({ signMessage: unused }),
@@ -43,7 +44,7 @@ async function bridge(): Promise<FloFiPrivy> {
   if (!seen) throw new Error('Privy did not mount');
   return seen;
 }
-afterEach(() => Object.assign(sdk, { ready: true, authenticated: true, evmWalletsReady: false, solanaReady: false, solanaWallets: [] }));
+afterEach(() => Object.assign(sdk, { ready: true, authenticated: true, evmWalletsReady: false, solanaReady: false, evmWallets: [], solanaWallets: [] }));
 
 describe('Privy bridge signing readiness (issue #149)', () => {
   it('does not offer EVM signing until Privy reports its wallets ready, then does', async () => {
@@ -71,5 +72,20 @@ describe('Privy bridge signing readiness (issue #149)', () => {
     expect((await bridge()).canSign('solana', SOLANA)).toBe(true);
     sdk.solanaReady = false;
     expect((await bridge()).canSign('solana', SOLANA)).toBe(false);
+  });
+  it('publishes the connected external wallets for display as their ecosystems become ready', async () => {
+    sdk.evmWallets = [{ address: EVM, chainId: 'eip155:42161', connectorType: 'injected', meta: { name: 'MetaMask' } }];
+    sdk.solanaWallets = [{ address: SOLANA, standardWallet: { name: 'Phantom' } }, { address: 'embedded-address', standardWallet: { name: 'Privy', isPrivyWallet: true } }];
+    sdk.evmWalletsReady = true;
+    const evm = { ecosystem: 'evm', address: EVM.toLowerCase(), name: 'MetaMask', icon: null, chainId: null };
+    expect((await bridge()).externalWallets).toEqual({ ready: { evm: true, solana: false }, connected: [evm] });
+    sdk.solanaReady = true;
+    const solana = { ecosystem: 'solana', address: SOLANA, name: 'Phantom', icon: null, chainId: null, connectionRef: { name: 'Phantom' } };
+    expect((await bridge()).externalWallets).toEqual({ ready: { evm: true, solana: true }, connected: [evm, solana] });
+    sdk.evmWallets = [{ ...sdk.evmWallets[0]!, chainId: 'eip155:1' }];
+    // The SDK chain can be its default before the external provider answers.
+    expect((await bridge()).externalWallets?.connected[0]?.chainId).toBeNull();
+    sdk.solanaWallets = [];
+    expect((await bridge()).externalWallets?.connected).toHaveLength(1);
   });
 });

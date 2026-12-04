@@ -237,19 +237,29 @@ export async function latestNoteKinds(db: Database, tenantId: string, incidentId
  * unrecognised status — classified with `runAttention`. One tenant-scoped scan, bounded to ATTENTION_LIMIT candidates (likely-active first); the exact
  * flagged/observing totals come from the projection itself. Read-only.
  */
-export async function loadExecutionAttention(db: Database, tenantId: string, now: Date): Promise<ExecutionAttention> {
+export async function loadExecutionAttention(db: Database, tenantId: string, now: Date, prioritizeOpen = false): Promise<ExecutionAttention> {
   const [candidates, totals] = await Promise.all([
     // Likely-active candidates first (still observed, unresolved or unrecognised status), then flagged or once-stopped runs, newest first.
-    db.query<{ run_id: string }>(`SELECT r.run_id FROM execution_runs r
+    db.query<{ run_id: string }>(`WITH closures AS (
+      SELECT DISTINCT ON (detail->>'runId') detail FROM admin_audit_events
+      WHERE $4::boolean AND tenant_id = $1 AND kind = 'SUPPORT_INCIDENT_LIFECYCLE' AND outcome = 'OK'
+      ORDER BY detail->>'runId', event_id DESC
+    )
+      SELECT r.run_id FROM execution_runs r
+      LEFT JOIN closures c ON c.detail->>'runId' = r.run_id AND c.detail->>'state' = 'CLOSED'
       CROSS JOIN LATERAL (SELECT (r.needs_observation OR r.status = ANY($2::text[]) OR r.status <> ALL($3::text[])
         OR (NOT r.needs_observation AND EXISTS (SELECT 1 FROM execution_attempts a
           WHERE a.tenant_id = r.tenant_id AND a.run_id = r.run_id AND a.state = 'RECONCILIATION_REQUIRED'))) AS likely_active) priority
       WHERE r.tenant_id = $1
         AND (r.attention_required OR priority.likely_active
           OR EXISTS (SELECT 1 FROM work_items w WHERE w.tenant_id = r.tenant_id AND w.run_id = r.run_id AND w.state = 'DEAD'))
-      ORDER BY (priority.likely_active AND r.provenance NOT IN ('PUBLIC_TESTNET', 'PUBLIC_DEVNET', 'MOCKED')) DESC,
+      ORDER BY (c.detail IS NOT NULL AND c.detail->>'logVersion' = r.log_version::text
+        AND EXISTS (SELECT 1 FROM execution_nonce_conflicts n WHERE n.tenant_id = r.tenant_id AND n.run_id = r.run_id
+          AND n.evidence_fingerprint = c.detail->>'evidenceFingerprint' AND n.last_check_code IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM work_items w WHERE w.tenant_id = r.tenant_id AND w.run_id = r.run_id AND w.state IN ('READY', 'LEASED'))) ASC,
+        (priority.likely_active AND r.provenance NOT IN ('PUBLIC_TESTNET', 'PUBLIC_DEVNET', 'MOCKED')) DESC,
         priority.likely_active DESC, r.updated_at DESC, r.run_id
-      LIMIT ${ATTENTION_LIMIT + 1}`, [tenantId, UNRESOLVED_STATUSES, KNOWN_STATUSES]),
+      LIMIT ${ATTENTION_LIMIT + 1}`, [tenantId, UNRESOLVED_STATUSES, KNOWN_STATUSES, prioritizeOpen]),
     db.query<{ flagged: number; observing: number; oldest: Date | null }>(`SELECT count(*) FILTER (WHERE attention_required)::int AS flagged,
         count(*) FILTER (WHERE needs_observation)::int AS observing, min(updated_at) FILTER (WHERE needs_observation) AS oldest
       FROM execution_runs WHERE tenant_id = $1 AND (needs_observation OR attention_required)`, [tenantId]),

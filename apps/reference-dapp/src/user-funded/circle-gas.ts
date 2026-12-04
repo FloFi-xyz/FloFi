@@ -164,10 +164,11 @@ type FloFiWalletAccount = { readonly ok: true; readonly code: string; readonly u
 async function floFiWalletAccount(rpc: Rpc, owner: string, chainId: number): Promise<FloFiWalletAccount> {
   let code: string, nonce: bigint, pending: bigint;
   try {
-    const block = String(await rpc('eth_blockNumber', []));
+    const primary = { primaryOnly: true };
+    const block = String(await rpc('eth_blockNumber', [], primary));
     if (!/^0x[0-9a-fA-F]{1,16}$/.test(block)) return { ok: false, code: 'USER_FUNDED_RPC_UNAVAILABLE' };
-    const [atCode, atNonce, pendingNonce] = await Promise.all([rpc('eth_getCode', [owner, block]), rpc('eth_getTransactionCount', [owner, block]),
-      rpc('eth_getTransactionCount', [owner, 'pending'])]);
+    const [atCode, atNonce, pendingNonce] = await Promise.all([rpc('eth_getCode', [owner, block], primary), rpc('eth_getTransactionCount', [owner, block], primary),
+      rpc('eth_getTransactionCount', [owner, 'pending'], primary)]);
     code = String(atCode).toLowerCase(); nonce = big(atNonce); pending = big(pendingNonce);
   } catch { return { ok: false, code: 'USER_FUNDED_RPC_UNAVAILABLE' }; }
   if (erc4337.ownerAccountKindOfCode(code) === 'SIMPLE_7702_V0_8') return { ok: true, code, upgrade: undefined };
@@ -186,8 +187,10 @@ async function floFiWalletAccount(rpc: Rpc, owner: string, chainId: number): Pro
  */
 async function upgradeStillApplies(rpc: Rpc, owner: string, upgrade: NonNullable<CircleFacts['upgrade']>): Promise<'APPLIES' | 'DELEGATED' | 'STALE' | 'UNAVAILABLE'> {
   try {
-    const [code, latest, pending] = await Promise.all([rpc('eth_getCode', [owner, 'latest']), rpc('eth_getTransactionCount', [owner, 'latest']),
-      rpc('eth_getTransactionCount', [owner, 'pending'])]);
+    // The pending nonce is specific to the primary's view of the mempool.
+    const primary = { primaryOnly: true };
+    const [code, latest, pending] = await Promise.all([rpc('eth_getCode', [owner, 'latest'], primary), rpc('eth_getTransactionCount', [owner, 'latest'], primary),
+      rpc('eth_getTransactionCount', [owner, 'pending'], primary)]);
     const current = String(code).toLowerCase();
     if (upgrade.delegate === erc4337.SIMPLE_7702_ACCOUNT_V0_8 && current === '0xef0100' + upgrade.delegate.slice(2)) return 'DELEGATED';
     const empty = current === '0x' || code === '';

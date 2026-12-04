@@ -7,6 +7,7 @@
  *   preview  `{ action: 'preview', recovery, runId }`                                        any role: eligibility, declared effects, stateToken
  *   recover  `{ action: 'recover', recovery, runId, stateToken, idempotencyKey, reason }`   OPERATOR: one registered action, atomic and audited
  *   note     `{ action: 'note', incidentId, kind, text }`                                   OPERATOR: an append-only operational note
+ *   close/reopen an incident with a rationale                                              OPERATOR: a versioned administrative decision
  *   search   `{ action: 'search', q }`                                                      any role (wallets: OPERATOR): one audited lookup — a POST
  *                                                                                         so identifiers never appear in URLs, logs or history
  *
@@ -20,10 +21,17 @@ import { freeText, isIncidentId, NOTE_KINDS, noteText, supportSearch, type NoteK
 import { auditRecoveryRefusal, executeRecovery, IDEMPOTENCY_KEY, previewRecovery, RecoveryRefusal, RUN_ID, STATE_TOKEN } from './recovery.ts';
 import { isRecoveryActionId, RECOVERY_ACTIONS } from './registry.ts';
 import { periodFingerprinter, supportPrivacyConfig, writeSupportText } from './privacy.ts';
+import type { ChainTransport } from '../../delegation/chains.ts';
+import { validReportedBatchId } from '../../user-funded/wallet-batch-investigation.ts';
+import { checkHistoricalWalletBatch } from './wallet-batch-investigation.ts';
+import { changeIncidentResolution, RESOLUTION_EVENT_ID, RESOLUTION_PROOF } from './resolution.ts';
 
 export const NOTE_RATE_WINDOW_MS = 600_000, NOTE_RATE_LIMIT = 60;
 
-export async function handleSupport(request: Request, options: AdminHttpOptions = {}): Promise<Response> {
+type SupportHttpOptions = AdminHttpOptions & { readonly walletBatchTransport?: (chain: string) => ChainTransport | null };
+const WALLET_EVIDENCE_ID = /^0x[0-9a-f]{64}$/;
+
+export async function handleSupport(request: Request, options: SupportHttpOptions = {}): Promise<Response> {
   // The body decides the permission, so the read-level check runs first and the recovery/note paths re-check below.
   const allowed = await adminMutation(request, options, 'read');
   if (allowed instanceof Response) return allowed;
@@ -35,6 +43,29 @@ export async function handleSupport(request: Request, options: AdminHttpOptions 
       .catch(() => undefined);
     return json(403, { ok: false, code: 'ADMIN_ROLE_INSUFFICIENT' });
   };
+
+  if (action === 'wallet-batch-check') {
+    if (!adminPermits(context, 'recover')) return denied();
+    const runId = body!.runId, index = body!.groupIndex;
+    const batchId = typeof body!.batchId === 'string' ? body!.batchId : '';
+    const requestId = typeof body!.requestId === 'string' ? body!.requestId.toLowerCase() : undefined;
+    const hash = typeof body!.hash === 'string' ? body!.hash.toLowerCase() : '';
+    if (typeof runId !== 'string' || !/^wfr_[a-z2-7]{26}$/.test(runId) || typeof index !== 'number' ||
+        !Number.isInteger(index) || index < 0 || index > 7 ||
+        ((batchId || hash || requestId !== undefined) && (!validReportedBatchId(batchId) || !WALLET_EVIDENCE_ID.test(hash)
+          || requestId !== undefined && !WALLET_EVIDENCE_ID.test(requestId))))
+      return json(400, { ok: false, code: 'ADMIN_REQUEST_INVALID' });
+    try {
+      const { userFundedRuntime } = await import('../../user-funded/runtime.ts');
+      const transport = options.walletBatchTransport ?? userFundedRuntime(options.env ?? process.env).deps?.evm ?? (() => null);
+      const finding = await checkHistoricalWalletBatch(host, { runId, index, actor, now: base.now, auditKey: base.key,
+        walletStatus: batchId ? { batchId, hash, ...(requestId ? { requestId } : {}) } : null }, transport);
+      return json(200, { ok: true, finding });
+    } catch (error) {
+      if (error instanceof RecoveryRefusal) return json(error.status, { ok: false, code: error.code });
+      return json(503, { ok: false, code: 'SUPPORT_STORE_UNAVAILABLE' });
+    }
+  }
 
   if (action === 'preview') {
     if (!isRecoveryActionId(body!.recovery) || typeof body!.runId !== 'string' || !RUN_ID.test(body!.runId)) return json(400, { ok: false, code: 'ADMIN_REQUEST_INVALID' });
@@ -84,6 +115,28 @@ export async function handleSupport(request: Request, options: AdminHttpOptions 
       }
       await auditRecoveryRefusal(host.db, host.tenantId, actor, 'SUPPORT_RECOVERY_FAILED', detail, base.now, 'FAILED');
       return json(503, { ok: false, code: 'SUPPORT_RECOVERY_FAILED' });
+    }
+  }
+
+  if (action === 'incident-close' || action === 'incident-reopen') {
+    if (!adminPermits(context, 'recover')) return denied();
+    const { runId, expectedEventId, reviewToken } = body!;
+    const state = action === 'incident-close' ? 'CLOSED' : 'REOPENED';
+    const token = typeof reviewToken === 'string' && RESOLUTION_PROOF.test(reviewToken) ? reviewToken : null;
+    const rationale = noteText(body!.rationale);
+    if (typeof runId !== 'string' || !RUN_ID.test(runId)
+      || (expectedEventId !== null && (typeof expectedEventId !== 'string' || !RESOLUTION_EVENT_ID.test(expectedEventId)))
+      || (state === 'CLOSED' && !token)) {
+      return json(400, { ok: false, code: 'ADMIN_REQUEST_INVALID' });
+    }
+    if (!rationale) return json(400, { ok: false, code: 'SUPPORT_RESOLUTION_RATIONALE_REQUIRED' });
+    try {
+      await changeIncidentResolution(host, actor, { runId, state, expectedEventId, reviewToken: state === 'CLOSED' ? token : null, rationale },
+        base.now, supportPrivacyConfig(process.env).textRetentionDays);
+      return json(200, { ok: true });
+    } catch (error) {
+      if (error instanceof RecoveryRefusal) return json(error.status, { ok: false, code: error.code });
+      return json(503, { ok: false, code: 'SUPPORT_RESOLUTION_UNAVAILABLE' });
     }
   }
 

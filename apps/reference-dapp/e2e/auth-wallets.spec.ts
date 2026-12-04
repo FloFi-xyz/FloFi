@@ -508,9 +508,28 @@ test('HOTFIX-FLOFI-PRODUCTION-RECOVERY-001: a /login page from an earlier deploy
   expect(await accountCookie(context)).toBeDefined();
 });
 
-test('Web3 Wallet sign-in through Privy: the proven wallet is the account’s sign-in identity, never a FloFi-managed wallet; FloFi opens directly (T05)', async ({ page }) => {
-  const address = `0x${randomBytes(20).toString('hex')}`;
+test('BETA-UX-INTELLIGENCE: Web3 Wallet sign-in through Privy keeps the account identity and follows a wallet-native switch in the header (T05)', async ({ page }) => {
+  const address = `0x${randomBytes(20).toString('hex')}`, replacement = `0x${randomBytes(20).toString('hex')}`;
   await setup(page, { wallet: { address } });
+  await page.addInitScript(({ address, replacement }) => {
+    const switched = () => window.sessionStorage.getItem('wallet-header:evm-switched') === '1';
+    const accounts = () => [switched() ? replacement : address];
+    const listeners = new Map<string, Set<(accounts: string[]) => void>>();
+    Object.assign(window, {
+      ethereum: { isMetaMask: true, request({ method }: { method: string }) {
+        if (method === 'eth_accounts') return Promise.resolve(accounts());
+        if (method === 'eth_chainId') return Promise.resolve(switched() ? '0xa4b1' : '0x2105');
+        return Promise.reject(Error('Only passive wallet methods are allowed'));
+      }, on(event: string, listener: (accounts: string[]) => void) {
+        if (!listeners.has(event)) listeners.set(event, new Set());
+        listeners.get(event)!.add(listener);
+      }, removeListener(event: string, listener: (accounts: string[]) => void) { listeners.get(event)?.delete(listener); } },
+      switchWalletHeaderAccount() {
+        sessionStorage.setItem('wallet-header:evm-switched', '1');
+        for (const listener of listeners.get('accountsChanged') ?? []) listener(accounts());
+      },
+    });
+  }, { address, replacement });
   await page.goto('/login');
   await page.getByRole('button', { name: 'Web3 Wallet', exact: true }).click();
   // BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001 (P1-05): a wallet sign-in needs no "Add your wallets"; no embedded wallet is created for it.
@@ -518,6 +537,131 @@ test('Web3 Wallet sign-in through Privy: the proven wallet is the account’s si
   const [row] = await query<{ account_id: string }>("SELECT account_id FROM flofi_account_identities WHERE kind='EIP155' AND subject=$1", [address]);
   expect(row).toBeTruthy();
   expect(await query("SELECT 1 FROM flofi_account_wallets WHERE address=$1 AND provider='privy'", [address])).toEqual([]);
+  const header = page.getByRole('group', { name: 'Wallet connection' });
+  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', address);
+  await expect(header.getByText('· Base', { exact: true })).toBeVisible();
+  // Privy's external wallets never become ready (a blocked frame or an outage): the live direct session of the sign-in wallet is shown
+  // again after the restore window, never left as "Wallet not connected".
+  await page.evaluate(() => (window as unknown as { __FLOFI_PRIVY_E2E__: { setExternalWallets: (snapshot: unknown) => void } })
+    .__FLOFI_PRIVY_E2E__.setExternalWallets({ ready: { evm: false, solana: false }, connected: [] }));
+  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', address, { timeout: 10_000 });
+  await expect(header.getByText('· Base', { exact: true })).toBeVisible();
+  await expect(header.getByText('Wallet not connected')).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as { switchWalletHeaderAccount: () => void }).switchWalletHeaderAccount());
+  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', replacement);
+  await expect(header.getByText('· Arbitrum', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', replacement);
+  await expect(header.getByText('· Arbitrum', { exact: true })).toBeVisible();
+  expect(await query("SELECT 1 FROM flofi_account_identities WHERE kind='EIP155' AND subject=$1", [replacement])).toEqual([]);
+});
+
+test('BETA-UX-INTELLIGENCE: Privy Solana login keeps the header on the verified wallet through mixed-wallet hydration, refresh and re-login', async ({ page, context }) => {
+  const address = base58Encode(randomBytes(32)), replacement = base58Encode(randomBytes(32)), baseAddress = `0x${randomBytes(20).toString('hex')}`;
+  await setup(page, { wallet: { address, chain: 'solana' } });
+  await context.addInitScript(({ address, baseAddress, replacement }) => {
+    // A previous EVM connection answers immediately. The Solana wallet belongs to Privy's connector, with no direct Phantom session.
+    const calls: string[] = [], shown: string[] = [], solanaReads: Array<boolean | undefined> = [];
+    const provider = { isMetaMask: true, request({ method }: { method: string }) {
+      calls.push(method);
+      if (method === 'eth_accounts' || method === 'eth_requestAccounts') return Promise.resolve([baseAddress]);
+      if (method === 'eth_chainId') return Promise.resolve('0x2105');
+      return Promise.reject(Error('Only passive wallet requests are allowed'));
+    } };
+    Object.assign(window, { privySolanaConnector: {}, ethereum: provider, walletHeaderEvidence: { calls, shown, solanaReads } });
+    const announce = () => window.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail: {
+      provider, info: { uuid: '5d1b0a68-1f19-4c55-8b7f-000000000001', name: 'MetaMask', rdns: 'io.metamask' },
+    } }));
+    window.addEventListener('eip6963:requestProvider', announce);
+    if (sessionStorage.getItem('wallet-header:restore-phantom') === '1') {
+      const chains = ['solana:mainnet'], accounts = [{ address, chains, features: ['solana:signTransaction'] }];
+      const other = [{ ...accounts[0]!, address: replacement }];
+      const listeners = new Set<(event: { accounts: typeof accounts }) => void>();
+      const publish = (next: typeof accounts) => { for (const listener of listeners) listener({ accounts: next }); };
+      let authorized = false;
+      const wallet = { name: 'Phantom', chains, accounts: [], features: {
+        'standard:connect': { async connect(options?: { silent?: boolean }) {
+          solanaReads.push(options?.silent);
+          if (!options?.silent) throw Error('Only a silent Solana reconnect is allowed');
+          if (!authorized) publish(other);
+          return { accounts: authorized ? accounts : other };
+        } },
+        'standard:events': { on(_: string, listener: (event: { accounts: typeof accounts }) => void) {
+          listeners.add(listener);
+          return () => { listeners.delete(listener); };
+        } },
+        'solana:signTransaction': { signTransaction: () => { throw Error('Header cannot sign'); } },
+      } };
+      Object.assign(window, { unlockPrivySolana: () => { authorized = true; publish(accounts); }, switchPrivySolana: () => publish(other) });
+      window.addEventListener('wallet-standard:app-ready', event => (event as CustomEvent).detail.register(wallet));
+    }
+    new MutationObserver(() => {
+      const current = document.querySelector('.header-wallet')?.textContent;
+      if (current && shown.at(-1) !== current) shown.push(current);
+    }).observe(document, { childList: true, subtree: true, characterData: true });
+  }, { address, baseAddress, replacement });
+  const header = page.getByRole('group', { name: 'Wallet connection' });
+  const setSolanaReady = (ready: boolean, selectedAddress = address) => page.evaluate(({ selectedAddress, baseAddress, ready }) => {
+    const { __FLOFI_PRIVY_E2E__: driver, privySolanaConnector } = window as unknown as {
+      __FLOFI_PRIVY_E2E__: { setExternalWallets: (snapshot: unknown) => void }; privySolanaConnector: object };
+    driver.setExternalWallets({ ready: { evm: true, solana: ready }, connected: [
+      { ecosystem: 'evm', address: baseAddress, name: 'MetaMask', icon: null, chainId: '0x2105' },
+      ...ready ? [{ ecosystem: 'solana', address: selectedAddress, name: 'Phantom', icon: null, chainId: null, connectionRef: privySolanaConnector }] : [],
+    ] });
+  }, { selectedAddress, baseAddress, ready });
+  const signIn = async () => {
+    await page.goto('/login');
+    await page.getByRole('button', { name: 'Web3 Wallet', exact: true }).click();
+    await expect(page).toHaveURL('/app');
+  };
+  const assertHeader = async () => {
+    await setSolanaReady(false);
+    await expect(header.getByText('Restoring wallet…')).toBeVisible();
+    await setSolanaReady(true);
+    await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', address);
+    await expect(header.locator('.header-wallet-provider')).toHaveAttribute('title', 'Phantom');
+    await expect(header.getByText('Solana', { exact: true })).toBeVisible();
+    const evidence = await page.evaluate(() => (window as unknown as { walletHeaderEvidence: { calls: string[]; shown: string[] } }).walletHeaderEvidence);
+    expect(evidence.shown.join('\n')).not.toMatch(/Base|MetaMask/);
+    expect(evidence.calls.filter(method => method !== 'eth_accounts' && method !== 'eth_chainId')).toEqual([]);
+  };
+  await signIn();
+  await assertHeader();
+  await page.evaluate(() => sessionStorage.setItem('wallet-header:restore-phantom', '1'));
+  await page.reload();
+  // On refresh, Privy reports no active Solana account. The exact remembered provider can restore display silently.
+  await expect.poll(() => page.evaluate(() =>
+    (window as unknown as { walletHeaderEvidence: { solanaReads: boolean[] } }).walletHeaderEvidence.solanaReads.length)).toBe(2);
+  await page.evaluate(() => (window as unknown as { unlockPrivySolana: () => void }).unlockPrivySolana());
+  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', address);
+  await expect(header.locator('.header-wallet-provider')).toHaveAttribute('title', 'Phantom');
+  await expect(header.getByText('Solana', { exact: true })).toBeVisible();
+  const restored = await page.evaluate(() => (window as unknown as { walletHeaderEvidence: { shown: string[]; solanaReads: boolean[] } }).walletHeaderEvidence);
+  expect(restored.shown.join('\n')).not.toMatch(/Base|MetaMask/);
+  expect(restored.solanaReads).toEqual([true, true, true]);
+  await page.evaluate(() => (window as unknown as { switchPrivySolana: () => void }).switchPrivySolana());
+  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', replacement);
+  await expect(header.getByText('Solana', { exact: true })).toBeVisible();
+  // An explicit switch in Credentials takes precedence over the earlier sign-in wallet and stays selected after refresh.
+  await page.goto('/app/credentials');
+  await page.getByRole('button', { name: 'Add wallet', exact: true }).and(page.locator('[aria-haspopup="menu"]')).click();
+  await page.getByRole('menuitem', { name: 'Connect a wallet you already have', exact: true }).click();
+  await page.getByRole('button', { name: 'MetaMask on Ethereum', exact: true }).click();
+  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', baseAddress);
+  await expect(header.getByText('· Base', { exact: true })).toBeVisible();
+  await page.reload();
+  await setSolanaReady(true);
+  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', baseAddress);
+  await logOut(page);
+  await expect(page).toHaveURL('/login');
+  await signIn();
+  await assertHeader();
+  await setSolanaReady(true, replacement);
+  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', replacement);
+  await expect(header.getByText('Solana', { exact: true })).toBeVisible();
+  await page.reload();
+  await setSolanaReady(true, replacement);
+  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', replacement);
 });
 
 test('BUILD-FLOFI-UX-FIX-003: Settings opens with its final rows and size — My account when signed in, Sign in otherwise — and never reflows', async ({ page, context }) => {

@@ -10,6 +10,11 @@ import { createContext, useContext, useEffect } from 'react';
 import type { WalletEcosystem } from '../wallet/wallet-registry';
 
 export type PrivyEmbedded = { readonly ecosystem: WalletEcosystem; readonly address: string; readonly imported: boolean };
+/** Display metadata only. An SDK connection does not establish a FloFi execution session. */
+export type PrivyExternalWallet = { readonly ecosystem: WalletEcosystem; readonly address: string;
+  readonly name: string; readonly icon: string | null; readonly chainId: string | null;
+  readonly connectionRef?: object };
+export type PrivyExternalWallets = { readonly ready: Readonly<Record<WalletEcosystem, boolean>>; readonly connected: readonly PrivyExternalWallet[] };
 export type PrivyLoginEvent = { readonly wasAlreadyAuthenticated: boolean };
 /** An unsigned EIP-1559 transaction FloFi asks Privy to sign (every field already checked against the reviewed attempt). */
 export type PrivyEvmTransaction = { readonly to: string; readonly value: string; readonly data: string; readonly chainId: number; readonly nonce: string;
@@ -34,6 +39,7 @@ export type FloFiPrivy = {
   readonly userId: string | null;
   /** The person's embedded wallets as Privy reports them in this browser (public addresses). */
   readonly embedded: readonly PrivyEmbedded[];
+  readonly externalWallets?: PrivyExternalWallets | undefined;
   /** Whether this page can ask Privy to sign with this embedded wallet now (it is one of the person's and Privy has loaded it). */
   readonly canSign: (ecosystem: WalletEcosystem, address: string) => boolean;
   readonly getAccessToken: () => Promise<string | null>;

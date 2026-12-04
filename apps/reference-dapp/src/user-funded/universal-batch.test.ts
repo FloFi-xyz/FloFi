@@ -309,6 +309,9 @@ describe('P0 universal execution: any catalog ERC-20 swap joins a wallet batch, 
     // The chain itself answered for that pool: it reverted (no liquidity for this size) or quoted nothing. That tier is skipped.
     for (const revert of ['execution reverted', 'execution reverted: SPL', 'VM Exception while processing transaction: revert'])
       expect(feeOf(await prepareWith(quotes(() => { throw new Error(revert); })))).toBe(3000);
+    expect(feeOf(await prepareWith(quotes(() => {
+      throw Object.assign(new Error('PUBLIC_RPC_RESPONSE_INVALID'), { rpcErrorCode: 3, rpcReverted: true });
+    })))).toBe(3000);
     expect(feeOf(await prepareWith(quotes(() => '0x' + '0'.repeat(256))))).toBe(3000);
     // The pool existence read is held to the same rule: a failed or malformed eth_getCode refuses instead of skipping that tier.
     const tokens = [USDC, WETH].map(a => a.toLowerCase());

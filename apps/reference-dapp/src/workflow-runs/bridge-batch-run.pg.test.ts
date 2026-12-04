@@ -28,6 +28,7 @@ import { ACROSS_DOUBLE_SPOKE_CODE, acrossDouble } from '../delegation/harness/ac
 import { evmCallsOf, type EvmGroupCalls } from '../user-funded/evm-calls.ts';
 import type { AcrossDepositUserCall } from '../user-funded/bridge-calls.ts';
 import { BRIDGE_DELIVERY_MARGIN_SECONDS } from '../user-funded/bridge-delivery.ts';
+import { userFundedRuntime } from '../user-funded/runtime.ts';
 import { workflowRunHarness } from './workflow-run.test-harness.ts';
 
 const ARB = 'eip155:42161', BASE = 'eip155:8453', ROUTE = `${ARB}>${BASE}`;
@@ -42,7 +43,7 @@ type Batch = { group: EvmGroupCalls; request: { calls: { to: string; data: strin
  * `circle` (ADR-0010 review C1): the owner holds USDC but no ETH on Arbitrum One, whose account is MetaMask's EIP-7702 DeleGator; Circle's paymaster
  * model and a bundler serve the chain, so the group runs as a Circle-paid user operation FloFi relays.
  */
-async function start(db: Awaited<ReturnType<typeof createTestDatabase>>['db'], options: { readonly circle?: boolean } = {}) {
+async function start(db: Awaited<ReturnType<typeof createTestDatabase>>['db'], options: { readonly circle?: boolean; readonly readFailover?: boolean } = {}) {
   let clock: () => Date = () => new Date();
   const now = () => Math.floor(clock().getTime() / 1000);
   const arb = createEvmDouble(42161, now, { profile: ARBITRUM_MAINNET_SWAP, across: { spokePool: P.source.spokePool, token: P.source.token, code: ACROSS_DOUBLE_SPOKE_CODE, role: 'origin' } });
@@ -51,8 +52,27 @@ async function start(db: Awaited<ReturnType<typeof createTestDatabase>>['db'], o
   const across = acrossDouble(P, now);
   const circle = options.circle ? createCircleDouble(arb, { chainId: 42161 }) : null;
   if (circle) forgetCircleVerifications();
+  const logReads: string[] = [], sourceFinalityReads: string[] = [];
+  const primary = 'https://primary.test', archive = 'https://archive.test';
+  const readRuntime = options.readFailover ? userFundedRuntime({ FLOFI_USER_FUNDED_EXECUTION: 'enabled', FLOFI_USER_FUNDED_CHAINS: `${ARB},${BASE}`,
+    FLOFI_USER_FUNDED_RPC_8453: `${primary}/base`, GRYLOO_BASE_FALLBACK_RPC_URLS: `${archive}/base`,
+    FLOFI_USER_FUNDED_RPC_42161: `${primary}/arbitrum`, GRYLOO_ARBITRUM_FALLBACK_RPC_URLS: `${archive}/arbitrum`,
+    GRYLOO_RPC_READ_PROFILE: 'dedicated' }, async (url, init) => {
+    const { method, params, id } = JSON.parse(String(init?.body)) as { method: string; params: readonly unknown[]; id: number };
+    const endpoint = String(url);
+    if (endpoint.endsWith('/base') && method === 'eth_getLogs') {
+      logReads.push(endpoint);
+      if (endpoint === `${primary}/base`) return Response.json({ jsonrpc: '2.0', id, error: { code: -32011, message: 'request limit reached' } });
+    }
+    if (endpoint.endsWith('/arbitrum') && method === 'eth_getBlockByNumber' && params[0] === 'safe') {
+      sourceFinalityReads.push(endpoint);
+      if (endpoint === `${primary}/arbitrum`) return Response.json({ jsonrpc: '2.0', id, error: { code: -32004, message: 'Method not supported' } });
+    }
+    return Response.json({ jsonrpc: '2.0', id, result: await (endpoint.endsWith('/base') ? base : arb).rpc(method, params) });
+  }).deps : null;
   const h = await workflowRunHarness(db, { flows: ['arbitrum-swap', 'crosschain-router-arbitrum-to-base'] as never, policyEnv: { FLOFI_MCP_HANDOFF_MAINNET_NETWORKS: 'arbitrum-one,base' },
     userFundedChains: [ARB, BASE], userFundedRpc: c => c === ARB ? circle?.rpc ?? arb.rpc : c === BASE ? base.rpc : null,
+    ...readRuntime ? { userFundedTransport: readRuntime.evm } : {},
     across: { routes: [ROUTE], route: (s, d) => s === ARB && d === BASE ? across.route : null },
     ...circle ? { bundler: (c: string) => c === ARB ? circle.bundler : null,
       circle: { chains: [ARB], price: async () => ({ ethUsd: 3_000n * 10n ** 8n, usdcUsd: null, observedAt: clock().toISOString() }) } } : {} });
@@ -63,7 +83,7 @@ async function start(db: Awaited<ReturnType<typeof createTestDatabase>>['db'], o
   const approval = await h.request(WORKFLOW);
   const claimed = await claimApproval(h.surface, approval.secret, wallets, true, h.d.now());
   const started = await workflowRunUserFundedStart(h.surface, approval.approvalId, wallets, METAMASK);
-  return { h, arb, base, across, circle, owner, wallets, approval, claimed, started };
+  return { h, arb, base, across, circle, owner, wallets, approval, claimed, started, logReads, sourceFinalityReads };
 }
 type Started = Awaited<ReturnType<typeof start>>;
 /** The owner's wallet answers the prepared batch: ONE `wallet_sendCalls` executed as one transaction from its own account; the browser reports it. */
@@ -84,7 +104,7 @@ describe('P0 hotfix E1: Swap → Bridge (Arbitrum One → Base) as ONE persisten
   it('one wallet batch; the run waits for the verified delivery on Base, reconciles it and completes; a reload reads it back; nothing is sent twice', async () => {
     const t = await createTestDatabase();
     try {
-      const s = await start(t.db);
+      const s = await start(t.db, { readFailover: true });
       // The plan the owner chose for an atomic-capable wallet: ONE group, ONE wallet confirmation, nothing through a step's own flow.
       expect(s.claimed.view.workflowRun!.plan.userFunded).toMatchObject({ available: true, feePayer: 'OWNER_WALLET' });
       const run0 = s.started.view.workflowRun!.run;
@@ -112,6 +132,10 @@ describe('P0 hotfix E1: Swap → Bridge (Arbitrum One → Base) as ONE persisten
       const fillHash = fill(s, deposit);
       await s.h.drain(runId);
       expect(await s.h.store.byId(runId)).toMatchObject({ state: 'COMPLETED', mode: 'USER_FUNDED' });
+      expect(s.logReads[0]).toBe('https://primary.test/base');
+      expect(s.logReads.length).toBeGreaterThan(1);
+      expect(s.logReads.slice(1).every(url => url === 'https://archive.test/base')).toBe(true);
+      expect(s.sourceFinalityReads.slice(0, 2)).toEqual(['https://primary.test/arbitrum', 'https://archive.test/arbitrum']);
       const steps = await s.h.store.steps(runId);
       expect(steps.map(st => st.state)).toEqual(['RECONCILED', 'RECONCILED']);
       expect(steps[1]!.outcome).toMatchObject({ kind: 'USER_FUNDED_GROUP', spent: [{ asset: `${ARB}/erc20:${A_USDC}`, amount: minimum }],

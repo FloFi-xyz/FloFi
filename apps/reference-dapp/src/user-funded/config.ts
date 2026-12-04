@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
  * BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: user-funded workflow execution configuration — server-only, fail closed. A malformed value disables the
- * feature with DELEGATION-style closed codes; nothing falls back to another transport, chain or payer.
+ * feature with DELEGATION-style closed codes; EVM read fallback stays on the same chain and never changes the payer.
  *
  *   FLOFI_USER_FUNDED_EXECUTION   enabled | disabled (default): workflow runs may be authorized per execution group (EIP-5792 wallet batches,
  *                                 user-signed ERC-4337 operations of the owner's own account, Solana sign-all / durable-nonce groups). The
@@ -11,7 +11,8 @@
  *   FLOFI_BUNDLER_RPC_<chainId>   per EVM chain ERC-4337 v0.7 bundler JSON-RPC (https). A chain without one offers no pre-signed user
  *                                 operations (delayed EVM steps then ask the owner's wallet when they are due); wallet batches need none.
  *   FLOFI_USER_FUNDED_RPC_<id>    per EVM chain read JSON-RPC (https) for account code, EntryPoint nonces, receipts and balances; falls back
- *                                 to FLOFI_DELEGATION_RPC_<id>. Solana reads use the owner flows' own cluster RPC.
+ *                                 to FLOFI_DELEGATION_RPC_<id> when unset. After the primary, EVM reads share the bridge's existing
+ *                                 GRYLOO_<NETWORK>_FALLBACK_RPC_URLS and GRYLOO_ALCHEMY_API_KEY paths. Solana reads are unchanged.
  *   FLOFI_SOLANA_NONCE_ACCOUNTS   enabled | disabled (default disabled): reserved. No product path offers durable nonces in this build (ADR-0008):
  *                                 a delayed Solana group is signed when due whatever this says.
  *
@@ -21,11 +22,12 @@
  * decide, per step, whether a run may prepare it.
  */
 import { isHostedDeployment } from '../server/deployment.ts';
+import { bridgeRpcUrls } from '../server/bridge-read-rpc.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export const USER_FUNDED_MAINNET_CHAINS: readonly string[] = Object.freeze(['eip155:1', 'eip155:8453', 'eip155:42161', 'eip155:4663', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp']);
 export type UserFundedConfig = { readonly enabled: true; readonly chains: readonly string[]; readonly bundlers: Readonly<Record<string, string>>;
-  readonly rpc: Readonly<Record<string, string>>; readonly solanaNonceAccounts: boolean; readonly hosted: boolean };
+  readonly rpc: Readonly<Record<string, readonly string[]>>; readonly solanaNonceAccounts: boolean; readonly hosted: boolean };
 export type UserFundedConfigResult = UserFundedConfig | { readonly enabled: false; readonly code: 'USER_FUNDED_NOT_ENABLED' | 'USER_FUNDED_CONFIGURATION_INVALID'; readonly reason?: string };
 const invalid = (reason: string) => ({ enabled: false, code: 'USER_FUNDED_CONFIGURATION_INVALID', reason } as const);
 
@@ -51,10 +53,18 @@ export function readUserFundedConfig(env: Env): UserFundedConfigResult {
   if (typeof own === 'string') return invalid(own);
   const fallback = httpsUrls(env, 'FLOFI_DELEGATION_RPC_');
   if (typeof fallback === 'string') return invalid(fallback);
-  const rpc = { ...fallback, ...own };
+  const primary = { ...fallback, ...own };
   // A bundler without a read RPC for its chain cannot reconcile: refused rather than half-configured.
-  for (const chain of Object.keys(bundlers)) if (!rpc[chain]) return invalid(`FLOFI_USER_FUNDED_RPC_${chain.slice('eip155:'.length)}`);
+  for (const chain of Object.keys(bundlers)) if (!primary[chain]) return invalid(`FLOFI_USER_FUNDED_RPC_${chain.slice('eip155:'.length)}`);
   const nonce = env.FLOFI_SOLANA_NONCE_ACCOUNTS ?? 'disabled';
   if (nonce !== 'enabled' && nonce !== 'disabled') return invalid('FLOFI_SOLANA_NONCE_ACCOUNTS');
+  const rpc: Record<string, readonly string[]> = {};
+  for (const chain of chains) {
+    const url = primary[chain];
+    if (!url) continue;
+    const id = Number(chain.slice('eip155:'.length));
+    try { rpc[chain] = bridgeRpcUrls(id, url, env, true); }
+    catch { return invalid(`USER_FUNDED_READ_RPC_${id}`); }
+  }
   return { enabled: true, chains, bundlers, rpc, solanaNonceAccounts: nonce === 'enabled', hosted: isHostedDeployment(env) };
 }

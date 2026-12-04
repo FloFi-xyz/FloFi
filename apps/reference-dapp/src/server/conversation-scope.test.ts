@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** HOTFIX-P1-FLIGHT-ACCESS-AND-CHAT-RECOVERY-001: the chat's account scope comes only from the server-verified account session. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const h = vi.hoisted(() => ({ session: null as { accountId: string } | null, host: {} as object | null, fail: false, catalog: [] as { accountId?: string }[] }));
+const h = vi.hoisted(() => ({ session: null as { accountId: string; method?: string; loginWallet?: string } | null,
+  host: {} as object | null, fail: false, catalog: [] as { accountId?: string }[] }));
 vi.mock('../accounts/account-host.ts', () => ({ accountHost: async () => { if (h.fail) throw new Error('db down'); return h.host; },
   currentAccountSession: async (host: object | null) => host ? h.session : null }));
 vi.mock('./platform-state-host.ts', () => ({ platformStateHost: async () => ({ tenantId: 'default', db: {} }) }));
@@ -46,5 +47,15 @@ describe('conversation scope of this request', () => {
     expect(await currentAccountBootstrap(env, true)).toMatchObject({ accountPresence: { accounts: true, signedIn: true },
       publishedIntegrations: [{ slug: 'public-network', accountId: 'acct_0123456789abcdef0123456789abcdef' }] });
     expect(h.catalog).toEqual([{}, {}, { accountId: 'acct_0123456789abcdef0123456789abcdef' }]);
+  });
+  it('provides the exact public login wallet from the current verified session', async () => {
+    const accountId = 'acct_0123456789abcdef0123456789abcdef';
+    const address = 'So11111111111111111111111111111111111111112';
+    h.session = { accountId, method: 'solana', loginWallet: address };
+    expect((await currentAccountBootstrap(env)).loginWallet).toEqual({ ecosystem: 'solana', address });
+    h.session = { accountId, method: 'solana' };
+    expect((await currentAccountBootstrap(env)).loginWallet).toEqual({ ecosystem: 'solana' });
+    h.session = { accountId, method: 'google' };
+    expect((await currentAccountBootstrap(env)).loginWallet).toBeUndefined();
   });
 });

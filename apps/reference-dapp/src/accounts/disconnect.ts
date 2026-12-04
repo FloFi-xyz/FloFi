@@ -14,6 +14,7 @@ import { accountSignOut } from '../app/account-action';
 import { updateWalletPreference, walletPreference } from '../wallet/wallet-registry';
 import { isFloFiWalletKey } from '../wallet/evm-discovery';
 import { forgetAccountWalletReconnect } from '../wallet/sign-in-wallet';
+import { forgetPrivySolanaWallet, forgetWalletSelection } from '../wallet/wallet-hint';
 import { beginPageExit } from './page-exit';
 import { invalidateSavedRecipients } from '../state/saved-recipients-store';
 import { conversationStorage, forgetConversations } from '../domain/conversation-persistence';
@@ -32,6 +33,8 @@ export async function disconnectToLogin(privy: Pick<FloFiPrivy, 'logout'> | null
   invalidateSavedRecipients();
   // The session ends below; the product's gate then hands off to /board unless the page is already leaving for sign-in (src/accounts/page-exit.ts).
   beginPageExit();
+  forgetPrivySolanaWallet();
+  forgetWalletSelection();
   // HOTFIX-P1-CHAT-RECOVERY: this tab's kept FloFi conversations belong to the account that is signing out: removed, never shown to the next
   // one. The leaving page writes none again (`writeConversation` stops once `beginPageExit` ran).
   forgetConversations(conversationStorage());

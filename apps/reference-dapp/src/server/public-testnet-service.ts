@@ -37,7 +37,7 @@ export { BASE_MAINNET_SWAP, BASE_SEPOLIA, ETHEREUM_SEPOLIA_SWAP, NATIVE_ETH, ROB
  * whose browser, BFF or API caller stopped waiting). A paced transport drops a read whose caller is gone before it starts and stops retrying
  * it, so abandoned work never holds the shared queue that live quotes, Reviews and executions wait on. Reads only; never a submission port.
  */
-export type RpcContext = { readonly signal?: AbortSignal };
+export type RpcContext = { readonly signal?: AbortSignal; readonly historicalTransaction?: boolean; readonly primaryOnly?: boolean };
 export type Rpc = (method: string, params: readonly unknown[], context?: RpcContext) => Promise<unknown>;
 type Step = 'approval' | 'swap';
 /** BUILD-FLOFI-BRIDGE-LIVE-FIX-003: `value` is the exact native ETH the reviewed call carries — the amount in of a native-ETH swap or wrap, else 0. */

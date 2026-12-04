@@ -12,6 +12,7 @@ import { runAdminCommand } from '../src/admin/cli-commands.ts';
 import { configureFinancialSync, queueFinancialSync, claimFinancialSync, finishFinancialSync } from '../src/admin/finops/sync-store.ts';
 import { createAdminStore, recordAudit } from '../src/admin/store.ts';
 import { writeSupportText } from '../src/admin/support/privacy.ts';
+import { lateAnswersReadable } from '../src/admin/support/wallet-batch-investigation.ts';
 import { createEmailOutbox } from '../src/flight/email/outbox.ts';
 
 const tenantId = 'default';
@@ -209,6 +210,13 @@ it('uses dedicated administrative logins for support, privacy, operator audit an
   expect(JSON.parse(listed.stdout)).toMatchObject({ principals: [expect.objectContaining({ principalId: principal.principalId })] });
   expect(await createAdminStore(web, tenantId).activePrincipalByAccount(wallet)).toEqual(principal);
   await expect(createAdminStore(web, tenantId).grant({ account: '0x' + '22'.repeat(20), role: 'VIEWER', label: null })).rejects.toMatchObject(restricted);
+  await expect(web.query(`SELECT detail FROM workflow_run_events WHERE tenant_id=$1 AND run_id=$2 AND kind='GROUP_ANSWER_AFTER_STOP'`,
+    [tenantId, 'missing-run'])).resolves.toMatchObject({ rows: [] });
+  await expect(web.query('SELECT event_id FROM workflow_run_events')).rejects.toMatchObject(restricted);
+  await expect(ops.query('SELECT detail FROM workflow_run_events')).rejects.toMatchObject(restricted);
+  // The support check asks before reading late wallet answers: readable with the reviewed grant, and fail-closed without it.
+  expect(await lateAnswersReadable(web)).toBe(true);
+  expect(await lateAnswersReadable(ops)).toBe(false);
   const now = new Date(), past = new Date(now.getTime() - 400 * 86_400_000);
   const note = await web.transaction(tx => writeSupportText(tx, tenantId, { purpose: 'SUPPORT_NOTE', body: 'Retained fixture',
     actor: principal.principalId, runId: 'acl-run', incidentId: 'run:acl-run', now: past, retentionDays: 30 }));

@@ -156,7 +156,8 @@ describe('paused grouped runs keep their reconciliation and durable state', () =
     expect(await reconcileEvmGroup(d, prepared, { userOpHash: 'fixture-hash' }, {})).toEqual({ status: 'PENDING' });
     expect(receipt).toHaveBeenCalled();
     expect(known).toHaveBeenCalled();
-    expect(rpc).toHaveBeenCalledWith('eth_call', [{ to: erc4337.ENTRY_POINT_V0_7, data: erc4337.getNonceCall(OWNER, key) }, 'latest']);
+    expect(rpc).toHaveBeenCalledWith('eth_call', [{ to: erc4337.ENTRY_POINT_V0_7, data: erc4337.getNonceCall(OWNER, key) }, 'latest'],
+      { primaryOnly: true });
     expect(send).not.toHaveBeenCalled();
   });
 

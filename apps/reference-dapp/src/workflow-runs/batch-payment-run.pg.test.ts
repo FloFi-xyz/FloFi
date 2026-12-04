@@ -10,6 +10,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { createTestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
+import { checkHistoricalWalletBatch, walletBatchCheckPanel } from '../admin/support/wallet-batch-investigation.ts';
 import { claimApproval } from '../platform/index.ts';
 import { workflowRunCancel, workflowRunResume, workflowRunStart, workflowRunStatus, workflowRunUserFundedAuthorize, workflowRunUserFundedPrepare,
   workflowRunUserFundedReport, workflowRunUserFundedStart, workflowRunUserFundedWalletRefused } from '../platform/approve.ts';
@@ -98,7 +99,7 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 Batch Payment run (Pos
   it('a batch the wallet refused is never continued as separate transfers', async () => {
     const t = await createTestDatabase();
     try {
-      const { h, wallets, approval } = await start(t.db);
+      const { h, base, wallets, approval } = await start(t.db);
       await workflowRunUserFundedStart(h.surface, approval.approvalId, wallets, ATOMIC);
       const { prepared, handout } = await workflowRunUserFundedPrepare(h.surface, approval.approvalId, wallets, 0);
       const requestId = (prepared.request as { id: string }).id;
@@ -114,6 +115,20 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 Batch Payment run (Pos
       expect((await workflowRunStatus(h.surface, approval.approvalId, wallets)).view.workflowRun!.run.groups[0]).not.toHaveProperty('batchFallbackAt');
       await workflowRunCancel(h.surface, approval.approvalId, wallets);
       expect((await h.store.groups(run.runId))[0]).toMatchObject({ state: 'SKIPPED', code: 'WALLET_REQUEST_REJECTED' });
+      base.control.mineBlocks(1);
+      const support = { db: t.db, tenantId: 'default' };
+      const check = () => checkHistoricalWalletBatch(support,
+        { runId: run.runId, index: 0, actor: 'adm_' + 'b'.repeat(26), walletStatus: null, now: h.d.now() },
+        () => ({ chain: BASE, provenance: 'MOCKED', rpc: base.rpc }));
+      expect(await check()).toMatchObject({ outcome: 'PROVEN_NON_EXECUTION', code: 'WALLET_BATCH_DECLINE_PROVEN' });
+      const stopped = await ownedRun(h.runs, approval.approvalId, wallets);
+      await expect(workflowRunUserFundedAuthorize(h.surface, approval.approvalId, wallets, 0, { kind: 'EVM_WALLET_BATCH', batchId: requestId }))
+        .rejects.toThrow('WALLET_BATCH_ANSWERED_AFTER_STOP');
+      expect(await check()).toEqual({ outcome: 'UNRESOLVED', code: 'WALLET_BATCH_LATE_ANSWER_REPORTED' });
+      expect((await walletBatchCheckPanel(support, run.runId, true)).history).toMatchObject([
+        { outcome: 'UNRESOLVED' }, { outcome: 'PROVEN_NON_EXECUTION', contradicted: true },
+      ]);
+      expect(await ownedRun(h.runs, approval.approvalId, wallets)).toEqual(stopped);
     } finally { await t.drop(); }
   });
 

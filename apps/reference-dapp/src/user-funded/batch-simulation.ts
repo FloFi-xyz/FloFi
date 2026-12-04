@@ -34,6 +34,7 @@
 import { BORROW_MINIMUM_HEALTH_FACTOR, type erc7710 } from '@defi-workflow-engine/reference-compiler';
 import type { RouterLog } from '@defi-workflow-engine/reference-compiler';
 import type { ChainTransport } from '../delegation/chains.ts';
+import { READ_ABANDONED, RPC_METHOD_UNAVAILABLE } from '../server/public-testnet-rpc.ts';
 import { depositMatches } from '../server/across-route.ts';
 import { acrossPairOf, depositExpectationOf } from './bridge-calls.ts';
 import type { EvmGroupCalls, UserCall } from './evm-calls.ts';
@@ -67,7 +68,7 @@ export const aavePoolsOf = (calls: readonly UserCall[]) => [...new Set(calls.fla
  * only: a node that lags (a header or block it has not seen yet) is a transient RPC failure, never "this RPC cannot simulate".
  */
 const lagging = (message: string) => /(?:header|block) (?:not found|unavailable)|unknown block|block not (?:yet )?(?:available|synced)/i.test(message);
-const unsupported = (message: string) => !lagging(message)
+const unsupported = (message: string) => message === RPC_METHOD_UNAVAILABLE || !lagging(message)
   && /method not found|unknown method|unsupported method|(?:method|eth_simulateV1)[^.]*(?:not supported|unsupported|does not exist|is not available)|DELEGATION_RPC_METHOD_FORBIDDEN/i.test(message);
 
 /** The first word returned by the single inner call of a SwapRouter02 `multicall(deadline, [call])` (its `bytes[]` result). */
@@ -100,13 +101,20 @@ export async function simulateWalletBatch(t: ChainTransport, group: EvmGroupCall
   sequence.push(...pools.map(pool => ({ from: group.owner, to: pool, data: GET_USER_ACCOUNT_DATA + word(group.owner), value: '0x0' })));
   let raw: unknown, block: string;
   try {
-    // At least this block: the simulation runs on the node's latest state (a node behind a load balancer may not have this exact block yet).
-    block = String(await t.rpc('eth_blockNumber', []));
-    raw = await t.rpc('eth_simulateV1', [{ blockStateCalls: [{ calls: sequence }], validation: false, traceTransfers: false, returnFullTransactions: false }, 'latest']);
+    const simulate = async (rpc: ChainTransport['rpc']) => {
+      // The sampled height is the lower bound for this provider's simulation of latest state.
+      const height = String(await rpc('eth_blockNumber', []));
+      const result = await rpc('eth_simulateV1', [{ blockStateCalls: [{ calls: sequence }], validation: false, traceTransfers: false, returnFullTransactions: false }, 'latest']);
+      return { height, result };
+    };
+    const observed = await (t.withReadProvider ? t.withReadProvider('wallet-batch-simulation', simulate) : simulate(t.rpc));
+    block = observed.height;
+    raw = observed.result;
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : '';
     if (unsupported(message)) return { ok: false, code: 'USER_FUNDED_SIMULATION_UNAVAILABLE', callIndex: null };
-    return { ok: false, code: message === 'DELEGATION_RPC_UNAVAILABLE' || lagging(message) ? 'USER_FUNDED_RPC_UNAVAILABLE' : 'USER_FUNDED_SIMULATION_FAILED', callIndex: null };
+    return { ok: false, code: ['DELEGATION_RPC_UNAVAILABLE', 'PUBLIC_RPC_UNAVAILABLE', 'PUBLIC_RPC_HISTORY_UNAVAILABLE', READ_ABANDONED].includes(message)
+      || lagging(message) ? 'USER_FUNDED_RPC_UNAVAILABLE' : 'USER_FUNDED_SIMULATION_FAILED', callIndex: null };
   }
   const blocks = Array.isArray(raw) ? raw : null, results = blocks?.length === 1 && blocks[0] && typeof blocks[0] === 'object' ? (blocks[0] as { calls?: unknown }).calls : null;
   if (!Array.isArray(results) || results.length !== sequence.length) return { ok: false, code: 'USER_FUNDED_SIMULATION_INVALID', callIndex: null };

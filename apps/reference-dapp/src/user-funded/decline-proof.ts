@@ -102,40 +102,49 @@ async function blockOf(t: ChainTransport, tag: string): Promise<Block> {
  * can no longer execute (its validity plus the settle margin); before it nothing is proven. Fallback checks the safe head and verifies the
  * sampled preparation block still belongs to its history, then scans only later blocks.
  */
-export async function proveDeclinedBatchUnsent(t: ChainTransport | null, prepared: unknown, settledAt: Date, now: Date, anchored = false): Promise<DeclineProof> {
+export async function proveDeclinedBatchUnsent(t: ChainTransport | null, prepared: unknown, settledAt: Date, now: Date, anchored = false,
+  context?: { readonly signal?: AbortSignal }): Promise<DeclineProof> {
   if (!t) return no('DECLINE_PROOF_RPC_UNAVAILABLE');
   if (now.getTime() < settledAt.getTime()) return no('DECLINE_PROOF_NOT_SETTLED');
   const facts = declineProofFacts(prepared, anchored);
   if ('reason' in facts) return no(facts.reason);
+  const verify = (rpc: ChainTransport['rpc']) => checkDecline({ ...t, rpc }, facts, anchored);
   try {
-    const [latestNonce, pendingNonce, head] = await Promise.all([t.rpc('eth_getTransactionCount', [facts.owner, 'latest']),
-      t.rpc('eth_getTransactionCount', [facts.owner, 'pending']), blockOf(t, anchored ? 'safe' : 'latest')]);
-    if (BigInt(String(latestNonce)) !== facts.ownerNonce || BigInt(String(pendingNonce)) !== facts.ownerNonce) return no('DECLINE_PROOF_OWNER_TRANSACTED');
-    // The chain's own clock: its head must be past the batch's deadline by the margin, else blocks able to execute it may still come.
-    if (head.timestamp <= facts.deadline + CHAIN_DEADLINE_MARGIN_S) return no('DECLINE_PROOF_NOT_SETTLED');
-    const toBlock = head.number;
-    const first = facts.fromBlockHash ? facts.fromBlock + 1n : facts.fromBlock;
-    if (toBlock < first) return no('DECLINE_PROOF_CHAIN_BEHIND');
-    if (toBlock - facts.fromBlock > MAX_SCAN_BLOCKS) return no('DECLINE_PROOF_RANGE_TOO_WIDE');
-    const owner = topicOf(facts.owner);
-    const filters: readonly (readonly (string | null)[])[] = [
-      [TRANSFER_TOPIC, owner], [APPROVAL_TOPIC, owner], [TRANSFER_TOPIC, null, owner], [erc4337.USER_OPERATION_EVENT_TOPIC, null, owner]];
-    for (let from = first; from <= toBlock; from += SCAN_CHUNK_BLOCKS) {
-      const to = from + SCAN_CHUNK_BLOCKS - 1n < toBlock ? from + SCAN_CHUNK_BLOCKS - 1n : toBlock;
-      for (const topics of filters) {
-        const logs = await t.rpc('eth_getLogs', [{ fromBlock: hex(from), toBlock: hex(to), topics }]);
-        if (!Array.isArray(logs)) return no('DECLINE_PROOF_RPC_UNAVAILABLE');
-        if (logs.length > 0) return no('DECLINE_PROOF_OWNER_ACTIVITY');
-      }
-    }
-    // Read again at the end: a transaction mined or broadcast while the range was scanned is never missed, and the scanned head is still the chain's.
-    const [after, afterPending, scanned, anchor] = await Promise.all([t.rpc('eth_getTransactionCount', [facts.owner, 'latest']),
-      t.rpc('eth_getTransactionCount', [facts.owner, 'pending']), blockOf(t, hex(toBlock)),
-      facts.fromBlockHash ? blockOf(t, hex(facts.fromBlock)) : null]);
-    if (BigInt(String(after)) !== facts.ownerNonce || BigInt(String(afterPending)) !== facts.ownerNonce) return no('DECLINE_PROOF_OWNER_TRANSACTED');
-    if (scanned.hash !== head.hash || anchor && (anchor.number !== facts.fromBlock || anchor.hash !== facts.fromBlockHash)) return no('DECLINE_PROOF_CHAIN_REORG');
-    return { proven: true, ownerNonce: facts.ownerNonce.toString(), fromBlock: facts.fromBlock.toString(), toBlock: toBlock.toString() };
+    // The pending nonce reflects the primary's own mempool. A fallback's pending nonce
+    // cannot establish absence when that primary is unavailable.
+    return await (t.withReadProvider ? t.withReadProvider(`wallet-decline:${anchored}`, verify, { ...context, primaryOnly: true }) : verify(t.rpc));
   } catch {
     return no('DECLINE_PROOF_RPC_UNAVAILABLE');
   }
+}
+
+async function checkDecline(t: ChainTransport, facts: Exclude<ReturnType<typeof declineProofFacts>, { readonly reason: string }>,
+  anchored: boolean): Promise<DeclineProof> {
+  const [latestNonce, pendingNonce, head] = await Promise.all([t.rpc('eth_getTransactionCount', [facts.owner, 'latest']),
+    t.rpc('eth_getTransactionCount', [facts.owner, 'pending']), blockOf(t, anchored ? 'safe' : 'latest')]);
+  if (BigInt(String(latestNonce)) !== facts.ownerNonce || BigInt(String(pendingNonce)) !== facts.ownerNonce) return no('DECLINE_PROOF_OWNER_TRANSACTED');
+  // The chain's own clock: its head must be past the batch's deadline by the margin, else blocks able to execute it may still come.
+  if (head.timestamp <= facts.deadline + CHAIN_DEADLINE_MARGIN_S) return no('DECLINE_PROOF_NOT_SETTLED');
+  const toBlock = head.number;
+  const first = facts.fromBlockHash ? facts.fromBlock + 1n : facts.fromBlock;
+  if (toBlock < first) return no('DECLINE_PROOF_CHAIN_BEHIND');
+  if (toBlock - facts.fromBlock > MAX_SCAN_BLOCKS) return no('DECLINE_PROOF_RANGE_TOO_WIDE');
+  const owner = topicOf(facts.owner);
+  const filters: readonly (readonly (string | null)[])[] = [
+    [TRANSFER_TOPIC, owner], [APPROVAL_TOPIC, owner], [TRANSFER_TOPIC, null, owner], [erc4337.USER_OPERATION_EVENT_TOPIC, null, owner]];
+  for (let from = first; from <= toBlock; from += SCAN_CHUNK_BLOCKS) {
+    const to = from + SCAN_CHUNK_BLOCKS - 1n < toBlock ? from + SCAN_CHUNK_BLOCKS - 1n : toBlock;
+    for (const topics of filters) {
+      const logs = await t.rpc('eth_getLogs', [{ fromBlock: hex(from), toBlock: hex(to), topics }]);
+      if (!Array.isArray(logs)) return no('DECLINE_PROOF_RPC_UNAVAILABLE');
+      if (logs.length > 0) return no('DECLINE_PROOF_OWNER_ACTIVITY');
+    }
+  }
+  // Read again at the end: a transaction mined or broadcast while the range was scanned is never missed, and the scanned head is still the chain's.
+  const [after, afterPending, scanned, anchor] = await Promise.all([t.rpc('eth_getTransactionCount', [facts.owner, 'latest']),
+    t.rpc('eth_getTransactionCount', [facts.owner, 'pending']), blockOf(t, hex(toBlock)),
+    facts.fromBlockHash ? blockOf(t, hex(facts.fromBlock)) : null]);
+  if (BigInt(String(after)) !== facts.ownerNonce || BigInt(String(afterPending)) !== facts.ownerNonce) return no('DECLINE_PROOF_OWNER_TRANSACTED');
+  if (scanned.hash !== head.hash || anchor && (anchor.number !== facts.fromBlock || anchor.hash !== facts.fromBlockHash)) return no('DECLINE_PROOF_CHAIN_REORG');
+  return { proven: true, ownerNonce: facts.ownerNonce.toString(), fromBlock: facts.fromBlock.toString(), toBlock: toBlock.toString() };
 }

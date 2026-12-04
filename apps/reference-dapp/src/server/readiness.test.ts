@@ -141,4 +141,17 @@ describe('P0 universal execution: readiness says whether each mainnet endpoint o
   it('reports no user-funded endpoint when user-funded execution is off', () => {
     expect(readinessProbes({ FLOFI_USER_FUNDED_RPC_1: 'https://eth.uf.example' }).some(p => p.name.startsWith('user-funded-'))).toBe(false);
   });
+  it('probes User-Funded whole-batch simulation through the same chain-bound alternatives as execution reads', async () => {
+    const env = { FLOFI_USER_FUNDED_EXECUTION: 'enabled', FLOFI_USER_FUNDED_CHAINS: 'eip155:8453',
+      FLOFI_USER_FUNDED_RPC_8453: 'https://base.uf.example', GRYLOO_BASE_FALLBACK_RPC_URLS: 'https://archive.uf.example/KEYFALLBACKSECRET',
+      GRYLOO_RPC_READ_PROFILE: 'dedicated' };
+    const { fetcher, simulated } = endpoints({
+      'base.uf.example': { chainId: '0x2105', simulate: { error: { code: -32601, message: 'method not found' } } },
+      'archive.uf.example': { chainId: '0x2105', simulate: { result: [{ calls: [{ status: '0x1' }] }] } },
+    });
+    const report = await readiness({ env, networks: true, fetcher });
+    expect(report.networks?.['user-funded-base']).toMatchObject({ status: 'REACHABLE', simulateV1: 'SUPPORTED' });
+    expect(simulated).toEqual(['base.uf.example', 'archive.uf.example']);
+    expect(JSON.stringify(report)).not.toContain('KEYFALLBACKSECRET');
+  });
 });

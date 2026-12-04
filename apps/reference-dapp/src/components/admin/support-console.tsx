@@ -34,6 +34,12 @@ const MESSAGES: Record<string, string> = {
   SUPPORT_RUN_NOT_FOUND: 'This execution no longer exists.',
   SUPPORT_NOTE_INVALID: 'Notes are plain text, 3–500 characters, without angle brackets or personal identifiers (wallets, e-mails, phone or document numbers).',
   SUPPORT_NOTE_RATE_LIMITED: 'Too many notes in the last 10 minutes. Try again later.',
+  SUPPORT_RESOLUTION_RATIONALE_REQUIRED: 'Enter a rationale in plain text, 3–500 characters, without personal identifiers.',
+  SUPPORT_RESOLUTION_STALE: 'The incident or its evidence changed. Refresh and review it again.',
+  SUPPORT_RESOLUTION_TRANSITION_INVALID: 'That decision does not apply to the current incident lifecycle. Refresh to see the latest decision.',
+  SUPPORT_RESOLUTION_OBSERVATION_ACTIVE: 'Wait for the queued or running observation to finish before closing.',
+  SUPPORT_RESOLUTION_INVESTIGATION_INCOMPLETE: 'The current investigation has insufficient evidence for administrative closure.',
+  SUPPORT_RESOLUTION_UNAVAILABLE: 'The administrative resolution store is unavailable. Check the incident again before retrying.',
   ADMIN_ROLE_INSUFFICIENT: 'Your role is read-only.', ADMIN_CSRF_INVALID: 'Your session token is stale. Reload the page.',
   ADMIN_SESSION_REQUIRED: 'Your admin session ended. Sign in again.',
 };
@@ -169,6 +175,38 @@ export function NoteForm({ csrf, incidentId, canWrite }: { csrf: string; inciden
       <textarea id="support-note-text" maxLength={500} value={text} onChange={event => setText(event.target.value)}/></label>
     <div className="admin-actions"><button className="admin-button" type="submit" disabled={busy || text.trim().length < 3}>{busy ? 'Saving…' : 'Add note'}</button></div>
     <div role="status" aria-live="polite">{status ? <p className="admin-alert" data-tone={status.ok ? 'ok' : 'bad'}>{status.text}</p> : null}</div>
+  </form>;
+}
+
+export function IncidentResolutionForm({ csrf, runId, expectedEventId, reviewToken, reopening }: {
+  csrf: string; runId: string; expectedEventId: string | null; reviewToken: string | null; reopening: boolean;
+}) {
+  const router = useRouter();
+  const [rationale, setRationale] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
+  const label = reopening ? 'Reopen incident' : 'Close administratively';
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const answer = await adminPost('/admin/api/support', {
+      action: reopening ? 'incident-reopen' : 'incident-close', runId, expectedEventId, reviewToken, rationale,
+    }, csrf);
+    if (!answer.ok) {
+      setError(message(answer.code));
+      setBusy(false);
+      return;
+    }
+    router.refresh();
+  }
+  return <form className="admin-form" aria-label={label} onSubmit={submit}>
+    <label className="admin-field" htmlFor="support-resolution-rationale">
+      {reopening ? 'Describe the material new evidence' : 'Document the evidence and rationale for closure'}
+      <textarea id="support-resolution-rationale" required minLength={3} maxLength={500}
+        value={rationale} disabled={busy} onChange={event => setRationale(event.target.value)}/>
+    </label>
+    <div className="admin-actions"><button className="admin-button" type="submit" disabled={busy || rationale.trim().length < 3}>{busy ? 'Recording…' : label}</button></div>
+    {error ? <p className="admin-alert" data-tone="bad" role="alert">{error}</p> : null}
   </form>;
 }
 

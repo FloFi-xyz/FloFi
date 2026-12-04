@@ -197,11 +197,11 @@ describe('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 owner user operation (ERC-4337 v0.7
 async function lostOperation(runId: string) {
   const owner = await evmWallet(), address = owner.address.toLowerCase(), receipts = new Map<string, unknown>(), sent: erc4337.PackedUserOperation[] = [];
   const state: { sequence: bigint | Error; head: bigint; logs: { blockNumber: bigint; log: Record<string, unknown> }[]; getLogs: Error | null; refusal: string | null;
-    nonceReads: number; ranges: [bigint, bigint][]; onSend: (() => void) | null; known: boolean } = { sequence: 0n, head: 1_000_000n, logs: [], getLogs: null, refusal: null,
-    nonceReads: 0, ranges: [], onSend: null, known: false };
+    nonceReads: number; ranges: [bigint, bigint][]; onSend: (() => void) | null; known: boolean; archiveReceiptOnly: boolean } = {
+    sequence: 0n, head: 1_000_000n, logs: [], getLogs: null, refusal: null, nonceReads: 0, ranges: [], onSend: null, known: false, archiveReceiptOnly: false };
   const plain = chain(address, 10n ** 18n, receipts);
   let key = 0n;
-  const transport: ChainTransport = { chain: BASE, provenance: 'MOCKED', rpc: async (method, params) => {
+  const transport: ChainTransport = { chain: BASE, provenance: 'MOCKED', rpc: async (method, params, context) => {
     const call = params[0] as { to?: string; data?: string; address?: string; topics?: string[]; fromBlock?: string; toBlock?: string };
     if (method === 'eth_call' && call.to === erc4337.ENTRY_POINT_V0_7 && key !== 0n) {
       state.nonceReads++;
@@ -217,6 +217,7 @@ async function lostOperation(runId: string) {
       state.ranges.push([from, to]);
       return state.logs.filter(l => l.blockNumber >= from && l.blockNumber <= to).map(l => l.log);
     }
+    if (method === 'eth_getTransactionReceipt' && state.archiveReceiptOnly && !context?.historicalTransaction) return null;
     return plain.rpc(method, params);
   } };
   const lostBundler: BundlerClient = { chainId: 8453, verify: async () => undefined,
@@ -262,6 +263,7 @@ describe('P1 review fix: a user operation the bundler forgot is decided by the c
     const o = await lostOperation('wfr_' + 'l'.repeat(26));
     // Mined 5,000 blocks ago and forgotten; the owner then spent the ETH, so a resend would be refused AA21 (the red-team case).
     const txHash = o.mine(o.state.head - 5_000n);
+    o.state.archiveReceiptOnly = true;
     o.state.refusal = 'AA21 didn\'t pay prefund';
     const r = await o.reconcile();
     expect(r).toMatchObject({ status: 'RECONCILED', transactions: [txHash], gasPaid: { payer: o.address, amount: '4242', unit: 'wei', source: 'USER_OPERATION_EVENT' },

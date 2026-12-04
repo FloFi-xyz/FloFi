@@ -95,6 +95,8 @@ export async function workflowRunHarness(db: Database, options: {
   readonly userFundedChains?: readonly string[];
   /** P0 workflow execution: another MOCKED chain double for a user-funded chain (e.g. Arbitrum One with an Aave market), instead of the harness's. */
   readonly userFundedRpc?: (chain: string) => ((method: string, params: readonly unknown[]) => Promise<unknown>) | null;
+  /** A full read transport when the fixture needs to exercise provider-scoped observations. */
+  readonly userFundedTransport?: UserFundedDeps['evm'];
   /** P0 hotfix (E1): batchable bridge routes (`source>destination`) quoted by MOCKED Across doubles (default: none, every bridge is an owner step). */
   readonly across?: { readonly routes: readonly string[]; readonly route: AcrossRoutes };
   /** ADR-0010: a MOCKED bundler per chain (the Circle double's) and Circle's deps (default: no bundler, no Circle). */
@@ -124,7 +126,13 @@ export async function workflowRunHarness(db: Database, options: {
     solanaNonceAccounts: false, ...options.across ? { bridgeRoutes: options.across.routes } : {}, ...options.circle ? { tokenGasChains: options.circle.chains } : {} } : undefined;
   const userFunded: UserFundedDeps | null = ufChains ? { chains: ufChains, now: d.now, bundler: options.bundler ?? (() => null), solana: options.solana ?? null, jupiter: null,
     ...options.kora ? { kora: options.kora } : {}, ...options.across ? { across: options.across.route } : {}, ...options.circle ? { circle: options.circle } : {},
-    evm: chain => { const rpc = ufChains.includes(chain) ? options.userFundedRpc?.(chain) ?? d.rpc(chain) : null; return rpc ? guarded(chain, 'read', 'MOCKED', rpc) : null; } } : null;
+    evm: chain => {
+      if (!ufChains.includes(chain)) return null;
+      const transport = options.userFundedTransport?.(chain);
+      if (transport) return { ...transport, provenance: 'MOCKED' };
+      const rpc = options.userFundedRpc?.(chain) ?? d.rpc(chain);
+      return rpc ? guarded(chain, 'read', 'MOCKED', rpc) : null;
+    } } : null;
   const runs: WorkflowRunSurface = { store, runtime: flows.runtime, delegation: d.store, now: d.now, log, policyFor: () => policy, delegationFacts: facts,
     ...userFundedFacts ? { userFundedFacts } : {}, userFunded,
     grantsOf: owner => d.store.grants(owner as Owner), newId: typedId,

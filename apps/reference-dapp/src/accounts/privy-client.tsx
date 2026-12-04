@@ -27,10 +27,11 @@ import { signerPolicy } from './signer-pages';
 import { PRIVY_WALLET_LIST } from './privy-hosts';
 import { usePathname } from 'next/navigation';
 import { createLoginChannel, FloFiAccountsContext as AccountsContext, FloFiPrivyContext as Context, privyCanSign, privyErrorCode, privyExportErrorCode, Registrar, useFloFiPrivy, type FloFiPrivy,
-  type PrivyEmbedded, type PrivyLinkResult, type PrivyLoginEvent, type PrivyReview } from './privy-context';
+  type PrivyEmbedded, type PrivyExternalWallet, type PrivyLinkResult, type PrivyLoginEvent, type PrivyReview } from './privy-context';
 export { currentFloFiPrivy, FloFiPrivyContext, privyErrorCode, useAccountsOffered, useFloFiPrivy, type FloFiPrivy, type PrivyEmbedded, type PrivyEvmTransaction,
   type PrivyLoginEvent, type PrivyReview } from './privy-context';
-import type { WalletEcosystem } from '../wallet/wallet-registry';
+import { safeWalletIcon, safeWalletName, type WalletEcosystem } from '../wallet/wallet-registry';
+import { rememberPrivySolanaWallet } from '../wallet/wallet-hint';
 
 /** The four mainnets FloFi signs on (privy-client.test.ts checks them against the action registry). Base is the default. */
 export const PRIVY_EVM_CHAINS = Object.freeze([
@@ -146,8 +147,14 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
   const logins = useRef(createLoginChannel()), errorListeners = useRef(new Set<(code: string) => void>());
   const emit = useCallback((event: PrivyLoginEvent) => logins.current.emit(event), []);
   const emitError = useCallback((cause: unknown) => { const code = privyErrorCode(cause, 'PRIVY_SIGN_IN_FAILED'); for (const listener of [...errorListeners.current]) listener(code); }, []);
-  const callbacks = useMemo(() => ({ onComplete: (params: { wasAlreadyAuthenticated: boolean }) => emit({ wasAlreadyAuthenticated: params.wasAlreadyAuthenticated }),
-    onError: (cause: unknown) => emitError(cause) }), [emit, emitError]);
+  type LoginCompleted = Parameters<NonNullable<NonNullable<Parameters<typeof useLogin>[0]>['onComplete']>>[0];
+  const callbacks = useMemo(() => ({ onComplete: ({ wasAlreadyAuthenticated, loginAccount }: Pick<LoginCompleted, 'wasAlreadyAuthenticated' | 'loginAccount'>) => {
+    if (page === '/login' && !wasAlreadyAuthenticated && loginAccount?.type === 'wallet' && loginAccount.chainType === 'solana' &&
+        loginAccount.walletClientType && loginAccount.walletClientType !== 'privy' && loginAccount.connectorType !== 'embedded')
+      rememberPrivySolanaWallet(loginAccount.address, loginAccount.walletClientType);
+    emit({ wasAlreadyAuthenticated });
+  },
+    onError: (cause: unknown) => emitError(cause) }), [emit, emitError, page]);
   const { login } = useLogin(callbacks);
   const loginStart = useRef<OAuthStart | null>(null), linkStart = useRef<OAuthStart | null>(null), linkEmail = useRef<EmailLink | null>(null);
   const links = useRef(createLinkChannel());
@@ -179,8 +186,43 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
   const { signTransaction: signSolana } = useSignSolanaTransaction();
   const { signMessage: signSolanaText } = useSignSolanaMessage();
   // Privy's own wallet readiness (issue #149): the EVM embedded wallet's frame and the Solana wallet objects load after `usePrivy().ready`.
-  const { ready: evmWalletsReady } = useEvmWallets();
+  const { wallets: connectedEvm, ready: evmWalletsReady } = useEvmWallets();
   const { wallets: connectedSolana, ready: solanaReady } = useSolanaWallets();
+  const [evmDisplay, setEvmDisplay] = useState<ReadonlyMap<object, Pick<PrivyExternalWallet, 'chainId' | 'connectionRef'>>>(new Map());
+  useEffect(() => {
+    if (!evmWalletsReady || !privy.authenticated || !/^\/app(?:\/|$)/.test(page)) return;
+    let active = true;
+    const subscriptions: Array<() => void> = [];
+    for (const wallet of connectedEvm) {
+      if (wallet.connectorType === 'embedded') continue;
+      void wallet.getEthereumProvider().then(async provider => {
+        if (!active) return;
+        const publish = (id: unknown) => {
+          if (!active) return;
+          const chainId = typeof id === 'string' && /^0x[0-9a-f]{1,16}$/i.test(id) ? `0x${BigInt(id).toString(16)}` : null;
+          setEvmDisplay(current => new Map(connectedEvm.flatMap(candidate => {
+            const info = candidate === wallet ? { chainId, connectionRef: provider } : current.get(candidate);
+            return info ? [[candidate, info] as const] : [];
+          })));
+        };
+        let changed = false;
+        const chainChanged = (chain: unknown) => { changed = true; publish(chain); };
+        const connected = (info: { chainId?: unknown } | undefined) => chainChanged(info?.chainId);
+        const disconnected = () => { changed = true; publish(null); };
+        provider.on('connect', connected);
+        provider.on('chainChanged', chainChanged);
+        provider.on('disconnect', disconnected);
+        subscriptions.push(() => {
+          provider.removeListener('connect', connected);
+          provider.removeListener('chainChanged', chainChanged);
+          provider.removeListener('disconnect', disconnected);
+        });
+        const id: unknown = await provider.request({ method: 'eth_chainId' }).catch(() => null);
+        if (!changed) publish(id);
+      }).catch(() => undefined);
+    }
+    return () => { active = false; subscriptions.forEach(stop => stop()); };
+  }, [connectedEvm, evmWalletsReady, privy.authenticated, page]);
   // Only Privy's own embedded Solana wallet (its standard wallet carries `isPrivyWallet`, as Privy's SDK checks): never an external wallet
   // (Phantom, …) connected through Privy, even one holding the same imported key.
   const solanaWallets = useMemo(() => privyOwnSolanaWallets(connectedSolana), [connectedSolana]);
@@ -189,6 +231,14 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
 
   const value = useMemo<FloFiPrivy>(() => {
     const embedded = embeddedWallets(privy.user);
+    const externalEvm: PrivyExternalWallet[] = evmWalletsReady ? connectedEvm.filter(wallet => wallet.connectorType !== 'embedded').map(wallet => ({
+      ecosystem: 'evm', address: wallet.address.toLowerCase(), name: safeWalletName(wallet.meta.name, 'EVM wallet'),
+      icon: safeWalletIcon(wallet.meta.icon), chainId: null, ...evmDisplay.get(wallet),
+    })) : [];
+    const externalSolana: PrivyExternalWallet[] = solanaReady ? connectedSolana.filter(wallet => !solanaWallets.includes(wallet)).map(wallet => ({
+      ecosystem: 'solana', address: wallet.address, name: safeWalletName(wallet.standardWallet.name, 'Solana wallet'),
+      icon: safeWalletIcon(wallet.standardWallet.icon), chainId: null, connectionRef: wallet.standardWallet,
+    })) : [];
     const listed = (ecosystem: WalletEcosystem, address: string) => embedded.some(wallet => wallet.ecosystem === ecosystem
       && wallet.address === (ecosystem === 'evm' ? address.toLowerCase() : address));
     const own = (ecosystem: WalletEcosystem, address: string) => listed(ecosystem, address) || fail('FLOFI_WALLET_ACCOUNT_MISMATCH');
@@ -199,6 +249,7 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
     const wrap = async <T,>(run: () => Promise<T>, fallback: string): Promise<T> => { try { return await run(); } catch (cause) { throw new Error(privyErrorCode(cause, fallback), { cause }); } };
     return {
       ready: privy.ready, authenticated: privy.ready && privy.authenticated, userId: privy.user?.id ?? null, embedded, canSign,
+      externalWallets: { ready: { evm: evmWalletsReady, solana: solanaReady }, connected: [...externalEvm, ...externalSolana] },
       getAccessToken: () => privy.getAccessToken().catch(() => null),
       onLogin: listener => logins.current.subscribe(listener),
       onLoginError: listener => { errorListeners.current.add(listener); return () => { errorListeners.current.delete(listener); }; },
@@ -263,7 +314,7 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
       logout: () => logout().catch(() => undefined),
     };
   }, [privy, email, login, logout, createEvm, createExtended, exportExtended, createSolana, importEvm, importSolana, exportEvm, exportSolana, signEvm, signEvmText, signEvmTyped, signEvm7702, signSolana,
-    signSolanaText, solanaWallet, solanaWallets, solanaReady, evmWalletsReady]);
+    signSolanaText, connectedEvm, connectedSolana, solanaWallet, solanaWallets, solanaReady, evmWalletsReady, evmDisplay]);
   return <Context.Provider value={value}><Registrar/>
     {/* Privy's login completer can link an OAuth return to the active user. Wait for the session check before mounting it. */}
     {page === '/login' && privy.ready && (!returning || !privy.authenticated) && <LoginOAuthCompleter callbacks={callbacks} start={loginStart}/>}
@@ -276,12 +327,12 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
  * only when the server itself runs in MOCKED loopback mode (`FLOFI_PRIVY_E2E`, refused on every hosted deployment) and the page is served
  * from a loopback host; otherwise there is no Privy at all (fail closed). The implementation lives in the test harness, not in FloFi.
  */
-export type PrivyDriver = Omit<FloFiPrivy, 'ready' | 'authenticated' | 'userId' | 'embedded' | 'canSign' | 'signEvmTypedData' | 'signEvmAuthorization'> & {
+export type PrivyDriver = Omit<FloFiPrivy, 'ready' | 'authenticated' | 'userId' | 'embedded' | 'externalWallets' | 'canSign' | 'signEvmTypedData' | 'signEvmAuthorization'> & {
   /** BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: optional in the stand-in; without it typed data is refused (nothing is signed). */
   readonly signEvmTypedData?: FloFiPrivy['signEvmTypedData'];
   /** Owner requirement (FloFi Wallet + Circle): optional in the stand-in; without it an authorization is refused (nothing is signed). */
   readonly signEvmAuthorization?: FloFiPrivy['signEvmAuthorization'];
-  readonly snapshot: () => { readonly ready: boolean; readonly authenticated: boolean; readonly userId: string | null; readonly embedded: readonly PrivyEmbedded[] };
+  readonly snapshot: () => Pick<FloFiPrivy, 'ready' | 'authenticated' | 'userId' | 'embedded' | 'externalWallets'>;
   readonly subscribe: (listener: () => void) => () => void;
   /** Test only: receives FloFi's own signing request function (src/wallet/flofi-privy-signer.ts). */
   readonly attachFloFi?: (flofi: { readonly request: (request: never) => Promise<unknown> }) => void;

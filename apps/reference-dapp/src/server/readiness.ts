@@ -23,6 +23,8 @@ import { copilotConfiguredMode } from './copilot-providers.ts';
 import { deploymentEnvironment, isHostedDeployment, type DeploymentEnvironment } from './deployment.ts';
 import { cloudFlowMode, embeddedRuntime, flowRuntimeKind, type FlowRuntimeKind } from './flow-runtime.ts';
 import { baseSepoliaRpcUrl } from './public-testnet-rpc.ts';
+import { configuredEvmReadRpc } from './bridge-read-rpc.ts';
+import type { Rpc } from './public-testnet-service.ts';
 import { routerRpcUrl } from './router-runtime.ts';
 import { solanaRpcOverride } from './solana-rpc.ts';
 import { supplyRpcUrl } from './supply-rpc.ts';
@@ -73,7 +75,7 @@ export type Readiness = {
 
 type Probe = { readonly name: string; readonly chain: string; readonly kind: 'evm'; readonly chainId: number; readonly url: () => string; readonly override: string | undefined;
     /** Also ask whether the endpoint offers `eth_simulateV1` (mainnet endpoints whose flows or user-funded batches simulate with it). */
-    readonly simulate?: boolean }
+    readonly simulate?: boolean; readonly read?: (fetcher: typeof fetch) => Rpc }
   | { readonly name: string; readonly chain: string; readonly kind: 'solana'; readonly genesisHash: string; readonly url: () => string; readonly override: string | undefined };
 /** The endpoints the flows themselves would call, resolved by the flows' own configuration functions. */
 export function readinessProbes(env: Env): readonly Probe[] {
@@ -104,20 +106,30 @@ export function readinessProbes(env: Env): readonly Probe[] {
 const USER_FUNDED_NAMES: Readonly<Record<string, string>> = Object.freeze({ 'eip155:1': 'ethereum', 'eip155:8453': 'base', 'eip155:42161': 'arbitrum', 'eip155:4663': 'robinhood' });
 /**
  * P0 universal execution: the read endpoints user-funded groups simulate their wallet batches on (`FLOFI_USER_FUNDED_RPC_<id>`, else
- * `FLOFI_DELEGATION_RPC_<id>`), for every opted-in EVM chain. A chain whose endpoint is missing is reported CONFIGURATION_INVALID.
+ * `FLOFI_DELEGATION_RPC_<id>` and the bridge's configured fallbacks), for every opted-in EVM chain. A chain whose primary endpoint is
+ * missing is reported CONFIGURATION_INVALID.
  */
 function userFundedProbes(env: Env): readonly Probe[] {
   const config = readUserFundedConfig(env);
   if (!config.enabled) return [];
   return config.chains.filter(chain => chain.startsWith('eip155:')).map(chain => {
-    const chainId = Number(chain.slice('eip155:'.length)), override = config.rpc[chain];
+    const chainId = Number(chain.slice('eip155:'.length)), urls = config.rpc[chain], override = urls?.[0];
     return { name: `user-funded-${USER_FUNDED_NAMES[chain] ?? chainId}`, chain, kind: 'evm' as const, chainId, override, simulate: true,
-      url: () => { if (!override) throw new Error('CONFIGURATION_INVALID'); return override; } };
+      url: () => { if (!override) throw new Error('CONFIGURATION_INVALID'); return override; },
+      ...urls ? { read: (fetcher: typeof fetch) => configuredEvmReadRpc(chainId, urls, ['eth_chainId', 'eth_blockNumber', 'eth_simulateV1'], env, fetcher).read } : {} };
   });
 }
 /** One read-only `eth_simulateV1` of an empty call from and to a precompile-free placeholder address, at the latest block. */
 const SIMULATE_PROBE = [{ blockStateCalls: [{ calls: [{ from: '0x' + '0'.repeat(39) + '1', to: '0x' + '0'.repeat(39) + '1', data: '0x', value: '0x0' }] }],
   validation: false, traceTransfers: false, returnFullTransactions: false }, 'latest'] as const;
+async function configuredSimulationSupport(rpc: Rpc): Promise<SimulationSupport> {
+  try {
+    const result = await rpc('eth_simulateV1', SIMULATE_PROBE);
+    return Array.isArray(result) && result.length === 1 ? 'SUPPORTED' : 'UNKNOWN';
+  } catch (error) {
+    return error instanceof Error && simulationFailureKind(error.message) === 'UNSUPPORTED' ? 'UNSUPPORTED' : 'UNKNOWN';
+  }
+}
 async function simulationSupport(url: string, fetcher: typeof fetch): Promise<SimulationSupport> {
   try {
     const response = await fetcher(url, { method: 'POST', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5_000),
@@ -146,20 +158,25 @@ async function probe(target: Probe, fetcher: typeof fetch, now: () => number): P
     if (!value || typeof value !== 'object' || !('result' in value)) throw new Error('UNREACHABLE');
     return value.result;
   };
-  const started = now();
+  const started = now(), configured = target.kind === 'evm' ? target.read?.(fetcher) : undefined;
   try {
     if (target.kind === 'evm') {
-      const id = await rpc('eth_chainId');
+      const read = configured ?? rpc;
+      const id = await read('eth_chainId', []);
       if (typeof id !== 'string' || !/^0x[0-9a-fA-F]{1,16}$/.test(id) || BigInt(id) !== BigInt(target.chainId)) return { ...base, status: 'WRONG_CHAIN' };
-      const block = await rpc('eth_blockNumber');
+      const block = await read('eth_blockNumber', []);
       const latencyMs = now() - started;
       return { ...base, status: 'REACHABLE', ...typeof block === 'string' && /^0x[0-9a-fA-F]{1,16}$/.test(block) ? { block: Number(BigInt(block)) } : {}, latencyMs,
-        ...target.simulate ? { simulateV1: await simulationSupport(url, fetcher) } : {} };
+        ...target.simulate ? { simulateV1: await (configured ? configuredSimulationSupport(configured) : simulationSupport(url, fetcher)) } : {} };
     }
     if (await rpc('getGenesisHash') !== target.genesisHash) return { ...base, status: 'WRONG_CHAIN' };
     const height = await rpc('getBlockHeight');
     return { ...base, status: 'REACHABLE', ...Number.isSafeInteger(height) ? { block: height as number } : {}, latencyMs: now() - started };
-  } catch (error) { return { ...base, status: error instanceof Error && error.message === 'RATE_LIMITED' ? 'RATE_LIMITED' : 'UNREACHABLE' }; }
+  } catch (error) {
+    return { ...base, status: error instanceof Error && error.message === 'WRONG_PROVIDER_CHAIN' ? 'WRONG_CHAIN'
+      : error instanceof Error && (error.message === 'RATE_LIMITED' || 'rpcErrorCode' in error && [429, -32005, -32007, -32011, -32016].includes(Number(error.rpcErrorCode)))
+        ? 'RATE_LIMITED' : 'UNREACHABLE' };
+  }
 }
 
 /** Capabilities that are user-facing locally but deliberately never run on a hosted deployment (see the cloud parity matrix). */

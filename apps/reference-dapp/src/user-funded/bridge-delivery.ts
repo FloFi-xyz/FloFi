@@ -37,6 +37,8 @@ export type BridgeProgress = {
   readonly originChainId: number; readonly depositId: string; readonly fillDeadline: number;
   /** Next destination block to scan (durable cursor; a rescan of logs is idempotent). */
   readonly scanFrom: string;
+  /** Canonical hash at scanFrom - 1, binding any accumulated absence of fill logs. */
+  readonly scanCheckpoint?: string | null;
   readonly fill: { readonly transactionHash: string; readonly blockNumber: string; readonly blockHash: string; readonly outputAmount: string; readonly relayer: string } | null;
   readonly refund: { readonly transactionHash: string; readonly amount: string } | null;
 };
@@ -68,16 +70,58 @@ function profileOf(call: AcrossDepositUserCall, sourceChain: string): RouterProf
   return p && batchBridgeProfile(sourceChain, call.destinationChain) === p && p.source.spokePool === call.spokePool && p.source.token === call.inputToken
     && p.destination.spokePool === call.destinationSpokePool && p.destination.token === call.outputToken && p.destination.chainId === call.destinationChainId ? p : null;
 }
-async function safeHead(t: ChainTransport, finality: RouterProfile['finality']): Promise<bigint> {
-  return quantity(record(await t.rpc('eth_getBlockByNumber', [finality, false])).number);
+async function withProvider<T>(t: ChainTransport, key: string, observe: (rpc: ChainTransport['rpc'], observedSafe?: bigint) => Promise<T>, minimumSafe?: {
+  readonly block: bigint; readonly finality: RouterProfile['finality']; readonly pending: T;
+}): Promise<T> {
+  let validButBehind = false;
+  const attempt = async (rpc: ChainTransport['rpc']) => {
+    try {
+      const head = minimumSafe ? await safeBlock(rpc, minimumSafe.finality) : undefined;
+      const observedSafe = head?.number;
+      if (minimumSafe && head && head.number < minimumSafe.block) {
+        // A safe head below the recorded block is normally an ordinary wait for finality: pending, and no other endpoint is asked (quota).
+        // Only a provider whose own safe head stopped advancing (its timestamp far behind the clock) is a reason to ask the next endpoint.
+        if (head.timestamp === null || Date.now() - Number(head.timestamp) * 1000 <= SAFE_HEAD_STALE_MS) return minimumSafe.pending;
+        validButBehind = true;
+        if (t.withReadProvider) throw new Error('PUBLIC_RPC_HISTORY_UNAVAILABLE');
+        return minimumSafe.pending;
+      }
+      return await observe(rpc, observedSafe);
+    }
+    catch (cause) {
+      if (cause instanceof Error && cause.message === 'BRIDGE_RPC_INVALID')
+        throw new Error('PUBLIC_RPC_UNAVAILABLE', { cause });
+      throw cause;
+    }
+  };
+  try { return await (t.withReadProvider ? t.withReadProvider(key, attempt) : attempt(t.rpc)); }
+  catch (cause) {
+    if (validButBehind && minimumSafe) return minimumSafe.pending;
+    throw cause;
+  }
+}
+async function safeHead(rpc: ChainTransport['rpc'], finality: RouterProfile['finality']): Promise<bigint> {
+  return (await safeBlock(rpc, finality)).number;
+}
+/** A safe head whose block is older than this has stopped advancing on that provider (normal finality lags minutes, never an hour). */
+const SAFE_HEAD_STALE_MS = 60 * 60_000;
+async function safeBlock(rpc: ChainTransport['rpc'], finality: RouterProfile['finality']): Promise<{ readonly number: bigint; readonly timestamp: bigint | null }> {
+  const block = record(await rpc('eth_getBlockByNumber', [finality, false]));
+  const timestamp = typeof block.timestamp === 'string' && /^0x[0-9a-fA-F]{1,16}$/.test(block.timestamp) ? BigInt(block.timestamp) : null;
+  return { number: quantity(block.number), timestamp };
+}
+async function canonicalBlock(rpc: ChainTransport['rpc'], at: bigint): Promise<Record<string, unknown>> {
+  const block = record(await rpc('eth_getBlockByNumber', [tag(at), false]));
+  if (quantity(block.number) !== at || !HASH.test(String(block.hash).toLowerCase())) throw new Error('BRIDGE_RPC_INVALID');
+  return block;
 }
 /** Canonical inclusion: a successful receipt whose block is the canonical block at its height and lists the transaction (else null). */
-async function canonicalReceipt(t: ChainTransport, hash: string): Promise<{ readonly blockNumber: bigint; readonly blockHash: string; readonly logs: RouterLog[] } | null> {
-  const raw = await t.rpc('eth_getTransactionReceipt', [hash]);
+async function canonicalReceipt(rpc: ChainTransport['rpc'], hash: string): Promise<{ readonly blockNumber: bigint; readonly blockHash: string; readonly logs: RouterLog[] } | null> {
+  const raw = await rpc('eth_getTransactionReceipt', [hash], { historicalTransaction: true });
   if (raw === null) return null;
   const r = record(raw), blockHash = String(r.blockHash ?? '').toLowerCase();
-  if (!HASH.test(blockHash) || /^0x0{64}$/.test(blockHash) || quantity(r.status) !== 1n) return null;
-  const blockNumber = quantity(r.blockNumber), block = record(await t.rpc('eth_getBlockByNumber', [tag(blockNumber), false]));
+  if (String(r.transactionHash).toLowerCase() !== hash || !HASH.test(blockHash) || /^0x0{64}$/.test(blockHash) || quantity(r.status) !== 1n) return null;
+  const blockNumber = quantity(r.blockNumber), block = await canonicalBlock(rpc, blockNumber);
   const listed = Array.isArray(block.transactions) && block.transactions.some(e => (e && typeof e === 'object' ? String((e as { hash?: unknown }).hash) : String(e)).toLowerCase() === hash);
   return String(block.hash).toLowerCase() === blockHash && listed ? { blockNumber, blockHash, logs: logsOf(r.logs) } : null;
 }
@@ -119,73 +163,104 @@ export async function observeBridgeDelivery(deps: { readonly evm: (chain: string
     changed = true;
   }
   try {
-    // 1. Source finality: the deposit's block at or below the source `safe` head, and still the canonical block there.
     if (!progress.sourceSafe) {
-      const safe = await safeHead(t, profile.finality), at = BigInt(progress.sourceBlock);
-      if (at <= safe) {
-        const block = record(await t.rpc('eth_getBlockByNumber', [tag(at), false]));
-        if (String(block.hash).toLowerCase() !== progress.sourceBlockHash) return { status: 'DIVERGENT', code: 'ROUTER_SOURCE_REORGANIZED', progress };
-        progress = { ...progress, sourceSafe: true }; changed = true;
-      }
+      const current = progress;
+      const at = BigInt(current.sourceBlock);
+      // On the first observation a newly mined deposit normally waits for safe finality. Once persisted, a provider whose safe head
+      // is still behind the known deposit is a reason to check another endpoint. A low head alone decides nothing.
+      const source = await withProvider(t, 'bridge:source-finality', async (rpc, observedSafe) => {
+        if (at > (observedSafe ?? await safeHead(rpc, profile.finality))) return 'PENDING';
+        const block = await canonicalBlock(rpc, at);
+        return String(block.hash).toLowerCase() === current.sourceBlockHash ? 'SAFE' : 'REORGANIZED';
+      }, prior === current ? { block: at, finality: profile.finality, pending: 'PENDING' } : undefined);
+      if (source === 'REORGANIZED') return { status: 'DIVERGENT', code: 'ROUTER_SOURCE_REORGANIZED', progress };
+      if (source === 'SAFE') { progress = { ...progress, sourceSafe: true }; changed = true; }
     }
-    // 2. The destination fill of THIS deposit: logs of the pinned SpokePool for (origin chain, deposit id), up to the destination `safe` head.
-    if (!progress.fill) {
-      const latest = await safeHead(dt, profile.finality), source = { depositId: progress.depositId, inputAmount: call.inputAmount, outputAmount: call.outputAmount,
-        depositor: owner, fillDeadline: call.fillDeadline }, route = { recipient: owner, minimumOutput: call.outputAmount, expectedOutput: call.outputAmount };
-      let scanFrom = BigInt(progress.scanFrom), fill: BridgeProgress['fill'] = null, revisit: bigint | null = null;
-      for (let window = 0; !fill && revisit === null && window < SCAN_WINDOWS_PER_OBSERVATION && scanFrom <= latest; window++) {
-        const to = scanFrom + BigInt(profile.destinationScanBlocks) - 1n < latest ? scanFrom + BigInt(profile.destinationScanBlocks) - 1n : latest;
-        const logs = await dt.rpc('eth_getLogs', [{ address: pair.destination.spokePool, fromBlock: tag(scanFrom), toBlock: tag(to),
-          topics: [TOPIC.filledRelay, word(BigInt(pair.source.chainId)), word(BigInt(progress.depositId))] }]);
-        if (!Array.isArray(logs)) throw new Error('BRIDGE_RPC_INVALID');
-        for (const entry of logs) {
-          const hash = String(record(entry).transactionHash ?? '').toLowerCase();
-          if (!HASH.test(hash)) throw new Error('BRIDGE_RPC_INVALID');
-          const receipt = await canonicalReceipt(dt, hash);
-          // A matching log whose receipt is not canonical (or not successful) yet is looked at again next time, from its block.
-          if (!receipt) { const at = quantity(record(entry).blockNumber); revisit = revisit === null || at < revisit ? at : revisit; continue; }
-          const check = fillMatches(pair, source, route, receipt.logs);
-          if (!check.ok) {
-            if (check.divergent) return { status: 'DIVERGENT', code: check.divergent, progress };
-            continue;
-          }
-          fill = { transactionHash: hash, blockNumber: receipt.blockNumber.toString(), blockHash: receipt.blockHash, outputAmount: check.fill.updatedOutputAmount.toString(),
-            relayer: check.fill.relayer };
-          break;
-        }
-        if (fill) break;
-        if (revisit !== null) { scanFrom = revisit > scanFrom ? revisit : scanFrom; break; }
-        scanFrom = to + 1n;
-      }
-      if (fill) { progress = { ...progress, fill, scanFrom: BigInt(fill.blockNumber).toString() }; changed = true; }
-      else {
-        // The cursor only saves rescanning (logs are idempotent to re-read): it is persisted in large steps.
-        if (scanFrom - BigInt(progress.scanFrom) >= SCAN_PERSIST_BLOCKS) { progress = { ...progress, scanFrom: scanFrom.toString() }; changed = true; }
-        // No fill can land after the fill deadline: once the scan covered a destination block past it (plus the margin), the delivery is not observed.
-        const scannedTo = scanFrom - 1n;
-        const covered = scannedTo >= 0n ? record(await dt.rpc('eth_getBlockByNumber', [tag(scannedTo < latest ? scannedTo : latest), false])) : null;
-        const past = covered !== null && quantity(covered.timestamp) > BigInt(call.fillDeadline + BRIDGE_DELIVERY_MARGIN_SECONDS);
-        if (past) {
-          const refunded = await refund(deps, group, call, profile, pair, progress, t);
-          if (refunded) return refunded;
-          if (progress.state !== 'NOT_OBSERVED') { progress = { ...progress, state: 'NOT_OBSERVED' }; changed = true; }
-          return { status: 'NOT_OBSERVED', progress, changed, code: 'BRIDGE_DELIVERY_NOT_OBSERVED' };
-        }
-        return { status: 'PENDING', progress, changed };
-      }
-    }
-    // 3. The fill's block is final (scanned only up to the `safe` head) and still canonical; the deposit's block too. Then it is delivered.
-    const f = progress.fill!;
-    const block = record(await dt.rpc('eth_getBlockByNumber', [tag(BigInt(f.blockNumber)), false]));
-    if (String(block.hash).toLowerCase() !== f.blockHash) return { status: 'DIVERGENT', code: 'ROUTER_DESTINATION_REORGANIZED', progress };
-    if (!progress.sourceSafe) return { status: 'PENDING', progress, changed };
-    return { status: 'DELIVERED', progress: { ...progress, state: 'DELIVERED' },
-      received: { asset: assetKey({ chain: call.destinationChain, address: call.outputToken }), amount: f.outputAmount },
-      transaction: { chain: call.destinationChain, hash: f.transactionHash } };
+    const observedDestinationBlock = progress.fill ? BigInt(progress.fill.blockNumber)
+      : progress.scanCheckpoint && BigInt(progress.scanFrom) > BigInt(call.destinationFromBlock) ? BigInt(progress.scanFrom) - 1n : null;
+    const delivery = await withProvider<BridgeDelivery>(dt, 'bridge:destination-finality',
+      (rpc, observedSafe) => observeDestination(rpc, profile, pair, call, owner, progress, changed, observedSafe),
+      observedDestinationBlock === null ? undefined : { block: observedDestinationBlock, finality: profile.finality, pending: { status: 'PENDING', progress, changed } });
+    if (delivery.status === 'NOT_OBSERVED')
+      return await refund(deps, group, call, profile, pair, delivery.progress, t) ?? delivery;
+    return delivery;
   } catch {
     // A failed or malformed read decides nothing: observed again on the next pass.
     return { status: 'UNREADABLE' };
   }
+}
+
+/** Every attempt uses one provider for the safe head, log windows, and canonical inclusion. Failed attempts discard their cursor. */
+async function observeDestination(rpc: ChainTransport['rpc'], profile: RouterProfile, pair: ReturnType<typeof acrossPairOf>,
+  call: AcrossDepositUserCall, owner: string, progress: BridgeProgress, changed: boolean, observedSafe?: bigint): Promise<BridgeDelivery> {
+  // 2. The destination fill of THIS deposit: logs of the pinned SpokePool for (origin chain, deposit id), up to the destination `safe` head.
+  const latest = observedSafe ?? await safeHead(rpc, profile.finality);
+  if (!progress.fill) {
+    const source = { depositId: progress.depositId, inputAmount: call.inputAmount, outputAmount: call.outputAmount,
+      depositor: owner, fillDeadline: call.fillDeadline }, route = { recipient: owner, minimumOutput: call.outputAmount, expectedOutput: call.outputAmount };
+    const initial = BigInt(call.destinationFromBlock);
+    let scanFrom = BigInt(progress.scanFrom), fill: BridgeProgress['fill'] = null, revisit: bigint | null = null;
+    if (scanFrom > initial) {
+      if (scanFrom - 1n > latest && progress.scanCheckpoint) return { status: 'PENDING', progress, changed };
+      const checkpoint = progress.scanCheckpoint ? await canonicalBlock(rpc, scanFrom - 1n) : null;
+      if (!checkpoint || String(checkpoint.hash).toLowerCase() !== progress.scanCheckpoint) {
+        scanFrom = initial;
+        progress = { ...progress, state: 'AWAITING_DESTINATION', scanFrom: initial.toString(), scanCheckpoint: null };
+        changed = true;
+      }
+    }
+    for (let window = 0; !fill && revisit === null && window < SCAN_WINDOWS_PER_OBSERVATION && scanFrom <= latest; window++) {
+      const to = scanFrom + BigInt(profile.destinationScanBlocks) - 1n < latest ? scanFrom + BigInt(profile.destinationScanBlocks) - 1n : latest;
+      const logs = await rpc('eth_getLogs', [{ address: pair.destination.spokePool, fromBlock: tag(scanFrom), toBlock: tag(to),
+        topics: [TOPIC.filledRelay, word(BigInt(pair.source.chainId)), word(BigInt(progress.depositId))] }]);
+      if (!Array.isArray(logs)) throw new Error('BRIDGE_RPC_INVALID');
+      for (const entry of logs) {
+        const hash = String(record(entry).transactionHash ?? '').toLowerCase();
+        if (!HASH.test(hash)) throw new Error('BRIDGE_RPC_INVALID');
+        const receipt = await canonicalReceipt(rpc, hash);
+        // A matching log whose receipt is not canonical (or not successful) yet is looked at again next time, from its block.
+        if (!receipt || receipt.blockNumber < scanFrom || receipt.blockNumber > to) { const at = quantity(record(entry).blockNumber); revisit = revisit === null || at < revisit ? at : revisit; continue; }
+        const check = fillMatches(pair, source, route, receipt.logs);
+        if (!check.ok) {
+          if (check.divergent) return { status: 'DIVERGENT', code: check.divergent, progress };
+          continue;
+        }
+        fill = { transactionHash: hash, blockNumber: receipt.blockNumber.toString(), blockHash: receipt.blockHash, outputAmount: check.fill.updatedOutputAmount.toString(),
+          relayer: check.fill.relayer };
+        break;
+      }
+      if (fill) break;
+      if (revisit !== null) { scanFrom = revisit > scanFrom ? revisit : scanFrom; break; }
+      scanFrom = to + 1n;
+    }
+    if (fill) { progress = { ...progress, fill, scanFrom: BigInt(fill.blockNumber).toString() }; changed = true; }
+    else {
+      // The cursor only saves rescanning (logs are idempotent to re-read): it is persisted in large steps.
+      const scannedTo = scanFrom - 1n;
+      const covered = scannedTo >= initial && scannedTo <= latest ? await canonicalBlock(rpc, scannedTo) : null;
+      if (covered && scanFrom - BigInt(progress.scanFrom) >= SCAN_PERSIST_BLOCKS) {
+        progress = { ...progress, scanFrom: scanFrom.toString(), scanCheckpoint: String(covered.hash).toLowerCase() };
+        changed = true;
+      }
+      // No fill can land after the fill deadline: once the scan covered a destination block past it (plus the margin), the delivery is not observed.
+      const past = covered !== null && quantity(covered.timestamp) > BigInt(call.fillDeadline + BRIDGE_DELIVERY_MARGIN_SECONDS);
+      if (past) {
+        if (progress.state !== 'NOT_OBSERVED') { progress = { ...progress, state: 'NOT_OBSERVED' }; changed = true; }
+        return { status: 'NOT_OBSERVED', progress, changed, code: 'BRIDGE_DELIVERY_NOT_OBSERVED' };
+      }
+      return { status: 'PENDING', progress, changed };
+    }
+  }
+  // 3. The fill's block is final (scanned only up to the `safe` head) and still canonical; the deposit's block too. Then it is delivered.
+  const f = progress.fill!;
+  const at = BigInt(f.blockNumber);
+  if (at > latest) return { status: 'PENDING', progress, changed };
+  const block = await canonicalBlock(rpc, at);
+  if (String(block.hash).toLowerCase() !== f.blockHash) return { status: 'DIVERGENT', code: 'ROUTER_DESTINATION_REORGANIZED', progress };
+  if (!progress.sourceSafe) return { status: 'PENDING', progress, changed };
+  return { status: 'DELIVERED', progress: { ...progress, state: 'DELIVERED' },
+    received: { asset: assetKey({ chain: call.destinationChain, address: call.outputToken }), amount: f.outputAmount },
+    transaction: { chain: call.destinationChain, hash: f.transactionHash } };
 }
 /** A refund the provider's deposit status points at, verified on the source chain (exactly the input back to the owner from the SpokePool). */
 async function refund(deps: { readonly across?: AcrossRoutes }, group: EvmGroupCalls, call: AcrossDepositUserCall, profile: RouterProfile, pair: ReturnType<typeof acrossPairOf>,
@@ -195,9 +270,13 @@ async function refund(deps: { readonly across?: AcrossRoutes }, group: EvmGroupC
   let hint: Awaited<ReturnType<typeof status>>;
   try { hint = await status(progress.sourceTransaction); } catch { return null; }
   if (hint.status !== 'REFUNDED' || !hint.refundTxHash || !HASH.test(hint.refundTxHash)) return null;
-  const receipt = await canonicalReceipt(t, hint.refundTxHash);
-  const amount = receipt ? refundMatches(pair, group.owner.toLowerCase(), call.inputAmount, receipt.logs) : null;
-  if (amount === null || !receipt || receipt.blockNumber > await safeHead(t, profile.finality)) return null;
+  const hash = hint.refundTxHash;
+  const amount = await withProvider(t, 'bridge:source-refund', async rpc => {
+    const receipt = await canonicalReceipt(rpc, hash);
+    if (!receipt || receipt.blockNumber > await safeHead(rpc, profile.finality)) return null;
+    return refundMatches(pair, group.owner.toLowerCase(), call.inputAmount, receipt.logs);
+  });
+  if (amount === null) return null;
   return { status: 'REFUNDED', progress: { ...progress, state: 'REFUNDED', refund: { transactionHash: hint.refundTxHash, amount: amount.toString() } },
     returned: { asset: assetKey({ chain: group.chain, address: call.inputToken }), amount: amount.toString() }, transaction: { chain: group.chain, hash: hint.refundTxHash } };
 }
