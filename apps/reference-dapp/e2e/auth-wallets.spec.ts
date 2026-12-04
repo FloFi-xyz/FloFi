@@ -552,7 +552,7 @@ test('BETA-UX-INTELLIGENCE: Web3 Wallet sign-in through Privy keeps the account 
 test('BETA-UX-INTELLIGENCE: Privy Solana login keeps the header on the verified wallet through mixed-wallet hydration, refresh and re-login', async ({ page, context }) => {
   const address = base58Encode(randomBytes(32)), replacement = base58Encode(randomBytes(32)), baseAddress = `0x${randomBytes(20).toString('hex')}`;
   await setup(page, { wallet: { address, chain: 'solana' } });
-  await context.addInitScript(({ address, baseAddress }) => {
+  await context.addInitScript(({ address, baseAddress, replacement }) => {
     // A previous EVM connection answers immediately. The Solana wallet belongs to Privy's connector, with no direct Phantom session.
     const calls: string[] = [], shown: string[] = [], solanaReads: Array<boolean | undefined> = [];
     Object.assign(window, { privySolanaConnector: {}, ethereum: { isMetaMask: true, request({ method }: { method: string }) {
@@ -563,21 +563,31 @@ test('BETA-UX-INTELLIGENCE: Privy Solana login keeps the header on the verified 
     } }, walletHeaderEvidence: { calls, shown, solanaReads } });
     if (sessionStorage.getItem('wallet-header:restore-phantom') === '1') {
       const chains = ['solana:mainnet'], accounts = [{ address, chains, features: ['solana:signTransaction'] }];
+      const other = [{ ...accounts[0]!, address: replacement }];
+      const listeners = new Set<(event: { accounts: typeof accounts }) => void>();
+      const publish = (next: typeof accounts) => { for (const listener of listeners) listener({ accounts: next }); };
+      let authorized = false;
       const wallet = { name: 'Phantom', chains, accounts: [], features: {
         'standard:connect': { async connect(options?: { silent?: boolean }) {
           solanaReads.push(options?.silent);
           if (!options?.silent) throw Error('Only a silent Solana reconnect is allowed');
-          return { accounts };
+          if (!authorized) publish(other);
+          return { accounts: authorized ? accounts : other };
+        } },
+        'standard:events': { on(_: string, listener: (event: { accounts: typeof accounts }) => void) {
+          listeners.add(listener);
+          return () => { listeners.delete(listener); };
         } },
         'solana:signTransaction': { signTransaction: () => { throw Error('Header cannot sign'); } },
       } };
+      Object.assign(window, { unlockPrivySolana: () => { authorized = true; publish(accounts); } });
       window.addEventListener('wallet-standard:app-ready', event => (event as CustomEvent).detail.register(wallet));
     }
     new MutationObserver(() => {
       const current = document.querySelector('.header-wallet')?.textContent;
       if (current && shown.at(-1) !== current) shown.push(current);
     }).observe(document, { childList: true, subtree: true, characterData: true });
-  }, { address, baseAddress });
+  }, { address, baseAddress, replacement });
   const header = page.getByRole('group', { name: 'Wallet connection' });
   const setSolanaReady = (ready: boolean, selectedAddress = address) => page.evaluate(({ selectedAddress, baseAddress, ready }) => {
     const { __FLOFI_PRIVY_E2E__: driver, privySolanaConnector } = window as unknown as {
@@ -608,12 +618,15 @@ test('BETA-UX-INTELLIGENCE: Privy Solana login keeps the header on the verified 
   await page.evaluate(() => sessionStorage.setItem('wallet-header:restore-phantom', '1'));
   await page.reload();
   // On refresh, Privy reports no active Solana account. The exact remembered provider can restore display silently.
+  await expect.poll(() => page.evaluate(() =>
+    (window as unknown as { walletHeaderEvidence: { solanaReads: boolean[] } }).walletHeaderEvidence.solanaReads.length)).toBe(2);
+  await page.evaluate(() => (window as unknown as { unlockPrivySolana: () => void }).unlockPrivySolana());
   await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', address);
   await expect(header.locator('.header-wallet-provider')).toHaveAttribute('title', 'Phantom');
   await expect(header.getByText('Solana', { exact: true })).toBeVisible();
   const restored = await page.evaluate(() => (window as unknown as { walletHeaderEvidence: { shown: string[]; solanaReads: boolean[] } }).walletHeaderEvidence);
   expect(restored.shown.join('\n')).not.toMatch(/Base|MetaMask/);
-  expect(restored.solanaReads).toEqual([true]);
+  expect(restored.solanaReads).toEqual([true, true, true]);
   // An explicit switch in Credentials takes precedence over the earlier sign-in wallet and stays selected after refresh.
   await page.goto('/app/credentials');
   await page.getByRole('button', { name: 'Add wallet', exact: true }).and(page.locator('[aria-haspopup="menu"]')).click();

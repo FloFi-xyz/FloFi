@@ -66,7 +66,7 @@ function usePrivySolanaDisplay(address: string | undefined, enabled: boolean) {
     let stopSession: (() => void) | undefined;
     let stopAccounts: (() => void) | undefined;
     let watchedName: string | null = null;
-    const attempt = () => {
+    const attempt = (allowFollowUp = true) => {
       if (connected) return;
       if (inFlight) { retry = true; return; }
       const wallets = solanaWallets().filter(wallet => providerNameKey(wallet.name) === key);
@@ -88,7 +88,11 @@ function usePrivySolanaDisplay(address: string | undefined, enabled: boolean) {
         };
         update(session);
         stopSession = subscribeSolanaSession(session, update);
-      }).catch(() => undefined).finally(() => { inFlight = false; if (retry && live && !connected) attempt(); });
+      }).catch(() => undefined).finally(() => {
+        inFlight = false;
+        // A provider can emit its own account event from connect(). Coalesce at most one follow-up.
+        if (allowFollowUp && retry && live && !connected) attempt(false);
+      });
     };
     const unsubscribe = subscribeSolanaDiscovery(attempt);
     attempt();
