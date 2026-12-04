@@ -1324,8 +1324,12 @@ export async function reconcileEvmGroup(deps: UserFundedDeps, prepared: Prepared
   options: { readonly observeOnly?: boolean; readonly observedSource?: string } = {}): Promise<Reconciled> {
   const group = prepared.group as EvmGroupCalls, transport = deps.evm(group.chain);
   if (!transport) return { status: 'PENDING' };
-  const t: ChainTransport = options.observedSource ? { ...transport, rpc: (method, params, context) =>
-    transport.rpc(method, params, params[0] === options.observedSource ? { ...context, historicalTransaction: true } : context) } : transport;
+  // A group whose bridge deposit was already observed on chain: its own transactions (the deposit and any other reported hash) are
+  // historical, so a provider without that transaction index is a reason to ask the next endpoint, never a pending answer.
+  const historical = options.observedSource ? new Set([options.observedSource, ...(Array.isArray(submission.hashes) ? submission.hashes : [])]
+    .filter((h): h is string => typeof h === 'string').map(h => h.toLowerCase())) : null;
+  const t: ChainTransport = historical ? { ...transport, rpc: (method, params, context) =>
+    transport.rpc(method, params, typeof params[0] === 'string' && historical.has(params[0].toLowerCase()) ? { ...context, historicalTransaction: true } : context) } : transport;
   if (prepared.kind === 'EVM_WALLET_BATCH') {
     const hashes = (submission.hashes ?? []) as string[];
     // ADR-0009: the operations FloFi's paymaster sponsored under a preparation's grant (none: the batch can only reconcile as owner-paid).
@@ -1515,5 +1519,5 @@ async function reconcileLostUserOperation(deps: UserFundedDeps, t: ChainTranspor
   const found = await findUserOperationEvent(t, userOpHash, fromBlock, entryPoint);
   if (found.state === 'UNREADABLE') return { status: 'PENDING' };
   if (found.state === 'NOT_FOUND') return { status: 'UNMATCHED', code: 'USER_OPERATION_NONCE_CONSUMED_UNRECONCILED', gasPaid: null, transactions: [] };
-  return userOperationOutcome(await reconcileUserOperation(t, group, userOpHash, found.transactionHash, circleReconciliationOf(prepared)));
+  return userOperationOutcome(await reconcileUserOperation(t, group, userOpHash, found.transactionHash, circleReconciliationOf(prepared), true));
 }

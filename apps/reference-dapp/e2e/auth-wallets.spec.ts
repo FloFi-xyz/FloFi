@@ -540,6 +540,13 @@ test('BETA-UX-INTELLIGENCE: Web3 Wallet sign-in through Privy keeps the account 
   const header = page.getByRole('group', { name: 'Wallet connection' });
   await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', address);
   await expect(header.getByText('· Base', { exact: true })).toBeVisible();
+  // Privy's external wallets never become ready (a blocked frame or an outage): the live direct session of the sign-in wallet is shown
+  // again after the restore window, never left as "Wallet not connected".
+  await page.evaluate(() => (window as unknown as { __FLOFI_PRIVY_E2E__: { setExternalWallets: (snapshot: unknown) => void } })
+    .__FLOFI_PRIVY_E2E__.setExternalWallets({ ready: { evm: false, solana: false }, connected: [] }));
+  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', address, { timeout: 10_000 });
+  await expect(header.getByText('· Base', { exact: true })).toBeVisible();
+  await expect(header.getByText('Wallet not connected')).toHaveCount(0);
   await page.evaluate(() => (window as unknown as { switchWalletHeaderAccount: () => void }).switchWalletHeaderAccount());
   await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', replacement);
   await expect(header.getByText('· Arbitrum', { exact: true })).toBeVisible();

@@ -11,10 +11,18 @@ import { RECOVERY_RATE_LIMIT, RECOVERY_RATE_WINDOW_MS, RecoveryRefusal } from '.
 const AUDIT_KIND = 'SUPPORT_WALLET_BATCH_CHECK';
 const ELIGIBLE = `tenant_id = $1 AND run_id = $2 AND strategy = 'EVM_WALLET_BATCH' AND state IN ('BLOCKED','SKIPPED')
   AND code IN ($3,$4) AND owner_authorization IS NULL AND submission IS NULL AND outcome IS NULL AND valid_until IS NOT NULL`;
+const LATE_ANSWER = `tenant_id = $1 AND run_id = $2 AND kind = 'GROUP_ANSWER_AFTER_STOP'
+  AND (detail->>'batchIdReported' = 'true' OR detail->>'hashes' ~ '^[1-9][0-9]*$')`;
+// Until the deployment's ACL step grants admin_web these columns, the late-answer evidence is unreadable: asked first (a denied read would abort
+// the audit transaction), and an unreadable answer never lets a proof of non-execution stand.
+export const lateAnswersReadable = async (q: Queryable) => (await q.query<{ readable: boolean }>(
+  `SELECT has_column_privilege('public.workflow_run_events', 'detail', 'SELECT')
+     AND has_column_privilege('public.workflow_run_events', 'kind', 'SELECT') AS readable`)).rows[0]?.readable === true;
 const argsFor = (tenantId: string, runId: string) => [tenantId, runId, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_REQUEST_REJECTED];
 type Host = { readonly db: Database; readonly tenantId: string };
 type Group = { version: string; chain: string; fee_payer: string; code: string; prepared: Record<string, unknown> | null; valid_until: Date };
-export type BatchCheck = WalletBatchFinding & { readonly eventId: string; readonly index: number; readonly at: string; readonly actor: string };
+export type BatchCheck = WalletBatchFinding & { readonly eventId: string; readonly index: number; readonly at: string; readonly actor: string;
+  readonly contradicted?: boolean };
 export type BatchCheckPanel = {
   readonly groups: readonly { readonly index: number; readonly chain: string; readonly batchId: string | null }[];
   readonly history: readonly BatchCheck[];
@@ -29,10 +37,17 @@ export async function walletBatchCheckPanel(host: Host, runId: string, canCheck:
       `SELECT event_id::text, at, actor, code, detail FROM admin_audit_events WHERE tenant_id = $1 AND kind = $2 AND outcome = 'OK'
         AND target = $3 AND detail ? 'finding' ORDER BY event_id DESC LIMIT 20`, [host.tenantId, AUDIT_KIND, `wfr:${runId}`]),
   ]);
+  const proofGroups = history.rows.filter(row => row.detail.finding === 'PROVEN_NON_EXECUTION').map(row => String(row.detail.groupIndex));
+  const readable = proofGroups.length ? await lateAnswersReadable(host.db) : true;
+  const reported = proofGroups.length && readable ? (await host.db.query<{ group_index: string }>(
+    `SELECT DISTINCT detail->>'group' AS group_index FROM workflow_run_events WHERE ${LATE_ANSWER} AND detail->>'group' = ANY($3::text[])`,
+    [host.tenantId, runId, proofGroups])).rows.map(row => row.group_index) : readable ? [] : proofGroups;
+  const contradicted = new Set(reported);
   return { groups: groups.rows.map(g => ({ index: g.group_index, chain: g.chain, batchId: canCheck ? walletBatchId(runId, g.group_index) : null })),
     history: history.rows.map(row => ({ eventId: row.event_id, at: row.at.toISOString(), actor: row.actor, index: row.detail.groupIndex,
       outcome: row.detail.finding, code: row.code, ...row.detail.block ? { block: row.detail.block } : {},
-      ...row.detail.candidate ? { candidate: row.detail.candidate } : {} })) };
+      ...row.detail.candidate ? { candidate: row.detail.candidate } : {},
+      ...row.detail.finding === 'PROVEN_NON_EXECUTION' && contradicted.has(String(row.detail.groupIndex)) ? { contradicted: true } : {} })) };
 }
 
 const takeGroup = async (tx: Queryable, tenantId: string, runId: string, index: number) => (await tx.query<Group>(
@@ -66,6 +81,14 @@ transport: (chain: string) => ChainTransport | null): Promise<WalletBatchFinding
     let finding: WalletBatchFinding = result;
     if (current?.version !== group.version) {
       finding = { outcome: 'UNRESOLVED', code: 'WALLET_BATCH_RECORD_CHANGED' };
+    } else if (result.outcome === 'PROVEN_NON_EXECUTION') {
+      if (!await lateAnswersReadable(tx)) finding = { outcome: 'UNRESOLVED', code: 'WALLET_BATCH_LATE_ANSWER_UNVERIFIED' };
+      else {
+        const { rows } = await tx.query<{ reported: boolean }>(`SELECT EXISTS (
+          SELECT 1 FROM workflow_run_events WHERE ${LATE_ANSWER} AND detail->>'group' = $3
+          ) AS reported`, [tenantId, runId, String(index)]);
+        if (rows[0]?.reported) finding = { outcome: 'UNRESOLVED', code: 'WALLET_BATCH_LATE_ANSWER_REPORTED' };
+      }
     } else if (walletStatus && result.candidate) {
       // Suppress a conflicting candidate already recorded by FloFi or compatible with another current preparation.
       // Even if nothing overlaps, the operator's reported hash never establishes the batch's outcome.

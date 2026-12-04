@@ -155,6 +155,7 @@ SELECT pg_catalog.set_config('flofi_acl.policy', (
       ('admin_web', 'developer_projects', 'UPDATE', 'display_name'),
       ('admin_web', 'execution_runs', 'UPDATE', 'attention_required'),
       ('admin_web', 'flofi_account_identities', 'UPDATE', 'last_used_at'),
+      ('admin_web', 'workflow_run_events', 'SELECT', 'tenant_id run_id kind detail'),
       ('runtime', 'execution_attempts', 'UPDATE', 'state transaction_hash reconciled updated_at'),
       ('runtime', 'execution_logs', 'UPDATE', 'version segment_count byte_length content_sha256 updated_at'),
       ('runtime', 'execution_runs', 'UPDATE', 'status error_code owner_account needs_observation has_evidence log_version updated_at attention_required'),

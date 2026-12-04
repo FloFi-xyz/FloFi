@@ -170,6 +170,12 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
     provider: { name: jupiter.session.wallet.name, icon: jupiter.session.wallet.icon ?? null } } : null;
   const session = displayedKind === 'solana' ? solana : evm;
   const loginKey = login?.address ? `${login.ecosystem}:${login.address}` : null;
+  const loginRestoreKey = login ? `${login.ecosystem}:${login.address ?? ''}` : null;
+  const [timedOut, setTimedOut] = useState<string | null>(null);
+  // Privy's hydration only defers the native match for the restore window: a Privy SDK that never becomes ready (blocked frame, outage)
+  // must not hide a live direct MetaMask/Phantom session of the sign-in wallet. A Privy wallet seen later still takes over the display.
+  const privyHydrating = Boolean(login && privy && timedOut !== loginRestoreKey && (!privy.ready ||
+    privy.authenticated && privy.externalWallets?.ready[login.ecosystem] === false));
   const sdkCandidates = login && privy?.ready && privy.authenticated && privy.externalWallets?.ready[login.ecosystem]
     ? privy.externalWallets.connected.filter(item => item.ecosystem === login.ecosystem) : [];
   const boundSdk = useRef<{ key: string; provider: object } | null>(null);
@@ -189,17 +195,18 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
   const providerKey = displayedKind === 'solana' ? jupiter.session?.wallet.name : build009.provider?.key;
   const sessionAddress = session?.address;
   const boundConnection = useRef<{ key: string; provider: object } | null>(null);
-  const initialMatch = Boolean(loginKey && session?.address === login?.address &&
-    (!sdkWallet || session?.provider?.name === sdkWallet.name));
+  const nativeMatchesSdk = !sdkWallet || Boolean(connectionRef && sdkWallet.connectionRef === connectionRef);
+  const initialMatch = Boolean(!privyHydrating && loginKey && session?.address === login?.address && nativeMatchesSdk);
   const restoredSwitch = Boolean(loginKey && connectionRef && providerKey && sessionAddress &&
     isNativeWalletSelection(loginKey, providerKey, sessionAddress));
-  const nativeSwitch = Boolean(loginKey && connectionRef && (restoredSwitch || boundConnection.current?.key === loginKey &&
+  const nativeSwitch = Boolean(nativeMatchesSdk && loginKey && connectionRef && (restoredSwitch || boundConnection.current?.key === loginKey &&
     boundConnection.current.provider === connectionRef && sessionAddress !== login?.address));
   useEffect(() => {
-    if (loginKey && connectionRef && (initialMatch || restoredSwitch)) boundConnection.current = { key: loginKey, provider: connectionRef };
+    if (!nativeMatchesSdk && boundConnection.current?.key === loginKey) boundConnection.current = null;
+    if (nativeMatchesSdk && loginKey && connectionRef && (initialMatch || restoredSwitch)) boundConnection.current = { key: loginKey, provider: connectionRef };
     if (nativeSwitch && loginKey && providerKey && sessionAddress) rememberNativeWalletSelection(loginKey, providerKey, sessionAddress);
-  }, [loginKey, connectionRef, initialMatch, restoredSwitch, nativeSwitch, providerKey, sessionAddress]);
-  const activeSession = session && (!login?.address || nativeSwitch || session.address === login.address) ? session : null;
+  }, [loginKey, connectionRef, initialMatch, restoredSwitch, nativeMatchesSdk, nativeSwitch, providerKey, sessionAddress]);
+  const activeSession = session && (!login || nativeSwitch || !privyHydrating && (!login.address || session.address === login.address)) ? session : null;
   const solanaLoginAddress = login?.ecosystem === 'solana' ? login.address : undefined;
   const sdkSolanaName = sdkWallet?.ecosystem === 'solana' ? sdkWallet.name : null;
   useEffect(() => {
@@ -210,7 +217,10 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
     : activeSession ?? (passiveSolana ? { ecosystem: 'solana' as const, address: passiveSolana.account.address, chainId: passiveSolana.chain,
       provider: { name: safeWalletName(passiveSolana.wallet.name, 'Solana wallet'), icon: safeWalletIcon(passiveSolana.wallet.icon) } } : null);
   const closeWallet = displayedKind === 'solana' ? () => { void jupiter.disconnect(); } : build009.reset;
-  const closesOperationalSession = activeSession && (!sdkWallet || nativeSwitch || initialMatch);
+  // Logout also closes a native session of the sign-in wallet that Privy reports under the same wallet name: Privy's EVM provider may be its
+  // own wrapper (never the injected object), and an identity-only rule would leave the native connection and its hint behind.
+  const sameNamedSdk = Boolean(loginKey && sdkWallet && session?.address === login?.address && session?.provider?.name === sdkWallet.name);
+  const closesOperationalSession = activeSession && (!sdkWallet || nativeSwitch || initialMatch || sameNamedSdk);
   const disconnect = accounts ? () => { void disconnectToLogin(privy, closesOperationalSession ? closeWallet : undefined); } : closeWallet;
   // BUILD-FLOFI-MAINNET-PRODUCT-001: there is no Mainnet/Testnet selector. FloFi runs on mainnets; a wallet on another network is offered the
   // workflow's own network below ("Switch to …"), and nothing moves a wallet to a test network.
@@ -219,8 +229,7 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
   const walletError = solanaActive ? connection.error : build009.error ?? connection.error;
   // P0 hotfix (locale contract): the notice as a catalog message and its values, in the current language (never English spliced into Portuguese).
   const walletNotice = solanaActive ? connection.notice : build009.notice ?? connection.notice;
-  const restoreKey = login && !active ? `${login.ecosystem}:${login.address ?? ''}` : null;
-  const [timedOut, setTimedOut] = useState<string | null>(null);
+  const restoreKey = !active ? loginRestoreKey : null;
   useEffect(() => {
     if (!restoreKey) return;
     const timer = window.setTimeout(() => setTimedOut(restoreKey), WALLET_RESTORE_TIMEOUT_MS);

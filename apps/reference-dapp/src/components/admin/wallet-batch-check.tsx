@@ -25,6 +25,8 @@ const DIAGNOSTIC: Record<string, string> = {
   WALLET_BATCH_RECEIPT_NOT_FINAL: 'Check again after the reported transaction is finalized.',
   WALLET_BATCH_STATUS_ID_MISMATCH: 'Retrieve the response for this batch id from the original wallet.',
   WALLET_BATCH_EVIDENCE_ALREADY_ASSOCIATED: 'The candidate overlaps evidence for another execution. Investigate both records before attributing it.',
+  WALLET_BATCH_LATE_ANSWER_UNVERIFIED: 'Late wallet answers cannot be read with this deployment\'s database access. Apply the reviewed privilege policy before relying on a decline proof.',
+  WALLET_BATCH_LATE_ANSWER_REPORTED: 'The wallet reported a batch ID or transaction after the workflow stopped. Obtain the original wallet status before deciding the outcome.',
   DECLINE_PROOF_NATIVE_VALUE: 'Native value leaves no ERC-20 transfer log. A decline cannot be proven from missing logs and nonce alone.',
 };
 
@@ -76,8 +78,9 @@ export function WalletBatchCheck({ csrf, runId, groups, history, canCheck }: Bat
       {finding.block ? ` · block ${finding.block}` : ''}{finding.candidate ? <><br/>{CANDIDATE[finding.candidate]}</> : null}
       {DIAGNOSTIC[finding.code] ? <><br/>{DIAGNOSTIC[finding.code]}</> : null}</p> : null}
     {history.length ? <ul className="admin-note-list" aria-label="Recorded wallet batch checks">{history.map(h => <li key={h.eventId}>
-      <strong>Group {h.index + 1} · {OUTCOME[h.outcome]}</strong> · <code>{h.code}</code>{h.block ? ` · block ${h.block}` : ''}
+      <strong>Group {h.index + 1} · {h.contradicted ? `${OUTCOME.UNRESOLVED} (earlier proof superseded)` : OUTCOME[h.outcome]}</strong> · <code>{h.code}</code>{h.block ? ` · block ${h.block}` : ''}
       {h.candidate ? <div className="admin-diff">{CANDIDATE[h.candidate]}</div> : null}
+      {h.contradicted ? <div className="admin-diff">Recorded as {OUTCOME[h.outcome]}. {DIAGNOSTIC.WALLET_BATCH_LATE_ANSWER_REPORTED}</div> : null}
       <div className="admin-diff"><time dateTime={h.at}>{h.at.replace('T', ' ').slice(0, 19)} UTC</time> · <code>{h.actor}</code></div>
     </li>)}</ul> : null}
   </section>;

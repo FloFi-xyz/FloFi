@@ -2,6 +2,7 @@
 import { eip5792, erc4337 } from '@defi-workflow-engine/reference-compiler';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChainTransport } from '../delegation/chains.ts';
+import { configuredEvmReadRpc } from '../server/bridge-read-rpc.ts';
 import { evmCallsOf, type EvmGroupCalls } from './evm-calls.ts';
 import { inspectWalletBatch } from './wallet-batch-investigation.ts';
 
@@ -71,6 +72,21 @@ describe('unanswered native Wallet Batch investigation', () => {
     expect(await check(mock(fixture(), { finalized: '0xa' }).transport)).toMatchObject({ outcome: 'UNRESOLVED', code: 'WALLET_BATCH_RECEIPT_NOT_FINAL' });
     expect(await check(mock(fixture(), { inconsistentFinalized: true }).transport)).toMatchObject({ outcome: 'UNRESOLVED', code: 'WALLET_BATCH_RECEIPT_UNBOUND' });
     expect(await check(mock(fixture(), { omitTrace: true }).transport)).toMatchObject({ outcome: 'UNRESOLVED', code: 'WALLET_BATCH_TRACE_UNAVAILABLE' });
+  });
+
+  it.each(['eth_getBlockByNumber', 'debug_traceTransaction'])('checks the fallback when the primary returns a malformed %s result', async badMethod => {
+    const { rpc } = mock();
+    const primary = 'https://primary.test/rpc', fallback = 'https://archive.test/rpc';
+    const read = configuredEvmReadRpc(8453, [primary, fallback],
+      ['eth_chainId', 'eth_getBlockByNumber', 'eth_getTransactionByHash', 'eth_getTransactionReceipt', 'debug_traceTransaction'],
+      { GRYLOO_RPC_READ_PROFILE: 'dedicated' }, async (url, init) => {
+        const { method, params } = JSON.parse(String(init?.body)) as { method: string; params: readonly unknown[] };
+        const result = method === 'eth_chainId' ? '0x2105' : url === primary && method === badMethod ? {} : await rpc(method, params);
+        return Response.json({ jsonrpc: '2.0', id: 1, result });
+      });
+    expect(await check({ chain, provenance: 'MOCKED', rpc: read.read, withReadProvider: read.within })).toMatchObject({
+      outcome: 'UNRESOLVED', candidate: 'CONFIRMED_EXECUTION', block: '11',
+    });
   });
 
   it('keeps an identical owner nonce on a different native payment from attributing its transaction to this batch', async () => {

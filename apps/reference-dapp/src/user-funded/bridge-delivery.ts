@@ -70,19 +70,45 @@ function profileOf(call: AcrossDepositUserCall, sourceChain: string): RouterProf
   return p && batchBridgeProfile(sourceChain, call.destinationChain) === p && p.source.spokePool === call.spokePool && p.source.token === call.inputToken
     && p.destination.spokePool === call.destinationSpokePool && p.destination.token === call.outputToken && p.destination.chainId === call.destinationChainId ? p : null;
 }
-function withProvider<T>(t: ChainTransport, key: string, observe: (rpc: ChainTransport['rpc']) => Promise<T>): Promise<T> {
-  if (!t.withReadProvider) return observe(t.rpc);
-  return t.withReadProvider(key, async rpc => {
-    try { return await observe(rpc); }
+async function withProvider<T>(t: ChainTransport, key: string, observe: (rpc: ChainTransport['rpc'], observedSafe?: bigint) => Promise<T>, minimumSafe?: {
+  readonly block: bigint; readonly finality: RouterProfile['finality']; readonly pending: T;
+}): Promise<T> {
+  let validButBehind = false;
+  const attempt = async (rpc: ChainTransport['rpc']) => {
+    try {
+      const head = minimumSafe ? await safeBlock(rpc, minimumSafe.finality) : undefined;
+      const observedSafe = head?.number;
+      if (minimumSafe && head && head.number < minimumSafe.block) {
+        // A safe head below the recorded block is normally an ordinary wait for finality: pending, and no other endpoint is asked (quota).
+        // Only a provider whose own safe head stopped advancing (its timestamp far behind the clock) is a reason to ask the next endpoint.
+        if (head.timestamp === null || Date.now() - Number(head.timestamp) * 1000 <= SAFE_HEAD_STALE_MS) return minimumSafe.pending;
+        validButBehind = true;
+        if (t.withReadProvider) throw new Error('PUBLIC_RPC_HISTORY_UNAVAILABLE');
+        return minimumSafe.pending;
+      }
+      return await observe(rpc, observedSafe);
+    }
     catch (cause) {
       if (cause instanceof Error && cause.message === 'BRIDGE_RPC_INVALID')
         throw new Error('PUBLIC_RPC_UNAVAILABLE', { cause });
       throw cause;
     }
-  });
+  };
+  try { return await (t.withReadProvider ? t.withReadProvider(key, attempt) : attempt(t.rpc)); }
+  catch (cause) {
+    if (validButBehind && minimumSafe) return minimumSafe.pending;
+    throw cause;
+  }
 }
 async function safeHead(rpc: ChainTransport['rpc'], finality: RouterProfile['finality']): Promise<bigint> {
-  return quantity(record(await rpc('eth_getBlockByNumber', [finality, false])).number);
+  return (await safeBlock(rpc, finality)).number;
+}
+/** A safe head whose block is older than this has stopped advancing on that provider (normal finality lags minutes, never an hour). */
+const SAFE_HEAD_STALE_MS = 60 * 60_000;
+async function safeBlock(rpc: ChainTransport['rpc'], finality: RouterProfile['finality']): Promise<{ readonly number: bigint; readonly timestamp: bigint | null }> {
+  const block = record(await rpc('eth_getBlockByNumber', [finality, false]));
+  const timestamp = typeof block.timestamp === 'string' && /^0x[0-9a-fA-F]{1,16}$/.test(block.timestamp) ? BigInt(block.timestamp) : null;
+  return { number: quantity(block.number), timestamp };
 }
 async function canonicalBlock(rpc: ChainTransport['rpc'], at: bigint): Promise<Record<string, unknown>> {
   const block = record(await rpc('eth_getBlockByNumber', [tag(at), false]));
@@ -139,17 +165,22 @@ export async function observeBridgeDelivery(deps: { readonly evm: (chain: string
   try {
     if (!progress.sourceSafe) {
       const current = progress;
-      const source = await withProvider(t, 'bridge:source-finality', async rpc => {
-        const at = BigInt(current.sourceBlock);
-        if (at > await safeHead(rpc, profile.finality)) return 'PENDING';
+      const at = BigInt(current.sourceBlock);
+      // On the first observation a newly mined deposit normally waits for safe finality. Once persisted, a provider whose safe head
+      // is still behind the known deposit is a reason to check another endpoint. A low head alone decides nothing.
+      const source = await withProvider(t, 'bridge:source-finality', async (rpc, observedSafe) => {
+        if (at > (observedSafe ?? await safeHead(rpc, profile.finality))) return 'PENDING';
         const block = await canonicalBlock(rpc, at);
         return String(block.hash).toLowerCase() === current.sourceBlockHash ? 'SAFE' : 'REORGANIZED';
-      });
+      }, prior === current ? { block: at, finality: profile.finality, pending: 'PENDING' } : undefined);
       if (source === 'REORGANIZED') return { status: 'DIVERGENT', code: 'ROUTER_SOURCE_REORGANIZED', progress };
       if (source === 'SAFE') { progress = { ...progress, sourceSafe: true }; changed = true; }
     }
-    const delivery = await withProvider(dt, 'bridge:destination-finality',
-      rpc => observeDestination(rpc, profile, pair, call, owner, progress, changed));
+    const observedDestinationBlock = progress.fill ? BigInt(progress.fill.blockNumber)
+      : progress.scanCheckpoint && BigInt(progress.scanFrom) > BigInt(call.destinationFromBlock) ? BigInt(progress.scanFrom) - 1n : null;
+    const delivery = await withProvider<BridgeDelivery>(dt, 'bridge:destination-finality',
+      (rpc, observedSafe) => observeDestination(rpc, profile, pair, call, owner, progress, changed, observedSafe),
+      observedDestinationBlock === null ? undefined : { block: observedDestinationBlock, finality: profile.finality, pending: { status: 'PENDING', progress, changed } });
     if (delivery.status === 'NOT_OBSERVED')
       return await refund(deps, group, call, profile, pair, delivery.progress, t) ?? delivery;
     return delivery;
@@ -161,9 +192,9 @@ export async function observeBridgeDelivery(deps: { readonly evm: (chain: string
 
 /** Every attempt uses one provider for the safe head, log windows, and canonical inclusion. Failed attempts discard their cursor. */
 async function observeDestination(rpc: ChainTransport['rpc'], profile: RouterProfile, pair: ReturnType<typeof acrossPairOf>,
-  call: AcrossDepositUserCall, owner: string, progress: BridgeProgress, changed: boolean): Promise<BridgeDelivery> {
+  call: AcrossDepositUserCall, owner: string, progress: BridgeProgress, changed: boolean, observedSafe?: bigint): Promise<BridgeDelivery> {
   // 2. The destination fill of THIS deposit: logs of the pinned SpokePool for (origin chain, deposit id), up to the destination `safe` head.
-  const latest = await safeHead(rpc, profile.finality);
+  const latest = observedSafe ?? await safeHead(rpc, profile.finality);
   if (!progress.fill) {
     const source = { depositId: progress.depositId, inputAmount: call.inputAmount, outputAmount: call.outputAmount,
       depositor: owner, fillDeadline: call.fillDeadline }, route = { recipient: owner, minimumOutput: call.outputAmount, expectedOutput: call.outputAmount };

@@ -42,7 +42,7 @@ async function readBlock(read: ChainTransport['rpc'], id: string) {
   const block = await read('eth_getBlockByNumber', [id, false]) as { number?: string; hash?: string; timestamp?: string; transactions?: readonly unknown[] } | null;
   const number = quantity(block?.number), hash = lower(block?.hash), timestamp = quantity(block?.timestamp);
   if (number === null || !HASH.test(hash) || timestamp === null || id.startsWith('0x') && number !== BigInt(id))
-    throw new Error('BLOCK_UNAVAILABLE');
+    throw new Error('PUBLIC_RPC_HISTORY_UNAVAILABLE');
   return { number, hash, timestamp, transactions: Array.isArray(block?.transactions) ? block.transactions : [] };
 }
 
@@ -149,9 +149,12 @@ export async function inspectWalletBatch(t: ChainTransport | null, input: {
       // Ask only for a fixed built-in tracer against the finalized hash, without a provider-supplied script.
       readingTrace = true;
       const trace = await read('debug_traceTransaction', [hash, { tracer: 'callTracer', timeout: '5s' }]) as Frame | null;
+      // A malformed tracer answer is a provider failure (another endpoint may answer), never evidence about the batch.
+      const traceCalls: unknown = trace?.calls;
+      if (!trace || !frameMatches(trace, from, to, quantity(tx.value) ?? -1n, callData) || traceCalls !== undefined && !Array.isArray(traceCalls))
+        throw new Error('PUBLIC_RPC_HISTORY_UNAVAILABLE');
       readingTrace = false;
-      if (!trace || !frameMatches(trace, from, to, quantity(tx.value) ?? -1n, callData) || trace.error)
-        return unresolved('WALLET_BATCH_TRACE_UNAVAILABLE');
+      if (trace.error) return unresolved('WALLET_BATCH_TRACE_UNAVAILABLE');
       let execution = trace;
       if (!direct) {
         const evt = receipt.status === '0x1' ? entryPointResult(receipt, to, owner) : null;

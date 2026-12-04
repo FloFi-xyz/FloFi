@@ -105,10 +105,14 @@ describe('product shell rendering', () => {
       ready: true, authenticated: true, externalWallets: { ready: { evm: true, solana: false },
         connected: [{ ecosystem: 'evm', address, name: 'Rabby Wallet', icon: null, chainId: '0x1' }] },
     };
-    const privy = snapshot as FloFiPrivy;
     const props = { copilotMode: null, walletHint: [], loginWallet: { ecosystem: 'evm', address } as const };
-    const markup = renderToStaticMarkup(createElement(FloFiPrivyContext.Provider, { value: privy, children:
+    const render = (value: typeof snapshot) => renderToStaticMarkup(createElement(FloFiPrivyContext.Provider, { value: value as FloFiPrivy, children:
       createElement(ProductBootstrapProvider, { value: props, children: createElement(TopBar, { tab: 'Dashboard', setTab: vi.fn() }) }) }));
+    const pending = render({ ...snapshot, ready: false });
+    expect(pending).toContain('Restoring wallet…');
+    expect(pending).not.toContain(' · Base</span>');
+    expect(render({ ...snapshot, authenticated: false })).toContain(' · Base</span>');
+    const markup = render(snapshot);
     expect(markup).toContain('title="Rabby Wallet"');
     expect(markup).toContain(' · Ethereum Mainnet</span>');
     expect(markup).not.toContain(' · Base</span>');

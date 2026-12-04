@@ -317,9 +317,11 @@ async function delegationLanded(t: ChainTransport, owner: string, delegate: stri
 }
 /** Reconciles an owner user operation from its bundle transaction's receipt on the chain (`circle`: ADR-0010, a Circle-paid operation's facts). */
 export async function reconcileUserOperation(t: ChainTransport, group: EvmGroupCalls, userOpHash: string, transactionHash: string | null,
-  circle: CircleReconciliation | null = null): Promise<GroupReconciliation> {
+  circle: CircleReconciliation | null = null, observedOnChain = false): Promise<GroupReconciliation> {
   if (!transactionHash) return { status: 'PENDING' };
-  const r = await t.rpc('eth_getTransactionReceipt', [transactionHash]) as EvmReceipt | null;
+  const params = [transactionHash];
+  const r = (observedOnChain ? await t.rpc('eth_getTransactionReceipt', params, { historicalTransaction: true })
+    : await t.rpc('eth_getTransactionReceipt', params)) as EvmReceipt | null;
   if (!r) return { status: 'PENDING' };
   const entryPoint = circle?.entryPoint.toLowerCase() ?? erc4337.ENTRY_POINT_V0_7;
   const event = erc4337.userOperationEvent(r.logs ?? [], userOpHash, entryPoint);
