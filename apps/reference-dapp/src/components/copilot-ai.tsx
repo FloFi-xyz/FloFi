@@ -336,7 +336,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   /** BUILD-FLOFI-CONVERSATION-HISTORY-001: the open request as it may be kept with its conversation (a restored one still unbound: as it was saved). */
   const restorable = useCallback((): RestorableCopilot | null => {
     if (restored.current && conversation.current.draft?.snapshot === UNBOUND_SNAPSHOT) return restored.current.saved;
-    return restorableCopilot(conversation.current);
+    return restorableCopilot(conversation.current, savedRecipientsSnapshot().recipients);
   }, []);
   /**
    * BUILD-FLOFI-CONVERSATION-HISTORY-001: reopens a kept question (after `clear`); false when it does not read as one (nothing changes then).

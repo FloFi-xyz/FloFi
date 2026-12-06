@@ -35,6 +35,20 @@ function elsewhere(from: CopilotSession) {
 const answer = (session: CopilotSession) => session.say(MIXED, intent.action(act.transfer({ network: 'ARBITRUM', asset: 'USDC', amount: '5', recipient: MIXED })))!;
 
 describe('restoring FloFi\'s open authoring question', () => {
+  it('final review (TRANSFER-PAYMENTS-1): is not kept once the conversation names a saved recipient no turn masked', () => {
+    const session = asked();
+    const dayane: SavedRecipient = { id: 'rcp_dayane', label: 'Dayane', address: MIXED, ecosystem: 'EVM', createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' };
+    const other: SavedRecipient = { ...dayane, id: 'rcp_other', label: 'Bruno', address: toChecksumAddress('0x1111111111111111111111111111111111111111') };
+    // A local turn (a batch edit, an answer here) adds the person's words to the transcript without masking them.
+    const named = { ...session.state, transcript: [...session.state.transcript, { role: 'user' as const, text: 'remova a Dayane' }] };
+    expect(restorableCopilot(named, [dayane])).toBeNull();
+    expect(restorableCopilot({ ...session.state, segment: [...session.state.segment, `send it to ${MIXED.toLowerCase()}`] }, [dayane])).toBeNull();
+    // Kept as before when no saved recipient is named (or the list is not known on this page).
+    expect(restorableCopilot(named, [other])).not.toBeNull();
+    expect(restorableCopilot(named, [])).not.toBeNull();
+    expect(restorableCopilot(session.state, [dayane])).not.toBeNull();
+  });
+
   it('keeps the request as plain data and its binding; a restored plan (another object, the same content) has the same binding', () => {
     const session = asked(), saved = restorableCopilot(session.state)!;
     expect(saved).toMatchObject({ format: 'flofi.copilot-question.v1', bound: { workflowId: session.workflow.workflowId, revision: session.workflow.revision } });
