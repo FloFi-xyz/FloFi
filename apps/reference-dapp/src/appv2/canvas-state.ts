@@ -38,14 +38,20 @@ export const setChatWidth = (width: number) => set({ ...state, chatCollapsed: fa
 export function dragChatTo(width: number, from?: number) {
   if (width < CHAT.collapseBelow) set({ ...state, chatCollapsed: true, chatWidth: from === undefined ? state.chatWidth : clampChatWidth(from) }); else setChatWidth(width);
 }
+/** When the pending repeat was asked for: a request older than the Editor's wait presses nothing (the person went elsewhere meanwhile). */
+let repeatAt = 0;
+export const repeatRequestedAt = () => repeatAt;
 /** A plan was restored to be repeated: it is followed in the conversation (no Canvas), and the Editor presses its own Simulate once that plan is the one shown. */
-export const requestRepeat = (workflowId: string) => set({ ...state, open: false, chatCollapsed: false, repeat: workflowId });
+export const requestRepeat = (workflowId: string) => { repeatAt = Date.now(); set({ ...state, open: false, chatCollapsed: false, repeat: workflowId }); };
 export const settleRepeat = () => set({ ...state, repeat: null });
-/** "Editar": the existing reopen of a saved plan; restored, it is shown on the Canvas. A plan whose read failed changes nothing. */
-export async function editPlan(reopen: (workflowId: string) => Promise<boolean>, workflowId: string) { if (await reopen(workflowId)) openCanvas(); }
+/**
+ * "Editar": the existing reopen of a saved plan; restored, it is shown on the Canvas. A plan whose read failed changes nothing. Choosing to edit
+ * ends any repeat still pending (nothing is pressed for a plan the person chose to edit).
+ */
+export async function editPlan(reopen: (workflowId: string) => Promise<boolean>, workflowId: string) { settleRepeat(); if (await reopen(workflowId)) openCanvas(); }
 /** "Repetir": the same reopen; restored, the Editor is asked to press its own Simulate for it (`editor.tsx`). Nothing here simulates. */
 export async function repeatPlan(reopen: (workflowId: string) => Promise<boolean>, workflowId: string) { if (await reopen(workflowId)) requestRepeat(workflowId); }
 export const useCanvasState = () => useSyncExternalStore(subscribe, () => state, () => INITIAL);
 /** For tests. */
-export const resetCanvasState = () => set(INITIAL);
+export const resetCanvasState = () => { repeatAt = 0; set(INITIAL); };
 export const canvasState = () => state;

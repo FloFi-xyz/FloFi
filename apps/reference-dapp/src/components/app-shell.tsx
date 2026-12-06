@@ -232,6 +232,12 @@ export type ShellView = {
   /** Editor only: the footer of the stage shown, and which pane a phone-width screen shows. */
   readonly footer?: ReactNode; readonly mobilePane?: string | undefined;
   /**
+   * What "Repetir" must respect before it presses the footer's own Simulate: whether this plan's simulation is one only the owner starts (FIX-07,
+   * the same rule as the auto-continue and the chat: it may open a wallet request, which a press outside the person's own gesture can lose), and
+   * whether any part of this workflow ran or may have run (`workflowStarted`: its next step would be a continuation, never a repeat).
+   */
+  readonly manualSimulation: boolean; readonly workflowStarted: boolean;
+  /**
    * Editor only: the one conversation panel (the same element the Editor places beside its stages; with a presentation it is not inside `body`),
    * and the Canvas's save and restore notices (Create only).
    */
@@ -1256,6 +1262,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         canvas: automateCanvas ? { workflow: state.workflow, name: workflowName, dismiss: () => setAutomateCanvas(false) } : null }}/>;
   // APPV2: what an optional presentation receives (see `ShellView`). Built only when one is given; nothing below changes without it.
   const shellView = (area: ShellArea, body: ReactNode, parts: Pick<ShellView, 'footer' | 'mobilePane' | 'portfolio' | 'chat' | 'saveStatus'> = {}): ShellView => ({ area, interactive, pathname: pathname ?? null, tab,
+    manualSimulation: simulationSource.kind === 'universal' || (simulationSource.kind === 'router' && !routerState.session), workflowStarted,
     workflowName, steps: orderedActions.length,
     plan: orderedActions.map(node => { const card = composerSummary(state.workflow, node, context);
       return { nodeId: node.nodeId, action: card.action, provider: card.provider, chain: card.chain, amount: card.amount, pair: card.detail ?? card.bridgePair }; }),

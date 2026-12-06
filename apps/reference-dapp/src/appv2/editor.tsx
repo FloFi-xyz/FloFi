@@ -19,7 +19,7 @@ import { SettingsSelects } from './settings-select';
 import { StageCardMotion } from './stage-card-motion';
 import { CompactOptionsContext } from '../components/compact-options';
 import { assetPickerPresentation } from './asset-picker';
-import { CHAT, closeCanvas, dragChatTo, openCanvas, setChatCollapsed, setChatWidth, settleRepeat, useCanvasState } from './canvas-state';
+import { CHAT, closeCanvas, dragChatTo, openCanvas, repeatRequestedAt, setChatCollapsed, setChatWidth, settleRepeat, useCanvasState } from './canvas-state';
 import { ActionIcon } from '../components/action-icon';
 import { Icon, paths } from './icons';
 import styles from './editor.module.css';
@@ -146,6 +146,13 @@ function CanvasTools({ head, save }: { head: CanvasHeadView; save(): void }) {
 /** How long a repeat waits for the restored plan's Simulate to become available (wallet and network reads settle first) before it stops waiting. */
 const REPEAT_WAIT = 12_000;
 /**
+ * Whether a repeat may still press the restored plan's Simulate: never for a simulation only the owner starts (FIX-07: it may open a wallet
+ * request), never once any part of the plan ran or may have run from this browser (its next step would be a continuation, not a repeat), and
+ * never for a request older than the wait (the person went elsewhere meanwhile). The plan stays restored; the person presses Simulate.
+ */
+export const repeatMayPress = (view: Pick<ShellView, 'manualSimulation' | 'workflowStarted'>, requestedAt: number, now: number): boolean =>
+  !view.manualSimulation && !view.workflowStarted && now - requestedAt <= REPEAT_WAIT;
+/**
  * Presses the footer's own Simulate when it is offered and enabled, and says whether it did. Only that control (the lifecycle's Simulate, or the
  * whole-workflow "Simulate workflow"): never a Review, an authorization or a wallet action, and never a control that is disabled.
  */
@@ -268,7 +275,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
    */
   useEffect(() => {
     if (!repeat) return;
-    if (view.workflow.workflowId !== repeat || view.tab !== 'Build') { settleRepeat(); return; }
+    if (view.workflow.workflowId !== repeat || view.tab !== 'Build' || !repeatMayPress(view, repeatRequestedAt(), Date.now())) { settleRepeat(); return; }
     const started = Date.now();
     const timer = window.setInterval(() => {
       if (pressSimulate(root.current?.querySelector('[data-v2-foot]') ?? null) || Date.now() - started > REPEAT_WAIT) settleRepeat();
@@ -276,7 +283,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
     const cancel = (event: Event) => { if (event.isTrusted) settleRepeat(); };
     window.addEventListener('pointerdown', cancel, true); window.addEventListener('keydown', cancel, true);
     return () => { window.clearInterval(timer); window.removeEventListener('pointerdown', cancel, true); window.removeEventListener('keydown', cancel, true); };
-  }, [repeat, view.workflow.workflowId, view.tab]);
+  }, [repeat, view.workflow.workflowId, view.tab, view.manualSimulation, view.workflowStarted]);
 
   // Without the Canvas, a stage that opens (the simulation, the Review, the execution) is the end of the conversation: it is brought into view.
   const staging = !open && view.tab !== 'Build';

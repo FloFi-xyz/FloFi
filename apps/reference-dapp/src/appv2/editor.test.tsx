@@ -7,9 +7,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { ShellView } from '../components/app-shell';
 import type { CanvasHeadAction } from '../components/workflow-canvas';
 import { EditorChromeProvider } from '../components/editor-chrome';
-import { CHAT, canvasState, closeCanvas, dragChatTo, editPlan, openCanvas, repeatPlan, resetCanvasState, setChatCollapsed, setChatWidth } from './canvas-state';
+import { CHAT, canvasState, closeCanvas, dragChatTo, editPlan, openCanvas, repeatPlan, repeatRequestedAt, resetCanvasState, setChatCollapsed, setChatWidth } from './canvas-state';
 import { CopilotPresentationContext } from '../components/copilot-panel';
-import { EditorArea, menuRows, planValue, pressSimulate } from './editor';
+import { EditorArea, menuRows, planValue, pressSimulate, repeatMayPress } from './editor';
 
 // A server render reads the store's first state (closed); these tests draw the state the store holds.
 vi.mock('./canvas-state', async original => { const actual = await original<typeof import('./canvas-state')>(); return { ...actual, useCanvasState: () => actual.canvasState() }; });
@@ -61,6 +61,27 @@ describe('APPV2 repeat', () => {
     await repeatPlan(async () => true, 'a1');
     // A plan being repeated is followed in the conversation: the Canvas stays closed.
     expect(canvasState()).toMatchObject({ open: false, repeat: 'a1' });
+  });
+});
+
+describe('APPV2 "Repetir" respects what only the owner starts, what already ran, and the person\'s later choice (final review)', () => {
+  it('presses nothing for a simulation only the owner starts (FIX-07), for a plan that ran or may have run, or for a stale request', () => {
+    const now = 1_000_000;
+    expect(repeatMayPress({ manualSimulation: false, workflowStarted: false }, now - 1_000, now)).toBe(true);
+    expect(repeatMayPress({ manualSimulation: true, workflowStarted: false }, now - 1_000, now)).toBe(false);
+    expect(repeatMayPress({ manualSimulation: false, workflowStarted: true }, now - 1_000, now)).toBe(false);
+    expect(repeatMayPress({ manualSimulation: false, workflowStarted: false }, now - 13_000, now)).toBe(false);
+  });
+  it('records when a repeat was asked for, and choosing Editar ends a repeat still pending', async () => {
+    const before = Date.now();
+    await repeatPlan(async () => true, 'a1');
+    expect(repeatRequestedAt()).toBeGreaterThanOrEqual(before);
+    await editPlan(async () => true, 'a1');
+    expect(canvasState()).toMatchObject({ open: true, repeat: null });
+    // Even when the plan's read fails, the person chose to edit: the earlier repeat is not pressed later.
+    await repeatPlan(async () => true, 'a1');
+    await editPlan(async () => false, 'a1');
+    expect(canvasState().repeat).toBeNull();
   });
 });
 
