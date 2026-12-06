@@ -9,7 +9,7 @@
  * No automatic reconnection: a Privy session left in this browser (for example right after Disconnect) never signs anyone in by itself.
  * Only a sign-in the person completes on this page (or Google's redirect back to it) reaches FloFi's server; anything else is logged out.
  */
-import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from 'react';
 import { useLocale } from '../../i18n/locale';
 import { privyMoveToExisting, privySignIn, type AccountState } from '../../app/account-action';
 import { useFloFiPrivy } from '../../accounts/privy-client';
@@ -47,7 +47,23 @@ export const LOGOUT_TIMEOUT_MS = 10_000;
 
 /** BUILD-FLOFI-IDENTITY-RECOVERY-UX-001: the sign-in methods of another account, named by kind only (never an address). */
 export const METHOD_KIND_LABEL: Readonly<Record<string, string>> = { google: 'Google', apple: 'Apple', email: 'Email', eip155: 'Web3 wallet', solana: 'Solana wallet' };
-export function SignInScreen({ state, initialError, returnTo, returningFromOAuth = false, mode = null }: { state: AccountState; initialError: string | null; returnTo: string;
+/**
+ * APPV2: what an optional presentation of this screen draws. Every value is this screen's own state and every action is the one its own
+ * buttons run (the same Privy calls, the same server verification); the presentation decides nothing about who is signed in.
+ */
+export type SignInView = {
+  readonly availability: AccountState['availability']; readonly configured: boolean; readonly prepared: boolean;
+  readonly busy: Method | 'finish' | null; readonly error: string | null; readonly notice: string; readonly mode: 'reauth' | 'move' | null;
+  readonly existing: readonly string[] | null; readonly returnTo: string;
+  readonly emailOpen: boolean; readonly email: string; readonly code: string; readonly sent: string | null;
+  unavailable(method: Method): boolean;
+  google(): void; apple(): void; wallet(): void; toggleEmail(): void;
+  setEmail(value: string): void; setCode(value: string): void; sendCode(event?: { preventDefault(): void }): void; verify(event: { preventDefault(): void }): void; anotherEmail(): void;
+  addToExisting(): void; anotherMethod(): void; separateAccount(): void;
+};
+export function SignInScreen({ state, initialError, returnTo, returningFromOAuth = false, mode = null, render }: { state: AccountState; initialError: string | null; returnTo: string;
+  /** APPV2: an optional presentation (see SignInView). Absent, the screen renders exactly as before. */
+  render?: ((view: SignInView) => ReactNode) | undefined;
   returningFromOAuth?: boolean;
   /** `reauth`: confirm the account already signed in (a step-up). `move`: sign in to the account that keeps everything (a duplicate is closing). */
   mode?: 'reauth' | 'move' | null }) {
@@ -217,6 +233,13 @@ export function SignInScreen({ state, initialError, returnTo, returningFromOAuth
         : busy === method && method !== 'email' ? <small>{t('Opening…')}</small> : null}</span></button>;
   };
 
+  if (render) return <>{render({ availability: available, configured, prepared, busy, error, notice, mode, existing, returnTo,
+    emailOpen: open === 'email', email, code, sent, unavailable,
+    google: () => void begin('google', () => privy!.loginWithOAuth('google')), apple: () => void begin('apple', () => privy!.loginWithOAuth('apple')),
+    wallet: () => void begin('wallet', () => privy!.loginWithWallet()), toggleEmail: () => { setError(null); setOpen(open === 'email' ? null : 'email'); },
+    setEmail, setCode: value => setCode(value.replace(/\D/g, '').slice(0, 6)), sendCode: event => void sendCode(event), verify: event => void verify(event),
+    anotherEmail: () => { setSent(null); setCode(''); }, addToExisting: () => void addToExisting(),
+    anotherMethod: () => { setExisting(null); started.current = false; }, separateAccount: () => { started.current = true; void finish(true); } })}</>;
   return <AccountShell showcase="account">
     <h1 className={styles.title}>{t('Sign in')}<span>{t('your way')}</span></h1>
     <p className={styles.lead}>{t('Sign in to your FloFi account or create one with Google, your email or your wallet.')}</p>

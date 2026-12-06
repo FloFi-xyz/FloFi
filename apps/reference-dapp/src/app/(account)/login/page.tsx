@@ -8,7 +8,7 @@ import { redirect } from 'next/navigation';
 import { accountState } from '../../account-action';
 import { safeReturnPath } from '../../../accounts/account-session';
 import { needsWalletOnboarding } from '../../../accounts/account-model';
-import { SignInScreen } from '../../../components/account/sign-in';
+import { SignInV2 } from '../../../appv2/login';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'FloFi · Sign in', robots: { index: false, follow: false }, referrer: 'no-referrer' };
@@ -28,5 +28,8 @@ export default async function LoginPage({ searchParams }: { searchParams: Search
   // A returning, still-valid session goes straight on, unless the page shows an error.
   if (state.account && !code && !reauth && !moveAsked) redirect(needsWalletOnboarding(state.account) && returnTo.split('?')[0] !== '/developers/console' ? '/onboarding/wallets' : returnTo);
   const returningFromOAuth = params.privy_oauth_code !== undefined || params.privy_oauth_state !== undefined;
-  return <SignInScreen state={state} initialError={code} returnTo={returnTo} returningFromOAuth={returningFromOAuth} mode={reauth ? 'reauth' : moveAsked ? 'move' : null}/>;
+  const mode = reauth ? 'reauth' : moveAsked ? 'move' : null;
+  // The approved Login design is the presentation of this page (owner authorization of 2026-12-05): the same sign-in screen — its state, its
+  // actions, this page and its policy are unchanged — drawn by `SignInV2`.
+  return <SignInV2 state={state} initialError={code} returnTo={returnTo} returningFromOAuth={returningFromOAuth} mode={mode}/>;
 }
