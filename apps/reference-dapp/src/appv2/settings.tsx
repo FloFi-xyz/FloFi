@@ -40,7 +40,9 @@ import styles from './settings.module.css';
  * - Suporte: FloFi's existing public help destinations.
  *
  * Design gaps kept honest (owner decision 4): there is no account-level notification preference and no support inbox, chat or ticket in
- * FloFi today, so neither section offers one; exporting a key is done where it already is (Credentials), never from a new place.
+ * FloFi today, so neither section offers one. Exporting a key (Carteiras) opens the existing Privy export screen, the one Credentials uses, for the
+ * account's own FloFi wallets only: the key is shown by Privy, never in a FloFi page (final review SECURITY-2: this entry point is the approved
+ * design's, under the never-framed headers of every V2 route).
  */
 export type SettingsTab = AccountSection;
 const TABS: readonly SettingsTab[] = ['general', 'account', 'wallets', 'history', 'passkeys', 'notifications', 'support', 'privacy'];
