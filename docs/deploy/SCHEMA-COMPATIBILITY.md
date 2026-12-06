@@ -1539,3 +1539,23 @@ The migration creates one empty table, its constraints and indexes. The foreign 
 - `apps/reference-dapp/src/accounts/bitcoin-wallet-links.pg.test.ts` proves the store on both schema heads: tenant isolation, concurrent linking, replay protection, session binding, unlinking and account deletion.
 
 Emergency reversal (0041 as head only, and only while no link exists; it never deletes a link): `RELEASE-BITCOIN-WALLET-LINKS-0041.reversal.sql` drops only the 0041 table and removes only its ledger row.
+
+## 34. Certificate 0042_conversation_history
+
+| Base history | Certified forward migration | SHA-256 |
+| --- | --- | --- |
+| 0028 `saved_recipients` plus certified 0029–0041 | 0042 `conversation_history` | `9cfe708908ac11c085f85e115430da01a15ab9cceea987da9f612eccff3f6fa1` |
+
+Release A carries the exact SQL and can continue serving schema 41. When schema 42 is present, a signed-in account that turns conversation history on in Privacy & memory can keep its conversations: a title, its messages and its restorable state (the plan and at most one open authoring question). The application seals every content column (AES-256-GCM under a key derived from the dedicated `FLOFI_CONVERSATION_SECRET`, bound to tenant, table, row and column); the database holds identifiers, times, counts and two flags in clear, and no plaintext index of any content. Without the secret, or before 0042 is in the ledger with its exact identity, the feature reports `CONVERSATIONS_UNAVAILABLE` and nothing is read or written.
+
+The migration creates three empty tables, their constraints and indexes. The two foreign keys to `flofi_accounts` briefly lock it with a five-second lock timeout. The ordinary migration still ships schema 28. No production migration is part of Release A.
+
+- 0042 is applied only by `conversation-history-migrate` on exact schema 41 (`CONVERSATION_HISTORY_REQUIRES_SCHEMA_41` below it; a rerun on 42 applies nothing). Release B is that owner-run command after every database consumer runs this certificate.
+- The least-privilege policy is pinned to the schema-42 ledger. The runtime role reads and inserts rows of the three tables, deletes conversations (their messages leave with them by cascade; settings rows are never deleted by the runtime) and updates only the columns a choice, a rename, a pin and a state or message write change. No other role has access. Re-apply it in the same window as the activation; until then the store refuses with `CONVERSATIONS_UNAVAILABLE`. Turning history off, counting and deleting need only those grants and 0042, never the sealing key.
+- A build carrying this certificate cold-starts on schema 41 and on schema 42. While 0042 runs, its foreign keys hold a SHARE ROW EXCLUSIVE lock on `flofi_accounts`: first sign-ins, onboarding and account deletion wait for at most the five-second lock timeout, or the migration rolls back entirely.
+- Deleting an account removes its choice, its conversations and their messages (cascade). A duplicate account that holds conversations is not retired as empty (`CONVERSATIONS`).
+- `packages/cloud-runtime/test/certificate-0042.pg.test.ts` proves the exact bytes, the catalog diff (exactly the new tables, no plaintext content column), the identifier and sealed-size checks, the idempotency reference, account and tenant isolation by key, the cascades, complete rollback on failure or lock timeout, and the emergency reversal.
+- `apps/reference-dapp/backend/conversation-history-migrate.pg.test.ts` proves the operator command.
+- `apps/reference-dapp/src/accounts/conversation-store.pg.test.ts` proves the store: opt-in, sealing, isolation, idempotent and concurrent appends, rename, pin, delete, title search and export.
+
+Emergency reversal (0042 as head only, and only while no choice, conversation or message exists; it never deletes one): `RELEASE-CONVERSATION-HISTORY-0042.reversal.sql` drops only the 0042 tables and removes only its ledger row.

@@ -65,9 +65,9 @@ The snapshot includes metadata and ledger identity and does not include customer
    Confirm a restorable point and keep the catalog reports with the release record.
 2. Using the direct owner endpoint and a trusted secret mechanism such as
    `PGSERVICE` and a protected passfile, run the read-only audit below. Confirm
-   `existing_protections_intact=true`, 41 ledger entries and the expected owner.
-   The policy is pinned to the schema-41 ledger: a schema-40 database applies
-   0041 first (`bitcoin-wallet-links-migrate`), or keeps the previous release's policy.
+   `existing_protections_intact=true`, 42 ledger entries and the expected owner.
+   The policy is pinned to the schema-42 ledger: a schema-41 database applies
+   0042 first (`conversation-history-migrate`), or keeps the previous release's policy.
    Check the role attributes and direct memberships. The activation requires
    login roles with no parent roles and no elevated attributes or owned objects.
    Investigate catalog drift before changing grants. The prior 0016 and ledger

@@ -73,7 +73,7 @@ export type PrivySignIn = { readonly privyUser: string; readonly identities: rea
   readonly existingOnly?: boolean };
 /** Why an account cannot be retired as an empty duplicate (account-store.ts `retirementBlockers`). */
 export type RetirementBlocker = 'WALLETS' | 'WALLET_SIGN_IN' | 'LEGACY_WALLET' | 'RECIPIENTS' | 'BOARDING_PASS' | 'INVITE' | 'LIST_CLAIM' | 'BETA_ACCESS' | 'MCP'
-  | 'SIMULATION' | 'HISTORY' | 'IDENTITIES' | 'DEVELOPER_PROJECTS';
+  | 'SIMULATION' | 'HISTORY' | 'IDENTITIES' | 'DEVELOPER_PROJECTS' | 'CONVERSATIONS';
 /** Every table that can hold something of an account, and the blocker it raises (all scoped by tenant and account). */
 export const RETIREMENT_CHECKS: readonly (readonly [RetirementBlocker, string])[] = [
   ['WALLETS', 'SELECT 1 FROM flofi_account_wallets WHERE tenant_id=$1 AND account_id=$2'],
@@ -368,6 +368,10 @@ export function createAccountStore(db: Database, tenantId: string) {
       const ownership = await q.query<{ installed: boolean }>("SELECT to_regclass('developer_project_owners') IS NOT NULL AS installed");
       if (ownership.rows[0]?.installed && (await q.query("SELECT 1 FROM developer_project_owners o JOIN developer_projects p USING (tenant_id,project_id) WHERE o.tenant_id=$1 AND o.account_id=$2 AND p.status='ACTIVE' LIMIT 1", [tenantId, accountId])).rowCount)
         out.push('DEVELOPER_PROJECTS');
+      // BUILD-FLOFI-CONVERSATION-HISTORY-001: an account that kept conversations (0042, when installed) is never retired as an empty duplicate.
+      const conversations = await q.query<{ installed: boolean }>("SELECT to_regclass('flofi_account_conversations') IS NOT NULL AS installed");
+      if (conversations.rows[0]?.installed && (await q.query('SELECT 1 FROM flofi_account_conversations WHERE tenant_id=$1 AND account_id=$2 LIMIT 1', [tenantId, accountId])).rowCount)
+        out.push('CONVERSATIONS');
       return out;
     },
     /** Every tenant's account that holds this Privy user (a Privy app may serve several tenants, e.g. previews): read only. */

@@ -6,7 +6,8 @@
  *
  * What is kept, where and for how long:
  * - only in THIS browser tab's sessionStorage (removed when the tab closes), never sent to a FloFi server: the conversation's own temporary
- *   state, as the privacy notice describes it, made to outlive a reload of the same tab;
+ *   state, as the privacy notice describes it, made to outlive a reload of the same tab (FloFi V2's opt-in account history is separate:
+   `domain/conversation-history.ts` and `accounts/conversation-store.ts` keep a conversation only when the signed-in person turned it on);
  * - only for a signed-in FloFi account, under an opaque digest of its tenant and account the server supplies (`server/conversation-scope.ts`),
  *   and per workflow identity: another account, tenant or workflow never reads or receives these messages; signing out removes them;
  * - at most `CONVERSATION_LIMITS` (messages, bytes, conversations, 24 hours from the last new message); older ones are dropped, never invented
@@ -89,8 +90,11 @@ function withReadableReview<T extends { review?: unknown }>(value: T): T {
   const { review: _review, ...rest } = value; void _review;
   return rest as T;
 }
-/** Structural check of a stored message: anything unexpected makes the whole record unusable (nothing is guessed or repaired). */
-function storedMessage(value: unknown): ChatMessage | null {
+/**
+ * Structural check of a stored message: anything unexpected makes the whole record unusable (nothing is guessed or repaired). Exported for the
+ * account's conversation history (BUILD-FLOFI-CONVERSATION-HISTORY-001), whose messages are read back through exactly this check.
+ */
+export function storedMessage(value: unknown): ChatMessage | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const message = value as Record<string, unknown>;
   if (!Number.isSafeInteger(message.id) || (message.id as number) < 0 || typeof message.role !== 'string' || !ROLES.has(message.role) || typeof message.text !== 'string') return null;
