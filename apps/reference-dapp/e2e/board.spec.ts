@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
 import { codeFor, codeHash, linkTokenFor, sha256Hex, tokenIdFor, unsubscribeTokenFor } from '../src/flight/access';
-import { E2E_APP_ORIGIN, returningVisitor } from './app-origin';
+import { E2E_APP_ORIGIN, browserWallet, returningVisitor, signInMethod } from './app-origin';
 import { openSimulationDetails } from './fixtures';
 import { continueToBuilder, navigationTrigger } from './build-entry-navigation';
 import { authorSolanaSwap, chooseSolanaWallet, jupiterControl } from './jupiter-fixtures';
@@ -82,7 +82,7 @@ async function privy(page: Page, identity: { email?: string; wallet?: { address:
   await context.addInitScript(identity => { (window as unknown as { __FLOFI_PRIVY_E2E_IDENTITY__: unknown }).__FLOFI_PRIVY_E2E_IDENTITY__ = identity; }, identity);
 }
 async function emailSignIn(page: Page, email: string) {
-  await page.getByRole('button', { name: 'Email', exact: true }).click();
+  await (await signInMethod(page, 'Email')).click();
   await page.getByLabel('Email address').fill(email);
   await page.getByRole('button', { name: 'Email me a code' }).click();
   await page.getByLabel(/Enter the 6-digit code/).fill(EMAIL_CODE);
@@ -889,7 +889,7 @@ if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects direct 
   const address = '11111111111111111111111111111112';
   await privy(page, { wallet: { address, chain: 'solana' } });
   await page.goto('/login?returnTo=%2Fboard');
-  await page.getByRole('button', { name: 'Web3 Wallet', exact: true }).click();
+  await browserWallet(page).click();
   await expect(page).toHaveURL('/board');
   const unproved = await post(page, '/api/build-estimate', {});
   expect(unproved.status).toBe(403);
@@ -915,7 +915,7 @@ if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects direct 
     const later = await returning.newPage();
     await privy(later, { wallet: { address, chain: 'solana' } });
     await later.goto('/login');
-    await later.getByRole('button', { name: 'Web3 Wallet', exact: true }).click();
+    await browserWallet(later).click();
     await expect(later).toHaveURL('/app');
     await expect(later.locator('.app-shell')).toBeVisible();
     expect(await query(`SELECT method FROM flofi_account_sessions WHERE account_id = $1 AND method = 'SOLANA'`, [grant!.account_id])).toEqual([{ method: 'SOLANA' }, { method: 'SOLANA' }]);
@@ -946,7 +946,7 @@ if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects one acc
     [`fle_${randomBytes(16).toString('hex')}`, owner]);
   await privy(page, { wallet: { address: wallet } });
   await page.goto('/login?returnTo=%2Fboard');
-  await page.getByRole('button', { name: 'Web3 Wallet', exact: true }).click();
+  await browserWallet(page).click();
   await expect(page).toHaveURL('/board');
   const { code } = await accessEmail(owner);
   expect((await post(page, '/api/board/access/code', { email: owner, code })).status).toBe(200);
@@ -960,7 +960,7 @@ if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects one acc
     const duplicate = await later.newPage();
     await privy(duplicate, { google, googleEmail: owner, wallet: { address: wallet }, link: { google, googleEmail: owner } });
     await duplicate.goto('/login?returnTo=%2Fboard');
-    await duplicate.getByRole('button', { name: 'Google', exact: true }).click();
+    await (await signInMethod(duplicate, 'Google')).click();
     const question = duplicate.locator('[data-existing-account="true"]');
     await expect(question).toContainText('This email already belongs to a FloFi account.');
     await expect(question).toContainText('Web3 wallet');
@@ -970,7 +970,7 @@ if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects one acc
     await question.getByRole('button', { name: 'Add this sign-in to that account' }).click();
     await expect(duplicate).toHaveURL(/\/login\?move=1$/);
     await expect(duplicate.locator('[data-sign-in-mode="move"]')).toContainText('Sign in to the account that keeps everything');
-    await duplicate.getByRole('button', { name: 'Web3 Wallet', exact: true }).click();
+    await browserWallet(duplicate).click();
     await expect(duplicate).toHaveURL('/account/sign-in-methods');
     const confirm = duplicate.locator('[data-move-confirm="true"]');
     await expect(confirm).toContainText('Close the duplicate account?');
@@ -997,7 +997,7 @@ if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects one acc
     const again = await returning.newPage();
     await privy(again, { google, googleEmail: owner });
     await again.goto('/login');
-    await again.getByRole('button', { name: 'Google', exact: true }).click();
+    await (await signInMethod(again, 'Google')).click();
     await expect(again).toHaveURL('/app');
     await expect(again.locator('.app-shell')).toBeVisible();
     expect(await query(`SELECT account_id FROM flofi_account_sessions WHERE method = 'GOOGLE' AND account_id = $1 LIMIT 1`, [main!.account_id])).toEqual([{ account_id: main!.account_id }]);
@@ -1029,13 +1029,13 @@ if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects a board
     EN: { create: 'Create a separate account', title: 'You boarded with another sign-in.', continue: 'Continue to my account',
       help: 'Need help signing in?', boardedMethod: 'Sign in with the method I boarded with', emailLabel: 'Your boarding email',
       send: 'Email me my sign-in method', sent: 'Check your inbox. If this email is on the list, we sent what you need to sign in.',
-      move: 'Sign in to the account that keeps everything', wallet: 'Web3 Wallet', confirm: 'Close the duplicate account?',
+      move: 'Sign in to the account that keeps everything', confirm: 'Close the duplicate account?',
       understand: 'I understand the duplicate account will be closed for good.', close: 'Close it and continue', closed: 'The duplicate account is closed.',
       linkGoogle: 'Link Google', linked: 'Linked. You can now sign in with it.', methods: 'Sign-in methods', addMethod: 'Add a sign-in method' },
     PT: { create: 'Criar uma conta separada', title: 'Você embarcou com outro login.', continue: 'Continuar para minha conta',
       send: 'Enviar meu método de login', sent: 'Confira sua caixa de entrada. Se este e-mail estiver na lista, enviamos o que você precisa para entrar.',
       help: 'Precisa de ajuda para entrar?', boardedMethod: 'Entrar com o método que usei para embarcar', emailLabel: 'Seu e-mail de embarque',
-      move: 'Entre na conta que fica com tudo', wallet: 'Carteira Web3', confirm: 'Fechar a conta duplicada?',
+      move: 'Entre na conta que fica com tudo', confirm: 'Fechar a conta duplicada?',
       understand: 'Entendo que a conta duplicada será fechada de vez.', close: 'Fechar e continuar', closed: 'A conta duplicada foi fechada.',
       linkGoogle: 'Vincular Google', linked: 'Vinculado. Agora você pode entrar com ele.', methods: 'Métodos de login', addMethod: 'Adicionar um método de login' },
   } as const;
@@ -1061,7 +1061,7 @@ if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects a board
       const page = await first.newPage();
       await privy(page, { wallet: { address: wallet } });
       await page.goto('/login?returnTo=%2Fboard');
-      await page.getByRole('button', { name: t.wallet, exact: true }).click();
+      await browserWallet(page).click();
       await expect(page).toHaveURL('/board');
       const { code } = await accessEmail(owner);
       expect((await post(page, '/api/board/access/code', { email: owner, code })).status).toBe(200);
@@ -1097,7 +1097,7 @@ if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects a board
       const page = await later.newPage();
       await privy(page, { google, googleEmail: owner, wallet: { address: wallet }, link: { google, googleEmail: owner } });
       await page.goto('/login?returnTo=%2Fboard');
-      await page.getByRole('button', { name: 'Google', exact: true }).click();
+      await (await signInMethod(page, 'Google')).click();
       await page.locator('[data-existing-account="true"]').getByRole('button', { name: t.create }).click();
       // Authentication UX & Login Regression Fix (P0): the person's other account goes straight to /board's recovery, never through wallet
       // onboarding, and cannot open it directly either (a wallet created there would make it impossible to close).
@@ -1154,7 +1154,7 @@ if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects a board
       expect(await query(`SELECT account_id FROM flofi_account_identities WHERE kind = 'GOOGLE' AND subject = $1`, [google])).not.toEqual([{ account_id: main }]);
       // The duplicate's Privy session was still open in this browser (/board does not end it): the methods wait until it has ended, so the
       // keeper's login is never started over it (Privy would ignore it, as its real SDK does).
-      await page.getByRole('button', { name: t.wallet, exact: true }).click();
+      await browserWallet(page).click();
       expect(await page.evaluate(() => (window as unknown as { __FLOFI_PRIVY_E2E_IGNORED_LOGINS__?: number }).__FLOFI_PRIVY_E2E_IGNORED_LOGINS__ ?? 0)).toBe(0);
       await expect(page).toHaveURL('/account/sign-in-methods');
       // Only this step: the confirmation, never the full page (other methods, an email field, the duplicate section).
@@ -1193,7 +1193,7 @@ if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects a board
       const page = await again.newPage();
       await privy(page, { google, googleEmail: owner });
       await page.goto('/login');
-      await page.getByRole('button', { name: 'Google', exact: true }).click();
+      await (await signInMethod(page, 'Google')).click();
       await expect(page).toHaveURL('/app');
       await expect(page.locator('.app-shell')).toBeVisible();
       await page.goto('/board');
@@ -1224,7 +1224,7 @@ if (process.env.FLOFI_FLIGHT_TEAM_E2E === 'MOCKED_LOOPBACK_ONLY') test('temporar
     await page.evaluate(address => {
       (window as unknown as { __FLOFI_PRIVY_E2E_IDENTITY__: unknown }).__FLOFI_PRIVY_E2E_IDENTITY__ = { wallet: { address, chain: 'ethereum' } };
     }, address);
-    await page.getByRole('button', { name: 'Web3 Wallet', exact: true }).click();
+    await browserWallet(page).click();
   };
   const original = await before();
   await at(context, FINAL_CALL);

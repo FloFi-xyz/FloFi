@@ -7,6 +7,7 @@
  * keeps the release isolated on 3108. The value is strict: decimal digits without sign, spaces or leading zeros, an unprivileged port
  * (1024–65535), and never one of the suites' own loopback harness or fork ports.
  */
+import type { Locator, Page } from '@playwright/test';
 import { PRIVACY_NOTICE_COOKIE, PRIVACY_NOTICE_VERSION } from '../src/domain/privacy-notice.ts';
 import { LANGUAGE_COOKIE, type Language } from '../src/i18n/language.ts';
 
@@ -76,3 +77,17 @@ export async function chooseLanguage(context: { addCookies(cookies: readonly Rec
   await context.addCookies([{ name: LANGUAGE_COOKIE, value: language, domain: url.hostname, path: '/', expires: -1, httpOnly: false,
     secure: url.protocol === 'https:', sameSite: 'Lax' }]);
 }
+
+/**
+ * The approved /login (owner, 2026-12-05; `src/appv2/login.tsx`): Google, Apple and Email are offered behind "Create a wallet with email or
+ * Google" (one row that opens them), and the wallet sign-in is "Browser wallet" (with "Other wallets", the same provider chooser). EN and PT.
+ */
+export const signInChoices = (page: Page): Locator => page.getByRole('button', { name: /^(Create a wallet with email or Google|Criar carteira com email ou Google)/ });
+/** One email/social sign-in method, its row opened first when it is closed. */
+export async function signInMethod(page: Page, name: 'Google' | 'Apple' | 'Email'): Promise<Locator> {
+  const choices = signInChoices(page);
+  if (await choices.getAttribute('aria-expanded') !== 'true') await choices.click();
+  return page.getByRole('group', { name: /^(Sign-in methods|Métodos de login)$/ }).getByRole('button', { name, exact: true });
+}
+/** The wallet sign-in (the wallet provider's own chooser). */
+export const browserWallet = (page: Page): Locator => page.getByRole('button', { name: /^(Browser wallet|Carteira do navegador)/ });

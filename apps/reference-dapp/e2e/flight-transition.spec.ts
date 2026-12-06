@@ -19,7 +19,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
 import { codeFor, codeHash, linkTokenFor, sha256Hex, tokenIdFor } from '../src/flight/access';
-import { E2E_APP_ORIGIN } from './app-origin';
+import { E2E_APP_ORIGIN, browserWallet } from './app-origin';
 
 const PRIVY = process.env.FLOFI_PRIVY_EMULATOR_ORIGIN ?? '';
 const harness = process.env.FLOFI_ACCOUNT_HARNESS_ORIGIN ?? '';
@@ -122,7 +122,7 @@ async function person(page: Page, { board }: { board: boolean }) {
   await at(page.context(), BOARDING);
   await privy(page, address);
   await page.goto('/login?returnTo=%2Fboard');
-  await page.getByRole('button', { name: 'Web3 Wallet', exact: true }).click();
+  await browserWallet(page).click();
   await expect(page).toHaveURL('/board');
   expect((await post(page, '/api/board/access/code', { email, code })).status).toBe(200);
   const account = await accountOf(address);
@@ -197,7 +197,7 @@ if (process.env.FLOFI_BETA_ACCESS === 'beta') {
     await page.getByRole('button', { name: 'Board now' }).click();
     await expect(page).toHaveURL(/\/login\?returnTo=%2Fboard%3Fboard%3D1$/);
     paints.length = 0;
-    await page.getByRole('button', { name: 'Web3 Wallet', exact: true }).click();
+    await browserWallet(page).click();
     // Sign-in returns to /board?board=1; the board's own check binds the proven entry, boards the person and opens /app.
     await expect(page).toHaveURL(/\/app$/, { timeout: 30_000 });
     await expect(page.locator('.app-shell')).toBeVisible();
