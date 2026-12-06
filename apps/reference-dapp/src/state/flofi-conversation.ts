@@ -373,6 +373,25 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     }
   }
   /**
+   * BUILD-FLOFI-CONVERSATION-HISTORY-001 (review CHAT-1): a conversation with its own identity (V2) outlives the plan it is about, so the workspace
+   * calls this just before it puts the plan `workflowId` in the Editor (a saved plan reopened). Another plan ends the previous plan's follow-ups
+   * exactly as `open()` ends them when /app's thread changes with its workflow: FloFi's open question, a live Send destination or Buy Bitcoin
+   * question, a commit, Review, resume or hand-over in flight, the run followed (and its start), re-quotes and declined continuations, the
+   * automation cards, the Copilot's state, and a late answer of a turn written before (`session`). The thread, its messages and numbering, its
+   * language and the composer stay. Nothing is simulated, reviewed or sent here. Inert without a conversation identity (/app), for the same plan,
+   * and from the untouched draft (/app carries that one's conversation into the workflow that replaces it); a restored destination or Buy Bitcoin
+   * question stays, answered only in the plan and wallet it was asked against (`restoredSlots`).
+   */
+  function endFollowUps(workflowId: string) {
+    const shown = latest.current.state.workflow;
+    if (!direct || !conversation || workflowId === shown.workflowId || !actionable(shown)) return;
+    session.current += 1;
+    if (!restoredSlots.current) { slotQuestion.current = null; setDestination(null); buyBitcoin.current = null; }
+    setQuestion(null); setAutomation(null); setManage(null);
+    copilot.clear(); pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
+    resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
+  }
+  /**
    * BUILD-FLOFI-CONVERSATION-HISTORY-001: the open authoring question this conversation could be reopened on, as it may be kept (null when FloFi's
    * last message asks nothing, when FloFi's own lifecycle question — a confirmation, a Review, a continuation — is open, or when no authoring state
    * stands behind it).
@@ -1449,7 +1468,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     manage, dismissManage: () => setManage(null), buyBitcoinAwaiting,
     phase, question: question?.open.kind ?? null, direct,
     // BUILD-FLOFI-CONVERSATION-HISTORY-001: which thread these messages are (its identity: the conversation's, or the workflow's), and its open
-    // authoring question as it may be kept.
-    threadId: thread.key === null ? null : thread.key.slice(thread.key.indexOf('|') + 1), clarification: clarificationNow };
+    // authoring question as it may be kept; `endFollowUps` (review CHAT-1) for a plan switch inside a conversation with its own identity.
+    threadId: thread.key === null ? null : thread.key.slice(thread.key.indexOf('|') + 1), clarification: clarificationNow, endFollowUps };
 }
 export type FlofiConversation = ReturnType<typeof useFlofiConversation>;

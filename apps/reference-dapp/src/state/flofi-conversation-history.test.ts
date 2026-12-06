@@ -244,6 +244,78 @@ describe('BUILD-FLOFI-CONVERSATION-HISTORY-001 chat threads keyed by conversatio
     expect(chat.phase).not.toBe('AWAITING_MISSING_FIELDS');
   });
 
+  // Review CHAT-1: Saved plans → Edit/Repeat, a start-screen plan or the execution history put another plan in this conversation's Editor; the
+  // workspace then ends the previous plan's follow-ups (`endFollowUps`) before the restore, as /app does by opening the new workflow's thread.
+  it('review CHAT-1: another plan opened in the same conversation ends the previous plan\'s follow-ups: no Review it never asked for, no slot answered in it', async () => {
+    await show(A);
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
+    const other = { ...editor.workflow, workflowId: 'workflow-plan-p' }, request = vi.fn();
+    reviewedPatch = { networkAction: { label: 'Switch to Base Sepolia', network: 'Base Sepolia', disabled: false, request }, walletNetwork: 'Arbitrum One' }; lifecycle(reviewedPatch);
+    let chat = await say('Review workflow');
+    // FloFi promised to continue the Review once the wallet switches (the resume is armed for the plan on the Canvas).
+    expect(chat.messages.at(-1)?.options).toEqual(['Switch to Base Sepolia']);
+    const said = chat.messages.length;
+    chat.endFollowUps(other.workflowId);
+    editor = { workflow: other, error: null }; store();
+    // The wallet is now on the other plan's network: nothing is offered any more, and nothing continues by itself.
+    reviewedPatch = { networkAction: undefined, walletNetwork: 'Base Sepolia' }; lifecycle(reviewedPatch);
+    render(); await flush(); chat = render();
+    expect(simulate).not.toHaveBeenCalled();
+    expect(texts(chat).some(text => text.includes('is now on'))).toBe(false);
+    expect(chat.phase).not.toBe('AWAITING_MISSING_FIELDS');
+    // The thread itself is kept: the same conversation, its messages and its numbering.
+    expect(chat.threadId).toBe(A);
+    expect(chat.messages).toHaveLength(said);
+    // A Send waiting for its destination ends with its plan too: an address said next is not added to the plan now shown.
+    chat = await say('send 5 USDC on Arbitrum');
+    expect(chat.phase).toBe('AWAITING_MISSING_FIELDS');
+    chat.endFollowUps('workflow-plan-q');
+    editor = { workflow: { ...other, workflowId: 'workflow-plan-q' }, error: null }; store(); lifecycle();
+    chat = render();
+    expect(chat.phase).not.toBe('AWAITING_MISSING_FIELDS');
+    expect(chat.clarification()).toBeNull();
+    const before = JSON.stringify(editor.workflow);
+    await say('0x3333333333333333333333333333333333333333');
+    expect(JSON.stringify(editor.workflow)).toBe(before);
+    expect(simulate).not.toHaveBeenCalled();
+  });
+
+  it('review CHAT-1: ends nothing on /app, for the same plan or from the untouched draft; a restored destination stays bound to its own plan and wallet', async () => {
+    // The untouched draft: its conversation carries on into the plan that replaces it, as /app carries it.
+    await show(A);
+    let chat = await say('send 5 USDC on Arbitrum');
+    expect(chat.phase).toBe('AWAITING_MISSING_FIELDS');
+    chat.endFollowUps('workflow-plan-p'); chat = render();
+    expect(chat.phase).toBe('AWAITING_MISSING_FIELDS');
+    // The same plan reopened: nothing ends.
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
+    chat = await say('send 5 USDC on Arbitrum');
+    expect(chat.phase).toBe('AWAITING_MISSING_FIELDS');
+    chat.endFollowUps(editor.workflow.workflowId); chat = render();
+    expect(chat.phase).toBe('AWAITING_MISSING_FIELDS');
+    // A restored destination question stays through another plan, and is still answered only in the plan and wallet it was asked against.
+    const question = { id: 2, role: 'system' as const, text: SEND_DESTINATION_QUESTION };
+    const asked = planBinding(editor.workflow, '0x1111111111111111111111111111111111111111');
+    handed[B] = { messages: [{ id: 0, role: 'system', text: 'Welcome' }, { id: 1, role: 'you', text: 'send 5 USDC on Arbitrum' }, question],
+      clarification: { message: question, after: 'send 5 USDC on Arbitrum', bound: asked, destination: { request: 'send 5 USDC on Arbitrum', network: 'ARBITRUM' } } };
+    chat = await show(B);
+    expect(chat.phase).toBe('AWAITING_MISSING_FIELDS');
+    chat.endFollowUps('workflow-plan-p');
+    editor = { workflow: { ...editor.workflow, workflowId: 'workflow-plan-p' }, error: null }; store(); lifecycle();
+    chat = render();
+    expect(chat.phase).toBe('AWAITING_MISSING_FIELDS');
+    expect(chat.clarification()).toMatchObject({ bound: asked, destination: { request: 'send 5 USDC on Arbitrum' } });
+    const before = JSON.stringify(editor.workflow);
+    await say('0x3333333333333333333333333333333333333333');
+    expect(JSON.stringify(editor.workflow)).toBe(before);
+    // /app (no conversation identity): this ends nothing (its thread changes with the workflow instead).
+    identity = null; render(); await flush();
+    chat = await say('send 5 USDC on Arbitrum');
+    expect(chat.phase).toBe('AWAITING_MISSING_FIELDS');
+    chat.endFollowUps('workflow-plan-q'); chat = render();
+    expect(chat.phase).toBe('AWAITING_MISSING_FIELDS');
+  });
+
   it('review CHAT-2: a restored destination question saved again before it is answered keeps the plan and wallet it was asked against', async () => {
     const question = { id: 2, role: 'system' as const, text: SEND_DESTINATION_QUESTION };
     const history = [{ id: 0, role: 'system' as const, text: 'Welcome' }, { id: 1, role: 'you' as const, text: 'send 5 USDC on Arbitrum' }, question];

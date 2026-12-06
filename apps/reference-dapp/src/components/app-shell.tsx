@@ -369,6 +369,9 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   async function reopenWorkflow(id: string) {
     const document = await library.open(id);
     if (!document) return false;
+    // APPV2 (review CHAT-1): a conversation the presentation gave its own identity outlives the plan it is about, so another plan put in the
+    // Editor first ends the previous plan's chat follow-ups (on /app the chat's thread changes with the workflow; there this does nothing).
+    conversation.endFollowUps(document.workflow.workflowId);
     restoreWorkflow(document.workflow); setWorkflowName(document.name ?? 'Your Workflow');
     setSaveNotice({ owner: ownerKey, message: 'Workflow restored. Simulate again before reviewing.' });
     setTab('Build');
@@ -1274,7 +1277,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     wallets: { evm: connectedWallet.account, solana: solanaSession?.account.address ?? null },
     savedPlans: { items: library.list?.items ?? null, loading: library.loading, open: workflows.open, reopen: reopenWorkflow, owner: owner ?? null,
       overview: workflow => editorOverview(workflow as Workflow, context, null) },
-    restoreWorkflow: (workflow, name) => { restoreWorkflow(workflow); setWorkflowName(name); setTab('Build'); },
+    // Review CHAT-1: the same as the reopen above (another plan ends the previous plan's chat follow-ups; inert on /app).
+    restoreWorkflow: (workflow, name) => { conversation.endFollowUps(workflow.workflowId); restoreWorkflow(workflow); setWorkflowName(name); setTab('Build'); },
     openConversation: (workflow, name) => {
       // Another plan, or the same plan at another revision (kept on another device): the plan the conversation holds is the one shown.
       const planned = workflow.nodes.some(node => !node.actionType.startsWith('mock-'));
