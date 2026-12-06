@@ -115,6 +115,21 @@ describe('product page Content Security Policy (BUILD-FLOFI-PRIVY-UX-001: every 
     expect(directives(accountPagePolicy(nonce, { FLOFI_PRIVY_BOT_PROTECTION: 'hcaptcha' })).get('style-src')).toBe("'self' 'unsafe-inline'");
     expect(directives(accountPagePolicy(nonce, { FLOFI_PRIVY_BOT_PROTECTION: 'turnstile' }, { signIn: true })).get('style-src')).toBe("'self' 'unsafe-inline'");
   });
+  it('APPV2: the V2 Credentials and Agents routes are never framed and keep the legacy headers of the pages that show the same content', async () => {
+    const frame = (path: string) => directives(proxy(new NextRequest(`https://flofi.xyz${path}`, { headers: { host: 'flofi.xyz' } })).headers.get('content-security-policy') ?? '')
+      .get('frame-ancestors');
+    for (const path of ['/app/credentials', '/connections', '/app/v2/credentials', '/app/v2/agents']) expect(frame(path), path).toBe("'none'");
+    // Every other product route keeps its own policy, unchanged.
+    for (const path of ['/app', '/app/agents', '/app/v2', '/app/v2/workflows', '/app/v2/dashboard']) expect(frame(path), path).toBe("'self'");
+    const { default: nextConfig } = await import('../../next.config');
+    const rules = await nextConfig.headers!();
+    const headersOf = (source: string) => Object.fromEntries((rules.find(rule => rule.source === source)?.headers ?? []).map(header => [header.key, header.value]));
+    for (const source of ['/app/v2/credentials', '/app/v2/agents']) {
+      expect(headersOf(source), source).toEqual(headersOf('/app/credentials'));
+      expect(headersOf(source), source).toMatchObject({ 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' });
+      expect(headersOf(source)['Content-Security-Policy'], source).toContain("frame-ancestors 'none'");
+    }
+  });
   it('covers every page of the product layout and nothing else', () => {
     for (const path of ['/app', '/app/credentials', '/app/dashboard/runs/x', '/approve', '/connections', '/mcp/approve', '/__engineering']) expect(isProductPage(path), path).toBe(true);
     for (const path of ['/', '/login', '/onboarding/wallets', '/docs', '/privacy', '/admin', '/apps', '/approved', '/card-entry']) expect(isProductPage(path), path).toBe(false);

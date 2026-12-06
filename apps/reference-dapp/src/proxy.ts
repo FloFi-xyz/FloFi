@@ -92,7 +92,10 @@ export function proxy(request: NextRequest) {
   // Route handlers that return their own stricter policy (e.g. script-free OAuth consent) keep that response policy.
   return withNonce(request, nonce => productPagePolicy(nonce, { frameAncestors: "'none'" }));
 }
-/** Product pages that hold a handoff secret, account choices or wallet credentials: never framed (as in next.config.ts). */
-const NEVER_FRAMED: ReadonlySet<string> = new Set(['/approve', '/connections', '/app/credentials']);
+/**
+ * Product pages that hold a handoff secret, account choices or wallet credentials: never framed (as in next.config.ts). APPV2: the V2 routes that
+ * show the same content (Credentials; Agents, the connections' wallet links and approval requests) too.
+ */
+const NEVER_FRAMED: ReadonlySet<string> = new Set(['/approve', '/connections', '/app/credentials', '/app/v2/credentials', '/app/v2/agents']);
 // Every request except Next.js's immutable build output and image optimizer: the wallet host must refuse everything that is not its own.
 export const config = { matcher: ['/((?!_next/static|_next/image).*)'] };

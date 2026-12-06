@@ -55,7 +55,9 @@ const config: NextConfig = {
       { source: '/developers/console', headers: sensitive }, { source: '/approve', headers: sensitive }, { source: '/connections', headers: sensitive },
       // BUILD-FLOFI-AUTH-WALLETS-001: sign-in, wallet onboarding and Credentials (wallet import/export) are never framed by another site.
       // BUILD-FLOFI-IDENTITY-RECOVERY-UX-001: Sign-in methods (linking, duplicate-account move) too.
-      ...['/login', '/onboarding', '/onboarding/:path*', '/app/credentials', '/account/sign-in-methods'].map(source => ({ source, headers: [{ key: 'X-Frame-Options', value: 'DENY' },
+      // APPV2: the V2 routes that show the same content — Credentials, and Agents (the connections' wallet links and approval requests, as on
+      // /connections) — keep the same headers; the V2 workspace hosts Privy's frame there, so its origins stay connectable as on /app/credentials.
+      ...['/login', '/onboarding', '/onboarding/:path*', '/app/credentials', '/account/sign-in-methods', '/app/v2/credentials', '/app/v2/agents'].map(source => ({ source, headers: [{ key: 'X-Frame-Options', value: 'DENY' },
         { key: 'Content-Security-Policy', value: `connect-src 'self' ${privyConnect}; frame-ancestors 'none'` }, { key: 'Referrer-Policy', value: 'no-referrer' },
         // BUILD-FLOFI-PRIVY-UX-001: never kept in a cache, so Back after Disconnect cannot show a signed-in page again.
         { key: 'Cache-Control', value: 'no-store' }] })),
