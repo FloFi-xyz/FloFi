@@ -50,7 +50,8 @@ export function revealLimit(box: Box, pane: Box, controls: readonly Box[], safeB
   return limit;
 }
 
-type Reveal = (panel: HTMLElement) => void;
+/** `preferPanel` (APPV2's token selector): when the card and its panel cannot both fit the pane's width, the panel alone is revealed. */
+type Reveal = (panel: HTMLElement, preferPanel?: boolean) => void;
 const RevealContext = createContext<RefObject<Reveal | null> | null>(null);
 
 /** Wraps the Build canvas so cards rendered by React Flow can ask it to reveal their open panel. */
@@ -66,12 +67,13 @@ export function PanelRevealer() {
   const store = useStoreApi();
   useEffect(() => {
     if (!reveal) return;
-    reveal.current = panel => {
+    reveal.current = (panel, preferPanel = false) => {
       const root = store.getState().domNode;
       if (!root || !panel.isConnected) return;
       const pane = root.getBoundingClientRect(), own = panel.getBoundingClientRect();
       const card = (panel.closest('.react-flow__node') ?? panel).getBoundingClientRect();
-      const box = { top: Math.min(own.top, card.top), bottom: Math.max(own.bottom, card.bottom), left: Math.min(own.left, card.left), right: Math.max(own.right, card.right) };
+      const both = { top: Math.min(own.top, card.top), bottom: Math.max(own.bottom, card.bottom), left: Math.min(own.left, card.left), right: Math.max(own.right, card.right) };
+      const box = preferPanel && both.right - both.left > pane.width - 2 * PANEL_SAFE_SIDE ? { top: own.top, bottom: own.bottom, left: own.left, right: own.right } : both;
       const controls = Array.from(root.querySelectorAll<HTMLElement>('.react-flow__panel.bottom'), control => control.getBoundingClientRect())
         .filter(rect => rect.width > 0 && rect.height > 0);
       const offset = revealOffset(box, pane, revealLimit(box, pane, controls));
@@ -86,18 +88,21 @@ export function PanelRevealer() {
   return null;
 }
 
-/** For a side panel: reveal it when it opens, when its size changes and when its opening animation ends. A no-op outside the Build canvas. */
-export function useRevealPanel(panel: RefObject<HTMLElement | null>) {
+/**
+ * For a side panel: reveal it when it opens, when its size changes and when its opening animation ends. A no-op outside the Build canvas.
+ * `preferPanel`: see `Reveal` (absent for every existing panel, which keep their card and panel together as before).
+ */
+export function useRevealPanel(panel: RefObject<HTMLElement | null>, preferPanel = false) {
   const reveal = useContext(RevealContext);
   useEffect(() => {
     const element = panel.current;
     if (!reveal || !element) return;
     let frame = 0;
-    const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => reveal.current?.(element)); };
+    const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => (preferPanel ? reveal.current?.(element, true) : reveal.current?.(element))); };
     schedule();
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
     observer?.observe(element);
     element.addEventListener('animationend', schedule);
     return () => { cancelAnimationFrame(frame); observer?.disconnect(); element.removeEventListener('animationend', schedule); };
-  }, [reveal, panel]);
+  }, [reveal, panel, preferPanel]);
 }

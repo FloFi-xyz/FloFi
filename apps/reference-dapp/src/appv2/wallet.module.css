@@ -1,0 +1,94 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* APPV2 — the wallet card and its menu (board Sidebar). */
+.card {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 50px; padding: 8px 10px;
+  background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: 12px;
+  overflow: hidden;
+}
+.card[data-rail] { justify-content: center; padding: 8px 0; border-color: transparent; background: transparent; }
+.avatar {
+  flex: none; display: grid; place-items: center; width: 32px; height: 32px;
+  border-radius: var(--v2-radius-pill); background: var(--v2-blue-soft); color: var(--v2-link);
+  font: 600 13px/1 var(--v2-font-sans);
+}
+/* A wallet's own mark sits on the paper surface, ringed by the hairline, never tinted. */
+.avatar[data-mark] { background: var(--v2-paper); box-shadow: inset 0 0 0 1px var(--v2-line); }
+.avatar > img { display: block; width: 20px; height: 20px; object-fit: contain; }
+.avatar[data-mark="flofi"] > img { height: 19px; }
+.markDark { display: none !important; }
+:global(:root[data-theme="dark"]) .markLight { display: none !important; }
+:global(:root[data-theme="dark"]) .markDark { display: block !important; }
+.avatarButton { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--v2-radius-pill); background: transparent; cursor: pointer; }
+.avatarButton:hover .avatar { background: var(--v2-blue-light); }
+.identity { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.address { font: 400 13px/1.35 var(--v2-font-mono); color: var(--v2-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.network { font: 400 11px/1.35 var(--v2-font-mono); color: var(--v2-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The network and the wallet's value, "Arbitrum · $1.248,30": on one line where the card is wide enough; where it is not, the value goes to
+   its own line, whole, and the dot between them is not drawn (it sits in the space the row clips at the start of a line). */
+.facts { display: flex; flex-wrap: wrap; overflow: hidden; font: 400 11px/1.35 var(--v2-font-mono); color: var(--v2-muted); }
+.facts > span { position: relative; margin: 0 3ch 0 -3ch; padding-left: 3ch; white-space: nowrap; }
+.facts > span::before { content: "·"; position: absolute; left: 1ch; }
+.status { font: 400 13px/1.35 var(--v2-font-sans); color: var(--v2-ink); }
+.iconButton {
+  flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border: 0; border-radius: 8px; background: transparent; color: var(--v2-muted); cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.iconButton:hover { background: var(--v2-blue-soft); color: var(--v2-blue-ink); }
+.iconButton[data-copy-state="copied"] { color: var(--v2-green); }
+.cardActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.pill {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 16px;
+  border: 2px solid var(--v2-line); border-radius: var(--v2-radius-pill);
+  background: var(--v2-paper); color: var(--v2-ink);
+  font: 500 14px/1.2 var(--v2-font-sans); cursor: pointer; white-space: nowrap;
+}
+.cardActions .pill { flex: 1; }
+.pill:hover:enabled { border-color: var(--v2-blue-light); color: var(--v2-blue-ink); }
+.pill:disabled { opacity: .5; cursor: default; }
+.copyFallback { margin: 8px 2px 0; font: 400 11px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
+.copyFallback span { font-family: var(--v2-font-mono); word-break: break-all; user-select: all; color: var(--v2-ink); }
+
+/* The menu: above the card (beside it from the rail), placed against the viewport by the card. No shadow: a border on paper. */
+.menu {
+  position: fixed; z-index: 70;
+  display: flex; flex-direction: column;
+  padding: 6px;
+  background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-md);
+  color: var(--v2-ink); font: var(--v2-text-body);
+}
+.menuWallet { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px 6px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; padding: 0 6px 0 12px; }
+.segmented { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--v2-line); border-radius: var(--v2-radius-sm); background: var(--v2-soft); }
+.segmented button {
+  min-width: 36px; height: 30px; padding: 0 8px;
+  border: 1px solid transparent; border-radius: 8px;
+  background: transparent; color: var(--v2-muted);
+  font: 600 12px/1 var(--v2-font-sans); cursor: pointer;
+}
+.segmented button[aria-checked="true"] { border-color: var(--v2-blue-light); background: var(--v2-paper); color: var(--v2-link); }
+.divider { height: 1px; margin: 4px 8px; background: var(--v2-line); }
+.item {
+  display: flex; align-items: center; min-height: 40px; padding: 0 12px;
+  border: 0; border-radius: var(--v2-radius-sm);
+  background: transparent; color: var(--v2-ink);
+  font: var(--v2-text-body); text-align: left; text-decoration: none; cursor: pointer;
+}
+.item:hover:not(:disabled) { background: var(--v2-blue-soft); color: var(--v2-blue-ink); }
+.item:disabled { color: var(--v2-muted); cursor: default; }
+
+/* Wallet attention, above the page. State is never color alone: each line is a sentence. */
+.attention {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px 14px;
+  margin: 0; padding: 10px 24px;
+  background: var(--v2-amber-soft); color: var(--v2-amber);
+  font: 400 14px/1.4 var(--v2-font-sans); text-align: center;
+}
+.attention[data-tone="error"] { background: var(--v2-red-soft); color: var(--v2-red); }
+.attention .pill { min-height: 36px; font-size: 13px; }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* No wallet: the card is the way to connect one (never a separate button under it). */
+.connect { flex: 1; min-width: 0; min-height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--v2-ink); font: 600 14px/1.35 var(--v2-font-sans); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.connect:hover:enabled { color: var(--v2-blue-ink); }
+.connect:disabled { opacity: .5; cursor: default; }

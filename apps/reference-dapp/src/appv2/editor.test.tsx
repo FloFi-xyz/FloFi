@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// APPV2: the conversation and the Canvas side by side. Opening and closing is presentation (both stay mounted, one conversation element);
+// "Adicionar passo" lists only what the Canvas offers; "Repetir" presses the existing Simulate and nothing else, and never a closed control.
+import { useContext } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { ShellView } from '../components/app-shell';
+import type { CanvasHeadAction } from '../components/workflow-canvas';
+import { EditorChromeProvider } from '../components/editor-chrome';
+import { CHAT, canvasState, closeCanvas, dragChatTo, editPlan, openCanvas, repeatPlan, resetCanvasState, setChatCollapsed, setChatWidth } from './canvas-state';
+import { CopilotPresentationContext } from '../components/copilot-panel';
+import { EditorArea, menuRows, planValue, pressSimulate } from './editor';
+
+// A server render reads the store's first state (closed); these tests draw the state the store holds.
+vi.mock('./canvas-state', async original => { const actual = await original<typeof import('./canvas-state')>(); return { ...actual, useCanvasState: () => actual.canvasState() }; });
+
+afterEach(resetCanvasState);
+const offered = (...ids: string[]): CanvasHeadAction[] => ids.map(action => ({ action, label: action, disabled: false, add: () => undefined }));
+const names = (rows: ReturnType<typeof menuRows>) => rows.map(group => `${group.title}: ${group.rows.map(row => row.map(item => item.action).join('+')).join(', ')}`);
+const name = (action: string) => ({ swap: 'Trocar', bridge: 'Levar para outra rede', pool: 'Liquidez', supply: 'Emprestar', withdraw: 'Sacar', stocks: 'Ações de empresas' } as Record<string, string>)[action] ?? action;
+
+describe('APPV2 add step menu', () => {
+  it('groups the Canvas\'s own actions as the board does, pairing lend with withdraw and borrow with repay', () => {
+    expect(names(menuRows(offered('swap', 'bridge', 'transfer', 'batch', 'pool', 'supply', 'withdraw', 'borrow', 'repay', 'stocks'), '', name)))
+      .toEqual(['Move: swap, bridge, transfer, batch', 'Yield: pool, supply+withdraw, borrow+repay', 'More: stocks']);
+  });
+  it('never lists an action the Canvas does not offer', () => {
+    expect(names(menuRows(offered('swap', 'supply'), '', name))).toEqual(['Move: swap', 'Yield: supply']);
+    expect(menuRows([], '', name)).toEqual([]);
+  });
+  it('narrows by the shown name, ignoring case and accents', () => {
+    expect(names(menuRows(offered('swap', 'bridge', 'pool', 'supply', 'withdraw', 'stocks'), 'acoes', name))).toEqual(['More: stocks']);
+    expect(names(menuRows(offered('swap', 'bridge', 'pool', 'supply', 'withdraw'), 'SAC', name))).toEqual(['Yield: withdraw']);
+    expect(menuRows(offered('swap'), 'zzz', name)).toEqual([]);
+  });
+});
+
+describe('APPV2 repeat', () => {
+  const footer = (button: { disabled: boolean; click(): void } | null) => ({ querySelector: (selector: string) => {
+    expect(selector).toBe('button[data-lifecycle-action="simulate"], button[data-lifecycle-action="workflow-run"]');
+    return button;
+  } }) as unknown as ParentNode;
+  it('presses the footer\'s Simulate once it is enabled', () => {
+    const click = vi.fn();
+    expect(pressSimulate(footer({ disabled: false, click }))).toBe(true);
+    expect(click).toHaveBeenCalledTimes(1);
+  });
+  it('presses nothing while Simulate is closed or absent', () => {
+    const click = vi.fn();
+    expect(pressSimulate(footer({ disabled: true, click }))).toBe(false);
+    expect(pressSimulate(footer(null))).toBe(false);
+    expect(pressSimulate(null)).toBe(false);
+    expect(click).not.toHaveBeenCalled();
+  });
+  it('asks for a simulation only after the plan was restored; a failed read changes nothing', async () => {
+    await repeatPlan(async () => false, 'a1');
+    expect(canvasState()).toMatchObject({ open: false, repeat: null });
+    await editPlan(async () => true, 'a1');
+    expect(canvasState()).toMatchObject({ open: true, repeat: null });
+    closeCanvas();
+    await repeatPlan(async () => true, 'a1');
+    // A plan being repeated is followed in the conversation: the Canvas stays closed.
+    expect(canvasState()).toMatchObject({ open: false, repeat: 'a1' });
+  });
+});
+
+describe('APPV2 conversation column beside the Canvas', () => {
+  it('resizes within its range and collapses when dragged past its narrowest; reopening restores the width it had', () => {
+    openCanvas();
+    dragChatTo(400);
+    expect(canvasState()).toMatchObject({ chatWidth: 400, chatCollapsed: false });
+    dragChatTo(9999);
+    expect(canvasState().chatWidth).toBe(CHAT.max);
+    dragChatTo(CHAT.collapseBelow + 1);
+    expect(canvasState()).toMatchObject({ chatWidth: CHAT.min, chatCollapsed: false });
+    setChatWidth(432);
+    // A drag from 432 passes the narrowest width on its way to collapsing: the width kept is the one the drag began from.
+    dragChatTo(300, 432); dragChatTo(CHAT.collapseBelow - 1, 432);
+    expect(canvasState()).toMatchObject({ chatWidth: 432, chatCollapsed: true });
+    setChatCollapsed(false);
+    expect(canvasState()).toMatchObject({ chatWidth: 432, chatCollapsed: false });
+  });
+  it('is presentation only: collapsing or resizing changes neither the Canvas being open nor a repeat in progress', async () => {
+    await repeatPlan(async () => true, 'a1');
+    openCanvas();
+    setChatCollapsed(true); setChatWidth(300);
+    expect(canvasState()).toMatchObject({ open: true, repeat: 'a1' });
+  });
+  it('closing the Canvas returns to the conversation, and the next open shows it beside the Canvas again at its width', () => {
+    openCanvas(); setChatWidth(400); setChatCollapsed(true);
+    closeCanvas();
+    expect(canvasState()).toMatchObject({ open: false, chatCollapsed: false, chatWidth: 400 });
+  });
+});
+
+/** Stands for the shell's conversation panel: it draws what the presentation adds after its last message, as the panel does. */
+function Chat() { const presentation = useContext(CopilotPresentationContext); return <aside className="copilot">conversation-node{presentation?.reviews ? ' reviews-shown' : ''}{presentation?.after}</aside>; }
+
+describe('APPV2 conversation and Canvas', () => {
+  const base = { area: 'editor', tab: 'Build', steps: 1, workflowName: 'Weekly ETH', workflow: { workflowId: 'w1' }, saveWorkflow: () => undefined, conversation: { phase: 'READY_TO_REVIEW' },
+    plan: [{ nodeId: 'n1', action: 'Swap', provider: 'Uniswap', chain: 'Base (8453)', amount: '0.001 ETH', pair: 'ETH → USDC' }],
+    savedPlans: { overview: () => ({ count: 1, steps: [], networks: ['Base'], state: 'configured', attention: [], drafts: 0, invalid: false }) },
+    chat: <Chat/>, body: <main>stage-node</main>, footer: <footer className="summary-bar">footer-node</footer>, saveStatus: null };
+  const render = (values: object = {}) => renderToStaticMarkup(<EditorChromeProvider value={{ stepper: <nav>stepper-node</nav> }}>
+    <EditorArea view={{ ...base, ...values } as unknown as ShellView} title="Weekly ETH"/></EditorChromeProvider>);
+  const once = (html: string, ...nodes: string[]) => { for (const node of nodes) expect(html.split(node), node).toHaveLength(2); };
+  it('keeps one conversation, one stage and one footer, whether the Canvas is open or closed', () => {
+    for (const open of [false, true]) {
+      if (open) openCanvas(); else closeCanvas();
+      const html = render();
+      expect(html).toContain(`data-canvas="${open ? 'open' : 'closed'}"`);
+      once(html, 'conversation-node', 'stage-node', 'footer-node', 'stepper-node');
+      expect(html).toContain('Open canvas'); expect(html).toContain('aria-label="Close canvas"');
+    }
+  });
+  it('without the Canvas, closes the conversation with the plan: its steps as their cards state them, and the stage\'s existing footer', () => {
+    closeCanvas();
+    const html = render();
+    const plan = html.slice(html.indexOf('conversation-node'), html.indexOf('</aside>'));
+    for (const text of ['PLAN', '1 step', 'Base', 'Swap', 'Uniswap · Base', '0.001 ETH → USDC', 'Edit on the canvas', 'footer-node', 'reviews-shown']) expect(plan).toContain(text);
+    // The Canvas keeps its place (hidden, inert) while Create is the stage: the plan card does not hold it.
+    expect(plan).not.toContain('stage-node');
+    expect(html).toMatch(/<section[^>]*aria-label="Plan canvas"[^>]*inert=""/);
+  });
+  it('without the Canvas, a stage that is not the Canvas (Simulate, Execute) is shown inside the plan, with its own panels and actions', () => {
+    closeCanvas();
+    for (const tab of ['Simulate', 'Execute']) {
+      const html = render({ tab });
+      const plan = html.slice(html.indexOf('conversation-node'), html.indexOf('</aside>'));
+      expect(plan).toContain('stage-node'); expect(plan).toContain('footer-node');
+      once(html, 'stage-node', 'footer-node');
+    }
+  });
+  it('states an execution status on the plan only from the execution\'s own state', () => {
+    closeCanvas();
+    expect(render()).not.toContain('planPill');
+    expect(render({ conversation: { phase: 'AWAITING_WALLET' } })).toContain('Awaiting signature');
+    expect(render({ conversation: { phase: 'COMPLETED' } })).toContain('Completed');
+  });
+  it('beside the Canvas, the conversation holds no plan card and the footer closes the Canvas column', () => {
+    openCanvas();
+    const html = render();
+    const chat = html.slice(html.indexOf('conversation-node'), html.indexOf('</aside>'));
+    for (const absent of ['PLAN', 'footer-node', 'stage-node', 'reviews-shown']) expect(chat).not.toContain(absent);
+    expect(html).not.toMatch(/<section[^>]*aria-label="Plan canvas"[^>]*inert=""/);
+    expect(html).toMatch(/<div class="[^"]*headActions[^"]*" inert=""/);
+  });
+  it('collapsed beside the Canvas, the conversation stays mounted (inert) and a control reopens it; the same messages, stage and footer', () => {
+    openCanvas(); setChatCollapsed(true);
+    const html = render();
+    expect(html).toContain('data-chat="collapsed"');
+    expect(html).toMatch(/<section[^>]*aria-label="Conversation"[^>]*inert=""/);
+    expect(html).toContain('aria-label="Show conversation"'); expect(html).toContain('role="separator"');
+    once(html, 'conversation-node', 'stage-node', 'footer-node');
+    // Without the Canvas the conversation is the page: never hidden, whatever was chosen beside it.
+    closeCanvas();
+    const alone = render();
+    expect(alone).not.toContain('data-chat="collapsed"'); expect(alone).not.toContain('role="separator"');
+    expect(alone).not.toMatch(/<section[^>]*aria-label="Conversation"[^>]*inert=""/);
+  });
+  it('an empty plan shows no plan card', () => {
+    closeCanvas();
+    const html = render({ steps: 0, plan: [] });
+    expect(html).not.toContain('PLAN'); expect(html).not.toContain('footer-node');
+  });
+  it('writes a step\'s amount and pair as one value', () => {
+    expect(planValue('0.001 ETH', 'ETH → USDC')).toBe('0.001 ETH → USDC');
+    expect(planValue('2 USDC', undefined)).toBe('2 USDC');
+    expect(planValue('—', 'SOL/USDC')).toBe('SOL/USDC');
+    expect(planValue('100 USDC', 'Base → Solana')).toBe('100 USDC · Base → Solana');
+  });
+});

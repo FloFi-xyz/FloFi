@@ -4,6 +4,9 @@ import { reviewedFeeRate } from '../server/universal-router/fee-obligation';
 import { BridgeRequoteChanges } from './bridge-requote-changes';
 import { destinationWalletMessage, requotedMessage } from '../domain/simulation-presentation';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { CommitInput, CompactOptionDetail, CompactOptionList, ROUTING_NAMES } from './compact-options';
+import { editorReducer } from '../domain/editor';
+import type { Command } from '../domain/commands';
 import { checkDestinationAddress, destinationEcosystemOf, destinationLabel } from '../domain/destination-wallet';
 import { localizedProvider, retryAccountWallets, useDestinationWallets } from '../state/destination-wallets';
 import { loadSavedRecipients, useSavedRecipients } from '../state/saved-recipients-store';
@@ -167,7 +170,9 @@ function UniversalAssetPicker({ networkKey, value, onChange, label, inputLabel }
  * an existing bridge — only what the card does not edit itself (recipient, routing, slippage), with no protocol text. Every other parameter (networks,
  * assets, amount) is carried unchanged into the same validated SET_UNIVERSAL_BRIDGE command; the card and the chat edit those.
  */
-export function UniversalBridgeForm({ nodeId, onDone, options = false }: { nodeId?: string; onDone?: () => void; options?: boolean }) {
+export function UniversalBridgeForm({ nodeId, onDone, options = false, direct = false }: { nodeId?: string; onDone?: () => void; options?: boolean;
+  /** APPV2: an existing bridge's settings apply as they change (`applySetting`), with no "Review bridge change". Absent, exactly as before. */
+  direct?: boolean }) {
   const { t: tr } = useLocale();
   const { state, propose, dispatch, dismissProposal, context, executedNodeIds = [], amountInputs = {} } = useWorkflow();
   const node = state.workflow.nodes.find(n => n.nodeId === nodeId), existing = node ? universalBridgeDetails(node) : null;
@@ -275,8 +280,35 @@ export function UniversalBridgeForm({ nodeId, onDone, options = false }: { nodeI
     if (!currentAuto || currentAuto.expiresAt <= Date.now()) { void requestAuto(); return false; }
     return true;
   };
+  /**
+   * APPV2 (owner request of 2026-12-06): in V2's settings an existing bridge's routing applies when it is chosen and its destination wallet when it
+   * is committed (Enter, or focus leaving it), with no separate "Review bridge change": one ordinary edit of the APPLIED bridge with only that
+   * setting changed (a draft amount, network or asset on the card is never applied with it; the card applies those), validated as the proposal
+   * was. A step already executed in this run stays a proposal the owner reviews, as its max price difference does. The new revision retires
+   * every quote, simulation and Review: Simulate, Review and the wallet signature are still required.
+   */
+  const applies = Boolean(direct && options && nodeId && existing);
+  function applySetting(patch: Partial<Pick<UniversalBridgeInput, 'routing' | 'recipient'>>) {
+    if (!nodeId || !existing) return;
+    const applied = universalInputOf(existing), next = { ...applied, ...patch };
+    if (next.routing === applied.routing && next.recipient === applied.recipient) { setError(''); return; }
+    const command: Command = { type: 'SET_UNIVERSAL_BRIDGE', nodeId, input: next, source: 'CANVAS', baseRevision: state.workflow.revision };
+    try {
+      createUniversalBridgeFromInput(nodeId, next);
+      const preview = editorReducer(state, command, context);
+      if (preview.error) throw new Error(preview.error);
+    } catch (cause) {
+      const code = cause instanceof Error ? cause.message : 'UNIVERSAL_BRIDGE_INPUT_INVALID';
+      setError(slippageRangeMessage(code, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS) ?? code);
+      return;
+    }
+    setError(''); setAuto(null);
+    if (executedNodeIds.includes(nodeId)) { propose(command); return; }
+    dismissProposal(); dispatch(command);
+  }
   function submit(event: FormEvent) {
     event.preventDefault();
+    if (applies) return;
     try {
       // BUILD-FLOFI-UX-FIX-003: the compact options propose the amount the card shows (its draft, as the Router form does), never a hidden older one.
       const proposed = { ...input, amount, ...options && existing ? { slippage: existing.slippage } : {} };
@@ -310,19 +342,29 @@ export function UniversalBridgeForm({ nodeId, onDone, options = false }: { nodeI
         Credentials; several: a choice), editable to any public address of the destination network, checked as the server checks it. */}
     {/* Review round 2: the field's accessible name is its visible label; the message under it is its description; with no automatic wallet
         (several to choose from, or none) the placeholder names the kind of address, never "your connected wallet". */}
-    <label className="universal-destination" data-destination-state={destinationState}>{tr(bitcoinDestination ? 'Bitcoin address' : 'Destination wallet')}<input ref={destinationInput} autoComplete="off" spellCheck={false} maxLength={80} value={input.recipient}
-      list={destinationOptions.length ? destinationListId : undefined} title={input.recipient || autoDestination?.address || undefined}
-      aria-invalid={destinationCheck && !destinationCheck.ok || undefined} aria-describedby={destinationMessage ? destinationMessageId : undefined}
-      placeholder={autoDestination ? destinationLabel(input.destination, localizedProvider(autoDestination, tr))
-        : bitcoinDestination ? tr('Bitcoin address (bc1…, 1… or 3…)') : cross ? tr(destinationEcosystem === 'solana' ? 'Solana address' : 'Address (0x…)') : tr('Your connected wallet')} onChange={e => set({ recipient: e.target.value })}/></label>
+    {(() => {
+      const field = { autoComplete: 'off', spellCheck: false, maxLength: 80, value: input.recipient,
+        list: destinationOptions.length ? destinationListId : undefined, title: input.recipient || autoDestination?.address || undefined,
+        'aria-invalid': destinationCheck && !destinationCheck.ok || undefined, 'aria-describedby': destinationMessage ? destinationMessageId : undefined,
+        placeholder: autoDestination ? destinationLabel(input.destination, localizedProvider(autoDestination, tr))
+          : bitcoinDestination ? tr('Bitcoin address (bc1…, 1… or 3…)') : cross ? tr(destinationEcosystem === 'solana' ? 'Solana address' : 'Address (0x…)') : tr('Your connected wallet') };
+      return <label className="universal-destination" data-destination-state={destinationState}>{tr(bitcoinDestination ? 'Bitcoin address' : 'Destination wallet')}
+        {applies ? <CommitInput {...field} inputRef={destinationInput} applied={existing!.recipient} onDraft={recipient => set({ recipient })} onCommit={recipient => applySetting({ recipient })}/>
+          : <input ref={destinationInput} {...field} onChange={e => set({ recipient: e.target.value })}/>}</label>;
+    })()}
     {destinationOptions.length > 0 && <datalist id={destinationListId}>{destinationOptions.map(option => <option key={option.address} value={option.address} label={option.label}/>)}</datalist>}
     {bitcoinDestination && !input.recipient && savedBitcoin.length > 0 && <div className="composer-destination-choices" role="group" aria-label={tr('Saved Bitcoin addresses')}>
       {savedBitcoin.map(recipient => <button key={recipient.address} type="button" className="composer-destination-choice" title={recipient.address}
         onClick={() => { set({ recipient: recipient.address }); destinationInput.current?.focus(); }}>{tr('Saved recipient: {0}', recipient.label)}</button>)}</div>}
     {destinationMessage && <small id={destinationMessageId} role="status" className={destinationState === 'error' ? 'composer-recipient-error' : destinationState === 'attention' ? 'composer-destination-warning' : undefined}>{destinationMessage}</small>}
     {destinationRetry && <button type="button" className="composer-destination-choice composer-destination-connect" onClick={() => { retryAccountWallets(); destinationInput.current?.focus(); }}>{tr('Try again')}</button>}
-    <label>{tr('Routing')}<select aria-label={tr('Universal bridge routing')} value={input.routing} onChange={e => set({ routing: e.target.value as UniversalBridgeRouting })}>
-      {(Object.keys(UNIVERSAL_BRIDGE_ROUTING_LABEL) as UniversalBridgeRouting[]).map(k => <option key={k} value={k}>{tr(UNIVERSAL_BRIDGE_ROUTING_LABEL[k])}</option>)}</select></label>
+    <label>{tr('Routing')}<select aria-label={tr('Universal bridge routing')} value={input.routing} onChange={e => {
+      const routing = e.target.value as UniversalBridgeRouting;
+      set({ routing }); if (applies) applySetting({ routing });
+    }}>
+      {/* APPV2: brief routing names, the selected one explained under the field (`compact-options.tsx`); without V2, exactly as before. */}
+      <CompactOptionList names={ROUTING_NAMES} options={(Object.keys(UNIVERSAL_BRIDGE_ROUTING_LABEL) as UniversalBridgeRouting[]).map(k => ({ value: k, text: tr(UNIVERSAL_BRIDGE_ROUTING_LABEL[k]) }))}/></select></label>
+    <CompactOptionDetail text={tr(UNIVERSAL_BRIDGE_ROUTING_LABEL[input.routing])}/>
     {compact && existing ? <AppliedSlippageControls label={tr('Max price difference (%)')} inputLabel={tr('Universal bridge max price difference (%)')} maxLength={5}
       bps={existing.slippage} maximumBps={UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS} onCommit={commitSlippage}
       autoBps={autoBps} {...autoSupported ? { onRequestAuto: requestAuto } : {}} canApplyAuto={autoStillValid} autoPending={currentAuto?.pending ?? false}/> : <>
@@ -333,7 +375,7 @@ export function UniversalBridgeForm({ nodeId, onDone, options = false }: { nodeI
     {currentAuto && !currentAuto.pending && autoBps === null && <small role="status">{tr('Relay could not recommend a price difference for this bridge. Check the networks, assets and amount, or enter a value.')}</small>}
     {!compact && <small>{tr('The guaranteed minimum you receive is fixed in the reviewed provider order. Provider fees are listed at Review. FloFi records a 0.80% fee obligation on each completed workflow; it is not charged at this time.')}</small>}
     {error && <p role="alert">{tr(MESSAGES[error] ?? error)}</p>}
-    <button type="submit">{tr(nodeId ? 'Review bridge change' : 'Review bridge proposal')}</button>
+    {!applies && <button type="submit">{tr(nodeId ? 'Review bridge change' : 'Review bridge proposal')}</button>}
     {onDone && <button type="button" className="quiet" onClick={onDone}>{tr('Cancel')}</button>}
   </form>;
 }

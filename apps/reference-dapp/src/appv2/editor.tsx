@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+'use client';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { createPortal } from 'react-dom';
+import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { TextReplacements, useLocale } from '../i18n/locale';
+import { CONCISE_TEXT } from './concise-text';
+import { CanvasWheelZoomContext } from '../components/canvas-navigator';
+import { StageViewportContext, type StageViewport } from '../components/simulate-workflow-canvas';
+import type { ShellView } from '../components/app-shell';
+import { CopilotPresentationContext, type CopilotPresentation } from '../components/copilot-panel';
+import { CANVAS_FOCUS_EVENT } from '../components/editor-overview-panel';
+import { EditorChromeProvider, useEditorChrome } from '../components/editor-chrome';
+import { WorkflowName } from '../components/workflow-name';
+import { CanvasHeadContext, type CanvasHeadAction, type CanvasHeadView } from '../components/workflow-canvas';
+import { AssetPickerPresentationContext, CardAmountAssistContext } from '../components/composer-card';
+import { AmountAssist } from './amount-assist';
+import { SettingsSelects } from './settings-select';
+import { StageCardMotion } from './stage-card-motion';
+import { CompactOptionsContext } from '../components/compact-options';
+import { assetPickerPresentation } from './asset-picker';
+import { CHAT, closeCanvas, dragChatTo, openCanvas, setChatCollapsed, setChatWidth, settleRepeat, useCanvasState } from './canvas-state';
+import { ActionIcon } from '../components/action-icon';
+import { Icon, paths } from './icons';
+import styles from './editor.module.css';
+
+/** A React Flow viewport's transform ("translate(12px, 34px) scale(0.9)") as its viewport, or null. */
+function canvasTransform(transform: string | undefined): { x: number; y: number; zoom: number } | null {
+  const match = /translate\((-?[\d.e+-]+)px,\s*(-?[\d.e+-]+)px\)\s*scale\((-?[\d.e+-]+)\)/.exec(transform ?? '');
+  const [x, y, zoom] = match ? [Number(match[1]), Number(match[2]), Number(match[3])] : [NaN, NaN, NaN];
+  return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(zoom) && zoom > 0 ? { x, y, zoom } : null;
+}
+
+/**
+ * APPV2 — the conversation and the Canvas, side by side (approved boards "Canvas aberto ao lado do chat" and "Canvas — adicionar passo").
+ *
+ * Presentation only. Both columns are the existing elements of the one shell: the conversation panel (`view.chat`, the single conversation the
+ * shell holds) and the stage shown (`view.body`: the existing Canvas with its cards on Create, the existing Simulate and Execute stages), with
+ * the stage's existing footer. Opening or closing the Canvas changes which columns are shown and nothing else: both stay mounted, so the
+ * conversation, the workflow, its cards and any unapplied card value are exactly what they were.
+ */
+
+/** The board's groups and names for the Canvas's existing step actions (by the action's own id); an action the Canvas does not offer has no row. */
+const MENU: readonly { readonly title: string; readonly rows: readonly (readonly string[])[] }[] = [
+  { title: 'Move', rows: [['swap'], ['bridge'], ['transfer'], ['batch']] },
+  { title: 'Yield', rows: [['pool'], ['supply', 'withdraw'], ['borrow', 'repay'], ['lending']] },
+  { title: 'More', rows: [['stocks']] },
+];
+/** Each row's mark: the Canvas cards' own action icons (`ActionIcon`); a paired row (Lend · Withdraw, Borrow · Repay) shows its first action's. */
+const ICONS: Readonly<Record<string, Parameters<typeof ActionIcon>[0]['action']>> = { swap: 'swap', bridge: 'bridge', transfer: 'transfer', batch: 'batch',
+  pool: 'pool', supply: 'supply', withdraw: 'withdraw', borrow: 'borrow', repay: 'repay', lending: 'lending', stocks: 'stocks' };
+const GROUP_ICONS: Readonly<Record<string, keyof typeof paths>> = { Move: 'route', Yield: 'percent', More: 'grid' };
+const NAMES: Readonly<Record<string, string>> = { swap: 'Swap', bridge: 'Bridge to another network', transfer: 'Send', batch: 'Send to several wallets',
+  pool: 'Liquidity', supply: 'Lend', withdraw: 'Withdraw', borrow: 'Borrow', repay: 'Repay', lending: 'Lending', stocks: 'Stocks' };
+const plain = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+/** The menu's rows for the actions the Canvas offers, narrowed by what was typed (matched against each action's shown name). */
+export function menuRows(offered: readonly CanvasHeadAction[], query: string, name: (action: string) => string) {
+  const byId = new Map(offered.map(item => [item.action, item] as const)), wanted = plain(query.trim());
+  return MENU.map(group => ({ title: group.title, rows: group.rows.map(row => row.map(id => byId.get(id)).filter((item): item is CanvasHeadAction => Boolean(item))
+    .filter(item => !wanted || plain(name(item.action)).includes(wanted))).filter(row => row.length > 0) })).filter(group => group.rows.length > 0);
+}
+
+/** "Adicionar passo": the Canvas's own step actions in the board's menu. Choosing one calls the Canvas's existing add (`item.add`), nothing else. */
+function AddStep({ head }: { head: CanvasHeadView }) {
+  const { t: tr } = useLocale();
+  const [open, setOpen] = useState(false), [query, setQuery] = useState('');
+  const root = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null), search = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+  const name = (action: string) => tr(NAMES[action] ?? action);
+  const groups = menuRows(head.groups.flat(), query, name);
+  const close = useCallback((returnFocus: boolean) => { setOpen(false); setQuery(''); if (returnFocus) button.current?.focus({ preventScroll: true }); }, []);
+  useEffect(() => {
+    if (!open) return;
+    search.current?.focus({ preventScroll: true });
+    const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) close(false); };
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
+  }, [open, close]);
+  // Editing paused (an execution is running): the menu cannot stay open over a Canvas that takes no step.
+  useEffect(() => { if (head.runActive) setOpen(false); }, [head.runActive]);
+  function onKey(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); return; }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return;
+    const items = [...list.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []];
+    if (!items.length) return;
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (at < 0 && (event.key === 'Home' || event.key === 'End') ) return;
+    event.preventDefault();
+    if (event.key === 'ArrowUp' && at <= 0) { search.current?.focus(); return; }
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : event.key === 'ArrowDown' ? Math.min(at + 1, items.length - 1) : at - 1;
+    items[next]?.focus();
+  }
+  const mark = (action: string) => <span className={styles.menuIcon} aria-hidden="true"><ActionIcon action={ICONS[action] ?? 'action'}/></span>;
+  const item = (entry: CanvasHeadAction, marked = true) => <button key={entry.action} type="button" role="menuitem" className={styles.menuItem} disabled={entry.disabled}
+    onClick={() => { close(false); entry.add(); }}>{marked && mark(entry.action)}{name(entry.action)}</button>;
+  return <div ref={root} className={styles.addStep} onKeyDown={onKey}>
+    <button ref={button} type="button" className={styles.pill} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} disabled={head.runActive}
+      onClick={() => (open ? close(false) : setOpen(true))}><Icon size={16} stroke={1.9}>{paths.plus}</Icon>{tr('Add step')}</button>
+    {open && <div id={menuId} className={styles.menu}>
+      <label className={styles.menuSearch}><Icon size={16}>{paths.search}</Icon><span className={styles.srOnly}>{tr('Search step')}</span>
+        <input ref={search} type="search" value={query} placeholder={tr('Search step')} autoComplete="off" onChange={event => setQuery(event.target.value)}/></label>
+      <div ref={list} role="menu" aria-label={tr('Add step')} className={styles.menuList}>
+        {groups.map(group => <div key={group.title} role="group" aria-label={tr(group.title)} className={styles.menuGroup}>
+          <p className={styles.menuTitle} aria-hidden="true">{GROUP_ICONS[group.title] && <Icon size={14}>{paths[GROUP_ICONS[group.title]!]}</Icon>}{tr(group.title)}</p>
+          {group.rows.map(row => row.length === 1 ? item(row[0]!)
+            : <div key={row.map(entry => entry.action).join()} className={styles.menuPair}>{mark(row[0]!.action)}{row.map((entry, index) => <span key={entry.action} className={styles.menuPairItem}>
+              {index > 0 && <span aria-hidden="true" className={styles.menuDot}>·</span>}{item(entry, false)}</span>)}</div>)}
+        </div>)}
+        {groups.length === 0 && <p className={styles.menuEmpty} role="status">{tr('No step matches.')}</p>}
+      </div>
+      <p className={styles.menuNote}>{tr('Or ask in the chat: “then swap it all for SOL”.')}</p>
+    </div>}
+  </div>;
+}
+
+/** The Canvas header's own controls, drawn in the V2 header: Undo, Redo, the plan's menu (Save, Automate) and "Adicionar passo". */
+function CanvasTools({ head, save }: { head: CanvasHeadView; save(): void }) {
+  const { t: tr } = useLocale();
+  const [more, setMore] = useState(false);
+  const root = useRef<HTMLDivElement>(null), opener = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+  useEffect(() => {
+    if (!more) return;
+    root.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus({ preventScroll: true });
+    const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setMore(false); };
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
+  }, [more]);
+  if (head.runActive) return <span className={styles.paused} role="status">{tr('Editing paused during execution')}</span>;
+  const choose = (run: () => void) => () => { setMore(false); run(); };
+  return <>
+    <button type="button" className={styles.iconButton} aria-label={tr('Undo')} title={tr('Undo (Ctrl+Z)')} disabled={head.undo.disabled} onClick={head.undo.run}><Icon>{paths.undo}</Icon></button>
+    <button type="button" className={styles.iconButton} aria-label={tr('Redo')} title={tr('Redo (Ctrl+Shift+Z or Ctrl+Y)')} disabled={head.redo.disabled} onClick={head.redo.run}><Icon>{paths.redo}</Icon></button>
+    <div ref={root} className={styles.more} onKeyDown={event => { if (event.key === 'Escape' && more) { event.preventDefault(); event.stopPropagation(); setMore(false); opener.current?.focus(); } }}>
+      <button ref={opener} type="button" className={styles.iconButton} aria-label={tr('More plan actions')} title={tr('More plan actions')} aria-haspopup="menu" aria-expanded={more}
+        aria-controls={more ? menuId : undefined} onClick={() => setMore(!more)}><Icon>{paths.more}</Icon></button>
+      {more && <div id={menuId} role="menu" aria-label={tr('More plan actions')} className={`${styles.menu} ${styles.moreMenu}`}>
+        <button type="button" role="menuitem" className={styles.menuItem} onClick={choose(save)}>{tr('Save plan')}</button>
+        {head.automate && <button type="button" role="menuitem" className={styles.menuItem} onClick={choose(head.automate)}>{tr('Automate this workflow')}</button>}
+      </div>}
+    </div>
+    <AddStep head={head}/>
+  </>;
+}
+
+/** How long a repeat waits for the restored plan's Simulate to become available (wallet and network reads settle first) before it stops waiting. */
+const REPEAT_WAIT = 12_000;
+/**
+ * Presses the footer's own Simulate when it is offered and enabled, and says whether it did. Only that control (the lifecycle's Simulate, or the
+ * whole-workflow "Simulate workflow"): never a Review, an authorization or a wallet action, and never a control that is disabled.
+ */
+export function pressSimulate(footer: Pick<ParentNode, 'querySelector'> | null): boolean {
+  const simulate = footer?.querySelector<HTMLButtonElement>('button[data-lifecycle-action="simulate"], button[data-lifecycle-action="workflow-run"]');
+  if (!simulate || simulate.disabled) return false;
+  simulate.click();
+  return true;
+}
+
+/**
+ * A step's amount and pair as one value, as its card states them: "0.001 ETH" and "ETH → USDC" read "0.001 ETH → USDC"; a pair that does not
+ * start from the amount's asset is written beside it; a step with no amount ("—") shows its pair alone.
+ */
+export function planValue(amount: string, pair: string | undefined): string {
+  const stated = amount && amount !== '—' ? amount : null;
+  if (!stated) return pair ?? '';
+  if (!pair) return stated;
+  const symbol = stated.split(' ').slice(1).join(' ');
+  return symbol && pair.startsWith(`${symbol} → `) ? `${stated.slice(0, stated.length - symbol.length)}${pair}` : `${stated} · ${pair}`;
+}
+/** A network as the cards name it: without its chain number. */
+const plainNetwork = (network: string) => network.replace(/ \(\d+\)$/, '').trim();
+/** The live execution's own state, as the conversation reads it from the execution records (never a guess): shown on the plan as a pill. */
+const PHASE_PILL: Readonly<Record<string, readonly [tone: string, label: string]>> = {
+  SIMULATING: ['info', 'Simulating…'], AWAITING_WALLET: ['attention', 'Awaiting signature'], EXECUTING: ['info', 'In progress'], RECONCILING: ['info', 'In progress'],
+  UNCERTAIN: ['attention', 'Checking status'], COMPLETED: ['success', 'Completed'], REFUNDED: ['attention', 'Refunded'], PARTIAL: ['attention', 'Partially completed'], FAILED: ['danger', 'Failed'],
+};
+
+/**
+ * The plan inside the conversation (board "Conversa com card de transação"), for a conversation followed without the Canvas: the workflow's
+ * own steps (the Editor's overview of it), the stage shown when it is not the Canvas itself (the existing simulation, Review and execution
+ * panels, whole: their results, warnings, evidence and their own actions), and the stage's existing footer — its status and its one action.
+ * Nothing here simulates, reviews, signs or executes: every control is the existing one, where it already was.
+ */
+function PlanCard({ view, staged }: { view: ShellView; staged: boolean }) {
+  const { t: tr } = useLocale();
+  const chrome = useEditorChrome();
+  const titleId = useId();
+  const { workflow, savedPlans } = view;
+  // `overview` is the shell's own reading of a workflow; it is asked again only when the workflow changes.
+  const overview = useMemo(() => savedPlans.overview(workflow as SemanticWorkflow), [workflow]);
+  const pill = PHASE_PILL[view.conversation.phase ?? ''];
+  const networks = overview.networks;
+  return <section className={styles.plan} aria-labelledby={titleId}>
+    <div className={styles.planHead}>
+      <h2 id={titleId} className={styles.planLabel}>{tr('PLAN')} · {tr(overview.count === 1 ? '1 step' : '{0} steps', overview.count)}
+        {networks.length === 1 ? <> · {tr(networks[0]!)}</> : networks.length > 1 ? <> · {tr('{0} networks', networks.length)}</> : null}</h2>
+      {pill && <span className={styles.planPill} data-tone={pill[0]}>{tr(pill[1])}</span>}
+    </div>
+    <ol className={styles.planSteps}>{view.plan.map((step, index) => {
+      const where = [step.provider ? tr(step.provider.replace(/Cross-chain Router/g, 'Router')) : null, step.chain.split(' → ').map(side => tr(plainNetwork(side))).join(' → ')].filter(Boolean).join(' · ');
+      const what = planValue(step.amount, step.pair);
+      return <li key={step.nodeId} className={styles.planStep}>
+        <span className={styles.planNumber} aria-hidden="true">{index + 1}</span>
+        <span className={styles.planText}><strong>{tr(step.action)}</strong>{where && <span>{where}</span>}</span>
+        {what && <span className={styles.planValue}>{what}</span>}
+      </li>;
+    })}</ol>
+    {/* The stage that is not the Canvas: the existing panel, with the Canvas it frames left to "Abrir canvas". */}
+    {staged && <EditorChromeProvider value={{ ...chrome, stepper: null }}><div className={`app-shell ${styles.planStage}`}>{view.body}</div></EditorChromeProvider>}
+    <div className={styles.planFoot}>
+      <button type="button" className={styles.planLink} onClick={openCanvas}>{tr('Edit on the canvas')}</button>
+      <div className={`app-shell ${styles.planActions}`} data-v2-foot="">{view.footer}</div>
+    </div>
+  </section>;
+}
+
+export function EditorArea({ view, title }: { view: ShellView; title: string }) {
+  const { t: tr } = useLocale();
+  const { open, repeat, chatWidth, chatCollapsed } = useCanvasState();
+  const chrome = useEditorChrome();
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const [resizing, setResizing] = useState(false);
+  const chatId = useId();
+  const root = useRef<HTMLDivElement>(null), opener = useRef<HTMLButtonElement>(null), closer = useRef<HTMLButtonElement>(null);
+  const hider = useRef<HTMLButtonElement>(null), shower = useRef<HTMLButtonElement>(null);
+  // Beside the Canvas the conversation can be collapsed; without the Canvas it is the page, whatever was chosen beside it.
+  const hidden = open && chatCollapsed;
+
+  // ── the edge between the conversation and the Canvas: drag to resize, past its narrowest to collapse; the keyboard does the same in steps ──
+  function onResizeStart(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const handle = event.currentTarget, left = root.current?.getBoundingClientRect().left ?? 0, from = chatWidth;
+    handle.setPointerCapture(event.pointerId);
+    setResizing(true);
+    const move = (moved: PointerEvent) => dragChatTo(moved.clientX - left, from);
+    const end = () => {
+      handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', end); handle.removeEventListener('pointercancel', end);
+      setResizing(false);
+    };
+    handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', end); handle.addEventListener('pointercancel', end);
+  }
+  function onResizeKey(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setChatCollapsed(!chatCollapsed); return; }
+    if (event.key === 'ArrowLeft') { event.preventDefault(); if (chatCollapsed) return; if (chatWidth <= CHAT.min) setChatCollapsed(true); else setChatWidth(chatWidth - CHAT.step); }
+    else if (event.key === 'ArrowRight') { event.preventDefault(); if (chatCollapsed) setChatCollapsed(false); else setChatWidth(chatWidth + CHAT.step); }
+    else if (event.key === 'Home') { event.preventDefault(); setChatWidth(CHAT.min); }
+    else if (event.key === 'End') { event.preventDefault(); setChatWidth(CHAT.max); }
+  }
+  const hideChat = () => { setChatCollapsed(true); requestAnimationFrame(() => shower.current?.focus({ preventScroll: true })); };
+  const showChat = () => { setChatCollapsed(false); requestAnimationFrame(() => hider.current?.focus({ preventScroll: true })); };
+  const save = view.saveWorkflow;
+  // The Canvas header's controls are drawn by the Canvas (its own state and actions) into this header.
+  const head = useCallback((canvas: CanvasHeadView) => slot ? createPortal(<CanvasTools head={canvas} save={save}/>, slot) : null, [slot, save]);
+
+  // "Show step" / "View in plan" (the conversation's own links to a card) bring the Canvas into view first: its focus event then finds it shown.
+  useEffect(() => {
+    const show = () => openCanvas();
+    window.addEventListener(CANVAS_FOCUS_EVENT, show);
+    return () => window.removeEventListener(CANVAS_FOCUS_EVENT, show);
+  }, []);
+
+  /**
+   * "Repetir" (a saved plan, `plans.tsx`): the plan was restored by the existing reopen; here the footer's own Simulate is pressed once it is
+   * offered and enabled — the same control, with every rule it carries (a missing wallet, a network to switch, an unapplied amount keep it
+   * closed, and then nothing is pressed). The simulation's result, the Review and the wallet signature follow as on any plan. Any key or
+   * pointer press of the person ends the wait: nothing is ever pressed after they began doing something themselves.
+   */
+  useEffect(() => {
+    if (!repeat) return;
+    if (view.workflow.workflowId !== repeat || view.tab !== 'Build') { settleRepeat(); return; }
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      if (pressSimulate(root.current?.querySelector('[data-v2-foot]') ?? null) || Date.now() - started > REPEAT_WAIT) settleRepeat();
+    }, 200);
+    const cancel = (event: Event) => { if (event.isTrusted) settleRepeat(); };
+    window.addEventListener('pointerdown', cancel, true); window.addEventListener('keydown', cancel, true);
+    return () => { window.clearInterval(timer); window.removeEventListener('pointerdown', cancel, true); window.removeEventListener('keydown', cancel, true); };
+  }, [repeat, view.workflow.workflowId, view.tab]);
+
+  // Without the Canvas, a stage that opens (the simulation, the Review, the execution) is the end of the conversation: it is brought into view.
+  const staging = !open && view.tab !== 'Build';
+  useEffect(() => {
+    if (!staging) return;
+    const log = root.current?.querySelector('.chat-messages');
+    if (log) log.scrollTop = log.scrollHeight;
+  }, [staging, view.tab]);
+
+  const close = () => { closeCanvas(); requestAnimationFrame(() => opener.current?.focus({ preventScroll: true })); };
+  const show = () => { openCanvas(); requestAnimationFrame(() => closer.current?.focus({ preventScroll: true })); };
+  /**
+   * Without the Canvas the whole workflow is followed in the conversation: the plan card closes it, holding the stage's existing footer and —
+   * on a stage that is not the Canvas itself (Simulate, Execute, or a configuration to finish first) — that stage's existing panels. The
+   * Canvas keeps its place (mounted, hidden) while its stage is the one shown, so opening it finds the same cards, selection and view.
+   */
+  const stagedInChat = !open && (view.tab !== 'Build' || view.area === 'incomplete');
+  const planned = !open && (view.steps > 0 || stagedInChat);
+  const conversation = useMemo<CopilotPresentation>(() => ({ after: planned ? <PlanCard view={view} staged={stagedInChat}/> : undefined, reviews: !open }), [planned, stagedInChat, open, view]);
+  const canvasSection = useRef<HTMLElement>(null);
+  // Simulate and Execute fit the workflow once on entry, animating from the view just left (`StageViewportContext`): another stage's last view,
+  // kept here, or Create's own remembered view once Create has been shown (so it is forgotten there).
+  const stageViewport = useMemo<StageViewport>(() => ({ last: null }), []);
+  useEffect(() => { if (view.tab === 'Build') stageViewport.last = null; }, [view.tab, stageViewport]);
+  // Create's view as it was on screen when Create is left: read from its Canvas's own transform as that Canvas is removed (nothing is written).
+  useEffect(() => {
+    const host = canvasSection.current;
+    if (!host || typeof MutationObserver === 'undefined') return;
+    const observer = new MutationObserver(records => {
+      for (const record of records) for (const node of record.removedNodes) {
+        if (!(node instanceof HTMLElement) || node.hasAttribute('data-stage-ghost')) continue;
+        const view = canvasTransform(node.querySelector<HTMLElement>('.build-flow-surface .react-flow__viewport')?.style.transform);
+        if (view) stageViewport.last = view;
+      }
+    });
+    observer.observe(host, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [stageViewport]);
+  // Long operational statuses read as V2's short lines in the conversation, the plan card, the Canvas and the footer (`concise-text.ts`).
+  return <TextReplacements replace={CONCISE_TEXT}><div className={styles.frame} data-resizing={resizing || undefined} style={{ '--chat': `${hidden ? 0 : chatWidth}px` } as CSSProperties}>
+  <div ref={root} className={styles.editor} data-canvas={open ? 'open' : 'closed'} data-chat={hidden ? 'collapsed' : undefined}>
+    <section id={chatId} className={styles.chat} aria-label={tr('Conversation')} inert={hidden}>
+      <header className={styles.head}>
+        {/* The plan's name: the existing rename control (session identity only; it is the name a saved plan is given). */}
+        <div className={styles.title} title={title}>{chrome.rename ? <WorkflowName name={view.workflowName} shownName={title} rename={chrome.rename}/> : <h1>{title}</h1>}</div>
+        <div className={styles.headActions} inert={open}>
+          {/* The Canvas's own Save, where its result is shown (the Create stage). */}
+          {view.tab === 'Build' && <button type="button" className={styles.pill} onClick={save}>{tr('Save plan')}</button>}
+          <button ref={opener} type="button" className={styles.pill} aria-expanded={open} onClick={show}><Icon size={16}>{paths.canvas}</Icon>{tr('Open canvas')}</button>
+        </div>
+        {/* Beside the Canvas: collapses the conversation (presentation only; it stays mounted, and the Canvas takes the room). */}
+        {open && <button ref={hider} type="button" className={`${styles.iconButton} ${styles.hideChat}`} aria-label={tr('Hide conversation')} title={tr('Hide conversation')}
+          aria-expanded={!hidden} aria-controls={chatId} onClick={hideChat}><Icon>{paths.sidebar}</Icon></button>}
+      </header>
+      {view.saveStatus && <div className={styles.status}>{view.saveStatus}</div>}
+      {/* The one conversation panel (the shell's element), in the approved conversation's look; the plan card is its last element. */}
+      <div className={styles.conversation}><CopilotPresentationContext.Provider value={conversation}>{view.chat}</CopilotPresentationContext.Provider></div>
+    </section>
+
+    <section ref={canvasSection} className={styles.canvas} aria-label={tr('Plan canvas')} inert={!open}>
+      {/* A card's settings choices drawn as FloFi dropdowns (the native selects keep their values and handlers). */}
+      <SettingsSelects root={canvasSection}/>
+      <StageCardMotion root={canvasSection}/>
+      <div className={styles.canvasInner}>
+        <header className={`${styles.head} ${styles.canvasHead}`}>
+          {hidden && <button ref={shower} type="button" className={styles.iconButton} aria-label={tr('Show conversation')} title={tr('Show conversation')}
+            aria-expanded={false} aria-controls={chatId} onClick={showChat}><Icon>{paths.sidebar}</Icon></button>}
+          <div className={styles.stages}>{chrome.stepper}</div>
+          <div className={styles.tools}>
+            <div ref={setSlot} className={styles.slot}/>
+            <button ref={closer} type="button" className={styles.round} aria-label={tr('Close canvas')} title={tr('Close canvas')} onClick={close}><Icon size={16} stroke={1.9}>{paths.close}</Icon></button>
+          </div>
+        </header>
+        {/* The stage shown: the existing one, under the class its stylesheets expect. Its header's controls are drawn above, once. */}
+        {/* The cards' token, bridge and Stocks panels open as the V2 token and network selector (`asset-picker.tsx`; the same choices); a
+            card's settings name long choices briefly, with the selected one's explanation under the field (`compact-options.tsx`). */}
+        {!stagedInChat && <CanvasHeadContext.Provider value={head}><EditorChromeProvider value={{ ...chrome, stepper: null }}>
+          <AssetPickerPresentationContext.Provider value={assetPickerPresentation}><CompactOptionsContext.Provider value={true}><CardAmountAssistContext.Provider value={AmountAssist}>
+            {/* A mouse wheel zooms Simulate's and Execute's Canvas at the cursor too, as it does Create's (the existing wheel navigation); their
+                view is fitted once on entry and never written into Create's. */}
+            <CanvasWheelZoomContext.Provider value={true}><StageViewportContext.Provider value={stageViewport}>
+              <div className={`app-shell ${styles.stage}`}>{view.body}</div>
+            </StageViewportContext.Provider></CanvasWheelZoomContext.Provider>
+          </CardAmountAssistContext.Provider></CompactOptionsContext.Provider></AssetPickerPresentationContext.Provider>
+        </EditorChromeProvider></CanvasHeadContext.Provider>}
+      </div>
+    </section>
+
+    {/* The edge between the two columns (beside the Canvas only). */}
+    {open && <div className={styles.resizer} role="separator" aria-orientation="vertical" aria-label={tr('Resize conversation')} tabIndex={0}
+      aria-valuemin={CHAT.min} aria-valuemax={CHAT.max} aria-valuenow={hidden ? 0 : chatWidth} aria-controls={chatId}
+      onPointerDown={onResizeStart} onDoubleClick={() => setChatCollapsed(!chatCollapsed)} onKeyDown={onResizeKey}/>}
+
+    {/* Beside the Canvas, the stage's existing footer (its summary, status and one action) closes the Canvas column. */}
+    {open && <div className={`app-shell ${styles.foot}`} data-v2-foot="">{view.footer}</div>}
+  </div></div></TextReplacements>;
+}

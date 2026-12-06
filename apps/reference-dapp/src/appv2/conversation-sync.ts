@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+'use client';
+import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import type { ChatMessage } from '../domain/chat-message';
+import { CONVERSATION_ID, CONVERSATION_LIMITS, keptMessage, randomBase32, stateShape, type ConversationExport, type ConversationState,
+  type SavedClarification } from '../domain/conversation-history';
+import { appendConversationMessages, conversationHistoryStatus, createConversationRecord, deleteAllConversations, deleteConversationRecord, exportConversations,
+  listConversations, pinConversationRecord, readConversationRecord, renameConversationRecord, saveConversationState, searchConversations,
+  setConversationHistory } from '../app/conversation-action';
+import { applyPinned, applyTitle, conversationsState, conversationTitle, hasPlan, markPersisted, offerRestoredThread, receiveServerList, removeConversation,
+  setHistoryStatus, visitConversations, type RecentConversation } from './recents';
+
+/**
+ * APPV2 — the account's conversation history, kept in step with the chat (BUILD-FLOFI-CONVERSATION-HISTORY-001).
+ *
+ * Writes happen only while the person's history is on, and only for the conversation the chat shows: its first message that may be kept
+ * creates it (its own id, minted in this browser), every later message is appended under this page's writer reference (`<nonce>:<message
+ * number>`: a retry is never kept twice, and another device's messages interleave without loss), in requests of bounded size, and its restorable
+ * state (the plan, its name, the Canvas open or closed, and at most one open authoring question) is replaced by compare-and-set. Calls made while
+ * a write runs are folded into one more write of the NEWEST snapshot.
+ *
+ * Never undone silently: a conversation deleted in this visit is never written again (`erased`); a conversation that already existed in this
+ * visit when the person turned history on is kept only if they choose to (`unconsented`, Privacy & memory → Keep them); after a state conflict,
+ * another device's newer state stands and this page writes no state for that conversation until it is read again; after a reopen, no state is
+ * written until the Editor shows the plan that was read. Nothing here simulates, reviews, signs or executes.
+ */
+type Upload = {
+  writer: string; base: number; sent: Set<number>; created: boolean; createTried: boolean; stateVersion: number; stateJson: string | null;
+  busy: boolean; again: boolean; latest: ConversationSnapshot | null;
+  /** Another device wrote a newer state: this page writes none for this conversation until it is read again. */
+  stateHeld: boolean;
+  /** After a reopen: the plan that was read, until the Editor shows it. */
+  awaiting: { readonly workflowId: string | null; readonly revision: number | null } | null;
+};
+const uploads = new Map<string, Upload>();
+const freshUpload = (): Upload => ({ writer: randomBase32(), base: 0, sent: new Set(), created: false, createTried: false, stateVersion: 0, stateJson: null,
+  busy: false, again: false, latest: null, stateHeld: false, awaiting: null });
+const uploadOf = (id: string): Upload => {
+  let upload = uploads.get(id);
+  if (!upload) { upload = freshUpload(); uploads.set(id, upload); }
+  return upload;
+};
+/** Conversations deleted in this visit (one, or all): never written again, whatever arrives later. */
+const erased = new Set<string>();
+/** Conversations of this visit that existed when the person turned history on: kept only on their explicit choice. */
+const unconsented = new Set<string>();
+/** Conversations of this visit in which the person has said something (whether or not history was on). */
+const spoken = new Set<string>();
+/** What the chat shows now, for the conversation it shows. */
+export type ConversationSnapshot = { readonly id: string; readonly messages: readonly ChatMessage[]; readonly workflow: SemanticWorkflow; readonly name: string;
+  readonly canvasOpen: boolean; readonly clarification: SavedClarification | null };
+
+let refreshing: Promise<void> | null = null;
+/**
+ * Reads whether history can be kept here and the person's choice, then the first page of their conversations. When it turns on in this visit
+ * (here or on another device), this visit's earlier conversations are left for the person's own choice.
+ */
+export function refreshHistory(): Promise<void> {
+  refreshing ??= (async () => {
+    try {
+      const status = await conversationHistoryStatus(), before = conversationsState().status;
+      if (status.enabled && before.signedIn && before.erasable && !before.enabled) markEarlier();
+      setHistoryStatus({ available: status.available, erasable: status.erasable, signedIn: status.signedIn, enabled: status.enabled, kept: status.kept });
+      if (!status.available) return;
+      const listed = await listConversations();
+      if (listed.ok) receiveServerList(listed.value.items, listed.value.next);
+    } catch { /* the sidebar keeps this visit's list */ } finally { refreshing = null; }
+  })();
+  return refreshing;
+}
+function markEarlier(): void {
+  for (const entry of conversationsState().entries) if (!entry.persisted) unconsented.add(entry.id);
+  for (const id of spoken) if (!uploads.get(id)?.created) unconsented.add(id);
+}
+export async function loadMoreConversations(): Promise<void> {
+  const next = conversationsState().next;
+  if (!next) return;
+  const listed = await listConversations(next).catch(() => null);
+  if (listed?.ok) receiveServerList(listed.value.items, listed.value.next, true);
+}
+/** Kept conversations whose title matches (searched by the server, which opens only titles); empty when nothing is kept here. */
+export async function searchKept(query: string): Promise<readonly string[]> {
+  if (!conversationsState().status.available || !query.trim()) return [];
+  const found = await searchConversations(query.slice(0, CONVERSATION_LIMITS.searchChars)).catch(() => null);
+  if (!found?.ok) return [];
+  receiveServerList(found.value, conversationsState().next, true);
+  return found.value.map(item => item.id);
+}
+
+const stopWriting = (code: string) => {
+  if (code === 'CONVERSATION_HISTORY_DISABLED' || code === 'CONVERSATIONS_UNAVAILABLE' || code === 'ACCOUNT_SESSION_REQUIRED') void refreshHistory();
+};
+function stateOf(snapshot: ConversationSnapshot): ConversationState | null {
+  const planned = hasPlan(snapshot.workflow);
+  // The clean copy the server keeps too (`stateShape`): a question that does not qualify, or may hold a secret, is dropped and the plan still kept.
+  return stateShape({ format: 'flofi.conversation-state.v1', name: snapshot.name.trim().slice(0, 80) || 'Your Workflow', workflowId: snapshot.workflow.workflowId,
+    workflow: planned ? snapshot.workflow : null, canvas: { open: snapshot.canvasOpen }, clarification: snapshot.clarification });
+}
+/**
+ * Messages as they are kept (`keptMessage`), in requests of at most `appendBatch` messages and `appendBytes` of JSON. A message that is not kept
+ * (it may hold a secret) is never sent; its number is still marked done.
+ */
+export function messageBatches(messages: readonly ChatMessage[], writer: string): { readonly ids: readonly number[]; readonly items: readonly { readonly ref: string; readonly message: ChatMessage }[] }[] {
+  const out: { ids: number[]; items: { ref: string; message: ChatMessage }[] }[] = [];
+  let current = { ids: [] as number[], items: [] as { ref: string; message: ChatMessage }[] }, bytes = 0;
+  for (const message of messages) {
+    const kept = keptMessage(message), size = kept ? new TextEncoder().encode(JSON.stringify(kept)).length + 64 : 0;
+    if (kept && current.items.length && (current.items.length >= CONVERSATION_LIMITS.appendBatch || bytes + size > CONVERSATION_LIMITS.appendBytes)) {
+      out.push(current); current = { ids: [], items: [] }; bytes = 0;
+    }
+    current.ids.push(message.id);
+    if (kept) { current.items.push({ ref: `${writer}:${message.id}`, message: kept }); bytes += size; }
+  }
+  if (current.ids.length) out.push(current);
+  return out;
+}
+
+/** Writes what is new of the conversation shown (only while the person's history is on). Calls made while one runs fold into one more write of the newest. */
+export async function syncConversation(snapshot: ConversationSnapshot): Promise<void> {
+  if (!CONVERSATION_ID.test(snapshot.id)) return;
+  if (snapshot.messages.some(message => message.role === 'you')) spoken.add(snapshot.id);
+  if (!conversationsState().status.enabled || erased.has(snapshot.id)) return;
+  const upload = uploadOf(snapshot.id);
+  if (!upload.created && unconsented.has(snapshot.id)) return;
+  upload.latest = snapshot;
+  if (upload.busy) { upload.again = true; return; }
+  upload.busy = true;
+  try { await write(snapshot, upload); } catch { /* a later change retries */ } finally {
+    upload.busy = false;
+    const next = upload.latest;
+    if (upload.again && next && uploads.get(next.id) === upload) { upload.again = false; void syncConversation(next); }
+  }
+}
+async function write(snapshot: ConversationSnapshot, upload: Upload): Promise<void> {
+  const id = snapshot.id, live = () => uploads.get(id) === upload && !erased.has(id) && conversationsState().status.enabled;
+  if (!upload.created) {
+    const title = conversationTitle(snapshot.messages);
+    if (!title) return;
+    upload.createTried = true;
+    const created = await createConversationRecord(id, title);
+    if (!created.ok) { stopWriting(created.code); return; }
+    // Deleted while it was being created: the deletion stands.
+    if (erased.has(id)) { await deleteConversationRecord(id).catch(() => null); return; }
+    upload.created = true; markPersisted(id);
+  }
+  const pending = snapshot.messages.filter(message => message.id >= upload.base && !upload.sent.has(message.id));
+  for (const batch of messageBatches(pending, upload.writer)) {
+    if (!live()) return;
+    if (batch.items.length) {
+      const appended = await appendConversationMessages(id, batch.items);
+      if (!appended.ok) { stopWriting(appended.code); return; }
+    }
+    for (const message of batch.ids) upload.sent.add(message);
+  }
+  if (!live() || upload.stateHeld) return;
+  // After a reopen, the state is written only once the Editor shows the plan that was read (never another conversation's plan under this one).
+  if (upload.awaiting) {
+    const { workflowId, revision } = upload.awaiting;
+    if (workflowId !== null && (snapshot.workflow.workflowId !== workflowId || revision !== null && snapshot.workflow.revision !== revision)) return;
+    upload.awaiting = null;
+  }
+  const state = stateOf(snapshot), json = state ? JSON.stringify(state) : null;
+  if (!state || json === upload.stateJson) return;
+  const saved = await saveConversationState(id, state, upload.stateVersion);
+  if (saved.ok) { upload.stateVersion = saved.value.stateVersion; upload.stateJson = json; }
+  else if (saved.code === 'CONVERSATION_STATE_CONFLICT') upload.stateHeld = true;
+  else stopWriting(saved.code);
+}
+
+/**
+ * A kept conversation read back for the chat, page by page: its messages and question are handed over once; this page writes after what it read,
+ * and its state only once the plan read is shown.
+ */
+export async function readKept(id: string): Promise<ConversationState | null | 'MISSING'> {
+  const messages: ChatMessage[] = [];
+  let after = 0, state: ConversationState | null = null, stateVersion = 0;
+  for (let pages = 0; pages < 10_000; pages++) {
+    const read = await readConversationRecord(id, after).catch(() => null);
+    if (!read?.ok) return 'MISSING';
+    messages.push(...read.value.messages);
+    if (after === 0) { state = read.value.state; stateVersion = read.value.stateVersion; }
+    if (read.value.next === null) break;
+    after = read.value.next;
+  }
+  offerRestoredThread(id, { messages, clarification: state?.clarification ?? null });
+  unconsented.delete(id);
+  uploads.set(id, { ...freshUpload(), base: messages.length ? Math.max(...messages.map(message => message.id)) + 1 : 0, created: true, createTried: true, stateVersion,
+    stateJson: state ? JSON.stringify(state) : null, awaiting: state ? { workflowId: state.workflowId, revision: state.workflow?.revision ?? null } : null });
+  return state;
+}
+
+/** Rename, pin and delete: a kept conversation on the server first (nothing changes here if it refuses), this visit's one here. */
+export async function renameRecent(entry: RecentConversation, title: string): Promise<boolean> {
+  if (entry.persisted) { const done = await renameConversationRecord(entry.id, title).catch(() => null); if (!done?.ok) return false; }
+  return applyTitle(entry.id, title);
+}
+export async function pinRecent(entry: RecentConversation, pinned: boolean): Promise<boolean> {
+  if (entry.persisted) { const done = await pinConversationRecord(entry.id, pinned).catch(() => null); if (!done?.ok) return false; }
+  applyPinned(entry.id, pinned);
+  return true;
+}
+/** Deletes a conversation: on the server whenever it may exist there (kept, or a create was attempted), and never written again in this visit. */
+export async function deleteRecent(entry: RecentConversation): Promise<boolean> {
+  erased.add(entry.id);
+  if (entry.persisted || uploads.get(entry.id)?.createTried) {
+    const done = await deleteConversationRecord(entry.id).catch(() => null);
+    if (!done?.ok && done?.code !== 'CONVERSATION_NOT_FOUND') { erased.delete(entry.id); return false; }
+  }
+  removeConversation(entry.id);
+  uploads.delete(entry.id);
+  return true;
+}
+
+/** Privacy & memory: the person's choice. Turning it on keeps only what follows (earlier conversations only if they choose); turning it off deletes nothing. */
+export async function chooseHistory(enabled: boolean): Promise<boolean> {
+  const done = await setConversationHistory(enabled).catch(() => null);
+  await refreshHistory();
+  return Boolean(done?.ok);
+}
+/** Deletes every kept conversation; none of them is written again in this visit (the conversation shown goes on in this visit only). */
+export async function deleteAllKept(): Promise<boolean> {
+  const touched = conversationsState().entries.filter(entry => entry.persisted || uploads.get(entry.id)?.createTried).map(entry => entry.id);
+  for (const [id, upload] of uploads) if (upload.createTried && !touched.includes(id)) touched.push(id);
+  const fresh = touched.filter(id => !erased.has(id));
+  for (const id of fresh) erased.add(id);
+  const done = await deleteAllConversations().catch(() => null);
+  if (!done?.ok) { for (const id of fresh) erased.delete(id); return false; }
+  for (const id of touched) { removeConversation(id); uploads.delete(id); }
+  await refreshHistory();
+  return true;
+}
+/** The person's own download: every page of it, joined into one JSON file (their choice, then each conversation with everything kept of it). */
+export async function downloadKept(): Promise<boolean> {
+  const conversations = new Map<string, ConversationExport>();
+  let cursor: string | null = null, settings: unknown = null;
+  for (let pages = 0; pages < 100_000; pages++) {
+    const page: Awaited<ReturnType<typeof exportConversations>> | null = await exportConversations(cursor).catch(() => null);
+    if (!page?.ok) return false;
+    settings = page.value.settings;
+    for (const { continued, ...item } of page.value.items) {
+      const known = conversations.get(item.id);
+      conversations.set(item.id, continued && known ? { ...known, messages: [...known.messages, ...item.messages] } : item);
+    }
+    cursor = page.value.next;
+    if (!cursor) break;
+  }
+  const blob = new Blob([JSON.stringify({ format: 'flofi.conversation-history.v2', exportedAt: new Date().toISOString(), settings, conversations: [...conversations.values()] }, null, 2)],
+    { type: 'application/json' });
+  const url = URL.createObjectURL(blob), link = document.createElement('a');
+  link.href = url; link.download = 'flofi-conversations.json'; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}
+
+/**
+ * Keeps conversations of this visit in the account (only on the person's explicit choice: after signing in, or in Privacy & memory). Each
+ * becomes a kept conversation under its own id, with the messages and plan this visit had; a conversation that fails is left as it was.
+ */
+export async function keepVisit(items: readonly VisitConversation[]): Promise<number> {
+  let kept = 0;
+  for (const item of items) {
+    erased.delete(item.id); unconsented.delete(item.id);
+    const created = await createConversationRecord(item.id, item.title).catch(() => null);
+    if (!created?.ok) { if (created) stopWriting(created.code); continue; }
+    const writer = randomBase32();
+    let ok = true;
+    for (const batch of messageBatches(item.messages, writer)) {
+      if (!batch.items.length) continue;
+      const appended = await appendConversationMessages(item.id, batch.items).catch(() => null);
+      if (!(ok = Boolean(appended?.ok))) break;
+    }
+    if (!ok) continue;
+    const state = item.state ? stateShape(item.state) : null;
+    const saved = state ? await saveConversationState(item.id, state, created.value.conversation.stateVersion).catch(() => null) : null;
+    kept += 1;
+    uploads.set(item.id, { ...freshUpload(), base: Math.max(0, ...item.messages.map(message => message.id + 1)), created: true, createTried: true,
+      stateVersion: saved?.ok ? saved.value.stateVersion : created.value.conversation.stateVersion, stateJson: saved?.ok && state ? JSON.stringify(state) : null });
+  }
+  await refreshHistory();
+  return kept;
+}
+
+/**
+ * A guest's conversations of this visit, carried through the sign-in page (a full page load) in THIS tab only, for at most 30 minutes, so the
+ * person can choose to keep them once signed in. Written only when the person leaves for sign-in; read once by the first signed-in page (and
+ * then removed from the tab, kept in that page's memory until they choose), or removed when it expires.
+ * Messages are kept as the account's history would keep them (`keptMessage`: no answer buttons, nothing that may hold a secret).
+ */
+export type VisitConversation = { readonly id: string; readonly title: string; readonly messages: readonly ChatMessage[]; readonly state: ConversationState | null };
+const VISIT_KEY = 'flofi:v2-visit-conversations:v1', VISIT_TTL_MS = 30 * 60_000;
+const visitStorage = () => { try { return window.sessionStorage; } catch { return null; } };
+let visitMemory: VisitConversation[] | null = null;
+export function visitItems(entries: readonly RecentConversation[] = visitConversations()): VisitConversation[] {
+  return entries.map(entry => {
+    const messages = (entry.thread ?? []).map(keptMessage).filter((message): message is ChatMessage => message !== null);
+    const state: ConversationState | null = entry.workflowId ? stateShape({ format: 'flofi.conversation-state.v1', name: entry.name || 'Your Workflow', workflowId: entry.workflowId,
+      workflow: entry.workflow, canvas: { open: entry.canvasOpen }, clarification: null }) : null;
+    return { id: entry.id, title: entry.title, messages, state };
+  }).filter(item => item.messages.some(message => message.role === 'you'));
+}
+export function stashVisitForSignIn(): void {
+  const storage = visitStorage(), items = visitItems();
+  if (!storage || conversationsState().status.signedIn || !items.length) return;
+  try { storage.setItem(VISIT_KEY, JSON.stringify({ savedAt: Date.now(), items })); } catch { /* too large or blocked: nothing is carried */ }
+}
+/** The stashed visit, read once by a signed-in page: removed from the tab at once (another account signing in later in this tab never sees it). */
+export function stashedVisit(): VisitConversation[] {
+  if (visitMemory) return visitMemory;
+  const storage = visitStorage();
+  try {
+    const value = JSON.parse(storage?.getItem(VISIT_KEY) ?? 'null') as { savedAt?: unknown; items?: unknown } | null;
+    storage?.removeItem(VISIT_KEY);
+    if (!value || typeof value.savedAt !== 'number' || Date.now() - value.savedAt > VISIT_TTL_MS || !Array.isArray(value.items)) return [];
+    visitMemory = (value.items as VisitConversation[]).filter(item => CONVERSATION_ID.test(item?.id) && typeof item.title === 'string' && Array.isArray(item.messages));
+    return visitMemory;
+  } catch { return []; }
+}
+export function dropStashedVisit(): void { visitMemory = []; try { visitStorage()?.removeItem(VISIT_KEY); } catch { /* storage is optional */ } }
+/** Only for tests: forgets this page's writing state. */
+export function forgetConversationSync(): void { uploads.clear(); erased.clear(); unconsented.clear(); spoken.clear(); visitMemory = null; refreshing = null; }

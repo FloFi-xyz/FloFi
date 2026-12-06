@@ -13,12 +13,12 @@ import type { CanvasAction } from '../domain/canvas-authoring';
 import { BatchPaymentFields, type BatchPaymentCardData } from './batch-payment-fields';
 import { ActionIcon } from './action-icon';
 import { TokenBrandIcon, NetworkBrandIcon } from './brand-icon';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { cloneElement, createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import { PoolPriceRange, usePoolPriceRange, type PoolPricePreset } from './pool-price-range';
 import { TokenAmountInput } from './token-amount-input';
 import { usePoolContributionInputs } from './canvas-card-inputs';
-import type { CanonicalAsset } from '@defi-workflow-engine/action-registry';
-import { featuredStockSymbols, ROBINHOOD_CHAIN } from '../domain/asset-catalogs';
+import type { AssetClass, CanonicalAsset } from '@defi-workflow-engine/action-registry';
+import { featuredStockSymbols, ROBINHOOD_CHAIN, ROBINHOOD_NETWORK } from '../domain/asset-catalogs';
 import { networkIdentity } from '../domain/network-registry';
 import { operationWalletAddress, operationWalletEcosystem } from '../domain/wallet-inventory';
 import type { CryptoSelection } from '../domain/crypto-action-picker';
@@ -249,7 +249,7 @@ function NetworkPicker({ network, options, unavailable = [], onSelect }: { netwo
   </fieldset>;
 }
 
-function AssetNetworkPicker({ id, side, symbol, network, tokens, networks, unavailable, onTokenChange, onNetworkChange, onCollapse, bridge = false, search, selectedReference, lending, onMarketChange }: {
+export type AssetNetworkPickerProps = {
   id: string; side: 'source' | 'destination'; symbol: string; network: string; tokens: readonly string[]; networks: readonly string[]; unavailable?: readonly string[] | undefined;
   onTokenChange(symbol: string): void; onNetworkChange(network: string): void; onCollapse(): void;
   /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending card's market pick (one registry market id of its protocol). */
@@ -259,7 +259,74 @@ function AssetNetworkPicker({ id, side, symbol, network, tokens, networks, unava
   lending?: LendingPickerData | undefined;
   /** BUILD-BASE-001: an official-catalog network's search (the whole validated catalog behind the shortcuts). */
   search?: { readonly chain: string; readonly accept: (asset: CanonicalAsset) => boolean; readonly identity?: boolean; onSelect(symbol: string): void } | undefined;
-}) {
+};
+
+/**
+ * APPV2 (owner decision 1, Option A; the V2 token and network selector): an optional presentation of the token, bridge and Stocks side panels,
+ * given by context around the V2 Canvas. It receives the panel's own data and the very choices the panel makes (`AssetPickerView`, built from the
+ * panel's props with the same guards), so a shortcut, a search result, a reserve, a market or a network calls exactly what the existing panel calls.
+ * Absent (every existing page), each panel renders exactly as before. `exitMs`: how long a closed panel stays, marked `closing`, for its animation.
+ */
+export type AssetPickerSearch = { readonly source: 'catalog'; readonly chain: string; readonly accept?: ((asset: CanonicalAsset) => boolean) | undefined; readonly assetClass?: AssetClass | undefined }
+  | { readonly source: 'solana' };
+export type AssetPickerView = {
+  readonly id: string; readonly kind: 'token' | 'bridge' | 'stocks'; readonly side?: 'source' | 'destination' | undefined;
+  /** The selected token (symbol) and, for a bridge, its exact reference (`address@decimals`), as the existing panel compares them. */
+  readonly symbol: string; readonly selectedReference?: string | undefined;
+  readonly network: string; readonly networks: readonly string[]; readonly unavailable: readonly string[];
+  /** The panel's shortcuts (the action's existing options on this network); a lending card lists its reserve catalog instead. */
+  readonly tokens: readonly string[];
+  /** The existing search the panel offers: a network's validated catalog, or the verified Solana catalog. */
+  readonly search?: AssetPickerSearch | undefined;
+  readonly lending?: LendingPickerData | undefined;
+  readonly closing: boolean;
+  chooseShortcut(symbol: string): void;
+  readonly chooseAsset?: ((asset: CanonicalAsset) => void) | undefined;
+  /** A verified Solana result (`SOL` or `mint@decimals`), as the existing Solana search reports it. */
+  readonly chooseReference?: ((reference: string) => void) | undefined;
+  readonly chooseMarket?: ((market: string) => void) | undefined;
+  /** Absent: the panel offers no network choice (Stocks are on Robinhood Chain only). */
+  readonly chooseNetwork?: ((network: string) => void) | undefined;
+  collapse(): void;
+};
+export const AssetPickerPresentationContext = createContext<{ readonly Picker: ComponentType<AssetPickerView>; readonly exitMs: number } | null>(null);
+/**
+ * The panel's data and choices for a presentation, with the panel's own guards: a shortcut must be one of the action's options, a network one of
+ * those offered and not the current one; a search result is reported as the panel's search reports it (a bridge's by its exact reference).
+ */
+export function assetPickerView(props: AssetNetworkPickerProps, closing = false): AssetPickerView {
+  const { tokens, networks, network, search, onTokenChange, onNetworkChange } = props;
+  return { id: props.id, kind: props.bridge ? 'bridge' : 'token', side: props.side, symbol: props.symbol, selectedReference: props.selectedReference,
+    network, networks, unavailable: props.unavailable ?? [], tokens, lending: props.lending, closing,
+    search: search ? network === 'Solana' ? { source: 'solana' } : { source: 'catalog', chain: search.chain, accept: search.accept } : undefined,
+    chooseShortcut: token => { if (tokens.includes(token)) onTokenChange(token); },
+    chooseAsset: search ? asset => search.onSelect(search.identity ? asset.address ? `${asset.address}@${asset.decimals}` : asset.symbol : asset.symbol) : undefined,
+    chooseReference: search ? reference => search.onSelect(reference) : undefined, chooseMarket: props.onMarketChange,
+    chooseNetwork: choice => { if (networks.includes(choice) && choice !== network) onNetworkChange(choice); }, collapse: props.onCollapse };
+}
+function AssetNetworkPicker({ closing = false, ...props }: AssetNetworkPickerProps & { closing?: boolean }) {
+  const presentation = useContext(AssetPickerPresentationContext);
+  if (!presentation) return <ExistingAssetNetworkPicker {...props}/>;
+  return <presentation.Picker {...assetPickerView(props, closing)}/>;
+}
+/**
+ * APPV2: a side panel that closes stays, marked `closing`, for its presentation's closing animation, then goes. Without a presentation
+ * (`exitMs` undefined) the panel is returned as given, so it goes at once, as before.
+ */
+function useClosingPanel<T>(panel: T, exitMs: number | undefined): T | ReactElement {
+  const last = useRef<ReactElement | null>(null);
+  const [, setGone] = useState(0);
+  const open = isValidElement(panel);
+  if (open) last.current = panel;
+  useEffect(() => {
+    if (open || !exitMs || !last.current) return;
+    const timer = setTimeout(() => { last.current = null; setGone(count => count + 1); }, exitMs);
+    return () => clearTimeout(timer);
+  }, [open, exitMs]);
+  return !exitMs || open || !last.current ? panel : cloneElement(last.current as ReactElement<{ closing?: boolean }>, { closing: true });
+}
+
+function ExistingAssetNetworkPicker({ id, side, symbol, network, tokens, networks, unavailable, onTokenChange, onNetworkChange, onCollapse, bridge = false, search, selectedReference, lending, onMarketChange }: AssetNetworkPickerProps) {
   const { t: tr } = useLocale();
   const sideLabel = side === 'source' ? 'Source' : 'Destination';
   const shortcuts = <TokenPicker symbol={symbol} network={network} options={tokens} onChange={token => { if (tokens.includes(token)) onTokenChange(token); }}/>;
@@ -326,7 +393,17 @@ function StockPicker({ equity, options, onChange }: { equity: string; options: r
  * unavailable states are explicit; a result configures the same Stocks card. No registry data beyond symbol and name is shown.
  * BUILD-BASE-001: the search is the shared catalog asset search.
  */
-function StocksPanel({ id, equity, onChange, onCollapse }: { id: string; equity: string; onChange(equity: string): void; onCollapse(): void }) {
+export type StocksPanelProps = { id: string; equity: string; onChange(equity: string): void; onCollapse(): void };
+/** The Stocks panel's choices for a presentation: a featured shortcut and a search result both set the equity by symbol (Robinhood Chain only). */
+export const stocksPickerView = (props: StocksPanelProps, closing = false): AssetPickerView => ({ id: props.id, kind: 'stocks', symbol: props.equity,
+  network: ROBINHOOD_NETWORK, networks: [], unavailable: [], tokens: featuredStockSymbols(), closing,
+  search: { source: 'catalog', chain: ROBINHOOD_CHAIN, assetClass: 'STOCK_TOKEN' }, chooseShortcut: props.onChange, chooseAsset: asset => props.onChange(asset.symbol), collapse: props.onCollapse });
+function StocksPanel({ closing = false, ...props }: StocksPanelProps & { closing?: boolean }) {
+  const presentation = useContext(AssetPickerPresentationContext);
+  if (!presentation) return <ExistingStocksPanel {...props}/>;
+  return <presentation.Picker {...stocksPickerView(props, closing)}/>;
+}
+function ExistingStocksPanel({ id, equity, onChange, onCollapse }: StocksPanelProps) {
   const { t: tr } = useLocale();
   const panel = useRef<HTMLElement>(null);
   useRevealPanel(panel);
@@ -533,7 +610,9 @@ function CardAmount({ value, fallback, token, loading, live = true, className = 
   </>;
 }
 /** Display priority is shared by all value boxes in the card; token inputs keep their denomination. */
-function ValueBox({ amount, token, tokenAddress, network, source, label, hint, editor, inputLabel, equity, picker, fiatFirst, onFiatFirstChange, readOnly = false, invalid = false, usd, loading = false, caption, round = false, placeholder }: { tokenAddress?: string | undefined; usd?: UsdLine; invalid?: boolean; readOnly?: boolean; loading?: boolean; amount?: string | undefined; token: string; network: string; source?: boolean; label?: string; hint: string; editor?: (Pick<CanvasAmountEditor, 'value' | 'formId' | 'onChange'> & { onEscape?: () => void }) | undefined; inputLabel?: string; equity?: { symbol: string; onToggle(): void; expanded: boolean; controls: string }; picker?: TokenPickerControl; fiatFirst: boolean; onFiatFirstChange: (fiatFirst: boolean) => void;
+function ValueBox({ amount, token, tokenAddress, network, source, label, hint, editor, inputLabel, equity, picker, fiatFirst, onFiatFirstChange, readOnly = false, invalid = false, usd, loading = false, caption, round = false, placeholder, assist }: {
+  /** APPV2: the amount's balance and shortcuts (`CardAmountAssistContext`), drawn last in the box; absent, the box is unchanged. */ assist?: ReactNode;
+  tokenAddress?: string | undefined; usd?: UsdLine; invalid?: boolean; readOnly?: boolean; loading?: boolean; amount?: string | undefined; token: string; network: string; source?: boolean; label?: string; hint: string; editor?: (Pick<CanvasAmountEditor, 'value' | 'formId' | 'onChange'> & { onEscape?: () => void }) | undefined; inputLabel?: string; equity?: { symbol: string; onToggle(): void; expanded: boolean; controls: string }; picker?: TokenPickerControl; fiatFirst: boolean; onFiatFirstChange: (fiatFirst: boolean) => void;
   /** P0 approved UX (board 04): the box's visible role ("You send", "You receive, approximately"); its accessible group name is unchanged. */ caption?: string | undefined;
   /** Six significant digits for a quoted output (display only). */ round?: boolean;
   /** Board 05: what stands in for a value that cannot exist yet ("calculated after the network"). */ placeholder?: string | undefined }) {
@@ -572,8 +651,26 @@ function ValueBox({ amount, token, tokenAddress, network, source, label, hint, e
         : <span className="composer-fiat-value" data-usd={usd?.kind ?? 'unavailable'} aria-hidden="true"/>}
     </span>
     {equity ? <EquityPill equity={equity.symbol} onToggle={equity.onToggle} expanded={equity.expanded} controls={equity.controls}/> : picker ? <TokenPill symbol={token} network={network} picker={picker} address={tokenAddress}/> : <TokenChip symbol={token} network={network} address={tokenAddress}/>}
+    {assist}
   </span>;
 }
+
+/**
+ * APPV2 (owner decision 1, Option A; the V2 amount refinement): an optional presentation of a card's source amount helpers — the wallet's balance of
+ * the token being spent and 25% · 50% · 75% · Max — given by context around the V2 Canvas. The card passes only what it already knows (the
+ * amount's network and token, its kind of action, its signing wallets, whether an earlier step funds it) and its existing amount change; the
+ * presentation decides what can be shown from data that already exists. Absent (every existing page), nothing is drawn.
+ */
+export type CardAmountAssistProps = { readonly network: string; readonly token: string; readonly tokenAddress?: string | undefined;
+  readonly action: 'SWAP' | 'BRIDGE' | 'TRANSFER' | 'SUPPLY'; readonly owner: string | null | undefined; readonly evmOwner: string | null | undefined;
+  readonly solanaOwner: string | null | undefined; readonly nodeId?: string | undefined;
+  /** An earlier step funds this card (its amount is a cap on what that step delivers): never a wallet balance or a share of it. */
+  readonly dependent: boolean;
+  /** The card's own amount change (the same as typing it): it only configures the amount. */
+  onPick(amount: string): void };
+export const CardAmountAssistContext = createContext<ComponentType<CardAmountAssistProps> | null>(null);
+/** The actions whose source amount is spent from the wallet's own balance (the amount shortcuts' existing scope); other cards get no helpers. */
+const ASSIST_ACTIONS: Readonly<Record<string, CardAmountAssistProps['action']>> = { Swap: 'SWAP', Stocks: 'SWAP', Bridge: 'BRIDGE', Send: 'TRANSFER', Supply: 'SUPPLY' };
 
 export type ComposerCardData = {
   onInvertBridge?: () => void;
@@ -634,7 +731,16 @@ export type ComposerCardData = {
 } & ({ inspection: true } | { inspection?: false; validation: ReturnType<typeof composerNodeState> });
 
 /** Shared UX-002 card; inspection has no authoring or simulation-result status. */
+/**
+ * APPV2 (owner decision 1, Option A): an optional place for the Canvas's selection tools (Duplicate, Delete — the Canvas's own buttons and
+ * handlers) inside the header of the selected card, given by context around the graph. Absent (every existing page), the header renders
+ * exactly as before and those tools stay in the toolbar above the selection.
+ */
+export const CardHeadToolsContext = createContext<{ readonly tools: ReactNode } | null>(null);
 export function ComposerCard({ data: card }: { data: ComposerCardData }) {
+  const headTools = useContext(CardHeadToolsContext);
+  const pickerPresentation = useContext(AssetPickerPresentationContext);
+  const AmountAssist = useContext(CardAmountAssistContext);
   const { t: tr, language } = useLocale();
   // UX-007: the shared live quote for swap cards (Swap and the Stocks swap): calculating at once, then this exact amount's estimate or none.
   const quoteNode = card.estimateWorkflow?.nodes.find(n => n.nodeId === card.estimateNodeId);
@@ -773,6 +879,11 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
   // Authored actions keep their configured assets; draft Swap exposes its existing supported directions.
   const tokenOptions = tokenPanel && tokenSymbol ? card.actionSelection?.tokens[tokenPanel] ?? card.tokenSelection?.[tokenPanel] ?? [tokenSymbol] : [];
   const AmountContainer = editor ? 'form' : 'div';
+  // APPV2: the editable source amount's balance and shortcuts, for the actions that spend the wallet's own balance (none on other pages).
+  const assistAction = AmountAssist && !card.inspection ? ASSIST_ACTIONS[card.summary.action] ?? null : null;
+  const assistFor = (network: string, token: string | undefined, tokenAddress?: string) => AmountAssist && assistAction && editor && token && token !== '—'
+    ? <AmountAssist network={network} token={token} tokenAddress={tokenAddress} action={assistAction} owner={card.estimateOwner} evmOwner={card.estimateEvmOwner}
+      solanaOwner={card.estimateSolanaOwner} nodeId={card.estimateNodeId} dependent={Boolean(card.provenance || card.funding)} onPick={amount => editor.onChange(amount)}/> : undefined;
   // P0 approved UX (board 04): no separate flow line (`USDC → ETH`): the card's own value boxes already name what goes in and what comes out.
   // BUILD-FLOFI-BUILDER-UX-002 / P0 approved UX (board 04): a card states a status only when there is something to do — a draft or a step that needs
   // attention. "Configured" is shown once, as the workflow's state in the Canvas header, never repeated on each card.
@@ -794,6 +905,7 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
         {networkPending ? <>{tr(' · ')}<span className="composer-network-pending-chip">{tr('Network?')}</span></>
           : <>{tr(' · ')}<span className="composer-chain">{tr(chainLabel)}</span></>}
       </span>}
+      {headTools && card.selected && !card.inspection && <span className="composer-head-tools nodrag nopan" onClick={event => event.stopPropagation()}>{headTools.tools}</span>}
       </div>
       {poolCard && <PoolProviderSelector provider={card.summary.provider} chain={card.summary.chain}/>}
       {!card.inspection && card.actionSelection?.onProtocol && (card.actionSelection.protocols?.length ?? 0) > 1 && <LendingProtocolSelector protocols={card.actionSelection.protocols!}
@@ -830,6 +942,7 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
         onBlur={commitOnLeave}>
         <ValuePair relationship="directional" onInvert={stocksCard && onInvert ? invertPair : onInvert}>
         <ValueBox source caption="You send" amount={amountParts?.[1]} token={amountParts?.[2] ?? pairSource ?? '—'} {...stocksCard ? { label: 'Stocks amount', inputLabel: `Stocks amount (${amountParts?.[2] ?? pairSource ?? 'USDG'})` } : {}}
+          assist={assistFor(sourceNetwork, amountParts?.[2] ?? pairSource)}
           network={sourceNetwork} editor={editor && directCommit && editor.changed && editor.onCancel ? { ...editor, onEscape: () => { setAmountError(null); editor.onCancel!(); } } : editor} invalid={Boolean(amountError)}
           {...stocksCard ? (card.stocks?.side === 'source' && stockEquity ? { equity: stockEquity } : {}) : { picker: picker('source') }}
           hint={editor ? 'Enter the source amount' : card.summary.amount} fiatFirst={fiatFirst} onFiatFirstChange={setFiatFirst}
@@ -873,6 +986,7 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
           // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a FULL repay's amount is the most it may spend; a FULL withdrawal's is only the expected amount.
           const fields = <><ValueBox source caption={card.summary.amountKind === 'MAXIMUM' ? 'You send at most' : card.summary.amountKind === 'EXPECTED' ? 'You receive everything (expected)'
             : ['Borrow', 'Withdraw'].includes(card.summary.action) ? 'You receive' : 'You send'} fiatFirst={fiatFirst} onFiatFirstChange={setFiatFirst} usd={amountUsd(sourceNetwork, amountParts?.[2] ?? '', editor?.value ?? amountParts?.[1])} amount={amountParts?.[1]} token={amountParts?.[2] ?? 'USDC'} tokenAddress={card.actionSelection?.assetAddress} network={sourceNetwork} picker={picker('source')}
+            assist={assistFor(sourceNetwork, amountParts?.[2], card.actionSelection?.assetAddress)}
             editor={editor && directCommit && editor.changed && editor.onCancel ? { ...editor, onEscape: () => { setAmountError(null); editor.onCancel!(); } } : editor} invalid={directCommit && Boolean(amountError)} hint={editor ? 'Enter the source amount' : card.summary.amount}/>
           {card.funding && <span className="composer-quote-note composer-funding-note" role="status" data-changed={card.funding.changed || card.funding.protocolChanged ? true : undefined}>{card.funding.changed
             ? tr('Step {0} delivers {1} on {2}: this step will no longer be funded by it. Press Enter to apply the change.', card.funding.step, card.funding.symbol, card.funding.network)
@@ -961,10 +1075,14 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
     search={bridgeKey && UNIVERSAL_NETWORKS[bridgeKey].ecosystem !== 'BITCOIN' && card.tokenSelection ? { chain: UNIVERSAL_NETWORKS[bridgeKey].chain, accept: () => true, identity: true, onSelect: reference => card.tokenSelection!.onSelect(bridgePanel, reference) } : undefined}
     onTokenChange={symbol => card.tokenSelection?.onSelect(bridgePanel, symbol)}
     onNetworkChange={network => { card.networkSelection?.onSelect(bridgePanel, network); setAmountError(null); }} onCollapse={collapseBridge}/>;
-  return poolCard ? <div ref={poolNodeRef} className="composer-pool-node">{tr(content)}{tr(tokens)}{poolPanelOpen && <PoolPricePanel strategy={poolRange.preset} onSelect={poolRange.selectPreset} onCollapse={() => setPoolPanelOpen(false)}/>}</div> : card.stocks ? <div ref={poolNodeRef} className="composer-stocks-node">{tr(content)}
-    {stocksPanelOpen && card.stocks.onEquityChange && <StocksPanel id={stocksPanelId} equity={card.stocks.equity} onChange={equity => {
+  const stocks = stocksPanelOpen && card.stocks?.onEquityChange && <StocksPanel id={stocksPanelId} equity={card.stocks.equity} onChange={equity => {
       setAmountError(null);
       card.stocks?.onEquityChange?.(equity);
-    }} onCollapse={() => setStocksPanelOpen(false)}/>}
-  </div> : !card.inspection && (amountBox || ['Supply', 'Borrow', 'Repay', 'Withdraw', 'Send'].includes(card.summary.action)) ? <div ref={poolNodeRef} className="composer-token-node">{tr(content)}{tr(tokens)}{tr(bridge)}</div> : content;
+    }} onCollapse={() => setStocksPanelOpen(false)}/>;
+  // APPV2: with a presentation that animates its panels, a closed panel stays for its closing animation (otherwise each goes at once, as before).
+  const tokensShown = useClosingPanel(tokens, pickerPresentation?.exitMs), bridgeShown = useClosingPanel(bridge, pickerPresentation?.exitMs);
+  const stocksShown = useClosingPanel(stocks, pickerPresentation?.exitMs);
+  return poolCard ? <div ref={poolNodeRef} className="composer-pool-node">{tr(content)}{tr(tokensShown)}{poolPanelOpen && <PoolPricePanel strategy={poolRange.preset} onSelect={poolRange.selectPreset} onCollapse={() => setPoolPanelOpen(false)}/>}</div> : card.stocks ? <div ref={poolNodeRef} className="composer-stocks-node">{tr(content)}
+    {stocksShown}
+  </div> : !card.inspection && (amountBox || ['Supply', 'Borrow', 'Repay', 'Withdraw', 'Send'].includes(card.summary.action)) ? <div ref={poolNodeRef} className="composer-token-node">{tr(content)}{tr(tokensShown)}{tr(bridgeShown)}</div> : content;
 }

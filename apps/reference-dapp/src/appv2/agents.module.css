@@ -1,0 +1,44 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* APPV2 — Agents (board "Agentes"): an 860px column, three connect cards, the requests waiting and the connected agents. */
+.column { max-width: 860px; gap: 28px; }
+.providers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.provider { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 18px; background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl); }
+.provider strong { font: 700 16px/1.3 var(--v2-font-sans); color: var(--v2-ink); }
+.provider p { margin: 0; font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+.name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+/* A provider's mark: a 22px slot beside its name, the image centred in it. */
+.mark { position: relative; flex: none; display: grid; place-items: center; width: 22px; height: 22px; }
+.mark img { display: block; max-width: none; }
+.mark .blossomLight, .mark .blossomDark { position: absolute; inset: 50% auto auto 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+.blossomDark { visibility: hidden; }
+:global(:root[data-theme="dark"]) .blossomLight { visibility: hidden; }
+:global(:root[data-theme="dark"]) .blossomDark { visibility: visible; }
+.providerHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.testing { display: inline-flex; align-items: center; padding: 5px 12px; border-radius: var(--v2-radius-pill); background: var(--v2-blue-soft); color: var(--v2-link); font: 400 12px/1.4 var(--v2-font-mono); white-space: nowrap; }
+.endpoint { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 8px 10px; border-radius: var(--v2-radius-sm); background: var(--v2-soft); }
+.endpoint span { flex: 1; min-width: 0; font: 400 12px/1.4 var(--v2-font-mono); color: var(--v2-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.endpoint button { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--v2-muted); cursor: pointer; }
+.endpoint button:hover { background: var(--v2-blue-soft); color: var(--v2-blue-ink); }
+.steps { display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-lg); }
+.steps[hidden] { display: none; }
+.steps ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font: 400 14px/1.5 var(--v2-font-sans); color: var(--v2-ink); }
+.stepsActions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.stepsActions .endpoint { flex: 1; min-width: min(260px, 100%); }
+.rows { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.request { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 18px; background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl); }
+.requestText { flex: 1; min-width: 200px; font: 400 14px/1.5 var(--v2-font-sans); color: var(--v2-ink); overflow-wrap: anywhere; }
+.requestText span { color: var(--v2-muted); }
+.list { margin: 0; padding: 0; list-style: none; }
+.connected { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 16px 20px; }
+.connected + .connected { border-top: 1px solid var(--v2-line); }
+.connectedText { flex: 1; min-width: min(240px, 100%); display: flex; flex-direction: column; gap: 2px; }
+.connectedText strong { font: 700 16px/1.4 var(--v2-font-sans); color: var(--v2-ink); }
+.connectedText span { font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+.connectedText code { font: 400 13px/1.5 var(--v2-font-mono); }
+.empty { margin: 0; padding: 16px 20px; font: 400 14px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+.request[role="status"] { margin: 0; }
+.rowAction { padding: 0; border: 0; background: none; color: var(--v2-link); font: 600 14px/1.5 var(--v2-font-sans); cursor: pointer; }
+.rowAction:hover:not(:disabled) { color: var(--v2-blue-ink); }
+.rowAction:disabled { opacity: .5; cursor: default; }
+@media (max-width: 900px) { .providers { grid-template-columns: minmax(0, 1fr); } }
+@media (min-width: 901px) and (max-width: 1120px) { .providers { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

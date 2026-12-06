@@ -16,7 +16,8 @@ import { formatObservedAt, formatTokenAmount, formatUsdValue, shortAddress } fro
 import { useLocale } from '../../i18n/locale';
 import styles from './defi-positions.module.css';
 
-async function read<T>(signal: AbortSignal, wallet?: PositionWallet): Promise<T> {
+/** The position read (the wallet directory, or one wallet's scans). Exported for APPV2's Portfolio, which asks the same question the same way. */
+export async function read<T>(signal: AbortSignal, wallet?: PositionWallet): Promise<T> {
   const response = await fetch('/api/dashboard/positions', { cache: 'no-store', credentials: 'same-origin', signal,
     ...wallet && { headers: { 'x-flofi-account': wallet.address } } });
   const body = await response.json() as { readonly ok: boolean; readonly value: T };

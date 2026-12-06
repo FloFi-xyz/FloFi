@@ -1,0 +1,93 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/*
+ * APPV2 Design System foundation. Values copied from the approved FloFi Design System (project/tokens.css, generated from tokens.json).
+ *
+ * Scope: every token lives on the V2 root ([data-appv2]) and nowhere else, so no existing page reads one. They carry a `--v2-` prefix because the
+ * existing stylesheets already use the Design System's bare names (`--blue`, `--line`, …) with their own dark values (their `--blue` is the
+ * link blue in dark); existing components shown inside the V2 frame must keep resolving those, unchanged.
+ */
+
+/* Outfit 700 for V2 only (owner decision 6): the same two self-hosted variable files as "Outfit", under a V2 family name, so the weights the
+   existing pages resolve (400/500/600) are untouched. OFL-1.1, unchanged bytes; see /fonts/README.md. */
+@font-face{font-family:"Outfit V2";font-style:normal;font-weight:400 700;font-display:swap;src:url(/fonts/outfit-9e38b3f1575daba3.woff2)format("woff2");unicode-range:U+100-2BA,U+2BD-2C5,U+2C7-2CC,U+2CE-2D7,U+2DD-2FF,U+304,U+308,U+329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Outfit V2";font-style:normal;font-weight:400 700;font-display:swap;src:url(/fonts/outfit-92684e4acde79ef0.woff2)format("woff2");unicode-range:U+??,U+131,U+152-153,U+2BB-2BC,U+2C6,U+2DA,U+2DC,U+304,U+308,U+329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+
+[data-appv2] {
+  /* color · light */
+  --v2-blue: #2343D9;
+  --v2-blue-light: #C9D2F8;
+  --v2-navy: #041B3D;
+  --v2-graphite: #0B0D12;
+  --v2-bg: #F7F9FC;
+  --v2-paper: #FFFFFF;
+  --v2-soft: #F5F8FB;
+  --v2-line: #D9E2EC;
+  --v2-grid: #E3E9F2;
+  --v2-ink: #041B3D;
+  --v2-muted: #4B5B73;
+  --v2-on-blue: #FFFFFF;
+  --v2-link: #2343D9;
+  --v2-blue-soft: #E9EDFD;
+  --v2-green: #137A3F;
+  --v2-green-soft: #E6F5EC;
+  --v2-amber: #8A5A00;
+  --v2-amber-soft: #FFF4E0;
+  --v2-red: #B42318;
+  --v2-red-soft: #FDECEA;
+  /* The prototype's selected-item ink (Sidebar board, "on" state) and hovered link; in dark both resolve to the link color. */
+  --v2-blue-ink: #1A33B8;
+  /* space */
+  --v2-space-1: 4px;
+  --v2-space-2: 8px;
+  --v2-space-3: 12px;
+  --v2-space-4: 16px;
+  --v2-space-5: 20px;
+  --v2-space-6: 24px;
+  --v2-space-7: 28px;
+  --v2-space-8: 32px;
+  --v2-space-11: 44px;
+  --v2-space-12: 48px;
+  --v2-space-16: 64px;
+  --v2-space-28: 112px;
+  /* radius */
+  --v2-radius-sm: 10px;
+  --v2-radius-md: 14px;
+  --v2-radius-lg: 20px;
+  --v2-radius-xl: 28px;
+  --v2-radius-2xl: 36px;
+  --v2-radius-pill: 999px;
+  /* type */
+  --v2-font-sans: "Outfit V2", "Outfit Fallback", system-ui, sans-serif;
+  --v2-font-mono: "IBM Plex Mono", "IBM Plex Mono Fallback", ui-monospace, monospace;
+  /* app scale (tokens.json: app-page, app-panel, app-text, app-label) */
+  --v2-text-page: 600 28px/1.2 var(--v2-font-sans);
+  --v2-text-panel: 600 16px/1.3 var(--v2-font-sans);
+  --v2-text-body: 400 14px/1.5 var(--v2-font-sans);
+  --v2-text-label: 500 12px/1.3 var(--v2-font-sans);
+  /* layout */
+  --v2-sidebar-width: 264px;
+  --v2-target: 44px;
+}
+:root[data-theme="dark"] [data-appv2] {
+  --v2-blue: #2343D9;
+  --v2-blue-light: #C9D2F8;
+  --v2-navy: #041B3D;
+  --v2-graphite: #0B0D12;
+  --v2-bg: #0B0D12;
+  --v2-paper: #15181F;
+  --v2-soft: #1C2029;
+  --v2-line: #2A2F3A;
+  --v2-grid: #1F232C;
+  --v2-ink: #F4F5F7;
+  --v2-muted: #A4ABB8;
+  --v2-on-blue: #FFFFFF;
+  --v2-link: #93A6FF;
+  --v2-blue-soft: #1A2350;
+  --v2-green: #4ADE80;
+  --v2-green-soft: #11301F;
+  --v2-amber: #F5B94A;
+  --v2-amber-soft: #33270F;
+  --v2-red: #FF8A80;
+  --v2-red-soft: #3A1614;
+  --v2-blue-ink: #93A6FF;
+}

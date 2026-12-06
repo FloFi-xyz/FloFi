@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// APPV2: the wallet card's value is the exact sum of the values the existing balance read returned for that wallet's networks. Nothing is
+// priced here, an unpriced wallet has no value (never zero), and the figure is written as the approved boards write it.
+import { describe, expect, it, vi } from 'vitest';
+import type { PortfolioHolding, PortfolioNetwork, WalletPortfolio } from '../domain/wallet-portfolio';
+import { ecosystemValue, formatUsd } from './portfolio-store';
+
+vi.mock('../app/portfolio-action', () => ({ walletPortfolio: vi.fn() }));
+
+const network = (id: PortfolioNetwork['id'], ecosystem: PortfolioNetwork['ecosystem']) => ({ id, name: id, chain: id, chainId: null, ecosystem, status: 'READ', provenance: 'PUBLIC_MAINNET',
+  observedAt: null, block: null, slot: null, tokens: null, uncheckedTokens: 0, code: null }) as PortfolioNetwork;
+const holding = (networkId: PortfolioHolding['networkId'], valueUsd: string | null) => ({ networkId, valueUsd }) as PortfolioHolding;
+const portfolio = (holdings: PortfolioHolding[]) => ({ networks: [network('base', 'evm'), network('arbitrum-one', 'evm'), network('solana', 'solana')], holdings }) as unknown as WalletPortfolio;
+
+describe('APPV2 wallet value', () => {
+  it('sums, exactly, the returned values of the wallet\'s own networks only', () => {
+    const read = portfolio([holding('base', '512.40'), holding('arbitrum-one', '304.90'), holding('solana', '80.88'), holding('base', null)]);
+    expect(ecosystemValue(read, 'evm')).toBe('817.30');
+    expect(ecosystemValue(read, 'solana')).toBe('80.88');
+  });
+  it('has no value, never zero, when nothing of the wallet is priced', () => {
+    expect(ecosystemValue(portfolio([holding('base', null)]), 'evm')).toBeNull();
+    expect(ecosystemValue(portfolio([]), 'solana')).toBeNull();
+  });
+  it('writes a value as the approved boards do, in both languages', () => {
+    expect(formatUsd('1248.30', 'PT')).toBe('$1.248,30');
+    expect(formatUsd('1248.30', 'EN')).toBe('$1,248.30');
+  });
+});

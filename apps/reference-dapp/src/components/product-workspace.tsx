@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { baseAssetRegistry, referenceRegistry } from '@defi-workflow-engine/action-registry';
 import { AppShell } from './app-shell';
-import type { ApprovalExecutionPhase } from './app-shell';
+import type { ApprovalExecutionPhase, ShellPresentation } from './app-shell';
 import { ApprovalHandoff } from './approval-handoff';
 import { ChannelProgressPing } from './channel-progress-ping';
 import { EmbeddedApproval } from './embedded-approval';
@@ -40,15 +40,22 @@ import { editorPersistencePath } from '../domain/editor-persistence';
 
 const initialContext = { registryId: referenceRegistry.registryId, capabilityId: referenceRegistry.capabilities[0]!.id,
   actionId: referenceRegistry.actions[0]!.id, assets: baseAssetRegistry };
+/**
+ * APPV2 (owner decision 1, Option A): an optional presentation of the workspace, served on its own route. `shellPath` names the product page a
+ * route of that presentation stands for (`/app/v2/workflows` → `/app/workflows`), `routePath` is its inverse for navigation, and `render` is the
+ * shell's presentation (`ShellPresentation`). Absent, this workspace is exactly as before: the same providers, pages and paths.
+ */
+export type WorkspacePresentation = { shellPath(pathname: string): string; routePath(path: string): string; render: ShellPresentation };
 /** The existing provider hierarchy is shared by all product routes, keeping current runs mounted. */
 const NO_BOOTSTRAP: ProductBootstrap = { walletHint: [], copilotMode: null };
-export function ProductWorkspace({ initialWorkflowId, engineeringEnabled = false, networkScope = 'PUBLIC_MAINNET', bootstrap = NO_BOOTSTRAP }: { initialWorkflowId: string; engineeringEnabled?: boolean;
+export function ProductWorkspace({ initialWorkflowId, engineeringEnabled = false, networkScope = 'PUBLIC_MAINNET', bootstrap = NO_BOOTSTRAP, presentation }: { initialWorkflowId: string; engineeringEnabled?: boolean;
   /** BUILD-FLOFI-MAINNET-PRODUCT-001: the server's network scope, set before any store or card renders (never a user choice). */
   networkScope?: NetworkScope;
   /** BUILD-FLOFI-PRODUCT-UX-001: what the server rendered with (wallet restoration hint, Copilot mode), so hydration changes nothing. */
-  bootstrap?: ProductBootstrap }) {
+  bootstrap?: ProductBootstrap; presentation?: WorkspacePresentation }) {
   setActiveNetworkScope(networkScope);
-  const pathname = usePathname(), router = useRouter();
+  const routePathname = usePathname(), router = useRouter();
+  const pathname = presentation ? presentation.shellPath(routePathname) : routePathname;
   const [approvalAvailable, setApprovalAvailable] = useState(false);
   const [approvalGate, setApprovalGate] = useState(false);
   const [approvalSlot, setApprovalSlot] = useState<HTMLDivElement | null>(null);
@@ -66,6 +73,6 @@ export function ProductWorkspace({ initialWorkflowId, engineeringEnabled = false
   const [approvalDestination, setApprovalDestination] = useState<{ workflowId: string; address: string } | null>(null);
   const [approvalExecution, setApprovalExecution] = useState<ApprovalExecutionPhase | null>(null);
   useEffect(() => { if (approving) setSurface(!embedded && new URLSearchParams(window.location.search).get('view') === 'canvas' ? 'canvas' : 'signing'); }, [approving, embedded]);
-  return <ProductBootstrapProvider value={bootstrap}><WalletSelectorProvider embedded={embedded}><WorkflowProvider initialContext={initialContext} initialWorkflowId={initialWorkflowId} persistCanvas={editorPersistencePath(pathname)}><BridgeProvider><Build009WalletProvider><PublicTestnetProvider><SupplyProvider><LendingProvider><RobinhoodTransferProvider><JupiterProvider><SolanaTransferProvider><SolanaLendingProvider><AcrossProvider><BridgeSwapProvider><ModeAProvider><CowProvider><LiquidityProvider><SolanaLiquidityProvider><SolanaCompositionProvider><UniswapLiquidityProvider><RouterProvider><UniversalRouterProvider approvalDestination={approving ? approvalDestination : null}>{engineeringEnabled && <EngineeringProbe/>}<AccountWalletProvisioner disabled={embedded || approving}/><AccountWalletAutoConnect disabled={embedded || approving}/>{bootstrap.privacyNotice && !embedded && !approving && privacyNoticeRoute(pathname) && <PrivacyNotice initial={bootstrap.privacyNotice}/>}{embedded && <EmbeddedApproval/>}{approving && <><ApprovalHandoff slot={approvalSlot} embedded={embedded} surface={embedded ? 'signing' : surface} onSurfaceChange={embedded ? undefined : setSurface} onAvailabilityChange={setApprovalAvailable} onGateChange={setApprovalGate} onClaimedWallet={setApprovalWallet} onClaimedDestination={setApprovalDestination} execution={approvalExecution}/><ChannelProgressPing/></>}{showWorkspace && <AppShell engineering={engineeringEnabled && pathname === '/__engineering'} pathname={pathname} navigate={path => router.push(path)} approvalSlot={approving ? setApprovalSlot : undefined} approvalGate={approving && approvalGate}
+  return <ProductBootstrapProvider value={bootstrap}><WalletSelectorProvider embedded={embedded}><WorkflowProvider initialContext={initialContext} initialWorkflowId={initialWorkflowId} persistCanvas={editorPersistencePath(pathname)}><BridgeProvider><Build009WalletProvider><PublicTestnetProvider><SupplyProvider><LendingProvider><RobinhoodTransferProvider><JupiterProvider><SolanaTransferProvider><SolanaLendingProvider><AcrossProvider><BridgeSwapProvider><ModeAProvider><CowProvider><LiquidityProvider><SolanaLiquidityProvider><SolanaCompositionProvider><UniswapLiquidityProvider><RouterProvider><UniversalRouterProvider approvalDestination={approving ? approvalDestination : null}>{engineeringEnabled && <EngineeringProbe/>}<AccountWalletProvisioner disabled={embedded || approving}/><AccountWalletAutoConnect disabled={embedded || approving}/>{bootstrap.privacyNotice && !embedded && !approving && privacyNoticeRoute(pathname) && <PrivacyNotice initial={bootstrap.privacyNotice}/>}{embedded && <EmbeddedApproval/>}{approving && <><ApprovalHandoff slot={approvalSlot} embedded={embedded} surface={embedded ? 'signing' : surface} onSurfaceChange={embedded ? undefined : setSurface} onAvailabilityChange={setApprovalAvailable} onGateChange={setApprovalGate} onClaimedWallet={setApprovalWallet} onClaimedDestination={setApprovalDestination} execution={approvalExecution}/><ChannelProgressPing/></>}{showWorkspace && <AppShell engineering={engineeringEnabled && pathname === '/__engineering'} pathname={pathname} navigate={path => router.push(presentation ? presentation.routePath(path) : path)} presentation={presentation?.render} approvalSlot={approving ? setApprovalSlot : undefined} approvalGate={approving && approvalGate}
   surface={embedded || approving && surface === 'signing' ? 'signing' : 'workspace'} approvalWallet={approving ? approvalWallet : null} autoPrepare={approving} onViewInFloFi={approving && !embedded ? () => setSurface('canvas') : undefined} onExecutionPhase={approving ? setApprovalExecution : undefined}/>}</UniversalRouterProvider></RouterProvider></UniswapLiquidityProvider></SolanaCompositionProvider></SolanaLiquidityProvider></LiquidityProvider></CowProvider></ModeAProvider></BridgeSwapProvider></AcrossProvider></SolanaLendingProvider></SolanaTransferProvider></JupiterProvider></RobinhoodTransferProvider></LendingProvider></SupplyProvider></PublicTestnetProvider></Build009WalletProvider></BridgeProvider></WorkflowProvider></WalletSelectorProvider></ProductBootstrapProvider>;
 }

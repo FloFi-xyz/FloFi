@@ -120,7 +120,23 @@ function usePrivySolanaDisplay(address: string | undefined, loginKey: string | n
  * Canvas header chip shows it); its row keeps the real jobs: the attention strip and switch button when the wallet is on another network, and
  * provider errors.
  */
-export function TopBar({ tab, setTab, pathname, engineering = false, compact = false, entry = false, center, newWorkflow }: { tab: ProductSection; setTab: (value: ProductSection) => void; pathname?: string | null; engineering?: boolean; compact?: boolean; entry?: boolean;
+/**
+ * APPV2 (owner authorization of 2026-12-05, presentation only): what this header already resolved about the wallet, for the V2 wallet card. The
+ * identity, its restoration, the session actions and the network attention are computed by this component exactly as before; a V2 presentation
+ * only draws them. `network`, `current`, `target` and the messages are catalog keys (the caller translates them, as this header does).
+ */
+export type TopBarWalletView = {
+  readonly state: 'connected' | 'restoring' | 'initializing' | 'failed' | 'disconnected';
+  readonly active: { readonly ecosystem: 'evm' | 'solana'; readonly address: string; readonly network: string | null; readonly providerName: string | null; readonly providerIcon: string | null } | null;
+  /** The ecosystem the empty slot names ("Solana wallet not connected"), and why the account's own wallets could not be set up. */
+  readonly displayedKind: 'evm' | 'solana'; readonly failureCode: string | null;
+  retry(): void; connect(): void; readonly connectBusy: boolean; disconnect(): void; readonly disconnectDisabled: boolean;
+  readonly networkAttention: { readonly current: string; readonly target: string; switchNetwork(): void; readonly busy: boolean } | null;
+  readonly providerError: string | null; readonly error: readonly [string, ...(string | number)[]] | null;
+};
+export function TopBar({ tab, setTab, pathname, engineering = false, compact = false, entry = false, center, newWorkflow, wallet: walletView }: { tab: ProductSection; setTab: (value: ProductSection) => void; pathname?: string | null; engineering?: boolean; compact?: boolean; entry?: boolean;
+  /** APPV2: an optional presentation of the wallet this header resolved (see `TopBarWalletView`). Absent, the header renders exactly as before. */
+  wallet?: ((view: TopBarWalletView) => ReactNode) | undefined;
   /**
    * BUILD-P0-MAINNET-EXECUTION-RELIABILITY (Incident F): the drawer's "New workflow" starts a genuinely new workflow (new identity, clean Canvas and
    * conversation) and opens Chat on it. Before, it only switched to the Chat section, which kept talking to the previous Canvas and its run.
@@ -250,6 +266,16 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
   const networkAttention = Boolean(!solanaActive && build009.account && switchTarget && build009.chainId !== switchTarget.hex);
   const walletProviderError = Boolean(!solanaActive && !build009.account && build009.providerError);
   const area = productArea(pathname, tab);
+  // APPV2: the same values the header below draws, handed to the V2 wallet card instead (presentation only; nothing above changes with it).
+  if (walletView) return walletView({
+    state: active ? 'connected' : restoring ? 'restoring' : slot,
+    active: active ? { ecosystem: active.ecosystem, address: active.address, network: active.ecosystem === 'evm' ? active.chainId ? networkName(active.chainId) : null : 'Solana',
+      providerName: active.provider?.name ?? null, providerIcon: active.provider?.icon ?? null } : null,
+    displayedKind: displayedKind === 'solana' ? 'solana' : 'evm', failureCode: lifecycle.code ?? null, retry: lifecycle.retry,
+    connect: () => void connection.connect(), connectBusy: build009.busy || jupiter.busy, disconnect, disconnectDisabled,
+    networkAttention: networkAttention ? { current: networkName(build009.chainId), target: networkName(switchTarget!.hex), switchNetwork: () => void connection.switchNetwork(switchTarget!.chain), busy: build009.busy } : null,
+    providerError: walletProviderError ? build009.providerError! : null,
+    error: walletError ? walletNotice ?? [walletError] : null });
   return <header className={`top-bar${compact ? ' top-bar-compact' : ''}`}>
     <div className="brand">{!compact && <NavigationDrawer pathname={pathname ?? null} section={tab === BUILD_ENTRY ? 'Chat' : tab} onBuild={() => setTab('Build')} onChat={entry ? newWorkflow ?? (() => setTab(BUILD_ENTRY)) : undefined}
       onDisconnect={disconnect} disconnectDisabled={disconnectDisabled}/>}

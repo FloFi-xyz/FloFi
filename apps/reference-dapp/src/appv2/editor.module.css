@@ -1,0 +1,817 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/*
+ * APPV2 — the conversation and the Canvas side by side (boards "Canvas aberto ao lado do chat" and "Canvas — adicionar passo").
+ * The frame is V2's; the conversation, the Canvas with its cards, the stages and the footer are the existing elements, placed in it. Rules for
+ * those elements only fit them to their column (size, borders, the frame's type); a card, a message or a control keeps its own look.
+ *
+ * Two columns in one grid. Closed: the conversation takes the whole width and the Canvas column is 0 wide (still mounted, hidden and inert).
+ * Open: the conversation narrows to the board's 320px beside the sidebar and the Canvas takes the rest. The Canvas keeps its final width while
+ * its column grows, so nothing inside it is laid out again during the move.
+ */
+/* `--chat` is the conversation column's width beside the Canvas (the person's, or 0 when collapsed); it never takes more than the Canvas needs left. */
+.frame { --chat: 320px; flex: 1; min-height: 0; min-width: 0; display: flex; container: editor-frame / inline-size; }
+.frame[data-resizing] { cursor: col-resize; user-select: none; }
+.frame[data-resizing] .editor, .frame[data-resizing] .canvas { transition: none; }
+.editor {
+  --chat-shown: min(var(--chat), calc(100cqw - 360px));
+  position: relative;
+  flex: 1; min-height: 0; min-width: 0;
+  display: grid; grid-template-columns: 100% 0%; grid-template-rows: minmax(0, 1fr) auto;
+  overflow: hidden;
+  transition: grid-template-columns var(--v2-slide) var(--v2-ease);
+}
+.editor[data-canvas="open"] { grid-template-columns: var(--chat-shown) calc(100% - var(--chat-shown)); }
+/* Collapsed: the conversation keeps its place in the page (mounted, inert), hidden once the column has closed. */
+.editor[data-canvas="open"][data-chat="collapsed"] .chat { visibility: hidden; border-right: 0; transition: visibility 0s linear var(--v2-slide); }
+.editor[data-canvas="open"] .chat { overflow: hidden; }
+.hideChat { margin-right: -8px; }
+
+/* The edge: drag to resize, past the narrowest to collapse; double-click or Enter toggles. A hairline shows where it is on hover and focus. */
+.resizer { position: absolute; top: 0; bottom: 0; left: calc(var(--chat-shown) - 4px); z-index: 6; width: 8px; cursor: col-resize; touch-action: none; transition: left var(--v2-slide) var(--v2-ease); }
+.frame[data-resizing] .resizer { transition: none; }
+.resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background-color 120ms ease; }
+.resizer:hover::after, .frame[data-resizing] .resizer::after { background: var(--v2-blue-light); }
+.editor .resizer:focus-visible { outline: 0; }
+.resizer:focus-visible::after { background: var(--v2-link); }
+
+/* ── conversation column ───────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
+.chat { grid-column: 1; grid-row: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--v2-bg); }
+.editor[data-canvas="open"] .chat { grid-row: 1 / 3; border-right: 1px solid var(--v2-line); }
+
+.head {
+  flex: none;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 68px; padding: 12px 24px;
+  background: var(--v2-paper); border-bottom: 1px solid var(--v2-line);
+}
+.editor[data-canvas="open"] .chat .head { padding: 12px 20px; }
+.title { flex: 1; min-width: 0; }
+.title :is(h1, h2) { margin: 0; min-width: 0; font: var(--v2-text-panel); letter-spacing: 0; color: var(--v2-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
+/* The existing rename control: the name is the button (a quiet pencil beside it), a click turns it into a field. */
+.title :global(.canvas-name) { display: flex; align-items: center; width: auto; max-width: none; min-width: 0; margin: 0; }
+.title :global(.canvas-name) h2 { flex: 0 1 auto; display: flex; min-width: 0; overflow: visible; }
+.title :global(.workflow-rename) {
+  all: unset; box-sizing: border-box;
+  flex: 0 1 auto; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 0 8px; margin-left: -8px;
+  border-radius: var(--v2-radius-sm); font: inherit; color: inherit; cursor: text;
+}
+.title :global(.workflow-rename):hover { background: var(--v2-soft); }
+.title :global(.workflow-rename):focus-visible { outline: 3px solid var(--v2-link); outline-offset: 2px; }
+.title :global(.canvas-name .workflow-rename .workflow-name-text) { flex: 0 1 auto; min-width: 0; width: auto; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.title :global(.workflow-rename) svg { flex: none; color: var(--v2-muted); opacity: 0; transition: opacity 120ms ease; }
+.title :global(.workflow-rename):is(:hover, :focus-visible) svg { opacity: 1; }
+.title :global(.canvas-name) input {
+  box-sizing: border-box; width: 100%; max-width: 420px; height: 36px; padding: 0 8px; margin-left: -8px;
+  border: 1px solid var(--v2-link); border-radius: var(--v2-radius-sm);
+  background: var(--v2-paper); color: var(--v2-ink); font: var(--v2-text-panel);
+}
+.headActions { flex: none; display: flex; gap: 8px; }
+.editor[data-canvas="open"] .headActions { display: none; }
+
+.pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 40px; padding: 0 14px;
+  border: 2px solid var(--v2-line); border-radius: var(--v2-radius-pill);
+  background: var(--v2-paper); color: var(--v2-ink);
+  font: var(--v2-text-body); white-space: nowrap; cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease;
+}
+.pill:hover:not(:disabled), .pill[aria-expanded="true"] { border-color: var(--v2-blue-light); color: var(--v2-blue-ink); }
+.pill:disabled { color: var(--v2-muted); cursor: not-allowed; opacity: .6; }
+.round {
+  flex: none; display: grid; place-items: center;
+  width: 40px; height: 40px; padding: 0;
+  border: 2px solid var(--v2-line); border-radius: var(--v2-radius-pill);
+  background: var(--v2-paper); color: var(--v2-ink); cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease;
+}
+.round:hover { border-color: var(--v2-blue-light); color: var(--v2-blue-ink); }
+.iconButton {
+  flex: none; display: grid; place-items: center;
+  width: 36px; height: 36px; padding: 0;
+  border: 0; border-radius: var(--v2-radius-sm);
+  background: transparent; color: var(--v2-muted); cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.iconButton:hover:not(:disabled), .iconButton[aria-expanded="true"] { background: var(--v2-blue-soft); color: var(--v2-blue-ink); }
+.iconButton:disabled { opacity: .4; cursor: not-allowed; }
+
+/* The Canvas's own save and restore notices (and the wallet verification a save may ask for): one quiet line under the header. */
+.status { flex: none; padding: 8px 24px; border-bottom: 1px solid var(--v2-line); background: var(--v2-soft); color: var(--v2-muted); font: 400 13px/1.5 var(--v2-font-sans); }
+.status:empty { display: none; }
+.status > p { margin: 0; }
+.status > p[role="alert"] { color: var(--v2-red); }
+.editor[data-canvas="open"] .status { padding: 8px 20px; }
+
+/*
+ * The conversation (board "Conversa com card de transação"): the one existing panel, in the approved conversation's look. Its messages, answers,
+ * Review, questions and composer are the existing elements; the rules below give them the board's shapes — the person's words in a bubble at
+ * the right, FloFi's as plain text, answers as pills, the Review and the plan as cards, a round composer — and nothing of what they do.
+ */
+.conversation { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.editor .conversation > :global(.copilot) {
+  flex: 1; min-height: 0; width: auto; max-width: none; height: auto; max-height: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: 0;
+  border: 0; border-radius: 0; box-shadow: none; background: transparent;
+  font: 400 15px/1.5 var(--v2-font-sans); color: var(--v2-ink);
+}
+.conversation :global(.copilot-head) { display: none; }
+/* The conversation scrolls across the whole column and reads in the board's centred measure. */
+.editor .conversation :global(.chat-messages) {
+  flex: 1; min-height: 0; overflow: hidden auto; box-sizing: border-box; width: 100%; max-width: none; margin: 0;
+  display: flex; flex-direction: column; gap: 18px;
+  padding: 28px max(24px, calc(50% - 380px)) 20px;
+  border: 0; background: transparent; scrollbar-width: thin; scrollbar-color: var(--v2-line) transparent;
+}
+.editor[data-canvas="open"] .conversation :global(.chat-messages) { gap: 14px; padding: 20px; }
+/* The Editor's own summary of the steps: beside the Canvas it is the conversation's index of the cards; without it, the plan card says the same. */
+.editor[data-canvas="closed"] .conversation :global(.editor-overview) { display: none; }
+.editor[data-canvas="open"] .conversation > :global(.copilot) > :global(.editor-overview) { width: auto; margin: 12px 12px 0; }
+
+.editor .conversation :global(.chat-row) { display: flex; align-items: flex-start; gap: 0; width: auto; max-width: none; margin: 0; padding: 0; }
+.editor .conversation :global(.chat-row-you) { justify-content: flex-end; align-self: stretch; }
+.conversation :global(.flofi-avatar), .conversation :global(.user-avatar) { display: none; }
+.editor .conversation :global(.chat-row .message) {
+  box-sizing: border-box; min-width: 0; width: auto; max-width: 100%; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: 10px;
+  border: 0; border-radius: 0; box-shadow: none; background: transparent; color: var(--v2-ink);
+  font: inherit;
+}
+.editor .conversation :global(.chat-row-flofi .message) { flex: 1; }
+.editor .conversation :global(.chat-row .message) > p { margin: 0; font: inherit; color: inherit; overflow-wrap: anywhere; }
+.editor .conversation :global(.chat-row-you .message) { max-width: 80%; padding: 12px 16px; background: var(--v2-blue-soft); border-radius: 20px 20px 6px 20px; }
+.editor[data-canvas="open"] .conversation :global(.chat-row-you .message) { max-width: 90%; padding: 10px 14px; border-radius: 18px 18px 6px 18px; }
+.editor[data-canvas="open"] .conversation > :global(.copilot) { font-size: 14px; }
+.editor .conversation :global(.copilot-notes) { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+.editor .conversation :global(.copilot-link) a, .editor .conversation :global(.chat-view-in-plan) {
+  all: unset; box-sizing: border-box; align-self: flex-start; color: var(--v2-link); font: 400 14px/1.5 var(--v2-font-sans); text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+}
+/* The existing "quiet" button look is forced by its own stylesheet; the conversation's link look has to be stated as firmly. */
+.editor .conversation :global(.chat-view-in-plan) { min-height: 0; margin: 0; padding: 0; border: 0 !important; background: transparent !important; color: var(--v2-link) !important; font-weight: 400; }
+.editor .conversation :global(.chat-view-in-plan):focus-visible { outline: 3px solid var(--v2-link); outline-offset: 2px; border-radius: 4px; }
+.editor .conversation :global(.conversation-question) { margin: 0; }
+.editor .conversation :global(.conversation-question) strong { font: 600 15px/1.4 var(--v2-font-sans); }
+
+/* FloFi's suggested answers: the next step filled, a choice outlined, an undo or discard in the danger tone (the existing variants). */
+.editor .conversation :global(.copilot-options) { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; }
+.editor .conversation :global(.chat-action) {
+  box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 16px; margin: 0;
+  border: 2px solid var(--v2-line); border-radius: var(--v2-radius-pill); box-shadow: none;
+  background: var(--v2-paper); color: var(--v2-ink);
+  font: 400 14px/1.2 var(--v2-font-sans); text-align: center; cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+.editor .conversation :global(.chat-action):hover:not(:disabled) { border-color: var(--v2-blue-light); color: var(--v2-blue-ink); }
+.editor .conversation :global(.chat-action[data-variant="primary"]) { border-color: var(--v2-blue); background: var(--v2-blue); color: var(--v2-on-blue); font-weight: 600; }
+.editor .conversation :global(.chat-action[data-variant="primary"]):hover:not(:disabled) { border-color: var(--v2-blue-ink); background: var(--v2-blue-ink); color: var(--v2-on-blue); }
+.editor .conversation :global(.chat-action[data-variant="danger"]) { color: var(--v2-red); }
+.editor .conversation :global(.chat-action[data-variant="danger"]):hover:not(:disabled) { border-color: var(--v2-red); color: var(--v2-red); }
+.editor .conversation :global(.chat-action):disabled { opacity: .55; cursor: not-allowed; }
+
+/* "Which network?": the existing list of network answers, as outlined rows. */
+.editor .conversation :global(.conversation-network-choices) { display: flex; flex-direction: column; gap: 8px; margin: 0; max-width: 420px; }
+.editor .conversation :global(.conversation-network-choice) {
+  box-sizing: border-box; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px;
+  border: 1px solid var(--v2-line); border-radius: var(--v2-radius-md); background: var(--v2-paper); color: var(--v2-ink);
+  font: 400 14px/1.3 var(--v2-font-sans); text-align: left; cursor: pointer;
+}
+.editor .conversation :global(.conversation-network-choice):hover:not(:disabled) { border-color: var(--v2-blue-light); color: var(--v2-blue-ink); }
+.editor .conversation :global(.conversation-network-wallet) { margin-left: auto; font: 400 12px/1 var(--v2-font-mono); color: var(--v2-muted); }
+
+/* The Review the conversation presents (the existing card, every value its own): the board's plan card. */
+.editor .conversation :global(.conversation-review) {
+  box-sizing: border-box; width: 100%; margin: 0; padding: 22px;
+  display: flex; flex-direction: column; gap: 12px;
+  background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl); box-shadow: none;
+  font: 400 14px/1.5 var(--v2-font-sans); color: var(--v2-ink);
+}
+.editor[data-canvas="open"] .conversation :global(.conversation-review) { padding: 14px; border-radius: var(--v2-radius-lg); }
+.editor .conversation :global(.conversation-review-steps) { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.editor .conversation :global(.conversation-review-steps) > li { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 12px 14px; border: 1px solid var(--v2-line); border-radius: var(--v2-radius-md); background: transparent; }
+.editor .conversation :global(.conversation-review-steps) > li > strong { font: 600 16px/1.3 var(--v2-font-sans); }
+.editor .conversation :global(.conversation-review-state), .editor .conversation :global(.conversation-review-funding) { font: 400 12px/1.5 var(--v2-font-mono); color: var(--v2-muted); }
+.editor .conversation :global(.conversation-review-compact) { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.editor .conversation :global(.conversation-review-compact) > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0; padding: 0; border: 0; }
+.editor .conversation :global(.conversation-review-compact) > div[data-wrap] { flex-direction: column; gap: 2px; }
+.editor .conversation :global(.conversation-review-compact) dt { font: 500 12px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
+.editor .conversation :global(.conversation-review-compact) dd { margin: 0; min-width: 0; font: 400 13px/1.5 var(--v2-font-mono); color: var(--v2-ink); text-align: right; overflow-wrap: anywhere; }
+.editor .conversation :global(.conversation-review-compact) > div[data-wrap] dd { text-align: left; }
+.editor .conversation :global(.conversation-review-compact) code { font: inherit; background: transparent; padding: 0; }
+.editor .conversation :global(.conversation-review-extra) { padding: 14px; background: var(--v2-soft); border-radius: var(--v2-radius-lg); }
+.editor .conversation :global(.conversation-review-warnings) { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 12px 14px; list-style: none; background: var(--v2-amber-soft); border: 0; border-radius: var(--v2-radius-md); color: var(--v2-amber); font: 400 13px/1.5 var(--v2-font-sans); }
+.editor .conversation :global(.conversation-review-warnings) li { margin: 0; padding: 0; border: 0; background: transparent; color: inherit; }
+.editor .conversation :global(.conversation-review-warnings) li[data-severity="critical"], .editor .conversation :global(.conversation-review-warnings) li[data-severity="blocking"] { color: var(--v2-red); }
+.editor .conversation :global(.conversation-review-technical) { margin: 0; padding: 0; border: 0; background: transparent; font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+.editor .conversation :global(.conversation-review-technical) > summary { cursor: pointer; color: var(--v2-link); font: 400 14px/1.5 var(--v2-font-sans); }
+.editor .conversation :global(.conversation-review-technical) dd { font-family: var(--v2-font-mono); color: var(--v2-ink); }
+
+/* The composer: the existing field and its send, as the board's round bar. */
+.editor .conversation :global(.copilot-stage-note) { flex: none; box-sizing: border-box; width: 100%; margin: 0; padding: 0 max(24px, calc(50% - 380px)) 8px; }
+.editor[data-canvas="open"] .conversation :global(.copilot-stage-note) { padding: 0 20px 8px; }
+.editor .conversation :global(.copilot-stage-note .message) { padding: 10px 14px; background: var(--v2-amber-soft); border-radius: var(--v2-radius-md); color: var(--v2-amber); font-size: 13px; }
+.editor .conversation :global(.copilot .chat-form) { flex: none; box-sizing: border-box; width: 100%; max-width: none; margin: 0; padding: 12px max(24px, calc(50% - 380px)) 20px; border: 0; background: transparent; }
+.editor[data-canvas="open"] .conversation :global(.copilot .chat-form) { padding: 12px; }
+/* The board's bar: paper on the page's ground, the large radius, the field and a round send button in the brand blue with a white arrow. */
+.editor .conversation :global(.copilot .chat-form .chat-input) {
+  box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100%; height: auto; min-height: 60px; margin: 0; padding: 8px 8px 8px 18px;
+  background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl); box-shadow: none;
+}
+.editor .conversation :global(.copilot .chat-form .chat-input):focus-within { border-color: var(--v2-link); box-shadow: inset 0 0 0 1px var(--v2-link); }
+.editor[data-canvas="open"] .conversation :global(.copilot .chat-form .chat-input) { gap: 8px; min-height: 52px; padding: 6px 6px 6px 14px; border-radius: var(--v2-radius-xl); }
+.editor .conversation :global(.copilot .chat-form .chat-input) input {
+  flex: 1; min-width: 0; width: auto; height: auto; min-height: 0; margin: 0; padding: 0;
+  border: 0; border-radius: 0; outline: 0; background: transparent; box-shadow: none; color: var(--v2-ink); font: 400 15px/1.5 var(--v2-font-sans);
+}
+.editor[data-canvas="open"] .conversation :global(.copilot .chat-form .chat-input) input { font-size: 14px; }
+.editor .conversation :global(.copilot .chat-form .chat-input) input::placeholder { color: var(--v2-muted); opacity: 1; }
+.editor .conversation :global(.copilot .chat-form .chat-send) {
+  position: static; flex: none; display: grid; place-items: center; width: 44px; height: 44px; min-width: 44px; min-height: 44px; margin: 0; padding: 0;
+  border: 0; border-radius: var(--v2-radius-pill); background: var(--v2-blue); color: var(--v2-on-blue); cursor: pointer;
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+.editor[data-canvas="open"] .conversation :global(.copilot .chat-form .chat-send) { width: 40px; height: 40px; min-width: 40px; min-height: 40px; }
+.editor .conversation :global(.copilot .chat-form .chat-send):hover:not(:disabled) { background: var(--v2-blue-ink); }
+/* Nothing to send yet, or FloFi is answering: the same button, quieter (its existing disabled and busy states are unchanged). */
+.editor .conversation :global(.copilot .chat-form .chat-send):disabled { background: var(--v2-blue); color: var(--v2-on-blue); opacity: .45; cursor: not-allowed; }
+.editor .conversation :global(.copilot .chat-form .chat-send[aria-busy="true"]) { opacity: 1; }
+:root[data-theme="dark"] .editor .conversation :global(.copilot .chat-form .chat-send):hover:not(:disabled) { background: var(--v2-blue); filter: brightness(1.15); }
+
+/* ── the plan, inside the conversation (no Canvas) ──────────────────────────────────────────────────────────────────────────────────────── */
+.plan {
+  box-sizing: border-box; width: 100%; padding: 22px;
+  display: flex; flex-direction: column; gap: 12px;
+  background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl);
+  font: var(--v2-text-body); color: var(--v2-ink);
+}
+.planHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.planLabel { margin: 0; font: 400 12px/1.4 var(--v2-font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--v2-muted); }
+.planPill { display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px; border-radius: var(--v2-radius-pill); background: var(--v2-soft); color: var(--v2-muted); font: 400 12px/1.3 var(--v2-font-mono); white-space: nowrap; }
+.planPill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.planPill[data-tone="info"] { background: var(--v2-blue-soft); color: var(--v2-blue-ink); }
+.planPill[data-tone="attention"] { background: var(--v2-amber-soft); color: var(--v2-amber); }
+.planPill[data-tone="success"] { background: var(--v2-green-soft); color: var(--v2-green); }
+.planPill[data-tone="danger"] { background: var(--v2-red-soft); color: var(--v2-red); }
+.planSteps { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.planSteps:empty { display: none; }
+.planStep { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--v2-line); border-radius: var(--v2-radius-md); }
+.planNumber { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--v2-blue); color: var(--v2-on-blue); font: 600 14px/1 var(--v2-font-sans); }
+.planText { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.planText strong { font: 600 16px/1.3 var(--v2-font-sans); }
+.planText span { font: 400 12px/1.5 var(--v2-font-mono); color: var(--v2-muted); overflow-wrap: anywhere; }
+.planValue { flex: 0 1 auto; min-width: 0; font: 400 13px/1.5 var(--v2-font-mono); color: var(--v2-ink); text-align: right; overflow-wrap: anywhere; }
+.planFoot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.planLink { all: unset; flex: none; color: var(--v2-link); font: 400 14px/1.5 var(--v2-font-sans); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.planLink:hover { color: var(--v2-blue-ink); }
+.planLink:focus-visible { outline: 3px solid var(--v2-link); outline-offset: 2px; border-radius: 4px; }
+/* The existing elements sit under the class their stylesheets expect; that class's own page layout (a window-tall column) is not theirs here. */
+.editor .planActions { flex: 1 1 320px; display: block; min-width: 0; min-height: 0; height: auto; }
+.planActions:empty { display: none; }
+
+/*
+ * A stage that is not the Canvas (Simulate, Execute), inside the plan card: the existing panels — result, costs, warnings, the Review to
+ * authorize, the execution's steps and evidence — with their own actions. The read-only graph each one frames is the Canvas's; it stays there.
+ */
+.editor .planStage { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; height: auto; }
+.editor .planStage > :global(.main) { display: flex; flex-direction: column; gap: 12px; width: auto; max-width: none; min-height: 0; margin: 0; padding: 0; }
+.editor .planStage :global(.canvas-head), .editor .planStage :global(.canvas-foot), .editor .planStage :global(.flow-surface), .editor .planStage :global(.mobile-build-navigation) { display: none; }
+.editor .planStage :is(:global(.simulate-workspace), :global(.simulate-workspace-grid), :global(.simulate-canvas-body), :global(.execute-workspace)) { display: flex; flex-direction: column; gap: 12px; width: auto; min-height: 0; margin: 0; padding: 0; }
+.editor .planStage :global(.canvas.panel) { display: flex; flex-direction: column; width: auto; height: auto; min-height: 0; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; overflow: visible; }
+.editor .planStage :global(.canvas-review-dock) { position: static; width: auto; max-width: none; height: auto; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; overflow: visible; }
+.editor .planStage :global(.panel) { box-shadow: none; }
+
+/* ── Canvas column ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
+.canvas { grid-column: 2; grid-row: 1; min-width: 0; min-height: 0; overflow: hidden; background: var(--v2-paper); visibility: hidden; transition: visibility 0s linear var(--v2-slide); }
+.editor[data-canvas="open"] .canvas { visibility: visible; transition-delay: 0s; }
+.canvas:focus { outline: 0; }
+.canvasInner { width: calc(100cqw - var(--chat-shown)); height: 100%; display: flex; flex-direction: column; }
+.canvasHead { padding: 12px 20px; flex-wrap: wrap; }
+.tools { flex: none; display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.slot { display: flex; align-items: center; gap: 4px; }
+.slot > .addStep { margin-left: 4px; }
+.paused { font: 400 13px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
+
+/* The existing Create → Simulate → Execute indicator (its own targets, reasons and refusals), drawn as the board's pills. */
+.stages { min-width: 0; }
+.stages :global(.editor-stepper) { position: relative; }
+.stages :global(.editor-stepper ol) { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.stages :global(.editor-stepper li) { display: flex; align-items: center; gap: 8px; }
+.stages :global(.editor-stepper-line) { all: unset; color: var(--v2-muted); font: 400 13px/1 var(--v2-font-sans); }
+.stages :global(.editor-stepper-line)::before { content: "›"; }
+.stages :global(.editor-stepper-number) { display: none; }
+.stages :global(.editor-stepper button) {
+  all: unset; box-sizing: border-box;
+  display: inline-flex; align-items: center;
+  padding: 6px 12px; border-radius: var(--v2-radius-pill);
+  color: var(--v2-muted); font: 400 13px/1.4 var(--v2-font-sans); cursor: pointer;
+}
+.stages :global(.editor-stepper button:hover) { color: var(--v2-blue-ink); }
+.stages :global(.editor-stepper button[aria-current="step"]) { background: var(--v2-blue-soft); color: var(--v2-blue-ink); font-weight: 600; cursor: default; }
+.stages :global(.editor-stepper button[aria-disabled="true"]) { opacity: .55; cursor: not-allowed; }
+.stages :global(.editor-stepper button[aria-disabled="true"]:hover) { color: var(--v2-muted); }
+.stages :global(.editor-stepper button:focus-visible) { outline: 3px solid var(--v2-link); outline-offset: 2px; }
+.stages :global(.editor-stepper-label) { all: unset; }
+.stages :global(.editor-stepper-notice) {
+  position: absolute; top: calc(100% + 8px); left: 0; z-index: 20;
+  margin: 0; padding: 8px 12px; width: max-content; max-width: 320px;
+  background: var(--v2-ink); color: var(--v2-paper); border-radius: var(--v2-radius-sm); font: 400 13px/1.4 var(--v2-font-sans);
+}
+
+/* The stage shown fills the column under the header; it scrolls on its own where it is taller (Simulate and Execute). */
+.editor .stage { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden auto; background: var(--v2-paper); }
+.editor .stage > :global(.main) { flex: 1 0 auto; min-height: 0; min-width: 0; width: auto; max-width: none; margin: 0; }
+/* Create: the existing Canvas takes the whole stage — no frame of its own inside the column, its graph on the board's dotted ground. */
+.editor .stage > :global(.main.build-workspace) { flex: 1 1 0; display: flex; flex-direction: column; align-items: stretch; padding: 0; }
+.editor .stage :global(.build-workspace .build-grid) { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: stretch; gap: 0; width: 100%; height: auto; max-height: none; margin: 0; padding: 0; }
+.editor .stage :global(.build-workspace .build-grid) > :global(.canvas) {
+  flex: 1; min-height: 0; width: 100%; max-width: none; height: auto; max-height: none; margin: 0;
+  display: flex; flex-direction: column;
+  border: 0; border-radius: 0; box-shadow: none; background: transparent;
+}
+.editor .stage :global(.build-workspace .build-flow-surface) { flex: 1; min-height: 280px; height: auto; border-radius: 0; background-color: color-mix(in srgb, var(--v2-bg) 55%, var(--v2-paper)); }
+/* The step tools are in the header's "Adicionar passo"; the floating rail (a per-viewer layout of the same tools) is not shown beside it. */
+.stage :global(.floating-toolbox), .stage :global(.canvas-rail-tooltip) { display: none; }
+.editor .stage :global(.canvas .canvas-feedback) { margin: 0; padding: 8px 20px; border-bottom: 1px solid var(--v2-line); background: var(--v2-amber-soft); color: var(--v2-amber); font: 400 13px/1.5 var(--v2-font-sans); }
+.stage :global(.canvas-foot) { display: none; }
+/* A stage's own header repeats the plan's name and step count, which the column headers and the footer already state. */
+.editor .stage :global(.canvas-head) { display: none; }
+/* The empty Canvas points at a toolbar this header replaces with "Adicionar passo": its title and mascot stay, that sentence does not. */
+.editor .stage :global(.canvas-empty) p { display: none; }
+/* The phone-width pane switch of the existing Editor: here the Canvas opens and closes instead. */
+.stage :global(.mobile-build-navigation) { display: none; }
+
+/*
+ * Simulate and Execute: the same full-height Canvas as Create — no frame, margin or box of their own, the same ground — with the stage's panel
+ * (its result, Review, progress, recovery) as a rounded card floating at the Canvas's right: 12px from its edges, as tall as what it holds (at
+ * most the Canvas's height, scrolling inside only then), the Canvas's dotted ground around and behind it. The graph is laid out in the room
+ * left of the card (its fit and centre never put a step under it) while its ground runs on under the card. On a narrow column the card
+ * follows the graph instead. The card appears with a short rise and fade, just after the leaving one has faded (`StageCardMotion`). What the panels hold and
+ * do is unchanged; the stage's one primary action stays in the footer.
+ */
+.editor .stage > :global(.main.workflow-workspace:not(.build-workspace)) { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; padding: 0; overflow: hidden; }
+.editor .stage :global(.workflow-workspace) > :is(:global(.simulate-workspace), :global(.execute-workspace)) { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 0; margin: 0; padding: 0; }
+.editor .stage :global(.workflow-workspace) :is(:global(.simulate-workspace-grid), :global(.execute-workspace-grid)) { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 0; width: 100%; max-width: none; margin: 0; padding: 0; }
+.editor .stage :global(.workflow-workspace .simulation-workflow-canvas.simulate-canvas) {
+  flex: 1; min-height: 0; height: auto; display: flex; flex-direction: column; margin: 0; padding: 0; overflow: hidden;
+  border: 0; border-radius: 0; box-shadow: none; background: transparent;
+}
+.editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body) {
+  /* Sizes in the Canvas body's own width (cqw), so the card, the graph's area and the navigator's offset agree to the pixel. */
+  container: stage-canvas / inline-size;
+  --stage-card: clamp(300px, 36cqw, 380px); --stage-card-gap: 12px;
+  /* The navigator's place in Create (React Flow's bottom-right panel: 12px from the right, 16px from the bottom, 46px tall) and the room the
+     card leaves under itself for it. */
+  --navigator-right: 12px; --navigator-bottom: 16px; --navigator-room: calc(var(--navigator-bottom) + 46px + var(--stage-card-gap));
+  position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column;
+}
+.editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body > .flow-surface) {
+  flex: 1; min-height: 0; height: auto; border-radius: 0; background-color: color-mix(in srgb, var(--v2-bg) 55%, var(--v2-paper));
+}
+/* The graph's own area (the surface whose size the Canvas fits, centres and remembers its view in) ends left of the card; the ground, its dotted
+   pattern and any part of the graph moved past that edge continue under the card to the Canvas's edge (the body clips them there). */
+.editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock)) {
+  overflow: hidden; background-color: color-mix(in srgb, var(--v2-bg) 55%, var(--v2-paper));
+}
+.editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock)) > :global(.flow-surface) {
+  width: calc(100% - var(--stage-card) - 2 * var(--stage-card-gap)); overflow: visible;
+}
+.editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock)) > :global(.flow-surface) > :global(.react-flow) { overflow: visible !important; }
+.editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock)) > :global(.flow-surface) > :global(.react-flow) > :global(.react-flow__background) {
+  width: calc(100% + var(--stage-card) + 2 * var(--stage-card-gap)) !important;
+}
+/*
+ * The Canvas navigator (Fit, Zoom out, Zoom in) at the same place on every stage: Create's bottom-right corner, 12px from the right and 16px
+ * from the bottom, with Create's size and look. It is not moved by the stage card (the graph's area ends at the card; the navigator's panel is
+ * placed from the Canvas's own edge), and the card's height stops above it, so they never meet.
+ */
+.editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body) :global(.react-flow__panel.simulation-canvas-controls) {
+  top: auto; left: auto; right: var(--navigator-right); bottom: var(--navigator-bottom); width: auto; margin: 0; padding: 0; gap: 0; transform: none;
+}
+.editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock)) :global(.react-flow__panel.simulation-canvas-controls) {
+  right: calc(var(--navigator-right) - var(--stage-card) - 2 * var(--stage-card-gap));
+}
+.editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body) :global(.react-flow__panel.simulation-canvas-controls .canvas-navigator-embedded) {
+  align-self: auto; flex: none; width: max-content; max-width: none; margin: 0;
+}
+.editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock) {
+  position: absolute; z-index: 6; top: var(--stage-card-gap); right: var(--stage-card-gap); box-sizing: border-box; width: var(--stage-card); height: auto;
+  max-height: calc(100% - var(--stage-card-gap) - var(--navigator-room)); min-width: 0; margin: 0; overflow: hidden auto; overscroll-behavior: contain;
+  border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl); background: var(--v2-paper);
+  box-shadow: 0 1px 2px rgb(16 24 40 / .04), 0 12px 32px -12px rgb(16 24 40 / .16);
+  scrollbar-width: thin; scrollbar-color: var(--v2-line) transparent; scrollbar-gutter: stable;
+  animation: stage-card-in 220ms cubic-bezier(.2, .8, .2, 1) 100ms backwards;
+}
+:global(:root[data-theme="dark"]) .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock) {
+  box-shadow: 0 1px 2px rgb(0 0 0 / .3), 0 16px 40px -16px rgb(0 0 0 / .6);
+}
+@keyframes stage-card-in { from { opacity: 0; transform: translateY(8px) scale(.985); } to { opacity: 1; transform: none; } }
+/* A narrow column: the graph first, then the card under it (the same card, full width), and the column scrolls once. */
+@container editor-frame (max-width: 760px) {
+  .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock)) { overflow: hidden auto; }
+  .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock)) :global(.react-flow__panel.simulation-canvas-controls) { right: var(--navigator-right); }
+  .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock)) > :global(.flow-surface) { flex: none; width: auto; height: 52%; min-height: 300px; overflow: hidden; }
+  .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock)) > :global(.flow-surface) > :global(.react-flow) { overflow: hidden !important; }
+  .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock)) > :global(.flow-surface) > :global(.react-flow) > :global(.react-flow__background) { width: 100% !important; }
+  .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock) {
+    position: relative; top: auto; right: auto; flex: none; width: auto; max-height: none; margin: var(--stage-card-gap); overflow: visible;
+  }
+}
+/* Execute's panel where no Canvas is drawn (an execution's own timeline, a step continuing in place): the same card surface, in the column. */
+.editor .stage :global(.workflow-workspace .execute-workspace) > :global(.execution-status-panel) {
+  box-sizing: border-box; flex: none; margin: var(--stage-card-gap, 12px); padding: 20px; border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl);
+  background: var(--v2-paper); animation: stage-card-in 220ms cubic-bezier(.2, .8, .2, 1) 100ms backwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock),
+  .editor .stage :global(.workflow-workspace .execute-workspace) > :global(.execution-status-panel) { animation: none; }
+}
+/* The panels in the V2 type and spacing (their content, order and actions unchanged). */
+.editor .stage :global(.canvas-review-dock) > * { box-sizing: border-box; margin: 0; padding: 20px; border: 0; border-radius: 0; box-shadow: none; background: transparent; font-family: var(--v2-font-sans); color: var(--v2-ink); }
+.editor .stage :global(.canvas-review-dock) :is(h2, h3) { margin: 0 0 6px; font: var(--v2-text-panel); letter-spacing: 0; color: var(--v2-ink); }
+.editor .stage :global(.canvas-review-dock) :is(:global(.review-panel-note), :global(.review-panel-status), :global(.review-panel-sequence), p) { font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+.editor .stage :global(.canvas-review-dock) :is(dd, :global(.numeric)) { font-family: var(--v2-font-mono); }
+.editor .stage :global(.canvas-review-dock) :global(details) { border: 1px solid var(--v2-line); border-radius: var(--v2-radius-lg); background: var(--v2-paper); }
+
+/*
+ * Concise stages: no confirm-each-step explanation anywhere (above the steps, beside an action, in the footer): the step is named as data
+ * ("Step 1 of 2: Swap") as the first line of Technical details, and a later bridge's quote-after-delivery disclosure is said once, as a warning
+ * in the panel. The "What does the simulation do?" explainer and the footer's "After simulating …" note are not drawn. Statuses, warnings,
+ * errors, the Review's figures and the technical details stay.
+ */
+.editor :is(:global(.review-panel-sequence), :global(.canvas-sequence-note)) { display: none; }
+.editor :global(.review-panel-technical .technical-body) :global(.simulation-sequence-note) { margin: 0; font: 500 12px/1.45 var(--v2-font-mono); color: var(--v2-ink); }
+.editor :global(.simulation-explainer) { display: none; }
+.editor :is(.foot, .planActions) :global(.summary-stage-note) { display: none; }
+/*
+ * Simulate and Execute, and their Technical details: data, not prose. Not drawn: the panel's instruction before a simulation, the "What is
+ * expected to happen" subtitle, the reason repeated inside Technical details, the explanation of what invalidates a Review, and the details'
+ * own hint. Drawn as compact name/value rows: the network, route, fees, price difference and impact, wallet, steps and recorded results. Kept:
+ * statuses, the validity and "nothing has been signed or sent" of a result, the wallet-changed notice, warnings, risks and every action.
+ */
+.editor :global(.simulation-context-panel[data-review-state="pending"] .simulation-panel-head) p { display: none; }
+.editor :global(.simulation-summary-heading) > p, .editor :global(.review-panel-technical .simulation-summary-heading) { display: none; }
+.editor :global(.review-panel-technical .simulation-validity) > p { display: none; }
+.editor :global(.review-authorization-details) > p:not([role]) { display: none; }
+.editor :global(.execution-details-hint) { display: none; }
+.editor :is(:global(.review-panel-technical), :global(.execution-details-disclosure), :global(.review-authorization-details)) > summary {
+  font: 500 13px/1.4 var(--v2-font-sans); color: var(--v2-ink);
+}
+.editor :global(.review-panel-technical .technical-body) { display: flex; flex-direction: column; gap: 12px; max-height: none; overflow: visible; padding: 4px 14px 14px; font: 400 12px/1.45 var(--v2-font-sans); color: var(--v2-ink); }
+/* One scroll for the whole panel: the details never keep a scroll of their own inside it. */
+.editor :global(.review-panel-technical) > :global(.technical-body.technical-body) { max-height: none; overflow: visible; margin: 0; padding: 4px 14px 14px; }
+.editor :global(.review-panel-technical .technical-body) :is(:global(.simulation-summary-content), :global(.simulation-summary-section)) { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; background: transparent; }
+.editor :global(.review-panel-technical .technical-body) :global(.simulation-summary-content) { gap: 12px; }
+.editor :global(.review-panel-technical .technical-body) h3 { margin: 0; font: 500 11px/1.3 var(--v2-font-sans); letter-spacing: .02em; color: var(--v2-muted); }
+.editor :global(.review-panel-technical .technical-body) :global(.simulation-summary-values) { display: flex; flex-direction: column; gap: 3px; margin: 0; }
+.editor :global(.review-panel-technical .technical-body) :global(.simulation-summary-values) > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0; padding: 0; border: 0; }
+.editor :global(.review-panel-technical .technical-body) dt { margin: 0; font: 400 12px/1.45 var(--v2-font-sans); color: var(--v2-muted); }
+.editor :global(.review-panel-technical .technical-body) dd { margin: 0; min-width: 0; text-align: right; font: 500 12px/1.45 var(--v2-font-mono); color: var(--v2-ink); overflow-wrap: anywhere; }
+.editor :global(.review-panel-technical .technical-body) dd small { margin-left: 6px; font: 400 11px/1.45 var(--v2-font-sans); color: var(--v2-muted); }
+.editor :global(.review-panel-technical .technical-body) :is(ul, ol) { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.editor :global(.review-panel-technical .technical-body) li { margin: 0; font: 400 12px/1.45 var(--v2-font-sans); }
+.editor :global(.review-panel-technical .technical-body) :global(.simulation-empty-value) { margin: 0; font: 500 12px/1.45 var(--v2-font-mono); color: var(--v2-muted); }
+.editor :global(.review-panel-technical .technical-body) :global(.simulation-validity) { margin: 0; padding: 0; border: 0; background: transparent; }
+.editor :global(.review-panel-technical .technical-body) :global(.review-authorization-details) { margin: 0; padding: 10px 12px; border: 1px solid var(--v2-line); border-radius: var(--v2-radius-md); }
+.editor :global(.review-panel-technical .technical-body) :global(.review-authorization-details) > p[role] { margin: 4px 0 6px; font: 400 12px/1.45 var(--v2-font-sans); color: var(--v2-amber); }
+
+/* With both on screen (a wallet or network step, and the way on to Execute), the way on is the secondary of the two. */
+.editor :is(.foot, .planActions) :global(.summary-primary-action) :global(.canvas-lifecycle-control) ~ :global(.editor-continue-authorization) {
+  border: 2px solid var(--v2-line); background: var(--v2-paper); color: var(--v2-ink); font-weight: 400;
+}
+
+/*
+ * ── the Canvas cards (board "Cards do canvas, versão enxuta") ─────────────────────────────────────────────────────────────────────────────
+ * The existing cards, unchanged in what they hold and do. Their header is the board's: the number and the action, the network under it, and —
+ * on the selected card — settings, duplicate and delete at its right. Settings is the card's own control (moved here from the card's foot, as
+ * an icon); duplicate and delete are the Canvas's own buttons. The provider's name is not written in the header.
+ */
+.editor .stage :global(.composer-card) { position: relative; }
+.editor .stage :global(.composer-card-head) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 8px; min-height: 34px; }
+.editor .stage :global(.composer-action-title) { grid-column: 1; min-width: 0; }
+.editor .stage :global(.composer-action-title) > svg { display: none; }
+/* The line reads "provider · network"; its separator is bare text, so the line's own size is zeroed and the network's restored. */
+.editor .stage :global(.composer-card .composer-card-head .composer-metadata) { grid-column: 1; min-width: 0; margin-top: -4px; padding-left: 42px; font-size: 0 !important; line-height: 1.4; }
+.editor .stage :global(.composer-card .composer-card-head .composer-metadata) :is(:global(.composer-chain), :global(.composer-network-pending-chip)) { font: 400 11px/1.4 var(--v2-font-mono) !important; color: var(--v2-muted); }
+.editor .stage :global(.composer-metadata) :global(.composer-provider) { display: none; }
+.editor .stage :global(.composer-head-tools) { grid-column: 2; grid-row: 1 / span 2; align-self: start; display: flex; }
+.editor .stage :global(.composer-head-tools .canvas-utility-tools) { display: flex; gap: 2px; margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
+.editor .stage :global(.composer-head-tools .canvas-utility-tools) > button, .editor .stage :global(.composer-card) :global(.composer-selected) {
+  box-sizing: border-box; display: grid; place-items: center; width: 32px; height: 32px; min-height: 0; margin: 0; padding: 0;
+  border: 0; border-radius: var(--v2-radius-sm); box-shadow: none; background: transparent; color: var(--v2-muted); cursor: pointer;
+}
+.editor .stage :global(.composer-head-tools .canvas-utility-tools) > button :is(svg) { width: 16px; height: 16px; }
+.editor .stage :global(.composer-head-tools .canvas-utility-tools) > button:hover:not(:disabled), .editor .stage :global(.composer-card) :global(.composer-selected):hover { background: var(--v2-blue-soft); color: var(--v2-blue-ink); }
+.editor .stage :global(.composer-head-tools .canvas-utility-tools) > button:disabled { opacity: .4; cursor: not-allowed; }
+.editor .stage :global(.composer-head-tools .canvas-utility-tools) > button:global(.canvas-selection-delete) { color: var(--v2-red); }
+.editor .stage :global(.composer-head-tools .canvas-utility-tools) > button:global(.canvas-selection-delete):hover:not(:disabled) { background: var(--v2-red-soft); color: var(--v2-red); }
+/* Settings: the card's own control, drawn as the board's icon at the header's right (left of duplicate and delete on the selected card). */
+.editor .stage :global(.composer-card) :global(.composer-selected) { position: absolute; top: 14px; right: 14px; z-index: 2; font-size: 0; opacity: 0; transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease; }
+.editor .stage :global(.composer-card):is(:hover, :focus-within, :global(.active)) :global(.composer-selected), .editor .stage :global(.composer-selected[aria-expanded="true"]) { opacity: 1; }
+.editor .stage :global(.composer-card):has(:global(.composer-head-tools)) :global(.composer-selected) { right: 82px; }
+.editor .stage :global(.composer-card) :global(.composer-selected) > svg { display: none; }
+.editor .stage :global(.composer-card) :global(.composer-selected)::before {
+  content: ""; width: 16px; height: 16px; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M4 7h10M18 7h2M4 17h4M12 17h8'/%3E%3Ccircle cx='16' cy='7' r='2'/%3E%3Ccircle cx='10' cy='17' r='2'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M4 7h10M18 7h2M4 17h4M12 17h8'/%3E%3Ccircle cx='16' cy='7' r='2'/%3E%3Ccircle cx='10' cy='17' r='2'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+/* The header keeps room for the icons, so the title never runs under them. */
+.editor .stage :global(.composer-card-head) { padding-right: 34px; }
+.editor .stage :global(.composer-card):has(:global(.composer-head-tools)) :global(.composer-card-head) { padding-right: 0; grid-template-columns: minmax(0, 1fr) 100px; }
+.editor .stage :global(.composer-card):has(:global(.composer-head-tools)) :global(.composer-head-tools) { justify-self: end; }
+/* The card's foot held Settings; what is left of it is the card's status, when it has one. */
+.editor .stage :global(.composer-foot) { position: static; min-height: 0; margin: 0; padding: 0; border: 0; justify-content: flex-end; }
+.editor .stage :global(.composer-foot):not(:has(> :not(:global(.composer-selected)))) { display: contents; }
+/* Settings keeps its (hidden) text label: laid out as a grid, that text made a second, empty row that lifted the icon above Duplicate and Delete.
+   As a centred row the three icons share one centre line and the same 32px rhythm. */
+.editor .stage :global(.composer-card) :global(.composer-selected) { display: flex; align-items: center; justify-content: center; gap: 0; line-height: 0; }
+.editor .stage :global(.composer-card) :global(.composer-selected)::before { flex: none; }
+
+/*
+ * A source amount with its helpers (amount-assist.tsx): caption and shortcuts on the first line, the amount and its token on the second, the USD
+ * value (left) and the wallet's balance (right) on the third. The shortcuts show while the amount is hovered or focused (always on touch screens).
+ */
+.editor .stage :global(.composer-card .composer-amount-box):has(> [data-amount-assist]) {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "caption tools" "value token" "fiat balance"; align-items: center; column-gap: 8px; row-gap: 2px;
+}
+.editor .stage :global(.composer-card .composer-amount-box):has(> [data-amount-assist]) > :global(.composer-value-column) { display: contents; }
+.editor .stage :global(.composer-card .composer-amount-box):has(> [data-amount-assist]) :global(.composer-value-caption) { grid-area: caption; align-self: center; }
+.editor .stage :global(.composer-card .composer-amount-box):has(> [data-amount-assist]) :global(.composer-value-line) { grid-area: value; min-width: 0; }
+.editor .stage :global(.composer-card .composer-amount-box):has(> [data-amount-assist]) :is(:global(.composer-value-column) > :global(.composer-fiat-value), :global(.composer-token-subline)) { grid-area: fiat; min-width: 0; justify-self: start; }
+.editor .stage :global(.composer-card .composer-amount-box):has(> [data-amount-assist]) > :is(:global(.composer-token-pill), :global(.composer-token-chip), :global(.composer-equity-pill)) { grid-area: token; justify-self: end; }
+/* The shortcuts share the caption's line from the right (spanning both columns, so they never widen the token's column). */
+.editor .stage :global(.composer-card .composer-amount-box) [data-amount-shortcuts] { grid-row: 1; grid-column: 1 / -1; justify-self: end; position: relative; z-index: 1; }
+.editor .stage :global(.composer-card .composer-amount-box) [data-amount-balance] { grid-area: balance; justify-self: end; }
+.editor .stage :global(.composer-card .composer-amount-box):is(:hover, :focus-within) [data-amount-shortcuts] { visibility: visible; opacity: 1; transition: opacity 140ms ease, visibility 0s; }
+
+/* An earlier step funds this card: the connection between the cards shows it; the sentence saying so is kept for assistive technology only. */
+.editor .stage :global(.composer-card) :is(:global(.composer-provenance-note[data-provenance="inherited"]), :global(.composer-funding-note):not([data-changed])) {
+  position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+
+/* "Adjust" (the step's max price difference) is the card's own control, drawn as a gear; it opens the same settings and keeps its accessible name. */
+.editor .stage :global(.composer-card .composer-price-difference) { align-items: center; min-height: 28px; }
+.editor .stage :global(.composer-card .composer-adjust) {
+  box-sizing: border-box; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; min-height: 0; margin: -4px -8px -4px 0; padding: 0;
+  border: 0; border-radius: var(--v2-radius-sm); background: transparent; color: var(--v2-muted); font-size: 0; line-height: 0; text-decoration: none; cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.editor .stage :global(.composer-card .composer-adjust)::before { content: ""; flex: none; width: 16px; height: 16px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m10 3-.5 3-2 1.2L4.7 6l-2 3.5 2.3 2v1l-2.3 2 2 3.5 2.8-1.2 2 1.2.5 3h4l.5-3 2-1.2 2.8 1.2 2-3.5-2.3-2v-1l2.3-2-2-3.5-2.8 1.2-2-1.2-.5-3Z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m10 3-.5 3-2 1.2L4.7 6l-2 3.5 2.3 2v1l-2.3 2 2 3.5 2.8-1.2 2 1.2.5 3h4l.5-3 2-1.2 2.8 1.2 2-3.5-2.3-2v-1l2.3-2-2-3.5-2.8 1.2-2-1.2-.5-3Z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E") center / contain no-repeat; }
+.editor .stage :global(.composer-card .composer-adjust):hover, .editor .stage :global(.composer-card .composer-adjust[aria-expanded="true"]) { background: var(--v2-blue-soft); color: var(--v2-blue-ink); text-decoration: none; }
+.editor .stage :global(.composer-card .composer-adjust):focus-visible { outline: 3px solid var(--v2-link); outline-offset: 2px; border-radius: var(--v2-radius-sm); }
+
+/*
+ * ── a card's settings (the existing panel and forms, presentation only) ──────────────────────────────────────────────────────────────────
+ * A compact panel as wide as its content (248–340px): the title with Close, then one soft group per existing setting. Every setting's name and
+ * value share the panel's two columns (each group is a subgrid), so a value sits right after the longest name and all values line up at the
+ * right; presets sit under their value, aligned to it. Notes and warnings wrap to the panel's width and never widen it. The step's own line
+ * (action · provider · network · amount) is not repeated here: the card states it. Only the step's existing settings are shown.
+ */
+.editor .stage :global(.action-settings-popover) {
+  box-sizing: border-box; width: max-content; min-width: 248px; max-width: min(340px, calc(100% - 16px)) !important; padding: 16px 14px 12px;
+  background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl); box-shadow: none;
+  color: var(--v2-ink); font: var(--v2-text-body); scrollbar-width: thin; scrollbar-color: var(--v2-line) transparent;
+  animation: settings-in 160ms cubic-bezier(.2, .8, .2, 1);
+}
+@keyframes settings-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.editor .stage :global(.action-settings-popover .action-settings-close) {
+  position: absolute; top: 10px; right: 10px; float: none; z-index: 2; box-sizing: border-box; width: 34px; height: 34px; min-height: 0 !important; margin: 0; padding: 0 !important;
+  border: 0 !important; border-radius: var(--v2-radius-pill); box-shadow: none; background: transparent !important; color: var(--v2-muted) !important;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.editor .stage :global(.action-settings-popover .action-settings-close):hover { background: var(--v2-soft) !important; color: var(--v2-ink) !important; }
+.editor .stage :global(.action-settings-popover) :is(button, input, select):focus-visible { outline: 3px solid var(--v2-link); outline-offset: 2px; }
+.editor .stage :global(.action-settings-popover .inspector-body) {
+  display: grid; grid-template-columns: minmax(min-content, 1fr) max-content; align-items: center; column-gap: 12px; row-gap: 8px; padding: 0;
+}
+.editor .stage :global(.action-settings-popover .inspector-body) > * { grid-column: 1 / -1; min-width: 0; margin: 0; }
+.editor .stage :global(.action-settings-popover .inspector-body) > h2 { margin: 0 0 4px; padding: 6px 40px 0 2px; font: var(--v2-text-panel); letter-spacing: 0; color: var(--v2-ink); contain: inline-size; }
+.editor .stage :global(.action-settings-popover .composer-editor-context) { display: none; }
+.editor .stage :global(.action-settings-popover .composer-findings) { padding: 10px 12px; border: 0; border-radius: var(--v2-radius-lg); background: var(--v2-amber-soft); color: var(--v2-amber); contain: inline-size; }
+.editor .stage :global(.action-settings-popover .composer-findings) p { margin: 0; font: 400 12px/1.5 var(--v2-font-sans); color: inherit; }
+.editor .stage :global(.action-settings-popover .composer-findings) p + p { margin-top: 4px; }
+/* One soft group per setting (a subgrid of the panel's two columns); the step's actions (Remove step) sit under them, unboxed. */
+.editor .stage :global(.action-settings-popover .inspector-body) > :is(form, div, section, fieldset):not(:global(.composer-findings)):not(:global(.inspector-actions)) {
+  display: grid; grid-template-columns: subgrid; align-items: center; column-gap: 12px; row-gap: 8px;
+  padding: 10px 12px; border: 0; border-radius: var(--v2-radius-lg); background: var(--v2-soft);
+}
+.editor .stage :global(.action-settings-popover .inspector-body) > :global(.inspector-actions) { padding: 0; border: 0; background: transparent; }
+.editor .stage :global(.action-settings-popover .inspector-body) :is(form, div, section, fieldset) > * { grid-column: 1 / -1; min-width: 0; margin: 0; }
+/* Prose wraps to the panel and never widens it. */
+.editor .stage :global(.action-settings-popover .inspector-body) :is(p, small, :global(.option-detail)) { margin: 0; font: 400 12px/1.45 var(--v2-font-sans); color: var(--v2-muted); overflow-wrap: anywhere; contain: inline-size; }
+.editor .stage :global(.action-settings-popover .inspector-body) > p { padding: 0 2px; }
+.editor .stage :global(.action-settings-popover .inspector-body) :is(.form-error, [role="alert"]) { color: var(--v2-red); }
+/* A name and its value: the name in the first column, the value at the right of the second (an address takes the whole row under its name). */
+.editor .stage :global(.action-settings-popover .inspector-body) label { display: block; margin: 0; font: 500 13px/1.35 var(--v2-font-sans); color: var(--v2-ink); }
+.editor .stage :global(.action-settings-popover .inspector-body) :is(form, div, section, fieldset) > label[for] { grid-column: 1; }
+.editor .stage :global(.action-settings-popover .inspector-body) :is(form, div, section, fieldset) > :is(input, select, [data-v2-select]) { grid-column: 2; justify-self: end; }
+.editor .stage :global(.action-settings-popover .inspector-body) :global(.applied-slippage) { display: contents; }
+.editor .stage :global(.action-settings-popover .inspector-body) label:has(> :is(input:not([type="checkbox"]):not([type="radio"]), select)) {
+  grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; column-gap: 12px;
+}
+.editor .stage :global(.action-settings-popover .inspector-body) label:has(> :is(input:not([type="checkbox"]):not([type="radio"]), select)) > :is(input, select, [data-v2-select]) { grid-column: 2; justify-self: end; }
+.editor .stage :global(.action-settings-popover .inspector-body) label:has(> input:is([maxlength="42"], [maxlength="44"], [maxlength="64"], [maxlength="80"], [maxlength="128"]):not([inputmode]):not([type="checkbox"]):not([type="radio"])) {
+  display: flex; flex-direction: column; align-items: stretch; gap: 6px;
+}
+.editor .stage :global(.action-settings-popover .inspector-body) label:has(> input:is([maxlength="42"], [maxlength="44"], [maxlength="64"], [maxlength="80"], [maxlength="128"]):not([inputmode]):not([type="checkbox"]):not([type="radio"])) > input:not([type="checkbox"]):not([type="radio"]) {
+  width: 100%; min-width: 0; text-align: left; font-size: 13px; contain: inline-size;
+}
+.editor .stage :global(.action-settings-popover .inspector-body) label:has(> :is(input[type="checkbox"], input[type="radio"])) { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+.editor .stage :global(.action-settings-popover .inspector-body) :is(input:not([type="checkbox"]):not([type="radio"]), select) {
+  box-sizing: border-box; width: 96px; min-width: 0; max-width: 100%; height: 36px; margin: 0; padding: 0 12px;
+  border: 1px solid var(--v2-line); border-radius: var(--v2-radius-pill); box-shadow: none; background: var(--v2-paper); color: var(--v2-ink);
+  font: 500 14px/1 var(--v2-font-mono); text-align: right;
+}
+.editor .stage :global(.action-settings-popover .inspector-body) input:is([maxlength="5"], [maxlength="6"]):not([type="checkbox"]):not([type="radio"]) { width: 60px; }
+/* Where the browser can, a number field is as wide as what it holds (a long amount keeps every digit; a short one stays short). */
+@supports (field-sizing: content) {
+  .editor .stage :global(.action-settings-popover .inspector-body) input[inputmode]:not([type="checkbox"]):not([type="radio"]) { field-sizing: content; width: auto; min-width: 60px; max-width: 160px; }
+  .editor .stage :global(.action-settings-popover .inspector-body) input[inputmode]:is([maxlength="5"], [maxlength="6"]):not([type="checkbox"]):not([type="radio"]) { min-width: 52px; max-width: 76px; }
+}
+.editor .stage :global(.action-settings-popover .inspector-body) select:not([multiple]):not([size]):not([hidden]) { width: auto; min-width: 84px; max-width: 160px; text-align: left; cursor: pointer; padding-right: 10px; }
+.editor .stage :global(.action-settings-popover .inspector-body) :is(input, select):hover:not(:focus):not(:disabled) { border-color: var(--v2-blue-light); }
+.editor .stage :global(.action-settings-popover .inspector-body) input[aria-invalid="true"] { border-color: var(--v2-red); }
+.editor .stage :global(.action-settings-popover .inspector-body) :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--v2-blue); }
+/* The max price difference presets (and Auto, where the route offers it): one compact segmented control under the value, aligned to it. */
+.editor .stage :global(.action-settings-popover .inspector-body) :global(.row[role="group"]) {
+  grid-column: 1 / -1; justify-self: end; box-sizing: border-box; display: inline-flex; gap: 2px; width: max-content; max-width: 100%; margin: 0; padding: 2px;
+  border-radius: var(--v2-radius-pill); background: var(--v2-paper); box-shadow: inset 0 0 0 1px var(--v2-line);
+}
+.editor .stage :global(.action-settings-popover .inspector-body) :global(.row[role="group"]) > button[type="button"] {
+  flex: none; min-width: 38px; min-height: 26px; margin: 0; padding: 0 8px; border: 0; border-radius: var(--v2-radius-pill); box-shadow: none;
+  background: transparent; color: var(--v2-muted); font: 500 12px/1 var(--v2-font-mono); white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+.editor .stage :global(.action-settings-popover .inspector-body) :global(.row[role="group"]) > button[type="button"]:hover:not(:disabled) { color: var(--v2-ink); }
+/* With Auto (a route that offers it), Auto takes the control's first line and the presets its second, so nothing overflows. */
+.editor .stage :global(.action-settings-popover .inspector-body) :global(.row[role="group"]):has(> button:not([aria-pressed])) {
+  display: grid; grid-template-columns: repeat(3, minmax(38px, auto)); border-radius: var(--v2-radius-lg);
+}
+.editor .stage :global(.action-settings-popover .inspector-body) :global(.row[role="group"]) > button[type="button"]:not([aria-pressed]) { grid-column: 1 / -1; min-width: 0; white-space: normal; padding: 5px 10px; line-height: 1.2; }
+.editor .stage :global(.action-settings-popover .inspector-body) :global(.row[role="group"]) > button[type="button"][aria-pressed="true"] { background: var(--v2-blue-soft); color: var(--v2-link); box-shadow: none; font-weight: 600; }
+.editor .stage :global(.action-settings-popover .inspector-body) :global(.row[role="group"]) > button[type="button"]:disabled { opacity: .55; background: transparent; }
+/* Buttons: the form's own action as the primary pill, others as quiet pills, Remove step as the destructive text action. */
+.editor .stage :global(.action-settings-popover .inspector-body) button:not(:global(.action-settings-close)):not(:global(.quiet)) {
+  box-sizing: border-box; min-height: 40px; margin: 0; padding: 0 18px; border: 0; border-radius: var(--v2-radius-pill); box-shadow: none;
+  background: var(--v2-paper); color: var(--v2-ink); box-shadow: inset 0 0 0 1px var(--v2-line); font: 500 14px/1 var(--v2-font-sans); cursor: pointer;
+}
+.editor .stage :global(.action-settings-popover .inspector-body) :is(:global(.inspector-form), :global(.inspector-fields)) > button { justify-self: start; }
+.editor .stage :global(.action-settings-popover .inspector-body) button[type="submit"]:not(:global(.quiet)) { background: var(--v2-blue); color: var(--v2-on-blue); box-shadow: none; font-weight: 600; }
+.editor .stage :global(.action-settings-popover .inspector-body) button[type="submit"]:not(:global(.quiet)):hover:not(:disabled) { background: var(--v2-blue-ink); }
+.editor .stage :global(.action-settings-popover .inspector-body) button:disabled:not(:global(.quiet)) { opacity: .5; cursor: not-allowed; }
+.editor .stage :global(.action-settings-popover .inspector-body) button:global(.quiet) {
+  box-sizing: border-box; min-height: 36px; margin: 0; padding: 0 12px; border: 0 !important; border-radius: var(--v2-radius-pill); box-shadow: none;
+  background: transparent !important; color: var(--v2-ink) !important; font: 500 14px/1 var(--v2-font-sans); cursor: pointer;
+}
+.editor .stage :global(.action-settings-popover .inspector-body) button:global(.quiet):hover:not(:disabled) { background: var(--v2-soft) !important; }
+/* Remove step: the saved step's (in its actions row) and a new step's (the last control of its amount form). */
+.editor .stage :global(.action-settings-popover .inspector-body .inspector-actions) > button:global(.quiet),
+.editor .stage :global(.action-settings-popover .inspector-body) > :global(.inspector-form) > button:global(.quiet):last-child { margin-left: -12px; color: var(--v2-red) !important; }
+.editor .stage :global(.action-settings-popover .inspector-body .inspector-actions) > button:global(.quiet):hover:not(:disabled),
+.editor .stage :global(.action-settings-popover .inspector-body) > :global(.inspector-form) > button:global(.quiet):last-child:hover:not(:disabled) { background: var(--v2-red-soft) !important; }
+.editor .stage :global(.action-settings-popover .inspector-body) :global(.inspector-actions) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+/*
+ * The max price difference: one compact control at the right of its name, "Automatic | 0,5 %" (Uniswap-like). Automatic is a segment of the
+ * pill (selected: the soft blue of a selected choice), the percentage an inline field sized to its digits with the % sign after it. Cards
+ * without an automatic recommendation show the percentage alone, in the same pill.
+ */
+.editor .stage :global(.action-settings-popover .inspector-body) :global(.compact-slippage) { display: contents; }
+.editor .stage :global(.action-settings-popover .inspector-body) :global(.compact-slippage) > label { grid-column: 1; }
+.editor .stage :global(.action-settings-popover .inspector-body .compact-slippage) > :global(.compact-slippage-control) {
+  grid-column: 2; justify-self: end; box-sizing: border-box; display: inline-flex; align-items: center; gap: 2px; width: max-content; max-width: 100%;
+  height: 36px; margin: 0; padding: 3px; border-radius: var(--v2-radius-pill); background: var(--v2-paper); box-shadow: inset 0 0 0 1px var(--v2-line);
+  transition: box-shadow 120ms ease;
+}
+.editor .stage :global(.action-settings-popover .inspector-body .compact-slippage) > :global(.compact-slippage-control):hover { box-shadow: inset 0 0 0 1px var(--v2-blue-light); }
+.editor .stage :global(.action-settings-popover .inspector-body .compact-slippage) > :global(.compact-slippage-control):has(input:focus-visible) { outline: 3px solid var(--v2-link); outline-offset: 2px; }
+.editor .stage :global(.action-settings-popover .inspector-body .compact-slippage .compact-slippage-control) > button:global(.compact-slippage-auto) {
+  flex: none; box-sizing: border-box; min-height: 0; height: 28px; margin: 0; padding: 0 11px; border: 0; border-radius: var(--v2-radius-pill);
+  background: transparent; color: var(--v2-muted); box-shadow: none; font: 500 12px/1 var(--v2-font-sans); white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.editor .stage :global(.action-settings-popover .inspector-body .compact-slippage .compact-slippage-control) > button:global(.compact-slippage-auto):hover { background: var(--v2-soft); color: var(--v2-ink); }
+.editor .stage :global(.action-settings-popover .inspector-body .compact-slippage .compact-slippage-control) > button:global(.compact-slippage-auto)[aria-pressed="true"] { background: var(--v2-blue-soft); color: var(--v2-link); font-weight: 600; }
+.editor .stage :global(.action-settings-popover .inspector-body .compact-slippage .compact-slippage-control) > button:global(.compact-slippage-auto)[aria-busy="true"] { animation: slippage-checking 1s ease-in-out infinite alternate; cursor: progress; }
+@keyframes slippage-checking { from { opacity: 1; } to { opacity: .45; } }
+.editor .stage :global(.action-settings-popover .inspector-body .compact-slippage .compact-slippage-control) > :global(.compact-slippage-value) {
+  display: inline-flex; align-items: center; gap: 1px; height: 28px; padding: 0 10px 0 8px; border-radius: var(--v2-radius-pill); cursor: text;
+  font: 500 14px/1 var(--v2-font-mono); color: var(--v2-muted);
+}
+.editor .stage :global(.action-settings-popover .inspector-body .compact-slippage .compact-slippage-value) > input[inputmode][maxlength]:not([type="checkbox"]):not([type="radio"]) {
+  box-sizing: content-box; width: 4ch; min-width: 0; max-width: none; height: 28px; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent;
+  box-shadow: none; outline: none; color: var(--v2-ink); font: 500 14px/1 var(--v2-font-mono); text-align: right;
+}
+@supports (field-sizing: content) {
+  .editor .stage :global(.action-settings-popover .inspector-body .compact-slippage .compact-slippage-value) > input[inputmode][maxlength]:not([type="checkbox"]):not([type="radio"]) { field-sizing: content; width: auto; min-width: 1ch; max-width: 6ch; }
+}
+.editor .stage :global(.action-settings-popover .inspector-body .compact-slippage .compact-slippage-value) > input::placeholder { color: var(--v2-muted); }
+.editor .stage :global(.action-settings-popover .inspector-body .compact-slippage .compact-slippage-value) > input[aria-invalid="true"] { color: var(--v2-red); }
+.editor .stage :global(.action-settings-popover .inspector-body .compact-slippage) > :global(.compact-slippage-control):has(input[aria-invalid="true"]) { box-shadow: inset 0 0 0 1px var(--v2-red); }
+@media (prefers-reduced-motion: reduce) {
+  .editor .stage :global(.action-settings-popover) { animation: none; }
+  .editor .stage :global(.composer-card .composer-adjust), .editor .stage :global(.action-settings-popover) :is(button, input, select) { transition: none; }
+  .editor .stage :global(.action-settings-popover .compact-slippage) :is(button, span) { transition: none; animation: none !important; }
+}
+@media (pointer: coarse) {
+  .editor .stage :global(.composer-card .composer-adjust) { width: 44px; height: 44px; margin: -10px -12px -10px 0; }
+}
+
+/* ── footer: the stage's existing summary, status and one action (under the Canvas, or closing the plan card) ───────────────────────────── */
+.editor .foot { grid-column: 2; grid-row: 2; min-width: 0; min-height: 0; overflow: hidden; background: var(--v2-paper); }
+.foot:empty { display: none; }
+.editor :is(.foot, .planActions) > :global(.summary-bar) {
+  position: static; box-sizing: border-box;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px;
+  width: 100%; margin: 0; padding: 0;
+  border: 0; border-radius: 0; box-shadow: none; background: transparent;
+  font: 400 12px/1.5 var(--v2-font-mono); color: var(--v2-muted);
+}
+.editor .foot > :global(.summary-bar) { width: calc(100cqw - var(--chat-shown)); min-height: 72px; padding: 14px 20px; border-top: 1px solid var(--v2-line); background: var(--v2-paper); }
+:is(.foot, .planActions) :global(.summary-count) { display: flex; align-items: baseline; gap: 8px; margin: 0; }
+:is(.foot, .planActions) :global(.summary-count .eyebrow) { display: none; }
+:is(.foot, .planActions) :global(.summary-count strong) { font: inherit; color: inherit; }
+/* The plan card's header already states the step count. */
+.editor .planActions :global(.summary-bar) > :global(.summary-count) { display: none; }
+.editor :is(.foot, .planActions) :global(.summary-bar) > :is(:global(.summary-notice), :global(.summary-status-line), :global(.summary-stage-note)) {
+  flex: 0 1 auto; display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; max-width: none; margin: 0; padding: 0;
+  border: 0; background: transparent; font: inherit; color: inherit; text-align: left;
+}
+.editor :is(.foot, .planActions) :global(.summary-bar) > :is(:global(.summary-notice), :global(.summary-status-line), :global(.summary-stage-note)) :is(span, strong) { font: inherit; color: inherit; }
+.foot :global(.summary-notice)::before, .foot :global(.summary-status-line)::before, .foot :global(.summary-stage-note)::before { content: "·"; margin-right: 8px; }
+/* The footer's "After simulating, you can review the details and then execute." is not drawn (the rule above lays out the footer's lines and
+   would otherwise draw it again). */
+.editor :is(.foot, .planActions) :global(.summary-bar) > :global(.summary-stage-note) { display: none; }
+.editor :is(.foot, .planActions) :global(.summary-status-line[data-tone="blocked"]), .editor :is(.foot, .planActions) :global(.summary-notice[data-notice="attention"]) { color: var(--v2-red); }
+.editor :is(.foot, .planActions) :global(.summary-status-line[data-tone="attention"]) { color: var(--v2-amber); }
+.editor :is(.foot, .planActions) :global(.summary-status-line[data-tone="ready"]) { color: var(--v2-green); }
+.editor :is(.foot, .planActions) :global(.summary-notice-show) { font: 500 12px/1.5 var(--v2-font-sans); }
+:is(.foot, .planActions) :global(.summary-primary-action) { margin-left: auto; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; font: var(--v2-text-body); color: var(--v2-ink); }
+:is(.foot, .planActions) :global(.summary-primary-action) { min-width: 0; max-width: 100%; }
+:is(.foot, .planActions) :global(.canvas-lifecycle-control) { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px 12px; min-width: 0; max-width: 100%; }
+:is(.foot, .planActions) :global(.canvas-lifecycle-control) p { flex: 1 1 220px; min-width: 0; margin: 0; font: 400 12px/1.5 var(--v2-font-sans); color: var(--v2-muted); text-align: right; }
+:is(.foot, .planActions) :global(.canvas-lifecycle-control) > button { flex: none; }
+/*
+ * A step that cannot be simulated yet keeps why on its disabled Simulate (its title and accessible description; FloFi also says it in the
+ * conversation and the Simulate panel in its own note): the paragraph that repeats it beside the button is not drawn in V2. Every other note
+ * (a step of a sequence, a wallet or network request, a restore warning, the run's status) stays.
+ */
+.editor :global(.canvas-lifecycle-control) > button[data-lifecycle-action="simulate"]:disabled ~ p[role="status"] { display: none; }
+.editor :global(.canvas-lifecycle-control) > button[data-lifecycle-action="simulate"][title]:disabled { cursor: help; }
+.editor :is(.foot, .planActions, .planStage) :is(button:global(.primary), :global(.canvas-lifecycle-control) > button) {
+  box-sizing: border-box; min-height: 44px; padding: 0 22px;
+  border: 0; border-radius: var(--v2-radius-pill); box-shadow: none;
+  background: var(--v2-blue); color: var(--v2-on-blue);
+  font: 600 15px/1 var(--v2-font-sans); cursor: pointer;
+}
+.editor :is(.foot, .planActions, .planStage) :is(button:global(.primary), :global(.canvas-lifecycle-control) > button):disabled { background: var(--v2-line); color: var(--v2-muted); cursor: not-allowed; }
+.editor :is(.foot, .planActions, .planStage) :global(.canvas-lifecycle-control) > button:global(.secondary) { border: 2px solid var(--v2-line); background: var(--v2-paper); color: var(--v2-ink); font-weight: 400; }
+
+/* ── "Adicionar passo" and the plan's menu ─────────────────────────────────────────────────────────────────────────────────────────────── */
+.addStep, .more { position: relative; }
+.menu {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 30;
+  box-sizing: border-box; width: 360px; max-width: calc(100vw - 32px); max-height: min(640px, calc(100dvh - 160px)); overflow: hidden auto;
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 10px;
+  background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-lg);
+  font: var(--v2-text-body); color: var(--v2-ink);
+}
+.moreMenu { width: 240px; }
+.menuSearch { flex: none; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px; border: 1px solid var(--v2-line); border-radius: var(--v2-radius-sm); color: var(--v2-muted); }
+.menuSearch:focus-within { border-color: var(--v2-link); box-shadow: inset 0 0 0 1px var(--v2-link); }
+.menuSearch input:focus-visible { outline: 0; }
+.menuSearch input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--v2-ink); font: var(--v2-text-body); appearance: none; }
+.menuSearch input::-webkit-search-cancel-button { display: none; }
+.menuList, .menuGroup { display: flex; flex-direction: column; gap: 4px; }
+.menuTitle { display: flex; align-items: center; gap: 6px; margin: 8px 12px 2px; font: var(--v2-text-label); color: var(--v2-muted); }
+.menuTitle > svg { flex: none; }
+.menuItem {
+  display: flex; align-items: center; min-height: 40px; padding: 0 12px;
+  border: 0; border-radius: var(--v2-radius-sm);
+  background: transparent; color: var(--v2-ink);
+  font: var(--v2-text-body); text-align: left; cursor: pointer;
+}
+.menuItem:hover:not(:disabled), .menuItem:focus-visible { background: var(--v2-blue-soft); color: var(--v2-blue-ink); }
+.menuItem:disabled { color: var(--v2-muted); opacity: .6; cursor: not-allowed; }
+.menuPair { display: flex; align-items: center; }
+/* Each row's action mark (the cards' own icons), before its name; a paired row's mark sits where a single row's does. */
+.menuItem { gap: 10px; }
+.menuIcon { flex: none; display: grid; place-items: center; width: 20px; height: 20px; color: var(--v2-muted); transition: color 120ms ease; }
+.menuItem:hover:not(:disabled) .menuIcon, .menuItem:focus-visible .menuIcon { color: inherit; }
+.menuPair > .menuIcon { margin-left: 12px; }
+.menuPair > .menuIcon + .menuPairItem .menuItem { padding-left: 10px; padding-right: 6px; }
+.menuPairItem { display: flex; align-items: center; }
+.menuPairItem + .menuPairItem .menuItem { padding-left: 6px; }
+.menuPairItem:first-child .menuItem { padding-right: 6px; }
+.menuDot { color: var(--v2-muted); }
+.menuEmpty, .menuNote { margin: 8px 12px 4px; font: 400 12px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ── narrow main column: the Canvas, when open, takes the whole of it (its close button returns to the conversation) ───────────────────── */
+@container (max-width: 640px) {
+  .editor[data-canvas="open"] { grid-template-columns: 0% 100%; }
+  .resizer, .hideChat { display: none; }
+  .editor[data-canvas="open"] .chat { visibility: hidden; border-right: 0; }
+  .canvasInner, .editor .foot > :global(.summary-bar) { width: 100cqw; }
+  .head, .canvasHead { padding: 10px 16px; }
+  .editor[data-canvas="closed"] .chat .head { flex-wrap: wrap; }
+  .editor[data-canvas="closed"] .chat .title { flex: 1 1 100%; }
+}

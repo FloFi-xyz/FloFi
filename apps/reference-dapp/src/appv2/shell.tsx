@@ -1,0 +1,378 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+'use client';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { useLocale } from '../i18n/locale';
+import type { ShellView } from '../components/app-shell';
+import { FloFiLogo } from '../components/flofi-logo';
+import { Icon, paths } from './icons';
+import { routePath, signInPath } from './paths';
+import { RecentRow } from './recent-row';
+import { conversationsState as conversationsStateNow, localMatches, rememberConversation, showConversation, useConversations, type RecentConversation } from './recents';
+import { chooseHistory, deleteRecent, dropStashedVisit, keepVisit, loadMoreConversations, readKept, refreshHistory, searchKept, stashedVisit, stashVisitForSignIn, syncConversation,
+  type VisitConversation } from './conversation-sync';
+import { CONVERSATION_ID } from '../domain/conversation-history';
+import { SIDEBAR, dragSidebarTo, setSidebarCollapsed, setSidebarWidth, useSidebarState } from './sidebar-state';
+import { closeAccount, openAccount } from './account-dialog';
+import { AgentsPage } from './agents';
+import { SavedPlans } from './plans';
+import { PortfolioPage } from './portfolio';
+import { canvasState, closeCanvas, openCanvas, useCanvasState } from './canvas-state';
+import { EditorArea } from './editor';
+import { ChatStart } from './start';
+import { WalletCard } from './wallet-card';
+import { ConversationHistory } from './settings';
+import styles from './shell.module.css';
+import pages from './pages.module.css';
+
+/**
+ * APPV2 — the V2 application shell (approved prototype, "Opção 1 · Chat de IA": boards Sidebar, Main, Chat).
+ *
+ * Presentation only. Everything it shows comes from the one existing shell (`ShellView`). It owns presentation state alone: the sidebar's
+ * width and whether it is collapsed (`sidebar-state.ts`), whether the phone-width drawer is open, and this visit's list of conversations
+ * (`recents.ts`). It owns nothing of a workflow, a wallet or an execution.
+ *
+ * Layout: one stable frame as tall as the viewport. The sidebar is anchored (its wallet card at the foot, its middle scrolling on its own);
+ * the page scrolls inside the main column; nothing scrolls the document.
+ */
+
+/** Below this width the sidebar is a drawer over the page; from it up, a column beside it. The stylesheet uses the same width. */
+const COMPACT_QUERY = '(max-width: 900px)';
+/** How long the conversation shown is left to settle before it is recorded in Recentes (see the effect that records it). */
+const RECENTS_SETTLE = 80;
+/** How long after a shown conversation is deleted this tab's copy of it is removed (the engine's last write of it has happened by then). */
+const FORGET_AFTER = 600;
+/** The address no longer names a conversation (the one it named is gone, or another one is shown). */
+function stripAddress() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('c')) return;
+  url.searchParams.delete('c');
+  window.history.replaceState(window.history.state, '', url);
+}
+function useMediaFlag(query: string) {
+  return useSyncExternalStore(
+    listener => { const media = window.matchMedia(query); media.addEventListener('change', listener); return () => media.removeEventListener('change', listener); },
+    () => window.matchMedia(query).matches, () => false);
+}
+
+type NavItem = { readonly id: string; readonly label: string; readonly href: string; readonly icon: ReactNode };
+/** The Sidebar board's destinations, each an existing product page. Labels are catalog keys. */
+const NAV: readonly NavItem[] = [
+  { id: 'workflows', label: 'Saved plans', href: '/app/workflows', icon: paths.workflows },
+  { id: 'automations', label: 'Automations', href: '/app/automations', icon: paths.automations },
+  { id: 'agents', label: 'Agents', href: '/app/agents', icon: paths.agents },
+  { id: 'portfolio', label: 'Portfolio', href: '/app/dashboard', icon: paths.portfolio },
+  { id: 'credentials', label: 'Credentials', href: '/app/credentials', icon: paths.wallet },
+];
+/** The destination the page shown belongs to (the shell's own product path), or null in the conversation and the Editor. */
+function activeItem(pathname: string | null): string | null {
+  if (!pathname) return null;
+  if (pathname === '/app/dashboard' || pathname.startsWith('/app/dashboard/')) return 'portfolio';
+  return NAV.find(item => item.href === pathname.replace(/\/$/, ''))?.id ?? null;
+}
+
+export function AppV2Shell({ view }: { view: ShellView }) {
+  const { t: tr } = useLocale();
+  const router = useRouter();
+  const sidebarState = useSidebarState();
+  const compact = useMediaFlag(COMPACT_QUERY);
+  const [drawer, setDrawer] = useState(false);
+  const [resizing, setResizing] = useState(false);
+  const [attention, setAttention] = useState<HTMLDivElement | null>(null);
+  // The V2 root itself: where the sidebar's menus and confirmations are drawn, outside the lists that scroll.
+  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
+  const sidebarId = useId();
+  const opener = useRef<HTMLButtonElement>(null), sidebar = useRef<HTMLElement>(null);
+  const overlay = compact && drawer;
+  // The rail is a wide-screen presentation; the drawer always shows the whole sidebar.
+  const rail = sidebarState.collapsed && !compact;
+  const active = activeItem(view.pathname);
+  const conversing = view.area === 'chat' || view.area === 'editor' || view.area === 'incomplete';
+  const conversations = useConversations();
+  const canvasOpen = useCanvasState().open;
+  // Title search: this visit's titles here, the kept ones by the server (which opens only titles).
+  const [query, setQuery] = useState(''), [found, setFound] = useState<readonly string[] | null>(null);
+  const searching = query.trim() !== '';
+  const recents = !searching ? conversations.entries
+    : conversations.entries.filter(item => localMatches(query).includes(item) || (item.persisted && found !== null && found.includes(item.id)));
+  // A guest who just signed in: this visit's conversations, carried through sign-in in this tab, until they choose.
+  const [visit, setVisit] = useState<readonly VisitConversation[]>([]);
+
+  /**
+   * Recentes and the account's history (`recents.ts`, `conversation-sync.ts`): the conversation shown is recorded from the first message the person
+   * sends and — only while their history is on — written to it. Only when the chat's thread IS the current conversation (`threadId`): while the
+   * chat opens another one, nothing is attributed to the wrong conversation. Written a moment after the render, never in it.
+   */
+  const threadId = view.conversation.threadId, shown = conversations.current, clarification = view.conversation.clarification;
+  useEffect(() => {
+    if (threadId !== shown) return;
+    const workflow = view.workflow as SemanticWorkflow, name = view.workflowName, messages = view.conversation.messages;
+    const timer = window.setTimeout(() => {
+      rememberConversation({ id: shown, workflow, name, messages, canvasOpen }, Date.now());
+      void syncConversation({ id: shown, messages, workflow, name, canvasOpen, clarification: clarification() });
+    }, RECENTS_SETTLE);
+    return () => window.clearTimeout(timer);
+  // `clarification` reads the chat's state of the render the messages come from.
+  }, [threadId, shown, view.workflow, view.workflowName, view.conversation.messages, canvasOpen, conversations.status.enabled]);
+
+  /**
+   * The account's history: read when the shell starts. A reload on a kept conversation (`?c=` in the address) reopens it; once the conversation
+   * shown is kept, the address names it, so a reload returns to it. A guest who just signed in is offered this visit's conversations.
+   */
+  const reopenedFromAddress = useRef(false);
+  useEffect(() => {
+    void refreshHistory().then(async () => {
+      const status = conversationsStateNow().status;
+      if (status.signedIn && status.available) setVisit(stashedVisit()); else if (status.signedIn) dropStashedVisit();
+      const wanted = new URLSearchParams(window.location.search).get('c');
+      if (reopenedFromAddress.current || !wanted) return;
+      reopenedFromAddress.current = true;
+      if (status.available && CONVERSATION_ID.test(wanted)) await reopen(wanted, null); else stripAddress();
+    });
+  // Once per page.
+  }, []);
+  const kept = conversations.entries.find(item => item.id === shown)?.persisted ?? false;
+  useEffect(() => {
+    if (view.pathname !== '/app' || typeof window === 'undefined') return;
+    const url = new URL(window.location.href), named = url.searchParams.get('c');
+    if (kept && named !== shown) { url.searchParams.set('c', shown); window.history.replaceState(window.history.state, '', url); }
+    else if (!kept && named && reopenedFromAddress.current) stripAddress();
+  }, [kept, shown, view.pathname]);
+  useEffect(() => {
+    const wanted = query.trim();
+    if (!wanted) { setFound(null); return; }
+    const timer = window.setTimeout(() => { void searchKept(wanted).then(setFound); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  /**
+   * The Canvas beside the conversation (`canvas-state.ts`): a new conversation starts without it, and a plan reached from another page (a
+   * position prepared in the Portfolio, a proposal from Automations, a saved plan opened to edit) arrives with it open, because what was sent
+   * there is on the Canvas. A conversation reopened from Recentes is a conversation: the Canvas stays as the person left it.
+   */
+  const cameFrom = useRef<{ area: string; recent: boolean }>({ area: view.area, recent: false });
+  useEffect(() => {
+    const before = cameFrom.current;
+    if (view.area === 'chat') closeCanvas();
+    // A saved plan being repeated is followed in the conversation, so it does not open the Canvas.
+    else if (view.area === 'editor' && (before.area === 'secondary' || before.area === 'dashboard') && !before.recent && !canvasState().repeat) openCanvas();
+    cameFrom.current = { area: view.area, recent: false };
+  }, [view.area]);
+
+  // Minha conta is over a page: when the page behind it changes (a record or a plan opened from it), it closes.
+  useEffect(() => { closeAccount(); }, [view.pathname, view.tab]);
+  // A V2 link to a section of Minha conta (the way back from an execution record to the history, for one): opened, and the mark removed.
+  useEffect(() => {
+    if (window.location.hash !== '#history') return;
+    openAccount('history');
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`);
+  }, [view.pathname]);
+
+  const closeDrawer = (returnFocus = false) => {
+    if (!drawer) return;
+    setDrawer(false);
+    if (returnFocus) requestAnimationFrame(() => opener.current?.focus({ preventScroll: true }));
+  };
+  // A window widened past the breakpoint while the drawer was open: the column takes over.
+  useEffect(() => { if (!compact) setDrawer(false); }, [compact]);
+  // The drawer is a modal layer over the page: focus enters it, and Escape closes it and returns focus to the button that opened it.
+  useEffect(() => {
+    if (!overlay) return;
+    sidebar.current?.querySelector<HTMLElement>('a[href], button:not([disabled])')?.focus({ preventScroll: true });
+    function onKey(event: globalThis.KeyboardEvent) { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); setDrawer(false); requestAnimationFrame(() => opener.current?.focus({ preventScroll: true })); } }
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [overlay]);
+
+  /**
+   * The existing pages inside this frame link to product paths (`/app/workflows`). In V2 the same link opens the same page under /app/v2, by
+   * the same client navigation: decided here, once, for every link of the frame, before the link's own handler (which still runs). A link
+   * that leaves the product pages, opens another tab or is modified by a key is left alone.
+   */
+  function keepInV2(event: MouseEvent<HTMLElement>) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null;
+    if (!anchor || (anchor.target && anchor.target !== '_self') || anchor.hasAttribute('download') || anchor.origin !== window.location.origin) return;
+    // Sign-in is its own document (its own script policy): a full load, returning to the V2 page.
+    const signIn = signInPath(anchor.pathname, anchor.search);
+    // A guest's conversations of this visit are carried through sign-in (this tab only), so they can choose to keep them once signed in.
+    if (signIn) { event.preventDefault(); stashVisitForSignIn(); window.location.assign(signIn); return; }
+    const path = `${anchor.pathname}${anchor.search}${anchor.hash}`, target = routePath(path);
+    if (target === path) return;
+    event.preventDefault();
+    router.push(target);
+  }
+
+  // ── resize: drag the sidebar's edge to resize it, past its narrowest to collapse it; the keyboard does the same in steps ──────────────
+  function onResizeStart(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || compact) return;
+    event.preventDefault();
+    const handle = event.currentTarget, left = sidebar.current?.getBoundingClientRect().left ?? 0;
+    handle.setPointerCapture(event.pointerId);
+    setResizing(true);
+    const move = (moved: PointerEvent) => dragSidebarTo(moved.clientX - left);
+    const end = () => {
+      handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', end); handle.removeEventListener('pointercancel', end);
+      setResizing(false);
+    };
+    handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', end); handle.addEventListener('pointercancel', end);
+  }
+  function onResizeKey(event: KeyboardEvent<HTMLDivElement>) {
+    const { collapsed, width } = sidebarState;
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSidebarCollapsed(!collapsed); return; }
+    if (event.key === 'ArrowLeft') { event.preventDefault(); if (collapsed) return; if (width <= SIDEBAR.min) setSidebarCollapsed(true); else setSidebarWidth(width - SIDEBAR.step); }
+    else if (event.key === 'ArrowRight') { event.preventDefault(); if (collapsed) setSidebarCollapsed(false); else setSidebarWidth(width + SIDEBAR.step); }
+    else if (event.key === 'Home') { event.preventDefault(); setSidebarWidth(SIDEBAR.min); }
+    else if (event.key === 'End') { event.preventDefault(); setSidebarWidth(SIDEBAR.max); }
+  }
+
+  /**
+   * Reopens a conversation: the one shown is only brought back into view. A kept one is read back from the account's history first (its messages,
+   * its plan and its open authoring question); one of this visit is reopened from this page. The plan comes back through the existing restore, so
+   * every Review is asked again; nothing is simulated, reviewed or signed by reopening.
+   */
+  const reopening = useRef(0);
+  async function reopen(id: string, item: RecentConversation | null) {
+    // Only the latest request is applied: two quick clicks never show the earlier one once the later was chosen.
+    const request = ++reopening.current;
+    cameFrom.current = { ...cameFrom.current, recent: true };
+    if (id === conversationsStateNow().current) { if (view.area !== 'editor') view.setTab('Build'); return; }
+    const entry = item ?? conversationsStateNow().entries.find(candidate => candidate.id === id) ?? null;
+    let workflow = entry?.workflow ?? null, workflowId = entry?.workflowId ?? null, name = entry?.name ?? 'Your Workflow', open = entry?.canvasOpen ?? false;
+    if (!entry || entry.persisted) {
+      const state = await readKept(id);
+      if (request !== reopening.current) return;
+      if (state === 'MISSING') { if (!entry) stripAddress(); return; }
+      if (state) { workflow = state.workflow; workflowId = state.workflowId; name = state.name; open = state.canvas.open; }
+    }
+    showConversation(id);
+    view.openConversation(workflow ?? ({ workflowId: workflowId ?? `workflow-${crypto.randomUUID()}`, revision: 0, nodes: [], resourceEdges: [] } as unknown as SemanticWorkflow), name);
+    if (open) openCanvas(); else closeCanvas();
+  }
+  function openRecent(item: RecentConversation) {
+    closeDrawer();
+    void reopen(item.id, item);
+  }
+  /**
+   * Deletes a conversation: from the account's history when it is kept there, from Recentes, and what this tab keeps of it. The conversation shown
+   * gives way to a new, empty one (the existing "new conversation"). No plan, saved plan, execution, record or operation in progress is touched: a
+   * run keeps being followed where it is.
+   */
+  async function removeRecent(item: RecentConversation) {
+    const current = item.id === conversationsStateNow().current, forget = view.forgetConversation;
+    if (!await deleteRecent(item)) return;
+    if (current) view.newConversation();
+    // After the conversation engine has let go of the thread (it writes it one last time when another conversation opens).
+    window.setTimeout(() => forget(item.id), current ? FORGET_AFTER : 0);
+  }
+  /** A guest who signed in chose to keep this visit's conversations (in their history, turned on by that choice) or to leave them. */
+  async function keepVisitChoice(keep: boolean) {
+    const items = visit;
+    setVisit([]); dropStashedVisit();
+    if (!keep || !items.length) return;
+    if (!conversationsStateNow().status.enabled && !await chooseHistory(true)) return;
+    await keepVisit(items);
+  }
+  const title = view.workflowName === 'Your Workflow' ? tr('Your Workflow') : view.workflowName;
+  const label = (text: string) => <span className={styles.label}>{text}</span>;
+
+  return <div ref={setFrame} data-appv2="" className={styles.root} data-rail={rail || undefined} data-drawer={overlay || undefined} data-resizing={resizing || undefined} data-area={view.area}
+    style={{ '--v2-sidebar-width': `${sidebarState.width}px` } as CSSProperties} inert={!view.interactive} onClickCapture={keepInV2}>
+    <a className={styles.skip} href="#workspace">{tr('Skip to workspace')}</a>
+
+    <div className={styles.backdrop} aria-hidden="true" onClick={() => closeDrawer()}/>
+    <aside ref={sidebar} id={sidebarId} className={styles.sidebar} aria-label={tr('FloFi navigation')} inert={compact && !drawer}
+      {...overlay ? { role: 'dialog', 'aria-modal': true } : {}}>
+      <div className={styles.brand}>
+        <Link href={routePath('/app')} className={styles.logo} aria-label={tr('FloFi — go to the conversation')} tabIndex={rail ? -1 : undefined} onClick={() => closeDrawer()}><FloFiLogo/></Link>
+        {compact
+          ? <button type="button" className={styles.iconButton} aria-label={tr('Close sidebar')} onClick={() => closeDrawer(true)}><Icon>{paths.close}</Icon></button>
+          : <button type="button" className={styles.iconButton} aria-label={tr(rail ? 'Expand sidebar' : 'Collapse sidebar')} aria-expanded={!rail} aria-controls={sidebarId}
+            title={tr(rail ? 'Expand sidebar' : 'Collapse sidebar')} onClick={() => setSidebarCollapsed(!sidebarState.collapsed)}><Icon>{paths.sidebar}</Icon></button>}
+      </div>
+
+      <nav className={styles.nav} aria-label={tr('Main')}>
+        {/* The existing "New workflow": a clean conversation on a new workflow, opening on the chat (it navigates there itself). */}
+        <button type="button" className={styles.newConversation} data-active={view.area === 'chat' || undefined} title={rail ? tr('New conversation') : undefined}
+          onClick={() => { view.newConversation(); closeDrawer(); }}><Icon stroke={1.9}>{paths.plus}</Icon>{label(tr('New conversation'))}</button>
+        {NAV.map(item => <Link key={item.id} href={routePath(item.href)} className={styles.navItem} aria-current={active === item.id ? 'page' : undefined}
+          title={rail ? tr(item.label) : undefined} onClick={() => closeDrawer()}><Icon>{item.icon}</Icon>{label(tr(item.label))}</Link>)}
+      </nav>
+
+      {/* Recentes: the person's conversations, newest activity first (see `recents.ts` for what that is and is not). The list scrolls on its own. */}
+      <div className={styles.recents}>
+        {(conversations.entries.length > 0 || searching) && <>
+          <div className={styles.recentsHead}>
+            <p className={styles.recentsTitle} id={`${sidebarId}-recents`}>{tr('Recents')}</p>
+          </div>
+          {/* Title search (the kept conversations' titles are searched by the server, which opens only titles). */}
+          <label className={styles.recentsSearch}><Icon size={15}>{paths.search}</Icon><span className={styles.srOnly}>{tr('Search conversations')}</span>
+            <input type="search" value={query} placeholder={tr('Search conversations')} autoComplete="off" maxLength={80} onChange={event => setQuery(event.target.value)}
+              onKeyDown={event => { if (event.key === 'Escape' && query) { event.preventDefault(); setQuery(''); } }}/></label>
+          <ul className={styles.recentsList} aria-labelledby={`${sidebarId}-recents`}>
+            {recents.map(item => <RecentRow key={item.id} item={item} current={conversing && item.id === shown} portal={frame}
+              open={() => openRecent(item)} remove={() => removeRecent(item)}/>)}
+          </ul>
+          {searching && recents.length === 0 && <p className={styles.recentsEmpty} role="status">{tr('No conversation matches.')}</p>}
+          {!searching && conversations.next && <button type="button" className={styles.recentsMore} onClick={() => void loadMoreConversations()}>{tr('Show more')}</button>}
+        </>}
+      </div>
+      {/* A guest who signed in: keep this visit's conversations in the account? Their explicit choice; keeping turns their history on. */}
+      {visit.length > 0 && <div className={styles.visitOffer} role="region" aria-label={tr('Conversations of this visit')}>
+        <p>{tr(visit.length === 1 ? 'Keep this visit’s conversation in your account?' : 'Keep this visit’s {0} conversations in your account?', visit.length)}</p>
+        {!conversations.status.enabled && <p className={styles.visitNote}>{tr('This turns on your conversation history (Privacy & memory).')}</p>}
+        <div className={styles.visitActions}>
+          <button type="button" className={styles.visitKeep} onClick={() => void keepVisitChoice(true)}>{tr('Keep')}</button>
+          <button type="button" className={styles.visitLeave} onClick={() => void keepVisitChoice(false)}>{tr('Not now')}</button>
+        </div>
+      </div>}
+
+      {/* The existing header, one instance: it resolves the wallet (identity, restoration, session, network attention) and this card draws it. */}
+      <div className={styles.walletDock}>
+        {view.topBar(wallet => <WalletCard wallet={wallet} wallets={view.wallets} rail={rail} attention={attention} page={view.page} closeDrawer={() => closeDrawer()}/>)}
+      </div>
+
+      <div className={styles.resizer} role="separator" aria-orientation="vertical" aria-label={tr('Resize sidebar')} tabIndex={compact ? -1 : 0}
+        aria-valuemin={SIDEBAR.min} aria-valuemax={SIDEBAR.max} aria-valuenow={rail ? SIDEBAR.rail : sidebarState.width} aria-controls={sidebarId}
+        onPointerDown={onResizeStart} onDoubleClick={() => setSidebarCollapsed(!sidebarState.collapsed)} onKeyDown={onResizeKey}/>
+    </aside>
+
+    <div className={styles.main} inert={overlay}>
+      {/* Phone width: the bar that opens the drawer. */}
+      <div className={styles.bar}>
+        <button ref={opener} type="button" className={styles.iconButton} aria-label={tr('Open sidebar')} aria-expanded={drawer} aria-controls={sidebarId}
+          onClick={() => setDrawer(true)}><Icon>{paths.menu}</Icon></button>
+        <Link href={routePath('/app')} className={styles.logo} aria-label={tr('FloFi — go to the conversation')}><FloFiLogo/></Link>
+        <button type="button" className={styles.iconButton} aria-label={tr('New conversation')} onClick={view.newConversation}><Icon stroke={1.9}>{paths.plus}</Icon></button>
+      </div>
+      <div ref={setAttention} className={styles.attention}/>
+
+      {view.area === 'chat'
+        ? <>
+          {/* The start of a conversation is V2's own screen; the notices' functional parts stay mounted (their words are the screen's own notice). */}
+          <div className={styles.startScroll}><div className={styles.startNotices}>{view.notices}</div><ChatStart view={view}/></div>
+        </>
+        : conversing ? <>
+          {/* A conversation with a plan: the one conversation, and the existing Canvas beside it when it is open (`editor.tsx`). */}
+          <div className={styles.editorNotices}>{view.notices}</div>
+          <EditorArea view={view} title={title}/>
+        </>
+        : <>
+          <div className={styles.scroll}>
+            <div className={styles.notices}>{view.notices}</div>
+            {/* The page shown: the existing one, under the class its stylesheets expect. Credentials has the V2 presentation (pages.module.css). */}
+            <div className={`app-shell ${styles.page}${active === 'credentials' ? ` ${pages.credentials}` : ''}`} data-mobile-pane={view.mobilePane}>
+              {/* Saved plans, Agents and Portfolio are V2's own pages, drawn from the existing page's own data and actions; every other page is the existing one. */}
+              {active === 'workflows' ? view.page('workflows', { workflows: nav => <SavedPlans nav={nav} plans={view.savedPlans} label={tr('Saved plans')}/> })
+                : active === 'agents' ? <AgentsPage label={tr('Agents')}/>
+                : view.portfolio ? view.portfolio.render(overview => <PortfolioPage overview={overview} wallet={view.portfolio!} label={tr('Portfolio')}/>)
+                // Privacy & memory reached by its address: the same Conversation history section as the Settings tab, above the existing page.
+                : view.pathname === '/app/privacy' ? <><div className={styles.privacyHistory}><ConversationHistory/></div>{view.body}</>
+                : view.body}{view.footer}</div>
+          </div>
+        </>}
+    </div>
+  </div>;
+}

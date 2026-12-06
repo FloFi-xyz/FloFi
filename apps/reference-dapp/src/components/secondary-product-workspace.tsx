@@ -658,9 +658,15 @@ function PasskeysWorkspace({ access }: { access?: DelegationAccess | undefined }
   </div>}/>;
 }
 
-export function SecondaryProductWorkspace({ workspace, workflows, automations }: { workspace: SecondaryWorkspace['id']; workflows?: WorkflowNavigation | undefined;
-  automations?: AutomationNavigation | undefined }) {
+/**
+ * APPV2: an optional presentation of a secondary page. It receives the page's own existing navigation (the same list, states and actions the
+ * page below renders) and draws it; it holds no state and adds no action. Absent, every page renders exactly as before.
+ */
+export type SecondaryPresentation = { workflows?(navigation: Partial<WorkflowNavigation>): ReactNode };
+export function SecondaryProductWorkspace({ workspace, workflows, automations, presentation }: { workspace: SecondaryWorkspace['id']; workflows?: WorkflowNavigation | undefined;
+  automations?: AutomationNavigation | undefined; presentation?: SecondaryPresentation | undefined }) {
   const access: DelegationAccess | undefined = automations?.proof ? { owner: automations.owner ?? null, proof: automations.proof } : undefined;
+  if (workspace === 'workflows' && presentation?.workflows) return <>{presentation.workflows({ ...workflows, create: workflows?.create ?? automations?.openChat })}</>;
   // Board 11: Your workflows' "Create workflow" opens the Chat entry (the shell's own open-chat callback, also used by Automations).
   return workspace === 'workflows' ? <YourWorkflows {...workflows} create={workflows?.create ?? automations?.openChat}/> : workspace === 'automations' ? <AutomationsWorkspace {...automations}/>
     : workspace === 'credentials' ? <CredentialsWorkspace access={access}/> : workspace === 'agents' ? <AgentsWorkspace/>

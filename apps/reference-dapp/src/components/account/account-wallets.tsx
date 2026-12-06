@@ -142,7 +142,8 @@ export function ExportWalletDialog({ wallet, state, onClose }: { wallet: Account
 }
 
 /** Deleting the FloFi account: explicit confirmation, a recent sign-in, and an honest statement of what is and is not deleted. */
-export function DeleteAccount({ state }: { state: AccountState }) {
+/** `actionLabel` (APPV2, optional): the words on the control that opens the confirmation; absent, they are the existing ones. Nothing else changes. */
+export function DeleteAccount({ state, actionLabel = 'Delete FloFi account' }: { state: AccountState; actionLabel?: string }) {
   const { t } = useLocale();
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -167,6 +168,6 @@ export function DeleteAccount({ state }: { state: AccountState }) {
       {error === 'ACCOUNT_REAUTHENTICATION_REQUIRED' ? <p className="workspace-inline-error" role="alert">{t(accountMessage(error))}{' '}
         <a className="workspace-action" style={{ textDecoration: 'none' }} href="/login?returnTo=%2Fapp%2Fcredentials">{t('Sign in again')}</a></p>
         : error && <p className="workspace-inline-error" role="alert">{t(accountMessage(error))}</p>}
-    </> : <div className="workspace-wallet-actions"><button type="button" className="workspace-action workspace-action-danger" onClick={() => setConfirming(true)}>{t('Delete FloFi account')}</button></div>}
+    </> : <div className="workspace-wallet-actions"><button type="button" className="workspace-action workspace-action-danger" onClick={() => setConfirming(true)}>{t(actionLabel)}</button></div>}
   </div>;
 }

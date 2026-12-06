@@ -32,7 +32,7 @@ export type WorkflowNavigation = { list: LibraryList | null; busy: boolean; erro
 export const savedOnly = (list: LibraryList | null) => list?.items.filter(item => item.saved && item.runCount === 0) ?? [];
 
 /** One library workflow as a row: name, date, status tag, a visible Open and a ··· with the existing Archive and Delete. */
-function LibraryRow({ item, executed, busy, open, actions }: { item: OwnerWorkflow; executed: boolean; busy: boolean; open?: ((id: string) => void) | undefined; actions: ReactNode }) {
+export function LibraryRow({ item, executed, busy, open, actions }: { item: OwnerWorkflow; executed: boolean; busy: boolean; open?: ((id: string) => void) | undefined; actions: ReactNode }) {
   const { t, language } = useLocale();
   const name = item.name ?? t('Workflow'), date = dateLabel(item.updatedAt, language === 'PT' ? 'PT' : 'EN');
   return <WorkflowRow icon={<DashboardIcon kind="workflow"/>} name={<span title={name}>{name}</span>}

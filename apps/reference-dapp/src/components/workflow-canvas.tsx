@@ -14,7 +14,7 @@ import { transferCardLabel, transferDetails } from '../domain/robinhood-transfer
 import { checkRecipient, recipientPolicy } from '../domain/recipient-address';
 import { lendingAmountLabel, lendingNodeAsset, lendingReservesFor } from '../domain/supply-authoring';
 import { lendingCardFunding } from '../domain/lending-card-catalog';
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ReactFlow, getNodesBounds, Background, Handle, NodeToolbar, Position, useNodesInitialized, useNodesState, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals, type Node, type NodeChange, type NodeProps, type ReactFlowState, type FinalConnectionState, type Viewport, MarkerType } from '@xyflow/react';
 import { MOCKED_CHAIN_PROFILE, type Symbol } from '@defi-workflow-engine/reference-linter';
 import { amountOf } from '../domain/commands';
@@ -39,7 +39,7 @@ import { DarkSpotlight } from './dark-spotlight';
 import { CANVAS_BACKGROUND, CANVAS_GESTURES, CANVAS_PRO_OPTIONS, CanvasNavigator, CanvasWheelNavigation } from './canvas-navigator';
 import { PanelRevealer, PanelRevealProvider } from './canvas-panel-reveal';
 import { WorkflowEditReview, workflowEditProposalVisible } from './workflow-edit-review';
-import { ComposerCard, supplyReviewFormId, poolReviewFormId, poolProposalTarget, type CardDestination, type CardRecipient, type ComposerCardData } from './composer-card';
+import { CardHeadToolsContext, ComposerCard, supplyReviewFormId, poolReviewFormId, poolProposalTarget, type CardDestination, type CardRecipient, type ComposerCardData } from './composer-card';
 import { checkDestinationAddress, destinationEcosystemOf, destinationLabel } from '../domain/destination-wallet';
 import { localizedProvider, resolvedAddress, retryAccountWallets, useDestinationWallets } from '../state/destination-wallets';
 import { loadSavedRecipients, useSavedRecipients } from '../state/saved-recipients-store';
@@ -442,7 +442,19 @@ type BuildCanvasProps = { environment?: WalletEnvironment; selectedId: string | 
    * step's recorded state (`domain/canvas-execution.ts`). Presentation only; editing rules are unchanged (`runActive`).
    */
   execution?: CanvasExecution | null };
+/**
+ * APPV2 (owner decision 1, Option A): an optional presentation of the Build Canvas header. Absent (every existing page), the header renders
+ * exactly as before. Present, it receives the header's own controls — the step actions the toolbar offers (the same groups, each calling the same
+ * `addAction` under the same disabled rule), Undo, Redo, Automate where the header offers it, and whether editing is paused — and returns the
+ * header drawn its way. It owns no workflow, card or selection state.
+ */
+export type CanvasHeadAction = { readonly action: string; readonly label: string; readonly disabled: boolean; add(): void };
+export type CanvasHeadView = { readonly runActive: boolean; readonly groups: readonly (readonly CanvasHeadAction[])[];
+  readonly undo: { readonly disabled: boolean; run(): void }; readonly redo: { readonly disabled: boolean; run(): void };
+  readonly automate?: (() => void) | undefined };
+export const CanvasHeadContext = createContext<((view: CanvasHeadView) => ReactNode) | null>(null);
 const EMPTY_OVERLAY: ReadonlyMap<string, SimulationOverlay> = new Map();
+const NO_TOOLBAR: readonly string[] = [];
 export function WorkflowCanvas(props: BuildCanvasProps | { mode: 'simulate'; workflowName: string; overlay?: ReadonlyMap<string, SimulationOverlay>; primaryAction?: ReactNode } | { mode: 'execute'; workflowName: string }) {
   if ('mode' in props && props.mode === 'simulate') return <SimulateWorkflowCanvas workflowName={props.workflowName} primaryAction={props.primaryAction}/>;
   if ('mode' in props) return <ReadonlyWorkflowCanvas mode={props.mode} workflowName={props.workflowName} overlay={EMPTY_OVERLAY}/>;
@@ -1315,9 +1327,28 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   const stepCount = tr(projectedNodes.length === 1 ? '{0} step' : '{0} steps', projectedNodes.length);
   const networkPending = Boolean(overview && overview.count > 0 && overview.networks.length === 0);
   const stepper = useEditorStepper();
+  const presentHead = useContext(CanvasHeadContext);
+  // APPV2: with a header presentation, the selection tools are drawn in the header of the selected step card (`CardHeadToolsContext`, the card
+  // marked `selected`); a selection without such a card (several cards and none of them the selected one, or another kind of card) keeps them
+  // in the toolbar above it.
+  const toolsInCard = Boolean(presentHead && selectedId && toolbarIds.includes(selectedId)
+    && nodes.some(node => node.id === selectedId && (node.data as { composer?: boolean; selected?: boolean }).composer === true && (node.data as { selected?: boolean }).selected === true));
+  // The same two buttons as the toolbar's, calling the same handlers as they are now (read at the press, so a card never keeps an older one).
+  const selectionHandlers = useRef({ duplicateSelection, deleteSelectedCard });
+  selectionHandlers.current = { duplicateSelection, deleteSelectedCard };
+  const canDuplicate = Boolean(duplicatePlan);
+  const headTools = useMemo(() => toolsInCard ? { tools: <div className="canvas-utility-tools" role="toolbar" aria-label={tr('Selected step actions')}>
+    <button type="button" title={tr("Duplicate selection")} aria-label={tr("Duplicate selection")} disabled={!canDuplicate} onClick={() => selectionHandlers.current.duplicateSelection()}><DuplicateIcon/></button>
+    <button type="button" className="canvas-selection-delete" aria-label={tr("Delete")} title={tr(deleteAllowed ? 'Delete' : 'Select a card to delete')} disabled={!deleteAllowed} onClick={() => selectionHandlers.current.deleteSelectedCard()}><DeleteIcon/></button>
+  </div> } : null, [toolsInCard, canDuplicate, deleteAllowed, tr]);
   return <section className={`canvas panel ${isLendingComposition(workflow)?'lending-canvas':''}`} tabIndex={-1} aria-label={tr("Workflow canvas")} data-toolbox={toolboxMode} data-toolbox-ready={toolboxReady} data-run-active={runActive || undefined} data-execution={execution ? execution.settled ? 'settled' : 'live' : undefined}>
     {/* UX-02: the shared Editor header row — identity on the left, the stage indicator centred, the Canvas controls on the right — the same row
         (and height) as on Simulate and Execute; the Create-only toolbar stays in its own row below. */}
+    {presentHead ? presentHead({ runActive,
+      groups: RAIL_GROUPS.map(group => group.filter(action => action !== 'lending' || lendingAllowed)).filter(group => group.length).map(group => group.map(action => ({ action, label: actionLabel(action),
+        disabled: runActive || (action === 'lending' && isLendingComposition(workflow)), add: () => addAction(action) }))),
+      undo: { disabled: !canUndo, run: undo }, redo: { disabled: !canRedo, run: redo },
+      automate: onAutomate && workflow.nodes.some(node => !node.actionType.startsWith('mock-')) ? onAutomate : undefined }) :
     <div className={`canvas-head build-canvas-head${stepper ? ' editor-head' : ''}`}><div className={`canvas-head-main${stepper ? ' editor-head-row' : ''}`}><div className="editor-head-identity"><WorkflowName name={workflowName} shownName={shownName} rename={renameWorkflow} onNew={runActive ? undefined : onNewWorkflow}/>
       <div className="canvas-head-meta">
         {overview && overview.networks.length > 0 && <EditorNetworkChips networks={overview.networks}/>}
@@ -1336,7 +1367,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
             dock={{ docked: toolboxMode === 'top', toggle: () => changeToolboxMode(toolboxMode === 'top' ? 'floating' : 'top') }}/>
         </>}
       </div></div>
-      {toolboxMode === 'top' && <div className="canvas-toolbar-row">{toolbox}</div>}</div>
+      {toolboxMode === 'top' && <div className="canvas-toolbar-row">{toolbox}</div>}</div>}
     {(feedback || actionSetup?.action === 'pool' && actionSetup.followOnIssue) && <p className="canvas-feedback" role="status">{tr(feedback || FOLLOW_ON_SELECTION_MESSAGES[actionSetup!.followOnIssue!])}</p>}
     {legacyNetworks.length > 0 && <div className="canvas-legacy-network" role="status" data-legacy-network={legacyNetworks.map(network => network.key).join(' ')}>
       <p><strong>{tr(...testNetworkTemplate(legacyNetworks))}</strong></p>
@@ -1348,7 +1379,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       {/* Focus order (board 16 §8): header → rail → canvas → assistant, so the rail precedes the graph in the document. */}
       {rail && <ActionRail id={railId} expanded={railWide} onToggle={toggleRail} onScroll={hideTip}>{toolbox}</ActionRail>}
       {tip && railTips && <span className="canvas-rail-tooltip" aria-hidden="true" style={{ top: tip.top, left: tip.left }}>{tip.label}</span>}
-      <PanelRevealProvider><ReactFlow key={isLendingComposition(workflow)?'lending':'general'} nodes={nodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={(changes: NodeChange<Node>[]) => onNodesChange(changes.filter(change => change.type !== 'select'))} fitViewOptions={{ padding: fitPadding }} minZoom={0.35} maxZoom={1.4}
+      <CardHeadToolsContext.Provider value={headTools}><PanelRevealProvider><ReactFlow key={isLendingComposition(workflow)?'lending':'general'} nodes={nodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={(changes: NodeChange<Node>[]) => onNodesChange(changes.filter(change => change.type !== 'select'))} fitViewOptions={{ padding: fitPadding }} minZoom={0.35} maxZoom={1.4}
         nodesDraggable={!runActive} nodesConnectable={!runActive} deleteKeyCode={null} selectNodesOnDrag={false} panOnDrag={[1, 2]} {...CANVAS_GESTURES} proOptions={CANVAS_PRO_OPTIONS}
         onMoveEnd={(event, view) => { if (event) rememberView(view); }}
         // BUILD-FIX-UX-001: an ordinary click never connects; a drag snaps to a nearby input; only a connection the workflow accepts is shown as valid.
@@ -1371,8 +1402,8 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
         <Background {...CANVAS_BACKGROUND}/><DarkSpotlight/><CanvasNavigator fitViewOptions={{ padding: fitPadding }} position="bottom-right" onViewportChange={rememberView} onFit={forgetCanvasViewport}/><PanelRevealer/>
         {/* BUILD UX POLISH 004 (UXA-02): mouse wheel zooms at the cursor; lists in cards scroll; the page and chat keep their own scrolling. */}
         <CanvasWheelNavigation onViewportChange={rememberView}/>
-        <SelectionToolbar ids={toolbarIds}>{selectionTools}</SelectionToolbar>
-      </ReactFlow></PanelRevealProvider>
+        <SelectionToolbar ids={toolsInCard ? NO_TOOLBAR : toolbarIds}>{selectionTools}</SelectionToolbar>
+      </ReactFlow></PanelRevealProvider></CardHeadToolsContext.Provider>
       {/* UX-006: an empty Canvas shows the uncommitted proposal confirmation in the empty state's place; Apply/Dismiss are unchanged. */}
       <WorkflowEditReview centered={emptyProposal}/>
       {projectedNodes.length === 0 && !emptyProposal && <div className="canvas-empty">

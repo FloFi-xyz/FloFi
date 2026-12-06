@@ -14,7 +14,7 @@ import {isLendingComposition} from '@defi-workflow-engine/workflow-contracts';
 import { WithdrawAuthoringForm } from './withdraw-panel';
 import { RobinhoodTransferAuthoringForm } from './robinhood-transfer-panel';
 import { recipientPolicy } from '../domain/recipient-address';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { proposalReviewPosition } from './proposal-review-position';
 import { liquidityDetails, validateCrossChainLiquidityWorkflow } from '@defi-workflow-engine/reference-linter';
@@ -48,7 +48,8 @@ import { supplyReviewFormId, poolReviewFormId } from './composer-card';
 import { usePoolContributionInputs } from './canvas-card-inputs';
 import { StocksConfiguration } from './stocks-settings';
 import { DEFAULT_SLIPPAGE, bpsToPercent, priceDifferenceLabel } from '../domain/slippage-policy';
-import { priceDifferenceBps, SlippageChoices } from './price-difference-input';
+import { CompactSlippage, priceDifferenceBps, SlippageChoices } from './price-difference-input';
+import { CompactOptionsContext } from './compact-options';
 import { settingsKeyOf } from '../domain/applied-slippage';
 import { plainFinding } from '../domain/editor-overview';
 import { withoutChainId } from '../domain/approved-ux';
@@ -76,8 +77,22 @@ function slippageMessage(cause: unknown) {
  * a typed value is applied once committed (Enter, or leaving the field), when it is valid and differs from the applied limit. An invalid value
  * is refused with its reason and never applied. Each applied change is one ordinary edit, so earlier simulations and Reviews are retired.
  */
-function SlippageField({ value, current, error, onChange, onCommit, auto }: { value: string; current: number | null; error: string;
-  onChange(value: string): void; onCommit(value: string): void; auto?: ReturnType<typeof useJupiterSlippageChoices> }) {
+type SlippageFieldProps = { value: string; current: number | null; error: string;
+  onChange(value: string): void; onCommit(value: string): void; auto?: ReturnType<typeof useJupiterSlippageChoices> };
+function SlippageField(props: SlippageFieldProps) {
+  const { t: tr } = useLocale();
+  // APPV2: in V2's compact settings the same commit drives one "Automatic | %" control (Automatic only where Jupiter recommends a value); the
+  // applied limit is the field's value, so the "Applied limit" note is not repeated. Without V2, exactly as before.
+  if (!useContext(CompactOptionsContext)) return <ExistingSlippageField {...props}/>;
+  const { current, error, onChange, onCommit, auto } = props;
+  const applied = current === null ? '' : String(current);
+  return <form className="inspector-form" aria-label={tr('Max price difference')} onSubmit={event => event.preventDefault()}>
+    <CompactSlippage applied={current === null ? null : applied} maximumBps={SWAP_SLIPPAGE_RANGE.maximum} maxLength={6} error={error || null} notice={auto?.autoError ?? null}
+      autoBps={auto?.autoBps ?? null} onRequestAuto={auto?.onRequestAuto} autoPending={auto?.autoPending ?? false} onDraft={onChange}
+      commit={text => { if (priceDifferenceBps(text) !== applied) onCommit(text); return null; }}/>
+  </form>;
+}
+function ExistingSlippageField({ value, current, error, onChange, onCommit, auto }: SlippageFieldProps) {
   const { t: tr } = useLocale();
   const id = useId();
   // The latest draft (a blur can follow a keystroke before the next render). Escape in the field discards it: the settings popover closes on
@@ -287,6 +302,8 @@ function CanonicalArtifactInspector({ selectedId, select }: InspectorProps) {
   const lendingDraft = node && !lending && ['supply', 'borrow', 'repay', 'withdraw'].includes(node.actionType) ? cryptoSelections[node.nodeId] : undefined;
   const solana = node ? solanaSwapDetails(node) : null;
   const jupiterSlippage = useJupiterSlippageChoices(solana, `${node?.nodeId ?? ''}:${state.workflow.revision}`);
+  // APPV2: V2's compact settings (`compact-options.tsx`); false on every existing page.
+  const compactSettings = useContext(CompactOptionsContext);
   const orcaPosition = node ? solanaLiquidityDetails(node) : null;
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: a node that manages an existing position is never edited as a deposit here.
   const managed = node ? workflowPositionManagement({ nodes: [node] }) : null;
@@ -299,12 +316,15 @@ function CanonicalArtifactInspector({ selectedId, select }: InspectorProps) {
   const summary = selectedSummary && networks ? { ...selectedSummary, chain: `${networks.source} → ${networks.destination}` } : selectedSummary;
   const displayAmount = node && amountInputs[node.nodeId] !== undefined ? `${amountInputs[node.nodeId] || '0'} ${selection?.from ?? swap?.from ?? 'USDC'}` : summary?.amount;
   const validation = node ? composerNodeState(review, node.nodeId) : null;
+  // APPV2: a card's settings list the step's own checks only; the reminders that a simulation and Review come before execution (findings on its
+  // quoted outputs, a required simulation — `composerNodeState`'s own split) are the stages' to state. Without V2, every finding as before.
+  const findings = !validation ? [] : compactSettings ? validation.findings.filter(finding => finding.field !== 'expectedOutputs' && !/SIMULATION_REQUIRED$/.test(finding.code)) : validation.findings;
   if (!node && !setup) return null;
   return <section className="inspector-body" aria-label={tr(setup ? `${setupSummary(setup, context).action} settings` : `${label} settings`)}>
     <h2>{tr(setup ? `${setupSummary(setup, context).action} settings` : node ? `${label} settings` : 'Settings')}</h2>
     {summary && !routed && !universalBridge && <p className="composer-editor-context">{tr(summary.action)} · {tr(summary.provider)} · {tr(withoutChainId(summary.chain))} · {tr(displayAmount)}</p>}
-    {validation && validation.findings.length > 0 && <div className="composer-findings" aria-label={tr("Selected action checks")}>
-      {validation.findings.map(finding => <p key={`${finding.code}:${finding.field}`}><span aria-hidden="true">⚠ </span>{tr(plainFinding(finding.message))}</p>)}
+    {findings.length > 0 && <div className="composer-findings" aria-label={tr("Selected action checks")}>
+      {findings.map(finding => <p key={`${finding.code}:${finding.field}`}><span aria-hidden="true">⚠ </span>{tr(plainFinding(finding.message))}</p>)}
     </div>}
     {setup?.action === 'pool' && !setup.cryptoSelection && <UniswapLiquidityForm key={setup.id} nodeId={setup.id} reviewFormId={poolReviewFormId(setup.id)}/>}
     {(setup?.action === 'pool' && setup.cryptoSelection || node && cryptoSelections[node.nodeId]?.action === 'pool') && <CryptoPoolForm key={`${setup?.id ?? node!.nodeId}:${setup?.cryptoSelection?.network ?? cryptoSelections[node!.nodeId]?.network}`} nodeId={setup?.id ?? node!.nodeId}/>}
@@ -344,8 +364,9 @@ function CanonicalArtifactInspector({ selectedId, select }: InspectorProps) {
         onCommit={value => applySlippage(value, bps => ({ type: 'SET_CRYPTO_ACTION', nodeId: node.nodeId, input: { ...cryptoSwap, slippage: bps }, source: 'CANVAS', baseRevision: state.workflow.revision }))}/>}
       {/* BUILD-FLOFI-UX-FIX-003: a bridge's settings are only what its card does not edit (recipient, routing, slippage), without protocol text. */}
       {/* PR #254 follow-up: keyed by the step apart from its slippage, which these settings apply at once (`settingsKeyOf`). */}
-      {universalBridge && <UniversalBridgeForm options key={settingsKeyOf(node!)} nodeId={node!.nodeId}/>}
-      {routed && <RouterForm options key={settingsKeyOf(node)} nodeId={node.nodeId}/>}
+      {/* APPV2: in V2 these settings apply as they change (no "Review bridge change"); `compactSettings` is V2's own context. */}
+      {universalBridge && <UniversalBridgeForm options direct={compactSettings} key={settingsKeyOf(node!)} nodeId={node!.nodeId}/>}
+      {routed && <RouterForm options direct={compactSettings} key={settingsKeyOf(node)} nodeId={node.nodeId}/>}
       {uniPosition && !cryptoSelections[node.nodeId] && <><p className="muted">{tr(uniPosition.network)}{tr(" USDC / WETH via ")}{tr(uniPosition.provider)}{tr(" · fee 0.05% · test tokens · simulate against the live pool. Changes require review.")}</p><UniswapLiquidityForm key={node.nodeId + ':' + state.workflow.revision} nodeId={node.nodeId} reviewFormId={poolReviewFormId(node.nodeId)}/></>}
       {managed && <p className="muted">{tr(liquidityPositionOperationPhrase(managed.protocol, managed.management.operation, managed.management.close))}{managed.management.partBps !== null ? ` · ${managed.management.partBps / 100}%` : ''}{' · '}{tr("Prepared from your position. Change it from the Dashboard or in chat; Simulate shows the exact Review.")}</p>}
       {orcaPosition && !managed && !cryptoSelections[node.nodeId] && <><p className="muted">{tr(orcaPosition.network)}{tr(orcaPosition.network === 'Solana Devnet' ? " SOL / devUSDC via " : " SOL / USDC via ")}{tr(orcaPosition.provider)}{tr(orcaPosition.network === 'Solana Devnet' ? " · valueless test tokens · simulate against the live pool. Changes require review." : " · real funds · simulate against the live pool. Changes require review.")}</p><SolanaLiquidityForm key={node.nodeId + ':' + state.workflow.revision} nodeId={node.nodeId} reviewFormId={poolReviewFormId(node.nodeId)}/></>}
@@ -368,7 +389,7 @@ function CanonicalArtifactInspector({ selectedId, select }: InspectorProps) {
         if (key === 'weth' || key === 'usdc') contributions.edit(key === 'weth' ? 0 : 1, event.target.value);
         setLiquidityInput(current => ({ ...current, [key]: event.target.value }));
       }}/></label>)}</form>}
-      {!lending && !cross && !swap && !bridge && !liquidity && !template && !supply && !solana && !uniPosition && !routed && !universalBridge && !solanaLending && <p className="muted">{tr("This step is configured through its workflow review.")}</p>}
+      {!lending && !cross && !swap && !bridge && !liquidity && !template && !supply && !solana && !uniPosition && !routed && !universalBridge && !solanaLending && !compactSettings && <p className="muted">{tr("This step is configured through its workflow review.")}</p>}
       {error && <p role="alert" className="form-error">{tr(error)}{tr(". Check the parameters and try again.")}</p>}
       <div className="inspector-actions">{(swap || template) && <button type="button" onClick={() => dispatch({ type: 'LOCK', nodeId: node.nodeId, locked: !locked, source: 'CANVAS', baseRevision: state.workflow.revision })}>{tr(locked ? 'Unlock amount' : 'Lock amount')}</button>}
         <button type="button" className="quiet" disabled={!deletable} onClick={() => { dispatch({ type: 'REMOVE', nodeId: node.nodeId, source: 'CANVAS', baseRevision: state.workflow.revision }); select(null); }}>{tr("Remove step")}</button></div>

@@ -13,7 +13,7 @@ import { injected, useBuild009Wallet } from '../../state/build009-wallet-store';
 import { currentDashboardRun, dashboardRunIndex, projectDashboardRun, sameOwner } from '../../lib/dashboard/run-mapping';
 import { projectDashboardRecord } from '../../lib/dashboard/record-projection';
 import type { DashboardDetailResponse, DashboardRun, DashboardSnapshot } from '../../lib/dashboard/types';
-import { DashboardView, type OpenWorkflow } from './dashboard-view';
+import { DashboardView, type DashboardPresentation, type OpenWorkflow } from './dashboard-view';
 import { WALLET_PROOF_CHANGED } from '../../domain/wallet-proof-events';
 import { RunDetailView } from './run-detail-view';
 
@@ -39,7 +39,9 @@ function forgetListed(runId?: string) {
  * that need attention, in its one list); the Dashboard (`dashboard`) keeps the overview: what needs the owner, the current execution, the
  * wallet portfolio and one line of history.
  */
-export function DashboardWorkspace({ workflowName, progress, recovery, wallet, historyOwner, context, runId, build, create, execute, navigate, mode = 'dashboard', portfolio, positions, openWorkflow, signInPrompt, workflowProgress, restoring = false }: {
+export function DashboardWorkspace({ workflowName, progress, recovery, wallet, historyOwner, context, runId, build, create, execute, navigate, mode = 'dashboard', portfolio, positions, openWorkflow, signInPrompt, workflowProgress, restoring = false, present }: {
+  /** APPV2: an optional presentation of the overview (see DashboardView); never of a run's detail or of the records list. */
+  present?: DashboardPresentation | undefined;
   workflowName: string; progress: ExecutionLifecycle; recovery: ExecutionRecovery; wallet: ReviewWallet; context: ReviewContext;
   runId: string | null; build(): void; execute(): void; navigate(path: string): void;
   /** P0 approved UX (board 10): the Dashboard's "Create workflow" opens the Chat entry when the shell passes it (otherwise `build`). */
@@ -234,5 +236,5 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, h
     loadMore={loadMore} loadingMore={loadingMore} pageIssue={pageIssue}
     loading={loading} restoring={restoring} build={build} create={create} openRun={id => navigate(`/app/dashboard/runs/${encodeURIComponent(id)}${mode === 'records' && id !== currentForList?.run.runId ? '#from-workflows' : ''}`)} verify={() => void verify()} verifying={verifying}
     verificationIssue={verificationIssue?.account === account ? verificationIssue.message : null} refresh={() => refresh(value => value + 1)} {...history ? { history } : {}}
-    mode={mode} portfolio={portfolio} positions={positions} openRecords={() => navigate('/app/workflows')} openWorkflow={openWorkflow} signInPrompt={Boolean(signInPrompt)}/>;
+    mode={mode} portfolio={portfolio} positions={positions} openRecords={() => navigate('/app/workflows')} openWorkflow={openWorkflow} signInPrompt={Boolean(signInPrompt)} present={present}/>;
 }
