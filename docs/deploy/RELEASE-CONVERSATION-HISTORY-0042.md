@@ -53,8 +53,9 @@ Three empty tables, each keyed by `(tenant_id, account_id, …)` with foreign ke
 **Encryption.** Titles, states and messages are sealed by the application with the channel seal (`src/channels/core/crypto.ts`: AES-256-GCM,
 random IV, authenticated data = tenant | table | row identity | column; for a message the row identity includes its `seq`) under a key derived
 with HKDF (`flofi/conversations/seal/v1`) from the dedicated `FLOFI_CONVERSATION_SECRET`. That secret must be 32–512 characters with no
-surrounding spaces and differ from every other secret FloFi reads (the Admin console's list plus `FLOFI_ADMIN_SESSION_SECRET`), otherwise the
-feature stays unavailable. This is application-level encryption with a server-held key, not end-to-end: FloFi's servers open content to show it
+surrounding spaces and differ from every other server secret FloFi reads (the Admin console's list, `FLOFI_ADMIN_SESSION_SECRET` and the other
+service keys; the Privy app secret, the Mercado Pago token and the 0x key are read only by their own modules and are not compared, so the key is
+always generated fresh), otherwise the feature stays unavailable. This is application-level encryption with a server-held key, not end-to-end: FloFi's servers open content to show it
 to the signed-in account. A sealed value moved to another row, account or tenant does not open. In clear: identifiers, creation/activity/update
 times, message counts, the pin time, whether a title was renamed, each message's time and writer reference (`<page nonce>:<number>`, which shows
 how many page loads wrote), and the choice record (on/off, notice version, time). There is **no plaintext index of any content**: title search
