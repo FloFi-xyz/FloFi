@@ -22,6 +22,13 @@ const cards = (html: string) => [...html.matchAll(/<h2 class="[^"]*" title="([^"
 const shaped = (html: string) => { expect(html).toContain('<h1'); expect(html).toContain('type="search"'); expect(html).toContain('New plan'); expect(html).toContain('Save an operation you repeat'); };
 
 describe('APPV2 saved plans', () => {
+  it('final review (AUT-2): a rule\'s time zone this browser does not know shows the ISO time instead of failing the page', async () => {
+    const { ruleMoment } = await import('./plans');
+    expect(ruleMoment('2026-12-07T09:00:00.000Z', 'en-GB', 'Not/A_Zone')).toBe('2026-12-07T09:00:00.000Z');
+    expect(ruleMoment('not a time', 'en-GB', 'UTC')).toBe('not a time');
+    expect(ruleMoment('2026-12-07T09:00:00.000Z', 'en-GB', 'UTC')).toMatch(/^Monday,? 09:00$/);
+  });
+
   const list = { items: [item('a', 'Weekly ETH'), item('b', 'Team payment', { runCount: 3, lastRunId: 'r1', lastStatus: 'RECONCILED', hasEvidence: true }),
     item('c', 'Bridge', { runCount: 1, lastRunId: 'r2', lastStatus: 'SUBMITTED' }), item('d', null, { saved: false, runCount: 2 })], hasMore: false };
   it('draws one card per saved plan, with Edit and Repeat, and never a workflow that was only executed', () => {

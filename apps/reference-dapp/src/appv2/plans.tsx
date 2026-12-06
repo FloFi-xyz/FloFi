@@ -112,6 +112,14 @@ function usePlanFacts(owner: WorkflowOwner | null, plans: readonly OwnerWorkflow
   return { details: details?.owner === key ? details.byId : {}, rules: rules?.owner === key ? rules.byPlan : null, runs: runs?.owner === key ? runs.at : null };
 }
 
+/**
+ * Final review (AUT-2): a rule's next time as a weekday and time in the rule's own time zone; the ISO time itself when this browser does not know
+ * that zone (as the existing Automations page writes it), never an error that would take the whole page down.
+ */
+export function ruleMoment(iso: string, locale: string, zone?: string): string {
+  try { return new Intl.DateTimeFormat(locale, { weekday: 'long', hour: '2-digit', minute: '2-digit', ...zone ? { timeZone: zone } : {} }).format(new Date(iso)); }
+  catch { return iso; }
+}
 export function SavedPlans({ nav, plans: source, label }: { nav: Navigation; plans: Plans; label: string }) {
   const { t: tr, language } = useLocale();
   const { list = null, busy = false, loading = false, error = null, connected = true, restoring = false, verification, create, refresh, changeHistory } = nav;
@@ -124,7 +132,7 @@ export function SavedPlans({ nav, plans: source, label }: { nav: Navigation; pla
   const shown = needle ? plans.filter(item => fold(item.name ?? '').includes(needle)) : plans;
   const locale = language === 'PT' ? 'pt-BR' : 'en';
   const date = (iso: string) => new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(iso));
-  const moment = (iso: string, zone?: string) => new Intl.DateTimeFormat(locale, { weekday: 'long', hour: '2-digit', minute: '2-digit', ...zone ? { timeZone: zone } : {} }).format(new Date(iso));
+  const moment = (iso: string, zone?: string) => ruleMoment(iso, locale, zone);
   const outcome = (item: OwnerWorkflow) => settledWithEvidence({ status: item.lastStatus ?? '', hasEvidence: item.hasEvidence }) ? 'Completed' : 'Execution recorded';
 
   return <main id="workspace" className={styles.main} tabIndex={-1} aria-label={label}>
