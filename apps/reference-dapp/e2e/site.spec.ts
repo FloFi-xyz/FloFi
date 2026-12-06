@@ -195,7 +195,7 @@ test('the language preference is the product’s own: Portuguese everywhere, the
   await expect(page.getByRole('navigation', { name: 'Navegação do rodapé' }).getByRole('link')).toHaveText(['Como funciona', 'Docs', 'Para desenvolvedores', 'Perguntas frequentes', 'Termos', 'Privacidade']);
   await page.getByRole('navigation', { name: 'Navegação principal' }).getByRole('link', { name: 'Entrar' }).click();
   await expect(page).toHaveURL('/login');
-  await expect(page.getByRole('link', { name: 'Explorar o construtor sem conta', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Conectar', exact: true })).toBeVisible();
   await page.goto('/how-it-works');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Como o FloFi funciona.');
   // Portuguese presents bridging as "Levar para outra rede".
@@ -256,7 +256,7 @@ test('a new visitor gets English on the site, sign-in and /app; saved Portuguese
   await page.goto('/');
   await expect(h1(HERO_EN)).toBeVisible();
   await page.goto('/login');
-  await expect(page.getByRole('link', { name: 'Explore the builder without an account', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Connect', exact: true })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await page.goto('/app');
   // P0 approved UX (board 03): the Chat entry's one action names the language (the former "Build manually" link is gone).
@@ -267,7 +267,7 @@ test('a new visitor gets English on the site, sign-in and /app; saved Portuguese
   expect(await page.evaluate(() => localStorage.getItem('flofi.language'))).toBeNull();
   // An existing visitor's saved Portuguese is kept everywhere, from the first paint.
   await context.addCookies([{ name: 'flofi_language', value: 'PT', url: new URL('/', baseURL).href }]);
-  for (const [path, locator] of [['/', h1(HERO_PT)], ['/login', page.getByRole('link', { name: 'Explorar o construtor sem conta', exact: true })],
+  for (const [path, locator] of [['/', h1(HERO_PT)], ['/login', page.getByRole('heading', { level: 1, name: 'Conectar', exact: true })],
     ['/app', page.getByRole('button', { name: 'Criar fluxo', exact: true })]] as const) {
     const response = await page.goto(path);
     expect(await response!.text(), path).toMatch(/<html lang="pt-BR"/);
@@ -284,7 +284,7 @@ test('a new visitor gets English on the site, sign-in and /app; saved Portuguese
   await context.addCookies([{ name: 'flofi_language', value: 'EN', url: new URL('/', baseURL).href }]);
   await page.evaluate(() => localStorage.setItem('flofi.language', 'EN'));
   await page.goto('/login');
-  await expect(page.getByRole('link', { name: 'Explore the builder without an account', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Connect', exact: true })).toBeVisible();
 });
 
 test('the document language is right from the first byte; the embedded MCP surface keeps English', async ({ page }) => {
@@ -305,7 +305,7 @@ test('confirming the English shown by default saves it, so sign-in follows', asy
   await expect.poll(async () => (await page.context().cookies()).find(cookie => cookie.name === 'flofi_language')?.value).toBe('EN');
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Open' }).click();
   await expect(page).toHaveURL('/login');
-  await expect(page.getByRole('link', { name: 'Explore the builder without an account', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Connect', exact: true })).toBeVisible();
 });
 
 for (const width of [320, 390, 1440]) test(`How it works and For developers at ${width}px: real routes and real API paths`, async ({ page, baseURL }) => {
