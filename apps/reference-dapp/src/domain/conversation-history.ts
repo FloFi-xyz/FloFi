@@ -118,6 +118,12 @@ export type ConversationHeader = { readonly id: string; readonly title: string; 
  */
 export type SavedClarification = {
   readonly message: ChatMessage;
+  /**
+   * Review CHAT-3: the person's own message the question answers (their last one before it). It is re-attached only when the restored
+   * conversation's last message from the person is that same one, so a newer identical question (its messages kept, its state write failed or
+   * held) never brings back an older request.
+   */
+  readonly after: string;
   /** What the destination and Buy Bitcoin slots were asked against (the plan and the wallet): answered only in that same context. */
   readonly bound?: PlanBinding | null;
   /** The Copilot's open request (`RestorableCopilot`), bound to the plan, wallet and network it was asked against; opaque here. */
@@ -190,14 +196,17 @@ function bindingOf(value: unknown): PlanBinding | null {
     && (value.wallet === null || short(value.wallet, 128)) ? { workflowId: value.workflowId, revision: value.revision, digest: value.digest, wallet: value.wallet as string | null } : null;
 }
 /**
- * The one open authoring question as it may be kept: FloFi's question (`questionMessage`), the Copilot's request allow-listed exactly as a
- * restore reads it (`restoredCopilot`), and the two other authoring slots (an exact Send's destination, the Buy Bitcoin question) only with the
- * plan binding they were asked against. Anything else is dropped; null when no answerable part remains or anything of it may hold a secret.
+ * The one open authoring question as it may be kept: FloFi's question (`questionMessage`) with the person's message it answers (`after`), the
+ * Copilot's request allow-listed exactly as a restore reads it (`restoredCopilot`), and the two other authoring slots (an exact Send's
+ * destination, the Buy Bitcoin question) only with the plan binding they were asked against. Anything else is dropped; null when no answerable
+ * part remains or anything of it may hold a secret.
  */
 export function clarificationShape(value: unknown): SavedClarification | null {
   if (!record(value)) return null;
   const message = questionMessage(value.message);
-  if (!message) return null;
+  // Review CHAT-3: never without the person's message it answers (at most the chat's own input bound, 1,024 characters).
+  if (!message || !short(value.after, 1024)) return null;
+  const after = value.after;
   const copilot = value.copilot === undefined || value.copilot === null ? null : restoredCopilot(value.copilot)?.saved ?? null;
   const bound = bindingOf(value.bound);
   const destination = bound && record(value.destination) && short(value.destination.request, 500) && short(value.destination.network, 40)
@@ -206,7 +215,7 @@ export function clarificationShape(value: unknown): SavedClarification | null {
   const buyBitcoin = buy && open && record(open.draft) && BUY_FIELDS.has(open.field) && typeof open.openedAt === 'number' && Number.isFinite(open.openedAt)
     && (buy.awaiting === null || buy.awaiting === undefined || record(buy.awaiting)) ? { open: { draft: open.draft, field: open.field as string, openedAt: open.openedAt }, awaiting: (buy.awaiting ?? null) as AwaitingAmount | null } : null;
   if (!copilot && !destination && !buyBitcoin) return null;
-  const kept: SavedClarification = { message, ...copilot ? { copilot } : {}, ...destination || buyBitcoin ? { bound } : {}, buyBitcoin, destination };
+  const kept: SavedClarification = { message, after, ...copilot ? { copilot } : {}, ...destination || buyBitcoin ? { bound } : {}, buyBitcoin, destination };
   return clarificationHoldsSecret(kept) ? null : kept;
 }
 

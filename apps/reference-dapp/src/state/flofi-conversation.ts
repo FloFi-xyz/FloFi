@@ -342,8 +342,11 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     // buttons back), and only when the engine's own state for it could be reopened below.
     restoredSlots.current = null; slotQuestion.current = null;
     const saved = clarification ? clarificationShape(clarification) : null;
+    // Review CHAT-3: and only after the same message of the person (the one it answers): a newer identical question, kept while its state was
+    // not, never brings back an older request.
+    const answered = history?.filter(message => message.role === 'you').at(-1)?.text;
     const last = next.at(-1), reopens = Boolean(saved && history?.length && last && last.role !== 'you'
-      && last.role === saved.message.role && last.text === saved.message.text);
+      && last.role === saved.message.role && last.text === saved.message.text && answered === saved.after);
     ids.current = Math.max(0, ...next.map(message => message.id)) + 1;
     threadKey.current = key;
     setThread({ key, messages: next });
@@ -382,9 +385,12 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (now.workflow.pending) return null;
     const copilotQuestion = copilot.restorable(), buy = buyBitcoin.current;
     if (!copilotQuestion && !buy && !destination) return null;
+    // Review CHAT-3: kept with the person's message it answers (their last one before it). Review CHAT-2: a restored destination or Buy Bitcoin
+    // question not answered yet keeps the plan and wallet it was asked against (never the context of the page that reopened it).
+    const answered = messages.filter(message => message.role === 'you').at(-1)?.text;
     try {
-      return clarificationShape(JSON.parse(JSON.stringify({ message: last, ...copilotQuestion ? { copilot: copilotQuestion } : {},
-        bound: planBinding(now.state.workflow, wallet.account ?? null), buyBitcoin: buy ?? null, destination: destination ?? null })));
+      return clarificationShape(JSON.parse(JSON.stringify({ message: last, after: answered, ...copilotQuestion ? { copilot: copilotQuestion } : {},
+        bound: restoredSlots.current ?? planBinding(now.state.workflow, wallet.account ?? null), buyBitcoin: buy ?? null, destination: destination ?? null })));
     } catch { return null; }
   };
   /**

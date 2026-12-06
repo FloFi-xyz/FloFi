@@ -171,25 +171,25 @@ describe('BUILD-FLOFI-CONVERSATION-HISTORY-001 chat threads keyed by conversatio
   it('re-attaches a question\'s answer buttons only when its engine state comes back with it, and only to the same last message', async () => {
     const message = { id: 2, role: 'flofi' as const, text: 'Which network?', options: ['Base', 'Arbitrum One'], question: 'Which network?' };
     const history = [{ id: 0, role: 'system' as const, text: 'Welcome' }, { id: 1, role: 'you' as const, text: 'swap 1 USDC' }, { id: 2, role: 'flofi' as const, text: 'Which network?' }];
-    handed[A] = { messages: history, clarification: { message, copilot: COPILOT_QUESTION } };
+    handed[A] = { messages: history, clarification: { message, after: 'swap 1 USDC', copilot: COPILOT_QUESTION } };
     let chat = await show(A);
     expect(f.restored).toHaveLength(1);
     expect(chat.messages.at(-1)).toMatchObject({ options: ['Base', 'Arbitrum One'], question: 'Which network?' });
     // A record not of the kept shape is never handed to the Copilot; one the Copilot refuses brings no buttons back either.
     f.restored = [];
-    handed[B] = { messages: history, clarification: { message, copilot: { format: 'other' } } };
+    handed[B] = { messages: history, clarification: { message, after: 'swap 1 USDC', copilot: { format: 'other' } } };
     chat = await show(B);
     expect(f.restored).toHaveLength(0);
     expect(chat.messages.at(-1)).not.toHaveProperty('options');
     f.acceptRestore = false;
-    handed[C] = { messages: history, clarification: { message, copilot: COPILOT_QUESTION } };
+    handed[C] = { messages: history, clarification: { message, after: 'swap 1 USDC', copilot: COPILOT_QUESTION } };
     chat = await show(C);
     expect(f.restored).toHaveLength(1);
     expect(chat.messages.at(-1)).not.toHaveProperty('options');
     // Another last message: nothing is re-attached and no state is reopened.
     f.acceptRestore = true; f.restored = [];
     const D = 'cnv_' + 'd'.repeat(26);
-    handed[D] = { messages: [...history, { id: 3, role: 'you' as const, text: 'Base' }], clarification: { message, copilot: COPILOT_QUESTION } };
+    handed[D] = { messages: [...history, { id: 3, role: 'you' as const, text: 'Base' }], clarification: { message, after: 'swap 1 USDC', copilot: COPILOT_QUESTION } };
     chat = await show(D);
     expect(f.restored).toHaveLength(0);
     expect(chat.messages.at(-1)).toMatchObject({ role: 'you', text: 'Base' });
@@ -230,7 +230,7 @@ describe('BUILD-FLOFI-CONVERSATION-HISTORY-001 chat threads keyed by conversatio
     const question = { id: 2, role: 'system' as const, text: SEND_DESTINATION_QUESTION };
     const history = [{ id: 0, role: 'system' as const, text: 'Welcome' }, { id: 1, role: 'you' as const, text: 'send 5 USDC on Arbitrum' }, question];
     const elsewhere = planBinding(editor.workflow, '0x' + '9'.repeat(40));
-    handed[A] = { messages: history, clarification: { message: question, bound: elsewhere, destination: { request: 'send 5 USDC on Arbitrum', network: 'ARBITRUM' } } };
+    handed[A] = { messages: history, clarification: { message: question, after: 'send 5 USDC on Arbitrum', bound: elsewhere, destination: { request: 'send 5 USDC on Arbitrum', network: 'ARBITRUM' } } };
     let chat = await show(A);
     expect(chat.phase).toBe('AWAITING_MISSING_FIELDS');
     const before = JSON.stringify(editor.workflow);
@@ -239,8 +239,47 @@ describe('BUILD-FLOFI-CONVERSATION-HISTORY-001 chat threads keyed by conversatio
     // A Buy Bitcoin question older than its own validity does not come back, even in the same context.
     const here = planBinding(editor.workflow, '0x1111111111111111111111111111111111111111');
     const open = { draft: { source: null, asset: null, amount: null, recipient: null, language: 'EN' }, field: 'asset', openedAt: Date.now() - BUY_BITCOIN_QUESTION_TTL_MS - 1_000 };
-    handed[B] = { messages: history, clarification: { message: question, bound: here, buyBitcoin: { open, awaiting: null } } };
+    handed[B] = { messages: history, clarification: { message: question, after: 'send 5 USDC on Arbitrum', bound: here, buyBitcoin: { open, awaiting: null } } };
     chat = await show(B);
     expect(chat.phase).not.toBe('AWAITING_MISSING_FIELDS');
+  });
+
+  it('review CHAT-2: a restored destination question saved again before it is answered keeps the plan and wallet it was asked against', async () => {
+    const question = { id: 2, role: 'system' as const, text: SEND_DESTINATION_QUESTION };
+    const history = [{ id: 0, role: 'system' as const, text: 'Welcome' }, { id: 1, role: 'you' as const, text: 'send 5 USDC on Arbitrum' }, question];
+    const elsewhere = planBinding(editor.workflow, '0x' + '9'.repeat(40));
+    handed[A] = { messages: history, clarification: { message: question, after: 'send 5 USDC on Arbitrum', bound: elsewhere, destination: { request: 'send 5 USDC on Arbitrum', network: 'ARBITRUM' } } };
+    const chat = await show(A);
+    expect(chat.phase).toBe('AWAITING_MISSING_FIELDS');
+    // The next write of this conversation (on this page, another wallet): never re-bound to this page's wallet.
+    expect(chat.clarification()).toMatchObject({ after: 'send 5 USDC on Arbitrum', bound: elsewhere, destination: { request: 'send 5 USDC on Arbitrum' } });
+  });
+
+  it('review CHAT-3: a newer identical question whose state was not kept never brings back the older request kept with it', async () => {
+    const asked = (id: number) => ({ id, role: 'system' as const, text: SEND_DESTINATION_QUESTION });
+    const history = [{ id: 0, role: 'system' as const, text: 'Welcome' }, { id: 1, role: 'you' as const, text: 'send 5 USDC on Arbitrum' }, asked(2),
+      { id: 3, role: 'you' as const, text: 'send 50 USDC on Base' }, asked(4)];
+    const here = planBinding(editor.workflow, '0x1111111111111111111111111111111111111111');
+    // The state kept is the first question's (the second one's state write failed or was held while its messages were kept).
+    handed[A] = { messages: history, clarification: { message: asked(2), after: 'send 5 USDC on Arbitrum', bound: here,
+      destination: { request: 'send 5 USDC on Arbitrum', network: 'ARBITRUM' } } };
+    let chat = await show(A);
+    expect(chat.phase).not.toBe('AWAITING_MISSING_FIELDS');
+    const before = JSON.stringify(editor.workflow);
+    await say('0x3333333333333333333333333333333333333333');
+    expect(JSON.stringify(editor.workflow)).toBe(before);
+    // The question kept with the person's last request is reopened.
+    handed[B] = { messages: history, clarification: { message: asked(4), after: 'send 50 USDC on Base', bound: here, destination: { request: 'send 50 USDC on Base', network: 'BASE' } } };
+    chat = await show(B);
+    expect(chat.phase).toBe('AWAITING_MISSING_FIELDS');
+    // Never without the person's message it answers (a record of another version, or one whose message was not kept).
+    handed[C] = { messages: [history[0]!, asked(2)], clarification: { message: asked(2), bound: here, destination: { request: 'send 5 USDC on Arbitrum', network: 'ARBITRUM' } } as never };
+    chat = await show(C);
+    expect(chat.phase).not.toBe('AWAITING_MISSING_FIELDS');
+    // A question is kept with the person's last message before it: the one it answers.
+    await show('cnv_' + 'd'.repeat(26));
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
+    chat = await say('send 5 USDC on Arbitrum');
+    expect(chat.clarification()).toMatchObject({ after: 'send 5 USDC on Arbitrum', destination: { request: 'send 5 USDC on Arbitrum' } });
   });
 });

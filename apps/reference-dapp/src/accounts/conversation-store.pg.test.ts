@@ -173,7 +173,7 @@ describe('conversation history store (PostgreSQL, schema 42)', { timeout: 120_00
     expect(await store().saveState(ACCOUNT, id, state({ name: 'Monthly', canvas: { open: true } }), 1)).toEqual({ stateVersion: 2 });
     expect((await store().get(ACCOUNT, id)).state).toMatchObject({ name: 'Monthly', canvas: { open: true } });
     // A question that may hold a secret is dropped (never kept), and the plan is still kept.
-    expect(await store().saveState(ACCOUNT, id, state({ clarification: { message: { id: 1, role: 'flofi', text: 'To which wallet?' },
+    expect(await store().saveState(ACCOUNT, id, state({ clarification: { message: { id: 1, role: 'flofi', text: 'To which wallet?' }, after: 'send 5 USDC on Base',
       bound: { workflowId: state().workflowId!, revision: 1, digest: 'd', wallet: null }, destination: { request: `my recovery phrase is ${phrase}`, network: 'Base' } } }), 2))
       .toEqual({ stateVersion: 3 });
     expect((await store().get(ACCOUNT, id)).state).toMatchObject({ name: 'Weekly buy', clarification: null });
@@ -359,23 +359,26 @@ describe('conversation history store (PostgreSQL, schema 42)', { timeout: 120_00
     const question = { id: 4, role: 'system' as const, text: 'Which wallet should I send it to?', options: ['Cancel'], question: 'Which wallet?', review: { title: 'stale' },
       focus: 'node-1', link: { path: '/x', label: 'x' } };
     const bound = { workflowId: state().workflowId!, revision: 1, digest: 'd', wallet: null };
-    // A destination slot without its binding is not kept; with it, the question is kept cleaned.
-    await store().saveState(ACCOUNT, id, state({ clarification: { message: question as never, destination: { request: 'send 5 USDC on Arbitrum', network: 'ARBITRUM' } } }), 0);
+    // A destination slot without its binding is not kept; with it, the question is kept cleaned (with the person's message it answers, review CHAT-3).
+    await store().saveState(ACCOUNT, id, state({ clarification: { message: question as never, after: 'send 5 USDC on Arbitrum',
+      destination: { request: 'send 5 USDC on Arbitrum', network: 'ARBITRUM' } } }), 0);
     expect((await store().get(ACCOUNT, id)).state!.clarification).toBeNull();
-    await store().saveState(ACCOUNT, id, state({ clarification: { message: question as never, bound, destination: { request: 'send 5 USDC on Arbitrum', network: 'ARBITRUM' } } }), 1);
+    await store().saveState(ACCOUNT, id, state({ clarification: { message: question as never, after: 'send 5 USDC on Arbitrum', bound,
+      destination: { request: 'send 5 USDC on Arbitrum', network: 'ARBITRUM' } } }), 1);
     const kept = (await store().get(ACCOUNT, id)).state!.clarification!;
     expect(kept.message).toEqual({ id: 4, role: 'system', text: 'Which wallet should I send it to?', options: ['Cancel'], question: 'Which wallet?' });
-    expect(kept).toMatchObject({ bound, destination: { request: 'send 5 USDC on Arbitrum', network: 'ARBITRUM' } });
+    expect(kept).toMatchObject({ after: 'send 5 USDC on Arbitrum', bound, destination: { request: 'send 5 USDC on Arbitrum', network: 'ARBITRUM' } });
     // A Copilot record carrying an offer or a pending proposal's fill: the offer is never kept; a pending fill makes the question unkept. Its
     // intent reads under the model contract's parser (review CHAT-7).
     const copilot = (fill: unknown) => ({ format: 'flofi.copilot-question.v1', bound: { workflowId: 'w', revision: 1, digest: 'd', wallet: null, walletChainId: null, solanaOwner: null },
       state: { transcript: [{ role: 'user', text: 'swap 1 usdc' }], segment: ['swap 1 usdc'], clarifications: 1, language: 'EN', referents: [{ x: 1 }],
         offer: { kind: 'MEMORY' }, recipientOffer: { address: '0x1' }, draft: { intent: { version: '2', language: 'EN', kind: 'ACTION',
           action: { type: 'SWAP', network: null, inputAsset: 'USDC', outputAsset: 'WETH', amount: '1', slippageBps: null }, reuse: null }, amountFill: false, options: [{ label: 'Base', fill }] } } });
-    await store().saveState(ACCOUNT, id, state({ clarification: { message: question as never, copilot: copilot({ kind: 'ACTION', patch: { network: 'BASE' } }) } }), 2);
+    await store().saveState(ACCOUNT, id, state({ clarification: { message: question as never, after: 'swap 1 usdc', copilot: copilot({ kind: 'ACTION', patch: { network: 'BASE' } }) } }), 2);
     const saved = (await store().get(ACCOUNT, id)).state!.clarification!.copilot as { state: Record<string, unknown> };
     expect(saved.state).not.toHaveProperty('offer'); expect(saved.state).not.toHaveProperty('recipientOffer'); expect(saved.state.referents).toEqual([]);
-    await store().saveState(ACCOUNT, id, state({ clarification: { message: question as never, copilot: copilot({ kind: 'TARGET', target: { source: 'PENDING', command: {} } }) } }), 3);
+    await store().saveState(ACCOUNT, id, state({ clarification: { message: question as never, after: 'swap 1 usdc',
+      copilot: copilot({ kind: 'TARGET', target: { source: 'PENDING', command: {} } }) } }), 3);
     expect((await store().get(ACCOUNT, id)).state!.clarification).toBeNull();
   });
 });
