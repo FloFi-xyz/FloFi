@@ -10,7 +10,7 @@ import { EMPTY_EDITOR_OVERVIEW } from '../domain/editor-overview';
 import { SavedPlans } from './plans';
 
 vi.mock('../app/workflow-action', () => ({ openWorkflow: vi.fn(() => new Promise(() => undefined)) }));
-vi.mock('../app/automation-action', () => ({ automationOverview: vi.fn(() => new Promise(() => undefined)) }));
+vi.mock('../app/automation-reads', () => ({ automationSnapshot: vi.fn(() => new Promise(() => undefined)) }));
 vi.mock('../app/dashboard-reads', () => ({ dashboardSnapshot: vi.fn(() => new Promise(() => undefined)) }));
 
 const noop = () => undefined;

@@ -10,7 +10,7 @@ import type { WorkflowNavigation } from '../components/saved-workflows';
 import { HistoryActions } from '../components/history-actions';
 import { editPlan, repeatPlan } from './canvas-state';
 import { openWorkflow } from '../app/workflow-action';
-import { automationOverview } from '../app/automation-action';
+import { automationSnapshot } from '../app/automation-reads';
 import { dashboardSnapshot } from '../app/dashboard-reads';
 import type { RuleView } from '../automations/views';
 import { Droplet, Icon, paths } from './icons';
@@ -26,7 +26,7 @@ import styles from './page.module.css';
  * are, and is left out when a read does not return it:
  * - the steps and their one-line summary: the saved plan itself (`openWorkflow`, the read that reopens it), stated by the Editor's own
  *   overview of a workflow;
- * - the automation that uses the plan and when it runs next: the owner's automations (`automationOverview`), matched by the plan they name;
+ * - the automation that uses the plan and when it runs next: the owner's automations (`automationSnapshot`'s overview), matched by the plan they name;
  * - when it last ran: the wallet's listed execution records (`dashboardSnapshot`), matched by the plan's last run.
  *
  * Design gaps kept honest (owner decision 4):
@@ -86,8 +86,12 @@ function usePlanFacts(owner: WorkflowOwner | null, plans: readonly OwnerWorkflow
   useEffect(() => {
     if (!owner || !key || !plans.length) return;
     let active = true;
-    void automationOverview(owner).then(result => {
-      if (!active || !result.ok) return;
+    // Final review (AUT-3): read over the existing GET route, as the Automations page reads it: outside the page's Server Action queue (Next.js
+    // runs those one at a time), so Repeat and Edit never wait behind it; abandoned when the page or its owner changes.
+    const abort = new AbortController();
+    void automationSnapshot(owner, 'overview', abort.signal).then(snapshot => {
+      const result = snapshot.overview;
+      if (!active || !result?.ok) return;
       const byPlan = new Map<string, RuleView>();
       // The automation that runs the plan now; a paused one only when no active one names it.
       for (const rule of result.value.rules) {
@@ -96,7 +100,7 @@ function usePlanFacts(owner: WorkflowOwner | null, plans: readonly OwnerWorkflow
       }
       setRules({ owner: key, byPlan });
     }, () => undefined);
-    return () => { active = false; };
+    return () => { active = false; abort.abort(); };
   }, [key, signature]);
   const ran = plans.some(item => item.lastRunId);
   useEffect(() => {
