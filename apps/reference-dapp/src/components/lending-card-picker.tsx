@@ -69,6 +69,13 @@ function figures(entry: CardReserveEntry, kind: LendingKind, tr: (value: string,
  * The lending card's catalog picker: the Aave market's reserves, or (BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001) a Solana lending card's
  * protocol markets. A Solana card never reads the Aave market, and an Aave card never reads a Solana protocol.
  */
+/**
+ * Final review (LENDING-1): the search field "Try again" moves focus to, as the market is read again (the button leaves the page then): this
+ * picker's own, or, in V2's token selector, which draws the search field itself, that one. Never the page itself, where the Canvas's keys act.
+ */
+export function retrySearchField(own: HTMLInputElement | null, button: Pick<Element, 'closest'>): HTMLInputElement | null {
+  return own ?? button.closest('[data-asset-picker]')?.querySelector<HTMLInputElement>('input[type="search"]') ?? null;
+}
 export function LendingReservePicker({ selected, data, onSelect, onSelectMarket, query }: { readonly selected: string; readonly data: LendingPickerData; onSelect(symbol: string): void;
   /** Solana lending: one exact registry market id of the card's protocol. */ onSelectMarket?: ((market: string) => void) | undefined;
   /**
@@ -108,7 +115,9 @@ function AaveReservePicker({ selected, data, onSelect, query: shownQuery }: { re
       {catalog.state === 'LOADING' && <p>{tr('Reading the {0} Aave market…', network)}</p>}
       {catalog.state === 'UNAVAILABLE' && <p>{tr(REASON_CODES[live?.code ?? ''] ?? 'Live {0} market data is unavailable right now. You can still choose a reserve; Simulate checks it on chain.', network)}
         {/* Retrying cannot enable a market the deployment has switched off. Focus moves to the search field, which stays while the market is read. */}
-        {retryable && <>{' '}<button type="button" className="lending-card-picker-retry" onClick={() => { search.current?.focus(); live?.retry(); }}>{tr('Try again')}</button></>}</p>}
+        {retryable && <>{' '}<button type="button" className="lending-card-picker-retry" onClick={event => {
+          retrySearchField(search.current, event.currentTarget)?.focus(); live?.retry();
+        }}>{tr('Try again')}</button></>}</p>}
       {catalog.state === 'LIVE' && catalog.provenance === 'MOCKED' && <p>{tr('Test fixture data (MOCKED): not a live market read.')}</p>}
       {catalog.state === 'LIVE' && !data.account && data.kind !== 'borrow' && <p>{tr('Connect a wallet to see your balances and positions.')}</p>}
       {catalog.state === 'NONE' && <p>{tr('Test network: reserves are listed from the registry; Simulate reads their state.')}</p>}

@@ -143,3 +143,17 @@ describe('APPV2 token selector: helpers', () => {
     expect(shortcutAsset('Nowhere', 'USDC')).toBeNull();
   });
 });
+
+describe('APPV2 token selector: lending "Try again" (final review LENDING-1)', () => {
+  it('moves focus to the selector\'s own search field when the picker draws none, and to the picker\'s field when it does', async () => {
+    const { retrySearchField } = await import('../components/lending-card-picker');
+    const v2Field = { id: 'v2' } as unknown as HTMLInputElement, own = { id: 'own' } as unknown as HTMLInputElement;
+    const selector = { querySelector: (query: string) => (query === 'input[type="search"]' ? v2Field : null) };
+    const inV2 = { closest: (query: string) => (query === '[data-asset-picker]' ? selector : null) } as unknown as Pick<Element, 'closest'>;
+    const alone = { closest: () => null } as unknown as Pick<Element, 'closest'>;
+    expect(retrySearchField(null, inV2)).toBe(v2Field);
+    expect(retrySearchField(own, inV2)).toBe(own);
+    expect(retrySearchField(own, alone)).toBe(own);
+    expect(retrySearchField(null, alone)).toBeNull();
+  });
+});

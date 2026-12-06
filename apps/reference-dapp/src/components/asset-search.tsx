@@ -16,12 +16,12 @@ import { TokenBrandIcon } from './brand-icon';
 export const ASSET_SEARCH_RESULTS = 12;
 export type AssetSearchCopy = { readonly searchLabel: string; readonly placeholder: string; readonly loading: string; readonly unavailable: string;
   readonly retry: string; readonly empty: string; readonly results: string; readonly total: (count: number) => string; readonly heading: string; readonly excluded?: (count: number) => string };
+/** A result is the selection when it is the selected symbol or the selected exact reference (`address@decimals`). */
+export const assetSelected = (asset: CanonicalAsset, selected: string | undefined) => asset.symbol === selected || `${asset.address}@${asset.decimals}` === selected;
 /**
  * The search itself, for this component and for any other presentation of it (APPV2's token selector): the network's validated catalog, loaded
  * on demand, narrowed by `query`, `assetClass` and `accept`, at most `ASSET_SEARCH_RESULTS` results, and the total it narrows.
  */
-/** A result is the selection when it is the selected symbol or the selected exact reference (`address@decimals`). */
-export const assetSelected = (asset: CanonicalAsset, selected: string | undefined) => asset.symbol === selected || `${asset.address}@${asset.decimals}` === selected;
 export function useAssetSearch(chain: string, query: string, assetClass?: AssetClass | undefined, accept?: ((asset: CanonicalAsset) => boolean) | undefined) {
   const catalog = useNetworkCatalog(chain);
   useEffect(() => { void catalog.ensure(); }, [catalog]);
