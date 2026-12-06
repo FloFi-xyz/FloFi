@@ -56,6 +56,9 @@ describe('conversation history store (PostgreSQL, schema 42)', { timeout: 120_00
     expect(conversationSealKey({ FLOFI_CONVERSATION_SECRET: 'short' })).toBeNull();
     expect(conversationSealKey({ FLOFI_CONVERSATION_SECRET: SECRET, FLOFI_SESSION_SECRET: SECRET })).toBeNull();
     expect(conversationSealKey({ FLOFI_CONVERSATION_SECRET: SECRET, FLOFI_CHANNEL_SECRET: SECRET })).toBeNull();
+    // Final review: also every other secret FloFi reads, including Privy's app secret (held by a third party) and the Admin console's.
+    for (const name of ['FLOFI_ADMIN_SESSION_SECRET', 'PRIVY_APP_SECRET', 'FLOFI_LEARNING_SECRET', 'RESEND_API_KEY', 'FLOFI_TURNKEY_API_PRIVATE_KEY'])
+      expect(conversationSealKey({ FLOFI_CONVERSATION_SECRET: SECRET, [name]: SECRET }), name).toBeNull();
   });
 
   it('writes nothing until the person turns history on; turning it off stops writes and deletes nothing', async () => {

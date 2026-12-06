@@ -50,12 +50,19 @@ export const CONVERSATION_HISTORY_MIGRATION: MigrationIdentity | null = KNOWN_MI
 export const CONVERSATIONS_AVAILABILITY_TTL_MS = 30_000;
 const availability = new WeakMap<Database, { readonly at: number; readonly value: Promise<boolean> }>();
 
-/** Every other secret FloFi reads (the Admin console's list, `admin/config.ts`, plus its own key): the conversation key must equal none of them. */
+/**
+ * Every other secret FloFi reads (the Admin console's list, `admin/config.ts`, its own key, and the remaining provider, wallet and operator
+ * secrets found in the code, e.g. Privy's app secret, which a third party also holds): the conversation key must equal none of them, so no one who
+ * holds another secret can derive it.
+ */
 const SECRETS_THAT_MUST_DIFFER = ['FLOFI_SESSION_SECRET', 'API_AUTH_TOKEN', 'FLOFI_CHANNEL_SECRET', 'FLOFI_AUTOMATION_SECRET', 'FLOFI_DEVELOPER_SECRET',
   'FLOFI_MCP_OAUTH_SECRET', 'FLOFI_WEBHOOK_SECRET', 'FLOFI_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_WEBHOOK_SECRET',
   'WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_APP_SECRET', 'WHATSAPP_APP_SECRET_PREVIOUS', 'WHATSAPP_WEBHOOK_VERIFY_TOKEN', 'OBJECT_STORE_SECRET_ACCESS_KEY', 'LIFI_API_KEY',
   'ACROSS_API_KEY', 'JUPITER_API_KEY', 'GRYLOO_ALCHEMY_API_KEY', 'VERCEL_AUTOMATION_BYPASS_SECRET', 'CRON_SECRET', 'FLOFI_FINOPS_OPENAI_ADMIN_KEY',
-  'FLOFI_ADMIN_SESSION_SECRET'] as const;
+  'FLOFI_ADMIN_SESSION_SECRET', 'PRIVY_APP_SECRET', 'RESEND_API_KEY', 'FLOFI_LEARNING_SECRET', 'FLOFI_FLIGHT_ACCESS_SECRET', 'FLOFI_READINESS_TOKEN',
+  'FLOFI_GOOGLE_CLIENT_SECRET', 'FLOFI_WALLET_GOOGLE_CLIENT_SECRET', 'FLOFI_TURNKEY_API_PRIVATE_KEY', 'FLOFI_SOLANA_SPONSOR_SECRET_KEY', 'FLOFI_ZEROX_API_KEY',
+  'RELAY_API_KEY', 'MERCADO_PAGO_ACCESS_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'FLOFI_FINOPS_ANTHROPIC_ADMIN_KEY', 'FLOFI_FINOPS_CIRCLECI_BILLING_TOKEN',
+  'FLOFI_FINOPS_NEON_API_KEY', 'FLOFI_FINOPS_RAILWAY_API_TOKEN', 'FLOFI_FINOPS_VERCEL_BILLING_TOKEN'] as const;
 /**
  * The sealing key, derived from the dedicated `FLOFI_CONVERSATION_SECRET` (32–512 characters, no surrounding spaces, equal to no other FloFi
  * secret); null when it is absent or unusable, and the feature is then unavailable (fail closed: never another secret, never a default).
