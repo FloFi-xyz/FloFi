@@ -2677,6 +2677,18 @@
     "app.app.conversation-action": {
       "path": "apps/reference-dapp/src/app/conversation-action.test.ts",
       "stage": "unit"
+    },
+    "app.appv2.layout": {
+      "path": "apps/reference-dapp/src/app/(appv2)/app/v2/layout.test.tsx",
+      "stage": "unit"
+    },
+    "app.appv2.concise-text": {
+      "path": "apps/reference-dapp/src/appv2/concise-text.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.compact-slippage": {
+      "path": "apps/reference-dapp/src/components/compact-slippage.test.tsx",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -5156,7 +5168,8 @@
         "app.components.editor-workflow-run-solana-batch-panel",
         "app.components.editor-workflow-run-mixed-namespace",
         "app.components.solana-lending-card",
-        "app.components.product-shell"
+        "app.components.product-shell",
+        "app.components.compact-slippage"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps."
@@ -10623,7 +10636,9 @@
         "app.appv2.conversation-sync",
         "app.appv2.asset-picker",
         "app.components.compact-options",
-        "app.appv2.amount-assist"
+        "app.appv2.amount-assist",
+        "app.appv2.layout",
+        "app.appv2.concise-text"
       ],
       "gaps": [
         "FloFi V2 (/app/v2) is a parallel presentation over the existing engine and controls; no browser profile certifies it yet, and the legacy /app remains the certified product surface.",

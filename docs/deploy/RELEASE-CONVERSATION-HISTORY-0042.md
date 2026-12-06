@@ -134,7 +134,8 @@ is ~1.5 KB and a three-step plan's ~4 KB; a retried append adds nothing.
    node apps/reference-dapp/backend/admin-cli.ts conversation-history-migrate --tenant default
    ```
 
-   The result is `{"tenantId":"default","applied":[42]}`; a rerun answers `"applied":[]`. The command checks schema compatibility, refuses below
+   The result is `{"tenantId":"default","applied":[42]}`; a rerun answers `"applied":[]`. The restore point exists only to undo a failed
+   activation before anything is kept: delete it once activation is verified (it is a copy of production personal data). The command checks schema compatibility, refuses below
    schema 41, verifies the file's SHA-256 against the certificate (`CONVERSATION_HISTORY_MIGRATION_DIGEST_MISMATCH`,
    `CONVERSATION_HISTORY_MIGRATION_NOT_CERTIFIED`) and applies only 0042 in one transaction under the migration advisory lock. Its foreign keys
    take a SHARE ROW EXCLUSIVE lock on `flofi_accounts`; on its five-second lock timeout it rolls back completely and can be retried later.
@@ -189,7 +190,8 @@ is ~1.5 KB and a three-step plan's ~4 KB; a retried append adds nothing.
   schema 42 and must not be deployed. **Never revert the certificate after activation** (`main` auto-deploys the API, the worker and Vercel):
   a revert keeps the 0042 certificate entry, the frozen SQL and their pins, and the account deletion path, and reverts feature code only.
   Removing `FLOFI_CONVERSATION_SECRET` is the quick way to stop all reading and writing of content everywhere without deleting anything
-  (people can still turn history off and delete what is kept).
+  (people can still turn history off and delete what is kept); on Vercel an environment change reaches only new deployments, so it takes
+  effect after the Production deployment is redeployed or promoted.
 - **Emergency reversal (owner decision, last resort):** valid only while 0042 is the newest migration and no setting, conversation or message
   exists (`NOT_CERTIFIED_0042_HEAD`, `CONVERSATION_HISTORY_PRESENT`); it never deletes one. Run
   `psql "$DATABASE_MIGRATION_URL" -v ON_ERROR_STOP=1 -f docs/deploy/RELEASE-CONVERSATION-HISTORY-0042.reversal.sql`, then re-apply the
