@@ -16,6 +16,43 @@ type Host = { readonly select: HTMLSelectElement; readonly mount: HTMLElement; r
 const SCOPE = '.action-settings-popover select:not([multiple]):not([size])';
 let hostCount = 0;
 
+/** A settings control's name: a field's own (or its label's), a FloFi dropdown its select's (FRONTEND-UX-3). */
+function nameOf(element: Element): string | null {
+  return element.getAttribute('aria-label') ?? element.closest('label')?.firstChild?.textContent?.trim() ?? null;
+}
+function settingOf(element: Element): string | null {
+  const select = element.closest('[data-v2-select]')?.previousElementSibling;
+  const name = select instanceof HTMLSelectElement ? nameOf(select) : nameOf(element);
+  return name ? `${select instanceof HTMLSelectElement ? 'SELECT' : element.tagName}:${name}` : null;
+}
+type Held = { readonly element: Element; readonly panel: HTMLElement; readonly form: string | null; readonly setting: string | null };
+/** The control of that name in the panel's settings form of that name: a select by its FloFi dropdown, once that is drawn. */
+function sameSetting(held: Held): HTMLElement | null {
+  const forms = [...held.panel.querySelectorAll('form')].filter(form => held.form === null || form.getAttribute('aria-label') === held.form);
+  for (const scope of forms.length ? forms : [held.panel]) for (const control of scope.querySelectorAll<HTMLElement>('select, input, textarea, button')) {
+    if (control.closest('[data-v2-select]') || control.matches(':disabled')) continue;
+    const dropdown = control instanceof HTMLSelectElement ? control.nextElementSibling?.matches('[data-v2-select]') ? control.nextElementSibling.querySelector('button') : null : control;
+    if (dropdown && settingOf(dropdown) === held.setting && !dropdown.matches(':disabled')) return dropdown;
+  }
+  return null;
+}
+/**
+ * APPV2 (FRONTEND-UX-3): a setting applied as it changes (a bridge's Routing, its recipient) changes the step, and the step keys its settings
+ * form (`settingsKeyOf`): the form is drawn again, and the control focus was on (or moving to) goes with it. Focus then returns to the same
+ * control in the new form, or else to the settings panel — only while focus is nowhere (the page's body) and the panel is still shown: focus
+ * the person moved elsewhere is never pulled back.
+ */
+function restoreSetting(held: Held, frames = 8) {
+  const active = document.activeElement;
+  if (active && active !== document.body && active.isConnected) return;
+  if (!held.panel.isConnected || held.panel.hidden) return;
+  const same = held.setting ? sameSetting(held) : null;
+  if (same) same.focus({ preventScroll: true });
+  // A FloFi dropdown is drawn a moment after its select: it is waited for, a few frames at most.
+  else if (held.setting && frames > 0) requestAnimationFrame(() => restoreSetting(held, frames - 1));
+  else held.panel.focus({ preventScroll: true });
+}
+
 /** Enhances every native select of the settings panels inside `root` (and lets go of those that leave it). */
 export function SettingsSelects({ root }: { root: RefObject<HTMLElement | null> }) {
   const [hosts, setHosts] = useState<readonly Host[]>([]);
@@ -23,6 +60,14 @@ export function SettingsSelects({ root }: { root: RefObject<HTMLElement | null> 
     const container = root.current;
     if (!container) return;
     const known = new Map<HTMLSelectElement, Host>();
+    // The settings control focus is on, or moving to (FRONTEND-UX-3); none once focus leaves the settings panel.
+    let held: Held | null = null;
+    const hold = (target: EventTarget | null) => {
+      const element = target instanceof Element ? target : null, panel = element?.closest<HTMLElement>('.action-settings-popover') ?? null;
+      held = element && panel ? { element, panel, form: element.closest('form')?.getAttribute('aria-label') ?? null, setting: settingOf(element) } : null;
+    };
+    const focused = (event: FocusEvent) => hold(event.target);
+    const leaving = (event: FocusEvent) => { if (event.relatedTarget) hold(event.relatedTarget); };
     const scan = () => {
       let changed = false;
       for (const [select, host] of known) if (!select.isConnected) { host.mount.remove(); known.delete(select); changed = true; }
@@ -36,12 +81,15 @@ export function SettingsSelects({ root }: { root: RefObject<HTMLElement | null> 
         changed = true;
       }
       if (changed) setHosts([...known.values()]);
+      if (held && !held.element.isConnected) { const gone = held; held = null; requestAnimationFrame(() => restoreSetting(gone)); }
     };
     const observer = new MutationObserver(scan);
     observer.observe(container, { childList: true, subtree: true });
+    container.addEventListener('focusin', focused); container.addEventListener('focusout', leaving);
     scan();
     return () => {
       observer.disconnect();
+      container.removeEventListener('focusin', focused); container.removeEventListener('focusout', leaving);
       for (const host of known.values()) { host.mount.remove(); host.select.style.display = ''; }
     };
   }, [root]);

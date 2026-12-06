@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { TextReplacements, useLocale } from '../i18n/locale';
@@ -60,6 +60,16 @@ export function menuRows(offered: readonly CanvasHeadAction[], query: string, na
     .filter(item => !wanted || plain(name(item.action)).includes(wanted))).filter(row => row.length > 0) })).filter(group => group.rows.length > 0);
 }
 
+/** APPV2 (FRONTEND-UX-13): Tab out of a menu drawn beside its button closes it, once focus has gone on to wherever Tab took it. */
+function closeOnceTabbedOut(root: HTMLElement | null, close: () => void) {
+  requestAnimationFrame(() => { if (root && !root.contains(document.activeElement)) close(); });
+}
+/**
+ * APPV2 (FRONTEND-UX-6): a click made by a key (Enter or Space, or assistive technology: it counts no clicks, `detail` 0). Focus moves after such a
+ * click only; after a pointer click the Canvas keeps every key it gives a pointer (Space to pan, Escape to deselect), as before.
+ */
+const byKey = (event: { readonly detail: number }) => event.detail === 0;
+
 /** "Adicionar passo": the Canvas's own step actions in the board's menu. Choosing one calls the Canvas's existing add (`item.add`), nothing else. */
 function AddStep({ head }: { head: CanvasHeadView }) {
   const { t: tr } = useLocale();
@@ -80,6 +90,7 @@ function AddStep({ head }: { head: CanvasHeadView }) {
   useEffect(() => { if (head.runActive) setOpen(false); }, [head.runActive]);
   function onKey(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); return; }
+    if (event.key === 'Tab') { if (open) closeOnceTabbedOut(root.current, () => close(false)); return; }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return;
     const items = [...list.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []];
     if (!items.length) return;
@@ -91,8 +102,10 @@ function AddStep({ head }: { head: CanvasHeadView }) {
     items[next]?.focus();
   }
   const mark = (action: string) => <span className={styles.menuIcon} aria-hidden="true"><ActionIcon action={ICONS[action] ?? 'action'}/></span>;
+  // APPV2 (FRONTEND-UX-6e): the menu closes with its item; chosen from the keyboard, focus returns to "Adicionar passo" (the new card is selected,
+  // not focused).
   const item = (entry: CanvasHeadAction, marked = true) => <button key={entry.action} type="button" role="menuitem" className={styles.menuItem} disabled={entry.disabled}
-    onClick={() => { close(false); entry.add(); }}>{marked && mark(entry.action)}{name(entry.action)}</button>;
+    onClick={event => { close(byKey(event)); entry.add(); }}>{marked && mark(entry.action)}{name(entry.action)}</button>;
   return <div ref={root} className={styles.addStep} onKeyDown={onKey}>
     <button ref={button} type="button" className={styles.pill} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} disabled={head.runActive}
       onClick={() => (open ? close(false) : setOpen(true))}><Icon size={16} stroke={1.9}>{paths.plus}</Icon>{tr('Add step')}</button>
@@ -127,11 +140,16 @@ function CanvasTools({ head, save }: { head: CanvasHeadView; save(): void }) {
     return () => document.removeEventListener('pointerdown', outside);
   }, [more]);
   if (head.runActive) return <span className={styles.paused} role="status">{tr('Editing paused during execution')}</span>;
-  const choose = (run: () => void) => () => { setMore(false); run(); };
+  // APPV2 (FRONTEND-UX-6a): the menu closes with its item; chosen from the keyboard, focus returns to its button before the action runs (an
+  // action may move it on).
+  const choose = (run: () => void) => (event: { readonly detail: number }) => { setMore(false); if (byKey(event)) opener.current?.focus({ preventScroll: true }); run(); };
   return <>
     <button type="button" className={styles.iconButton} aria-label={tr('Undo')} title={tr('Undo (Ctrl+Z)')} disabled={head.undo.disabled} onClick={head.undo.run}><Icon>{paths.undo}</Icon></button>
     <button type="button" className={styles.iconButton} aria-label={tr('Redo')} title={tr('Redo (Ctrl+Shift+Z or Ctrl+Y)')} disabled={head.redo.disabled} onClick={head.redo.run}><Icon>{paths.redo}</Icon></button>
-    <div ref={root} className={styles.more} onKeyDown={event => { if (event.key === 'Escape' && more) { event.preventDefault(); event.stopPropagation(); setMore(false); opener.current?.focus(); } }}>
+    <div ref={root} className={styles.more} onKeyDown={event => {
+      if (event.key === 'Escape' && more) { event.preventDefault(); event.stopPropagation(); setMore(false); opener.current?.focus(); }
+      else if (event.key === 'Tab' && more) closeOnceTabbedOut(root.current, () => setMore(false));
+    }}>
       <button ref={opener} type="button" className={styles.iconButton} aria-label={tr('More plan actions')} title={tr('More plan actions')} aria-haspopup="menu" aria-expanded={more}
         aria-controls={more ? menuId : undefined} onClick={() => setMore(!more)}><Icon>{paths.more}</Icon></button>
       {more && <div id={menuId} role="menu" aria-label={tr('More plan actions')} className={`${styles.menu} ${styles.moreMenu}`}>
@@ -188,7 +206,7 @@ const PHASE_PILL: Readonly<Record<string, readonly [tone: string, label: string]
  * panels, whole: their results, warnings, evidence and their own actions), and the stage's existing footer — its status and its one action.
  * Nothing here simulates, reviews, signs or executes: every control is the existing one, where it already was.
  */
-function PlanCard({ view, staged }: { view: ShellView; staged: boolean }) {
+function PlanCard({ view, staged, closer }: { view: ShellView; staged: boolean; closer: RefObject<HTMLButtonElement | null> }) {
   const { t: tr } = useLocale();
   const chrome = useEditorChrome();
   const titleId = useId();
@@ -215,7 +233,10 @@ function PlanCard({ view, staged }: { view: ShellView; staged: boolean }) {
     {/* The stage that is not the Canvas: the existing panel, with the Canvas it frames left to "Abrir canvas". */}
     {staged && <EditorChromeProvider value={{ ...chrome, stepper: null }}><div className={`app-shell ${styles.planStage}`}>{view.body}</div></EditorChromeProvider>}
     <div className={styles.planFoot}>
-      <button type="button" className={styles.planLink} onClick={openCanvas}>{tr('Edit on the canvas')}</button>
+      {/* APPV2 (FRONTEND-UX-6g): the Canvas opens without this card; chosen from the keyboard, focus goes to "Close canvas", as "Open canvas" does. */}
+      <button type="button" className={styles.planLink} onClick={event => {
+        openCanvas(); if (byKey(event)) requestAnimationFrame(() => closer.current?.focus({ preventScroll: true }));
+      }}>{tr('Edit on the canvas')}</button>
       <div className={`app-shell ${styles.planActions}`} data-v2-foot="">{view.footer}</div>
     </div>
   </section>;
@@ -302,7 +323,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
    */
   const stagedInChat = !open && (view.tab !== 'Build' || view.area === 'incomplete');
   const planned = !open && (view.steps > 0 || stagedInChat);
-  const conversation = useMemo<CopilotPresentation>(() => ({ after: planned ? <PlanCard view={view} staged={stagedInChat}/> : undefined, reviews: !open }), [planned, stagedInChat, open, view]);
+  const conversation = useMemo<CopilotPresentation>(() => ({ after: planned ? <PlanCard view={view} staged={stagedInChat} closer={closer}/> : undefined, reviews: !open }), [planned, stagedInChat, open, view]);
   const canvasSection = useRef<HTMLElement>(null);
   // Simulate and Execute fit the workflow once on entry, animating from the view just left (`StageViewportContext`): another stage's last view,
   // kept here, or Create's own remembered view once Create has been shown (so it is forgotten there).
@@ -373,8 +394,9 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
     </section>
 
     {/* The edge between the two columns (beside the Canvas only). */}
+    {/* APPV2 (FRONTEND-UX-14): collapsed (0) is the edge's narrowest position, so its value stays within its range. */}
     {open && <div className={styles.resizer} role="separator" aria-orientation="vertical" aria-label={tr('Resize conversation')} tabIndex={0}
-      aria-valuemin={CHAT.min} aria-valuemax={CHAT.max} aria-valuenow={hidden ? 0 : chatWidth} aria-controls={chatId}
+      aria-valuemin={0} aria-valuemax={CHAT.max} aria-valuenow={hidden ? 0 : chatWidth} aria-controls={chatId}
       onPointerDown={onResizeStart} onDoubleClick={() => setChatCollapsed(!chatCollapsed)} onKeyDown={onResizeKey}/>}
 
     {/* Beside the Canvas, the stage's existing footer (its summary, status and one action) closes the Canvas column. */}

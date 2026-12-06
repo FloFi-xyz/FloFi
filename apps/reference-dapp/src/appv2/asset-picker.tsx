@@ -189,9 +189,21 @@ export function AssetPicker(view: AssetPickerView) {
     closeNetworks(true);
     view.chooseNetwork?.(option);
   }
+  /**
+   * APPV2 (FRONTEND-UX-6d): the token and bridge panels' own collapse returns focus to the card's control; the Stocks panel's does not. Closed
+   * from the keyboard (a key was the last thing pressed in it), the Stocks selector returns focus to the control that names it (the card's
+   * stock, `aria-controls`). After a pointer choice focus stays where it was: moved, it would reveal the card's own controls, shown on focus.
+   */
+  const keyed = useRef(true);
+  const collapse = () => {
+    const opener = view.kind === 'stocks' && keyed.current
+      ? [...panel.current?.ownerDocument.querySelectorAll<HTMLElement>('[aria-controls]') ?? []].find(element => element.getAttribute('aria-controls') === view.id) : undefined;
+    view.collapse();
+    opener?.focus({ preventScroll: true });
+  };
   // A token choice is the existing panel's own choice; the selector then closes and focus returns to the card's token control. A lending card's
   // picker stays open: it shows what the choice means there (funding by an earlier step, the selected market's facts).
-  const done = () => { if (!lending) view.collapse(); };
+  const done = () => { if (!lending) collapse(); };
   const chooseAsset = view.chooseAsset ? (asset: CanonicalAsset) => { view.chooseAsset!(asset); done(); } : undefined;
   const chooseReference = view.chooseReference ? (reference: string) => { view.chooseReference!(reference); done(); } : undefined;
   const chips = !lending && !query.trim() ? view.tokens : [];
@@ -247,14 +259,15 @@ export function AssetPicker(view: AssetPickerView) {
   const hide = view.kind === 'stocks' ? tr('Hide Stocks configuration') : view.kind === 'bridge' ? tr('Hide bridge picker') : tr('Hide token picker');
   return <section ref={panel} id={view.id} className={`${styles.picker} nodrag nopan nowheel`} data-asset-picker={view.kind} data-state={view.closing ? 'closing' : 'open'}
     role="dialog" aria-modal="false" aria-labelledby={titleId} inert={view.closing}
-    onClick={event => event.stopPropagation()} onKeyDown={onKey} onKeyDownCapture={event => {
+    onClick={event => event.stopPropagation()} onKeyDown={onKey} onPointerDownCapture={() => { keyed.current = false; }} onKeyDownCapture={event => {
+      keyed.current = true;
       if (event.key !== 'Escape') return;
       event.preventDefault(); event.stopPropagation();
-      if (networksOpen) closeNetworks(true); else view.collapse();
+      if (networksOpen) closeNetworks(true); else collapse();
     }}>
     <header className={styles.head}>
       <h2 id={titleId} className={styles.title}>{title}</h2>
-      <button type="button" className={styles.close} aria-label={hide} title={hide} onClick={view.collapse}><Icon size={18}>{paths.close}</Icon></button>
+      <button type="button" className={styles.close} aria-label={hide} title={hide} onClick={collapse}><Icon size={18}>{paths.close}</Icon></button>
     </header>
 
     <div className={styles.searchRow}>

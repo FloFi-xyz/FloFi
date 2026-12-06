@@ -10,7 +10,7 @@ import { Icon, paths } from './icons';
 import { routePath } from './paths';
 import { ecosystemValue, formatUsd, useSharedPortfolio } from './portfolio-store';
 import { SettingsDialog } from './settings';
-import { closeAccount, openAccount, useAccountSection } from './account-dialog';
+import { closeAccount, openAccount, returnFromAccount, useAccountSection } from './account-dialog';
 import type { ShellView } from '../components/app-shell';
 import { floFiWalletProviderKey } from '../wallet/flofi-wallet-sync';
 import styles from './wallet.module.css';
@@ -88,6 +88,13 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
   // Opened from the keyboard or the pointer alike: focus enters the menu, and the arrow keys move through its items.
   useEffect(() => { if (open && place) menu.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus({ preventScroll: true }); }, [open, place]);
   function onMenuKey(event: ReactKeyboardEvent<HTMLDivElement>) {
+    // APPV2 (FRONTEND-UX-13): the menu is drawn at the end of the V2 root, so Tab past its last item (or back past its first) would leave the
+    // page: the menu closes and Tab goes on from the button that opened it (the browser moves focus on from there; nothing is prevented).
+    if (event.key === 'Tab') {
+      const items = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), a[href]')], at = items.indexOf(document.activeElement as HTMLElement);
+      if (event.shiftKey ? at <= 0 : at === items.length - 1) { setOpen(false); trigger.current?.focus({ preventScroll: true }); }
+      return;
+    }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return;
     const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])')];
     if (!items.length) return;
@@ -96,7 +103,8 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
     items[next]?.focus();
   }
-  const choose = (run: () => void) => () => { setOpen(false); run(); };
+  // APPV2 (FRONTEND-UX-6f): an item after which the person stays here (Try again) returns focus to the menu's button as the menu closes.
+  const choose = (run: () => void, returnFocus = false) => () => { setOpen(false); if (returnFocus) trigger.current?.focus({ preventScroll: true }); run(); };
   const sessionLabel = settings.signedIn ? 'Log out' : 'Disconnect';
   const toggle = () => { settings.prefetch(); setOpen(value => !value); };
   const statusText = wallet.state === 'restoring' ? 'Restoring wallet…' : wallet.state === 'initializing' ? 'Setting up your wallet…'
@@ -140,7 +148,7 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
       </div>}
       {rail && active && worth && <div className={styles.menuWallet}><span className={styles.network} title={value ? tr('Verified prices only') : tr('Valuation unavailable')}>{worth}</span></div>}
       {/* Without a wallet the way to connect one is here too (and the way to try again when its setup failed); never a separate button under the card. */}
-      {!active && canRetry && <button type="button" role="menuitem" className={styles.item} onClick={choose(wallet.retry)}>{tr(wallet.failureCode === 'PRIVY_ACCOUNT_MISMATCH' ? 'Sign in again' : 'Try again')}</button>}
+      {!active && canRetry && <button type="button" role="menuitem" className={styles.item} onClick={choose(wallet.retry, true)}>{tr(wallet.failureCode === 'PRIVY_ACCOUNT_MISMATCH' ? 'Sign in again' : 'Try again')}</button>}
       {!active && canConnect && (rail || wallet.state === 'failed') && <button type="button" role="menuitem" className={styles.item} disabled={wallet.connectBusy} onClick={choose(wallet.connect)}>{tr('Connect Wallet')}</button>}
       {rail && active && <button type="button" role="menuitem" className={styles.item} onClick={() => void copyAddress()}>{tr(copy === 'copied' ? 'Copied' : 'Copy full address')}</button>}
       {(rail || (!active && wallet.state === 'failed')) && <div className={styles.divider} role="separator"/>}
@@ -166,7 +174,8 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
         onClick={choose(settings.disconnect)}>{tr(sessionLabel)}</button>
     </div>, card.current?.closest('[data-appv2]') ?? document.body)}
 
-    {settingsTab && <SettingsDialog tab={settingsTab} setTab={setSettingsTab} close={() => { closeAccount(); trigger.current?.focus({ preventScroll: true }); }}
+    {/* Closed by the person: focus returns to what opened it (FRONTEND-UX-6f: the Portfolio's link too), or to this menu's button. */}
+    {settingsTab && <SettingsDialog tab={settingsTab} setTab={setSettingsTab} close={() => { closeAccount(); returnFromAccount(trigger.current); }}
       settings={settings} wallet={wallet} wallets={wallets} page={page} closeDrawer={closeDrawer} host={card.current?.closest<HTMLElement>('[data-appv2]') ?? null}/>}
 
     {/* Wallet attention is the page's, not the sidebar's: the wallet on another network than the workflow's (with the existing user-driven
