@@ -201,7 +201,10 @@ function SolanaLendingMarketPicker({ data, onSelect, query }: { readonly data: L
     <div className="lending-card-picker-status" role="status">
       {catalog.state === 'LOADING' && <p>{tr('Reading the {0} markets…', provider)}</p>}
       {catalog.state === 'UNAVAILABLE' && <p>{tr(/_NOT_ENABLED$/.test(live?.code ?? '') ? '{0} markets are not enabled on this deployment.' : 'Live {0} market data is unavailable right now. You can still choose a market; Simulate reads it on chain.', provider)}
-        {retryable && <>{' '}<button type="button" className="lending-card-picker-retry" onClick={() => live?.retry()}>{tr('Try again')}</button></>}</p>}
+        {retryable && <>{' '}<button type="button" className="lending-card-picker-retry" onClick={event => {
+          // Re-review (frontend-ux 1): in V2's selector, as the Aave picker's (LENDING-1); on /app nothing surrounds it, so nothing changes there.
+          retrySearchField(null, event.currentTarget)?.focus(); live?.retry();
+        }}>{tr('Try again')}</button></>}</p>}
       {catalog.state === 'LIVE' && catalog.provenance === 'MOCKED' && <p>{tr('Test fixture data (MOCKED): not a live market read.')}</p>}
     </div>
     {funded && <p className="lending-card-picker-funding">{selected?.symbol === funded.symbol && data.network === funded.network

@@ -248,6 +248,9 @@ export function AppV2Shell({ view }: { view: ShellView }) {
    * every Review is asked again; nothing is simulated, reviewed or signed by reopening.
    */
   const reopening = useRef(0);
+  // Re-review F3: a new conversation is the person's later choice too: a reopen still reading (from a pristine conversation, whose identity a new
+  // conversation keeps) then shows nothing when its read lands.
+  const newConversation = () => { reopening.current += 1; view.newConversation(); };
   async function reopen(id: string, item: RecentConversation | null) {
     // Only the latest request is applied: two quick clicks never show the earlier one once the later was chosen.
     const request = ++reopening.current;
@@ -279,7 +282,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   async function removeRecent(item: RecentConversation) {
     const current = item.id === conversationsStateNow().current, forget = view.forgetConversation;
     if (!await deleteRecent(item)) return;
-    if (current) view.newConversation();
+    if (current) newConversation();
     // After the conversation engine has let go of the thread (it writes it one last time when another conversation opens).
     window.setTimeout(() => forget(item.id), current ? FORGET_AFTER : 0);
   }
@@ -313,7 +316,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
       <nav className={styles.nav} aria-label={tr('Main')}>
         {/* The existing "New workflow": a clean conversation on a new workflow, opening on the chat (it navigates there itself). */}
         <button type="button" className={styles.newConversation} data-active={view.area === 'chat' || undefined} title={rail ? tr('New conversation') : undefined}
-          onClick={() => { view.newConversation(); closeDrawer(); }}><Icon stroke={1.9}>{paths.plus}</Icon>{label(tr('New conversation'))}</button>
+          onClick={() => { newConversation(); closeDrawer(); }}><Icon stroke={1.9}>{paths.plus}</Icon>{label(tr('New conversation'))}</button>
         {NAV.map(item => <Link key={item.id} href={routePath(item.href)} className={styles.navItem} aria-current={active === item.id ? 'page' : undefined}
           title={rail ? tr(item.label) : undefined} onClick={() => closeDrawer()}><Icon>{item.icon}</Icon>{label(tr(item.label))}</Link>)}
       </nav>
@@ -364,7 +367,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
         <button ref={opener} type="button" className={styles.iconButton} aria-label={tr('Open sidebar')} aria-expanded={drawer} aria-controls={sidebarId}
           onClick={() => setDrawer(true)}><Icon>{paths.menu}</Icon></button>
         <Link href={routePath('/app')} className={styles.logo} aria-label={tr('FloFi — go to the conversation')}><FloFiLogo/></Link>
-        <button type="button" className={styles.iconButton} aria-label={tr('New conversation')} onClick={view.newConversation}><Icon stroke={1.9}>{paths.plus}</Icon></button>
+        <button type="button" className={styles.iconButton} aria-label={tr('New conversation')} onClick={newConversation}><Icon stroke={1.9}>{paths.plus}</Icon></button>
       </div>
       <div ref={setAttention} className={styles.attention}/>
 

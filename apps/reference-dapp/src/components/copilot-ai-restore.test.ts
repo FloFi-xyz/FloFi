@@ -87,6 +87,20 @@ beforeEach(() => {
 afterEach(() => { harness.unmount(); vi.unstubAllGlobals(); });
 
 describe('useCopilotInterpreter: a kept question reopened (review CHAT-12)', () => {
+  it('re-review F4: a reopened question whose request names a saved recipient of this page is not saved again', async () => {
+    const asking = askedAmount(), saved = kept(asking);
+    // The request as kept, with a turn that named a saved recipient without masking it (a local turn).
+    const named = { ...saved, state: { ...saved.state, transcript: [...saved.state.transcript, { role: 'user' as const, text: 'and pay Dayane later' }] } };
+    page(asking, { chainId: 'eip155:1' });
+    const copilot = await opened();
+    copilot.clear();
+    expect(copilot.restore(named)).toBe(true);
+    expect(copilot.restorable()).toEqual(named);
+    f.recipients = [{ id: 'rcp_dayane', label: 'Dayane', address: '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed', ecosystem: 'EVM', createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z', status: 'EXTERNAL' }];
+    expect(copilot.restorable()).toBeNull();
+  });
+
   it('final review (DP-7): keeps no question, nor saves a reopened one again, while the account\'s saved names are not known', async () => {
     const asking = askedAmount(), saved = kept(asking);
     page(asking, { chainId: 'eip155:1' });
