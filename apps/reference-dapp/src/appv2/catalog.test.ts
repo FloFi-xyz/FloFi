@@ -35,7 +35,45 @@ function messages() {
   return [...keys];
 }
 
+/**
+ * Final review (FRONTEND-UX-9): V2's label tables that reach `tr(...)` through a variable (`tr(TAB_LABEL[tab])`, `tr(NAMES[action])`, …). Their
+ * string values must have a Portuguese entry too. A value without one is listed in KNOWN_UNTRANSLATED: it renders in English in Portuguese
+ * today, and adding its Portuguese is a visible text change left for the owner (reported, not made).
+ */
+const TABLES: Readonly<Record<string, readonly string[]>> = { 'settings.tsx': ['TAB_LABEL'], 'editor.tsx': ['MENU', 'NAMES', 'PHASE_PILL'],
+  'portfolio.tsx': ['RANGE'], 'agents.tsx': ['DESCRIPTION'] };
+const TONES: ReadonlySet<string> = new Set(['success', 'attention', 'neutral', 'danger', 'info', 'progress', 'warning']);
+function tableValues() {
+  const values: [string, string][] = [];
+  for (const [file, names] of Object.entries(TABLES)) {
+    const src = ts.createSourceFile(file, readFileSync(join(root, file), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const collect = (node: ts.Node) => {
+      // The Add-step menu's `rows` hold action identifiers (shown through NAMES), not labels.
+      if (ts.isPropertyAssignment(node) && node.name.getText(src) === 'rows') return;
+      if (ts.isPropertyAssignment(node) && (ts.isStringLiteral(node.initializer) || ts.isNoSubstitutionTemplateLiteral(node.initializer))) values.push([node.initializer.text.trim(), `${file}`]);
+      if (ts.isArrayLiteralExpression(node)) for (const element of node.elements)
+        if ((ts.isStringLiteral(element) || ts.isNoSubstitutionTemplateLiteral(element)) && !TONES.has(element.text)) values.push([element.text.trim(), file]);
+      ts.forEachChild(node, collect);
+    };
+    const visit = (node: ts.Node) => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && names.includes(node.name.text) && node.initializer) collect(node.initializer);
+      ts.forEachChild(node, visit);
+    };
+    visit(src);
+  }
+  return values.filter(([value]) => value.length > 0);
+}
+/** Reported to the owner (final review, 2026-12-06): English in Portuguese today; adding Portuguese is a visible text change. */
+const KNOWN_UNTRANSLATED: ReadonlySet<string> = new Set([]);
+
 describe('APPV2 locale contract', () => {
+  it('has a Portuguese entry for every value of the V2 label tables translated through a variable, or names it as a known gap', () => {
+    const values = tableValues();
+    expect(values.length).toBeGreaterThan(20);
+    expect(values.filter(([value]) => !Object.hasOwn(appV2Catalog, value) && !KNOWN_UNTRANSLATED.has(value)).map(([value, file]) => `${file}: ${value}`)).toEqual([]);
+    // The asset picker's fixed-network mark names its network through a template (`tr(\`${plain} network\`)`).
+    for (const network of ['Base', 'Solana', 'Arbitrum', 'Ethereum', 'Robinhood Chain']) expect(translateV2('PT', `${network} network`), network).not.toBe(`${network} network`);
+  });
   it('has a Portuguese entry for every message of the V2 presentation', () => {
     const found = messages();
     expect(found.length).toBeGreaterThan(8);
