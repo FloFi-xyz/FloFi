@@ -93,17 +93,6 @@ describe('existing Router form keeps the authored route', () => {
     return withProp(props?.children, prop, test);
   };
 
-  it('final review (BRIDGE-1): a V2 routing choice on a bridge with stricter earlier editing bounds is proposed, never applied at once', () => {
-    fixture.propose.mockClear(); fixture.dispatch.mockClear(); fixture.noop = false;
-    const bridge = createRouterNode('bridge', { source: 'Base', destination: 'Arbitrum', token: 'USDC', amount: '5', recipient: '', slippage: '100', routing: 'AUTO' });
-    fixture.nodes = [{ ...bridge, editableBounds: [{ ...bridge.editableBounds[0]!, minimumAmount: '1000000', maximumAmount: '10000000' }] }];
-    fixture.bridgeNetworkInputs = {};
-    const { form } = render(true, true);
-    (withProp(form.props.children, 'onChange', props => props['aria-label'] === 'Cross-chain routing policy')!.onChange as (event: unknown) => void)({ target: { value: 'LIFI' } });
-    expect(fixture.dispatch).not.toHaveBeenCalled();
-    expect(fixture.propose).toHaveBeenCalledWith(expect.objectContaining({ type: 'SET_ROUTER_BRIDGE', nodeId: 'bridge', input: expect.objectContaining({ routing: 'LIFI' }) }));
-  });
-
   it('final review (BRIDGE-3): a recipient committed as the same step applies nothing and keeps a pending proposal', () => {
     fixture.propose.mockClear(); fixture.dispatch.mockClear(); fixture.dismiss.mockClear(); fixture.noop = true;
     fixture.nodes = [createRouterNode('bridge', { source: 'Base', destination: 'Arbitrum', token: 'USDC', amount: '5', recipient: '0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed',

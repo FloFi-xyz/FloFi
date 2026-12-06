@@ -53,23 +53,10 @@ type StepNode = EditorState['workflow']['nodes'][number];
 const contentOf = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => item && typeof item === 'object' && !Array.isArray(item)
   ? Object.fromEntries(Object.keys(item).sort().map(key => [key, (item as Record<string, unknown>)[key]])) : item);
 /**
- * Final review (BRIDGE-1/-3): two steps with the same content, their links aside (the editor's own no-op test, read regardless of key order: a
- * saved plan comes back from its jsonb column with its keys reordered, the same step all the same).
+ * Final review (BRIDGE-3): two steps with the same content, their links aside (the editor's own no-op test, read regardless of key order: a saved
+ * plan comes back from its jsonb column with its keys reordered, the same step all the same).
  */
 export const sameStepContent = (a: StepNode, b: StepNode): boolean => contentOf({ ...a, dependencies: [] }) === contentOf({ ...b, dependencies: [] });
-/**
- * Final review (BRIDGE-1): whether a Router or universal bridge's settings express it exactly: rebuilt from its own authoring input it is the
- * same step (`sameStepContent`). V2's settings apply a routing or recipient edit at once only then. Otherwise the rebuilt step would also change
- * what the input cannot express (a provider list that is not a routing preset, stricter earlier editing bounds), so the edit stays a proposal the
- * owner reviews, as `exact` does above. Any other step, or one its input cannot rebuild, is not expressed.
- */
-export function bridgeExpressedBySettings(node: StepNode): boolean {
-  try {
-    const router = routerDetails(node), universal = router ? null : universalBridgeDetails(node);
-    const rebuilt = router ? createRouterNode(node.nodeId, routerInputOf(router)) : universal ? createUniversalBridgeFromInput(node.nodeId, universalInputOf(universal)) : null;
-    return rebuilt !== null && sameStepContent(rebuilt as StepNode, node);
-  } catch { return false; }
-}
 /**
  * A short key of a step apart from its slippage: the inspector keys a step's settings form by it, so a slippage commit (the only change) keeps the
  * form mounted (a "Review … change" press that committed it still lands, and other unapplied fields stay), while any other change remounts it

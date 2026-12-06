@@ -17,7 +17,7 @@ import { formatDisplayTokenAmount, type DisplayLanguage, type DisplayRounding } 
 import { useWorkflow } from '../state/workflow-store';
 import { TokenAmountInput } from './token-amount-input';
 import { AppliedSlippageControls, appliedSlippageMessage, PriceDifferenceInput, SlippageChoices } from './price-difference-input';
-import { appliedSlippageCommand, bridgeExpressedBySettings, sameStepContent } from '../domain/applied-slippage';
+import { appliedSlippageCommand, sameStepContent } from '../domain/applied-slippage';
 import { useRouter } from '../state/router-store';
 import { useBuild009Wallet } from '../state/build009-wallet-store';
 import { authoringEnvironment, useExecutionEnvironment } from '../state/capability-store';
@@ -122,9 +122,9 @@ export function RouterForm({ nodeId, onDone, network: initialNetwork, options = 
     // Review BRIDGE-3: the same step written another way (an address in another letter case) is no edit: nothing is applied, a pending
     // proposal stays, and a step that follows an earlier one is not counted as set again.
     if (unchanged) return;
-    // Review BRIDGE-1: applied at once only when its settings express this step exactly; otherwise rebuilding it would change more than this
-    // setting (stricter earlier editing bounds), so the edit stays a proposal the owner reviews, as for a step already executed.
-    if (executedNodeIds.includes(nodeId) || !bridgeExpressedBySettings(node)) { propose(command); return; }
+    // Review BRIDGE-1 (reported to the owner, not changed: a fallback to the proposal would change the approved interaction): rebuilding a step
+    // its settings cannot express (stricter earlier editing bounds) also changes that.
+    if (executedNodeIds.includes(nodeId)) { propose(command); return; }
     dismissProposal(); dispatch(command);
   }
   function submit(event: FormEvent) {
