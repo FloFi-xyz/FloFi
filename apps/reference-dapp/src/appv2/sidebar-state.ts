@@ -26,3 +26,11 @@ export function dragSidebarTo(width: number) {
   if (width < SIDEBAR.collapseBelow) set({ ...state, collapsed: true }); else setSidebarWidth(width);
 }
 export const useSidebarState = () => useSyncExternalStore(subscribe, () => state, () => INITIAL);
+/**
+ * APPV2 (FRONTEND-UX-2): Escape belongs to the layer on top. While a V2 layer opened over the phone-width drawer is open (the wallet menu or
+ * Minha conta: `data-appv2-layer`), or when the key comes from inside an open dialog, that layer takes it and the drawer stays open.
+ */
+export function drawerLeavesEscape(target: EventTarget | null, root: Pick<ParentNode, 'querySelector'> = document): boolean {
+  const element = target && typeof (target as Element).closest === 'function' ? target as Element : null;
+  return root.querySelector('[data-appv2-layer]') !== null || element?.closest('dialog[open]') != null;
+}

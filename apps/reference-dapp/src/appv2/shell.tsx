@@ -15,7 +15,7 @@ import { bindConversationScope, chooseHistory, deleteRecent, dropStashedVisit, e
   refreshHistory, scheduleConversationSync, searchKept, stashedVisit, stashVisitForSignIn, syncConversation, type VisitConversation } from './conversation-sync';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { CONVERSATION_ID } from '../domain/conversation-history';
-import { SIDEBAR, dragSidebarTo, setSidebarCollapsed, setSidebarWidth, useSidebarState } from './sidebar-state';
+import { SIDEBAR, dragSidebarTo, drawerLeavesEscape, setSidebarCollapsed, setSidebarWidth, useSidebarState } from './sidebar-state';
 import { closeAccount, openAccount } from './account-dialog';
 import { AgentsPage } from './agents';
 import { SavedPlans } from './plans';
@@ -192,7 +192,8 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   useEffect(() => {
     if (!overlay) return;
     sidebar.current?.querySelector<HTMLElement>('a[href], button:not([disabled])')?.focus({ preventScroll: true });
-    function onKey(event: globalThis.KeyboardEvent) { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); setDrawer(false); requestAnimationFrame(() => opener.current?.focus({ preventScroll: true })); } }
+    // APPV2 (FRONTEND-UX-2): a layer opened from the drawer (the wallet menu, Minha conta) takes Escape first; the drawer stays behind it.
+    function onKey(event: globalThis.KeyboardEvent) { if (event.key === 'Escape' && !event.defaultPrevented && !drawerLeavesEscape(event.target)) { event.preventDefault(); setDrawer(false); requestAnimationFrame(() => opener.current?.focus({ preventScroll: true })); } }
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [overlay]);
@@ -299,7 +300,8 @@ export function AppV2Shell({ view }: { view: ShellView }) {
 
   return <div ref={setFrame} data-appv2="" className={styles.root} data-rail={rail || undefined} data-drawer={overlay || undefined} data-resizing={resizing || undefined} data-area={view.area}
     style={{ '--v2-sidebar-width': `${sidebarState.width}px` } as CSSProperties} inert={!view.interactive} onClickCapture={keepInV2}>
-    <a className={styles.skip} href="#workspace">{tr('Skip to workspace')}</a>
+    {/* APPV2 (FRONTEND-UX-4): to the main column, which every area has (the Editor's own workspace is hidden and inert while the Canvas is closed). */}
+    <a className={styles.skip} href="#appv2-main">{tr('Skip to workspace')}</a>
 
     <div className={styles.backdrop} aria-hidden="true" onClick={() => closeDrawer()}/>
     <aside ref={sidebar} id={sidebarId} className={styles.sidebar} aria-label={tr('FloFi navigation')} inert={compact && !drawer}
@@ -353,12 +355,14 @@ export function AppV2Shell({ view }: { view: ShellView }) {
         {view.topBar(wallet => <WalletCard wallet={wallet} wallets={view.wallets} rail={rail} attention={attention} page={view.page} closeDrawer={() => closeDrawer()}/>)}
       </div>
 
+      {/* APPV2 (FRONTEND-UX-14): the rail is the separator's narrowest position, so its value stays within its range when collapsed. */}
       <div className={styles.resizer} role="separator" aria-orientation="vertical" aria-label={tr('Resize sidebar')} tabIndex={compact ? -1 : 0}
-        aria-valuemin={SIDEBAR.min} aria-valuemax={SIDEBAR.max} aria-valuenow={rail ? SIDEBAR.rail : sidebarState.width} aria-controls={sidebarId}
+        aria-valuemin={SIDEBAR.rail} aria-valuemax={SIDEBAR.max} aria-valuenow={rail ? SIDEBAR.rail : sidebarState.width} aria-controls={sidebarId}
         onPointerDown={onResizeStart} onDoubleClick={() => setSidebarCollapsed(!sidebarState.collapsed)} onKeyDown={onResizeKey}/>
     </aside>
 
-    <div className={styles.main} inert={overlay}>
+    {/* The skip link's target (FRONTEND-UX-4): focusable from that link, never a Tab stop. */}
+    <div id="appv2-main" className={styles.main} tabIndex={-1} inert={overlay}>
       {/* Phone width: the bar that opens the drawer. */}
       <div className={styles.bar}>
         <button ref={opener} type="button" className={styles.iconButton} aria-label={tr('Open sidebar')} aria-expanded={drawer} aria-controls={sidebarId}
