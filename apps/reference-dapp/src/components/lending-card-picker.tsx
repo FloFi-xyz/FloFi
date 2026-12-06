@@ -66,16 +66,16 @@ function figures(entry: CardReserveEntry, kind: LendingKind, tr: (value: string,
 }
 
 /**
- * The lending card's catalog picker: the Aave market's reserves, or (BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001) a Solana lending card's
- * protocol markets. A Solana card never reads the Aave market, and an Aave card never reads a Solana protocol.
- */
-/**
  * Final review (LENDING-1): the search field "Try again" moves focus to, as the market is read again (the button leaves the page then): this
  * picker's own, or, in V2's token selector, which draws the search field itself, that one. Never the page itself, where the Canvas's keys act.
  */
 export function retrySearchField(own: HTMLInputElement | null, button: Pick<Element, 'closest'>): HTMLInputElement | null {
   return own ?? button.closest('[data-asset-picker]')?.querySelector<HTMLInputElement>('input[type="search"]') ?? null;
 }
+/**
+ * The lending card's catalog picker: the Aave market's reserves, or (BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001) a Solana lending card's
+ * protocol markets. A Solana card never reads the Aave market, and an Aave card never reads a Solana protocol.
+ */
 export function LendingReservePicker({ selected, data, onSelect, onSelectMarket, query }: { readonly selected: string; readonly data: LendingPickerData; onSelect(symbol: string): void;
   /** Solana lending: one exact registry market id of the card's protocol. */ onSelectMarket?: ((market: string) => void) | undefined;
   /**
@@ -234,6 +234,11 @@ function SolanaLendingMarketPicker({ data, onSelect, query }: { readonly data: L
         </label>;
       })}
     </fieldset> : <p className="muted lending-card-picker-empty">{tr('No market to show.')}</p>}
-    {selected && catalog.state !== 'LOADING' && <SolanaLendingMarketFacts entry={selected} onRefresh={live?.retry}/>}
+    {/* Re-review (flofi-lending 1): "Refresh values" removes these facts while the market is read; in V2 focus moves to the selector's search
+        field, as after "Try again" (nothing surrounds the picker on /app, so nothing changes there). */}
+    {selected && catalog.state !== 'LOADING' && <SolanaLendingMarketFacts entry={selected} onRefresh={live ? () => {
+      if (list.current) retrySearchField(null, list.current)?.focus();
+      live.retry();
+    } : undefined}/>}
   </div>;
 }

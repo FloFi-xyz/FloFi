@@ -9,9 +9,9 @@ import { NATIVE_FEE_RESERVE, amountShortcuts } from '../domain/amount-shortcuts'
 import type { CardAmountAssistProps } from '../components/composer-card';
 
 const SIGNER = '0x90f5a1b2c3d4e5f60718293a4b5c6d7e8f9ad303', OTHER = '0x1111111111111111111111111111111111111111', USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
-const fixture = vi.hoisted(() => ({ nodes: [] as unknown[], evm: null as string | null, portfolio: null as unknown }));
+const fixture = vi.hoisted(() => ({ nodes: [] as unknown[], evm: null as string | null, solana: null as string | null, portfolio: null as unknown }));
 vi.mock('../state/workflow-store', () => ({ useWorkflow: () => ({ state: { workflow: { nodes: fixture.nodes } } }) }));
-vi.mock('./portfolio-store', () => ({ useKeptPortfolio: () => ({ evm: fixture.evm, solana: null, portfolio: fixture.portfolio, at: Date.now(), loading: false, failed: false, refresh: vi.fn() }) }));
+vi.mock('./portfolio-store', () => ({ useKeptPortfolio: () => ({ evm: fixture.evm, solana: fixture.solana, portfolio: fixture.portfolio, at: Date.now(), loading: false, failed: false, refresh: vi.fn() }) }));
 const { AmountAssist, amountText } = await import('./amount-assist');
 
 const now = new Date().toISOString();
@@ -69,6 +69,26 @@ describe('APPV2 card amount helpers', () => {
 });
 
 describe('APPV2 card amount helpers: Solana lending of SOL (final review LENDING-2)', () => {
+  it('re-review: a SOL market named by the wrapped-SOL mint shows the native SOL balance, never the wrapped token account, and Max keeps the fee reserve', () => {
+    const OWNER = '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin', CHAIN = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', WSOL = 'So11111111111111111111111111111111111111112';
+    const holding = (over: Record<string, unknown>) => ({ networkId: 'solana', network: 'Solana', chain: CHAIN, decimals: 9, displayBasis: 'RAW', unavailableCode: null,
+      provenance: 'MOCKED', price: null, valueUsd: null, logo: null, ...over });
+    fixture.evm = null; fixture.solana = OWNER; fixture.nodes = [];
+    fixture.portfolio = { format: 'flofi.wallet-portfolio.v2', observedAt: now, accounts: [{ ecosystem: 'solana', address: OWNER }],
+      networks: [{ id: 'solana', name: 'Solana', chain: CHAIN, chainId: null, ecosystem: 'solana', status: 'READ', provenance: 'MOCKED', observedAt: now, block: null, slot: '1',
+        tokens: 'ALL', uncheckedTokens: 0, code: null }],
+      holdings: [holding({ symbol: 'SOL', name: 'Solana', address: null, units: '5000000000', displayUnits: '5000000000', native: true }),
+        holding({ symbol: 'SOL', name: 'Wrapped SOL', address: WSOL, units: '200000000', displayUnits: '200000000', native: false })],
+      pricedTotalUsd: null, unpricedCount: 2, unlisted: 0 };
+    try {
+      const html = render({ network: 'Solana', token: 'SOL', tokenAddress: WSOL, action: 'SUPPLY', owner: OWNER, evmOwner: null, solanaOwner: OWNER, nodeId: 'supply-1' });
+      expect(html).toContain('data-amount-balance');
+      expect(html).toContain('5 SOL');
+      expect(html).not.toContain('0.2 SOL');
+      expect(html).toContain('aria-label="Use your maximum: 4.99 SOL"');
+    } finally { fixture.solana = null; }
+  });
+
   it('reads native SOL for a market named by the wrapped-SOL mint, and any other card as it names its asset', async () => {
     const { assistAsset } = await import('./amount-assist');
     const { SOLANA_MAINNET_TOKENS } = await import('@defi-workflow-engine/action-registry');
