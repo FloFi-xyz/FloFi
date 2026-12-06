@@ -48,7 +48,8 @@ function LoginView({ view }: { view: SignInView }) {
         <img className={styles.wordmark} src={`/brand/flofi-wordmark-${dark ? 'dark' : 'light'}.png`} alt="" width={738} height={280}/>
       </a>
       <div className={styles.controls}>
-        <button type="button" className={styles.language} aria-label={tr('Language')} onClick={() => setLanguage(language === 'PT' ? 'EN' : 'PT')}>
+        {/* APPV2 (FRONTEND-UX-14): its name states the language shown ("Language: English"), which its PT · EN marks show only by their emphasis. */}
+        <button type="button" className={styles.language} aria-label={`${tr('Language')}: ${language === 'PT' ? 'Português' : 'English'}`} onClick={() => setLanguage(language === 'PT' ? 'EN' : 'PT')}>
           <span data-on={language === 'PT' || undefined} lang="pt-BR">PT</span><span aria-hidden="true"> · </span><span data-on={language !== 'PT' || undefined} lang="en">EN</span>
         </button>
         <button type="button" className={styles.theme} role="switch" aria-checked={dark} aria-label={tr('Dark theme')} onClick={() => selectTheme(dark ? 'light' : 'dark')}>

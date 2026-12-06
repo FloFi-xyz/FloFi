@@ -112,12 +112,28 @@ export function SettingsDialog({ tab, setTab, close, settings, wallet, wallets, 
   </dialog>, host);
 }
 
-function Row({ label, hint, children }: { label: string; hint?: string | undefined; children: ReactNode }) {
-  return <div className={styles.row}><span className={styles.rowText}><span className={styles.rowLabel}>{label}</span>{hint && <span className={styles.rowHint}>{hint}</span>}</span>{children}</div>;
+/** `labelId` names the row's label, for the control it labels (FRONTEND-UX-1). */
+function Row({ label, labelId, hint, children }: { label: string; labelId?: string; hint?: string | undefined; children: ReactNode }) {
+  return <div className={styles.row}><span className={styles.rowText}><span className={styles.rowLabel} id={labelId}>{label}</span>{hint && <span className={styles.rowHint}>{hint}</span>}</span>{children}</div>;
 }
-function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly { readonly value: T; readonly text: string; readonly lang?: string }[]; onChange(value: T): void }) {
-  return <span className={styles.segmented} role="radiogroup" aria-label={label}>
-    {options.map(option => <button key={option.value} type="button" role="radio" aria-checked={value === option.value} lang={option.lang} onClick={() => onChange(option.value)}>{option.text}</button>)}
+/** APPV2 (FRONTEND-UX-7): the choice an arrow key moves a radio group to (the next or the previous one, wrapping); null for any other key. */
+export function arrowChoice<T>(values: readonly T[], current: T, key: string): T | null {
+  const step = key === 'ArrowRight' || key === 'ArrowDown' ? 1 : key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : 0;
+  if (!step || !values.length) return null;
+  return values[(Math.max(0, values.indexOf(current)) + step + values.length) % values.length]!;
+}
+/** A radio group as the platform's: one Tab stop (the checked choice), and the arrow keys choose (FRONTEND-UX-7). */
+export function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly { readonly value: T; readonly text: string; readonly lang?: string }[]; onChange(value: T): void }) {
+  const values = options.map(option => option.value), stop = values.includes(value) ? value : values[0];
+  return <span className={styles.segmented} role="radiogroup" aria-label={label} onKeyDown={event => {
+    const next = arrowChoice(values, value, event.key);
+    if (next === null) return;
+    event.preventDefault();
+    onChange(next);
+    event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[values.indexOf(next)]?.focus();
+  }}>
+    {options.map(option => <button key={option.value} type="button" role="radio" aria-checked={value === option.value} tabIndex={option.value === stop ? 0 : -1} lang={option.lang}
+      onClick={() => onChange(option.value)}>{option.text}</button>)}
   </span>;
 }
 
@@ -242,7 +258,11 @@ export function ConversationHistory() {
   const { status, entries } = useConversations();
   const [busy, setBusy] = useState<'toggle' | 'download' | 'delete' | 'keep' | null>(null), [confirming, setConfirming] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  const titleId = useId();
+  const titleId = useId(), keepId = useId();
+  // APPV2 (FRONTEND-UX-6c): "Delete all" and its confirmation replace each other; focus moves to the one shown (after a confirmed deletion, to
+  // this section: every control in it is closed while the deletion runs).
+  const section = useRef<HTMLElement>(null), deleteAll = useRef<HTMLButtonElement>(null), cancelDelete = useRef<HTMLButtonElement>(null);
+  const confirm = (next: boolean, focus: { current: HTMLElement | null }) => { setConfirming(next); requestAnimationFrame(() => focus.current?.focus({ preventScroll: true })); };
   // The choice is the account's (remembered across sessions and devices): read it again when this section opens.
   useEffect(() => { void refreshHistory(); }, []);
   const visit = status.available && status.enabled ? visitItems() : [];
@@ -253,7 +273,7 @@ export function ConversationHistory() {
     const result = await work().catch(() => false);
     setBusy(null); setNote(result === false ? failed : done);
   };
-  return <section className={styles.historySection} aria-labelledby={titleId}>
+  return <section ref={section} className={styles.historySection} aria-labelledby={titleId} tabIndex={-1}>
     <h3 id={titleId} className={styles.historyTitle}>{tr('Conversation history')}</h3>
     <div className={styles.group}>
       {!status.signedIn ? <Row label={tr('Keep my conversations')} hint={tr('Sign in to your FloFi account to keep your conversations across sessions and devices.')}>
@@ -261,9 +281,10 @@ export function ConversationHistory() {
         : !status.available && !status.erasable ? <Row label={tr('Keep my conversations')} hint={tr("Conversation history isn't available on this deployment yet.")}>{null}</Row>
         : <>
           {/* Without the whole feature (e.g. its key withdrawn), history can still be turned off and what is kept deleted: never turned on. */}
-          <Row label={tr('Keep my conversations')} hint={status.available ? tr('Your conversations, their plans and an open question are kept in your FloFi account, encrypted, until you delete them. Off by default; turning it off keeps what is already there.')
+          {/* APPV2 (FRONTEND-UX-1): the switch is named by its row's label. */}
+          <Row label={tr('Keep my conversations')} labelId={keepId} hint={status.available ? tr('Your conversations, their plans and an open question are kept in your FloFi account, encrypted, until you delete them. Off by default; turning it off keeps what is already there.')
             : tr('New conversations cannot be kept on this deployment right now. You can still turn this off and delete what is kept.')}>
-            <button type="button" role="switch" aria-checked={status.enabled} className={styles.switch} disabled={busy !== null || !status.available && !status.enabled}
+            <button type="button" role="switch" aria-checked={status.enabled} aria-labelledby={keepId} className={styles.switch} disabled={busy !== null || !status.available && !status.enabled}
               onClick={() => void act('toggle', () => chooseHistory(!status.enabled), status.enabled ? 'Conversation history is off. New conversations are not kept.' : 'Conversation history is on.',
                 'Your choice could not be saved. Try again.')}><span aria-hidden="true"/></button></Row>
           {visit.length > 0 && <Row label={tr('This visit')} hint={tr(visit.length === 1 ? '1 conversation of this visit is not kept yet.' : '{0} conversations of this visit are not kept yet.', visit.length)}>
@@ -274,10 +295,10 @@ export function ConversationHistory() {
               {tr('Download')}</button></Row>}
           <Row label={tr('Delete all conversations')} hint={tr('Removes every kept conversation. Saved plans, execution records and operations in progress are not affected.')}>
             {confirming ? <span className={styles.confirmPair}>
-              <button type="button" className={styles.pill} onClick={() => setConfirming(false)}>{tr('Cancel')}</button>
-              <button type="button" className={styles.dangerFill} disabled={busy !== null} onClick={() => { setConfirming(false); void act('delete', deleteAllKept,
+              <button ref={cancelDelete} type="button" className={styles.pill} onClick={() => confirm(false, deleteAll)}>{tr('Cancel')}</button>
+              <button type="button" className={styles.dangerFill} disabled={busy !== null} onClick={() => { confirm(false, section); void act('delete', deleteAllKept,
                 'Every kept conversation was deleted.', 'They could not be deleted. Try again.'); }}>{tr('Delete all')}</button></span>
-              : <button type="button" className={styles.dangerOutline} disabled={busy !== null || keptCount === 0} onClick={() => setConfirming(true)}>{tr('Delete all')}</button>}</Row>
+              : <button ref={deleteAll} type="button" className={styles.dangerOutline} disabled={busy !== null || keptCount === 0} onClick={() => confirm(true, cancelDelete)}>{tr('Delete all')}</button>}</Row>
         </>}
     </div>
     {note && <p className={styles.note} role="status">{tr(note)}</p>}

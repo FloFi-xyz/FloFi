@@ -98,7 +98,8 @@ export function ChatStart({ view }: { view: ShellView }) {
         <div className={styles.toolbar}>
           <div className={styles.tools}>
             <span className={styles.plansAnchor}>
-              <button ref={plansButton} type="button" className={styles.round} aria-label={tr('Use a saved plan')} aria-haspopup="true" aria-expanded={plansOpen} aria-controls={plansOpen ? plansId : undefined}
+              {/* APPV2 (FRONTEND-UX-14): a disclosure of the group of plans that follows it (no `aria-haspopup`: it opens no menu). */}
+              <button ref={plansButton} type="button" className={styles.round} aria-label={tr('Use a saved plan')} aria-expanded={plansOpen} aria-controls={plansOpen ? plansId : undefined}
                 disabled={busy} onClick={() => setPlansOpen(value => !value)}><Icon stroke={1.9}>{paths.plus}</Icon></button>
               {plansOpen && <div ref={plansMenu} id={plansId} className={styles.plans} role="group" aria-label={tr('Saved plans')}>
                 {plans.length ? plans.slice(0, 8).map(item => <button key={item.workflowId} type="button" className={styles.plan} onClick={() => openPlan(item.workflowId)}>{item.name}</button>)
