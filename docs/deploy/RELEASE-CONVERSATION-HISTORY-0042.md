@@ -66,25 +66,30 @@ written, never titles a conversation (the first message that may be kept does) a
 the chat's historical form: answer buttons, the open question, the amount question and focus are stripped; a Review summary the chat displayed is
 kept as text (it authorizes nothing). The state never holds a proposal, a Review binding, a quote, a simulation, an approval, an authorization, a
 wallet request, a signature or an execution continuation. Its at most one question is an **authoring** question, kept only with the message that
-asked it (never a later confirmation or Review message) and cleaned on write and read (`clarificationShape`): FloFi's question without any Review,
-focus or link; the Copilot's request allow-listed (its kept fields and saved-recipient masks only; never an offer, a Batch Payment hold, an
-automation, learned meanings, a referent, or an answer that fills a pending or earlier proposal); an exact Send's destination and the Buy Bitcoin
-question only with the plan and wallet they were asked against. Every string of it is scanned for secrets; a question that may hold one is dropped
-and the plan still kept.
+asked it (never a later confirmation or Review message) and the person's message it answers (it is reopened only after that same message), and
+cleaned on write and read (`clarificationShape`): FloFi's question without any Review, focus or link; the Copilot's request allow-listed (its kept
+fields only, its intent read again under the model contract's parser; never saved-recipient masks — a request of a conversation that masked a saved
+recipient's name is not kept at all —, a failure count, an offer, a Batch Payment hold, an automation, learned meanings, a referent, or an answer
+that fills or points at a pending or earlier proposal); an exact Send's destination and the Buy Bitcoin question only with the plan and wallet they
+were asked against (until answered, also when saved again from another page). Every string of it is scanned for secrets; a question that may hold
+one is dropped and the plan still kept.
 
 **Restoring never acts.** A reopened plan is the saved-plan shape (`validateSavedWorkflow`) and must be simulated and reviewed again; nothing is
 simulated, reviewed, signed or sent when a conversation opens. A restored Copilot question comes back **unbound** and answers nothing until the
 chat binds it to exactly the same plan (identity, revision and content digest), the same wallet and network, and no pending proposal; any other
 context answers it as stale (`COPILOT_CONTEXT_CHANGED`). A restored destination or Buy Bitcoin question is answered only in its plan and wallet
-(otherwise the message is read as a new request), and a Buy Bitcoin question past its own 15-minute validity does not come back. FloFi's own
-lifecycle questions (add another or review, confirm the workflow, execute now) are never kept.
+(otherwise the message is read as a new request), and a Buy Bitcoin question past its own 15-minute validity does not come back. A Copilot question
+is not reopened where the Copilot cannot interpret (and is closed if the page learns that only after reopening it). FloFi's own lifecycle questions
+(add another or review, confirm the workflow, execute now) are never kept.
 
 **What the writer guarantees (`appv2/conversation-sync.ts`).** A conversation deleted in a visit is never written again in it (a deletion that
 races a creation deletes the new record again). Turning history on keeps only what follows: conversations this visit already had are offered in
 Privacy & memory (“Keep them”), never uploaded by themselves — also when this page never read history as off (a choice recorded after the page
 began counts as made in this visit) — and what is said while history is off is never written later, not even after it is turned on again (a batch
 the server refuses because history was turned off elsewhere is never sent again either). A change arriving while a write runs is folded into one
-more write of the newest snapshot; a conversation being kept by “Keep them” is written by nothing else meanwhile. After a state conflict, the other device's newer state stands (this page writes no state for that conversation until it is reopened);
+more write of the newest snapshot; the write scheduled for the conversation shown runs at once when the person leaves it (another conversation, or
+the page: then it is only started, and the browser may end a request of a page that is closing) instead of being dropped; a conversation being
+kept by “Keep them” is written by nothing else meanwhile. After a state conflict, the other device's newer state stands (this page writes no state for that conversation until it is reopened);
 after a reopen, no state is written until the Editor shows the plan that was read. V2 conversations are never copied to the tab's sessionStorage
 (the `/app` tab copy is unchanged).
 
