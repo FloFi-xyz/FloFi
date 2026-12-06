@@ -86,7 +86,8 @@ function readCursor(cursor: unknown): { readonly at: Date; readonly id: string }
 function readExportCursor(cursor: unknown): { readonly at: Date; readonly id: string; readonly after: number } | null {
   if (typeof cursor !== 'string' || cursor.length > 100) return null;
   const [at, id, after] = cursor.split('|'), time = new Date(at ?? ''), place = Number(after);
-  return !Number.isNaN(time.getTime()) && typeof id === 'string' && CONVERSATION_ID.test(id) && Number.isSafeInteger(place) && place >= 0 ? { at: time, id, after: place } : null;
+  // `-1`: resume strictly after that conversation (a page ends at a batch boundary).
+  return !Number.isNaN(time.getTime()) && typeof id === 'string' && CONVERSATION_ID.test(id) && Number.isSafeInteger(place) && place >= -1 ? { at: time, id, after: place } : null;
 }
 /** Whether the ledger holds exactly 0042 and the table exists; the caller adds the privileges it needs. */
 const LEDGER_0042 = `SELECT 1 FROM schema_migrations WHERE version=$1 AND name=$2 AND sha256=$3 AND to_regclass('public.flofi_account_conversation_messages') IS NOT NULL`;
@@ -159,11 +160,12 @@ export function createConversationStore(db: Database, tenantId: string, key: Buf
    * stable across pages and devices); at most `pageBytes` of JSON (always at least one). A message that does not open or read is left out, never
    * repaired. `next`: the last place read, when more follow.
    */
-  async function entries(account: string, id: string, after: number): Promise<{ readonly list: { readonly message: ChatMessage; readonly at: string }[]; readonly next: number | null }> {
-    const list: { message: ChatMessage; at: string }[] = [];
+  async function entries(account: string, id: string, after: number): Promise<{ readonly list: { readonly message: ChatMessage; readonly at: string; readonly ref: string }[];
+    readonly next: number | null }> {
+    const list: { message: ChatMessage; at: string; ref: string }[] = [];
     let place = after, bytes = 0;
     for (;;) {
-      const rows = (await db.query<{ seq: number; content_sealed: Buffer; created_at: Date }>(`SELECT seq, content_sealed, created_at FROM ${MESSAGES}
+      const rows = (await db.query<{ seq: number; content_sealed: Buffer; created_at: Date; client_ref: string }>(`SELECT seq, content_sealed, created_at, client_ref FROM ${MESSAGES}
         WHERE tenant_id=$1 AND account_id=$2 AND conversation_id=$3 AND seq > $4 ORDER BY seq LIMIT 200`, [tenantId, account, id, place])).rows;
       for (const row of rows) {
         const text = opened(row.content_sealed, messageAad(account, id, row.seq));
@@ -171,7 +173,7 @@ export function createConversationStore(db: Database, tenantId: string, key: Buf
         place = row.seq;
         let parsed: ChatMessage | null;
         try { parsed = text ? storedMessage({ ...JSON.parse(text) as object, id: row.seq - 1 }) : null; } catch { parsed = null; }
-        if (parsed) { list.push({ message: parsed, at: iso(row.created_at) }); bytes += utf8(text!); }
+        if (parsed) { list.push({ message: parsed, at: iso(row.created_at), ref: row.client_ref }); bytes += utf8(text!); }
       }
       if (rows.length < 200) return { list, next: null };
     }
@@ -298,7 +300,9 @@ export function createConversationStore(db: Database, tenantId: string, key: Buf
     async append(accountId: string, conversationId: unknown, list: readonly NewMessage[], now = new Date()): Promise<{ readonly appended: number; readonly messageCount: number }> {
       const account = accountOf(accountId), id = idOf(conversationId);
       if (!Array.isArray(list) || list.length > CONVERSATION_LIMITS.appendBatch
-        || list.some(item => !item || typeof item.ref !== 'string' || !CLIENT_REF.test(item.ref) || !storedMessage(item.message))) fail('CONVERSATION_INVALID');
+        || list.some(item => !item || typeof item.ref !== 'string' || !CLIENT_REF.test(item.ref) || !storedMessage(item.message))
+        // The request's bound is the server's too, not only the writer's: at most `appendBytes` of the messages' JSON.
+        || list.reduce((bytes, item) => bytes + utf8(JSON.stringify(item.message)), 0) > CONVERSATION_LIMITS.appendBytes) fail('CONVERSATION_INVALID');
       await ready();
       return db.transaction(async tx => {
         await enabled(tx, account);
@@ -392,7 +396,7 @@ export function createConversationStore(db: Database, tenantId: string, key: Buf
       const items: (ConversationExport & { continued: boolean })[] = [];
       let bytes = 0, after = from;
       for (;;) {
-        const rows = (await db.query<Row & { state_sealed: Buffer | null; pin: Date | null }>(`SELECT ${HEADER}, state_sealed, pinned_at AS pin FROM ${CONVERSATIONS}
+        const rows = (await db.query<Row & { state_sealed: Buffer | null; pin: Date | null; updated_at: Date }>(`SELECT ${HEADER}, state_sealed, pinned_at AS pin, updated_at FROM ${CONVERSATIONS}
           WHERE tenant_id=$1 AND account_id=$2 AND ($3::timestamptz IS NULL OR (created_at, conversation_id) >= ($3::timestamptz, $4::text))
           ORDER BY created_at, conversation_id LIMIT 50`, [tenantId, account, after?.at ?? null, after?.id ?? ''])).rows;
         for (const row of rows) {
@@ -401,8 +405,9 @@ export function createConversationStore(db: Database, tenantId: string, key: Buf
           const view = header(account, row);
           const page = await entries(account, row.conversation_id, continuing);
           const item = { id: row.conversation_id, title: view?.title ?? '', titleCustom: row.title_custom, pinnedAt: row.pin ? iso(row.pin) : null,
-            createdAt: iso(row.created_at), lastActivityAt: iso(row.last_activity_at), messageCount: Number(row.message_count),
-            messages: page.list.map(({ at, message }) => ({ at, message })), state: continuing === 0 ? readState(account, row.conversation_id, row.state_sealed) : null,
+            createdAt: iso(row.created_at), lastActivityAt: iso(row.last_activity_at), updatedAt: iso(row.updated_at), messageCount: Number(row.message_count),
+            stateVersion: Number(row.state_version),
+            messages: page.list.map(({ at, ref, message }) => ({ at, ref, message })), state: continuing === 0 ? readState(account, row.conversation_id, row.state_sealed) : null,
             continued: continuing > 0 };
           const size = utf8(JSON.stringify(item));
           if (items.length && bytes + size > CONVERSATION_LIMITS.pageBytes) return { settings, items, next: `${iso(row.created_at)}|${row.conversation_id}|${continuing}` };
@@ -412,7 +417,9 @@ export function createConversationStore(db: Database, tenantId: string, key: Buf
         }
         if (rows.length < 50) return { settings, items, next: null };
         const last = rows.at(-1)!;
-        // Resume strictly after the last conversation read (the `>=` above re-reads it; it is skipped by its `-1` place).
+        // Resume strictly after the last conversation read (the `>=` above re-reads it; it is skipped by its `-1` place). A page holds at most one
+        // batch of conversations (each its own message read), so its work is bounded as well as its bytes.
+        if (items.length) return { settings, items, next: `${iso(last.created_at)}|${last.conversation_id}|-1` };
         after = { at: last.created_at, id: last.conversation_id, after: -1 };
       }
     },

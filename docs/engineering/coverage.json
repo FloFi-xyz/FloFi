@@ -2673,6 +2673,10 @@
     "app.appv2.amount-assist": {
       "path": "apps/reference-dapp/src/appv2/amount-assist.test.tsx",
       "stage": "unit"
+    },
+    "app.app.conversation-action": {
+      "path": "apps/reference-dapp/src/app/conversation-action.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -3158,7 +3162,8 @@
         "app.server.bitcoin-wallet.transfer-plan",
         "app.domain.copilot-bitcoin-recipients",
         "app.accounts.conversation-store.pg",
-        "app.appv2.conversation-sync"
+        "app.appv2.conversation-sync",
+        "app.app.conversation-action"
       ],
       "gaps": [
         "Live Privy is unverified: the suites verify real ES256 access tokens with the official @privy-io/node SDK against a local key, and the browser suite uses the MOCKED loopback Privy stand-in (e2e/privy-emulator.ts). They certify FloFi's verification, linking, isolation and signing-gate rules, not Privy itself; docs/deploy/LIVE-VERIFICATION-PRIVY.md is the owner's live check.",

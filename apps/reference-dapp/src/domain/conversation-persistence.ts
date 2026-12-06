@@ -24,6 +24,8 @@ import { looksSecret } from './copilot-conversation';
 import { pageExitInProgress } from '../accounts/page-exit';
 
 export const CONVERSATION_STORAGE_PREFIX = 'flofi:conversation:v1:';
+/** APPV2: the tab's copy of a guest's V2 conversations carried through sign-in (`appv2/conversation-sync.ts`); forgotten with the rest. */
+export const V2_VISIT_STORAGE_KEY = 'flofi:v2-visit-conversations:v1';
 const FORMAT = 'flofi.conversation.v1';
 // At most about 2 million characters for the whole tab (10 × 200 000), well inside the browser's sessionStorage quota for this origin.
 export const CONVERSATION_LIMITS = Object.freeze({ messages: 200, bytes: 200_000, conversations: 10, retentionMs: 24 * 60 * 60_000 });
@@ -201,5 +203,6 @@ export function forgetConversations(storage: WriteStorage, only?: { readonly sco
   try {
     if (only) { const key = conversationStorageKey(only.scope, only.workflowId); if (key) storage.removeItem(key); return; }
     for (const entry of storedKeys(storage)) storage.removeItem(entry.key);
+    storage.removeItem(V2_VISIT_STORAGE_KEY);
   } catch { /* storage is optional */ }
 }

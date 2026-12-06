@@ -81,14 +81,19 @@ lifecycle questions (add another or review, confirm the workflow, execute now) a
 
 **What the writer guarantees (`appv2/conversation-sync.ts`).** A conversation deleted in a visit is never written again in it (a deletion that
 races a creation deletes the new record again). Turning history on keeps only what follows: conversations this visit already had are offered in
-Privacy & memory (“Keep them”), never uploaded by themselves. A change arriving while a write runs is folded into one more write of the newest
-snapshot. After a state conflict, the other device's newer state stands (this page writes no state for that conversation until it is reopened);
+Privacy & memory (“Keep them”), never uploaded by themselves — also when this page never read history as off (a choice recorded after the page
+began counts as made in this visit) — and what is said while history is off is never written later, not even after it is turned on again (a batch
+the server refuses because history was turned off elsewhere is never sent again either). A change arriving while a write runs is folded into one
+more write of the newest snapshot; a conversation being kept by “Keep them” is written by nothing else meanwhile. After a state conflict, the other device's newer state stands (this page writes no state for that conversation until it is reopened);
 after a reopen, no state is written until the Editor shows the plan that was read. V2 conversations are never copied to the tab's sessionStorage
 (the `/app` tab copy is unchanged).
 
 **Ownership and isolation.** The account is the verified FloFi session of the request (sealed HttpOnly cookie plus the unrevoked server row),
 never an argument and never a wallet; the embedded approval route is refused. Every statement is scoped to `(tenant_id, account_id)` from that
-session.
+session. Every write and deletion also names the account the page was loaded for (the opaque `server/conversation-scope.ts` digest): when the
+request's session is another account — another tab signed in to it — it changes nothing (`ACCOUNT_SESSION_CHANGED`), and that page writes nothing
+more. New content (turning history on, creating, appending, saving the state, renaming, pinning) also passes the closed-beta Flight gate
+(`withFlightProductAccess`), as other new product use does; reading, turning history off and deleting need the session only.
 
 ## Storage limits (technical, not product limits)
 
@@ -99,16 +104,18 @@ There is no limit on how many conversations an account keeps, how many messages 
 | Title | 80 characters, one line | What the sidebar can show; longer first messages are cut with an ellipsis. Rename has the same rule. |
 | One message | 65,000 bytes of JSON before sealing (column check 65,536 sealed) | Far above a chat message; bounds one row. A larger message drops its Review summary first, then is not kept. |
 | One state | 512 KiB of JSON before sealing | A plan plus one question; bounds the single state row rewritten on each change. |
-| One append | 50 messages and 768,000 bytes of JSON per request | Fits the Server Action body limit (1 MB by default; `next.config.ts` does not raise it); a longer backlog is sent in several requests. |
+| One append | 50 messages and 768,000 bytes of JSON per request, enforced by the store (`CONVERSATION_INVALID`) as well as the writer | Fits the Server Action body limit (1 MB by default; `next.config.ts` does not raise it); a longer backlog is sent in several requests. |
 | One read page | 2,000,000 bytes of message JSON per page of a conversation or of the download | Well under the 4.5 MB response limit of a hosted function; reopening and the download page through the rest. |
 | List page / search results | 50 per page (all pinned first, without a cap), 50 results; query 80 characters | Response size. "Show more" pages through the rest. |
-| Writes | 600 per account per 10 minutes (bucket `conversations:<account>`) | Bounds the request rate, not the bytes: up to ~460 MB of appends per account per 10 minutes in the worst case. |
-| Reads that open content | 1,200 per account per 10 minutes (bucket `conversations-read:`): a search, a page of a conversation, a page of the download | Bounds decryption work per account. |
+| Writes | 600 per account per 10 minutes (bucket `conversations:<account>`) | Bounds the request rate, not the bytes: at most 600 × 768,000 ≈ 460 MB of message JSON per account per 10 minutes. Measured on disposable PostgreSQL 18 (2026-12-06): a maximum append grows the tables by ~858 KB and writes ~854 KB of WAL, so the worst case is ~515 MB stored and ~513 MB of WAL per account per 10 minutes. |
+| Reads that open content | 1,200 per account per 10 minutes (bucket `conversations-read:`): a page of the list, a search, a page of a conversation, a page of the download | Bounds decryption work per account. |
 | Erasure | 600 per account per 10 minutes (bucket `conversations-erase:`): turning history off, deleting one or all | Separate, so writes or reads never block turning off or deleting. |
 | Guest visit copy | `sessionStorage` of the tab, 30 minutes, read once by the first signed-in page | Only so a guest can choose to keep this visit's conversations after signing in; never uploaded without that choice. |
 
 Title search decrypts the account's titles in batches of 500 per request, so its cost grows linearly with the number of kept conversations. There
-is no per-account byte quota: the owner may want operator monitoring of table growth (decision pending, not added here).
+is no per-account byte quota: the owner may want operator monitoring of table growth (decision pending, not added here). Representative sizes
+(same measurement): a typical message is its JSON plus 28 bytes sealed (12-byte IV, 16-byte tag), e.g. 61 → 89 bytes; a one-step plan's state
+is ~1.5 KB and a three-step plan's ~4 KB; a retried append adds nothing.
 
 ## Stages
 
@@ -158,14 +165,18 @@ is no per-account byte quota: the owner may want operator monitoring of table gr
 - **Account deletion** removes the choice, every conversation and every message (foreign-key cascade). The duplicate-account retirement check
   treats a kept conversation as data (`CONVERSATIONS`), so retiring an account never silently discards one.
 - **Access / download.** The person downloads, from Privacy & memory, one JSON file with their choice record and everything kept of each
-  conversation (title and whether renamed, pin time, times and count, every message with its time, the plan, the Canvas and the open question),
-  fetched in bounded pages. It needs the key; deleting does not.
+  conversation (title and whether renamed, pin time, its times — created, last activity, last change — message count and state version, every
+  message with its time and writer reference, the plan, the Canvas and the open question), fetched in pages bounded in bytes and in work (at most
+  one batch of 50 conversations per page). It needs the key; deleting does not.
 - **Owner and counsel (open).** The legal basis for this processing (consent, given the explicit opt-in, is the natural candidate), the privacy
   notice's version date and any announcement of the change, and an operator procedure for an access or erasure request from someone who can no
   longer sign in (this build forbids deleting conversations on people's behalf; account deletion removes them). None is decided here.
 - **Backups (limitation).** A deletion takes effect in the live database only. Copies remain, sealed, in Neon point-in-time recovery history, in
-  any restore point taken for a release and in any branch created from production, until that window passes or the copy is deleted. This build
-  does not read or change the configured window; the owner confirms it before the disclosure is final. Anyone holding both a backup and
+  Neon's automatic snapshots, in any restore point taken for a release and in any branch created from production, until that window passes or the
+  copy is deleted. Configuration read on 2026-12-06 (read-only, Neon project `Flofi`, branch `production`): point-in-time history 604,800 s (7
+  days); automatic snapshots daily at 06:00, each kept 2,592,000 s (30 days). Restore-point and rehearsal branches of production persist until
+  someone deletes them; several existed that day. The owner decides a deletion rule for those branches and confirms the windows before the
+  disclosure is final (this build changes none of them). Anyone holding both a backup and
   `FLOFI_CONVERSATION_SECRET` could open those copies, so the secret is held to the same standard as the database credentials.
 - **No other use.** Keeping a conversation does not enable personalization, training, profiling or learning. Copilot learning stays governed
   only by its own setting (`docs/security/LEARNING-PRIVACY.md`); nothing reads conversation tables for it. The store logs no title, message or

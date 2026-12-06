@@ -11,8 +11,9 @@ import { Icon, paths } from './icons';
 import { routePath, signInPath } from './paths';
 import { RecentRow } from './recent-row';
 import { conversationsState as conversationsStateNow, localMatches, rememberConversation, showConversation, useConversations, type RecentConversation } from './recents';
-import { chooseHistory, deleteRecent, dropStashedVisit, keepVisit, loadMoreConversations, readKept, refreshHistory, searchKept, stashedVisit, stashVisitForSignIn, syncConversation,
-  type VisitConversation } from './conversation-sync';
+import { bindConversationScope, chooseHistory, deleteRecent, dropStashedVisit, expireStashedVisit, keepVisit, loadMoreConversations, readKept, refreshHistory, searchKept,
+  stashedVisit, stashVisitForSignIn, syncConversation, type VisitConversation } from './conversation-sync';
+import { useProductBootstrap } from '../state/product-bootstrap';
 import { CONVERSATION_ID } from '../domain/conversation-history';
 import { SIDEBAR, dragSidebarTo, setSidebarCollapsed, setSidebarWidth, useSidebarState } from './sidebar-state';
 import { closeAccount, openAccount } from './account-dialog';
@@ -122,10 +123,13 @@ export function AppV2Shell({ view }: { view: ShellView }) {
    * shown is kept, the address names it, so a reload returns to it. A guest who just signed in is offered this visit's conversations.
    */
   const reopenedFromAddress = useRef(false);
+  // The FloFi account this page was loaded for: every history write and deletion names it (`bindConversationScope`).
+  const pageScope = useProductBootstrap().conversationScope ?? null;
   useEffect(() => {
+    bindConversationScope(pageScope);
     void refreshHistory().then(async () => {
       const status = conversationsStateNow().status;
-      if (status.signedIn && status.available) setVisit(stashedVisit()); else if (status.signedIn) dropStashedVisit();
+      if (status.signedIn && status.available) setVisit(stashedVisit()); else if (status.signedIn) dropStashedVisit(); else expireStashedVisit();
       const wanted = new URLSearchParams(window.location.search).get('c');
       if (reopenedFromAddress.current || !wanted) return;
       reopenedFromAddress.current = true;

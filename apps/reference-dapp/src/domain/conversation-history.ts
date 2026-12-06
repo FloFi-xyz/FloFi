@@ -55,13 +55,18 @@ export const newConversationId = () => `cnv_${randomBase32()}`;
 
 /**
  * Whether text the person wrote may hold a private key, secret key or recovery phrase, for what is KEPT in the account (stricter than the tab's
- * copy): the chat's own rules (`mayHoldSecret`), and twelve consecutive, nearly all distinct word-list-shaped words (3–8 lowercase letters)
- * anywhere in it, as a recovery phrase pasted inside a sentence is. Erring towards not keeping only means that text is not kept.
+ * copy): the chat's own rules (`mayHoldSecret`), a Bitcoin private key in its wallet-import form (`WIF`), and twelve consecutive, nearly all
+ * distinct word-list-shaped words (3–8 lowercase letters) anywhere in it, as a recovery phrase pasted inside a sentence is — with its numbering
+ * dropped whatever its form (`1.`, `2)`, or a bare `3` before each word or on its own line). Erring towards not keeping only means that text is
+ * not kept.
  */
 const WORDLIKE = /^[a-z]{3,8}$/;
+/** A Bitcoin private key in wallet-import format, standing alone: base58, 51 characters from `5`/`9` (uncompressed) or 52 from `K`/`L`/`c` (compressed). */
+const WIF = /(?:^|[^1-9A-HJ-NP-Za-km-z])(?:[59][1-9A-HJ-NP-Za-km-z]{50}|[KLc][1-9A-HJ-NP-Za-km-z]{51})(?![1-9A-HJ-NP-Za-km-z])/;
 export function holdsSecret(text: string): boolean {
-  if (mayHoldSecret(text)) return true;
-  const words = text.toLowerCase().replace(/\b\d{1,2}\s*[.):-]/g, ' ').replace(/[,.;:!?"'“”()[\]-]/g, ' ').split(/\s+/);
+  if (mayHoldSecret(text) || WIF.test(text)) return true;
+  const words = text.toLowerCase().replace(/\b\d{1,2}\s*[.):-]/g, ' ').replace(/[,.;:!?"'“”()[\]-]/g, ' ').split(/\s+/)
+    .filter(word => word && !/^\d{1,2}$/.test(word));
   // Twelve consecutive word-list-shaped words, nearly all distinct (as a phrase's are; a repeated sentence is not one).
   for (let start = 0; start + 12 <= words.length; start++) {
     const window = words.slice(start, start + 12);
@@ -148,9 +153,9 @@ const utf8Bytes = (text: string) => new TextEncoder().encode(text).length;
  * may hold a secret or exceeds the message bound (its Review summary is dropped first; its text alone is kept if that fits).
  */
 export function keptMessage(message: ChatMessage): ChatMessage | null {
-  // Everything the person wrote (every field, with the stricter rule) and everything a model wrote; FloFi's own copy carries public addresses and
-  // transaction hashes, so its text is not scanned (as in the tab's copy).
-  if (message.role === 'you' && strings(message).some(holdsSecret) || message.role === 'ai' && strings(message).some(mayHoldSecret)) return null;
+  // Everything the person wrote and everything a model wrote (every field, with the stricter rule: a model may repeat what it was given); FloFi's
+  // own copy carries public addresses and transaction hashes, so its text is not scanned (as in the tab's copy).
+  if ((message.role === 'you' || message.role === 'ai') && strings(message).some(holdsSecret)) return null;
   const kept = historical(message);
   const fits = (value: ChatMessage) => utf8Bytes(JSON.stringify(value)) <= CONVERSATION_LIMITS.messageBytes;
   if (fits(kept)) return kept;
@@ -225,9 +230,9 @@ export function stateShape(value: unknown): ConversationState | null {
 
 /**
  * One conversation as an export (Privacy & memory → Download): everything kept of it, opened — its title and whether the person wrote it, when it
- * was pinned, its times and message count, every message as kept (with when it was kept) and its restorable state (the plan, the Canvas, the open
- * question).
+ * was pinned, its times (created, last activity, last change), message count and state version, every message as kept (with when it was kept and
+ * its writer reference, `<page nonce>:<number>`) and its restorable state (the plan, the Canvas, the open question).
  */
 export type ConversationExport = { readonly id: string; readonly title: string; readonly titleCustom: boolean; readonly pinnedAt: string | null;
-  readonly createdAt: string; readonly lastActivityAt: string; readonly messageCount: number;
-  readonly messages: readonly { readonly at: string; readonly message: ChatMessage }[]; readonly state: ConversationState | null };
+  readonly createdAt: string; readonly lastActivityAt: string; readonly updatedAt: string; readonly messageCount: number; readonly stateVersion: number;
+  readonly messages: readonly { readonly at: string; readonly ref: string; readonly message: ChatMessage }[]; readonly state: ConversationState | null };

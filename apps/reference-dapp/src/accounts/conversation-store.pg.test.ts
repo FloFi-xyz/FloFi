@@ -179,6 +179,12 @@ describe('conversation history store (PostgreSQL, schema 42)', { timeout: 120_00
     await expect(store().append(ACCOUNT, id, many)).rejects.toThrow('CONVERSATION_INVALID');
     await expect(store().append(ACCOUNT, id, [{ ref: 'bad', message: said(1, 'x') }])).rejects.toThrow('CONVERSATION_INVALID');
     await expect(store().append(ACCOUNT, id, [{ ref: ref(200), message: { id: 1, role: 'admin', text: 'x' } as unknown as ChatMessage }])).rejects.toThrow('CONVERSATION_INVALID');
+    // Final review: the request's byte bound is the server's too (not only the writer's): above `appendBytes` of JSON, refused whole.
+    const heavy = 'FloFi summary. '.repeat(4_000);
+    const bulky = Array.from({ length: 13 }, (_, n) => ({ ref: ref(300 + n), message: said(300 + n, heavy, 'flofi') }));
+    expect(bulky.reduce((bytes, item) => bytes + Buffer.byteLength(JSON.stringify(item.message)), 0)).toBeGreaterThan(CONVERSATION_LIMITS.appendBytes);
+    await expect(store().append(ACCOUNT, id, bulky)).rejects.toThrow('CONVERSATION_INVALID');
+    expect(await store().append(ACCOUNT, id, bulky.slice(0, 12))).toMatchObject({ appended: 12 });
   });
 
   it('renames and pins without touching content; lists pinned first then by activity, in pages; searches titles only', async () => {
@@ -249,8 +255,10 @@ describe('conversation history store (PostgreSQL, schema 42)', { timeout: 120_00
     expect(page.next).toBeNull();
     const [exported] = page.items;
     expect(exported).toMatchObject({ id, title: 'Weekly', titleCustom: true, pinnedAt: expect.any(String), messageCount: 2, continued: false,
-      state: { name: 'Weekly buy', canvas: { open: false }, clarification: null } });
+      updatedAt: expect.any(String), stateVersion: 1, state: { name: 'Weekly buy', canvas: { open: false }, clarification: null } });
     expect(exported!.messages.map(({ message }) => [message.role, message.text])).toEqual([['you', 'swap 2 USDC'], ['flofi', 'Swap added.']]);
+    // Everything stored in clear is in the download too: each message's writer reference.
+    expect(exported!.messages.map(({ ref: writer }) => writer)).toEqual([ref(1), ref(2)]);
     expect(exported!.messages.every(({ at }) => !Number.isNaN(Date.parse(at)))).toBe(true);
     expect(exported!.state!.workflow).toEqual(expect.objectContaining({ workflowId: expect.any(String) }));
     expect((await store().exportPage(OTHER)).items).toEqual([]);
@@ -260,8 +268,9 @@ describe('conversation history store (PostgreSQL, schema 42)', { timeout: 120_00
     await store().setEnabled(ACCOUNT, true);
     const big = newConversationId(), small = newConversationId(), long = 'FloFi summary. '.repeat(4_000);
     await store().create(ACCOUNT, big, 'a long one');
-    for (let at = 0; at < 40; at += 20)
-      await store().append(ACCOUNT, big, Array.from({ length: 20 }, (_, index) => ({ ref: ref(at + index), message: said(at + index, `${at + index} ${long}`, 'flofi') })));
+    // Requests of 10 (each under the request's byte bound, as the writer sends them).
+    for (let at = 0; at < 40; at += 10)
+      await store().append(ACCOUNT, big, Array.from({ length: 10 }, (_, index) => ({ ref: ref(at + index), message: said(at + index, `${at + index} ${long}`, 'flofi') })));
     await store().create(ACCOUNT, small, 'a short one');
     await store().append(ACCOUNT, small, [{ ref: ref(1), message: said(1, 'hello') }]);
     // A conversation: page after page until `next` is null; the state only with the first page.
@@ -290,6 +299,20 @@ describe('conversation history store (PostgreSQL, schema 42)', { timeout: 120_00
     expect(seen.get(big)).toEqual(Array.from({ length: 40 }, (_, index) => index));
     expect(seen.get(small)).toEqual([0]);
     await expect(store().exportPage(ACCOUNT, 'not-a-cursor')).rejects.toThrow('CONVERSATION_INVALID');
+    // Bounded work too: a page holds at most one batch of 50 conversations, however small they are; every one is downloaded once.
+    const many = Array.from({ length: 120 }, () => newConversationId());
+    for (const id of many) await store().create(ACCOUNT, id, 'tiny');
+    const ids: string[] = [];
+    cursor = null;
+    for (let guard = 0; guard < 20; guard++) {
+      const page: Awaited<ReturnType<ReturnType<typeof store>['exportPage']>> = await store().exportPage(ACCOUNT, cursor);
+      expect(page.items.length).toBeLessThanOrEqual(50);
+      ids.push(...page.items.filter(item => !item.continued).map(item => item.id));
+      if (!page.next) break;
+      cursor = page.next;
+    }
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.filter(id => many.includes(id))).toHaveLength(120);
   });
 
   it('turns history off and deletes without the sealing key (withdrawn key), and never turns it on without it', async () => {
@@ -316,7 +339,11 @@ describe('conversation history store (PostgreSQL, schema 42)', { timeout: 120_00
     const result = await store().append(ACCOUNT, id, [
       { ref: ref(1), message: said(1, `here are my 12 words ${phrase} thanks`) },
       { ref: ref(2), message: { id: 2, role: 'you', text: 'see note', notes: ['0x' + 'cd'.repeat(32)] } },
-      { ref: ref(3), message: said(3, 'swap 1 USDC to ETH') }]);
+      { ref: ref(3), message: said(3, 'swap 1 USDC to ETH') },
+      // Final review: a phrase numbered without punctuation, a Bitcoin private key (WIF), and a model message repeating a phrase.
+      { ref: ref(4), message: said(4, phrase.split(' ').map((word, index) => `${index + 1} ${word}`).join(' ')) },
+      { ref: ref(5), message: said(5, `my key is K${'zdR9iGJ7hWNbYBTyc8CgVv1bTRcAp7tJmfKqq7b7Fy8U4aTLYEZ'.slice(0, 51)}`) },
+      { ref: ref(6), message: said(6, `You wrote: ${phrase}.`, 'ai') }]);
     expect(result).toEqual({ appended: 1, messageCount: 1 });
     expect((await store().get(ACCOUNT, id)).messages.map(message => message.text)).toEqual(['swap 1 USDC to ETH']);
     await expect(store().saveState(ACCOUNT, id, state({ name: `my seed phrase is ${phrase}` }), 0)).rejects.toThrow('CONVERSATION_STATE_INVALID');

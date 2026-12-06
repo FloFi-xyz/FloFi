@@ -369,7 +369,9 @@ export function createAccountStore(db: Database, tenantId: string) {
       if (ownership.rows[0]?.installed && (await q.query("SELECT 1 FROM developer_project_owners o JOIN developer_projects p USING (tenant_id,project_id) WHERE o.tenant_id=$1 AND o.account_id=$2 AND p.status='ACTIVE' LIMIT 1", [tenantId, accountId])).rowCount)
         out.push('DEVELOPER_PROJECTS');
       // BUILD-FLOFI-CONVERSATION-HISTORY-001: an account that kept conversations (0042, when installed) is never retired as an empty duplicate.
-      const conversations = await q.query<{ installed: boolean }>("SELECT to_regclass('flofi_account_conversations') IS NOT NULL AS installed");
+      // Readable only once the policy grants it (between activating 0042 and re-applying the policy nothing can be kept, so nothing is skipped).
+      const conversations = await q.query<{ installed: boolean }>(`SELECT CASE WHEN to_regclass('public.flofi_account_conversations') IS NULL THEN false
+        ELSE has_table_privilege('public.flofi_account_conversations', 'SELECT') END AS installed`);
       if (conversations.rows[0]?.installed && (await q.query('SELECT 1 FROM flofi_account_conversations WHERE tenant_id=$1 AND account_id=$2 LIMIT 1', [tenantId, accountId])).rowCount)
         out.push('CONVERSATIONS');
       return out;

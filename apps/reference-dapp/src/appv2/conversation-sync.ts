@@ -7,6 +7,7 @@ import { CONVERSATION_ID, CONVERSATION_LIMITS, keptMessage, randomBase32, stateS
 import { appendConversationMessages, conversationHistoryStatus, createConversationRecord, deleteAllConversations, deleteConversationRecord, exportConversations,
   listConversations, pinConversationRecord, readConversationRecord, renameConversationRecord, saveConversationState, searchConversations,
   setConversationHistory } from '../app/conversation-action';
+import { V2_VISIT_STORAGE_KEY } from '../domain/conversation-persistence';
 import { applyPinned, applyTitle, conversationsState, conversationTitle, hasPlan, markPersisted, offerRestoredThread, receiveServerList, removeConversation,
   setHistoryStatus, visitConversations, type RecentConversation } from './recents';
 
@@ -46,6 +47,15 @@ const erased = new Set<string>();
 const unconsented = new Set<string>();
 /** Conversations of this visit in which the person has said something (whether or not history was on). */
 const spoken = new Set<string>();
+/**
+ * The FloFi account this page was loaded for (its opaque scope, `server/conversation-scope.ts`): every write and deletion names it, and the server
+ * refuses one whose account is no longer the request's (ACCOUNT_SESSION_CHANGED: another tab signed in to another account). After that refusal
+ * this page writes nothing more, and a deletion here never reports success for the other account's history.
+ */
+let pageScope: string | null = null, sessionChanged = false;
+export function bindConversationScope(scope: string | null): void { pageScope = scope; }
+/** When this page module started: a choice made after it is a choice made in this visit. */
+const PAGE_START = Date.now(), CLOCK_MARGIN_MS = 5 * 60_000;
 /** What the chat shows now, for the conversation it shows. */
 export type ConversationSnapshot = { readonly id: string; readonly messages: readonly ChatMessage[]; readonly workflow: SemanticWorkflow; readonly name: string;
   readonly canvasOpen: boolean; readonly clarification: SavedClarification | null };
@@ -53,13 +63,17 @@ export type ConversationSnapshot = { readonly id: string; readonly messages: rea
 let refreshing: Promise<void> | null = null;
 /**
  * Reads whether history can be kept here and the person's choice, then the first page of their conversations. When it turns on in this visit
- * (here or on another device), this visit's earlier conversations are left for the person's own choice.
+ * (here or on another device), this visit's earlier conversations are left for the person's own choice — also when this page never read it off
+ * (its first read failed, or history was not yet available here): a choice recorded after this page began counts as made in this visit (erring
+ * towards "earlier"). `fresh`: a read that starts after the caller's change (one already in flight may predate it).
  */
-export function refreshHistory(): Promise<void> {
+export function refreshHistory(fresh = false): Promise<void> {
+  if (fresh && refreshing) return refreshing.then(() => refreshHistory());
   refreshing ??= (async () => {
     try {
       const status = await conversationHistoryStatus(), before = conversationsState().status;
-      if (status.enabled && before.signedIn && before.erasable && !before.enabled) markEarlier();
+      const choseInThisVisit = status.changedAt !== null && Date.parse(status.changedAt) >= PAGE_START - CLOCK_MARGIN_MS;
+      if (status.enabled && !before.enabled && (before.signedIn && before.erasable || choseInThisVisit)) markEarlier();
       setHistoryStatus({ available: status.available, erasable: status.erasable, signedIn: status.signedIn, enabled: status.enabled, kept: status.kept });
       if (!status.available) return;
       const listed = await listConversations();
@@ -88,6 +102,8 @@ export async function searchKept(query: string): Promise<readonly string[]> {
 }
 
 const stopWriting = (code: string) => {
+  // Another account signed in (another tab): this page, loaded for the previous one, writes and deletes nothing more and reads no other list.
+  if (code === 'ACCOUNT_SESSION_CHANGED') { sessionChanged = true; return; }
   if (code === 'CONVERSATION_HISTORY_DISABLED' || code === 'CONVERSATIONS_UNAVAILABLE' || code === 'ACCOUNT_SESSION_REQUIRED') void refreshHistory();
 };
 function stateOf(snapshot: ConversationSnapshot): ConversationState | null {
@@ -119,7 +135,13 @@ export function messageBatches(messages: readonly ChatMessage[], writer: string)
 export async function syncConversation(snapshot: ConversationSnapshot): Promise<void> {
   if (!CONVERSATION_ID.test(snapshot.id)) return;
   if (snapshot.messages.some(message => message.role === 'you')) spoken.add(snapshot.id);
-  if (!conversationsState().status.enabled || erased.has(snapshot.id)) return;
+  if (sessionChanged || erased.has(snapshot.id)) return;
+  if (!conversationsState().status.enabled) {
+    // History off: nothing is written, and what is said now is never written later either (turning it on again keeps only what follows).
+    const kept = uploads.get(snapshot.id);
+    if (kept?.created) for (const message of snapshot.messages) if (message.id >= kept.base) kept.sent.add(message.id);
+    return;
+  }
   const upload = uploadOf(snapshot.id);
   if (!upload.created && unconsented.has(snapshot.id)) return;
   upload.latest = snapshot;
@@ -137,18 +159,22 @@ async function write(snapshot: ConversationSnapshot, upload: Upload): Promise<vo
     const title = conversationTitle(snapshot.messages);
     if (!title) return;
     upload.createTried = true;
-    const created = await createConversationRecord(id, title);
+    const created = await createConversationRecord(id, title, pageScope);
     if (!created.ok) { stopWriting(created.code); return; }
     // Deleted while it was being created: the deletion stands.
-    if (erased.has(id)) { await deleteConversationRecord(id).catch(() => null); return; }
+    if (erased.has(id)) { await deleteConversationRecord(id, pageScope).catch(() => null); return; }
     upload.created = true; markPersisted(id);
   }
   const pending = snapshot.messages.filter(message => message.id >= upload.base && !upload.sent.has(message.id));
   for (const batch of messageBatches(pending, upload.writer)) {
     if (!live()) return;
     if (batch.items.length) {
-      const appended = await appendConversationMessages(id, batch.items);
-      if (!appended.ok) { stopWriting(appended.code); return; }
+      const appended = await appendConversationMessages(id, batch.items, pageScope);
+      if (!appended.ok) {
+        // Refused because history is off (turned off elsewhere): these messages were said while it was off and are never kept later.
+        if (appended.code === 'CONVERSATION_HISTORY_DISABLED') for (const message of pending) upload.sent.add(message.id);
+        stopWriting(appended.code); return;
+      }
     }
     for (const message of batch.ids) upload.sent.add(message);
   }
@@ -161,7 +187,7 @@ async function write(snapshot: ConversationSnapshot, upload: Upload): Promise<vo
   }
   const state = stateOf(snapshot), json = state ? JSON.stringify(state) : null;
   if (!state || json === upload.stateJson) return;
-  const saved = await saveConversationState(id, state, upload.stateVersion);
+  const saved = await saveConversationState(id, state, upload.stateVersion, pageScope);
   if (saved.ok) { upload.stateVersion = saved.value.stateVersion; upload.stateJson = json; }
   else if (saved.code === 'CONVERSATION_STATE_CONFLICT') upload.stateHeld = true;
   else stopWriting(saved.code);
@@ -191,11 +217,11 @@ export async function readKept(id: string): Promise<ConversationState | null | '
 
 /** Rename, pin and delete: a kept conversation on the server first (nothing changes here if it refuses), this visit's one here. */
 export async function renameRecent(entry: RecentConversation, title: string): Promise<boolean> {
-  if (entry.persisted) { const done = await renameConversationRecord(entry.id, title).catch(() => null); if (!done?.ok) return false; }
+  if (entry.persisted) { const done = await renameConversationRecord(entry.id, title, pageScope).catch(() => null); if (!done?.ok) { if (done) stopWriting(done.code); return false; } }
   return applyTitle(entry.id, title);
 }
 export async function pinRecent(entry: RecentConversation, pinned: boolean): Promise<boolean> {
-  if (entry.persisted) { const done = await pinConversationRecord(entry.id, pinned).catch(() => null); if (!done?.ok) return false; }
+  if (entry.persisted) { const done = await pinConversationRecord(entry.id, pinned, pageScope).catch(() => null); if (!done?.ok) { if (done) stopWriting(done.code); return false; } }
   applyPinned(entry.id, pinned);
   return true;
 }
@@ -203,8 +229,8 @@ export async function pinRecent(entry: RecentConversation, pinned: boolean): Pro
 export async function deleteRecent(entry: RecentConversation): Promise<boolean> {
   erased.add(entry.id);
   if (entry.persisted || uploads.get(entry.id)?.createTried) {
-    const done = await deleteConversationRecord(entry.id).catch(() => null);
-    if (!done?.ok && done?.code !== 'CONVERSATION_NOT_FOUND') { erased.delete(entry.id); return false; }
+    const done = await deleteConversationRecord(entry.id, pageScope).catch(() => null);
+    if (!done?.ok && done?.code !== 'CONVERSATION_NOT_FOUND') { if (done) stopWriting(done.code); erased.delete(entry.id); return false; }
   }
   removeConversation(entry.id);
   uploads.delete(entry.id);
@@ -213,8 +239,9 @@ export async function deleteRecent(entry: RecentConversation): Promise<boolean> 
 
 /** Privacy & memory: the person's choice. Turning it on keeps only what follows (earlier conversations only if they choose); turning it off deletes nothing. */
 export async function chooseHistory(enabled: boolean): Promise<boolean> {
-  const done = await setConversationHistory(enabled).catch(() => null);
-  await refreshHistory();
+  const done = await setConversationHistory(enabled, pageScope).catch(() => null);
+  if (done && !done.ok) stopWriting(done.code);
+  await refreshHistory(true);
   return Boolean(done?.ok);
 }
 /** Deletes every kept conversation; none of them is written again in this visit (the conversation shown goes on in this visit only). */
@@ -223,10 +250,10 @@ export async function deleteAllKept(): Promise<boolean> {
   for (const [id, upload] of uploads) if (upload.createTried && !touched.includes(id)) touched.push(id);
   const fresh = touched.filter(id => !erased.has(id));
   for (const id of fresh) erased.add(id);
-  const done = await deleteAllConversations().catch(() => null);
-  if (!done?.ok) { for (const id of fresh) erased.delete(id); return false; }
+  const done = await deleteAllConversations(pageScope).catch(() => null);
+  if (!done?.ok) { if (done) stopWriting(done.code); for (const id of fresh) erased.delete(id); return false; }
   for (const id of touched) { removeConversation(id); uploads.delete(id); }
-  await refreshHistory();
+  await refreshHistory(true);
   return true;
 }
 /** The person's own download: every page of it, joined into one JSON file (their choice, then each conversation with everything kept of it). */
@@ -259,24 +286,27 @@ export async function downloadKept(): Promise<boolean> {
 export async function keepVisit(items: readonly VisitConversation[]): Promise<number> {
   let kept = 0;
   for (const item of items) {
-    erased.delete(item.id); unconsented.delete(item.id);
-    const created = await createConversationRecord(item.id, item.title).catch(() => null);
+    if (sessionChanged) break;
+    // Still "unconsented" while it is being kept: a sync of the same conversation meanwhile writes nothing (no second writer, no duplicates).
+    erased.delete(item.id); unconsented.add(item.id);
+    const created = await createConversationRecord(item.id, item.title, pageScope).catch(() => null);
     if (!created?.ok) { if (created) stopWriting(created.code); continue; }
     const writer = randomBase32();
     let ok = true;
     for (const batch of messageBatches(item.messages, writer)) {
       if (!batch.items.length) continue;
-      const appended = await appendConversationMessages(item.id, batch.items).catch(() => null);
+      const appended = await appendConversationMessages(item.id, batch.items, pageScope).catch(() => null);
       if (!(ok = Boolean(appended?.ok))) break;
     }
     if (!ok) continue;
     const state = item.state ? stateShape(item.state) : null;
-    const saved = state ? await saveConversationState(item.id, state, created.value.conversation.stateVersion).catch(() => null) : null;
+    const saved = state ? await saveConversationState(item.id, state, created.value.conversation.stateVersion, pageScope).catch(() => null) : null;
     kept += 1;
     uploads.set(item.id, { ...freshUpload(), base: Math.max(0, ...item.messages.map(message => message.id + 1)), created: true, createTried: true,
       stateVersion: saved?.ok ? saved.value.stateVersion : created.value.conversation.stateVersion, stateJson: saved?.ok && state ? JSON.stringify(state) : null });
+    unconsented.delete(item.id);
   }
-  await refreshHistory();
+  await refreshHistory(true);
   return kept;
 }
 
@@ -287,7 +317,7 @@ export async function keepVisit(items: readonly VisitConversation[]): Promise<nu
  * Messages are kept as the account's history would keep them (`keptMessage`: no answer buttons, nothing that may hold a secret).
  */
 export type VisitConversation = { readonly id: string; readonly title: string; readonly messages: readonly ChatMessage[]; readonly state: ConversationState | null };
-const VISIT_KEY = 'flofi:v2-visit-conversations:v1', VISIT_TTL_MS = 30 * 60_000;
+const VISIT_KEY = V2_VISIT_STORAGE_KEY, VISIT_TTL_MS = 30 * 60_000;
 const visitStorage = () => { try { return window.sessionStorage; } catch { return null; } };
 let visitMemory: VisitConversation[] | null = null;
 export function visitItems(entries: readonly RecentConversation[] = visitConversations()): VisitConversation[] {
@@ -316,5 +346,13 @@ export function stashedVisit(): VisitConversation[] {
   } catch { return []; }
 }
 export function dropStashedVisit(): void { visitMemory = []; try { visitStorage()?.removeItem(VISIT_KEY); } catch { /* storage is optional */ } }
+/** A guest's page: a carried copy past its 30 minutes (or unreadable) is removed from the tab, never left at rest. */
+export function expireStashedVisit(): void {
+  const storage = visitStorage();
+  try {
+    const value = JSON.parse(storage?.getItem(VISIT_KEY) ?? 'null') as { savedAt?: unknown } | null;
+    if (value && (typeof value.savedAt !== 'number' || Date.now() - value.savedAt > VISIT_TTL_MS)) storage?.removeItem(VISIT_KEY);
+  } catch { try { storage?.removeItem(VISIT_KEY); } catch { /* storage is optional */ } }
+}
 /** Only for tests: forgets this page's writing state. */
-export function forgetConversationSync(): void { uploads.clear(); erased.clear(); unconsented.clear(); spoken.clear(); visitMemory = null; refreshing = null; }
+export function forgetConversationSync(): void { uploads.clear(); erased.clear(); unconsented.clear(); spoken.clear(); visitMemory = null; refreshing = null; pageScope = null; sessionChanged = false; }

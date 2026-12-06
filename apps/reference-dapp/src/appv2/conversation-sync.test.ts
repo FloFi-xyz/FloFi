@@ -3,19 +3,26 @@
 // stored; every call is inspected). Proven: a deleted conversation is never written again; turning history on never uploads what this visit
 // said before (only the person's "Keep them" does); a write arriving mid-write is folded into the NEWEST snapshot; requests are bounded in bytes;
 // a state conflict never overwrites another device's state; after a reopen no state is written until the plan read is shown; a sign-in stash is
-// read once.
+// read once. Final review (2026-12-06): what is said while history is off is never written after it is turned on again; a page that never read it
+// off treats earlier conversations as earlier; every write and deletion names the page's account and stops after another account signs in; "Keep
+// them" and a sync of the same conversation never write it twice; a choice is followed by a fresh read; a carried guest copy expires at rest.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import type { ChatMessage } from '../domain/chat-message';
 import { CONVERSATION_LIMITS, newConversationId } from '../domain/conversation-history';
 
-type Call = { readonly name: string; readonly args: readonly unknown[] };
-const f = vi.hoisted(() => ({ calls: [] as Call[], status: { available: true, erasable: true, signedIn: true, enabled: true, kept: 0, noticeVersion: 1, changedAt: null },
-  gate: null as null | Promise<void>, conflict: false, read: null as unknown }));
+type Call = { readonly name: string; readonly args: readonly unknown[]; refused?: boolean };
+const f = vi.hoisted(() => ({ calls: [] as Call[], status: { available: true, erasable: true, signedIn: true, enabled: true, kept: 0, noticeVersion: 1, changedAt: null as string | null },
+  gate: null as null | Promise<void>, conflict: false, read: null as unknown, disabled: false, session: 'scope-account-a' }));
+/** The writes and deletions that name the page's account (their last argument). */
+const SCOPED = new Set(['createConversationRecord', 'appendConversationMessages', 'saveConversationState', 'renameConversationRecord', 'pinConversationRecord',
+  'deleteConversationRecord', 'deleteAllConversations', 'setConversationHistory']);
 vi.mock('../app/conversation-action', () => {
   const record = (name: string) => async (...args: unknown[]) => {
     f.calls.push({ name, args });
     if (name === 'createConversationRecord' && f.gate) await f.gate;
+    if (SCOPED.has(name) && args.at(-1) !== f.session) { f.calls.at(-1)!.refused = true; return { ok: false, code: 'ACCOUNT_SESSION_CHANGED' }; }
+    if (name === 'appendConversationMessages' && f.disabled) { f.calls.at(-1)!.refused = true; return { ok: false, code: 'CONVERSATION_HISTORY_DISABLED' }; }
     switch (name) {
       case 'conversationHistoryStatus': return f.status;
       case 'listConversations': return { ok: true, value: { items: [], next: null } };
@@ -37,13 +44,14 @@ const plan = { workflowId: 'workflow-1', revision: 3, nodes: [], resourceEdges: 
 const said = (...texts: string[]): ChatMessage[] => texts.map((text, id) => ({ id, role: id % 2 ? 'flofi' : 'you', text }) as ChatMessage);
 const snapshot = (id: string, messages: readonly ChatMessage[], workflow = plan) => ({ id, messages, workflow, name: 'Plan', canvasOpen: false, clarification: null });
 const named = (name: string) => f.calls.filter(call => call.name === name);
-const appended = (id: string) => named('appendConversationMessages').filter(call => call.args[0] === id)
+/** What the server kept: appends it accepted (a refused request keeps nothing). */
+const appended = (id: string) => named('appendConversationMessages').filter(call => call.args[0] === id && !call.refused)
   .flatMap(call => (call.args[1] as { message: ChatMessage }[]).map(item => item.message.text));
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setTimeout(resolve, 0)); };
 beforeEach(() => {
-  f.calls = []; f.gate = null; f.conflict = false; f.read = null;
+  f.calls = []; f.gate = null; f.conflict = false; f.read = null; f.disabled = false; f.session = 'scope-account-a';
   f.status = { available: true, erasable: true, signedIn: true, enabled: true, kept: 0, noticeVersion: 1, changedAt: null };
-  sync.forgetConversationSync(); recents.forgetRecentConversations();
+  sync.forgetConversationSync(); recents.forgetRecentConversations(); sync.bindConversationScope('scope-account-a');
   recents.setHistoryStatus({ available: true, erasable: true, signedIn: true, enabled: true, kept: 0 });
 });
 
@@ -52,7 +60,7 @@ describe('APPV2 conversation history writer', () => {
     const id = newConversationId();
     await sync.syncConversation(snapshot(id, said('swap 1 USDC', 'Added.')));
     await sync.syncConversation(snapshot(id, said('swap 1 USDC', 'Added.', 'and 2 more')));
-    expect(named('createConversationRecord').map(call => call.args)).toEqual([[id, 'swap 1 USDC']]);
+    expect(named('createConversationRecord').map(call => call.args)).toEqual([[id, 'swap 1 USDC', 'scope-account-a']]);
     expect(appended(id)).toEqual(['swap 1 USDC', 'Added.', 'and 2 more']);
     const refs = named('appendConversationMessages').flatMap(call => (call.args[1] as { ref: string }[]).map(item => item.ref.split(':')[0]));
     expect(new Set(refs).size).toBe(1);
@@ -142,6 +150,115 @@ describe('APPV2 conversation history writer', () => {
     expect(appended(kept)).toEqual(['more']);
     await sync.syncConversation(snapshot(kept, [...said('kept'), { id: 1, role: 'you', text: 'more' } as ChatMessage], { ...plan, revision: 7, nodes: [{ nodeId: 'a', actionType: 'swap' }] } as unknown as SemanticWorkflow));
     expect(named('saveConversationState').map(call => call.args[2])).toEqual([5]);
+  });
+
+  it('never writes what was said while history was off, even after it is turned on again (here or after a refusal from another device)', async () => {
+    const id = newConversationId();
+    await sync.syncConversation(snapshot(id, said('kept from the start', 'Added.')));
+    recents.setHistoryStatus({ available: true, erasable: true, signedIn: true, enabled: false, kept: 1 });
+    await sync.syncConversation(snapshot(id, said('kept from the start', 'Added.', 'said while off', 'Reply while off.')));
+    recents.setHistoryStatus({ available: true, erasable: true, signedIn: true, enabled: true, kept: 1 });
+    await sync.syncConversation(snapshot(id, said('kept from the start', 'Added.', 'said while off', 'Reply while off.', 'after turning it on')));
+    expect(appended(id)).toEqual(['kept from the start', 'Added.', 'after turning it on']);
+    // Turned off on another device: the refused batch is never sent again once it is back on.
+    const other = newConversationId();
+    await sync.syncConversation(snapshot(other, said('first')));
+    f.disabled = true;
+    await sync.syncConversation(snapshot(other, said('first', 'refused while off')));
+    f.disabled = false;
+    await sync.syncConversation(snapshot(other, said('first', 'refused while off', 'later')));
+    expect(appended(other)).toEqual(['first', 'later']);
+  });
+
+  it('treats a conversation as earlier when history was turned on after this page began, even if this page never read it off', async () => {
+    recents.setHistoryStatus({ available: false, erasable: false, signedIn: true, enabled: false, kept: null });
+    const id = newConversationId();
+    await sync.syncConversation(snapshot(id, said('said before it was turned on elsewhere')));
+    recents.rememberConversation({ id, workflow: plan, name: 'Plan', messages: said('said before it was turned on elsewhere'), canvasOpen: false }, 1);
+    f.status = { ...f.status, enabled: true, changedAt: new Date().toISOString() };
+    await sync.refreshHistory();
+    await sync.syncConversation(snapshot(id, said('said before it was turned on elsewhere', 'reply')));
+    expect(named('createConversationRecord')).toEqual([]);
+    expect(recents.visitConversations().map(entry => entry.id)).toEqual([id]);
+  });
+
+  it('names the page\'s account on every write and deletion; after another account signs in elsewhere it writes nothing and deletes nothing', async () => {
+    const id = newConversationId();
+    await sync.syncConversation(snapshot(id, said('as account A')));
+    recents.rememberConversation({ id, workflow: plan, name: 'Plan', messages: said('as account A'), canvasOpen: false }, 1);
+    recents.markPersisted(id);
+    const entry = recents.conversationsState().entries.find(item => item.id === id)!;
+    expect(f.calls.filter(call => SCOPED.has(call.name)).every(call => call.args.at(-1) === 'scope-account-a')).toBe(true);
+    f.session = 'scope-account-b';
+    await sync.syncConversation(snapshot(id, said('as account A', 'reply', 'typed after B signed in')));
+    // The deletion is refused (never reported as done for the other account), and the conversation stays listed here.
+    expect(await sync.deleteRecent(entry)).toBe(false);
+    expect(recents.conversationsState().entries.some(item => item.id === id)).toBe(true);
+    // This page writes nothing more, whatever the session is later.
+    f.session = 'scope-account-a';
+    await sync.syncConversation(snapshot(id, said('as account A', 'reply', 'typed after B signed in', 'more')));
+    expect(appended(id)).toEqual(['as account A']);
+    expect(named('listConversations')).toEqual([]);
+  });
+
+  it('"Keep them" and a sync of the same conversation never write it twice: the sync waits until it is kept', async () => {
+    recents.setHistoryStatus({ available: true, erasable: true, signedIn: true, enabled: false, kept: 0 });
+    const id = newConversationId();
+    await sync.syncConversation(snapshot(id, said('before opting in')));
+    recents.rememberConversation({ id, workflow: plan, name: 'Plan', messages: said('before opting in'), canvasOpen: false }, 1);
+    await sync.refreshHistory();
+    let release!: () => void;
+    f.gate = new Promise(resolve => { release = resolve; });
+    const keeping = sync.keepVisit(sync.visitItems());
+    await settle();
+    await sync.syncConversation(snapshot(id, said('before opting in', 'reply arriving meanwhile')));
+    release(); expect(await keeping).toBe(1); await settle();
+    await sync.syncConversation(snapshot(id, said('before opting in', 'reply arriving meanwhile', 'after keeping')));
+    // Kept once: the person's earlier words by "Keep them", then what follows (the reply that arrived while keeping included), each once.
+    expect(named('createConversationRecord').map(call => call.args[0])).toEqual([id]);
+    expect(appended(id)).toEqual(['before opting in', 'reply arriving meanwhile', 'after keeping']);
+  });
+
+  it('follows a choice with a fresh read, never with an older read still in flight', async () => {
+    recents.setHistoryStatus({ available: true, erasable: true, signedIn: true, enabled: false, kept: 0 });
+    f.status = { ...f.status, enabled: false };
+    const older = sync.refreshHistory();
+    f.status = { ...f.status, enabled: true, changedAt: new Date().toISOString() };
+    expect(await sync.chooseHistory(true)).toBe(true);
+    await older;
+    expect(recents.conversationsState().status.enabled).toBe(true);
+  });
+
+  it('never keeps a numbered recovery phrase, a Bitcoin private key or a model message that repeats a phrase', () => {
+    const phrase = 'abandon ability able about above absent absorb abstract absurd abuse access accident'.split(' ');
+    const wif = 'K' + '1'.repeat(0) + 'zdR9iGJ7hWNbYBTyc8CgVv1bTRcAp7tJmfKqq7b7Fy8U4aTLYEZ'.slice(0, 51);
+    const messages = [
+      { id: 0, role: 'you', text: phrase.map((word, index) => `${index + 1} ${word}`).join(' ') },
+      { id: 1, role: 'you', text: phrase.map((word, index) => `${index + 1}\n${word}`).join('\n') },
+      { id: 2, role: 'you', text: `import this key ${wif} please` },
+      { id: 3, role: 'ai', text: `You wrote: ${phrase.join(' ')}.` },
+      { id: 4, role: 'you', text: 'swap 1 ETH to USDC on Base, then bridge 2 USDC to Arbitrum' },
+    ] as ChatMessage[];
+    expect(wif).toHaveLength(52);
+    expect(sync.messageBatches(messages, 'abcdefghijklmnopqrstuvwxyz').flatMap(batch => batch.items).map(item => item.message.id)).toEqual([4]);
+  });
+
+  it('removes a carried guest copy that has expired from the tab; signing out removes it with the tab\'s chat', async () => {
+    const store = new Map<string, string>();
+    const sessionStorage = { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value), removeItem: (key: string) => void store.delete(key),
+      key: (index: number) => [...store.keys()][index] ?? null, get length() { return store.size; } };
+    vi.stubGlobal('window', { sessionStorage });
+    try {
+      store.set('flofi:v2-visit-conversations:v1', JSON.stringify({ savedAt: Date.now() - 31 * 60_000, items: [] }));
+      sync.expireStashedVisit();
+      expect(store.size).toBe(0);
+      store.set('flofi:v2-visit-conversations:v1', JSON.stringify({ savedAt: Date.now(), items: [] }));
+      sync.expireStashedVisit();
+      expect(store.size).toBe(1);
+      const { forgetConversations } = await import('../domain/conversation-persistence');
+      forgetConversations(sessionStorage);
+      expect(store.size).toBe(0);
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it('reads a sign-in stash once: removed from the tab at once, so another account later in this tab never sees it', () => {
