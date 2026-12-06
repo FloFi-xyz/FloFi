@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { createBaseSepoliaReviewContext } from '@defi-workflow-engine/reference-linter';
 import { createUniversalBridgeNode, DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS } from '@defi-workflow-engine/workflow-contracts';
-import { appliedSlippageCommand, bridgeExpressedBySettings, settingsKeyOf } from './applied-slippage';
+import { appliedSlippageCommand, bridgeExpressedBySettings, sameStepContent, settingsKeyOf } from './applied-slippage';
+import { validateSavedWorkflow } from './saved-workflow';
 import { editorReducer, initialEditor, type EditorState } from './editor';
 import type { Command } from './commands';
 import { routerDetails, ROUTER_NETWORK_OPTIONS } from './router-authoring';
@@ -93,6 +94,19 @@ describe('PR #254 follow-up: an existing bridge or Jupiter swap applies its max 
     expect(bridgeExpressedBySettings(stricter)).toBe(false);
     // Not a bridge.
     expect(bridgeExpressedBySettings(only(jupiter()))).toBe(false);
+  });
+
+  it('final review (BRIDGE-1): a saved plan reopened from its jsonb column (keys reordered) is still expressed by its settings', () => {
+    const jsonb = (value: unknown): unknown => Array.isArray(value) ? value.map(jsonb) : value && typeof value === 'object'
+      ? Object.fromEntries(Object.keys(value as object).sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0)).map(key => [key, jsonb((value as Record<string, unknown>)[key])])) : value;
+    for (const make of [router, universal]) {
+      const fresh = only(make()), reopened = validateSavedWorkflow(JSON.parse(JSON.stringify(jsonb(make().workflow)))).nodes[0] as typeof fresh;
+      expect(Object.keys(reopened)).not.toEqual(Object.keys(fresh));
+      expect(bridgeExpressedBySettings(reopened)).toBe(true);
+      expect(sameStepContent(reopened, fresh)).toBe(true);
+    }
+    const bridge = only(router()), stricter = { ...bridge, editableBounds: [{ ...bridge.editableBounds[0]!, minimumAmount: '1000000', maximumAmount: '10000000' }] };
+    expect(bridgeExpressedBySettings(jsonb(stricter) as typeof stricter)).toBe(false);
   });
 
   it('workflow review: a step a step-by-step sequence already executed is never edited in one click (the edit is proposed instead)', () => {

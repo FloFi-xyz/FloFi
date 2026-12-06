@@ -48,17 +48,26 @@ export function appliedSlippageCommand(state: EditorState, nodeId: string, slipp
   const after = preview.workflow.nodes.find(item => item.nodeId === nodeId);
   return { command, exact: !options.executed && Boolean(after) && withoutSlippage(after!) === withoutSlippage(node) && others(preview.workflow) === others(state.workflow) };
 }
+type StepNode = EditorState['workflow']['nodes'][number];
+/** JSON with every object's keys in one order: the same content gives the same text, whatever order its keys came in. */
+const contentOf = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => item && typeof item === 'object' && !Array.isArray(item)
+  ? Object.fromEntries(Object.keys(item).sort().map(key => [key, (item as Record<string, unknown>)[key]])) : item);
+/**
+ * Final review (BRIDGE-1/-3): two steps with the same content, their links aside (the editor's own no-op test, read regardless of key order: a
+ * saved plan comes back from its jsonb column with its keys reordered, the same step all the same).
+ */
+export const sameStepContent = (a: StepNode, b: StepNode): boolean => contentOf({ ...a, dependencies: [] }) === contentOf({ ...b, dependencies: [] });
 /**
  * Final review (BRIDGE-1): whether a Router or universal bridge's settings express it exactly: rebuilt from its own authoring input it is the
- * same step, its links aside (the editor's own no-op test). V2's settings apply a routing or recipient edit at once only then. Otherwise the
- * rebuilt step would also change what the input cannot express (a provider list that is not a routing preset, stricter earlier editing bounds),
- * so the edit stays a proposal the owner reviews, as `exact` does above. Any other step, or one its input cannot rebuild, is not expressed.
+ * same step (`sameStepContent`). V2's settings apply a routing or recipient edit at once only then. Otherwise the rebuilt step would also change
+ * what the input cannot express (a provider list that is not a routing preset, stricter earlier editing bounds), so the edit stays a proposal the
+ * owner reviews, as `exact` does above. Any other step, or one its input cannot rebuild, is not expressed.
  */
-export function bridgeExpressedBySettings(node: EditorState['workflow']['nodes'][number]): boolean {
+export function bridgeExpressedBySettings(node: StepNode): boolean {
   try {
     const router = routerDetails(node), universal = router ? null : universalBridgeDetails(node);
     const rebuilt = router ? createRouterNode(node.nodeId, routerInputOf(router)) : universal ? createUniversalBridgeFromInput(node.nodeId, universalInputOf(universal)) : null;
-    return rebuilt !== null && JSON.stringify({ ...rebuilt, dependencies: [] }) === JSON.stringify({ ...node, dependencies: [] });
+    return rebuilt !== null && sameStepContent(rebuilt as StepNode, node);
   } catch { return false; }
 }
 /**

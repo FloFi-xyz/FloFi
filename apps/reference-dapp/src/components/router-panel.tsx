@@ -17,7 +17,7 @@ import { formatDisplayTokenAmount, type DisplayLanguage, type DisplayRounding } 
 import { useWorkflow } from '../state/workflow-store';
 import { TokenAmountInput } from './token-amount-input';
 import { AppliedSlippageControls, appliedSlippageMessage, PriceDifferenceInput, SlippageChoices } from './price-difference-input';
-import { appliedSlippageCommand, bridgeExpressedBySettings } from '../domain/applied-slippage';
+import { appliedSlippageCommand, bridgeExpressedBySettings, sameStepContent } from '../domain/applied-slippage';
 import { useRouter } from '../state/router-store';
 import { useBuild009Wallet } from '../state/build009-wallet-store';
 import { authoringEnvironment, useExecutionEnvironment } from '../state/capability-store';
@@ -108,10 +108,10 @@ export function RouterForm({ nodeId, onDone, network: initialNetwork, options = 
     const command: Command = { type: 'SET_ROUTER_BRIDGE', nodeId, input: next, source: 'CANVAS', baseRevision: state.workflow.revision };
     let unchanged: boolean;
     try {
-      createRouterNode(nodeId, next);
+      const rebuilt = createRouterNode(nodeId, next);
       const preview = editorReducer(state, command, context);
       if (preview.error) throw new Error(preview.error);
-      unchanged = preview.workflow === state.workflow;
+      unchanged = preview.workflow === state.workflow || sameStepContent(rebuilt as unknown as NonNullable<typeof node>, node);
     } catch (cause) {
       const code = cause instanceof Error ? cause.message : 'ROUTER_INPUT_INVALID';
       // A recipient that is not an address of the destination network is named in words (the existing message of the universal bridge's field).

@@ -28,7 +28,7 @@ import { TokenUnitsText } from './token-amount-text';
 import type { DisplayRounding } from '../domain/token-amount-display';
 import { TokenAmountInput } from './token-amount-input';
 import { AppliedSlippageControls, appliedSlippageMessage, PriceDifferenceInput, SlippageChoices } from './price-difference-input';
-import { appliedSlippageCommand, bridgeExpressedBySettings } from '../domain/applied-slippage';
+import { appliedSlippageCommand, bridgeExpressedBySettings, sameStepContent } from '../domain/applied-slippage';
 import { AssetSearch } from './asset-search';
 import { SolanaVerifiedAssetSearch } from './solana-verified-asset-search';
 import { PendingExecutionNote } from './execution-concurrency-notes';
@@ -295,10 +295,10 @@ export function UniversalBridgeForm({ nodeId, onDone, options = false, direct = 
     const command: Command = { type: 'SET_UNIVERSAL_BRIDGE', nodeId, input: next, source: 'CANVAS', baseRevision: state.workflow.revision };
     let unchanged: boolean;
     try {
-      createUniversalBridgeFromInput(nodeId, next);
+      const rebuilt = createUniversalBridgeFromInput(nodeId, next);
       const preview = editorReducer(state, command, context);
       if (preview.error) throw new Error(preview.error);
-      unchanged = preview.workflow === state.workflow;
+      unchanged = preview.workflow === state.workflow || sameStepContent(rebuilt as unknown as NonNullable<typeof node>, node);
     } catch (cause) {
       const code = cause instanceof Error ? cause.message : 'UNIVERSAL_BRIDGE_INPUT_INVALID';
       setError(slippageRangeMessage(code, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS) ?? code);
