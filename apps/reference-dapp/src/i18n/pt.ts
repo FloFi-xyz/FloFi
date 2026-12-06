@@ -44,7 +44,6 @@ import { portugueseE2eReliability } from './pt-e2e-reliability';
 import { portugueseStatusTruth } from './pt-status-truth';
 import { portugueseBridgeLiveFix } from './pt-bridge-live-fix';
 import { portugueseBuildEntry } from './pt-build-entry';
-import { portugueseAppV2 } from './pt-appv2';
 import { portugueseChatEditor } from './pt-chat-editor';
 import { portugueseChatDashboard } from './pt-chat-dashboard';
 import { portugueseExecutionUxReliability } from './pt-execution-ux-reliability';
@@ -86,8 +85,6 @@ import { portugueseBatchPayment } from './pt-batch-payment';
 import { portugueseSolanaBatchPayment } from './pt-solana-batch-payment';
 /** English source messages are stable presentation keys. Technical identifiers never enter this catalog. */
 export const portuguese: Readonly<Record<string, string>> = {
-  // APPV2: the V2 presentation's own labels (new keys only), first so every existing translation of a shared word still wins.
-  ...portugueseAppV2,
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend / Jupiter Lend (new keys only), first so every existing translation of a shared word still wins.
   ...portugueseSolanaLendingExec,
   ...portugueseSolanaLendingCards,

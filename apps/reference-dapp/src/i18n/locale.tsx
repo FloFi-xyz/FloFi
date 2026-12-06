@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { translate } from './translate';
+import { translate, type Translator } from './translate';
 import { LANGUAGE_KEY, cookieLanguage, documentLanguage, languageCookie, type Language } from './language';
 export type { Language } from './language';
 export { DEFAULT_LANGUAGE, LANGUAGE_COOKIE, LANGUAGE_KEY, parseLanguage } from './language';
@@ -47,6 +47,17 @@ export function LocaleProvider({ children, initialLanguage = 'EN' }: { children:
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 export const useLocale = () => useContext(Context);
+/**
+ * APPV2: a subtree that translates with another catalog lookup (`translateWith`, built by `catalogTranslator`): the V2 surfaces use the
+ * product catalog plus V2's own labels (`appv2/locale.tsx`), so those labels never reach another page. The language and its switch stay the
+ * enclosing provider's. Used only by V2; every other page is unaffected.
+ */
+export function LocaleExtension({ translateWith, children }: { translateWith: Translator; children: ReactNode }) {
+  const parent = useContext(Context);
+  const value = useMemo(() => ({ ...parent, t: <T,>(input: T, ...parameters: readonly (string | number)[]) => translateWith(parent.language, input, ...parameters) }),
+    [parent, translateWith]);
+  return <Context.Provider value={value}>{children}</Context.Provider>;
+}
 /**
  * APPV2 (owner request of 2026-12-06): an optional, shorter wording of some catalog messages for the components under this provider. A message
  * named in `replace` (by its catalog key, or by that key's Portuguese text when it arrives already translated) is shown as its replacement key,

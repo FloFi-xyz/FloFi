@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import { LocaleProvider } from '../i18n/locale';
+import { AppV2Locale } from './locale';
 import { assetPickerView, stocksPickerView, type AssetNetworkPickerProps, type AssetPickerView } from '../components/composer-card';
 import { featuredStockSymbols } from '../domain/asset-catalogs';
 import { AssetPicker, networkMatches, plainNetwork, selectorHeight, shortAddress, shortcutAsset } from './asset-picker';
@@ -15,7 +16,8 @@ import { AssetPicker, networkMatches, plainNetwork, selectorHeight, shortAddress
 const props = (over: Partial<AssetNetworkPickerProps> = {}): AssetNetworkPickerProps => ({ id: 'picker', side: 'source', symbol: 'ETH', network: 'Base',
   tokens: ['USDC', 'WETH', 'ETH'], networks: ['Base', 'Arbitrum One', 'Ethereum'], onTokenChange: vi.fn(), onNetworkChange: vi.fn(), onCollapse: vi.fn(), ...over });
 const asset = (symbol: string, address: string | null, decimals = 6) => ({ id: `${symbol}-${address}`, symbol, address, decimals }) as unknown as CanonicalAsset;
-const render = (view: AssetPickerView, language: 'EN' | 'PT' = 'EN') => renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: language, children: createElement(AssetPicker, view) }));
+// As in production: V2 surfaces translate with V2's catalog (`appv2/locale.tsx`).
+const render = (view: AssetPickerView, language: 'EN' | 'PT' = 'EN') => renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: language, children: createElement(AppV2Locale, { children: createElement(AssetPicker, view) }) }));
 const count = (html: string, pattern: RegExp) => html.match(pattern)?.length ?? 0;
 
 describe('APPV2 token selector: the existing panel\'s own choices', () => {

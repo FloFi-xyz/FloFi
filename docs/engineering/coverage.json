@@ -10618,7 +10618,8 @@
         "apps/reference-dapp/src/appv2/settings-select.module.css",
         "apps/reference-dapp/src/appv2/settings-select.tsx",
         "apps/reference-dapp/src/appv2/stage-card-motion.tsx",
-        "apps/reference-dapp/src/appv2/concise-text.ts"
+        "apps/reference-dapp/src/appv2/concise-text.ts",
+        "apps/reference-dapp/src/appv2/locale.tsx"
       ],
       "suites": [
         "app.appv2.agents",

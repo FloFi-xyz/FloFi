@@ -21,6 +21,7 @@ import { SessionGuard } from '../../../../components/account/session-guard';
 import { learningConfig, sessionAdaptation } from '../../../../learning/config';
 import { platformFeeActivation } from '../../../../platform-fee/activation';
 import { AppV2Workspace } from '../../../../appv2/workspace';
+import { AppV2Locale } from '../../../../appv2/locale';
 // APPV2 phase 1: the pages inside the V2 frame are still the existing ones (their own components, unchanged), so their stylesheets are still
 // needed here, in the product layout's order. Each one leaves this list in the phase that gives its pages the V2 presentation.
 import '@xyflow/react/dist/style.css';
@@ -62,9 +63,10 @@ export default async function AppV2Layout({ children }: { children: ReactNode })
     privacyNotice: parsePrivacyNotice(jar.get(PRIVACY_NOTICE_COOKIE)?.value) ?? 'UNANSWERED' as const,
     learningTier: learningConfig(process.env).enabled ? 'ENABLED' as const : sessionAdaptation(process.env) ? 'SESSION' as const : 'OFF' as const,
     platformFeeCollection: platformFeeActivation(process.env).collection.active };
-  return <LocaleProvider initialLanguage={(await requestLanguage()).language}>
+  // V2 translates with its own catalog (the product's plus V2's labels, `appv2/locale.tsx`); other pages never see V2's labels.
+  return <LocaleProvider initialLanguage={(await requestLanguage()).language}><AppV2Locale>
     <FloFiPrivyProvider config={privyBrowserConfig(process.env)} accounts={Boolean(process.env.DATABASE_URL)}><SessionGuard/>
       <AppV2Workspace initialWorkflowId={initialWorkflowId} engineeringEnabled={await engineeringUiAllowed()} networkScope={networkScope()} bootstrap={bootstrap}/>{children}
     </FloFiPrivyProvider>
-  </LocaleProvider>;
+  </AppV2Locale></LocaleProvider>;
 }

@@ -6,6 +6,7 @@ import { METHOD_KIND_LABEL, SignInScreen, type SignInView } from '../components/
 import { accountMessage } from '../components/account/account-messages';
 import { lightTheme, readTheme, selectTheme, subscribeTheme } from '../accounts/account-theme';
 import { Icon, paths } from './icons';
+import { AppV2Locale } from './locale';
 import './tokens.css';
 import styles from './login.module.css';
 
@@ -24,7 +25,8 @@ import styles from './login.module.css';
  * - A method this deployment cannot run is shown disabled, saying so; nothing is simulated.
  */
 export function SignInV2(props: Omit<ComponentProps<typeof SignInScreen>, 'render'>) {
-  return <SignInScreen {...props} render={view => <LoginView view={view}/>}/>;
+  // The approved /login translates with V2's catalog (`appv2/locale.tsx`), as it did when V2's labels were in the product catalog.
+  return <AppV2Locale><SignInScreen {...props} render={view => <LoginView view={view}/>}/></AppV2Locale>;
 }
 
 function LoginView({ view }: { view: SignInView }) {
