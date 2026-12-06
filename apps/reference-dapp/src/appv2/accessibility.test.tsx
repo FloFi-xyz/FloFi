@@ -156,3 +156,15 @@ describe('APPV2 saved plans at the start of a conversation (FRONTEND-UX-14)', ()
     expect(control).not.toContain('aria-haspopup');
   });
 });
+
+describe('APPV2 card settings keep keyboard focus only (FRONTEND-UX-3, final review)', () => {
+  it('a pointer press outside the held control lets it go; a press inside keeps it', async () => {
+    const { heldAfterPointer } = await import('./settings-select');
+    const inner = {} as Node, outer = {} as Node;
+    const held = { element: { contains: (other: Node | null) => other === inner }, setting: 'INPUT:Recipient' };
+    expect(heldAfterPointer(held, inner as unknown as EventTarget)).toBe(held);
+    expect(heldAfterPointer(held, outer as unknown as EventTarget)).toBeNull();
+    expect(heldAfterPointer(held, null)).toBeNull();
+    expect(heldAfterPointer(null, inner as unknown as EventTarget)).toBeNull();
+  });
+});

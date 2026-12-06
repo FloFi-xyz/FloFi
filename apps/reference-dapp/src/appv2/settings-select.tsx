@@ -26,6 +26,13 @@ function settingOf(element: Element): string | null {
   return name ? `${select instanceof HTMLSelectElement ? 'SELECT' : element.tagName}:${name}` : null;
 }
 type Held = { readonly element: Element; readonly panel: HTMLElement; readonly form: string | null; readonly setting: string | null };
+/**
+ * Final review: a pointer press anywhere but the held control lets it go, so focus a person moves with a pointer (or drops on blank space) is
+ * never brought back into a settings field: that would show its caret again, or reopen a phone's keyboard. Keyboard focus is kept as above.
+ */
+export function heldAfterPointer<T extends { readonly element: { contains(other: Node | null): boolean } }>(held: T | null, target: EventTarget | null): T | null {
+  return held && held.element.contains(target as Node | null) ? held : null;
+}
 /** The control of that name in the panel's settings form of that name: a select by its FloFi dropdown, once that is drawn. */
 function sameSetting(held: Held): HTMLElement | null {
   const forms = [...held.panel.querySelectorAll('form')].filter(form => held.form === null || form.getAttribute('aria-label') === held.form);
@@ -68,6 +75,7 @@ export function SettingsSelects({ root }: { root: RefObject<HTMLElement | null> 
     };
     const focused = (event: FocusEvent) => hold(event.target);
     const leaving = (event: FocusEvent) => { if (event.relatedTarget) hold(event.relatedTarget); };
+    const pressed = (event: PointerEvent) => { held = heldAfterPointer(held, event.target); };
     const scan = () => {
       let changed = false;
       for (const [select, host] of known) if (!select.isConnected) { host.mount.remove(); known.delete(select); changed = true; }
@@ -86,10 +94,12 @@ export function SettingsSelects({ root }: { root: RefObject<HTMLElement | null> 
     const observer = new MutationObserver(scan);
     observer.observe(container, { childList: true, subtree: true });
     container.addEventListener('focusin', focused); container.addEventListener('focusout', leaving);
+    document.addEventListener('pointerdown', pressed, true);
     scan();
     return () => {
       observer.disconnect();
       container.removeEventListener('focusin', focused); container.removeEventListener('focusout', leaving);
+      document.removeEventListener('pointerdown', pressed, true);
       for (const host of known.values()) { host.mount.remove(); host.select.style.display = ''; }
     };
   }, [root]);
