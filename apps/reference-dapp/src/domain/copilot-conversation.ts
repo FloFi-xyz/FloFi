@@ -343,6 +343,93 @@ export const COPILOT_V2_COMMANDS: ReadonlySet<string> = new Set([...COPILOT_AUTH
   // BUILD-FLOFI-INTELLIGENCE-001: a goal plan's ordered single-action steps, applied as one change (each step is one of the authoring commands above).
   'ADD_SEQUENCE']);
 export const emptyConversation = (): CopilotConversation => ({ transcript: [], segment: [], clarifications: 0, draft: null, referents: [], language: 'EN' });
+
+// ── Restoring an open question (BUILD-FLOFI-CONVERSATION-HISTORY-001) ──────────────────────────────────────────────────────────────────────
+/**
+ * What FloFi's open question was asked against, comparable across a reload or another device: the plan's identity, revision and content digest,
+ * and the wallets. A question asked while a proposal was pending is never restorable (the proposal is not kept), so it has no binding.
+ */
+export type CopilotBinding = { readonly workflowId: string; readonly revision: number; readonly digest: string; readonly wallet: string | null;
+  readonly walletChainId: string | null; readonly solanaOwner: string | null };
+/** The open request as it may be kept with a conversation: the engine's own state for it (never a referent, an offer, a saved name or learning), and its binding. */
+export type RestorableCopilot = { readonly format: 'flofi.copilot-question.v1'; readonly state: CopilotConversation; readonly bound: CopilotBinding };
+/** A digest of a plan's canonical content (keys sorted): equality only, never security. */
+function contentDigest(value: unknown): string {
+  const canonical = (item: unknown): string => Array.isArray(item) ? `[${item.map(canonical).join(',')}]`
+    : item && typeof item === 'object' ? `{${Object.keys(item).sort().filter(key => (item as Record<string, unknown>)[key] !== undefined)
+      .map(key => `${JSON.stringify(key)}:${canonical((item as Record<string, unknown>)[key])}`).join(',')}}` : JSON.stringify(item) ?? 'null';
+  const text = canonical(value);
+  let a = 0x811c9dc5, b = 0x01000193;
+  for (let index = 0; index < text.length; index++) { const code = text.charCodeAt(index); a = Math.imul(a ^ code, 16777619) >>> 0; b = Math.imul(b ^ code, 2246822519) >>> 0; }
+  return `${text.length.toString(36)}.${a.toString(36)}.${b.toString(36)}`;
+}
+/**
+ * What a restored authoring slot outside the Copilot (an exact Send's destination, the Buy Bitcoin question) was asked against: the plan's
+ * identity, revision and content, and the wallet. It is answered only in that same context; any other context drops it.
+ */
+export type PlanBinding = { readonly workflowId: string; readonly revision: number; readonly digest: string; readonly wallet: string | null };
+export const planBinding = (workflow: Workflow, wallet: string | null): PlanBinding =>
+  ({ workflowId: workflow.workflowId, revision: workflow.revision, digest: contentDigest(workflow), wallet });
+export function copilotBinding(snapshot: ContextSnapshot): CopilotBinding | null {
+  if (snapshot.pending !== null) return null;
+  return { workflowId: snapshot.workflow.workflowId, revision: snapshot.workflow.revision, digest: contentDigest(snapshot.workflow), wallet: snapshot.wallet,
+    walletChainId: snapshot.walletChainId, solanaOwner: snapshot.solanaOwner ?? null };
+}
+/** A restored question's placeholder context: never the context of any turn, so it is stale until `rebindCopilot` finds the context it was asked in. */
+const UNBOUND_WORKFLOW = Object.freeze({ workflowId: '', revision: -1, nodes: [] }) as unknown as Workflow;
+export const UNBOUND_SNAPSHOT: ContextSnapshot = Object.freeze({ workflow: UNBOUND_WORKFLOW, pending: null, wallet: null, walletChainId: null, solanaOwner: null });
+// `recipientMasks` is kept so a saved recipient's name the request mentioned is still masked before any model call after a restore.
+const KEPT_STATE = ['transcript', 'segment', 'clarifications', 'language', 'languageSet', 'slots', 'ledger', 'askedAt', 'failures', 'recipientMasks'] as const;
+/**
+ * The open request of `state` as it may be kept, or null: only a FloFi question about the request itself (a missing amount, token, network,
+ * destination or choice), asked against no pending proposal and with no Batch Payment question of its own open. Plain data only.
+ */
+export function restorableCopilot(state: CopilotConversation): RestorableCopilot | null {
+  const draft = state.draft;
+  if (!draft || state.batchHold || state.offer || state.recipientOffer) return null;
+  const bound = copilotBinding(draft.snapshot);
+  if (!bound) return null;
+  const { snapshot: _snapshot, ...question } = draft; void _snapshot;
+  const kept: Record<string, unknown> = { referents: [], draft: question };
+  for (const key of KEPT_STATE) if (state[key] !== undefined) kept[key] = state[key];
+  try { return { format: 'flofi.copilot-question.v1', state: JSON.parse(JSON.stringify(kept)) as CopilotConversation, bound }; } catch { return null; }
+}
+const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+/**
+ * A kept question read back (shape checked; nothing guessed), its context still unbound. Only the kept fields come back (never an offer, a Batch
+ * Payment hold, an automation, learned meanings or a referent), and only a question whose answer buttons fill the request itself or one of the
+ * plan's own steps (never a pending proposal or an earlier proposal). `saved` is that same allow-listed record, as it may be kept again.
+ */
+export function restoredCopilot(value: unknown): { readonly state: CopilotConversation; readonly bound: CopilotBinding; readonly saved: RestorableCopilot } | null {
+  if (!isRecord(value) || value.format !== 'flofi.copilot-question.v1' || !isRecord(value.state) || !isRecord(value.bound)) return null;
+  const stored = value.state, bound = value.bound, draft = stored.draft;
+  if (!isRecord(draft) || !isRecord(draft.intent) || !Array.isArray(draft.options) || !draft.options.every(option => isRecord(option) && typeof option.label === 'string'
+    && isRecord(option.fill) && (option.fill.kind === 'ACTION' || option.fill.kind === 'EXTRAS' || option.fill.kind === 'TARGET' && isRecord(option.fill.target) && option.fill.target.source === 'NODE'))) return null;
+  const state: Record<string, unknown> = {};
+  for (const key of KEPT_STATE) if (stored[key] !== undefined) state[key] = stored[key];
+  if (!Array.isArray(state.transcript) || !state.transcript.every(entry => isRecord(entry) && (entry.role === 'user' || entry.role === 'assistant') && typeof entry.text === 'string')) return null;
+  if (!Array.isArray(state.segment) || !state.segment.every(line => typeof line === 'string') || (state.language !== 'EN' && state.language !== 'PT')) return null;
+  if (typeof bound.workflowId !== 'string' || typeof bound.revision !== 'number' || typeof bound.digest !== 'string') return null;
+  if (state.recipientMasks !== undefined && !Array.isArray(state.recipientMasks)) return null;
+  const binding: CopilotBinding = { workflowId: bound.workflowId, revision: bound.revision, digest: bound.digest, wallet: typeof bound.wallet === 'string' ? bound.wallet : null,
+    walletChainId: typeof bound.walletChainId === 'string' ? bound.walletChainId : null, solanaOwner: typeof bound.solanaOwner === 'string' ? bound.solanaOwner : null };
+  const { snapshot: _snapshot, ...question } = draft; void _snapshot;
+  let saved: RestorableCopilot;
+  try { saved = JSON.parse(JSON.stringify({ format: 'flofi.copilot-question.v1', state: { ...state, referents: [], draft: question }, bound: binding })) as RestorableCopilot; }
+  catch { return null; }
+  return { state: { ...emptyConversation(), ...state as Partial<CopilotConversation>, referents: [], draft: { ...question as unknown as Draft, snapshot: UNBOUND_SNAPSHOT } },
+    bound: binding, saved };
+}
+/**
+ * The restored question bound to `now` — only when `now` is exactly the context it was asked in (the same plan, revision and content, no pending
+ * proposal, the same wallets); null otherwise (it stays unbound, and an answer is refused as stale, as for any question whose context changed).
+ */
+export function rebindCopilot(state: CopilotConversation, bound: CopilotBinding, now: ContextSnapshot): CopilotConversation | null {
+  if (!state.draft || state.draft.snapshot !== UNBOUND_SNAPSHOT) return null;
+  const current = copilotBinding(now);
+  if (!current || JSON.stringify(current) !== JSON.stringify(bound)) return null;
+  return { ...state, draft: { ...state.draft, snapshot: now } };
+}
 export const snapshotOf = (env: CopilotEnvironment): ContextSnapshot =>
   ({ workflow: env.workflow, pending: env.pending, wallet: env.wallet, walletChainId: env.walletChainId, solanaOwner: env.verified?.solanaOwner ?? null });
 /** What changed between two snapshots, by identity: the IR and the pending proposal are immutable objects replaced on every change. */
