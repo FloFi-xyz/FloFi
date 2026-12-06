@@ -2689,6 +2689,10 @@
     "app.components.compact-slippage": {
       "path": "apps/reference-dapp/src/components/compact-slippage.test.tsx",
       "stage": "unit"
+    },
+    "app.components.copilot-ai-restore": {
+      "path": "apps/reference-dapp/src/components/copilot-ai-restore.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -2965,7 +2969,8 @@
     "app.domain.copilot-restore",
     "app.appv2.recents",
     "app.appv2.catalog",
-    "app.appv2.conversation-sync"
+    "app.appv2.conversation-sync",
+    "app.components.copilot-ai-restore"
   ],
   "modules": [
     {
@@ -4968,7 +4973,8 @@
         "app.e2e.chat-review-overflow",
         "app.e2e.chat-liquidity-positions",
         "app.domain.copilot-restore",
-        "app.state.flofi-conversation-history"
+        "app.state.flofi-conversation-history",
+        "app.components.copilot-ai-restore"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity."

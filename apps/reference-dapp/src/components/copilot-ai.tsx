@@ -110,6 +110,11 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   const configured = useProductBootstrap().copilotMode;
   const [mode, setMode] = useState<CopilotMode | 'loading'>(configured ?? 'loading');
   const status = useRef<Promise<CopilotMode> | null>(null);
+  /**
+   * BUILD-FLOFI-CONVERSATION-HISTORY-001 (review CHAT-5): the mode as this page knows it now, and whether a kept question was reopened here. A
+   * question can only be open on /app once the status said the Copilot interprets (every turn waits for it); a reopened one can come back before.
+   */
+  const known = useRef<CopilotMode | 'loading'>(configured ?? 'loading'), reopened = useRef(false);
   const [busy, setBusy] = useState(false);
   const conversation = useRef<CopilotConversation>(emptyConversation());
   const proposals = useRef(new WeakMap<Command, string>());
@@ -159,7 +164,13 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     let stopped = false;
     const pending = copilotStatus().then(result => result.mode, () => 'off' as const);
     status.current = pending;
-    void pending.then(next => { if (!stopped) setMode(next); });
+    void pending.then(next => {
+      if (stopped) return;
+      known.current = next; setMode(next);
+      // Review CHAT-5: the Copilot cannot interpret on this page after all: a question reopened before that was known is closed (open, it would
+      // take every message as its answer and only the guidance would answer). Nothing to close on /app (no question opens before this answer).
+      if (next !== 'live' && next !== 'replay' && reopened.current) { reopened.current = false; restored.current = null; conversation.current = closeSegment(conversation.current); }
+    });
     return () => { stopped = true; };
   }, []);
   /** A read-only snapshot of Flofi state for the engine, taken now. */
@@ -308,7 +319,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   const restored = useRef<{ readonly saved: RestorableCopilot; readonly bound: CopilotBinding } | null>(null);
   /** BUILD-FLOFI-CONVERSATIONAL-001: a new owner or workflow starts a new conversation; nothing of the previous one carries over. */
   const clear = useCallback(() => {
-    restored.current = null;
+    restored.current = null; reopened.current = false;
     generation.current += 1;
     conversation.current = emptyConversation(); committing.current = null; watched.current = null; appliedWorkflow.current = null;
     conversationKey.current = null; fetched.current = { owner: null, price: null, positions: null };
@@ -327,11 +338,15 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     if (restored.current && conversation.current.draft?.snapshot === UNBOUND_SNAPSHOT) return restored.current.saved;
     return restorableCopilot(conversation.current);
   }, []);
-  /** BUILD-FLOFI-CONVERSATION-HISTORY-001: reopens a kept question (after `clear`); false when it does not read as one (nothing changes then). */
+  /**
+   * BUILD-FLOFI-CONVERSATION-HISTORY-001: reopens a kept question (after `clear`); false when it does not read as one (nothing changes then).
+   * Review CHAT-5: never where this page already knows the Copilot cannot interpret (the question would hold the chat; it stays history).
+   */
   const restore = useCallback((value: unknown): boolean => {
+    if (known.current !== 'loading' && known.current !== 'live' && known.current !== 'replay') return false;
     const read = restoredCopilot(value);
     if (!read) return false;
-    conversation.current = read.state; restored.current = { saved: read.saved, bound: read.bound };
+    conversation.current = read.state; restored.current = { saved: read.saved, bound: read.bound }; reopened.current = true;
     return true;
   }, []);
   /** Whether FloFi's own clarification question is open (the request still misses a required field). */
