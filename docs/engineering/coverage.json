@@ -2697,6 +2697,10 @@
     "app.components.editor-run-action": {
       "path": "apps/reference-dapp/src/components/editor-run-action.test.ts",
       "stage": "unit"
+    },
+    "app.appv2.accessibility": {
+      "path": "apps/reference-dapp/src/appv2/accessibility.test.tsx",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -10650,7 +10654,8 @@
         "app.components.compact-options",
         "app.appv2.amount-assist",
         "app.appv2.layout",
-        "app.appv2.concise-text"
+        "app.appv2.concise-text",
+        "app.appv2.accessibility"
       ],
       "gaps": [
         "FloFi V2 (/app/v2) is a parallel presentation over the existing engine and controls; no browser profile certifies it yet, and the legacy /app remains the certified product surface.",

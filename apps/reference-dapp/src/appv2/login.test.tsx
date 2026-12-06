@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { AccountState } from '../app/account-action';
 import { FloFiPrivyContext, type FloFiPrivy } from '../accounts/privy-client';
+import { LocaleProvider } from '../i18n/locale';
 import { SignInV2 } from './login';
 
 vi.mock('../app/account-action', () => ({ privySignIn: vi.fn() }));
@@ -42,5 +43,15 @@ describe('APPV2 sign-in', () => {
   it('keeps the step-up and move modes of the existing screen', () => {
     expect(render(state({ accounts: true, google: true }), true, 'reauth')).toContain('data-sign-in-mode="reauth"');
     expect(render(state({ accounts: true, google: true }), true, 'move')).toContain('Sign in to the account that keeps everything');
+  });
+  it('names the language control by the language shown, its PT · EN marks unchanged (FRONTEND-UX-14)', () => {
+    for (const language of ['EN', 'PT'] as const) {
+      const html = renderToStaticMarkup(<LocaleProvider initialLanguage={language}><FloFiPrivyContext.Provider value={privy}>
+        <SignInV2 state={state({ accounts: true, google: true })} initialError={null} returnTo="/app/v2" mode={null}/></FloFiPrivyContext.Provider></LocaleProvider>);
+      const control = /<button[^>]*>(<span[^>]*lang="pt-BR">PT<\/span><span aria-hidden="true"> · <\/span><span[^>]*lang="en">EN<\/span>)<\/button>/.exec(html);
+      expect(control?.[0]).toContain(language === 'EN' ? 'aria-label="Language: English"' : 'aria-label="Idioma: Português"');
+      expect(control?.[1]).toBe(language === 'EN' ? '<span lang="pt-BR">PT</span><span aria-hidden="true"> · </span><span data-on="true" lang="en">EN</span>'
+        : '<span data-on="true" lang="pt-BR">PT</span><span aria-hidden="true"> · </span><span lang="en">EN</span>');
+    }
   });
 });

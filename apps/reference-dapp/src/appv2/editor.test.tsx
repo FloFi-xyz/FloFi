@@ -179,6 +179,16 @@ describe('APPV2 conversation and Canvas', () => {
     expect(alone).not.toContain('data-chat="collapsed"'); expect(alone).not.toContain('role="separator"');
     expect(alone).not.toMatch(/<section[^>]*aria-label="Conversation"[^>]*inert=""/);
   });
+  it('the edge beside the Canvas states a value within its range, collapsed or not (FRONTEND-UX-14)', () => {
+    openCanvas();
+    for (const collapsed of [false, true]) {
+      setChatCollapsed(collapsed);
+      const separator = /<div[^>]*role="separator"[^>]*>/.exec(render())![0];
+      const [min, max, now] = ['aria-valuemin', 'aria-valuemax', 'aria-valuenow'].map(name => Number(new RegExp(` ${name}="([^"]*)"`).exec(separator)![1]));
+      expect(now, String(collapsed)).toBe(collapsed ? 0 : CHAT.initial);
+      expect(now).toBeGreaterThanOrEqual(min!); expect(now).toBeLessThanOrEqual(max!);
+    }
+  });
   it('an empty plan shows no plan card', () => {
     closeCanvas();
     const html = render({ steps: 0, plan: [] });
