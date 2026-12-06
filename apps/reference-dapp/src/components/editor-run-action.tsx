@@ -6,7 +6,7 @@
  * "Confirm each step" or "Authorize once". This control never asks the wallet for anything, and never signs, submits or authorizes: the server
  * re-reads and re-gates the workflow, and every step keeps its own fresh simulation, Strategy Manifest Review and signature on `/approve`.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { editorWorkflowRunAvailability, startEditorWorkflowRun } from '../app/editor-run-action';
 import type { EditorRunReadiness } from '../domain/editor-run';
 import { useLocale } from '../i18n/locale';
@@ -26,16 +26,30 @@ const REFUSAL_TEXT: Readonly<Record<string, string>> = {
   TEST_NETWORK_NOT_AVAILABLE: 'This workflow uses a test network. FloFi runs on mainnets only.',
 };
 
+/**
+ * APPV2 (review CHAT-11): one start of a workflow run at a time in this page, whichever instance of this control began it. V2 moves the Execute
+ * stage between the plan card and the Canvas, which remounts this control; a remounted control stays busy until that start settles, so a second
+ * click cannot start a second run. On /app nothing remounts it mid-start, so it behaves exactly as before.
+ */
+let starting = false;
+const startListeners = new Set<() => void>();
+const announceStart = () => { for (const listener of startListeners) listener(); };
+const subscribeStart = (listener: () => void) => { startListeners.add(listener); return () => { startListeners.delete(listener); }; };
+/** Claims the page's one run start (false while another is in flight); `releaseRunStart` ends it. Exported for tests. */
+export function claimRunStart(): boolean { if (starting) return false; starting = true; announceStart(); return true; }
+export function releaseRunStart(): void { if (!starting) return; starting = false; announceStart(); }
+
 export function EditorRunAction({ workflow, readiness, steps }: { workflow: unknown; readiness: EditorRunReadiness; steps: number }) {
   const { t } = useLocale();
-  const [enabled, setEnabled] = useState(false), [busy, setBusy] = useState(false), [refusal, setRefusal] = useState<{ code: string; step?: number } | null>(null);
+  const [enabled, setEnabled] = useState(false), [ownBusy, setBusy] = useState(false), [refusal, setRefusal] = useState<{ code: string; step?: number } | null>(null);
+  const busy = useSyncExternalStore(subscribeStart, () => starting, () => false) || ownBusy;
   const acting = useRef(false);
   useEffect(() => { void editorWorkflowRunAvailability().then(r => setEnabled(r.enabled)).catch(() => setEnabled(false)); }, []);
   // A refusal describes the workflow it was given; an edit or a new simulation makes it stale.
   useEffect(() => { setRefusal(null); }, [workflow]);
   if (!enabled || !readiness.offered) return null;
   async function run() {
-    if (acting.current || !readiness.ready) return;
+    if (acting.current || !readiness.ready || !claimRunStart()) return;
     acting.current = true; setBusy(true); setRefusal(null);
     try {
       const started = await startEditorWorkflowRun(workflow);
@@ -44,7 +58,7 @@ export function EditorRunAction({ workflow, readiness, steps }: { workflow: unkn
       const target = new URL(started.value.approvalUrl);
       window.location.assign(`${target.pathname}${target.hash}`);
     } catch { setRefusal({ code: 'EDITOR_RUN_FAILED' }); }
-    finally { acting.current = false; setBusy(false); }
+    finally { acting.current = false; releaseRunStart(); setBusy(false); }
   }
   const refusalText = refusal ? REFUSAL_TEXT[refusal.code] ? t(REFUSAL_TEXT[refusal.code]!, String((refusal.step ?? 0) + 1))
     : t('FloFi could not start this workflow run ({0}). Nothing was authorized.', refusal.code) : null;

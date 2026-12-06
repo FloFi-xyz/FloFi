@@ -2693,6 +2693,10 @@
     "app.components.copilot-ai-restore": {
       "path": "apps/reference-dapp/src/components/copilot-ai-restore.test.ts",
       "stage": "unit"
+    },
+    "app.components.editor-run-action": {
+      "path": "apps/reference-dapp/src/components/editor-run-action.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -5175,7 +5179,8 @@
         "app.components.editor-workflow-run-mixed-namespace",
         "app.components.solana-lending-card",
         "app.components.product-shell",
-        "app.components.compact-slippage"
+        "app.components.compact-slippage",
+        "app.components.editor-run-action"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps."
