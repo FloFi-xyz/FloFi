@@ -171,6 +171,15 @@ const REPEAT_WAIT = 12_000;
 export const repeatMayPress = (view: Pick<ShellView, 'manualSimulation' | 'workflowStarted'>, requestedAt: number, now: number): boolean =>
   !view.manualSimulation && !view.workflowStarted && now - requestedAt <= REPEAT_WAIT;
 /**
+ * Re-review (flofi-workflow 3, 4): one tick of a Repeat's wait. It settles once the plan may no longer be pressed (`repeatMayPress`, the wait
+ * counted from the request itself, never from when the Editor showed it), presses the footer's Simulate when it is offered and enabled, and
+ * otherwise waits for the next tick.
+ */
+export function repeatTick(view: Pick<ShellView, 'manualSimulation' | 'workflowStarted'>, requestedAt: number, now: number, press: () => boolean): 'settle' | 'pressed' | 'wait' {
+  if (!repeatMayPress(view, requestedAt, now)) return 'settle';
+  return press() ? 'pressed' : 'wait';
+}
+/**
  * Presses the footer's own Simulate when it is offered and enabled, and says whether it did. Only that control (the lifecycle's Simulate, or the
  * whole-workflow "Simulate workflow"): never a Review, an authorization or a wallet action, and never a control that is disabled.
  */
@@ -297,9 +306,8 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
   useEffect(() => {
     if (!repeat) return;
     if (view.workflow.workflowId !== repeat || view.tab !== 'Build' || !repeatMayPress(view, repeatRequestedAt(), Date.now())) { settleRepeat(); return; }
-    const started = Date.now();
     const timer = window.setInterval(() => {
-      if (pressSimulate(root.current?.querySelector('[data-v2-foot]') ?? null) || Date.now() - started > REPEAT_WAIT) settleRepeat();
+      if (repeatTick(view, repeatRequestedAt(), Date.now(), () => pressSimulate(root.current?.querySelector('[data-v2-foot]') ?? null)) !== 'wait') settleRepeat();
     }, 200);
     const cancel = (event: Event) => { if (event.isTrusted) settleRepeat(); };
     window.addEventListener('pointerdown', cancel, true); window.addEventListener('keydown', cancel, true);

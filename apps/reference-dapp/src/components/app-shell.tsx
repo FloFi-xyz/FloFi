@@ -1105,6 +1105,11 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const workflowStarted = Boolean(currentExecution(executionProgress)) || executionProgress.started || executionStart.started || localSequenceStarted
     || Boolean(sequenceRestore) || Boolean(sequence && (sequence.completed.length > 0 || sequence.finished)) || Boolean(workflowRunHere.run || workflowRunHere.started)
     || executedActions.executed > 0;
+  // APPV2 (re-review flofi-workflow 1): what Repeat reads — only this workflow's own evidence. A runtime store keeps the finished run of ANOTHER
+  // workflow (`executionProgress.started`, and the local-sequence hold built on it), which must not stop Repeat from simulating a plan that never
+  // ran; `currentExecution` and `executionStart` already set such a run aside.
+  const repeatStarted = Boolean(currentExecution(executionProgress)) || executionStart.started || Boolean(sequenceRestore)
+    || Boolean(sequence && (sequence.completed.length > 0 || sequence.finished)) || Boolean(workflowRunHere.run || workflowRunHere.started) || executedActions.executed > 0;
   // P0 approved UX (board 07): the blocker the chat explains on "explain / why? / não entendi" — the same projection the blocker panel shows.
   const blockerView = (() => {
     // The whole-workflow Review's own native-fee shortfall (prepared before any run exists): its numbers, for the same owner.
@@ -1265,7 +1270,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         canvas: automateCanvas ? { workflow: state.workflow, name: workflowName, dismiss: () => setAutomateCanvas(false) } : null }}/>;
   // APPV2: what an optional presentation receives (see `ShellView`). Built only when one is given; nothing below changes without it.
   const shellView = (area: ShellArea, body: ReactNode, parts: Pick<ShellView, 'footer' | 'mobilePane' | 'portfolio' | 'chat' | 'saveStatus'> = {}): ShellView => ({ area, interactive, pathname: pathname ?? null, tab,
-    manualSimulation: simulationSource.kind === 'universal' || (simulationSource.kind === 'router' && !routerState.session), workflowStarted,
+    manualSimulation: simulationSource.kind === 'universal' || (simulationSource.kind === 'router' && !routerState.session), workflowStarted: repeatStarted,
     workflowName, steps: orderedActions.length,
     plan: orderedActions.map(node => { const card = composerSummary(state.workflow, node, context);
       return { nodeId: node.nodeId, action: card.action, provider: card.provider, chain: card.chain, amount: card.amount, pair: card.detail ?? card.bridgePair }; }),

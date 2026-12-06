@@ -107,6 +107,11 @@ describe('PR #254 follow-up: an existing bridge or Jupiter swap applies its max 
     }
     const bridge = only(router()), stricter = { ...bridge, editableBounds: [{ ...bridge.editableBounds[0]!, minimumAmount: '1000000', maximumAmount: '10000000' }] };
     expect(bridgeExpressedBySettings(jsonb(stricter) as typeof stricter)).toBe(false);
+    // BRIDGE-3 on a reopened plan: the same step in another key order is the same content (no edit); another routing is a change.
+    const changed = only(author({ type: 'ADD_ROUTER_BRIDGE', source: 'CANVAS', baseRevision: 0,
+      input: { source: 'Base', destination: 'Arbitrum', token: 'USDC', amount: '2', recipient: '', slippage: '100', routing: 'LIFI' } }));
+    expect(sameStepContent(jsonb(bridge) as typeof bridge, bridge)).toBe(true);
+    expect(sameStepContent(jsonb(bridge) as typeof bridge, changed)).toBe(false);
   });
 
   it('workflow review: a step a step-by-step sequence already executed is never edited in one click (the edit is proposed instead)', () => {

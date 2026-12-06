@@ -9,7 +9,7 @@ import type { CanvasHeadAction } from '../components/workflow-canvas';
 import { EditorChromeProvider } from '../components/editor-chrome';
 import { CHAT, canvasState, closeCanvas, dragChatTo, editPlan, openCanvas, repeatPlan, repeatRequestedAt, resetCanvasState, setChatCollapsed, setChatWidth } from './canvas-state';
 import { CopilotPresentationContext } from '../components/copilot-panel';
-import { EditorArea, menuRows, planValue, pressSimulate, repeatMayPress } from './editor';
+import { EditorArea, menuRows, planValue, pressSimulate, repeatMayPress, repeatTick } from './editor';
 
 // A server render reads the store's first state (closed); these tests draw the state the store holds.
 vi.mock('./canvas-state', async original => { const actual = await original<typeof import('./canvas-state')>(); return { ...actual, useCanvasState: () => actual.canvasState() }; });
@@ -69,6 +69,16 @@ describe('APPV2 "Repetir" respects what only the owner starts, what already ran,
     const now = 1_000_000;
     expect(repeatMayPress({ manualSimulation: false, workflowStarted: false }, now - 1_000, now)).toBe(true);
     expect(repeatMayPress({ manualSimulation: true, workflowStarted: false }, now - 1_000, now)).toBe(false);
+    // Re-review (flofi-workflow 3, 4): each tick counts the wait from the request itself, and presses nothing once it is over.
+    const free = { manualSimulation: false, workflowStarted: false }, press = vi.fn(() => true), offered = vi.fn(() => false);
+    expect(repeatTick(free, now - 1_000, now, press)).toBe('pressed');
+    expect(repeatTick(free, now - 1_000, now, offered)).toBe('wait');
+    // A request 10 s old when the Editor shows it is over 3 s later (not 12 s after the Editor appeared).
+    press.mockClear();
+    expect(repeatTick(free, now - 10_000, now + 3_000, press)).toBe('settle');
+    expect(repeatTick({ ...free, workflowStarted: true }, now - 1_000, now, press)).toBe('settle');
+    expect(repeatTick({ ...free, manualSimulation: true }, now - 1_000, now, press)).toBe('settle');
+    expect(press).not.toHaveBeenCalled();
     expect(repeatMayPress({ manualSimulation: false, workflowStarted: true }, now - 1_000, now)).toBe(false);
     expect(repeatMayPress({ manualSimulation: false, workflowStarted: false }, now - 13_000, now)).toBe(false);
   });
