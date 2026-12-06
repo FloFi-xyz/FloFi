@@ -131,6 +131,27 @@ export function messageBatches(messages: readonly ChatMessage[], writer: string)
   return out;
 }
 
+/**
+ * Review CHAT-4: the one write the V2 shell has scheduled for the conversation shown (its Recentes entry and `syncConversation`), run a moment
+ * after the render that asked for it. A newer one for the same conversation replaces it (it holds everything); one for another conversation, or
+ * the person leaving the page, runs it at once (`flushConversationSync`) instead of dropping it, so what was said just before leaving a
+ * conversation is still written. A conversation deleted meanwhile drops it (`deleteRecent`).
+ */
+let scheduled: { readonly id: string; readonly run: () => void; readonly timer: ReturnType<typeof setTimeout> } | null = null;
+export function scheduleConversationSync(id: string, run: () => void, delay: number): void {
+  if (scheduled && scheduled.id !== id) flushConversationSync();
+  // The one it replaces never runs (its timer is cleared); the timer that fires is always the scheduled one's.
+  if (scheduled) clearTimeout(scheduled.timer);
+  scheduled = { id, run, timer: setTimeout(flushConversationSync, delay) };
+}
+/** Runs the scheduled write now, if there is one (once: its timer then does nothing). */
+export function flushConversationSync(): void {
+  const due = scheduled;
+  if (!due) return;
+  scheduled = null; clearTimeout(due.timer);
+  due.run();
+}
+
 /** Writes what is new of the conversation shown (only while the person's history is on). Calls made while one runs fold into one more write of the newest. */
 export async function syncConversation(snapshot: ConversationSnapshot): Promise<void> {
   if (!CONVERSATION_ID.test(snapshot.id)) return;
@@ -234,6 +255,8 @@ export async function deleteRecent(entry: RecentConversation): Promise<boolean> 
   }
   removeConversation(entry.id);
   uploads.delete(entry.id);
+  // Review CHAT-4: its scheduled write goes with it (run later, it would list the deleted conversation again).
+  if (scheduled?.id === entry.id) { clearTimeout(scheduled.timer); scheduled = null; }
   return true;
 }
 
@@ -355,4 +378,8 @@ export function expireStashedVisit(): void {
   } catch { try { storage?.removeItem(VISIT_KEY); } catch { /* storage is optional */ } }
 }
 /** Only for tests: forgets this page's writing state. */
-export function forgetConversationSync(): void { uploads.clear(); erased.clear(); unconsented.clear(); spoken.clear(); visitMemory = null; refreshing = null; pageScope = null; sessionChanged = false; }
+export function forgetConversationSync(): void {
+  uploads.clear(); erased.clear(); unconsented.clear(); spoken.clear(); visitMemory = null; refreshing = null; pageScope = null; sessionChanged = false;
+  if (scheduled) clearTimeout(scheduled.timer);
+  scheduled = null;
+}

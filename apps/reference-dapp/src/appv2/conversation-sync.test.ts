@@ -274,4 +274,35 @@ describe('APPV2 conversation history writer', () => {
       expect(sync.stashedVisit()).toEqual([]);
     } finally { vi.unstubAllGlobals(); }
   });
+
+  // Review CHAT-4: the shell writes the conversation shown a moment after each change; leaving it within that moment never drops the write.
+  it('runs the write scheduled for a conversation at once when another one is shown or the page is left: what was said just before is written', async () => {
+    const left = newConversationId(), next = newConversationId(), runs: string[] = [];
+    sync.scheduleConversationSync(left, () => runs.push('left: earlier'), 60_000);
+    sync.scheduleConversationSync(left, () => { runs.push('left: newest'); void sync.syncConversation(snapshot(left, said('send 5 USDC on Arbitrum', 'To which wallet?'))); }, 60_000);
+    expect(runs).toEqual([]);
+    // Another conversation is shown before the write ran: the one left is written now, with its newest snapshot only.
+    sync.scheduleConversationSync(next, () => runs.push('next'), 60_000);
+    expect(runs).toEqual(['left: newest']);
+    await settle();
+    expect(appended(left)).toEqual(['send 5 USDC on Arbitrum', 'To which wallet?']);
+    // The page is left (pagehide): the write scheduled runs at once, and only once.
+    sync.flushConversationSync(); sync.flushConversationSync();
+    expect(runs).toEqual(['left: newest', 'next']);
+    // Otherwise a scheduled write runs by itself after its moment, once.
+    sync.scheduleConversationSync(next, () => runs.push('next: later'), 1);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    sync.flushConversationSync();
+    expect(runs).toEqual(['left: newest', 'next', 'next: later']);
+  });
+
+  it('drops the write scheduled for a conversation the person deleted (it is never listed or written again)', async () => {
+    const id = newConversationId(), runs: string[] = [];
+    recents.rememberConversation({ id, workflow: plan, name: 'Plan', messages: said('hello'), canvasOpen: false }, Date.now());
+    const entry = recents.conversationsState().entries.find(item => item.id === id)!;
+    sync.scheduleConversationSync(id, () => runs.push('deleted'), 60_000);
+    expect(await sync.deleteRecent(entry)).toBe(true);
+    sync.flushConversationSync();
+    expect(runs).toEqual([]);
+  });
 });

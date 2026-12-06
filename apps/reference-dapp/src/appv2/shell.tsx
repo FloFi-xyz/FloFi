@@ -11,8 +11,8 @@ import { Icon, paths } from './icons';
 import { routePath, signInPath } from './paths';
 import { RecentRow } from './recent-row';
 import { conversationsState as conversationsStateNow, localMatches, rememberConversation, showConversation, useConversations, type RecentConversation } from './recents';
-import { bindConversationScope, chooseHistory, deleteRecent, dropStashedVisit, expireStashedVisit, keepVisit, loadMoreConversations, readKept, refreshHistory, searchKept,
-  stashedVisit, stashVisitForSignIn, syncConversation, type VisitConversation } from './conversation-sync';
+import { bindConversationScope, chooseHistory, deleteRecent, dropStashedVisit, expireStashedVisit, flushConversationSync, keepVisit, loadMoreConversations, readKept,
+  refreshHistory, scheduleConversationSync, searchKept, stashedVisit, stashVisitForSignIn, syncConversation, type VisitConversation } from './conversation-sync';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { CONVERSATION_ID } from '../domain/conversation-history';
 import { SIDEBAR, dragSidebarTo, setSidebarCollapsed, setSidebarWidth, useSidebarState } from './sidebar-state';
@@ -108,15 +108,22 @@ export function AppV2Shell({ view }: { view: ShellView }) {
    */
   const threadId = view.conversation.threadId, shown = conversations.current, clarification = view.conversation.clarification;
   useEffect(() => {
-    if (threadId !== shown) return;
+    // Review CHAT-4: while the chat opens another conversation, the write scheduled for the one it leaves runs now instead of being dropped.
+    if (threadId !== shown) { flushConversationSync(); return; }
     const workflow = view.workflow as SemanticWorkflow, name = view.workflowName, messages = view.conversation.messages;
-    const timer = window.setTimeout(() => {
+    // Read now, from the render the messages come from: a write run later (when this conversation is left) is still this one's.
+    const question = clarification();
+    scheduleConversationSync(shown, () => {
       rememberConversation({ id: shown, workflow, name, messages, canvasOpen }, Date.now());
-      void syncConversation({ id: shown, messages, workflow, name, canvasOpen, clarification: clarification() });
+      void syncConversation({ id: shown, messages, workflow, name, canvasOpen, clarification: question });
     }, RECENTS_SETTLE);
-    return () => window.clearTimeout(timer);
   // `clarification` reads the chat's state of the render the messages come from.
   }, [threadId, shown, view.workflow, view.workflowName, view.conversation.messages, canvasOpen, conversations.status.enabled]);
+  // Review CHAT-4: the page left (closed, reloaded, another address): the scheduled write runs at once.
+  useEffect(() => {
+    window.addEventListener('pagehide', flushConversationSync);
+    return () => window.removeEventListener('pagehide', flushConversationSync);
+  }, []);
 
   /**
    * The account's history: read when the shell starts. A reload on a kept conversation (`?c=` in the address) reopens it; once the conversation
@@ -200,9 +207,15 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null;
     if (!anchor || (anchor.target && anchor.target !== '_self') || anchor.hasAttribute('download') || anchor.origin !== window.location.origin) return;
     // Sign-in is its own document (its own script policy): a full load, returning to the V2 page.
-    const signIn = signInPath(anchor.pathname, anchor.search);
-    // A guest's conversations of this visit are carried through sign-in (this tab only), so they can choose to keep them once signed in.
-    if (signIn) { event.preventDefault(); stashVisitForSignIn(); window.location.assign(signIn); return; }
+    // A guest's conversations of this visit are carried through sign-in (this tab only), so they can choose to keep them once signed in. Review
+    // CHAT-8: from every sign-in link, V2's own included; only a link that does not return to V2 yet gets another address.
+    if (anchor.pathname === '/login') {
+      // Review CHAT-4: the write scheduled for the conversation shown runs first, so what was just said is in the visit carried.
+      flushConversationSync(); stashVisitForSignIn();
+      const signIn = signInPath(anchor.pathname, anchor.search);
+      if (signIn) { event.preventDefault(); window.location.assign(signIn); }
+      return;
+    }
     const path = `${anchor.pathname}${anchor.search}${anchor.hash}`, target = routePath(path);
     if (target === path) return;
     event.preventDefault();
@@ -243,11 +256,13 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     const request = ++reopening.current;
     cameFrom.current = { ...cameFrom.current, recent: true };
     if (id === conversationsStateNow().current) { if (view.area !== 'editor') view.setTab('Build'); return; }
+    // Review CHAT-9: another conversation shown while the read runs (New conversation, a deletion) is the person's later choice: it stays.
+    const shownAtClick = conversationsStateNow().current;
     const entry = item ?? conversationsStateNow().entries.find(candidate => candidate.id === id) ?? null;
     let workflow = entry?.workflow ?? null, workflowId = entry?.workflowId ?? null, name = entry?.name ?? 'Your Workflow', open = entry?.canvasOpen ?? false;
     if (!entry || entry.persisted) {
       const state = await readKept(id);
-      if (request !== reopening.current) return;
+      if (request !== reopening.current || conversationsStateNow().current !== shownAtClick) return;
       if (state === 'MISSING') { if (!entry) stripAddress(); return; }
       if (state) { workflow = state.workflow; workflowId = state.workflowId; name = state.name; open = state.canvas.open; }
     }
