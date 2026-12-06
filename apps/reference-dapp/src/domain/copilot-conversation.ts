@@ -386,13 +386,17 @@ const KEPT_STATE = ['transcript', 'segment', 'clarifications', 'language', 'lang
  * destination or choice), asked against no pending proposal and with no Batch Payment question of its own open. Plain data only. Review CHAT-6:
  * never in a conversation that masked a saved recipient's name (its masks keep that name from a model, and they are not kept).
  */
+/** Final review (TRANSFER-PAYMENTS-1): whether the request's words (its transcript and open segment) name one of `recipients` (label, part of it, address). */
+export function namesSavedRecipient(state: Pick<CopilotConversation, 'transcript' | 'segment'>, recipients: readonly SavedRecipient[]): boolean {
+  return recipients.length > 0 && [...(state.transcript ?? []).map(entry => entry.text), ...state.segment ?? []]
+    .some(text => maskSavedRecipients(text, recipients) !== text.normalize('NFC'));
+}
 export function restorableCopilot(state: CopilotConversation, recipients: readonly SavedRecipient[] = []): RestorableCopilot | null {
   const draft = state.draft;
   if (!draft || state.batchHold || state.offer || state.recipientOffer || state.recipientMasks?.length) return null;
   // Final review (TRANSFER-PAYMENTS-1): nor one that names a saved recipient of the account (`recipients`, the page's list) where no turn masked
   // it (a local edit, an answer here): the page that reopens it might no longer know that name, and the next model turn would send it unmasked.
-  if (recipients.length && [...state.transcript.map(entry => entry.text), ...state.segment]
-    .some(text => maskSavedRecipients(text, recipients) !== text.normalize('NFC'))) return null;
+  if (namesSavedRecipient(state, recipients)) return null;
   const bound = copilotBinding(draft.snapshot);
   if (!bound) return null;
   const { snapshot: _snapshot, ...question } = draft; void _snapshot;

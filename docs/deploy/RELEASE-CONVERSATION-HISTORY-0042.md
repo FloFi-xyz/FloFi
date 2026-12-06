@@ -87,7 +87,9 @@ is not reopened where the Copilot cannot interpret (and is closed if the page le
 races a creation deletes the new record again). Turning history on keeps only what follows: conversations this visit already had are offered in
 Privacy & memory (“Keep them”), never uploaded by themselves — also when this page never read history as off (a choice recorded after the page
 began counts as made in this visit) — and what is said while history is off is never written later, not even after it is turned on again (a batch
-the server refuses because history was turned off elsewhere is never sent again either). A change arriving while a write runs is folded into one
+the server refuses because history was turned off elsewhere is never sent again either), and a conversation in which something was said while
+it was off keeps no open question for the rest of the visit (its text may hold what was said then). After another account signs in elsewhere,
+the page also reads no history any more (no list, search, conversation or download) until it is loaded again. A change arriving while a write runs is folded into one
 more write of the newest snapshot; the write scheduled for the conversation shown runs at once when the person leaves it (another conversation, or
 the page: then it is only started, and the browser may end a request of a page that is closing) instead of being dropped; a conversation being
 kept by “Keep them” is written by nothing else meanwhile. After a state conflict, the other device's newer state stands (this page writes no state for that conversation until it is reopened);

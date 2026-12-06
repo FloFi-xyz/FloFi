@@ -19,7 +19,7 @@ import { assistantSimulation } from '../domain/assistant-facts';
 import type { LifecycleView } from '../domain/conversation-lifecycle';
 import { automationCreated, awaitingAmount as engineAwaitingAmount, closeSegment, contextChange, emptyConversation, finishTurn, observeWorkflow, proposalApplied, recordProposal, startTurn,
   type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
-import { rebindCopilot, restorableCopilot, restoredCopilot, snapshotOf, UNBOUND_SNAPSHOT, type ContextSnapshot, type CopilotBinding,
+import { namesSavedRecipient, rebindCopilot, restorableCopilot, restoredCopilot, snapshotOf, UNBOUND_SNAPSHOT, type ContextSnapshot, type CopilotBinding,
   type RestorableCopilot } from '../domain/copilot-conversation';
 import { solanaLiquidityPositions, solanaLiquidityPrice } from '../app/solana-liquidity-action';
 import { solanaMainnetLiquidityPrice } from '../app/solana-mainnet-liquidity-action';
@@ -335,8 +335,13 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   }, []);
   /** BUILD-FLOFI-CONVERSATION-HISTORY-001: the open request as it may be kept with its conversation (a restored one still unbound: as it was saved). */
   const restorable = useCallback((): RestorableCopilot | null => {
-    if (restored.current && conversation.current.draft?.snapshot === UNBOUND_SNAPSHOT) return restored.current.saved;
-    return restorableCopilot(conversation.current, savedRecipientsSnapshot().recipients);
+    // Final review (DP-7): while the account's saved names are not known (being read, or dropped to be read again), no question is kept, nor a
+    // restored one saved again: one naming a saved recipient could not be recognized (`restorableCopilot`).
+    const list = savedRecipientsSnapshot();
+    if (list.status === 'IDLE' || list.status === 'LOADING') return null;
+    if (restored.current && conversation.current.draft?.snapshot === UNBOUND_SNAPSHOT)
+      return namesSavedRecipient(restored.current.saved.state, list.recipients) ? null : restored.current.saved;
+    return restorableCopilot(conversation.current, list.recipients);
   }, []);
   /**
    * BUILD-FLOFI-CONVERSATION-HISTORY-001: reopens a kept question (after `clear`); false when it does not read as one (nothing changes then).

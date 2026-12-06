@@ -30,12 +30,17 @@ type Upload = {
   busy: boolean; again: boolean; latest: ConversationSnapshot | null;
   /** Another device wrote a newer state: this page writes none for this conversation until it is read again. */
   stateHeld: boolean;
+  /**
+   * Final review (DP-1): something was said in it while history was off. Its open question is then never kept in this visit: the question's own
+   * text (the message it answers, the Copilot's request) may hold what was said then, which is never written.
+   */
+  quiet: boolean;
   /** After a reopen: the plan that was read, until the Editor shows it. */
   awaiting: { readonly workflowId: string | null; readonly revision: number | null } | null;
 };
 const uploads = new Map<string, Upload>();
 const freshUpload = (): Upload => ({ writer: randomBase32(), base: 0, sent: new Set(), created: false, createTried: false, stateVersion: 0, stateJson: null,
-  busy: false, again: false, latest: null, stateHeld: false, awaiting: null });
+  busy: false, again: false, latest: null, stateHeld: false, quiet: false, awaiting: null });
 const uploadOf = (id: string): Upload => {
   let upload = uploads.get(id);
   if (!upload) { upload = freshUpload(); uploads.set(id, upload); }
@@ -68,6 +73,8 @@ let refreshing: Promise<void> | null = null;
  * towards "earlier"). `fresh`: a read that starts after the caller's change (one already in flight may predate it).
  */
 export function refreshHistory(fresh = false): Promise<void> {
+  // Final review (security, DP-3): a page whose account changed elsewhere reads no other account's history either.
+  if (sessionChanged) return Promise.resolve();
   if (fresh && refreshing) return refreshing.then(() => refreshHistory());
   refreshing ??= (async () => {
     try {
@@ -88,13 +95,13 @@ function markEarlier(): void {
 }
 export async function loadMoreConversations(): Promise<void> {
   const next = conversationsState().next;
-  if (!next) return;
+  if (!next || sessionChanged) return;
   const listed = await listConversations(next).catch(() => null);
   if (listed?.ok) receiveServerList(listed.value.items, listed.value.next, true);
 }
 /** Kept conversations whose title matches (searched by the server, which opens only titles); empty when nothing is kept here. */
 export async function searchKept(query: string): Promise<readonly string[]> {
-  if (!conversationsState().status.available || !query.trim()) return [];
+  if (sessionChanged || !conversationsState().status.available || !query.trim()) return [];
   const found = await searchConversations(query.slice(0, CONVERSATION_LIMITS.searchChars)).catch(() => null);
   if (!found?.ok) return [];
   receiveServerList(found.value, conversationsState().next, true);
@@ -160,7 +167,7 @@ export async function syncConversation(snapshot: ConversationSnapshot): Promise<
   if (!conversationsState().status.enabled) {
     // History off: nothing is written, and what is said now is never written later either (turning it on again keeps only what follows).
     const kept = uploads.get(snapshot.id);
-    if (kept?.created) for (const message of snapshot.messages) if (message.id >= kept.base) kept.sent.add(message.id);
+    if (kept?.created) for (const message of snapshot.messages) if (message.id >= kept.base && !kept.sent.has(message.id)) { kept.sent.add(message.id); kept.quiet = true; }
     return;
   }
   const upload = uploadOf(snapshot.id);
@@ -193,7 +200,7 @@ async function write(snapshot: ConversationSnapshot, upload: Upload): Promise<vo
       const appended = await appendConversationMessages(id, batch.items, pageScope);
       if (!appended.ok) {
         // Refused because history is off (turned off elsewhere): these messages were said while it was off and are never kept later.
-        if (appended.code === 'CONVERSATION_HISTORY_DISABLED') for (const message of pending) upload.sent.add(message.id);
+        if (appended.code === 'CONVERSATION_HISTORY_DISABLED') for (const message of pending) { upload.sent.add(message.id); upload.quiet = true; }
         stopWriting(appended.code); return;
       }
     }
@@ -206,7 +213,7 @@ async function write(snapshot: ConversationSnapshot, upload: Upload): Promise<vo
     if (workflowId !== null && (snapshot.workflow.workflowId !== workflowId || revision !== null && snapshot.workflow.revision !== revision)) return;
     upload.awaiting = null;
   }
-  const state = stateOf(snapshot), json = state ? JSON.stringify(state) : null;
+  const state = stateOf(upload.quiet ? { ...snapshot, clarification: null } : snapshot), json = state ? JSON.stringify(state) : null;
   if (!state || json === upload.stateJson) return;
   const saved = await saveConversationState(id, state, upload.stateVersion, pageScope);
   if (saved.ok) { upload.stateVersion = saved.value.stateVersion; upload.stateJson = json; }
@@ -219,6 +226,7 @@ async function write(snapshot: ConversationSnapshot, upload: Upload): Promise<vo
  * and its state only once the plan read is shown.
  */
 export async function readKept(id: string): Promise<ConversationState | null | 'MISSING'> {
+  if (sessionChanged) return 'MISSING';
   const messages: ChatMessage[] = [];
   let after = 0, state: ConversationState | null = null, stateVersion = 0;
   for (let pages = 0; pages < 10_000; pages++) {
@@ -281,6 +289,7 @@ export async function deleteAllKept(): Promise<boolean> {
 }
 /** The person's own download: every page of it, joined into one JSON file (their choice, then each conversation with everything kept of it). */
 export async function downloadKept(): Promise<boolean> {
+  if (sessionChanged) return false;
   const conversations = new Map<string, ConversationExport>();
   let cursor: string | null = null, settings: unknown = null;
   for (let pages = 0; pages < 100_000; pages++) {

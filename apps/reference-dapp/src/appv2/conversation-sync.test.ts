@@ -170,6 +170,22 @@ describe('APPV2 conversation history writer', () => {
     expect(appended(other)).toEqual(['first', 'later']);
   });
 
+  it('final review (DP-1): keeps no open question of a conversation in which something was said while history was off', async () => {
+    // An exact Send's destination question, kept with the plan it was asked against.
+    const question = { message: { id: 1, role: 'flofi', text: 'Which wallet should receive it?' }, after: 'send 5 USDC on Base', buyBitcoin: null,
+      bound: { workflowId: 'workflow-1', revision: 3, digest: 'digest', wallet: null }, destination: { request: 'send 5 USDC on Base', network: 'Base' } } as unknown as ReturnType<typeof snapshot>['clarification'];
+    const id = newConversationId();
+    const states = () => named('saveConversationState').filter(call => call.args[0] === id).map(call => (call.args[1] as { clarification: unknown }).clarification);
+    await sync.syncConversation({ ...snapshot(id, said('kept from the start', 'Added.')), clarification: question });
+    expect(states()).toEqual([expect.objectContaining({ after: 'send 5 USDC on Base' })]);
+    recents.setHistoryStatus({ available: true, erasable: true, signedIn: true, enabled: false, kept: 1 });
+    await sync.syncConversation(snapshot(id, said('kept from the start', 'Added.', 'swap 1 USDC to WETH', 'Done.')));
+    recents.setHistoryStatus({ available: true, erasable: true, signedIn: true, enabled: true, kept: 1 });
+    await sync.syncConversation({ ...snapshot(id, said('kept from the start', 'Added.', 'swap 1 USDC to WETH', 'Done.', 'send 5 USDC on Base', 'Which wallet?')), clarification: question });
+    expect(appended(id)).toEqual(['kept from the start', 'Added.', 'send 5 USDC on Base', 'Which wallet?']);
+    expect(states().at(-1)).toBeNull();
+  });
+
   it('treats a conversation as earlier when history was turned on after this page began, even if this page never read it off', async () => {
     recents.setHistoryStatus({ available: false, erasable: false, signedIn: true, enabled: false, kept: null });
     const id = newConversationId();
@@ -199,6 +215,15 @@ describe('APPV2 conversation history writer', () => {
     await sync.syncConversation(snapshot(id, said('as account A', 'reply', 'typed after B signed in', 'more')));
     expect(appended(id)).toEqual(['as account A']);
     expect(named('listConversations')).toEqual([]);
+    // Final review (security, DP-3): nor does it read another account's history afterwards (status, list, search, more, a kept one, the download).
+    const before = f.calls.length;
+    await sync.chooseHistory(false);
+    expect(await sync.searchKept('as')).toEqual([]);
+    await sync.loadMoreConversations();
+    expect(await sync.readKept(id)).toBe('MISSING');
+    expect(await sync.downloadKept()).toBe(false);
+    await sync.refreshHistory(true);
+    expect(f.calls.slice(before).map(call => call.name)).toEqual(['setConversationHistory']);
   });
 
   it('"Keep them" and a sync of the same conversation never write it twice: the sync waits until it is kept', async () => {

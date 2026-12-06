@@ -20,7 +20,7 @@ import type { SavedRecipient } from '../domain/saved-recipients';
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 const f = vi.hoisted(() => ({ store: null as unknown as Record<string, unknown>, wallet: { account: null as string | null, chainId: null as string | null },
   status: null as unknown as Promise<{ mode: string }>, configured: undefined as string | undefined, catalogs: null as Promise<void> | null,
-  recipients: [] as unknown[], interpret: vi.fn() }));
+  recipients: [] as unknown[], recipientStatus: 'READY' as string, interpret: vi.fn() }));
 vi.mock('../app/copilot-action', () => ({ copilotStatus: () => f.status, copilotInterpret: (...args: unknown[]) => f.interpret(...args), copilotTurnReport: async () => undefined }));
 vi.mock('../app/learning-action', () => ({ learningStatus: async () => null, learningFeedback: async () => undefined, learningObserve: async () => undefined,
   learningApply: async () => ({ ok: false, code: 'LEARNING_UNAVAILABLE' }) }));
@@ -32,7 +32,7 @@ vi.mock('../state/capability-store', () => ({ useWorkflowCapability: () => ({ en
 vi.mock('../state/product-bootstrap', () => ({ useProductBootstrap: () => ({ copilotMode: f.configured }) }));
 vi.mock('../state/copilot-catalogs', () => ({ ensureCopilotCatalogs: () => f.catalogs ?? Promise.resolve() }));
 vi.mock('../state/saved-recipients-store', () => ({ loadSavedRecipients: async () => undefined, saveRecipientReference: async () => ({ ok: false, code: 'RECIPIENTS_UNAVAILABLE' }),
-  savedRecipientsSnapshot: () => ({ recipients: f.recipients, status: 'READY' }), useSavedRecipients: () => undefined }));
+  savedRecipientsSnapshot: () => ({ recipients: f.recipients, status: f.recipientStatus }), useSavedRecipients: () => undefined }));
 vi.mock('../state/jupiter-store', () => ({ useJupiter: () => ({ session: null, record: null, run: null, retired: false }) }));
 vi.mock('../state/solana-liquidity-store', () => ({ useSolanaLiquidity: () => ({ owner: null, record: null, run: null, retired: false }) }));
 vi.mock('../state/solana-composition-store', () => ({ useSolanaComposition: () => ({ record: null }) }));
@@ -81,12 +81,25 @@ beforeAll(() => {
 });
 beforeEach(() => {
   vi.stubGlobal('window', { addEventListener: () => undefined, removeEventListener: () => undefined });
-  f.status = Promise.resolve({ mode: 'replay' }); f.configured = undefined; f.catalogs = null; f.recipients = [];
+  f.status = Promise.resolve({ mode: 'replay' }); f.configured = undefined; f.catalogs = null; f.recipients = []; f.recipientStatus = 'READY';
   f.interpret.mockReset(); f.interpret.mockResolvedValue({ ok: false, code: 'COPILOT_UNAVAILABLE' });
 });
 afterEach(() => { harness.unmount(); vi.unstubAllGlobals(); });
 
 describe('useCopilotInterpreter: a kept question reopened (review CHAT-12)', () => {
+  it('final review (DP-7): keeps no question, nor saves a reopened one again, while the account\'s saved names are not known', async () => {
+    const asking = askedAmount(), saved = kept(asking);
+    page(asking, { chainId: 'eip155:1' });
+    const copilot = await opened();
+    copilot.clear();
+    expect(copilot.restore(saved)).toBe(true);
+    expect(copilot.restorable()).toEqual(saved);
+    // Being read, or dropped to be read again (a sign-in, Credentials re-reading the account): a saved name could not be recognized.
+    for (const status of ['IDLE', 'LOADING']) { f.recipientStatus = status; expect(copilot.restorable(), status).toBeNull(); }
+    f.recipientStatus = 'READY';
+    expect(copilot.restorable()).toEqual(saved);
+  });
+
   it('restore() after clear() reopens it unbound; restorable() is the record as kept, also after a side answer that leaves it unbound', async () => {
     const asking = askedAmount(), saved = kept(asking);
     page(asking, { chainId: 'eip155:1' });
