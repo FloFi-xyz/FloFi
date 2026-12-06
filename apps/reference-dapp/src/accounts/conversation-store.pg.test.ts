@@ -58,7 +58,7 @@ describe('conversation history store (PostgreSQL, schema 42)', { timeout: 120_00
     expect(conversationSealKey({ FLOFI_CONVERSATION_SECRET: SECRET, FLOFI_CHANNEL_SECRET: SECRET })).toBeNull();
     // Final review: also every other server secret FloFi reads, the Admin console's included (the provider secrets that only their own modules may
     // name, `server/provider-boundary.test.ts`, are not read here: the runbook has this key generated fresh).
-    for (const name of ['FLOFI_ADMIN_SESSION_SECRET', 'FLOFI_LEARNING_SECRET', 'RESEND_API_KEY', 'RELAY_API_KEY', 'FLOFI_TURNKEY_API_PRIVATE_KEY'])
+    for (const name of ['FLOFI_ADMIN_SESSION_SECRET', 'FLOFI_LEARNING_SECRET', 'RESEND_API_KEY', 'RELAY_API_KEY', 'FLOFI_TURNKEY_API_PRIVATE_KEY', 'DATABASE_URL', 'FLOFI_FINOPS_ALCHEMY_USAGE_KEY'])
       expect(conversationSealKey({ FLOFI_CONVERSATION_SECRET: SECRET, [name]: SECRET }), name).toBeNull();
   });
 

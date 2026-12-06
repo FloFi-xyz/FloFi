@@ -18,7 +18,7 @@ import type { AssetPickerView } from '../components/composer-card';
 import { NetworkBrandIcon, ProviderLogo, TokenBrandIcon } from '../components/brand-icon';
 import { assetSelected, useAssetSearch } from '../components/asset-search';
 import { solanaReference, useSolanaVerifiedSearch } from '../components/solana-verified-asset-search';
-import { LendingReservePicker } from '../components/lending-card-picker';
+import { LendingReservePicker, retrySearchField } from '../components/lending-card-picker';
 import { PANEL_SAFE_BOTTOM, PANEL_SAFE_TOP, useRevealPanel } from '../components/canvas-panel-reveal';
 import { resolveNetworkAsset } from '../domain/asset-catalogs';
 import { networkIdentity } from '../domain/network-registry';
@@ -83,7 +83,7 @@ function CatalogList({ view, chain, query, choose, tr }: { view: AssetPickerView
   const selected = view.selectedReference ?? view.symbol;
   if (status === 'loading' || status === 'idle') return <Status>{stocks ? tr('Loading Robinhood Stock Tokens…') : tr('Loading {0} tokens…', plain)}</Status>;
   if (status === 'unavailable') return <Status>{stocks ? tr('Robinhood Stock Tokens are unavailable right now.') : tr('{0} tokens are unavailable right now.', plain)}{' '}
-    <button type="button" className={styles.retry} onClick={retry}>{tr('Try again')}</button></Status>;
+    <button type="button" className={styles.retry} onClick={event => { retrySearchField(null, event.currentTarget)?.focus(); retry(); }}>{tr('Try again')}</button></Status>;
   if (!results.length) return <Status>{stocks ? tr('No Stock Token matches this search.') : tr('No token matches this search.')}</Status>;
   return <>
     <Rows network={view.network} label={stocks ? tr('Stock Token results') : tr('{0} token results', plain)} rows={results.map(asset => ({ key: asset.id, symbol: asset.symbol,
@@ -97,7 +97,9 @@ function SolanaList({ view, query, choose, tr }: { view: AssetPickerView; query:
   const { status, catalog, results, retry } = useSolanaVerifiedSearch(query);
   const selected = view.selectedReference ?? view.symbol;
   if (status === 'loading') return <Status>{tr('Loading {0} tokens…', view.network)}</Status>;
-  if (status === 'unavailable') return <Status>{tr('{0} tokens are unavailable right now.', view.network)} <button type="button" className={styles.retry} onClick={retry}>{tr('Try again')}</button></Status>;
+  // Re-review (protocol-integrations 1): "Try again" leaves the page as the catalog is read again; focus goes to the selector's search field.
+  if (status === 'unavailable') return <Status>{tr('{0} tokens are unavailable right now.', view.network)} <button type="button" className={styles.retry}
+    onClick={event => { retrySearchField(null, event.currentTarget)?.focus(); retry(); }}>{tr('Try again')}</button></Status>;
   return <>
     {results.length ? <Rows network={view.network} label={tr('{0} token results', view.network)} rows={results.map(token => ({ key: token.native ? 'native' : token.mint,
       symbol: token.symbol, name: token.name, address: token.native ? null : token.mint, selected: selected === solanaReference(token), choose: () => choose(solanaReference(token)),

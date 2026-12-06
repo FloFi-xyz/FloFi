@@ -109,6 +109,8 @@ describe('APPV2 token selector: layout', () => {
     expect(html).toContain('lending-card-picker');
     expect(html).not.toContain('lending-card-picker-search');
     expect(count(html, /type="search"/g)).toBe(1);
+    // Re-review (protocol-integrations 2): the picker sits inside the selector that "Try again" finds (`retrySearchField`), before its search field.
+    expect(html).toMatch(/<section[^>]*data-asset-picker="[a-z]+"[\s\S]*type="search"[\s\S]*lending-card-picker/);
     expect(html).not.toContain('data-picker-tile');
     expect(html).toContain('placeholder="Search by symbol or address…"');
   });
