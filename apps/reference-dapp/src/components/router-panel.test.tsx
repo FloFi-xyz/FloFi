@@ -11,12 +11,16 @@ const fixture = vi.hoisted(() => ({
   bridgeNetworkInputs: {} as Record<string, { source: string; destination: string }>,
   propose: vi.fn(),
   dispatch: vi.fn(),
+  dismiss: vi.fn(),
+  noop: false,
 }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 vi.mock('../i18n/locale', () => ({ useLocale: () => ({ t: (text: string) => text }) }));
 vi.mock('../state/workflow-store', () => ({ useWorkflow: () => ({ state: { workflow: { nodes: fixture.nodes, revision: 2 } },
-  propose: fixture.propose, dispatch: fixture.dispatch, dismissProposal: () => undefined, bridgeNetworkInputs: fixture.bridgeNetworkInputs }) }));
-vi.mock('../domain/editor', async original => ({ ...await original<typeof import('../domain/editor')>(), editorReducer: () => ({ error: null }) }));
+  propose: fixture.propose, dispatch: fixture.dispatch, dismissProposal: fixture.dismiss, bridgeNetworkInputs: fixture.bridgeNetworkInputs }) }));
+// The edit's preview: a change, or (`noop`) the same workflow, as the editor returns for a step written another way.
+vi.mock('../domain/editor', async original => ({ ...await original<typeof import('../domain/editor')>(),
+  editorReducer: (state: { workflow: unknown }) => fixture.noop ? { error: null, workflow: state.workflow } : { error: null } }));
 vi.mock('../state/capability-store', () => ({ authoringEnvironment: () => 'mainnet', useExecutionEnvironment: () => ({ walletEnvironment: 'mainnet' }) }));
 vi.mock('../state/router-store', () => ({ useRouter: () => null }));
 vi.mock('../state/build009-wallet-store', () => ({ useBuild009Wallet: () => null }));
@@ -78,5 +82,39 @@ describe('existing Router form keeps the authored route', () => {
     expect(fixture.propose).not.toHaveBeenCalled();
     expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'SET_ROUTER_BRIDGE', nodeId: 'bridge', source: 'CANVAS',
       input: expect.objectContaining({ source: 'Base', destination: 'Arbitrum', amount: '5', routing: 'LIFI', slippage: '100' }) }));
+  });
+
+  // Final review: the element of the form that takes `prop` (a select's change, the recipient field's commit).
+  const withProp = (node: unknown, prop: string, test: (props: Record<string, unknown>) => boolean = () => true): Record<string, unknown> | null => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) { for (const child of node) { const found = withProp(child, prop, test); if (found) return found; } return null; }
+    const props = (node as { props?: Record<string, unknown> }).props;
+    if (props && typeof props[prop] === 'function' && test(props)) return props;
+    return withProp(props?.children, prop, test);
+  };
+
+  it('final review (BRIDGE-1): a V2 routing choice on a bridge with stricter earlier editing bounds is proposed, never applied at once', () => {
+    fixture.propose.mockClear(); fixture.dispatch.mockClear(); fixture.noop = false;
+    const bridge = createRouterNode('bridge', { source: 'Base', destination: 'Arbitrum', token: 'USDC', amount: '5', recipient: '', slippage: '100', routing: 'AUTO' });
+    fixture.nodes = [{ ...bridge, editableBounds: [{ ...bridge.editableBounds[0]!, minimumAmount: '1000000', maximumAmount: '10000000' }] }];
+    fixture.bridgeNetworkInputs = {};
+    const { form } = render(true, true);
+    (withProp(form.props.children, 'onChange', props => props['aria-label'] === 'Cross-chain routing policy')!.onChange as (event: unknown) => void)({ target: { value: 'LIFI' } });
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+    expect(fixture.propose).toHaveBeenCalledWith(expect.objectContaining({ type: 'SET_ROUTER_BRIDGE', nodeId: 'bridge', input: expect.objectContaining({ routing: 'LIFI' }) }));
+  });
+
+  it('final review (BRIDGE-3): a recipient committed as the same step applies nothing and keeps a pending proposal', () => {
+    fixture.propose.mockClear(); fixture.dispatch.mockClear(); fixture.dismiss.mockClear(); fixture.noop = true;
+    fixture.nodes = [createRouterNode('bridge', { source: 'Base', destination: 'Arbitrum', token: 'USDC', amount: '5', recipient: '0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed',
+      slippage: '100', routing: 'AUTO' })];
+    fixture.bridgeNetworkInputs = {};
+    try {
+      const { form } = render(true, true);
+      (withProp(form.props.children, 'onCommit')!.onCommit as (value: string) => void)('0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed');
+      expect(fixture.dispatch).not.toHaveBeenCalled();
+      expect(fixture.propose).not.toHaveBeenCalled();
+      expect(fixture.dismiss).not.toHaveBeenCalled();
+    } finally { fixture.noop = false; }
   });
 });

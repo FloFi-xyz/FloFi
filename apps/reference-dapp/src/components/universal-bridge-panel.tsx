@@ -28,7 +28,7 @@ import { TokenUnitsText } from './token-amount-text';
 import type { DisplayRounding } from '../domain/token-amount-display';
 import { TokenAmountInput } from './token-amount-input';
 import { AppliedSlippageControls, appliedSlippageMessage, PriceDifferenceInput, SlippageChoices } from './price-difference-input';
-import { appliedSlippageCommand } from '../domain/applied-slippage';
+import { appliedSlippageCommand, bridgeExpressedBySettings } from '../domain/applied-slippage';
 import { AssetSearch } from './asset-search';
 import { SolanaVerifiedAssetSearch } from './solana-verified-asset-search';
 import { PendingExecutionNote } from './execution-concurrency-notes';
@@ -289,21 +289,28 @@ export function UniversalBridgeForm({ nodeId, onDone, options = false, direct = 
    */
   const applies = Boolean(direct && options && nodeId && existing);
   function applySetting(patch: Partial<Pick<UniversalBridgeInput, 'routing' | 'recipient'>>) {
-    if (!nodeId || !existing) return;
+    if (!nodeId || !existing || !node) return;
     const applied = universalInputOf(existing), next = { ...applied, ...patch };
     if (next.routing === applied.routing && next.recipient === applied.recipient) { setError(''); return; }
     const command: Command = { type: 'SET_UNIVERSAL_BRIDGE', nodeId, input: next, source: 'CANVAS', baseRevision: state.workflow.revision };
+    let unchanged: boolean;
     try {
       createUniversalBridgeFromInput(nodeId, next);
       const preview = editorReducer(state, command, context);
       if (preview.error) throw new Error(preview.error);
+      unchanged = preview.workflow === state.workflow;
     } catch (cause) {
       const code = cause instanceof Error ? cause.message : 'UNIVERSAL_BRIDGE_INPUT_INVALID';
       setError(slippageRangeMessage(code, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS) ?? code);
       return;
     }
     setError(''); setAuto(null);
-    if (executedNodeIds.includes(nodeId)) { propose(command); return; }
+    // Review BRIDGE-3: the same step written another way (an address in another letter case) is no edit: nothing is applied, a pending
+    // proposal stays, and a step that follows an earlier one is not counted as set again.
+    if (unchanged) return;
+    // Review BRIDGE-1: applied at once only when its settings express this step exactly; otherwise rebuilding it would change more than this
+    // setting (a provider list that is not a routing preset), so the edit stays a proposal the owner reviews, as for a step already executed.
+    if (executedNodeIds.includes(nodeId) || !bridgeExpressedBySettings(node)) { propose(command); return; }
     dismissProposal(); dispatch(command);
   }
   function submit(event: FormEvent) {

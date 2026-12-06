@@ -49,6 +49,19 @@ export function appliedSlippageCommand(state: EditorState, nodeId: string, slipp
   return { command, exact: !options.executed && Boolean(after) && withoutSlippage(after!) === withoutSlippage(node) && others(preview.workflow) === others(state.workflow) };
 }
 /**
+ * Final review (BRIDGE-1): whether a Router or universal bridge's settings express it exactly: rebuilt from its own authoring input it is the
+ * same step, its links aside (the editor's own no-op test). V2's settings apply a routing or recipient edit at once only then. Otherwise the
+ * rebuilt step would also change what the input cannot express (a provider list that is not a routing preset, stricter earlier editing bounds),
+ * so the edit stays a proposal the owner reviews, as `exact` does above. Any other step, or one its input cannot rebuild, is not expressed.
+ */
+export function bridgeExpressedBySettings(node: EditorState['workflow']['nodes'][number]): boolean {
+  try {
+    const router = routerDetails(node), universal = router ? null : universalBridgeDetails(node);
+    const rebuilt = router ? createRouterNode(node.nodeId, routerInputOf(router)) : universal ? createUniversalBridgeFromInput(node.nodeId, universalInputOf(universal)) : null;
+    return rebuilt !== null && JSON.stringify({ ...rebuilt, dependencies: [] }) === JSON.stringify({ ...node, dependencies: [] });
+  } catch { return false; }
+}
+/**
  * A short key of a step apart from its slippage: the inspector keys a step's settings form by it, so a slippage commit (the only change) keeps the
  * form mounted (a "Review … change" press that committed it still lands, and other unapplied fields stay), while any other change remounts it
  * from the applied step as before.

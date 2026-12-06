@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { createBaseSepoliaReviewContext } from '@defi-workflow-engine/reference-linter';
 import { createUniversalBridgeNode, DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS } from '@defi-workflow-engine/workflow-contracts';
-import { appliedSlippageCommand, settingsKeyOf } from './applied-slippage';
+import { appliedSlippageCommand, bridgeExpressedBySettings, settingsKeyOf } from './applied-slippage';
 import { editorReducer, initialEditor, type EditorState } from './editor';
 import type { Command } from './commands';
 import { routerDetails, ROUTER_NETWORK_OPTIONS } from './router-authoring';
@@ -77,6 +77,22 @@ describe('PR #254 follow-up: an existing bridge or Jupiter swap applies its max 
     // Rebuilding it from the settings would change its routing too, so it is not applied at once (the forms propose it instead).
     expect(result.exact).toBe(false);
     expect(settingsKeyOf(only(editorReducer(authored, result.command, context)))).not.toBe(settingsKeyOf(custom as typeof node));
+  });
+
+  it('final review (BRIDGE-1): V2 applies a routing or recipient edit at once only to a bridge its settings express exactly', () => {
+    expect(bridgeExpressedBySettings(only(router()))).toBe(true);
+    expect(bridgeExpressedBySettings(only(universal()))).toBe(true);
+    // Links aside: a step that follows an earlier one is still expressed by its settings.
+    expect(bridgeExpressedBySettings({ ...only(router()), dependencies: ['node-000'] } as ReturnType<typeof only>)).toBe(true);
+    // A universal bridge whose provider list is not a routing preset (an API or agent can author it).
+    const state = universal(), node = only(state), fields = universalBridgeDetails(node)!.fields;
+    expect(bridgeExpressedBySettings(createUniversalBridgeNode(node.nodeId, { ...fields, providers: ['relay', 'lifi', 'mayan'], selection: 'BEST_MINIMUM_OUTPUT' }) as typeof node)).toBe(false);
+    // A Router bridge with stricter earlier editing bounds, kept on read (1 to 10 USDC instead of today's range).
+    const bridge = only(router()), stricter = { ...bridge, editableBounds: [{ ...bridge.editableBounds[0]!, minimumAmount: '1000000', maximumAmount: '10000000' }] };
+    expect(routerDetails(stricter)).not.toBeNull();
+    expect(bridgeExpressedBySettings(stricter)).toBe(false);
+    // Not a bridge.
+    expect(bridgeExpressedBySettings(only(jupiter()))).toBe(false);
   });
 
   it('workflow review: a step a step-by-step sequence already executed is never edited in one click (the edit is proposed instead)', () => {
