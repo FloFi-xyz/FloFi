@@ -67,3 +67,14 @@ describe('APPV2 card amount helpers', () => {
     expect(amountText(max.units, 18)).toBe('0.411845');
   });
 });
+
+describe('APPV2 card amount helpers: Solana lending of SOL (final review LENDING-2)', () => {
+  it('reads native SOL for a market named by the wrapped-SOL mint, and any other card as it names its asset', async () => {
+    const { assistAsset } = await import('./amount-assist');
+    const { SOLANA_MAINNET_TOKENS } = await import('@defi-workflow-engine/action-registry');
+    expect(assistAsset('SOL', SOLANA_MAINNET_TOKENS.SOL.mint)).toBe('SOL');
+    expect(assistAsset('USDC', SOLANA_MAINNET_TOKENS.USDC.mint)).toBe(SOLANA_MAINNET_TOKENS.USDC.mint);
+    expect(assistAsset('USDC', '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913')).toBe('0x833589fcd6edb6e08f4c7c32d4f71b54bda02913');
+    expect(assistAsset('ETH', undefined)).toBe('ETH');
+  });
+});

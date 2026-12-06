@@ -17,6 +17,7 @@
  *   older than 30 s is read again first (the same shared request), and nothing is written if that figure changed.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { useLocale } from '../i18n/locale';
 import type { CardAmountAssistProps } from '../components/composer-card';
 import { amountBalance, amountShortcuts, amountSource, shortcutFigure, workflowTouches, type AmountShortcutKey } from '../domain/amount-shortcuts';
@@ -42,6 +43,14 @@ export function amountText(units: bigint, decimals: number): string | null {
 }
 const sameAddress = (a: string | null | undefined, b: string | null | undefined, evm: boolean) => Boolean(a && b && (evm ? a.toLowerCase() === b.toLowerCase() : a === b));
 
+/**
+ * Final review (LENDING-2): the asset a card's helper reads. A Solana lending market of SOL names its asset by the wrapped-SOL mint, while the
+ * step spends native SOL (the sequence runtime reads that mint so): the helper reads the native balance, whose Max keeps the fee reserve, never
+ * a wrapped-SOL token account. Any other card is read as it names its asset (its exact reference, else its symbol).
+ */
+export const assistAsset = (token: string, tokenAddress: string | undefined): string =>
+  tokenAddress === SOLANA_MAINNET_TOKENS.SOL.mint ? SOLANA_MAINNET_TOKENS.SOL.symbol : tokenAddress ?? token;
+
 export function AmountAssist({ network, token, tokenAddress, owner, evmOwner, solanaOwner, nodeId, dependent, onPick }: CardAmountAssistProps) {
   const { t: tr, language } = useLocale();
   const lang = language === 'PT' ? 'PT' : 'EN';
@@ -50,7 +59,7 @@ export function AmountAssist({ network, token, tokenAddress, owner, evmOwner, so
   // The asset identity can only be resolved once the network's catalog is registered (re-resolved when one arrives).
   const catalogs = useSyncExternalStore(subscribeNetworkCatalogs, networkCatalogsVersion, networkCatalogsVersion);
   const identity = networkIdentity(network) ?? networkIdentity(network.replace(/ \(\d+\)$/, ''));
-  const source = useMemo(() => { void catalogs; return identity?.copilot ? amountSource({ asset: tokenAddress ?? token, network: identity.copilot }) : null; },
+  const source = useMemo(() => { void catalogs; return identity?.copilot ? amountSource({ asset: assistAsset(token, tokenAddress), network: identity.copilot }) : null; },
     [catalogs, identity?.copilot, token, tokenAddress]);
   // The wallet that signs this step on its network, and the shared read's wallet of that ecosystem: the balance is shown only when they are the same.
   const evm = source?.ecosystem === 'evm';
