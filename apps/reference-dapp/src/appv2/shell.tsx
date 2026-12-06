@@ -208,15 +208,11 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null;
     if (!anchor || (anchor.target && anchor.target !== '_self') || anchor.hasAttribute('download') || anchor.origin !== window.location.origin) return;
     // Sign-in is its own document (its own script policy): a full load, returning to the V2 page.
+    const signIn = signInPath(anchor.pathname, anchor.search);
     // A guest's conversations of this visit are carried through sign-in (this tab only), so they can choose to keep them once signed in. Review
-    // CHAT-8: from every sign-in link, V2's own included; only a link that does not return to V2 yet gets another address.
-    if (anchor.pathname === '/login') {
-      // Review CHAT-4: the write scheduled for the conversation shown runs first, so what was just said is in the visit carried.
-      flushConversationSync(); stashVisitForSignIn();
-      const signIn = signInPath(anchor.pathname, anchor.search);
-      if (signIn) { event.preventDefault(); window.location.assign(signIn); }
-      return;
-    }
+    // CHAT-4: the write scheduled for the conversation shown runs first, so what was just said is in the visit carried. (Carrying it from V2's own
+    // sign-in links too, review CHAT-8, would show the approved "keep this visit" choice where it did not appear: left to the owner.)
+    if (signIn) { event.preventDefault(); flushConversationSync(); stashVisitForSignIn(); window.location.assign(signIn); return; }
     const path = `${anchor.pathname}${anchor.search}${anchor.hash}`, target = routePath(path);
     if (target === path) return;
     event.preventDefault();
