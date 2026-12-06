@@ -387,7 +387,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (!direct || !conversation || workflowId === shown.workflowId || !actionable(shown)) return;
     session.current += 1;
     if (!restoredSlots.current) { slotQuestion.current = null; setDestination(null); buyBitcoin.current = null; }
-    setQuestion(null); setAutomation(null); setManage(null);
+    // Re-review F6: the automation proposal and management cards stay, as the approved V2 shows them (the management card is not the plan's).
+    setQuestion(null);
     copilot.clear(); pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
     resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
   }

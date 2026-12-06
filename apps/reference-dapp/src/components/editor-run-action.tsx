@@ -39,17 +39,21 @@ const subscribeStart = (listener: () => void) => { startListeners.add(listener);
 export function claimRunStart(): boolean { if (starting) return false; starting = true; announceStart(); return true; }
 export function releaseRunStart(): void { if (!starting) return; starting = false; announceStart(); }
 
-export function EditorRunAction({ workflow, readiness, steps }: { workflow: unknown; readiness: EditorRunReadiness; steps: number }) {
+/** `pageWide` (V2 only): one start at a time across remounts. /app renders one control that never remounts mid-start, so it keeps its own. */
+export function EditorRunAction({ workflow, readiness, steps, pageWide = false }: { workflow: unknown; readiness: EditorRunReadiness; steps: number; pageWide?: boolean }) {
   const { t } = useLocale();
   const [enabled, setEnabled] = useState(false), [ownBusy, setBusy] = useState(false), [refusal, setRefusal] = useState<{ code: string; step?: number } | null>(null);
-  const busy = useSyncExternalStore(subscribeStart, () => starting, () => false) || ownBusy;
+  const shared = useSyncExternalStore(subscribeStart, () => starting, () => false);
+  const busy = (pageWide && shared) || ownBusy;
   const acting = useRef(false);
   useEffect(() => { void editorWorkflowRunAvailability().then(r => setEnabled(r.enabled)).catch(() => setEnabled(false)); }, []);
   // A refusal describes the workflow it was given; an edit or a new simulation makes it stale.
   useEffect(() => { setRefusal(null); }, [workflow]);
   if (!enabled || !readiness.offered) return null;
   async function run() {
-    if (acting.current || !readiness.ready || !claimRunStart()) return;
+    if (acting.current || !readiness.ready) return;
+    const claimed = pageWide && claimRunStart();
+    if (pageWide && !claimed) return;
     acting.current = true; setBusy(true); setRefusal(null);
     try {
       const started = await startEditorWorkflowRun(workflow);
@@ -58,7 +62,7 @@ export function EditorRunAction({ workflow, readiness, steps }: { workflow: unkn
       const target = new URL(started.value.approvalUrl);
       window.location.assign(`${target.pathname}${target.hash}`);
     } catch { setRefusal({ code: 'EDITOR_RUN_FAILED' }); }
-    finally { acting.current = false; releaseRunStart(); setBusy(false); }
+    finally { acting.current = false; if (claimed) releaseRunStart(); setBusy(false); }
   }
   const refusalText = refusal ? REFUSAL_TEXT[refusal.code] ? t(REFUSAL_TEXT[refusal.code]!, String((refusal.step ?? 0) + 1))
     : t('FloFi could not start this workflow run ({0}). Nothing was authorized.', refusal.code) : null;
