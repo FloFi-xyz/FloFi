@@ -2701,6 +2701,10 @@
     "app.appv2.accessibility": {
       "path": "apps/reference-dapp/src/appv2/accessibility.test.tsx",
       "stage": "unit"
+    },
+    "app.components.compact-slippage-escape": {
+      "path": "apps/reference-dapp/src/components/compact-slippage-escape.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -5184,7 +5188,8 @@
         "app.components.solana-lending-card",
         "app.components.product-shell",
         "app.components.compact-slippage",
-        "app.components.editor-run-action"
+        "app.components.editor-run-action",
+        "app.components.compact-slippage-escape"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps."

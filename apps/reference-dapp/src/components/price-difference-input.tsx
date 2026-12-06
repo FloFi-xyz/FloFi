@@ -146,6 +146,7 @@ export function CompactSlippage({ applied, maximumBps, commit, inputLabel, maxLe
   const [armed, setArmed] = useState(false);
   const [autoApplied, setAutoApplied] = useState<string | null>(null);
   const draft = useRef(text), synced = useRef(applied), field = useRef<HTMLInputElement>(null), id = useId();
+  const drafted = useRef(onDraft); drafted.current = onDraft;
   useEffect(() => { if (applied !== synced.current) { synced.current = applied; draft.current = percent(applied); setText(draft.current); setError(null); } }, [applied]);
   // Escape in the field discards the draft before the settings panel (which closes on Escape) takes focus away: closing never applies it.
   useEffect(() => {
@@ -154,6 +155,8 @@ export function CompactSlippage({ applied, maximumBps, commit, inputLabel, maxLe
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.target !== field.current) return;
       draft.current = percent(synced.current); setText(draft.current); setError(null);
+      // Final review (SWAP-2): the owner's draft goes back too, so a refusal it shows (the swap's) leaves with the discarded text, as without V2.
+      drafted.current?.(draft.current);
     };
     view.addEventListener('keydown', escape, true);
     return () => view.removeEventListener('keydown', escape, true);
@@ -180,9 +183,10 @@ export function CompactSlippage({ applied, maximumBps, commit, inputLabel, maxLe
       if (!valid || valid()) { setArmed(false); run(recommendation); }
       return;
     }
-    // The provider gave no recommendation: its own message says so, and the limit stays as it was.
-    if (settled) setArmed(false);
-  }, [armed, autoPending, recommendation]);
+    // The provider gave no recommendation: its own message says so, and the limit stays as it was. Final review (SWAP-3): also when the request
+    // was refused at once, never pending (its message is the notice), so Automatic is not shown chosen while the limit stays as it was.
+    if (settled || notice) setArmed(false);
+  }, [armed, autoPending, recommendation, notice]);
   const automatic = armed || autoApplied !== null && autoApplied === applied && text === percent(applied);
   const shown = error ?? outsideError ?? null;
   const elevated = applied !== null && Number(applied) > ELEVATED_SLIPPAGE_WARNING_BPS && Number(applied) <= maximumBps;
