@@ -96,9 +96,13 @@ beforeEach(() => {
 });
 afterEach(() => { harness.unmount(); vi.useRealTimers(); setActiveNetworkScope(null); });
 
-/** A Copilot question record of the kept shape (the interpreter is a double here: only the record's shape is checked before it is handed over). */
+/**
+ * A Copilot question record of the kept shape (the interpreter is a double here: only the record's shape is checked before it is handed over). Its
+ * intent reads under the model contract's parser (review CHAT-7).
+ */
 const COPILOT_QUESTION = { format: 'flofi.copilot-question.v1', bound: { workflowId: 'w', revision: 0, digest: 'd', wallet: null, walletChainId: null, solanaOwner: null },
-  state: { transcript: [], segment: ['swap 1 usdc'], clarifications: 1, language: 'EN', draft: { intent: { kind: 'ACTION' }, amountFill: false,
+  state: { transcript: [], segment: ['swap 1 usdc'], clarifications: 1, language: 'EN', draft: { intent: { version: '2', language: 'EN', kind: 'ACTION',
+    action: { type: 'SWAP', network: null, inputAsset: 'USDC', outputAsset: 'WETH', amount: '1', slippageBps: null }, reuse: null }, amountFill: false,
     options: [{ label: 'Base', fill: { kind: 'ACTION', patch: { network: 'BASE' } } }] } } };
 const A = 'cnv_' + 'a'.repeat(26), B = 'cnv_' + 'b'.repeat(26), C = 'cnv_' + 'c'.repeat(26);
 const handed: Record<string, RestoredThread | null> = {};

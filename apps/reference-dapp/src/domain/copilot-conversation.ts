@@ -378,15 +378,17 @@ export function copilotBinding(snapshot: ContextSnapshot): CopilotBinding | null
 /** A restored question's placeholder context: never the context of any turn, so it is stale until `rebindCopilot` finds the context it was asked in. */
 const UNBOUND_WORKFLOW = Object.freeze({ workflowId: '', revision: -1, nodes: [] }) as unknown as Workflow;
 export const UNBOUND_SNAPSHOT: ContextSnapshot = Object.freeze({ workflow: UNBOUND_WORKFLOW, pending: null, wallet: null, walletChainId: null, solanaOwner: null });
-// `recipientMasks` is kept so a saved recipient's name the request mentioned is still masked before any model call after a restore.
-const KEPT_STATE = ['transcript', 'segment', 'clarifications', 'language', 'languageSet', 'slots', 'ledger', 'askedAt', 'failures', 'recipientMasks'] as const;
+// Review CHAT-6/CHAT-13 (least data): never `recipientMasks` (whole saved-recipient rows, addresses included: a conversation that masked a name is
+// not kept at all, below), and never `failures` (it only feeds a learning signal, and history stays apart from learning).
+const KEPT_STATE = ['transcript', 'segment', 'clarifications', 'language', 'languageSet', 'slots', 'ledger', 'askedAt'] as const;
 /**
  * The open request of `state` as it may be kept, or null: only a FloFi question about the request itself (a missing amount, token, network,
- * destination or choice), asked against no pending proposal and with no Batch Payment question of its own open. Plain data only.
+ * destination or choice), asked against no pending proposal and with no Batch Payment question of its own open. Plain data only. Review CHAT-6:
+ * never in a conversation that masked a saved recipient's name (its masks keep that name from a model, and they are not kept).
  */
 export function restorableCopilot(state: CopilotConversation): RestorableCopilot | null {
   const draft = state.draft;
-  if (!draft || state.batchHold || state.offer || state.recipientOffer) return null;
+  if (!draft || state.batchHold || state.offer || state.recipientOffer || state.recipientMasks?.length) return null;
   const bound = copilotBinding(draft.snapshot);
   if (!bound) return null;
   const { snapshot: _snapshot, ...question } = draft; void _snapshot;
@@ -395,22 +397,31 @@ export function restorableCopilot(state: CopilotConversation): RestorableCopilot
   try { return { format: 'flofi.copilot-question.v1', state: JSON.parse(JSON.stringify(kept)) as CopilotConversation, bound }; } catch { return null; }
 }
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+/** Review CHAT-7: a step a kept question points at is one of the plan's own steps (bound by the plan's content), never a pending or earlier proposal. */
+const nodeTarget = (target: unknown) => isRecord(target) && target.source === 'NODE' && isRecord(target.step);
+const keptExtras = (extras: unknown) => isRecord(extras) && (extras.target === undefined || nodeTarget(extras.target));
 /**
  * A kept question read back (shape checked; nothing guessed), its context still unbound. Only the kept fields come back (never an offer, a Batch
  * Payment hold, an automation, learned meanings or a referent), and only a question whose answer buttons fill the request itself or one of the
  * plan's own steps (never a pending proposal or an earlier proposal). `saved` is that same allow-listed record, as it may be kept again.
+ * Review CHAT-7: its intent must read again under the model contract's own parser and what the request already settled (`extras`) must point at no
+ * proposal, otherwise the question does not come back (a record of another version is dropped, never half-read). Review CHAT-6: a record that
+ * still carries saved-recipient masks (never kept now) does not come back at all: without its masks, a name it masked could reach a model.
  */
 export function restoredCopilot(value: unknown): { readonly state: CopilotConversation; readonly bound: CopilotBinding; readonly saved: RestorableCopilot } | null {
   if (!isRecord(value) || value.format !== 'flofi.copilot-question.v1' || !isRecord(value.state) || !isRecord(value.bound)) return null;
   const stored = value.state, bound = value.bound, draft = stored.draft;
   if (!isRecord(draft) || !isRecord(draft.intent) || !Array.isArray(draft.options) || !draft.options.every(option => isRecord(option) && typeof option.label === 'string'
-    && isRecord(option.fill) && (option.fill.kind === 'ACTION' || option.fill.kind === 'EXTRAS' || option.fill.kind === 'TARGET' && isRecord(option.fill.target) && option.fill.target.source === 'NODE'))) return null;
+    && isRecord(option.fill) && (option.fill.kind === 'ACTION' && isRecord(option.fill.patch) || option.fill.kind === 'EXTRAS' && keptExtras(option.fill.extras)
+      || option.fill.kind === 'TARGET' && nodeTarget(option.fill.target)))) return null;
+  if (draft.extras !== undefined && !keptExtras(draft.extras)) return null;
+  try { parseCopilotIntentV2(draft.intent); } catch { return null; }
+  if (stored.recipientMasks !== undefined && !(Array.isArray(stored.recipientMasks) && stored.recipientMasks.length === 0)) return null;
   const state: Record<string, unknown> = {};
   for (const key of KEPT_STATE) if (stored[key] !== undefined) state[key] = stored[key];
   if (!Array.isArray(state.transcript) || !state.transcript.every(entry => isRecord(entry) && (entry.role === 'user' || entry.role === 'assistant') && typeof entry.text === 'string')) return null;
   if (!Array.isArray(state.segment) || !state.segment.every(line => typeof line === 'string') || (state.language !== 'EN' && state.language !== 'PT')) return null;
   if (typeof bound.workflowId !== 'string' || typeof bound.revision !== 'number' || typeof bound.digest !== 'string') return null;
-  if (state.recipientMasks !== undefined && !Array.isArray(state.recipientMasks)) return null;
   const binding: CopilotBinding = { workflowId: bound.workflowId, revision: bound.revision, digest: bound.digest, wallet: typeof bound.wallet === 'string' ? bound.wallet : null,
     walletChainId: typeof bound.walletChainId === 'string' ? bound.walletChainId : null, solanaOwner: typeof bound.solanaOwner === 'string' ? bound.solanaOwner : null };
   const { snapshot: _snapshot, ...question } = draft; void _snapshot;

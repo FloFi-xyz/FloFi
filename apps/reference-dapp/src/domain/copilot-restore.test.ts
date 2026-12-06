@@ -10,6 +10,7 @@ import { CopilotSession, act, intent } from './copilot-session.test-harness';
 import { copilotBinding, rebindCopilot, restorableCopilot, restoredCopilot, snapshotOf, UNBOUND_SNAPSHOT } from './copilot-conversation';
 import { SEND_DESTINATION_QUESTION } from './send-destination';
 import { validateSavedWorkflow } from './saved-workflow';
+import type { SavedRecipient } from './saved-recipients';
 
 const MIXED = toChecksumAddress('0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed');
 const roundTrip = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -84,5 +85,53 @@ describe('restoring FloFi\'s open authoring question', () => {
     expect(restorableCopilot(new CopilotSession().state)).toBeNull();
     for (const bad of [null, {}, { format: 'flofi.copilot-question.v1', state: {}, bound: {} }, { ...saved, format: 'other' },
       { ...saved, state: { ...saved.state, transcript: [{ role: 'system', text: 'x' }] } }]) expect(restoredCopilot(bad)).toBeNull();
+  });
+});
+
+// Final chat review (2026-12-06): what a kept question may still carry, and what is read again before it comes back.
+describe('restoring FloFi\'s open authoring question: least data and a fresh read (review CHAT-6, CHAT-7, CHAT-13)', () => {
+  const ANA = '0x3333333333333333333333333333333333333333';
+  const saved = (label: string, address: string): SavedRecipient =>
+    ({ id: `rcp_${'a'.repeat(26)}`, label, address, ecosystem: 'EVM', createdAt: '2026-11-15T12:00:00.000Z', updatedAt: '2026-11-15T12:00:00.000Z' });
+  /** A kept record of `asked()` with its draft changed. */
+  const keptWith = (patch: Record<string, unknown>) => {
+    const record = roundTrip(restorableCopilot(asked().state)!);
+    return { ...record, state: { ...record.state, draft: { ...record.state.draft as unknown as Record<string, unknown>, ...patch } } };
+  };
+  it('CHAT-6: never keeps a question of a conversation that masked a saved recipient\'s name, nor reads back one that carries masks', () => {
+    const session = new CopilotSession(['swap 1 USDC to WETH on Arbitrum One']);
+    session.recipients = [saved('Ana', ANA)];
+    const ask = session.say('Please send USDC on Arbitrum to Ana', intent.action(act.transfer({ network: 'ARBITRUM', asset: 'USDC', amount: null })))!;
+    expect(ask.kind).toBe('CLARIFICATION');
+    expect(session.state.draft).not.toBeNull();
+    expect(session.state.recipientMasks?.map(mask => mask.label)).toEqual(['Ana']);
+    expect(restorableCopilot(session.state)).toBeNull();
+    // A record that still carries masks (written by another version) does not come back without them; an empty list changes nothing.
+    const record = roundTrip(restorableCopilot(asked().state)!);
+    expect(restoredCopilot({ ...record, state: { ...record.state, recipientMasks: [saved('Ana', ANA)] } })).toBeNull();
+    expect(restoredCopilot({ ...record, state: { ...record.state, recipientMasks: [] } })).not.toBeNull();
+  });
+  it('CHAT-13: never keeps the failure count (it only feeds a learning signal), on either side', () => {
+    const session = asked();
+    session.state = { ...session.state, failures: 1 };
+    const record = roundTrip(restorableCopilot(session.state)!);
+    expect(record.state).not.toHaveProperty('failures');
+    expect(restoredCopilot({ ...record, state: { ...record.state, failures: 1 } })!.state.failures).toBeUndefined();
+  });
+  it('CHAT-7: reads the intent again with the model contract, and never an answer that points at a pending or earlier proposal', () => {
+    expect(restoredCopilot(keptWith({}))).not.toBeNull();
+    // Another version's intent, or a malformed one, is dropped (never half-read by the panel or the next turn).
+    expect(restoredCopilot(keptWith({ intent: { kind: 'ACTION' } }))).toBeNull();
+    expect(restoredCopilot(keptWith({ intent: { ...intent.action(act.transfer({ network: 'ARBITRUM', asset: 'USDC' })), action: { type: 'TELEPORT' } } }))).toBeNull();
+    // What the request already settled, or an answer button, points only at one of the plan's own steps.
+    const step = { nodeId: 'node-001' };
+    for (const source of ['PENDING', 'REFERENT']) {
+      expect(restoredCopilot(keptWith({ extras: { target: { source, step, command: {} } } }))).toBeNull();
+      expect(restoredCopilot(keptWith({ options: [{ label: 'Yes', fill: { kind: 'EXTRAS', extras: { target: { source, step } } } }] }))).toBeNull();
+      expect(restoredCopilot(keptWith({ options: [{ label: 'Yes', fill: { kind: 'TARGET', target: { source, step } } }] }))).toBeNull();
+    }
+    expect(restoredCopilot(keptWith({ extras: { target: { source: 'NODE', step } }, options: [{ label: 'Yes', fill: { kind: 'TARGET', target: { source: 'NODE', step } } }] })))
+      .not.toBeNull();
+    expect(restoredCopilot(keptWith({ options: [{ label: 'Base', fill: { kind: 'ACTION', patch: 'BASE' } }] }))).toBeNull();
   });
 });

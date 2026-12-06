@@ -366,10 +366,12 @@ describe('conversation history store (PostgreSQL, schema 42)', { timeout: 120_00
     const kept = (await store().get(ACCOUNT, id)).state!.clarification!;
     expect(kept.message).toEqual({ id: 4, role: 'system', text: 'Which wallet should I send it to?', options: ['Cancel'], question: 'Which wallet?' });
     expect(kept).toMatchObject({ bound, destination: { request: 'send 5 USDC on Arbitrum', network: 'ARBITRUM' } });
-    // A Copilot record carrying an offer or a pending proposal's fill: the offer is never kept; a pending fill makes the question unkept.
+    // A Copilot record carrying an offer or a pending proposal's fill: the offer is never kept; a pending fill makes the question unkept. Its
+    // intent reads under the model contract's parser (review CHAT-7).
     const copilot = (fill: unknown) => ({ format: 'flofi.copilot-question.v1', bound: { workflowId: 'w', revision: 1, digest: 'd', wallet: null, walletChainId: null, solanaOwner: null },
       state: { transcript: [{ role: 'user', text: 'swap 1 usdc' }], segment: ['swap 1 usdc'], clarifications: 1, language: 'EN', referents: [{ x: 1 }],
-        offer: { kind: 'MEMORY' }, recipientOffer: { address: '0x1' }, draft: { intent: { kind: 'ACTION' }, amountFill: false, options: [{ label: 'Base', fill }] } } });
+        offer: { kind: 'MEMORY' }, recipientOffer: { address: '0x1' }, draft: { intent: { version: '2', language: 'EN', kind: 'ACTION',
+          action: { type: 'SWAP', network: null, inputAsset: 'USDC', outputAsset: 'WETH', amount: '1', slippageBps: null }, reuse: null }, amountFill: false, options: [{ label: 'Base', fill }] } } });
     await store().saveState(ACCOUNT, id, state({ clarification: { message: question as never, copilot: copilot({ kind: 'ACTION', patch: { network: 'BASE' } }) } }), 2);
     const saved = (await store().get(ACCOUNT, id)).state!.clarification!.copilot as { state: Record<string, unknown> };
     expect(saved.state).not.toHaveProperty('offer'); expect(saved.state).not.toHaveProperty('recipientOffer'); expect(saved.state.referents).toEqual([]);
