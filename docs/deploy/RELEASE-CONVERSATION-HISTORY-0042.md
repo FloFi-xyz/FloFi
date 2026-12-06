@@ -69,7 +69,7 @@ wallet request, a signature or an execution continuation. Its at most one questi
 asked it (never a later confirmation or Review message) and the person's message it answers (it is reopened only after that same message), and
 cleaned on write and read (`clarificationShape`): FloFi's question without any Review, focus or link; the Copilot's request allow-listed (its kept
 fields only, its intent read again under the model contract's parser; never saved-recipient masks — a request of a conversation that masked a saved
-recipient's name is not kept at all —, a failure count, an offer, a Batch Payment hold, an automation, learned meanings, a referent, or an answer
+recipient's name, or that names one of the page's saved recipients in a turn that never reached the model, is not kept at all —, a failure count, an offer, a Batch Payment hold, an automation, learned meanings, a referent, or an answer
 that fills or points at a pending or earlier proposal); an exact Send's destination and the Buy Bitcoin question only with the plan and wallet they
 were asked against (until answered, also when saved again from another page). Every string of it is scanned for secrets; a question that may hold
 one is dropped and the plan still kept.
