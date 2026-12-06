@@ -2709,6 +2709,10 @@
     "app.accounts.conversation-seal": {
       "path": "apps/reference-dapp/src/accounts/conversation-seal.test.ts",
       "stage": "unit"
+    },
+    "app.accounts.conversation-store-page.pg": {
+      "path": "apps/reference-dapp/src/accounts/conversation-store-page.pg.test.ts",
+      "stage": "postgres"
     }
   },
   "requiredUnitSuites": [
@@ -2986,7 +2990,9 @@
     "app.appv2.recents",
     "app.appv2.catalog",
     "app.appv2.conversation-sync",
-    "app.components.copilot-ai-restore"
+    "app.components.copilot-ai-restore",
+    "app.app.conversation-action",
+    "app.accounts.conversation-seal"
   ],
   "modules": [
     {
@@ -3197,7 +3203,8 @@
         "app.accounts.conversation-store.pg",
         "app.appv2.conversation-sync",
         "app.app.conversation-action",
-        "app.accounts.conversation-seal"
+        "app.accounts.conversation-seal",
+        "app.accounts.conversation-store-page.pg"
       ],
       "gaps": [
         "Live Privy is unverified: the suites verify real ES256 access tokens with the official @privy-io/node SDK against a local key, and the browser suite uses the MOCKED loopback Privy stand-in (e2e/privy-emulator.ts). They certify FloFi's verification, linking, isolation and signing-gate rules, not Privy itself; docs/deploy/LIVE-VERIFICATION-PRIVY.md is the owner's live check.",
@@ -4606,7 +4613,8 @@
         "app.platform.solana-lending-surfaces",
         "app.channels.core.conversation-lending",
         "app.accounts.conversation-store.pg",
-        "app.accounts.conversation-seal"
+        "app.accounts.conversation-seal",
+        "app.accounts.conversation-store-page.pg"
       ],
       "gaps": [
         "WhatsApp is fixture-only; Telegram provider delivery needs configured acceptance; no cross-provider live guarantee."
@@ -10776,6 +10784,7 @@
     "app.workflow-runs.bridge-batch-run.pg",
     "app.accounts.conversation-store.pg",
     "cloud-runtime.certificate-0042.pg",
-    "app.backend.conversation-history-migrate.pg"
+    "app.backend.conversation-history-migrate.pg",
+    "app.accounts.conversation-store-page.pg"
   ]
 }

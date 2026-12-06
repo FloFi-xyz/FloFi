@@ -369,11 +369,12 @@ export function createAccountStore(db: Database, tenantId: string) {
       if (ownership.rows[0]?.installed && (await q.query("SELECT 1 FROM developer_project_owners o JOIN developer_projects p USING (tenant_id,project_id) WHERE o.tenant_id=$1 AND o.account_id=$2 AND p.status='ACTIVE' LIMIT 1", [tenantId, accountId])).rowCount)
         out.push('DEVELOPER_PROJECTS');
       // BUILD-FLOFI-CONVERSATION-HISTORY-001: an account that kept conversations (0042, when installed) is never retired as an empty duplicate.
-      // Readable only once the policy grants it (between activating 0042 and re-applying the policy nothing can be kept, so nothing is skipped).
-      const conversations = await q.query<{ installed: boolean }>(`SELECT CASE WHEN to_regclass('public.flofi_account_conversations') IS NULL THEN false
-        ELSE has_table_privilege('public.flofi_account_conversations', 'SELECT') END AS installed`);
-      if (conversations.rows[0]?.installed && (await q.query('SELECT 1 FROM flofi_account_conversations WHERE tenant_id=$1 AND account_id=$2 LIMIT 1', [tenantId, accountId])).rowCount)
-        out.push('CONVERSATIONS');
+      // Final review (security, DEVELOPERS-2): installed but not readable here (between activating 0042 and re-applying the policy, or a grant
+      // withdrawn), what it holds is unknown, so the account is not retired either (never deleted with conversations it may hold).
+      const conversations = (await q.query<{ installed: boolean; readable: boolean }>(`SELECT to_regclass('public.flofi_account_conversations') IS NOT NULL AS installed,
+        CASE WHEN to_regclass('public.flofi_account_conversations') IS NULL THEN false ELSE has_table_privilege('public.flofi_account_conversations', 'SELECT') END AS readable`)).rows[0];
+      if (conversations?.installed && (!conversations.readable
+        || (await q.query('SELECT 1 FROM flofi_account_conversations WHERE tenant_id=$1 AND account_id=$2 LIMIT 1', [tenantId, accountId])).rowCount)) out.push('CONVERSATIONS');
       return out;
     },
     /** Every tenant's account that holds this Privy user (a Privy app may serve several tenants, e.g. previews): read only. */

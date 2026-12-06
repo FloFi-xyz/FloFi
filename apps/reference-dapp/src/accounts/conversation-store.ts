@@ -69,6 +69,16 @@ const SECRETS_THAT_MUST_DIFFER = ['FLOFI_SESSION_SECRET', 'API_AUTH_TOKEN', 'FLO
  * The sealing key, derived from the dedicated `FLOFI_CONVERSATION_SECRET` (32–512 characters, no surrounding spaces, equal to no other FloFi
  * secret); null when it is absent or unusable, and the feature is then unavailable (fail closed: never another secret, never a default).
  */
+/**
+ * Final review (DP-5): the authenticated data each sealed column is bound to (tenant, table, the account and conversation, a message's place,
+ * column). A kept conversation opens only under exactly these, for as long as it is kept: `conversation-seal.test.ts` pins them with values
+ * sealed once, so a change here fails there before it makes kept conversations unreadable.
+ */
+export const conversationSeals = Object.freeze({
+  title: (tenantId: string, account: string, id: string) => sealContext(tenantId, 'flofi_account_conversations', `${account}/${id}`, 'title'),
+  state: (tenantId: string, account: string, id: string) => sealContext(tenantId, 'flofi_account_conversations', `${account}/${id}`, 'state'),
+  message: (tenantId: string, account: string, id: string, seq: number) => sealContext(tenantId, 'flofi_account_conversation_messages', `${account}/${id}/${seq}`, 'content'),
+});
 export function conversationSealKey(env: Env): Buffer | null {
   const secret = env.FLOFI_CONVERSATION_SECRET ?? '';
   if (secret.length < 32 || secret.length > 512 || secret.trim() !== secret || SECRETS_THAT_MUST_DIFFER.some(name => env[name] === secret)) return null;
@@ -103,9 +113,9 @@ const LEDGER_0042 = `SELECT 1 FROM schema_migrations WHERE version=$1 AND name=$
 
 export function createConversationStore(db: Database, tenantId: string, key: Buffer | null) {
   const CONVERSATIONS = 'flofi_account_conversations', MESSAGES = 'flofi_account_conversation_messages', SETTINGS = 'flofi_account_conversation_settings';
-  const titleAad = (account: string, id: string) => sealContext(tenantId, CONVERSATIONS, `${account}/${id}`, 'title');
-  const stateAad = (account: string, id: string) => sealContext(tenantId, CONVERSATIONS, `${account}/${id}`, 'state');
-  const messageAad = (account: string, id: string, seq: number) => sealContext(tenantId, MESSAGES, `${account}/${id}/${seq}`, 'content');
+  const titleAad = (account: string, id: string) => conversationSeals.title(tenantId, account, id);
+  const stateAad = (account: string, id: string) => conversationSeals.state(tenantId, account, id);
+  const messageAad = (account: string, id: string, seq: number) => conversationSeals.message(tenantId, account, id, seq);
   const sealed = (text: string, aad: string) => seal(key!, text, aad);
   /** A sealed value that does not open (altered, moved or sealed under another key) is treated as absent, never guessed. */
   const opened = (value: Buffer | null | undefined, aad: string) => open(key!, value, aad);
@@ -178,11 +188,14 @@ export function createConversationStore(db: Database, tenantId: string, key: Buf
         WHERE tenant_id=$1 AND account_id=$2 AND conversation_id=$3 AND seq > $4 ORDER BY seq LIMIT 200`, [tenantId, account, id, place])).rows;
       for (const row of rows) {
         const text = opened(row.content_sealed, messageAad(account, id, row.seq));
-        if (list.length && bytes + utf8(text ?? '') > CONVERSATION_LIMITS.pageBytes) return { list, next: place };
-        place = row.seq;
         let parsed: ChatMessage | null;
         try { parsed = text ? storedMessage({ ...JSON.parse(text) as object, id: row.seq - 1 }) : null; } catch { parsed = null; }
-        if (parsed) { list.push({ message: parsed, at: iso(row.created_at), ref: row.client_ref }); bytes += utf8(text!); }
+        const entry = parsed ? { message: parsed, at: iso(row.created_at), ref: row.client_ref } : null;
+        // Final review (DP-6): each entry counts as it is sent (its time and reference too), so a page of many short messages stays in bound.
+        const size = entry ? utf8(JSON.stringify(entry)) : 0;
+        if (list.length && bytes + size > CONVERSATION_LIMITS.pageBytes) return { list, next: place };
+        place = row.seq;
+        if (entry) { list.push(entry); bytes += size; }
       }
       if (rows.length < 200) return { list, next: null };
     }
