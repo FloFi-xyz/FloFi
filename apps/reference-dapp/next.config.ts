@@ -55,9 +55,10 @@ const config: NextConfig = {
       { source: '/developers/console', headers: sensitive }, { source: '/approve', headers: sensitive }, { source: '/connections', headers: sensitive },
       // BUILD-FLOFI-AUTH-WALLETS-001: sign-in, wallet onboarding and Credentials (wallet import/export) are never framed by another site.
       // BUILD-FLOFI-IDENTITY-RECOVERY-UX-001: Sign-in methods (linking, duplicate-account move) too.
-      // APPV2: the V2 routes that show the same content — Credentials, and Agents (the connections' wallet links and approval requests, as on
-      // /connections) — keep the same headers; the V2 workspace hosts Privy's frame there, so its origins stay connectable as on /app/credentials.
-      ...['/login', '/onboarding', '/onboarding/:path*', '/app/credentials', '/account/sign-in-methods', '/app/v2/credentials', '/app/v2/agents'].map(source => ({ source, headers: [{ key: 'X-Frame-Options', value: 'DENY' },
+      // APPV2 (owner authorization, 2026-12-06): every V2 route keeps the same headers as Credentials — each one can open My account, with its
+      // private-key export and account deletion, and /app/v2/agents shows the connections' wallet links and approval requests (as /connections).
+      // The V2 workspace hosts Privy's frame, so Privy's origins stay connectable exactly as on /app/credentials. Nothing frames /app/v2.
+      ...['/login', '/onboarding', '/onboarding/:path*', '/app/credentials', '/account/sign-in-methods', '/app/v2', '/app/v2/:path+'].map(source => ({ source, headers: [{ key: 'X-Frame-Options', value: 'DENY' },
         { key: 'Content-Security-Policy', value: `connect-src 'self' ${privyConnect}; frame-ancestors 'none'` }, { key: 'Referrer-Policy', value: 'no-referrer' },
         // BUILD-FLOFI-PRIVY-UX-001: never kept in a cache, so Back after Disconnect cannot show a signed-in page again.
         { key: 'Cache-Control', value: 'no-store' }] })),

@@ -72,7 +72,7 @@ export function proxy(request: NextRequest) {
     if (pathname === '/mcp/approve') return withNonce(request, nonce => productPagePolicy(nonce, { frameAncestors: approvalFrameAncestors(process.env) }),
       { 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex, nofollow', 'Cache-Control': 'no-store' });
     // The workspace may be framed only by FloFi itself: never by another site, nor by the same-site card origin (which runs Mercado Pago).
-    return withNonce(request, nonce => productPagePolicy(nonce, { frameAncestors: NEVER_FRAMED.has(pathname) ? "'none'" : "'self'" }));
+    return withNonce(request, nonce => productPagePolicy(nonce, { frameAncestors: neverFramed(pathname) ? "'none'" : "'self'" }));
   }
   // OAuth loopback landing used only as a same-origin redirect_uri (e2e MCP host). It must not carry a nonce script policy:
   // Playwright's embedded host then replaces the document with setContent, and Chromium inherits the prior navigation's CSP into
@@ -93,9 +93,10 @@ export function proxy(request: NextRequest) {
   return withNonce(request, nonce => productPagePolicy(nonce, { frameAncestors: "'none'" }));
 }
 /**
- * Product pages that hold a handoff secret, account choices or wallet credentials: never framed (as in next.config.ts). APPV2: the V2 routes that
- * show the same content (Credentials; Agents, the connections' wallet links and approval requests) too.
+ * Product pages that hold a handoff secret, account choices or wallet credentials: never framed (as in next.config.ts). APPV2 (owner
+ * authorization, 2026-12-06): every V2 route too, since each can open My account with its private-key export and account deletion.
  */
-const NEVER_FRAMED: ReadonlySet<string> = new Set(['/approve', '/connections', '/app/credentials', '/app/v2/credentials', '/app/v2/agents']);
+const NEVER_FRAMED: ReadonlySet<string> = new Set(['/approve', '/connections', '/app/credentials']);
+const neverFramed = (pathname: string) => NEVER_FRAMED.has(pathname) || pathname === '/app/v2' || pathname.startsWith('/app/v2/');
 // Every request except Next.js's immutable build output and image optimizer: the wallet host must refuse everything that is not its own.
 export const config = { matcher: ['/((?!_next/static|_next/image).*)'] };

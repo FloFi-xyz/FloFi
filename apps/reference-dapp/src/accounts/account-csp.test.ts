@@ -115,16 +115,17 @@ describe('product page Content Security Policy (BUILD-FLOFI-PRIVY-UX-001: every 
     expect(directives(accountPagePolicy(nonce, { FLOFI_PRIVY_BOT_PROTECTION: 'hcaptcha' })).get('style-src')).toBe("'self' 'unsafe-inline'");
     expect(directives(accountPagePolicy(nonce, { FLOFI_PRIVY_BOT_PROTECTION: 'turnstile' }, { signIn: true })).get('style-src')).toBe("'self' 'unsafe-inline'");
   });
-  it('APPV2: the V2 Credentials and Agents routes are never framed and keep the legacy headers of the pages that show the same content', async () => {
+  it('APPV2: every V2 route is never framed and keeps the legacy headers of Credentials (My account, key export, connections)', async () => {
     const frame = (path: string) => directives(proxy(new NextRequest(`https://flofi.xyz${path}`, { headers: { host: 'flofi.xyz' } })).headers.get('content-security-policy') ?? '')
       .get('frame-ancestors');
-    for (const path of ['/app/credentials', '/connections', '/app/v2/credentials', '/app/v2/agents']) expect(frame(path), path).toBe("'none'");
-    // Every other product route keeps its own policy, unchanged.
-    for (const path of ['/app', '/app/agents', '/app/v2', '/app/v2/workflows', '/app/v2/dashboard']) expect(frame(path), path).toBe("'self'");
+    for (const path of ['/app/credentials', '/connections', '/app/v2', '/app/v2/credentials', '/app/v2/agents', '/app/v2/workflows', '/app/v2/dashboard',
+      '/app/v2/dashboard/runs/x', '/app/v2/privacy']) expect(frame(path), path).toBe("'none'");
+    // Every other product route keeps its own policy, unchanged (a lookalike path is not V2).
+    for (const path of ['/app', '/app/agents', '/app/dashboard', '/app/workflows', '/app/v2x']) expect(frame(path), path).toBe("'self'");
     const { default: nextConfig } = await import('../../next.config');
     const rules = await nextConfig.headers!();
     const headersOf = (source: string) => Object.fromEntries((rules.find(rule => rule.source === source)?.headers ?? []).map(header => [header.key, header.value]));
-    for (const source of ['/app/v2/credentials', '/app/v2/agents']) {
+    for (const source of ['/app/v2', '/app/v2/:path+']) {
       expect(headersOf(source), source).toEqual(headersOf('/app/credentials'));
       expect(headersOf(source), source).toMatchObject({ 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' });
       expect(headersOf(source)['Content-Security-Policy'], source).toContain("frame-ancestors 'none'");
