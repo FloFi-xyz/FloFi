@@ -2705,6 +2705,10 @@
     "app.components.compact-slippage-escape": {
       "path": "apps/reference-dapp/src/components/compact-slippage-escape.test.ts",
       "stage": "unit"
+    },
+    "app.accounts.conversation-seal": {
+      "path": "apps/reference-dapp/src/accounts/conversation-seal.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -3192,7 +3196,8 @@
         "app.domain.copilot-bitcoin-recipients",
         "app.accounts.conversation-store.pg",
         "app.appv2.conversation-sync",
-        "app.app.conversation-action"
+        "app.app.conversation-action",
+        "app.accounts.conversation-seal"
       ],
       "gaps": [
         "Live Privy is unverified: the suites verify real ES256 access tokens with the official @privy-io/node SDK against a local key, and the browser suite uses the MOCKED loopback Privy stand-in (e2e/privy-emulator.ts). They certify FloFi's verification, linking, isolation and signing-gate rules, not Privy itself; docs/deploy/LIVE-VERIFICATION-PRIVY.md is the owner's live check.",
@@ -4599,7 +4604,9 @@
         "app.channels.core.status-batch-payment-owner-decides",
         "app.channels.core.batch-payment-status-solana",
         "app.platform.solana-lending-surfaces",
-        "app.channels.core.conversation-lending"
+        "app.channels.core.conversation-lending",
+        "app.accounts.conversation-store.pg",
+        "app.accounts.conversation-seal"
       ],
       "gaps": [
         "WhatsApp is fixture-only; Telegram provider delivery needs configured acceptance; no cross-provider live guarantee."
