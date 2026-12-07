@@ -2,19 +2,23 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useLocale } from '../i18n/locale';
+import { TokenBrandIcon } from '../components/brand-icon';
 import { MARKET_ASSETS, marketOverviewFrom, type FearGreedSentiment, type MarketOverview } from '../domain/market-overview';
 import styles from './market-cards.module.css';
 
 /**
- * Build 10 — three informational market cards below "Build on the canvas" on the V2 start: total crypto market cap, BTC/ETH/SOL prices and the
- * Fear & Greed index. Read once per visit from FloFi's own `GET /api/market/overview` (CoinGecko, read by the server with its key, which never
- * reaches the browser). Nothing here starts, changes or prices a workflow; if the data cannot be read, each card says so and the page is unchanged.
+ * Build 10, Build 13 — three informational market cards below "Build on the canvas" on the V2 start: the global market cap (its 24h change and
+ * volume, and CoinGecko's own last-24-hours chart, or BTC dominance on a plan without it), BTC/ETH/SOL prices and Alternative.me's Fear & Greed
+ * index. Read once per visit from FloFi's own `GET /api/market/overview` (the server reads CoinGecko with its key, which never reaches the
+ * browser). Nothing here starts, changes or prices a workflow; if a part cannot be read, its card says so and the page is unchanged. Every
+ * drawing is of real values only: the line is CoinGecko's points as given, the gauge's marker sits at the index itself.
  */
 export type MarketRead = { readonly state: 'loading' } | { readonly state: 'done'; readonly overview: MarketOverview | null };
 type Locale = 'EN' | 'PT';
 const intl = (language: Locale) => language === 'PT' ? 'pt-BR' : 'en-US';
 // V2 writes US dollars as "$" in both languages (portfolio-store.ts `formatUsd`).
 const dollars = (text: string) => text.replace(/US\$\s?/, '$');
+export const FEAR_GREED_SOURCE = 'https://alternative.me/crypto/fear-and-greed-index/';
 
 export const marketCap = (usd: number, language: Locale) => dollars(new Intl.NumberFormat(intl(language),
   { style: 'currency', currency: 'USD', notation: 'compact', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(usd));
@@ -24,11 +28,45 @@ export const price = (usd: number, language: Locale) => {
 };
 export const percent = (change: number, language: Locale) => new Intl.NumberFormat(intl(language),
   { style: 'percent', signDisplay: 'exceptZero', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(change / 100);
+const dominance = (share: number, language: Locale) => new Intl.NumberFormat(intl(language),
+  { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(share / 100);
 const direction = (change: number) => change > 0 ? 'up' : change < 0 ? 'down' : 'flat';
+
+/** The sparkline's path: each of the source's points in order, spread evenly across the width and scaled to its own range (nothing added). */
+export function sparklinePath(points: readonly number[], width = 120, height = 32, pad = 3): string {
+  const low = Math.min(...points), span = Math.max(...points) - low;
+  return points.map((value, index) => `${index ? 'L' : 'M'}${(index / (points.length - 1) * width).toFixed(2)},`
+    + `${(span ? pad + (1 - (value - low) / span) * (height - 2 * pad) : height / 2).toFixed(2)}`).join('');
+}
+/** The gauge: a half circle from 0 (left) to 100 (right), in four equal bands; `at` places a point on it. */
+const GAUGE_RADIUS = 40;
+const GAUGE_BANDS = [{ from: 0, to: 25, tone: 'red' }, { from: 25, to: 50, tone: 'orange' }, { from: 50, to: 75, tone: 'yellow' }, { from: 75, to: 100, tone: 'green' }] as const;
+export const gaugePoint = (value: number, radius = GAUGE_RADIUS): readonly [number, number] => {
+  const angle = Math.PI * (1 - Math.min(Math.max(value, 0), 100) / 100);
+  return [50 + radius * Math.cos(angle), 50 - radius * Math.sin(angle)];
+};
+const arc = (from: number, to: number) => {
+  const [x0, y0] = gaugePoint(from), [x1, y1] = gaugePoint(to);
+  return `M${x0.toFixed(2)},${y0.toFixed(2)}A${GAUGE_RADIUS},${GAUGE_RADIUS} 0 0 1 ${x1.toFixed(2)},${y1.toFixed(2)}`;
+};
 
 function Change({ value, language }: { value: number | null; language: Locale }) {
   if (value === null) return null;
   return <span className={styles.change} data-direction={direction(value)}>{percent(value, language)}</span>;
+}
+function Sparkline({ points, label }: { points: readonly number[]; label: string }) {
+  const line = sparklinePath(points);
+  return <svg className={styles.sparkline} viewBox="0 0 120 32" preserveAspectRatio="none" role="img" aria-label={label}>
+    <path className={styles.sparkArea} d={`${line}L120,32L0,32Z`}/>
+    <path className={styles.sparkLine} d={line} vectorEffect="non-scaling-stroke"/>
+  </svg>;
+}
+function Gauge({ value }: { value: number }) {
+  const [x, y] = gaugePoint(value);
+  return <svg className={styles.gauge} viewBox="0 0 100 58" aria-hidden="true">
+    {GAUGE_BANDS.map(band => <path key={band.tone} className={styles.band} data-tone={band.tone} d={arc(band.from + (band.from ? 1 : 0), band.to - (band.to < 100 ? 1 : 0))}/>)}
+    <circle className={styles.marker} data-gauge-marker="" cx={x.toFixed(2)} cy={y.toFixed(2)} r="6"/>
+  </svg>;
 }
 
 export function MarketCards() {
@@ -49,23 +87,27 @@ export function MarketCardsView({ read }: { read: MarketRead }) {
   const missing = <p className={styles.note}>{tr(read.state === 'loading' ? 'Loading…' : 'Unavailable')}</p>;
   const label = (sentiment: FearGreedSentiment) => tr(sentiment === 'extreme_fear' ? 'Extreme Fear' : sentiment === 'fear' ? 'Fear'
     : sentiment === 'neutral' ? 'Neutral' : sentiment === 'greed' ? 'Greed' : 'Extreme Greed');
+  const cap = overview?.marketCap, history = overview?.marketCapHistory, fear = overview?.fearGreed;
 
   return <section className={styles.market} aria-label={tr('Market overview')} aria-busy={read.state === 'loading'}>
     <div className={styles.cards}>
       <div className={styles.card}>
-        <h2 className={styles.title}>{tr('Market cap')}</h2>
-        {overview?.marketCap ? <>
-          <p className={styles.value}>{marketCap(overview.marketCap.usd, language)}</p>
-          <p className={styles.note}><Change value={overview.marketCap.change24h} language={language}/> <span>{tr('24h')}</span></p>
+        <h2 className={styles.title}>{tr('Market cap')}<span className={styles.window}>{tr('24h')}</span></h2>
+        {cap ? <>
+          <p className={styles.headline}><span className={styles.big}>{marketCap(cap.usd, language)}</span><Change value={cap.change24h} language={language}/></p>
+          {history ? <Sparkline points={history} label={tr('Market cap over the last 24 hours')}/>
+            : cap.btcDominance !== null && <p className={styles.metric}><span>{tr('BTC dominance')}</span><span className={styles.metricValue}>{dominance(cap.btcDominance, language)}</span></p>}
+          {cap.volume24hUsd !== null && <p className={styles.metric}><span>{tr('24h volume')}</span><span className={styles.metricValue}>{marketCap(cap.volume24hUsd, language)}</span></p>}
         </> : missing}
       </div>
 
-      <div className={`${styles.card} ${styles.wide}`}>
+      <div className={styles.card}>
         <h2 className={styles.title}>{tr('Prices')}<span className={styles.window}>{tr('24h')}</span></h2>
         {overview?.prices ? <ul className={styles.rows}>
           {MARKET_ASSETS.map(asset => {
             const item = overview.prices?.find(entry => entry.symbol === asset.symbol);
             return <li key={asset.symbol} className={styles.row}>
+              <span className={styles.assetIcon} aria-hidden="true"><TokenBrandIcon symbol={asset.symbol}/></span>
               <abbr className={styles.symbol} title={asset.name}>{asset.symbol}</abbr>
               {item ? <><span className={styles.price}>{price(item.usd, language)}</span><Change value={item.change24h} language={language}/></>
                 : <span className={styles.price}>{tr('Unavailable')}</span>}
@@ -76,10 +118,11 @@ export function MarketCardsView({ read }: { read: MarketRead }) {
 
       <div className={styles.card}>
         <h2 className={styles.title}>{tr('Fear & Greed')}</h2>
-        {overview?.fearGreed ? <>
-          <p className={styles.value}>{overview.fearGreed.value} <span className={styles.sentiment}>{label(overview.fearGreed.sentiment)}</span></p>
-          <span className={styles.meter} aria-hidden="true"><span style={{ width: `${overview.fearGreed.value}%` }}/></span>
-        </> : missing}
+        {fear ? <div className={styles.fear}>
+          <Gauge value={fear.value}/>
+          <p className={styles.score}><span className={styles.big}>{fear.value}</span><span className={styles.sentiment}>{label(fear.sentiment)}</span></p>
+        </div> : missing}
+        <p className={styles.attribution}>{tr('Index from')}{' '}<a href={FEAR_GREED_SOURCE} target="_blank" rel="noopener noreferrer">Alternative.me</a></p>
       </div>
     </div>
     <p className={styles.source}>{tr('Market data from CoinGecko')}</p>

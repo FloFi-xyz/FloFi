@@ -7,7 +7,8 @@ import { GET } from './route';
 const seams = vi.hoisted(() => ({ read: vi.fn<() => Promise<MarketOverview | null>>() }));
 vi.mock('../../../../server/market-overview', async original => ({ ...await original<typeof import('../../../../server/market-overview')>(), readMarketOverview: seams.read }));
 
-const COMPLETE: MarketOverview = { marketCap: { usd: 2.6e12, change24h: -1.2 }, fearGreed: { value: 44, sentiment: 'fear' },
+const COMPLETE: MarketOverview = { marketCap: { usd: 2.6e12, change24h: -1.2, volume24hUsd: 1e11, btcDominance: 54.3 }, marketCapHistory: null,
+  fearGreed: { value: 44, sentiment: 'fear' },
   prices: [{ symbol: 'BTC', usd: 76975, change24h: 1 }, { symbol: 'ETH', usd: 2950, change24h: null }, { symbol: 'SOL', usd: 142, change24h: -2 }] };
 const url = 'https://flofi.xyz/api/market/overview';
 const request = (site: string | null = 'same-origin', path = url) => new Request(path, { headers: site ? { 'sec-fetch-site': site } : {} });

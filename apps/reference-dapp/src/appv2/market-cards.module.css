@@ -1,29 +1,54 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
-/* Build 10 — the start screen's market cards: the V2 stat cards' language (paper, line, radius and color tokens, mono values), smaller. */
-.market { display: flex; flex-direction: column; gap: 8px; }
+/* Build 10, Build 13 — the start screen's market cards: the V2 stat cards' language (paper, line, radius and color tokens, mono values), compact.
+   Three equal cards; the gauge's bands are the index's own scale (red, orange, yellow, green), with values for light and dark. */
+.market { --gauge-red: var(--v2-red); --gauge-orange: #DD6B20; --gauge-yellow: #D4A106; --gauge-green: var(--v2-green);
+  display: flex; flex-direction: column; gap: 8px; }
+:global(:root[data-theme="dark"]) .market { --gauge-orange: #FB923C; --gauge-yellow: #FACC15; }
 .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .card {
-  min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 14px 16px;
+  min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px;
   background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-lg);
 }
-.title { margin: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font: 400 13px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
+.title { margin: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font: 500 13px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
 .window { font: 400 12px/1.4 var(--v2-font-mono); }
-.value { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; font: 400 20px/1.25 var(--v2-font-mono); color: var(--v2-ink); overflow-wrap: anywhere; }
-.sentiment { font: 500 14px/1.3 var(--v2-font-sans); color: var(--v2-ink); }
-.note { margin: 0; display: flex; align-items: baseline; gap: 6px; font: 400 12px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
-.change { font: 400 12px/1.4 var(--v2-font-mono); white-space: nowrap; color: var(--v2-muted); }
+.headline { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; row-gap: 2px; }
+.big { font: 500 24px/1.15 var(--v2-font-mono); letter-spacing: -0.02em; color: var(--v2-ink); font-variant-numeric: tabular-nums; }
+.note { margin: 0; font: 400 12px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
+.change { font: 500 12px/1.4 var(--v2-font-mono); white-space: nowrap; color: var(--v2-muted); font-variant-numeric: tabular-nums; }
 .change[data-direction="up"] { color: var(--v2-green); }
 .change[data-direction="down"] { color: var(--v2-red); }
-.rows { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
-.row { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: baseline; gap: 8px; }
+.metric { margin: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font: 400 12px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
+.metricValue { font: 500 13px/1.4 var(--v2-font-mono); color: var(--v2-ink); font-variant-numeric: tabular-nums; }
+
+/* CoinGecko's own last-24-hours points, drawn in the brand's link blue (it is the chart's trend, not the 24h change beside it). */
+.sparkline { display: block; width: 100%; height: 32px; overflow: visible; }
+.sparkLine { fill: none; stroke: var(--v2-link); stroke-width: 1.75px; stroke-linejoin: round; stroke-linecap: round; }
+.sparkArea { fill: var(--v2-link); opacity: .10; }
+
+.rows { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.row { display: grid; grid-template-columns: 20px 34px minmax(0, 1fr) 64px; align-items: center; column-gap: 8px; }
+.assetIcon { display: grid; place-items: center; width: 20px; height: 20px; }
+.assetIcon :global(.brand-icon), .assetIcon :global(.brand-icon-fallback) { width: 20px; height: 20px; border-radius: 50%; }
 .symbol { font: 500 12px/1.4 var(--v2-font-mono); color: var(--v2-ink); text-decoration: none; }
-.price { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 13px/1.4 var(--v2-font-mono); color: var(--v2-ink); }
-.meter { display: block; height: 4px; margin-top: 4px; overflow: hidden; border-radius: var(--v2-radius-pill); background: var(--v2-grid); }
-.meter > span { display: block; height: 100%; border-radius: inherit; background: var(--v2-blue); }
+.price { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right;
+  font: 500 14px/1.4 var(--v2-font-mono); color: var(--v2-ink); font-variant-numeric: tabular-nums; }
+.row .change { text-align: right; }
+
+.fear { display: flex; align-items: center; gap: 12px; }
+.gauge { flex: none; width: 92px; height: 54px; overflow: visible; }
+.band { fill: none; stroke-width: 9px; }
+.band[data-tone="red"] { stroke: var(--gauge-red); }
+.band[data-tone="orange"] { stroke: var(--gauge-orange); }
+.band[data-tone="yellow"] { stroke: var(--gauge-yellow); }
+.band[data-tone="green"] { stroke: var(--gauge-green); }
+.marker { fill: var(--v2-ink); stroke: var(--v2-paper); stroke-width: 2.5px; }
+.score { margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sentiment { font: 600 14px/1.25 var(--v2-font-sans); color: var(--v2-ink); }
+.attribution { margin: auto 0 0; font: 400 11px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
+.attribution a { color: var(--v2-link); text-decoration: underline; text-underline-offset: 2px; }
 .source { margin: 0; text-align: center; font: 400 12px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
 
-/* Narrow screens: market cap and Fear & Greed side by side, the three prices on their own row. */
+/* Narrow screens: the three cards one under another, each the column's width and the same height. */
 @media (max-width: 640px) {
-  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row dense; gap: 10px; }
-  .wide { grid-column: 1 / -1; }
+  .cards { grid-template-columns: minmax(0, 1fr); grid-auto-rows: 1fr; gap: 10px; }
 }

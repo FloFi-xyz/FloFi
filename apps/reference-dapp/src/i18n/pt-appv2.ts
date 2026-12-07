@@ -112,6 +112,11 @@ export const portugueseAppV2: Readonly<Record<string, string>> = {
   'Greed': 'Ganância',
   'Extreme Greed': 'Ganância extrema',
   'Market data from CoinGecko': 'Dados de mercado da CoinGecko',
+  // Build 13: the market cards' new lines.
+  'Market cap over the last 24 hours': 'Capitalização de mercado nas últimas 24 horas',
+  'BTC dominance': 'Dominância do BTC',
+  '24h volume': 'Volume em 24h',
+  'Index from': 'Índice da',
   'Public beta on mainnet. Start small. DeFi involves risk. A simulation does not guarantee price or result. Review before you sign.': 'Beta público na mainnet. Comece com pouco. DeFi envolve riscos. Simulação não garante preço nem resultado. Revise antes de assinar.',
   'Wallet network': 'Rede da carteira',
   'No saved plans yet.': 'Nenhum plano salvo ainda.',

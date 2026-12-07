@@ -42,6 +42,8 @@ describe('provider credentials never reach the browser', () => {
   it('keeps the CoinGecko API key and its calls on the server (Build 10, V2 start market cards)', () => {
     // Only the server reader names the variable and CoinGecko's endpoints; the browser reads FloFi's own route and shares only the values' types.
     expect(source.filter(file => /COINGECKO_API_KEY|x-cg-(?:demo|pro)-api-key|api\.coingecko\.com/.test(file.text)).map(file => file.path)).toEqual(['server/market-overview.ts']);
+    // Build 13: Alternative.me's Fear & Greed endpoint is read by the same server module; the browser links only to its public page.
+    expect(source.filter(file => /api\.alternative\.me/.test(file.text)).map(file => file.path)).toEqual(['server/market-overview.ts']);
     const imports = browser.flatMap(file => [...file.text.matchAll(/^import\s+(?!type\b)[^;]*?from\s+['"]([^'"]+)['"]/gm)]
       .filter(match => /server\/market-overview/.test(match[1]!)).map(match => `${file.path}: ${match[0]}`));
     expect(imports).toEqual([]);
