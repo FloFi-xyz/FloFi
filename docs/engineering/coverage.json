@@ -2713,6 +2713,38 @@
     "app.accounts.conversation-store-page.pg": {
       "path": "apps/reference-dapp/src/accounts/conversation-store-page.pg.test.ts",
       "stage": "postgres"
+    },
+    "app.server.market-overview": {
+      "path": "apps/reference-dapp/src/server/market-overview.test.ts",
+      "stage": "unit"
+    },
+    "app.server.market-asset": {
+      "path": "apps/reference-dapp/src/server/market-asset.test.ts",
+      "stage": "unit"
+    },
+    "app.app.api.market.overview.route": {
+      "path": "apps/reference-dapp/src/app/api/market/overview/route.test.ts",
+      "stage": "unit"
+    },
+    "app.app.api.market.asset.route": {
+      "path": "apps/reference-dapp/src/app/api/market/asset/route.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.market-cards": {
+      "path": "apps/reference-dapp/src/appv2/market-cards.test.tsx",
+      "stage": "unit"
+    },
+    "app.appv2.market-preview": {
+      "path": "apps/reference-dapp/src/appv2/market-preview.test.tsx",
+      "stage": "unit"
+    },
+    "app.app.link-preview": {
+      "path": "apps/reference-dapp/src/app/link-preview.test.ts",
+      "stage": "unit"
+    },
+    "app.components.site.site-networks": {
+      "path": "apps/reference-dapp/src/components/site/site-networks.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -3927,7 +3959,9 @@
         "apps/reference-dapp/src/app/editor-workspace.css",
         "apps/reference-dapp/src/app/ux-refinement.css",
         "apps/reference-dapp/src/app/ux-guidelines.css",
-        "apps/reference-dapp/src/app/editor-fidelity.css"
+        "apps/reference-dapp/src/app/editor-fidelity.css",
+        "apps/reference-dapp/src/app/opengraph-image.png",
+        "apps/reference-dapp/src/app/opengraph-image.alt.txt"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
@@ -3942,7 +3976,8 @@
         "app.legal.privacy",
         "app.e2e.chat-review-overflow",
         "app.e2e.chat-message-wrapping",
-        "app.e2e.dashboard-productization"
+        "app.e2e.dashboard-productization",
+        "app.app.link-preview"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps."
@@ -5204,7 +5239,8 @@
         "app.components.product-shell",
         "app.components.compact-slippage",
         "app.components.editor-run-action",
-        "app.components.compact-slippage-escape"
+        "app.components.compact-slippage-escape",
+        "app.components.site.site-networks"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps."
@@ -10656,7 +10692,11 @@
         "apps/reference-dapp/src/appv2/settings-select.tsx",
         "apps/reference-dapp/src/appv2/stage-card-motion.tsx",
         "apps/reference-dapp/src/appv2/concise-text.ts",
-        "apps/reference-dapp/src/appv2/locale.tsx"
+        "apps/reference-dapp/src/appv2/locale.tsx",
+        "apps/reference-dapp/src/appv2/market-cards.tsx",
+        "apps/reference-dapp/src/appv2/market-cards.module.css",
+        "apps/reference-dapp/src/appv2/market-preview.tsx",
+        "apps/reference-dapp/src/appv2/market-preview.module.css"
       ],
       "suites": [
         "app.appv2.agents",
@@ -10677,11 +10717,40 @@
         "app.appv2.amount-assist",
         "app.appv2.layout",
         "app.appv2.concise-text",
-        "app.appv2.accessibility"
+        "app.appv2.accessibility",
+        "app.appv2.market-cards",
+        "app.appv2.market-preview"
       ],
       "gaps": [
         "FloFi V2 (/app/v2) is a parallel presentation over the existing engine and controls; no browser profile certifies it yet, and the legacy /app remains the certified product surface.",
         "Conversation history is covered by unit suites and disposable PostgreSQL only: no signed-in browser journey, cross-device run or hosted Neon database has exercised it, and migration 0042 is not applied or activated anywhere."
+      ]
+    },
+    {
+      "id": "market-data--protocol-integrations",
+      "primary": "flofi-protocol-integrations",
+      "dependencies": [
+        "flofi-frontend-ux",
+        "flofi-security"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/src/domain/market-overview.ts",
+        "apps/reference-dapp/src/domain/market-asset.ts",
+        "apps/reference-dapp/src/server/market-overview.ts",
+        "apps/reference-dapp/src/server/market-asset.ts",
+        "apps/reference-dapp/src/app/api/market/overview/route.ts",
+        "apps/reference-dapp/src/app/api/market/asset/route.ts"
+      ],
+      "suites": [
+        "app.server.market-overview",
+        "app.server.market-asset",
+        "app.app.api.market.overview.route",
+        "app.app.api.market.asset.route",
+        "app.server.provider-boundary"
+      ],
+      "gaps": [
+        "Informational CoinGecko market data (V2 home cards and the token selector preview): unit suites use recorded response shapes; live reads with the configured Pro key were verified only on loopback (2026-12-07), no CI job calls the provider, and Staging needs COINGECKO_API_PLAN=pro. Nothing in quotes, simulation or execution reads it."
       ]
     }
   ],
