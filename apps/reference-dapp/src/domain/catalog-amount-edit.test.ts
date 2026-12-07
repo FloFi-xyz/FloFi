@@ -147,7 +147,12 @@ describe('V2-QA-014: a Canvas amount edit of a workflow restored from PostgreSQL
   const jsonb = <T,>(value: T): T => (Array.isArray(value) ? value.map(item => jsonb(item)) : value && typeof value === 'object'
     ? Object.fromEntries(Object.keys(value).sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0)).map(key => [key, jsonb((value as Record<string, unknown>)[key])]))
     : value) as T;
-  const restored = (state: EditorHistory): EditorHistory => ({ ...state, editor: { ...state.editor, workflow: jsonb(state.editor.workflow) } });
+  // Reopened as a saved plan is: the stored document (jsonb key order) through the editor's own RESTORE_WORKFLOW (validation, frozen copy).
+  const restored = (state: EditorHistory): EditorHistory => {
+    const reopened = editorHistoryReducer(initialEditorHistory(), { type: 'RESTORE_WORKFLOW', workflow: jsonb(state.editor.workflow) as never });
+    expect(reopened.editor.workflow.workflowId).toBe(state.editor.workflow.workflowId);
+    return reopened;
+  };
   const chat = (command: Record<string, unknown>) => {
     const state = editorHistoryReducer(initialEditorHistory(), { type: 'COMMAND', context: canvasContext, command: { ...command, source: 'CHAT', baseRevision: 0 } as never });
     expect(state.editor.error).toBeNull();
@@ -218,6 +223,39 @@ describe('V2-QA-014: a Canvas amount edit of a workflow restored from PostgreSQL
       expect([id, message]).toEqual([id, null]);
       expect(state.editor.workflow.nodes.map(n => [n.nodeId, n.dependencies])).toEqual(before.editor.workflow.nodes.map(n => [n.nodeId, n.dependencies]));
     }
+  });
+
+  it('setting a restored step\'s amount back to its own value changes nothing: no new revision, nothing retired', () => {
+    const before = restored(chat({ type: 'ADD_SOLANA_SWAP', input: jupiter })), id = before.editor.workflow.nodes[0]!.nodeId;
+    const { state, message } = typeAndCommit(before, id, '0.4');
+    expect(message).toBeNull();
+    expect(state.editor.workflow).toBe(before.editor.workflow);
+    // Through the Chat's command too.
+    const viaChat = editorHistoryReducer(before, { type: 'COMMAND', context: canvasContext, command: { type: 'SET_SOLANA_SWAP', nodeId: id, input: jupiter,
+      source: 'CHAT', baseRevision: before.editor.workflow.revision } as never });
+    expect(viaChat.editor.workflow).toBe(before.editor.workflow);
+  });
+
+  it('refuses a restored liquidity step stored with a setting its construction would not produce, instead of resetting it', () => {
+    const pool: CryptoSelection = { action: 'pool', network: 'Arbitrum One', from: 'USDC', to: 'WETH' };
+    const fresh = editorHistoryReducer(initialEditorHistory(), { type: 'COMMAND', context: canvasContext, command: { type: 'ADD_CRYPTO_ACTION',
+      input: { selection: pool, amount: '10', secondAmount: '0.005', fee: 500, slippage: '100' }, source: 'CANVAS', baseRevision: 0 } as never });
+    expect(fresh.editor.error).toBeNull();
+    const base = restored(fresh), node = base.editor.workflow.nodes[0]!;
+    // Untouched, it edits like any other restored step.
+    expect(typeAndCommit(base, node.nodeId, '12').message).toBeNull();
+    const minimum = { ...node, inputs: node.inputs.map(input => input.name === 'amount0-min' && input.kind === 'QUANTITY' ? { ...input, value: { ...input.value, amount: '1' } } : input) };
+    const state = { ...base, editor: { ...base.editor, workflow: { ...base.editor.workflow, nodes: [minimum] } } } as EditorHistory;
+    const { state: after, message } = typeAndCommit(state, node.nodeId, '12');
+    expect(message).toBe(canvasAmountMessage(Error('ACTION_EDIT_CHANGES_SETTINGS')));
+    expect(after.editor.workflow).toBe(state.editor.workflow);
+  });
+
+  it('canonicalContent ignores object key order only: values and array order still count', () => {
+    expect(canonicalContent({ a: 1, b: { c: [1, 2], d: 'x' } })).toBe(canonicalContent({ b: { d: 'x', c: [1, 2] }, a: 1 }));
+    expect(canonicalContent({ a: [1, 2] })).not.toBe(canonicalContent({ a: [2, 1] }));
+    expect(canonicalContent({ a: '1' })).not.toBe(canonicalContent({ a: 1 }));
+    expect(canonicalContent({ a: 1, b: undefined })).toBe(canonicalContent({ a: 1 }));
   });
 
   it('still refuses a restored step whose stored settings really differ from its own construction', () => {

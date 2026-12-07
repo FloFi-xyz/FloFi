@@ -255,6 +255,11 @@ export function canvasAmountCommand(state: EditorState, setup: CanvasActionSetup
     // Anything the input does not carry would be lost on rebuild, so a difference refuses the edit instead of silently changing the action.
     // V2-QA-014: compared by content (`canonicalContent`), never by raw key order: a workflow restored from PostgreSQL (a saved plan's jsonb
     // column) has its object keys reordered, and was refused here ("cannot be applied without changing other settings") although nothing differed.
+    // V2-QA-014 (security review): the stored step must also be exactly its own input's construction (content, links aside). Then the rebuild with
+    // the new amount can only change amount-derived fields, for every action; a step stored with anything else (e.g. a liquidity minimum that
+    // is not the constructor's) is refused, never silently reset to the constructor's value.
+    const own = (() => { try { return createCryptoActionNode(id, amountOnly.input); } catch { return null; } })();
+    if (!own || canonicalContent({ ...own, dependencies: [] }) !== canonicalContent({ ...amountOnly.before, dependencies: [] })) throw new Error('ACTION_EDIT_CHANGES_SETTINGS');
     const after = preview.workflow.nodes.find(item => item.nodeId === id), rebuilt = after ? cryptoInputOf(after) : null;
     const settings = (value: CryptoActionInput | null) => value ? canonicalContent({ ...value, amount: null }) : null;
     // A swap is compared whole: every field but its exact input amount (and the matching MAXIMUM_INPUT cap) must be byte-identical, so asset

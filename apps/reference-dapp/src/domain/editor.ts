@@ -34,6 +34,9 @@ import { createUniversalBridgeFromInput, universalBridgeDetails } from './univer
 import { createCryptoActionNode, canSelectCryptoAssets, cryptoSelectionOf, cryptoReviewContext } from './crypto-action-picker';
 import { lendingProtocolOf } from './solana-lending-authoring';
 import { acknowledgeDependency, nextDependencyBases, type DependencyBases } from './dependency-consistency';
+// V2-QA-014: an edit that yields the same step content is a no-op even when the stored step (restored from PostgreSQL jsonb) has its keys in
+// another order: no new revision, no retired Simulation or Review, the stored step kept as it is.
+import { canonicalContent } from './step-content';
 
 export interface EditorState { readonly workflow: Workflow; readonly error: string | null;
   /**
@@ -118,7 +121,7 @@ function reduceEditor(state: EditorState, command: Command, context?: ReviewCont
         if (replacement.actionType === LIQUIDITY_ACTION) replacement = { ...replacement, inputs: replacement.inputs.map(input => ['amount0-min', 'amount1-min'].includes(input.name) ? old.inputs.find(previous => previous.name === input.name) as typeof input : input) };
       }
       if (old) replacement = { ...replacement, dependencies: [...old.dependencies] };
-      if (old && JSON.stringify(old) === JSON.stringify(replacement)) return { workflow: current, error: null };
+      if (old && canonicalContent(old) === canonicalContent(replacement)) return { workflow: current, error: null };
       const workflow = { ...current, revision: current.revision + 1, nodes: old ? current.nodes.map(node => node.nodeId === id ? replacement : node) : [...current.nodes, replacement] };
       validateWorkflowDraft(workflow, cryptoReviewContext(command.input.selection.network));
       return { workflow: freeze(workflow), error: null };
@@ -132,7 +135,7 @@ function reduceEditor(state: EditorState, command: Command, context?: ReviewCont
       const id = editing ? command.nodeId : `node-${String(current.revision + 2).padStart(3, '0')}`;
       let replacement = createAuthoredTransfer(id, command.input);
       if (editing) replacement = { ...replacement, dependencies: [...current.nodes.find(n => n.nodeId === id)!.dependencies] };
-      if (editing && JSON.stringify(replacement) === JSON.stringify(current.nodes.find(n => n.nodeId === id))) return { workflow: current, error: null };
+      if (editing && canonicalContent(replacement) === canonicalContent(current.nodes.find(n => n.nodeId === id))) return { workflow: current, error: null };
       const workflow = { ...current, revision: current.revision + 1, nodes: !editing ? [...current.nodes, replacement] : current.nodes.map(n => n.nodeId === id ? replacement : n) };
       if (!context) return reject('REVIEW_CONTEXT_REQUIRED');
       validateWorkflowDraft(workflow, context); return { workflow: freeze(workflow), error: null };
@@ -146,7 +149,7 @@ function reduceEditor(state: EditorState, command: Command, context?: ReviewCont
       const id = editing ? command.nodeId : `node-${String(current.revision + 2).padStart(3, '0')}`;
       let replacement = createAuthoredBatchPayment(id, command.input);
       if (editing) replacement = { ...replacement, dependencies: [...current.nodes.find(n => n.nodeId === id)!.dependencies] };
-      if (editing && JSON.stringify(replacement) === JSON.stringify(current.nodes.find(n => n.nodeId === id))) return { workflow: current, error: null };
+      if (editing && canonicalContent(replacement) === canonicalContent(current.nodes.find(n => n.nodeId === id))) return { workflow: current, error: null };
       const workflow = { ...current, revision: current.revision + 1, nodes: !editing ? [...current.nodes, replacement] : current.nodes.map(n => n.nodeId === id ? replacement : n) };
       if (!context) return reject('REVIEW_CONTEXT_REQUIRED');
       validateWorkflowDraft(workflow, context); return { workflow: freeze(workflow), error: null };
@@ -164,7 +167,7 @@ function reduceEditor(state: EditorState, command: Command, context?: ReviewCont
       const id = editing ? command.nodeId : `node-${String(current.revision + 2).padStart(3, '0')}`;
       let replacement = withdrawing ? createAuthoredWithdraw(id,command.input) : (repaying?createAuthoredRepay:borrowing?createAuthoredBorrow:createAuthoredSupply)(id, command.input);
       if (editing) replacement = { ...replacement, dependencies: [...current.nodes.find(n => n.nodeId === id)!.dependencies] };
-      if (editing && JSON.stringify(replacement) === JSON.stringify(current.nodes.find(n => n.nodeId === id))) return {workflow:current,error:null};
+      if (editing && canonicalContent(replacement) === canonicalContent(current.nodes.find(n => n.nodeId === id))) return {workflow:current,error:null};
       const workflow = { ...current, revision: current.revision + 1, nodes: !editing ? [...current.nodes,replacement] : current.nodes.map(n => n.nodeId === id ? replacement : n) };
       if (!context) return reject('REVIEW_CONTEXT_REQUIRED');
       validateWorkflowDraft(workflow, context); return {workflow:freeze(workflow),error:null};
@@ -176,7 +179,7 @@ function reduceEditor(state: EditorState, command: Command, context?: ReviewCont
       const id = command.type === 'SET_SOLANA_SWAP' ? command.nodeId : `node-${String(current.revision + 2).padStart(3, '0')}`;
       let replacement = createSolanaSwapNode(id, command.input);
       if (command.type === 'SET_SOLANA_SWAP') replacement = { ...replacement, dependencies: [...current.nodes.find(n => n.nodeId === id)!.dependencies] };
-      if (command.type === 'SET_SOLANA_SWAP' && JSON.stringify(replacement) === JSON.stringify(current.nodes.find(n => n.nodeId === id))) return { workflow: current, error: null };
+      if (command.type === 'SET_SOLANA_SWAP' && canonicalContent(replacement) === canonicalContent(current.nodes.find(n => n.nodeId === id))) return { workflow: current, error: null };
       let workflow: Workflow = { ...current, revision: current.revision + 1, nodes: command.type === 'ADD_SOLANA_SWAP' ? [...current.nodes, replacement] : current.nodes.map(n => n.nodeId === id ? replacement : n) };
       if (command.type === 'SET_SOLANA_SWAP') workflow = rebindConsumers(workflow, replacement);
       if (!context) return reject('REVIEW_CONTEXT_REQUIRED');
@@ -193,7 +196,7 @@ function reduceEditor(state: EditorState, command: Command, context?: ReviewCont
         // A bound position stays bound to its swap output; its token side follows the swap, never the edit.
         replacement = source && producer ? bindCompositionConsumer(replacement, ownDeclaration(producer)) : { ...replacement, dependencies: [...old.dependencies] };
       }
-      if (command.type === 'SET_SOLANA_LIQUIDITY' && JSON.stringify(replacement) === JSON.stringify(current.nodes.find(n => n.nodeId === id))) return { workflow: current, error: null };
+      if (command.type === 'SET_SOLANA_LIQUIDITY' && canonicalContent(replacement) === canonicalContent(current.nodes.find(n => n.nodeId === id))) return { workflow: current, error: null };
       const workflow = { ...current, revision: current.revision + 1, nodes: command.type === 'ADD_SOLANA_LIQUIDITY' ? [...current.nodes, replacement] : current.nodes.map(n => n.nodeId === id ? replacement : n) };
       if (!context) return reject('REVIEW_CONTEXT_REQUIRED');
       validateWorkflowDraft(workflow, context); return { workflow: freeze(workflow), error: null };
@@ -289,7 +292,7 @@ function reduceEditor(state: EditorState, command: Command, context?: ReviewCont
       const id = command.type === 'SET_UNISWAP_LIQUIDITY' ? command.nodeId : `node-${String(current.revision + 2).padStart(3, '0')}`;
       let replacement = createUniswapLiquidityNode(id, command.input);
       if (command.type === 'SET_UNISWAP_LIQUIDITY') replacement = { ...replacement, dependencies: [...current.nodes.find(n => n.nodeId === id)!.dependencies] };
-      if (command.type === 'SET_UNISWAP_LIQUIDITY' && JSON.stringify(replacement) === JSON.stringify(current.nodes.find(n => n.nodeId === id))) return { workflow: current, error: null };
+      if (command.type === 'SET_UNISWAP_LIQUIDITY' && canonicalContent(replacement) === canonicalContent(current.nodes.find(n => n.nodeId === id))) return { workflow: current, error: null };
       const workflow = { ...current, revision: current.revision + 1, nodes: command.type === 'ADD_UNISWAP_LIQUIDITY' ? [...current.nodes, replacement] : current.nodes.map(n => n.nodeId === id ? replacement : n) };
       if (!context) return reject('REVIEW_CONTEXT_REQUIRED');
       validateWorkflowDraft(workflow, context); return { workflow: freeze(workflow), error: null };
@@ -320,7 +323,7 @@ function reduceEditor(state: EditorState, command: Command, context?: ReviewCont
       const id = command.type === 'SET_ROUTER_BRIDGE' ? command.nodeId : `node-${String(current.revision + 2).padStart(3, '0')}`;
       let replacement = createRouterNode(id, command.input);
       if (command.type === 'SET_ROUTER_BRIDGE') replacement = { ...replacement, dependencies: [...current.nodes.find(n => n.nodeId === id)!.dependencies] };
-      if (command.type === 'SET_ROUTER_BRIDGE' && JSON.stringify(replacement) === JSON.stringify(current.nodes.find(n => n.nodeId === id))) return { workflow: current, error: null };
+      if (command.type === 'SET_ROUTER_BRIDGE' && canonicalContent(replacement) === canonicalContent(current.nodes.find(n => n.nodeId === id))) return { workflow: current, error: null };
       const workflow = { ...current, revision: current.revision + 1, nodes: command.type.startsWith('SET_') ? current.nodes.map(n => n.nodeId === id ? { ...replacement, dependencies: [...n.dependencies] } : n) : [...current.nodes.filter(n => !n.actionType.startsWith('mock-')), replacement] };
       validateWorkflowDraft(workflow, context);
       return { workflow: freeze(workflow), error: null };
@@ -332,7 +335,7 @@ function reduceEditor(state: EditorState, command: Command, context?: ReviewCont
       if (command.type === 'SET_UNIVERSAL_BRIDGE' && !current.nodes.some(node => node.nodeId === command.nodeId && (universalBridgeDetails(node) || routerDetails(node)))) return reject('UNKNOWN_UNIVERSAL_BRIDGE_NODE');
       const id = command.type === 'SET_UNIVERSAL_BRIDGE' ? command.nodeId : `node-${String(current.revision + 2).padStart(3, '0')}`;
       const replacement = createUniversalBridgeFromInput(id, command.input);
-      if (command.type === 'SET_UNIVERSAL_BRIDGE' && JSON.stringify({ ...replacement, dependencies: [] }) === JSON.stringify({ ...current.nodes.find(n => n.nodeId === id), dependencies: [] }))
+      if (command.type === 'SET_UNIVERSAL_BRIDGE' && canonicalContent({ ...replacement, dependencies: [] }) === canonicalContent({ ...current.nodes.find(n => n.nodeId === id), dependencies: [] }))
         return { workflow: current, error: null };
       // The universal bridge is an isolated publicly executable capability: it replaces authoring templates, and on SET keeps the node's links.
       const workflow = { ...current, revision: current.revision + 1, nodes: command.type === 'SET_UNIVERSAL_BRIDGE'
@@ -439,7 +442,7 @@ function reduceEditor(state: EditorState, command: Command, context?: ReviewCont
       if (command.type !== 'SET_LIQUIDITY' || !context) return reject('INVALID_LIQUIDITY_COMMAND');
       try {
         const replacement = { ...createLiquidityNode(node.nodeId, command.input, context), dependencies: [...node.dependencies] };
-        if (JSON.stringify(replacement) === JSON.stringify(node)) return { workflow: current, error: null };
+        if (canonicalContent(replacement) === canonicalContent(node)) return { workflow: current, error: null };
         nodes = nodes.map(n => n.nodeId === node.nodeId ? replacement : n);
       } catch (cause) { return reject(cause instanceof Error ? cause.message : 'INVALID_LIQUIDITY_INPUT'); }
     } else if (node.actionType === SWAP_ACTION) {

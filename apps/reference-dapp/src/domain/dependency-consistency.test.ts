@@ -132,3 +132,26 @@ describe('the dependency issues that hold Simulation and Review back', () => {
     expect(heldDependencyIssue(workflow('swap'), new Map([['node-003', { kind: 'consistent' }]]))).toBeNull();
   });
 });
+
+// V2-QA-014 (workflow review): a step restored from PostgreSQL (jsonb reorders object keys) has the same basis as the same step built here, so an
+// earlier step edited and set back on a restored workflow reads consistent; a record made before this change (key-order text) still holds.
+describe('V2-QA-014: the dependency basis reads step content, not key order', () => {
+  const jsonb = <T,>(value: T): T => (Array.isArray(value) ? value.map(item => jsonb(item)) : value && typeof value === 'object'
+    ? Object.fromEntries(Object.keys(value).sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0)).map(key => [key, jsonb((value as Record<string, unknown>)[key])])) : value) as T;
+  it('a restored earlier step keeps its basis, and a record of the old (key-order) form still holds against the step it names', () => {
+    const built = canvasOf([SWAP('0.1'), SUPPLY('0.00004')]);
+    const [swap, supply] = built.workflow.nodes.filter(n => !n.actionType.startsWith('mock-'));
+    expect(producerBasis(jsonb(swap!))).toBe(producerBasis(swap!));
+    const restored: EditorState = { ...built, workflow: jsonb(built.workflow) };
+    expect(firstDependencyIssue(statesOf(restored))).toBeNull();
+    // A record written by the earlier, key-order basis (FNV-1a of the raw text) is still consistent with the same step.
+    let hash = 0xcbf29ce484222325n;
+    const text = JSON.stringify([swap!.actionType, swap!.chainId, swap!.inputs, swap!.userConstraints, swap!.adapterConstraints]);
+    for (let i = 0; i < text.length; i++) hash = BigInt.asUintN(64, (hash ^ BigInt(text.charCodeAt(i))) * 0x100000001b3n);
+    const legacy: EditorState = { ...built, dependencyBases: { [supply!.nodeId]: hash.toString(16).padStart(16, '0') } };
+    expect(firstDependencyIssue(statesOf(legacy))).toBeNull();
+    // ...and still stale once the step really changed.
+    const changed = editorReducer(legacy, edited(legacy, 0, SWAP('0.2')), context);
+    expect(firstDependencyIssue(statesOf({ ...changed, dependencyBases: legacy.dependencyBases! }))).toMatchObject({ reason: 'UPSTREAM_CHANGED' });
+  });
+});
