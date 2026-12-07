@@ -455,6 +455,12 @@
 .editor :is(:global(.review-panel-technical), :global(.execution-details-disclosure), :global(.review-authorization-details)) > summary {
   font: 500 13px/1.4 var(--v2-font-sans); color: var(--v2-ink);
 }
+/* V2-QA-010: a live run's Execution details sit inside the execution card docked on the Canvas, drawn like Simulate's Technical details there (the
+   same bordered disclosure; its steps inset like that body, not a panel of their own). */
+.editor .stage :global(.canvas-review-dock .execution-details-disclosure) { margin: 0; }
+.editor .stage :global(.canvas-review-dock .execution-details-disclosure) > summary { min-height: 44px; padding: 0 14px; }
+.editor .stage :global(.canvas-review-dock .execution-details-disclosure) > :global(.execution-plan) { margin: 0; padding: 4px 14px 14px; border: 0; border-radius: 0;
+  background: transparent; box-shadow: none; }
 .editor :global(.review-panel-technical .technical-body) { display: flex; flex-direction: column; gap: 12px; max-height: none; overflow: visible; padding: 4px 14px 14px; font: 400 12px/1.45 var(--v2-font-sans); color: var(--v2-ink); }
 /* One scroll for the whole panel: the details never keep a scroll of their own inside it. */
 .editor :global(.review-panel-technical) > :global(.technical-body.technical-body) { max-height: none; overflow: visible; margin: 0; padding: 4px 14px 14px; }

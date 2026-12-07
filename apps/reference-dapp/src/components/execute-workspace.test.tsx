@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ExecuteWorkspace, type ExecuteWorkspaceProps } from './execute-workspace';
+import { ExecuteWorkspace, ExecutionDetailsInCardContext, type ExecuteWorkspaceProps } from './execute-workspace';
 import { reviewFixture, reviewNow, reviewSpender } from '../test-utils/review-fixture';
 import { projectExecutionLifecycle, type ExecutionLifecycleSource } from '../domain/execution-lifecycle';
 import { canvasAddCommand } from '../domain/canvas-authoring';
@@ -286,6 +286,23 @@ describe('BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: a live run stays on the C
     expect(panel).toContain('class="execution-receipt-link"');
     expect(panel).toMatch(/1 of 1/);
     expect(html).toMatch(/<details class="shell-details execution-details-disclosure">/);
+  });
+  it('V2-QA-010: in the V2 editor the Execution details are inside the execution card docked on the Canvas, not a panel below it', () => {
+    const data = { ...liveRun('CONFIRMED'), detailsOnly: true };
+    const inCard = renderToStaticMarkup(createElement(ExecutionDetailsInCardContext.Provider, { value: true }, createElement(ExecuteWorkspace, data)));
+    const start = inCard.indexOf('class="execution-summary execution-status-panel'), end = inCard.indexOf('</section>', inCard.indexOf('execution-details-disclosure'));
+    const card = inCard.slice(start, end);
+    // The same disclosure, everything it held (hashes, step progression), now inside the card after its result and actions.
+    expect(card).toMatch(/<details class="shell-details execution-details-disclosure"><summary>Execution details/);
+    expect(card).toContain('Workflow step progression'); expect(card).toContain('data-execution-result="compact"');
+    expect(inCard.match(/execution-details-disclosure/g)).toHaveLength(1);
+    // Attention still opens it; outside the V2 editor (or without the docked card) it stays where it was.
+    expect(renderToStaticMarkup(createElement(ExecutionDetailsInCardContext.Provider, { value: true }, createElement(ExecuteWorkspace, { ...liveRun('REVERTED'), detailsOnly: true }))))
+      .toMatch(/<details class="shell-details execution-details-disclosure" open="">/);
+    const elsewhere = render(data);
+    expect(elsewhere.slice(elsewhere.indexOf('class="execution-summary execution-status-panel'), elsewhere.indexOf('execution-details-disclosure'))).not.toContain('<details class="shell-details execution-details-disclosure"');
+    expect(renderToStaticMarkup(createElement(ExecutionDetailsInCardContext.Provider, { value: true }, createElement(ExecuteWorkspace, liveRun('CONFIRMED')))))
+      .toMatch(/<\/aside><details class="shell-details execution-details-disclosure">/);
   });
   it('keeps the timeline as the view when the Canvas execution does not include this live run (another run, or none)', () => {
     const data = liveRun('PENDING');

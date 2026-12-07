@@ -18,6 +18,7 @@ import { AmountAssist } from './amount-assist';
 import { SettingsSelects } from './settings-select';
 import { StageCardMotion } from './stage-card-motion';
 import { CompactOptionsContext } from '../components/compact-options';
+import { ExecutionDetailsInCardContext } from '../components/execute-workspace';
 import { assetPickerPresentation } from './asset-picker';
 import { CHAT, closeCanvas, dragChatTo, openCanvas, repeatRequestedAt, setChatCollapsed, setChatWidth, settleRepeat, useCanvasState } from './canvas-state';
 import { ActionIcon } from '../components/action-icon';
@@ -390,13 +391,13 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
         {/* The cards' token, bridge and Stocks panels open as the V2 token and network selector (`asset-picker.tsx`; the same choices); a
             card's settings name long choices briefly, with the selected one's explanation under the field (`compact-options.tsx`). */}
         {!stagedInChat && <CanvasHeadContext.Provider value={head}><EditorChromeProvider value={{ ...chrome, stepper: null }}>
-          <AssetPickerPresentationContext.Provider value={assetPickerPresentation}><CompactOptionsContext.Provider value={true}><CardAmountAssistContext.Provider value={AmountAssist}>
+          <AssetPickerPresentationContext.Provider value={assetPickerPresentation}><CompactOptionsContext.Provider value={true}><CardAmountAssistContext.Provider value={AmountAssist}><ExecutionDetailsInCardContext.Provider value={true}>
             {/* A mouse wheel zooms Simulate's and Execute's Canvas at the cursor too, as it does Create's (the existing wheel navigation); their
                 view is fitted once on entry and never written into Create's. */}
             <CanvasWheelZoomContext.Provider value={true}><StageViewportContext.Provider value={stageViewport}>
               <div className={`app-shell ${styles.stage}`}>{view.body}</div>
             </StageViewportContext.Provider></CanvasWheelZoomContext.Provider>
-          </CardAmountAssistContext.Provider></CompactOptionsContext.Provider></AssetPickerPresentationContext.Provider>
+          </ExecutionDetailsInCardContext.Provider></CardAmountAssistContext.Provider></CompactOptionsContext.Provider></AssetPickerPresentationContext.Provider>
         </EditorChromeProvider></CanvasHeadContext.Provider>}
       </div>
     </section>

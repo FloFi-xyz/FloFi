@@ -50,6 +50,8 @@ export const hookMocks = {
     return slot.value as T;
   },
   useCallback<T>(callback: T, deps?: readonly unknown[]): T { return hookMocks.useMemo(() => callback, deps); },
+  /** No provider is rendered by the harness: a context reads its default value (V2-QA-010: `ExecutionDetailsInCardContext`). */
+  useContext<T>(context: { readonly _currentValue: T }): T { return context._currentValue; },
   useReducer(reduce: (value: unknown, action: unknown) => unknown, initial: unknown, initialize?: (value: unknown) => unknown) {
     const [value, setValue] = hookMocks.useState(() => initialize ? initialize(initial) : initial);
     return [value, (action: unknown) => setValue((previous: unknown) => reduce(previous, action))];
