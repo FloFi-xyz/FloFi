@@ -5,6 +5,7 @@ import { editorReducer, type EditorState } from './editor';
 import { createRouterNode, routerDetails, routerInputOf } from './router-authoring';
 import { createUniversalBridgeFromInput, universalBridgeDetails, universalInputOf } from './universal-bridge-authoring';
 import { createSolanaSwapNode, solanaSwapDetails } from './jupiter-authoring';
+import { canonicalContent as contentOf } from './step-content';
 
 /**
  * PR #254 follow-up: the edit that applies a new max price difference (exact basis points) to an existing Router bridge, universal bridge or
@@ -49,9 +50,6 @@ export function appliedSlippageCommand(state: EditorState, nodeId: string, slipp
   return { command, exact: !options.executed && Boolean(after) && withoutSlippage(after!) === withoutSlippage(node) && others(preview.workflow) === others(state.workflow) };
 }
 type StepNode = EditorState['workflow']['nodes'][number];
-/** JSON with every object's keys in one order: the same content gives the same text, whatever order its keys came in. */
-const contentOf = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => item && typeof item === 'object' && !Array.isArray(item)
-  ? Object.fromEntries(Object.keys(item).sort().map(key => [key, (item as Record<string, unknown>)[key]])) : item);
 /**
  * Final review (BRIDGE-3): two steps with the same content, their links aside (the editor's own no-op test, read regardless of key order: a saved
  * plan comes back from its jsonb column with its keys reordered, the same step all the same).

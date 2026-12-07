@@ -6242,7 +6242,8 @@
         "apps/reference-dapp/src/domain/workflow-propagation.ts",
         "apps/reference-dapp/src/domain/batch-run-record.ts",
         "apps/reference-dapp/src/domain/dependency-consistency.ts",
-        "apps/reference-dapp/src/i18n/pt-dependency-modes.ts"
+        "apps/reference-dapp/src/i18n/pt-dependency-modes.ts",
+        "apps/reference-dapp/src/domain/step-content.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
