@@ -8707,7 +8707,8 @@
         "apps/reference-dapp/src/server/copilot-service.ts",
         "apps/reference-dapp/src/server/copilot-toolkit.ts",
         "apps/reference-dapp/src/server/conversation-scope.ts",
-        "apps/reference-dapp/src/server/chat-initiation.ts"
+        "apps/reference-dapp/src/server/chat-initiation.ts",
+        "apps/reference-dapp/src/server/schema-compact.ts"
       ],
       "suites": [
         "app.domain.copilot-context",

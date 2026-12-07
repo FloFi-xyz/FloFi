@@ -223,3 +223,21 @@ describe('V2 replay', () => {
     }
   });
 });
+
+// QA-003: the output contract repeated its action shapes (the action union three times, the network enum 19 times) and was ~17k of a turn's ~24k
+// input tokens, sent again on every tool round. It is now sent with each repeated subtree once, in $defs: exactly the same constraints.
+describe('QA-003 compact output contract', () => {
+  it('expands to exactly the original schema, and the request is at most 60% of its former size', async () => {
+    const { COPILOT_OUTPUT_SCHEMA_V2_SENT, buildCopilotRequestV2: build } = await import('./copilot-service');
+    const { COPILOT_OUTPUT_SCHEMA_V2 } = await import('../domain/copilot-intent-v2');
+    const defs = (COPILOT_OUTPUT_SCHEMA_V2_SENT as { $defs?: Record<string, unknown> }).$defs ?? {};
+    const expand = (node: unknown): unknown => Array.isArray(node) ? node.map(expand) : node && typeof node === 'object'
+      ? typeof (node as { $ref?: unknown }).$ref === 'string' ? expand(defs[String((node as { $ref: string }).$ref).replace('#/$defs/', '')])
+        : Object.fromEntries(Object.entries(node).filter(([key]) => key !== '$defs').map(([key, value]) => [key, expand(value)])) : node;
+    expect(Object.keys(defs).length).toBeGreaterThan(0);
+    expect(expand(COPILOT_OUTPUT_SCHEMA_V2_SENT)).toEqual(JSON.parse(JSON.stringify(COPILOT_OUTPUT_SCHEMA_V2)));
+    const body = build({ model: 'm', temperature: null, maxOutputTokens: 1200 } as never, [{ role: 'user', text: 'swap 0,5 USDC to WETH on Arbitrum' }] as never) as { text: { format: { schema: unknown } } };
+    expect(body.text.format.schema).toBe(COPILOT_OUTPUT_SCHEMA_V2_SENT);
+    expect(JSON.stringify(COPILOT_OUTPUT_SCHEMA_V2_SENT).length).toBeLessThan(JSON.stringify(COPILOT_OUTPUT_SCHEMA_V2).length * 0.6);
+  });
+});
