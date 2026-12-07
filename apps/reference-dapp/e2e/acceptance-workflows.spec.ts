@@ -145,7 +145,7 @@ test('Save → Your workflows → exact Canvas restoration; grouped executions, 
   await chooseWorkflowMenuItem(page, 'Save workflow');
   // BUILD-SOLANA-TRANSFER-UX-001: the proof reuses the wallet already connected (A); no selector opens and the wallet signs the sign-in message.
   await proveConnectedEvmWallet(page, page.locator('body'), A.address);
-  await expect(page.getByRole('button', { name: 'Connect wallet and prove ownership', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^(Connect wallet and prove ownership|Verify wallet)$/ })).toHaveCount(0);
   await chooseWorkflowMenuItem(page, 'Save workflow');
   await expect(workflowSaved(page)).toBeVisible();
   const workflow = await savedCanonical(A.address);

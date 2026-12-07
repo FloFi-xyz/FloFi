@@ -159,7 +159,7 @@ export function SavedPlans({ nav, plans: source, label }: { nav: Navigation; pla
       {restoring ? <p className={styles.strip} role="status">{tr('Restoring wallet…')}</p>
         : !connected ? <p className={styles.strip}>{tr('Connect a wallet to see your saved plans.')}</p>
         : error === 'WALLET_SESSION_REQUIRED' ? <div className={`${styles.strip} ${styles.verify}`}>{verification ?? <div className="ux-notice" role="status">
-          <p>{tr('This wallet is not held by a FloFi account you are signed in to. Verify it once to save and reopen its workflows; this signs a message only and never moves funds.')}</p>
+          <p>{tr('This wallet is not held by a FloFi account you are signed in to. Verify it to save and reopen its workflows; the verification lasts for a limited time in this browser, signs a message only and never moves funds.')}</p>
           <button type="button" className="ux-button ux-button-small" onClick={refresh}>{tr('Retry')}</button></div>}</div>
         : error ? <p className={`${styles.strip} ${styles.stateRow}`} role="alert"><span>{tr('Your workflows are temporarily unavailable.')}</span>
           <button type="button" className={styles.outline} disabled={busy || loading} onClick={refresh}>{tr('Retry')}</button></p>

@@ -226,8 +226,10 @@ export function WalletProof({ namespace, proof }: { namespace: Namespace; proof:
   const { t: tr } = useLocale();
   if (proof.proven && (!proof.connected || (namespace === 'solana' ? proof.connected === proof.proven : proof.connected.toLowerCase() === proof.proven.toLowerCase())))
     return <p>{tr("Signed in as ")}<code>{proof.proven}</code> ({namespace === 'solana' ? 'Solana' : 'Ethereum'}).</p>;
+  // V2-QA-013: an already connected wallet is only asked to sign the verification message (the proof reuses that connection), so the button says
+  // so; the connection label stays for a wallet that is not connected, where the proof first connects one.
   if (namespace === 'eip155') return <div className="approval-actions"><button type="button" className="primary" disabled={proof.busy}
-    onClick={() => void proof.proveEvm()}>{tr("Connect wallet and prove ownership")}</button></div>;
+    onClick={() => void proof.proveEvm()}>{tr(proof.connected ? 'Verify wallet' : "Connect wallet and prove ownership")}</button></div>;
   return <div className="approval-actions"><button type="button" className="primary" disabled={proof.busy}
-    onClick={() => void proof.proveSolana()}>{tr("Connect Solana wallet and prove ownership")}</button></div>;
+    onClick={() => void proof.proveSolana()}>{tr(proof.connected ? 'Verify wallet' : "Connect Solana wallet and prove ownership")}</button></div>;
 }

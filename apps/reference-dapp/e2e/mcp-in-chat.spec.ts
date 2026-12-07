@@ -140,7 +140,7 @@ async function proposalIntoWorkflow(signing: Page, url: string, wallet: 'evm' | 
   // The journey wallet records its requests; the Solana and lending fixtures keep their own logs.
   const signIns = await walletRequests(signing).then(requests => requests.filter(method => method === 'personal_sign').length).catch(() => null);
   if (wallet === 'evm') await proveConnectedEvmWallet(signing, region, connected ?? account!);
-  else { await region.getByRole('button', { name: 'Connect Solana wallet and prove ownership' }).click(); await chooseWallet(signing, MOCKED_SOLANA_WALLET, 'Solana'); }
+  else { await region.getByRole('button', { name: /^(Connect Solana wallet and prove ownership|Verify wallet)$/ }).click(); await chooseWallet(signing, MOCKED_SOLANA_WALLET, 'Solana'); }
   // The proof itself loads the proposal: one sign-in message, then the exact proposal, with no further approval step.
   await expect(region.getByRole('status')).toContainText('Ready for your review.');
   if (signIns !== null) expect((await walletRequests(signing)).filter(method => method === 'personal_sign')).toHaveLength(signIns + 1);
@@ -185,7 +185,7 @@ test.describe('BUILD-MCP-002 in-chat execution (mocked MCP Apps host)', () => {
     await expect(signing.getByRole('navigation', { name: 'Editor steps' })).toHaveCount(0);
     await expect(signing.getByRole('button', { name: 'Open navigation' })).toHaveCount(0);
     await expect(signing.getByRole('region', { name: 'Workflow canvas', exact: true })).toHaveCount(0);
-    await region.getByRole('button', { name: namespace === 'evm' ? 'Connect wallet and prove ownership' : 'Connect Solana wallet and prove ownership' }).click();
+    await region.getByRole('button', { name: namespace === 'evm' ? /^(Connect wallet and prove ownership|Verify wallet)$/ : /^(Connect Solana wallet and prove ownership|Verify wallet)$/ }).click();
     if (namespace === 'solana') await signing.getByRole('button', { name: `${MOCKED_SOLANA_WALLET} on Solana`, exact: true }).click();
     if (shareWithoutCookie !== undefined) {
       const share = region.getByRole('checkbox', { name: `Share status and evidence with ${CLIENT_NAME}` });
@@ -231,7 +231,7 @@ test.describe('BUILD-MCP-002 in-chat execution (mocked MCP Apps host)', () => {
     await consent.close();
     await panel.getByRole('button', { name: 'Authorize in chat', exact: true }).click();
     const signing = panel.frameLocator('iframe.signing-frame');
-    await signing.getByRole('button', { name: 'Connect wallet and prove ownership' }).click();
+    await signing.getByRole('button', { name: /^(Connect wallet and prove ownership|Verify wallet)$/ }).click();
     await expect(signing.getByRole('status').filter({ hasText: 'No compatible wallet is available inside this chat.' })).toBeVisible();
     await expect(signing.locator('[data-wallet-option]')).toHaveCount(0);
     await signing.getByRole('button', { name: 'Close wallet selector', exact: true }).click();

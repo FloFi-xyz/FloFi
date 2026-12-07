@@ -229,11 +229,11 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     const workspace = page.getByRole('region', { name: 'Automations', exact: true });
     await expect(workspace.getByRole('heading', { name: 'Create an automation', exact: true })).toBeVisible();
     await expect(workspace).toContainText('Wallet session verified');
-    await expect(workspace.getByRole('button', { name: 'Connect wallet and prove ownership', exact: true })).toHaveCount(0);
+    await expect(workspace.getByRole('button', { name: /^(Connect wallet and prove ownership|Verify wallet)$/ })).toHaveCount(0);
     expect((await walletRequests(page)).filter(m => SIGNING.includes(m) || m === 'personal_sign')).toEqual([]);
     await page.reload();
     await expect(workspace.getByRole('heading', { name: 'Create an automation', exact: true })).toBeVisible();
-    await expect(workspace.getByRole('button', { name: 'Connect wallet and prove ownership', exact: true })).toHaveCount(0);
+    await expect(workspace.getByRole('button', { name: /^(Connect wallet and prove ownership|Verify wallet)$/ })).toHaveCount(0);
     expect((await walletRequests(page)).filter(m => SIGNING.includes(m) || m === 'personal_sign')).toEqual([]);
     // P0 approved UX (board 12): "Prefer to describe? Create with chat" opens the Chat entry.
     await workspace.getByRole('button', { name: 'Create with chat', exact: true }).click();

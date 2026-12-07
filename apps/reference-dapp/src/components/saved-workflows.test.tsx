@@ -113,7 +113,15 @@ describe('V2-QA-013 WorkflowVerification', () => {
     expect(markup).not.toContain('prove ownership');
   });
   it('once read with no valid session: the explicit proof (the connected wallet is proven in place, never reconnected: wallet-proof.test.ts)', () => {
-    expect(html(proof({}))).toContain('Connect Solana wallet and prove ownership');
+    // V2-QA-013: the wallet is connected, so only its verification is asked; a wallet not connected keeps the connection label.
+    expect(html(proof({}))).toMatch(/<button[^>]*>Verify wallet<\/button>/);
+    expect(html(proof({}))).not.toContain('prove ownership');
+    expect(html(proof({ connected: null }))).toContain('Connect Solana wallet and prove ownership');
+    expect(renderToStaticMarkup(<WorkflowVerification namespace="eip155" account={account} proof={proof({ connected: null })}/>)).toContain('Connect wallet and prove ownership');
+    expect(renderToStaticMarkup(<WorkflowVerification namespace="eip155" account={account} proof={proof({})}/>)).toMatch(/>Verify wallet<\/button>/);
+    // The explanation no longer promises a one-time verification.
+    expect(html(proof({}))).toContain('the verification lasts for a limited time in this browser');
+    expect(html(proof({}))).not.toContain('Verify it once');
     expect(html(proof({ proven: account }))).toMatch(/<button[^>]*>Refresh<\/button>/);
   });
 });

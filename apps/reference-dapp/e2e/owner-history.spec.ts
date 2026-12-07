@@ -60,7 +60,7 @@ const card = (page: Page, id: string) => page.locator('.ux-record').filter({ has
  * test wallets have no account) proves itself once there — one sign-in signature for the saved workflows and the history together.
  */
 async function signIn(page: Page) {
-  const prove = page.getByRole('button', { name: 'Connect wallet and prove ownership', exact: true });
+  const prove = page.getByRole('button', { name: /^(Connect wallet and prove ownership|Verify wallet)$/ });
   await expect(prove).toBeVisible();
   await expect(page.getByRole('button', { name: 'Verify wallet for history', exact: true })).toHaveCount(0);
   await prove.click();
@@ -261,7 +261,7 @@ async function signedInAs(page: Page, session: AccountSessionToken) {
   await page.context().addCookies([{ name: ACCOUNT_SESSION_COOKIE, url: APP_ORIGIN, httpOnly: true, sameSite: 'Lax',
     value: sealAccountSession({ FLOFI_SESSION_SECRET: secret }, session, new URL(APP_ORIGIN).host, new Date()) }]);
 }
-const proveButton = (page: Page) => page.getByRole('button', { name: 'Connect wallet and prove ownership', exact: true });
+const proveButton = (page: Page) => page.getByRole('button', { name: /^(Connect wallet and prove ownership|Verify wallet)$/ });
 
 test('a signed-in email account sees its own wallet history without a wallet proof; another account and a signed-out browser do not', async ({ page, browser }) => {
   const owner = createTestWallet(), id = await seed(owner);

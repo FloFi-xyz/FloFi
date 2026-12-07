@@ -206,7 +206,7 @@ test('embedded chat: existing execution runtime completes after wallet confirmat
   await panel.getByRole('button', { name: 'Authorize in chat', exact: true }).click();
   const signing = panel.frameLocator('iframe.signing-frame');
   const region = signing.getByRole('region', { name: `Proposal from ${CLIENT_NAME}` });
-  await region.getByRole('button', { name: 'Connect wallet and prove ownership' }).click();
+  await region.getByRole('button', { name: /^(Connect wallet and prove ownership|Verify wallet)$/ }).click();
   await expect(region.getByRole('status')).toContainText('Ready for your review.');
   const authorize = signing.getByRole('button', { name: AUTHORIZE_IN_WALLET, exact: true });
   await expect(authorize).toBeEnabled({ timeout: 30_000 });
