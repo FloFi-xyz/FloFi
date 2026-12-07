@@ -213,7 +213,7 @@ describe('V2-QA-019 a restored workflow keeps its completed steps', () => {
   const jsonb = <T,>(value: T): T => (Array.isArray(value) ? value.map(item => jsonb(item)) : value && typeof value === 'object'
     ? Object.fromEntries(Object.keys(value).sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0)).map(key => [key, jsonb((value as Record<string, unknown>)[key])])) : value) as T;
   it('proves and keeps the executed swap after the reopen, resumes at the Supply, and still ends the history for a really edited swap', async () => {
-    const { s, sequence, swapNode } = composed();
+    const { s, swapNode } = composed();
     const reopened = jsonb(s.workflow), reopenedSequence = workflowSequence(reopened, candidate => lintWorkflow(candidate, s.context))!;
     // The reproduction: the reopened swap's own key differs as text from the pointer recorded before the reopen.
     expect(stepNodeKey(reopened.nodes.find(node => node.nodeId === swapNode.nodeId)!)).not.toBe(stepNodeKey(swapNode));
