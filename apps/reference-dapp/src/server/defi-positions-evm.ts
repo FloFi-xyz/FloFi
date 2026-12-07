@@ -28,7 +28,8 @@ const isPositive = (value: string) => BIGNUM.test(value) && BigInt(value) > 0n;
 
 export function aavePositions(catalog: AaveMarketCatalog, value: ValuePositionAsset): ScanData {
   const positions: DefiPosition[] = [];
-  let read = 0, incomplete = catalog.unlisted.length > 0 || !catalog.account;
+  // V2-QA-007: a reserve the market lists but FloFi does not register keeps the scan PARTIAL unless the account provably holds nothing in it.
+  let read = 0, incomplete = catalog.unlisted.some(asset => !catalog.unlistedEmpty?.includes(asset)) || !catalog.account;
   for (const reserve of catalog.reserves) {
     // A dropped or mismatched reserve cannot be established as an empty balance.
     if (!reserve.listed || !reserve.verified || !reserve.wallet ||

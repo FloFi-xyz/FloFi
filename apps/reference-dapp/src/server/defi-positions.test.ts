@@ -39,6 +39,11 @@ describe('read-only DeFi positions', () => {
   it('reports missing and mismatched reserve data as partial or unavailable, rather than empty', () => {
     const unknown = { ...reserve, verified: false };
     expect(aavePositions(market([reserve], [OTHER]), unvalued).status).toBe('PARTIAL');
+    // V2-QA-007: an unlisted reserve (Ethereum's cirBTC) the account provably holds nothing in no longer makes the scan partial; one it holds,
+    // or one not proven empty, still does.
+    expect(aavePositions({ ...market([reserve], [OTHER]), unlistedEmpty: [OTHER] }, unvalued).status).toBe('COMPLETE');
+    expect(aavePositions({ ...market([reserve], [OTHER, '0x' + '9'.repeat(40)]), unlistedEmpty: [OTHER] }, unvalued).status).toBe('PARTIAL');
+    expect(aavePositions({ ...market([reserve], [OTHER]), unlistedEmpty: [] }, unvalued).status).toBe('PARTIAL');
     expect(aavePositions(market([reserve, unknown]), unvalued)).toMatchObject({ status: 'PARTIAL', positions: [{ type: 'SUPPLIED' }, { type: 'VARIABLE_DEBT' }] });
     expect(aavePositions(market([unknown]), unvalued)).toMatchObject({ status: 'UNAVAILABLE', positions: [], observedAt: null });
     expect(aavePositions(market([{ ...reserve, wallet: { balance: '0', supplied: '0', debt: '0', collateralEnabled: false } }]), unvalued).status).toBe('PARTIAL');
