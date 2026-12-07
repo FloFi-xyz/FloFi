@@ -226,7 +226,7 @@ test('Save → Your workflows → exact Canvas restoration; grouped executions, 
   await expect(library.getByRole('button', { name: `Abrir fluxo: ${name}`, exact: true })).toHaveCount(0);
   // The proof reuses the account the wallet now exposes (B), never A's earlier session; no selector opens.
   await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title', new RegExp(B.address, 'i'));
-  await library.getByRole('button', { name: 'Conectar carteira e verificar titularidade', exact: true }).click();
+  await library.getByRole('button', { name: /^(Conectar carteira e verificar titularidade|Verificar carteira)$/ }).click();
   await expect(page.locator('dialog.wallet-selector[open]')).toHaveCount(0);
   await expect(library).toContainText('Nenhum fluxo salvo aguardando.');
   await expect(library.locator('.ux-record')).toHaveCount(0);

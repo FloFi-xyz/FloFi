@@ -11,7 +11,9 @@ import { projectExecutionLifecycle, type ExecutionLifecycle, type ExecutionLifec
 import type { CanvasExecution } from '../domain/canvas-execution';
 import type { ExecuteWorkspaceProps } from './execute-workspace';
 
-vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
+// ExecuteWorkspace is called as a function here, outside a React render: a context (V2-QA-010's ExecutionDetailsInCardContext) reads its default.
+vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks,
+  useContext: <T,>(context: { readonly _currentValue: T }): T => context._currentValue }));
 vi.mock('../i18n/locale', () => ({ useLocale: () => ({ language: 'EN', t: (value: string) => value }) }));
 const { ExecuteWorkspace } = await import('./execute-workspace');
 

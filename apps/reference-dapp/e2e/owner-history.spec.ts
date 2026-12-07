@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-/** Real Chromium, sign-in signatures and PostgreSQL. Financial quotes are MOCKED in-process; no transaction is signed or submitted. */
+/**
+ * Real Chromium, sign-in signatures and PostgreSQL. Financial quotes are MOCKED in-process; no transaction is signed or broadcast.
+ * V2-QA-016 (owner requirement): the history lists actual submission and execution activity only, never a quote that was prepared or authorized
+ * but not submitted. Records the history must show are therefore seeded as submitted: authorized, begun and given the transaction hash a wallet
+ * would report (through the engine's own begin/report path; the in-process synthetic chain never receives it). A prepared record stays
+ * deletable from its own page.
+ */
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { createDatabase, createLogger } from '@defi-workflow-engine/cloud-runtime';
 import { parseArbitrumTokenList } from '@defi-workflow-engine/action-registry';
@@ -23,7 +30,9 @@ const db = () => {
   if (!['127.0.0.1','localhost','[::1]'].includes(new URL(connectionString).hostname)) throw Error('LOOPBACK_DATABASE_REQUIRED');
   return createDatabase({ connectionString, maxConnections: 2 });
 };
-async function seed(owner: TestWallet, authorized = false) {
+type SeedStage = 'prepared' | 'authorized' | 'submitted';
+/** `pending`: transactions of this owner already in flight (each submitted record holds the next nonce, as the engine's reservation requires). */
+async function seed(owner: TestWallet, stage: SeedStage = 'submitted', pending = 0) {
   const database = db();
   try {
     const catalog = parseArbitrumTokenList(readFileSync(new URL('../../../packages/action-registry/test/fixtures/arbitrum-token-list-fixture.json', import.meta.url), 'utf8'), new Date().toISOString());
@@ -32,6 +41,7 @@ async function seed(owner: TestWallet, authorized = false) {
     const usdc = catalog.assets.find(a => a.symbol === 'USDC')!, weth = catalog.assets.find(a => a.symbol === 'WETH')!;
     chain.addPool(usdc.address!, weth.address!, { fee: 500, liquidity: 10n ** 20n, rate: { [usdc.address!]: 4n * 10n ** 26n, [weth.address!]: 2_500_000n } });
     chain.fund(usdc.address!, owner.address, 1_000_000_000n); chain.fundNative(owner.address, 10n ** 18n);
+    if (pending) chain.state.nonces.set(owner.address.toLowerCase(), pending);
     const backend = createBackend({ db: database, env: {}, tenantId: 'default', holderId: 'history-browser-seed', evidenceStore: null,
       logger: createLogger({ service: 'history-browser-seed', sink: () => undefined }) });
     const financial = createDurablePublicTestnetService({ rpc: chain.rpc, rpcs: { [catalog.chain]: chain.rpc }, idPrefix: 'ars',
@@ -39,7 +49,11 @@ async function seed(owner: TestWallet, authorized = false) {
     const spec = composeStrategy({ action: 'swap', network: 'arbitrum-one', inputAsset: 'USDC', outputAsset: 'WETH', amount: '1' });
     if (!spec.ok) throw Error(spec.code);
     const prepared = await financial.prepare(validateSavedWorkflow(spec.workflow), owner.address), id = prepared.quote.executionId;
-    if (authorized) await financial.review(id, prepared.quote.manifestHash);
+    if (stage !== 'prepared') await financial.review(id, prepared.quote.manifestHash);
+    if (stage === 'submitted') {
+      const begun = await financial.begin(id, owner.address);
+      await financial.report(id, begun.attempt.attemptId, { kind: 'HASH', txHash: '0x' + createHash('sha256').update(id).digest('hex') });
+    }
     expect(chain.state.transactions.size).toBe(0);
     return id;
   } finally { await database.close(); }
@@ -74,19 +88,22 @@ async function open(page: Page, wallets: TestWallet[]) {
 }
 
 test('permanent deletion removes real bytes and stays deleted after refresh, a new session, and wallet changes', async ({ page, browser }) => {
-  const owner = createTestWallet(), other = createTestWallet(), id = await seed(owner);
-  await open(page, [owner, other]); await expect(card(page, id)).toBeVisible();
-  await card(page, id).getByRole('button', { name: 'More execution actions', exact: true }).click();
-  await card(page, id).getByRole('button', { name: 'Delete execution', exact: true }).click();
+  // V2-QA-016: a prepared, never-submitted record is not listed in the history; it stays deletable from its own page.
+  const owner = createTestWallet(), other = createTestWallet(), id = await seed(owner, 'prepared');
+  await open(page, [owner, other]); await expect(card(page, id)).toHaveCount(0);
+  await page.goto(`/app/dashboard/runs/${id}#from-workflows`);
+  const actions = page.locator('.execution-receipt-history');
+  await actions.getByRole('button', { name: 'More execution actions', exact: true }).click();
+  await actions.getByRole('button', { name: 'Delete execution', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Delete permanently?', exact: true });
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(card(page, id)).toBeVisible(); expect((await inspect(id)).runs).toBe(1);
-  await card(page, id).getByRole('button', { name: 'More execution actions', exact: true }).click();
-  await card(page, id).getByRole('button', { name: 'Delete execution', exact: true }).click();
+  await expect(actions).toBeVisible(); expect((await inspect(id)).runs).toBe(1);
+  await actions.getByRole('button', { name: 'More execution actions', exact: true }).click();
+  await actions.getByRole('button', { name: 'Delete execution', exact: true }).click();
   await dialog.getByRole('button', { name: 'Delete permanently', exact: true }).click();
-  await expect(card(page, id)).toHaveCount(0);
+  await expect.poll(async () => (await inspect(id)).runs).toBe(0);
   expect(await inspect(id)).toEqual({ runs: 0, segments: 0, purges: 1, archives: 0 });
-  await page.reload(); await page.getByRole('button', { name: 'Refresh workflows', exact: true }).click(); await expect(card(page, id)).toHaveCount(0);
+  await page.goto('/app/workflows'); await page.getByRole('button', { name: 'Refresh workflows', exact: true }).click(); await expect(card(page, id)).toHaveCount(0);
   await switchAccount(page, other.address); await signIn(page); await expect(card(page, id)).toHaveCount(0);
   expect((await walletRequests(page)).filter(m => m !== 'personal_sign' && /send|sign/i.test(m))).toEqual([]);
   const fresh = await guardedContext(browser);
@@ -127,7 +144,7 @@ test('compact rows expose metadata on demand, support keyboard actions and archi
 });
 
 test('financial authorization refuses deletion, offers Archive, and preserves the raw history across sessions', async ({ page, browser }) => {
-  const owner = createTestWallet(), stranger = createTestWallet(), id = await seed(owner, true);
+  const owner = createTestWallet(), stranger = createTestWallet(), id = await seed(owner);
   const before = await inspect(id); await open(page, [owner, stranger]);
   await switchAccount(page, stranger.address); await signIn(page); await expect(card(page, id)).toHaveCount(0);
   await switchAccount(page, owner.address); await signIn(page);
@@ -136,7 +153,7 @@ test('financial authorization refuses deletion, offers Archive, and preserves th
   await card(page, id).getByRole('button', { name: 'Delete execution', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Delete permanently?', exact: true });
   await dialog.getByRole('button', { name: 'Delete permanently', exact: true }).click();
-  await expect(dialog.getByRole('alert')).toContainText('previous execution authorization');
+  await expect(dialog.getByRole('alert')).toContainText('execution activity or evidence');
   expect(await inspect(id)).toEqual(before);
   await dialog.getByRole('button', { name: 'Archive instead', exact: true }).click(); await expect(card(page, id)).toHaveCount(0);
   await page.reload(); await expect(card(page, id)).toHaveCount(0);
@@ -150,7 +167,7 @@ test('financial authorization refuses deletion, offers Archive, and preserves th
 });
 
 test('dismissed history actions release focus and clear refusal messages across rows', async ({ page }, info) => {
-  const owner = createTestWallet(), first = await seed(owner, true), second = await seed(owner, true);
+  const owner = createTestWallet(), first = await seed(owner), second = await seed(owner, 'submitted', 1);
   await open(page, [owner]);
   const walletActions = async () => (await walletRequests(page)).filter(method => /sign|send/i.test(method));
   const signedIn = await walletActions();
@@ -161,7 +178,7 @@ test('dismissed history actions release focus and clear refusal messages across 
     await more(id).click();
     await card(page, id).getByRole('button', { name: 'Delete execution', exact: true }).click();
     await dialog.getByRole('button', { name: 'Delete permanently', exact: true }).click();
-    await expect(dialog.getByRole('alert')).toContainText('previous execution authorization');
+    await expect(dialog.getByRole('alert')).toContainText('execution activity or evidence');
     await expect(alerts).toHaveCount(1);
   };
   await more(first).click();
@@ -317,7 +334,8 @@ test('workflow and operation rows share compact alignment in both themes, with n
   const flow = hub.locator('.ux-row').filter({ has: page.getByRole('heading', { name: flowName, exact: true }) });
   const operation = card(page, id).locator('.ux-row');
   await expect(flow.getByText('Saved', { exact: true })).toBeVisible();
-  await expect(operation.getByText('Not started', { exact: true })).toBeVisible();
+  // V2-QA-016: the listed operation is a submitted one (a prepared, never-submitted quote is not listed): its wallet-reported transaction awaits confirmation.
+  await expect(operation.getByText('In progress', { exact: true })).toBeVisible();
   await expect(operation.getByRole('link', { name: /^Open record: / })).toHaveAttribute('href', `/app/dashboard/runs/${id}#from-workflows`);
   await expect(flow.getByRole('button', { name: `Open workflow: ${flowName}` })).toBeEnabled();
   await expect(flow.getByRole('button', { name: 'More workflow actions' })).toBeVisible();
@@ -384,7 +402,7 @@ test('Portuguese history on mobile keeps the primary refresh and workflow filter
   const owner = createTestWallet(), id = await seed(owner);
   await installJourneyWallet(page, [owner], { chain: '0xa4b1', transactionControl: async () => { throw Error('FINANCIAL_REQUEST_FORBIDDEN'); } });
   await page.goto('/app/workflows');
-  const prove = page.getByRole('button', { name: 'Conectar carteira e verificar titularidade', exact: true });
+  const prove = page.getByRole('button', { name: /^(Conectar carteira e verificar titularidade|Verificar carteira)$/ });
   await prove.click(); await expect(prove).toHaveCount(0);
   await expect(card(page, id)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Atualizar fluxos', exact: true })).toBeVisible();
