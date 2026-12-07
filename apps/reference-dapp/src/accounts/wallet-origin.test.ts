@@ -103,8 +103,13 @@ describe('proxy routing by host', () => {
     // BUILD-FLOFI-PRIVY-UX-001: product pages host the Privy signer, so they run only FloFi's own scripts (account-csp.ts productPagePolicy).
     const app = await route('https://app.flofi.example/app');
     expect(app.headers.get('content-security-policy')).toMatch(/^script-src 'self' 'nonce-[A-Za-z0-9+/]{22}==' 'unsafe-eval'; /);
-    // Who may frame each signer page: FloFi itself for the workspace, nobody for the sensitive pages, the MCP hosts for /mcp/approve.
-    expect(app.headers.get('content-security-policy')).toMatch(/; frame-ancestors 'self'$/);
+    // Who may frame each signer page: nobody for the workspace since V2 is the application at /app (every V2 page can open My account, with its
+    // key export) and nobody for the sensitive pages; the MCP hosts for /mcp/approve. A deployment rolled back to the previous presentation
+    // (`FLOFI_APP_SURFACE=legacy`) keeps that presentation's rule: FloFi itself may frame the workspace.
+    expect(app.headers.get('content-security-policy')).toMatch(/; frame-ancestors 'none'$/);
+    const previous = await route('https://app.flofi.example/app', {}, { FLOFI_APP_SURFACE: 'legacy' });
+    expect(previous.headers.get('content-security-policy')).toMatch(/^script-src 'self' 'nonce-[A-Za-z0-9+/]{22}==' 'unsafe-eval'; /);
+    expect(previous.headers.get('content-security-policy')).toMatch(/; frame-ancestors 'self'$/);
     for (const path of ['/app/credentials', '/approve', '/connections']) {
       expect((await route(`https://app.flofi.example${path}`)).headers.get('content-security-policy'), path).toMatch(/; frame-ancestors 'none'$/);
     }
