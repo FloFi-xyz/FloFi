@@ -889,9 +889,6 @@
 :root[data-theme="dark"] :is(input,textarea)::placeholder{color:var(--muted);opacity:1}
 
 /* White ambient light sits above the grid and below React Flow's interaction layers. */
-.flow-surface{--canvas-cursor:url('/brand/flofi-mascot-cursor.png') 29 3,default;cursor:var(--canvas-cursor)}
-:root[data-theme="dark"] .flow-surface{--canvas-cursor:url('/brand/flofi-mascot-cursor-dark.png') 29 3,default}
-.flow-surface .react-flow__pane:not(.dragging):not(.selection){cursor:var(--canvas-cursor)}
 .dark-spotlight{position:absolute;z-index:0;left:0;top:0;width:480px;height:480px;border-radius:50%;background:radial-gradient(circle,rgb(255 255 255 / .09) 0%,rgb(255 255 255 / .035) 38%,transparent 72%);opacity:0;pointer-events:none;user-select:none;transition:opacity 220ms ease;will-change:transform}
 .dark-spotlight[data-visible]{opacity:.2}
 :root[data-theme="dark"] .dark-spotlight[data-visible]{opacity:1}

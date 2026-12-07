@@ -139,7 +139,7 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(navigator.getByRole('button', { name: 'Fit workflow', exact: true })).toBeVisible();
         await expect(navigator.locator('.canvas-navigator-percentage')).toBeVisible();
         await expect(navigator).toHaveCSS('background-color', theme === 'dark' ? 'rgb(28, 32, 41)' : 'rgb(255, 255, 255)');
-        await expect(page.locator('.react-flow__pane')).toHaveCSS('cursor', new RegExp(`flofi-mascot-cursor${theme === 'dark' ? '-dark' : ''}\\.png.*29 3, default`));
+        await expect(page.locator('.react-flow__pane')).toHaveCSS('cursor', 'auto');
         await expect(page.locator('.dark-spotlight')).toHaveCSS('pointer-events', 'none');
         const beforeDrawer = await geometry(page);
         await page.locator('.navigation-trigger').click(); await expect(page.locator('.navigation-drawer')).toBeVisible();

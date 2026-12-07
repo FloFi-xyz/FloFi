@@ -171,7 +171,7 @@ for (const theme of ['light', 'dark'] as const) {
         expect(await stageGeometry(page)).toEqual(before);
         await expect(page.locator('.canvas-navigator')).toBeVisible();
         await expect(page.locator('.dark-spotlight')).toHaveCSS('pointer-events', 'none');
-        await expect(page.locator('.react-flow__pane')).toHaveCSS('cursor', new RegExp(`flofi-mascot-cursor${theme === 'dark' ? '-dark' : ''}\\.png.*29 3, default`));
+        await expect(page.locator('.react-flow__pane')).toHaveCSS('cursor', 'auto');
         if (stage === 'Build') {
           await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', '1');
           await expect(page.locator('.composer-card input')).toHaveValue('1');

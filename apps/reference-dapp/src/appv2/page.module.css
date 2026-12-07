@@ -150,6 +150,10 @@
 .legacy :global(.ux-row-main) { flex: 1; min-width: min(220px, 100%); }
 .legacy :global(.ux-row-name) { margin: 0; font: 600 15px/1.35 var(--v2-font-sans); color: var(--v2-ink); }
 .legacy :global(.ux-row-toggle) { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+/* V2-UX-POLISH-001: a record's name ("Bridge", "Swap") is its details toggle, and its `⌄`/`⌃` glyph only had the approved list's styling
+   (`.ux-page .ux-row-chevron`), which this host does not have: here it sat against the name in a fallback font and read as "Bridgeᵥ". The name
+   shows alone; the toggle, its accessible name and its expanded state are unchanged. */
+.legacy :global(.ux-row-chevron) { display: none; }
 .legacy :global(.ux-row-meta) { margin: 0; font: 400 12px/1.45 var(--v2-font-mono); color: var(--v2-muted); }
 .legacy :global(.ux-row-actions) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .legacy :is(:global(.ux-button), :global(.workspace-action)) {

@@ -1,5 +1,7 @@
 # FloFi logo symbol canvas cursor
 
+> Retired by V2-UX-POLISH-001: the Canvas uses the standard system cursor and no stylesheet references these files. They are kept, unchanged, as the record of the approved asset.
+
 Derived directly from the existing approved FloFi logo symbol SVGs:
 
 - Light: `flofi-symbol-light.svg` → `flofi-mascot-cursor.png` (official blue symbol).

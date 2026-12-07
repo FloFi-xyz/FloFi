@@ -173,7 +173,7 @@ for (const theme of ['light', 'dark']) {
       expect(await popover(page).evaluate(element => getComputedStyle(element).fontFamily)).toContain('Outfit');
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       const pane = page.locator('.build-flow-surface .react-flow__pane');
-      expect(await pane.evaluate(element => getComputedStyle(element).cursor)).toContain(`flofi-mascot-cursor${theme === 'dark' ? '-dark' : ''}.png`);
+      expect(await pane.evaluate(element => getComputedStyle(element).cursor)).toBe('auto');
       expect(await page.locator('.dark-spotlight').evaluate(element => getComputedStyle(element).pointerEvents)).toBe('none');
       if (width === 320 || width === 1440) await page.screenshot({ path: testInfo.outputPath(`proposal-${theme}-${width}.png`) });
       await popover(page).getByRole('button', { name: 'Dismiss proposal' }).click();
