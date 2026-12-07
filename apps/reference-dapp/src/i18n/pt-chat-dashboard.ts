@@ -10,8 +10,8 @@ export const portugueseChatDashboard: Readonly<Record<string, string>> = {
   'Refresh workflows': 'Atualizar fluxos',
   'This wallet is not held by a FloFi account you are signed in to, so FloFi asks for its one-time verification message. It does not authorize a transaction.':
     'Esta carteira não pertence a uma conta FloFi conectada, por isso a FloFi pede a sua mensagem de verificação única. Ela não autoriza nenhuma transação.',
-  'This wallet is not held by a FloFi account you are signed in to. Verify it once to save and reopen its workflows; this signs a message only and never moves funds.':
-    'Esta carteira não pertence a uma conta FloFi conectada. Verifique-a uma vez para salvar e reabrir os seus fluxos; isto assina apenas uma mensagem e nunca movimenta fundos.',
+  'This wallet is not held by a FloFi account you are signed in to. Verify it to save and reopen its workflows; the verification lasts for a limited time in this browser, signs a message only and never moves funds.':
+    'Esta carteira não pertence a uma conta FloFi em que você entrou. Verifique-a para salvar e reabrir os fluxos dela; a verificação vale por tempo limitado neste navegador, só assina uma mensagem e nunca movimenta fundos.',
   'Privacy & Memory': 'Privacidade e memória',
   'This never changes a workflow, an approval, a signature or any movement of funds.': 'Isto nunca altera um fluxo, uma aprovação, uma assinatura nem qualquer movimentação de fundos.',
   'You can see, download or delete what is kept, or change this choice, at any time in Privacy & memory.':

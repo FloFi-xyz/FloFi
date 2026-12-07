@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { createBaseSepoliaReviewContext } from '@defi-workflow-engine/reference-linter';
 import { createUniversalBridgeNode, DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS } from '@defi-workflow-engine/workflow-contracts';
-import { appliedSlippageCommand, settingsKeyOf } from './applied-slippage';
+import { appliedSlippageCommand, sameStepContent, settingsKeyOf } from './applied-slippage';
+import { validateSavedWorkflow } from './saved-workflow';
 import { editorReducer, initialEditor, type EditorState } from './editor';
 import type { Command } from './commands';
 import { routerDetails, ROUTER_NETWORK_OPTIONS } from './router-authoring';
@@ -77,6 +78,20 @@ describe('PR #254 follow-up: an existing bridge or Jupiter swap applies its max 
     // Rebuilding it from the settings would change its routing too, so it is not applied at once (the forms propose it instead).
     expect(result.exact).toBe(false);
     expect(settingsKeyOf(only(editorReducer(authored, result.command, context)))).not.toBe(settingsKeyOf(custom as typeof node));
+  });
+
+  it('final review (BRIDGE-3): the same bridge in another key order (a saved plan reopened from jsonb) is the same step; another routing is not', () => {
+    const jsonb = (value: unknown): unknown => Array.isArray(value) ? value.map(jsonb) : value && typeof value === 'object'
+      ? Object.fromEntries(Object.keys(value as object).sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0)).map(key => [key, jsonb((value as Record<string, unknown>)[key])])) : value;
+    for (const make of [router, universal]) {
+      const fresh = only(make()), reopened = validateSavedWorkflow(JSON.parse(JSON.stringify(jsonb(make().workflow)))).nodes[0] as typeof fresh;
+      expect(Object.keys(reopened)).not.toEqual(Object.keys(fresh));
+      expect(sameStepContent(reopened, fresh)).toBe(true);
+      expect(sameStepContent({ ...reopened, dependencies: ['node-000'] } as typeof fresh, fresh)).toBe(true);
+    }
+    const bridge = only(router()), changed = only(author({ type: 'ADD_ROUTER_BRIDGE', source: 'CANVAS', baseRevision: 0,
+      input: { source: 'Base', destination: 'Arbitrum', token: 'USDC', amount: '2', recipient: '', slippage: '100', routing: 'LIFI' } }));
+    expect(sameStepContent(jsonb(bridge) as typeof bridge, changed)).toBe(false);
   });
 
   it('workflow review: a step a step-by-step sequence already executed is never edited in one click (the edit is proposed instead)', () => {

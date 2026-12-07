@@ -2,7 +2,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { outputSafe } from '../channels/core/delivery.ts';
-import { readAutomationConfig, parseFeeds } from './config.ts';
+import { automationApiAvailability } from './api.ts';
+import { readAutomationConfig, readAutomationWorkerConfig, parseFeeds } from './config.ts';
 import { notificationText } from './copy.ts';
 import { handleAutomationDispatch, handleAutomationHealth } from './http.ts';
 import type { OccurrenceRecord, RuleRecord } from './store.ts';
@@ -21,6 +22,34 @@ describe('BUILD-AUTOMATION-001 configuration (fail closed)', () => {
     expect(reason(base({ FLOFI_PUBLIC_ORIGIN: undefined }))).toBe('FLOFI_PUBLIC_ORIGIN');
     for (const name of ['API_AUTH_TOKEN', 'FLOFI_SESSION_SECRET', 'FLOFI_MCP_OAUTH_SECRET', 'FLOFI_DEVELOPER_SECRET', 'FLOFI_CHANNEL_SECRET'])
       expect(reason(base({ [name]: SECRET }))).toBe('FLOFI_AUTOMATION_SECRET_REUSED');
+  });
+
+  // V2-QA-017: the Railway Staging API and worker read the same declaration and resolve the same origin and isolated tenant.
+  it('V2-QA-017: Railway Staging enables automations on its own origin and tenant; production and misdeclarations stay closed', () => {
+    const origin = 'https://flofi-git-staging-team.vercel.app', tenant = 'pv-staging-e919a753';
+    const railway = { RAILWAY_PROJECT_ID: 'p', RAILWAY_ENVIRONMENT_ID: 'e', FLOFI_PUBLIC_ORIGIN: origin };
+    const staging = base({ ...railway, FLOFI_DEPLOYMENT_ENVIRONMENT: 'staging', TENANT_ID: tenant });
+    const api = readAutomationConfig(staging), worker = readAutomationWorkerConfig(staging);
+    expect(api.enabled && [api.origin, api.tenantId, api.hosted, api.testClock, api.policy]).toEqual([origin, tenant, true, false,
+      { ok: true, testFunds: true, mainnetNetworks: [] }]);
+    expect(worker).toEqual({ enabled: true, tenantId: tenant, origin, price: { kind: 'off' } });
+    expect(automationApiAvailability(staging)).toEqual({ enabled: true, code: null });
+    // Railway production (no declaration): exactly the reported refusal, on both readers and in the API's availability.
+    const production = base({ ...railway, TENANT_ID: 'default' });
+    expect(reason(production)).toBe('FLOFI_PUBLIC_ORIGIN');
+    expect(readAutomationWorkerConfig(production)).toEqual({ enabled: false, code: 'AUTOMATION_CONFIGURATION_INVALID', reason: 'FLOFI_PUBLIC_ORIGIN' });
+    expect(automationApiAvailability(production)).toEqual({ enabled: false, code: 'AUTOMATION_CONFIGURATION_INVALID', reason: 'FLOFI_PUBLIC_ORIGIN' });
+    expect(reason(base({ ...railway, FLOFI_PUBLIC_ORIGIN: 'https://flofi.xyz' }))).toBe('ENABLED');
+    // A Staging on the production tenant, or an ambiguous declaration, has no tenant; on the production domain, no origin.
+    for (const patch of [{ TENANT_ID: 'default' }, { TENANT_ID: undefined }, { VERCEL_ENV: 'production' }, { FLOFI_DEPLOYMENT_ENVIRONMENT: 'stage' }]) {
+      expect(reason({ ...staging, ...patch })).toBe('TENANT');
+      expect(readAutomationWorkerConfig({ ...staging, ...patch })).toMatchObject({ enabled: false, reason: 'TENANT' });
+    }
+    expect(reason({ ...staging, FLOFI_PUBLIC_ORIGIN: 'https://flofi.xyz' })).toBe('FLOFI_PUBLIC_ORIGIN');
+    // Staging is still a hosted deployment: no fixture prices, no test clock.
+    expect(reason({ ...staging, FLOFI_AUTOMATION_TEST_CLOCK: 'enabled' })).toBe('FLOFI_AUTOMATION_TEST_CLOCK');
+    expect(reason({ ...staging, FLOFI_AUTOMATION_PRICE_SOURCE: 'fixture', FLOFI_AUTOMATION_PRICE_FIXTURE: '/tmp/prices.json' })).toBe('FLOFI_AUTOMATION_PRICE_FIXTURE');
+    expect(automationApiAvailability({})).toEqual({ enabled: false, code: 'AUTOMATIONS_NOT_ENABLED', reason: null });
   });
 
   it('keeps mainnet off by default and accepts only mainnet ids in the mainnet list', () => {

@@ -22,7 +22,8 @@ test('the landing header CTA opens sign-in and the builder stays reachable witho
   await expect(header.getByRole('link', { name: 'Entrar', exact: true })).toHaveAttribute('href', '/login');
   await header.getByRole('link', { name: 'Entrar', exact: true }).click();
   await expect(page).toHaveURL('/login');
-  await page.getByRole('link', { name: 'Explorar o construtor sem conta', exact: true }).click();
+  // The approved /login: its FloFi mark returns to where sign-in began (/app by default).
+  await page.getByRole('link', { name: 'FloFi', exact: true }).click();
   await expect(page).toHaveURL('/app');
 });
 });

@@ -8,6 +8,7 @@ import { editorHistoryReducer, initialEditorHistory, type EditorHistory } from '
 import { actionReviewValue, canvasAmountCommand, canvasAmountMessage, canvasAuthoringIncomplete } from './canvas-action-setup';
 import { registerNetworkCatalog, resetNetworkCatalogs } from './asset-catalogs';
 import { translate } from '../i18n/locale';
+import { canonicalContent } from './step-content';
 import { officialCatalog } from '../server/robinhood-mainnet.test-harness';
 import { baseCatalog } from '../server/base-mainnet.test-harness';
 
@@ -131,6 +132,138 @@ describe('P0-C review guard: an amount-only edit never rewrites anything else', 
     const { id, state } = tamper(authored({ action: 'swap', network: 'Arbitrum One', from: 'WETH', to: 'USDC' }, '0.01'));
     const { state: after, message } = typeAndCommit(state, id, '0.0012');
     expect(message).not.toBeNull();
+    expect(after.editor.workflow).toBe(state.editor.workflow);
+  });
+});
+
+/**
+ * V2-QA-014 (Staging acceptance): a Solana Jupiter swap (0.4 USDC → SOL, 100 bps) edited on its Canvas card to 0.2 USDC was refused with "This
+ * amount cannot be applied without changing other settings", while the same change from the Chat applied. The workflow had come back from
+ * PostgreSQL (a saved plan's jsonb column reorders object keys) and the review guard compared the stored step with its rebuild by raw
+ * `JSON.stringify`, so the same content in another key order read as "other settings changed". The guard now compares content.
+ */
+describe('V2-QA-014: a Canvas amount edit of a workflow restored from PostgreSQL applies like the Chat edit', () => {
+  // PostgreSQL jsonb returns object keys ordered by length, then bytewise; array order is kept.
+  const jsonb = <T,>(value: T): T => (Array.isArray(value) ? value.map(item => jsonb(item)) : value && typeof value === 'object'
+    ? Object.fromEntries(Object.keys(value).sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0)).map(key => [key, jsonb((value as Record<string, unknown>)[key])]))
+    : value) as T;
+  // Reopened as a saved plan is: the stored document (jsonb key order) through the editor's own RESTORE_WORKFLOW (validation, frozen copy).
+  const restored = (state: EditorHistory): EditorHistory => {
+    const reopened = editorHistoryReducer(initialEditorHistory(), { type: 'RESTORE_WORKFLOW', workflow: jsonb(state.editor.workflow) as never });
+    expect(reopened.editor.workflow.workflowId).toBe(state.editor.workflow.workflowId);
+    return reopened;
+  };
+  const chat = (command: Record<string, unknown>) => {
+    const state = editorHistoryReducer(initialEditorHistory(), { type: 'COMMAND', context: canvasContext, command: { ...command, source: 'CHAT', baseRevision: 0 } as never });
+    expect(state.editor.error).toBeNull();
+    return state;
+  };
+  const jupiter = { network: 'Solana', from: 'USDC', to: 'SOL', amount: '0.4', slippage: '100' };
+  const units = (node: EditorHistory['editor']['workflow']['nodes'][number]) => { const input = node.inputs.find(i => i.name === 'amount-in'); return input?.kind === 'QUANTITY' ? input.value.amount : null; };
+
+  it('reproduction: the Chat-authored Jupiter swap, restored, goes from 0.4 to 0.2 USDC and keeps network, tokens, protocol and 100 bps', () => {
+    const before = restored(chat({ type: 'ADD_SOLANA_SWAP', input: jupiter })), node = before.editor.workflow.nodes[0]!;
+    const { state, message } = typeAndCommit(before, node.nodeId, '0.2');
+    expect(message).toBeNull();
+    expect(state.editor.error).toBeNull();
+    const after = state.editor.workflow.nodes.find(n => n.nodeId === node.nodeId)!;
+    expect(state.editor.workflow.nodes).toHaveLength(1);
+    expect(state.editor.workflow.revision).toBe(before.editor.workflow.revision + 1);
+    expect(units(after)).toBe('200000');
+    expect(after.chainId).toBe(node.chainId);
+    expect(cryptoInputOf(after)).toEqual({ selection: { action: 'swap', network: 'Solana', from: 'USDC', to: 'SOL' }, amount: '0.2', slippage: '100' });
+    expect(state.amountInputs).toEqual({});
+    // Nothing but the amount changed: the stored step and the result differ only in the amount-derived fields.
+    expect(after.adapterConstraints).toEqual(node.adapterConstraints);
+    expect(after.userConstraints.filter(c => c.kind !== 'MAXIMUM_INPUT')).toEqual(node.userConstraints.filter(c => c.kind !== 'MAXIMUM_INPUT'));
+    // The Chat's own edit ("change the swap amount to 0.2 USDC") gives the same step: one mutation semantics, one engine.
+    const viaChat = editorHistoryReducer(before, { type: 'COMMAND', context: canvasContext, command: { type: 'SET_SOLANA_SWAP', nodeId: node.nodeId,
+      input: { ...jupiter, amount: '0.2' }, source: 'CHAT', baseRevision: before.editor.workflow.revision } as never });
+    expect(canonicalContent(viaChat.editor.workflow.nodes)).toBe(canonicalContent(state.editor.workflow.nodes));
+    // Saved and reopened (again through jsonb), the new amount is kept.
+    expect(units(restored(state).editor.workflow.nodes[0]!)).toBe('200000');
+  });
+
+  it('increases, decreases and keeps the asset precision; an invalid amount is still refused and changes nothing', () => {
+    const before = restored(chat({ type: 'ADD_SOLANA_SWAP', input: jupiter })), id = before.editor.workflow.nodes[0]!.nodeId;
+    for (const [amount, expected] of [['1.25', '1250000'], ['0.000001', '1'], ['0.123456', '123456']] as const) {
+      const { state, message } = typeAndCommit(before, id, amount);
+      expect([amount, message, units(state.editor.workflow.nodes[0]!)]).toEqual([amount, null, expected]);
+    }
+    for (const amount of ['0.1234567', '0', '-1', 'abc']) {
+      const { state, message } = typeAndCommit(before, id, amount);
+      expect([amount, message === null]).toEqual([amount, false]);
+      expect(state.editor.workflow).toBe(before.editor.workflow);
+    }
+  });
+
+  it('applies on restored EVM catalog swaps and Canvas-authored Solana swaps too', () => {
+    const cases: readonly [CryptoSelection, string, string, string][] = [
+      [{ action: 'swap', network: 'Arbitrum One', from: 'WETH', to: 'USDC' }, '0.01', '0.0012', '1200000000000000'],
+      [{ action: 'swap', network: 'Base', from: 'USDC', to: 'cbBTC' }, '10', '12', '12000000'],
+      [{ action: 'swap', network: 'Ethereum', from: 'ETH', to: 'WETH' }, '0.01', '0.002', '2000000000000000'],
+      [{ action: 'swap', network: 'Solana', from: 'USDC', to: 'SOL' }, '0.4', '0.2', '200000'],
+    ];
+    for (const [selection, initial, edited, expected] of cases) {
+      const before = restored(authored(selection, initial)), node = before.editor.workflow.nodes[0]!;
+      const { state, message } = typeAndCommit(before, node.nodeId, edited);
+      expect([selection.network, message, units(state.editor.workflow.nodes[0]!)]).toEqual([selection.network, null, expected]);
+      expect(cryptoInputOf(state.editor.workflow.nodes[0]!)?.selection).toEqual(selection);
+    }
+  });
+
+  it('edits either step of a restored dependent two-step workflow and keeps the dependency', () => {
+    const before = restored(chat({ type: 'ADD_SEQUENCE', steps: [
+      { type: 'ADD_SOLANA_SWAP', input: jupiter, source: 'CHAT', baseRevision: 0 },
+      { type: 'ADD_CRYPTO_ACTION', input: { selection: { action: 'swap', network: 'Solana', from: 'SOL', to: 'USDT' }, amount: '0.001', slippage: '50' }, source: 'CHAT', baseRevision: 0 }] }));
+    const [first, second] = before.editor.workflow.nodes;
+    expect(second!.dependencies).toEqual([first!.nodeId]);
+    for (const [id, amount] of [[first!.nodeId, '0.2'], [second!.nodeId, '0.002']] as const) {
+      const { state, message } = typeAndCommit(before, id, amount);
+      expect([id, message]).toEqual([id, null]);
+      expect(state.editor.workflow.nodes.map(n => [n.nodeId, n.dependencies])).toEqual(before.editor.workflow.nodes.map(n => [n.nodeId, n.dependencies]));
+    }
+  });
+
+  it('setting a restored step\'s amount back to its own value changes nothing: no new revision, nothing retired', () => {
+    const before = restored(chat({ type: 'ADD_SOLANA_SWAP', input: jupiter })), id = before.editor.workflow.nodes[0]!.nodeId;
+    const { state, message } = typeAndCommit(before, id, '0.4');
+    expect(message).toBeNull();
+    expect(state.editor.workflow).toBe(before.editor.workflow);
+    // Through the Chat's command too.
+    const viaChat = editorHistoryReducer(before, { type: 'COMMAND', context: canvasContext, command: { type: 'SET_SOLANA_SWAP', nodeId: id, input: jupiter,
+      source: 'CHAT', baseRevision: before.editor.workflow.revision } as never });
+    expect(viaChat.editor.workflow).toBe(before.editor.workflow);
+  });
+
+  it('refuses a restored liquidity step stored with a setting its construction would not produce, instead of resetting it', () => {
+    const pool: CryptoSelection = { action: 'pool', network: 'Arbitrum One', from: 'USDC', to: 'WETH' };
+    const fresh = editorHistoryReducer(initialEditorHistory(), { type: 'COMMAND', context: canvasContext, command: { type: 'ADD_CRYPTO_ACTION',
+      input: { selection: pool, amount: '10', secondAmount: '0.005', fee: 500, slippage: '100' }, source: 'CANVAS', baseRevision: 0 } as never });
+    expect(fresh.editor.error).toBeNull();
+    const base = restored(fresh), node = base.editor.workflow.nodes[0]!;
+    // Untouched, it edits like any other restored step.
+    expect(typeAndCommit(base, node.nodeId, '12').message).toBeNull();
+    const minimum = { ...node, inputs: node.inputs.map(input => input.name === 'amount0-min' && input.kind === 'QUANTITY' ? { ...input, value: { ...input.value, amount: '1' } } : input) };
+    const state = { ...base, editor: { ...base.editor, workflow: { ...base.editor.workflow, nodes: [minimum] } } } as EditorHistory;
+    const { state: after, message } = typeAndCommit(state, node.nodeId, '12');
+    expect(message).toBe(canvasAmountMessage(Error('ACTION_EDIT_CHANGES_SETTINGS')));
+    expect(after.editor.workflow).toBe(state.editor.workflow);
+  });
+
+  it('canonicalContent ignores object key order only: values and array order still count', () => {
+    expect(canonicalContent({ a: 1, b: { c: [1, 2], d: 'x' } })).toBe(canonicalContent({ b: { d: 'x', c: [1, 2] }, a: 1 }));
+    expect(canonicalContent({ a: [1, 2] })).not.toBe(canonicalContent({ a: [2, 1] }));
+    expect(canonicalContent({ a: '1' })).not.toBe(canonicalContent({ a: 1 }));
+    expect(canonicalContent({ a: 1, b: undefined })).toBe(canonicalContent({ a: 1 }));
+  });
+
+  it('still refuses a restored step whose stored settings really differ from its own construction', () => {
+    const base = restored(chat({ type: 'ADD_SOLANA_SWAP', input: jupiter })), node = base.editor.workflow.nodes[0]!;
+    const tampered = { ...node, expectedOutputs: node.expectedOutputs.map(output => ({ ...output, minimumAmount: '1' })) };
+    const state = { ...base, editor: { ...base.editor, workflow: { ...base.editor.workflow, nodes: [tampered] } } } as EditorHistory;
+    const { state: after, message } = typeAndCommit(state, node.nodeId, '0.2');
+    expect(message).toBe(canvasAmountMessage(Error('ACTION_EDIT_CHANGES_SETTINGS')));
     expect(after.editor.workflow).toBe(state.editor.workflow);
   });
 });

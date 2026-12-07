@@ -8,6 +8,8 @@ import { assertSchemaCompatible, CERTIFIED_FORWARD_MIGRATIONS, createDatabase, c
   createPostgresWorkQueue, ensureTenant, forwardMigrationSqlUrl, loadMigrations, migrate, sweep, type Database } from '@defi-workflow-engine/cloud-runtime';
 import { createTestDatabase, testDatabaseUrl, type TestDatabase } from '../../../packages/cloud-runtime/test/pg-harness.ts';
 import { createAccountStore } from '../src/accounts/account-store.ts';
+import { conversationSealKey, createConversationStore } from '../src/accounts/conversation-store.ts';
+import { newConversationId, randomBase32 } from '../src/domain/conversation-history.ts';
 import { runAdminCommand } from '../src/admin/cli-commands.ts';
 import { configureFinancialSync, queueFinancialSync, claimFinancialSync, finishFinancialSync } from '../src/admin/finops/sync-store.ts';
 import { createAdminStore, recordAudit } from '../src/admin/store.ts';
@@ -78,7 +80,7 @@ beforeAll(async () => {
     expect(createHash('sha256').update(body).digest('hex')).toBe(m.sha256);
     return { ...m, sql: body };
   }));
-  expect(await migrate(owner(), [...await loadMigrations(), ...optional])).toHaveLength(41);
+  expect(await migrate(owner(), [...await loadMigrations(), ...optional])).toHaveLength(42);
   await owner().query(`REVOKE ALL ON execution_purge_permits, workflow_run_purge_permits FROM ${name('runtime')};
     REVOKE INSERT, UPDATE, DELETE ON schema_migrations, execution_purge_audit, workflow_run_purge_audit FROM ${name('runtime')};
     GRANT EXECUTE ON FUNCTION purge_unstarted_execution(text, text, text), purge_unsubmitted_workflow_run(text, text, text) TO ${name('runtime')}`);
@@ -96,8 +98,8 @@ afterAll(async () => {
 it('reports the old ACL and preserves the protected ledger and runtime during additive preparation', async () => {
   const before = await ledger();
   const pre = await audit('audit');
-  expect(pre).toMatchObject({ existing_protections_intact: true, migration_ledger: { version: 41, entries: 41 } });
-  expect(pre.tables).toHaveLength(120 * roles.filter(r => r !== 'owner').length);
+  expect(pre).toMatchObject({ existing_protections_intact: true, migration_ledger: { version: 42, entries: 42 } });
+  expect(pre.tables).toHaveLength(123 * roles.filter(r => r !== 'owner').length);
   await audit('stage', { apply: true });
   await audit('stage');
   expect(await ledger()).toEqual(before);
@@ -145,7 +147,7 @@ it('applies once and on rerun, checks exact privileges and denies new implicit a
 });
 
 it('preserves runtime startup, account authentication, durable logs, the queue and both checked History functions', async () => {
-  expect(await assertSchemaCompatible(runtime())).toMatchObject({ version: 41, application: 28 });
+  expect(await assertSchemaCompatible(runtime())).toMatchObject({ version: 42, application: 28 });
   const runtimeEnv = { DATABASE_URL: url('runtime'), FLOFI_DEPLOYMENT: 'hosted' };
   const schema = await node('main.ts', ['check-schema'], runtimeEnv);
   expect(schema.stdout).toContain('schema.compatible');
@@ -157,6 +159,32 @@ it('preserves runtime startup, account authentication, durable logs, the queue a
   expect(await accounts.verifySession(session)).toBe(true);
   await accounts.revokeSession(session);
   expect(await accounts.verifySession(session)).toBe(false);
+  // BUILD-FLOFI-CONVERSATION-HISTORY-001: the whole conversation lifecycle under the runtime role's 0042 grants (no more, no less).
+  const conversations = createConversationStore(runtime(), 'acl-runtime', conversationSealKey({ FLOFI_CONVERSATION_SECRET: 'acl-conversation-secret-' + nonce.repeat(3) })!);
+  expect(await conversations.available()).toBe(true);
+  await conversations.setEnabled(session.accountId, true);
+  const conversation = newConversationId(), writer = randomBase32();
+  await conversations.create(session.accountId, conversation, 'acl');
+  expect(await conversations.append(session.accountId, conversation, [{ ref: `${writer}:1`, message: { id: 1, role: 'you', text: 'acl' } }])).toMatchObject({ appended: 1 });
+  await conversations.rename(session.accountId, conversation, 'acl renamed');
+  await conversations.pin(session.accountId, conversation, true);
+  const aclState = { format: 'flofi.conversation-state.v1', name: 'acl', workflowId: 'workflow-acl', workflow: null, canvas: { open: false }, clarification: null };
+  expect(await conversations.saveState(session.accountId, conversation, aclState, 0)).toEqual({ stateVersion: 1 });
+  expect((await conversations.get(session.accountId, conversation)).messages).toHaveLength(1);
+  expect((await conversations.search(session.accountId, 'renamed')).map(item => item.id)).toEqual([conversation]);
+  expect((await conversations.list(session.accountId)).items).toHaveLength(1);
+  expect((await conversations.exportPage(session.accountId)).items).toHaveLength(1);
+  await conversations.remove(session.accountId, conversation);
+  // Erasure needs no sealing key: turning history off, counting and deleting all with the runtime role's grants alone.
+  await conversations.create(session.accountId, newConversationId(), 'acl second');
+  const keyless = createConversationStore(runtime(), 'acl-runtime', null);
+  expect(await keyless.erasable()).toBe(true);
+  expect(await keyless.count(session.accountId)).toBe(1);
+  await keyless.setEnabled(session.accountId, false);
+  expect(await keyless.removeAll(session.accountId)).toEqual({ removed: 1 });
+  for (const statement of ['UPDATE flofi_account_conversation_messages SET seq = seq', 'DELETE FROM flofi_account_conversation_messages',
+    'UPDATE flofi_account_conversations SET conversation_id = conversation_id', 'DELETE FROM flofi_account_conversation_settings'])
+    await expect(runtime().query(statement)).rejects.toMatchObject(restricted);
 
   const projection = { run: { runId: 'acl-run', workflowId: 'acl-workflow', flow: 'base-swap', status: 'SIMULATED',
     provenance: 'MOCKED' as const, ownerAccount: wallet, recoveryOf: null, errorCode: null, needsObservation: false,

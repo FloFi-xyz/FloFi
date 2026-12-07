@@ -205,6 +205,9 @@ class ClientArtifactScan(unittest.TestCase):
         self.assertEqual(first[2], "keep-me")
         build = json.loads((ROOT / "turbo.json").read_text())["tasks"]["@defi-workflow-engine/reference-dapp#build"]
         self.assertEqual(set(first[0].split(",")), set(build["env"]))
+        # Final review (infrastructure-ci re-review): the dedicated keys of conversation history and Copilot learning stay scanned for.
+        for name in ("FLOFI_CONVERSATION_SECRET", "FLOFI_LEARNING_SECRET"):
+            self.assertIn(name, first[0].split(","))
 
 
 if __name__ == "__main__":

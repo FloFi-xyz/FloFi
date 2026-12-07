@@ -56,3 +56,23 @@ describe('saved-workflow client owner/version binding', () => {
     expect(await read().open(workflow.workflowId)).toBeNull(); expect(read().error).toBe('WORKFLOW_UNAVAILABLE');
   });
 });
+
+// V2-QA-013: a list refused for want of a wallet proof is read again when the page regains focus (a proof or account session made elsewhere is
+// used at once); an answered list is not re-read on focus.
+describe('V2-QA-013 refused list re-check', () => {
+  it('reads a WALLET_SESSION_REQUIRED list again on focus, and stops once it answers', async () => {
+    vi.stubGlobal('window', new EventTarget());
+    try {
+      vi.mocked(listWorkflows).mockResolvedValueOnce({ ok: false, code: 'WALLET_SESSION_REQUIRED' } as FlowResult<never>);
+      const settle = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); read(); };
+      read(); await settle();
+      expect(read().error).toBe('WALLET_SESSION_REQUIRED');
+      expect(listWorkflows).toHaveBeenCalledTimes(1);
+      window.dispatchEvent(new Event('focus')); read(); await settle();
+      expect(listWorkflows).toHaveBeenCalledTimes(2);
+      expect(read().error).toBeNull();
+      window.dispatchEvent(new Event('focus')); read(); await settle();
+      expect(listWorkflows).toHaveBeenCalledTimes(2);
+    } finally { host.unmount(); vi.unstubAllGlobals(); }
+  });
+});

@@ -80,7 +80,8 @@ export async function loadDashboardSnapshot(expectedAccount: string, cursor: str
   if (!scope.base || !scope.account) return empty;
   try {
     if (cursor !== null && !/^[A-Za-z0-9_-]{1,400}$/.test(cursor)) throw Error('CURSOR_INVALID');
-    const query = new URLSearchParams({ limit: '25', ...cursor ? { cursor } : {} });
+    // V2-QA-016: the history lists execution activity only (submitted, pending, failed, reconciled…), never a simulation or a pre-submission cancellation.
+    const query = new URLSearchParams({ limit: '25', history: 'submitted', ...cursor ? { cursor } : {} });
     const value = await cloudGet(scope.base, `v1/runs?${query}`, scope.account);
     if (!object(value) || !Array.isArray(value.items)) throw new Error('CLOUD_API_UNAVAILABLE');
     const runs = value.items.flatMap(item => { const run = toDashboardRun(item, scope.account!); return run ? [run] : []; });

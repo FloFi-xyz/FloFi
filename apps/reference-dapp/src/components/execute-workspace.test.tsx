@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ExecuteWorkspace, type ExecuteWorkspaceProps } from './execute-workspace';
+import { ExecuteWorkspace, ExecutionDetailsInCardContext, type ExecuteWorkspaceProps } from './execute-workspace';
 import { reviewFixture, reviewNow, reviewSpender } from '../test-utils/review-fixture';
 import { projectExecutionLifecycle, type ExecutionLifecycleSource } from '../domain/execution-lifecycle';
 import { canvasAddCommand } from '../domain/canvas-authoring';
@@ -251,6 +251,18 @@ describe('P0 hotfix (execution continuity): a step-by-step workflow continues in
   });
 });
 
+// V2-QA-006: Review said "Execution unavailable" and, beside it, how to confirm the request in the wallet. The wallet instruction is now shown only
+// while execution can actually start.
+describe('V2-QA-006 Review never asks for a wallet confirmation execution cannot reach', () => {
+  it('shows the next wallet confirmation when ready, and not when execution is unavailable (e.g. paused)', () => {
+    expect(render()).toContain('What happens next');
+    const data = fixture(); data.execution = { ...data.execution, ready: false, reason: 'Execution is paused on this FloFi server right now, so nothing was signed or sent. Try again later.' };
+    const html = render(data);
+    expect(html).toContain('Execution unavailable');
+    expect(html).not.toContain('What happens next'); expect(html).not.toContain('Confirm the next transaction in your wallet.');
+  });
+});
+
 describe('BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: a live run stays on the Canvas', () => {
   function liveRun(state: string): ExecuteWorkspaceProps {
     const data = fixture(), hash = '0x' + 'a'.repeat(64);
@@ -286,6 +298,23 @@ describe('BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: a live run stays on the C
     expect(panel).toContain('class="execution-receipt-link"');
     expect(panel).toMatch(/1 of 1/);
     expect(html).toMatch(/<details class="shell-details execution-details-disclosure">/);
+  });
+  it('V2-QA-010: in the V2 editor the Execution details are inside the execution card docked on the Canvas, not a panel below it', () => {
+    const data = { ...liveRun('CONFIRMED'), detailsOnly: true };
+    const inCard = renderToStaticMarkup(createElement(ExecutionDetailsInCardContext.Provider, { value: true }, createElement(ExecuteWorkspace, data)));
+    const start = inCard.indexOf('class="execution-summary execution-status-panel'), end = inCard.indexOf('</section>', inCard.indexOf('execution-details-disclosure'));
+    const card = inCard.slice(start, end);
+    // The same disclosure, everything it held (hashes, step progression), now inside the card after its result and actions.
+    expect(card).toMatch(/<details class="shell-details execution-details-disclosure"><summary>Execution details/);
+    expect(card).toContain('Workflow step progression'); expect(card).toContain('data-execution-result="compact"');
+    expect(inCard.match(/execution-details-disclosure/g)).toHaveLength(1);
+    // Attention still opens it; outside the V2 editor (or without the docked card) it stays where it was.
+    expect(renderToStaticMarkup(createElement(ExecutionDetailsInCardContext.Provider, { value: true }, createElement(ExecuteWorkspace, { ...liveRun('REVERTED'), detailsOnly: true }))))
+      .toMatch(/<details class="shell-details execution-details-disclosure" open="">/);
+    const elsewhere = render(data);
+    expect(elsewhere.slice(elsewhere.indexOf('class="execution-summary execution-status-panel'), elsewhere.indexOf('execution-details-disclosure'))).not.toContain('<details class="shell-details execution-details-disclosure"');
+    expect(renderToStaticMarkup(createElement(ExecutionDetailsInCardContext.Provider, { value: true }, createElement(ExecuteWorkspace, liveRun('CONFIRMED')))))
+      .toMatch(/<\/aside><details class="shell-details execution-details-disclosure">/);
   });
   it('keeps the timeline as the view when the Canvas execution does not include this live run (another run, or none)', () => {
     const data = liveRun('PENDING');

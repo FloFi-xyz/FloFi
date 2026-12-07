@@ -81,3 +81,25 @@ describe('BUILD AAVE-V3-EXPANSION-001 Aave reserve discovery', () => {
     expect(aaveRateApyPercent(5n * 10n ** 25n)).toBeCloseTo(5.127, 2);
   });
 });
+
+// V2-QA-007: Ethereum's market lists cirBTC, which FloFi does not register (added after the registry), so every Ethereum position scan was PARTIAL.
+// The scan now asks the market's verified data provider, in the same batch, whether the account holds anything in such a reserve.
+describe('V2-QA-007 unlisted reserves', () => {
+  const unknown = '0x' + 'e'.repeat(40), another = '0x' + 'f'.repeat(40);
+  const reserves = () => new Map<string, Reserve>([[usdc.asset, { config: config(6) }], [weth.asset, { config: config(18) }]]);
+  const discover = (state: Partial<Parameters<typeof createAaveMarketFixture>[1] & object>, owner: string | null = OWNER, multicall = true) => {
+    const fixture = createAaveMarketFixture('eip155:8453', { reserves: reserves(), multicall, extraListed: [unknown, another],
+      account: { owner: OWNER, defaultPosition: { wallet: 7n, supplied: 5n, debt: 0n }, userConfiguration: 2n << 8n, accountData: [100n, 0n, 75n, 7800n, 7500n, MAX_UINT256], eMode: 0n }, ...state });
+    return discoverAaveReserves(fixture.rpc, 'eip155:8453', owner ?? undefined, Date.parse('2026-12-07T00:00:00Z'));
+  };
+  it.each([true, false])('clears an unlisted reserve only on an exact zero supply and debt from the verified data provider (multicall %s)', async multicall => {
+    const catalog = await discover({ unlistedHoldings: new Map([[unknown, [0n, 0n, 0n]], [another, [0n, 0n, 3n]]]) }, OWNER, multicall);
+    expect(catalog.unlisted).toEqual([unknown, another]);
+    expect(catalog.unlistedEmpty).toEqual([unknown]);
+  });
+  it('clears nothing when the read fails, the data provider is not the market\'s, or no account is scanned', async () => {
+    expect((await discover({})).unlistedEmpty).toEqual([]);
+    expect((await discover({ unlistedHoldings: new Map([[unknown, [0n, 0n, 0n]]]), dataProvider: '0x' + '4'.repeat(40) })).unlistedEmpty).toEqual([]);
+    expect((await discover({ unlistedHoldings: new Map([[unknown, [0n, 0n, 0n]]]) }, null)).unlistedEmpty).toBeUndefined();
+  });
+});

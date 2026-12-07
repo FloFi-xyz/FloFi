@@ -5,7 +5,8 @@ const THEME_CHANGED = 'flofi:theme-changed';
 
 export function defaultTheme(pathname: string | null): Theme | undefined {
   if (/^\/admin(?:\/|$)/.test(pathname ?? '')) return undefined;
-  return pathname === '/login' || /^\/(?:onboarding|wallet|account)(?:\/|$)/.test(pathname ?? '') ? 'dark' : 'light';
+  // The approved Login design opens light, like the app (owner authorization of 2026-12-05); onboarding, wallet and account pages keep dark.
+  return /^\/(?:onboarding|wallet|account)(?:\/|$)/.test(pathname ?? '') ? 'dark' : 'light';
 }
 
 /** The document already carries its route default. Apply an explicit choice before the page paints. */

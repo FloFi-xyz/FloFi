@@ -21,7 +21,7 @@ import { JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
 import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
 import { base58Encode } from '@defi-workflow-engine/reference-compiler';
 import { createNativeTransferNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { E2E_APP_ORIGIN, chooseLanguage } from './app-origin';
+import { E2E_APP_ORIGIN, browserWallet, chooseLanguage, signInChoices, signInMethod } from './app-origin';
 import { openSimulationDetails } from './fixtures';
 import { logOut } from './build-entry-navigation';
 import { authorSolanaSwap, chooseSolanaWallet, jupiterControl } from './jupiter-fixtures';
@@ -88,7 +88,7 @@ async function setup(page: Page, identity: Identity, { theme = 'dark', language 
 }
 async function googleSignIn(page: Page) {
   await page.goto('/login');
-  await page.getByRole('button', { name: 'Google', exact: true }).click();
+  await (await signInMethod(page, 'Google')).click();
 }
 const accountCookie = async (context: BrowserContext) => (await context.cookies()).find(cookie => cookie.name === 'flofi_account_session');
 const card = (page: Page, ecosystem: 'evm' | 'solana') => page.locator(`section[data-ecosystem="${ecosystem}"]`);
@@ -197,16 +197,19 @@ test('every product-origin document carries a fresh nonce, including public and 
     });
     expect(ran, path).toBeUndefined();
   }
-  await expect(page.getByRole('button', { name: 'Google', exact: true })).toBeEnabled();
+  await expect(await signInMethod(page, 'Google')).toBeEnabled();
 });
 
-test('the landing opens sign-in with exactly Google, Email and Web3 Wallet through Privy (desktop, mobile, PT/EN, light/dark)', async ({ page, request }) => {
+test('the landing opens sign-in with exactly Google, Email and the browser wallet through Privy (desktop, mobile, PT/EN, light/dark)', async ({ page, request }) => {
   await setup(page, {});
   await page.goto('/');
   await page.goto('/login');
+  // The approved /login: Google and Email behind "Create a wallet with email or Google"; the wallet sign-in (the provider's chooser) beside it.
+  await (await signInMethod(page, 'Google')).waitFor();
   const methods = page.getByRole('group', { name: 'Sign-in methods' });
-  await expect(methods.getByRole('button')).toHaveText(['Google', 'Email', 'Web3 Wallet']);
-  for (const button of await methods.getByRole('button').all()) await expect(button).toBeEnabled();
+  await expect(methods.getByRole('button')).toHaveText(['Google', 'Email']);
+  for (const button of [...await methods.getByRole('button').all(), browserWallet(page), page.getByRole('button', { name: 'Other wallets', exact: true })])
+    await expect(button).toBeEnabled();
   await expect(page.getByText(/turnkey/i)).toHaveCount(0);
   await shot(page, '01-login-desktop-dark');
   // The account pages' nonce policy allows Privy's API and wallet frame, and nothing else outside FloFi.
@@ -224,7 +227,10 @@ test('the landing opens sign-in with exactly Google, Email and Web3 Wallet throu
   await page.context().addInitScript(() => { localStorage.setItem('flofi.theme', 'light'); localStorage.setItem('flofi.language', 'PT'); });
   await chooseLanguage(page.context(), 'PT');
   await page.reload();
-  await expect(page.getByRole('group', { name: 'Métodos de login' }).getByRole('button')).toHaveText(['Google', 'Email', 'Carteira Web3']);
+  await (await signInMethod(page, 'Google')).waitFor();
+  await expect(page.getByRole('group', { name: 'Métodos de login' }).getByRole('button')).toHaveText(['Google', 'Email']);
+  await expect(browserWallet(page)).toContainText('Carteira do navegador');
+  await expect(page.getByRole('button', { name: 'Outras carteiras', exact: true })).toBeEnabled();
   await shot(page, '03-login-mobile-light-pt');
 });
 
@@ -457,7 +463,7 @@ test('email code sign-in through Privy reaches the existing FloFi account of tha
   } finally { await database.close(); }
   await setup(page, { email: 'carla@flofi-e2e.test' });
   await page.goto('/login');
-  await page.getByRole('button', { name: 'Email', exact: true }).click();
+  await (await signInMethod(page, 'Email')).click();
   await page.getByLabel('Email address').fill('carla@flofi-e2e.test');
   await page.getByRole('button', { name: 'Email me a code' }).click();
   await page.getByLabel(/Enter the 6-digit code/).fill('000000');
@@ -487,7 +493,7 @@ test('HOTFIX-FLOFI-PRODUCTION-RECOVERY-001: a /login page from an earlier deploy
     return route.continue();
   });
   await page.goto('/login?returnTo=%2Fapp');
-  await page.getByRole('button', { name: 'Email', exact: true }).click();
+  await (await signInMethod(page, 'Email')).click();
   await page.getByLabel('Email address').fill('skew@flofi-e2e.test');
   await Promise.all([page.waitForResponse(/__privy-e2e\/send-code/), page.getByRole('button', { name: 'Email me a code' }).click()]);
   await page.getByLabel(/Enter the 6-digit code/).fill('135790');
@@ -499,7 +505,7 @@ test('HOTFIX-FLOFI-PRODUCTION-RECOVERY-001: a /login page from an earlier deploy
   expect(await accountCookie(context)).toBeUndefined();
   expect(await privyAccepts(await privyToken(page))).toBe(false);
   // Signing in again on the reloaded page completes.
-  await page.getByRole('button', { name: 'Email', exact: true }).click();
+  await (await signInMethod(page, 'Email')).click();
   await page.getByLabel('Email address').fill('skew@flofi-e2e.test');
   await Promise.all([page.waitForResponse(/__privy-e2e\/send-code/), page.getByRole('button', { name: 'Email me a code' }).click()]);
   await page.getByLabel(/Enter the 6-digit code/).fill('135790');
@@ -531,7 +537,7 @@ test('BETA-UX-INTELLIGENCE: Web3 Wallet sign-in through Privy keeps the account 
     });
   }, { address, replacement });
   await page.goto('/login');
-  await page.getByRole('button', { name: 'Web3 Wallet', exact: true }).click();
+  await browserWallet(page).click();
   // BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001 (P1-05): a wallet sign-in needs no "Add your wallets"; no embedded wallet is created for it.
   await expect(page).toHaveURL('/app');
   const [row] = await query<{ account_id: string }>("SELECT account_id FROM flofi_account_identities WHERE kind='EIP155' AND subject=$1", [address]);
@@ -611,7 +617,7 @@ test('BETA-UX-INTELLIGENCE: Privy Solana login keeps the header on the verified 
   }, { selectedAddress, baseAddress, ready });
   const signIn = async () => {
     await page.goto('/login');
-    await page.getByRole('button', { name: 'Web3 Wallet', exact: true }).click();
+    await browserWallet(page).click();
     await expect(page).toHaveURL('/app');
   };
   const assertHeader = async () => {
@@ -733,7 +739,7 @@ test('Disconnect revokes the session, logs out of Privy and lands on /login; Bac
   });
   await page.goto('/login');
   await page.reload();
-  await expect(page.getByRole('group', { name: 'Sign-in methods' })).toBeVisible();
+  await expect(signInChoices(page)).toBeVisible();
   expect(await accountCookie(context)).toBeUndefined();
   // Nothing about the account, its wallets or history was deleted.
   expect(await wallets()).toBe(walletsBefore);
@@ -745,7 +751,7 @@ test('signer pages render Privy from the server render on (no remount, no false 
   expect(html).not.toContain('not configured on this deployment');
   // The page stays mounted once loaded: what is typed survives Privy becoming ready, and the document is never reloaded.
   await page.goto('/login');
-  await page.getByRole('button', { name: 'Email', exact: true }).click();
+  await (await signInMethod(page, 'Email')).click();
   await page.getByLabel('Email address').fill('keep@flofi-e2e.test');
   await expect(page.getByRole('button', { name: 'Email me a code' })).toBeEnabled();
   await expect(page.getByLabel('Email address')).toHaveValue('keep@flofi-e2e.test');
@@ -761,7 +767,7 @@ test('a Privy session left in the browser is never reused by /login on its own',
   // The FloFi session ends (cookie gone) while the Privy session stays in this browser.
   await context.clearCookies({ name: 'flofi_account_session' });
   await page.goto('/login');
-  await expect(page.getByRole('group', { name: 'Sign-in methods' })).toBeVisible();
+  await expect(signInChoices(page)).toBeVisible();
   await expect.poll(async () => privyAccepts(token)).toBe(false);
   expect(await accountCookie(context)).toBeUndefined();
   // Not even through a URL that looks like Privy's OAuth return: a session that already existed is ended, never signed in.
@@ -773,7 +779,8 @@ test('a Privy session left in the browser is never reused by /login on its own',
   // Hold the provider's logout response past the readiness timeout. Methods must stay disabled until Privy reports signed out.
   const logout = Promise.withResolvers<void>();
   await page.route('**/__privy-e2e/logout', async route => { await logout.promise; await route.fallback(); });
-  const google = page.getByRole('button', { name: 'Google', exact: true });
+  // The sign-in choices (their row, which opens Google and Email; and the wallet) stay disabled until Privy reports signed out.
+  const google = signInChoices(page);
   try {
     await Promise.all([
       page.waitForRequest('**/__privy-e2e/logout', { timeout: 15_000 }),
@@ -787,13 +794,15 @@ test('a Privy session left in the browser is never reused by /login on its own',
   } finally { logout.resolve(); }
   await expect.poll(async () => privyAccepts(second)).toBe(false);
   await expect(google).toBeEnabled();
-  await expect(page.getByRole('group', { name: 'Sign-in methods' })).toBeVisible();
+  await expect(browserWallet(page)).toBeEnabled();
+  await expect(await signInMethod(page, 'Google')).toBeEnabled();
   expect(await accountCookie(context)).toBeUndefined();
 
   // The test provider never completes a redirect. FloFi abandons the old document, preserving the intended destination for the next attempt.
   const response = await page.goto('/login?returnTo=%2Fapp%2Fcredentials&privy_oauth_code=e2e-unanswered&privy_oauth_state=e2e-unanswered');
   const document = await response!.text();
   expect(document).toContain('data-signing-in="true"');
+  expect(document).not.toContain('Create a wallet with email or Google');
   expect(document).not.toContain('aria-label="Sign-in methods"');
   await expect(page.getByText('Signing you in…', { exact: true })).toBeVisible();
   await expect(page).toHaveURL('/login?returnTo=%2Fapp%2Fcredentials&error=PRIVY_SIGN_IN_INTERRUPTED', { timeout: 30_000 });

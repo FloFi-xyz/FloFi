@@ -140,45 +140,8 @@ export function planAnthropicStructure(outputSchema: unknown, strictToolSchemas:
   return { output: 'PROMPTED', strictTools: withinLimits(schemaComplexity(strictToolSchemas, strictToolSchemas.length)), complexity, limits: ANTHROPIC_SCHEMA_LIMITS };
 }
 
-/**
- * A schema with every repeated subtree of at least `minBytes` moved into `$defs` (largest first), for the PROMPTED output contract only:
- * the same constraints, a fraction of the tokens (the V2 contract repeats the action shapes and descriptions many times). Never compiled.
- */
-export function compactSchema(schema: unknown, minBytes = 240): Record<string, unknown> {
-  const defs: Record<string, unknown> = {};
-  let root: unknown = schema;
-  for (let round = 0; round < 64; round += 1) {
-    const counts = new Map<string, { node: unknown; count: number }>();
-    const visit = (node: unknown, top: boolean): void => {
-      if (Array.isArray(node)) { node.forEach(child => visit(child, false)); return; }
-      if (!record(node)) return;
-      if (!top && typeof node.$ref !== 'string') {
-        const key = JSON.stringify(node);
-        if (key.length >= minBytes) { const seen = counts.get(key); counts.set(key, { node, count: (seen?.count ?? 0) + 1 }); }
-      }
-      for (const [key, value] of Object.entries(node)) {
-        if (key === 'properties' && record(value)) Object.values(value).forEach(child => visit(child, false));
-        else if (key !== 'enum' && typeof value === 'object') visit(value, false);
-      }
-    };
-    visit(root, true);
-    Object.values(defs).forEach(def => visit(def, true));
-    const best = [...counts.entries()].filter(([, seen]) => seen.count > 1).sort(([a], [b]) => b.length - a.length)[0];
-    if (!best) break;
-    const [key] = best, name = `d${Object.keys(defs).length + 1}`, ref = { $ref: `#/$defs/${name}` };
-    const replace = (node: unknown): unknown => {
-      if (Array.isArray(node)) return node.map(replace);
-      if (!record(node)) return node;
-      if (JSON.stringify(node) === key) return ref;
-      return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, k === 'enum' ? v : replace(v)]));
-    };
-    const definition = JSON.parse(key) as unknown;
-    root = replace(root);
-    for (const [existing, value] of Object.entries(defs)) defs[existing] = replace(value);
-    defs[name] = definition;
-  }
-  return { ...(root as Record<string, unknown>), ...Object.keys(defs).length ? { $defs: defs } : {} };
-}
+export { compactSchema } from './schema-compact.ts';
+import { compactSchema } from './schema-compact.ts';
 /** The PROMPTED output contract: the system block that carries the schema (cached: it is identical on every request). */
 export function promptedOutputContract(schema: unknown): string {
   return 'OUTPUT CONTRACT. Your final answer is exactly one JSON object that validates against the JSON Schema below, and nothing else: no prose before ' +

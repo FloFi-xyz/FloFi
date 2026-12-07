@@ -55,7 +55,8 @@ for (const width of widths) {
     await expect(page).toHaveURL('/login');
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
     await noOverflow(page);
-    await page.getByRole('link', { name: 'Explore the builder without an account', exact: true }).click();
+    // The approved /login: its FloFi mark returns to where sign-in began (/app by default), so the builder stays reachable without an account.
+    await page.getByRole('link', { name: 'FloFi', exact: true }).click();
     await expect(page).toHaveURL('/app');
     // P0 approved UX (board 03b): the product shell's navigation is the ☰ drawer (the former stage tabs are gone).
     await expect(navigationTrigger(page)).toBeVisible();

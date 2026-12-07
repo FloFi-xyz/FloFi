@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Build 12 — Bitcoin on the site's network listings, as implemented: the Cross-chain Router's destination-only network (native BTC received,
+// nothing signed, swapped, transferred or sent on Bitcoin), with its existing reviewed mark.
+import { existsSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
+import { BITCOIN_MARK } from '../../domain/network-registry';
+import { docPage } from './docs-content';
+import { SITE_COPY, SITE_NETWORKS } from './site-copy';
+
+const languages = ['EN', 'PT'] as const;
+
+describe('Bitcoin on the site', () => {
+  it('is in the landing\'s network logos with its existing mark, and the only network named receive-only', () => {
+    expect(SITE_NETWORKS.map(network => network.name)).toEqual(['Ethereum', 'Base', 'Arbitrum', 'Robinhood Chain', 'Solana', 'Bitcoin']);
+    const bitcoin = SITE_NETWORKS.find(network => network.name === 'Bitcoin')!;
+    expect(bitcoin).toMatchObject({ mark: BITCOIN_MARK, href: 'https://bitcoin.org/', glyph: false, receiveOnly: true });
+    expect(existsSync(new URL(`../../../public${bitcoin.mark}`, import.meta.url))).toBe(true);
+    expect(SITE_NETWORKS.filter(network => network.receiveOnly).map(network => network.name)).toEqual(['Bitcoin']);
+    // The code agrees: Bitcoin is the router's one network that is never a source.
+    expect(Object.values(UNIVERSAL_NETWORKS).filter(network => !network.source).map(network => network.key)).toEqual(['bitcoin']);
+    expect(SITE_COPY.EN.home.networksLabel).toBe(`On ${SITE_NETWORKS.length} networks`);
+    expect(SITE_COPY.PT.home.networksLabel).toBe(`Em ${SITE_NETWORKS.length} redes`);
+  });
+  it('claims only receiving native BTC: no swap, transfer, lending or liquidity on Bitcoin', () => {
+    for (const language of languages) {
+      const { how, faq } = SITE_COPY[language];
+      const row = how.tableRows.find(([network]) => network === 'Bitcoin')!;
+      expect(row.slice(1).filter(cell => cell !== '—'), language).toHaveLength(1);
+      expect(row[2]).toMatch(language === 'EN' ? /^Receive native BTC only$/ : /^Só receber BTC nativo$/);
+      expect(faq.groups.flatMap(group => group.items).find(([id]) => id === 'networks')![2]).toMatch(language === 'EN' ? /Bitcoin as a destination/ : /Bitcoin como destino/);
+    }
+  });
+  it('has a Bitcoin row in the Docs network overview, in both languages, that says it is destination only', () => {
+    for (const language of languages) {
+      const table = docPage(language, 'supported-networks')!.sections.find(section => section.id === 'network-overview')!.blocks.find(block => block.kind === 'table');
+      if (table?.kind !== 'table') throw new Error('network overview table missing');
+      const row = table.rows.find(([name]) => name![0] === 'Bitcoin')!;
+      expect(String(row[1]![0]), language).toMatch(language === 'EN' ? /^Destination only: .*no Bitcoin swap, transfer or send\.$/ : /^Somente destino: .*sem swap, transferência ou envio em Bitcoin\.$/);
+    }
+  });
+});

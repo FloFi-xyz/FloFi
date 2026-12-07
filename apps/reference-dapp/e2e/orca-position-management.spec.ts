@@ -52,7 +52,7 @@ const delegated = (): SeededOrcaPosition => ({ ...RANGE, liquidity: '2000000000'
 
 /** The few visible words this proof reads, in the interface language it runs in. */
 const WORDS = {
-  EN: { connect: 'Connect Wallet', prove: 'Connect Solana wallet and prove ownership', positions: 'My DeFi Positions', actions: 'Position actions',
+  EN: { connect: 'Connect Wallet', prove: 'Verify wallet', positions: 'My DeFi Positions', actions: 'Position actions',
     collect: 'Collect fees', remove: 'Remove liquidity', close: 'Close position', share: 'Share of liquidity to remove', shareLabel: 'Share to remove',
     prepare: 'Prepare removal', mocked: 'Test data (MOCKED)', range: 'Range', price: 'Current price', liquidity: 'Liquidity', principal: 'Principal',
     owed: 'Owed tokens and fees (recorded)', collectable: 'Collectable now', verified: 'Last verified', unavailable: 'Unavailable', inRange: 'In range',
@@ -60,7 +60,7 @@ const WORDS = {
     reconciled: 'Reconciled', areas: 'Product areas', operate: 'Operate', unit: 'USDC per SOL', local: 'Local execution · no public-chain transactions',
     delegated: 'This position token is delegated, so FloFi does not manage it.',
     note: 'These actions prepare the workflow only. You review it and confirm in your wallet; nothing is executed here. Closing an Orca position refunds its account rent.' },
-  PT: { connect: 'Conectar carteira', prove: 'Conectar carteira Solana e verificar titularidade', positions: 'Minhas posições DeFi', actions: 'Ações da posição',
+  PT: { connect: 'Conectar carteira', prove: 'Verificar carteira', positions: 'Minhas posições DeFi', actions: 'Ações da posição',
     collect: 'Coletar taxas', remove: 'Remover liquidez', close: 'Fechar posição', share: 'Parte da liquidez a remover', shareLabel: 'Parte a remover',
     prepare: 'Preparar remoção', mocked: 'Dados de teste (MOCKED)', range: 'Intervalo', price: 'Preço atual', liquidity: 'Liquidez', principal: 'Capital',
     owed: 'Tokens devidos e taxas (registrados)', collectable: 'Coletável agora', verified: 'Última verificação', unavailable: 'Indisponível', inRange: 'Dentro da faixa',

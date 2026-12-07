@@ -31,7 +31,8 @@ All values are secrets or configuration supplied by the hosting platform. Never 
 | `API_AUTH_TOKEN` | API, yes in production | Bearer token the BFF presents. ≥32 characters (`openssl rand -hex 32`). The API refuses to start in production without it. |
 | `NODE_ENV` | yes | `production` (set by the Docker image). |
 | `PORT`, `HOST` | no | Listener (Railway injects `PORT`; default `0.0.0.0:8080`). |
-| `TENANT_ID` | no | Tenant for this deployment (default `default`). |
+| `TENANT_ID` | no (yes on Staging) | Tenant for this deployment (default `default`). A declared Railway Staging requires its own (not `default`): the tenant of the Vercel branch it serves, e.g. `pv-staging-e919a753`. |
+| `FLOFI_DEPLOYMENT_ENVIRONMENT` | Staging only | `staging` on a Railway **Staging** API and worker (V2-QA-017): `FLOFI_PUBLIC_ORIGIN` may then be that Staging's own `https://` origin (never `flofi.xyz` or a subdomain) instead of `https://flofi.xyz`, the only origin a Railway environment accepts otherwise. Leave unset on production. A wrong value, or a missing/`default` tenant, stops the API and worker at start. See [ENVIRONMENT.md §1](ENVIRONMENT.md). |
 | `WORKER_ID`, `WORKER_CONCURRENCY` | no | Worker identity in logs/leases (default host-pid-random) and parallel items (default 4). |
 | `OBJECT_STORE_ENDPOINT` | worker, yes | S3-compatible HTTPS endpoint, e.g. `https://<account>.r2.cloudflarestorage.com` or `https://s3.<region>.amazonaws.com`. |
 | `OBJECT_STORE_BUCKET` | worker, yes | Bucket for evidence objects (private). |
@@ -103,7 +104,7 @@ unavailable. The Supply → Borrow → Swap composition runs on the cloud runtim
 
 ## Vercel Preview on the embedded runtime (BUILD-CLOUD-PARITY-001)
 
-Railway deploys `main` only, so a Preview that forwards to the Railway API runs `main`'s backend and shares Production's
+The production Railway project deploys `main` only (a separate Railway Staging project deploys `staging`, with `FLOFI_DEPLOYMENT_ENVIRONMENT=staging`), so a Preview that forwards to the production Railway API runs `main`'s backend and shares Production's
 tenant. A Preview can instead run the **same backend inside its own Vercel functions** (`src/server/flow-runtime.ts`): set a
 `DATABASE_URL` and no `API_BASE_URL`. Every request may land on a different function instance; all execution state, leases,
 idempotency and evidence live in PostgreSQL. Each Preview branch gets its own tenant (`pv-<branch>-<hash>`), sessions are bound

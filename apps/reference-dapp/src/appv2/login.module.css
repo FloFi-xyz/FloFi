@@ -1,0 +1,101 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/*
+ * APPV2 — sign-in ("/login · Entrar" board): the page, its two controls, and one 420px card. Design System rules: no shadow, real radii,
+ * 44px targets, a solid 3px focus ring, Outfit for text and IBM Plex Mono for the wallet hint.
+ */
+.root { display: flex; flex-direction: column; min-height: 100dvh; background: var(--v2-bg); color: var(--v2-ink); font: var(--v2-text-body); }
+.root :where(a, button, input):focus-visible { outline: 3px solid var(--v2-link); outline-offset: 2px; }
+.root a { color: var(--v2-link); }
+.root a:hover { color: var(--v2-blue-ink); }
+
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 22px 32px; }
+.logo { display: inline-flex; align-items: center; gap: 8px; border-radius: var(--v2-radius-sm); text-decoration: none; }
+.symbol { height: 30px; width: auto; display: block; }
+.wordmark { height: 22px; width: auto; display: block; }
+.controls { display: flex; gap: 8px; }
+.language, .theme {
+  height: 40px; border: 2px solid var(--v2-line); border-radius: var(--v2-radius-pill);
+  background: var(--v2-paper); color: var(--v2-ink); font: 400 13px/1 var(--v2-font-sans); cursor: pointer;
+}
+.language { padding: 0 14px; color: var(--v2-muted); }
+.language [data-on] { color: var(--v2-ink); font-weight: 600; }
+.theme { display: grid; place-items: center; width: 40px; padding: 0; }
+.language:hover, .theme:hover { border-color: var(--v2-blue-light); }
+
+.main { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px 16px 48px; }
+.card {
+  display: flex; flex-direction: column; gap: 10px;
+  width: 100%; max-width: 420px; padding: 22px 20px 20px;
+  background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl);
+}
+.title { margin: 0 0 4px; font: 600 20px/1.3 var(--v2-font-sans); color: var(--v2-ink); }
+
+/* The first row: an account by email or Google (the wallet comes with it). */
+.managed, .wallet {
+  display: flex; align-items: center; gap: 14px; width: 100%; padding: 0 16px;
+  border: 0; border-radius: var(--v2-radius-lg); color: var(--v2-ink);
+  font: inherit; text-align: left; cursor: pointer; transition: background-color 120ms ease;
+}
+.managed { min-height: 64px; background: var(--v2-blue-soft); }
+.managed img { flex: none; width: 40px; height: 40px; object-fit: contain; }
+.managed[aria-expanded="true"] svg { transform: rotate(90deg); }
+.managed svg { flex: none; transition: transform 160ms ease; }
+.rowText { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 10px 0; }
+.rowTitle { font: 600 16px/1.3 var(--v2-font-sans); }
+.rowHint { font: 400 12px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
+.wallet { min-height: 56px; background: var(--v2-soft); font: 500 16px/1.3 var(--v2-font-sans); }
+.wallet:hover:not(:disabled) { background: var(--v2-blue-soft); }
+.managed:disabled, .wallet:disabled { cursor: default; }
+.managed:disabled :is(.rowTitle, img, svg), .wallet:disabled :is(.walletName, .tile) { opacity: .5; }
+.tile { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 12px; background: var(--v2-paper); color: var(--v2-link); }
+.walletName { flex: 1; min-width: 0; }
+.walletHint { font: 400 11px/1.4 var(--v2-font-mono); color: var(--v2-muted); text-align: right; }
+
+.methods { display: flex; flex-direction: column; gap: 10px; padding: 2px 0 4px; }
+.methods[hidden] { display: none; }
+.methodRow { display: flex; gap: 8px; flex-wrap: wrap; }
+.method {
+  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; padding: 0 16px; border: 2px solid var(--v2-line); border-radius: var(--v2-radius-pill);
+  background: var(--v2-paper); color: var(--v2-ink); font: 500 14px/1.2 var(--v2-font-sans); cursor: pointer;
+}
+.method:hover:not(:disabled), .method[aria-expanded="true"] { border-color: var(--v2-blue-light); color: var(--v2-blue-ink); }
+.method:disabled { opacity: .5; cursor: default; }
+.form { display: flex; flex-direction: column; gap: 8px; }
+.form label { font: 500 13px/1.4 var(--v2-font-sans); color: var(--v2-ink); }
+.input { height: 44px; padding: 0 14px; border: 1px solid var(--v2-line); border-radius: var(--v2-radius-sm); background: var(--v2-paper); color: var(--v2-ink); font: 400 15px/1.4 var(--v2-font-sans); }
+.code { font: 400 18px/1.4 var(--v2-font-mono); letter-spacing: .3em; text-align: center; }
+.primary {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 18px;
+  border: 0; border-radius: var(--v2-radius-pill); background: var(--v2-blue); color: var(--v2-on-blue);
+  font: 600 14px/1.2 var(--v2-font-sans); text-decoration: none; cursor: pointer;
+}
+.root a.primary, .root a.primary:hover { color: var(--v2-on-blue); }
+.primary:disabled { opacity: .5; cursor: default; }
+.choices { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.text { min-height: 40px; padding: 0; border: 0; background: none; color: var(--v2-link); font: 400 14px/1.4 var(--v2-font-sans); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.text:disabled { opacity: .5; cursor: default; }
+
+.divider { display: flex; align-items: center; gap: 12px; margin: 4px 0; color: var(--v2-muted); font: 400 13px/1.4 var(--v2-font-sans); }
+.divider span { flex: 1; height: 1px; background: var(--v2-line); }
+
+.others { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 48px; padding: 0 16px; border: 0; border-radius: var(--v2-radius-lg); background: transparent; color: var(--v2-ink); font: 400 15px/1.3 var(--v2-font-sans); text-align: left; cursor: pointer; }
+.others:hover:not(:disabled) { background: var(--v2-soft); }
+.others:disabled { opacity: .5; cursor: default; }
+
+/* What this deployment, or this sign-in, is in: said in the card, in its own voice. */
+.note { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px 16px; border-radius: var(--v2-radius-lg); background: var(--v2-soft); }
+.note strong { font: 600 14px/1.4 var(--v2-font-sans); color: var(--v2-ink); }
+.note p { margin: 0; font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+.note .primary { margin-top: 4px; min-height: 40px; }
+.status { margin: 0; font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-muted); text-align: center; }
+.status:empty { display: none; }
+.error { margin: 0; padding: 10px 14px; border-radius: var(--v2-radius-sm); background: var(--v2-red-soft); color: var(--v2-red); font: 400 13px/1.5 var(--v2-font-sans); }
+.foot { margin: 6px 0 0; font: 400 12px/1.5 var(--v2-font-sans); color: var(--v2-muted); text-align: center; }
+
+@media (max-width: 520px) {
+  .top { padding: 16px; }
+  .card { border-radius: 24px; padding: 20px 16px 18px; }
+  .wallet { flex-wrap: wrap; gap: 4px 14px; padding: 10px 16px; }
+}
+@media (prefers-reduced-motion: reduce) { .root * { transition: none !important; } }

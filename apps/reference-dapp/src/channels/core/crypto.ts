@@ -7,7 +7,9 @@
  *   event      keyed digest of a provider message id (deduplication without storing the id)
  *   provider   keyed digest of a provider's outbound message id (status correlation)
  *   seal       AES-256-GCM for the few things that must be readable again for a short time: the send address, the bounded
- *              conversation state, a transient inbound payload, an unsent outbound body
+ *              conversation state, a transient inbound payload, an unsent outbound body. Also used, with its own key, for the account's
+ *              kept conversation history (`accounts/conversation-store.ts`), readable for as long as it is kept: its layout and binding
+ *              are pinned by `accounts/conversation-seal.test.ts` (a change here must keep opening what was sealed before)
  *   approval   the channel approval-link scheme's HMAC key (the shared platform digests link secrets with it)
  *
  * Every sealed value is bound to its row by additional authenticated data, so a ciphertext copied to another row, table or tenant

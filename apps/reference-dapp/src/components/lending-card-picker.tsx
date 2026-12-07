@@ -66,15 +66,28 @@ function figures(entry: CardReserveEntry, kind: LendingKind, tr: (value: string,
 }
 
 /**
+ * Final review (LENDING-1): the search field "Try again" moves focus to, as the market is read again (the button leaves the page then): this
+ * picker's own, or, in V2's token selector, which draws the search field itself, that one. Never the page itself, where the Canvas's keys act.
+ */
+export function retrySearchField(own: HTMLInputElement | null, button: Pick<Element, 'closest'>): HTMLInputElement | null {
+  return own ?? button.closest('[data-asset-picker]')?.querySelector<HTMLInputElement>('input[type="search"]') ?? null;
+}
+/**
  * The lending card's catalog picker: the Aave market's reserves, or (BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001) a Solana lending card's
  * protocol markets. A Solana card never reads the Aave market, and an Aave card never reads a Solana protocol.
  */
-export function LendingReservePicker({ selected, data, onSelect, onSelectMarket }: { readonly selected: string; readonly data: LendingPickerData; onSelect(symbol: string): void;
-  /** Solana lending: one exact registry market id of the card's protocol. */ onSelectMarket?: ((market: string) => void) | undefined }) {
-  return data.protocol ? <SolanaLendingMarketPicker data={{ ...data, protocol: data.protocol }} onSelect={market => onSelectMarket?.(market)}/>
-    : <AaveReservePicker selected={selected} data={data} onSelect={onSelect}/>;
+export function LendingReservePicker({ selected, data, onSelect, onSelectMarket, query }: { readonly selected: string; readonly data: LendingPickerData; onSelect(symbol: string): void;
+  /** Solana lending: one exact registry market id of the card's protocol. */ onSelectMarket?: ((market: string) => void) | undefined;
+  /**
+   * APPV2 (the V2 token selector): the text of a search field the presentation draws itself. Given, the picker draws no search field of its own
+   * and narrows its list by this text exactly as its own field would (a Solana market list, which has no field, is narrowed by symbol or market).
+   * Absent (every existing page), the picker is unchanged.
+   */
+  query?: string | undefined }) {
+  return data.protocol ? <SolanaLendingMarketPicker data={{ ...data, protocol: data.protocol }} onSelect={market => onSelectMarket?.(market)} query={query}/>
+    : <AaveReservePicker selected={selected} data={data} onSelect={onSelect} query={query}/>;
 }
-function AaveReservePicker({ selected, data, onSelect }: { readonly selected: string; readonly data: LendingPickerData; onSelect(symbol: string): void }) {
+function AaveReservePicker({ selected, data, onSelect, query: shownQuery }: { readonly selected: string; readonly data: LendingPickerData; onSelect(symbol: string): void; query?: string | undefined }) {
   const network = data.network;
   const { t: tr } = useLocale();
   const name = useId(), searchId = useId();
@@ -82,7 +95,8 @@ function AaveReservePicker({ selected, data, onSelect }: { readonly selected: st
   const opened = useMemo(() => new Set(data.opened ?? []), [data.opened]);
   const catalog = useMemo(() => lendingCardCatalog(data.kind, network, live, { opened }), [data.kind, network, live, opened]);
   const [showAll, setShowAll] = useState(false);
-  const [query, setQuery] = useState('');
+  const [ownQuery, setQuery] = useState('');
+  const query = shownQuery ?? ownQuery;
   // The reserve selected when the picker opened stays in view, so moving the selection (keyboard or pointer) never hides where it started.
   const [pinned] = useState(() => new Set([selected]));
   const search = useRef<HTMLInputElement>(null);
@@ -101,7 +115,9 @@ function AaveReservePicker({ selected, data, onSelect }: { readonly selected: st
       {catalog.state === 'LOADING' && <p>{tr('Reading the {0} Aave market…', network)}</p>}
       {catalog.state === 'UNAVAILABLE' && <p>{tr(REASON_CODES[live?.code ?? ''] ?? 'Live {0} market data is unavailable right now. You can still choose a reserve; Simulate checks it on chain.', network)}
         {/* Retrying cannot enable a market the deployment has switched off. Focus moves to the search field, which stays while the market is read. */}
-        {retryable && <>{' '}<button type="button" className="lending-card-picker-retry" onClick={() => { search.current?.focus(); live?.retry(); }}>{tr('Try again')}</button></>}</p>}
+        {retryable && <>{' '}<button type="button" className="lending-card-picker-retry" onClick={event => {
+          retrySearchField(search.current, event.currentTarget)?.focus(); live?.retry();
+        }}>{tr('Try again')}</button></>}</p>}
       {catalog.state === 'LIVE' && catalog.provenance === 'MOCKED' && <p>{tr('Test fixture data (MOCKED): not a live market read.')}</p>}
       {catalog.state === 'LIVE' && !data.account && data.kind !== 'borrow' && <p>{tr('Connect a wallet to see your balances and positions.')}</p>}
       {catalog.state === 'NONE' && <p>{tr('Test network: reserves are listed from the registry; Simulate reads their state.')}</p>}
@@ -110,11 +126,11 @@ function AaveReservePicker({ selected, data, onSelect }: { readonly selected: st
       ? <p className="lending-card-picker-funding">{tr('This step spends the {0} delivered by step {1}.', funded.symbol, funded.step)}</p>
       : <p className="lending-card-picker-funding" data-changed>{tr('Step {0} delivers {1} on {2}: with {3} on {4} this step is no longer funded by it and needs its own {3}. Review the change before applying it.',
         funded.step, funded.symbol, funded.network, selected, network)}</p>)}
-    <label className="lending-card-picker-search" htmlFor={searchId}>
+    {shownQuery === undefined && <label className="lending-card-picker-search" htmlFor={searchId}>
       <span className="sr-only">{tr('Search {0} Aave reserves', network)}</span>
       <input ref={search} id={searchId} type="search" autoComplete="off" spellCheck={false} maxLength={64} value={query} placeholder={tr('Search by symbol or address…')}
         onChange={event => setQuery(event.target.value)}/>
-    </label>
+    </label>}
     {!query && catalog.state === 'LIVE' && primaryCount === 0 && (catalog.walletKnown || data.kind === 'borrow') && <p className="muted lending-card-picker-empty">{tr(EMPTY[data.kind], network)}</p>}
     {options.length ? <fieldset ref={list} className="composer-stock-options composer-token-options lending-card-options">
       <legend className="sr-only">{tr('Choose an Aave reserve on {0}', network)}</legend>
@@ -165,7 +181,7 @@ export function solanaMarketName(entry: Pick<SolanaCardMarketEntry, 'product' | 
  * vaults), each with its base APR read on chain, and the full facts of the selected market below it. A symbol with several markets (Jupiter
  * Lend SOL: Earn, the SOL/USDC vault, the SOL/USDT vault) is several options, chosen explicitly. Choosing one only edits the card's draft.
  */
-function SolanaLendingMarketPicker({ data, onSelect }: { readonly data: LendingPickerData & { readonly protocol: SolanaLendingProtocolId }; onSelect(market: string): void }) {
+function SolanaLendingMarketPicker({ data, onSelect, query }: { readonly data: LendingPickerData & { readonly protocol: SolanaLendingProtocolId }; onSelect(market: string): void; query?: string | undefined }) {
   const { t: tr, language } = useLocale();
   const name = useId();
   // Opening the picker reads the protocol's markets afresh (never an earlier page's cached read); its facts say when they age past 2 minutes.
@@ -177,20 +193,27 @@ function SolanaLendingMarketPicker({ data, onSelect }: { readonly data: LendingP
   const funded = data.funded ?? null;
   const list = useRef<HTMLFieldSetElement>(null);
   useEffect(() => { list.current?.querySelector<HTMLInputElement>('input:checked')?.focus(); }, []);
+  // APPV2: narrowed by the presentation's own search field (by symbol or market name); the selected market always stays listed.
+  const wanted = query?.trim().toLowerCase() ?? '';
+  const entries = wanted ? catalog.entries.filter(entry => entry.marketId === data.market
+    || [entry.symbol, solanaMarketName(entry, tr), solanaMarketName(entry, tr, true)].some(text => text.toLowerCase().includes(wanted))) : catalog.entries;
   return <div className="lending-card-picker solana-lending-picker" data-kind={data.kind} data-protocol={data.protocol} data-live={catalog.state} data-provenance={catalog.provenance ?? 'UNKNOWN'}>
     <div className="lending-card-picker-status" role="status">
       {catalog.state === 'LOADING' && <p>{tr('Reading the {0} markets…', provider)}</p>}
       {catalog.state === 'UNAVAILABLE' && <p>{tr(/_NOT_ENABLED$/.test(live?.code ?? '') ? '{0} markets are not enabled on this deployment.' : 'Live {0} market data is unavailable right now. You can still choose a market; Simulate reads it on chain.', provider)}
-        {retryable && <>{' '}<button type="button" className="lending-card-picker-retry" onClick={() => live?.retry()}>{tr('Try again')}</button></>}</p>}
+        {retryable && <>{' '}<button type="button" className="lending-card-picker-retry" onClick={event => {
+          // Re-review (frontend-ux 1): in V2's selector, as the Aave picker's (LENDING-1); on /app nothing surrounds it, so nothing changes there.
+          retrySearchField(null, event.currentTarget)?.focus(); live?.retry();
+        }}>{tr('Try again')}</button></>}</p>}
       {catalog.state === 'LIVE' && catalog.provenance === 'MOCKED' && <p>{tr('Test fixture data (MOCKED): not a live market read.')}</p>}
     </div>
     {funded && <p className="lending-card-picker-funding">{selected?.symbol === funded.symbol && data.network === funded.network
       ? tr('This step spends the {0} delivered by step {1}.', funded.symbol, funded.step)
       : tr('Step {0} delivers {1} on {2}: with {3} on {4} this step is no longer funded by it and needs its own {3}. Review the change before applying it.',
         funded.step, funded.symbol, funded.network, selected?.symbol ?? '', data.network)}</p>}
-    {catalog.entries.length ? <fieldset ref={list} className="composer-stock-options composer-token-options lending-card-options">
+    {entries.length ? <fieldset ref={list} className="composer-stock-options composer-token-options lending-card-options">
       <legend className="sr-only">{tr('Choose a {0} market', provider)}</legend>
-      {catalog.entries.map(entry => {
+      {entries.map(entry => {
         const current = entry.marketId === data.market, disabled = !entry.selectable && !current, market = solanaMarketName(entry, tr);
         const rate = solanaLendingPercent(entry.aprBps, language === 'PT' ? 'PT' : 'EN'), describedBy = `${name}-${entry.marketId}`;
         // A compact row: the short market name (its full name stays the option's accessible name and hover title) and its base APR.
@@ -211,6 +234,11 @@ function SolanaLendingMarketPicker({ data, onSelect }: { readonly data: LendingP
         </label>;
       })}
     </fieldset> : <p className="muted lending-card-picker-empty">{tr('No market to show.')}</p>}
-    {selected && catalog.state !== 'LOADING' && <SolanaLendingMarketFacts entry={selected} onRefresh={live?.retry}/>}
+    {/* Re-review (flofi-lending 1): "Refresh values" removes these facts while the market is read; in V2 focus moves to the selector's search
+        field, as after "Try again" (nothing surrounds the picker on /app, so nothing changes there). */}
+    {selected && catalog.state !== 'LOADING' && <SolanaLendingMarketFacts entry={selected} onRefresh={live ? () => {
+      if (list.current) retrySearchField(null, list.current)?.focus();
+      live.retry();
+    } : undefined}/>}
   </div>;
 }

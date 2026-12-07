@@ -2,7 +2,7 @@
 'use client';
 import { useLocale } from '../i18n/locale';
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ReactFlow, Background, MarkerType, Panel, getNodesBounds, getViewportForBounds, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals, type Node, type NodeProps, type ReactFlowState, type Viewport } from '@xyflow/react';
 import { isLendingComposition } from '@defi-workflow-engine/workflow-contracts';
 import { composerActions, composerConnections, composerSummary } from '../domain/composer-presentation';
@@ -13,7 +13,7 @@ import { useWorkflowNetworkCatalogs } from '../state/asset-catalog-store';
 import { ComposerCard, type ComposerCardData } from './composer-card';
 import { DarkSpotlight } from './dark-spotlight';
 import { EditorHeadRow, useEditorStepper } from './editor-chrome';
-import { CANVAS_BACKGROUND, CANVAS_GESTURES, CANVAS_PRO_OPTIONS, CanvasNavigator } from './canvas-navigator';
+import { CANVAS_BACKGROUND, CANVAS_GESTURES, CANVAS_PRO_OPTIONS, CanvasNavigator, CanvasWheelNavigation, CanvasWheelZoomContext } from './canvas-navigator';
 import { CANVAS_EDGE_LABEL, edgeAccessibleLabel, edgeLabel } from './canvas-edge-style';
 import { CANVAS_VISUAL_LABEL, canvasExecutionFor, edgeExecution, type CanvasEdgeVisual, type CanvasExecution } from '../domain/canvas-execution';
 
@@ -49,8 +49,20 @@ function useNarrowFrame(frame: { readonly current: HTMLElement | null }): boolea
   return narrow;
 }
 
+/**
+ * APPV2 (owner decision of 2026-12-06): given by the V2 workspace, Simulate and Execute fit the whole workflow once when the stage is entered —
+ * the same fit as below (bounds, padding, 0.35–1.1 zoom), in the room the stage card leaves — with a short animation from the view the person
+ * just had (Create's remembered view, or the other stage's last view, `last`), and never again on their own, so zoom and pan stay free. They
+ * neither write nor clear the view Create remembers, so Create opens where it was left. Only the viewport moves: no card position and no
+ * workflow state changes. Absent (every existing page), the viewport behaves as before.
+ */
+export type StageViewport = { last: Viewport | null };
+export const StageViewportContext = createContext<StageViewport | null>(null);
+/** The entry fit's animation: short, and from the previous view, so it reads as the same Canvas settling into its stage. */
+const ENTRY_FIT_MS = 320;
 /** Viewport state is presentation only. Nodes, order, links and parameters come from the shared draft. */
-function InspectionViewport({ onState, padding, stacked }: { onState: (value: 'pending' | 'fitted') => void; padding: ReturnType<typeof fitPadding>; stacked: boolean }) {
+function InspectionViewport({ onState, padding, stacked, entry }: { onState: (value: 'pending' | 'fitted') => void; padding: ReturnType<typeof fitPadding>; stacked: boolean;
+  /** APPV2: fit once on entry (see `StageViewportContext`); null keeps the existing behaviour. */ entry: StageViewport | null }) {
   const store = useStoreApi();
   const { readCanvasViewport } = useWorkflow();
   const updateNodeInternals = useUpdateNodeInternals();
@@ -58,7 +70,11 @@ function InspectionViewport({ onState, padding, stacked }: { onState: (value: 'p
   const ready = useStore((state: ReactFlowState) => state.panZoom !== null);
   const signature = useStore((state: ReactFlowState) => `${state.width}:${state.height}:` + [...state.nodeLookup.values()]
     .map(node => `${node.id}:${node.position.x}:${node.position.y}:${node.measured.width}:${node.measured.height}`).join('|'));
-  const { setViewport } = useReactFlow();
+  const { setViewport, getViewport } = useReactFlow();
+  // APPV2: the layout (`stacked` or not) the entry fit was made for; null until the stage's first fit.
+  const entered = useRef<boolean | null>(null);
+  // APPV2: the view this stage ends on (a fit, a zoom, a pan), for the next stage's entry.
+  useLayoutEffect(() => () => { if (entry && entered.current !== null) entry.last = getViewport(); }, [entry, getViewport]);
   useLayoutEffect(() => {
     const state = store.getState();
     if (!ready || state.width <= 0 || state.height <= 0) { onState('pending'); return; }
@@ -73,13 +89,26 @@ function InspectionViewport({ onState, padding, stacked }: { onState: (value: 'p
       return;
     }
     requestedMeasurement.current = null;
-    if (nodes.length) {
+    if (nodes.length && entry) {
+      // APPV2: once per stage (and again only if its layout changes between side by side and stacked): the whole workflow, fitted.
+      if (entered.current !== stacked) {
+        const first = entered.current === null;
+        entered.current = stacked;
+        const fitted = getViewportForBounds(getNodesBounds(nodes), state.width, state.height, 0.35, 1.1, padding);
+        // From the view just left: the other stage's, or Create's as it was on screen (the Canvas's full width, before the card).
+        const full = state.domNode?.closest('.simulate-canvas-body')?.clientWidth ?? state.width;
+        const from = !first || stacked ? null : entry.last ?? readCanvasViewport?.(full, state.height);
+        entry.last = fitted;
+        if (from) void setViewport(from, { duration: 0 }).then(() => setViewport(fitted, { duration: ENTRY_FIT_MS }));
+        else void setViewport(fitted, { duration: 0 });
+      }
+    } else if (nodes.length) {
       // Set the viewport directly: controlled read-only nodes have no authoring change callback.
       const viewport = readCanvasViewport?.(state.width, state.height, stacked) ?? getViewportForBounds(getNodesBounds(nodes), state.width, state.height, 0.35, 1.1, padding);
       void setViewport(viewport, { duration: 0 });
     }
     onState('fitted');
-  }, [ready, signature, setViewport, onState, store, updateNodeInternals, padding, readCanvasViewport, stacked]);
+  }, [ready, signature, setViewport, onState, store, updateNodeInternals, padding, readCanvasViewport, stacked, entry]);
   return null;
 }
 
@@ -100,6 +129,10 @@ export function SimulateWorkflowCanvas({ workflowName, primaryAction, stage = 's
   /** The docked panel's landmark name; null when the docked content already names itself (e.g. Execute's status panel). */ dockLabel?: string | null }) {
   const { t: tr } = useLocale();
   const stepper = useEditorStepper();
+  // APPV2: Create's wheel navigation here too (a mouse wheel zooms at the cursor); without V2, the wheel behaves as before.
+  const wheelZoom = useContext(CanvasWheelZoomContext);
+  // APPV2: this stage's view is its own (fitted on entry; Create's remembered view is read, never written or cleared, here).
+  const entry = useContext(StageViewportContext);
   const { state, context, canvasLayout, reviewError, actionSetup, rememberCanvasViewport, forgetCanvasViewport } = useWorkflow();
   const workflow = state.workflow;
   const actions = composerActions(workflow);
@@ -115,9 +148,11 @@ export function SimulateWorkflowCanvas({ workflowName, primaryAction, stage = 's
   const surface = useRef<HTMLDivElement>(null);
   const narrow = useNarrowFrame(frame) && !lending;
   const rememberView = useCallback((view: Viewport) => {
+    // APPV2: a move here is this stage's own view (kept for the next stage's entry), never Create's remembered one.
+    if (entry) { entry.last = view; return; }
     const pane = surface.current;
     if (pane) rememberCanvasViewport?.(view, pane.clientWidth, pane.clientHeight, narrow);
-  }, [rememberCanvasViewport, narrow]);
+  }, [rememberCanvasViewport, narrow, entry]);
   const positions = useMemo(() => {
     if (narrow) return Object.fromEntries(composerActions(workflow).map((node, index) => [node.nodeId, { x: 0, y: index * CANVAS_ROW }]));
     const setup = actionSetup ? canvasLayout?.[actionSetup.id] : undefined;
@@ -180,14 +215,15 @@ export function SimulateWorkflowCanvas({ workflowName, primaryAction, stage = 's
       <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} minZoom={0.35} maxZoom={1.4}
         nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} nodesFocusable={false} edgesFocusable={false}
         deleteKeyCode={null} fitViewOptions={{ padding }} {...CANVAS_GESTURES} proOptions={CANVAS_PRO_OPTIONS} onMoveEnd={(event, view) => { if (event) rememberView(view); }}>
-        <InspectionViewport onState={setViewport} padding={padding} stacked={narrow}/>
+        <InspectionViewport onState={setViewport} padding={padding} stacked={narrow} entry={entry}/>
+        {wheelZoom && <CanvasWheelNavigation onViewportChange={rememberView}/>}
         <Background {...CANVAS_BACKGROUND}/>
         <DarkSpotlight/>
         {/* BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: one bottom control group laid out by the flow, never by offsets against each other: the
             Canvas navigator on its own centred line, then Back to the Canvas immediately left of the primary action, bottom-right. A step note
             takes its own line above the buttons, so no width, locale or note can make the navigator and the actions overlap. */}
         <Panel ref={controls} position="bottom-right" className="simulation-canvas-controls">
-          <CanvasNavigator embedded fitViewOptions={{ padding }} compactBelow={1024} onViewportChange={rememberView} onFit={() => forgetCanvasViewport?.(narrow)}/>
+          <CanvasNavigator embedded fitViewOptions={{ padding }} compactBelow={1024} onViewportChange={rememberView} onFit={() => { if (!entry) forgetCanvasViewport?.(narrow); }}/>
           {primaryAction && <div className={`canvas-primary-action simulation-canvas-actions${execution ? ' execution-lifecycle-actions' : ''}`}>{primaryAction}</div>}
         </Panel>
       </ReactFlow>

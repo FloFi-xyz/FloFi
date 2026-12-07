@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { portuguese } from './pt';
 import { translate } from './locale';
 import { preservedValues } from './preserved-values';
+import { portugueseAppV2 } from './pt-appv2';
 import { financialObservationMessage, type FinancialObservation } from '../domain/financial-observation';
 import { portugueseFinancialExecution } from './pt-financial-execution';
 import { EXECUTION_PHASES, EXECUTION_PHASE_LABEL } from '../domain/execution-phase';
@@ -88,7 +89,13 @@ function returnedCopy(file: string, fn: string) {
   visit(src, false);
   return found;
 }
-const missing = (keys: readonly string[]) => keys.filter(key => !Object.hasOwn(portuguese, key) && !preservedValues.has(key));
+/**
+ * APPV2: messages of a shared component's V2-only branch. They render only under V2's catalog (`appv2/locale.tsx`), which translates them; the
+ * product catalog deliberately does not, so no legacy page changes. Pinned: a new one is added here on purpose, never by accident.
+ */
+const V2_BRANCH_MESSAGES: ReadonlySet<string> = new Set(["Step {0} ({1}) can't run in a multi-step workflow yet. Nothing was sent.",
+  'Step {0} ({1}) is unavailable here. Nothing was sent.', 'Automatic']);
+const missing = (keys: readonly string[]) => keys.filter(key => !Object.hasOwn(portuguese, key) && !preservedValues.has(key) && !V2_BRANCH_MESSAGES.has(key));
 describe('central product locale catalog', () => {
   it('translates every dynamic financial observation and blocker through the active EN/PT-BR catalog', () => {
     const outcomes: FinancialObservation['outcome'][] = ['CONFIRMED', 'APPROVAL_CONFIRMED', 'DESTINATION_OBSERVED', 'REFUND_OBSERVED', 'PENDING', 'REVERTED', 'NOT_SUBMITTED', 'UNDETERMINED', 'TEMPORARY_FAILURE', 'RECONCILED'];
@@ -110,6 +117,8 @@ describe('central product locale catalog', () => {
     // The scan reaches the domain and state layers (not only components), and the fallbacks of `??` / `||`.
     expect(new Set(calls.map(([, file]) => file.split('/')[0]))).toEqual(expect.objectContaining(new Set(['components', 'state', 'domain'])));
     expect(calls.filter(([key]) => missing([key]).length).map(([key, file]) => `${file}: ${key}`)).toEqual([]);
+    // The V2-branch messages are translated by V2's catalog and by it alone.
+    for (const key of V2_BRANCH_MESSAGES) { expect(Object.hasOwn(portugueseAppV2, key), key).toBe(true); expect(Object.hasOwn(portuguese, key), key).toBe(false); }
   });
   // P0 hotfix (locale contract): a code → message table never gains an English sentence without its Portuguese.
   it('covers every code → message and state → label table in the product', () => {

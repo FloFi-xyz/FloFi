@@ -168,8 +168,20 @@ export function WorkflowList({ attention, saved, executed, known, more = false, 
   </div>;
 }
 
+/**
+ * APPV2: an optional presentation of the Dashboard overview. It receives the overview's own existing parts (the same rows and counts the page
+ * below renders, from the same reads) and draws the page; it holds no state and adds no action. Absent, the page renders as before.
+ */
+export type DashboardOverview = { readonly account: string | null; readonly restoring: boolean; readonly loading: boolean;
+  /** The records that need the owner (the first five, as the page lists them), how many there are, and the current execution. */
+  readonly needs: ReactNode | null; readonly needsCount: number; readonly moreNeeds: boolean; readonly current: ReactNode | null;
+  /** How many workflows were executed ("3", "20+"), once the history was read; null until then. */
+  readonly executed: string | null; readonly executedOne: boolean;
+  readonly openRecords?: (() => void) | undefined; create(): void };
+export type DashboardPresentation = (overview: DashboardOverview) => ReactNode;
 export function DashboardView({ account, restoring = false, connection, runs, hasMore, loading, build, create, openRun, verify, verifying, verificationIssue, refresh, history, loadMore, loadingMore, pageIssue,
-  mode = 'dashboard', portfolio, positions, openRecords, openWorkflow, signInPrompt }: {
+  mode = 'dashboard', portfolio, positions, openRecords, openWorkflow, signInPrompt, present }: {
+  present?: DashboardPresentation | undefined;
   account: string | null; restoring?: boolean; connection: DashboardConnection | null; runs: DashboardRunView[]; hasMore: boolean; loading: boolean;
   loadMore?: () => void; loadingMore?: boolean; pageIssue?: string | null;
   build(): void; openRun(runId: string): void; verify(): void; verifying: boolean; verificationIssue: string | null; refresh(): void;
@@ -236,6 +248,11 @@ export function DashboardView({ account, restoring = false, connection, runs, ha
   const needsYou = attention.filter(view => !view.current);
   const shownNeeds = needsYou.slice(0, 5);
   const executedKnown = connection === 'CONNECTED' && !loading;
+  if (present) return <>{present({ account, restoring, loading, needsCount: needsYou.length, moreNeeds: needsYou.length > shownNeeds.length,
+    needs: shownNeeds.length ? <ul className="ux-list">{shownNeeds.map(view => <li key={view.run.runId}><NeedsYouRow view={view} openRun={openRun}/></li>)}</ul> : null,
+    current: current.length ? <ul className="ux-list">{current.map(view => <li key={view.run.runId}><RunCard view={view} openRun={openRun} history={history}/></li>)}</ul> : null,
+    executed: executedKnown ? `${executed.length}${hasMore ? '+' : ''}` : null, executedOne: executed.length === 1 && !hasMore,
+    openRecords, create: create ?? build })}</>;
   return <div className="dashboard-workspace ux-page ux-dashboard">
     <header className="ux-page-head"><div><h1>{tr("Dashboard")}</h1><p>{tr("Your wallet and what needs you.")}</p></div></header>
     {!account ? <section className="ux-panel ux-empty dashboard-disconnected" role="status"><span className="ux-empty-icon"><DashboardIcon kind="wallet"/></span>

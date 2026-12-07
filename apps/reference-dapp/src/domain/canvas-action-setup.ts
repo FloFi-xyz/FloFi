@@ -21,6 +21,7 @@ import { checkDestinationAddress } from './destination-wallet';
 import { UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { DEFAULT_SLIPPAGE } from './slippage-policy';
 import { solanaLendingMarketOption } from './solana-lending-authoring';
+import { canonicalContent } from './step-content';
 import { abbreviatedAssetReference, createUniversalBridgeFromInput, universalBridgeDetails, universalCanvasInput, universalCanvasPair, universalInputOf, resolveUniversalAsset, universalKeyOfCanvasLabel, UNIVERSAL_CANVAS_LABEL } from './universal-bridge-authoring';
 
 /** Required-field authoring only, never an executable node or alternate workflow. */
@@ -252,14 +253,21 @@ export function canvasAmountCommand(state: EditorState, setup: CanvasActionSetup
   if (amountOnly) {
     // Review guard: an amount-only edit rebuilt from the action's own input must keep its network, adapter, protocols, pair, slippage and range.
     // Anything the input does not carry would be lost on rebuild, so a difference refuses the edit instead of silently changing the action.
+    // V2-QA-014: compared by content (`canonicalContent`), never by raw key order: a workflow restored from PostgreSQL (a saved plan's jsonb
+    // column) has its object keys reordered, and was refused here ("cannot be applied without changing other settings") although nothing differed.
+    // V2-QA-014 (security review): the stored step must also be exactly its own input's construction (content, links aside). Then the rebuild with
+    // the new amount can only change amount-derived fields, for every action; a step stored with anything else (e.g. a liquidity minimum that
+    // is not the constructor's) is refused, never silently reset to the constructor's value.
+    const own = (() => { try { return createCryptoActionNode(id, amountOnly.input); } catch { return null; } })();
+    if (!own || canonicalContent({ ...own, dependencies: [] }) !== canonicalContent({ ...amountOnly.before, dependencies: [] })) throw new Error('ACTION_EDIT_CHANGES_SETTINGS');
     const after = preview.workflow.nodes.find(item => item.nodeId === id), rebuilt = after ? cryptoInputOf(after) : null;
-    const settings = (value: CryptoActionInput | null) => value ? JSON.stringify({ ...value, amount: null }) : null;
+    const settings = (value: CryptoActionInput | null) => value ? canonicalContent({ ...value, amount: null }) : null;
     // A swap is compared whole: every field but its exact input amount (and the matching MAXIMUM_INPUT cap) must be byte-identical, so asset
     // identities (address, decimals, native id, official id), outputs, capabilities, policies and bounds can never be silently rewritten.
     // A WETH9 wrap/unwrap guarantees exactly its input (1:1), so a minimum equal to the node's own input amount is amount-derived too.
     const swapShape = (node: Workflow['nodes'][number]) => {
       const amountIn = node.inputs.find(input => input.name === 'amount-in' && input.kind === 'QUANTITY') as { value: { amount: string } } | undefined;
-      return JSON.stringify({ ...node,
+      return canonicalContent({ ...node,
         inputs: node.inputs.map(input => input.name === 'amount-in' && input.kind === 'QUANTITY' ? { ...input, value: { ...input.value, amount: null } } : input),
         userConstraints: node.userConstraints.map(c => c.kind === 'MAXIMUM_INPUT' ? { ...c, quantity: { ...c.quantity, amount: null } } : c),
         expectedOutputs: node.expectedOutputs.map(output => amountIn && output.minimumAmount === amountIn.value.amount ? { ...output, minimumAmount: 'AMOUNT_IN' } : output),
@@ -268,8 +276,8 @@ export function canvasAmountCommand(state: EditorState, setup: CanvasActionSetup
     };
     if (after && after.actionType === 'asset.swap.exact-input' && swapShape(after) !== swapShape(amountOnly.before)) throw new Error('ACTION_EDIT_CHANGES_SETTINGS');
     if (!after || after.chainId !== amountOnly.before.chainId || after.actionType !== amountOnly.before.actionType ||
-        JSON.stringify(after.adapterConstraints) !== JSON.stringify(amountOnly.before.adapterConstraints) ||
-        JSON.stringify(after.userConstraints.filter(c => c.kind !== 'MAXIMUM_INPUT')) !== JSON.stringify(amountOnly.before.userConstraints.filter(c => c.kind !== 'MAXIMUM_INPUT')) ||
+        canonicalContent(after.adapterConstraints) !== canonicalContent(amountOnly.before.adapterConstraints) ||
+        canonicalContent(after.userConstraints.filter(c => c.kind !== 'MAXIMUM_INPUT')) !== canonicalContent(amountOnly.before.userConstraints.filter(c => c.kind !== 'MAXIMUM_INPUT')) ||
         settings(rebuilt) !== settings(amountOnly.input)) throw new Error('ACTION_EDIT_CHANGES_SETTINGS');
   }
   // An unfinished new card must never silently replace already-authored actions on acceptance.

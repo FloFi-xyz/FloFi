@@ -9,11 +9,16 @@ import { DashboardIcon, WorkflowLibraryContext, WorkflowList, WorkflowRow, dateL
 import { DashboardStatusBadge } from './dashboard/dashboard-status';
 import { settledWithEvidence } from '../domain/canonical-execution-status';
 import type { HistoryDisposition } from '@defi-workflow-engine/cloud-runtime';
-export function WorkflowVerification({ namespace, proof, account }: { namespace: Namespace; proof: ReturnType<typeof useWalletProof>; account: string | null }) {
+export function WorkflowVerification({ namespace, proof, account, onRefresh }: { namespace: Namespace; proof: ReturnType<typeof useWalletProof>; account: string | null;
+  /** V2-QA-013: reads the proof and the refused library again (the page's own refresh); without it, the proof only. */
+  onRefresh?: () => void }) {
   const { t } = useLocale();
+  // V2-QA-013: while the wallet's server session is still being read (`checking`), no proof is offered (the hook's own rule): a valid session is
+  // never proven again by a hurried click. The existing Refresh stands in, disabled until the read answers.
   // Also shown in the Editor (outside the menu pages): the shared panel and action classes keep it styled there.
-  return <div className="panel ux-panel ux-notice" role="status"><p>{t('This wallet is not held by a FloFi account you are signed in to. Verify it once to save and reopen its workflows; this signs a message only and never moves funds.')}</p>
-    {proof.proven === account ? <button type="button" className="workspace-action ux-button ux-button-small" disabled={proof.busy} onClick={() => void proof.refresh()}>{t('Refresh')}</button>
+  return <div className="panel ux-panel ux-notice" role="status"><p>{t('This wallet is not held by a FloFi account you are signed in to. Verify it to save and reopen its workflows; the verification lasts for a limited time in this browser, signs a message only and never moves funds.')}</p>
+    {proof.proven === account || proof.checking ? <button type="button" className="workspace-action ux-button ux-button-small" disabled={proof.busy || proof.checking}
+      onClick={() => { if (onRefresh) onRefresh(); else void proof.refresh(); }}>{t('Refresh')}</button>
       : <WalletProof namespace={namespace} proof={{ ...proof, proven: null }}/>}
     {proof.error && <p role="alert">{t('Wallet verification was not completed. Try again.')}</p>}
   </div>;
@@ -32,7 +37,7 @@ export type WorkflowNavigation = { list: LibraryList | null; busy: boolean; erro
 export const savedOnly = (list: LibraryList | null) => list?.items.filter(item => item.saved && item.runCount === 0) ?? [];
 
 /** One library workflow as a row: name, date, status tag, a visible Open and a ··· with the existing Archive and Delete. */
-function LibraryRow({ item, executed, busy, open, actions }: { item: OwnerWorkflow; executed: boolean; busy: boolean; open?: ((id: string) => void) | undefined; actions: ReactNode }) {
+export function LibraryRow({ item, executed, busy, open, actions }: { item: OwnerWorkflow; executed: boolean; busy: boolean; open?: ((id: string) => void) | undefined; actions: ReactNode }) {
   const { t, language } = useLocale();
   const name = item.name ?? t('Workflow'), date = dateLabel(item.updatedAt, language === 'PT' ? 'PT' : 'EN');
   return <WorkflowRow icon={<DashboardIcon kind="workflow"/>} name={<span title={name}>{name}</span>}
@@ -76,7 +81,7 @@ export function YourWorkflows({ list = null, busy = false, loading = false, erro
         {create && <button type="button" className="ux-button ux-button-primary" onClick={create}><DashboardIcon kind="plus"/>{t('Create workflow')}</button>}
       </div></header>
     {restoring ? <p className="muted" role="status">{t('Restoring wallet…')}</p> : !connected ? <div className="ux-panel ux-list-empty"><p>{t('Connect a wallet from the header to see your workflows.')}</p></div> : <>
-      {error === 'WALLET_SESSION_REQUIRED' && (verification ?? <div className="ux-panel ux-notice" role="status"><p>{t('This wallet is not held by a FloFi account you are signed in to. Verify it once to save and reopen its workflows; this signs a message only and never moves funds.')}</p><button type="button" className="ux-button ux-button-small" onClick={refresh}>{t('Retry')}</button></div>)}
+      {error === 'WALLET_SESSION_REQUIRED' && (verification ?? <div className="ux-panel ux-notice" role="status"><p>{t('This wallet is not held by a FloFi account you are signed in to. Verify it to save and reopen its workflows; the verification lasts for a limited time in this browser, signs a message only and never moves funds.')}</p><button type="button" className="ux-button ux-button-small" onClick={refresh}>{t('Retry')}</button></div>)}
       {error && error !== 'WALLET_SESSION_REQUIRED' && <div className="ux-panel ux-notice" role="alert"><p>{t('Your workflows are temporarily unavailable.')}</p><button type="button" className="ux-button ux-button-small" disabled={busy || loading} onClick={refresh}>{t('Retry')}</button></div>}
       {loading && <p className="muted" role="status">{t('Loading your workflows…')}</p>}
       {records ? <WorkflowLibraryContext.Provider value={library}>{records}</WorkflowLibraryContext.Provider>

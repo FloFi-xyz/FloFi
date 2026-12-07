@@ -20,6 +20,10 @@ import { FloFiPrivyProvider } from '../../accounts/privy-client';
 import { privyBrowserConfig } from '../../accounts/privy-server';
 import { SessionGuard } from '../../components/account/session-guard';
 import { learningConfig, sessionAdaptation } from '../../learning/config';
+import { AppV2Workspace } from '../../appv2/workspace';
+import { AppV2Locale } from '../../appv2/locale';
+import { AppSurface } from '../../appv2/surface';
+import { legacyAppSurface } from '../../appv2/paths';
 import '@xyflow/react/dist/style.css';
 import '../globals.css';
 // BUILD-FLOFI-BUILDER-UX-002: the Editor (stepper, workflow header, rail, cards, FloFi summary, footer), after the shared product styles.
@@ -36,8 +40,15 @@ import '../editor-fidelity.css';
 // UX-01/02/03/05 (owner guidelines of 21-11-2026): loaded last so it refines the earlier Editor layers.
 import { platformFeeActivation } from '../../platform-fee/activation';
 import '../ux-guidelines.css';
+// The V2 Design System foundation, last: tokens (scoped to the V2 root, so nothing of the previous presentation reads them) and the V2 type family.
+import '../../appv2/tokens.css';
 
 /**
+ * V2 official release: FloFi V2 is the application. Every /app page is drawn by the V2 presentation of the one workspace (`src/appv2`: the
+ * same provider tower, engine and orchestration, V2's own catalog around it); /approve, /connections and /mcp/approve keep the workspace they
+ * always had. `AppSurface` picks by the browser's address. A deployment rolled back with `FLOFI_APP_SURFACE=legacy` renders the previous tree
+ * alone, exactly as before the release (`docs/deploy/RELEASE-V2-OFFICIAL.md`).
+ *
  * One persistent workspace for /app, its deep links, /approve and /connections.
  * BUILD-FLOFI-PRODUCT-UX-001: the server renders the screen the owner will keep seeing — their language, a neutral wallet slot while a remembered
  * session reconnects, and the Copilot mode this deployment is configured for (the live mode is still confirmed by the client) — so hydration
@@ -74,9 +85,18 @@ export default async function ProductLayout({ children }: { children: ReactNode 
     platformFeeCollection: platformFeeActivation(process.env).collection.active };
   // BUILD-FLOFI-PRIVY-UX-001: the person's Privy wallets sign here (with Privy's own confirmation), and Disconnect logs out of Privy. The page
   // runs under the proxy's nonce policy (account-csp.ts productPagePolicy): Next.js puts the nonce on its own scripts.
-  return <LocaleProvider initialLanguage={(await requestLanguage()).language}>
-    <FloFiPrivyProvider config={privyBrowserConfig(process.env)} accounts={Boolean(process.env.DATABASE_URL)}><SessionGuard/>
-      <ProductWorkspace initialWorkflowId={initialWorkflowId} engineeringEnabled={await engineeringUiAllowed()} networkScope={networkScope()} bootstrap={bootstrap}/>{children}
-    </FloFiPrivyProvider>
+  const workspace = { initialWorkflowId, engineeringEnabled: await engineeringUiAllowed(), networkScope: networkScope(), bootstrap };
+  const privy = privyBrowserConfig(process.env), accounts = Boolean(process.env.DATABASE_URL), language = (await requestLanguage()).language;
+  const previous = <FloFiPrivyProvider config={privy} accounts={accounts}><SessionGuard/>
+    <ProductWorkspace {...workspace}/>{children}
+  </FloFiPrivyProvider>;
+  if (legacyAppSurface(process.env)) return <LocaleProvider initialLanguage={language}>{previous}</LocaleProvider>;
+  // V2 translates with its own catalog (the product's plus V2's labels, `appv2/locale.tsx`); the pages outside /app never see V2's labels.
+  return <LocaleProvider initialLanguage={language}>
+    <AppSurface other={previous} app={<AppV2Locale>
+      <FloFiPrivyProvider config={privy} accounts={accounts}><SessionGuard/>
+        <AppV2Workspace {...workspace}/>{children}
+      </FloFiPrivyProvider>
+    </AppV2Locale>}/>
   </LocaleProvider>;
 }

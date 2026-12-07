@@ -13,7 +13,7 @@ outside the chat: Settings → **Privacy & memory** (`/app/privacy`) on the web;
 
 | Tier | What | Where it lives | Switch | Proposed basis (§6) |
 | --- | --- | --- | --- | --- |
-| **T1 In-session adaptation** | The rest of a conversation uses what the user said or chose in it: a stated meaning ("whenever I say arb…"), the answer to FloFi's question about a word it did not know, a correction of a reading FloFi made on its own | the conversation state only: browser memory (web), the encrypted channel state erased after 30 idle minutes (channels) — **nothing new is stored** | `FLOFI_LEARNING=session` (adaptation only) or `enabled` | performance of the service requested (LGPD art. 7 V; GDPR art. 6(1)(b)) |
+| **T1 In-session adaptation** | The rest of a conversation uses what the user said or chose in it: a stated meaning ("whenever I say arb…"), the answer to FloFi's question about a word it did not know, a correction of a reading FloFi made on its own | the conversation state only: browser memory (web), the encrypted channel state erased after 30 idle minutes (channels) — **nothing new is stored** (exception: when a signed-in person turns on FloFi V2 conversation history, the open authoring question of a kept conversation is stored, sealed, with that conversation; it is conversation content, not memory, and no learning tier reads it — `docs/deploy/RELEASE-CONVERSATION-HISTORY-0042.md`) | `FLOFI_LEARNING=session` (adaptation only) or `enabled` | performance of the service requested (LGPD art. 7 V; GDPR art. 6(1)(b)) |
 | **T2 Persistent individual memory** | After repeated, high-confidence evidence in the user's own interactions, a word's meaning (and the language they usually write in) is kept for that verified identity and used in later sessions | `learning_evidence`, `learning_automatic_settings` (0014), `learning_memories`, `learning_subjects` (0013) | `FLOFI_LEARNING=enabled` **and** `FLOFI_LEARNING_AUTOMATIC=consent \| legitimate_interest` (default `off`) **and** the identity's own choice | **pending**: consent (opt-in) or legitimate interest (opt-out) |
 | **T3 Aggregated / global** | Opted-in contributors' learned meanings become pending candidates; operators review, evaluate, publish versioned, reversible glossary versions | 0013 candidate, support, evaluation and version tables | the separate contribution opt-in (default off) + operator action; `FLOFI_LEARNING_GLOBAL` break-glass | separate consent (unchanged from BUILD-CHAT-LEARNING-001) |
 | Content-free statistics | which signal was classified or why it was ignored, inferred readings used/confirmed/corrected, what T2 did with an observation — closed codes and counts | `learning_feedback_events` (no subject, no text, no word) | with `FLOFI_LEARNING=enabled` | anonymised data (art. 12) or legitimate interest — §6 |
@@ -57,6 +57,8 @@ replaced by inference. Bounds: 4 meanings per word, 128 evidence rows and 64 mea
   third derived key over a random id, so the database cannot link evidence to a person or a conversation.
 * Previously collected data: nothing reads existing conversations, runs, channel records or analytics; existing BUILD-CHAT-LEARNING-001 memories
   are not converted into evidence.
+* Kept conversations (BUILD-FLOFI-CONVERSATION-HISTORY-001, migration 0042): no learning tier, statistic or evaluation reads
+  `flofi_account_conversation*`; keeping a conversation is never evidence, consent or a signal for T2 or T3.
 
 ## 4. Identity boundaries (unchanged)
 
@@ -109,13 +111,15 @@ This build ships T2 **off** (`FLOFI_LEARNING_AUTOMATIC` unset). Decisions to tak
 8. **Changing basis later.** Switching legitimate interest → consent leaves data collected under LI without a basis: run *Erase automatic-learning data the
    current basis does not cover* in `/admin/ai-learning` (audited).
 
-T1 is proposed under performance of the requested service: nothing is stored beyond the conversation state FloFi already keeps for the chat itself.
+T1 is proposed under performance of the requested service: nothing is stored beyond the conversation state FloFi already keeps for the chat itself
+(and, when a signed-in person keeps a FloFi V2 conversation in their history, that conversation's open authoring question with it: conversation
+content the person chose to keep, never memory or learning evidence).
 
 ## 7. Retention and erasure
 
 | Data | Kept | Erased |
 | --- | --- | --- |
-| T1 adaptation | the conversation | when the conversation ends (page reload; channel state after 30 idle min; `new` / STOP) |
+| T1 adaptation | the conversation | when the conversation ends (page reload; channel state after 30 idle min; `new` / STOP); a FloFi V2 conversation the person keeps in their history keeps its open question until they delete it (RELEASE-CONVERSATION-HISTORY-0042.md) |
 | Unlearned evidence (T2) | while observed | 90 days after the last observation; on forget of the word; on turning automatic learning off; on delete all / STOP |
 | Learned meaning (T2) | while used | 365 days after last use; on correction (demoted); on forget; on turning automatic learning off; on delete all / STOP |
 | Starting-language evidence | while observed | 365 days after the last observation; on turning off; on delete all / STOP |

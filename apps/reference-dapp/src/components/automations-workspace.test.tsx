@@ -4,6 +4,7 @@ import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { HookHarness, deferred } from '../test-utils/hook-harness';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 import { AutomationInbox, AutomationsWorkspace, CreateForm, bpsToPercent, percentToBps } from './automations-workspace';
+import { WalletProof } from './wallet-proof';
 import type { CapabilityView, OverviewView } from '../automations/views';
 const f = vi.hoisted(() => ({ overview: vi.fn(), create: vi.fn(), history: vi.fn(), enabled: true, availability: null as null | { enabled: boolean; code: string | null } | Error,
   reads: [] as string[], signals: [] as (AbortSignal | undefined)[] }));
@@ -110,7 +111,41 @@ describe('Guided automation creation', () => {
 
 describe('Automation management server authorization', () => {
   it('enters directly after a verified server response, without assuming client proof or asking a signature', async () => { work(); await flush(); work(); await flush(); const tree = work(); expect(f.overview).toHaveBeenCalledWith(owner); expect(textOf(tree)).toContain('Wallet session verified'); expect(textOf(tree)).not.toContain('Verify wallet ownership'); expect(textOf(tree)).toContain('Recurring buy'); expect(textOf(tree)).not.toContain('What do you want to do?'); });
-  it('asks for real ownership verification when the session is missing or expired', async () => { f.overview.mockResolvedValue({ ok: false, code: 'WALLET_SESSION_REQUIRED' }); work(); await flush(); work(); await flush(); expect(textOf(work())).toContain('Verify wallet ownership to use automations.'); expect(textOf(work())).not.toContain('Recurring buy'); });
+  // V2-QA-020: an unverified wallet opens the workspace; only its private sections and creating ask for the real ownership proof.
+  it('opens the workspace for an unverified wallet and asks for real ownership verification only for its private data', async () => {
+    f.overview.mockResolvedValue({ ok: false, code: 'WALLET_SESSION_REQUIRED' });
+    const page = () => host.render(() => AutomationsWorkspace({ owner, proof: { proven: null } as NonNullable<Parameters<typeof AutomationsWorkspace>[0]['proof']> }));
+    page(); await flush(); page(); await flush();
+    const tree = page(), text = textOf(tree);
+    expect(text).toContain('Create an automation'); expect(text).toContain('Recurring buy'); expect(text).toContain('Your automations');
+    expect(text).toContain('Verify wallet ownership to see your automations.');
+    expect(text).not.toContain('Wallet session verified'); expect(text).not.toContain('Waiting for you'); expect(text).not.toContain('Notification settings');
+    expect(nodes(tree).filter(e => e.type === WalletProof)).toHaveLength(1);
+    expect(text).not.toContain('Verify wallet ownership to use automations.'); expect(nodes(tree).some(e => e.type === CreateForm)).toBe(false);
+  });
+  it('asks for the proof when an unverified wallet starts creating, then opens the chosen routine once the server accepts the wallet', async () => {
+    f.overview.mockResolvedValueOnce({ ok: false, code: 'WALLET_SESSION_REQUIRED' }).mockResolvedValue({ ok: true, value: overview });
+    const page = (proven: string | null) => host.render(() => AutomationsWorkspace({ owner, proof: { proven } as NonNullable<Parameters<typeof AutomationsWorkspace>[0]['proof']> }));
+    page(null); await flush(); page(null); await flush();
+    (find(page(null), e => e.props.className === 'automation-choice' && textOf(e).includes('Recurring buy')).onClick as () => void)();
+    const asking = page(null);
+    expect(textOf(asking)).toContain('Verify wallet ownership to create an automation.'); expect(nodes(asking).some(e => e.type === CreateForm)).toBe(false);
+    expect(nodes(asking).filter(e => e.type === WalletProof)).toHaveLength(1); expect(f.create).not.toHaveBeenCalled();
+    page(owner.address); await flush(); page(owner.address); await flush();
+    expect(f.reads).toEqual(['all', 'overview']); const opened = page(owner.address);
+    expect(textOf(opened)).toContain('Wallet session verified'); expect(nodes(opened).some(e => e.type === CreateForm)).toBe(true);
+  });
+  it('closes a routine chosen before verification when the deployment turns out not to offer it', async () => {
+    const unavailable = { ...overview, capabilities: { ...capabilities, routes: capabilities.routes.map(r => ({ ...r, executable: false, reason: 'MAINNET_HANDOFF_DISABLED_BY_POLICY' })) } };
+    f.overview.mockResolvedValueOnce({ ok: false, code: 'WALLET_SESSION_REQUIRED' }).mockResolvedValue({ ok: true, value: unavailable });
+    const page = (proven: string | null) => host.render(() => AutomationsWorkspace({ owner, proof: { proven } as NonNullable<Parameters<typeof AutomationsWorkspace>[0]['proof']> }));
+    page(null); await flush(); page(null); await flush();
+    (find(page(null), e => e.props.className === 'automation-choice' && textOf(e).includes('Recurring buy')).onClick as () => void)();
+    page(owner.address); await flush(); page(owner.address); await flush(); page(owner.address); await flush();
+    const tree = page(owner.address);
+    expect(nodes(tree).some(e => e.type === CreateForm)).toBe(false);
+    expect(find(tree, e => e.props.className === 'automation-choice' && textOf(e).includes('Recurring buy')).disabled).toBe(true);
+  });
   it('does not let a late response for another account populate the workspace', async () => { const old = deferred<unknown>(); f.overview.mockReturnValueOnce(old.promise); work(); await flush(); work(); await flush(); work(other); await flush(); expect(textOf(work(other))).toContain('Wallet session verified'); old.resolve({ ok: true, value: { ...overview, rules: [{ name: 'PRIVATE OLD OWNER RECORD' }] } }); await flush(); expect(textOf(work(other))).not.toContain('PRIVATE OLD OWNER RECORD'); });
   it('preserves the selected creation flow during a transient refresh error', async () => {
     work(); await flush(); work(); await flush();
@@ -196,7 +231,7 @@ describe('Automation management server authorization', () => {
     host.unmount(); host = new HookHarness(); f.reads = []; f.overview.mockReset();
     f.overview.mockResolvedValueOnce({ ok: false, code: 'WALLET_SESSION_REQUIRED' }).mockResolvedValue({ ok: true, value: overview });
     page(null); await flush(); page(null); await flush();
-    expect(textOf(page(null))).toContain('Verify wallet ownership to use automations.');
+    expect(textOf(page(null))).toContain('Verify wallet ownership to see your automations.');
     page(owner.address); await flush(); page(owner.address); await flush();
     expect(f.reads).toEqual(['all', 'overview']); expect(textOf(page(owner.address))).toContain('Wallet session verified');
   });

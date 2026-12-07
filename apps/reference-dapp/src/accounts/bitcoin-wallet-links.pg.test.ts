@@ -29,9 +29,10 @@ it('serves schema 40 without wallet links and pins the opt-in schema 41 associat
   await store.linkBitcoinWallet(first, proof(1), now);
   expect(await store.bitcoinWalletLink(first.accountId)).toBeNull();
   expect(await assertSchemaCompatible(db)).toMatchObject({ version: 40, application: 28 });
-  await migrate(db, chain);
+  // Schema 41 exactly (0042, conversation history, is certified after it and not part of this case).
+  await migrate(db, chain.slice(0, 41));
   expect(await assertSchemaCompatible(db)).toMatchObject({ version: 41, application: 28 });
-  await expect(assertSchemaCompatible(db, undefined, [{ ...certificate, migrations: certificate.migrations.slice(0, -1) }])).rejects.toThrow('MIGRATION_HISTORY_MISMATCH');
+  await expect(assertSchemaCompatible(db, undefined, [{ ...certificate, migrations: certificate.migrations.filter(m => m.version < 41) }])).rejects.toThrow('MIGRATION_HISTORY_MISMATCH');
   expect(await store.bitcoinWalletLink(first.accountId)).toEqual({ address: null });
   await expect(store.linkBitcoinWallet(first, proof(1), now)).rejects.toThrow('BITCOIN_WALLET_PROOF_USED');
 

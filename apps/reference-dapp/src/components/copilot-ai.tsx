@@ -19,6 +19,8 @@ import { assistantSimulation } from '../domain/assistant-facts';
 import type { LifecycleView } from '../domain/conversation-lifecycle';
 import { automationCreated, awaitingAmount as engineAwaitingAmount, closeSegment, contextChange, emptyConversation, finishTurn, observeWorkflow, proposalApplied, recordProposal, startTurn,
   type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
+import { namesSavedRecipient, rebindCopilot, restorableCopilot, restoredCopilot, snapshotOf, UNBOUND_SNAPSHOT, type ContextSnapshot, type CopilotBinding,
+  type RestorableCopilot } from '../domain/copilot-conversation';
 import { solanaLiquidityPositions, solanaLiquidityPrice } from '../app/solana-liquidity-action';
 import { solanaMainnetLiquidityPrice } from '../app/solana-mainnet-liquidity-action';
 import { catalogLiquidityPrice } from '../app/uniswap-liquidity-action';
@@ -108,6 +110,11 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   const configured = useProductBootstrap().copilotMode;
   const [mode, setMode] = useState<CopilotMode | 'loading'>(configured ?? 'loading');
   const status = useRef<Promise<CopilotMode> | null>(null);
+  /**
+   * BUILD-FLOFI-CONVERSATION-HISTORY-001 (review CHAT-5): the mode as this page knows it now, and whether a kept question was reopened here. A
+   * question can only be open on /app once the status said the Copilot interprets (every turn waits for it); a reopened one can come back before.
+   */
+  const known = useRef<CopilotMode | 'loading'>(configured ?? 'loading'), reopened = useRef(false);
   const [busy, setBusy] = useState(false);
   const conversation = useRef<CopilotConversation>(emptyConversation());
   const proposals = useRef(new WeakMap<Command, string>());
@@ -157,7 +164,13 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     let stopped = false;
     const pending = copilotStatus().then(result => result.mode, () => 'off' as const);
     status.current = pending;
-    void pending.then(next => { if (!stopped) setMode(next); });
+    void pending.then(next => {
+      if (stopped) return;
+      known.current = next; setMode(next);
+      // Review CHAT-5: the Copilot cannot interpret on this page after all: a question reopened before that was known is closed (open, it would
+      // take every message as its answer and only the guidance would answer). Nothing to close on /app (no question opens before this answer).
+      if (next !== 'live' && next !== 'replay' && reopened.current) { reopened.current = false; restored.current = null; conversation.current = closeSegment(conversation.current); }
+    });
     return () => { stopped = true; };
   }, []);
   /** A read-only snapshot of Flofi state for the engine, taken now. */
@@ -299,14 +312,48 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
    * or saved-name read still in flight) then writes nothing into it — no transcript, open clarification, language or referent — and has no effect.
    */
   const generation = useRef(0);
+  /**
+   * BUILD-FLOFI-CONVERSATION-HISTORY-001: an open question restored with its conversation, until it is bound again to the exact context it was
+   * asked in (`rebind`). While unbound it is kept as it was saved, and an answer to it is refused as stale, like any question whose context changed.
+   */
+  const restored = useRef<{ readonly saved: RestorableCopilot; readonly bound: CopilotBinding } | null>(null);
   /** BUILD-FLOFI-CONVERSATIONAL-001: a new owner or workflow starts a new conversation; nothing of the previous one carries over. */
   const clear = useCallback(() => {
+    restored.current = null; reopened.current = false;
     generation.current += 1;
     conversation.current = emptyConversation(); committing.current = null; watched.current = null; appliedWorkflow.current = null;
     conversationKey.current = null; fetched.current = { owner: null, price: null, positions: null };
     positionFacts.current = null; positionEpoch.current += 1;
   }, []);
   const language = useCallback(() => conversation.current.language, []);
+  /** BUILD-FLOFI-CONVERSATION-HISTORY-001: binds a restored question to `now` when `now` is exactly the context it was asked in. */
+  const rebind = useCallback((now: ContextSnapshot) => {
+    const held = restored.current;
+    if (!held || conversation.current.draft?.snapshot !== UNBOUND_SNAPSHOT) return;
+    const next = rebindCopilot(conversation.current, held.bound, now);
+    if (next) { conversation.current = next; restored.current = null; }
+  }, []);
+  /** BUILD-FLOFI-CONVERSATION-HISTORY-001: the open request as it may be kept with its conversation (a restored one still unbound: as it was saved). */
+  const restorable = useCallback((): RestorableCopilot | null => {
+    // Final review (DP-7): while the account's saved names are not known (being read, or dropped to be read again), no question is kept, nor a
+    // restored one saved again: one naming a saved recipient could not be recognized (`restorableCopilot`).
+    const list = savedRecipientsSnapshot();
+    if (list.status === 'IDLE' || list.status === 'LOADING') return null;
+    if (restored.current && conversation.current.draft?.snapshot === UNBOUND_SNAPSHOT)
+      return namesSavedRecipient(restored.current.saved.state, list.recipients) ? null : restored.current.saved;
+    return restorableCopilot(conversation.current, list.recipients);
+  }, []);
+  /**
+   * BUILD-FLOFI-CONVERSATION-HISTORY-001: reopens a kept question (after `clear`); false when it does not read as one (nothing changes then).
+   * Review CHAT-5: never where this page already knows the Copilot cannot interpret (the question would hold the chat; it stays history).
+   */
+  const restore = useCallback((value: unknown): boolean => {
+    if (known.current !== 'loading' && known.current !== 'live' && known.current !== 'replay') return false;
+    const read = restoredCopilot(value);
+    if (!read) return false;
+    conversation.current = read.state; restored.current = { saved: read.saved, bound: read.bound }; reopened.current = true;
+    return true;
+  }, []);
   /** Whether FloFi's own clarification question is open (the request still misses a required field). */
   const drafting = useCallback(() => Boolean(conversation.current.draft), []);
   /**
@@ -315,11 +362,12 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
    * would refuse that answer as stale), so a shortcut is never computed for another wallet or workflow.
    */
   const awaitingAmountNow = useCallback((): { readonly request: AwaitingAmount; readonly evm: string | null; readonly solana: string | null; readonly workflow: Workflow } | null => {
-    const state = conversation.current, request = engineAwaitingAmount(state);
-    if (!request || !state.draft) return null;
     const now = latest.current, store = now.workflow;
     const snapshot = { workflow: store.state.workflow, pending: store.pending, wallet: now.wallet.account, walletChainId: now.wallet.chainId,
       solanaOwner: activeNetworkScope() === 'ENGINEERING' ? now.orca.owner : positionOwners(now).solana };
+    rebind(snapshot);
+    const state = conversation.current, request = engineAwaitingAmount(state);
+    if (!request || !state.draft) return null;
     return contextChange(state.draft.snapshot, snapshot) ? null : { request, evm: now.wallet.account, solana: now.orca.owner, workflow: store.state.workflow };
   }, []);
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: FloFi just explained a DeFi concept, so "não entendi" refers to it (not to an execution blocker). */
@@ -380,6 +428,8 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       // The workflow, proposal and wallet this message is written against, taken before FloFi reads the saved names: a change while it reads them
       // (or while the model interprets) discards the late answer, exactly as without the read.
       const sent = contextNow();
+      // BUILD-FLOFI-CONVERSATION-HISTORY-001: a restored question answered in the exact context it was asked in is bound to it (otherwise stale).
+      rebind(snapshotOf(sent));
       // The account's saved names, read again when stale (signed out or not available: none, and nothing is offered).
       // Never more than a moment: a slow read leaves the turn with the list already known.
       await Promise.race([loadSavedRecipients({ ifStale: true }).catch(() => undefined), new Promise(resolve => setTimeout(resolve, 2500))]);
@@ -466,7 +516,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   const proposalSentence = useCallback((command: Command | undefined) => command ? proposals.current.get(command) ?? null : null, []);
   return { mode, enabled: mode === 'live' || mode === 'replay', mayInterpret: mode === 'loading' || mode === 'live' || mode === 'replay', busy, respond,
     reset, proposalSentence, learning, refreshLearning, committed, clear, language, drafting, explaining, automationCreated: automationCreatedNow,
-    awaitingAmount: awaitingAmountNow,
+    awaitingAmount: awaitingAmountNow, restorable, restore,
     // BTC-NATIVE-001: the Solana owner the balance shortcuts read (the same one the Copilot's own amount question uses).
     solanaOwner: () => latest.current.orca.owner,
     // R09–R12: the account's saved recipients as this page holds them now (display only: the chat names a Batch Payment's recipients by label).

@@ -7,6 +7,7 @@
  * keeps the release isolated on 3108. The value is strict: decimal digits without sign, spaces or leading zeros, an unprivileged port
  * (1024–65535), and never one of the suites' own loopback harness or fork ports.
  */
+import type { Locator, Page } from '@playwright/test';
 import { PRIVACY_NOTICE_COOKIE, PRIVACY_NOTICE_VERSION } from '../src/domain/privacy-notice.ts';
 import { LANGUAGE_COOKIE, type Language } from '../src/i18n/language.ts';
 
@@ -32,14 +33,23 @@ export const APP_PORT = String(E2E_APP_PORT);
 export const APP_ORIGIN = E2E_APP_ORIGIN;
 
 /**
+ * V2 official release: FloFi V2 is the application at /app. These browser suites were written against the previous presentation of the same
+ * workspace (one engine, wallet layer, orchestration and server for both), which the deployment keeps for rollback behind
+ * `FLOFI_APP_SURFACE=legacy` (src/appv2/paths.ts, read by the product layout and src/proxy.ts). Every suite's server sets it, so the suites keep certifying that engine and the
+ * rollback surface exactly as before, unchanged; a server without it would answer /app with V2 and these suites would fail, never pass by
+ * accident. V2's own presentation is covered by its unit and component suites (src/appv2) and by the release's Staging acceptance.
+ */
+export const E2E_APP_SURFACE_ENV: Readonly<Record<string, string>> = { FLOFI_APP_SURFACE: 'legacy' };
+
+/**
  * BUILD-FLOFI-MAINNET-PRODUCT-001: the app the browser suites serve. The existing suites certify every engine, test networks included, so they run the
  * isolated engineering scope (a local, loopback-only server: FLOFI_NETWORK_SCOPE is ignored on any hosted deployment). A suite that certifies the
  * public product itself sets FLOFI_E2E_NETWORK_SCOPE=PUBLIC_MAINNET and the app runs exactly as deployed: Mainnet only, no opt-in.
  */
 export function e2eNetworkScopeEnv(value = process.env.FLOFI_E2E_NETWORK_SCOPE): Record<string, string> {
-  if (value === undefined || value === 'ENGINEERING') return { FLOFI_NETWORK_SCOPE: 'ENGINEERING_TESTNETS' };
+  if (value === undefined || value === 'ENGINEERING') return { ...E2E_APP_SURFACE_ENV, FLOFI_NETWORK_SCOPE: 'ENGINEERING_TESTNETS' };
   // An explicit empty value: nothing the parent shell exported can opt this server into engineering.
-  if (value === 'PUBLIC_MAINNET') return { FLOFI_NETWORK_SCOPE: '' };
+  if (value === 'PUBLIC_MAINNET') return { ...E2E_APP_SURFACE_ENV, FLOFI_NETWORK_SCOPE: '' };
   throw new Error('FLOFI_E2E_NETWORK_SCOPE_INVALID');
 }
 
@@ -76,3 +86,17 @@ export async function chooseLanguage(context: { addCookies(cookies: readonly Rec
   await context.addCookies([{ name: LANGUAGE_COOKIE, value: language, domain: url.hostname, path: '/', expires: -1, httpOnly: false,
     secure: url.protocol === 'https:', sameSite: 'Lax' }]);
 }
+
+/**
+ * The approved /login (owner, 2026-12-05; `src/appv2/login.tsx`): Google, Apple and Email are offered behind "Create a wallet with email or
+ * Google" (one row that opens them), and the wallet sign-in is "Browser wallet" (with "Other wallets", the same provider chooser). EN and PT.
+ */
+export const signInChoices = (page: Page): Locator => page.getByRole('button', { name: /^(Create a wallet with email or Google|Criar carteira com email ou Google)/ });
+/** One email/social sign-in method, its row opened first when it is closed. */
+export async function signInMethod(page: Page, name: 'Google' | 'Apple' | 'Email'): Promise<Locator> {
+  const choices = signInChoices(page);
+  if (await choices.getAttribute('aria-expanded') !== 'true') await choices.click();
+  return page.getByRole('group', { name: /^(Sign-in methods|Métodos de login)$/ }).getByRole('button', { name, exact: true });
+}
+/** The wallet sign-in (the wallet provider's own chooser). */
+export const browserWallet = (page: Page): Locator => page.getByRole('button', { name: /^(Browser wallet|Carteira do navegador)/ });

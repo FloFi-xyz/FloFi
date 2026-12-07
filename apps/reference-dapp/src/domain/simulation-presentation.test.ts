@@ -7,7 +7,7 @@ import { canvasAddCommand } from './canvas-authoring';
 import { payableCosts } from './conversation-lifecycle';
 import { projectReview } from './review-presentation';
 import { reviewFixture, reviewNow } from '../test-utils/review-fixture';
-import { projectSimulation, simulationStatusPresentation, simulationAmount, simulationPriceImpact, simulationError, SIMULATION_AVAILABILITY_CHECKING, type SimulationSource } from './simulation-presentation';
+import { EXECUTION_PAUSED_MESSAGE, projectSimulation, simulationStatusPresentation, simulationAmount, simulationPriceImpact, simulationError, SIMULATION_AVAILABILITY_CHECKING, type SimulationSource } from './simulation-presentation';
 const context = createBaseSepoliaReviewContext(), now = Date.parse('2026-10-06T12:00:00Z');
 const expiry = new Date(now + 120_000).toISOString();
 const swap = editorReducer(initialEditor(), { type: 'ADD_SWAP', direction: 'USDC_TO_WETH', amount: '100', slippage: '50', source: 'CHAT', baseRevision: 0 }, context).workflow;
@@ -379,5 +379,20 @@ describe('BUILD-FLOFI-UX-REFINEMENT-HISTORY-001: runtime availability still bein
     const recorded = { kind: 'public', state: { ...(fixture.source.state as object), available: false, availabilityKnown: false } } as unknown as SimulationSource;
     const withRun = projectReview(fixture.workflow, fixture.context, recorded, fixture.authorization, fixture.wallet, reviewNow);
     expect(withRun.canApprove).toBe(false); expect(withRun.bindingValid).toBe(false);
+  });
+});
+
+// V2-QA-005: with FLOFI_EXECUTION_PAUSED, prepare and review succeeded (the run AUTHORIZED) and only the wallet request was refused, yet the Editor
+// said "Simulation failed". The pause is now said as such.
+describe('V2-QA-005 an execution pause is never a failed simulation', () => {
+  it('words both pause codes as a paused server and labels them Execution unavailable', () => {
+    for (const code of ['EXECUTION_PAUSED', 'EXECUTION_PAUSE_CONFIGURATION_INVALID']) {
+      expect(simulationError(code)).toBe(EXECUTION_PAUSED_MESSAGE);
+      const presented = simulationStatusPresentation({ status: 'blocked', message: simulationError(code), expiresAt: null, steps: [{} as never], fees: [], warnings: [] });
+      expect(presented).toEqual({ label: 'Execution unavailable', message: EXECUTION_PAUSED_MESSAGE, tone: 'blocked' });
+    }
+    // A real simulation failure keeps its own label.
+    expect(simulationStatusPresentation({ status: 'blocked', message: simulationError('SIMULATION_FAILED'), expiresAt: null, steps: [{} as never], fees: [], warnings: [] }).label)
+      .toBe('Simulation failed');
   });
 });

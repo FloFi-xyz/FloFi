@@ -6,7 +6,8 @@
  *
  * What is kept, where and for how long:
  * - only in THIS browser tab's sessionStorage (removed when the tab closes), never sent to a FloFi server: the conversation's own temporary
- *   state, as the privacy notice describes it, made to outlive a reload of the same tab;
+ *   state, as the privacy notice describes it, made to outlive a reload of the same tab (FloFi V2's opt-in account history is separate:
+   `domain/conversation-history.ts` and `accounts/conversation-store.ts` keep a conversation only when the signed-in person turned it on);
  * - only for a signed-in FloFi account, under an opaque digest of its tenant and account the server supplies (`server/conversation-scope.ts`),
  *   and per workflow identity: another account, tenant or workflow never reads or receives these messages; signing out removes them;
  * - at most `CONVERSATION_LIMITS` (messages, bytes, conversations, 24 hours from the last new message); older ones are dropped, never invented
@@ -23,6 +24,8 @@ import { looksSecret } from './copilot-conversation';
 import { pageExitInProgress } from '../accounts/page-exit';
 
 export const CONVERSATION_STORAGE_PREFIX = 'flofi:conversation:v1:';
+/** APPV2: the tab's copy of a guest's V2 conversations carried through sign-in (`appv2/conversation-sync.ts`); forgotten with the rest. */
+export const V2_VISIT_STORAGE_KEY = 'flofi:v2-visit-conversations:v1';
 const FORMAT = 'flofi.conversation.v1';
 // At most about 2 million characters for the whole tab (10 × 200 000), well inside the browser's sessionStorage quota for this origin.
 export const CONVERSATION_LIMITS = Object.freeze({ messages: 200, bytes: 200_000, conversations: 10, retentionMs: 24 * 60 * 60_000 });
@@ -89,8 +92,11 @@ function withReadableReview<T extends { review?: unknown }>(value: T): T {
   const { review: _review, ...rest } = value; void _review;
   return rest as T;
 }
-/** Structural check of a stored message: anything unexpected makes the whole record unusable (nothing is guessed or repaired). */
-function storedMessage(value: unknown): ChatMessage | null {
+/**
+ * Structural check of a stored message: anything unexpected makes the whole record unusable (nothing is guessed or repaired). Exported for the
+ * account's conversation history (BUILD-FLOFI-CONVERSATION-HISTORY-001), whose messages are read back through exactly this check.
+ */
+export function storedMessage(value: unknown): ChatMessage | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const message = value as Record<string, unknown>;
   if (!Number.isSafeInteger(message.id) || (message.id as number) < 0 || typeof message.role !== 'string' || !ROLES.has(message.role) || typeof message.text !== 'string') return null;
@@ -197,5 +203,6 @@ export function forgetConversations(storage: WriteStorage, only?: { readonly sco
   try {
     if (only) { const key = conversationStorageKey(only.scope, only.workflowId); if (key) storage.removeItem(key); return; }
     for (const entry of storedKeys(storage)) storage.removeItem(entry.key);
+    storage.removeItem(V2_VISIT_STORAGE_KEY);
   } catch { /* storage is optional */ }
 }

@@ -2,7 +2,7 @@
 'use client';
 import { useLocale } from '../i18n/locale';
 
-import { useEffect } from 'react';
+import { createContext, useEffect } from 'react';
 import { Panel, useReactFlow, useStore, useStoreApi, type FitViewOptions, type PanelPosition, type ProOptions, type ReactFlowState, type Viewport } from '@xyflow/react';
 
 /**
@@ -24,6 +24,12 @@ export const CANVAS_GESTURES = Object.freeze({ panOnScroll: true, panOnScrollSpe
  * A device that cannot be told apart keeps the existing pan, never an unexpected zoom.
  */
 export type WheelSource = 'mouse' | 'trackpad';
+/**
+ * APPV2 (owner request of 2026-12-06): given by the V2 workspace, the Simulate and Execute Canvas take the same wheel navigation as Create's
+ * (`CanvasWheelNavigation`: a mouse wheel zooms at the cursor, a trackpad pans, a scrollable list inside scrolls). Absent (every existing page),
+ * their wheel behaves as before.
+ */
+export const CanvasWheelZoomContext = createContext(false);
 export type WheelSample = { readonly deltaMode: number; readonly deltaX: number; readonly deltaY: number; readonly wheelDeltaY?: number | undefined };
 export function wheelSource(event: WheelSample): WheelSource {
   const mode = event.deltaMode;

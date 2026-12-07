@@ -20,6 +20,7 @@
  */
 import { isBatchPaymentNode } from '@defi-workflow-engine/workflow-contracts';
 import type { Workflow } from './initial-workflow';
+import { canonicalContent } from './step-content';
 import { compositionWorkflow, sameSequenceAsset, sequenceOrder, stepAssets, type CompletedStep, type WorkflowSequence } from './workflow-sequence';
 
 type Node = Workflow['nodes'][number];
@@ -28,11 +29,21 @@ export type DependencyBases = Readonly<Record<string, string>>;
 
 /** What a step declares about its output (action, network, inputs, limits, route): an edit of any of them changes it. FNV-1a, 64 bits. */
 export function producerBasis(node: Pick<Node, 'actionType' | 'chainId' | 'inputs' | 'userConstraints' | 'adapterConstraints'>): string {
-  const text = JSON.stringify([node.actionType, node.chainId, node.inputs, node.userConstraints, node.adapterConstraints]);
+  return fnv1a(canonicalContent([node.actionType, node.chainId, node.inputs, node.userConstraints, node.adapterConstraints]));
+}
+/**
+ * V2-QA-014: the basis read by content (`canonicalContent`), so a step restored from PostgreSQL (jsonb reorders object keys) has the same basis
+ * as the same step built in this session. A record made before (key-order text) still matches the step it was made against (`basisHolds`).
+ */
+function legacyProducerBasis(node: Pick<Node, 'actionType' | 'chainId' | 'inputs' | 'userConstraints' | 'adapterConstraints'>): string {
+  return fnv1a(JSON.stringify([node.actionType, node.chainId, node.inputs, node.userConstraints, node.adapterConstraints]));
+}
+function fnv1a(text: string): string {
   let hash = 0xcbf29ce484222325n;
   for (let i = 0; i < text.length; i++) hash = BigInt.asUintN(64, (hash ^ BigInt(text.charCodeAt(i))) * 0x100000001b3n);
   return hash.toString(16).padStart(16, '0');
 }
+const basisHolds = (basis: string, node: Node) => basis === producerBasis(node) || basis === legacyProducerBasis(node);
 
 /**
  * Which earlier step funds each step that spends ONE asset, by node id: the sequence runtime's own rule (the latest earlier step that delivers
@@ -129,7 +140,7 @@ export function dependencyStates(workflow: Workflow, sequence: WorkflowSequence 
     const producer = sequence!.steps[step.fundedBy]!, node = workflow.nodes.find(item => item.nodeId === producer.nodeId);
     const where = { step: step.index + 1, from: producer.index + 1 }, basis = bases?.[step.nodeId];
     const delivered = deliveredUnits(node, step.input.decimals, estimateOf(producer.nodeId), completed[producer.index], now);
-    if (basis !== undefined && node && basis !== producerBasis(node)) out.set(step.nodeId, { kind: 'stale', ...where, reason: 'UPSTREAM_CHANGED' });
+    if (basis !== undefined && node && !basisHolds(basis, node)) out.set(step.nodeId, { kind: 'stale', ...where, reason: 'UPSTREAM_CHANGED' });
     else if (delivered !== null && BigInt(step.input.amount) > delivered) out.set(step.nodeId, { kind: 'stale', ...where, reason: 'ABOVE_UPSTREAM' });
     else out.set(step.nodeId, { kind: 'consistent' });
   }

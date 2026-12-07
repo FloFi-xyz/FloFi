@@ -3,7 +3,7 @@ import { defineConfig } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { existsSync } from 'node:fs';
-import { E2E_APP_ORIGIN, E2E_APP_PORT, returningVisitor } from './e2e/app-origin';
+import { E2E_APP_ORIGIN, E2E_APP_PORT, E2E_APP_SURFACE_ENV, returningVisitor } from './e2e/app-origin';
 
 // Dashboard → actual server actions → embedded backend → disposable PostgreSQL.
 // No RPC harness server or financial execution is needed: the spec prepares its
@@ -31,6 +31,6 @@ export default defineConfig({
     viewport: { width: 1440, height: 900 }, serviceWorkers: 'block', locale: 'en-US', colorScheme: 'light', reducedMotion: 'reduce',
     trace: 'off', screenshot: 'only-on-failure' },
   webServer: { command: 'pnpm start', url: E2E_APP_ORIGIN, reuseExistingServer: false, timeout: 60_000,
-    env: { PORT: String(E2E_APP_PORT), NEXT_TELEMETRY_DISABLED: '1', PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1',
+    env: { ...E2E_APP_SURFACE_ENV, PORT: String(E2E_APP_PORT), NEXT_TELEMETRY_DISABLED: '1', PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1',
       FLOFI_RUNTIME: 'embedded', DATABASE_URL: database.href, FLOFI_SESSION_SECRET: process.env.FLOFI_E2E_SESSION_SECRET } },
 });

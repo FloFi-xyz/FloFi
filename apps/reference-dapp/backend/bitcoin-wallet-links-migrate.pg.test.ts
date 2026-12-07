@@ -62,7 +62,7 @@ it('applies only the certified 0041 on exact schema 40; refuses below 40; reruns
   expect(JSON.parse(applied.stdout)).toEqual({ tenantId: 'default', applied: [41] });
   expect(await installed()).toBe(true);
   expect((await db.query('SELECT version, name, sha256 FROM schema_migrations WHERE version >= 29 ORDER BY version')).rows)
-    .toEqual(CERTIFICATE.migrations.map(m => ({ ...m })));
+    .toEqual(CERTIFICATE.migrations.slice(0, 13).map(m => ({ ...m })));
   expect(CERTIFICATE.migrations[12]).toEqual({ version: 41, name: 'bitcoin_wallet_links', sha256: '135b284c540fd73a8b6ca4b810ed271350d43d98a58375494797b5fd43616dea' });
   await db.query(`INSERT INTO flofi_bitcoin_wallet_links (tenant_id, account_id, address, linked_at) VALUES ('default', $1, $2, now())`, [ACCOUNT, ADDRESS]);
 

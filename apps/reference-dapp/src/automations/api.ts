@@ -49,6 +49,17 @@ const argsOf = (request: HttpRequest) => {
   return body.args as readonly unknown[];
 };
 
+/**
+ * V2-QA-017: whether this API's automation configuration is valid, which registered routes alone do not prove. The `availability`
+ * operation answers it and `main.ts api` logs it at start (`automation.api_enabled` only when valid). `reason` names a variable, never a value.
+ */
+export type AutomationApiAvailability = { readonly enabled: true; readonly code: null }
+  | { readonly enabled: false; readonly code: 'AUTOMATIONS_NOT_ENABLED' | 'AUTOMATION_CONFIGURATION_INVALID'; readonly reason: string | null };
+export function automationApiAvailability(env: Env): AutomationApiAvailability {
+  const config = readAutomationConfig(env);
+  return config.enabled ? { enabled: true, code: null } : { enabled: false, code: config.code, reason: config.reason ?? null };
+}
+
 export type AutomationApiDeps = { readonly db: Database; readonly tenantId: string; readonly backend: Backend; readonly logger: Logger; readonly now?: () => Date };
 export function automationApiRoutes(env: Env, deps: AutomationApiDeps): Route[] {
   const config = readAutomationConfig(env), now = deps.now ?? (() => new Date()), log = automationLogger(deps.logger);

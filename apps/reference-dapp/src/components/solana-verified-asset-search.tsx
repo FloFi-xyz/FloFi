@@ -8,10 +8,11 @@ import { searchSolanaCatalog, registerSolanaDisplayCatalog, type SolanaAssetCata
 import { ProviderLogo, TokenBrandIcon } from './brand-icon';
 import type { AssetSearchCopy } from './asset-search';
 
-export function SolanaVerifiedAssetSearch({ selected, onSelect, copy }: {
-  selected: string | undefined; onSelect(symbol: string): void; copy: AssetSearchCopy;
-}): ReactNode {
-  const [query, setQuery] = useState('');
+/**
+ * The search itself, for this component and for any other presentation of it (APPV2's token selector): the verified catalog, read when the
+ * search opens and again on `retry`, narrowed by `query` to at most 12 results. A result's reference is `SOL` or `mint@decimals`.
+ */
+export function useSolanaVerifiedSearch(query: string) {
   const [catalog, setCatalog] = useState<SolanaAssetCatalog | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const [attempt, setAttempt] = useState(0);
@@ -23,12 +24,20 @@ export function SolanaVerifiedAssetSearch({ selected, onSelect, copy }: {
     return () => { active = false; };
   }, [attempt]);
   const results = status === 'ready' ? searchSolanaCatalog(catalog!.assets, query).slice(0, 12) : [];
+  return { status, catalog, results, retry: () => setAttempt(n => n + 1) };
+}
+export const solanaReference = (token: { readonly native: boolean; readonly mint: string; readonly decimals: number }) => token.native ? 'SOL' : `${token.mint}@${token.decimals}`;
+export function SolanaVerifiedAssetSearch({ selected, onSelect, copy }: {
+  selected: string | undefined; onSelect(symbol: string): void; copy: AssetSearchCopy;
+}): ReactNode {
+  const [query, setQuery] = useState('');
+  const { status, catalog, results, retry } = useSolanaVerifiedSearch(query);
   return <>
     <label className="composer-stock-search"><span className="composer-bridge-picker-heading">{copy.heading}</span>
       <input type="search" aria-label={copy.searchLabel} placeholder={copy.placeholder} autoComplete="off" spellCheck={false} maxLength={64}
         value={query} onChange={event => setQuery(event.target.value)}/></label>
     {status === 'loading' ? <p className="composer-stock-status" role="status">{copy.loading}</p>
-      : status === 'unavailable' ? <p className="composer-stock-status" role="status">{copy.unavailable} <button type="button" onClick={() => setAttempt(n => n + 1)}>{copy.retry}</button></p>
+      : status === 'unavailable' ? <p className="composer-stock-status" role="status">{copy.unavailable} <button type="button" onClick={retry}>{copy.retry}</button></p>
       : !results.length ? <p className="composer-stock-status" role="status">{copy.empty}</p>
       : <ul className="composer-stock-results" aria-label={copy.results}>
         {results.map(token => <li key={token.native ? 'native' : token.mint}><button type="button" className="composer-stock-option" aria-pressed={(token.native ? selected === 'SOL' : selected === `${token.mint}@${token.decimals}`)}

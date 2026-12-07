@@ -105,9 +105,9 @@ async function reverse(t: TestDatabase): Promise<string | null> {
 describe('BUILD-BITCOIN-WALLET-002: certificate for 0041 bitcoin_wallet_links (v28 build, PostgreSQL)', { timeout: 120_000 }, () => {
   it('certifies the exact bytes after 0029–0040 for the v28 build; one CREATE TABLE and nothing else', async () => {
     expect(CERTIFICATE.base).toEqual(V28[27]);
-    expect(CERTIFICATE.migrations.map(m => m.version)).toEqual([29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41]);
+    expect(CERTIFICATE.migrations.slice(0, 13).map(m => m.version)).toEqual([29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41]);
     expect(CERTIFICATE.migrations[12]).toEqual({ version: 41, name: 'bitcoin_wallet_links', sha256: SHA_0041 });
-    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#33-certificate-0041_bitcoin_wallet_links');
+    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#34-certificate-0042_conversation_history');
     expect(forwardMigrationSqlUrl(CERTIFICATE.migrations[12]!).pathname).toMatch(/\/packages\/cloud-runtime\/optional-migrations\/0041_bitcoin_wallet_links\.sql$/);
     // 0001–0040 stay exactly as shipped or certified: the base and every earlier identity are unchanged.
     expect(CERTIFICATE.migrations.slice(0, 12).map(m => m.version)).toEqual([29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]);
@@ -148,7 +148,7 @@ describe('BUILD-BITCOIN-WALLET-002: certificate for 0041 bitcoin_wallet_links (v
 
     // The v28 build serves 41 through this certificate; the certificate as it stood at 0040, no certificate and a strict check refuse it.
     expect(await assertSchemaCompatible(t.db, V28)).toMatchObject({ version: 41, application: 28,
-      forward: CERTIFICATE.migrations.map(m => ({ version: m.version })) });
+      forward: CERTIFICATE.migrations.slice(0, 13).map(m => ({ version: m.version })) });
     await expect(assertSchemaCompatible(t.db, V28, [PREVIOUS])).rejects.toThrow('MIGRATION_HISTORY_MISMATCH');
     await expect(assertSchemaCompatible(t.db, V28, [])).rejects.toThrow('MIGRATION_HISTORY_MISMATCH');
     await expect(assertSchemaCurrent(t.db, V28)).rejects.toThrow('MIGRATION_HISTORY_MISMATCH');

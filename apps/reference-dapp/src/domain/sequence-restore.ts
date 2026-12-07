@@ -9,7 +9,7 @@
  * step that cannot be proven ends the restored history, so a completed financial action is never offered again and nothing unproven is ever
  * treated as done. Pure apart from the injected reader.
  */
-import { deliveredByRecord, fundingAllocations, SEQUENCE_RUNTIMES, stepNodeKey, type CompletedStep, type WorkflowSequence } from './workflow-sequence';
+import { deliveredByRecord, fundingAllocations, sameStepNode, SEQUENCE_RUNTIMES, type CompletedStep, type WorkflowSequence } from './workflow-sequence';
 import type { Workflow } from './initial-workflow';
 
 /**
@@ -90,7 +90,7 @@ export async function proveCompletions(stored: readonly StoredCompletion[], work
   if (!sequence) return { proven, unreadable: false };
   for (const [index, item] of stored.entries()) {
     const step = sequence.steps[index], node = step && workflow.nodes.find(candidate => candidate.nodeId === step.nodeId);
-    if (!step || !node || step.nodeId !== item.nodeId || stepNodeKey(node) !== item.node) break;
+    if (!step || !node || step.nodeId !== item.nodeId || !sameStepNode(item.node, node)) break;
     if (!RESTORABLE_RUNTIMES.includes(item.kind)) return { proven, unreadable: true };
     let record: unknown;
     try { record = await read(item.kind, item.runKey, step.chainId, step.projection); } catch { return { proven, unreadable: true }; }

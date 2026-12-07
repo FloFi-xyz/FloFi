@@ -122,7 +122,8 @@ export function HomePage({ language }: { language: SiteLanguage }) {
           <div className={styles.todayGrid}>
             <div><span id="today-networks" className={styles.mono}>{t.networksLabel}</span>
               <ul className={styles.networkLogos} aria-labelledby="today-networks">{SITE_NETWORKS.map(network => <li key={network.name}>
-                <a href={network.href} target="_blank" rel="noopener noreferrer" aria-label={network.name} title={network.name} className={styles.networkLink}>
+                <a href={network.href} target="_blank" rel="noopener noreferrer" aria-label={network.receiveOnly ? `${network.name} (${t.receiveOnly})` : network.name}
+                  title={network.receiveOnly ? `${network.name} (${t.receiveOnly})` : network.name} className={styles.networkLink}>
                   <NetworkMark network={network}/></a>
               </li>)}</ul>
             </div>

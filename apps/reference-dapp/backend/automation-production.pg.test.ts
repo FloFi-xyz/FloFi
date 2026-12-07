@@ -106,4 +106,54 @@ describe('BUILD-AUTOMATION-001 production entry points (main.ts api + main.ts wo
     expect(events('worker')).toContain('automation.worker_enabled');
     expect([...events('api'), ...events('worker')].filter(e => e === 'automation.api_disabled' || e === 'automation.worker_disabled')).toEqual([]);
   }, 120_000);
+
+  // V2-QA-017: the entry points as Railway Staging runs them (Railway metadata, the explicit declaration, the `staging` branch's isolated
+  // tenant and Vercel origin), and as Railway production would see that same origin: valid automations, or a start that says why not.
+  it('V2-QA-017: Railway Staging API and worker start with valid automations; an invalid API configuration is reported as unavailable', async () => {
+    const lines: Record<string, string[]> = {};
+    const launch = (name: string, role: 'api' | 'worker', env: Record<string, string>) => {
+      const child = spawn(process.execPath, ['backend/main.ts', role], { cwd, env: { PATH: process.env.PATH ?? '', TMPDIR: tmpdir(), NODE_ENV: 'test',
+        DATABASE_URL: t.url, FLOFI_AUTOMATIONS: 'enabled', FLOFI_AUTOMATION_PRICE_SOURCE: 'off', RAILWAY_PROJECT_ID: 'staging-project',
+        RAILWAY_ENVIRONMENT_ID: 'staging-environment', FLOFI_PUBLIC_ORIGIN: 'https://flofi-git-staging-team.vercel.app', ...env },
+        stdio: ['ignore', 'pipe', 'pipe'] });
+      lines[name] = [];
+      child.stdout!.on('data', (chunk: Buffer) => lines[name]!.push(...chunk.toString('utf8').split('\n').filter(Boolean)));
+      children.add(child);
+      return child;
+    };
+    const events = (name: string) => lines[name]!.flatMap(line => { try { return [JSON.parse(line) as { event?: string; error_code?: string; reason?: string; tenant_id?: string; stage?: string }]; } catch { return []; } });
+    const event = (name: string, wanted: readonly string[]) => until(async () => events(name).find(e => wanted.includes(e.event ?? '')));
+    const staging = { FLOFI_DEPLOYMENT_ENVIRONMENT: 'staging', TENANT_ID: 'pv-staging-e919a753' };
+    const secret = { API_AUTH_TOKEN: TOKEN, FLOFI_AUTOMATION_SECRET: 'staging-automation-secret-'.padEnd(64, 's'), HOST: '127.0.0.1' };
+    const port = String(await freePort()), invalidPort = String(await freePort());
+    const api = launch('api', 'api', { ...staging, ...secret, PORT: port });
+    const worker = launch('worker', 'worker', { ...staging, EVIDENCE_DIRECTORY: join(dir, 'staging-evidence') });
+    // The same Railway API without the declaration: its routes register, its start says the configuration is not valid, and why.
+    const production = launch('production', 'api', { ...secret, TENANT_ID: 'default', PORT: invalidPort });
+    // A misspelled declaration, or a declared Staging without its own tenant, never starts: nothing (reconciliation, relays, the queue) can run
+    // under the wrong tenant. Exit 1 with the closed code at stage `config`, before the database is opened.
+    const misdeclaredApi = launch('misdeclared-api', 'api', { FLOFI_DEPLOYMENT_ENVIRONMENT: 'Staging', TENANT_ID: 'pv-staging-e919a753', ...secret,
+      PORT: String(await freePort()) });
+    const untenantedWorker = launch('untenanted-worker', 'worker', { FLOFI_DEPLOYMENT_ENVIRONMENT: 'staging', EVIDENCE_DIRECTORY: join(dir, 'untenanted-evidence') });
+    const exited = (child: ChildProcess) => new Promise<number | null>(resolve => { if (child.exitCode !== null) resolve(child.exitCode); else child.once('exit', code => resolve(code)); });
+    try {
+      expect(await event('api', ['automation.api_enabled', 'automation.api_unavailable', 'automation.api_disabled'])).toMatchObject({ event: 'automation.api_enabled' });
+      expect(await event('worker', ['automation.worker_enabled', 'automation.worker_disabled'])).toMatchObject({ event: 'automation.worker_enabled' });
+      expect(events('worker').find(e => e.event === 'worker.starting')).toMatchObject({ tenant_id: 'pv-staging-e919a753' });
+      expect(await event('production', ['automation.api_enabled', 'automation.api_unavailable', 'automation.api_disabled']))
+        .toMatchObject({ event: 'automation.api_unavailable', error_code: 'AUTOMATION_CONFIGURATION_INVALID', reason: 'FLOFI_PUBLIC_ORIGIN' });
+      // Availability answers the actual configuration on both APIs (Staging: enabled; the refused one: its closed code).
+      const availability = (p: string) => automationAvailability({ ...web, env: { API_BASE_URL: `http://127.0.0.1:${p}`, API_AUTH_TOKEN: TOKEN } });
+      await until(async () => (await fetch(`http://127.0.0.1:${port}/readyz`)).ok);
+      await until(async () => (await fetch(`http://127.0.0.1:${invalidPort}/readyz`)).ok);
+      expect(await availability(port)).toEqual({ enabled: true, code: null });
+      expect(await availability(invalidPort)).toEqual({ enabled: false, code: 'AUTOMATION_CONFIGURATION_INVALID' });
+      expect([await exited(misdeclaredApi), await exited(untenantedWorker)]).toEqual([1, 1]);
+      expect(events('misdeclared-api').find(e => e.event === 'backend.failed')).toMatchObject({ stage: 'config', error_code: 'DEPLOYMENT_ENVIRONMENT_INVALID' });
+      expect(events('untenanted-worker').find(e => e.event === 'backend.failed')).toMatchObject({ stage: 'config', error_code: 'STAGING_TENANT_REQUIRED' });
+      expect([...events('misdeclared-api'), ...events('untenanted-worker')].filter(e => /starting$/.test(e.event ?? ''))).toEqual([]);
+      // The valid Staging worker keeps running beside them.
+      expect(worker.exitCode).toBeNull();
+    } finally { await Promise.all([api, worker, production, misdeclaredApi, untenantedWorker].map(stop)); }
+  }, 120_000);
 });

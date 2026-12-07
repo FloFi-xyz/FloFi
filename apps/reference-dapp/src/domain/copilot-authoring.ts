@@ -276,10 +276,29 @@ export function amountReadings(token: string): string[] {
   return [...new Set(out.map(canonicalDecimal))];
 }
 type Reading = { readonly value: string; readonly negative: boolean; readonly percent: boolean };
+/**
+ * QA-001/011: an amount written in words, read only when a unit follows it — a currency word or a token symbol — so it names a quantity of that
+ * unit: "half a dollar", "meio dólar", "metade de um dólar", "a quarter of a dollar", "um quarto de um USDC", "two dollars", "três USDC". Never read:
+ * a bare "half"/"metade" (it may mean half of a balance, which stays a relative amount), "metade de USDC", "half of my USDC", "um pouco".
+ */
+/** The unit after a word amount: a currency word (any case) or a token symbol as written, in capitals (WETH, SOL, USDC). */
+const unitWord = (word: string) => /^(?:d[oó]lar(?:es)?|dollars?|bucks?|usd[ct]?|reais|real|euros?)$/iu.test(word) || /^[A-Z][A-Z0-9]{1,9}$/.test(word);
+const WORD_NUMBERS: Readonly<Record<string, string>> = { one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9', ten: '10',
+  um: '1', uma: '1', dois: '2', duas: '2', 'três': '3', tres: '3', quatro: '4', cinco: '5', seis: '6', sete: '7', oito: '8', nove: '9', dez: '10' };
+const NEXT = String.raw`\s+(\p{L}[\p{L}\d]*)`;
+const WORD_AMOUNTS: readonly (readonly [RegExp, (match: RegExpMatchArray) => string])[] = [
+  [new RegExp(String.raw`(?<![\p{L}])(?:half\s+(?:a|an|one)|mei[oa]|metade\s+de\s+(?:um|uma))${NEXT}`, 'giu'), () => '0.5'],
+  [new RegExp(String.raw`(?<![\p{L}])(?:a\s+quarter\s+of\s+(?:a|an|one)|um\s+quarto\s+de\s+(?:um|uma))${NEXT}`, 'giu'), () => '0.25'],
+  [new RegExp(String.raw`(?<![\p{L}])(${Object.keys(WORD_NUMBERS).join('|')})${NEXT}`, 'giu'), match => WORD_NUMBERS[match[1]!.toLowerCase()]!],
+];
+function wordAmounts(text: string): Reading[] {
+  return WORD_AMOUNTS.flatMap(([pattern, value]) => [...text.matchAll(pattern)].filter(match => unitWord(match.at(-1)!))
+    .map(match => ({ value: value(match), negative: false, percent: false })));
+}
 function numbersIn(text: string): Reading[] {
   // Digits inside addresses and other hex strings are not amounts.
   const clean = text.replace(/0x[0-9a-f]*/gi, ' ');
-  const out: Reading[] = [];
+  const out: Reading[] = [...wordAmounts(clean)];
   for (const match of clean.matchAll(/(?<![A-Za-z0-9_.,])\d(?:[\d.,]*\d)?/g)) {
     const before = clean[match.index - 1], after = clean.slice(match.index + match[0].length);
     for (const value of amountReadings(match[0])) out.push({ value, negative: before === '-' || before === '−', percent: /^\s?%/.test(after) });

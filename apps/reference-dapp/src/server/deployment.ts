@@ -23,6 +23,21 @@ export function deploymentEnvironment(env: Env): DeploymentEnvironment {
   return isHostedDeployment(env) ? 'production' : 'local';
 }
 
+/**
+ * V2-QA-017: a Railway deployment that is not production says so explicitly with `FLOFI_DEPLOYMENT_ENVIRONMENT=staging`. Without the
+ * declaration a Railway environment stays production (unchanged). The declaration is honoured only on Railway (`RAILWAY_*` set) and never
+ * beside Vercel metadata; any other value, host or combination is `INVALID`, which fails closed: no public origin and no tenant, and the
+ * Railway API and worker refuse to start (`backend/main.ts`). It relaxes exactly one rule, the canonical production origin of `publicOrigin`
+ * (see there), and nothing else: `deploymentEnvironment` still says `production`, so every other production-only rule (provider environments,
+ * Developer live) keeps applying, and the wallet and card origins stay unavailable as before (`wallet-origin.ts`, `card-origin.ts`).
+ */
+export function declaredStage(env: Env): 'staging' | 'INVALID' | null {
+  const raw = env.FLOFI_DEPLOYMENT_ENVIRONMENT;
+  if (raw === undefined || raw === '') return null;
+  const railway = Boolean(env.RAILWAY_PROJECT_ID || env.RAILWAY_ENVIRONMENT_ID);
+  return raw === 'staging' && railway && !env.VERCEL && !env.VERCEL_ENV ? 'staging' : 'INVALID';
+}
+
 const TENANT = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 /**
  * The tenant that scopes every durable row this deployment writes. Production and local keep `TENANT_ID` (default `default`).
@@ -30,6 +45,8 @@ const TENANT = /^[a-z0-9][a-z0-9_-]{0,62}$/;
  * the same branch share state (restart survival), different branches never see each other's runs, leases or idempotency keys.
  */
 export function deploymentTenant(env: Env): string {
+  const stage = declaredStage(env);
+  if (stage === 'INVALID') throw new Error('DEPLOYMENT_ENVIRONMENT_INVALID');
   if (deploymentEnvironment(env) === 'preview') {
     const branch = env.VERCEL_GIT_COMMIT_REF;
     if (!branch) throw new Error('PREVIEW_BRANCH_UNKNOWN');
@@ -38,6 +55,8 @@ export function deploymentTenant(env: Env): string {
   }
   const tenant = env.TENANT_ID || 'default';
   if (!TENANT.test(tenant)) throw new Error('TENANT_ID_INVALID');
+  // A declared Staging never shares the production tenant: its own TENANT_ID is required.
+  if (stage === 'staging' && tenant === 'default') throw new Error('STAGING_TENANT_REQUIRED');
   return tenant;
 }
 
@@ -51,6 +70,16 @@ export function publicOrigin(env: Env): string | null {
   let url: URL;
   try { url = new URL(raw); } catch { return null; }
   if (url.origin !== raw || url.username || url.password) return null;
+  // A declared Railway Staging serves its own exact https origin, never the production domain or one of its subdomains, and only with its
+  // own tenant (a misdeclared Staging has no origin at all).
+  const stage = declaredStage(env);
+  if (stage === 'INVALID') return null;
+  if (stage === 'staging') {
+    try { deploymentTenant(env); } catch { return null; }
+    // A trailing-dot host (`flofi.xyz.`) is the same DNS name written differently: refused, so the comparison below cannot be sidestepped.
+    const production = new URL(FLOFI_PRODUCTION_ORIGIN).hostname, host = url.hostname.toLowerCase();
+    return url.protocol === 'https:' && !host.endsWith('.') && host !== production && !host.endsWith('.' + production) ? url.origin : null;
+  }
   // Production has one brand origin. Deliberate previews keep their exact server-configured issuer and OAuth audience.
   if (deploymentEnvironment(env) === 'production' && raw !== FLOFI_PRODUCTION_ORIGIN) return null;
   if (url.protocol === 'https:') return url.origin;

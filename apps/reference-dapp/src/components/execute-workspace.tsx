@@ -2,7 +2,7 @@
 'use client';
 import { useLocale } from '../i18n/locale';
 
-import { useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import type { CanvasExecution } from '../domain/canvas-execution';
 import { useExecutionControls, type ExecutionControls } from '../state/execution-controls';
 import { CanvasLifecycleAction } from './canvas-lifecycle-action';
@@ -22,6 +22,12 @@ import { refreshableRun } from '../domain/canvas-lifecycle';
 import { STEPS_COMPLETED, type WorkflowProgressView } from '../domain/workflow-progress';
 import { SequenceContinuationPanel, WorkflowProgressList, type SequenceContinuation } from './workflow-progress-panel';
 import { ExecutionResultSummary } from './execution-result-summary';
+/**
+ * V2-QA-010 (owner-authorised layout): in the V2 editor the live execution's "Execution details" (its transactions, receipts and evidence) are
+ * shown inside the execution card docked on the Canvas, as Simulate shows its technical details inside its card, instead of a separate panel
+ * below the Canvas. Only the V2 editor provides `true`; every other surface keeps the panel where it was.
+ */
+export const ExecutionDetailsInCardContext = createContext(false);
 import { TokenAmountText } from './token-amount-text';
 
 export type ExecuteWorkspaceProps = ExecutionWorkspaceState & {
@@ -110,7 +116,7 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
   const interactionMessage = currentOperation?.state === 'wallet' ? 'Confirm or decline the reviewed request in your wallet.' : currentOperation?.state === 'submitting' ? currentOperation.intent ? 'The signed order is being sent to the provider. Settlement is not yet confirmed.' : 'The reviewed transaction is being submitted. Confirmation is not yet known.' : null;
   const statusLabel = live ? verifying ? verificationLabel : canContinue ? continuationLabel : result?.label ?? interactionLabel ?? recovery?.label ?? live.label : requesting && !execution.started ? 'Preparing execution…' : view.label;
   const statusMessage = live ? verifying ? verificationMessage : canContinue ? continuationMessage : result?.message ?? interactionMessage ?? recovery?.message ?? live.message : view.message;
-  const detailsOnly = Boolean(props.detailsOnly);
+  const detailsOnly = Boolean(props.detailsOnly), inCard = useContext(ExecutionDetailsInCardContext);
   // The shell computes the Canvas execution for the Canvas workflow itself and the Canvas checks that identity again against the workflow it draws
   // (exact id and revision). Execute keeps the Canvas for a live run only when that execution includes this very run; otherwise the timeline stays.
   const canvasRun = props.canvasExecution?.started ? props.canvasExecution : null;
@@ -157,7 +163,8 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
         {checkFailed && <p className="execution-context" role="status">{tr("Unable to check execution status. The recorded result is unchanged; no transaction was resent.")}</p>}
         {live && live.state === 'active' && live.active?.operations.some(operation => operation.state === 'waiting') && !verifying && !requesting && !recovery?.contextIssue && !view.bindingValid && <p className="execution-context" role="status">{tr(view.authorizationMessage)}</p>}
         {!live && !continuation && view.warnings.length > 0 && <ul className="simulation-warnings" aria-label={tr("Execution blockers")}>{view.warnings.map((warning, index) => <li key={index} className="simulation-warning-blocking"><span className="simulation-warning-label">{tr("Blocking")}</span>{tr(warning.message)}</li>)}</ul>}
-        {authorization.accepted && view.prompt && !execution.started && !requesting && <section className="execute-next" aria-label={tr("Next confirmation")}><h3>{tr("What happens next")}</h3><p>{tr(view.prompt)}</p><p>{tr("Only the next authorized request starts. Further wallet confirmations remain separate.")}</p></section>}
+        {/* V2-QA-006: the wallet instruction is shown only while execution can actually start: never beside "Execution unavailable". */}
+        {authorization.accepted && view.canExecute && view.prompt && !execution.started && !requesting && <section className="execute-next" aria-label={tr("Next confirmation")}><h3>{tr("What happens next")}</h3><p>{tr(view.prompt)}</p><p>{tr("Only the next authorized request starts. Further wallet confirmations remain separate.")}</p></section>}
   </>;
   const grouped = Boolean(props.groupedRun && !live);
   const back = grouped || continuation ? <button type="button" className="simulation-back" onClick={backToBuild}>{tr('Return to the Canvas')}</button>
@@ -204,6 +211,12 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
   // BUILD0-UX-001: the chat-first status panel — the run's state and progress, what needs the owner's action, and where to go next. The wallet,
   // network, provider and cost lines of the side summary and the run's technical evidence are in the Dashboard, never duplicated here.
   // Board 06: the Review before authorization — one amber line when the step-by-step path's own state needs attention, then the Review.
+  // The live run's details: transactions, receipts and recorded evidence (the same disclosure wherever it is drawn; see ExecutionDetailsInCardContext).
+  const executionDetails = live && canvasLive ? <details className="shell-details execution-details-disclosure" open={detailsOpen} onToggle={event => { const open = event.currentTarget.open; if (open !== detailsOpen) setDetailsChoice({ key: detailsKey, open }); }}>
+    <summary>{tr('Execution details')}<span className="execution-details-hint">{tr('Transactions, receipts and recorded evidence')}</span></summary>
+    <ExecutionTimeline embedded progress={live} result={result} workflowName={workflowName} checkingOperation={verifying && !recovery?.recordOnly ? recovery?.operationId ?? null : null}/>
+  </details> : null;
+  const detailsInCard = inCard && detailsOnly && executionDetails !== null;
   const reviewPanel = <div className="execution-summary execution-status-panel panel review-block-host">
     {!grouped && ['attention', 'blocked'].includes(tone) && <p className="review-block-alert" role="status">{tr(statusMessage)}</p>}
     {/* A step-by-step workflow: the Review its footer action accepts (this step's own) is on screen beside the whole-workflow block. */}
@@ -211,6 +224,7 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
     {!grouped && notices}
     {props.workflowRun}
     {(connectWallet || startNew) && <div className="execute-actions simulation-workspace-actions execution-status-actions">{stageActions}</div>}
+    {detailsInCard && executionDetails}
   </div>;
   // C1/C2: with the Review shown (before anything is authorized), it states the status itself (valid until / expired), so the generic status line
   // and the authorization line would only repeat it.
@@ -237,6 +251,7 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
       {live && props.openDashboard && <button type="button" className="simulation-back execution-dashboard-link" onClick={props.openDashboard}>{tr('View in Dashboard')}</button>}
     </div>
     {navigationNote}
+    {detailsInCard && executionDetails}
   </section>;
   // BUILD-FLOFI-UX-EDITOR-FINOPS-001: a view without the Canvas frame (a timeline, a step continuing in place) keeps the same Editor header.
   const framed = Boolean(!live && continuation && canvasRun || live && canvasLive || !live && !continuation);
@@ -251,10 +266,7 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
             primaryAction={props.actionInFooter ? undefined : props.primaryAction ?? <><button type="button" className="simulation-back" onClick={backToBuild}>{tr("Back to the Canvas")}</button><CanvasLifecycleAction {...props} controls={controls}/></>}/>
         : live ? <ExecutionTimeline progress={live} result={result} workflowName={workflowName} backToBuild={backToBuild} checkingOperation={verifying && !recovery?.recordOnly ? recovery?.operationId ?? null : null} primaryAction={props.primaryAction ?? <><button type="button" className="simulation-back" onClick={backToBuild}>{tr("Back to the Canvas")}</button><CanvasLifecycleAction {...props} controls={controls}/></>}/> : <SimulateWorkflowCanvas workflowName={workflowName} stage="execute" execution={canvasRun} dock={detailsOnly ? statusPanel : undefined} dockLabel={null} foot={!reviewBlock} primaryAction={reviewBlock || props.actionInFooter ? undefined : props.primaryAction ?? <><button type="button" className="simulation-back" onClick={backToBuild}>{tr("Back to the Canvas")}</button><CanvasLifecycleAction {...props} controls={controls}/></>}/>}
       {!detailsOnly && executionSummary}
-      {live && canvasLive && <details className="shell-details execution-details-disclosure" open={detailsOpen} onToggle={event => { const open = event.currentTarget.open; if (open !== detailsOpen) setDetailsChoice({ key: detailsKey, open }); }}>
-        <summary>{tr('Execution details')}<span className="execution-details-hint">{tr('Transactions, receipts and recorded evidence')}</span></summary>
-        <ExecutionTimeline embedded progress={live} result={result} workflowName={workflowName} checkingOperation={verifying && !recovery?.recordOnly ? recovery?.operationId ?? null : null}/>
-      </details>}
+      {!detailsInCard && executionDetails}
     </div>
     {/* P0 hotfix (layout): before execution starts, the status, the whole-workflow Review and Authorize are docked inside the Canvas frame (as on
         Simulate); once an execution is live (its timeline is the frame) or a step-by-step workflow continues in place, the status follows it. */}

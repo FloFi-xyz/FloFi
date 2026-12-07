@@ -4,7 +4,7 @@ import { loadSavedRecipients } from './saved-recipients-store';
 import { displayAmountText } from '../domain/token-amount-display';
 import { useEffect, useRef, useState } from 'react';
 import type { AutomationInput } from '../automations/definition';
-import { batchPaymentConfirmation, type CopilotReply } from '../domain/copilot-conversation';
+import { batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { parseLocalCommand, summarize, type Command } from '../domain/commands';
 import { editorReducer } from '../domain/editor';
@@ -16,7 +16,7 @@ import { catalogNetworksNamed } from '../domain/network-registry';
 import { useWorkflow } from './workflow-store';
 import { completeSendDestination, sendDestinationIssue, SEND_DESTINATION_INVALID, SEND_DESTINATION_QUESTION } from '../domain/send-destination';
 import { useBuild009Wallet } from './build009-wallet-store';
-import { buyBitcoinCopilotNetwork, buyBitcoinTurn as decideBuyBitcoin, type BuyBitcoinOpen } from '../domain/buy-bitcoin';
+import { BUY_BITCOIN_QUESTION_TTL_MS, buyBitcoinCopilotNetwork, buyBitcoinTurn as decideBuyBitcoin, type BuyBitcoinOpen } from '../domain/buy-bitcoin';
 import type { AwaitingAmount } from '../domain/amount-shortcuts';
 import { usesFloFiWallet } from '../wallet/flofi-wallet-channel';
 import { floFiWalletMessage } from '../wallet/flofi-signing';
@@ -35,6 +35,7 @@ import { translate } from '../i18n/locale';
 import type { ExecutionControls } from './execution-controls';
 import { conversationStorage, forgetConversations, historical, pruneConversations, readConversation, writeConversation } from '../domain/conversation-persistence';
 import { conversationCopy } from '../domain/conversation-copy';
+import { clarificationShape, type SavedClarification } from '../domain/conversation-history';
 import type { ChatContent, ChatMessage, Rendering } from '../domain/chat-message';
 import { languageRequest, replyLanguage, type ConversationLanguageState } from '../domain/conversation-language';
 import { assistantSimulation } from '../domain/assistant-facts';
@@ -177,12 +178,21 @@ function requotedOf(state: unknown): { readonly code: string; readonly runId?: s
   return value && typeof value === 'object' && typeof (value as { code?: unknown }).code === 'string' ? value as { readonly code: string; readonly runId?: string } : null;
 }
 
-export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLanguage, persist = false, accountScope = null }: {
+/**
+ * BUILD-FLOFI-CONVERSATION-HISTORY-001 (FloFi V2): the conversation this thread is, by its own identity instead of the workflow's. Absent (every
+ * other surface), a thread is the workflow's, exactly as before. `restore` hands over, once, a conversation read back from the account's
+ * history: its messages (read-only history) and at most one open authoring question.
+ */
+export type ConversationIdentity = { readonly id: string; readonly restore?: ((id: string) => RestoredThread | null) | undefined };
+export type RestoredThread = { readonly messages: readonly ChatMessage[]; readonly clarification: SavedClarification | null };
+
+export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLanguage, persist = false, accountScope = null, conversation = null }: {
   owner: WorkflowOwner | null; epoch: number; bridge: ConversationBridge; direct: boolean; interfaceLanguage: ConversationLanguage;
   /** HOTFIX-P1-CHAT-RECOVERY: the product Editor (/app) keeps the signed-in account's conversation per workflow in this tab. */
   persist?: boolean;
   /** The opaque scope of the signed-in FloFi account the server verified for this page (`server/conversation-scope.ts`); null: none. */
   accountScope?: string | null;
+  conversation?: ConversationIdentity | null;
 }) {
   const workflow = useWorkflow();
   const { state, context, propose, dismissProposal, commitChatCommand, undoChatCommit } = workflow;
@@ -225,6 +235,18 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   const [destination, setDestination] = useState<{ request: string; network: string } | null>(null);
   // BTC-NATIVE-001: a Buy Bitcoin request waiting for exactly one field (asset, source network, amount or Bitcoin address).
   const buyBitcoin = useRef<{ open: BuyBitcoinOpen; awaiting: AwaitingAmount | null } | null>(null);
+  /**
+   * BUILD-FLOFI-CONVERSATION-HISTORY-001: the plan and wallet a restored destination or Buy Bitcoin question was asked against. Checked once, at
+   * the next message: answered in another context, the restored slot is dropped and the message is read as a new request.
+   */
+  const restoredSlots = useRef<PlanBinding | null>(null);
+  /**
+   * BUILD-FLOFI-CONVERSATION-HISTORY-001: the message that asked the open authoring question (the Copilot's, a Send's destination, Buy Bitcoin's).
+   * Only that message, still the last one, is kept with the question: never a later confirmation, Review or lifecycle message.
+   */
+  const slotQuestion = useRef<number | null>(null);
+  /** Marks the message just appended (if it was) as the open authoring question's. */
+  const markAsked = (before: number) => { if (ids.current > before) slotQuestion.current = ids.current - 1; };
   const [question, setQuestionState] = useState<Question | null>(null);
   const [sending, setSending] = useState(false);
   const [, setTick] = useState(0);
@@ -313,9 +335,18 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
    * Opens the conversation `key` (`messages`: its history, or the welcome alone), ending the previous one: its open question, follow-ups and
    * permissions never carry over, and a late answer of it is dropped (`session`). BUILD-FLOFI-UNIFIED-COPILOT-001: the automation cards too.
    */
-  function open(key: string, history: readonly ChatMessage[] | null, clearInput: boolean) {
+  function open(key: string, history: readonly ChatMessage[] | null, clearInput: boolean, clarification: SavedClarification | null = null) {
     session.current += 1;
     const next = history?.length ? [...history] : [intro()];
+    // BUILD-FLOFI-CONVERSATION-HISTORY-001: the question this conversation was left on, re-attached only to the same last message (its answer
+    // buttons back), and only when the engine's own state for it could be reopened below.
+    restoredSlots.current = null; slotQuestion.current = null;
+    const saved = clarification ? clarificationShape(clarification) : null;
+    // Review CHAT-3: and only after the same message of the person (the one it answers): a newer identical question, kept while its state was
+    // not, never brings back an older request.
+    const answered = history?.filter(message => message.role === 'you').at(-1)?.text;
+    const last = next.at(-1), reopens = Boolean(saved && history?.length && last && last.role !== 'you'
+      && last.role === saved.message.role && last.text === saved.message.text && answered === saved.after);
     ids.current = Math.max(0, ...next.map(message => message.id)) + 1;
     threadKey.current = key;
     setThread({ key, messages: next });
@@ -324,7 +355,64 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     copilot.clear(); pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
     resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
     spoken.current = null;
+    // Only an authoring question comes back (a missing amount, token, network or destination): never a confirmation, a Review, a run or a continuation.
+    if (reopens && saved) {
+      const copilotReopened = saved.copilot ? copilot.restore(saved.copilot) : false;
+      // The destination and Buy Bitcoin slots come back bound to their plan and wallet (`restoredSlots`); a Buy Bitcoin question past its own
+      // validity does not come back at all.
+      const dest = saved.bound ? saved.destination : null, destinationReopened = Boolean(dest);
+      if (dest) setDestination({ request: dest.request, network: dest.network });
+      const buy = saved.bound ? saved.buyBitcoin : null, age = buy ? Date.now() - buy.open.openedAt : Infinity;
+      const buyReopened = Boolean(buy && age >= 0 && age <= BUY_BITCOIN_QUESTION_TTL_MS);
+      if (buyReopened) buyBitcoin.current = buy as { open: BuyBitcoinOpen; awaiting: AwaitingAmount | null };
+      if (destinationReopened || buyReopened) restoredSlots.current = saved.bound ?? null;
+      if (copilotReopened || destinationReopened || buyReopened) {
+        slotQuestion.current = last!.id;
+        setThread(current => current.key === key ? { key, messages: [...current.messages.slice(0, -1), { ...saved.message, id: current.messages.at(-1)!.id }] } : current);
+      }
+    }
   }
+  /**
+   * BUILD-FLOFI-CONVERSATION-HISTORY-001 (review CHAT-1): a conversation with its own identity (V2) outlives the plan it is about, so the workspace
+   * calls this just before it puts the plan `workflowId` in the Editor (a saved plan reopened). Another plan ends the previous plan's follow-ups
+   * exactly as `open()` ends them when /app's thread changes with its workflow: FloFi's open question, a live Send destination or Buy Bitcoin
+   * question, a commit, Review, resume or hand-over in flight, the run followed (and its start), re-quotes and declined continuations, the
+   * automation cards, the Copilot's state, and a late answer of a turn written before (`session`). The thread, its messages and numbering, its
+   * language and the composer stay. Nothing is simulated, reviewed or sent here. Inert without a conversation identity (/app), for the same plan,
+   * and from the untouched draft (/app carries that one's conversation into the workflow that replaces it); a restored destination or Buy Bitcoin
+   * question stays, answered only in the plan and wallet it was asked against (`restoredSlots`).
+   */
+  function endFollowUps(workflowId: string) {
+    const shown = latest.current.state.workflow;
+    if (!direct || !conversation || workflowId === shown.workflowId || !actionable(shown)) return;
+    session.current += 1;
+    if (!restoredSlots.current) { slotQuestion.current = null; setDestination(null); buyBitcoin.current = null; }
+    // Re-review F6: the automation proposal and management cards stay, as the approved V2 shows them (the management card is not the plan's).
+    setQuestion(null);
+    copilot.clear(); pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
+    resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
+  }
+  /**
+   * BUILD-FLOFI-CONVERSATION-HISTORY-001: the open authoring question this conversation could be reopened on, as it may be kept (null when FloFi's
+   * last message asks nothing, when FloFi's own lifecycle question — a confirmation, a Review, a continuation — is open, or when no authoring state
+   * stands behind it).
+   */
+  const clarificationNow = (): SavedClarification | null => {
+    const last = messages.at(-1);
+    if (!last || last.role === 'you' || last.id !== slotQuestion.current || questionRef.current || automation || manage) return null;
+    // A question asked while a proposal is pending is not kept (the proposal is not).
+    const now = latest.current;
+    if (now.workflow.pending) return null;
+    const copilotQuestion = copilot.restorable(), buy = buyBitcoin.current;
+    if (!copilotQuestion && !buy && !destination) return null;
+    // Review CHAT-3: kept with the person's message it answers (their last one before it). Review CHAT-2: a restored destination or Buy Bitcoin
+    // question not answered yet keeps the plan and wallet it was asked against (never the context of the page that reopened it).
+    const answered = messages.filter(message => message.role === 'you').at(-1)?.text;
+    try {
+      return clarificationShape(JSON.parse(JSON.stringify({ message: last, after: answered, ...copilotQuestion ? { copilot: copilotQuestion } : {},
+        bound: restoredSlots.current ?? planBinding(now.state.workflow, wallet.account ?? null), buyBitcoin: buy ?? null, destination: destination ?? null })));
+    } catch { return null; }
+  };
   /**
    * HOTFIX-P1-CHAT-RECOVERY: the Editor's conversation is the signed-in account's (its opaque scope) about this workflow — never a wallet's. A
    * wallet that connects, disconnects or changes ecosystem keeps it; another account or workflow opens its own; an explicit New workflow
@@ -332,7 +420,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
    * starts it again.
    */
   const workflowId = state.workflow.workflowId, keep = direct && persist && scope !== null;
-  const conversationKey = direct ? `${keep ? scope : '-'}|${workflowId}` : 'approval';
+  // BUILD-FLOFI-CONVERSATION-HISTORY-001: a conversation given its own identity is that thread, whatever workflow it is about.
+  const subject = direct && conversation ? conversation.id : workflowId;
+  const conversationKey = direct ? `${keep ? scope : '-'}|${subject}` : 'approval';
   const cache = useRef(new Map<string, readonly ChatMessage[]>()), lastEpoch = useRef(epoch);
   /** Keeps a conversation's latest messages under its own key: in this page, and in this tab when it is the signed-in account's. */
   const remember = (key: string, list: readonly ChatMessage[]) => {
@@ -347,20 +437,25 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     lastEpoch.current = epoch;
     if (!fresh && previous === conversationKey) return;
     if (keep) pruneConversations(conversationStorage(), scope, Date.now());
-    if (fresh) { cache.current.delete(conversationKey); if (keep) forgetConversations(conversationStorage(), { scope, workflowId }); }
-    // This page's own copy first (reopening a workflow seen in this visit), else this tab's stored history (a reload): both read-only history.
-    const history = fresh ? null : cache.current.get(conversationKey)?.map(historical) ?? (keep ? readConversation(conversationStorage(), scope, workflowId, Date.now()) : null);
+    if (fresh) { cache.current.delete(conversationKey); if (keep) forgetConversations(conversationStorage(), { scope, workflowId: subject }); }
+    // A conversation read back from the account's history (handed over once, when it is reopened) comes first; then this page's own copy
+    // (reopening one seen in this visit), else this tab's stored history (a reload): all read-only history.
+    const restoredThread = fresh || !direct || !conversation?.restore ? null : conversation.restore(subject);
+    const history = fresh ? null : restoredThread?.messages.length ? restoredThread.messages.map(historical)
+      : cache.current.get(conversationKey)?.map(historical) ?? (keep ? readConversation(conversationStorage(), scope, subject, Date.now()) : null);
     // The same conversation under a better-known identity is carried on as it is (its open question, follow-ups and answers still due): the
     // signed-in account became known for the same workflow, or the untouched draft it began on became a workflow with no conversation of its
     // own (a restored Canvas or a recovered run). Never another account's, never over a workflow's own history, never after New workflow.
     const [before, beforeWorkflow] = previous ? [previous.slice(0, previous.indexOf('|')), previous.slice(previous.indexOf('|') + 1)] : ['', ''];
     const after = conversationKey.slice(0, conversationKey.indexOf('|'));
     const carried = direct && !fresh && previous !== null && thread.key === previous && !history?.length
-      && (beforeWorkflow === workflowId && before === '-' && after !== '-' || before === after && beforeWorkflow !== workflowId && shown.current?.key === previous && shown.current.untouched);
+      && (beforeWorkflow === subject && before === '-' && after !== '-'
+        // A conversation with its own identity is never carried into another one (another identity is another conversation).
+        || !conversation && before === after && beforeWorkflow !== workflowId && shown.current?.key === previous && shown.current.untouched);
     if (carried) { threadKey.current = conversationKey; setThread(old => old.key === previous ? { key: conversationKey, messages: old.messages } : old); return; }
     // What the previous conversation said last (even in the same update as this switch, e.g. its own "Create new workflow") stays with it.
     if (previous !== null && thread.key === previous && previous !== conversationKey) remember(previous, thread.messages);
-    open(conversationKey, history, fresh);
+    open(conversationKey, history, fresh, restoredThread?.messages.length ? restoredThread.clarification : null);
   }, [conversationKey, epoch]);
   useEffect(() => { shown.current = { key: conversationKey, untouched: !actionable(state.workflow) }; });
   useEffect(() => {
@@ -1111,6 +1206,16 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const turn = replyLanguage(text, interfaceLanguage, spoken.current, exactCommand), chose = !exactCommand && languageRequest(text) !== null;
     spoken.current = turn.state;
     const language = turn.language, open = questionRef.current;
+    // BUILD-FLOFI-CONVERSATION-HISTORY-001: a restored destination or Buy Bitcoin question answers only in the plan and wallet it was asked in.
+    const slotsHold = (() => {
+      const bound = restoredSlots.current;
+      if (!bound) return true;
+      restoredSlots.current = null;
+      const now = latest.current;
+      if (!now.workflow.pending && JSON.stringify(planBinding(now.state.workflow, wallet.account ?? null)) === JSON.stringify(bound)) return true;
+      buyBitcoin.current = null; setDestination(null);
+      return false;
+    })();
     if (direct && chose) {
       // "Reply in English" / "responda em português": confirmed in the chosen language; an open question keeps its answer buttons.
       const kind = open && open.open.kind !== 'NEXT_STEP' ? open.open.kind : null;
@@ -1219,9 +1324,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (await buyBitcoinTurn(scope, text, language, now, exactCommand)) return;
     // UX-001: a one-word answer completes the pending exact Send with that destination; anything else starts a new request.
     let request = text;
-    if (destination && /^\S+$/.test(text)) {
+    if (destination && slotsHold && /^\S+$/.test(text)) {
       const completed = completeSendDestination(destination.request, destination.network, text);
-      if (!completed) { system(scope, language, SEND_DESTINATION_INVALID); return; }
+      if (!completed) { const before = ids.current; system(scope, language, SEND_DESTINATION_INVALID); markAsked(before); return; }
       request = completed;
     }
     setDestination(null);
@@ -1231,7 +1336,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       if (issue) {
         dismissProposal();
         if (issue.kind === 'MISSING') setDestination({ request, network: issue.network });
+        const before = ids.current;
         system(scope, language, issue.kind === 'MISSING' ? SEND_DESTINATION_QUESTION : SEND_DESTINATION_INVALID);
+        if (issue.kind === 'MISSING') markAsked(before);
         return;
       }
       // BUILD-FLOFI-MAINNET-PRODUCT-001: a test network named in chat is refused in the public product, never moved to a mainnet for the owner.
@@ -1289,9 +1396,10 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
           return;
         }
         // UX-02: FloFi's structured question for an amount is marked on its message (the panel may offer balance shortcuts under it).
-        const awaiting = reply.kind === 'CLARIFICATION' ? copilot.awaitingAmount?.()?.request ?? null : null;
+        const awaiting = reply.kind === 'CLARIFICATION' ? copilot.awaitingAmount?.()?.request ?? null : null, before = ids.current;
         append(scope, { role: 'ai', text: reply.text, notes: reply.notes, options: reply.options, ...reply.link ? { link: reply.link } : {}, ...reply.verbatimOptions ? { verbatim: true } : {},
           ...awaiting ? { awaitingAmount: awaiting } : {} });
+        if (reply.kind === 'CLARIFICATION') markAsked(before);
         if (reply.offer) append(scope, { role: 'ai', text: reply.offer.text, options: reply.offer.options });
         return;
       }
@@ -1323,7 +1431,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       // A refusal of an answer keeps the same question open (the owner corrects it); a refused request ends it.
       const awaiting = turn.open && buyBitcoin.current?.open.field === turn.open.field ? buyBitcoin.current.awaiting : null;
       buyBitcoin.current = turn.open ? { open: turn.open, awaiting } : null;
+      const before = ids.current;
       say(scope, language, shown => turn.text[shown], 'system', awaiting ? { awaitingAmount: awaiting } : {});
+      if (turn.open) markAsked(before);
       return true;
     }
     setDestination(null); copilot.reset();
@@ -1332,7 +1442,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       const awaiting: AwaitingAmount | null = network && draft.asset ? { field: 'amount', action: 'BRIDGE', asset: draft.asset, network, question: turn.text.EN,
         ...draft.amount?.kind === 'RELATIVE' ? { relative: draft.amount.relative } : {} } : null;
       buyBitcoin.current = { open: turn.open, awaiting };
+      const before = ids.current;
       say(scope, language, shown => [turn.text[shown], turn.options.length ? { options: [...turn.options] } : {}], 'flofi', awaiting ? { awaitingAmount: awaiting } : {});
+      markAsked(before);
       return true;
     }
     buyBitcoin.current = null;
@@ -1355,6 +1467,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   // BUILD0-UX-001: `submit` is the same `send`, awaitable, for Build 0 (the request and FloFi's answer stay in this conversation).
   return { messages, input, setInput, send: (text: string) => void send(text), submit: send, busy: copilot.busy || sending, copilot, automation, dismissAutomation: () => setAutomation(null),
     manage, dismissManage: () => setManage(null), buyBitcoinAwaiting,
-    phase, question: question?.open.kind ?? null, direct };
+    phase, question: question?.open.kind ?? null, direct,
+    // BUILD-FLOFI-CONVERSATION-HISTORY-001: which thread these messages are (its identity: the conversation's, or the workflow's), and its open
+    // authoring question as it may be kept; `endFollowUps` (review CHAT-1) for a plan switch inside a conversation with its own identity.
+    threadId: thread.key === null ? null : thread.key.slice(thread.key.indexOf('|') + 1), clarification: clarificationNow, endFollowUps };
 }
 export type FlofiConversation = ReturnType<typeof useFlofiConversation>;

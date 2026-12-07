@@ -39,6 +39,15 @@ export function useSavedWorkflows(owner: WorkflowOwner | null) {
     }, () => { if (active && latestOwner.current === ownerKey) setError({ owner: ownerKey, code: 'WORKFLOW_UNAVAILABLE' }); }).finally(() => { if (active && latestOwner.current === ownerKey) setPendingList(null); });
     return () => { active = false; };
   }, [ownerKey, serial]);
+  // V2-QA-013: a list refused for want of a wallet proof is read again when the page regains focus: a session proven or renewed in another tab, or
+  // a FloFi account signed in meanwhile that holds this wallet, is then used at once (the server decides again; nothing is signed here).
+  const refused = Boolean(ownerKey && error?.owner === ownerKey && error.code === 'WALLET_SESSION_REQUIRED');
+  useEffect(() => {
+    if (!refused || typeof window === 'undefined') return;
+    const focused = () => refresh();
+    window.addEventListener('focus', focused);
+    return () => window.removeEventListener('focus', focused);
+  }, [refused, refresh]);
   /** `refused`: told the server's refusal code (BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: WALLET_SESSION_REQUIRED asks for a wallet proof only then). */
   async function save(workflow: SemanticWorkflow, name: string, refused?: (code: string) => void) {
     if (!owner || !ownerKey || busyRef.current) return false;

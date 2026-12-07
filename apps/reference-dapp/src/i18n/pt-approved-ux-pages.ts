@@ -35,8 +35,8 @@ export const portugueseApprovedUxPages: Readonly<Record<string, string>> = {
   'Refresh workflows': 'Atualizar fluxos', 'Connect a wallet from the header to see your workflows.': 'Conecte uma carteira no cabeçalho para ver seus fluxos.',
   'Executed workflows will appear here when their records are available.': 'Os fluxos executados aparecerão aqui quando os registros deles estiverem disponíveis.',
   'Showing up to 100 workflows.': 'Mostrando até 100 fluxos.',
-  'This wallet is not held by a FloFi account you are signed in to. Verify it once to save and reopen its workflows; this signs a message only and never moves funds.':
-    'Esta carteira não pertence a uma conta FloFi em que você entrou. Verifique-a uma vez para salvar e reabrir os fluxos dela; isso só assina uma mensagem e nunca movimenta fundos.',
+  'This wallet is not held by a FloFi account you are signed in to. Verify it to save and reopen its workflows; the verification lasts for a limited time in this browser, signs a message only and never moves funds.':
+    'Esta carteira não pertence a uma conta FloFi em que você entrou. Verifique-a para salvar e reabrir os fluxos dela; a verificação vale por tempo limitado neste navegador, só assina uma mensagem e nunca movimenta fundos.',
 
   // Automations (board 12).
   'Routines that prepare proposals. You review and sign each one.': 'Rotinas que preparam propostas. Você revisa e assina cada uma.',

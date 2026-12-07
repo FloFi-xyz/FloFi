@@ -5,7 +5,7 @@ import { useLocale } from '../i18n/locale';
 import { CopilotAutomationProposal } from './copilot-automation-proposal';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import type { useWalletProof } from './wallet-proof';
-import type { FormEvent, ReactNode } from 'react';
+import { createContext, useContext, type FormEvent, type ReactNode } from 'react';
 import type { FlofiConversation } from '../state/flofi-conversation';
 import { shownMessage } from '../domain/chat-message';
 import { ConversationReviewCard, NetworkChoices, networkChoiceOptions } from './conversation-cards';
@@ -15,6 +15,15 @@ import { AmountShortcuts } from './amount-shortcuts';
 import type { AwaitingAmount } from '../domain/amount-shortcuts';
 import { FloFiAvatar, UserAvatar } from './flofi-avatar';
 import { focusCanvasStep } from './editor-overview-panel';
+
+/**
+ * APPV2 (owner decision 1, Option A): an optional presentation of the conversation panel, given by context around it. Absent (every existing
+ * page), the panel renders exactly as before. Present, the panel adds one element at the end of the conversation, after its last message
+ * (`after`: the plan and its existing actions, for a conversation shown without the Canvas), and with `reviews` it always shows a Review the
+ * conversation holds (there is then no stage panel beside it to show that Review instead). It changes no message, answer or action.
+ */
+export type CopilotPresentation = { readonly after?: ReactNode; readonly reviews?: boolean };
+export const CopilotPresentationContext = createContext<CopilotPresentation | null>(null);
 
 /**
  * The FloFi chat. BUILD-FLOFI-CONVERSATIONAL-001: presentation only — the conversation lives in the workspace shell (`useFlofiConversation`), so
@@ -39,6 +48,7 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
   showStep?: ((nodeId: string) => void) | undefined }) {
   const { t: tr, language } = useLocale();
   const { copilot, messages, busy, input, setInput, send } = conversation;
+  const presentation = useContext(CopilotPresentationContext);
   const log = useFollowLatest(copilot.enabled || conversation.direct, messages.length, busy);
   const last = messages.at(-1);
   // UX-02: balance shortcuts only under FloFi's latest message when it is the structured amount question the engine still waits for, unchanged.
@@ -77,7 +87,7 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
           <CopilotMessage text={message.text} notes={message.role === 'ai' || !message.review ? message.notes : undefined} options={message.review || message.question ? undefined : options} link={message.link} verbatim={message.verbatim} disabled={busy} onPick={send}/>
           {/* P1-03: the card this change is about, brought into view and focused (presentation only). */}
           {message.focus && <button type="button" className="quiet chat-view-in-plan" onClick={() => (showStep ?? focusCanvasStep)(message.focus!)}>{tr('View in plan')}</button>}
-          {message.review && !reviewInPanel && <ConversationReviewCard review={message.review} language={message.language ?? language}/>}
+          {message.review && (!reviewInPanel || presentation?.reviews) && <ConversationReviewCard review={message.review} language={message.language ?? language}/>}
           {message.review && message.notes && message.notes.length > 0 && <ul className="copilot-notes">{message.notes.map((note, at) => <li key={at}>{tr(note)}</li>)}</ul>}
           {message.question && <p className="conversation-question"><strong>{tr(message.question)}</strong></p>}
           {(message.review || message.question) && options && options.length > 0 && <ChatActions options={options} verbatim={message.verbatim} busy={busy} onPick={send}/>}
@@ -94,6 +104,7 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
         onCreated={() => conversation.copilot.automationCreated?.()}/>}
       {conversation.manage && <CopilotAutomationManager operation={conversation.manage.operation} request={conversation.manage.request} owner={owner} {...(proof ? { proof } : {})}
         dismiss={conversation.dismissManage}/>}
+      {presentation?.after && <div className="copilot-after" aria-live="off">{presentation.after}</div>}
     </div>
     {stageNote && <div className="chat-row chat-row-flofi copilot-stage-note" role="note"><FloFiAvatar/><div className="message system flofi"><p>{tr(stageNote)}</p></div></div>}
     {/* P0 approved UX (board 04): the label stays for assistive technology (visually hidden); Send is an icon inside the field, neutral until

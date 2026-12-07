@@ -11,6 +11,7 @@ import { factNumbers, groundedProse } from '../domain/intelligence/grounding';
 import type { TurnMetrics } from '../domain/intelligence/turn-metrics';
 import type { CopilotToolkit } from '../platform/copilot-tools.ts';
 import type { CopilotProvider } from './copilot-settings.ts';
+import { compactSchema } from './schema-compact.ts';
 export type { CopilotToolkit };
 
 export type { CopilotMode };
@@ -398,13 +399,18 @@ export type CopilotModelSettings = { readonly model: string; readonly temperatur
  * BUILD-CHAT-LEARNING-001: `glossary` (`copilot-glossary.ts`) is one optional `developer` input item of code-rendered reference data placed before
  * the transcript; everything else — instructions, schema, `store: false`, limits — is unchanged, and without it the request is byte-identical.
  */
+/**
+ * V2-QA-003: the output contract as sent: every repeated subtree once, in `$defs` (OpenAI strict structured outputs support `$defs`/`$ref`). The
+ * same constraints as COPILOT_OUTPUT_SCHEMA_V2 at 42% of its size; it was ~17k of a turn's ~24k input tokens, sent again on every tool round.
+ */
+export const COPILOT_OUTPUT_SCHEMA_V2_SENT = Object.freeze(compactSchema(COPILOT_OUTPUT_SCHEMA_V2));
 export function buildCopilotRequestV2(settings: CopilotModelSettings, messages: readonly CopilotThreadMessage[], glossary: string | null = null,
   tools: readonly Record<string, unknown>[] | null = null, replyLanguage: 'EN' | 'PT' | null = null): Record<string, unknown> {
   return { model: settings.model, instructions: tools ? COPILOT_INSTRUCTIONS_V2 + COPILOT_TOOL_RULES : COPILOT_INSTRUCTIONS_V2,
     input: [...glossary ? [{ role: 'developer', content: glossary }] : [], ...replyLanguage ? [{ role: 'developer', content: replyLanguageNote(replyLanguage) }] : [],
       ...messages.map(message => ({ role: message.role, content: message.text }))],
     ...tools ? { tools: [...tools], tool_choice: 'auto', parallel_tool_calls: true, include: ['reasoning.encrypted_content'] } : {},
-    text: { format: { type: 'json_schema', name: 'flofi_copilot_intent_v2', strict: true, schema: COPILOT_OUTPUT_SCHEMA_V2 } },
+    text: { format: { type: 'json_schema', name: 'flofi_copilot_intent_v2', strict: true, schema: COPILOT_OUTPUT_SCHEMA_V2_SENT } },
     max_output_tokens: settings.maxOutputTokens, store: false, ...(settings.temperature === null ? {} : { temperature: settings.temperature }),
     ...(settings.reasoningEffort === null ? {} : { reasoning: { effort: settings.reasoningEffort } }) };
 }

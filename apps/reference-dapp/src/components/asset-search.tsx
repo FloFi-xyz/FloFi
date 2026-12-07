@@ -16,18 +16,29 @@ import { TokenBrandIcon } from './brand-icon';
 export const ASSET_SEARCH_RESULTS = 12;
 export type AssetSearchCopy = { readonly searchLabel: string; readonly placeholder: string; readonly loading: string; readonly unavailable: string;
   readonly retry: string; readonly empty: string; readonly results: string; readonly total: (count: number) => string; readonly heading: string; readonly excluded?: (count: number) => string };
-export function AssetSearch({ chain, selected, assetClass, accept, onSelect, onSelectAsset, copy }: {
-  chain: string; selected: string | undefined; assetClass?: AssetClass | undefined;
-  /** Which catalog assets this action may use (e.g. ERC-20s only for swaps and pools). */ accept?: ((asset: CanonicalAsset) => boolean) | undefined;
-  onSelect(symbol: string): void; onSelectAsset?: ((asset: CanonicalAsset) => void) | undefined; copy: AssetSearchCopy;
-}): ReactNode {
+/** A result is the selection when it is the selected symbol or the selected exact reference (`address@decimals`). */
+export const assetSelected = (asset: CanonicalAsset, selected: string | undefined) => asset.symbol === selected || `${asset.address}@${asset.decimals}` === selected;
+/**
+ * The search itself, for this component and for any other presentation of it (APPV2's token selector): the network's validated catalog, loaded
+ * on demand, narrowed by `query`, `assetClass` and `accept`, at most `ASSET_SEARCH_RESULTS` results, and the total it narrows.
+ */
+export function useAssetSearch(chain: string, query: string, assetClass?: AssetClass | undefined, accept?: ((asset: CanonicalAsset) => boolean) | undefined) {
   const catalog = useNetworkCatalog(chain);
-  const [query, setQuery] = useState('');
   useEffect(() => { void catalog.ensure(); }, [catalog]);
   const options = { ...assetClass ? { assetClass } : {} };
   const usable = (assets: readonly CanonicalAsset[]) => accept ? assets.filter(accept) : assets;
   const results = catalog.status === 'ready' ? usable(searchNetworkAssets(chain, query, { ...options, limit: 200 })).slice(0, ASSET_SEARCH_RESULTS) : [];
   const total = catalog.status === 'ready' ? usable((networkCatalog(chain)?.assets ?? []).filter(asset => !assetClass || asset.assetClass === assetClass)).length : 0;
+  return { status: catalog.status, results, total, retry: () => void catalog.retry() };
+}
+export function AssetSearch({ chain, selected, assetClass, accept, onSelect, onSelectAsset, copy }: {
+  chain: string; selected: string | undefined; assetClass?: AssetClass | undefined;
+  /** Which catalog assets this action may use (e.g. ERC-20s only for swaps and pools). */ accept?: ((asset: CanonicalAsset) => boolean) | undefined;
+  onSelect(symbol: string): void; onSelectAsset?: ((asset: CanonicalAsset) => void) | undefined; copy: AssetSearchCopy;
+}): ReactNode {
+  const [query, setQuery] = useState('');
+  const { status, results, total, retry } = useAssetSearch(chain, query, assetClass, accept);
+  const catalog = { status, retry };
   return <>
     <label className="composer-stock-search"><span className="composer-bridge-picker-heading">{copy.heading}</span>
       <input type="search" aria-label={copy.searchLabel} placeholder={copy.placeholder} autoComplete="off" spellCheck={false} maxLength={64}
@@ -37,7 +48,7 @@ export function AssetSearch({ chain, selected, assetClass, accept, onSelect, onS
       : !results.length ? <p className="composer-stock-status" role="status">{copy.empty}</p>
       : <>
         <ul className="composer-stock-results" aria-label={copy.results}>
-          {results.map(asset => <li key={asset.id}><button type="button" className="composer-stock-option" aria-pressed={(asset.symbol === selected || `${asset.address}@${asset.decimals}` === selected)} data-selected={(asset.symbol === selected || `${asset.address}@${asset.decimals}` === selected) || undefined}
+          {results.map(asset => <li key={asset.id}><button type="button" className="composer-stock-option" aria-pressed={assetSelected(asset, selected)} data-selected={assetSelected(asset, selected) || undefined}
             onClick={() => onSelectAsset ? onSelectAsset(asset) : onSelect(asset.symbol)}><span className="composer-stock-mark" aria-hidden="true"><TokenBrandIcon symbol={asset.symbol} network={chain} address={asset.address ?? undefined}/></span>
             <span>{asset.symbol}</span><span className="composer-stock-name">{assetDisplayName(asset)}</span></button></li>)}
         </ul>

@@ -6,6 +6,9 @@ import { slippageRangeMessage } from '../domain/slippage-policy';
 import { useLocale } from '../i18n/locale';
 
 import { useEffect, useState, type FormEvent } from 'react';
+import { CommitInput, CompactOptionDetail, CompactOptionList, ROUTING_NAMES } from './compact-options';
+import { editorReducer } from '../domain/editor';
+import type { Command } from '../domain/commands';
 import { ROUTER_MAXIMUM_SLIPPAGE_BPS, ROUTER_PHASES, type RouteChange, type RouterPhase } from '@defi-workflow-engine/workflow-contracts';
 import { createRouterNode, routerChainChoices, routerDetails, routerInputForNetworks, routerInputOf, routerNetworkOfInput, ROUTER_DEFAULT_SLIPPAGE, ROUTER_NETWORK_OPTIONS,
   ROUTER_ROUTING_LABEL, routerDisabledCode, type RouterBridgeInput, type RouterDestination, type RouterNetwork, type RouterRouting, type RouterSource } from '../domain/router-authoring';
@@ -14,7 +17,7 @@ import { formatDisplayTokenAmount, type DisplayLanguage, type DisplayRounding } 
 import { useWorkflow } from '../state/workflow-store';
 import { TokenAmountInput } from './token-amount-input';
 import { AppliedSlippageControls, appliedSlippageMessage, PriceDifferenceInput, SlippageChoices } from './price-difference-input';
-import { appliedSlippageCommand } from '../domain/applied-slippage';
+import { appliedSlippageCommand, sameStepContent } from '../domain/applied-slippage';
 import { useRouter } from '../state/router-store';
 import { useBuild009Wallet } from '../state/build009-wallet-store';
 import { authoringEnvironment, useExecutionEnvironment } from '../state/capability-store';
@@ -53,7 +56,9 @@ const explorerTx = (network: RouterNetwork, chain: 'source' | 'destination', has
  * BUILD-FLOFI-UX-FIX-003: `options` is the card's compact settings for an existing bridge (recipient, routing, slippage) without protocol text; the
  * route, token and amount stay as authored (the card and the chat edit them) and go unchanged into the same validated SET_ROUTER_BRIDGE command.
  */
-export function RouterForm({ nodeId, onDone, network: initialNetwork, options = false }: { nodeId?: string; onDone?: () => void; network?: RouterNetwork; options?: boolean }) {
+export function RouterForm({ nodeId, onDone, network: initialNetwork, options = false, direct = false }: { nodeId?: string; onDone?: () => void; network?: RouterNetwork; options?: boolean;
+  /** APPV2: an existing bridge's settings apply as they change (`applySetting`), with no "Review bridge change". Absent, exactly as before. */
+  direct?: boolean }) {
   const { t: tr } = useLocale();
   const { walletEnvironment } = useExecutionEnvironment();
   const { state, propose, dispatch, dismissProposal, context, executedNodeIds = [], amountInputs = {}, bridgeNetworkInputs = {}, editCanvasAmount, editBridgeNetworks } = useWorkflow();
@@ -88,9 +93,43 @@ export function RouterForm({ nodeId, onDone, network: initialNetwork, options = 
     const destinations = routerChainChoices(environment, source).destinations;
     set({ source, ...destinations.includes(fields.destination) ? {} : { destination: destinations[0]! } });
   };
+  /**
+   * APPV2 (owner request of 2026-12-06): in V2's settings an existing bridge's routing applies when it is chosen and its recipient when it is
+   * committed (Enter, or focus leaving it), with no separate "Review bridge change": one ordinary edit of the APPLIED bridge with only that setting
+   * changed (a draft amount or network on the card is never applied with it; the card applies those), validated as the proposal was. A step
+   * already executed in this run stays a proposal the owner reviews, as its max price difference does. The new revision retires every quote,
+   * simulation and Review: Simulate, Review and the wallet signature are still required.
+   */
+  const applies = Boolean(direct && options && nodeId && existing);
+  function applySetting(patch: Partial<Pick<RouterBridgeInput, 'routing' | 'recipient'>>) {
+    if (!nodeId || !existing || !node) return;
+    const applied = routerInputOf(existing), next = { ...applied, ...patch };
+    if (next.routing === applied.routing && next.recipient === applied.recipient) { setError(''); return; }
+    const command: Command = { type: 'SET_ROUTER_BRIDGE', nodeId, input: next, source: 'CANVAS', baseRevision: state.workflow.revision };
+    let unchanged: boolean;
+    try {
+      const rebuilt = createRouterNode(nodeId, next);
+      const preview = editorReducer(state, command, context);
+      if (preview.error) throw new Error(preview.error);
+      unchanged = preview.workflow === state.workflow || sameStepContent(rebuilt as unknown as NonNullable<typeof node>, node);
+    } catch (cause) {
+      const code = cause instanceof Error ? cause.message : 'ROUTER_INPUT_INVALID';
+      // A recipient that is not an address of the destination network is named in words (the existing message of the universal bridge's field).
+      setError(code === 'ROUTER_RECIPIENT_INVALID' && destinationLabel ? tr('Enter a valid {0} address.', tr(destinationLabel)) : slippageRangeMessage(code, maximumSlippageBps) ?? code);
+      return;
+    }
+    setError('');
+    // Review BRIDGE-3: the same step written another way (an address in another letter case) is no edit: nothing is applied, a pending
+    // proposal stays, and a step that follows an earlier one is not counted as set again.
+    if (unchanged) return;
+    // Review BRIDGE-1 (reported to the owner, not changed: a fallback to the proposal would change the approved interaction): rebuilding a step
+    // its settings cannot express (stricter earlier editing bounds) also changes that.
+    if (executedNodeIds.includes(nodeId)) { propose(command); return; }
+    dismissProposal(); dispatch(command);
+  }
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!network || draftUncertified) return;
+    if (applies || !network || draftUncertified) return;
     // An existing bridge's settings apply their max price difference on their own (`commitSlippage`): this proposal carries the APPLIED limit,
     // never an older draft of it.
     const proposed = options && existing ? { ...fields, slippage: existing.slippage } : fields;
@@ -132,10 +171,18 @@ export function RouterForm({ nodeId, onDone, network: initialNetwork, options = 
         <option key={destination} value={destination}>{tr(destination === 'Arbitrum' ? 'Arbitrum One' : destination || 'Network')}</option>)}</select></label>
     <label>{tr("Token")}<select aria-label={tr("Cross-chain token")} value={fields.token} disabled={!option}><option value={fields.token}>{tr(`${fields.token} → ${option?.pair.destination.symbol ?? fields.token}`)}</option></select></label>
     <label>{tr(`Amount (${fields.token})`)}<TokenAmountInput aria-label={tr(`Cross-chain amount (${fields.token})`)} maxLength={40} value={fields.amount} onValueChange={amount => set({ amount })}/></label></>}
-    <label>{tr("Recipient")}{tr(destinationLabel ? ` on ${destinationLabel}` : '')}<input aria-label={tr("Cross-chain recipient")} autoComplete="off" spellCheck={false} maxLength={42} placeholder={tr("Your connected wallet")} value={input.recipient}
-      onChange={e => set({ recipient: e.target.value })}/></label>
-    <label>{tr("Routing")}<select aria-label={tr("Cross-chain routing policy")} value={input.routing} onChange={e => set({ routing: e.target.value as RouterRouting })}>
-      {(Object.keys(ROUTER_ROUTING_LABEL) as RouterRouting[]).map(k => <option key={k} value={k}>{tr(ROUTER_ROUTING_LABEL[k])}</option>)}</select></label>
+    <label>{tr("Recipient")}{tr(destinationLabel ? ` on ${destinationLabel}` : '')}{applies
+      ? <CommitInput aria-label={tr("Cross-chain recipient")} autoComplete="off" spellCheck={false} maxLength={42} placeholder={tr("Your connected wallet")} value={input.recipient}
+        applied={routerInputOf(existing!).recipient} onDraft={recipient => set({ recipient })} onCommit={recipient => applySetting({ recipient })}/>
+      : <input aria-label={tr("Cross-chain recipient")} autoComplete="off" spellCheck={false} maxLength={42} placeholder={tr("Your connected wallet")} value={input.recipient}
+        onChange={e => set({ recipient: e.target.value })}/>}</label>
+    <label>{tr("Routing")}<select aria-label={tr("Cross-chain routing policy")} value={input.routing} onChange={e => {
+      const routing = e.target.value as RouterRouting;
+      set({ routing }); if (applies) applySetting({ routing });
+    }}>
+      {/* APPV2: brief routing names, the selected one explained under the field (`compact-options.tsx`); without V2, exactly as before. */}
+      <CompactOptionList names={ROUTING_NAMES} options={(Object.keys(ROUTER_ROUTING_LABEL) as RouterRouting[]).map(k => ({ value: k, text: tr(ROUTER_ROUTING_LABEL[k]) }))}/></select></label>
+    <CompactOptionDetail text={tr(ROUTER_ROUTING_LABEL[input.routing])}/>
     {compact && existing ? <AppliedSlippageControls label={tr('Max price difference (%)')} inputLabel={tr('Cross-chain max price difference (%)')} maxLength={5}
       bps={existing.slippage} maximumBps={maximumSlippageBps} onCommit={commitSlippage}/> : <>
       <label>{tr('Max price difference (%)')}<PriceDifferenceInput aria-label={tr('Cross-chain max price difference (%)')} maxLength={5} bps={input.slippage} onBpsChange={slippage => set({ slippage })}/></label>
@@ -143,7 +190,7 @@ export function RouterForm({ nodeId, onDone, network: initialNetwork, options = 
     {!compact && network && option && <small>{tr(network === 'testnet' ? 'Between 0.5 and 5 test USDC per bridge (the testnet relayer has little liquidity).' : network === 'mainnet' ? 'Maximum 100 USDC per bridge in this release.'
       : `Between ${bound(option.pair.minimumAmount, option.pair.source.decimals)} and ${bound(option.pair.maximumAmount, option.pair.source.decimals)} ${option.pair.source.symbol} per bridge in this release.`)}{tr(" The minimum you receive is fixed in the reviewed deposit.")}</small>}
     {error && <p role="alert">{tr(error)}</p>}
-    <button type="submit" disabled={!network || draftUncertified}>{tr(nodeId ? 'Review bridge change' : 'Review bridge proposal')}</button>
+    {!applies && <button type="submit" disabled={!network || draftUncertified}>{tr(nodeId ? 'Review bridge change' : 'Review bridge proposal')}</button>}
     {onDone && <button type="button" className="quiet" onClick={onDone}>{tr("Cancel")}</button>}
   </form>;
 }

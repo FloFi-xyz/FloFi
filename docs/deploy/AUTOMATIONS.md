@@ -37,7 +37,7 @@ only where `FLOFI_AUTOMATIONS=enabled` is set; otherwise the API and the worker 
 | --- | --- | --- |
 | **Standard production** (Vercel BFF → Railway API → Neon + Railway worker) | the worker's 60 s sweep | `FLOFI_AUTOMATIONS=enabled` on the API and the worker (§2); **no cron, no Vercel Pro, no external scheduler** |
 | An embedded web runtime with a Railway worker on the same `DATABASE_URL` and `TENANT_ID` | the worker's 60 s sweep | as above, with the web deployment holding the automation configuration instead of the API |
-| An embedded web runtime without a worker (every Preview — no worker serves a Preview's `pv-…` tenant, and Vercel Cron never runs for Previews) | optional: an external scheduler calling `GET /api/automations/dispatch` each minute with the bearer | `FLOFI_AUTOMATION_DISPATCH_TOKEN_SHA256` on the web deployment |
+| An embedded web runtime without a worker (every Preview — no worker serves a Preview's `pv-…` tenant, except a declared Railway Staging worker for its own branch's tenant (§2), and Vercel Cron never runs for Previews) | optional: an external scheduler calling `GET /api/automations/dispatch` each minute with the bearer | `FLOFI_AUTOMATION_DISPATCH_TOKEN_SHA256` on the web deployment |
 
 `/api/automations/dispatch` (embedded web runtime only) stays an **optional alternative trigger** — Previews, a deployment without a
 worker, recovery or a manual pass — never the production scheduler. The worker and the dispatch may run at once: every step is
@@ -60,9 +60,16 @@ closed).
    - `FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS` lists the mainnet networks whose proposals FloFi may hand to their owner; it is empty by
      default (`MAINNET_HANDOFF_DISABLED_BY_POLICY`), and listing a network is an owner decision (§7). The swap flows an automation proposes
      must also be enabled on the API as for any proposal.
-   - Its log says `automation.api_enabled` at start; a load failure logs `automation.api_disabled` and every other route keeps serving.
-3. **Railway worker** (same `DATABASE_URL` and `TENANT_ID` as the API): `FLOFI_AUTOMATIONS=enabled`, `FLOFI_PUBLIC_ORIGIN` and the
-   same price variables. It needs **no** `FLOFI_AUTOMATION_SECRET` and no dispatch token (it mints no approval and serves no route).
+   - Its log says `automation.api_enabled` at start only when the configuration is valid. Registered routes with an invalid configuration
+     log `automation.api_unavailable` (`error_code`, `reason` = the variable) and answer `availability` and every operation with the closed
+     code; a load failure logs `automation.api_disabled`. Every other route keeps serving.
+   - **Railway Staging** (V2-QA-017): a Railway environment is production unless it says otherwise, and production accepts only
+     `https://flofi.xyz`. A Staging API and worker set `FLOFI_DEPLOYMENT_ENVIRONMENT=staging`, `TENANT_ID` = the tenant of the Vercel branch
+     they serve (`pv-staging-e919a753` for `staging`) and `FLOFI_PUBLIC_ORIGIN` = that branch's exact `https://` origin (never `flofi.xyz` or
+     a subdomain). Keep the tenant the Staging already runs under (changing it would strand that tenant's open runs); its `tenants` row is
+     created by the Vercel side. Nothing else changes: see [ENVIRONMENT.md §1](ENVIRONMENT.md).
+3. **Railway worker** (same `DATABASE_URL` and `TENANT_ID` as the API, and on Staging the same `FLOFI_DEPLOYMENT_ENVIRONMENT`):
+   `FLOFI_AUTOMATIONS=enabled`, `FLOFI_PUBLIC_ORIGIN` and the same price variables. It needs **no** `FLOFI_AUTOMATION_SECRET` and no dispatch token (it mints no approval and serves no route).
    Its log says `automation.worker_enabled` (kinds, `telegram`); an invalid value logs `automation.worker_disabled` with a closed code
    and leaves reconciliation running. Resolution: about a minute.
 4. **Vercel**: nothing new — the existing `API_BASE_URL` and `API_AUTH_TOKEN` carry the workspace and automation approval links to the

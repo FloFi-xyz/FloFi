@@ -2597,6 +2597,154 @@
     "app.workflow-runs.bridge-batch-run.pg": {
       "path": "apps/reference-dapp/src/workflow-runs/bridge-batch-run.pg.test.ts",
       "stage": "postgres"
+    },
+    "app.accounts.conversation-store.pg": {
+      "path": "apps/reference-dapp/src/accounts/conversation-store.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.appv2.agents": {
+      "path": "apps/reference-dapp/src/appv2/agents.test.tsx",
+      "stage": "unit"
+    },
+    "app.appv2.catalog": {
+      "path": "apps/reference-dapp/src/appv2/catalog.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.editor": {
+      "path": "apps/reference-dapp/src/appv2/editor.test.tsx",
+      "stage": "unit"
+    },
+    "app.appv2.history": {
+      "path": "apps/reference-dapp/src/appv2/history.test.tsx",
+      "stage": "unit"
+    },
+    "app.appv2.login": {
+      "path": "apps/reference-dapp/src/appv2/login.test.tsx",
+      "stage": "unit"
+    },
+    "app.appv2.paths": {
+      "path": "apps/reference-dapp/src/appv2/paths.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.plans": {
+      "path": "apps/reference-dapp/src/appv2/plans.test.tsx",
+      "stage": "unit"
+    },
+    "app.appv2.portfolio": {
+      "path": "apps/reference-dapp/src/appv2/portfolio.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.portfolio-store": {
+      "path": "apps/reference-dapp/src/appv2/portfolio-store.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.recents": {
+      "path": "apps/reference-dapp/src/appv2/recents.test.ts",
+      "stage": "unit"
+    },
+    "app.backend.conversation-history-migrate.pg": {
+      "path": "apps/reference-dapp/backend/conversation-history-migrate.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.domain.copilot-restore": {
+      "path": "apps/reference-dapp/src/domain/copilot-restore.test.ts",
+      "stage": "unit"
+    },
+    "app.state.flofi-conversation-history": {
+      "path": "apps/reference-dapp/src/state/flofi-conversation-history.test.ts",
+      "stage": "unit"
+    },
+    "cloud-runtime.certificate-0042.pg": {
+      "path": "packages/cloud-runtime/test/certificate-0042.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.appv2.conversation-sync": {
+      "path": "apps/reference-dapp/src/appv2/conversation-sync.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.asset-picker": {
+      "path": "apps/reference-dapp/src/appv2/asset-picker.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.compact-options": {
+      "path": "apps/reference-dapp/src/components/compact-options.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.amount-assist": {
+      "path": "apps/reference-dapp/src/appv2/amount-assist.test.tsx",
+      "stage": "unit"
+    },
+    "app.app.conversation-action": {
+      "path": "apps/reference-dapp/src/app/conversation-action.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.layout": {
+      "path": "apps/reference-dapp/src/app/(product)/layout.test.tsx",
+      "stage": "unit"
+    },
+    "app.appv2.concise-text": {
+      "path": "apps/reference-dapp/src/appv2/concise-text.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.compact-slippage": {
+      "path": "apps/reference-dapp/src/components/compact-slippage.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.copilot-ai-restore": {
+      "path": "apps/reference-dapp/src/components/copilot-ai-restore.test.ts",
+      "stage": "unit"
+    },
+    "app.components.editor-run-action": {
+      "path": "apps/reference-dapp/src/components/editor-run-action.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.accessibility": {
+      "path": "apps/reference-dapp/src/appv2/accessibility.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.compact-slippage-escape": {
+      "path": "apps/reference-dapp/src/components/compact-slippage-escape.test.ts",
+      "stage": "unit"
+    },
+    "app.accounts.conversation-seal": {
+      "path": "apps/reference-dapp/src/accounts/conversation-seal.test.ts",
+      "stage": "unit"
+    },
+    "app.accounts.conversation-store-page.pg": {
+      "path": "apps/reference-dapp/src/accounts/conversation-store-page.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.server.market-overview": {
+      "path": "apps/reference-dapp/src/server/market-overview.test.ts",
+      "stage": "unit"
+    },
+    "app.server.market-asset": {
+      "path": "apps/reference-dapp/src/server/market-asset.test.ts",
+      "stage": "unit"
+    },
+    "app.app.api.market.overview.route": {
+      "path": "apps/reference-dapp/src/app/api/market/overview/route.test.ts",
+      "stage": "unit"
+    },
+    "app.app.api.market.asset.route": {
+      "path": "apps/reference-dapp/src/app/api/market/asset/route.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.market-cards": {
+      "path": "apps/reference-dapp/src/appv2/market-cards.test.tsx",
+      "stage": "unit"
+    },
+    "app.appv2.market-preview": {
+      "path": "apps/reference-dapp/src/appv2/market-preview.test.tsx",
+      "stage": "unit"
+    },
+    "app.app.link-preview": {
+      "path": "apps/reference-dapp/src/app/link-preview.test.ts",
+      "stage": "unit"
+    },
+    "app.components.site.site-networks": {
+      "path": "apps/reference-dapp/src/components/site/site-networks.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -2868,7 +3016,15 @@
     "app.server.ordered-reads",
     "app.platform.bounded-reads",
     "app.platform.shared-runs-read",
-    "app.platform.execution-reads"
+    "app.platform.execution-reads",
+    "app.state.flofi-conversation-history",
+    "app.domain.copilot-restore",
+    "app.appv2.recents",
+    "app.appv2.catalog",
+    "app.appv2.conversation-sync",
+    "app.components.copilot-ai-restore",
+    "app.app.conversation-action",
+    "app.accounts.conversation-seal"
   ],
   "modules": [
     {
@@ -3009,7 +3165,9 @@
         "apps/reference-dapp/src/app/(account)/account/sign-in-methods/page.tsx",
         "apps/reference-dapp/src/components/account/sign-in-methods.tsx",
         "apps/reference-dapp/src/app/api/account/presence/route.ts",
-        "apps/reference-dapp/src/domain/flofi-wallet-bridge.ts"
+        "apps/reference-dapp/src/domain/flofi-wallet-bridge.ts",
+        "apps/reference-dapp/src/accounts/conversation-store.ts",
+        "apps/reference-dapp/src/app/conversation-action.ts"
       ],
       "suites": [
         "app.accounts.account-csp",
@@ -3073,7 +3231,12 @@
         "app.server.bitcoin-wallet.read",
         "app.server.bitcoin-wallet.spendable",
         "app.server.bitcoin-wallet.transfer-plan",
-        "app.domain.copilot-bitcoin-recipients"
+        "app.domain.copilot-bitcoin-recipients",
+        "app.accounts.conversation-store.pg",
+        "app.appv2.conversation-sync",
+        "app.app.conversation-action",
+        "app.accounts.conversation-seal",
+        "app.accounts.conversation-store-page.pg"
       ],
       "gaps": [
         "Live Privy is unverified: the suites verify real ES256 access tokens with the official @privy-io/node SDK against a local key, and the browser suite uses the MOCKED loopback Privy stand-in (e2e/privy-emulator.ts). They certify FloFi's verification, linking, isolation and signing-gate rules, not Privy itself; docs/deploy/LIVE-VERIFICATION-PRIVY.md is the owner's live check.",
@@ -3439,7 +3602,8 @@
         "app.platform-fee.revenue-origins.pg",
         "app.backend.execution-origins-cloud.pg",
         "app.backend.bitcoin-recipients-migrate.pg",
-        "app.backend.bitcoin-wallet-links-migrate.pg"
+        "app.backend.bitcoin-wallet-links-migrate.pg",
+        "app.backend.conversation-history-migrate.pg"
       ],
       "gaps": [
         "Synthetic events verify projection contracts, not production metrics completeness or telemetry delivery.",
@@ -3795,7 +3959,9 @@
         "apps/reference-dapp/src/app/editor-workspace.css",
         "apps/reference-dapp/src/app/ux-refinement.css",
         "apps/reference-dapp/src/app/ux-guidelines.css",
-        "apps/reference-dapp/src/app/editor-fidelity.css"
+        "apps/reference-dapp/src/app/editor-fidelity.css",
+        "apps/reference-dapp/src/app/opengraph-image.png",
+        "apps/reference-dapp/src/app/opengraph-image.alt.txt"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
@@ -3810,7 +3976,8 @@
         "app.legal.privacy",
         "app.e2e.chat-review-overflow",
         "app.e2e.chat-message-wrapping",
-        "app.e2e.dashboard-productization"
+        "app.e2e.dashboard-productization",
+        "app.app.link-preview"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps."
@@ -4479,7 +4646,10 @@
         "app.channels.core.status-batch-payment-owner-decides",
         "app.channels.core.batch-payment-status-solana",
         "app.platform.solana-lending-surfaces",
-        "app.channels.core.conversation-lending"
+        "app.channels.core.conversation-lending",
+        "app.accounts.conversation-store.pg",
+        "app.accounts.conversation-seal",
+        "app.accounts.conversation-store-page.pg"
       ],
       "gaps": [
         "WhatsApp is fixture-only; Telegram provider delivery needs configured acceptance; no cross-provider live guarantee."
@@ -4561,7 +4731,9 @@
         "packages/cloud-runtime/optional-migrations/0040_bitcoin_recipients.sql",
         "packages/cloud-runtime/optional-migrations/0041_bitcoin_wallet_links.sql",
         "docs/deploy/RELEASE-BITCOIN-RECIPIENTS-0040.reversal.sql",
-        "docs/deploy/RELEASE-BITCOIN-WALLET-LINKS-0041.reversal.sql"
+        "docs/deploy/RELEASE-BITCOIN-WALLET-LINKS-0041.reversal.sql",
+        "docs/deploy/RELEASE-CONVERSATION-HISTORY-0042.reversal.sql",
+        "packages/cloud-runtime/optional-migrations/0042_conversation_history.sql"
       ],
       "suites": [
         "app.learning.automatic",
@@ -4594,7 +4766,10 @@
         "app.accounts.bitcoin-wallet-links.pg",
         "app.backend.bitcoin-recipients-migrate.pg",
         "cloud-runtime.certificate-0041.pg",
-        "app.backend.bitcoin-wallet-links-migrate.pg"
+        "app.backend.bitcoin-wallet-links-migrate.pg",
+        "cloud-runtime.certificate-0042.pg",
+        "app.backend.conversation-history-migrate.pg",
+        "app.accounts.conversation-store.pg"
       ],
       "gaps": [
         "Disposable PostgreSQL does not establish hosted Neon operational compatibility, retention operations or legal LGPD compliance."
@@ -4683,7 +4858,8 @@
         "cloud-runtime.certificate-0033.pg",
         "cloud-runtime.list-runs-single-card.pg",
         "cloud-runtime.certificate-0040.pg",
-        "cloud-runtime.certificate-0041.pg"
+        "cloud-runtime.certificate-0041.pg",
+        "cloud-runtime.certificate-0042.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -4857,7 +5033,10 @@
         "app.platform.engineering-continuity",
         "app.state.flofi-conversation",
         "app.e2e.chat-review-overflow",
-        "app.e2e.chat-liquidity-positions"
+        "app.e2e.chat-liquidity-positions",
+        "app.domain.copilot-restore",
+        "app.state.flofi-conversation-history",
+        "app.components.copilot-ai-restore"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity."
@@ -5057,7 +5236,11 @@
         "app.components.editor-workflow-run-solana-batch-panel",
         "app.components.editor-workflow-run-mixed-namespace",
         "app.components.solana-lending-card",
-        "app.components.product-shell"
+        "app.components.product-shell",
+        "app.components.compact-slippage",
+        "app.components.editor-run-action",
+        "app.components.compact-slippage-escape",
+        "app.components.site.site-networks"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps."
@@ -5689,7 +5872,8 @@
         "apps/reference-dapp/src/domain/conversation-language.ts",
         "apps/reference-dapp/src/domain/operation-terms.ts",
         "apps/reference-dapp/src/domain/step-reference.ts",
-        "apps/reference-dapp/src/domain/batch-payment-chat.ts"
+        "apps/reference-dapp/src/domain/batch-payment-chat.ts",
+        "apps/reference-dapp/src/domain/conversation-history.ts"
       ],
       "suites": [
         "app.domain.copilot-assist",
@@ -5738,7 +5922,9 @@
         "app.server.chat-initiation",
         "app.domain.solana-lending-commands",
         "app.domain.solana-lending-copilot",
-        "app.platform.solana-lending-surfaces"
+        "app.platform.solana-lending-surfaces",
+        "app.domain.copilot-restore",
+        "app.state.flofi-conversation-history"
       ],
       "gaps": [
         "Goal plans compose certified sequence steps including funded liquidity after a conversion when the position and range are stated; Channel Core uses the public-quote discovery adapter.",
@@ -6092,7 +6278,8 @@
         "apps/reference-dapp/src/domain/workflow-propagation.ts",
         "apps/reference-dapp/src/domain/batch-run-record.ts",
         "apps/reference-dapp/src/domain/dependency-consistency.ts",
-        "apps/reference-dapp/src/i18n/pt-dependency-modes.ts"
+        "apps/reference-dapp/src/i18n/pt-dependency-modes.ts",
+        "apps/reference-dapp/src/domain/step-content.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -6454,7 +6641,8 @@
         "apps/reference-dapp/src/i18n/pt-solana-lending-dashboard.ts",
         "apps/reference-dapp/src/i18n/pt-solana-lending-exec.ts",
         "apps/reference-dapp/src/i18n/pt-solana-lending-surfaces.ts",
-        "apps/reference-dapp/src/i18n/pt-buy-bitcoin.ts"
+        "apps/reference-dapp/src/i18n/pt-buy-bitcoin.ts",
+        "apps/reference-dapp/src/i18n/pt-appv2.ts"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
@@ -6465,7 +6653,8 @@
         "app.i18n.locale",
         "app.e2e.ux-polish-004",
         "app.domain.approval-notice",
-        "app.editor.batch-payment-canvas"
+        "app.editor.batch-payment-canvas",
+        "app.appv2.catalog"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps."
@@ -8554,7 +8743,8 @@
         "apps/reference-dapp/src/server/copilot-service.ts",
         "apps/reference-dapp/src/server/copilot-toolkit.ts",
         "apps/reference-dapp/src/server/conversation-scope.ts",
-        "apps/reference-dapp/src/server/chat-initiation.ts"
+        "apps/reference-dapp/src/server/chat-initiation.ts",
+        "apps/reference-dapp/src/server/schema-compact.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -9279,7 +9469,8 @@
       "sources": [
         "apps/reference-dapp/src/state/copilot-catalogs.ts",
         "apps/reference-dapp/src/state/flofi-conversation.ts",
-        "apps/reference-dapp/src/state/chat-initiation.ts"
+        "apps/reference-dapp/src/state/chat-initiation.ts",
+        "apps/reference-dapp/src/state/conversation-binding.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -9288,7 +9479,10 @@
         "app.platform.engineering-continuity",
         "app.state.flofi-conversation",
         "app.domain.conversation-persistence",
-        "app.state.chat-initiation"
+        "app.state.chat-initiation",
+        "app.state.flofi-conversation-history",
+        "app.domain.copilot-restore",
+        "app.appv2.conversation-sync"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity."
@@ -10436,6 +10630,119 @@
         "Collection is integrated into the execution the owner signs (BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: Solana transfer and Jupiter swap legs, EVM EOA SwapRouter02 swaps, whole-workflow EIP-5792 batches and user operations); the separate settlement transfer is retired and only reconciled. Production activation needs the approved financial policy and the collection switch. Exercised with MOCKED loopback chains and contract doubles only; no public-network collection was run.",
         "Borrow, repay, withdraw, liquidity, the lending composition and Stock Token swaps stay NOT_APPLICABLE pending an approved policy."
       ]
+    },
+    {
+      "id": "appv2--frontend-ux",
+      "primary": "flofi-frontend-ux",
+      "dependencies": [
+        "flofi-chat",
+        "flofi-data-privacy",
+        "flofi-security",
+        "flofi-wallet-execution",
+        "flofi-workflow"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/src/appv2/account-dialog.ts",
+        "apps/reference-dapp/src/appv2/agents.module.css",
+        "apps/reference-dapp/src/appv2/agents.tsx",
+        "apps/reference-dapp/src/appv2/canvas-state.ts",
+        "apps/reference-dapp/src/appv2/conversation-sync.ts",
+        "apps/reference-dapp/src/appv2/editor.module.css",
+        "apps/reference-dapp/src/appv2/editor.tsx",
+        "apps/reference-dapp/src/appv2/history.tsx",
+        "apps/reference-dapp/src/appv2/icons.tsx",
+        "apps/reference-dapp/src/appv2/login.module.css",
+        "apps/reference-dapp/src/appv2/login.tsx",
+        "apps/reference-dapp/src/appv2/page.module.css",
+        "apps/reference-dapp/src/appv2/pages.module.css",
+        "apps/reference-dapp/src/appv2/paths.ts",
+        "apps/reference-dapp/src/appv2/plans.tsx",
+        "apps/reference-dapp/src/appv2/portfolio-store.ts",
+        "apps/reference-dapp/src/appv2/portfolio.tsx",
+        "apps/reference-dapp/src/appv2/recent-row.tsx",
+        "apps/reference-dapp/src/appv2/recents.ts",
+        "apps/reference-dapp/src/appv2/settings.module.css",
+        "apps/reference-dapp/src/appv2/settings.tsx",
+        "apps/reference-dapp/src/appv2/shell.module.css",
+        "apps/reference-dapp/src/appv2/shell.tsx",
+        "apps/reference-dapp/src/appv2/sidebar-state.ts",
+        "apps/reference-dapp/src/appv2/start.module.css",
+        "apps/reference-dapp/src/appv2/start.tsx",
+        "apps/reference-dapp/src/appv2/tokens.css",
+        "apps/reference-dapp/src/appv2/wallet-card.tsx",
+        "apps/reference-dapp/src/appv2/wallet.module.css",
+        "apps/reference-dapp/src/appv2/workspace.tsx",
+        "apps/reference-dapp/src/appv2/asset-picker.module.css",
+        "apps/reference-dapp/src/appv2/asset-picker.tsx",
+        "apps/reference-dapp/src/components/compact-options.tsx",
+        "apps/reference-dapp/src/appv2/amount-assist.module.css",
+        "apps/reference-dapp/src/appv2/amount-assist.tsx",
+        "apps/reference-dapp/src/appv2/settings-select.module.css",
+        "apps/reference-dapp/src/appv2/settings-select.tsx",
+        "apps/reference-dapp/src/appv2/stage-card-motion.tsx",
+        "apps/reference-dapp/src/appv2/surface.tsx",
+        "apps/reference-dapp/src/appv2/concise-text.ts",
+        "apps/reference-dapp/src/appv2/locale.tsx",
+        "apps/reference-dapp/src/appv2/market-cards.tsx",
+        "apps/reference-dapp/src/appv2/market-cards.module.css",
+        "apps/reference-dapp/src/appv2/market-preview.tsx",
+        "apps/reference-dapp/src/appv2/market-preview.module.css"
+      ],
+      "suites": [
+        "app.appv2.agents",
+        "app.appv2.catalog",
+        "app.appv2.editor",
+        "app.appv2.history",
+        "app.appv2.login",
+        "app.appv2.paths",
+        "app.appv2.plans",
+        "app.appv2.portfolio-store",
+        "app.appv2.portfolio",
+        "app.appv2.recents",
+        "app.state.flofi-conversation-history",
+        "app.accounts.conversation-store.pg",
+        "app.appv2.conversation-sync",
+        "app.appv2.asset-picker",
+        "app.components.compact-options",
+        "app.appv2.amount-assist",
+        "app.appv2.layout",
+        "app.appv2.concise-text",
+        "app.appv2.accessibility",
+        "app.appv2.market-cards",
+        "app.appv2.market-preview"
+      ],
+      "gaps": [
+        "FloFi V2 is the application at /app (official release); it is a presentation over the existing engine and controls, and no browser profile certifies that presentation yet. The browser profiles serve the previous presentation of the same workspace (FLOFI_APP_SURFACE=legacy, kept for rollback), so they certify the shared engine and the rollback surface; V2 itself is covered by its unit and component suites and by Staging acceptance.",
+        "Conversation history is covered by unit suites and disposable PostgreSQL only: no signed-in browser journey, cross-device run or hosted Neon database has exercised it, and migration 0042 is not applied or activated anywhere."
+      ]
+    },
+    {
+      "id": "market-data--protocol-integrations",
+      "primary": "flofi-protocol-integrations",
+      "dependencies": [
+        "flofi-frontend-ux",
+        "flofi-security"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/src/domain/market-overview.ts",
+        "apps/reference-dapp/src/domain/market-asset.ts",
+        "apps/reference-dapp/src/server/market-overview.ts",
+        "apps/reference-dapp/src/server/market-asset.ts",
+        "apps/reference-dapp/src/app/api/market/overview/route.ts",
+        "apps/reference-dapp/src/app/api/market/asset/route.ts"
+      ],
+      "suites": [
+        "app.server.market-overview",
+        "app.server.market-asset",
+        "app.app.api.market.overview.route",
+        "app.app.api.market.asset.route",
+        "app.server.provider-boundary"
+      ],
+      "gaps": [
+        "Informational CoinGecko market data (V2 home cards and the token selector preview): unit suites use recorded response shapes; live reads with the configured Pro key were verified only on loopback (2026-12-07), no CI job calls the provider, and Staging needs COINGECKO_API_PLAN=pro. Nothing in quotes, simulation or execution reads it."
+      ]
     }
   ],
   "requiredPostgresSuites": [
@@ -10536,6 +10843,10 @@
     "app.backend.bitcoin-recipients-migrate.pg",
     "cloud-runtime.certificate-0041.pg",
     "app.backend.bitcoin-wallet-links-migrate.pg",
-    "app.workflow-runs.bridge-batch-run.pg"
+    "app.workflow-runs.bridge-batch-run.pg",
+    "app.accounts.conversation-store.pg",
+    "cloud-runtime.certificate-0042.pg",
+    "app.backend.conversation-history-migrate.pg",
+    "app.accounts.conversation-store-page.pg"
   ]
 }

@@ -40,6 +40,11 @@ export type AaveAccountSummary = { readonly collateralBase: string; readonly deb
   readonly ltvBps: string; readonly liquidationThresholdBps: string; readonly eMode: string };
 export type AaveMarketCatalog = { readonly chain: string; readonly network: string; readonly pool: string; readonly block: number; readonly blockHash: string;
   readonly observedAt: string; readonly reserves: readonly AaveReserveStatus[]; readonly unlisted: readonly string[]; readonly account?: AaveAccountSummary;
+  /**
+   * V2-QA-007: the unlisted reserves (listed on chain, not registered here) in which the account provably holds nothing — the market's own data
+   * provider (verified against its addresses provider) read zero supply and zero debt at the same block. Absent without an account.
+   */
+  readonly unlistedEmpty?: readonly string[];
   /** Where the reads came from; set by the serving runtime (MOCKED for the loopback harness, never shown as a live market). */
   readonly provenance?: 'PUBLIC_MAINNET' | 'MOCKED' };
 
@@ -139,6 +144,13 @@ export async function discoverAaveReserves(rpc: SupplyRpc, chain: string, accoun
   const accountStart = calls.length;
   if (account) calls.push({ to: market.pool, data: supplyCall('getUserAccountData(address)', account) }, { to: market.pool, data: supplyCall('getUserConfiguration(address)', account) },
     { to: market.pool, data: supplyCall('getUserEMode(address)', account) });
+  // V2-QA-007: a reserve Aave lists but FloFi does not register (Ethereum's cirBTC, added after the registry) made every scan of the market
+  // PARTIAL. With an account, the same batch asks the market's data provider (checked against the addresses provider) for the account's balance in
+  // each of those reserves (at most 16): only an exact zero supply and debt clears one. Nothing is added when every listed reserve is registered.
+  const unlistedAssets = listed.filter(asset => !byAsset.has(asset)), probed = account ? unlistedAssets.slice(0, 16) : [];
+  const unlistedStart = calls.length;
+  if (probed.length) calls.push({ to: market.provider, data: supplyCall('getPoolDataProvider()') },
+    ...probed.map(asset => ({ to: market.dataProvider, data: supplyCall('getUserReserveData(address,address)', asset, account!) })));
   const results = await readCalls(rpc, calls, tag, batched);
   // Without an owner the account is not part of the answer (E-Mode 0); with one, a read that failed stays unknown — never guessed as 0.
   let accountSummary: AaveAccountSummary | undefined, userConfiguration: bigint | null = 0n, eMode: bigint | null = 0n;
@@ -148,13 +160,19 @@ export async function discoverAaveReserves(rpc: SupplyRpc, chain: string, accoun
     if (words6 && eMode !== null) accountSummary = { collateralBase: words6[0]!.toString(), debtBase: words6[1]!.toString(), availableBorrowBase: words6[2]!.toString(),
       liquidationThresholdBps: words6[3]!.toString(), ltvBps: words6[4]!.toString(), healthFactor: words6[5]!.toString(), eMode: eMode.toString() };
   }
+  const providerVerified = probed.length > 0 && uint(results[unlistedStart] ?? null) === BigInt(market.dataProvider);
+  const unlistedEmpty = !providerVerified ? [] : probed.filter((asset, i) => {
+    const data = results[unlistedStart + 1 + i], words = data && data.length === 2 + 9 * 64 ? data.slice(2).match(/.{64}/g)! : null;
+    // currentATokenBalance, currentStableDebt, currentVariableDebt: all exactly zero.
+    return words !== null && words.slice(0, 3).every(word => BigInt('0x' + word) === 0n);
+  });
   const book = AAVE_V3_ADDRESS_BOOK.find(item => item.chain === market.chain);
   const reserves = plan.map(({ profile, start }): AaveReserveStatus => statusOf(profile, listed.includes(profile.asset), results.slice(start, start + (account ? 10 : 7)), account !== null,
     userConfiguration, eMode, book?.reserves.find(reserve => reserve.underlying === profile.asset)?.oracle ?? null));
   const verifiedBlock = rpcRecord(await rpc('eth_getBlockByNumber', [tag, false]));
   if (rpcHash(verifiedBlock.hash) !== blockHash) throw new Error('SUPPLY_REORG');
   return { chain: market.chain, network: market.network, pool: market.pool, block: Number(BigInt(tag)), blockHash, observedAt: new Date(now).toISOString(), reserves,
-    unlisted: listed.filter(asset => !byAsset.has(asset)), ...accountSummary ? { account: accountSummary } : {} };
+    unlisted: unlistedAssets, ...accountSummary ? { account: accountSummary } : {}, ...account ? { unlistedEmpty } : {} };
 }
 function statusOf(profile: AaveLendingProfile, listed: boolean, r: readonly (string | null)[], withAccount: boolean, userConfiguration: bigint | null, eMode: bigint | null,
   snapshotSource: string | null): AaveReserveStatus {

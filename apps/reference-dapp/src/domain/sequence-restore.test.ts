@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
 import { CopilotSession, act, intent } from './copilot-session.test-harness';
 import { setActiveNetworkScope } from './network-scope';
-import { stepNodeKey, stepRuntimeWorkflow, validCompletions, workflowSequence } from './workflow-sequence';
+import { sameStepKeys, sameStepNode, sequenceCursor, stepNodeKey, stepRuntimeWorkflow, validCompletions, workflowSequence } from './workflow-sequence';
 import { completedByRecord, ownerByRecord, proveCompletions, storedCompletions, type RecordReader, type StoredCompletion } from './sequence-restore';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from './intelligence/intelligence.test-harness';
 
@@ -201,5 +201,36 @@ describe('BUILD AAVE-V3-EXPANSION-001 sequence restoration after a refresh', () 
     expect(await prove(null)).toEqual({ proven: [], unreadable: true });
     expect(completedByRecord('workflow-run', record('RECONCILED'), s.workflow.workflowId, swapNode.nodeId)).toBe(true);
     expect(ownerByRecord('workflow-run', record('RECONCILED'))).toBe(OWNER);
+  });
+});
+
+/**
+ * V2-QA-019: a partly executed workflow reopened from PostgreSQL (a saved plan's jsonb column reorders object keys) kept its executed swap's
+ * pointer, recorded with the step's key order in this session; compared as text, the completed swap no longer matched, the history ended and the
+ * swap became the current step again — offered for execution a second time. The step key is now compared by content.
+ */
+describe('V2-QA-019 a restored workflow keeps its completed steps', () => {
+  const jsonb = <T,>(value: T): T => (Array.isArray(value) ? value.map(item => jsonb(item)) : value && typeof value === 'object'
+    ? Object.fromEntries(Object.keys(value).sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0)).map(key => [key, jsonb((value as Record<string, unknown>)[key])])) : value) as T;
+  it('proves and keeps the executed swap after the reopen, resumes at the Supply, and still ends the history for a really edited swap', async () => {
+    const { s, swapNode } = composed();
+    const reopened = jsonb(s.workflow), reopenedSequence = workflowSequence(reopened, candidate => lintWorkflow(candidate, s.context))!;
+    // The reproduction: the reopened swap's own key differs as text from the pointer recorded before the reopen.
+    expect(stepNodeKey(reopened.nodes.find(node => node.nodeId === swapNode.nodeId)!)).not.toBe(stepNodeKey(swapNode));
+    const stored: StoredCompletion[] = [{ nodeId: swapNode.nodeId, node: stepNodeKey(swapNode), kind: 'public', runKey: 'exec-0001', received: '31000000000000000' }];
+    const { proven, unreadable } = await proveCompletions(stored, reopened, reopenedSequence, async () => swapRecord(s.workflow.workflowId, swapNode.nodeId));
+    expect([proven.length, unreadable]).toEqual([1, false]);
+    // The swap stays completed: the sequence resumes at the Supply and never offers the swap again.
+    expect(validCompletions(reopenedSequence, reopened, proven)).toHaveLength(1);
+    expect(sequenceCursor(reopenedSequence, validCompletions(reopenedSequence, reopened, proven))).toMatchObject({ cursor: 1, finished: false });
+    // A record made on the reopened workflow matches the step as authored here too (either key order).
+    expect(sameStepNode(stepNodeKey(reopened.nodes.find(node => node.nodeId === swapNode.nodeId)!), swapNode)).toBe(true);
+    // An executed step that was really edited is a new action: its history ends, exactly as before.
+    const edited = { ...reopened, nodes: reopened.nodes.map(node => node.nodeId === swapNode.nodeId
+      ? { ...node, inputs: node.inputs.map(input => input.name === 'amount-in' && input.kind === 'QUANTITY' ? { ...input, value: { ...input.value, amount: '1' } } : input) } : node) };
+    expect(validCompletions(reopenedSequence, edited, proven)).toEqual([]);
+    expect(sameStepKeys('{"a":1,"b":[1,2]}', '{"b":[1,2],"a":1}')).toBe(true);
+    expect(sameStepKeys('{"a":[1,2]}', '{"a":[2,1]}')).toBe(false);
+    expect(sameStepKeys('not json', '{}')).toBe(false);
   });
 });

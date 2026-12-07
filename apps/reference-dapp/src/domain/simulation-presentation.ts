@@ -115,6 +115,7 @@ export function simulationStatusPresentation(view: SimulationPresentation, inval
   if (/changed/i.test(view.message)) return { label: 'Review required again', message: view.message, tone: 'blocked' };
   if (/balance.*low|Add funds for the network fee|does not hold enough/i.test(view.message)) return { label: 'Insufficient balance', message: view.message, tone: 'blocked' };
   if (/Simulation is (?:currently unavailable|not available)/i.test(view.message)) return { label: 'Simulation unavailable', message: view.message, tone: 'blocked' };
+  if (view.message === EXECUTION_PAUSED_MESSAGE) return { label: 'Execution unavailable', message: view.message, tone: 'blocked' };
   if (/could not complete this simulation|rejected this transaction in simulation/i.test(view.message)) return { label: 'Simulation failed', message: view.message, tone: 'blocked' };
   if (/Connect the wallet that will sign/i.test(view.message)) return { label: 'Connect your wallet', message: view.message, tone: 'blocked' };
   if (/destination address|token details do not match|token feature FloFi cannot verify|Check the amount/i.test(view.message)) return { label: 'Check the workflow', message: view.message, tone: 'blocked' };
@@ -249,6 +250,8 @@ export function solanaLendingRefusal(error: string): string | null {
   if (suffix.startsWith('API_')) return /^API_RESPONSE_/.test(suffix) ? SOLANA_LENDING_REFUSALS.PROVIDER! : SOLANA_LENDING_REFUSALS.PROVIDER_UNAVAILABLE!;
   return SOLANA_LENDING_REFUSALS[suffix] ?? (suffix.startsWith('PROVIDER_') ? SOLANA_LENDING_REFUSALS.PROVIDER! : null);
 }
+/** V2-QA-005: execution paused on this server (the authoritative refusal of a new wallet request); labelled "Execution unavailable". */
+export const EXECUTION_PAUSED_MESSAGE = 'Execution is paused on this FloFi server right now, so nothing was signed or sent. Try again later.';
 export function simulationError(error: string, kind?: SimulationSource['kind']): string {
   if (error.startsWith('RELAY_BITCOIN_DUST_')) {
     const message = bridgeFailureMessage(error);
@@ -257,6 +260,9 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   // P0 (owner test 2026-11-12): a Flight Beta refusal (e.g. BETA_WALLET_NOT_LINKED) says what to do; it used to fall through to "Simulation failed".
   const refusal = flightRefusalMessage(error) ?? (kind === 'public' ? stockTradingRefusal(error) : null);
   if (refusal) return refusal;
+  // V2-QA-005: the operator's execution pause (FLOFI_EXECUTION_PAUSED; an invalid value pauses too) refuses the wallet request after a successful
+  // simulation and Review. It is said as such — never "Simulation failed" for a run the server recorded as reviewed and authorized.
+  if (/^EXECUTION_PAUSE(?:D|_CONFIGURATION_INVALID)$/.test(error)) return EXECUTION_PAUSED_MESSAGE;
   // BUILD-FLOFI-E2E-RELIABILITY-001: FloFi Wallet (Privy) refusals keep their own sentence, as on the Canvas.
   const floFiWallet = /^FLOFI_WALLET_/.test(error) ? floFiWalletMessage(error) : null;
   if (floFiWallet) return floFiWallet;

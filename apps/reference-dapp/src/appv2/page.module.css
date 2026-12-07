@@ -1,0 +1,202 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/*
+ * APPV2 — the pages of the frame that are V2's own (boards "Planos salvos" and "Portfólio"): one 960px column, the boards' heading, cards,
+ * pills, table and status marks. Design System rules: no shadow, real radii, 44px targets, Outfit for text, IBM Plex Mono for values.
+ *
+ * `.legacy` gives the existing elements these pages still host (the execution records, a position's own controls, the Bitcoin wallet) the
+ * same surface, so nothing of the earlier presentation shows through. It adds, removes and reorders nothing of theirs.
+ */
+.main { flex: 1 0 auto; min-width: 0; padding: 40px 32px 48px; color: var(--v2-ink); font: var(--v2-text-body); outline: 0; }
+.column { display: flex; flex-direction: column; gap: 24px; max-width: 960px; margin: 0 auto; }
+.srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ── heading ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
+.head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.title { margin: 0; font: 600 28px/1.2 var(--v2-font-sans); letter-spacing: -0.02em; color: var(--v2-ink); }
+.lede { margin: 6px 0 0; font: 400 14px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+.headActions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.search {
+  display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px;
+  border: 1px solid var(--v2-line); border-radius: var(--v2-radius-sm); background: var(--v2-paper); color: var(--v2-muted);
+}
+.search:focus-within { outline: 3px solid var(--v2-link); outline-offset: 2px; }
+.search input { width: 160px; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--v2-ink); font: 400 14px/1.4 var(--v2-font-sans); }
+.search input:focus-visible { outline: 0; }
+.search input::placeholder { color: var(--v2-muted); opacity: 1; }
+.search input::-webkit-search-cancel-button { appearance: none; }
+
+/* ── buttons ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
+.primary, .outline {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 40px; padding: 0 16px; border-radius: var(--v2-radius-pill);
+  font: 600 14px/1.2 var(--v2-font-sans); text-decoration: none; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.primary { border: 0; background: var(--v2-blue); color: var(--v2-on-blue); }
+.primary:hover:not(:disabled) { background: var(--v2-blue-ink); color: var(--v2-on-blue); }
+:global(:root[data-theme="dark"]) .primary:hover:not(:disabled) { background: #3553E6; }
+.outline { padding: 0 14px; border: 2px solid var(--v2-line); background: var(--v2-paper); color: var(--v2-ink); font-weight: 400; }
+.outline:hover:not(:disabled) { border-color: var(--v2-blue-light); color: var(--v2-blue-ink); }
+.primary:disabled, .outline:disabled { opacity: .5; cursor: default; }
+.large { min-height: 44px; padding: 0 18px; }
+.round { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--v2-line); border-radius: 50%; background: var(--v2-paper); color: var(--v2-muted); cursor: pointer; }
+.round:hover:not(:disabled) { border-color: var(--v2-blue-light); color: var(--v2-blue-ink); }
+.round:disabled { opacity: .5; cursor: default; }
+.link { padding: 0; border: 0; background: none; color: var(--v2-link); font: 400 14px/1.5 var(--v2-font-sans); text-align: left; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.link:hover { color: var(--v2-blue-ink); }
+
+/* ── cards ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin: 0; padding: 0; list-style: none; }
+.card { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 20px; background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl); }
+.cardHead { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.cardTitle { margin: 0; min-width: 0; font: 600 18px/1.3 var(--v2-font-sans); color: var(--v2-ink); overflow-wrap: anywhere; }
+.mono { font: 400 12px/1.4 var(--v2-font-mono); color: var(--v2-muted); white-space: nowrap; }
+.monoLine { margin: 0; font: 400 13px/1.5 var(--v2-font-mono); color: var(--v2-muted); }
+.cardFoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: auto; }
+.cardActions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; }
+.dashed {
+  display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 6px;
+  min-height: 200px; padding: 20px; width: 100%;
+  border: 1px dashed #BDCADB; border-radius: var(--v2-radius-lg); background: transparent; color: var(--v2-ink);
+  font: inherit; text-align: center; cursor: pointer;
+}
+:global(:root[data-theme="dark"]) .dashed { border-color: #3A4150; }
+.dashed:hover { border-color: var(--v2-blue); }
+.dashed svg { width: 72px; height: auto; }
+.dashedTitle { font: 600 16px/1.3 var(--v2-font-sans); }
+.dashedText { font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+
+/* What stands between the person and the page's content, in one quiet line: the page keeps its shape around it. */
+.strip { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0; padding: 12px 16px; background: var(--v2-soft); border-radius: var(--v2-radius-md); color: var(--v2-muted); font: 400 13px/1.5 var(--v2-font-sans); }
+.strip > span { flex: 1; min-width: min(240px, 100%); }
+/* The existing wallet verification (its own text and buttons), on the strip's surface. */
+.verify :global(.panel), .verify :global(.ux-panel), .verify :global(.ux-notice) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.verify p { flex: 1; min-width: min(280px, 100%); margin: 0; font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+.verify :is(button, :global(.ux-button), :global(.workspace-action)) { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 0 14px; border: 2px solid var(--v2-line); border-radius: var(--v2-radius-pill); background: var(--v2-paper); background-image: none; box-shadow: none; color: var(--v2-ink); font: 400 13px/1.2 var(--v2-font-sans); white-space: nowrap; cursor: pointer; }
+.verify :is(button, :global(.ux-button), :global(.workspace-action)):hover:not(:disabled) { border-color: var(--v2-blue-light); color: var(--v2-blue-ink); }
+.box { margin: 0; padding: 10px 12px; background: var(--v2-soft); border-radius: var(--v2-radius-sm); font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-ink); }
+.box span { font-family: var(--v2-font-mono); }
+.footNote { font: 400 12px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+
+/* A state of the page said in place: quiet, in the page's own voice. */
+.state { margin: 0; padding: 20px; background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl); color: var(--v2-muted); font: 400 14px/1.5 var(--v2-font-sans); }
+.state[data-tone="alert"] { color: var(--v2-ink); }
+.stateRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.note { margin: 0; font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+
+/* Status: a word on a quiet pill with a dot, never color alone. */
+.pill { display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px; border-radius: var(--v2-radius-pill); background: var(--v2-soft); color: var(--v2-muted); font: 400 12px/1.4 var(--v2-font-mono); white-space: nowrap; }
+.pill::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.pill[data-tone="success"] { background: var(--v2-green-soft); color: var(--v2-green); }
+.pill[data-tone="info"] { background: var(--v2-blue-soft); color: var(--v2-blue-ink); }
+.pill[data-tone="attention"] { background: var(--v2-amber-soft); color: var(--v2-amber); }
+
+/* ── Portfólio ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
+.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.stat { min-width: 0; padding: 20px; background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl); }
+.statLabel { display: block; font: 400 13px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
+.statValue { margin: 6px 0 0; font: 400 28px/1.2 var(--v2-font-mono); color: var(--v2-ink); overflow-wrap: anywhere; }
+.statNote { margin: 6px 0 0; font: 400 12px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
+.panel { background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl); overflow: hidden; }
+/* V2-QA-021: the Current execution card holds its record's actions menu (Archive, Delete), which opens below the ⋯ button and past the card's
+   edge. This card shows what overflows it instead of clipping it, and the menu is placed against the row's actions (its own button keeps the
+   error mark), so a ⋯ wrapped onto its own line on a narrow screen opens the menu within the card's width instead of off-screen. */
+.menuPanel { overflow: visible; }
+.menuPanel :global(.ux-row-actions) { position: relative; }
+.menuPanel :global(.history-actions) { position: static; }
+.menuPanel :global(.history-actions) > button { position: relative; }
+.panelHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 16px 20px; border-bottom: 1px solid var(--v2-line); }
+.panelTitle { margin: 0; font: 600 16px/1.3 var(--v2-font-sans); color: var(--v2-ink); }
+.panelBody { padding: 16px 20px; }
+.panelFoot { display: flex; flex-direction: column; gap: 4px; padding: 12px 20px 16px; border-top: 1px solid var(--v2-line); }
+.tableWrap { overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; font: 400 14px/1.4 var(--v2-font-sans); }
+.table thead tr { background: var(--v2-soft); }
+.table th { padding: 10px 20px; font: 500 12px/1.4 var(--v2-font-sans); color: var(--v2-muted); text-align: left; white-space: nowrap; }
+.table td { padding: 12px 20px; font: 400 13px/1.4 var(--v2-font-mono); color: var(--v2-ink); white-space: nowrap; }
+.table tbody tr { border-top: 1px solid var(--v2-line); }
+.table .end { text-align: right; }
+.table td small { display: block; font: 400 11px/1.4 var(--v2-font-sans); color: var(--v2-muted); white-space: normal; }
+.asset { display: inline-flex; align-items: center; gap: 8px; }
+.asset img, .asset svg { width: 20px; height: 20px; flex: none; }
+.section { display: flex; flex-direction: column; gap: 12px; }
+.sectionHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.positions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+.position { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 18px; background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl); }
+.position[data-open] { grid-column: 1 / -1; }
+.positionHead { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.positionHead strong { min-width: 0; font: 600 15px/1.4 var(--v2-font-sans); color: var(--v2-ink); overflow-wrap: anywhere; }
+.select { height: 40px; padding: 0 12px; border: 1px solid var(--v2-line); border-radius: var(--v2-radius-sm); background: var(--v2-paper); color: var(--v2-ink); font: 400 13px/1.4 var(--v2-font-mono); }
+
+/* ── the existing elements these pages host ────────────────────────────────────────────────────────────────────────────────────────────── */
+.legacy { color: var(--v2-ink); font: var(--v2-text-body); }
+.legacy :global(.ux-panel) { margin: 0; padding: 18px 20px; background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl); box-shadow: none; }
+.legacy :global(.ux-panel) :global(.ux-panel) { padding: 14px 16px; border-radius: var(--v2-radius-lg); background: var(--v2-soft); }
+.legacy :is(h2, h3) { margin: 0 0 6px; font: 600 15px/1.3 var(--v2-font-sans); letter-spacing: 0; color: var(--v2-ink); }
+.legacy :is(p, li, dt, dd, small, label, summary) { font-family: var(--v2-font-sans); letter-spacing: 0; }
+.legacy :global(.ux-panel-text), .legacy :global(.muted) { margin: 0 0 6px; font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+.legacy :global(.ux-chips) { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.legacy :global(.ux-chip) {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px;
+  border: 1px solid var(--v2-line); border-radius: var(--v2-radius-pill); background: var(--v2-paper); color: var(--v2-ink);
+  font: 400 13px/1.2 var(--v2-font-sans); box-shadow: none; cursor: pointer;
+}
+.legacy :global(.ux-chip)[aria-pressed="true"] { border-color: transparent; background: var(--v2-blue-soft); color: var(--v2-blue-ink); font-weight: 600; }
+.legacy :global(.ux-chip-count) { padding: 0; background: none; color: inherit; font: 400 12px/1 var(--v2-font-mono); }
+.legacy :global(.ux-list) { margin: 0; padding: 0; list-style: none; }
+.legacy :global(.ux-list) > li + li { border-top: 1px solid var(--v2-line); }
+.legacy :global(.ux-row) { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; padding: 12px 0; }
+.legacy :global(.ux-row-icon) { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: var(--v2-radius-md); background: var(--v2-blue-soft); color: var(--v2-blue-ink); }
+.legacy :global(.ux-row-main) { flex: 1; min-width: min(220px, 100%); }
+.legacy :global(.ux-row-name) { margin: 0; font: 600 15px/1.35 var(--v2-font-sans); color: var(--v2-ink); }
+.legacy :global(.ux-row-toggle) { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.legacy :global(.ux-row-meta) { margin: 0; font: 400 12px/1.45 var(--v2-font-mono); color: var(--v2-muted); }
+.legacy :global(.ux-row-actions) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.legacy :is(:global(.ux-button), :global(.workspace-action)) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 14px;
+  border: 2px solid var(--v2-line); border-radius: var(--v2-radius-pill); background: var(--v2-paper); background-image: none; color: var(--v2-ink); box-shadow: none;
+  font: 400 14px/1.2 var(--v2-font-sans); letter-spacing: 0; text-decoration: none; white-space: nowrap; cursor: pointer;
+}
+.legacy :is(:global(.ux-button), :global(.workspace-action)):hover:not(:disabled) { border-color: var(--v2-blue-light); color: var(--v2-blue-ink); }
+.legacy :global(.ux-button-primary) { border-color: var(--v2-blue); background: var(--v2-blue); color: var(--v2-on-blue); font-weight: 600; }
+.legacy :is(:global(.ux-button), :global(.workspace-action)):disabled { opacity: .5; cursor: default; }
+.legacy :global(.workspace-action-danger) { border-color: var(--v2-red); color: var(--v2-red); }
+.legacy :global(.ux-tag) { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 0; border-radius: var(--v2-radius-pill); background: var(--v2-soft); color: var(--v2-muted); font: 400 11px/1.4 var(--v2-font-mono); letter-spacing: 0; text-transform: none; white-space: nowrap; }
+.legacy :global(.ux-tag)[data-tone="success"] { background: var(--v2-green-soft); color: var(--v2-green); }
+.legacy :global(.ux-tag)[data-tone="attention"] { background: var(--v2-amber-soft); color: var(--v2-amber); }
+.legacy :global(.ux-tag)[data-tone="danger"] { background: var(--v2-red-soft); color: var(--v2-red); }
+.legacy :global(.ux-tag)[data-tone="soon"] { background: var(--v2-blue-soft); color: var(--v2-blue-ink); }
+.legacy :global(.ux-list-empty) { color: var(--v2-muted); }
+.legacy :global(.ux-list-empty) :is(h3, p) { margin: 0; font: 400 14px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+.legacy :global(.ux-list-footer) { display: flex; gap: 8px; margin-top: 12px; }
+.legacy :global(.ux-details) { margin: 8px 0 0; border: 1px solid var(--v2-line); border-radius: var(--v2-radius-md); background: transparent; color: var(--v2-muted); }
+.legacy :global(.ux-details) > summary { min-height: 44px; display: flex; align-items: center; padding: 0 14px; font: 400 13px/1.4 var(--v2-font-sans); color: var(--v2-muted); cursor: pointer; }
+.legacy :global(.ux-details) > :not(summary) { margin: 0; padding: 0 14px 12px 30px; font: 400 13px/1.5 var(--v2-font-sans); }
+.legacy :is(input, select, textarea) { border: 1px solid var(--v2-line); border-radius: var(--v2-radius-sm); background: var(--v2-paper); color: var(--v2-ink); font: var(--v2-text-body); }
+.legacy :global(.dashboard-notice) { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 0 0 12px; padding: 14px 16px; border: 1px solid var(--v2-line); border-radius: var(--v2-radius-lg); background: var(--v2-paper); color: var(--v2-ink); box-shadow: none; }
+.legacy :global(.dashboard-notice) > div { flex: 1; min-width: min(260px, 100%); }
+.legacy :global(.dashboard-notice) p { margin: 0; font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+.legacy :global(.dashboard-notice-icon) { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--v2-radius-md); background: var(--v2-blue-soft); color: var(--v2-blue-ink); }
+/* The records list of Planos salvos lists runs only: the plans are the cards above, so its "Saved" filter has nothing to choose. */
+.history :global(.ux-chips) > :nth-child(3) { display: none; }
+/* V2-QA-018: the records list keeps its own inset, as the approved list does (`.ux-workflow-rows`, 4px 22px): the shared `.legacy .ux-list` reset
+   set it to 0, so each row's icon and ⋯ menu touched the panel's border. 20px is this page's panel inset (`.legacy .ux-panel`). With that inset the
+   name keeps the approved list's minimum (10rem), so a row's status, Open and ⋯ stay on its line on desktop as before (the shared 220px minimum
+   would push the longest status below the name); on a phone they still wrap under the name. */
+.history :global(.ux-workflow-rows) { padding: 4px 20px; }
+.history :global(.ux-workflow-rows .ux-row-main) { min-width: min(10rem, 100%); }
+/* On the narrowest windows (320px) the status, Open and ⋯ stay one group on one line: the status pill wraps its own text instead (the approved list's rule). */
+.history :global(.ux-workflow-rows .ux-row-actions) { flex-wrap: nowrap; max-width: 100%; }
+.history :global(.ux-workflow-rows .ux-row-actions > .ux-tag) { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+
+@media (max-width: 900px) {
+  .main { padding: 24px 16px 32px; }
+  .grid, .positions { grid-template-columns: minmax(0, 1fr); }
+  .stats { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .search { flex: 1; }
+  .search input { width: 100%; }
+  .card, .stat { border-radius: 24px; }
+}
+@media (min-width: 901px) and (max-width: 1180px) {
+  .stats { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+}

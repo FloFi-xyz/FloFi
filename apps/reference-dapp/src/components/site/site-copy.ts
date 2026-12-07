@@ -47,7 +47,7 @@ const PT = {
     asks: ['Trocar', 'Mudar de rede', 'Depositar na Aave', 'Adicionar liquidez', 'Transferir'],
     askLabel: (ask: string) => `Experimentar: ${ask}`,
     soonAsk: 'Comprar toda sexta', soon: 'Em breve',
-    networksLabel: 'Em 5 redes', channelsLabel: 'No app, no chat e na sua IA',
+    networksLabel: 'Em 6 redes', receiveOnly: 'só recebe BTC nativo', channelsLabel: 'No app, no chat e na sua IA',
     channels: [['App FloFi', 'Beta'], ['Claude e ChatGPT', 'Beta'], ['Telegram', 'Conforme acesso'], ['API e SDK', 'Acesso limitado']],
     safetyTitle: ['A decisão é', 'sempre', 'sua.'],
     safety: ['Suas chaves ficam com você.', 'Rede, saldo e permissões conferidos antes.', 'Cada passo acompanhado até o fim.'],
@@ -73,7 +73,7 @@ const PT = {
         ['simulation', 'A simulação garante o resultado?', 'Não. Ela mostra o que deve acontecer com os dados do momento. Preço e resultado podem mudar até a transação entrar na rede.'],
       ] },
       { title: 'Como usar', items: [
-        ['networks', 'Quais redes a FloFi usa?', 'Ethereum, Base, Arbitrum, Robinhood Chain e Solana.'],
+        ['networks', 'Quais redes a FloFi usa?', 'Ethereum, Base, Arbitrum, Robinhood Chain e Solana. E Bitcoin como destino: você recebe BTC nativo a partir delas.'],
         ['today', 'O que dá para pedir hoje?', 'Trocar, mudar de rede (inclusive entre EVM e Solana), transferir, depositar USDC na Aave e adicionar liquidez na Uniswap ou na Orca. Dá para juntar mais de um passo no mesmo pedido.'],
         ['wallet', 'Preciso de carteira?', 'Para explorar, não. Para assinar, use sua conta FloFi ou uma carteira EVM ou Solana.'],
         ['stuck', 'E se algo travar no meio?', 'Você vê o status de cada passo. Os passos já concluídos ficam concluídos, e você retoma de onde parou.'],
@@ -98,7 +98,7 @@ const PT = {
       ['Acompanhe', 'Veja cada passo, retome se algo travar e confira o resultado.'],
     ],
     todayTitle: 'O que dá para fazer hoje.',
-    todayBody: 'Leve ativos de uma rede para outra entre as 5 redes, inclusive entre EVM e Solana.',
+    todayBody: 'Leve ativos de uma rede para outra entre as 5 redes, inclusive entre EVM e Solana, e receba BTC nativo no Bitcoin.',
     tableHead: ['Rede', 'Trocar', 'Levar para outra rede', 'Transferir', 'Emprestar (USDC)', 'Liquidez'],
     tableRows: [
       ['Ethereum', 'Uniswap', 'Sim', 'Sim', 'Aave', 'Uniswap'],
@@ -106,6 +106,7 @@ const PT = {
       ['Arbitrum', 'Uniswap', 'Sim', 'Sim', 'Aave', 'Uniswap'],
       ['Robinhood Chain', 'Uniswap, com ações tokenizadas', 'Sim', 'Sim', '—', 'Uniswap'],
       ['Solana', 'Jupiter', 'Sim', 'SOL e tokens SPL', '—', 'Orca (SOL/USDC)'],
+      ['Bitcoin', '—', 'Só receber BTC nativo', '—', '—', '—'],
     ],
     splitTitle: 'A IA sugere. Você decide.',
     flofiDoes: 'O FloFi faz', flofiItems: ['Entende o que você quer', 'Monta e simula os passos', 'Pergunta o que faltar'],
@@ -211,7 +212,7 @@ const EN: Copy = {
     asks: ['Swap', 'Change networks', 'Deposit on Aave', 'Add liquidity', 'Transfer'],
     askLabel: (ask: string) => `Try it: ${ask}`,
     soonAsk: 'Buy every Friday', soon: 'Coming soon',
-    networksLabel: 'On 5 networks', channelsLabel: 'In the app, in chat and in your AI',
+    networksLabel: 'On 6 networks', receiveOnly: 'receives native BTC only', channelsLabel: 'In the app, in chat and in your AI',
     channels: [['FloFi app', 'Beta'], ['Claude and ChatGPT', 'Beta'], ['Telegram', 'Subject to access'], ['API and SDK', 'Limited access']],
     safetyTitle: ['The decision is', 'always', 'yours.'],
     safety: ['Your keys stay with you.', 'Network, balance and permissions checked first.', 'Every step tracked to the end.'],
@@ -237,7 +238,7 @@ const EN: Copy = {
         ['simulation', 'Does the simulation guarantee the result?', 'No. It shows what should happen with the data at that moment. Price and result can change until the transaction lands on the network.'],
       ] },
       { title: 'Using FloFi', items: [
-        ['networks', 'Which networks does FloFi support?', 'Ethereum, Base, Arbitrum, Robinhood Chain and Solana.'],
+        ['networks', 'Which networks does FloFi support?', 'Ethereum, Base, Arbitrum, Robinhood Chain and Solana. And Bitcoin as a destination: you receive native BTC from them.'],
         ['today', 'What can I ask for today?', 'Swap, change networks (including between EVM and Solana), transfer, deposit USDC on Aave and add liquidity on Uniswap or Orca. You can combine more than one step in the same request.'],
         ['wallet', 'Do I need a wallet?', 'Not to explore. To sign, use your FloFi account or an EVM or Solana wallet.'],
         ['stuck', 'What if something gets stuck halfway?', 'You see the status of every step. Finished steps stay finished, and you pick up where you left off.'],
@@ -262,7 +263,7 @@ const EN: Copy = {
       ['Follow along', 'See every step, resume if something gets stuck and check the result.'],
     ],
     todayTitle: 'What you can do today.',
-    todayBody: 'Bridges between all 5 networks, including between EVM and Solana.',
+    todayBody: 'Bridges between all 5 networks, including between EVM and Solana, and native BTC delivered to Bitcoin.',
     tableHead: ['Network', 'Swap', 'Move to another network', 'Transfer', 'Lend (USDC)', 'Liquidity'],
     tableRows: [
       ['Ethereum', 'Uniswap', 'Yes', 'Yes', 'Aave', 'Uniswap'],
@@ -270,6 +271,7 @@ const EN: Copy = {
       ['Arbitrum', 'Uniswap', 'Yes', 'Yes', 'Aave', 'Uniswap'],
       ['Robinhood Chain', 'Uniswap, with tokenized stocks', 'Yes', 'Yes', '—', 'Uniswap'],
       ['Solana', 'Jupiter', 'Yes', 'SOL and SPL tokens', '—', 'Orca (SOL/USDC)'],
+      ['Bitcoin', '—', 'Receive native BTC only', '—', '—', '—'],
     ],
     splitTitle: 'The AI suggests. You decide.',
     flofiDoes: 'FloFi does', flofiItems: ['Understands what you want', 'Builds and simulates the steps', 'Asks for anything missing'],
@@ -343,16 +345,19 @@ const EN: Copy = {
 
 export const SITE_COPY: Readonly<Record<SiteLanguage, Copy>> = { PT, EN };
 /**
- * BUILD-FLOFI-UX-005: the five networks the site names, shown as their logos. Each mark is a reviewed local file (sources in
+ * BUILD-FLOFI-UX-005: the networks the site names, shown as their logos. Each mark is a reviewed local file (sources in
  * public/brand/crypto/sources.md and public/brand/robinhood-avatar.source.md, never recoloured or cropped beyond a round frame); each
- * link is the network's own official homepage. `glyph`: a mark without its own disc, drawn inset on white.
+ * link is the network's own official homepage. `glyph`: a mark without its own disc, drawn inset on white. `receiveOnly` (Build 12): Bitcoin
+ * Mainnet is the Cross-chain Router's destination-only network (native BTC delivered to a Bitcoin address; FloFi signs nothing on Bitcoin and
+ * offers no Bitcoin swap, transfer or send), so its name says so.
  */
 export const SITE_NETWORKS = [
-  { name: 'Ethereum', mark: '/brand/crypto/ethereum-network.svg', href: 'https://ethereum.org/', glyph: false },
-  { name: 'Base', mark: '/brand/crypto/base.svg', href: 'https://base.org/', glyph: false },
-  { name: 'Arbitrum', mark: '/brand/crypto/arbitrum.png', href: 'https://arbitrum.io/', glyph: false },
-  { name: 'Robinhood Chain', mark: '/brand/robinhood-avatar.jpg', href: 'https://robinhood.com/us/en/chain/', glyph: false },
-  { name: 'Solana', mark: '/brand/crypto/solana.svg', href: 'https://solana.com/', glyph: true },
+  { name: 'Ethereum', mark: '/brand/crypto/ethereum-network.svg', href: 'https://ethereum.org/', glyph: false, receiveOnly: false },
+  { name: 'Base', mark: '/brand/crypto/base.svg', href: 'https://base.org/', glyph: false, receiveOnly: false },
+  { name: 'Arbitrum', mark: '/brand/crypto/arbitrum.png', href: 'https://arbitrum.io/', glyph: false, receiveOnly: false },
+  { name: 'Robinhood Chain', mark: '/brand/robinhood-avatar.jpg', href: 'https://robinhood.com/us/en/chain/', glyph: false, receiveOnly: false },
+  { name: 'Solana', mark: '/brand/crypto/solana.svg', href: 'https://solana.com/', glyph: true, receiveOnly: false },
+  { name: 'Bitcoin', mark: '/brand/crypto/bitcoin.svg', href: 'https://bitcoin.org/', glyph: false, receiveOnly: true },
 ] as const;
 export type SiteNetwork = (typeof SITE_NETWORKS)[number];
 export const DEVELOPER_ENDPOINTS = [

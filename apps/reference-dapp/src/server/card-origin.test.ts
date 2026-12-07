@@ -29,6 +29,10 @@ describe('card origin configuration', () => {
     const production = { FLOFI_PUBLIC_ORIGIN: 'https://flofi.xyz', VERCEL: '1', VERCEL_ENV: 'production' };
     expect(cardOrigin({ ...production, FLOFI_CARD_ORIGIN: FLOFI_PRODUCTION_CARD_ORIGIN })).toMatchObject({ origin: 'https://cards.flofi.xyz' });
     expect(cardOrigin({ ...production, FLOFI_CARD_ORIGIN: 'https://cards.example.com' })).toBeNull();
+    // V2-QA-017: a declared Railway Staging has no card origin, even one copied from production.
+    const staging = { RAILWAY_ENVIRONMENT_ID: 'e', FLOFI_DEPLOYMENT_ENVIRONMENT: 'staging', TENANT_ID: 'pv-staging-e919a753',
+      FLOFI_PUBLIC_ORIGIN: 'https://flofi-git-staging-team.vercel.app' };
+    for (const FLOFI_CARD_ORIGIN of [FLOFI_PRODUCTION_CARD_ORIGIN, 'https://cards.example.com']) expect(cardOrigin({ ...staging, FLOFI_CARD_ORIGIN })).toBeNull();
     expect([...reservedCardHosts({})]).toEqual(['cards.flofi.xyz']);
     expect(isCardPath('/card-entry')).toBe(true);
     for (const path of ['/card-entry/', '/card-entryx', '/app', '/']) expect(isCardPath(path)).toBe(false);

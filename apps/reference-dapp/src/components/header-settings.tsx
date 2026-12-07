@@ -2,7 +2,7 @@
 'use client';
 import { useLocale } from '../i18n/locale';
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { learningAvailability } from '../app/learning-action';
@@ -21,8 +21,21 @@ import { lightTheme, readTheme, selectTheme, subscribeTheme } from '../accounts/
  * disconnect is never presented as an account logout. Neither revokes on-chain permissions, sends a transaction or touches a run in progress.
  * `showDisconnect={false}` remains for surfaces that must not offer it.
  */
-export function HeaderSettings({ onDisconnect, disconnectDisabled, onSupport, showDisconnect = true }: { onDisconnect: () => void; disconnectDisabled: boolean; onSupport?: () => void;
-  showDisconnect?: boolean }) {
+/**
+ * APPV2 (owner authorization of 2026-12-05, presentation only): what this menu already resolved, for the V2 wallet menu and Settings. The
+ * preferences, the account presence and the one session action are this component's own, unchanged; a V2 presentation only draws them.
+ */
+export type HeaderSettingsView = {
+  readonly language: 'EN' | 'PT'; setLanguage(language: 'EN' | 'PT'): void; readonly theme: 'light' | 'dark'; setTheme(theme: 'light' | 'dark'): void;
+  /** Whether the account row is part of the menu, the presence once known (null: still being read) and whether a FloFi session is signed in. */
+  readonly accountRow: boolean; readonly presence: { readonly accounts: boolean; readonly signedIn: boolean } | null; readonly signedIn: boolean;
+  /** Whether this deployment keeps learning data (Privacy and memory is listed only then). */ readonly privacy: boolean;
+  prefetch(): void; disconnect(): void; readonly disconnectDisabled: boolean;
+};
+export function HeaderSettings({ onDisconnect, disconnectDisabled, onSupport, showDisconnect = true, render }: { onDisconnect: () => void; disconnectDisabled: boolean; onSupport?: () => void;
+  showDisconnect?: boolean;
+  /** APPV2: an optional presentation of this menu (see `HeaderSettingsView`). Absent, the menu renders exactly as before. */
+  render?: ((view: HeaderSettingsView) => ReactNode) | undefined }) {
   const { t: tr } = useLocale();
   const [open, setOpen] = useState(false);
   // Language remains a presentation preference.
@@ -84,6 +97,9 @@ export function HeaderSettings({ onDisconnect, disconnectDisabled, onSupport, sh
       document.removeEventListener('keydown', escape);
     };
   }, [open]);
+  // APPV2: the same values the menu below draws, handed to the V2 presentation instead (nothing above changes with it).
+  if (render) return render({ language: language === 'PT' ? 'PT' : 'EN', setLanguage, theme, setTheme: selectTheme, accountRow, presence: presence ?? null, signedIn, privacy,
+    prefetch, disconnect: () => void disconnect(), disconnectDisabled: disconnectDisabled && !signedIn });
   return <div className="header-settings-control" ref={container}
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
     <button ref={toggle} type="button" className="header-settings" aria-label={tr("Settings")} title={tr("Settings")}

@@ -1,0 +1,34 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* APPV2 — a settings choice as a FloFi dropdown (settings-select.tsx): Design System tokens only, light and dark. */
+.root { position: relative; display: inline-flex; min-width: 0; max-width: 100%; }
+.trigger {
+  box-sizing: border-box; display: inline-flex; align-items: center; justify-content: space-between; gap: 6px;
+  min-width: 84px; max-width: 168px; height: 36px; margin: 0; padding: 0 10px 0 14px;
+  border: 1px solid var(--v2-line); border-radius: var(--v2-radius-pill); box-shadow: none; background: var(--v2-paper); color: var(--v2-ink);
+  font: 500 13px/1 var(--v2-font-sans); text-align: left; cursor: pointer; transition: border-color 120ms ease;
+}
+.trigger:hover:not(:disabled) { border-color: var(--v2-blue-light); }
+.trigger[aria-expanded="true"] { border-color: var(--v2-link); }
+.trigger:focus-visible { outline: 3px solid var(--v2-link); outline-offset: 2px; }
+.trigger:disabled { opacity: .55; cursor: not-allowed; }
+.value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chevron { flex: none; display: grid; place-items: center; color: var(--v2-muted); transition: transform 160ms ease; }
+.chevron[data-open] { transform: rotate(180deg); }
+.list {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 30;
+  box-sizing: border-box; min-width: 100%; width: max-content; max-width: 240px; max-height: 240px; overflow: hidden auto;
+  margin: 0; padding: 4px; list-style: none;
+  background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-md);
+  animation: list-in 140ms cubic-bezier(.2, .8, .2, 1);
+}
+@keyframes list-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.option {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; padding: 0 10px;
+  border-radius: var(--v2-radius-sm); color: var(--v2-ink); font: 400 13px/1.2 var(--v2-font-sans); cursor: pointer; white-space: nowrap;
+}
+.option[data-active] { background: var(--v2-blue-soft); color: var(--v2-blue-ink); }
+.option[aria-selected="true"] { font-weight: 600; }
+.option[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+.optionLabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.check { flex: none; display: grid; place-items: center; color: var(--v2-link); }
+@media (prefers-reduced-motion: reduce) { .list { animation: none; } .chevron, .trigger { transition: none; } }

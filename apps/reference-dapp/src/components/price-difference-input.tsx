@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { useEffect, useId, useRef, useState, type InputHTMLAttributes } from 'react';
+import { useContext, useEffect, useId, useRef, useState, type InputHTMLAttributes } from 'react';
 import { ELEVATED_SLIPPAGE_WARNING_BPS } from '@defi-workflow-engine/workflow-contracts';
 import { bpsToPercent, percentToBps, priceDifferenceLabel, slippageRangeMessage } from '../domain/slippage-policy';
 import { useLocale } from '../i18n/locale';
+import { CompactOptionsContext } from './compact-options';
 
 /** What a percent that has no whole basis-point value becomes: every slippage validator refuses it (nothing is rounded). */
 export const INVALID_PRICE_DIFFERENCE = 'invalid';
@@ -69,10 +70,18 @@ export const appliedSlippageMessage = (code: string, maximumBps: number): string
  * INVALID_PRICE_DIFFERENCE) only when they differ from the applied limit, and applies them as one ordinary edit or returns why it cannot.
  * Nothing here simulates, authorizes, signs or executes.
  */
-export function AppliedSlippageControls({ bps, maximumBps, onCommit, label, inputLabel, maxLength, autoBps, onRequestAuto, canApplyAuto, autoPending }: {
+type AppliedSlippageProps = {
   bps: string; maximumBps: number; onCommit(bps: string): string | null; label: string; inputLabel?: string; maxLength: number;
   autoBps?: number | null; onRequestAuto?: () => void; canApplyAuto?: () => boolean; autoPending?: boolean;
-}) {
+};
+export function AppliedSlippageControls(props: AppliedSlippageProps) {
+  // APPV2: in V2's compact settings the same commits drive one "Automatic | %" control (`CompactSlippage`); without V2, exactly as before.
+  if (!useContext(CompactOptionsContext)) return <ExistingAppliedSlippageControls {...props}/>;
+  const { bps, onCommit, maximumBps, inputLabel, maxLength, autoBps, onRequestAuto, canApplyAuto, autoPending } = props;
+  return <CompactSlippage applied={bps} maximumBps={maximumBps} inputLabel={inputLabel} maxLength={maxLength} autoBps={autoBps} onRequestAuto={onRequestAuto}
+    canApplyAuto={canApplyAuto} autoPending={autoPending} commit={text => { const next = priceDifferenceBps(text); return next === bps ? null : onCommit(next); }}/>;
+}
+function ExistingAppliedSlippageControls({ bps, maximumBps, onCommit, label, inputLabel, maxLength, autoBps, onRequestAuto, canApplyAuto, autoPending }: AppliedSlippageProps) {
   const { t } = useLocale();
   const [text, setText] = useState(() => bpsToPercent(bps));
   const [error, setError] = useState<string | null>(null);
@@ -110,5 +119,93 @@ export function AppliedSlippageControls({ bps, maximumBps, onCommit, label, inpu
     <SlippageChoices bps={bps} maximumBps={maximumBps} onBpsChange={choose} autoBps={autoBps ?? null}
       {...onRequestAuto ? { onRequestAuto } : {}} {...canApplyAuto ? { onApplyAuto: (value: string) => { if (canApplyAuto()) choose(value); } } : {}} autoPending={autoPending ?? false}/>
     {error && <p id={errorId} className="form-error" role="alert">{t(error)}</p>}
+  </div>;
+}
+
+/**
+ * APPV2 (owner request of 2026-12-06): the max price difference as one compact horizontal control, "Automatic | 0,5 %", in V2's settings
+ * (`CompactOptionsContext`). It drives the existing commits only: a typed value applies on Enter or when focus leaves the control (Escape
+ * discards it), through `commit` (the card's own validated edit, which returns why a value cannot be applied). Automatic is offered only where
+ * the card already has an automatic recommendation (Jupiter RTSE for a Solana swap, a Relay executable quote for a universal bridge): pressing it
+ * asks that recommendation (`onRequestAuto`) and applies the value it returns, exactly as "Use Auto" did; nothing is estimated here. The
+ * workflow keeps one numeric limit, always shown in the field; Automatic reads as selected while that limit is the one it applied. The warning
+ * above 3% and every refusal stay. Nothing here simulates, authorizes, signs or executes.
+ */
+export function CompactSlippage({ applied, maximumBps, commit, inputLabel, maxLength, autoBps, onRequestAuto, canApplyAuto, autoPending = false, error: outsideError, notice, onDraft }: {
+  applied: string | null; maximumBps: number; commit(text: string): string | null; inputLabel?: string | undefined; maxLength: number;
+  autoBps?: number | null | undefined; onRequestAuto?: (() => void) | undefined; canApplyAuto?: (() => boolean) | undefined; autoPending?: boolean | undefined;
+  /** A refusal the caller reports itself (its commit applies through its own state); `notice` is the recommendation's own status, if any. */
+  error?: string | null | undefined; notice?: string | null | undefined; onDraft?: ((text: string) => void) | undefined;
+}) {
+  const { t, language } = useLocale();
+  // The applied limit as people write it in their language ("0,8" in Portuguese); either separator is read back exactly (`priceDifferenceBps`).
+  const percent = (value: string | null) => value === null || value === '' ? '' : language === 'PT' ? bpsToPercent(value).replace('.', ',') : bpsToPercent(value);
+  const [text, setText] = useState(() => percent(applied));
+  const [error, setError] = useState<string | null>(null);
+  // Automatic pressed and waiting for its recommendation; and the limit Automatic last applied (selected while it is still the applied one).
+  const [armed, setArmed] = useState(false);
+  const [autoApplied, setAutoApplied] = useState<string | null>(null);
+  const draft = useRef(text), synced = useRef(applied), field = useRef<HTMLInputElement>(null), id = useId();
+  const drafted = useRef(onDraft); drafted.current = onDraft;
+  useEffect(() => { if (applied !== synced.current) { synced.current = applied; draft.current = percent(applied); setText(draft.current); setError(null); } }, [applied]);
+  // Escape in the field discards the draft before the settings panel (which closes on Escape) takes focus away: closing never applies it.
+  useEffect(() => {
+    const view = globalThis.window;
+    if (!view) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.target !== field.current) return;
+      draft.current = percent(synced.current); setText(draft.current); setError(null);
+      // Final review (SWAP-2): the owner's draft goes back too, so a refusal it shows (the swap's) leaves with the discarded text, as without V2.
+      drafted.current?.(draft.current);
+    };
+    view.addEventListener('keydown', escape, true);
+    return () => view.removeEventListener('keydown', escape, true);
+  }, []);
+  const recommendation = autoBps != null && Number.isSafeInteger(autoBps) && autoBps >= 1 && autoBps <= maximumBps ? autoBps : null;
+  const offersAuto = recommendation !== null || Boolean(onRequestAuto);
+  const apply = (next: string) => { const problem = commit(next); setError(problem); return problem === null; };
+  const applyAuto = (bps: number) => { draft.current = percent(String(bps)); setText(draft.current); if (apply(draft.current)) setAutoApplied(String(bps)); };
+  const latest = useRef({ applyAuto, canApplyAuto }); latest.current = { applyAuto, canApplyAuto };
+  function pressAuto() {
+    if (autoPending) return;
+    setError(null);
+    // A recommendation still valid applies at once; an expired one is asked again by `canApplyAuto`, and the answer applies when it arrives.
+    if (recommendation !== null && (!canApplyAuto || canApplyAuto())) { setArmed(false); applyAuto(recommendation); return; }
+    setArmed(true);
+    if (recommendation === null) onRequestAuto?.();
+  }
+  const wasPending = useRef(autoPending);
+  useEffect(() => {
+    const settled = wasPending.current && !autoPending; wasPending.current = autoPending;
+    if (!armed || autoPending) return;
+    if (recommendation !== null) {
+      const { applyAuto: run, canApplyAuto: valid } = latest.current;
+      if (!valid || valid()) { setArmed(false); run(recommendation); }
+      return;
+    }
+    // The provider gave no recommendation: its own message says so, and the limit stays as it was. Final review (SWAP-3): also when the request
+    // was refused at once, never pending (its message is the notice), so Automatic is not shown chosen while the limit stays as it was.
+    if (settled || notice) setArmed(false);
+  }, [armed, autoPending, recommendation, notice]);
+  const automatic = armed || autoApplied !== null && autoApplied === applied && text === percent(applied);
+  const shown = error ?? outsideError ?? null;
+  const elevated = applied !== null && Number(applied) > ELEVATED_SLIPPAGE_WARNING_BPS && Number(applied) <= maximumBps;
+  return <div className="compact-slippage" data-automatic={automatic || undefined}
+    onBlur={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) && draft.current !== percent(synced.current)) apply(draft.current); }}>
+    <label htmlFor={`${id}-value`}>{t('Max price difference')}</label>
+    <span className="compact-slippage-control" role="group" aria-label={t('Max price difference options')}>
+      {offersAuto && <button type="button" className="compact-slippage-auto" aria-pressed={automatic} aria-busy={autoPending || undefined}
+        title={autoPending ? t('Checking route…') : undefined} onMouseDown={event => event.preventDefault()} onClick={pressAuto}>{t('Automatic')}</button>}
+      <span className="compact-slippage-value" onClick={() => field.current?.focus()}>
+        <input ref={field} id={`${id}-value`} {...inputLabel ? { 'aria-label': inputLabel } : {}} type="text" inputMode="decimal" autoComplete="off" spellCheck={false}
+          maxLength={maxLength} value={text} placeholder="—" aria-invalid={Boolean(shown) || undefined} {...shown ? { 'aria-describedby': `${id}-error` } : {}}
+          onChange={event => { setError(null); setArmed(false); draft.current = event.target.value; setText(event.target.value); onDraft?.(event.target.value); }}
+          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); if (draft.current !== percent(synced.current)) apply(draft.current); } }}/>
+        <span aria-hidden="true">%</span>
+      </span>
+    </span>
+    {elevated && <p className="muted" role="status">{t('Above 3%, the price can move substantially against you before the operation stops.')}</p>}
+    {notice && <p className="muted" role="status">{t(notice)}</p>}
+    {shown && <p id={`${id}-error`} className="form-error" role="alert">{t(shown)}</p>}
   </div>;
 }

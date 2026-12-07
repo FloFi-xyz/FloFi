@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+'use client';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import Link from 'next/link';
+import { useLocale } from '../i18n/locale';
+import type { ShellView } from '../components/app-shell';
+import type { TopBarWalletView } from '../components/top-bar';
+import type { HeaderSettingsView } from '../components/header-settings';
+import { DeleteAccount, ExportWalletDialog, isPrivyExportPending } from '../components/account/account-wallets';
+import { accountState, type AccountState } from '../app/account-action';
+import { exportActions, IDENTITY_LABEL, type AccountWallet } from '../accounts/account-model';
+import { walletInventory } from '../domain/wallet-inventory';
+import { useBuild009Wallet } from '../state/build009-wallet-store';
+import { useJupiter } from '../state/jupiter-store';
+import { useCredentials } from '../state/credentials-store';
+import { evmNetworkRef, type ConnectedWallet } from '../state/wallet-connection';
+import { isFloFiWalletChoice } from '../wallet/flofi-wallet-sync';
+import { SITE_LINKS } from '../components/site/site-copy';
+import type { AccountSection } from './account-dialog';
+import { ExecutionHistory } from './history';
+import { useConversations } from './recents';
+import { chooseHistory, deleteAllKept, downloadKept, keepVisit, refreshHistory, visitItems } from './conversation-sync';
+import { Icon, paths } from './icons';
+import { routePath, SIGN_IN } from './paths';
+import styles from './settings.module.css';
+
+/**
+ * APPV2 — "Minha conta": one dialog with the board's seven sections and the execution history (Configurações board), opened from the wallet menu.
+ *
+ * Every section draws existing functionality and stores nothing of its own:
+ * - Geral: the language and theme of the existing Settings menu.
+ * - Conta e login: the signed-in account as the server reports it (`accountState`), its sign-in methods (managed on their own page, which has
+ *   its own script policy), the one session action, and the existing account deletion with its own confirmation.
+ * - Carteiras: the wallets FloFi knows for this person — the account's, this device's and the ones connected now — from the same inventory the
+ *   Credentials page lists, each with its whole address; the existing Connect; the existing create-or-import page; and the way to export.
+ * - Histórico de execuções: the wallet's execution records, the existing list moved here whole (it is no longer part of Saved plans).
+ * - Passkeys and Privacidade e memória: the existing pages, shown as they are.
+ * - Notificações: what exists today — notifications belong to automations and are set on the Automations page.
+ * - Suporte: FloFi's existing public help destinations.
+ *
+ * Design gaps kept honest (owner decision 4): there is no account-level notification preference and no support inbox, chat or ticket in
+ * FloFi today, so neither section offers one. Exporting a key (Carteiras) opens the existing Privy export screen, the one Credentials uses, for the
+ * account's own FloFi wallets only: the key is shown by Privy, never in a FloFi page (final review SECURITY-2: this entry point is the approved
+ * design's, under the never-framed headers of every V2 route).
+ */
+export type SettingsTab = AccountSection;
+const TABS: readonly SettingsTab[] = ['general', 'account', 'wallets', 'history', 'passkeys', 'notifications', 'support', 'privacy'];
+const TAB_LABEL: Readonly<Record<SettingsTab, string>> = { general: 'General', account: 'Account and sign-in', wallets: 'Wallets', history: 'Execution history', passkeys: 'Passkeys',
+  notifications: 'Notifications', support: 'Support', privacy: 'Privacy & memory' };
+
+export function SettingsDialog({ tab, setTab, close, settings, wallet, wallets, page, closeDrawer, host }: {
+  tab: SettingsTab; setTab(tab: SettingsTab): void; close(): void;
+  settings: HeaderSettingsView; wallet: TopBarWalletView; wallets: ShellView['wallets']; page: ShellView['page']; closeDrawer(): void;
+  /** The V2 root: the dialog is its descendant, so it reads the V2 tokens. */ host: HTMLElement | null;
+}) {
+  const { t: tr } = useLocale();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId(), panelId = useId();
+  const tabs = TABS, shown = tab;
+  // The account as the server reports it (public data only), read when the dialog opens and again after a change made here.
+  const [account, setAccount] = useState<AccountState | null>(null), [accountRead, setAccountRead] = useState(false);
+  const loadAccount = useCallback(() => { void accountState().then(setAccount, () => setAccount(null)).finally(() => setAccountRead(true)); }, []);
+  useEffect(() => { loadAccount(); }, [loadAccount]);
+  // A modal dialog of the platform: focus is held inside it, Escape closes it, and the page behind is inert.
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element || element.open) return;
+    // Opened once; it leaves the top layer with its element (closing it here would report a close the person never asked for).
+    element.showModal();
+  }, [host]);
+  if (!host) return null;
+  const leave = () => { close(); closeDrawer(); };
+  return createPortal(<dialog ref={dialog} className={styles.dialog} aria-labelledby={titleId} data-appv2-layer=""
+    onClose={close} onCancel={event => { event.preventDefault(); close(); }}
+    onClick={event => { if (event.target === event.currentTarget) close(); }}>
+    <div className={styles.sheet}>
+      <nav className={styles.nav} aria-label={tr('Settings sections')}>
+        <h1 id={titleId} className={styles.navTitle}>{tr('My account')}</h1>
+        <div className={styles.navList} role="tablist" aria-orientation="vertical">
+          {tabs.map(item => <button key={item} type="button" role="tab" id={`${panelId}-${item}`} aria-selected={shown === item} aria-controls={panelId} tabIndex={shown === item ? 0 : -1}
+            className={styles.navItem} onClick={() => setTab(item)}
+            onKeyDown={event => {
+              if (!['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
+              event.preventDefault();
+              const at = tabs.indexOf(shown), forward = event.key === 'ArrowDown' || event.key === 'ArrowRight';
+              const next = event.key === 'Home' ? tabs[0]! : event.key === 'End' ? tabs.at(-1)! : tabs[(at + (forward ? 1 : -1) + tabs.length) % tabs.length]!;
+              setTab(next);
+              requestAnimationFrame(() => document.getElementById(`${panelId}-${next}`)?.focus());
+            }}>{tr(TAB_LABEL[item])}</button>)}
+        </div>
+      </nav>
+      <div className={styles.panel}>
+        <div className={styles.panelHead}>
+          <h2 className={styles.panelTitle}>{tr(TAB_LABEL[shown])}</h2>
+          <button type="button" className={styles.close} aria-label={tr('Close settings')} onClick={close}><Icon size={16} stroke={1.9}>{paths.close}</Icon></button>
+        </div>
+        <div id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${shown}`} className={styles.panelBody} tabIndex={-1}>
+          {shown === 'general' && <General settings={settings}/>}
+          {shown === 'account' && <Account settings={settings} account={account} read={accountRead}/>}
+          {shown === 'wallets' && <Wallets wallet={wallet} wallets={wallets} account={account} leave={leave}/>}
+          {/* The wallet's execution records: the existing list, with the existing page's own data and actions (see history.tsx). A record opens
+              on its own page, so the dialog closes behind the link. */}
+          {shown === 'history' && <div className="app-shell" style={{ display: 'contents' }} onClick={event => { if (event.target instanceof Element && event.target.closest('a[href*="/dashboard/runs/"]')) leave(); }}>
+            {page('workflows', { workflows: nav => <ExecutionHistory nav={nav}/> })}</div>}
+          {shown === 'notifications' && <Notifications leave={leave}/>}
+          {shown === 'support' && <Support/>}
+          {/* The existing pages, as they are: their own state, actions and server checks. */}
+          {shown === 'privacy' && <ConversationHistory/>}
+          {(shown === 'passkeys' || shown === 'privacy') && <div className={`app-shell ${styles.embedded}`}>{page(shown)}</div>}
+        </div>
+      </div>
+    </div>
+  </dialog>, host);
+}
+
+/** `labelId` names the row's label, for the control it labels (FRONTEND-UX-1). */
+function Row({ label, labelId, hint, children }: { label: string; labelId?: string; hint?: string | undefined; children: ReactNode }) {
+  return <div className={styles.row}><span className={styles.rowText}><span className={styles.rowLabel} id={labelId}>{label}</span>{hint && <span className={styles.rowHint}>{hint}</span>}</span>{children}</div>;
+}
+/** APPV2 (FRONTEND-UX-7): the choice an arrow key moves a radio group to (the next or the previous one, wrapping); null for any other key. */
+export function arrowChoice<T>(values: readonly T[], current: T, key: string): T | null {
+  const step = key === 'ArrowRight' || key === 'ArrowDown' ? 1 : key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : 0;
+  if (!step || !values.length) return null;
+  return values[(Math.max(0, values.indexOf(current)) + step + values.length) % values.length]!;
+}
+/** A radio group as the platform's: one Tab stop (the checked choice), and the arrow keys choose (FRONTEND-UX-7). */
+export function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly { readonly value: T; readonly text: string; readonly lang?: string }[]; onChange(value: T): void }) {
+  const values = options.map(option => option.value), stop = values.includes(value) ? value : values[0];
+  return <span className={styles.segmented} role="radiogroup" aria-label={label} onKeyDown={event => {
+    const next = arrowChoice(values, value, event.key);
+    if (next === null) return;
+    event.preventDefault();
+    onChange(next);
+    event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[values.indexOf(next)]?.focus();
+  }}>
+    {options.map(option => <button key={option.value} type="button" role="radio" aria-checked={value === option.value} tabIndex={option.value === stop ? 0 : -1} lang={option.lang}
+      onClick={() => onChange(option.value)}>{option.text}</button>)}
+  </span>;
+}
+
+function General({ settings }: { settings: HeaderSettingsView }) {
+  const { t: tr } = useLocale();
+  return <div className={styles.group}>
+    <Row label={tr('Language')}><Segmented label={tr('Language')} value={settings.language} onChange={settings.setLanguage}
+      options={[{ value: 'PT', text: 'Português', lang: 'pt-BR' }, { value: 'EN', text: 'English', lang: 'en' }]}/></Row>
+    <Row label={tr('Theme')}><Segmented label={tr('Theme')} value={settings.theme} onChange={settings.setTheme}
+      options={[{ value: 'light', text: tr('Light') }, { value: 'dark', text: tr('Dark') }]}/></Row>
+  </div>;
+}
+
+function Account({ settings, account, read }: { settings: HeaderSettingsView; account: AccountState | null; read: boolean }) {
+  const { t: tr } = useLocale();
+  const signedIn = settings.signedIn, view = account?.account ?? null;
+  const dangerId = useId();
+  const sessionHint = signedIn ? 'End your FloFi session on this device and disconnect your wallet. Your account, wallets and history are kept.'
+    : 'Clear this app’s wallet connection. Wallet permissions are managed in your wallet.';
+  return <>
+    <div className={styles.group}>
+      {!read ? <p className={styles.empty} role="status">{tr('Checking your FloFi session…')}</p>
+        : account && !account.availability.accounts ? <Row label={tr('FloFi account')} hint={tr("Accounts aren't available on this deployment yet.")}>{null}</Row>
+        : view ? <>
+          <Row label={tr('FloFi account')} hint={tr('Signed in with {0}', tr(IDENTITY_LABEL[view.method]))}><span className={styles.tag} data-tone="success"><i aria-hidden="true"/>{tr('Signed in')}</span></Row>
+          {/* The methods that open this account, as the account lists them (their own labels: an address or a masked email). */}
+          {view.identities.filter(identity => identity.kind !== 'privy').map(identity => <div key={`${identity.kind}:${identity.label}`} className={styles.row}>
+            <span className={styles.rowText}><span className={styles.rowLabel}>{tr(IDENTITY_LABEL[identity.kind])}</span><span className={styles.fullAddress}>{identity.label}</span></span>
+          </div>)}
+          {/* Sign-in methods is an account page with its own script policy: it stays a page, reached by a full load. */}
+          <Row label={tr('Sign-in methods')} hint={tr('Add Google or an email so they open this same account.')}><a className={styles.pill} href="/account/sign-in-methods">{tr('Manage')}</a></Row>
+        </>
+        : <Row label={tr('FloFi account')} hint={tr('You are not signed in to a FloFi account.')}><a className={styles.primary} href={SIGN_IN} data-own-sign-in="">{tr('Sign in')}</a></Row>}
+      <Row label={tr(signedIn ? 'Log out' : 'Disconnect')} hint={tr(sessionHint)}>
+        <button type="button" className={styles.pill} disabled={settings.disconnectDisabled} onClick={settings.disconnect}>{tr(signedIn ? 'Log out' : 'Disconnect')}</button></Row>
+    </div>
+    {/* Deleting the account: its own section, apart from the ordinary settings. The control is the existing one, whole — its confirmation,
+        its words about what is and is not deleted, its server checks and the fresh sign-in it may ask for. */}
+    {view && account && <section className={styles.danger} aria-labelledby={dangerId}>
+      <div className={styles.dangerText}><h3 id={dangerId} className={styles.dangerTitle}>{tr('Delete account')}</h3>
+        <p className={styles.dangerHint}>{tr('Permanent. Your wallets and their funds are not affected.')}</p></div>
+      <div className={`app-shell ${styles.dangerBody}`}><DeleteAccount state={account} actionLabel="Delete account"/></div>
+    </section>}
+  </>;
+}
+
+function Wallets({ wallet, wallets, account, leave }: { wallet: TopBarWalletView; wallets: ShellView['wallets']; account: AccountState | null; leave(): void }) {
+  const { t: tr } = useLocale();
+  const evm = useBuild009Wallet(), solana = useJupiter(), credentials = useCredentials();
+  const [copied, setCopied] = useState<{ readonly key: string; readonly ok: boolean } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  // The same inventory the Credentials page lists: the account's wallets, this device's saved ones and the ones connected now.
+  const active: ConnectedWallet[] = [];
+  if (evm.account) active.push({ ecosystem: 'evm', address: evm.account, providerKey: evm.provider?.key ?? 'injected', providerName: evm.provider?.name ?? 'Browser wallet', network: evmNetworkRef(evm.chainId) });
+  if (solana.session) active.push({ ecosystem: 'solana', address: solana.session.account.address, providerKey: solana.session.wallet.name, providerName: solana.session.wallet.name, network: solana.session.chain });
+  const signedIn = Boolean(account?.availability.accounts && account.account);
+  const entries = walletInventory({ account: signedIn ? account!.account!.wallets : [], saved: credentials.wallets, active,
+    isFloFiProvider: item => isFloFiWalletChoice({ ecosystem: item.ecosystem, key: item.providerKey }) });
+  const shown = wallet.active;
+  const primary = (ecosystem: string, address: string) => Boolean(shown && shown.ecosystem === ecosystem && shown.address.toLowerCase() === address.toLowerCase());
+  // Export and import are the existing ones, with their own eligibility: a wallet FloFi's provider keeps for the account can be exported (an
+  // external wallet's key never leaves its own app), and a wallet is imported on the existing page built for typing a key.
+  const exportable: readonly AccountWallet[] = signedIn ? account!.account!.wallets.filter(item => exportActions(item).length > 0) : [];
+  const canImport = Boolean(account?.availability.accounts && account.availability.managedWallets);
+  const [choosing, setChoosing] = useState(false), [exporting, setExporting] = useState<AccountWallet | null>(null), [exportNote, setExportNote] = useState<string | null>(null);
+  function startExport(item: AccountWallet) {
+    setChoosing(false);
+    if (isPrivyExportPending()) { setExportNote('An export is already open. Finish it in the export screen first.'); return; }
+    setExportNote(null); setExporting(item);
+  }
+  async function copy(key: string, address: string) {
+    if (timer.current) clearTimeout(timer.current);
+    try { await navigator.clipboard.writeText(address); setCopied({ key, ok: true }); timer.current = setTimeout(() => setCopied(null), 2000); }
+    catch { setCopied({ key, ok: false }); }
+  }
+  const connected = Boolean(wallets.evm || wallets.solana);
+  return <>
+    <div className={styles.group}>
+      {entries.length ? entries.map(entry => <div key={entry.key} className={styles.row}>
+        <span className={styles.rowText}>
+          <span className={styles.rowLabel}>{entry.ecosystem === 'solana' ? 'Solana' : tr('Ethereum and EVM networks')}
+            {primary(entry.ecosystem, entry.address) && <span className={styles.tag}><i aria-hidden="true"/>{tr('Primary')}</span>}</span>
+          {/* The address is whole and selectable here, whatever the clipboard allows. */}
+          <span className={styles.fullAddress}>{entry.address}</span>
+          <span className={styles.rowHint}>{entry.label}</span>
+        </span>
+        <button type="button" className={styles.pill} onClick={() => void copy(entry.key, entry.address)}>{tr(copied?.key === entry.key && copied.ok ? 'Copied' : 'Copy')}</button>
+      </div>) : <p className={styles.empty}>{tr(wallet.state === 'restoring' ? 'Restoring wallet…' : wallet.state === 'initializing' ? 'Setting up your wallet…' : 'No wallet connected.')}</p>}
+    </div>
+    <span className={styles.srOnly} role="status" aria-live="polite">{copied ? tr(copied.ok ? 'Address copied.' : 'Copy unavailable.') : ''}</span>
+    <div className={styles.actions}>
+      <button type="button" className={styles.primary} disabled={wallet.connectBusy} onClick={() => { leave(); wallet.connect(); }}>{tr(connected ? 'Connect another wallet' : 'Connect Wallet')}</button>
+      {/* The existing page that imports a wallet into the account (its own page and policy, built for typing a key: a full load; it asks
+          for sign-in itself). Where the deployment has no account wallets, the action is there and closed, with its reason. */}
+      {canImport ? <a className={styles.pill} href="/onboarding/wallets">{tr('Import wallet')}</a>
+        : <button type="button" className={styles.pill} disabled title={tr("Wallet import isn't available on this deployment yet.")}>{tr('Import wallet')}</button>}
+      {/* The existing export, started here: its own dialog, and the key shown only in the wallet provider's own screen. */}
+      <button type="button" className={styles.pill} disabled={!exportable.length} aria-expanded={exportable.length > 1 ? choosing : undefined}
+        title={exportable.length ? undefined : tr(signedIn ? 'Only a wallet created or imported in FloFi can be exported here. An external wallet exports its key in its own app.' : 'Sign in to export a wallet created or imported in FloFi.')}
+        onClick={() => (exportable.length === 1 ? startExport(exportable[0]!) : setChoosing(value => !value))}>{tr('Export private key')}</button>
+    </div>
+    {choosing && exportable.length > 1 && <div className={styles.group} role="group" aria-label={tr('Export private key')}>
+      {exportable.map(item => <div key={item.id} className={styles.row}>
+        <span className={styles.rowText}><span className={styles.rowLabel}>{item.ecosystem === 'solana' ? 'Solana' : tr('Ethereum and EVM networks')}</span><span className={styles.fullAddress}>{item.address}</span></span>
+        <button type="button" className={styles.pill} onClick={() => startExport(item)}>{tr('Export')}</button>
+      </div>)}
+    </div>}
+    {exportNote && <p className={styles.note} role="status">{tr(exportNote)}</p>}
+    <p className={styles.note}>{tr('The full address, always copyable here. FloFi never holds your keys. The wallet created with your email is yours too, and only you export its key.')}</p>
+    {exporting && account && <ExportWalletDialog wallet={exporting} state={account} onClose={() => setExporting(null)}/>}
+  </>;
+}
+
+/**
+ * BUILD-FLOFI-CONVERSATION-HISTORY-001: Privacy & memory → Conversation history — the person's own choice to keep their conversations in their
+ * FloFi account (off until they turn it on), the download of what is kept, and its deletion. Separate from the Copilot's memory below: kept
+ * conversations are not used for memory, personalization, profiling or training.
+ */
+export function ConversationHistory() {
+  const { t: tr, language } = useLocale();
+  const { status, entries } = useConversations();
+  const [busy, setBusy] = useState<'toggle' | 'download' | 'delete' | 'keep' | null>(null), [confirming, setConfirming] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const titleId = useId(), keepId = useId();
+  // APPV2 (FRONTEND-UX-6c): "Delete all" and its confirmation replace each other; focus moves to the one shown (after a confirmed deletion, to
+  // this section: every control in it is closed while the deletion runs).
+  const section = useRef<HTMLElement>(null), deleteAll = useRef<HTMLButtonElement>(null), cancelDelete = useRef<HTMLButtonElement>(null);
+  const confirm = (next: boolean, focus: { current: HTMLElement | null }) => { setConfirming(next); requestAnimationFrame(() => focus.current?.focus({ preventScroll: true })); };
+  // The choice is the account's (remembered across sessions and devices): read it again when this section opens.
+  useEffect(() => { void refreshHistory(); }, []);
+  const visit = status.available && status.enabled ? visitItems() : [];
+  // The server's own count (every kept conversation, readable or not); the list loaded here only while it is unknown.
+  const keptCount = status.kept ?? entries.filter(item => item.persisted).length;
+  const act = async (kind: NonNullable<typeof busy>, work: () => Promise<boolean | number>, done: string, failed: string) => {
+    setBusy(kind); setNote(null);
+    const result = await work().catch(() => false);
+    setBusy(null); setNote(result === false ? failed : done);
+  };
+  return <section ref={section} className={styles.historySection} aria-labelledby={titleId} tabIndex={-1}>
+    <h3 id={titleId} className={styles.historyTitle}>{tr('Conversation history')}</h3>
+    <div className={styles.group}>
+      {!status.signedIn ? <Row label={tr('Keep my conversations')} hint={tr('Sign in to your FloFi account to keep your conversations across sessions and devices.')}>
+        <a className={styles.pill} href={SIGN_IN} data-own-sign-in="">{tr('Sign in')}</a></Row>
+        : !status.available && !status.erasable ? <Row label={tr('Keep my conversations')} hint={tr("Conversation history isn't available on this deployment yet.")}>{null}</Row>
+        : <>
+          {/* Without the whole feature (e.g. its key withdrawn), history can still be turned off and what is kept deleted: never turned on. */}
+          {/* APPV2 (FRONTEND-UX-1): the switch is named by its row's label. */}
+          <Row label={tr('Keep my conversations')} labelId={keepId} hint={status.available ? tr('Your conversations, their plans and an open question are kept in your FloFi account, encrypted, until you delete them. Off by default; turning it off keeps what is already there.')
+            : tr('New conversations cannot be kept on this deployment right now. You can still turn this off and delete what is kept.')}>
+            <button type="button" role="switch" aria-checked={status.enabled} aria-labelledby={keepId} className={styles.switch} disabled={busy !== null || !status.available && !status.enabled}
+              onClick={() => void act('toggle', () => chooseHistory(!status.enabled), status.enabled ? 'Conversation history is off. New conversations are not kept.' : 'Conversation history is on.',
+                'Your choice could not be saved. Try again.')}><span aria-hidden="true"/></button></Row>
+          {visit.length > 0 && <Row label={tr('This visit')} hint={tr(visit.length === 1 ? '1 conversation of this visit is not kept yet.' : '{0} conversations of this visit are not kept yet.', visit.length)}>
+            <button type="button" className={styles.pill} disabled={busy !== null} onClick={() => void act('keep', () => keepVisit(visitItems()),
+              'Kept in your conversation history.', 'They could not be kept. Try again.')}>{tr('Keep them')}</button></Row>}
+          {status.available && <Row label={tr('Download conversations')} hint={tr('A JSON file with every kept conversation, its messages and its plan.')}>
+            <button type="button" className={styles.pill} disabled={busy !== null} onClick={() => void act('download', downloadKept, 'Downloaded.', 'The download failed. Try again.')}>
+              {tr('Download')}</button></Row>}
+          <Row label={tr('Delete all conversations')} hint={tr('Removes every kept conversation. Saved plans, execution records and operations in progress are not affected.')}>
+            {confirming ? <span className={styles.confirmPair}>
+              <button ref={cancelDelete} type="button" className={styles.pill} onClick={() => confirm(false, deleteAll)}>{tr('Cancel')}</button>
+              <button type="button" className={styles.dangerFill} disabled={busy !== null} onClick={() => { confirm(false, section); void act('delete', deleteAllKept,
+                'Every kept conversation was deleted.', 'They could not be deleted. Try again.'); }}>{tr('Delete all')}</button></span>
+              : <button ref={deleteAll} type="button" className={styles.dangerOutline} disabled={busy !== null || keptCount === 0} onClick={() => confirm(true, cancelDelete)}>{tr('Delete all')}</button>}</Row>
+        </>}
+    </div>
+    {note && <p className={styles.note} role="status">{tr(note)}</p>}
+    <p className={styles.note}>{tr('Separate from the Copilot’s memory below: kept conversations are not used for memory, personalization, profiling or training.')}{' '}
+      <a href={language === 'PT' ? '/privacy#historico-conversas' : '/privacy#conversation-history'}>{tr('How FloFi keeps conversations')}</a></p>
+  </section>;
+}
+
+function Notifications({ leave }: { leave(): void }) {
+  const { t: tr } = useLocale();
+  return <>
+    <div className={styles.group}>
+      <Row label={tr('In FloFi')} hint={tr('Always on: what an automation prepares waits for you in the app.')}><span className={styles.tag} data-tone="success"><i aria-hidden="true"/>{tr('Active')}</span></Row>
+      <Row label="Telegram" hint={tr('Linked and unlinked in the notification settings of Automations.')}>
+        <Link className={styles.pill} href={routePath('/app/automations')} onClick={leave}>{tr('Open Automations')}</Link></Row>
+    </div>
+    <p className={styles.note}>{tr('A notification never authorizes anything. It only brings you back here, where your own wallet decides.')}</p>
+  </>;
+}
+
+function Support() {
+  const { t: tr } = useLocale();
+  const out = { target: '_blank', rel: 'noopener noreferrer' } as const;
+  return <>
+    <div className={styles.group}>
+      <Row label={tr('Frequently asked questions')} hint={tr('Answers about wallets, signatures, fees and networks.')}><a className={styles.pill} href="/faq" {...out}>{tr('Open')}</a></Row>
+      <Row label={tr('Documentation')} hint={tr('How FloFi builds, simulates and executes.')}><a className={styles.pill} href="/docs" {...out}>{tr('Open')}</a></Row>
+      <Row label="Discord" hint={tr('The FloFi community, where the team answers.')}><a className={styles.pill} href={SITE_LINKS.discord} {...out}>{tr('Open')}</a></Row>
+    </div>
+    <p className={styles.note}>{tr('FloFi never asks for your recovery phrase or private key, on any channel.')}</p>
+  </>;
+}

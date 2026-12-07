@@ -5,6 +5,7 @@ import { editorReducer, type EditorState } from './editor';
 import { createRouterNode, routerDetails, routerInputOf } from './router-authoring';
 import { createUniversalBridgeFromInput, universalBridgeDetails, universalInputOf } from './universal-bridge-authoring';
 import { createSolanaSwapNode, solanaSwapDetails } from './jupiter-authoring';
+import { canonicalContent as contentOf } from './step-content';
 
 /**
  * PR #254 follow-up: the edit that applies a new max price difference (exact basis points) to an existing Router bridge, universal bridge or
@@ -48,6 +49,12 @@ export function appliedSlippageCommand(state: EditorState, nodeId: string, slipp
   const after = preview.workflow.nodes.find(item => item.nodeId === nodeId);
   return { command, exact: !options.executed && Boolean(after) && withoutSlippage(after!) === withoutSlippage(node) && others(preview.workflow) === others(state.workflow) };
 }
+type StepNode = EditorState['workflow']['nodes'][number];
+/**
+ * Final review (BRIDGE-3): two steps with the same content, their links aside (the editor's own no-op test, read regardless of key order: a saved
+ * plan comes back from its jsonb column with its keys reordered, the same step all the same).
+ */
+export const sameStepContent = (a: StepNode, b: StepNode): boolean => contentOf({ ...a, dependencies: [] }) === contentOf({ ...b, dependencies: [] });
 /**
  * A short key of a step apart from its slippage: the inspector keys a step's settings form by it, so a slippage commit (the only change) keeps the
  * form mounted (a "Review … change" press that committed it still lands, and other unapplied fields stay), while any other change remounts it

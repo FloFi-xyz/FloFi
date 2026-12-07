@@ -1,0 +1,262 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/*
+ * APPV2 — the application shell (boards Sidebar, Main, Chat). Every rule is scoped to the V2 root; tokens are in tokens.css.
+ * Design System rules applied here: no shadow (separation by `soft` or a `line` border), real radii, 44px targets, a solid 3px focus ring in
+ * `link` with a 2px offset, Outfit for text and IBM Plex Mono for values, addresses and networks.
+ *
+ * One stable frame as tall as the viewport: the sidebar is anchored, the page scrolls inside the main column, the document never scrolls.
+ */
+
+/* ── frame ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
+.root {
+  --v2-ease: cubic-bezier(.22, .8, .24, 1);
+  --v2-slide: 240ms;
+  display: flex;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--v2-bg);
+  color: var(--v2-ink);
+  font: var(--v2-text-body);
+}
+.root :where(a, button, input, textarea, select, summary, [tabindex]):focus-visible { outline: 3px solid var(--v2-link); outline-offset: 2px; }
+
+.skip {
+  position: fixed; top: 8px; left: 12px; z-index: 100;
+  padding: 12px 16px; border-radius: var(--v2-radius-sm);
+  background: var(--v2-ink); color: var(--v2-paper); font: var(--v2-text-body); font-weight: 600; text-decoration: none;
+  transform: translateY(-200%);
+}
+.skip:focus { transform: none; }
+
+/* ── sidebar ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
+/* Its width is the person's (drag the edge) or the rail's. The width animates; the main column takes what is left, so the page follows it. */
+.sidebar {
+  position: relative; flex: none;
+  display: flex; flex-direction: column;
+  width: var(--v2-sidebar-width); height: 100%; min-height: 0;
+  background: var(--v2-soft);
+  border-right: 1px solid var(--v2-line);
+  transition: width var(--v2-slide) var(--v2-ease);
+}
+.root[data-rail] .sidebar { width: 68px; }
+/* While the edge is dragged the sidebar follows the pointer exactly, and nothing on the page is selected by the drag. */
+.root[data-resizing] .sidebar { transition: none; }
+.root[data-resizing] { cursor: col-resize; user-select: none; }
+
+.brand { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 68px; padding: 0 16px 0 20px; overflow: hidden; transition: padding var(--v2-slide) var(--v2-ease); }
+.logo { flex: none; display: inline-flex; align-items: center; border-radius: var(--v2-radius-sm); text-decoration: none; color: inherit; transition: opacity 160ms ease, width var(--v2-slide) var(--v2-ease); }
+/* The existing logo files, as they are: the symbol at the app size (28–30px) with its name. */
+.logo :global(.flofi-logo-symbol) { height: 28px; width: auto; }
+.logo :global(.flofi-logo-wordmark) { height: 21px; width: auto; }
+.root[data-rail] .brand { padding: 0 16px; }
+.root[data-rail] .brand .logo { width: 0; opacity: 0; pointer-events: none; }
+
+.iconButton {
+  flex: none; display: grid; place-items: center;
+  width: 36px; height: 36px; padding: 0;
+  border: 0; border-radius: var(--v2-radius-sm);
+  background: transparent; color: var(--v2-muted); cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.iconButton:hover { background: var(--v2-blue-soft); color: var(--v2-blue-ink); }
+
+.nav { flex: none; display: flex; flex-direction: column; gap: 2px; padding: 0 10px; }
+.navItem, .newConversation {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 40px; padding: 0 12px;
+  border: 1px solid transparent; border-radius: var(--v2-radius-sm);
+  background: transparent; color: var(--v2-ink);
+  font: var(--v2-text-body); text-align: left; text-decoration: none; white-space: nowrap; overflow: hidden; cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, padding var(--v2-slide) var(--v2-ease);
+}
+.navItem:hover, .newConversation:hover { color: var(--v2-blue-ink); }
+.navItem[aria-current="page"], .newConversation[data-active] { background: var(--v2-blue-soft); border-color: transparent; color: var(--v2-blue-ink); font-weight: 600; }
+.newConversation { min-height: var(--v2-target); background: var(--v2-paper); border-color: var(--v2-line); font-size: 15px; font-weight: 600; }
+.navItem svg, .newConversation svg { flex: none; }
+.label { min-width: 0; overflow: hidden; text-overflow: ellipsis; transition: opacity 140ms ease; }
+/* The rail keeps every destination, by its icon (each control keeps its name). */
+.root[data-rail] :is(.navItem, .newConversation) { padding: 0 14px; }
+.root[data-rail] .label { opacity: 0; }
+
+/* Recentes: the middle of the sidebar, scrolling on its own when the list is longer than the room. */
+.recents { flex: 1; min-height: 0; overflow: hidden auto; padding: 18px 10px 12px; transition: opacity 140ms ease; scrollbar-width: thin; scrollbar-color: var(--v2-line) transparent; }
+.recentsHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.recentsTitle { margin: 0 12px 8px; font: var(--v2-text-label); color: var(--v2-muted); white-space: nowrap; }
+/* Title search: a quiet field above the list. */
+.recentsSearch {
+  display: flex; align-items: center; gap: 8px; height: 36px; margin: 0 2px 8px; padding: 0 10px;
+  border: 1px solid var(--v2-line); border-radius: var(--v2-radius-sm); background: var(--v2-paper); color: var(--v2-muted);
+}
+.recentsSearch:focus-within { border-color: var(--v2-link); }
+.recentsSearch input { flex: 1; min-width: 0; height: 100%; margin: 0; padding: 0; border: 0; outline: 0; background: transparent; color: var(--v2-ink); font: var(--v2-text-body); appearance: none; }
+.recentsSearch input::-webkit-search-cancel-button { display: none; }
+.recentsEmpty { margin: 4px 12px; font: 400 13px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
+.recentsMore {
+  display: block; width: 100%; margin: 6px 0 0; padding: 8px 12px; border: 0; border-radius: var(--v2-radius-sm); background: transparent;
+  color: var(--v2-link); font: var(--v2-text-body); text-align: left; cursor: pointer;
+}
+.recentsMore:hover { background: var(--v2-paper); }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* After signing in, a guest's conversations of this visit: keep them or not (the person's choice). */
+.visitOffer { flex: none; margin: 0 10px 10px; padding: 12px; border: 1px solid var(--v2-line); border-radius: var(--v2-radius-md); background: var(--v2-paper); font: 400 13px/1.45 var(--v2-font-sans); color: var(--v2-ink); }
+.visitOffer p { margin: 0 0 8px; }
+.visitNote { color: var(--v2-muted); font-size: 12px; }
+.visitActions { display: flex; gap: 8px; flex-wrap: wrap; }
+.visitKeep, .visitLeave { min-height: 36px; padding: 0 14px; border-radius: var(--v2-radius-pill); font: 600 13px/1 var(--v2-font-sans); cursor: pointer; }
+.visitKeep { border: 0; background: var(--v2-blue); color: var(--v2-on-blue); }
+.visitLeave { border: 2px solid var(--v2-line); background: var(--v2-paper); color: var(--v2-ink); font-weight: 400; }
+.root[data-rail] .visitOffer { display: none; }
+.recentsList { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+/* One conversation: its title opens it; the ··· at its right holds rename, pin and delete, shown on hover, on focus and on the conversation open. */
+.recentRow { position: relative; display: flex; align-items: center; min-width: 0; border-radius: var(--v2-radius-sm); transition: background-color 120ms ease; }
+.recentRow[data-current] { background: var(--v2-blue-soft); }
+.recent {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 8px 12px;
+  border: 0; border-radius: var(--v2-radius-sm);
+  background: transparent; color: var(--v2-ink);
+  font: var(--v2-text-body); text-align: left; cursor: pointer;
+  transition: color 120ms ease;
+}
+.recent > span:last-child { flex: 1; min-width: 0; display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.recent:hover { color: var(--v2-blue-ink); }
+.recent[aria-current] { color: var(--v2-blue-ink); font-weight: 600; }
+.recentPin { flex: none; display: grid; place-items: center; color: var(--v2-muted); }
+.recentMore {
+  flex: none; display: grid; place-items: center; width: 0; height: 32px; margin: 0; padding: 0; overflow: hidden;
+  border: 0; border-radius: var(--v2-radius-sm); background: transparent; color: var(--v2-muted); cursor: pointer; opacity: 0;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+.recentRow:is(:hover, :focus-within, [data-current], [data-menu]) .recentMore { width: 32px; margin-right: 4px; opacity: 1; }
+.recentMore:hover, .recentMore[aria-expanded="true"] { background: var(--v2-paper); color: var(--v2-blue-ink); }
+/* A touch screen has no hover: the dots are always there. */
+@media (hover: none) { .recentMore { width: 32px; margin-right: 4px; opacity: 1; } }
+.recentField {
+  flex: 1; min-width: 0; box-sizing: border-box; height: 36px; margin: 0; padding: 0 11px;
+  border: 1px solid var(--v2-link); border-radius: var(--v2-radius-sm);
+  background: var(--v2-paper); color: var(--v2-ink); font: var(--v2-text-body);
+}
+
+/* The conversation's menu, drawn at the root (never clipped by the list): rename, pin, delete. */
+.recentMenu {
+  position: fixed; z-index: 70; box-sizing: border-box;
+  display: flex; flex-direction: column; gap: 2px; padding: 6px;
+  background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-md);
+  font: var(--v2-text-body); color: var(--v2-ink);
+  animation: recentMenuIn 120ms ease;
+}
+@keyframes recentMenuIn { from { opacity: 0; transform: translateY(-4px); } }
+.recentMenu > button {
+  display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 10px;
+  border: 0; border-radius: var(--v2-radius-sm); background: transparent; color: var(--v2-ink);
+  font: var(--v2-text-body); text-align: left; cursor: pointer;
+}
+.recentMenu > button:hover, .recentMenu > button:focus-visible { background: var(--v2-soft); }
+.recentMenu > button[data-danger] { color: var(--v2-red); }
+.recentMenu > button[data-danger]:hover, .recentMenu > button[data-danger]:focus-visible { background: var(--v2-red-soft); }
+
+/* The delete confirmation: a small modal layer over the page. */
+.confirmLayer { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 16px; background: color-mix(in srgb, var(--v2-navy) 32%, transparent); animation: confirmIn 140ms ease; }
+@keyframes confirmIn { from { opacity: 0; } }
+.confirm { box-sizing: border-box; width: min(420px, 100%); display: flex; flex-direction: column; gap: 10px; padding: 24px; background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl); color: var(--v2-ink); }
+.confirm h2 { margin: 0; font: var(--v2-text-panel); }
+.confirm p { margin: 0; font: var(--v2-text-body); color: var(--v2-muted); overflow-wrap: anywhere; }
+.confirm p strong { color: var(--v2-ink); font-weight: 600; }
+.confirmActions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.confirmCancel, .confirmDelete { min-height: 44px; padding: 0 18px; border-radius: var(--v2-radius-pill); font: 600 14px/1 var(--v2-font-sans); cursor: pointer; }
+.confirmCancel { border: 2px solid var(--v2-line); background: var(--v2-paper); color: var(--v2-ink); }
+.confirmCancel:hover { border-color: var(--v2-blue-light); color: var(--v2-blue-ink); }
+.confirmDelete { border: 0; background: var(--v2-red); color: var(--v2-paper); }
+.root[data-rail] .recents { opacity: 0; visibility: hidden; }
+
+/* The wallet card stays at the foot, whatever the list above does. */
+.walletDock { flex: none; padding: 12px 10px 14px; border-top: 1px solid var(--v2-line); transition: padding var(--v2-slide) var(--v2-ease); }
+.root[data-rail] .walletDock { padding: 12px 10px 14px; }
+
+/* The edge: drag to resize, past the narrowest to collapse; double-click or Enter toggles. A hairline shows where it is on hover and focus. */
+.resizer { position: absolute; top: 0; bottom: 0; right: -4px; z-index: 6; width: 8px; cursor: col-resize; touch-action: none; }
+.resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background-color 120ms ease; }
+.resizer:hover::after, .root[data-resizing] .resizer::after { background: var(--v2-blue-light); }
+.root .resizer:focus-visible { outline: 0; }
+.resizer:focus-visible::after { background: var(--v2-link); }
+
+.backdrop { display: none; }
+
+/* ── main ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
+.main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+/* APPV2 (FRONTEND-UX-4): the skip link's target takes focus without a ring, as the conversation start's workspace does (start.module.css). */
+.root .main:focus { outline: 0; }
+.bar { display: none; }
+.attention { flex: none; }
+.attention:empty { display: none; }
+
+.header {
+  flex: none;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 14px 24px;
+  background: var(--v2-paper); border-bottom: 1px solid var(--v2-line);
+}
+.title { margin: 0; min-width: 0; font: var(--v2-text-panel); color: var(--v2-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.headerActions { display: flex; gap: 8px; flex-wrap: wrap; }
+.pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 40px; padding: 0 14px;
+  border: 2px solid var(--v2-line); border-radius: var(--v2-radius-pill);
+  background: var(--v2-paper); color: var(--v2-ink);
+  font: var(--v2-text-body); cursor: pointer;
+}
+.pill:hover { border-color: var(--v2-blue-light); color: var(--v2-blue-ink); }
+
+/* The page scrolls here, inside the frame. */
+.scroll, .startScroll { flex: 1; min-height: 0; overflow: hidden auto; display: flex; flex-direction: column; }
+.notices { display: contents; }
+/* The existing page fills the frame: its own shell class no longer measures the window. Its stage footer stays at the foot of the frame. */
+.root .page { flex: 1 0 auto; min-height: 0; min-width: 0; }
+.root .page > :global(.summary-bar) { position: sticky; bottom: 0; z-index: 5; }
+/* The Beta Mainnet notice keeps its words and takes the place and weight the approved boards give the risk notice: a quiet line under the page. */
+.notices :global(.beta-notice), .editorNotices :global(.beta-notice) {
+  order: 2;
+  margin: 0; padding: 12px 24px 16px;
+  background: transparent; border: 0;
+  color: var(--v2-muted); font: 400 12px/1.5 var(--v2-font-sans); text-align: center;
+}
+/* Beside a conversation with a plan the frame is as tall as the window: the notices' functional parts sit above it, the risk line under it. */
+.editorNotices { display: contents; }
+.editorNotices :global(.beta-notice) { padding: 8px 24px 10px; border-top: 1px solid var(--v2-line); }
+/* The start of a conversation states the risk notice itself (the board's words); the notices' other parts stay as they are. */
+.startNotices { display: contents; }
+.startNotices :global(.beta-notice) { display: none; }
+
+/* ── phone width: the sidebar is a drawer over the page ───────────────────────────────────────────────────────────────────────────────── */
+@media (max-width: 900px) {
+  .sidebar, .root[data-rail] .sidebar {
+    position: fixed; inset: 0 auto 0 0; z-index: 50;
+    width: min(300px, 86vw);
+    transform: translateX(-100%); visibility: hidden;
+    transition: transform var(--v2-slide) var(--v2-ease), visibility 0s linear var(--v2-slide);
+  }
+  .root[data-drawer] .sidebar { transform: none; visibility: visible; transition: transform var(--v2-slide) var(--v2-ease), visibility 0s; }
+  .backdrop {
+    display: block; position: fixed; inset: 0; z-index: 40;
+    background: color-mix(in srgb, var(--v2-navy) 32%, transparent);
+    opacity: 0; pointer-events: none; transition: opacity var(--v2-slide) ease;
+  }
+  .root[data-drawer] .backdrop { opacity: 1; pointer-events: auto; }
+  .resizer { display: none; }
+  .bar {
+    flex: none; display: flex; align-items: center; gap: 4px;
+    min-height: 56px; padding: 6px 8px;
+    background: var(--v2-paper); border-bottom: 1px solid var(--v2-line);
+  }
+  .bar .iconButton { width: var(--v2-target); height: var(--v2-target); }
+  .bar .logo { margin-right: auto; }
+  .header { padding: 12px 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .root, .root * { transition-duration: 0s !important; transition-delay: 0s !important; animation: none !important; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .skip { transition: transform .15s ease; }
+}
+/* Privacy & memory reached by its address: Conversation history aligned with the existing page's own content below it. */
+.privacyHistory { max-width: 960px; padding: 40px 28px 0; }
+@media (max-width: 760px) { .privacyHistory { padding: 24px 16px 0; } }

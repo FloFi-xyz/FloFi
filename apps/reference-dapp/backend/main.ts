@@ -20,7 +20,7 @@ import { assertSchemaCompatible, createDatabase, createHttpServer, createLogger,
   readEvidenceStore, readRuntimeConfig, sweep, type SchemaCompatibility, type WorkHandler } from '@defi-workflow-engine/cloud-runtime';
 import { createFileLogStore, utf8 } from '@defi-workflow-engine/reference-executor';
 import { createRobinhoodTransferService } from '../src/server/robinhood-transfer-service.ts';
-import { deploymentEnvironment, isHostedDeployment } from '../src/server/deployment.ts';
+import { declaredStage, deploymentEnvironment, deploymentTenant, isHostedDeployment } from '../src/server/deployment.ts';
 import { createSupplyService } from '../src/server/supply-service.ts';
 import { validatePublicRunLog } from '../src/server/public-testnet-service.ts';
 import type { WorkflowRunWorkerParts } from '../src/workflow-runs/worker.ts';
@@ -66,6 +66,7 @@ async function main(): Promise<void> {
     const [flow, directory, runId] = rest;
     if (!flow || !isFlowName(flow) || !directory || !isAbsolute(directory) || !runId || !FLOWS[flow].runId.test(runId)) throw new Error('IMPORT_ARGUMENTS_INVALID');
     const config = readRuntimeConfig(process.env, 'worker');
+    if (declaredStage(process.env) !== null && deploymentTenant(process.env) !== config.tenantId) throw new Error('STAGING_TENANT_MISMATCH');
     // The full flow validator (append-only history rules, provenance) checks the local data before anything is copied.
     const provenance = flowMode(flow, process.env) === 'harness' ? 'MOCKED' : 'PUBLIC_TESTNET';
     const offline = () => Promise.reject(new Error('IMPORT_OFFLINE'));
@@ -96,6 +97,10 @@ async function main(): Promise<void> {
   if (command !== 'api' && command !== 'worker') throw new Error('COMMAND_INVALID');
   stage = 'config';
   const config = readRuntimeConfig(process.env, command);
+  // V2-QA-017: a Staging declaration must hold for the whole process, not only for the subsystems that read `deploymentTenant`: a declared
+  // (or misdeclared) Railway Staging without its own valid tenant never starts (DEPLOYMENT_ENVIRONMENT_INVALID, STAGING_TENANT_REQUIRED), so
+  // it can never run reconciliation, relays or the queue under `default`. Without the declaration (Railway production) nothing changes.
+  if (declaredStage(process.env) !== null && deploymentTenant(process.env) !== config.tenantId) throw new Error('STAGING_TENANT_MISMATCH');
   stage = 'database';
   const db = createDatabase({ connectionString: config.databaseUrl, maxConnections: config.databasePoolMax, applicationName: `flofi-${command}` });
   stage = 'schema';
@@ -131,8 +136,14 @@ async function main(): Promise<void> {
     if (process.env.FLOFI_AUTOMATIONS === 'enabled') {
       const extra = await import('./automation-api.ts').then(m => m.loadAutomationApi(process.env, { db, tenantId: config.tenantId, backend, logger }))
         .catch(loadFailed('AUTOMATION_API_LOAD_FAILED'));
-      if (Array.isArray(extra)) { routes = [...routes, ...backend.protectRoutes(extra)]; logger.info('automation.api_enabled', { routes: extra.map(r => r.name).join(',') }); }
-      else logger.error('automation.api_disabled', disabledFields(extra));
+      if ('routes' in extra) {
+        // V2-QA-017: registered routes are not working automations. `automation.api_enabled` only when the configuration is valid; otherwise
+        // the routes still answer (availability and every operation with the closed code) and the start says why, as the worker does.
+        routes = [...routes, ...backend.protectRoutes(extra.routes)];
+        const names = extra.routes.map(r => r.name).join(','), availability = extra.availability;
+        if (availability.enabled) logger.info('automation.api_enabled', { routes: names });
+        else logger.error('automation.api_unavailable', { routes: names, error_code: availability.code, reason: availability.reason ?? undefined });
+      } else logger.error('automation.api_disabled', disabledFields(extra));
       // BUILD-AUTOMATION-002: owner operations of delegated execution (passkeys, Credentials, authorizations). Off by default; they never
       // sign or submit (no executor on the API).
       if (process.env.FLOFI_DELEGATION === 'enabled') {

@@ -38,6 +38,7 @@ const SELECTOR = Object.freeze({
   getUserConfiguration: abiSelector('getUserConfiguration(address)'), getUserEMode: abiSelector('getUserEMode(address)'),
   getAssetPrice: abiSelector('getAssetPrice(address)'), getSourceOfAsset: abiSelector('getSourceOfAsset(address)'),
   scaledTotalSupply: abiSelector('scaledTotalSupply()'), totalSupply: abiSelector('totalSupply()'), balanceOf: abiSelector('balanceOf(address)'),
+  getPoolDataProvider: abiSelector('getPoolDataProvider()'), getUserReserveData: abiSelector('getUserReserveData(address,address)'),
 });
 export const MULTICALL3_SELECTORS = Object.freeze({ aggregate3: SELECTOR.aggregate3, getEthBalance: SELECTOR.getEthBalance });
 
@@ -84,6 +85,11 @@ export type AaveFixtureState = {
   /** Further assets `getReservesList` returns (assets the registry does not list). */ readonly extraListed?: readonly string[];
   readonly account?: AaveFixtureAccount;
   /** Whether Multicall3 is deployed for the standalone `rpc` (default true). */ readonly multicall?: boolean;
+  /**
+   * V2-QA-007: the owner's balance in an unlisted reserve as the market's data provider reports it (aToken, stable debt, variable debt); an asset
+   * without an entry reverts. `dataProvider` is what the addresses provider names (default: the registered one).
+   */
+  readonly unlistedHoldings?: ReadonlyMap<string, readonly [bigint, bigint, bigint]>; readonly dataProvider?: string;
 };
 
 export type Aggregate3Call = { readonly target: string; readonly allowFailure: boolean; readonly data: string };
@@ -161,7 +167,7 @@ export function createAaveMarketFixture(chain: string, state: AaveFixtureState |
   const byAToken = new Map(market.reserves.map(profile => [profile.aToken, profile]));
   const byDebtToken = new Map(market.reserves.map(profile => [profile.variableDebtToken, profile]));
   /** The market's own contracts: a read of one is answered here (or reverts), never by a chain. */
-  const targets: ReadonlySet<string> = new Set([market.pool, market.provider, market.oracle, ...byAToken.keys(), ...byDebtToken.keys()]);
+  const targets: ReadonlySet<string> = new Set([market.pool, market.provider, market.oracle, market.dataProvider, ...byAToken.keys(), ...byDebtToken.keys()]);
   const word = (value: bigint | string) => '0x' + abiWord(value);
 
   function answer(to: string, data: string, options: { readonly wallet?: boolean } = {}): string | null | undefined {
@@ -178,7 +184,12 @@ export function createAaveMarketFixture(chain: string, state: AaveFixtureState |
       return { wallet: held.wallet ?? 0n, supplied: held.supplied ?? 0n, debt: held.debt ?? 0n, collateral: held.collateral ?? false };
     };
     const arg0 = args.length === 1 ? address(0) : null;
-    if (target === market.provider) return selector === SELECTOR.getPool && args.length === 0 ? word(market.pool) : null;
+    if (target === market.provider) return selector === SELECTOR.getPool && args.length === 0 ? word(market.pool)
+      : selector === SELECTOR.getPoolDataProvider && args.length === 0 ? word(s.dataProvider ?? market.dataProvider) : null;
+    if (target === market.dataProvider) {
+      const held = selector === SELECTOR.getUserReserveData && args.length === 2 && address(1) !== null ? s.unlistedHoldings?.get(address(0) ?? '') : undefined;
+      return held ? '0x' + [...held, 0n, 0n, 0n, 0n, 0n, 0n].map(value => abiWord(value)).join('') : null;
+    }
     if (target === market.pool) {
       if (selector === SELECTOR.getReservesList && args.length === 0) {
         const listed = [...[...s.reserves].filter(([, reserve]) => reserve.listed !== false).map(([asset]) => asset), ...s.extraListed ?? []];

@@ -28,6 +28,9 @@ async function proveOwner(page: Page, account: string) {
   await page.goto('/app/automations');
   const workspace = page.getByRole('region', { name: 'Automations', exact: true });
   await proveConnectedEvmWallet(page, workspace, account);
+  // V2-QA-020: the workspace (and its "Create an automation" heading) now opens before the proof, so the proof is done only once the server
+  // accepts the session, which the workspace states.
+  await expect(workspace).toContainText('Wallet session verified');
   await expect(workspace.getByRole('heading', { name: 'Create an automation', exact: true })).toBeVisible();
   return workspace;
 }
@@ -229,11 +232,11 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     const workspace = page.getByRole('region', { name: 'Automations', exact: true });
     await expect(workspace.getByRole('heading', { name: 'Create an automation', exact: true })).toBeVisible();
     await expect(workspace).toContainText('Wallet session verified');
-    await expect(workspace.getByRole('button', { name: 'Connect wallet and prove ownership', exact: true })).toHaveCount(0);
+    await expect(workspace.getByRole('button', { name: /^(Connect wallet and prove ownership|Verify wallet)$/ })).toHaveCount(0);
     expect((await walletRequests(page)).filter(m => SIGNING.includes(m) || m === 'personal_sign')).toEqual([]);
     await page.reload();
     await expect(workspace.getByRole('heading', { name: 'Create an automation', exact: true })).toBeVisible();
-    await expect(workspace.getByRole('button', { name: 'Connect wallet and prove ownership', exact: true })).toHaveCount(0);
+    await expect(workspace.getByRole('button', { name: /^(Connect wallet and prove ownership|Verify wallet)$/ })).toHaveCount(0);
     expect((await walletRequests(page)).filter(m => SIGNING.includes(m) || m === 'personal_sign')).toEqual([]);
     // P0 approved UX (board 12): "Prefer to describe? Create with chat" opens the Chat entry.
     await workspace.getByRole('button', { name: 'Create with chat', exact: true }).click();

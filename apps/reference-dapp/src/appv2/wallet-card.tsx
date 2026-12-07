@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+'use client';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
+import Link from 'next/link';
+import { useLocale } from '../i18n/locale';
+import type { TopBarWalletView } from '../components/top-bar';
+import { HeaderSettings, type HeaderSettingsView } from '../components/header-settings';
+import { Icon, paths } from './icons';
+import { routePath } from './paths';
+import { ecosystemValue, formatUsd, useSharedPortfolio } from './portfolio-store';
+import { SettingsDialog } from './settings';
+import { closeAccount, openAccount, returnFromAccount, useAccountSection } from './account-dialog';
+import type { ShellView } from '../components/app-shell';
+import { floFiWalletProviderKey } from '../wallet/flofi-wallet-sync';
+import styles from './wallet.module.css';
+
+/**
+ * APPV2 — the wallet card at the foot of the sidebar and its menu (Sidebar board).
+ *
+ * Presentation only. The wallet shown, its restoration, Connect and the session action come from the existing header (`TopBarWalletView`); the
+ * language, theme, account presence and the one Disconnect / Log out come from the existing Settings menu (`HeaderSettingsView`). This file
+ * decides nothing about a wallet or a session: it draws those values and calls those actions.
+ */
+const shortAddress = (address: string) => address.length > 13 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address;
+
+export function WalletCard({ wallet, wallets, rail, attention, page, closeDrawer }: {
+  wallet: TopBarWalletView;
+  /** The addresses connected in this page: the wallets whose balances the card's value is read for (the Portfolio page's own read). */
+  wallets: ShellView['wallets'];
+  /** The sidebar is collapsed to its rail: the card is its avatar, and the menu carries what the card cannot show. */
+  rail: boolean;
+  /** Where wallet attention is shown (above the page, on every width); null until that element exists. */
+  attention: HTMLElement | null;
+  /** The existing secondary pages, for the sections of Settings that are those pages (Passkeys, Privacy and memory). */
+  page: ShellView['page'];
+  closeDrawer(): void;
+}) {
+  // The existing Settings menu resolves the preferences and the session action; this card is its presentation.
+  return <HeaderSettings onDisconnect={wallet.disconnect} disconnectDisabled={wallet.disconnectDisabled}
+    render={settings => <Card wallet={wallet} wallets={wallets} settings={settings} rail={rail} attention={attention} page={page} closeDrawer={closeDrawer}/>}/>;
+}
+
+function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }: Parameters<typeof WalletCard>[0] & { settings: HeaderSettingsView }) {
+  const { t: tr, language } = useLocale();
+  const [open, setOpen] = useState(false);
+  // Minha conta is opened from this menu (and from anything in V2 that leads to one of its sections) and reads the same live values as it.
+  const settingsTab = useAccountSection(), setSettingsTab = openAccount;
+  const [place, setPlace] = useState<CSSProperties | null>(null);
+  const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const card = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const menuId = useId();
+  const active = wallet.active;
+  // The wallet's verified value: the Portfolio page's own read, shared (one request for both; see portfolio-store.ts). Shown only for the
+  // wallet that read is about; while it is being read there is no figure, and when it has none the card says so. Never a zero by default.
+  const balances = useSharedPortfolio(wallets.evm, wallets.solana);
+  const read = active && (active.ecosystem === 'evm' ? wallets.evm?.toLowerCase() === active.address.toLowerCase() : wallets.solana === active.address);
+  const value = read && balances.portfolio ? ecosystemValue(balances.portfolio, active.ecosystem) : null;
+  const worth = !active ? null : value ? formatUsd(value, language === 'PT' ? 'PT' : 'EN') : !read || balances.loading ? null : '—';
+  useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
+  useEffect(() => { setCopy('idle'); }, [active?.address]);
+
+  async function copyAddress() {
+    if (!active) return;
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+    try { await navigator.clipboard.writeText(active.address); setCopy('copied'); copyTimer.current = setTimeout(() => setCopy('idle'), 2000); }
+    // The full address stays selectable under the card until the next attempt (the existing fallback of the address control).
+    catch { setCopy('failed'); }
+  }
+  // The menu opens above the card, as wide as the card; from the rail it opens beside it. Placed against the viewport, so the sidebar's own
+  // clipping (it scrolls and animates its width) never cuts it.
+  useLayoutEffect(() => {
+    if (!open || !card.current) return;
+    const box = card.current.getBoundingClientRect();
+    setPlace(rail ? { left: box.right + 12, bottom: Math.max(12, window.innerHeight - box.bottom), width: 248 }
+      : { left: box.left, bottom: window.innerHeight - box.top + 8, width: Math.max(box.width, 232) });
+  }, [open, rail]);
+  useEffect(() => {
+    if (!open) return;
+    const close = (returnFocus: boolean) => { setOpen(false); if (returnFocus) trigger.current?.focus({ preventScroll: true }); };
+    const outside = (event: PointerEvent) => { if (event.target instanceof Node && !menu.current?.contains(event.target) && !card.current?.contains(event.target)) close(false); };
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); } };
+    const away = () => close(false);
+    document.addEventListener('pointerdown', outside); document.addEventListener('keydown', key); window.addEventListener('resize', away);
+    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', key); window.removeEventListener('resize', away); };
+  }, [open]);
+  // Opened from the keyboard or the pointer alike: focus enters the menu, and the arrow keys move through its items.
+  useEffect(() => { if (open && place) menu.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus({ preventScroll: true }); }, [open, place]);
+  function onMenuKey(event: ReactKeyboardEvent<HTMLDivElement>) {
+    // APPV2 (FRONTEND-UX-13): the menu is drawn at the end of the V2 root, so Tab past its last item (or back past its first) would leave the
+    // page: the menu closes and Tab goes on from the button that opened it (the browser moves focus on from there; nothing is prevented).
+    if (event.key === 'Tab') {
+      const items = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), a[href]')], at = items.indexOf(document.activeElement as HTMLElement);
+      if (event.shiftKey ? at <= 0 : at === items.length - 1) { setOpen(false); trigger.current?.focus({ preventScroll: true }); }
+      return;
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return;
+    const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])')];
+    if (!items.length) return;
+    event.preventDefault();
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    items[next]?.focus();
+  }
+  // APPV2 (FRONTEND-UX-6f): an item after which the person stays here (Try again) returns focus to the menu's button as the menu closes.
+  const choose = (run: () => void, returnFocus = false) => () => { setOpen(false); if (returnFocus) trigger.current?.focus({ preventScroll: true }); run(); };
+  const sessionLabel = settings.signedIn ? 'Log out' : 'Disconnect';
+  const toggle = () => { settings.prefetch(); setOpen(value => !value); };
+  const statusText = wallet.state === 'restoring' ? 'Restoring wallet…' : wallet.state === 'initializing' ? 'Setting up your wallet…'
+    : wallet.state === 'failed' ? wallet.failureCode === 'ACCOUNT_WALLET_LINKED_ELSEWHERE' ? 'That wallet already belongs to another FloFi account. Nothing was merged or moved.' : "Your wallet couldn't be set up."
+      : wallet.displayedKind === 'solana' ? 'Solana wallet not connected' : 'Wallet not connected';
+  const canConnect = wallet.state === 'disconnected' || wallet.state === 'failed';
+  const canRetry = wallet.state === 'failed' && wallet.failureCode !== 'ACCOUNT_WALLET_LINKED_ELSEWHERE';
+
+  return <>
+    <div ref={card} className={styles.card} data-rail={rail || undefined} data-state={wallet.state}>
+      {rail
+        /* The rail: the avatar alone opens the menu, which then also names the wallet and offers Connect. */
+        ? <button ref={trigger} type="button" className={styles.avatarButton} aria-label={tr('Open wallet menu')} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
+          title={active ? `${shortAddress(active.address)}${active.network ? ` · ${tr(active.network)}` : ''}` : tr(statusText)} onClick={toggle} onPointerEnter={settings.prefetch} onFocus={settings.prefetch}>
+          <Avatar wallet={active}/></button>
+        : <>
+          <Avatar wallet={active}/>
+          {active
+            ? <span className={styles.identity} title={`${active.providerName ? `${active.providerName} · ` : ''}${active.address}${active.network ? ` · ${tr(active.network)}` : ''}`}>
+              <span className={styles.address}><span aria-hidden="true">{shortAddress(active.address)}</span><span className={styles.srOnly}>{active.address}</span></span>
+              {(active.network || worth) && <span className={styles.facts}>{active.network && <span>{tr(active.network)}</span>}
+                {worth && <span title={value ? tr('Verified prices only') : tr('Valuation unavailable')}>{worth}</span>}</span>}
+            </span>
+            /* No wallet: the card itself is the way to connect one (the existing Connect); while one is restored or set up, it says so. */
+            : wallet.state === 'disconnected'
+              ? <button type="button" className={styles.connect} data-wallet-lifecycle={wallet.state} onClick={wallet.connect} disabled={wallet.connectBusy}>{tr('Connect Wallet')}</button>
+              : <span className={styles.identity}><span className={styles.status} role="status" data-wallet-lifecycle={wallet.state}>{tr(statusText)}</span></span>}
+          {active && <button type="button" className={styles.iconButton} aria-label={tr('Copy full address')} title={tr(copy === 'copied' ? 'Copied' : 'Copy address')} data-copy-state={copy}
+            onClick={() => void copyAddress()}><Icon size={16}>{copy === 'copied' ? paths.check : paths.copy}</Icon></button>}
+          <button ref={trigger} type="button" className={styles.iconButton} aria-label={tr('Open wallet menu')} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
+            onClick={toggle} onPointerEnter={settings.prefetch} onFocus={settings.prefetch}><Icon size={16}>{paths.updown}</Icon></button>
+        </>}
+    </div>
+    {!rail && active && <span className={styles.srOnly} role="status" aria-live="polite">{copy === 'copied' ? tr(active.ecosystem === 'solana' ? 'Solana address copied.' : 'EVM address copied.') : copy === 'failed' ? `${tr('Copy unavailable.')} ${active.address}` : ''}</span>}
+    {!rail && active && copy === 'failed' && <p className={styles.copyFallback} aria-hidden="true">{tr('Copy unavailable.')} <span>{active.address}</span></p>}
+
+    {open && place && createPortal(<div ref={menu} id={menuId} className={styles.menu} role="menu" aria-label={tr('Wallet menu')} style={place} data-appv2-layer="" onKeyDown={onMenuKey}>
+      {rail && <div className={styles.menuWallet}>
+        {active ? <><span className={styles.address}>{shortAddress(active.address)}</span>{active.network && <span className={styles.network}>{tr(active.network)}</span>}</>
+          : <span className={styles.status}>{tr(statusText)}</span>}
+      </div>}
+      {rail && active && worth && <div className={styles.menuWallet}><span className={styles.network} title={value ? tr('Verified prices only') : tr('Valuation unavailable')}>{worth}</span></div>}
+      {/* Without a wallet the way to connect one is here too (and the way to try again when its setup failed); never a separate button under the card. */}
+      {!active && canRetry && <button type="button" role="menuitem" className={styles.item} onClick={choose(wallet.retry, true)}>{tr(wallet.failureCode === 'PRIVY_ACCOUNT_MISMATCH' ? 'Sign in again' : 'Try again')}</button>}
+      {!active && canConnect && (rail || wallet.state === 'failed') && <button type="button" role="menuitem" className={styles.item} disabled={wallet.connectBusy} onClick={choose(wallet.connect)}>{tr('Connect Wallet')}</button>}
+      {rail && active && <button type="button" role="menuitem" className={styles.item} onClick={() => void copyAddress()}>{tr(copy === 'copied' ? 'Copied' : 'Copy full address')}</button>}
+      {(rail || (!active && wallet.state === 'failed')) && <div className={styles.divider} role="separator"/>}
+      <div className={styles.row}><span id={`${menuId}-language`}>{tr('Language')}</span>
+        <span className={styles.segmented} role="group" aria-labelledby={`${menuId}-language`}>
+          {(['PT', 'EN'] as const).map(value => <button key={value} type="button" role="menuitemradio" aria-checked={settings.language === value} lang={value === 'PT' ? 'pt-BR' : 'en'}
+            onClick={() => settings.setLanguage(value)}>{value}</button>)}</span></div>
+      <div className={styles.row}><span id={`${menuId}-theme`}>{tr('Theme')}</span>
+        <span className={styles.segmented} role="group" aria-labelledby={`${menuId}-theme`}>
+          {(['light', 'dark'] as const).map(value => <button key={value} type="button" role="menuitemradio" aria-checked={settings.theme === value}
+            onClick={() => settings.setTheme(value)}>{tr(value === 'light' ? 'Light' : 'Dark')}</button>)}</span></div>
+      <div className={styles.divider} role="separator"/>
+      {/* The wallets of this browser and of the account are managed on Credentials, as before. */}
+      <Link role="menuitem" className={styles.item} href={routePath('/app/credentials')} onClick={choose(closeDrawer)}>{tr('Switch wallet')}</Link>
+      <button type="button" role="menuitem" className={styles.item} onClick={choose(() => setSettingsTab('general'))}>{tr('My account')}</button>
+      {/* The existing Privacy and memory page, which says what this deployment keeps (nothing, where learning is not enabled). */}
+      <button type="button" role="menuitem" className={styles.item} onClick={choose(() => setSettingsTab('privacy'))}>{tr('Privacy & memory')}</button>
+      <button type="button" role="menuitem" className={styles.item} onClick={choose(() => setSettingsTab('support'))}>{tr('Support')}</button>
+      <div className={styles.divider} role="separator"/>
+      <button type="button" role="menuitem" className={styles.item} disabled={settings.disconnectDisabled}
+        title={tr(settings.signedIn ? 'End your FloFi session on this device and disconnect your wallet. Your account, wallets and history are kept.'
+          : 'Clear this app’s wallet connection. Wallet permissions are managed in your wallet.')}
+        onClick={choose(settings.disconnect)}>{tr(sessionLabel)}</button>
+    </div>, card.current?.closest('[data-appv2]') ?? document.body)}
+
+    {/* Closed by the person: focus returns to what opened it (FRONTEND-UX-6f: the Portfolio's link too), or to this menu's button. */}
+    {settingsTab && <SettingsDialog tab={settingsTab} setTab={setSettingsTab} close={() => { closeAccount(); returnFromAccount(trigger.current); }}
+      settings={settings} wallet={wallet} wallets={wallets} page={page} closeDrawer={closeDrawer} host={card.current?.closest<HTMLElement>('[data-appv2]') ?? null}/>}
+
+    {/* Wallet attention is the page's, not the sidebar's: the wallet on another network than the workflow's (with the existing user-driven
+        switch), a provider that failed, and the wallet's own error. Shown above the page on every width, sidebar open or not. */}
+    {attention && (wallet.networkAttention || wallet.providerError || wallet.error) && createPortal(<>
+      {wallet.networkAttention && <p className={styles.attention} role="status"><span>{tr('Your wallet is on {0}. Switch to {1} to continue.', tr(wallet.networkAttention.current), tr(wallet.networkAttention.target))}</span>
+        <button type="button" className={styles.pill} onClick={wallet.networkAttention.switchNetwork} disabled={wallet.networkAttention.busy}>{tr('Switch to {0}', tr(wallet.networkAttention.target))}</button></p>}
+      {wallet.providerError && <p className={styles.attention} role="status"><span>{tr(wallet.providerError)}</span></p>}
+      {wallet.error && <p className={styles.attention} data-tone="error" role="alert"><span>{tr('Wallet: ')}{tr(...wallet.error)}</span></p>}
+    </>, attention)}
+  </>;
+}
+
+/**
+ * The connected wallet's own mark: the icon its provider announced (EIP-6963 / Wallet Standard metadata, already resolved by the header, the
+ * same image the header's provider chip draws); the FloFi symbol for the account's FloFi Wallet (which announces none); the neutral wallet
+ * glyph when a wallet supplies no icon, and while no wallet is shown. Never a drawn brand of another wallet.
+ */
+function Avatar({ wallet }: { wallet: TopBarWalletView['active'] }) {
+  const floFi = Boolean(wallet && !wallet.providerIcon && floFiWalletProviderKey(wallet.ecosystem, wallet.address));
+  return <span className={styles.avatar} data-mark={wallet?.providerIcon ? 'provider' : floFi ? 'flofi' : undefined} aria-hidden="true">
+    {wallet?.providerIcon ? <img src={wallet.providerIcon} alt="" width={20} height={20}/>
+      : floFi ? <><img className={styles.markLight} src="/brand/flofi-symbol-light.svg" alt="" width={20} height={19}/>
+        <img className={styles.markDark} src="/brand/flofi-symbol-dark.svg" alt="" width={20} height={19}/></>
+        : <Icon size={16}>{paths.wallet}</Icon>}</span>;
+}

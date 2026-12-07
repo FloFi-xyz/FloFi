@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The approved Login design is the presentation of /login: a presentation of the existing sign-in screen. It never offers a method the deployment cannot run, never simulates
+// one, and names no wallet provider FloFi cannot open from this page.
+import { describe, expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { AccountState } from '../app/account-action';
+import { FloFiPrivyContext, type FloFiPrivy } from '../accounts/privy-client';
+import { LocaleProvider } from '../i18n/locale';
+import { SignInV2 } from './login';
+
+vi.mock('../app/account-action', () => ({ privySignIn: vi.fn() }));
+
+const none = { accounts: false, google: false, apple: false, email: false, wallet: false, managedWallets: false, legacyWallets: false };
+const state = (availability: Partial<typeof none>): AccountState => ({ availability: { ...none, ...availability }, account: null, privy: null });
+const privy = { ready: true, authenticated: false, userId: null, embedded: [], onLogin: () => () => undefined, onLoginError: () => () => undefined } as unknown as FloFiPrivy;
+const render = (value: AccountState, configured = true, mode: 'reauth' | 'move' | null = null) => renderToStaticMarkup(<FloFiPrivyContext.Provider value={configured ? privy : null}>
+  <SignInV2 state={value} initialError={null} returnTo="/app" mode={mode}/></FloFiPrivyContext.Provider>);
+const button = (html: string, label: string) => { const at = html.indexOf(label), start = html.lastIndexOf('<button', at); return html.slice(start, html.indexOf('>', start)); };
+
+describe('APPV2 sign-in', () => {
+  it('without accounts on this deployment, both rows are disabled, say so, and the way back to V2 stays open', () => {
+    const html = render(state({}), false);
+    expect(button(html, 'Create a wallet with email or Google')).toContain('disabled=""');
+    expect(button(html, 'Browser wallet')).toContain('disabled=""');
+    expect(html.match(/Not available yet/g)).toHaveLength(2);
+    expect(html).toContain('Accounts aren&#x27;t available on this deployment yet.');
+    expect(html).toMatch(/href="\/app">Continue to FloFi<\/a>/);
+  });
+  it('with accounts but without the wallet provider, sign-in says it is not configured and nothing can be started', () => {
+    const html = render(state({ accounts: true }), false);
+    expect(html).toContain('Sign-in isn&#x27;t configured on this deployment yet.');
+    expect(button(html, 'Create a wallet with email or Google')).toContain('disabled=""');
+    expect(button(html, 'Browser wallet')).toContain('disabled=""');
+  });
+  it('offers the managed methods behind one row and the one wallet sign-in (the board\'s first and last wallet rows), and no provider FloFi cannot open here', () => {
+    const html = render(state({ accounts: true, google: true, email: true, wallet: true, managedWallets: true }));
+    expect(html).toContain('The wallet is yours. Ready in seconds.');
+    expect(html).toContain('or use your wallet');
+    expect(html).toContain('Browser wallet'); expect(html).toContain('Other wallets');
+    for (const absent of ['WalletConnect', 'Phantom', 'QR code']) expect(html).not.toContain(absent);
+    expect(html).toMatch(/href="\/terms">Terms<\/a>/); expect(html).toMatch(/href="\/privacy">Privacy<\/a>/);
+  });
+  it('keeps the step-up and move modes of the existing screen', () => {
+    expect(render(state({ accounts: true, google: true }), true, 'reauth')).toContain('data-sign-in-mode="reauth"');
+    expect(render(state({ accounts: true, google: true }), true, 'move')).toContain('Sign in to the account that keeps everything');
+  });
+  it('names the language control by the language shown, its PT · EN marks unchanged (FRONTEND-UX-14)', () => {
+    for (const language of ['EN', 'PT'] as const) {
+      const html = renderToStaticMarkup(<LocaleProvider initialLanguage={language}><FloFiPrivyContext.Provider value={privy}>
+        <SignInV2 state={state({ accounts: true, google: true })} initialError={null} returnTo="/app" mode={null}/></FloFiPrivyContext.Provider></LocaleProvider>);
+      const control = /<button[^>]*>(<span[^>]*lang="pt-BR">PT<\/span><span aria-hidden="true"> · <\/span><span[^>]*lang="en">EN<\/span>)<\/button>/.exec(html);
+      expect(control?.[0]).toContain(language === 'EN' ? 'aria-label="Language: English"' : 'aria-label="Idioma: Português"');
+      expect(control?.[1]).toBe(language === 'EN' ? '<span lang="pt-BR">PT</span><span aria-hidden="true"> · </span><span data-on="true" lang="en">EN</span>'
+        : '<span data-on="true" lang="pt-BR">PT</span><span aria-hidden="true"> · </span><span lang="en">EN</span>');
+    }
+  });
+});
