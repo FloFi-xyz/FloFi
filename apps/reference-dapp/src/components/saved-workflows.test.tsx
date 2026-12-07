@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { YourWorkflows } from './saved-workflows';
+import { WorkflowVerification, YourWorkflows } from './saved-workflows';
 import { LocaleProvider } from '../i18n/locale';
 import { NavigationDrawer } from './navigation-drawer';
 import { SecondaryProductWorkspace } from './secondary-product-workspace';
@@ -97,5 +97,23 @@ describe('Your workflows secondary workspace presentation', () => {
     expect(renderToStaticMarkup(<YourWorkflows connected={false}/>)).toContain('Connect a wallet from the header');
     expect(renderToStaticMarkup(<YourWorkflows connected={false} restoring list={{ items: [row], hasMore: false }}/>)).toContain('Restoring wallet…');
     expect(renderToStaticMarkup(<YourWorkflows connected={false} restoring/>)).not.toContain('Connect a wallet from the header');
+  });
+});
+
+// V2-QA-013: the Saved Plans verification never offers a proof while the wallet's server session is still being read, and its Refresh reads the
+// refused library again (not only the proof). Nothing here signs: a proof stays the person's explicit click.
+describe('V2-QA-013 WorkflowVerification', () => {
+  const account = 'CtV2foUoy5uJaK5Wybz8Nf1xmC6TgDv93itdja7n9yvH';
+  const proof = (patch: Partial<Parameters<typeof WorkflowVerification>[0]['proof']>) => ({ proven: null, checking: false, busy: false, error: null,
+    connected: account, wallet: null, proveEvm: vi.fn(), proveSolana: vi.fn(), refresh: vi.fn(), ...patch }) as Parameters<typeof WorkflowVerification>[0]['proof'];
+  const html = (value: ReturnType<typeof proof>) => renderToStaticMarkup(<WorkflowVerification namespace="solana" account={account} proof={value} onRefresh={vi.fn()}/>);
+  it('while the session is read: the existing Refresh, disabled, and no proof button', () => {
+    const markup = html(proof({ checking: true }));
+    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Refresh<\/button>/);
+    expect(markup).not.toContain('prove ownership');
+  });
+  it('once read with no valid session: the explicit proof (the connected wallet is proven in place, never reconnected: wallet-proof.test.ts)', () => {
+    expect(html(proof({}))).toContain('Connect Solana wallet and prove ownership');
+    expect(html(proof({ proven: account }))).toMatch(/<button[^>]*>Refresh<\/button>/);
   });
 });

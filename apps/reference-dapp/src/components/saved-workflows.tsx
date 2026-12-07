@@ -9,11 +9,16 @@ import { DashboardIcon, WorkflowLibraryContext, WorkflowList, WorkflowRow, dateL
 import { DashboardStatusBadge } from './dashboard/dashboard-status';
 import { settledWithEvidence } from '../domain/canonical-execution-status';
 import type { HistoryDisposition } from '@defi-workflow-engine/cloud-runtime';
-export function WorkflowVerification({ namespace, proof, account }: { namespace: Namespace; proof: ReturnType<typeof useWalletProof>; account: string | null }) {
+export function WorkflowVerification({ namespace, proof, account, onRefresh }: { namespace: Namespace; proof: ReturnType<typeof useWalletProof>; account: string | null;
+  /** V2-QA-013: reads the proof and the refused library again (the page's own refresh); without it, the proof only. */
+  onRefresh?: () => void }) {
   const { t } = useLocale();
+  // V2-QA-013: while the wallet's server session is still being read (`checking`), no proof is offered (the hook's own rule): a valid session is
+  // never proven again by a hurried click. The existing Refresh stands in, disabled until the read answers.
   // Also shown in the Editor (outside the menu pages): the shared panel and action classes keep it styled there.
   return <div className="panel ux-panel ux-notice" role="status"><p>{t('This wallet is not held by a FloFi account you are signed in to. Verify it once to save and reopen its workflows; this signs a message only and never moves funds.')}</p>
-    {proof.proven === account ? <button type="button" className="workspace-action ux-button ux-button-small" disabled={proof.busy} onClick={() => void proof.refresh()}>{t('Refresh')}</button>
+    {proof.proven === account || proof.checking ? <button type="button" className="workspace-action ux-button ux-button-small" disabled={proof.busy || proof.checking}
+      onClick={() => { if (onRefresh) onRefresh(); else void proof.refresh(); }}>{t('Refresh')}</button>
       : <WalletProof namespace={namespace} proof={{ ...proof, proven: null }}/>}
     {proof.error && <p role="alert">{t('Wallet verification was not completed. Try again.')}</p>}
   </div>;

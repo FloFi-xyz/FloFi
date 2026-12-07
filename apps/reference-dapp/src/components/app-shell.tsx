@@ -381,7 +381,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     open: (id: string) => { void reopenWorkflow(id); }, refresh: () => { void proof.refresh(); library.refresh(); } };
   useEffect(() => { if (secondaryRoute?.id === 'workflows') refreshLibrary(); }, [secondaryRoute?.id, refreshLibrary]);
   const verification = owner && showVerification && proof.proven !== owner.address
-    ? <WorkflowVerification namespace={owner.namespace} account={owner.address} proof={proof}/> : undefined;
+    ? <WorkflowVerification namespace={owner.namespace} account={owner.address} proof={proof} onRefresh={workflows.refresh}/> : undefined;
 
   const [workspaceToolboxMode, setWorkspaceToolboxMode] = useState<ToolboxMode>('top');
   const supply = useSupply();
@@ -1261,7 +1261,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       {tr(flightNotice.action === 'LINK_WALLET' ? 'Open Credentials' : flightNotice.action === 'SIGN_IN' ? 'Sign in' : 'Open Board')}</a>}</div>;
   const entry = chatFirst;
   // APPV2: the secondary page's element is built by one function, so the page's own route and an optional presentation show the same element.
-  const secondaryPage = (id: SecondaryWorkspace['id'], secondaryPresentation?: SecondaryPresentation) => <SecondaryProductWorkspace workspace={id} presentation={secondaryPresentation} workflows={{ ...workflows, loading: library.loading, connected: Boolean(owner), restoring: walletRestoring, verification: owner && library.error === 'WALLET_SESSION_REQUIRED' ? <WorkflowVerification namespace={owner.namespace} account={owner.address} proof={proof}/> : undefined,
+  const secondaryPage = (id: SecondaryWorkspace['id'], secondaryPresentation?: SecondaryPresentation) => <SecondaryProductWorkspace workspace={id} presentation={secondaryPresentation} workflows={{ ...workflows, loading: library.loading, connected: Boolean(owner), restoring: walletRestoring, verification: owner && library.error === 'WALLET_SESSION_REQUIRED' ? <WorkflowVerification namespace={owner.namespace} account={owner.address} proof={proof} onRefresh={workflows.refresh}/> : undefined,
       // BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: the execution history moved here from the Dashboard (same records, same server-checked actions).
       records: id === 'workflows' && owner ? <DashboardWorkspace mode="records" workflowName={workflowName} progress={executionProgress} recovery={executionProgress.recovery} workflowProgress={workflowProgress}
         wallet={{ ...reviewBinding.wallet, account: owner.address }} context={context} runId={null} build={() => setTab('Build')} execute={() => setTab('Execute')} navigate={navigate ?? (() => undefined)}
