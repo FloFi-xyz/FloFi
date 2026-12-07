@@ -172,6 +172,15 @@
 .legacy :global(.dashboard-notice-icon) { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--v2-radius-md); background: var(--v2-blue-soft); color: var(--v2-blue-ink); }
 /* The records list of Planos salvos lists runs only: the plans are the cards above, so its "Saved" filter has nothing to choose. */
 .history :global(.ux-chips) > :nth-child(3) { display: none; }
+/* V2-QA-018: the records list keeps its own inset, as the approved list does (`.ux-workflow-rows`, 4px 22px): the shared `.legacy .ux-list` reset
+   set it to 0, so each row's icon and ⋯ menu touched the panel's border. 20px is this page's panel inset (`.legacy .ux-panel`). With that inset the
+   name keeps the approved list's minimum (10rem), so a row's status, Open and ⋯ stay on its line on desktop as before (the shared 220px minimum
+   would push the longest status below the name); on a phone they still wrap under the name. */
+.history :global(.ux-workflow-rows) { padding: 4px 20px; }
+.history :global(.ux-workflow-rows .ux-row-main) { min-width: min(10rem, 100%); }
+/* On the narrowest windows (320px) the status, Open and ⋯ stay one group on one line: the status pill wraps its own text instead (the approved list's rule). */
+.history :global(.ux-workflow-rows .ux-row-actions) { flex-wrap: nowrap; max-width: 100%; }
+.history :global(.ux-workflow-rows .ux-row-actions > .ux-tag) { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 
 @media (max-width: 900px) {
   .main { padding: 24px 16px 32px; }
