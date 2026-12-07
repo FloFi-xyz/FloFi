@@ -2,14 +2,14 @@
 // Build 10 — the V2 start's market cards: CoinGecko read by the server with the owner's key, validated, kept for a short window.
 import { describe, expect, it, vi } from 'vitest';
 import { marketFromGlobal, marketOverviewFrom, pricesFromSimplePrice } from '../domain/market-overview';
-import { MARKET_RETRY_MS, MARKET_WINDOW_MS, coinGeckoConfig, createMarketOverviewReader } from './market-overview';
+import { MARKET_LIMITED_MS, MARKET_RETRY_MS, MARKET_WINDOW_MS, coinGeckoConfig, createMarketOverviewReader, refusalPause } from './market-overview';
 
 const KEY = 'CG-test-key-0123456789';
 const GLOBAL = { data: { total_market_cap: { btc: 34570737.2, usd: 2621040321355.04 }, market_cap_change_percentage_24h_usd: -1.6081983639177684,
   fear_and_greed_index: { value: 44, sentiment: 'fear' } } };
 const PRICES = { bitcoin: { usd: 76975, usd_24h_change: -1.4093297098441402 }, ethereum: { usd: 2950.12, usd_24h_change: 0.5 },
   solana: { usd: 142.3, usd_24h_change: null } };
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
 
 function source(answers: { global?: () => Response; prices?: () => Response } = {}) {
   const calls: { url: string; init: RequestInit }[] = [];
@@ -60,7 +60,7 @@ describe('market overview reader', () => {
     expect(await createMarketOverviewReader({ env: {}, fetcher })()).toBeNull();
     expect(fetcher).not.toHaveBeenCalled();
   });
-  it('sends the key only as the plan\'s header to CoinGecko, never in the address', async () => {
+  it('sends the key only as the plan\'s header to CoinGecko, never in the address, through the shared 15-minute cache', async () => {
     const { fetcher, calls } = source();
     await createMarketOverviewReader({ env: { COINGECKO_API_KEY: KEY }, fetcher })();
     expect(calls.map(call => call.url)).toEqual(['https://api.coingecko.com/api/v3/global',
@@ -68,7 +68,7 @@ describe('market overview reader', () => {
     for (const call of calls) {
       expect(call.url).not.toContain(KEY);
       expect(call.init.headers).toEqual({ accept: 'application/json', 'x-cg-demo-api-key': KEY });
-      expect(call.init).toMatchObject({ cache: 'no-store', redirect: 'error' });
+      expect(call.init).toMatchObject({ cache: 'force-cache', next: { revalidate: 900 }, redirect: 'error' });
     }
   });
   it('shares one read between concurrent requests and keeps a complete read for its window', async () => {
@@ -85,8 +85,8 @@ describe('market overview reader', () => {
     await read();
     expect(fetcher).toHaveBeenCalledTimes(4);
   });
-  it('keeps one source\'s cards when the other fails, and retries the failed read sooner', async () => {
-    let now = 0, prices = () => json({ status: { error_code: 429 } }, 429);
+  it('keeps one source\'s cards when the other fails, and retries an ordinary failure after 2 minutes', async () => {
+    let now = 0, prices = () => json({ status: { error_code: 500 } }, 503);
     const { fetcher } = source({ prices: () => prices() });
     const read = createMarketOverviewReader({ env: { COINGECKO_API_KEY: KEY }, fetcher, now: () => now });
     expect(await read()).toEqual({ marketCap: { usd: 2621040321355.04, change24h: -1.6081983639177684 }, prices: null, fearGreed: { value: 44, sentiment: 'fear' } });
@@ -96,5 +96,21 @@ describe('market overview reader', () => {
 
     const failing = createMarketOverviewReader({ env: { COINGECKO_API_KEY: KEY }, fetcher: vi.fn(async () => { throw new Error('offline'); }) });
     expect(await failing()).toEqual({ marketCap: null, prices: null, fearGreed: null });
+  });
+  it('leaves a source alone for 15 minutes after a rate-limit, quota or key refusal, or its longer Retry-After (at most 1 hour)', async () => {
+    let now = 0;
+    const { fetcher } = source({ prices: () => json({ status: { error_code: 429, error_message: 'rate limited' } }, 429) });
+    const read = createMarketOverviewReader({ env: { COINGECKO_API_KEY: KEY }, fetcher, now: () => now });
+    expect((await read())?.marketCap).not.toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    now += MARKET_LIMITED_MS - 1;
+    await read();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    now += 1;
+    await read();
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    const refused = (status: number, retryAfter?: string) => refusalPause(json({}, status, retryAfter ? { 'retry-after': retryAfter } : {}));
+    expect([refused(429), refused(401), refused(403), refused(429, '1800'), refused(429, '86400'), refused(429, 'soon'), refused(500), refused(404)])
+      .toEqual([MARKET_LIMITED_MS, MARKET_LIMITED_MS, MARKET_LIMITED_MS, 30 * 60_000, 60 * 60_000, MARKET_LIMITED_MS, MARKET_RETRY_MS, MARKET_RETRY_MS]);
   });
 });

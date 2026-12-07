@@ -14,10 +14,10 @@ const request = (site: string | null = 'same-origin', path = url) => new Request
 beforeEach(() => { vi.clearAllMocks(); seams.read.mockResolvedValue(COMPLETE); });
 
 describe('market overview route', () => {
-  it('answers public market data that a browser and the CDN may keep for the server window', async () => {
+  it('answers public market data that a browser and the CDN may keep for a minute', async () => {
     const response = await GET(request());
     expect(await response.json()).toEqual({ ok: true, value: COMPLETE });
-    expect(response.headers.get('cache-control')).toBe('public, max-age=60, s-maxage=300, stale-while-revalidate=300');
+    expect(response.headers.get('cache-control')).toBe('public, max-age=60, s-maxage=60');
   });
   it('does not let a partial answer be kept, so a recovered source shows on the next visit', async () => {
     seams.read.mockResolvedValue({ ...COMPLETE, prices: null });

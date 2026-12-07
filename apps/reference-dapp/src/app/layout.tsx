@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { headers } from 'next/headers';
 import { product } from '../config/product';
+import { FLOFI_PRODUCTION_ORIGIN } from '../platform/navigation';
 import { LocaleProvider } from '../i18n/locale';
 import { documentLanguage, englishPinnedPath, languageMigrationScript } from '../i18n/language';
 import { requestLanguage } from '../server/request-language';
@@ -11,7 +12,12 @@ import { EDITOR_RESTORE_BOOTSTRAP } from '../domain/editor-persistence';
 import './base.css';
 import './fonts.css';
 
-export const metadata: Metadata = { title: `${product.name} · Build, Simulate, Execute`, description: 'Compose multichain DeFi workflows, simulate and review the Strategy Manifest, then authorize with your own wallet and follow execution, reconciliation and evidence.' };
+// Build 11: link previews (Open Graph and X's large image card). Their title and description are each page's own (Next fills them from the page's
+// title and description, and X's from Open Graph); the image is this segment's `opengraph-image.png` (1200 × 630, Next's file convention, as
+// /board), its URL absolute against flofi.xyz as /board's and the public cards'.
+export const metadata: Metadata = { metadataBase: new URL(FLOFI_PRODUCTION_ORIGIN), title: `${product.name} · Build, Simulate, Execute`,
+  description: 'Compose multichain DeFi workflows, simulate and review the Strategy Manifest, then authorize with your own wallet and follow execution, reconciliation and evidence.',
+  openGraph: { type: 'website', siteName: 'FloFi' }, twitter: { card: 'summary_large_image', site: '@FloFi_xyz' } };
 export default async function RootLayout({ children }: { children: ReactNode }) {
   // Every HTML document on this origin gets a fresh nonce policy, including public and error pages. Reading the request headers
   // makes their render dynamic so Next.js can attach this request's nonce to its bootstrap and hydration scripts.
