@@ -28,6 +28,9 @@ async function proveOwner(page: Page, account: string) {
   await page.goto('/app/automations');
   const workspace = page.getByRole('region', { name: 'Automations', exact: true });
   await proveConnectedEvmWallet(page, workspace, account);
+  // V2-QA-020: the workspace (and its "Create an automation" heading) now opens before the proof, so the proof is done only once the server
+  // accepts the session, which the workspace states.
+  await expect(workspace).toContainText('Wallet session verified');
   await expect(workspace.getByRole('heading', { name: 'Create an automation', exact: true })).toBeVisible();
   return workspace;
 }

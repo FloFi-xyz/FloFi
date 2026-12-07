@@ -23,6 +23,9 @@ for (const [text, interpretation, language] of cases) test(`explicit chat confir
   await page.goto('/app/automations');
   // BUILD-SOLANA-TRANSFER-UX-001: the proof reuses the wallet already connected in this browser (no selector); it signs the sign-in message.
   await proveConnectedEvmWallet(page, page.locator('body'), owner.address);
+  // V2-QA-020: the Automations workspace (and its "Create an automation" heading) now opens before the proof; the proof is done only once the
+  // server accepts the session, which the workspace states. Leaving earlier would leave the chat's "Create automation" without a session.
+  await expect(page.getByRole('region', { name: 'Automations', exact: true })).toContainText('Wallet session verified');
   await expect(page.getByRole('heading', { name: 'Create an automation', exact: true })).toBeVisible();
   // P0 hotfix (locale contract): the language cookie is authoritative (storage alone no longer overrides the suite's English cookie).
   if (language === 'PT') await chooseLanguage(page.context(), 'PT');
