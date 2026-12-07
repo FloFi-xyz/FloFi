@@ -6,7 +6,7 @@ import { JUPITER_SOLANA_MAINNET as profile, SOLANA_MAINNET_TOKENS as T, type Sol
 import { associatedTokenAddress, base58Decode, base58Encode, compileMessageV0, findProgramAddress, fromBase64, parseMessageV0, serializeMessageV0,
   toBase64, parseTransaction, serializeTransaction } from '../src/solana.js';
 import { assertJupiterReview, assertMessageRoundTrip, decodeJupiterSwap, inspectJupiterInstructions, jupiterInstructions, jupiterIntent,
-  parseJupiterBuild, readJupiterSlippageRecommendation, simulateJupiterSwap, verifySignedJupiterTransaction, type JupiterIntent } from '../src/jupiter.js';
+  JUPITER_MAX_LOOKUP_TABLES, parseJupiterBuild, readJupiterSlippageRecommendation, simulateJupiterSwap, verifySignedJupiterTransaction, type JupiterIntent } from '../src/jupiter.js';
 import { createMockedSolanaJupiter, createMockedSolanaWallet } from '../src/jupiter-mock.js';
 
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8')) as { response: Record<string, unknown> };
@@ -37,6 +37,31 @@ describe('Solana codec and mint identity', () => {
     expect(node.actionType).toBe('asset.swap.exact-input');
     expect(node.inputs[0]).toEqual({ name: 'amount-in', kind: 'QUANTITY', value: { asset: { chainId: chain, address: T.USDC.mint, decimals: 6 }, amount: '10000000' } });
     expect(JSON.stringify(node)).not.toContain('"USDC"');
+  });
+});
+
+// V2-QA-015: the same USDC → SOL request is routed differently from quote to quote, about one lookup table per hop; a live 0.4 USDC build
+// (2026-12-07, read-only) came back as a 5-hop route naming 5 tables, refused by the former cap of 4 while the next quote passed.
+describe('V2-QA-015 Jupiter lookup-table bound', () => {
+  const keys = (n: number) => Array.from({ length: n }, (_, i) => base58Encode(Uint8Array.from({ length: 32 }, (_, j) => (i * 7 + j + 1) % 256)));
+  const withTables = (n: number | null | undefined) => {
+    const response = clone(fixture('jupiter-build-usdc-sol.json').response);
+    if (n === undefined) delete response.addressesByLookupTableAddress;
+    else response.addressesByLookupTableAddress = n === null ? null : Object.fromEntries(keys(n).map(key => [key, []]));
+    return response;
+  };
+  it('accepts a route naming 5 (and up to the route bound of) lookup tables, each to be read from the chain', () => {
+    expect(parseJupiterBuild(withTables(5), usdcSol, 'now').lookupTableAddresses).toEqual(keys(5));
+    expect(parseJupiterBuild(withTables(JUPITER_MAX_LOOKUP_TABLES), usdcSol, 'now').lookupTableAddresses).toHaveLength(16);
+    expect(parseJupiterBuild(withTables(null), usdcSol, 'now').lookupTableAddresses).toEqual([]);
+  });
+  it('still refuses more tables than route hops can need, a missing or malformed field, and a non-address key', () => {
+    expect(() => parseJupiterBuild(withTables(JUPITER_MAX_LOOKUP_TABLES + 1), usdcSol, 'now')).toThrow('JUPITER_LOOKUP_TABLE_INVALID');
+    expect(() => parseJupiterBuild(withTables(undefined), usdcSol, 'now')).toThrow('JUPITER_LOOKUP_TABLE_INVALID');
+    const malformed = withTables(1); malformed.addressesByLookupTableAddress = ['not', 'a', 'record'];
+    expect(() => parseJupiterBuild(malformed, usdcSol, 'now')).toThrow('JUPITER_LOOKUP_TABLE_INVALID');
+    const badKey = withTables(1); badKey.addressesByLookupTableAddress = { 'not-an-address': [] };
+    expect(() => parseJupiterBuild(badKey, usdcSol, 'now')).toThrow();
   });
 });
 

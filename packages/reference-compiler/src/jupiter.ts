@@ -44,6 +44,8 @@ const P = profile.programs;
 const LOOKUP_PROGRAM = 'AddressLookupTab1e1111111111111111111111111';
 const fail = (code: string): never => { throw new Error(code); };
 const uint = (value: unknown, code: string): string => typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) < 1n << 64n ? value : fail(code);
+/** The most lookup tables a Jupiter build may name: one per route hop at most (the route plan itself is bounded at 16 hops). */
+export const JUPITER_MAX_LOOKUP_TABLES = 16;
 const record = (value: unknown, code: string): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : fail(code);
 /** Historical names; the hash domains are the shared Solana swap ones. */
 export const jupiterHash = solanaSwapHash;
@@ -100,8 +102,12 @@ export function parseJupiterBuild(value: unknown, intent: JupiterIntent, fetched
   if (!Array.isArray(b.computeBudgetInstructions) || !Array.isArray(b.setupInstructions) || !Array.isArray(b.otherInstructions)) fail('JUPITER_INSTRUCTION_INVALID');
   if ((b.otherInstructions as unknown[]).length) fail('JUPITER_UNEXPECTED_INSTRUCTION');
   if (b.tipInstruction !== null && b.tipInstruction !== undefined) fail('JUPITER_TIP_UNSUPPORTED');
+  // V2-QA-015: Jupiter uses about one lookup table per route hop, and its route for the same request changes from quote to quote: a 5-hop USDC → SOL
+  // route (5 tables) was refused here by a fixed cap of 4, then the next quote passed. The bound is now the route's own (16 hops). A table is still
+  // trusted only as read from the chain (`verifyLookupTables`: owned by the lookup-table program, active), and the compiled message must still fit
+  // a Solana transaction (SOLANA_TRANSACTION_TOO_LARGE).
   const tables = b.addressesByLookupTableAddress === null ? {} : record(b.addressesByLookupTableAddress, 'JUPITER_LOOKUP_TABLE_INVALID');
-  if (Object.keys(tables).length > 4) fail('JUPITER_LOOKUP_TABLE_INVALID');
+  if (Object.keys(tables).length > JUPITER_MAX_LOOKUP_TABLES) fail('JUPITER_LOOKUP_TABLE_INVALID');
   return { quote: { inAmount: intent.amount, outAmount: out.toString(), otherAmountThreshold: min.toString(), priceImpactPct: b.priceImpactPct as string,
       slippageBps: intent.slippageBps, routePlan, fetchedAt },
     computeBudget: (b.computeBudgetInstructions as unknown[]).map(instruction), setup: (b.setupInstructions as unknown[]).map(instruction),
