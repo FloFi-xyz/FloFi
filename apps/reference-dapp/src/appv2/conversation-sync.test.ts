@@ -13,7 +13,7 @@ import { CONVERSATION_LIMITS, newConversationId } from '../domain/conversation-h
 
 type Call = { readonly name: string; readonly args: readonly unknown[]; refused?: boolean };
 const f = vi.hoisted(() => ({ calls: [] as Call[], status: { available: true, erasable: true, signedIn: true, enabled: true, kept: 0, noticeVersion: 1, changedAt: null as string | null },
-  gate: null as null | Promise<void>, conflict: false, read: null as unknown, disabled: false, session: 'scope-account-a' }));
+  gate: null as null | Promise<void>, conflict: false, read: null as unknown, disabled: false, session: 'scope-account-a', listed: [] as unknown[] }));
 /** The writes and deletions that name the page's account (their last argument). */
 const SCOPED = new Set(['createConversationRecord', 'appendConversationMessages', 'saveConversationState', 'renameConversationRecord', 'pinConversationRecord',
   'deleteConversationRecord', 'deleteAllConversations', 'setConversationHistory']);
@@ -26,6 +26,7 @@ vi.mock('../app/conversation-action', () => {
     switch (name) {
       case 'conversationHistoryStatus': return f.status;
       case 'listConversations': return { ok: true, value: { items: [], next: null } };
+      case 'conversationHistoryOpening': return { status: f.status, first: f.status.available ? { ok: true, value: { items: f.listed, next: null } } : null };
       case 'createConversationRecord': return { ok: true, value: { conversation: { stateVersion: 0 }, created: true } };
       case 'appendConversationMessages': return { ok: true, value: { appended: (args[1] as unknown[]).length, messageCount: 0 } };
       case 'saveConversationState': return f.conflict ? { ok: false, code: 'CONVERSATION_STATE_CONFLICT', stateVersion: 9 } : { ok: true, value: { stateVersion: (args[2] as number) + 1 } };
@@ -33,7 +34,7 @@ vi.mock('../app/conversation-action', () => {
       default: return { ok: true, value: null };
     }
   };
-  return Object.fromEntries(['appendConversationMessages', 'conversationHistoryStatus', 'createConversationRecord', 'deleteAllConversations', 'deleteConversationRecord',
+  return Object.fromEntries(['appendConversationMessages', 'conversationHistoryOpening', 'conversationHistoryStatus', 'createConversationRecord', 'deleteAllConversations', 'deleteConversationRecord',
     'exportConversations', 'listConversations', 'pinConversationRecord', 'readConversationRecord', 'renameConversationRecord', 'saveConversationState', 'searchConversations',
     'setConversationHistory'].map(name => [name, record(name)]));
 });
@@ -329,5 +330,31 @@ describe('APPV2 conversation history writer', () => {
     expect(await sync.deleteRecent(entry)).toBe(true);
     sync.flushConversationSync();
     expect(runs).toEqual([]);
+  });
+});
+
+// V2-QA-008: after a refresh, Recents waited for two server reads in sequence (the history status, then the list). The page now reads both in one
+// round trip, and an unavailable history reads no list at all.
+describe('V2-QA-008 Recents on page load', () => {
+  const header = { id: 'cnv_bbbbbbbbbbbbbbbbbbbbbbbbbb', title: 'Kept plan', titleCustom: false, pinned: false, createdAt: '2026-12-06T10:00:00.000Z',
+    lastActivityAt: '2026-12-06T10:05:00.000Z', messageCount: 4, stateVersion: 1 };
+  it('fills Recents from one opening read: status and first page together', async () => {
+    f.listed = [header];
+    try {
+      await sync.refreshHistory();
+      expect(f.calls.map(call => call.name)).toEqual(['conversationHistoryOpening']);
+      expect(recents.conversationsState().entries.find(item => item.id === header.id)).toMatchObject({ title: 'Kept plan', persisted: true });
+      expect(recents.conversationsState().status).toMatchObject({ available: true, enabled: true });
+    } finally { f.listed = []; }
+  });
+  it('an unavailable history sets its status and lists nothing', async () => {
+    const was = f.status;
+    f.status = { ...was, available: false };
+    try {
+      await sync.refreshHistory();
+      expect(f.calls.map(call => call.name)).toEqual(['conversationHistoryOpening']);
+      expect(recents.conversationsState().status.available).toBe(false);
+      expect(recents.conversationsState().entries.some(item => item.persisted)).toBe(false);
+    } finally { f.status = was; }
   });
 });

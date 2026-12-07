@@ -4,7 +4,7 @@ import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts'
 import type { ChatMessage } from '../domain/chat-message';
 import { CONVERSATION_ID, CONVERSATION_LIMITS, keptMessage, randomBase32, stateShape, type ConversationExport, type ConversationState,
   type SavedClarification } from '../domain/conversation-history';
-import { appendConversationMessages, conversationHistoryStatus, createConversationRecord, deleteAllConversations, deleteConversationRecord, exportConversations,
+import { appendConversationMessages, conversationHistoryOpening, createConversationRecord, deleteAllConversations, deleteConversationRecord, exportConversations,
   listConversations, pinConversationRecord, readConversationRecord, renameConversationRecord, saveConversationState, searchConversations,
   setConversationHistory } from '../app/conversation-action';
 import { V2_VISIT_STORAGE_KEY } from '../domain/conversation-persistence';
@@ -78,13 +78,13 @@ export function refreshHistory(fresh = false): Promise<void> {
   if (fresh && refreshing) return refreshing.then(() => refreshHistory());
   refreshing ??= (async () => {
     try {
-      const status = await conversationHistoryStatus(), before = conversationsState().status;
+      // V2-QA-008: the status and the first page in one round trip (the list is read only where history is available).
+      const { status, first } = await conversationHistoryOpening(), before = conversationsState().status;
       const choseInThisVisit = status.changedAt !== null && Date.parse(status.changedAt) >= PAGE_START - CLOCK_MARGIN_MS;
       if (status.enabled && !before.enabled && (before.signedIn && before.erasable || choseInThisVisit)) markEarlier();
       setHistoryStatus({ available: status.available, erasable: status.erasable, signedIn: status.signedIn, enabled: status.enabled, kept: status.kept });
-      if (!status.available) return;
-      const listed = await listConversations();
-      if (listed.ok) receiveServerList(listed.value.items, listed.value.next);
+      if (!status.available || !first) return;
+      if (first.ok) receiveServerList(first.value.items, first.value.next);
     } catch { /* the sidebar keeps this visit's list */ } finally { refreshing = null; }
   })();
   return refreshing;

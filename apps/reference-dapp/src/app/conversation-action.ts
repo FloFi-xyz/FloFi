@@ -115,6 +115,16 @@ export async function setConversationHistory(enabled: boolean, scope: string | n
 export async function listConversations(cursor?: string | null): Promise<Result<{ readonly items: readonly ConversationHeader[]; readonly next: string | null }>> {
   return run(context => context.conversations.list(context.accountId, cursor ?? null), 'read');
 }
+/**
+ * V2-QA-008: what a page reads when it opens — the status above and, only when history is available, the first page of conversations — in one
+ * round trip instead of two in sequence (Recents stayed empty for both). Each part keeps its own checks (session, read allowance); an
+ * unavailable history reads no list.
+ */
+export async function conversationHistoryOpening(): Promise<{ readonly status: ConversationHistoryStatus;
+  readonly first: Result<{ readonly items: readonly ConversationHeader[]; readonly next: string | null }> | null }> {
+  const status = await conversationHistoryStatus();
+  return { status, first: status.available ? await listConversations() : null };
+}
 export async function searchConversations(query: string): Promise<Result<readonly ConversationHeader[]>> {
   return run(context => context.conversations.search(context.accountId, query), 'read');
 }
