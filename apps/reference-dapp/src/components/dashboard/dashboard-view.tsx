@@ -129,7 +129,12 @@ export type Known = Readonly<Record<Exclude<WorkflowCategory, 'ALL'>, boolean>>;
  * run by the page's Refresh.
  */
 export type WorkflowLibrary = { readonly saved: readonly WorkflowEntry[]; readonly executed: readonly WorkflowEntry[]; readonly known: boolean; readonly hasMore: boolean;
-  readonly savedEmpty: ReactNode; readonly refreshRecords: RefObject<(() => void) | null> };
+  readonly savedEmpty: ReactNode; readonly refreshRecords: RefObject<(() => void) | null>;
+  /**
+   * V2-UX-TRANSFERS-002 (restored from BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001): the transaction identifiers the loaded execution records carry,
+   * so the History's wallet activity never lists a FloFi execution's transfer a second time.
+   */
+  readonly reportTransactions?: (transactions: readonly string[]) => void };
 export const WorkflowLibraryContext = createContext<WorkflowLibrary | null>(null);
 
 const CATEGORIES: readonly (readonly [WorkflowCategory, string])[] = [['ALL', 'All'], ['ATTENTION', 'Needs attention'], ['SAVED', 'Saved'], ['EXECUTED', 'Executed']];
@@ -200,6 +205,10 @@ export function DashboardView({ account, restoring = false, connection, runs, ha
     library.refreshRecords.current = refresh;
     return () => { if (library.refreshRecords.current === refresh) library.refreshRecords.current = null; };
   });
+  // V2-UX-TRANSFERS-002: the History's wallet activity learns which transactions these records already show (EVM hashes and Solana signatures).
+  const recordedTransactions = runs.flatMap(view => view.run.attempts?.flatMap(attempt => attempt.transactionHash ? [attempt.transactionHash] : []) ?? []).join(',');
+  const reportTransactions = library?.reportTransactions;
+  useEffect(() => { if (mode === 'records') reportTransactions?.(recordedTransactions ? recordedTransactions.split(',') : []); }, [recordedTransactions, mode, reportTransactions]);
   const attention = runs.filter(needsAttention);
   const current = runs.filter(run => run.current);
   const executed = runs.filter(run => !needsAttention(run));

@@ -2618,6 +2618,10 @@
       "path": "apps/reference-dapp/src/appv2/history.test.tsx",
       "stage": "unit"
     },
+    "app.appv2.history-activity": {
+      "path": "apps/reference-dapp/src/appv2/history-activity.test.tsx",
+      "stage": "unit"
+    },
     "app.appv2.login": {
       "path": "apps/reference-dapp/src/appv2/login.test.tsx",
       "stage": "unit"
@@ -10694,6 +10698,7 @@
         "app.appv2.catalog",
         "app.appv2.editor",
         "app.appv2.history",
+        "app.appv2.history-activity",
         "app.appv2.login",
         "app.appv2.paths",
         "app.appv2.plans",

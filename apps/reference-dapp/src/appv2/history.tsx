@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { useRef } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useLocale } from '../i18n/locale';
 import { LibraryRow, type WorkflowNavigation } from '../components/saved-workflows';
 import { HistoryActions } from '../components/history-actions';
+import { WalletActivity } from '../components/wallet-activity';
 import { WorkflowLibraryContext, type WorkflowEntry, type WorkflowLibrary } from '../components/dashboard/dashboard-view';
+import { transactionKey } from '../domain/wallet-activity';
 import page from './page.module.css';
 
 /**
@@ -14,26 +16,53 @@ import page from './page.module.css';
  * details, evidence, recovery and history actions it has in "Your workflows"), with the executed workflows of the library handed to it as that
  * page hands them. Ownership is asked for exactly as there. What it no longer lists are the saved plans waiting to run: those are the Saved
  * plans page, a different thing.
+ *
+ * V2-UX-TRANSFERS-002: beside the records, the wallet's own token movements (`WalletActivity`, BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001):
+ * what it received — transfers made outside FloFi included — and what it sent, read from public chain data for a wallet this browser proved or
+ * the signed-in account holds. All · Workflows · Received · Sent. A transaction a FloFi record carries is shown once, as that record, in All;
+ * Received and Sent list it marked "FloFi workflow". The records list, its filters, pagination and actions are unchanged.
  */
+const VIEWS = [['ALL', 'All'], ['WORKFLOWS', 'Workflows'], ['IN', 'Received'], ['OUT', 'Sent']] as const;
+type View = (typeof VIEWS)[number][0];
 export function ExecutionHistory({ nav }: { nav: Partial<WorkflowNavigation> }) {
   const { t: tr } = useLocale();
-  const { list = null, busy = false, loading = false, error = null, connected = true, restoring = false, verification, records, open, refresh, changeHistory } = nav;
+  const { list = null, busy = false, loading = false, error = null, connected = true, restoring = false, verification, records, open, refresh, changeHistory,
+    activityAccount = null } = nav;
   const refreshRecords = useRef<(() => void) | null>(null);
+  const refreshActivity = useRef<(() => void) | null>(null);
+  // The records stay mounted (and loaded) behind Received and Sent; the activity loads once a view that shows it is opened, and is kept.
+  const [view, setView] = useState<View>('ALL');
+  const [activityOpened, setActivityOpened] = useState(false);
+  if (view !== 'WORKFLOWS' && activityAccount && !activityOpened) setActivityOpened(true);
+  // The transactions the loaded records carry, kept by value so an unchanged list never re-renders the activity.
+  const [recorded, setRecorded] = useState<ReadonlySet<string>>(() => new Set());
+  const reportTransactions = useCallback((transactions: readonly string[]) => setRecorded(current => {
+    const next = new Set(transactions.map(transactionKey));
+    return next.size === current.size && [...next].every(key => current.has(key)) ? current : next;
+  }), []);
   const known = !loading && !error && list !== null;
   // Executed workflows of the library (a run recorded): reopened or tidied here even when none of their runs is listed, as before.
   const executed: WorkflowEntry[] = known ? list!.items.filter(item => item.runCount > 0).map(item => {
     const actions = changeHistory ? <HistoryActions kind="workflow" change={action => changeHistory(item.workflowId, action)} changed={() => refresh?.()}/> : undefined;
     return { key: `workflow:${item.workflowId}`, workflowId: item.workflowId, actions, node: <LibraryRow item={item} executed busy={busy} open={open} actions={actions}/> };
   }) : [];
-  const library: WorkflowLibrary = { saved: [], executed, known, hasMore: list?.hasMore === true, savedEmpty: <p>{tr('No workflows executed yet')}</p>, refreshRecords };
+  const library: WorkflowLibrary = { saved: [], executed, known, hasMore: list?.hasMore === true, savedEmpty: <p>{tr('No workflows executed yet')}</p>, refreshRecords, reportTransactions };
   if (restoring) return <p className={page.state} role="status">{tr('Restoring wallet…')}</p>;
   if (!connected || !records) return <p className={page.state}>{tr('Connect a wallet to see its execution history.')}</p>;
+  const activityShown = view !== 'WORKFLOWS';
   return <div className={`${page.section} ${page.legacy} ${page.history}`}>
     <div className={page.sectionHead}>
       <p className={page.note}>{tr('Every execution of this wallet: its status, details, evidence and what needs you.')}</p>
-      <button type="button" className={page.outline} disabled={busy || loading} onClick={() => { refresh?.(); refreshRecords.current?.(); }}>{tr(loading ? 'Refreshing…' : 'Refresh')}</button>
+      <button type="button" className={page.outline} disabled={busy || loading} onClick={() => { refresh?.(); refreshRecords.current?.(); refreshActivity.current?.(); }}>{tr(loading ? 'Refreshing…' : 'Refresh')}</button>
     </div>
+    {activityAccount && <div className={`ux-chips ${page.historyViews}`} role="group" aria-label={tr('History view')}>{VIEWS.map(([id, label]) =>
+      <button key={id} type="button" className="ux-chip" aria-pressed={view === id} onClick={() => setView(id)}>{tr(label)}</button>)}</div>}
     {error === 'WALLET_SESSION_REQUIRED' && verification}
-    <WorkflowLibraryContext.Provider value={library}>{records}</WorkflowLibraryContext.Provider>
+    <div hidden={view === 'IN' || view === 'OUT'}><WorkflowLibraryContext.Provider value={library}>{records}</WorkflowLibraryContext.Provider></div>
+    {activityAccount && activityOpened && <div className={page.activity} hidden={!activityShown}>
+      <WalletActivity account={activityAccount} filter={view === 'IN' ? 'IN' : view === 'OUT' ? 'OUT' : 'ALL'} recorded={recorded} refreshRef={refreshActivity}
+        epoch={error === 'WALLET_SESSION_REQUIRED' ? 'unverified' : 'verified'}/>
+      {/* Bitcoin is not this wallet's network: the account's Bitcoin wallet keeps its own transactions (Portfolio), never an unmentioned gap here. */}
+      <p className={page.note}>{tr('Bitcoin: your Bitcoin wallet lists the bitcoin it received and sent in Portfolio.')}</p></div>}
   </div>;
 }

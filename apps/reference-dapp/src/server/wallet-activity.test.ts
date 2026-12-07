@@ -187,6 +187,24 @@ describe('History rows', () => {
     expect(activityRows(page.transfers, 'OUT', recorded)).toEqual([expect.objectContaining({ flofi: true })]);
     expect(activityRows(page.transfers, 'IN', recorded)).toEqual([expect.objectContaining({ flofi: false })]);
   });
+  // V2-UX-TRANSFERS-002: the V2 Execution History lists incoming transfers made outside FloFi only from what the chain data proves.
+  it('an incoming transfer from outside FloFi is listed only from verifiable chain data, and once even when read twice', async () => {
+    const outside = transfer(3, peer, owner, 'erc20', 2_500_000n, USDC, 6, '2026-11-17T11:00:00Z');
+    const page = await readWalletActivity({ account: owner }, {}, seams(alchemyOf({ base: { IN: [
+      outside,
+      { ...transfer(4, peer, owner, 'erc20', 1n, USDC), hash: 'not-a-transaction' }, // no verifiable transaction identifier
+      transfer(5, peer, owner, 'erc20', 0n, USDC), // nothing moved
+      transfer(6, peer, pool, 'erc20', 9n, USDC), // another wallet's movement, whatever the provider lists
+    ] } })));
+    expect(page.transfers.map(t => [t.direction, t.kind, t.asset.symbol, t.amount, t.counterparty, t.transaction, t.status, t.block])).toEqual([
+      ['IN', 'TRANSFER', 'USDC', '2500000', peer, h(3), 'CONFIRMED', String(1003)]]);
+    expect(page.transfers[0]).toMatchObject({ network: 'base', timestamp: '2026-11-17T11:00:00.000Z', explorerUrl: `https://basescan.org/tx/${h(3)}` });
+    // Read again (a later page, or a refresh merged with what was loaded): one row; an EVM hash matches a record whatever its case.
+    const twice = [...page.transfers, ...page.transfers];
+    expect(activityRows(twice, 'IN').map(r => r.transfer.id)).toEqual([page.transfers[0]!.id]);
+    expect(activityRows(twice, 'ALL', new Set([h(3)]))).toEqual([]);
+    expect(activityRows(twice, 'IN', new Set([h(3)]))).toEqual([expect.objectContaining({ flofi: true })]);
+  });
 });
 
 describe('review hardening (flofi-protocol-integrations)', () => {
