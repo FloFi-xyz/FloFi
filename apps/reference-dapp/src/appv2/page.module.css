@@ -98,6 +98,13 @@
 .statValue { margin: 6px 0 0; font: 400 28px/1.2 var(--v2-font-mono); color: var(--v2-ink); overflow-wrap: anywhere; }
 .statNote { margin: 6px 0 0; font: 400 12px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
 .panel { background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl); overflow: hidden; }
+/* V2-QA-021: the Current execution card holds its record's actions menu (Archive, Delete), which opens below the ⋯ button and past the card's
+   edge. This card shows what overflows it instead of clipping it, and the menu is placed against the row's actions (its own button keeps the
+   error mark), so a ⋯ wrapped onto its own line on a narrow screen opens the menu within the card's width instead of off-screen. */
+.menuPanel { overflow: visible; }
+.menuPanel :global(.ux-row-actions) { position: relative; }
+.menuPanel :global(.history-actions) { position: static; }
+.menuPanel :global(.history-actions) > button { position: relative; }
 .panelHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 16px 20px; border-bottom: 1px solid var(--v2-line); }
 .panelTitle { margin: 0; font: 600 16px/1.3 var(--v2-font-sans); color: var(--v2-ink); }
 .panelBody { padding: 16px 20px; }

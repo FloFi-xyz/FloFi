@@ -172,7 +172,7 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
           <div className={`${styles.panelBody} ${styles.legacy}`}>{overview.needs}
             {overview.moreNeeds && <button type="button" className={styles.link} onClick={() => openAccount('history')}>{tr('View execution history')}</button>}</div>
         </section>}
-        {overview.current && <section className={styles.panel} aria-labelledby={currentId}>
+        {overview.current && <section className={`${styles.panel} ${styles.menuPanel}`} aria-labelledby={currentId}>
           <div className={styles.panelHead}><h2 id={currentId} className={styles.panelTitle}>{tr('Current execution')}</h2></div>
           <div className={`${styles.panelBody} ${styles.legacy}`}>{overview.current}</div>
         </section>}
