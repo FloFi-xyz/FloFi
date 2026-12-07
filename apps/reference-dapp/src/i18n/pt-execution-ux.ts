@@ -34,6 +34,7 @@ export const portugueseExecutionUx: Readonly<Record<string, string>> = {
     'Esta conta foi atualizada para uma conta inteligente (EIP-7702) cujo código a FloFi não verificou, e esse código pode agir sobre os fundos que este fluxo lhe envia. Use uma conta normal ou uma MetaMask Smart Account. Nada foi simulado nem enviado.',
   'This address is a smart contract wallet (for example a Safe), so it cannot sign this transaction itself. Use a standard account or a MetaMask Smart Account. Nothing was simulated or sent.':
     'Este endereço é uma carteira de contrato inteligente (por exemplo, uma Safe), por isso não pode assinar esta transação. Use uma conta normal ou uma MetaMask Smart Account. Nada foi simulado nem enviado.',
+  'Execution is paused on this FloFi server right now, so nothing was signed or sent. Try again later.': 'A execução está pausada neste servidor FloFi no momento, por isso nada foi assinado nem enviado. Tente novamente mais tarde.',
   'This action is not available on this FloFi server right now. Nothing was simulated or sent.':
     'Esta ação não está disponível neste servidor FloFi neste momento. Nada foi simulado nem enviado.',
   'The network rejected this transaction in simulation, so nothing was sent. Check the amounts and your balances, then simulate again.':

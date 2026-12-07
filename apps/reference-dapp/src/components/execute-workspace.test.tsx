@@ -251,6 +251,18 @@ describe('P0 hotfix (execution continuity): a step-by-step workflow continues in
   });
 });
 
+// V2-QA-006: Review said "Execution unavailable" and, beside it, how to confirm the request in the wallet. The wallet instruction is now shown only
+// while execution can actually start.
+describe('V2-QA-006 Review never asks for a wallet confirmation execution cannot reach', () => {
+  it('shows the next wallet confirmation when ready, and not when execution is unavailable (e.g. paused)', () => {
+    expect(render()).toContain('What happens next');
+    const data = fixture(); data.execution = { ...data.execution, ready: false, reason: 'Execution is paused on this FloFi server right now, so nothing was signed or sent. Try again later.' };
+    const html = render(data);
+    expect(html).toContain('Execution unavailable');
+    expect(html).not.toContain('What happens next'); expect(html).not.toContain('Confirm the next transaction in your wallet.');
+  });
+});
+
 describe('BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: a live run stays on the Canvas', () => {
   function liveRun(state: string): ExecuteWorkspaceProps {
     const data = fixture(), hash = '0x' + 'a'.repeat(64);
