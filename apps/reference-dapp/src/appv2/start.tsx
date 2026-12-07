@@ -10,6 +10,7 @@ import { openCanvas, repeatPlan } from './canvas-state';
 import { Icon, paths } from './icons';
 import { routePath } from './paths';
 import { hasPlan } from './recents';
+import { MarketCards } from './market-cards';
 import styles from './start.module.css';
 
 /**
@@ -130,6 +131,8 @@ export function ChatStart({ view }: { view: ShellView }) {
           <button type="button" className={styles.chipDashed} disabled={busy} onClick={() => { openCanvas(); view.setTab('Build'); }}>{tr('Build on the canvas')}</button>
         </div>
       </div>
+      {/* Build 10: information only (market cap, BTC/ETH/SOL, Fear & Greed); it starts nothing and the page does not wait for it. */}
+      <MarketCards/>
     </div>
     <p className={styles.disclaimer}>{tr('Public beta on mainnet. Start small. DeFi involves risk. A simulation does not guarantee price or result. Review before you sign.')}</p>
   </main>;
