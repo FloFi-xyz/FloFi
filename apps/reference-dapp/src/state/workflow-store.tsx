@@ -23,7 +23,7 @@ import { browserFailureMessage, initialObservationState, observationReducer, rec
 import { actionReviewValue, amountEditNeedsReview, DIRECT_EDIT_ACTIONS } from '../domain/canvas-action-setup';
 import { singleAmountProposalTarget } from '../domain/composer-presentation';
 import { createCryptoActionNode, type CryptoActionInput, type CryptoSelection, type CryptoSelections } from '../domain/crypto-action-picker';
-import { compositionWorkflow, fundingAllocations, sequenceCursor, sequenceOrder, stepNodeKey, stepRuntimeWorkflow, validCompletions, workflowSequence, type CompletedStep, type SequenceStep, type WorkflowSequence } from '../domain/workflow-sequence';
+import { compositionWorkflow, fundingAllocations, sameStepKeys, sameStepNode, sequenceCursor, sequenceOrder, stepNodeKey, stepRuntimeWorkflow, validCompletions, workflowSequence, type CompletedStep, type SequenceStep, type WorkflowSequence } from '../domain/workflow-sequence';
 import { proveCompletions, SEQUENCE_RUN_STORAGE_KEY, storedCompletions, type StoredCompletion } from '../domain/sequence-restore';
 import { editorStorage, persistEditor, readPersistedEditor } from '../domain/editor-persistence';
 import { dependencyStates, heldDependencyIssue } from '../domain/dependency-consistency';
@@ -484,7 +484,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     if (!restore || restore.workflowId !== state.workflow.workflowId || !sequence) return null;
     // The step the unproven pointer covers is withheld only while it still describes that step (an edited step is a new action).
     const index = completed.length, pointer = restore.pointers[index], step = sequence.steps[index], node = step && state.workflow.nodes.find(item => item.nodeId === step.nodeId);
-    if (!pointer || !step || !node || pointer.nodeId !== step.nodeId || pointer.node !== stepNodeKey(node)) return null;
+    if (!pointer || !step || !node || pointer.nodeId !== step.nodeId || !sameStepNode(pointer.node, node)) return null;
     return { status: restore.status, step: index + 1,
       retry: () => { if (restoreRef.current?.status === 'UNVERIFIED') proveStored(restore.workflowId, restore.pointers, () => false); },
       discard: () => {
@@ -513,13 +513,13 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
       // The same executed run already heads this workflow's history: keep every later step (an undone and redone addition), only learning a
       // delivery its record proves now.
       const kept = run.workflowId === workflow.workflowId ? run.completed[0] : undefined;
-      if (kept && kept.nodeId === done.nodeId && kept.node === done.node && kept.runKey === done.runKey)
+      if (kept && kept.nodeId === done.nodeId && sameStepKeys(kept.node, done.node) && kept.runKey === done.runKey)
         return kept.received === done.received || done.received === null ? run : { ...run, completed: [{ ...kept, received: done.received }, ...run.completed.slice(1)] };
       return { workflowId: workflow.workflowId, completed: [done] };
     });
   }, []);
   const executedNodeIds = useMemo(() => sequenceRun.workflowId !== state.workflow.workflowId ? []
-    : sequenceRun.completed.filter(done => state.workflow.nodes.some(node => node.nodeId === done.nodeId && stepNodeKey(node) === done.node)).map(done => done.nodeId),
+    : sequenceRun.completed.filter(done => state.workflow.nodes.some(node => node.nodeId === done.nodeId && sameStepNode(done.node, node))).map(done => done.nodeId),
   [sequenceRun, state.workflow]);
   const executedActions = useMemo(() => {
     if (sequenceRun.workflowId !== state.workflow.workflowId) return { executed: 0, carried: 0 };

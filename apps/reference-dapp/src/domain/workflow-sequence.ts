@@ -26,6 +26,7 @@ import { createConcentratedLiquidityNode, readConcentratedLiquidity, isLendingCo
 import type { Workflow } from './initial-workflow';
 import { editorReducer } from './editor';
 import { canvasAmountCommand } from './canvas-action-setup';
+import { canonicalContent } from './step-content';
 
 type Node = Workflow['nodes'][number];
 export type SequenceAsset = { readonly chainId: string; readonly address: string | null; readonly decimals: number };
@@ -165,6 +166,16 @@ export const DELIVERY_READABLE: readonly string[] = Object.freeze(['public', 'ro
 /** The canonical form of a node, to prove an executed step is still exactly what the workflow holds. */
 export const stepNodeKey = (node: Node) => JSON.stringify(node);
 /**
+ * V2-QA-019: whether two step keys (`stepNodeKey` texts) name the same step. A workflow reopened from PostgreSQL (jsonb reorders object keys) is
+ * the same workflow, so the content is compared (`canonicalContent`, as V2-QA-014), never the key order; keys recorded before stay valid as they are.
+ */
+export function sameStepKeys(a: string, b: string): boolean {
+  if (a === b) return true;
+  try { return canonicalContent(JSON.parse(a)) === canonicalContent(JSON.parse(b)); } catch { return false; }
+}
+/** Whether a recorded step key still describes this node (an executed step changed by an edit is a new action). */
+export const sameStepNode = (key: string, node: Node): boolean => sameStepKeys(key, stepNodeKey(node));
+/**
  * Completed steps that still describe this workflow, in order. A change to an executed step (or a different order) ends that history here:
  * the run's records stay in the owner's history, but this workflow is no longer that sequence.
  */
@@ -173,7 +184,7 @@ export function validCompletions(sequence: WorkflowSequence | null, workflow: Wo
   const kept: CompletedStep[] = [];
   for (const [index, done] of completed.entries()) {
     const step = sequence.steps[index], node = step && workflow.nodes.find(item => item.nodeId === step.nodeId);
-    if (!step || !node || step.nodeId !== done.nodeId || stepNodeKey(node) !== done.node) break;
+    if (!step || !node || step.nodeId !== done.nodeId || !sameStepNode(done.node, node)) break;
     kept.push(done);
   }
   return kept;
