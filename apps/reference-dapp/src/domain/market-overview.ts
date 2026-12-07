@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * V2 home market cards (Build 10, Build 13): the values the server reads (`server/market-overview.ts`) and the browser shows below "Build on the
- * canvas": CoinGecko's global market (cap, 24h change and volume, BTC dominance, the last 24 hours of market cap) and prices, and Alternative.me's
- * Fear & Greed index. Informational only: no quote, simulation, review, signature or execution reads them. This module holds no key and no
+ * V2 home market cards (Build 10, Build 13, Build 14): the values the server reads (`server/market-overview.ts`) and the browser shows below
+ * "Build on the canvas": CoinGecko's global market (cap, 24h change and volume, BTC dominance, the last 24 hours of market cap, and its own Fear &
+ * Greed index — the one its linked chart page shows) and prices. Informational only: no quote, simulation, review, signature or execution reads them. This module holds no key and no
  * endpoint, so the browser may import it.
  */
 export const MARKET_ASSETS = [
@@ -12,12 +12,9 @@ export const MARKET_ASSETS = [
 ] as const;
 export type MarketAssetSymbol = (typeof MARKET_ASSETS)[number]['symbol'];
 
-/** The Fear & Greed classifications, as Alternative.me names them (shown translated, never derived from the number here). */
+/** CoinGecko's Fear & Greed sentiments, as its `/global` names them (shown translated, never derived from the number here). */
 export const FEAR_GREED_SENTIMENTS = ['extreme_fear', 'fear', 'neutral', 'greed', 'extreme_greed'] as const;
 export type FearGreedSentiment = (typeof FEAR_GREED_SENTIMENTS)[number];
-const ALTERNATIVE_CLASSIFICATIONS: Readonly<Record<string, FearGreedSentiment>> = {
-  'Extreme Fear': 'extreme_fear', 'Fear': 'fear', 'Neutral': 'neutral', 'Greed': 'greed', 'Extreme Greed': 'extreme_greed',
-};
 /** At most this many points of market-cap history are kept (CoinGecko's one-day chart has about 25 hourly points). */
 const HISTORY_POINTS = 400;
 
@@ -77,13 +74,9 @@ export function pricesFromSimplePrice(body: unknown): MarketOverview['prices'] {
   return prices.length ? prices : null;
 }
 
-/** Alternative.me `GET /fng/?limit=1`: `data[0].value` (an integer 0–100, sent as text) and `data[0].value_classification`. */
-export function fearGreedFromAlternative(body: unknown): MarketOverview['fearGreed'] {
-  const root = record(body), latest = Array.isArray(root?.data) && root.data.length === 1 ? record(root.data[0]) : null;
-  if (!latest || record(root?.metadata)?.error != null) return null;
-  const text = latest.value, label = latest.value_classification;
-  return fearGreed({ value: typeof text === 'string' && /^\d{1,3}$/.test(text) ? Number(text) : null,
-    sentiment: typeof label === 'string' && Object.hasOwn(ALTERNATIVE_CLASSIFICATIONS, label) ? ALTERNATIVE_CLASSIFICATIONS[label] : null });
+/** Build 14: CoinGecko `GET /global` `fear_and_greed_index` (`value` 0–100, `sentiment`), the index its own chart page shows. */
+export function fearGreedFromGlobal(body: unknown): MarketOverview['fearGreed'] {
+  return fearGreed(record(record(record(body)?.data)?.fear_and_greed_index));
 }
 
 /** The route's own answer, read back in the browser with the same rules (anything else: the cards say the data is unavailable). */

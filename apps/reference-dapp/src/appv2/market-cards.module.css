@@ -6,7 +6,7 @@
 :global(:root[data-theme="dark"]) .market { --gauge-orange: #FB923C; --gauge-yellow: #FACC15; }
 .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .card {
-  min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px;
+  position: relative; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px;
   background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-lg);
 }
 .title { margin: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font: 500 13px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
@@ -26,7 +26,7 @@
 .sparkArea { fill: var(--v2-link); opacity: .10; }
 
 .rows { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
-.row { display: grid; grid-template-columns: 20px 34px minmax(0, 1fr) 64px; align-items: center; column-gap: 8px; }
+.row { position: relative; display: grid; grid-template-columns: 20px 34px minmax(0, 1fr) 64px; align-items: center; column-gap: 8px; }
 .assetIcon { display: grid; place-items: center; width: 20px; height: 20px; }
 .assetIcon :global(.brand-icon), .assetIcon :global(.brand-icon-fallback) { width: 20px; height: 20px; border-radius: 50%; }
 .symbol { font: 500 12px/1.4 var(--v2-font-mono); color: var(--v2-ink); text-decoration: none; }
@@ -45,8 +45,20 @@
 .score { margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .sentiment { font: 600 14px/1.25 var(--v2-font-sans); color: var(--v2-ink); }
 .attribution { margin: auto 0 0; font: 400 11px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
-.attribution a { color: var(--v2-link); text-decoration: underline; text-underline-offset: 2px; }
 .source { margin: 0; text-align: center; font: 400 12px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
+
+/* Build 14: links to CoinGecko. A card's title link (or a price's symbol) covers its card (or row) for the pointer; the mark shows on hover and
+   keyboard focus, and faintly on touch screens, where nothing hovers. Nothing else changes size or place. */
+.cardLink, .rowLink { display: inline-flex; align-items: center; gap: 4px; color: inherit; text-decoration: none; outline: none; }
+/* A price's mark sits past its symbol, in the gap before the right-aligned price: the columns keep their widths. */
+.rowLink { white-space: nowrap; }
+.cardLink::after, .rowLink::after { content: ""; position: absolute; inset: 0; border-radius: var(--v2-radius-lg); }
+.rowLink::after { inset: -3px -6px; border-radius: var(--v2-radius-sm); }
+.cardLink:focus-visible::after, .rowLink:focus-visible::after { box-shadow: 0 0 0 2px var(--v2-link); }
+.external { display: inline-grid; color: var(--v2-muted); opacity: 0; transition: opacity 120ms ease; }
+.card:has(> .title .cardLink):hover .title .external, .row:hover .external, .cardLink:focus-visible .external, .rowLink:focus-visible .external { opacity: 1; }
+@media (hover: none) { .external { opacity: .55; } }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* Narrow screens: the three cards one under another, each the column's width and the same height. */
 @media (max-width: 640px) {

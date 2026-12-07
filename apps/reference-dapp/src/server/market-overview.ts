@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * V2 home market cards (Build 10, Build 13): the global crypto market (cap, 24h change and volume, BTC dominance, the last 24 hours of market
- * cap) and BTC/ETH/SOL prices from CoinGecko, read by the server with the owner's key, and the Fear & Greed index from Alternative.me (no key),
- * served by `GET /api/market/overview`. Informational only: no quote, simulation, review, signature or execution reads these values.
+ * V2 home market cards (Build 10, Build 13, Build 14): the global crypto market (cap, 24h change and volume, BTC dominance, the last 24 hours of
+ * market cap, CoinGecko's own Fear & Greed index) and BTC/ETH/SOL prices from CoinGecko, read by the server with the owner's key, served by
+ * `GET /api/market/overview`. (Build 14: the index is CoinGecko's, consistent with the CoinGecko page the card links to; Alternative.me is no
+ * longer read.) Informational only: no quote, simulation, review, signature or execution reads these values.
  *
  * - `COINGECKO_API_KEY` is named here alone (`provider-boundary.test.ts`) and sent only as CoinGecko's key header, from the server; the
  *   browser receives the validated values. `COINGECKO_API_PLAN` names the key's plan: `demo` (default, api.coingecko.com) or `pro`
  *   (pro-api.coingecko.com, every paid plan). It must match the key: CoinGecko refuses a paid key on the Demo host (HTTP 400, error 10010).
  *   Without a usable key or with any other plan, nothing is requested and the cards say the data is unavailable.
  * - Each source is read through Next's shared Data Cache (`force-cache`: on Vercel, shared by the deployment's instances; concurrent misses wait
- *   on one lock; only 200 answers are kept; a stale answer is served while one refresh runs): CoinGecko at most once per 15 minutes per source,
- *   Alternative.me (an index updated once a day) at most once an hour. Each instance also holds each source's last read (CoinGecko 5 minutes,
- *   Fear & Greed 15 minutes) and shares one refresh between concurrent requests.
+ *   on one lock; only 200 answers are kept; a stale answer is served while one refresh runs): CoinGecko at most once per 15 minutes per source.
+ *   Each instance also holds each source's last read 5 minutes and shares one refresh between concurrent requests.
  * - A refusal (400 — CoinGecko's answer to a key on the wrong plan's host —, 401, 403, 429) leaves that source alone for 15 minutes (or its
  *   longer `Retry-After`, at most 1 hour); any other failure is retried after 2 minutes. Other sources are unaffected.
  * - The sources are independent: one failing leaves the others' cards shown. A missing or malformed value is null, never filled in. The
  *   market-cap history comes only from CoinGecko's chart, which paid plans offer; without it the card shows BTC dominance instead.
  */
-import { MARKET_ASSETS, fearGreedFromAlternative, marketCapHistoryFrom, marketFromGlobal, pricesFromSimplePrice, type MarketOverview }
+import { MARKET_ASSETS, fearGreedFromGlobal, marketCapHistoryFrom, marketFromGlobal, pricesFromSimplePrice, type MarketOverview }
   from '../domain/market-overview';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -30,15 +30,11 @@ const PLANS = {
 /** CoinGecko's answers are shared for 15 minutes and held by an instance 5 minutes; a failed read is held per its kind. */
 export const MARKET_SHARED_REVALIDATE_S = 15 * 60;
 export const MARKET_WINDOW_MS = 5 * 60_000;
-/** Alternative.me's index changes once a day: shared for 1 hour, held by an instance 15 minutes. */
-export const FEAR_GREED_SHARED_REVALIDATE_S = 60 * 60;
-export const FEAR_GREED_WINDOW_MS = 15 * 60_000;
 export const MARKET_RETRY_MS = 2 * 60_000;
 export const MARKET_LIMITED_MS = 15 * 60_000;
 const MARKET_LIMITED_MAX_MS = 60 * 60_000;
 const TIMEOUT_MS = 5_000;
 const PRICES_PATH = `/simple/price?ids=${MARKET_ASSETS.map(asset => asset.id).join(',')}&vs_currencies=usd&include_24hr_change=true`;
-export const FEAR_GREED_URL = 'https://api.alternative.me/fng/?limit=1';
 
 export type CoinGeckoConfig = { readonly base: string; readonly header: string; readonly key: string };
 
@@ -63,17 +59,17 @@ export function refusalPause(response: Pick<Response, 'status' | 'headers'>): nu
   return Math.min(Math.max(MARKET_LIMITED_MS, Number.isFinite(after) ? after * 1000 : 0), MARKET_LIMITED_MAX_MS);
 }
 
-type SourceKey = 'global' | 'history' | 'prices' | 'fearGreed';
+type SourceKey = 'global' | 'history' | 'prices';
 type Source = { readonly key: SourceKey; readonly hold: number; readonly revalidate: number; url(config: CoinGeckoConfig): string;
   headers(config: CoinGeckoConfig): Record<string, string>; parse(body: unknown): unknown };
 const coinGecko = (key: SourceKey, path: string, parse: (body: unknown) => unknown): Source => ({ key, hold: MARKET_WINDOW_MS,
   revalidate: MARKET_SHARED_REVALIDATE_S, url: config => `${config.base}${path}`, headers: config => ({ [config.header]: config.key }), parse });
 const SOURCES: readonly Source[] = [
-  coinGecko('global', '/global', marketFromGlobal),
+  // One read of /global gives the market-cap card and the Fear & Greed card; either part may be missing on its own.
+  coinGecko('global', '/global', body => { const marketCap = marketFromGlobal(body), fearGreed = fearGreedFromGlobal(body);
+    return marketCap || fearGreed ? { marketCap, fearGreed } : null; }),
   coinGecko('history', '/global/market_cap_chart?days=1', marketCapHistoryFrom),
   coinGecko('prices', PRICES_PATH, pricesFromSimplePrice),
-  { key: 'fearGreed', hold: FEAR_GREED_WINDOW_MS, revalidate: FEAR_GREED_SHARED_REVALIDATE_S, url: () => FEAR_GREED_URL, headers: () => ({}),
-    parse: fearGreedFromAlternative },
 ];
 
 export function createMarketOverviewReader({ env, fetcher = fetch, now = Date.now }: { env: Env; fetcher?: Fetch; now?: () => number }) {
@@ -89,9 +85,11 @@ export function createMarketOverviewReader({ env, fetcher = fetch, now = Date.no
     return source.parse(await response.json());
   }
   const value = (key: SourceKey) => held.get(key)?.value ?? null;
-  const overview = (): MarketOverview => ({ marketCap: value('global') as MarketOverview['marketCap'],
-    marketCapHistory: value('history') as MarketOverview['marketCapHistory'], prices: value('prices') as MarketOverview['prices'],
-    fearGreed: value('fearGreed') as MarketOverview['fearGreed'] });
+  const overview = (): MarketOverview => {
+    const global = value('global') as Pick<MarketOverview, 'marketCap' | 'fearGreed'> | null;
+    return { marketCap: global?.marketCap ?? null, marketCapHistory: value('history') as MarketOverview['marketCapHistory'],
+      prices: value('prices') as MarketOverview['prices'], fearGreed: global?.fearGreed ?? null };
+  };
   const due = () => SOURCES.filter(source => !(now() < (held.get(source.key)?.until ?? 0)));
 
   async function refresh(config: CoinGeckoConfig): Promise<MarketOverview> {

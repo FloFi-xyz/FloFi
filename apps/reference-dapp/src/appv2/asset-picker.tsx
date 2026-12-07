@@ -22,7 +22,9 @@ import { LendingReservePicker, retrySearchField } from '../components/lending-ca
 import { PANEL_SAFE_BOTTOM, PANEL_SAFE_TOP, useRevealPanel } from '../components/canvas-panel-reveal';
 import { resolveNetworkAsset } from '../domain/asset-catalogs';
 import { networkIdentity } from '../domain/network-registry';
+import { marketAssetIdentity, type MarketAssetIdentity } from '../domain/market-asset';
 import { Icon, paths } from './icons';
+import { PreviewProvider, useMarketPreview, usePreviewBind } from './market-preview';
 import styles from './asset-picker.module.css';
 
 /** How long a closing selector (and its network list) animates before it goes; matches the CSS. */
@@ -45,6 +47,16 @@ export function shortcutAsset(network: string, symbol: string): CanonicalAsset |
   return identity ? resolveNetworkAsset(identity.chain, { symbol }) : null;
 }
 
+/**
+ * Build 14: a token's canonical identity for the market preview — the network's chain and its contract (or the network's native coin; on
+ * Bitcoin the only asset is native BTC) — or null when the selector does not know it. Never a ticker alone.
+ */
+export function previewIdentity(network: string, address: string | null, decimals: number | null, native: boolean): MarketAssetIdentity | null {
+  const identity = networkIdentity(network) ?? networkIdentity(plainNetwork(network));
+  if (!identity) return null;
+  return marketAssetIdentity(identity.chain, native || (!address && identity.key === 'bitcoin') ? 'native' : address, decimals);
+}
+
 /** A token's mark with its network's badge, as the card's own token chip shows it (decorative: the network control names the network). */
 function Mark({ network, children }: { network: string; children: ReactNode }) {
   return <span className={styles.mark} aria-hidden="true">
@@ -54,12 +66,14 @@ function Mark({ network, children }: { network: string; children: ReactNode }) {
 }
 
 type Row = { readonly key: string; readonly symbol: string; readonly name: string | null; readonly address: string | null; readonly selected: boolean;
-  readonly mark: ReactNode; choose(): void };
+  readonly mark: ReactNode; readonly identity: MarketAssetIdentity | null; choose(): void };
 /** The list's rows: mark and badge, name, symbol, contract (when there is one) and the selection's check. */
 function Rows({ rows, label, network }: { rows: readonly Row[]; label: string; network: string }) {
+  const preview = usePreviewBind();
   return <ul className={styles.rows} aria-label={label}>
     {rows.map(row => <li key={row.key}>
-      <button type="button" className={styles.row} data-picker-row="" aria-pressed={row.selected} data-selected={row.selected || undefined} title={row.address ?? undefined} onClick={row.choose}>
+      <button type="button" className={styles.row} data-picker-row="" aria-pressed={row.selected} data-selected={row.selected || undefined} title={row.address ?? undefined} onClick={row.choose}
+        {...preview(row.identity && { key: row.key, identity: row.identity, name: row.name ?? row.symbol, symbol: row.symbol, mark: row.mark })}>
         <Mark network={network}>{row.mark}</Mark>
         <span className={styles.rowText}>
           <span className={styles.rowName} data-symbol={row.name ? undefined : ''}>{row.name ?? row.symbol}</span>
@@ -88,6 +102,7 @@ function CatalogList({ view, chain, query, choose, tr }: { view: AssetPickerView
   return <>
     <Rows network={view.network} label={stocks ? tr('Stock Token results') : tr('{0} token results', plain)} rows={results.map(asset => ({ key: asset.id, symbol: asset.symbol,
       name: assetDisplayName(asset), address: asset.address, selected: assetSelected(asset, selected), choose: () => choose(asset),
+      identity: previewIdentity(view.network, asset.address, asset.decimals, asset.kind === 'NATIVE'),
       mark: <TokenBrandIcon symbol={asset.symbol} network={chain} address={asset.address ?? undefined}/> }))}/>
     {!query.trim() && total > results.length && <p className={styles.note}>{stocks ? tr('{0} Stock Tokens · type to search', total) : tr('{0} tokens · type to search', total)}</p>}
   </>;
@@ -103,6 +118,7 @@ function SolanaList({ view, query, choose, tr }: { view: AssetPickerView; query:
   return <>
     {results.length ? <Rows network={view.network} label={tr('{0} token results', view.network)} rows={results.map(token => ({ key: token.native ? 'native' : token.mint,
       symbol: token.symbol, name: token.name, address: token.native ? null : token.mint, selected: selected === solanaReference(token), choose: () => choose(solanaReference(token)),
+      identity: previewIdentity(view.network, token.native ? null : token.mint, token.decimals, token.native),
       mark: token.logoUrl ? <ProviderLogo mark={{ kind: 'logo', src: token.logoUrl, fallback: { kind: 'monogram', text: token.symbol.slice(0, 2), hue: 160 } }}/>
         : <TokenBrandIcon symbol={token.symbol} network={SOLANA_MAINNET_CHAIN} address={token.native ? undefined : token.mint}/> }))}/>
       : <Status>{tr('No token matches this search.')}</Status>}
@@ -118,6 +134,7 @@ function ShortcutList({ view, query, tr }: { view: AssetPickerView; query: strin
   if (!rows.length) return <Status>{tr('No token matches this search.')}</Status>;
   return <Rows network={view.network} label={tr('Tokens')} rows={rows.map(({ symbol, asset }) => ({ key: symbol, symbol, name: asset ? assetDisplayName(asset) : null,
     address: asset?.address ?? null, selected: symbol === view.symbol, choose: () => { view.chooseShortcut(symbol); view.collapse(); },
+    identity: previewIdentity(view.network, asset?.address ?? null, asset?.decimals ?? null, asset?.kind === 'NATIVE'),
     mark: <TokenBrandIcon symbol={symbol} network={view.network} address={asset?.address ?? undefined}/> }))}/>;
 }
 
@@ -165,6 +182,9 @@ export function AssetPicker(view: AssetPickerView) {
   const [networkQuery, setNetworkQuery] = useState('');
   const networkMenu = usePresence(networksOpen, PICKER_EXIT_MS);
   useFitToCanvas(panel);
+  // Build 14: the market preview of the token the pointer or keyboard lingers on; a new search or network closes it.
+  const preview = useMarketPreview(panel), closePreview = preview.close;
+  useEffect(() => { closePreview(); }, [query, view.network, closePreview]);
   // Revealed like every side panel; where the card and the selector cannot both fit the Canvas's width, the selector comes first.
   useRevealPanel(panel, true);
   // Opening the selector puts the caret in its search field (the canvas never scrolls to it).
@@ -264,8 +284,10 @@ export function AssetPicker(view: AssetPickerView) {
     onClick={event => event.stopPropagation()} onKeyDown={onKey} onPointerDownCapture={() => { keyed.current = false; }} onKeyDownCapture={event => {
       keyed.current = true;
       if (event.key !== 'Escape') return;
+      // Build 14: Escape in the market preview is the preview's own (back to its token); on a token with an open preview it closes the preview.
+      if (preview.contains(event.target as Node)) return;
       event.preventDefault(); event.stopPropagation();
-      if (networksOpen) closeNetworks(true); else collapse();
+      if (networksOpen) closeNetworks(true); else if (preview.isOpen) preview.close(); else collapse();
     }}>
     <header className={styles.head}>
       <h2 id={titleId} className={styles.title}>{title}</h2>
@@ -310,13 +332,16 @@ export function AssetPicker(view: AssetPickerView) {
       </div>}
     </div>
 
-    <div className={styles.body}>
+    <PreviewProvider value={preview.bind}><div className={styles.body}>
       {chips.length > 0 && <div className={styles.tiles} role="group" aria-label={tr('Common tokens')}>
         {chips.map(symbol => {
           const asset = shortcutAsset(view.network, symbol), selected = symbol === view.symbol;
+          const identity = previewIdentity(view.network, asset?.address ?? null, asset?.decimals ?? null, asset?.kind === 'NATIVE');
+          const mark = <TokenBrandIcon symbol={symbol} network={view.network} address={asset?.address ?? undefined}/>;
           return <button key={symbol} type="button" className={styles.tile} data-picker-tile="" aria-pressed={selected} data-selected={selected || undefined}
-            title={asset ? `${assetDisplayName(asset)}${asset.address ? ` · ${asset.address}` : ''}` : symbol} onClick={() => { view.chooseShortcut(symbol); done(); }}>
-            <Mark network={view.network}><TokenBrandIcon symbol={symbol} network={view.network} address={asset?.address ?? undefined}/></Mark>
+            title={asset ? `${assetDisplayName(asset)}${asset.address ? ` · ${asset.address}` : ''}` : symbol} onClick={() => { view.chooseShortcut(symbol); done(); }}
+            {...preview.bind(identity && { key: `tile:${symbol}`, identity, name: asset ? assetDisplayName(asset) : symbol, symbol, mark }, { keys: false })}>
+            <Mark network={view.network}>{mark}</Mark>
             <span className={styles.tileSymbol}>{symbol}</span>
           </button>;
         })}
@@ -328,7 +353,8 @@ export function AssetPicker(view: AssetPickerView) {
           : view.search?.source === 'solana' && chooseReference ? <SolanaList view={view} query={query} choose={chooseReference} tr={tr}/>
           : <ShortcutList view={view} query={query} tr={tr}/>}
       </div>
-    </div>
+    </div></PreviewProvider>
+    {preview.element}
   </section>;
 }
 
