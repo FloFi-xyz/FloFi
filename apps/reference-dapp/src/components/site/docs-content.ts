@@ -481,6 +481,14 @@ export const DOCS: Readonly<Record<SiteLanguage, { readonly pages: readonly DocP
          ],
          [
           [
+           "Bitcoin"
+          ],
+          [
+           "Somente destino: BTC nativo entregue a um endereço Bitcoin pelo Cross-chain Router, a partir das redes acima quando houver rota; a entrega é comprovada após 6 confirmações por indexadores somente leitura. A carteira Bitcoin mostra o endereço de recebimento, o saldo e o histórico de um endereço Native SegWit comprovado. O FloFi não guarda chave Bitcoin: sem swap, transferência ou envio em Bitcoin."
+          ]
+         ],
+         [
+          [
            "Redes de teste"
           ],
           [
@@ -2535,6 +2543,14 @@ export const DOCS: Readonly<Record<SiteLanguage, { readonly pages: readonly DocP
           ],
           [
            "Uniswap v3 swaps and liquidity over the official catalog (Stock Tokens, USDG, WETH), transfers and the Cross-chain Router. Real funds; no mainnet execution is demonstrated yet."
+          ]
+         ],
+         [
+          [
+           "Bitcoin"
+          ],
+          [
+           "Destination only: native BTC delivered to a Bitcoin address by the Cross-chain Router, from the networks above when a route is available; delivery is proven after 6 confirmations by read-only indexers. The Bitcoin wallet view shows a proven Native SegWit address's receive address, balance and history. FloFi holds no Bitcoin key: no Bitcoin swap, transfer or send."
           ]
          ],
          [

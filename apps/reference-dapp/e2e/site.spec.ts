@@ -87,11 +87,12 @@ for (const width of [320, 390, 768, 1024, 1440, 1920]) test(`Home in English by 
   for (const [index, ask] of (await asks.all()).entries()) await expect(ask).toHaveAttribute('aria-label', `Try it: ${['Swap', 'Change networks', 'Deposit on Aave', 'Add liquidity', 'Transfer'][index]}`);
   await expect(page.locator('#hoje')).toContainText('Buy every FridayComing soon');
   await expect(page.locator('#hoje').getByRole('link', { name: /Buy every Friday/ })).toHaveCount(0);
-  // BUILD-FLOFI-UX-005: the five networks are their logos, each a link to the network's official homepage (opened in a new tab).
-  const networks = page.getByRole('list', { name: 'On 5 networks' }).getByRole('link');
-  await expect(networks).toHaveCount(5);
+  // BUILD-FLOFI-UX-005: the networks are their logos, each a link to the network's official homepage (opened in a new tab). Build 12: Bitcoin,
+  // the destination-only network, says it only receives native BTC.
+  const networks = page.getByRole('list', { name: 'On 6 networks' }).getByRole('link');
+  await expect(networks).toHaveCount(6);
   const homepages = [['Ethereum', 'https://ethereum.org/'], ['Base', 'https://base.org/'], ['Arbitrum', 'https://arbitrum.io/'],
-    ['Robinhood Chain', 'https://robinhood.com/us/en/chain/'], ['Solana', 'https://solana.com/']] as const;
+    ['Robinhood Chain', 'https://robinhood.com/us/en/chain/'], ['Solana', 'https://solana.com/'], ['Bitcoin (receives native BTC only)', 'https://bitcoin.org/']] as const;
   for (const [index, [name, href]] of homepages.entries()) {
     const link = networks.nth(index);
     await expect(link).toHaveAccessibleName(name); await expect(link).toHaveAttribute('href', href);
