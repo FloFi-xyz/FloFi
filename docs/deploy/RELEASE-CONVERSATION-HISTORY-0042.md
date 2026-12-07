@@ -4,10 +4,10 @@ Status: **prepared and certified in this build, not applied anywhere, not activa
 ordinary deployment migration (`migrate`, the Railway API pre-deploy, the Vercel preview bootstrap) still ships schema 28. Only the operator
 command below, run by the owner, can apply 0042, and the feature stays dark until the owner also provisions `FLOFI_CONVERSATION_SECRET`.
 
-FloFi V2 (`/app/v2`) lists a person's conversations in Recentes. Without this release (or with history off) that list lives in the page of the
+FloFi V2 (`/app`) lists a person's conversations in Recentes. Without this release (or with history off) that list lives in the page of the
 current visit only. With it, a signed-in account that turns **Keep my conversations** on in Privacy & memory keeps its conversations in its
-account: title, messages and a restorable state (the plan, whether the Canvas was open, and at most one open authoring question). The legacy
-`/app` chat and its tab-scoped `sessionStorage` copy are unchanged.
+account: title, messages and a restorable state (the plan, whether the Canvas was open, and at most one open authoring question). The previous
+presentation's chat (the rollback surface, `FLOFI_APP_SURFACE=legacy`) and its tab-scoped `sessionStorage` copy are unchanged.
 
 ## Identities
 

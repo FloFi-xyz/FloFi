@@ -14,7 +14,7 @@ const none = { accounts: false, google: false, apple: false, email: false, walle
 const state = (availability: Partial<typeof none>): AccountState => ({ availability: { ...none, ...availability }, account: null, privy: null });
 const privy = { ready: true, authenticated: false, userId: null, embedded: [], onLogin: () => () => undefined, onLoginError: () => () => undefined } as unknown as FloFiPrivy;
 const render = (value: AccountState, configured = true, mode: 'reauth' | 'move' | null = null) => renderToStaticMarkup(<FloFiPrivyContext.Provider value={configured ? privy : null}>
-  <SignInV2 state={value} initialError={null} returnTo="/app/v2" mode={mode}/></FloFiPrivyContext.Provider>);
+  <SignInV2 state={value} initialError={null} returnTo="/app" mode={mode}/></FloFiPrivyContext.Provider>);
 const button = (html: string, label: string) => { const at = html.indexOf(label), start = html.lastIndexOf('<button', at); return html.slice(start, html.indexOf('>', start)); };
 
 describe('APPV2 sign-in', () => {
@@ -24,7 +24,7 @@ describe('APPV2 sign-in', () => {
     expect(button(html, 'Browser wallet')).toContain('disabled=""');
     expect(html.match(/Not available yet/g)).toHaveLength(2);
     expect(html).toContain('Accounts aren&#x27;t available on this deployment yet.');
-    expect(html).toMatch(/href="\/app\/v2">Continue to FloFi<\/a>/);
+    expect(html).toMatch(/href="\/app">Continue to FloFi<\/a>/);
   });
   it('with accounts but without the wallet provider, sign-in says it is not configured and nothing can be started', () => {
     const html = render(state({ accounts: true }), false);
@@ -47,7 +47,7 @@ describe('APPV2 sign-in', () => {
   it('names the language control by the language shown, its PT · EN marks unchanged (FRONTEND-UX-14)', () => {
     for (const language of ['EN', 'PT'] as const) {
       const html = renderToStaticMarkup(<LocaleProvider initialLanguage={language}><FloFiPrivyContext.Provider value={privy}>
-        <SignInV2 state={state({ accounts: true, google: true })} initialError={null} returnTo="/app/v2" mode={null}/></FloFiPrivyContext.Provider></LocaleProvider>);
+        <SignInV2 state={state({ accounts: true, google: true })} initialError={null} returnTo="/app" mode={null}/></FloFiPrivyContext.Provider></LocaleProvider>);
       const control = /<button[^>]*>(<span[^>]*lang="pt-BR">PT<\/span><span aria-hidden="true"> · <\/span><span[^>]*lang="en">EN<\/span>)<\/button>/.exec(html);
       expect(control?.[0]).toContain(language === 'EN' ? 'aria-label="Language: English"' : 'aria-label="Idioma: Português"');
       expect(control?.[1]).toBe(language === 'EN' ? '<span lang="pt-BR">PT</span><span aria-hidden="true"> · </span><span data-on="true" lang="en">EN</span>'

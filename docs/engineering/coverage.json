@@ -2679,7 +2679,7 @@
       "stage": "unit"
     },
     "app.appv2.layout": {
-      "path": "apps/reference-dapp/src/app/(appv2)/app/v2/layout.test.tsx",
+      "path": "apps/reference-dapp/src/app/(product)/layout.test.tsx",
       "stage": "unit"
     },
     "app.appv2.concise-text": {
@@ -10643,16 +10643,6 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
-        "apps/reference-dapp/src/app/(appv2)/app/v2/agents/page.tsx",
-        "apps/reference-dapp/src/app/(appv2)/app/v2/automations/page.tsx",
-        "apps/reference-dapp/src/app/(appv2)/app/v2/credentials/page.tsx",
-        "apps/reference-dapp/src/app/(appv2)/app/v2/dashboard/page.tsx",
-        "apps/reference-dapp/src/app/(appv2)/app/v2/dashboard/runs/[runId]/page.tsx",
-        "apps/reference-dapp/src/app/(appv2)/app/v2/layout.tsx",
-        "apps/reference-dapp/src/app/(appv2)/app/v2/page.tsx",
-        "apps/reference-dapp/src/app/(appv2)/app/v2/passkeys/page.tsx",
-        "apps/reference-dapp/src/app/(appv2)/app/v2/privacy/page.tsx",
-        "apps/reference-dapp/src/app/(appv2)/app/v2/workflows/page.tsx",
         "apps/reference-dapp/src/appv2/account-dialog.ts",
         "apps/reference-dapp/src/appv2/agents.module.css",
         "apps/reference-dapp/src/appv2/agents.tsx",
@@ -10691,6 +10681,7 @@
         "apps/reference-dapp/src/appv2/settings-select.module.css",
         "apps/reference-dapp/src/appv2/settings-select.tsx",
         "apps/reference-dapp/src/appv2/stage-card-motion.tsx",
+        "apps/reference-dapp/src/appv2/surface.tsx",
         "apps/reference-dapp/src/appv2/concise-text.ts",
         "apps/reference-dapp/src/appv2/locale.tsx",
         "apps/reference-dapp/src/appv2/market-cards.tsx",
@@ -10722,7 +10713,7 @@
         "app.appv2.market-preview"
       ],
       "gaps": [
-        "FloFi V2 (/app/v2) is a parallel presentation over the existing engine and controls; no browser profile certifies it yet, and the legacy /app remains the certified product surface.",
+        "FloFi V2 is the application at /app (official release); it is a presentation over the existing engine and controls, and no browser profile certifies that presentation yet. The browser profiles serve the previous presentation of the same workspace (FLOFI_APP_SURFACE=legacy, kept for rollback), so they certify the shared engine and the rollback surface; V2 itself is covered by its unit and component suites and by Staging acceptance.",
         "Conversation history is covered by unit suites and disposable PostgreSQL only: no signed-in browser journey, cross-device run or hosted Neon database has exercised it, and migration 0042 is not applied or activated anywhere."
       ]
     },

@@ -168,7 +168,7 @@ function Account({ settings, account, read }: { settings: HeaderSettingsView; ac
           {/* Sign-in methods is an account page with its own script policy: it stays a page, reached by a full load. */}
           <Row label={tr('Sign-in methods')} hint={tr('Add Google or an email so they open this same account.')}><a className={styles.pill} href="/account/sign-in-methods">{tr('Manage')}</a></Row>
         </>
-        : <Row label={tr('FloFi account')} hint={tr('You are not signed in to a FloFi account.')}><a className={styles.primary} href={SIGN_IN}>{tr('Sign in')}</a></Row>}
+        : <Row label={tr('FloFi account')} hint={tr('You are not signed in to a FloFi account.')}><a className={styles.primary} href={SIGN_IN} data-own-sign-in="">{tr('Sign in')}</a></Row>}
       <Row label={tr(signedIn ? 'Log out' : 'Disconnect')} hint={tr(sessionHint)}>
         <button type="button" className={styles.pill} disabled={settings.disconnectDisabled} onClick={settings.disconnect}>{tr(signedIn ? 'Log out' : 'Disconnect')}</button></Row>
     </div>
@@ -279,7 +279,7 @@ export function ConversationHistory() {
     <h3 id={titleId} className={styles.historyTitle}>{tr('Conversation history')}</h3>
     <div className={styles.group}>
       {!status.signedIn ? <Row label={tr('Keep my conversations')} hint={tr('Sign in to your FloFi account to keep your conversations across sessions and devices.')}>
-        <a className={styles.pill} href={SIGN_IN}>{tr('Sign in')}</a></Row>
+        <a className={styles.pill} href={SIGN_IN} data-own-sign-in="">{tr('Sign in')}</a></Row>
         : !status.available && !status.erasable ? <Row label={tr('Keep my conversations')} hint={tr("Conversation history isn't available on this deployment yet.")}>{null}</Row>
         : <>
           {/* Without the whole feature (e.g. its key withdrawn), history can still be turned off and what is kept deleted: never turned on. */}

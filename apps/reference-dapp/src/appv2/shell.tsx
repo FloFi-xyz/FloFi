@@ -199,16 +199,17 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   }, [overlay]);
 
   /**
-   * The existing pages inside this frame link to product paths (`/app/workflows`). In V2 the same link opens the same page under /app/v2, by
-   * the same client navigation: decided here, once, for every link of the frame, before the link's own handler (which still runs). A link
-   * that leaves the product pages, opens another tab or is modified by a key is left alone.
+   * The existing pages inside this frame link to product paths (`/app/workflows`), which are V2's own routes since V2 is served at /app: those
+   * links navigate by themselves (`routePath` changes nothing). What is still decided here, once, for every link of the frame, before the
+   * link's own handler: a sign-in link of an existing page. A link that opens another tab or is modified by a key is left alone.
    */
   function keepInV2(event: MouseEvent<HTMLElement>) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null;
     if (!anchor || (anchor.target && anchor.target !== '_self') || anchor.hasAttribute('download') || anchor.origin !== window.location.origin) return;
-    // Sign-in is its own document (its own script policy): a full load, returning to the V2 page.
-    const signIn = signInPath(anchor.pathname, anchor.search);
+    // Sign-in is its own document (its own script policy): a full load, returning to the page. V2's own sign-in links (My account, Privacy &
+    // memory) are marked and left to the browser, exactly as before V2 moved to /app (their return never needed rewriting).
+    const signIn = anchor.hasAttribute('data-own-sign-in') ? null : signInPath(anchor.pathname, anchor.search);
     // A guest's conversations of this visit are carried through sign-in (this tab only), so they can choose to keep them once signed in. Review
     // CHAT-4: the write scheduled for the conversation shown runs first, so what was just said is in the visit carried. (Carrying it from V2's own
     // sign-in links too, review CHAT-8, would show the approved "keep this visit" choice where it did not appear: left to the owner.)

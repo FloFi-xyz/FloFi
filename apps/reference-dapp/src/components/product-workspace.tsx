@@ -42,7 +42,7 @@ const initialContext = { registryId: referenceRegistry.registryId, capabilityId:
   actionId: referenceRegistry.actions[0]!.id, assets: baseAssetRegistry };
 /**
  * APPV2 (owner decision 1, Option A): an optional presentation of the workspace, served on its own route. `shellPath` names the product page a
- * route of that presentation stands for (`/app/v2/workflows` → `/app/workflows`), `routePath` is its inverse for navigation, and `render` is the
+ * route of that presentation stands for (the same path since V2 is served at /app itself), `routePath` is its inverse for navigation, and `render` is the
  * shell's presentation (`ShellPresentation`). Absent, this workspace is exactly as before: the same providers, pages and paths.
  */
 export type WorkspacePresentation = { shellPath(pathname: string): string; routePath(path: string): string; render: ShellPresentation };

@@ -9,7 +9,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fake = vi.hoisted(() => ({
-  path: '/app/v2', admitted: true, allow: vi.fn(async (key: string) => key.length > 0), calls: [] as string[],
+  path: '/app', admitted: true, allow: vi.fn(async (key: string) => key.length > 0), calls: [] as string[],
 }));
 vi.mock('next/headers', () => ({ headers: async () => new Headers({ 'x-flofi-pathname': fake.path }) }));
 vi.mock('../accounts/account-host', () => ({ accountHost: async () => ({}), currentAccountSession: async () => ({ accountId: 'acct_fixture' }) }));
@@ -37,7 +37,7 @@ const { EMBEDDED_APPROVAL_PATH } = await import('../server/embedded-approval');
 const MINE = 'scope-default-acct_fixture', OTHER = 'scope-default-acct_other', ID = `cnv_${'a'.repeat(26)}`;
 const message = { ref: `${'b'.repeat(26)}:1`, message: { id: 1, role: 'you' as const, text: 'swap 1 USDC' } };
 
-beforeEach(() => { fake.path = '/app/v2'; fake.admitted = true; fake.calls = []; fake.allow.mockClear(); });
+beforeEach(() => { fake.path = '/app'; fake.admitted = true; fake.calls = []; fake.allow.mockClear(); });
 
 describe('conversation history actions: the Flight gate, the page\'s account and the buckets', () => {
   it('passes new content through the closed-beta Flight gate; reading, turning off and deleting need the session only', async () => {

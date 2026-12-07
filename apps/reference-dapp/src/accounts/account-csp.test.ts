@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // BUILD-FLOFI-AUTH-WALLETS-001 / BUILD-FLOFI-PRIVY-UX-001: the sign-in and wallet onboarding policy is strict, scoped to those pages and fails
 // closed; beyond FloFi it allows only Privy's own origins (src/accounts/privy-hosts.ts).
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ACCOUNT_PAGE_PATHS, accountPagePolicy, cspNonce, isAccountPage, isProductPage, productPagePolicy } from './account-csp';
 import { config } from '../proxy';
 import { proxy } from '../proxy';
@@ -115,21 +115,64 @@ describe('product page Content Security Policy (BUILD-FLOFI-PRIVY-UX-001: every 
     expect(directives(accountPagePolicy(nonce, { FLOFI_PRIVY_BOT_PROTECTION: 'hcaptcha' })).get('style-src')).toBe("'self' 'unsafe-inline'");
     expect(directives(accountPagePolicy(nonce, { FLOFI_PRIVY_BOT_PROTECTION: 'turnstile' }, { signIn: true })).get('style-src')).toBe("'self' 'unsafe-inline'");
   });
-  it('APPV2: every V2 route is never framed and keeps the legacy headers of Credentials (My account, key export, connections)', async () => {
-    const frame = (path: string) => directives(proxy(new NextRequest(`https://flofi.xyz${path}`, { headers: { host: 'flofi.xyz' } })).headers.get('content-security-policy') ?? '')
-      .get('frame-ancestors');
-    for (const path of ['/app/credentials', '/connections', '/app/v2', '/app/v2/credentials', '/app/v2/agents', '/app/v2/workflows', '/app/v2/dashboard',
-      '/app/v2/dashboard/runs/x', '/app/v2/privacy']) expect(frame(path), path).toBe("'none'");
-    // Every other product route keeps its own policy, unchanged (a lookalike path is not V2).
-    for (const path of ['/app', '/app/agents', '/app/dashboard', '/app/workflows', '/app/v2x']) expect(frame(path), path).toBe("'self'");
+  it('APPV2: every /app page is V2, never framed, and keeps the headers of Credentials (My account, key export, connections)', async () => {
+    const answer = (path: string) => proxy(new NextRequest(`https://flofi.xyz${path}`, { headers: { host: 'flofi.xyz' } }));
+    const frame = (path: string) => directives(answer(path).headers.get('content-security-policy') ?? '').get('frame-ancestors');
+    for (const path of ['/app', '/app/credentials', '/connections', '/approve', '/app/agents', '/app/workflows', '/app/dashboard', '/app/dashboard/runs/x', '/app/privacy'])
+      expect(frame(path), path).toBe("'none'");
+    // V2 is drawn by /app's own pages: no rewrite, and the pathname the server trusts is the browser's.
+    for (const path of ['/app', '/app/workflows']) {
+      expect(answer(path).headers.get('x-middleware-rewrite'), path).toBeNull();
+      expect(answer(path).headers.get('x-middleware-request-x-flofi-pathname'), path).toBe(path);
+    }
     const { default: nextConfig } = await import('../../next.config');
     const rules = await nextConfig.headers!();
     const headersOf = (source: string) => Object.fromEntries((rules.find(rule => rule.source === source)?.headers ?? []).map(header => [header.key, header.value]));
-    for (const source of ['/app/v2', '/app/v2/:path+']) {
+    for (const source of ['/app', '/app/:path+']) {
       expect(headersOf(source), source).toEqual(headersOf('/app/credentials'));
       expect(headersOf(source), source).toMatchObject({ 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' });
       expect(headersOf(source)['Content-Security-Policy'], source).toContain("frame-ancestors 'none'");
     }
+    expect(rules.some(rule => rule.source.startsWith('/app/v2'))).toBe(false);
+  });
+  it('V2 official release: a former /app/v2 address redirects to the same /app page with its query, on every method, and is never served', () => {
+    const answer = (path: string, method = 'GET') => proxy(new NextRequest(`https://flofi.xyz${path}`, { method, headers: { host: 'flofi.xyz' } }));
+    for (const [former, page] of [['/app/v2', '/app'], ['/app/v2/workflows', '/app/workflows'], ['/app/v2/dashboard/runs/run-1?from=telegram&x=1', '/app/dashboard/runs/run-1?from=telegram&x=1'],
+      ['/app/v2/dashboard?tab=history', '/app/dashboard?tab=history'], ['/app/v2/credentials', '/app/credentials'], ['/app/v2/privacy', '/app/privacy']] as const) {
+      const response = answer(former);
+      expect(response.status, former).toBe(307);
+      expect(response.headers.get('location'), former).toBe(`https://flofi.xyz${page}`);
+      expect(response.headers.get('x-middleware-rewrite'), former).toBeNull();
+    }
+    expect(answer('/app/v2/automations', 'POST').status).toBe(307);
+    // A lookalike is an ordinary /app path, not a former address.
+    expect(answer('/app/v2x').status).toBe(200);
+    expect(answer('/app/v2x').headers.get('location')).toBeNull();
+    // /app itself is served, never redirected (and never to /app/v2).
+    for (const path of ['/app', '/app/workflows', '/app/dashboard/runs/x']) { expect(answer(path).status, path).toBe(200); expect(answer(path).headers.get('location'), path).toBeNull(); }
+  });
+  it('V2 official release: rolled back (the exact value only), /app keeps the framing rule the previous presentation always had; nothing is rewritten', () => {
+    const answer = (path: string) => proxy(new NextRequest(`https://flofi.xyz${path}`, { headers: { host: 'flofi.xyz' } }));
+    const frame = (path: string) => directives(answer(path).headers.get('content-security-policy') ?? '').get('frame-ancestors');
+    try {
+      for (const value of ['', 'v2', 'LEGACY', 'true']) {
+        vi.stubEnv('FLOFI_APP_SURFACE', value);
+        for (const path of ['/app', '/app/workflows']) expect(frame(path), `${value} ${path}`).toBe("'none'");
+      }
+      vi.stubEnv('FLOFI_APP_SURFACE', 'legacy');
+      // Its own framing rules, unchanged: only Credentials (and the pages outside /app) are never framed.
+      for (const path of ['/app/credentials', '/connections', '/approve']) expect(frame(path), path).toBe("'none'");
+      for (const path of ['/app', '/app/agents', '/app/dashboard', '/app/workflows']) expect(frame(path), path).toBe("'self'");
+      for (const path of ['/app', '/app/workflows', '/app/dashboard/runs/x?y=1', '/approve', '/connections', '/mcp/approve', '/', '/login']) {
+        const response = answer(path);
+        expect(response.headers.get('x-middleware-rewrite'), path).toBeNull();
+        expect(response.headers.get('location'), path).toBeNull();
+        expect(response.headers.get('content-security-policy'), path).toMatch(/script-src 'self' 'nonce-[A-Za-z0-9+/]{22}=='/);
+      }
+      expect(answer('/app').headers.get('x-middleware-request-x-flofi-pathname')).toBe('/app');
+      // A former V2 address still lands on /app.
+      expect(answer('/app/v2/workflows').headers.get('location')).toBe('https://flofi.xyz/app/workflows');
+    } finally { vi.unstubAllEnvs(); }
   });
   it('covers every page of the product layout and nothing else', () => {
     for (const path of ['/app', '/app/credentials', '/app/dashboard/runs/x', '/approve', '/connections', '/mcp/approve', '/__engineering']) expect(isProductPage(path), path).toBe(true);
