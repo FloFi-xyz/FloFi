@@ -193,3 +193,72 @@ describe('owner purge and archive, real PostgreSQL', () => {
     expect(await createRunQueries(t.db, 'default').getRun('executed')).toMatchObject({ hasEvidence: true });
   });
 });
+
+/**
+ * V2-QA-016: a saved plan is deleted whatever its past (simulated, cancelled, executed and reconciled); only a live run of it (being submitted,
+ * observed, reconciled or queued) keeps it. Deleting it never touches a run, attempt, transaction hash or evidence, and the Execution History
+ * (`submittedOnly`) lists execution activity alone: never a simulation or a pre-submission cancellation, always a submitted / pending / failed /
+ * reconciled one with its own status.
+ */
+describe('V2-QA-016 saved plan deletion and execution history', () => {
+  const hash = (n: number) => '0x' + n.toString(16).padStart(2, '0').repeat(32);
+  const attempt = (state: string, n: number, extra: Partial<{ transactionHash: string; reconciled: boolean }> = {}) =>
+    ({ attemptId: `attempt-${n}`, step: 'SWAP', state, nonce: null, transactionHash: extra.transactionHash ?? null, preparedAtBlock: null, reconciled: extra.reconciled ?? false });
+  async function run(t: TestDatabase, id: string, workflowId: string, attempts: ReturnType<typeof attempt>[], options: { observe?: boolean; evidence?: boolean; status?: string } = {}) {
+    await ensureTenant(t.db, 'default');
+    const projector: Projector = () => ({ run: { runId: id, workflowId, flow: 'base-swap', status: options.status ?? 'SIMULATED', provenance: 'MOCKED', ownerAccount: owner,
+      recoveryOf: null, errorCode: null, needsObservation: options.observe ?? false, hasEvidence: options.evidence ?? false, attempts, journal: [] }, work: [] });
+    await createPostgresLogStore({ db: t.db, tenantId: 'default', namespace: 'base-swap', projector }).create(`${id}.jsonl`, bytes(JSON.stringify(snapshot(id)) + '\n'));
+  }
+  async function plan(t: TestDatabase, workflowId: string, n: number) {
+    await ensureTenant(t.db, 'default');
+    await t.db.query(`INSERT INTO saved_workflows(tenant_id,owner_namespace,owner_account,workflow_id,display_name,semantic_workflow,semantic_revision,workflow_hash,version)
+      VALUES('default','eip155',$1,$2,'Plan',jsonb_build_object('workflowId',$2::text,'revision',1),1,$3,1)`, [owner, workflowId, hash(n)]);
+  }
+  const counts = (t: TestDatabase) => t.db.query<{ runs: number; attempts: number; plans: number }>(`SELECT (SELECT count(*)::integer FROM execution_runs) AS runs,
+    (SELECT count(*)::integer FROM execution_attempts) AS attempts, (SELECT count(*)::integer FROM saved_workflows) AS plans`).then(r => r.rows[0]!);
+
+  it('deletes a simulated, cancelled or executed plan, keeping every run, attempt and transaction hash', async () => {
+    const t = await database(), history = createOwnerHistory(t.db, 'default');
+    await plan(t, 'plan-simulated', 1); await run(t, 'sim', 'plan-simulated', [attempt('PREPARED', 1)]);
+    await plan(t, 'plan-cancelled', 2); await run(t, 'cancel', 'plan-cancelled', [attempt('CANCELLED', 2)]);
+    await plan(t, 'plan-executed', 3); await run(t, 'done', 'plan-executed', [attempt('CONFIRMED', 3, { transactionHash: hash(9), reconciled: true })], { evidence: true, status: 'RECONCILED' });
+    await plan(t, 'plan-reverted', 4); await run(t, 'reverted', 'plan-reverted', [attempt('REVERTED', 4, { transactionHash: hash(8) })], { status: 'FAILED' });
+    const before = await counts(t);
+    for (const id of ['plan-simulated', 'plan-cancelled', 'plan-executed', 'plan-reverted'])
+      expect([id, await history.change(owner, 'SAVED_WORKFLOW', id, 'DELETE')]).toEqual([id, { ok: true, disposition: 'DELETED', counts: { saved_workflows: 1 } }]);
+    expect(await counts(t)).toEqual({ ...before, plans: before.plans - 4 });
+    expect((await t.db.query(`SELECT transaction_hash FROM execution_attempts WHERE transaction_hash IS NOT NULL ORDER BY transaction_hash`)).rows.map(r => r.transaction_hash))
+      .toEqual([hash(8), hash(9)]);
+  });
+
+  it('keeps a plan while one of its runs is being submitted, observed, reconciled or queued', async () => {
+    const t = await database(), history = createOwnerHistory(t.db, 'default');
+    const live: [string, ReturnType<typeof attempt>[], { observe?: boolean }][] = [
+      ['submitting', [attempt('SUBMITTING', 1)], {}], ['unknown', [attempt('SUBMISSION_RESULT_UNKNOWN', 2)], {}], ['pending', [attempt('PENDING', 3, { transactionHash: hash(3) })], {}],
+      ['reconcile', [attempt('RECONCILIATION_REQUIRED', 4, { transactionHash: hash(4) })], {}], ['observing', [attempt('CONFIRMED', 5, { transactionHash: hash(5) })], { observe: true }]];
+    for (const [index, [id, attempts, options]] of live.entries()) {
+      await plan(t, `plan-${id}`, 10 + index); await run(t, id, `plan-${id}`, attempts, options);
+      expect([id, await history.change(owner, 'SAVED_WORKFLOW', `plan-${id}`, 'DELETE')]).toEqual([id, { ok: false, code: 'RUN_DELETE_REFUSED', reason: 'DEPENDENCY' }]);
+    }
+    await plan(t, 'plan-queued', 20); await run(t, 'queued', 'plan-queued', [attempt('PREPARED', 6)]);
+    await t.db.query(`INSERT INTO work_items(tenant_id,kind,dedupe_key,run_id,payload,state) VALUES('default','flow.observe','queued','queued','{}','READY')`);
+    expect(await history.change(owner, 'SAVED_WORKFLOW', 'plan-queued', 'DELETE')).toEqual({ ok: false, code: 'RUN_DELETE_REFUSED', reason: 'DEPENDENCY' });
+    expect((await counts(t)).plans).toBe(live.length + 1);
+  });
+
+  it('the Execution History lists execution activity only; every other read still sees every run', async () => {
+    const t = await database(), queries = createRunQueries(t.db, 'default');
+    await run(t, 'sim', 'w', [attempt('PREPARED', 1)]); await run(t, 'cancel', 'w', [attempt('CANCELLED', 2)]); await run(t, 'none', 'w', []);
+    await run(t, 'pending', 'w', [attempt('PENDING', 3, { transactionHash: hash(3) })]);
+    await run(t, 'reverted', 'w', [attempt('REVERTED', 4, { transactionHash: hash(4) })], { status: 'FAILED' });
+    await run(t, 'done', 'w', [attempt('CONFIRMED', 5, { transactionHash: hash(5), reconciled: true })], { evidence: true, status: 'RECONCILED' });
+    await run(t, 'evidence', 'w', [], { evidence: true });
+    const ids = async (filter: Parameters<typeof queries.listRuns>[2]) => (await queries.listRuns(null, 50, filter)).items.map(item => item.runId).sort();
+    expect(await ids({ owner, submittedOnly: true })).toEqual(['done', 'evidence', 'pending', 'reverted']);
+    expect(await ids({ owner })).toEqual(['cancel', 'done', 'evidence', 'none', 'pending', 'reverted', 'sim']);
+    expect(await ids({ owner, flow: 'base-swap', includeArchived: true, submittedOnly: false })).toHaveLength(7);
+    // Statuses are the runs' own.
+    expect((await queries.listRuns(null, 50, { owner, submittedOnly: true })).items.find(item => item.runId === 'reverted')).toMatchObject({ status: 'FAILED' });
+  });
+});

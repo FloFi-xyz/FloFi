@@ -126,10 +126,17 @@ export function createOwnerHistory(db: Database, tenantId: string) {
             // Composition histories retain their separate append-only lifecycle. They may be archived, never guessed safe from a conventional run's state.
             // Without the certified 0033 procedure (above) no workflow run is ever deleted.
             if (kind === 'WORKFLOW_RUN') return { ok: false, code: 'RUN_DELETE_REFUSED' };
+            // V2-QA-016: only a LIVE dependency keeps the saved plan. Deleting it removes the saved_workflows row alone (nothing references it): every
+            // execution record, attempt, transaction hash, evidence object and audit event of the plan's past runs stays as it is and keeps listing
+            // in the history. So a run being submitted, observed or reconciled, an automation that can still fire (ACTIVE or PAUSED) and an unfinished
+            // workflow run refuse; simulated, cancelled, finished, archived or expired activity no longer does.
             const linked = await tx.query(`SELECT 1 WHERE
-              EXISTS (SELECT 1 FROM execution_runs WHERE tenant_id=$1 AND owner_account=$2 AND workflow_id=$3)
-              OR EXISTS (SELECT 1 FROM automation_rules WHERE tenant_id=$1 AND owner_account=$2 AND source_workflow_id=$3)
-              OR EXISTS (SELECT 1 FROM workflow_runs WHERE tenant_id=$1 AND owner_account=$2 AND workflow_hash=$4)`,
+              EXISTS (SELECT 1 FROM execution_runs r WHERE r.tenant_id=$1 AND r.owner_account=$2 AND r.workflow_id=$3 AND (r.needs_observation
+                OR EXISTS (SELECT 1 FROM execution_attempts a WHERE (a.tenant_id,a.run_id)=(r.tenant_id,r.run_id)
+                  AND a.state IN ('SUBMITTING','SUBMISSION_RESULT_UNKNOWN','PENDING','RECONCILIATION_REQUIRED'))
+                OR EXISTS (SELECT 1 FROM work_items w WHERE (w.tenant_id,w.run_id)=(r.tenant_id,r.run_id) AND w.state IN ('READY','LEASED'))))
+              OR EXISTS (SELECT 1 FROM automation_rules WHERE tenant_id=$1 AND owner_account=$2 AND source_workflow_id=$3 AND state IN ('ACTIVE','PAUSED'))
+              OR EXISTS (SELECT 1 FROM workflow_runs WHERE tenant_id=$1 AND owner_account=$2 AND workflow_hash=$4 AND state IN ('PENDING','RUNNING','ATTENTION'))`,
             [tenantId, owner, id, row?.workflow_hash]);
             if (linked.rowCount) return { ok: false, code: 'RUN_DELETE_REFUSED', reason: 'DEPENDENCY' };
             // Tenant-wide guards can hold another owner's work. Keep those refusals generic.

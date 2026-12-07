@@ -13,7 +13,13 @@ import type { Database } from './db.js';
 export type RunSummary = { runId: string; workflowId: string; flow: string; status: string; provenance: string; ownerAccount: string | null; errorCode: string | null;
   needsObservation: boolean; attentionRequired: boolean; hasEvidence: boolean; version: number; createdAt: string; updatedAt: string };
 /** BUILD-JOURNEY-001: optional narrowing of the history to one wallet and/or one flow. */
-export type RunFilter = { readonly owner?: string | null; readonly flow?: string | null; readonly includeArchived?: boolean };
+export type RunFilter = { readonly owner?: string | null; readonly flow?: string | null; readonly includeArchived?: boolean;
+  /**
+   * V2-QA-016: the owner's Execution History lists only execution activity — a run with a transaction past preparation (submitted, pending,
+   * confirmed, reverted, reconciliation required…) or evidence, the library's own rule (EXECUTED_WORKFLOW_RUN) — and no single-card attempt that
+   * ended before anything was submitted. Simulations and pre-submission cancellations stay in the database (and in every other read), unlisted.
+   */
+  readonly submittedOnly?: boolean };
 export type Page<T> = { items: T[]; next: string | null };
 const CURSOR = /^[A-Za-z0-9_-]{1,400}$/;
 const encodeCursor = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -74,15 +80,21 @@ export function createRunQueries(db: Database, tenantId: string) {
           AND h.owner_account=execution_runs.owner_account AND h.kind='EXECUTION_RUN' AND h.record_id=execution_runs.run_id))
         AND ($2::timestamptz IS NULL OR (updated_at, run_id) < ($2::timestamptz, $3::text))
         AND ($5::text IS NULL OR owner_account = $5) AND ($6::text IS NULL OR flow = $6)
+        AND ($8::boolean IS NOT TRUE OR has_evidence OR EXISTS (SELECT 1 FROM execution_attempts ea WHERE ea.tenant_id=execution_runs.tenant_id
+          AND ea.run_id=execution_runs.run_id AND ea.state NOT IN ('PREPARED','CANCELLED')))
         ORDER BY updated_at DESC, run_id DESC LIMIT $4`;
       // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: an owner's own history (no flow filter) also lists their single-card attempts. Each branch is
       // bounded by the same keyset and limit, then merged on the same (updated_at, run_id) order, so a page never skips or repeats an entry
       // across both kinds. Flow-scoped and operator (owner-less) reads are unchanged: execution records only.
       const workflowAttempts = `${singleCardAttempts('$5', '$7::boolean')}
-        AND ($2::timestamptz IS NULL OR (r.updated_at, r.run_id) < ($2::timestamptz, $3::text)) ORDER BY r.updated_at DESC, r.run_id DESC LIMIT $4`;
+        AND ($2::timestamptz IS NULL OR (r.updated_at, r.run_id) < ($2::timestamptz, $3::text))
+        AND ($8::boolean IS NOT TRUE OR NOT (r.state IN ('CANCELLED', 'FAILED', 'EXPIRED') AND COALESCE(s.state, 'PENDING') IN ('PENDING', 'READY', 'BLOCKED', 'SKIPPED')
+          AND COALESCE(s.code, '') <> 'WALLET_BATCH_OUTCOME_UNKNOWN' AND NOT EXISTS (SELECT 1 FROM workflow_run_groups g WHERE g.tenant_id = r.tenant_id AND g.run_id = r.run_id
+            AND (g.submission IS NOT NULL OR g.outcome IS NOT NULL OR g.state IN ('SUBMITTED', 'UNCERTAIN', 'RECONCILED', 'FAILED')))))
+        ORDER BY r.updated_at DESC, r.run_id DESC LIMIT $4`;
       const sql = filter.owner && !filter.flow ? `(${executions}) UNION ALL (${workflowAttempts}) ORDER BY updated_at DESC, run_id DESC LIMIT $4` : executions;
       const { rows } = await db.query<SummaryRow>(sql,
-        [tenantId, after?.[0] ?? null, after?.[1] ?? null, n + 1, filter.owner ?? null, filter.flow ?? null, filter.includeArchived ?? false]);
+        [tenantId, after?.[0] ?? null, after?.[1] ?? null, n + 1, filter.owner ?? null, filter.flow ?? null, filter.includeArchived ?? false, filter.submittedOnly ?? false]);
       const items = rows.slice(0, n), last = rows.length > n ? rows[n - 1] : undefined;
       return { items: items.map(summary), next: last ? encodeCursor([last.updated_cursor, last.run_id]) : null };
     },

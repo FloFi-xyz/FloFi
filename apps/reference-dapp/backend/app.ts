@@ -741,7 +741,10 @@ export function createBackend(options: BackendOptions) {
       if (flow !== null && !isFlowName(flow)) throw new HttpError(400, 'FLOW_INVALID');
       // A wallet session sees only its own runs.
       // Flow-scoped readers also drive composition reconciliation; archiving only hides the main history, never those operational reads.
-      return { status: 200, body: { ok: true, value: await queries(options.tenantId).listRuns(request.query.get('cursor'), limit, { owner: indexPrincipal(request), flow, includeArchived: flow !== null }) } };
+      // V2-QA-016: the Dashboard's Execution History asks for execution activity only (`history=submitted`); every other reader is unchanged.
+      const submittedOnly = flow === null && request.query.get('history') === 'submitted';
+      return { status: 200, body: { ok: true, value: await queries(options.tenantId).listRuns(request.query.get('cursor'), limit, { owner: indexPrincipal(request), flow,
+        includeArchived: flow !== null, submittedOnly }) } };
     }) },
     { method: 'GET', name: 'run', pattern: /^\/v1\/runs\/([^/]+)$/, handler: wrap(async (request, match) => {
       const runId = runIdOf(match[1]);
