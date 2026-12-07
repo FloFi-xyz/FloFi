@@ -97,6 +97,19 @@ describe('APPV2 token selector: layout', () => {
   it('a bridge side names its network control as the existing panel does', () => {
     expect(render(assetPickerView(props({ bridge: true, side: 'destination' })))).toContain('aria-label="Destination network picker: Base"');
   });
+  it('a bridge delivering to Bitcoin (BTC-NATIVE-001, the one Bitcoin operation): Bitcoin with its mark, native BTC as the only token, no catalog search', () => {
+    const destinations = ['Arbitrum', 'Ethereum', 'Robinhood Chain', 'Bitcoin', 'Solana'];
+    const toArbitrum = props({ bridge: true, side: 'destination', symbol: 'USDC', network: 'Arbitrum', tokens: ['USDC'], networks: destinations });
+    assetPickerView(toArbitrum).chooseNetwork?.('Bitcoin');
+    expect(toArbitrum.onNetworkChange).toHaveBeenCalledWith('Bitcoin');
+    const html = render(assetPickerView(props({ bridge: true, side: 'destination', symbol: 'BTC', network: 'Bitcoin', tokens: ['BTC'], networks: destinations })));
+    expect(html).toContain('aria-label="Destination network picker: Bitcoin"');
+    expect(count(html, /src="\/brand\/crypto\/bitcoin\.svg"/g)).toBeGreaterThanOrEqual(2);
+    expect(count(html, /data-picker-tile=""/g)).toBe(1);
+    expect(count(html, /data-picker-row=""/g)).toBe(1);
+    expect(html).toMatch(/data-picker-row="" aria-pressed="true"[^>]*>.*?BTC/);
+    expect(html).not.toMatch(/WBTC|cbBTC/);
+  });
   it('Stocks show their one network as a mark, not a control', () => {
     const html = render(stocksPickerView({ id: 'stocks', equity: 'TSLA', onChange: vi.fn(), onCollapse: vi.fn() }));
     expect(html).toContain('>Select stock</h2>');
