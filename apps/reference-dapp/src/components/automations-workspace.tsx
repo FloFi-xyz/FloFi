@@ -356,6 +356,9 @@ function Notifications({ overview, owner, busy, run }: { overview: OverviewView;
 }
 
 // ── Workspace ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/** Whether this deployment offers a routine; unknown (no overview yet) offers it, and the overview decides. */
+const routineAvailable = (capabilities: CapabilityView | null, kind: Kind) => !capabilities
+  || (kind === 'SCHEDULED_DCA' ? capabilities.routes.some(r => r.executable) : capabilities.observable.length > 0);
 /** The shell builds a new owner object on every render: effects key on the owner's identity, never on the object. */
 function useStableOwner(owner: WorkflowOwner | null | undefined): WorkflowOwner | null {
   const key = owner ? `${owner.namespace}:${owner.address}` : null;
@@ -470,6 +473,13 @@ export function AutomationsWorkspace({ owner: ownerProp, proof, onPropose, openC
   // The overview is read again after a proof only while the page waits for that verification (never for a session the first read already
   // covered); a server that still refuses keeps `verificationRequired`, so this cannot loop.
   useEffect(() => { if (enabled && proven && verificationRequired) void refresh(); }, [enabled, proven, verificationRequired, refresh]);
+  // A routine chosen before the overview was readable (V2-QA-020) is checked once against the deployment's availability when it arrives.
+  const unconfirmedRoutine = useRef(false);
+  useEffect(() => {
+    if (!overview || !unconfirmedRoutine.current) return;
+    unconfirmedRoutine.current = false;
+    if (creating && !routineAvailable(overview.capabilities, creating)) setCreating(null);
+  }, [overview, creating]);
   useEffect(() => {
     if (!enabled || !owner) return;
     let timer: ReturnType<typeof setInterval> | undefined;
@@ -537,7 +547,14 @@ export function AutomationsWorkspace({ owner: ownerProp, proof, onPropose, openC
   const delegationBlocked = delegation.overview?.availability.executor ?? delegation.code;
   const rules = overview?.rules ?? [], byId = new Map(rules.map(r => [r.ruleId, r]));
   const live = rules.filter(r => r.state !== 'ARCHIVED'), archived = rules.filter(r => r.state === 'ARCHIVED');
-  const choose = (kind: Kind) => { setMode('CONFIRM'); setCreationDraft({}); setCreationStep(1); setCreating(kind); };
+  const choose = (kind: Kind, unconfirmed = false) => { setMode('CONFIRM'); setCreationDraft({}); setCreationStep(1); setCreating(kind); unconfirmedRoutine.current = unconfirmed; };
+  // V2-QA-020: without the owner's overview (the wallet is not verified yet) the routines are offered as they are described; the deployment's
+  // availability is read with the overview, and a routine chosen before it that turns out unavailable is closed again (effect above).
+  const routines = (capabilities: CapabilityView | null) => <><div className="automation-choices">{(['SCHEDULED_DCA', 'PRICE_TRIGGER', 'DAILY_WATCH'] as const).map(kind => {
+    const available = routineAvailable(capabilities, kind);
+    return <button key={kind} type="button" className="automation-choice" disabled={!available} onClick={() => choose(kind, !capabilities)}><span className="automation-choice-icon" aria-hidden="true">{kind === 'SCHEDULED_DCA' ? '↻' : kind === 'PRICE_TRIGGER' ? '↗' : '◎'}</span><strong>{t(KIND_LABEL[kind])}</strong><span>{t(available ? kind === 'SCHEDULED_DCA' ? 'Prepares a buy of a fixed amount every week or every day.' : kind === 'PRICE_TRIGGER' ? 'Prepares a buy or a sell when the price reaches the value you chose.' : 'Tells you regularly how the assets you choose are doing.' : kind === 'SCHEDULED_DCA' ? 'Trade proposals are unavailable under this deployment’s policy.' : 'A verified price source is required on this deployment.')}</span></button>;
+  })}</div>{openChat && <div className="automation-chat-entry"><span className="muted">{t('Prefer to describe?')}</span><button type="button" className="ux-link" onClick={openChat}>{t('Create with chat')}</button></div>}</>;
+  const verify = proof && owner ? <WalletProof namespace={owner.namespace} proof={{ ...proof, proven: null }}/> : null;
   return <section className="ux-page automations" aria-label={t('Automations')}>
     <header className="ux-page-head"><div><h1>{t('Automations')}</h1>
       <p>{t('Routines that prepare proposals. You review and sign each one.')}</p></div>
@@ -553,7 +570,19 @@ export function AutomationsWorkspace({ owner: ownerProp, proof, onPropose, openC
       : !enabled ? <section className="ux-panel ux-empty automation-coming-soon" aria-label={t('Automations')}><StatusTag tone="soon">{t('Coming soon')}</StatusTag>
         <h2>{t('Recurring buys, price triggers and daily watches')}</h2><p>{t('Automations are not enabled on this deployment.')}</p></section>
         : !owner ? <div className="ux-panel ux-list-empty" role={restoring ? 'status' : undefined}><p>{t(restoring ? 'Restoring wallet…' : 'Connect a wallet from the header to use automations.')}</p></div>
-          : verificationRequired ? <div className="ux-panel ux-list-empty"><p>{t('Verify wallet ownership to use automations.')}</p>{proof && <WalletProof namespace={owner.namespace} proof={{ ...proof, proven: null }}/>}</div>
+          // V2-QA-020: the page opens for the connected wallet. Its automations, proposals and settings are private: until this wallet is proven
+          // in this browser or held by the signed-in FloFi account, those sections ask for the existing wallet proof in place (one explicit
+          // signature, only when the owner asks for it) and creating asks for it before the form. Nothing private is read or shown without it.
+          : verificationRequired ? <>
+              <section className="ux-panel automation-create-section" aria-labelledby="automation-create">
+                <div className="ux-panel-head"><div><h2 id="automation-create">{t('Create an automation')}</h2></div>{creating && !canvas && <button type="button" className="ux-button ux-button-small" onClick={() => setCreating(null)}>{t('Close')}</button>}</div>
+                {canvas || creating ? <div className="ux-list-empty"><p>{t(canvas ? 'Verify wallet ownership to automate this workflow.' : 'Verify wallet ownership to create an automation.')}</p>{verify}</div> : routines(null)}
+              </section>
+              <section className="ux-panel" aria-labelledby="automation-rules">
+                <div className="ux-panel-head"><div><h2 id="automation-rules">{t('Your automations')}</h2></div></div>
+                <div className="ux-list-empty"><p>{t('Verify wallet ownership to see your automations.')}</p>{!(canvas || creating) && verify}</div>
+              </section>
+            </>
             : !overview ? <div role="status"><p>{t(error ? 'Automations could not be loaded. Try again.' : 'Loading automations…')}</p>{error && <button type="button" className="ux-button ux-button-small" onClick={() => void refresh()}>{t('Retry')}</button>}</div> : <>
               {/* Board 12: "Waiting for you" opens the page only while something waits; empty, the page starts with creating. */}
               {overview.pending.length > 0 && <section className="ux-panel ux-panel-attention automation-waiting" aria-labelledby="automation-pending">
@@ -567,10 +596,7 @@ export function AutomationsWorkspace({ owner: ownerProp, proof, onPropose, openC
                 {canvas ? <CanvasAutomation canvas={canvas} owner={owner} delegationReady={delegationReady} delegationBlocked={delegationBlocked ?? null}
                   onAuthorized={() => { void refresh(); void refreshDelegation(); }} confirm={route => <CreateForm key={JSON.stringify(route)} capabilities={overview.capabilities} owner={owner} busy={busy} run={run} onCreated={() => setCreating(null)} initial={{ name: canvas.name.slice(0, 80), source: 'ROUTE', asset: route.asset, side: route.side, network: route.network, amount: route.amount, slippageBps: String(route.slippageBps) }}/>}/>
                   : <>
-                    {!creating ? <><div className="automation-choices">{(['SCHEDULED_DCA', 'PRICE_TRIGGER', 'DAILY_WATCH'] as const).map(kind => {
-                      const available = kind === 'SCHEDULED_DCA' ? overview.capabilities.routes.some(r => r.executable) : overview.capabilities.observable.length > 0;
-                      return <button key={kind} type="button" className="automation-choice" disabled={!available} onClick={() => choose(kind)}><span className="automation-choice-icon" aria-hidden="true">{kind === 'SCHEDULED_DCA' ? '↻' : kind === 'PRICE_TRIGGER' ? '↗' : '◎'}</span><strong>{t(KIND_LABEL[kind])}</strong><span>{t(available ? kind === 'SCHEDULED_DCA' ? 'Prepares a buy of a fixed amount every week or every day.' : kind === 'PRICE_TRIGGER' ? 'Prepares a buy or a sell when the price reaches the value you chose.' : 'Tells you regularly how the assets you choose are doing.' : kind === 'SCHEDULED_DCA' ? 'Trade proposals are unavailable under this deployment’s policy.' : 'A verified price source is required on this deployment.')}</span></button>;
-                    })}</div>{openChat && <div className="automation-chat-entry"><span className="muted">{t('Prefer to describe?')}</span><button type="button" className="ux-link" onClick={openChat}>{t('Create with chat')}</button></div>}</>
+                    {!creating ? routines(overview.capabilities)
                       : <><div className="delegation-mode" role="radiogroup" aria-label={t('Execution')}>
                         <label><input type="radio" name="automation-mode" checked={mode === 'CONFIRM'} onChange={() => setMode('CONFIRM')}/> {t('Ask every time')}</label>
                         <label><input type="radio" name="automation-mode" checked={mode === 'DELEGATED'} disabled={!proven || !delegationReady || Boolean(delegationBlocked) || creating === 'DAILY_WATCH'} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>

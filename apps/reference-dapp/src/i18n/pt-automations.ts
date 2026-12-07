@@ -8,6 +8,8 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   'Automations are not enabled on this deployment.': 'As automações não estão ativas neste ambiente.',
   'Connect a wallet from the header to use automations.': 'Conecte uma carteira no cabeçalho para usar automações.',
   'Verify wallet ownership to use automations.': 'Verifique a titularidade da carteira para usar automações.',
+  'Verify wallet ownership to create an automation.': 'Verifique a titularidade da carteira para criar uma automação.',
+  'Verify wallet ownership to see your automations.': 'Verifique a titularidade da carteira para ver as suas automações.',
   'Waiting for you': 'À sua espera', 'Nothing is waiting for you. FloFi will ask here when an automation is due or a condition is met.':
     'Nada está à sua espera. O FloFi pergunta-lhe aqui quando uma automação chegar à hora marcada ou uma condição for atingida.',
   'Your automations': 'As suas automações', 'No automations yet. Create one below.': 'Ainda não há automações. Crie uma abaixo.', 'Archived ({0})': 'Arquivadas ({0})',
