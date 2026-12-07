@@ -87,6 +87,13 @@ describe('APPV2 token selector: layout', () => {
     expect(html).not.toMatch(/All networks/);
     expect(html).toContain('data-state="open"');
   });
+  it('shows no native contract tooltip on a token whose market preview opens (it covered the chart); a token without a preview keeps it', () => {
+    const html = render(assetPickerView(props()));
+    expect(html).toContain('0x8335…2913');
+    expect(html).not.toMatch(/<button[^>]*data-picker-(?:row|tile)[^>]*title=/);
+    const testnet = render(assetPickerView(props({ network: 'Base Sepolia', networks: ['Base Sepolia'], tokens: ['USDC'], symbol: 'USDC' })));
+    expect(testnet).toMatch(/<button[^>]*data-picker-tile[^>]*title="USDC"/);
+  });
   it('speaks Portuguese', () => {
     const html = render(assetPickerView(props()), 'PT');
     expect(html).toContain('>Selecionar um token</h2>');

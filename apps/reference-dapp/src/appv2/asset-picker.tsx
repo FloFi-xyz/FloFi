@@ -72,7 +72,10 @@ function Rows({ rows, label, network }: { rows: readonly Row[]; label: string; n
   const preview = usePreviewBind();
   return <ul className={styles.rows} aria-label={label}>
     {rows.map(row => <li key={row.key}>
-      <button type="button" className={styles.row} data-picker-row="" aria-pressed={row.selected} data-selected={row.selected || undefined} title={row.address ?? undefined} onClick={row.choose}
+      {/* The full contract is the row's native tooltip only where the market preview does not open: both at once, the tooltip covered the
+          preview's chart. The row still shows the shortened contract. */}
+      <button type="button" className={styles.row} data-picker-row="" aria-pressed={row.selected} data-selected={row.selected || undefined}
+        title={row.identity ? undefined : row.address ?? undefined} onClick={row.choose}
         {...preview(row.identity && { key: row.key, identity: row.identity, name: row.name ?? row.symbol, symbol: row.symbol, mark: row.mark })}>
         <Mark network={network}>{row.mark}</Mark>
         <span className={styles.rowText}>
@@ -339,7 +342,7 @@ export function AssetPicker(view: AssetPickerView) {
           const identity = previewIdentity(view.network, asset?.address ?? null, asset?.decimals ?? null, asset?.kind === 'NATIVE');
           const mark = <TokenBrandIcon symbol={symbol} network={view.network} address={asset?.address ?? undefined}/>;
           return <button key={symbol} type="button" className={styles.tile} data-picker-tile="" aria-pressed={selected} data-selected={selected || undefined}
-            title={asset ? `${assetDisplayName(asset)}${asset.address ? ` · ${asset.address}` : ''}` : symbol} onClick={() => { view.chooseShortcut(symbol); done(); }}
+            title={identity ? undefined : asset ? `${assetDisplayName(asset)}${asset.address ? ` · ${asset.address}` : ''}` : symbol} onClick={() => { view.chooseShortcut(symbol); done(); }}
             {...preview.bind(identity && { key: `tile:${symbol}`, identity, name: asset ? assetDisplayName(asset) : symbol, symbol, mark }, { keys: false })}>
             <Mark network={view.network}>{mark}</Mark>
             <span className={styles.tileSymbol}>{symbol}</span>
