@@ -25,6 +25,11 @@ describe('wallet origin configuration', () => {
     expect(managedWalletsAvailable(provider)).toBe(false);
     expect(managedWalletsAvailable(hosted)).toBe(false);
   });
+  it('V2-QA-017: a declared Railway Staging has no wallet origin, even one copied from production', () => {
+    const staging = { RAILWAY_ENVIRONMENT_ID: 'e', FLOFI_DEPLOYMENT_ENVIRONMENT: 'staging', TENANT_ID: 'pv-staging-e919a753',
+      FLOFI_PUBLIC_ORIGIN: 'https://flofi-git-staging-team.vercel.app' };
+    for (const FLOFI_WALLET_ORIGIN of ['https://wallet.flofi.xyz', 'https://wallet.flofi.example']) expect(walletOrigin({ ...staging, FLOFI_WALLET_ORIGIN })).toBeNull();
+  });
   it('accepts a loopback wallet origin only in the MOCKED browser suite on a local server', () => {
     const local = { FLOFI_PUBLIC_ORIGIN: 'http://127.0.0.1:3000', FLOFI_WALLET_ORIGIN: 'http://localhost:3000' };
     expect(walletOrigin(local)).toBeNull();

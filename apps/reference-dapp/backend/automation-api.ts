@@ -5,12 +5,15 @@
  * The routes are owner CRUD/state and no-authority approval links on the shared approval model: no flow call, no key, no submission.
  */
 import type { Database, Logger, Route } from '@defi-workflow-engine/cloud-runtime';
+import type { AutomationApiAvailability } from '../src/automations/api.ts';
 import type { Backend } from './app.ts';
 import { installSourceResolution } from './source-resolution.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
-export async function loadAutomationApi(env: Env, deps: { readonly db: Database; readonly tenantId: string; readonly backend: Backend; readonly logger: Logger }): Promise<Route[]> {
+/** The routes, plus whether the automation configuration behind them is valid (V2-QA-017: routes alone do not prove it). */
+export async function loadAutomationApi(env: Env, deps: { readonly db: Database; readonly tenantId: string; readonly backend: Backend; readonly logger: Logger }):
+  Promise<{ readonly routes: Route[]; readonly availability: AutomationApiAvailability }> {
   installSourceResolution();
-  const { automationApiRoutes } = await import('../src/automations/api.ts');
-  return automationApiRoutes(env, deps);
+  const { automationApiAvailability, automationApiRoutes } = await import('../src/automations/api.ts');
+  return { routes: automationApiRoutes(env, deps), availability: automationApiAvailability(env) };
 }

@@ -10,7 +10,7 @@
  *
  * Without a valid wallet origin, managed wallets (create, import, sign, export) are unavailable and shown as such; nothing is simulated.
  */
-import { deploymentEnvironment, isHostedDeployment, publicOrigin } from '../server/deployment.ts';
+import { declaredStage, deploymentEnvironment, isHostedDeployment, publicOrigin } from '../server/deployment.ts';
 import { turnkeyConfig } from './turnkey-server.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -28,7 +28,9 @@ const fail = (code: string): never => { throw new Error(code); };
 /** The wallet origin of this deployment, or null when it is absent or invalid (managed wallets then stay unavailable). */
 export function walletOrigin(env: Env): WalletOrigin | null {
   const raw = env.FLOFI_WALLET_ORIGIN ?? '', app = publicOrigin(env);
-  if (!raw || !app) return null;
+  // V2-QA-017: a declared Railway Staging keeps its wallet origin unavailable, as before it had a public origin: it is still classified as
+  // production (which pins the production wallet host), so a wallet origin copied from production can never pair with the Staging app.
+  if (!raw || !app || declaredStage(env) !== null) return null;
   let url: URL, appUrl: URL;
   try { url = new URL(raw); appUrl = new URL(app); } catch { return null; }
   if (url.origin !== raw || url.username || url.password || url.host === appUrl.host) return null;

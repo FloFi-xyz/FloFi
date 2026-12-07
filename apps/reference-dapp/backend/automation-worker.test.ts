@@ -67,11 +67,34 @@ describe('BUILD-AUTOMATION-001 worker-side source resolution', () => {
   it('the Railway API loads its automation routes on plain Node through the same rule: two POST routes, no flow route', async () => {
     const result = await run(`
       const { loadAutomationApi } = await import('./backend/automation-api.ts');
-      const routes = await loadAutomationApi({ FLOFI_AUTOMATIONS: 'enabled' }, { db: {}, tenantId: 'default', backend: {}, logger: { info() {}, warn() {}, error() {} } });
-      console.log(JSON.stringify(routes.map(r => [r.method, r.name, r.pattern.source])));`);
+      const { routes, availability } = await loadAutomationApi({ FLOFI_AUTOMATIONS: 'enabled' }, { db: {}, tenantId: 'default', backend: {}, logger: { info() {}, warn() {}, error() {} } });
+      console.log(JSON.stringify({ routes: routes.map(r => [r.method, r.name, r.pattern.source]), availability }));`);
     expect(result.code).toBe(0);
-    expect(JSON.parse(result.stdout.trim())).toEqual([['POST', 'automations', '^\\/v1\\/automations\\/([A-Za-z]{1,40})$'],
-      ['POST', 'approvals', '^\\/v1\\/approvals\\/(view|claim|apply|share|resume)$']]);
+    // V2-QA-017: registered routes say nothing about the configuration behind them; the loader reports it (here: no origin, no secret).
+    expect(JSON.parse(result.stdout.trim())).toEqual({ routes: [['POST', 'automations', '^\\/v1\\/automations\\/([A-Za-z]{1,40})$'],
+      ['POST', 'approvals', '^\\/v1\\/approvals\\/(view|claim|apply|share|resume)$']],
+      availability: { enabled: false, code: 'AUTOMATION_CONFIGURATION_INVALID', reason: 'FLOFI_PUBLIC_ORIGIN' } });
+  });
+
+  it('V2-QA-017: on plain Node, a declared Railway Staging API and worker load valid automations; Railway production keeps refusing that origin', async () => {
+    const result = await run(`
+      const { loadAutomationApi } = await import('./backend/automation-api.ts');
+      const { loadAutomationWorker } = await import('./backend/automation-worker.ts');
+      const tenant = 'pv-staging-e919a753', logger = { info() {}, warn() {}, error() {} };
+      const railway = { RAILWAY_PROJECT_ID: 'p', RAILWAY_ENVIRONMENT_ID: 'e', FLOFI_AUTOMATIONS: 'enabled', FLOFI_AUTOMATION_PRICE_SOURCE: 'off',
+        FLOFI_PUBLIC_ORIGIN: 'https://flofi-git-staging-team.vercel.app', FLOFI_AUTOMATION_SECRET: 's'.repeat(48) };
+      const staging = { ...railway, FLOFI_DEPLOYMENT_ENVIRONMENT: 'staging', TENANT_ID: tenant };
+      const api = await loadAutomationApi(staging, { db: {}, tenantId: tenant, backend: {}, logger });
+      const worker = await loadAutomationWorker(staging, {}, tenant, logger);
+      const production = await loadAutomationWorker({ ...railway, TENANT_ID: 'default' }, {}, 'default', logger);
+      const productionApi = await loadAutomationApi({ ...railway, TENANT_ID: 'default' }, { db: {}, tenantId: 'default', backend: {}, logger });
+      console.log(JSON.stringify({ api: api.availability, worker: 'disabled' in worker ? worker : Object.keys(worker.handlers), telegram: worker.telegram,
+        production, productionApi: productionApi.availability }));`);
+    expect(result.code).toBe(0);
+    // The worker gets the evaluation handler only (no Telegram configured here): it proposes; it holds no signer and no submission path.
+    expect(JSON.parse(result.stdout.trim())).toEqual({ api: { enabled: true, code: null }, worker: ['automation.evaluate'], telegram: false,
+      production: { disabled: 'AUTOMATION_CONFIGURATION_INVALID', reason: 'FLOFI_PUBLIC_ORIGIN' },
+      productionApi: { enabled: false, code: 'AUTOMATION_CONFIGURATION_INVALID', reason: 'FLOFI_PUBLIC_ORIGIN' } });
   });
 
   it('a misconfigured or foreign-tenant worker disables automations only, with a closed code and no secret required', async () => {

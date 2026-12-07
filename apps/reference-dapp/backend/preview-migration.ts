@@ -10,6 +10,9 @@
  * database). So a tenant other than the seeded `default` outside the Preview namespace, or any tenant-scoped row outside it, means a
  * non-Preview deployment uses this database: `PREVIEW_DATABASE_NOT_DEDICATED`. A new, empty database passes. The check only reads, before
  * the runner takes its lock; a refusal changes nothing and fails the Preview build.
+ *
+ * V2-QA-017: a declared Railway Staging (`FLOFI_DEPLOYMENT_ENVIRONMENT=staging`) writes under its branch's `pv-` tenant, so this check cannot
+ * tell it from a Preview: a Preview whose `DATABASE_URL` is the Staging database must not set `FLOFI_MIGRATE_ON_BUILD` (docs/deploy/ENVIRONMENT.md).
  */
 import type { Queryable } from '@defi-workflow-engine/cloud-runtime';
 

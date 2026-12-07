@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { deploymentEnvironment, deploymentTenant, isHostedDeployment } from './deployment.ts';
+import { declaredStage, deploymentEnvironment, deploymentTenant, isHostedDeployment, publicOrigin } from './deployment.ts';
 import { cloudFlow, cloudFlowMode, cloudPreview, cloudRuns, flowRuntimeKind, observeSimulations } from './flow-runtime.ts';
 import { flowMode } from '../../backend/flows.ts';
 
@@ -31,6 +31,55 @@ describe('BUILD-CLOUD-PARITY-001 deployment identity', () => {
     expect(deploymentTenant({ VERCEL: '1', VERCEL_ENV: 'production' })).toBe('default');
     expect(deploymentTenant({ TENANT_ID: 'acme' })).toBe('acme');
     expect(() => deploymentTenant({ TENANT_ID: 'Bad Tenant' })).toThrow('TENANT_ID_INVALID');
+  });
+
+  // V2-QA-017: the Railway Staging API and worker serve the Vercel `staging` branch's origin and tenant, by an explicit declaration only.
+  const STAGING_ORIGIN = 'https://flofi-git-staging-team.vercel.app', STAGING_TENANT = 'pv-staging-e919a753';
+  const RAILWAY_PRODUCTION = { RAILWAY_PROJECT_ID: 'p', RAILWAY_ENVIRONMENT_ID: 'e', TENANT_ID: 'default' };
+  const RAILWAY_STAGING = { RAILWAY_PROJECT_ID: 'p', RAILWAY_ENVIRONMENT_ID: 'e', FLOFI_DEPLOYMENT_ENVIRONMENT: 'staging', TENANT_ID: STAGING_TENANT };
+  it('V2-QA-017: a declared Railway Staging accepts its own configured origin with its own tenant; production is unchanged', () => {
+    expect(declaredStage(RAILWAY_STAGING)).toBe('staging');
+    expect(deploymentTenant(RAILWAY_STAGING)).toBe(STAGING_TENANT);
+    // The same tenant the Vercel Preview of the `staging` branch derives, so both sides of Staging share one isolated tenant.
+    expect(deploymentTenant({ VERCEL: '1', VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'staging' })).toBe(STAGING_TENANT);
+    expect(publicOrigin({ ...RAILWAY_STAGING, FLOFI_PUBLIC_ORIGIN: STAGING_ORIGIN })).toBe(STAGING_ORIGIN);
+    // Every other contract keeps the production classification (wallet/card origins, provider environments, Developer live).
+    expect(deploymentEnvironment(RAILWAY_STAGING)).toBe('production');
+    expect(isHostedDeployment(RAILWAY_STAGING)).toBe(true);
+    // Railway production without the declaration: only the canonical origin, as before.
+    expect(declaredStage(RAILWAY_PRODUCTION)).toBeNull();
+    expect(publicOrigin({ ...RAILWAY_PRODUCTION, FLOFI_PUBLIC_ORIGIN: STAGING_ORIGIN })).toBeNull();
+    expect(publicOrigin({ ...RAILWAY_PRODUCTION, FLOFI_PUBLIC_ORIGIN: 'https://flofi.xyz' })).toBe('https://flofi.xyz');
+    expect(deploymentTenant(RAILWAY_PRODUCTION)).toBe('default');
+    expect(publicOrigin({ ...RAILWAY_PRODUCTION, FLOFI_DEPLOYMENT_ENVIRONMENT: '', FLOFI_PUBLIC_ORIGIN: 'https://flofi.xyz' })).toBe('https://flofi.xyz');
+  });
+  it('V2-QA-017: a Staging declaration never weakens anything — invalid, ambiguous or production-shaped settings fail closed', () => {
+    const origin = (env: Record<string, string | undefined>) => publicOrigin({ ...RAILWAY_STAGING, FLOFI_PUBLIC_ORIGIN: STAGING_ORIGIN, ...env });
+    // Not the production domain or a subdomain of it, never plain http, never a non-canonical or credentialed origin.
+    for (const FLOFI_PUBLIC_ORIGIN of ['https://flofi.xyz', 'https://FLOFI.XYZ', 'https://staging.flofi.xyz', 'https://wallet.flofi.xyz', `http://flofi-staging.example`,
+      'https://flofi.xyz.', 'https://staging.flofi.xyz.', 'https://flofi.xyz.:443', `${STAGING_ORIGIN}.`,
+      'http://127.0.0.1:3000', `${STAGING_ORIGIN}/`, `${STAGING_ORIGIN}/app`, 'https://u:p@flofi-staging.example', 'not a url', undefined])
+      expect([FLOFI_PUBLIC_ORIGIN, origin({ FLOFI_PUBLIC_ORIGIN })]).toEqual([FLOFI_PUBLIC_ORIGIN, null]);
+    expect(origin({ FLOFI_PUBLIC_ORIGIN: 'https://flofi.xyz.staging.example' })).toBe('https://flofi.xyz.staging.example');
+    // Staging needs its own tenant: never the production tenant, never an implicit default.
+    for (const TENANT_ID of [undefined, '', 'default']) {
+      expect(() => deploymentTenant({ ...RAILWAY_STAGING, TENANT_ID })).toThrow('STAGING_TENANT_REQUIRED');
+      expect(origin({ TENANT_ID })).toBeNull();
+    }
+    expect(() => deploymentTenant({ ...RAILWAY_STAGING, TENANT_ID: 'Bad Tenant' })).toThrow('TENANT_ID_INVALID');
+    // Only `staging`, only on Railway, never beside Vercel metadata: anything else has no origin and no tenant at all.
+    for (const env of [{ FLOFI_DEPLOYMENT_ENVIRONMENT: 'Staging' }, { FLOFI_DEPLOYMENT_ENVIRONMENT: 'production' }, { FLOFI_DEPLOYMENT_ENVIRONMENT: 'preview' },
+      { RAILWAY_PROJECT_ID: undefined, RAILWAY_ENVIRONMENT_ID: undefined }, { RAILWAY_PROJECT_ID: undefined, RAILWAY_ENVIRONMENT_ID: undefined, FLOFI_DEPLOYMENT: 'hosted' },
+      { VERCEL: '1' }, { VERCEL_ENV: 'production' }, { VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'staging' }]) {
+      expect([env, declaredStage({ ...RAILWAY_STAGING, ...env })]).toEqual([env, 'INVALID']);
+      expect([env, origin(env)]).toEqual([env, null]);
+      expect(() => deploymentTenant({ ...RAILWAY_STAGING, ...env })).toThrow('DEPLOYMENT_ENVIRONMENT_INVALID');
+    }
+    // A local (non-hosted) process may not declare itself Staging either.
+    expect(publicOrigin({ FLOFI_DEPLOYMENT_ENVIRONMENT: 'staging', FLOFI_PUBLIC_ORIGIN: 'http://127.0.0.1:3000' })).toBeNull();
+    // Vercel deployments are classified exactly as before.
+    expect(publicOrigin({ VERCEL: '1', VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'staging', FLOFI_PUBLIC_ORIGIN: STAGING_ORIGIN })).toBe(STAGING_ORIGIN);
+    expect(publicOrigin({ VERCEL: '1', VERCEL_ENV: 'production', FLOFI_PUBLIC_ORIGIN: STAGING_ORIGIN })).toBeNull();
   });
 });
 

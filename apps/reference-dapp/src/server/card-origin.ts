@@ -12,7 +12,7 @@
  *
  * Without a valid card origin, Add card is unavailable (nothing is collected); the SDK is never loaded on the product origin instead.
  */
-import { deploymentEnvironment, isHostedDeployment, publicOrigin } from './deployment.ts';
+import { declaredStage, deploymentEnvironment, isHostedDeployment, publicOrigin } from './deployment.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export type CardOrigin = { readonly origin: string; readonly host: string; readonly appOrigin: string; readonly appHost: string };
@@ -24,7 +24,9 @@ export const FLOFI_PRODUCTION_CARD_ORIGIN = 'https://cards.flofi.xyz';
 /** The card origin of this deployment, or null when absent or invalid (Add card then stays unavailable). */
 export function cardOrigin(env: Env): CardOrigin | null {
   const raw = env.FLOFI_CARD_ORIGIN ?? '', app = publicOrigin(env);
-  if (!raw || !app) return null;
+  // V2-QA-017: a declared Railway Staging keeps its card origin unavailable, as before it had a public origin: it is still classified as
+  // production (which pins the production card host), so a card origin copied from production can never pair with the Staging app.
+  if (!raw || !app || declaredStage(env) !== null) return null;
   let url: URL, appUrl: URL;
   try { url = new URL(raw); appUrl = new URL(app); } catch { return null; }
   if (url.origin !== raw || url.username || url.password || url.host === appUrl.host) return null;
