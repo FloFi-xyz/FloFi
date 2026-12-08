@@ -173,6 +173,10 @@
 .execution-receipt-steps .execution-receipt-link{align-self:flex-start;min-height:34px;padding:0 10px;font-size:13px}
 .execution-receipt-history{display:flex;justify-content:flex-end}
 .execution-receipt-technical{background:var(--surface)}
+/* V2-UX-TRANSFERS-002: a transfer's private message in its record (sender only). */
+.execution-receipt-message{display:grid;gap:4px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.execution-receipt-message h3{margin:0;font-size:13px}
+.execution-receipt-message p{margin:0;overflow-wrap:anywhere}
 .execution-receipt-technical>:not(summary){margin:14px 16px}
 .execution-receipt-technical .panel{box-shadow:none}
 .execution-receipt-record-context{margin:0 0 8px;color:var(--muted);font-size:13px}

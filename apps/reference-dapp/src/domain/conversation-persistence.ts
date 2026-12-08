@@ -69,6 +69,9 @@ export function historical(message: ChatMessage): ChatMessage {
 
 const strings = (value: unknown): value is readonly string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+/** BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: an execution confirmation's explorer links (absent, or at most 8 https pages with their labels). */
+const explorerLinks = (value: unknown) => value === undefined || Array.isArray(value) && value.length <= 8
+  && value.every(item => record(item) && typeof item.url === 'string' && item.url.length <= 512 && /^https:\/\//.test(item.url) && typeof item.label === 'string' && item.label.length <= 80);
 const lines = (value: unknown) => Array.isArray(value) && value.every(line => record(line) && typeof line.label === 'string' && typeof line.value === 'string');
 /**
  * Every part of a Review summary the chat's Review card reads (`components/conversation-cards.tsx`), checked before it is shown again: a record
@@ -105,13 +108,14 @@ export function storedMessage(value: unknown): ChatMessage | null {
   if (message.language !== undefined && message.language !== 'EN' && message.language !== 'PT') return null;
   if (message.verbatim !== undefined && typeof message.verbatim !== 'boolean') return null;
   if (message.fixedLanguage !== undefined && message.fixedLanguage !== true) return null;
+  if (!explorerLinks(message.explorer)) return null;
   if (message.link !== undefined && (!message.link || typeof (message.link as { path?: unknown }).path !== 'string' || typeof (message.link as { label?: unknown }).label !== 'string')) return null;
   if (message.variants !== undefined) {
     const variants = message.variants as Record<string, unknown> | null;
     if (!variants || typeof variants !== 'object') return null;
     for (const language of ['EN', 'PT']) {
       const variant = variants[language] as Record<string, unknown> | undefined;
-      if (!variant || typeof variant.text !== 'string' || (variant.notes !== undefined && !strings(variant.notes))) return null;
+      if (!variant || typeof variant.text !== 'string' || (variant.notes !== undefined && !strings(variant.notes)) || !explorerLinks(variant.explorer)) return null;
     }
   }
   const restored = withReadableReview(historical(message as unknown as ChatMessage));

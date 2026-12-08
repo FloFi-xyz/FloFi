@@ -7,6 +7,8 @@
  * is the footer's lifecycle button; on Simulate (BUILD-FLOFI-UX-EDITOR-FINOPS-001, B2) the panel hosts the shell's own Simulate control (`action`),
  * never an authorization. Nothing here quotes, signs, submits or retries; a balance that arrives never re-simulates by itself.
  */
+import { useTransferMessages } from '../state/transfer-message-draft';
+import { transferMessageKey, transferMessageOf } from '../domain/transfer-message';
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from 'react';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { ELEVATED_SLIPPAGE_WARNING_BPS } from '@defi-workflow-engine/workflow-contracts';
@@ -78,6 +80,8 @@ export function usePanelFocus(): PanelRoot {
 }
 
 export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
+  // V2-UX-TRANSFERS-002: the Send cards' private message drafts (read before any early return: hook order).
+  const messages = useTransferMessages();
   const { t, language } = useLocale();
   const { workflow, context, source, authorization, wallet, invalidWorkflow = false } = props;
   const stage = props.stage ?? 'simulate';
@@ -126,7 +130,9 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
   const stepCard = (variant: 'icons' | 'numbered') => <StepSummaryCard variant={variant} items={sim.steps.map(s => ({ key: s.id, action: s.action, title: s.action,
     amount: s === nativeSwap ? null : <>{t(s.input)}{s.result ? <>{' → '}<TokenAmountText className="numeric" value={s.result}/></> : null}</>,
     network: s.networks.length ? s.networks.join(' → ') : null,
-    recipient: s.destination ? { address: s.destination, own: Boolean(s.destinationOwned) } : null }))}/>;
+    recipient: s.destination ? { address: s.destination, own: Boolean(s.destinationOwned) } : null,
+    // V2-UX-TRANSFERS-002: a single Send's private message (the sender's own draft; never part of the workflow or the transaction).
+    message: sim.steps.length === 1 && s.destination && !s.destinationOwned ? transferMessageOf(messages.get(transferMessageKey(canvas.workflowId, s.id)) ?? '') || null : null }))}/>;
   // The rows every valid result states: each step's spend and expected result, the minimum, and the network fee; the Review adds the permissions.
   // A position-management workflow keeps its own rows; any other workflow states its steps in the step card above these rows (`stepCard`).
   const resultRows = <>

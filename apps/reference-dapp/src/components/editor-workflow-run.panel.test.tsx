@@ -663,3 +663,47 @@ describe('BUILD-FLOFI-MAINNET-EXEC-002 review round 2: a sponsored batch\'s gas 
     expect(render(state({ run, review: null }), 'PT')).toContain('Gás pago pela FloFi: 0.000002 ETH');
   });
 });
+
+describe('BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: Workflow progress says what the owner needs; engineering facts are under a collapsed "Details"', () => {
+  const FRIEND = '0x' + 'cd'.repeat(20), USDC = 'eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', HASH = '0x' + '9'.repeat(64), TX = `https://basescan.org/tx/${HASH}`;
+  const amount = { asset: USDC, units: '100000', decimals: 6, symbol: 'USDC', text: '0.1 USDC' };
+  const transfer = { index: 0, action: 'transfer', state: 'RECONCILED', flow: null, stepWorkflowHash: null, code: null, bound: null, outcome: { executionId: 'ex', kind: 'transfer',
+    status: 'RECONCILED', evidence: null, submissions: [{ chain: 'eip155:8453', hash: HASH, explorerUrl: TX }], spent: [{ asset: USDC, amount: '100000' }], received: [], receiptUrl: null } };
+  const completed = runOf({ state: 'COMPLETED', stepCount: 1, nextAction: 'NONE', steps: [transfer], groups: [group(0, { state: 'RECONCILED', signed: true,
+    gasPaid: { amount: '21000000000000', unit: 'wei', payer: OWNER }, planned: { steps: [{ index: 0, spend: amount, expected: null, minimum: null, recipient: FRIEND }], calls: 1, approvals: 0,
+      healthFactorAfter: null } })] });
+  const defaultView = (html: string) => html.split('<details class="review-panel-technical review-block-technical editor-run-details"')[0]!;
+  const details = (html: string) => html.split('editor-run-details"')[1]!;
+  it('a completed transfer: status, operation and network, the amount sent, the recipient, the fee paid and a link — without hashes, calls or reconciliation words (EN/PT)', () => {
+    const html = render(state({ run: completed, phase: 'done' })), shown = defaultView(html);
+    expect(shown).toContain('Workflow completed');
+    expect(shown).toContain('Transfer</strong>'); expect(shown).toContain(' · Base');
+    expect(shown).toContain('You sent'); expect(shown).toContain('0.1');
+    expect(shown).toContain('0xcdcd…cdcd');
+    expect(shown).toContain('Network fee');
+    expect(shown).toContain(`href="${TX}"`); expect(shown).toContain('View transaction');
+    // No transaction identifier as text (the link's own address is the explorer page), no mechanism, no reconciliation words.
+    for (const technical of [`>${HASH.slice(0, 10)}`, `title="${HASH}"`, 'One wallet confirmation: one atomic transaction', 'Reconciled', 'Every step reconciled.']) expect(shown).not.toContain(technical);
+    // Every technical fact stays, one click away, collapsed by default.
+    expect(html).toMatch(/<details class="review-panel-technical review-block-technical editor-run-details"><summary>Details<\/summary>/);
+    for (const technical of ['Every step reconciled.', 'One wallet confirmation: one atomic transaction', `${HASH.slice(0, 10)}…`, FRIEND]) expect(details(html)).toContain(technical);
+    const pt = defaultView(render(state({ run: completed, phase: 'done' }), 'PT'));
+    expect(pt).toContain('Fluxo concluído'); expect(pt).toContain('Você enviou'); expect(pt).toContain('Ver transação');
+  });
+  it('a multi-step run shows each step\'s state; pending and partial runs stay visible with their recovery notes', () => {
+    const running = runOf({ state: 'ATTENTION', steps: [step(0, 'RECONCILED'), step(1, 'UNCERTAIN')], groups: [group(0, { state: 'RECONCILED', signed: true }), group(1, { state: 'UNCERTAIN', signed: true })] });
+    const html = render(state({ run: running }));
+    expect(defaultView(html)).toContain('Workflow needs attention');
+    expect([...defaultView(html).matchAll(/class="editor-run-summary-state">([^<]*)</g)].map(m => m[1])).toEqual(['Completed', 'Outcome pending']);
+    expect(html).toContain('A submitted step has no final outcome yet. FloFi keeps observing it and never resubmits it.');
+    const partial = render(state({ run: runOf({ state: 'HALTED', halted: 'PARTIAL', steps: [step(0, 'RECONCILED'), step(1, 'FAILED')],
+      groups: [group(0, { state: 'RECONCILED', signed: true }), group(1, { state: 'FAILED', signed: true })] }) }));
+    expect(defaultView(partial)).toContain('Workflow partially completed');
+    expect(partial).toContain('Partially completed: the reconciled steps stay done');
+  });
+  it('Details is open while the owner is asked to authorize (its disclosures in view), collapsed otherwise', () => {
+    const due = runOf({ steps: [step(0, 'RECONCILED'), step(1, 'DELEGATED')], currentStep: 1, groups: [group(0, { state: 'RECONCILED', signed: true }), group(1, { state: 'PLANNED' })] });
+    expect(render(state({ run: due, review: review() }))).toMatch(/editor-run-details" open=""><summary>Details/);
+    expect(render(state({ run: completed, phase: 'done' }))).not.toMatch(/editor-run-details" open=""/);
+  });
+});

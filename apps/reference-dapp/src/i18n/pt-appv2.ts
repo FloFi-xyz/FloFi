@@ -159,6 +159,7 @@ export const portugueseAppV2: Readonly<Record<string, string>> = {
   'Repeat plan: {0}': 'Repetir plano: {0}',
   // Execution history (Minha conta)
   'Connect a wallet to see its execution history.': 'Conecte uma carteira para ver o histórico de execuções.',
+  'Bitcoin: your Bitcoin wallet lists the bitcoin it received and sent in Portfolio.': 'Bitcoin: sua carteira Bitcoin lista os bitcoins recebidos e enviados no Portfólio.',
   'Every execution of this wallet: its status, details, evidence and what needs you.': 'Todas as execuções desta carteira: status, detalhes, evidências e o que precisa de você.',
   'No request is waiting.': 'Nenhum pedido esperando.',
   'Search': 'Buscar',

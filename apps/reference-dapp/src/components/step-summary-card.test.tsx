@@ -37,3 +37,15 @@ describe('UX-01 / UX-03: StepSummaryCard', () => {
   });
   it('renders nothing without steps', () => { expect(render(<StepSummaryCard items={[]}/>)).toBe(''); });
 });
+
+// V2-UX-TRANSFERS-002: a Send's private message is shown in Review (EN and PT), and a step without one is unchanged.
+describe('V2-UX-TRANSFERS-002: the private message in Review', () => {
+  const send = { key: 'b', action: 'transfer', title: 'Send', amount: '10 USDC', network: 'Base', recipient: { address: ADDRESS, own: false } };
+  it('shows the message with who can read it, and nothing for a Send without one', () => {
+    const html = render(<StepSummaryCard items={[{ ...send, message: 'Pagamento do seu caderno' }]} variant="numbered"/>);
+    expect(html).toContain('data-private-message="">Private message: <q>Pagamento do seu caderno</q>');
+    expect(html).toContain('only you and the recipient, never on the blockchain');
+    expect(render(<StepSummaryCard items={[{ ...send, message: 'Pagamento do seu caderno' }]}/>, 'PT')).toContain('Mensagem privada: <q>Pagamento do seu caderno</q>');
+    expect(render(<StepSummaryCard items={[send]} variant="numbered"/>)).not.toContain('data-private-message');
+  });
+});

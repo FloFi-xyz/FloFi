@@ -137,16 +137,8 @@ for (const theme of ['light', 'dark'] as const) {
     const cursorStyles = () => graph.evaluate(element => ['.react-flow__pane', '.react-flow__node', 'input', 'button', '.react-flow__handle']
       .map(selector => { const target = element.querySelector(selector); return target ? getComputedStyle(target).cursor : null; }));
     const cursors = await cursorStyles(); const geometry = await canvas.boundingBox();
-    expect(cursors[0]).toContain(`/brand/flofi-mascot-cursor${theme === 'dark' ? '-dark' : ''}.png`);
-    expect(cursors[0]).toContain('29 3, default');
-    const cursorAsset = await page.evaluate(async value => {
-      const image = new Image(); image.src = `/brand/flofi-mascot-cursor${value === 'dark' ? '-dark' : ''}.png`; await image.decode();
-      const canvas = document.createElement('canvas'); canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
-      const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0);
-      const alpha = Array.from(context.getImageData(0, 0, canvas.width, canvas.height).data).filter((_, index) => index % 4 === 3);
-      return { width: image.naturalWidth, height: image.naturalHeight, transparent: alpha.includes(0), visible: alpha.includes(255) };
-    }, theme);
-    expect(cursorAsset).toEqual({ width: 32, height: 32, transparent: true, visible: true });
+    // V2-UX-POLISH-001: the idle canvas shows the standard system cursor (the FloFi logo cursor is retired); the contextual cursors stay.
+    expect(cursors[0]).toBe('auto');
     const primary = await graph.locator('.canvas-primary-action').boundingBox();
     const revision = await page.locator('.summary-bar').getAttribute('data-workflow-revision');
     const viewport = await graph.locator('.react-flow__viewport').getAttribute('style');
@@ -157,7 +149,7 @@ for (const theme of ['light', 'dark'] as const) {
     expect(await cursorStyles()).toEqual(cursors);
     expect(cursors[2]).toBe('text'); expect(cursors[3]).toBe('pointer');
     expect(await graph.locator('.react-flow__viewport').getAttribute('style')).toBe(viewport);
-    // The idle symbol yields to the existing middle-button canvas pan cursor.
+    // The idle cursor yields to the existing middle-button canvas pan cursor.
     await page.mouse.down({ button: 'middle' }); await page.mouse.move(box.x + box.width - 65, box.y + 112, { steps: 3 });
     await expect(graph.locator('.react-flow__pane')).toHaveCSS('cursor', 'grabbing'); await page.mouse.up({ button: 'middle' });
     await expect(graph.locator('.react-flow__pane')).toHaveCSS('cursor', cursors[0]!);

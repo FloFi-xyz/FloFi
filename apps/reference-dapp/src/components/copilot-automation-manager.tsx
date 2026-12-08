@@ -92,7 +92,7 @@ export function CopilotAutomationManager({ operation, request, owner, proof, dis
   const verb = operation === 'PAUSE' ? 'Pause' : operation === 'RESUME' ? 'Resume' : operation === 'ARCHIVE' ? 'Archive (delete)' : operation === 'RESCHEDULE' ? 'Change schedule' : null;
   return <section className="automation-card copilot-automation-manager" aria-label={t('Your automations')}>
     <h3>{t('Your automations')}</h3>
-    {!owner ? <p>{t('Connect a wallet from the header to use automations.')}</p> : verification === ownerKey && proof
+    {!owner ? <p>{t('Connect a wallet in the wallet selector to use automations.')}</p> : verification === ownerKey && proof
       ? <WalletProof namespace={owner.namespace} proof={{ ...proof, proven: null }}/>
       : !rules && !error ? <p role="status">{t('Loading automations…')}</p> : null}
     {rules && !candidates.length && <p>{t(WRITES.has(operation) ? 'None of your saved automations can take this change.' : 'You have no saved automations here yet.')}</p>}

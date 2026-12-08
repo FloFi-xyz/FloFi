@@ -40,6 +40,8 @@ import { CANVAS_BACKGROUND, CANVAS_GESTURES, CANVAS_PRO_OPTIONS, CanvasNavigator
 import { PanelRevealer, PanelRevealProvider } from './canvas-panel-reveal';
 import { WorkflowEditReview, workflowEditProposalVisible } from './workflow-edit-review';
 import { CardHeadToolsContext, ComposerCard, supplyReviewFormId, poolReviewFormId, poolProposalTarget, type CardDestination, type CardRecipient, type ComposerCardData } from './composer-card';
+import { setTransferMessage, useTransferMessages, useTransferMessagesAvailable } from '../state/transfer-message-draft';
+import { transferMessageKey } from '../domain/transfer-message';
 import { checkDestinationAddress, destinationEcosystemOf, destinationLabel } from '../domain/destination-wallet';
 import { localizedProvider, resolvedAddress, retryAccountWallets, useDestinationWallets } from '../state/destination-wallets';
 import { loadSavedRecipients, useSavedRecipients } from '../state/saved-recipients-store';
@@ -57,7 +59,7 @@ import { EDGE_STROKE, SimulateWorkflowCanvas } from './simulate-workflow-canvas'
 import { CANVAS_VISUAL_LABEL, canvasExecutionFor, edgeExecution, type CanvasExecution } from '../domain/canvas-execution';
 import { composerActions, composerSummary, composerNodeState, composerConnections, singleAmountProposalTarget, solanaLendingAmountKind, solanaLendingDetailLine } from '../domain/composer-presentation';
 import { canDeleteCanvasEdge, canDeleteCanvasNode, isTextEntry } from '../domain/canvas-keyboard';
-import { CANVAS_CLEARANCE, defaultCanvasPosition, shownCanvasPositions, readToolboxMode, saveToolboxMode, type ToolboxMode } from '../domain/canvas-layout';
+import { CANVAS_CLEARANCE, defaultCanvasPosition, shownCanvasPositions, readToolboxMode, saveToolboxMode, shownToolboxMode, type ToolboxMode } from '../domain/canvas-layout';
 import { canvasCardParams } from '../domain/canvas-card-summary';
 import { canvasCardStatus, editorStateDetail, hasCanvasDraft, EDITOR_STATE_LABEL, type EditorOverview } from '../domain/editor-overview';
 import { CANVAS_FOCUS_EVENT, CANVAS_HIGHLIGHT_EVENT } from './editor-overview-panel';
@@ -476,6 +478,8 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   // BUILD-RH-002: catalog-network assets resolve from the official catalog; load it whenever the Canvas shows an action on that network
   // (BUILD-BASE-001: Robinhood Chain and Base). The hook re-renders the Canvas when any catalog registers.
   const catalog = useNetworkCatalog();
+  // V2-UX-TRANSFERS-002: the Send cards' private message drafts (this page's memory only, never the workflow) and whether they can be kept.
+  const messageDrafts = useTransferMessages(), messagesAvailable = useTransferMessagesAvailable();
   // UX-007: a network chosen in a card's picker loads its token metadata before any amount is typed (stable, reused across keystrokes).
   // BUILD-FLOFI-BETA-REGRESSION-FIX-001 (FIX-06): a universal bridge node's `chainId` is its SOURCE chain only; its destination network's
   // catalog is loaded too, so the Bridge card shows the destination token's symbol instead of a raw contract reference.
@@ -517,6 +521,11 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   const [toolboxReady, setToolboxReady] = useState(false);
   // P0 approved UX (board 04): the rail is icon-only until the viewer expands it; the choice is remembered in this browser (read after mount).
   const [railExpanded, setRailExpanded] = useState(false);
+  // V2-UX-TRANSFERS-002 (#4): where the Editor presents its own header (the official V2: "Add step" opens every action), the Canvas never shows the
+  // tool rail, whatever layout this browser remembers. The remembered choice ('gryloo:toolbox-mode', the legacy surface's own) is read and kept
+  // as it is; it only no longer decides the V2 layout, so an old 'floating' choice cannot bring the rail back.
+  const presentsOwnHead = Boolean(useContext(CanvasHeadContext));
+  const shownToolbox = shownToolboxMode(toolboxMode, presentsOwnHead);
   const compactRail = useCompactRail();
   const railWide = railExpanded && !compactRail;
   const [lastAdded, setLastAdded] = useState<RailAction | null>(null);
@@ -547,7 +556,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   const railId = useId();
   useEffect(() => { setToolboxMode(readToolboxMode()); setRailExpanded(readRailExpanded()); setToolboxReady(true); }, []);
   useEffect(() => () => { if (tipTimer.current) clearTimeout(tipTimer.current); }, []);
-  useEffect(() => { onToolboxModeChange?.(toolboxMode); }, [toolboxMode, onToolboxModeChange]);
+  useEffect(() => { onToolboxModeChange?.(shownToolbox); }, [shownToolbox, onToolboxModeChange]);
   function changeToolboxMode(mode: ToolboxMode) {
     setToolboxMode(mode);
     saveToolboxMode(mode);
@@ -1002,6 +1011,10 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
         onApply: applyProposal,
       } } : {}),
       ...(node.actionType === 'asset.transfer' && nodeRecipient(node) ? { recipient: nodeRecipient(node)! } : {}),
+      // V2-UX-TRANSFERS-002: offered on a Send that is the workflow's only step (its own transfer flow keeps the message with its run).
+      ...(node.actionType === 'asset.transfer' && composerActions(workflow).length === 1 && nodeRecipient(node) && !nodeRecipient(node)!.ownerOnly ? { message: {
+        value: messageDrafts.get(transferMessageKey(workflow.workflowId, node.nodeId)) ?? '', available: messagesAvailable,
+        onChange: (next: string) => setTransferMessage(transferMessageKey(workflow.workflowId, node.nodeId), next) } } : {}),
       ...(lendingAction(node.actionType as CryptoAction) && fundingOf(node.nodeId, cryptoSelections[node.nodeId]) ? { funding: fundingOf(node.nodeId, cryptoSelections[node.nodeId])! }
         : provenanceOf(node.nodeId) ? { provenance: provenanceOf(node.nodeId)! } : {}),
       // BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: an ordinary Aave amount edit applies on Enter (no Review/Apply); a reserve picked on the card,
@@ -1082,7 +1095,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
           cardStatus: canvasCardStatus({ status: 'Draft', tone: 'neutral' }, true), batchPayment: batchCardData(batchSetup.id, draft, null, !batchSetup.edited) } });
     }
     return projected;
-  }, [environment, state, workflow, sequence, actionSetup, amountInputs, bridgeNetworkInputs, cryptoSelections, recipientInputs, editCanvasRecipient, editCryptoSelection, wallet.account, wallet.connect, solanaWallets, estimateOwner, destinations, selectedId, selectedIds, context, canvasLayout, review, editCanvasAmount, editSwapSetupDirection, editBridgeNetworks, reviewCanvasAmount, commitCanvasAmount, cancelCanvasAmount, openSettings, settingsId, pending, applyProposal, catalog.version, tr, batchSetup, batchDrafts, editBatchDraft, discardBatchDraft, applyBatchDraft]);
+  }, [environment, state, workflow, sequence, actionSetup, amountInputs, bridgeNetworkInputs, cryptoSelections, recipientInputs, messageDrafts, messagesAvailable, editCanvasRecipient, editCryptoSelection, wallet.account, wallet.connect, solanaWallets, estimateOwner, destinations, selectedId, selectedIds, context, canvasLayout, review, editCanvasAmount, editSwapSetupDirection, editBridgeNetworks, reviewCanvasAmount, commitCanvasAmount, cancelCanvasAmount, openSettings, settingsId, pending, applyProposal, catalog.version, tr, batchSetup, batchDrafts, editBatchDraft, discardBatchDraft, applyBatchDraft]);
   // Live pointer positions stay in React Flow state; layout is committed on release.
   // BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: the execution state joins each card's data (no position, size or content change). A card whose
   // step has started executing keeps the estimate it shows and asks for no new one (`useLiveQuote` frozen); a waiting step keeps its live estimate.
@@ -1288,8 +1301,8 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     selectNodes([], null);
     if (plan?.cascaded.length) setFeedback(removalFeedback(plan.cascaded.length));
   }
-  const fitPadding = toolboxMode === 'floating' ? railWide ? RAIL_EXPANDED_FIT_PADDING : RAIL_FIT_PADDING : COMPOSER_FIT_PADDING;
-  const rail = toolboxMode === 'floating';
+  const fitPadding = shownToolbox === 'floating' ? railWide ? RAIL_EXPANDED_FIT_PADDING : RAIL_FIT_PADDING : COMPOSER_FIT_PADDING;
+  const rail = shownToolbox === 'floating';
   const railTips = rail && !railWide;
   const lendingAllowed = activeNetworkScope() === 'ENGINEERING';
   const railButton = (action: RailAction) => {
@@ -1341,7 +1354,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     <button type="button" title={tr("Duplicate selection")} aria-label={tr("Duplicate selection")} disabled={!canDuplicate} onClick={() => selectionHandlers.current.duplicateSelection()}><DuplicateIcon/></button>
     <button type="button" className="canvas-selection-delete" aria-label={tr("Delete")} title={tr(deleteAllowed ? 'Delete' : 'Select a card to delete')} disabled={!deleteAllowed} onClick={() => selectionHandlers.current.deleteSelectedCard()}><DeleteIcon/></button>
   </div> } : null, [toolsInCard, canDuplicate, deleteAllowed, tr]);
-  return <section className={`canvas panel ${isLendingComposition(workflow)?'lending-canvas':''}`} tabIndex={-1} aria-label={tr("Workflow canvas")} data-toolbox={toolboxMode} data-toolbox-ready={toolboxReady} data-run-active={runActive || undefined} data-execution={execution ? execution.settled ? 'settled' : 'live' : undefined}>
+  return <section className={`canvas panel ${isLendingComposition(workflow)?'lending-canvas':''}`} tabIndex={-1} aria-label={tr("Workflow canvas")} data-toolbox={shownToolbox} data-toolbox-ready={toolboxReady} data-run-active={runActive || undefined} data-execution={execution ? execution.settled ? 'settled' : 'live' : undefined}>
     {/* UX-02: the shared Editor header row — identity on the left, the stage indicator centred, the Canvas controls on the right — the same row
         (and height) as on Simulate and Execute; the Create-only toolbar stays in its own row below. */}
     {presentHead ? presentHead({ runActive,

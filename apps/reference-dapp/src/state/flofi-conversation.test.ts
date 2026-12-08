@@ -1421,3 +1421,65 @@ describe('read-only questions, the current simulation and the conversation langu
     expect(controls.authorize).not.toHaveBeenCalled();
   });
 });
+
+describe('BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004 the whole-workflow run outcome, confirmed once in the chat', () => {
+  const RUN_OWNER = '0x' + 'ab'.repeat(20), FRIEND = '0x' + 'cd'.repeat(20), TX = 'https://basescan.org/tx/0x' + '1'.repeat(64);
+  const USDC = 'eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', amount = { asset: USDC, units: '100000', decimals: 6, symbol: 'USDC', text: '0.1 USDC' };
+  type Run = NonNullable<NonNullable<ConversationBridge['workflowRun']>['run']>;
+  const runOf = (state: string, stepState: string, id = 'c'): Run => ({ workflowRunId: 'wfr_' + id.repeat(26), approvalId: 'apr_' + id.repeat(26), state, mode: 'USER_FUNDED',
+    stepCount: 1, currentStep: 0, code: null, workflowHash: '0x' + '0'.repeat(64), expiresAt: '2999-01-01T00:00:00.000Z', completedAt: null, createdAt: '2026-12-08T00:00:00.000Z',
+    updatedAt: '2026-12-08T00:00:00.000Z', stepsVisible: true, nextAction: 'NONE', halted: null, resumable: false, authority: 'NONE', note: null,
+    steps: [{ index: 0, action: 'transfer', state: stepState, flow: null, stepWorkflowHash: null, code: null, bound: null, outcome: stepState !== 'RECONCILED' ? null
+      : { executionId: 'ex', kind: 'transfer', status: 'RECONCILED', evidence: null, submissions: [{ chain: 'eip155:8453', hash: '0x' + '1'.repeat(64), explorerUrl: TX }],
+        spent: [{ asset: USDC, amount: '100000' }], received: [], receiptUrl: null } }],
+    groups: [{ index: 0, chain: 'eip155:8453', strategy: 'EVM_WALLET_BATCH', signing: 'UPFRONT', steps: [0, 0], state: stepState === 'RECONCILED' ? 'RECONCILED' : 'SUBMITTED',
+      awaitsDelivery: null, code: null, validUntil: null, feePayer: RUN_OWNER, maxFee: null, gasPaid: null, submissions: [], batchId: null, signed: true,
+      planned: { steps: [{ index: 0, spend: amount, expected: null, minimum: null, recipient: FRIEND }], calls: 1, approvals: 0, healthFactorAfter: null } }] } as unknown as Run);
+  const withRun = (run: Run | null, phase = 'running', error: string | null = null) => { lifecycle({ workflowRun: { run, phase, error, owner: RUN_OWNER } }); return render(); };
+  const confirmations = (chat: FlofiConversation) => chat.messages.filter(message => /Transfer completed\./.test(message.text));
+
+  it('says the reconciled outcome once after the run it watched completes — never at submission, never again on polls, rerenders or reconnection', () => {
+    f.recipients = [{ id: 'rcp_' + 'a'.repeat(26), label: 'Alrimar', address: FRIEND, ecosystem: 'EVM' }];
+    withRun(null, 'authorizing');
+    let chat = withRun(runOf('RUNNING', 'DELEGATED'));
+    expect(confirmations(chat)).toHaveLength(0);
+    chat = withRun(runOf('RUNNING', 'DELEGATED'));
+    expect(chat.messages.some(message => /completed|sent/i.test(message.text) && message.role === 'flofi' && /Transfer/.test(message.text))).toBe(false);
+    chat = withRun(runOf('COMPLETED', 'RECONCILED'));
+    expect(confirmations(chat)).toHaveLength(1);
+    expect(last(chat)).toMatchObject({ text: 'Transfer completed. You sent 0.1 USDC to Alrimar on Base.', explorer: [{ url: TX, label: 'View transaction' }],
+      options: ['Add another action', 'Modify this workflow', ...last(chat).options!.slice(2)] });
+    // The existing post-execution offer stays: the workflow is kept open for more work (NEXT_STEP, executed).
+    expect(last(chat).question).toBeTruthy();
+    // Polls, re-renders, a reconnection (the run briefly unloaded) and the same run again: nothing more is said.
+    withRun(runOf('COMPLETED', 'RECONCILED')); withRun(null, 'idle'); withRun(runOf('COMPLETED', 'RECONCILED')); chat = render();
+    expect(confirmations(chat)).toHaveLength(1);
+  });
+
+  it('never announces a run first seen already final (restored after a page reload)', () => {
+    const chat = withRun(runOf('COMPLETED', 'RECONCILED', 'd'), 'done');
+    expect(chat.messages.some(message => /completed/i.test(message.text) && /Transfer|Workflow/.test(message.text))).toBe(false);
+  });
+
+  it('follows an owner action in this tab whose run appears already final, and says a pending run once, then its completion', () => {
+    withRun(null, 'wallet');
+    let chat = withRun(runOf('ATTENTION', 'UNCERTAIN', 'e'));
+    expect(last(chat).text).toMatch(/^Sent to the network on Base, with no final outcome yet\./);
+    const before = chat.messages.length;
+    chat = withRun(runOf('ATTENTION', 'UNCERTAIN', 'e'));
+    expect(chat.messages).toHaveLength(before);
+    chat = withRun(runOf('COMPLETED', 'RECONCILED', 'e'));
+    expect(confirmations(chat)).toHaveLength(1);
+  });
+
+  it('says a declined first request as nothing sent, and only in the chat surface', () => {
+    withRun(null, 'authorizing');
+    withRun(runOf('RUNNING', 'DELEGATED', 'f'), 'wallet');
+    const chat = withRun({ ...runOf('RUNNING', 'DELEGATED', 'f'), groups: runOf('RUNNING', 'DELEGATED', 'f').groups.map(g => ({ ...g, state: 'PREPARED', signed: false })) }, 'running', 'WALLET_REQUEST_REJECTED');
+    expect(last(chat).text).toMatch(/^You declined the request in your wallet\. Nothing was sent\./);
+    harness.unmount(); harness.slots = []; direct = false;
+    withRun(null, 'authorizing');
+    const quiet = withRun(runOf('COMPLETED', 'RECONCILED', 'g'));
+    expect(confirmations(quiet)).toHaveLength(0);
+  });
+});

@@ -200,7 +200,7 @@ export async function proveConnectedEvmWallet(page: Page, region: Locator, accou
  * opted-in engineering diagnostics. Read-only: it never simulates, accepts or signs anything itself.
  */
 export async function openProposalSimulationDetails(page: Page): Promise<void> {
-  if (await signingSurface(page).count()) await page.getByRole('button', { name: 'Open Canvas', exact: true }).click();
+  if (await signingSurface(page).count()) await page.getByRole('button', { name: 'View on Canvas', exact: true }).click();
   await openEditorSection(page, 'Simulate');
   await openSimulationDetails(page);
 }

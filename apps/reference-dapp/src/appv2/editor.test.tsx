@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // APPV2: the conversation and the Canvas side by side. Opening and closing is presentation (both stay mounted, one conversation element);
 // "Adicionar passo" lists only what the Canvas offers; "Repetir" presses the existing Simulate and nothing else, and never a closed control.
+import { readFileSync as readCss } from 'node:fs';
 import { useContext } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -209,5 +210,28 @@ describe('APPV2 conversation and Canvas', () => {
     expect(planValue('2 USDC', undefined)).toBe('2 USDC');
     expect(planValue('—', 'SOL/USDC')).toBe('SOL/USDC');
     expect(planValue('100 USDC', 'Base → Solana')).toBe('100 USDC · Base → Solana');
+  });
+});
+
+// V2-UX-TRANSFERS-002: the action picker's non-interactive group headings (Move · Yield · More) take a muted secondary color distinct from the
+// selectable rows, in both themes; the rows keep their colors.
+describe('V2-UX-TRANSFERS-002 action picker headings', () => {
+  const css = readCss(new URL('./editor.module.css', import.meta.url), 'utf8');
+  it('colors the headings (text and icon) apart from the rows, light and dark, and leaves the rows as they were', () => {
+    expect(css).toContain('.menuTitle { display: flex; align-items: center; gap: 6px; margin: 8px 12px 2px; font: var(--v2-text-label); color: var(--edge-label); }');
+    expect(css).toContain(':global(:root[data-theme="dark"]) .menuTitle { color: color-mix(in srgb, var(--v2-muted) 78%, var(--v2-paper)); }');
+    expect(css).toContain('background: transparent; color: var(--v2-ink);');
+    expect(css).toMatch(/\.menuIcon \{[^}]*color: var\(--v2-muted\)/);
+  });
+});
+
+// V2-UX-TRANSFERS-002 (#5): Execute's Workflow progress card — the run panel is the card's content (no frame within the frame, as on Simulate),
+// its word facts wrap in the card's sans, and the card's own actions stay in view at its bottom while the steps scroll.
+describe('V2-UX-TRANSFERS-002 Workflow progress card', () => {
+  const css = readCss(new URL('./editor.module.css', import.meta.url), 'utf8');
+  it('drops the nested panel frame, keeps long values inside the card and keeps the card actions reachable', () => {
+    expect(css).toContain('.editor .stage :global(.canvas-review-dock > .review-block-host > .editor-workflow-run.panel:not(.editor-review-block)) {\n  margin: 0; padding: 0; border: 0;');
+    expect(css).toContain('.editor .stage :global(.canvas-review-dock .editor-workflow-run .editor-run-facts dd) { min-width: 0; font-family: var(--v2-font-sans); overflow-wrap: anywhere; }');
+    expect(css).toContain('canvas-review-dock > .review-block-host > .execution-status-actions) {\n  position: sticky; bottom: 0;');
   });
 });

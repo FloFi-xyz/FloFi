@@ -84,6 +84,9 @@
 .operation-summary-line{overflow-wrap:anywhere}
 .operation-summary-detail,.operation-summary-network{color:var(--muted);font-size:13px}
 .operation-summary-recipient{color:var(--muted);font-size:12.5px}
+/* V2-UX-TRANSFERS-002: a Send's private message in Review, under its recipient. */
+.operation-summary-message{display:block;color:var(--ink);font-size:12.5px;overflow-wrap:anywhere}
+.operation-summary-message-note{color:var(--muted)}
 .operation-summary-recipient code{font-size:12px}
 .operation-summary-chip{flex:none;align-self:center;padding:3px 10px;border:1px solid var(--line);border-radius:999px;background:var(--surface-raised);color:var(--ink);font-size:12px;font-weight:500;white-space:nowrap}
 .simulation-explainer{display:flex;gap:10px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface-raised);font-size:13px;line-height:1.45}
@@ -120,3 +123,22 @@
 /* ── The FloFi Assistant's stage hint (C2: an expired Review): local, never part of the conversation. ── */
 .copilot-stage-note{margin:0 16px 10px}
 .copilot-stage-note .message{background:var(--warning-surface);border-color:transparent;color:var(--warning-text)}
+
+/* ── BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: Workflow progress's default view (every other fact under "Details"). Existing tokens only. ── */
+.editor-run-summary{display:grid;gap:12px;margin:4px 0 12px;min-width:0}
+.editor-run-summary .editor-run-status{color:var(--ink);font-size:14px;font-weight:600}
+.editor-run-status[data-tone="attention"] .simulation-status-dot{background:var(--amber)}
+.editor-run-status[data-tone="failed"] .simulation-status-dot{background:var(--red)}
+.editor-run-status:is([data-tone="progress"],[data-tone="neutral"]) .simulation-status-dot{background:var(--muted)}
+.editor-run-summary-steps{display:grid;gap:12px;margin:0;padding:0;list-style:none}
+.editor-run-summary-steps>li{display:grid;gap:4px;min-width:0}
+.editor-run-summary-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 6px;margin:0;font-size:14px}
+.editor-run-summary-head .editor-run-summary-state{margin-left:auto;color:var(--muted);font-size:12.5px}
+.editor-run-summary-rows{display:grid;gap:4px;margin:0}
+.editor-run-summary-rows>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;min-width:0;font-size:13px}
+.editor-run-summary-rows dt{color:var(--muted);flex:none}
+.editor-run-summary-rows dd{margin:0;min-width:0;text-align:right;overflow-wrap:anywhere}
+.editor-run-summary-fees{padding-top:8px;border-top:1px solid var(--line)}
+.editor-run-explorer{justify-self:start;font-size:13px}
+.editor-run-details .editor-run-reconciled{margin:0 0 8px;font-weight:600}
+.copilot-explorer-link{margin-top:6px}

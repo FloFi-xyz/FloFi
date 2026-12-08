@@ -106,3 +106,21 @@ export function rememberNativeWalletSelection(login: string, provider: string, a
 function clearNativeWalletSelection(): void {
   try { window.sessionStorage.removeItem(NATIVE_WALLET_SELECTION); } catch { /* The hint grants no permissions. */ }
 }
+
+/** A wallet connected in this browser, as a page acts for it. */
+export type SelectorWalletOwner = { readonly namespace: 'eip155' | 'solana'; readonly address: string };
+/**
+ * V2-UX-TRANSFERS-002 (#6): the wallet a page that is not about the Canvas plan acts for (Automations): the one the wallet selector shows — the
+ * ecosystem the person chose (Switch wallet), else their sign-in wallet's, else the only wallet connected (with both connected and no choice,
+ * `fallback`: the plan's) — and only while that wallet is connected in this browser (never a remembered address). Ownership is still proved and
+ * checked by the page as before; this only decides which connected wallet it asks about.
+ */
+export function selectorWalletOwner(input: { readonly chosen: WalletHintEcosystem | null; readonly login: WalletHintEcosystem | null; readonly evm: string | null;
+  readonly solana: string | null; readonly fallback: SelectorWalletOwner | null }): SelectorWalletOwner | null {
+  const evm = input.evm ? { namespace: 'eip155' as const, address: input.evm } : null;
+  const solana = input.solana ? { namespace: 'solana' as const, address: input.solana } : null;
+  const kind = input.chosen ?? input.login;
+  if (kind === 'evm') return evm;
+  if (kind === 'solana') return solana;
+  return evm && solana ? input.fallback ?? evm : evm ?? solana;
+}

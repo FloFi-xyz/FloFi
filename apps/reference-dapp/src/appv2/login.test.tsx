@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The approved Login design is the presentation of /login: a presentation of the existing sign-in screen. It never offers a method the deployment cannot run, never simulates
 // one, and names no wallet provider FloFi cannot open from this page.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { AccountState } from '../app/account-action';
@@ -53,5 +54,17 @@ describe('APPV2 sign-in', () => {
       expect(control?.[1]).toBe(language === 'EN' ? '<span lang="pt-BR">PT</span><span aria-hidden="true"> · </span><span data-on="true" lang="en">EN</span>'
         : '<span data-on="true" lang="pt-BR">PT</span><span aria-hidden="true"> · </span><span lang="en">EN</span>');
     }
+  });
+});
+
+// V2-UX-POLISH-001: the first row's title ("Create a wallet with email or Google", 280px at 16px) wrapped in the 420px card. It takes the V2 row-name
+// size and the row a 10px gap (a 270px column); the card keeps its width and a narrow card still wraps it.
+describe('V2-UX-POLISH-001 sign-in title', () => {
+  const css = readFileSync(new URL('./login.module.css', import.meta.url), 'utf8');
+  it('fits the title on one line without changing the card', () => {
+    expect(css).toContain('.rowTitle { font: 600 15px/1.3 var(--v2-font-sans); }');
+    expect(css).toContain('.managed { min-height: 64px; gap: 10px; background: var(--v2-blue-soft); }');
+    expect(css).toContain('width: 100%; max-width: 420px; padding: 22px 20px 20px;');
+    expect(css).not.toMatch(/rowTitle[^}]*(nowrap|ellipsis)/);
   });
 });

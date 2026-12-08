@@ -7,6 +7,7 @@
  */
 import { test, expect } from './fixtures';
 import { build } from 'vite';
+import { transferMessagesUnavailable } from './transfer-messages-unavailable';
 import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
 import { reviewNow } from '../src/test-utils/review-fixture';
@@ -18,7 +19,7 @@ test.beforeAll(async () => {
   for (const [name, path] of Object.entries({ 'node:crypto': 'crypto-browserify/index.js', buffer: 'buffer/index.js', 'node:buffer': 'buffer/index.js', stream: 'stream-browserify/index.js', events: 'events/events.js', string_decoder: 'string_decoder/string_decoder.js', util: 'util/util.js', vm: 'vm-browserify/index.js', process: 'process/browser.js' })) {
     aliases[name] = fileURLToPath(new URL(`${compiled}${path}`, import.meta.url));
   }
-  const result = await build({ root: fileURLToPath(new URL('../../../', import.meta.url)), configFile: false, logLevel: 'error', resolve: { alias: aliases },
+  const result = await build({ root: fileURLToPath(new URL('../../../', import.meta.url)), configFile: false, logLevel: 'error', resolve: { alias: aliases }, plugins: [transferMessagesUnavailable],
     define: { 'process.env.NODE_ENV': '"production"', __dirname: '"/"', global: 'globalThis' },
     build: { write: false, minify: false, rolldownOptions: { transform: { inject: { Buffer: ['buffer', 'Buffer'], process: 'process' } } },
       lib: { entry: fileURLToPath(new URL('../src/test-utils/simulate-panel-acceptance-harness.tsx', import.meta.url)), name: 'FloFiSimulatePanelAcceptance', formats: ['iife'] } } });

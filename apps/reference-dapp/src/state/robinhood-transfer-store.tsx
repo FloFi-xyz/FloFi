@@ -6,6 +6,9 @@ import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts'
 import { useWorkflow } from './workflow-store';
 import { injected, useBuild009Wallet, type SimulateOptions } from './build009-wallet-store';
 import { TRANSFER_NETWORKS } from '../domain/robinhood-transfer-authoring';
+import { attachTransferMessage, confirmTransferMessage } from '../app/transfer-message-action';
+import { transferMessageFor } from './transfer-message-draft';
+import { transferMessageKey } from '../domain/transfer-message';
 import { transferBegin, transferHandoff, transferInvalidate, transferObserve, transferRecoverReview, transferReport, transferReview,
   transferSimulate, transferStatus, transferWalletFailure } from '../app/robinhood-transfer-action';
 import type { TransferRecord, TransferWalletDiagnostic } from '../server/robinhood-transfer-service';
@@ -165,8 +168,14 @@ export function RobinhoodTransferProvider({ children }: { children: ReactNode })
       const refusal = reviewNonceRefusal('TRANSFER', evidence, 'RESPONSE_INVALID'); if (refusal) throw new Error(refusal);
     };
     let prepared = false;
+    // V2-UX-TRANSFERS-002: the step's private message, if the sender wrote one (never part of the workflow or the transaction).
+    const transferNode = snapshot.nodes.find(n => n.actionType === 'asset.transfer');
+    const message = transferNode ? transferMessageFor(transferMessageKey(snapshot.workflowId, transferNode.nodeId)) : null;
     try {
       await validateSession();
+      // Kept with this run before anything is prepared or the wallet opens: a refusal (not available here, invalid, …) stops this transfer with
+      // nothing sent. A transfer without a message never reaches this.
+      if (message) unwrap(await attachTransferMessage({ runId: record.id, sender: session.account, recipient: record.review.recipient, chain: record.review.chain, text: message }));
       const begin = unwrap(await transferBegin(record.id, session.account, snapshot)); accept(begin.record); prepared = true;
       await validateSession();
       accept(unwrap(await transferHandoff(record.id)));
@@ -203,6 +212,8 @@ export function RobinhoodTransferProvider({ children }: { children: ReactNode })
     // A failure keeps the honest pending record; its message is shown only while this run and this operation are still the current ones.
     const id = record.id;
     await follow(id).catch(cause => { if (operationEpoch.current === epoch && mountedRef.current && shownRun.current === id) setError(afterHash(cause)); });
+    // The message becomes readable by the recipient once FloFi's own record of this run shows it reconciled (read server-side; idempotent).
+    if (message) await confirmTransferMessage({ runId: id, sender: session.account }).catch(() => undefined);
   }); }
   return <Context.Provider value={{ record, busy, error, retired, signing, following: following !== null && following === record?.id, simulate, review, execute, observe, recoverReview, switchNetwork }}>
     {signing && <WalletPendingNotice/>}

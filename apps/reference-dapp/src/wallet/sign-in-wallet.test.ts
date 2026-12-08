@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountWalletReconnectAllowed, forgetAccountWalletReconnect, rememberSignIn, walletPreferenceAfterSignIn } from './sign-in-wallet';
 import { floFiWalletKey } from './evm-discovery';
 import { walletPreference } from './wallet-registry';
-import { beginWalletSelection, currentSelectedWallet, forgetWalletSelection, subscribeSelectedWallet } from './wallet-hint';
+import { beginWalletSelection, currentSelectedWallet, forgetWalletSelection, selectorWalletOwner, subscribeSelectedWallet } from './wallet-hint';
 
 const disconnected = { evm: 'io.metamask', solana: 'Phantom', evmDisconnected: true, solanaDisconnected: true };
 function memoryStorage() {
@@ -48,5 +48,25 @@ describe('BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001 a verified sign-in re-allows o
       expect(currentSelectedWallet()).toBeNull();
       expect(observed).toEqual(['solana', null]);
     } finally { unsubscribe(); }
+  });
+});
+
+// V2-UX-TRANSFERS-002 (#6): Automations acts for the wallet the wallet selector shows, never for the plan's ecosystem alone.
+describe('selectorWalletOwner', () => {
+  const evm = '0x' + 'a'.repeat(40), solana = '5'.repeat(44);
+  const plan = { namespace: 'solana' as const, address: solana };
+  it('follows the chosen ecosystem, then the sign-in wallet, then the only connected wallet', () => {
+    // The reported case: MetaMask connected and shown in the selector while the plan has a Solana step and no Solana wallet is connected.
+    expect(selectorWalletOwner({ chosen: null, login: null, evm, solana: null, fallback: null })).toEqual({ namespace: 'eip155', address: evm });
+    expect(selectorWalletOwner({ chosen: 'evm', login: 'solana', evm, solana, fallback: plan })).toEqual({ namespace: 'eip155', address: evm });
+    expect(selectorWalletOwner({ chosen: null, login: 'evm', evm, solana, fallback: plan })).toEqual({ namespace: 'eip155', address: evm });
+    expect(selectorWalletOwner({ chosen: 'solana', login: null, evm, solana, fallback: null })).toEqual(plan);
+    // Both connected and nothing chosen: the plan's wallet, as the selector itself shows then.
+    expect(selectorWalletOwner({ chosen: null, login: null, evm, solana, fallback: plan })).toEqual(plan);
+  });
+  it('never acts for a wallet that is not connected in this browser (switched away, disconnected, still restoring)', () => {
+    expect(selectorWalletOwner({ chosen: 'solana', login: null, evm, solana: null, fallback: null })).toBeNull();
+    expect(selectorWalletOwner({ chosen: 'evm', login: null, evm: null, solana, fallback: plan })).toBeNull();
+    expect(selectorWalletOwner({ chosen: null, login: null, evm: null, solana: null, fallback: null })).toBeNull();
   });
 });

@@ -32,7 +32,9 @@ export const ADMIN_COMMANDS = ['grant', 'revoke', 'list', 'end-sessions', 'audit
   // BUILD-BITCOIN-WALLET-002: 0041 (verified external Bitcoin wallet links).
   'bitcoin-wallet-links-migrate',
   // BUILD-FLOFI-CONVERSATION-HISTORY-001: 0042 (an account's opt-in conversation history).
-  'conversation-history-migrate'] as const;
+  'conversation-history-migrate',
+  // V2-UX-TRANSFERS-002: 0043 (a sender's private message on their own FloFi transfer).
+  'transfer-messages-migrate'] as const;
 /** What the privacy commands need from the process, injected so tests never touch stdin or the environment. */
 export type AdminCommandIo = { readonly env: Readonly<Record<string, string | undefined>>; readonly adminKey: () => Buffer; readonly wallet: () => Promise<string>;
   readonly now: () => Date };
@@ -86,7 +88,8 @@ export async function runAdminCommand(command: AdminCommand, values: Readonly<Re
     case 'lending-purge-migrate':
     case 'bitcoin-recipients-migrate':
     case 'bitcoin-wallet-links-migrate':
-    case 'conversation-history-migrate': {
+    case 'conversation-history-migrate':
+    case 'transfer-messages-migrate': {
       const activateSync = command === 'finops-sync-migrate', positionPurge = command === 'position-purge-migrate', singleStep = command === 'single-step-runs-migrate';
       const runPurge = command === 'workflow-run-purge-migrate';
       const projects = command === 'developer-projects-migrate';
@@ -95,7 +98,8 @@ export async function runAdminCommand(command: AdminCommand, values: Readonly<Re
       const revenue = command === 'revenue-origins-migrate', collection = command === 'revenue-collection-migrate';
       const lendingPurge = command === 'lending-purge-migrate', bitcoinRecipients = command === 'bitcoin-recipients-migrate';
       const walletLinks = command === 'bitcoin-wallet-links-migrate', conversations = command === 'conversation-history-migrate';
-      const count = conversations ? 14 : walletLinks ? 13 : bitcoinRecipients ? 12 : lendingPurge ? 11 : collection ? 10 : revenue ? 9 : studioCertification ? 8 : studio ? 7 : projects ? 6 : runPurge ? 5 : singleStep ? 4 : positionPurge ? 3 : activateSync ? 2 : 1;
+      const transferMessages = command === 'transfer-messages-migrate';
+      const count = transferMessages ? 15 : conversations ? 14 : walletLinks ? 13 : bitcoinRecipients ? 12 : lendingPurge ? 11 : collection ? 10 : revenue ? 9 : studioCertification ? 8 : studio ? 7 : projects ? 6 : runPurge ? 5 : singleStep ? 4 : positionPurge ? 3 : activateSync ? 2 : 1;
       const target = await db.query<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1');
       if (activateSync && (target.rows[0]?.version ?? 0) < 29) throw new Error('FINOPS_LEDGER_NOT_MIGRATED');
       // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: 0031 follows the optional FinOps 0029/0030, which keep their own owner-run procedures; this
@@ -127,6 +131,9 @@ export async function runAdminCommand(command: AdminCommand, values: Readonly<Re
       // BUILD-FLOFI-CONVERSATION-HISTORY-001: 0042 follows 0029–0041, each activated by its own owner-run procedure; this command never applies them
       // implicitly. On exact schema 41 it applies only the certified 0042; on 42 a rerun applies nothing.
       if (conversations && (target.rows[0]?.version ?? 0) < 41) throw new Error('CONVERSATION_HISTORY_REQUIRES_SCHEMA_41');
+      // V2-UX-TRANSFERS-002: 0043 follows 0029–0042, each activated by its own owner-run procedure; this command never applies them implicitly. On
+      // exact schema 42 it applies only the certified 0043; on 43 a rerun applies nothing.
+      if (transferMessages && (target.rows[0]?.version ?? 0) < 42) throw new Error('TRANSFER_MESSAGES_REQUIRES_SCHEMA_42');
       const migrations = await loadMigrations();
       // A command whose last migration is already applied verifies a newer certified schema against the shipped history (and the base-28
       // certificate) and leaves it alone: e.g. `finops-sync-migrate` on schema 31, or `single-step-runs-migrate` on schema 33.
@@ -137,14 +144,14 @@ export async function runAdminCommand(command: AdminCommand, values: Readonly<Re
         || (studioCertification && identities[7]?.name !== 'studio_certification') || (revenue && identities[8]?.name !== 'execution_origins_platform_fees')
         || (collection && identities[9]?.name !== 'platform_fee_authorizations') || (lendingPurge && identities[10]?.name !== 'lending_history_purge')
         || (bitcoinRecipients && identities[11]?.name !== 'bitcoin_recipients') || (walletLinks && identities[12]?.name !== 'bitcoin_wallet_links')
-        || (conversations && identities[13]?.name !== 'conversation_history'))
-        throw new Error(conversations ? 'CONVERSATION_HISTORY_MIGRATION_NOT_CERTIFIED' : walletLinks ? 'BITCOIN_WALLET_LINKS_MIGRATION_NOT_CERTIFIED' : bitcoinRecipients ? 'BITCOIN_RECIPIENTS_MIGRATION_NOT_CERTIFIED' : lendingPurge ? 'LENDING_PURGE_MIGRATION_NOT_CERTIFIED' : collection ? 'REVENUE_COLLECTION_MIGRATION_NOT_CERTIFIED' : revenue ? 'REVENUE_ORIGINS_MIGRATION_NOT_CERTIFIED' : studioCertification ? 'STUDIO_CERTIFICATION_MIGRATION_NOT_CERTIFIED' : studio ? 'STUDIO_MIGRATION_NOT_CERTIFIED' : projects ? 'DEVELOPER_PROJECTS_MIGRATION_NOT_CERTIFIED' : runPurge ? 'WORKFLOW_RUN_PURGE_MIGRATION_NOT_CERTIFIED' : singleStep ? 'SINGLE_STEP_RUNS_MIGRATION_NOT_CERTIFIED'
+        || (conversations && identities[13]?.name !== 'conversation_history') || (transferMessages && identities[14]?.name !== 'transfer_messages'))
+        throw new Error(transferMessages ? 'TRANSFER_MESSAGES_MIGRATION_NOT_CERTIFIED' : conversations ? 'CONVERSATION_HISTORY_MIGRATION_NOT_CERTIFIED' : walletLinks ? 'BITCOIN_WALLET_LINKS_MIGRATION_NOT_CERTIFIED' : bitcoinRecipients ? 'BITCOIN_RECIPIENTS_MIGRATION_NOT_CERTIFIED' : lendingPurge ? 'LENDING_PURGE_MIGRATION_NOT_CERTIFIED' : collection ? 'REVENUE_COLLECTION_MIGRATION_NOT_CERTIFIED' : revenue ? 'REVENUE_ORIGINS_MIGRATION_NOT_CERTIFIED' : studioCertification ? 'STUDIO_CERTIFICATION_MIGRATION_NOT_CERTIFIED' : studio ? 'STUDIO_MIGRATION_NOT_CERTIFIED' : projects ? 'DEVELOPER_PROJECTS_MIGRATION_NOT_CERTIFIED' : runPurge ? 'WORKFLOW_RUN_PURGE_MIGRATION_NOT_CERTIFIED' : singleStep ? 'SINGLE_STEP_RUNS_MIGRATION_NOT_CERTIFIED'
           : positionPurge ? 'POSITION_PURGE_MIGRATION_NOT_CERTIFIED' : 'FINOPS_MIGRATION_NOT_CERTIFIED');
       // A later release that ships 0029/0030 in its own migration list applies them as ordinary migrations; never twice.
       const migrationsToApply = await Promise.all(identities.filter(identity => !migrations.some(shipped => shipped.version === identity.version)).map(async identity => {
         const sql = await readFile(forwardMigrationSqlUrl(identity), 'utf8');
         if (createHash('sha256').update(sql).digest('hex') !== identity.sha256)
-          throw new Error(identity.version === 42 ? 'CONVERSATION_HISTORY_MIGRATION_DIGEST_MISMATCH' : identity.version === 41 ? 'BITCOIN_WALLET_LINKS_MIGRATION_DIGEST_MISMATCH' : identity.version === 40 ? 'BITCOIN_RECIPIENTS_MIGRATION_DIGEST_MISMATCH' : identity.version === 39 ? 'LENDING_PURGE_MIGRATION_DIGEST_MISMATCH' : identity.version === 38 ? 'REVENUE_COLLECTION_MIGRATION_DIGEST_MISMATCH' : identity.version === 37 ? 'REVENUE_ORIGINS_MIGRATION_DIGEST_MISMATCH' : identity.version === 36 ? 'STUDIO_CERTIFICATION_MIGRATION_DIGEST_MISMATCH' : identity.version === 35 ? 'STUDIO_MIGRATION_DIGEST_MISMATCH' : identity.version === 34 ? 'DEVELOPER_PROJECTS_MIGRATION_DIGEST_MISMATCH' : identity.version === 33 ? 'WORKFLOW_RUN_PURGE_MIGRATION_DIGEST_MISMATCH' : identity.version === 32 ? 'SINGLE_STEP_RUNS_MIGRATION_DIGEST_MISMATCH'
+          throw new Error(identity.version === 43 ? 'TRANSFER_MESSAGES_MIGRATION_DIGEST_MISMATCH' : identity.version === 42 ? 'CONVERSATION_HISTORY_MIGRATION_DIGEST_MISMATCH' : identity.version === 41 ? 'BITCOIN_WALLET_LINKS_MIGRATION_DIGEST_MISMATCH' : identity.version === 40 ? 'BITCOIN_RECIPIENTS_MIGRATION_DIGEST_MISMATCH' : identity.version === 39 ? 'LENDING_PURGE_MIGRATION_DIGEST_MISMATCH' : identity.version === 38 ? 'REVENUE_COLLECTION_MIGRATION_DIGEST_MISMATCH' : identity.version === 37 ? 'REVENUE_ORIGINS_MIGRATION_DIGEST_MISMATCH' : identity.version === 36 ? 'STUDIO_CERTIFICATION_MIGRATION_DIGEST_MISMATCH' : identity.version === 35 ? 'STUDIO_MIGRATION_DIGEST_MISMATCH' : identity.version === 34 ? 'DEVELOPER_PROJECTS_MIGRATION_DIGEST_MISMATCH' : identity.version === 33 ? 'WORKFLOW_RUN_PURGE_MIGRATION_DIGEST_MISMATCH' : identity.version === 32 ? 'SINGLE_STEP_RUNS_MIGRATION_DIGEST_MISMATCH'
             : identity.version === 31 ? 'POSITION_PURGE_MIGRATION_DIGEST_MISMATCH' : 'FINOPS_MIGRATION_DIGEST_MISMATCH');
         return { ...identity, sql };
       }));

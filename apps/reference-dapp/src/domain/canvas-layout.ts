@@ -101,6 +101,11 @@ export function readToolboxMode(): ToolboxMode {
   } catch { /* storage is optional */ }
   return 'top';
 }
+/**
+ * V2-UX-TRANSFERS-002 (#4): the layout the Canvas shows. Where the Editor presents its own header (the official V2, whose "Add step" opens every
+ * action) it is always the docked one — never the tool rail — whatever this browser remembers; the legacy surface keeps the remembered choice.
+ */
+export const shownToolboxMode = (remembered: ToolboxMode, presentsOwnHead: boolean): ToolboxMode => presentsOwnHead ? 'top' : remembered;
 export function saveToolboxMode(mode: ToolboxMode): void {
   try { localStorage.setItem(toolboxModeKey, mode); } catch { /* storage is optional */ }
 }

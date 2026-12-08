@@ -27,6 +27,11 @@ export type WorkflowNavigation = { list: LibraryList | null; busy: boolean; erro
   loading?: boolean; connected?: boolean; restoring?: boolean; verification?: ReactNode;
   /** BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: the wallet's execution records (executed history and records that need attention), in the same list. */
   records?: ReactNode;
+  /**
+   * V2-UX-TRANSFERS-002: the History's wallet (the owner of these records), whose received and sent token movements the V2 Execution History
+   * lists beside its workflow records. Read only for a wallet this browser proved or the signed-in account holds (`/api/dashboard/activity`).
+   */
+  activityAccount?: string | null;
   /** P0 approved UX (board 11): the page's primary "Create workflow", opening the Chat entry. */
   create?: (() => void) | undefined;
   open(id: string): void; refresh(): void; changeHistory?(id: string, action: 'DELETE' | 'ARCHIVE'): Promise<HistoryDisposition> };

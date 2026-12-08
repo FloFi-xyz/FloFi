@@ -107,7 +107,7 @@ describe('BUILD-BITCOIN-WALLET-002: certificate for 0041 bitcoin_wallet_links (v
     expect(CERTIFICATE.base).toEqual(V28[27]);
     expect(CERTIFICATE.migrations.slice(0, 13).map(m => m.version)).toEqual([29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41]);
     expect(CERTIFICATE.migrations[12]).toEqual({ version: 41, name: 'bitcoin_wallet_links', sha256: SHA_0041 });
-    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#34-certificate-0042_conversation_history');
+    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#35-certificate-0043_transfer_messages');
     expect(forwardMigrationSqlUrl(CERTIFICATE.migrations[12]!).pathname).toMatch(/\/packages\/cloud-runtime\/optional-migrations\/0041_bitcoin_wallet_links\.sql$/);
     // 0001–0040 stay exactly as shipped or certified: the base and every earlier identity are unchanged.
     expect(CERTIFICATE.migrations.slice(0, 12).map(m => m.version)).toEqual([29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]);

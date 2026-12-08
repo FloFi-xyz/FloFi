@@ -27,7 +27,7 @@ beforeAll(async () => {
   t = await createTestDatabase({ migrated: false });
   const certificate = CERTIFIED_FORWARD_MIGRATIONS.find(c => c.base.version === 28)!;
   const forward: Migration[] = await Promise.all(certificate.migrations.map(async m => ({ ...m, sql: await readFile(forwardMigrationSqlUrl(m), 'utf8') })));
-  expect(await migrate(t.db, [...await loadMigrations(), ...forward])).toHaveLength(42);
+  expect(await migrate(t.db, [...await loadMigrations(), ...forward])).toHaveLength(43);
   await ensureTenant(t.db, 'default');
   await t.db.query(`INSERT INTO flofi_accounts (tenant_id, account_id) VALUES ('default', $1)`, [ACCOUNT]);
 }, 120_000);

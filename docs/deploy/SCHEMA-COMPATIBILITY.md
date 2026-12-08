@@ -1559,3 +1559,23 @@ The migration creates three empty tables, their constraints and indexes. The two
 - `apps/reference-dapp/src/accounts/conversation-store.pg.test.ts` proves the store: opt-in, sealing, isolation, idempotent and concurrent appends, rename, pin, delete, title search and export.
 
 Emergency reversal (0042 as head only, and only while no choice, conversation or message exists; it never deletes one): `RELEASE-CONVERSATION-HISTORY-0042.reversal.sql` drops only the 0042 tables and removes only its ledger row.
+
+## 35. Certificate 0043_transfer_messages
+
+| Base history | Certified forward migration | SHA-256 |
+| --- | --- | --- |
+| 0028 `saved_recipients` plus certified 0029–0042 | 0043 `transfer_messages` | `f0071c6af8a4ca8c9e3bd77789b5c6d382a3aaa5d5d811544136691bb3e9483f` |
+
+Release A carries the exact SQL and can continue serving schema 42. When schema 43 is present, the runtime role holds its grants and the dedicated `FLOFI_TRANSFER_MESSAGE_SECRET` is set, a sender can attach a private message (at most 280 characters) to one of their own FloFi transfer runs (V2-UX-TRANSFERS-002). The application seals it (AES-256-GCM under a key derived from the dedicated secret, bound to tenant, table, run and column); the database holds the run, both wallets, the network, the confirmed transaction and the times in clear, and no plaintext copy or index of the message. It is read by verified wallet ownership only: the sender's wallet, and the recipient's wallet once `transaction_id` is set from the sender's own reconciled execution record. It is never on chain (not in the workflow, the transaction, its calldata or a Solana memo) and is never financial authority. Without the secret, or before 0043 is in the ledger with its exact identity, the feature reports `TRANSFER_MESSAGES_UNAVAILABLE` and transfers behave exactly as before.
+
+The migration creates one empty table, its constraints and two indexes. It references no existing table, so it locks none; its five-second lock timeout bounds the only wait it can meet (a concurrent creator of the same name), after which it rolls back entirely. The ordinary migration still ships schema 28. No production migration is part of Release A.
+
+- 0043 is applied only by `transfer-messages-migrate` on exact schema 42 (`TRANSFER_MESSAGES_REQUIRES_SCHEMA_42` below it; a rerun on 43 applies nothing). Release B is that owner-run command after every database consumer runs this certificate.
+- The least-privilege policy is pinned to the schema-43 ledger. The runtime role reads and inserts messages and updates only `content_sealed`, `updated_at`, `transaction_id` and `confirmed_at`; it never deletes or truncates one. No other role has access. Re-apply it in the same window as the activation; until then the store refuses with `TRANSFER_MESSAGES_UNAVAILABLE`.
+- A build carrying this certificate cold-starts on schema 42 and on schema 43. A build whose certificate stops at 0042 refuses schema 43 (`MIGRATION_HISTORY_MISMATCH`).
+- Messages are keyed by `(tenant_id, run_id)` and by wallet, never by account: there is no foreign key, and deleting a FloFi account does not remove a message its wallets sent or received. The runtime cannot delete a message. Retention and an erasure procedure are open owner decisions (see the runbook).
+- `packages/cloud-runtime/test/certificate-0043.pg.test.ts` proves the exact bytes, the catalog diff (exactly the new table and its two indexes, one sealed content column, no foreign key), the run, wallet, network, key-version, sealed-size, transaction and confirmation checks, one message per tenant and run, complete rollback on failure or lock timeout, and the emergency reversal.
+- `apps/reference-dapp/backend/transfer-messages-migrate.pg.test.ts` proves the operator command.
+- `apps/reference-dapp/backend/database-privileges.pg.test.ts` proves the store's lifecycle under the runtime role's 0043 grants, and that the role can change no other column, delete or truncate.
+
+Emergency reversal (0043 as head only, and only while no message exists, confirmed or not; it never deletes one): `RELEASE-TRANSFER-MESSAGES-0043.reversal.sql` drops only the 0043 table and removes only its ledger row.

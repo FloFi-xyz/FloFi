@@ -2,7 +2,7 @@
 /** HOTFIX-P1-FLIGHT-ACCESS-AND-CHAT-RECOVERY-001: what this tab keeps of the FloFi chat, for whom and for how long. A memory Storage only. */
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { ChatMessage } from './chat-message';
-import { CONVERSATION_LIMITS, CONVERSATION_STORAGE_PREFIX, conversationStorageKey, forgetConversations, historical, mayHoldSecret, pruneConversations, readConversation, writeConversation } from './conversation-persistence';
+import { CONVERSATION_LIMITS, CONVERSATION_STORAGE_PREFIX, conversationStorageKey, forgetConversations, historical, mayHoldSecret, pruneConversations, readConversation, storedMessage, writeConversation } from './conversation-persistence';
 import { conversationScopeOf } from '../server/conversation-scope';
 const KEY = new Uint8Array(32).fill(7);
 
@@ -176,5 +176,16 @@ describe('restored Review summaries', () => {
     expect(restored.text).toBe('Your workflow Review is ready.');
     expect(restored).not.toHaveProperty('review');
     expect(restored.variants).toEqual({ EN: { text: 'Ready.' }, PT: { text: 'Pronto.' } });
+  });
+});
+
+describe('BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: an execution confirmation\'s explorer links', () => {
+  const TX = 'https://basescan.org/tx/0x' + '1'.repeat(64);
+  it('are kept as written (https only), in each language variant, and anything else makes the record unusable', () => {
+    const confirmation = { id: 3, role: 'flofi', text: 'Transfer completed. You sent 0.1 USDC to Alrimar on Base.', explorer: [{ url: TX, label: 'View transaction' }],
+      variants: { EN: { text: 'Transfer completed.', explorer: [{ url: TX, label: 'View transaction' }] }, PT: { text: 'Transferência concluída.', explorer: [{ url: TX, label: 'Ver transação' }] } } };
+    expect(storedMessage(confirmation)).toMatchObject({ explorer: [{ url: TX }], variants: { PT: { explorer: [{ url: TX, label: 'Ver transação' }] } } });
+    expect(storedMessage({ ...confirmation, explorer: [{ url: 'javascript:alert(1)', label: 'View transaction' }] })).toBeNull();
+    expect(storedMessage({ ...confirmation, variants: { ...confirmation.variants, PT: { text: 'x', explorer: [{ url: 'http://example.org', label: 'x' }] } } })).toBeNull();
   });
 });

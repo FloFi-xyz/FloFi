@@ -90,7 +90,7 @@ test.describe('BUILD-DEVELOPER-001 third-party integration (SDK → FloFi /appro
       expect(response?.headers()['content-security-policy']).toContain("connect-src 'self'");
       expect(response?.headers()['content-security-policy']).toContain("frame-ancestors 'none'");
       const region = approval(page);
-      await expect(region).toContainText('From Acme Wallet');
+      await expect(region).toContainText('Request sent by Acme Wallet');
       await expect(region).toContainText('Nothing is authorized yet.');
       await expect(region).toContainText('Created by Acme Wallet, a third-party app registered with FloFi, not by FloFi.');
       await expect(region).not.toContainText('AI assistant');

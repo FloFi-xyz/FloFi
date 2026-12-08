@@ -72,6 +72,9 @@ function Row({ transfer, flofi }: { transfer: WalletTransfer; flofi: boolean }) 
         <code title={transfer.transaction}>{shortAddress(transfer.transaction)}</code>
         {transfer.explorerUrl && <a href={transfer.explorerUrl} target="_blank" rel="noopener noreferrer">{t('View transaction')}</a>}
       </p>
+      {/* V2-UX-TRANSFERS-002: the private message of this confirmed FloFi transfer, sent to (IN) or by (OUT) this wallet; never chain data. */}
+      {transfer.message && <p className="wallet-activity-message" data-private-message="">
+        <span>{t(transfer.direction === 'IN' ? 'Private message from the sender' : 'Your private message')}</span> <q>{transfer.message}</q></p>}
     </div>
     <p className="wallet-activity-amount numeric" data-direction={transfer.direction}>
       <TokenBrandIcon symbol={transfer.asset.symbol} network={transfer.networkName} address={transfer.asset.address}/>

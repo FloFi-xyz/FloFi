@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
+import { attachTransferMessage, confirmTransferMessage } from '../app/transfer-message-action';
+import { transferMessageFor } from './transfer-message-draft';
+import { transferMessageKey } from '../domain/transfer-message';
 import { WalletPendingNotice } from '../components/wallet-pending-notice';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
@@ -110,6 +113,14 @@ export function SolanaTransferProvider({ children }: { children: ReactNode }) {
     // A different connected account is never substituted for the reviewed owner: its own fresh simulation and Review are required.
     if (current.account.address !== record.review.owner) throw new Error(`${X}_WRONG_OWNER`);
     const snapshot = latest.current;
+    // V2-UX-TRANSFERS-002: the step's private message is kept with this run before anything is prepared or signed; a refusal stops the transfer
+    // here with nothing sent. A transfer without a message never reaches this.
+    const transferNode = snapshot.nodes.find(n => n.actionType === 'asset.transfer');
+    const message = transferNode ? transferMessageFor(transferMessageKey(snapshot.workflowId, transferNode.nodeId)) : null;
+    if (message) {
+      const kept = await attachTransferMessage({ runId: record.id, sender: current.account.address, recipient: record.review.recipient, chain: record.review.chain, text: message });
+      if (!kept.ok) throw new Error(kept.code);
+    }
     const begin = await solanaTransferBegin(own, record.id, current.account.address, snapshot); if (!begin.ok) throw new Error(begin.code);
     accept(begin.value.record);
     let signed: string;
@@ -133,6 +144,8 @@ export function SolanaTransferProvider({ children }: { children: ReactNode }) {
     const submitted = await solanaTransferSubmit(own, record.id, signed); if (!submitted.ok) throw new Error(submitted.code);
     accept(submitted.value);
     if (submitted.value.attempt?.signature) await poll(record.id);
+    // Readable by the recipient once FloFi's own record of this run shows it reconciled (read server-side; idempotent).
+    if (message) await confirmTransferMessage({ runId: record.id, sender: current.account.address }).catch(() => undefined);
   }); }
   async function observe() { await operation(async () => { if (!record) throw new Error(`${X}_RUN_MISSING`); await poll(record.id); }); }
   return <Context.Provider value={{ record, owner: session?.account.address ?? null, network, walletChain, busy: busy || recovering, error, retired, recovered,

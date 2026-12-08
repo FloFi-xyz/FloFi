@@ -150,6 +150,10 @@
 .legacy :global(.ux-row-main) { flex: 1; min-width: min(220px, 100%); }
 .legacy :global(.ux-row-name) { margin: 0; font: 600 15px/1.35 var(--v2-font-sans); color: var(--v2-ink); }
 .legacy :global(.ux-row-toggle) { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+/* V2-UX-POLISH-001: a record's name ("Bridge", "Swap") is its details toggle, and its `⌄`/`⌃` glyph only had the approved list's styling
+   (`.ux-page .ux-row-chevron`), which this host does not have: here it sat against the name in a fallback font and read as "Bridgeᵥ". The name
+   shows alone; the toggle, its accessible name and its expanded state are unchanged. */
+.legacy :global(.ux-row-chevron) { display: none; }
 .legacy :global(.ux-row-meta) { margin: 0; font: 400 12px/1.45 var(--v2-font-mono); color: var(--v2-muted); }
 .legacy :global(.ux-row-actions) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .legacy :is(:global(.ux-button), :global(.workspace-action)) {
@@ -178,7 +182,7 @@
 .legacy :global(.dashboard-notice) p { margin: 0; font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
 .legacy :global(.dashboard-notice-icon) { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--v2-radius-md); background: var(--v2-blue-soft); color: var(--v2-blue-ink); }
 /* The records list of Planos salvos lists runs only: the plans are the cards above, so its "Saved" filter has nothing to choose. */
-.history :global(.ux-chips) > :nth-child(3) { display: none; }
+.history :global(.ux-workflow-list) > :global(.ux-chips) > :nth-child(3) { display: none; }
 /* V2-QA-018: the records list keeps its own inset, as the approved list does (`.ux-workflow-rows`, 4px 22px): the shared `.legacy .ux-list` reset
    set it to 0, so each row's icon and ⋯ menu touched the panel's border. 20px is this page's panel inset (`.legacy .ux-panel`). With that inset the
    name keeps the approved list's minimum (10rem), so a row's status, Open and ⋯ stay on its line on desktop as before (the shared 220px minimum
@@ -188,6 +192,36 @@
 /* On the narrowest windows (320px) the status, Open and ⋯ stay one group on one line: the status pill wraps its own text instead (the approved list's rule). */
 .history :global(.ux-workflow-rows .ux-row-actions) { flex-wrap: nowrap; max-width: 100%; }
 .history :global(.ux-workflow-rows .ux-row-actions > .ux-tag) { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+/* V2-UX-TRANSFERS-002: the wallet's received and sent token movements beside the records (`WalletActivity`; the approved list's layout, in V2
+   tokens: its own `.ux-page` rules do not reach this host). All · Workflows · Received · Sent are the History's views, not the records' filter. */
+.historyViews { margin: 0; }
+.activity :global(.wallet-activity) { display: grid; gap: 10px; }
+.activity :global(.wallet-activity .ux-panel-head) { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.activity :global(.wallet-activity .ux-panel-head > div) { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.activity :global(.wallet-activity h2) { margin: 0; }
+.activity :global(.wallet-activity-row) { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: start; gap: 14px; padding: 12px 0; }
+.activity :global(.wallet-activity-icon) { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--v2-radius-md); background: var(--v2-soft); color: var(--v2-muted); }
+.activity :global(.wallet-activity-row[data-direction="IN"] .wallet-activity-icon) { background: var(--v2-green-soft); color: var(--v2-green); }
+.activity :global(.wallet-activity-main) { display: grid; gap: 4px; min-width: 0; }
+.activity :global(.wallet-activity-main p) { margin: 0; }
+.activity :global(.wallet-activity-title) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font: 600 15px/1.35 var(--v2-font-sans); color: var(--v2-ink); }
+.activity :global(.wallet-activity-meta) { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-width: 0; font: 400 12px/1.45 var(--v2-font-mono); color: var(--v2-muted); }
+.activity :global(.wallet-activity-meta code) { font-size: 11px; overflow-wrap: anywhere; }
+.activity :global(.wallet-activity-meta a) { color: var(--v2-blue-ink); }
+.activity :global(.wallet-activity-network) { display: inline-flex; align-items: center; gap: 4px; }
+.activity :global(.wallet-activity-network img), .activity :global(.wallet-activity-amount img) { width: 16px; height: 16px; }
+.activity :global(.wallet-activity-amount) { display: inline-flex; align-items: center; gap: 6px; margin: 0; font: 600 14px/1.4 var(--v2-font-sans); white-space: nowrap; color: var(--v2-ink); }
+.activity :global(.wallet-activity-amount[data-direction="IN"]) { color: var(--v2-green); }
+.activity :global(.wallet-activity-message) { padding: 8px 10px; border-radius: var(--v2-radius-md); background: var(--v2-soft); font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-ink); overflow-wrap: anywhere; }
+.activity :global(.wallet-activity-message > span) { color: var(--v2-muted); }
+.activity :global(.wallet-activity-coverage) { display: grid; gap: 4px; margin: 0; padding-left: 18px; font: 400 12px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+.activity :global(.ux-notice) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 12px 14px; border-radius: var(--v2-radius-lg); background: var(--v2-soft); }
+.activity :global(.ux-notice) p { flex: 1; min-width: min(220px, 100%); margin: 0; font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-ink); }
+@media (max-width: 560px) {
+  .activity :global(.wallet-activity-row) { grid-template-columns: 32px minmax(0, 1fr); gap: 10px; }
+  .activity :global(.wallet-activity-icon) { width: 32px; height: 32px; }
+  .activity :global(.wallet-activity-amount) { grid-column: 2; white-space: normal; overflow-wrap: anywhere; }
+}
 
 @media (max-width: 900px) {
   .main { padding: 24px 16px 32px; }

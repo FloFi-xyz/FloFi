@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { SigningSurface } from './signing-surface';
+import { SigningSurface, type SigningCardRequest } from './signing-surface';
 import { useExecutionControls, type ExecutionControlsState } from '../state/execution-controls';
 import { reviewFixture, reviewNow, reviewSpender } from '../test-utils/review-fixture';
 import { solanaTransferReviewFixture } from '../test-utils/solana-transfer-review-fixture';
@@ -10,6 +10,7 @@ import { LocaleProvider, type Language } from '../i18n/locale';
 import { STRATEGY_EXAMPLES } from '../engine/strategy-examples';
 import { composeStrategy } from '../engine/strategy-engine';
 import { workflowBoundAuthorization } from '../domain/review-presentation';
+import { projectExecutionLifecycle, type ExecutionLifecycleSource } from '../domain/execution-lifecycle';
 
 function View({ data }: { data: ExecutionControlsState }) {
   const controls = useExecutionControls(data);
@@ -92,5 +93,89 @@ describe('shared chat-first signing surface', () => {
     expect(html).toContain('Base Sepolia'); expect(html).not.toContain('Mainnet · Real funds'); expect(html).not.toContain(mint);
     expect(html).not.toMatch(/Token mint|Solana|Authorize in wallet/);
     expect(data.execution.start).not.toHaveBeenCalled();
+  });
+});
+
+// V2-MCP-APPROVAL-UX-003: the approval as one compact card (approved board): the operation and its status, what is sent and the least received,
+// network (with its funds), app and slippage, anyone else the funds go to, one action, View on Canvas and Reject request; everything else under
+// Details. Only facts the Review states. `beforeDetails`: what the card shows without opening Details (static markup includes closed content).
+describe('V2 approval card', () => {
+  const ready = () => ({ ...reviewFixture(), execution: { ready: true, started: false, start: vi.fn(), prompt: null, expiresAt: null } });
+  const beforeDetails = (html: string) => html.slice(0, html.indexOf('<details class="signing-details"><summary>'));
+  it('shows the operation, its status, the amounts and the facts from the Review only, EN and PT', () => {
+    const html = render(ready());
+    expect(html).toContain('<h1>Swap · USDC → WETH</h1>');
+    expect(html).toMatch(/class="signing-pill" data-tone="[a-z]+"><i aria-hidden="true"><\/i>/);
+    expect(html).toContain('You send</span><span class="signing-amount">100 USDC</span>');
+    expect(html).toContain('0.024875 WETH');
+    for (const label of ['<dt>Network</dt>', '<dt>App</dt>', '<dt>Max slippage</dt>']) expect(beforeDetails(html)).toContain(label);
+    expect(html).toContain('Uniswap V3');
+    // The reviewed network's funds are on the card, once; the swap's own wallet as recipient stays under Details.
+    expect(beforeDetails(html)).toContain('<span class="signing-network-environment">Public testnet · Test funds</span>');
+    expect(html.match(/Public testnet · Test funds/g)).toHaveLength(1);
+    expect(beforeDetails(html)).not.toContain('<dt>Recipient</dt>'); expect(html).toContain('<dt>Recipient</dt>');
+    // No fee row is invented: this fixture's simulation states no network fee.
+    expect(html).not.toMatch(/<dt>[^<]*network fee/i);
+    expect(html).toContain('<summary>Details</summary>');
+    // Without an approval request (no requester known), the note makes no claim about an AI.
+    expect(html).toContain('>You decide. Nothing happens without your signature.</p>'); expect(html).not.toContain('The AI suggests');
+    const pt = render(ready(), 'PT');
+    expect(pt).toContain('Você envia'); expect(pt).toContain('<summary>Detalhes</summary>'); expect(pt).toContain('>Você decide. Nada acontece sem a sua assinatura.</p>');
+  });
+  it('says "You send" only for an amount that leaves the wallet: a borrow or a withdrawal reads "Amount"', () => {
+    for (const [id, label] of [['supply-base-sepolia', 'You send'], ['borrow-base-sepolia', 'Amount'], ['withdraw-base-sepolia', 'Amount']] as const) {
+      const composition = composeStrategy(STRATEGY_EXAMPLES.find(example => example.id === id)!.strategy);
+      expect(composition.ok, id).toBe(true); if (!composition.ok) continue;
+      const fixture = reviewFixture();
+      const html = render({ ...fixture, workflow: composition.workflow, authorization: { ...fixture.authorization, key: null, ready: false, manifest: null, policy: null },
+        source: { kind: 'unavailable', state: { busy: false, error: null } }, execution: { ready: false, started: false, start: vi.fn(), prompt: null, expiresAt: null } });
+      expect(html, id).toContain(`<span class="signing-amount-label">${label}</span>`);
+    }
+  });
+  it('shows a transfer\'s recipient on the card, not only under Details', async () => {
+    const data = await solanaTransferReviewFixture(), record = data.source.kind === 'solana-transfer' ? data.source.state.record! : null;
+    const html = render(data);
+    expect(beforeDetails(html)).toContain(`<div class="signing-recipient"><dt>Recipient</dt><dd>${record!.review.recipient}</dd></div>`);
+    expect(beforeDetails(html)).toContain('Mainnet · Real funds');
+  });
+  function ApprovalView({ data, request = { declinable: true, agentRequest: true } }: { data: ExecutionControlsState; request?: SigningCardRequest | undefined }) {
+    const controls = useExecutionControls(data);
+    return <SigningSurface {...data} controls={controls} workflowName="Requested operation" gated={false} simulationDisabled={false} simulate={vi.fn()}
+      onViewInFloFi={vi.fn()} approvalSlot={vi.fn()} request={request}/>;
+  }
+  const approvalHtml = (data: ExecutionControlsState, request?: SigningCardRequest, language: Language = 'EN') =>
+    renderToStaticMarkup(<LocaleProvider initialLanguage={language}><ApprovalView data={data} request={request}/></LocaleProvider>);
+  it('offers Reject request only where the handoff says the request is declinable, and View on Canvas where the page has it', () => {
+    expect(render(ready())).not.toContain('Reject request');
+    const html = approvalHtml(ready());
+    expect(html).toContain('>View on Canvas</button>');
+    expect(html).toContain('<button type="button" class="signing-link signing-link-muted">Reject request</button>');
+    // Claimed, applied or running (MCP review): the same approval page offers no Reject request.
+    expect(approvalHtml(ready(), { declinable: false, agentRequest: true })).not.toContain('Reject request');
+    expect(approvalHtml(ready(), { declinable: true, agentRequest: true }, 'PT')).toContain('>Ver no Canvas</button>');
+  });
+  it('says "The AI suggests" only for a request an AI client or a FloFi conversation sent', () => {
+    expect(approvalHtml(ready(), { declinable: false, agentRequest: true })).toContain('>The AI suggests. You decide. Nothing happens without your signature.</p>');
+    expect(approvalHtml(ready(), { declinable: false, agentRequest: true }, 'PT')).toContain('>A IA sugere. Você decide. Nada acontece sem a sua assinatura.</p>');
+    expect(approvalHtml(ready(), { declinable: false, agentRequest: false })).not.toContain('The AI suggests');
+  });
+  it('colours a finished run\'s status pill from its recorded result: failed in the error colour, never Reject request after signing', () => {
+    const finished = (state: string): ExecutionControlsState => {
+      const data = ready(), hash = state === 'REJECTED' ? null : '0x' + 'a'.repeat(64);
+      const source = { ...data.source, state: { ...data.source.state, run: { ...('run' in data.source.state ? data.source.state.run : {}), attempts: [{ step: 'swap', state, txHash: hash }] } } } as unknown as ExecutionLifecycleSource;
+      return { ...data, source: source as unknown as ExecutionControlsState['source'], progress: projectExecutionLifecycle(data.workflow, data.context, source),
+        execution: { ...data.execution, started: true } };
+    };
+    for (const [state, label, tone] of [['CONFIRMED', 'Execution completed', 'success'], ['REVERTED', 'Execution failed', 'error'],
+      ['REJECTED', 'Transaction not submitted', 'attention'], ['PENDING', 'Execution in progress', 'info']] as const) {
+      const html = approvalHtml(finished(state));
+      expect(html, state).toContain(`<span class="signing-pill" data-tone="${tone}"><i aria-hidden="true"></i>${label}</span>`);
+      expect(html, state).not.toContain('Reject request');
+    }
+  });
+  it('Reject request waits while a request or a simulation is in flight: closing unmounts the card, never an open wallet prompt\'s page', () => {
+    const data = ready();
+    const busy = { ...data, source: { ...data.source, state: { ...data.source.state, busy: true } } } as ExecutionControlsState;
+    expect(approvalHtml(busy)).toContain('<button type="button" class="signing-link signing-link-muted" disabled="">Reject request</button>');
   });
 });

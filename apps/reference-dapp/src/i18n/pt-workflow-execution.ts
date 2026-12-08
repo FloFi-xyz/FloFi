@@ -280,4 +280,33 @@ export const portugueseWorkflowExecution: Readonly<Record<string, string>> = {
     'A janela de tempo deste fluxo terminou, ou termina cedo demais para um novo pedido à carteira, então a FloFi não prepara outro pedido para ele. Se um pedido ainda estiver aberto na sua carteira, verifique a atividade da sua carteira; você pode encerrar o fluxo quando nenhum pedido dele puder mais ser executado.',
   'its quote expired at {0}: reject the request in your wallet; FloFi does not prepare another one for this workflow':
     'a cotação expirou às {0}: recuse a solicitação na sua carteira; a FloFi não prepara outra para este fluxo',
+  // BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: the chat's confirmation of a whole-workflow run's outcome (domain/run-confirmation.ts).
+  'Transfer completed. You sent {0} to {1} on {2}.': 'Transferência concluída. Você enviou {0} para {1} na rede {2}.',
+  'Swap completed. You swapped {0} for {1} on {2}.': 'Troca concluída. Você trocou {0} por {1} na rede {2}.',
+  'Swap completed. You swapped {0} on {1}.': 'Troca concluída. Você trocou {0} na rede {1}.',
+  'Bridge completed. You bridged {0} from {1} and received {2} on {3}.': 'Transferência entre redes concluída. Você levou {0} da rede {1} e recebeu {2} na rede {3}.',
+  'Bridge completed. You bridged {0} from {1} to {2}.': 'Transferência entre redes concluída. Você levou {0} da rede {1} para a rede {2}.',
+  'Bridge completed. You bridged {0} from {1}.': 'Transferência entre redes concluída. Você levou {0} da rede {1}.',
+  'Supply completed. You supplied {0} to Aave on {1}.': 'Depósito concluído. Você depositou {0} no Aave na rede {1}.',
+  'Repayment completed. You repaid {0} to Aave on {1}.': 'Pagamento concluído. Você pagou {0} ao Aave na rede {1}.',
+  'Borrow completed. You borrowed {0} from Aave on {1}.': 'Empréstimo concluído. Você pegou emprestado {0} do Aave na rede {1}.',
+  'Withdrawal completed. You withdrew {0} from Aave on {1}.': 'Saque concluído. Você sacou {0} do Aave na rede {1}.',
+  'Operation completed: {0} on {1}.': 'Operação concluída: {0} na rede {1}.',
+  '{0} on {1}: {2}': '{0} na rede {1}: {2}', 'Not completed': 'Não concluída', 'your wallet': 'sua carteira',
+  'View step {0} transaction': 'Ver transação da etapa {0}',
+  'Workflow completed. All {0} steps completed.': 'Fluxo concluído. Todas as {0} etapas foram concluídas.',
+  'Workflow partially completed: {0} of {1} steps completed. Workflow progress shows the step that stopped and what you can do next.':
+    'Fluxo parcialmente concluído: {0} de {1} etapas concluídas. O Progresso do fluxo mostra a etapa que parou e o que você pode fazer a seguir.',
+  'Execution did not complete on {0}. Workflow progress shows what happened and what you can do next.':
+    'A execução não foi concluída na rede {0}. O Progresso do fluxo mostra o que aconteceu e o que você pode fazer a seguir.',
+  'Not sent: nothing of this workflow reached the network, and your funds stay in your wallet.':
+    'Não enviado: nada deste fluxo chegou à rede, e seus fundos continuam na sua carteira.',
+  'Confirmed on {0}. FloFi is waiting for the delivery on {1} and confirms here once it arrives; nothing is sent again.':
+    'Confirmado na rede {0}. A FloFi está aguardando a entrega na rede {1} e confirma aqui quando ela chegar; nada é enviado de novo.',
+  'Sent to the network on {0}, with no final outcome yet. FloFi keeps checking and confirms here once it is known; nothing is sent again.':
+    'Enviado à rede {0}, ainda sem resultado final. A FloFi continua verificando e confirma aqui assim que ele for conhecido; nada é enviado de novo.',
+  // The run panel's default view (the rest stays under "Details").
+  'Workflow completed': 'Fluxo concluído', 'Workflow partially completed': 'Fluxo parcialmente concluído',
+  'Workflow needs attention': 'O fluxo requer atenção', 'Workflow stopped': 'Fluxo parado', 'Workflow failed': 'O fluxo falhou', 'Workflow ended': 'Fluxo encerrado',
+  'Workflow expired': 'Fluxo expirado',
 };

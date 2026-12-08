@@ -2,6 +2,9 @@
 import { withFlightAccess } from '../../../../server/flight-access';
 import { historyPrincipals } from '../../../../server/history-principals';
 import { activityAccount, readWalletActivity } from '../../../../server/wallet-activity';
+import { createTransferMessageStore, messageTransaction, transferMessageSealKey, type MessageWallet } from '../../../../accounts/transfer-message-store';
+import { platformStateHost } from '../../../../server/platform-state-host';
+import type { WalletActivityPage } from '../../../../domain/wallet-activity';
 
 /**
  * BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001 (History): one page of a wallet's received and sent token movements, read-only, as a GET Route
@@ -17,6 +20,26 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 const NO_STORE = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } as const;
 const refuse = (code: string, status: number) => Response.json({ ok: false, code }, { status, headers: NO_STORE });
+/**
+ * V2-UX-TRANSFERS-002: the private messages of this page's confirmed transfers that this wallet received (`IN`) or sent (`OUT`), read for the
+ * wallet the request was just authorized for. A message is never added to a movement of another direction, and any failure (0043 not applied,
+ * no key, the database unavailable) leaves the page exactly as read: wallet activity never depends on messages.
+ */
+async function withTransferMessages(page: WalletActivityPage, viewer: MessageWallet): Promise<WalletActivityPage> {
+  try {
+    if (!page.transfers.length) return page;
+    const { db, tenantId } = await platformStateHost();
+    const store = createTransferMessageStore(db, tenantId, transferMessageSealKey(process.env));
+    if (!await store.available()) return page;
+    const found = await store.forTransactions(viewer, page.transfers.map(transfer => transfer.transaction));
+    if (!found.size) return page;
+    return { ...page, transfers: page.transfers.map(transfer => {
+      const message = found.get(messageTransaction(transfer.transaction));
+      const party = message && (transfer.direction === 'SELF' || (transfer.direction === 'IN' ? message.role === 'RECIPIENT' : message.role === 'SENDER'));
+      return party ? { ...transfer, message: message.text } : transfer;
+    }) };
+  } catch { return page; }
+}
 export async function GET(request: Request) {
   const site = request.headers.get('sec-fetch-site');
   if (site !== null && site !== 'same-origin') return refuse('ACTIVITY_CROSS_ORIGIN_REFUSED', 403);
@@ -30,7 +53,7 @@ export async function GET(request: Request) {
       const namespace = account.ecosystem === 'evm' ? 'eip155' : 'solana';
       const allowed = (await historyPrincipals().catch(() => [])).some(p => p.namespace === namespace && p.address === account.address);
       if (!allowed) throw new Error('ACTIVITY_SIGN_IN_REQUIRED');
-      return readWalletActivity({ account: account.address, cursor });
+      return withTransferMessages(await readWalletActivity({ account: account.address, cursor }), { namespace, address: account.address });
     });
     return Response.json({ ok: true, value }, { headers: NO_STORE });
   } catch (error) {

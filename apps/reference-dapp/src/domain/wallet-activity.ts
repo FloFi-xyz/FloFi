@@ -30,6 +30,11 @@ export type WalletTransfer = {
   /** The network's canonical transaction identifier (EVM transaction hash, Solana signature). */ readonly transaction: string;
   readonly explorerUrl: string | null; readonly timestamp: string | null; readonly block: string | null;
   /** CONFIRMED: included in a block (EVM) or confirmed (Solana); FINALIZED: the cluster reports it finalized. */ readonly status: 'CONFIRMED' | 'FINALIZED';
+  /**
+   * V2-UX-TRANSFERS-002: the private message of this confirmed FloFi transfer, present only for the wallet that sent (OUT) or received (IN) it;
+   * never part of the chain data (`app/api/dashboard/activity/route.ts`).
+   */
+  readonly message?: string;
 };
 /**
  * COVERED: the provider lists this wallet's history for the listed categories; PARTIAL: some categories are not covered (`missing`); UNSUPPORTED:

@@ -39,6 +39,7 @@ import { portugueseBuyBitcoin } from './pt-buy-bitcoin';
 import { portugueseCatalogReliability } from './pt-catalog-reliability';
 import { portugueseWorkflowExecution } from './pt-workflow-execution';
 import { portugueseConversation } from './pt-conversation';
+import { portugueseTransferMessages } from './pt-transfer-messages';
 import { portugueseChatE2eFix } from './pt-chat-e2e-fix';
 import { portugueseE2eReliability } from './pt-e2e-reliability';
 import { portugueseStatusTruth } from './pt-status-truth';
@@ -81,6 +82,7 @@ import { portugueseUxRefinement, portugueseUxRefinementParameterized } from './p
 import { portugueseEditorFidelity } from './pt-editor-fidelity';
 import { portugueseGlobalPrecision } from './pt-global-precision';
 import { portugueseChannelExecutionParity } from './pt-channel-execution-parity';
+import { portugueseSigningCardV2 } from './pt-signing-card-v2';
 import { portugueseBatchPayment } from './pt-batch-payment';
 import { portugueseSolanaBatchPayment } from './pt-solana-batch-payment';
 /** English source messages are stable presentation keys. Technical identifiers never enter this catalog. */
@@ -142,6 +144,7 @@ export const portuguese: Readonly<Record<string, string>> = {
   // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001: dependency consumption modes, stale dependent amounts, the bridge-fee minimum (new keys).
   ...portugueseDependencyModes,
   ...portugueseConversation,
+  ...portugueseTransferMessages,
   ...portugueseChatE2eFix,
   ...portugueseE2eReliability,
   ...portugueseBridgeLiveFix,
@@ -396,6 +399,8 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseUxRefinementParameterized,
   // BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001: the state-aware proposal notice and the mobile wallet handoff (new keys).
   ...portugueseChannelExecutionParity,
+  // V2-MCP-APPROVAL-UX-003: the external approval card in the V2 Design System (new keys).
+  ...portugueseSigningCardV2,
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: position Review row values; last, so their templates never shadow another message.
   ...portugueseLiquidityPositionValues,
 };

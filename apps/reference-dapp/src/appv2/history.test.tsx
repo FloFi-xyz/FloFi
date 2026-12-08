@@ -42,3 +42,14 @@ describe('V2-QA-018 execution history row inset', () => {
     expect(css).toContain('.legacy :global(.ux-list) { margin: 0; padding: 0; list-style: none; }');
   });
 });
+
+// V2-UX-POLISH-001: a record's name is its details toggle; its `⌄` glyph had no styling in V2 and read as "Bridgeᵥ". The name shows alone.
+describe('V2-UX-POLISH-001 record names', () => {
+  const css = readFileSync(new URL('./page.module.css', import.meta.url), 'utf8');
+  const row = readFileSync(new URL('../components/dashboard/dashboard-view.tsx', import.meta.url), 'utf8');
+  it('hides the unstyled disclosure glyph and keeps the toggle', () => {
+    expect(css).toContain('.legacy :global(.ux-row-chevron) { display: none; }');
+    expect(row).toContain("aria-label={tr(expanded ? 'Hide details for {0}' : 'Show details for {0}', label)}");
+    expect(row).toContain('<span aria-hidden="true" className="ux-row-chevron">');
+  });
+});

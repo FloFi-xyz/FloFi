@@ -10,6 +10,7 @@ import { createTestDatabase, testDatabaseUrl, type TestDatabase } from '../../..
 import { createAccountStore } from '../src/accounts/account-store.ts';
 import { conversationSealKey, createConversationStore } from '../src/accounts/conversation-store.ts';
 import { newConversationId, randomBase32 } from '../src/domain/conversation-history.ts';
+import { createTransferMessageStore, transferMessageSealKey } from '../src/accounts/transfer-message-store.ts';
 import { runAdminCommand } from '../src/admin/cli-commands.ts';
 import { configureFinancialSync, queueFinancialSync, claimFinancialSync, finishFinancialSync } from '../src/admin/finops/sync-store.ts';
 import { createAdminStore, recordAudit } from '../src/admin/store.ts';
@@ -80,7 +81,7 @@ beforeAll(async () => {
     expect(createHash('sha256').update(body).digest('hex')).toBe(m.sha256);
     return { ...m, sql: body };
   }));
-  expect(await migrate(owner(), [...await loadMigrations(), ...optional])).toHaveLength(42);
+  expect(await migrate(owner(), [...await loadMigrations(), ...optional])).toHaveLength(43);
   await owner().query(`REVOKE ALL ON execution_purge_permits, workflow_run_purge_permits FROM ${name('runtime')};
     REVOKE INSERT, UPDATE, DELETE ON schema_migrations, execution_purge_audit, workflow_run_purge_audit FROM ${name('runtime')};
     GRANT EXECUTE ON FUNCTION purge_unstarted_execution(text, text, text), purge_unsubmitted_workflow_run(text, text, text) TO ${name('runtime')}`);
@@ -98,8 +99,8 @@ afterAll(async () => {
 it('reports the old ACL and preserves the protected ledger and runtime during additive preparation', async () => {
   const before = await ledger();
   const pre = await audit('audit');
-  expect(pre).toMatchObject({ existing_protections_intact: true, migration_ledger: { version: 42, entries: 42 } });
-  expect(pre.tables).toHaveLength(123 * roles.filter(r => r !== 'owner').length);
+  expect(pre).toMatchObject({ existing_protections_intact: true, migration_ledger: { version: 43, entries: 43 } });
+  expect(pre.tables).toHaveLength(124 * roles.filter(r => r !== 'owner').length);
   await audit('stage', { apply: true });
   await audit('stage');
   expect(await ledger()).toEqual(before);
@@ -147,7 +148,7 @@ it('applies once and on rerun, checks exact privileges and denies new implicit a
 });
 
 it('preserves runtime startup, account authentication, durable logs, the queue and both checked History functions', async () => {
-  expect(await assertSchemaCompatible(runtime())).toMatchObject({ version: 42, application: 28 });
+  expect(await assertSchemaCompatible(runtime())).toMatchObject({ version: 43, application: 28 });
   const runtimeEnv = { DATABASE_URL: url('runtime'), FLOFI_DEPLOYMENT: 'hosted' };
   const schema = await node('main.ts', ['check-schema'], runtimeEnv);
   expect(schema.stdout).toContain('schema.compatible');
@@ -184,6 +185,25 @@ it('preserves runtime startup, account authentication, durable logs, the queue a
   expect(await keyless.removeAll(session.accountId)).toEqual({ removed: 1 });
   for (const statement of ['UPDATE flofi_account_conversation_messages SET seq = seq', 'DELETE FROM flofi_account_conversation_messages',
     'UPDATE flofi_account_conversations SET conversation_id = conversation_id', 'DELETE FROM flofi_account_conversation_settings'])
+    await expect(runtime().query(statement)).rejects.toMatchObject(restricted);
+  // V2-UX-TRANSFERS-002: a private transfer message's whole lifecycle under the runtime role's 0043 grants (no more, no less): attach, replace
+  // before confirmation, read as the sender, confirm once, read as the recipient; never another column, a deletion or a truncation.
+  const transferMessages = createTransferMessageStore(runtime(), 'acl-runtime',
+    transferMessageSealKey({ FLOFI_TRANSFER_MESSAGE_SECRET: 'acl-transfer-message-secret-' + nonce.repeat(3) })!);
+  expect(await transferMessages.available()).toBe(true);
+  const sender = { namespace: 'eip155' as const, address: wallet }, recipient = { namespace: 'eip155' as const, address: '0x' + '22'.repeat(20) };
+  const transfer = { runId: 'acl-transfer-run', sender, recipient, chain: 'eip155:8453', now: new Date() };
+  await transferMessages.attach({ ...transfer, text: 'acl' });
+  await transferMessages.attach({ ...transfer, text: 'acl replaced' });
+  expect(await transferMessages.forSender(sender, transfer.runId)).toMatchObject({ text: 'acl replaced', transaction: null });
+  const transferTransaction = '0x' + 'c'.repeat(64);
+  expect(await transferMessages.confirm(sender, transfer.runId, transferTransaction, new Date())).toBe(true);
+  expect((await transferMessages.forTransactions(recipient, [transferTransaction])).get(transferTransaction)).toEqual({ text: 'acl replaced', role: 'RECIPIENT' });
+  await expect(transferMessages.attach({ ...transfer, text: 'acl too late' })).rejects.toThrow('TRANSFER_MESSAGE_LOCKED');
+  for (const statement of ['UPDATE flofi_transfer_messages SET run_id = run_id', 'UPDATE flofi_transfer_messages SET sender_address = sender_address',
+    'UPDATE flofi_transfer_messages SET recipient_address = recipient_address', 'UPDATE flofi_transfer_messages SET chain = chain',
+    'UPDATE flofi_transfer_messages SET key_version = key_version', 'UPDATE flofi_transfer_messages SET created_at = created_at',
+    'DELETE FROM flofi_transfer_messages', 'TRUNCATE flofi_transfer_messages'])
     await expect(runtime().query(statement)).rejects.toMatchObject(restricted);
 
   const projection = { run: { runId: 'acl-run', workflowId: 'acl-workflow', flow: 'base-swap', status: 'SIMULATED',
