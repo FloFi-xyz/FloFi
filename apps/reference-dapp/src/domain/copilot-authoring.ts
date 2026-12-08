@@ -306,6 +306,11 @@ function numbersIn(text: string): Reading[] {
   }
   return out;
 }
+/** Review (workflow): `value` appears in `text` only as a percentage ("25%", "100% of my USDC"): a share of a balance, never a token amount. */
+export function percentOnlyAmount(text: string, value: string): boolean {
+  const wanted = canonicalDecimal(value), readings = numbersIn(text).filter(reading => reading.value === wanted);
+  return readings.length > 0 && readings.every(reading => reading.percent);
+}
 export function groundedAmount(text: string, value: string): boolean {
   const wanted = canonicalDecimal(value);
   return numbersIn(text).some(reading => reading.value === wanted);
@@ -844,8 +849,11 @@ function planBridge(a: CopilotBridgeAction, g: Grounding): Plan {
 /** "To me" / "para minha carteira": the connected owner wallet (also read by the conversation: a saved name never replaces it). */
 export const SELF_RECIPIENT = /\b(?:to|into)\s+(?:me|myself|my(?:\s+own)?(?:\s+connected)?\s+wallet)\b|\b(?:para|pra)\s+(?:mim(?:\s+mesm[oa])?|(?:a\s+)?minha(?:\s+própria)?\s+carteira)(?![\p{L}\p{N}])/iu;
 const SELF_ANSWER = /^(?:(?:to\s+)?(?:me|myself|my(?:\s+own)?(?:\s+connected)?\s+wallet)|(?:para\s+)?(?:mim(?:\s+mesm[oa])?|(?:a\s+)?minha(?:\s+própria)?\s+carteira))[.!]?$/iu;
-function planTransfer(a: CopilotTransferAction, g: Grounding): Plan {
+function planTransfer(input: CopilotTransferAction, g: Grounding): Plan {
   const m = copyOf(g), notes: string[] = [];
+  // Review (workflow): a number the user wrote only as a percentage ("send 100% of my USDC") is never the Send's amount, whatever the model reported:
+  // the amount stays unstated, so FloFi asks it last and the balance shortcut answers it from a fresh read the owner picks.
+  const a: CopilotTransferAction = input.amount !== null && !g.carried.has('amount') && percentOnlyAmount(g.text, input.amount) ? { ...input, amount: null } : input;
   if (!g.policy.catalog) return refuse(m.cannotAuthor);
   const TRANSFER_COPILOT_NETWORKS = actionNetworks('transfer', g);
   const named = namedNetworks(g);

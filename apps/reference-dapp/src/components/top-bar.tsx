@@ -199,8 +199,9 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
   const displayedKind = compact ? walletKind : selected ?? login?.ecosystem ?? connectedKind;
   // KAN-39: with no workflow network and the account's wallets still being read or provisioned, no session is shown yet ("Setting up your
   // wallet…"): the embedded EVM wallet connecting first on Base must not stand in for the account's own (e.g. Solana) wallet.
-  const ecosystemPending = !compact && !requiredChain && neutralWalletEcosystem({ selected, login: login?.ecosystem ?? null, lifecycle,
-    evm: Boolean(build009.account), solana: Boolean(jupiter.session) }) === null;
+  // Review (wallet-execution): only for a browser the server knows is signed in; a visitor's direct wallet session is shown at once, as before.
+  const ecosystemPending = !compact && !requiredChain && bootstrap.accountPresence?.signedIn === true && neutralWalletEcosystem({ selected, login: login?.ecosystem ?? null,
+    lifecycle, evm: Boolean(build009.account), solana: Boolean(jupiter.session) }) === null;
   const evm = build009.account ? { ecosystem: 'evm' as const, address: build009.account, chainId: build009.chainId, provider: build009.provider } : null;
   const solana = jupiter.session ? { ecosystem: 'solana' as const, address: jupiter.session.account.address, chainId: jupiter.session.chain,
     provider: { name: jupiter.session.wallet.name, icon: jupiter.session.wallet.icon ?? null } } : null;

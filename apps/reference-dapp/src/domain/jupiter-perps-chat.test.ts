@@ -216,6 +216,10 @@ describe('Build 006 editing the prepared Jupiter Perps plan', () => {
     expect(edited(decidePerpsTurn('switch to ETH', null, PLAN)).input).toEqual({ ...PLAN, market: 'ETH' });
     const which = ask(decidePerpsTurn('Alterar para 5', null, PLAN));
     expect(kind(decidePerpsTurn('switch to solana', which.open, PLAN))).toBe('NONE');
+    // A message that states a plan value stays an edit, whatever network or wallet it mentions ("on/na Solana" never names the market).
+    for (const message of ['Change the collateral to 5 USDC on Solana', 'Mude o colateral para 5 USDC da minha carteira'])
+      expect(edited(decidePerpsTurn(message, null, PLAN)).input, message).toEqual({ ...PLAN, collateral: '5' });
+    expect(edited(decidePerpsTurn('collateral, on solana', which.open, PLAN)).input).toEqual({ ...PLAN, collateral: '5' });
   });
   it('is never an edit without a plan, nor a new open, a close, a positions read or another kind of request', () => {
     expect(kind(decidePerpsTurn('Alterar para 1 USDC', null, null))).toBe('NONE');

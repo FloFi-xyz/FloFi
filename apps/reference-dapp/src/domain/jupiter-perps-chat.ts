@@ -70,7 +70,10 @@ const EDIT = /\b(?:change|set|make|update|switch|edit|modify|alter|adjust|alter(
  * market: the sidebar switches wallets and networks. A market is changed by its ticker or the word market/mercado.
  */
 const NETWORK_TALK = /\b(?:network|networks|rede|redes|chain|wallet|carteira)\b/;
-const networkTalk = (input: string) => NETWORK_TALK.test(input) || (/\b(?:solana|ethereum)\b/.test(input) && !/\b(?:sol|eth|btc|bitcoin|market|mercado)\b/.test(input));
+// A message that states a plan value ("collateral 5 USDC on Solana", "3x", "short") stays an edit: "on/na Solana" never names the market there.
+const statesPlanValue = (input: string) => /[0-9]\s*(?:usdc|x)\b/.test(input) || LEVERAGE_WORD.test(input) || LONG.test(input) || SHORT.test(input) ||
+  /\b(?:collateral|margin|colateral|margem|garantia|market|mercado|sol|eth|btc|bitcoin)\b/.test(input);
+const networkTalk = (input: string) => !statesPlanValue(input) && (NETWORK_TALK.test(input) || /\b(?:solana|ethereum)\b/.test(input));
 const COLLATERAL_WORD = /\b(?:collateral|margin|colateral|margem|garantia)\b/;
 const OTHER_PROTOCOL = /\b(?:hyperliquid|drift|phoenix|gmx|dydx|zeta|mango|flash ?trade|binance|bybit|okx)\b/;
 /** Another kind of request (transfer, swap, bridge, lending): never read as a perps answer or as a fresh perps request from "long"/"short" alone. */

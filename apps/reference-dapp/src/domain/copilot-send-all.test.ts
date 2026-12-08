@@ -46,6 +46,18 @@ describe('Build 005 chat Send all USDC across networks', () => {
     expect(recipient.kind).toBe('CLARIFICATION');
     expect(awaitingAmount(s.state)).toMatchObject({ action: 'TRANSFER', asset: 'USDC', network: 'ARBITRUM', relative: { kind: 'ALL' } });
   });
+  it('never turns a percentage into a token amount, even when the model reports the number (review: workflow)', () => {
+    const s = new CopilotSession();
+    const reply = s.say(`send 100% of my USDC on Solana to ${SOLANA_RECIPIENT}`, usdc({ network: 'SOLANA', recipient: SOLANA_RECIPIENT, amount: '100' }))!;
+    expect(reply.kind).toBe('CLARIFICATION');
+    expect(reply.command).toBeUndefined();
+    expect(awaitingAmount(s.state)).toMatchObject({ action: 'TRANSFER', asset: 'USDC', network: 'SOLANA', relative: { kind: 'ALL' } });
+    const quarter = new CopilotSession().say(`send 25% of my USDC on Arbitrum to ${EVM_RECIPIENT}`, usdc({ network: 'ARBITRUM', recipient: EVM_RECIPIENT, amount: '25' }))!;
+    expect(quarter.kind).toBe('CLARIFICATION'); expect(quarter.command).toBeUndefined();
+    // A number written as a token amount is still the amount.
+    expect(new CopilotSession().say(`Please send 25 USDC on Arbitrum to ${EVM_RECIPIENT}`, usdc({ network: 'ARBITRUM', recipient: EVM_RECIPIENT, amount: '25' })))
+      .toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_RH_TRANSFER', input: { amount: '25' } } });
+  });
   it('works in Portuguese, and a numeric Send keeps its own amount', () => {
     const pt = new CopilotSession();
     pt.say('Enviar todo o USDC', intent.action(act.transfer({ asset: 'USDC' }), 'PT'));

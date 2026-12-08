@@ -109,6 +109,14 @@ describe('product shell rendering', () => {
       release(); await running;
       expect(render()).toContain(`data-wallet-address="${SOL}" data-ecosystem="solana"`);
     });
+    it('shows a visitor\'s direct wallet at once: only a signed-in account waits for its wallets (review: wallet-execution)', async () => {
+      connectBoth();
+      let release!: () => void;
+      const running = lifecycle(solanaFirst, new Promise<void>(resolve => { release = resolve; }));
+      const visitor = render({ copilotMode: null, walletHint: ['evm'], accountPresence: { accounts: true, signedIn: false } });
+      expect(visitor).toContain(`data-wallet-address="${EVM}" data-ecosystem="evm"`);
+      release(); await running;
+    });
     it('keeps an EVM-first account on its EVM wallet and network', async () => {
       connectBoth();
       await lifecycle([{ ecosystem: 'evm', address: EVM, addedAt: '2026-12-01T10:00:00.000Z' }, { ecosystem: 'solana', address: SOL, addedAt: '2026-12-01T10:00:01.000Z' }]);
