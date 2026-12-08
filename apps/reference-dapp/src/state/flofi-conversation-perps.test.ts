@@ -8,6 +8,10 @@ import { editorReducer, initialEditor, type EditorState } from '../domain/editor
 import type { Command } from '../domain/commands';
 import { jupiterPerpsDetails } from '../domain/jupiter-perps-authoring';
 import type { SimulationSource } from '../domain/simulation-presentation';
+import { simulateJupiterPerps } from '@defi-workflow-engine/reference-compiler';
+import { perpsReplay, perpsScenario, perpsWorkflow } from '../../../../packages/reference-compiler/test/jupiter-perps-replay';
+import { cryptoReviewContext } from '../domain/crypto-action-picker';
+import { projectExecutionLifecycle, type ExecutionLifecycleSource } from '../domain/execution-lifecycle';
 import { setActiveNetworkScope } from '../domain/network-scope';
 import type { ConversationBridge, FlofiConversation } from './flofi-conversation';
 
@@ -176,5 +180,65 @@ describe('positions and closing from the chat', () => {
     const chat = await say('Close my SOL long position.');
     expect(last(chat).text).toMatch(/still being signed or verified/);
     expect(perpsNode()).toBeUndefined();
+  });
+});
+
+/**
+ * Build C: the run's outcome in the chat, from its durable record. The record is a test double over a Review replayed offline (PUBLIC_READ_ONLY
+ * transcript); its attempt, verdict and observation stand for the coordinator's. Nothing is observed, signed or sent here.
+ */
+describe('Jupiter Perps run outcome in the chat (Build C)', () => {
+  const SIGNATURE = '5'.repeat(88), solana = cryptoReviewContext('Solana');
+  async function run() {
+    const s = perpsScenario('open-long-sol'), r = perpsReplay(s.simulate);
+    const review = await simulateJupiterPerps({ workflow: perpsWorkflow(s.fields), owner: s.owner, rpc: r.rpc, http: r.http, now: s.now });
+    const record = (verdict: string, state: string, reconciled = false) => ({ id: 'jperp-' + 'a'.repeat(32), operation: 'open', provenance: 'PUBLIC_MAINNET', review, verdict, error: null,
+      attempt: { state, signature: SIGNATURE, reconciled }, observations: reconciled ? [{ verdict: 'RECONCILED', reason: 'JUPITER_PERPS_TRANSACTION_AND_POSITION_VERIFIED', found: true, signature: SIGNATURE, slot: 1 }] : [],
+      ...reconciled ? { spentAmounts: [{ asset: 'usdc', amount: review.open!.input.amount }], receivedAmounts: [] } : {} });
+    /** The shell's own projection of that record, as after a reload (`recovered`): the chat follows it. */
+    const show = (value: ReturnType<typeof record>) => {
+      const state = { record: value, busy: false, signing: false, recovered: true, error: null, submitAttempted: false };
+      const progress = projectExecutionLifecycle(review.workflow as never, solana, { kind: 'solana-perps', state } as unknown as ExecutionLifecycleSource);
+      lifecycle();
+      bridge = { ...bridge, workflow: review.workflow as never, context: solana, source: { kind: 'solana-perps', state } as unknown as SimulationSource, progress };
+      return render();
+    };
+    return { record, show };
+  }
+  const opened = (chat: FlofiConversation) => chat.messages.filter(message => /^Position opened: /.test(message.text));
+
+  it('says awaiting protocol execution, then position opened exactly once with the explorer link, never before the record is reconciled', async () => {
+    const { record, show } = await run();
+    show(record('PENDING', 'PENDING'));
+    await flush();
+    let chat = render();
+    expect(opened(chat)).toHaveLength(0);
+    expect(chat.messages.filter(message => /^Awaiting protocol execution: /.test(message.text))).toHaveLength(1);
+    // Polls and rerenders of the same unresolved record say nothing more.
+    show(record('PENDING', 'PENDING')); chat = show(record('PENDING', 'PENDING'));
+    expect(chat.messages.filter(message => /^Awaiting protocol execution: /.test(message.text))).toHaveLength(1);
+    show(record('RECONCILED', 'CONFIRMED', true));
+    await flush(); chat = render();
+    expect(opened(chat)).toHaveLength(1);
+    const said = opened(chat)[0]!;
+    expect(said.text).toBe('Position opened: Long SOL-PERP on Jupiter Perps. You paid 20 USDC of collateral.');
+    expect(said.notes).toEqual(['Verified from the finalized transaction and the position account on Solana mainnet.']);
+    expect(said.explorer).toEqual([{ url: expect.stringContaining(SIGNATURE), label: 'View transaction' }]);
+    expect(said.options).toEqual(['Show my open perpetual positions', 'Create new workflow']);
+    // The same reconciled record, seen again (a poll, a rerender, a reconnection), is never confirmed twice.
+    show(record('RECONCILED', 'CONFIRMED', true)); show(record('RECONCILED', 'CONFIRMED', true));
+    await flush(); chat = render();
+    expect(opened(chat)).toHaveLength(1);
+    expect(chat.messages.filter(message => /Execution completed/.test(message.text))).toHaveLength(0);
+  });
+
+  it('a request that failed on chain is said as failed, never as a position', async () => {
+    const { record, show } = await run();
+    show(record('PENDING', 'PENDING')); await flush();
+    show({ ...record('DIVERGENT', 'REVERTED'), error: 'JUPITER_PERPS_TRANSACTION_FAILED' } as never);
+    await flush();
+    const chat = render();
+    expect(opened(chat)).toHaveLength(0);
+    expect(chat.messages.filter(message => /^Failed: the transaction landed and failed on Solana\./.test(message.text))).toHaveLength(1);
   });
 });

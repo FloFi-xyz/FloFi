@@ -27,6 +27,7 @@ import type { useSolanaTransfer } from '../state/solana-transfer-store';
 import type { useSolanaLending } from '../state/solana-lending-store';
 import type { useJupiterPerps } from '../state/jupiter-perps-store';
 import { jupiterPerpsTitle } from './jupiter-perps-authoring';
+import { JUPITER_PERPS_STATUS_LABEL, jupiterPerpsStatus } from './jupiter-perps-lifecycle';
 import type { useModeA } from '../state/mode-a-store';
 import type { useModeB } from '../state/mode-b-store';
 import type { useComposition } from '../state/composition-store';
@@ -369,6 +370,8 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
       if (a?.state === 'SUBMITTING' && a.signature) { const op = operations.at(-1)!; op.state = 'submitting'; op.label = labels.submitting; }
       // Refused before any broadcast (declined, wallet error, changed or stale bytes): no transaction exists for this attempt.
       if (a && r.notSubmitted && !a.signature && !a.reconciled) { const op = operations.at(-1)!; op.state = 'not-submitted'; op.label = labels['not-submitted']; }
+      // Build C: a Jupiter Perps request is worded by what its record proves (seven statuses); its lifecycle state is unchanged.
+      if (source.kind === 'solana-perps') { const status = jupiterPerpsStatus(source.state.record!, attempted); if (status) operations.at(-1)!.label = JUPITER_PERPS_STATUS_LABEL[status]; }
       break;
     }
     case 'solana-composition': {

@@ -76,7 +76,9 @@ const titles: Record<string, string> = { 'aave-supply': 'Aave workflow', 'base-s
   'base-aave': 'Aave workflow', 'arbitrum-aave': 'Aave workflow', 'ethereum-aave': 'Aave workflow', 'lending-composition': 'Lending workflow',
   'solana-devnet-composition': 'Swap + Liquidity workflow', 'pix-payment': 'Payment',
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: each Solana lending run is titled by its protocol (the operation is its attempt step).
-  'kamino-lending': 'Kamino Lend workflow', 'jupiter-lend': 'Jupiter Lend workflow' };
+  'kamino-lending': 'Kamino Lend workflow', 'jupiter-lend': 'Jupiter Lend workflow',
+  // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: a perps run is titled by its operation (its attempt step: OPEN or CLOSE).
+  'jupiter-perps': 'Jupiter Perps position' };
 
 /**
  * Only a wallet decline is "declined": a cancellation, a request FloFi refused before the wallet (NOT_SUBMITTED) or one that expired
@@ -98,6 +100,7 @@ const NOT_SUBMITTED_RUN = ['CANCELLED', 'REJECTED', 'NOT_SUBMITTED', 'NOT_EXECUT
 const POSITION_TITLES: Readonly<Record<string, string>> = { COLLECT: 'Collect fees', DECREASE: 'Remove liquidity', DECREASE_PARTIAL: 'Remove liquidity', EXIT: 'Exit liquidity position' };
 export function dashboardRunTitle(run: Pick<DashboardRun, 'flow' | 'attempts'>): string {
   const base = titles[run.flow] ?? (run.flow.startsWith('crosschain-router-') ? 'Bridge' : 'Financial operation');
+  if (run.flow === 'jupiter-perps') { const step = run.attempts?.map(attempt => attempt.step).find(step => step === 'OPEN' || step === 'CLOSE'); return step === 'OPEN' ? 'Open perp position' : step === 'CLOSE' ? 'Close perp position' : base; }
   if (base !== 'Liquidity workflow') return base;
   const step = run.attempts?.map(attempt => attempt.step).find(step => Object.hasOwn(POSITION_TITLES, step));
   return step ? POSITION_TITLES[step]! : base;

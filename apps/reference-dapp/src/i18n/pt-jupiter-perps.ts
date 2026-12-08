@@ -72,7 +72,6 @@ export const portugueseJupiterPerps: Readonly<Record<string, string>> = Object.f
   'This Review expired (perpetual quotes are short-lived), so nothing was signed or sent. Simulate again for a fresh Review.': 'Esta Revisão expirou (cotações de perpétuos duram pouco), então nada foi assinado nem enviado. Simule de novo para uma nova Revisão.',
   'The signature arrived after the transaction’s short validity window, so it was not sent. Review again and sign promptly.': 'A assinatura chegou depois da curta janela de validade da transação, então ela não foi enviada. Revise de novo e assine em seguida.',
   'Jupiter’s answer was too old to use safely, so nothing was signed or sent. Simulate again.': 'A resposta da Jupiter estava antiga demais para ser usada com segurança, então nada foi assinado nem enviado. Simule de novo.',
-  'You declined the request in your wallet. Nothing was sent.': 'Você recusou a solicitação na sua carteira. Nada foi enviado.',
   'Your wallet could not sign the transaction. Nothing was sent.': 'A sua carteira não conseguiu assinar a transação. Nada foi enviado.',
   'The connected wallet changed, so nothing was sent. Simulate again with the wallet you want to use.': 'A carteira conectada mudou, então nada foi enviado. Simule de novo com a carteira que você quer usar.',
   'The connected wallet is not the one this Review was prepared for. Simulate again with this wallet.': 'A carteira conectada não é a mesma para a qual esta Revisão foi preparada. Simule de novo com esta carteira.',
@@ -93,4 +92,33 @@ export const portugueseJupiterPerps: Readonly<Record<string, string>> = Object.f
   'Jupiter Perps did not answer, so nothing was prepared, signed or sent. Try again shortly.': 'A Jupiter Perps não respondeu, então nada foi preparado, assinado nem enviado. Tente de novo em breve.',
   'Jupiter Perps returned an answer FloFi could not verify, so nothing was prepared, signed or sent.': 'A Jupiter Perps devolveu uma resposta que a FloFi não conseguiu verificar, então nada foi preparado, assinado nem enviado.',
   'This perpetual request is not valid, so nothing was prepared. Check the market, direction, collateral and leverage.': 'Esta solicitação de perpétuo não é válida, então nada foi preparado. Confira o mercado, a direção, o colateral e a alavancagem.',
+  // Build C: the run's seven statuses, the chat confirmation and the Execution History titles.
+  'Awaiting signature': 'Aguardando assinatura',
+  'Request submitted': 'Solicitação enviada',
+  'Awaiting protocol execution': 'Aguardando execução do protocolo',
+  'Position opened': 'Posição aberta',
+  'Position closed': 'Posição fechada',
+  'Failed or rejected': 'Falhou ou foi rejeitada',
+  'Outcome not yet verified': 'Resultado ainda não verificado',
+  'Position opened: {0} on Jupiter Perps. You paid {1} of collateral.': 'Posição aberta: {0} na Jupiter Perps. Você pagou {1} de colateral.',
+  'Position opened: {0} on Jupiter Perps.': 'Posição aberta: {0} na Jupiter Perps.',
+  'Position closed: {0} on Jupiter Perps. You received {1}.': 'Posição fechada: {0} na Jupiter Perps. Você recebeu {1}.',
+  'Position closed: {0} on Jupiter Perps.': 'Posição fechada: {0} na Jupiter Perps.',
+  'Verified from the finalized transaction and the position account on Solana mainnet.': 'Verificado pela transação finalizada e pela conta da posição na Solana mainnet.',
+  'The position changed again after this transaction (another operation or a liquidation), so only the transaction and the USDC it moved are proven.':
+    'A posição mudou de novo depois desta transação (outra operação ou uma liquidação), então só a transação e o USDC que ela movimentou estão comprovados.',
+  'Failed: the transaction landed and failed on Solana. The position did not change; only the network fee was charged.':
+    'Falhou: a transação entrou na Solana e falhou. A posição não mudou; só a taxa de rede foi cobrada.',
+  'Rejected: you declined the request in your wallet. Nothing was sent and no position changed.': 'Rejeitada: você recusou a solicitação na sua carteira. Nada foi enviado e nenhuma posição mudou.',
+  'Failed: the request expired without executing. Nothing moved and no position changed.': 'Falhou: a solicitação expirou sem ser executada. Nada foi movimentado e nenhuma posição mudou.',
+  'Failed: the request was not sent, so nothing reached the network and no position changed.': 'Falhou: a solicitação não foi enviada, então nada chegou à rede e nenhuma posição mudou.',
+  'Outcome not yet verified: FloFi could not confirm what happened to this request. Nothing is sent again; check the status before trying anything else.':
+    'Resultado ainda não verificado: o FloFi não conseguiu confirmar o que aconteceu com esta solicitação. Nada é enviado de novo; verifique o status antes de tentar qualquer outra coisa.',
+  'Awaiting protocol execution: Jupiter Perps accepted the request. FloFi confirms here once the transaction and your position are verified; nothing is sent again.':
+    'Aguardando execução do protocolo: a Jupiter Perps aceitou a solicitação. O FloFi confirma aqui quando a transação e a sua posição forem verificadas; nada é enviado de novo.',
+  'Request submitted to Jupiter Perps. Nothing is sent again while its answer is awaited.': 'Solicitação enviada à Jupiter Perps. Nada é enviado de novo enquanto a resposta é aguardada.',
+  'Awaiting signature: confirm or decline the reviewed request in your wallet.': 'Aguardando assinatura: confirme ou recuse na sua carteira a solicitação revisada.',
+  'Jupiter Perps position': 'Posição na Jupiter Perps',
+  'Open perp position': 'Abrir posição perpétua',
+  'Close perp position': 'Fechar posição perpétua',
 });

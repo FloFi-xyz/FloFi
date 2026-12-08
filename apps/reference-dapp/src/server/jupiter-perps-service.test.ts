@@ -21,6 +21,14 @@ import { FLOWS, disabledCode, flowMode } from '../../backend/flows';
 import { semanticWorkflowFeeBasis } from '../platform-fee/semantic-basis';
 import { createJupiterPerpsHttp } from './jupiter-perps-http';
 import { createJupiterPerpsService, jupiterPerpsExecutionEnabled, jupiterPerpsMode, type JupiterPerpsRecord } from './jupiter-perps-service';
+import { cryptoReviewContext } from '../domain/crypto-action-picker';
+import { executionExplorer, projectExecutionLifecycle, type ExecutionLifecycleSource } from '../domain/execution-lifecycle';
+import { projectExecutionEvidence } from '../domain/execution-evidence';
+import { JUPITER_PERPS_STATUS_LABEL, jupiterPerpsConfirmation, jupiterPerpsStatus, type JupiterPerpsRunFacts } from '../domain/jupiter-perps-lifecycle';
+import { portuguese } from '../i18n/pt';
+import { projectDashboardRecord } from '../lib/dashboard/record-projection';
+import { dashboardRunTitle } from '../lib/dashboard/run-mapping';
+import type { DashboardRunDetail } from '../lib/dashboard/types';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
@@ -274,5 +282,121 @@ describe('Jupiter Perps deployment gates, transport and fee treatment', () => {
       const basis = semanticWorkflowFeeBasis(perpsWorkflow(perpsScenario(id).fields) as never, { flow: 'jupiter-perps' });
       expect(basis).toMatchObject({ status: 'NOT_APPLICABLE', lines: [], reason: 'PLATFORM_FEE_NO_FEEABLE_PRINCIPAL' });
     }
+  });
+});
+
+/**
+ * Build C: what the owner reads at each durable stage of a run (the seven statuses), the Chat's confirmation and the Execution History
+ * projection, all from the coordinator's own records (MOCKED replay; nothing reaches a network and nothing here proves a mainnet trade).
+ */
+describe('Jupiter Perps lifecycle: status, Chat confirmation and Execution History (MOCKED re-keyed transcripts)', () => {
+  const context = cryptoReviewContext('Solana');
+  const source = (record: JupiterPerpsRecord, submitAttempted = false) => ({ kind: 'solana-perps',
+    state: { record, busy: false, signing: false, recovered: false, error: null, submitAttempted } }) as unknown as ExecutionLifecycleSource;
+  const label = (record: JupiterPerpsRecord, submitAttempted = false) =>
+    projectExecutionLifecycle(record.review.workflow as never, context, source(record, submitAttempted)).steps.flatMap(step => step.operations).at(-1)?.label;
+
+  it('an open goes from awaiting signature to position opened only once the transaction and the position are verified', async () => {
+    const s = await perps('open-short-btc'), record = await s.reviewed();
+    // Simulated and reviewed only: no attempt exists, so nothing is said about a request.
+    expect(jupiterPerpsStatus(record)).toBeNull();
+    expect(jupiterPerpsConfirmation(record, 'EN')).toBeNull();
+    const begin = await s.begin(record.id);
+    expect(jupiterPerpsStatus(begin.record)).toBe('AWAITING_SIGNATURE');
+    expect(label(begin.record)).toBe('Awaiting signature');
+    const submitted = await s.submit(record.id, begin.unsignedTransaction);
+    expect(jupiterPerpsStatus(submitted)).toBe('AWAITING_PROTOCOL_EXECUTION');
+    expect(label(submitted)).toBe('Awaiting protocol execution');
+    // Delayed keeper execution: confirmed but not finalized is still awaiting, with no amount and no completion claimed.
+    const waiting = await s.observe(submitted, { status: 'confirmed' });
+    expect(jupiterPerpsStatus(waiting)).toBe('AWAITING_PROTOCOL_EXECUTION');
+    expect(jupiterPerpsConfirmation(waiting, 'EN')!.text).toMatch(/^Awaiting protocol execution: .*nothing is sent again\.$/);
+    const observed = await s.observe(submitted);
+    expect(jupiterPerpsStatus(observed)).toBe('POSITION_OPENED');
+    expect(label(observed)).toBe('Position opened');
+    const said = jupiterPerpsConfirmation(observed, 'EN')!;
+    expect(said.text).toBe(`Position opened: Short BTC-PERP on Jupiter Perps. You paid ${Number(record.review.open!.input.amount) / 1e6} USDC of collateral.`);
+    expect(said.notes).toEqual(['Verified from the finalized transaction and the position account on Solana mainnet.']);
+    expect(jupiterPerpsConfirmation(observed, 'PT')!.text).toMatch(/^Posição aberta: Short BTC-PERP na Jupiter Perps\. Você pagou [0-9,]+ USDC de colateral\.$/);
+    // The same record, observed again, says the same thing: there is one outcome per run.
+    expect(jupiterPerpsConfirmation(await s.service.observe(record.id), 'EN')).toEqual(said);
+  });
+
+  it('a close reads position closed with the USDC actually received', async () => {
+    const s = await perps('close-long-eth'), record = await s.reviewed(), begin = await s.begin(record.id);
+    const observed = await s.observe(await s.submit(record.id, begin.unsignedTransaction));
+    expect(jupiterPerpsStatus(observed)).toBe('POSITION_CLOSED');
+    expect(label(observed)).toBe('Position closed');
+    expect(jupiterPerpsConfirmation(observed, 'EN')!.text).toMatch(/^Position closed: Long ETH-PERP on Jupiter Perps\. You received [0-9.]+ USDC\.$/);
+  });
+
+  it('an unknown submission is not yet verified, an expired request failed, and neither is ever a position', async () => {
+    const s = await perps('open-short-btc', { execute: () => ({ status: 503, body: null }) });
+    const record = await s.reviewed(), begin = await s.begin(record.id), submitted = await s.submit(record.id, begin.unsignedTransaction);
+    expect(jupiterPerpsStatus(submitted)).toBe('OUTCOME_NOT_VERIFIED');
+    expect(label(submitted)).toBe('Outcome not yet verified');
+    expect(jupiterPerpsConfirmation(submitted, 'EN')!.text).toMatch(/^Outcome not yet verified: .*Nothing is sent again/);
+    const height = submitted.attempt!.prepared.absentAfterBlockHeight;
+    expect(jupiterPerpsStatus(await s.observe(submitted, { status: null, blockHeight: height }))).toBe('OUTCOME_NOT_VERIFIED');
+    const expired = await s.observe(submitted, { status: null, blockHeight: height + 1 });
+    expect(jupiterPerpsStatus(expired)).toBe('FAILED_OR_REJECTED');
+    expect(label(expired)).toBe('Failed or rejected');
+    expect(jupiterPerpsConfirmation(expired, 'EN')!.text).toBe('Failed: the request expired without executing. Nothing moved and no position changed.');
+    expect(s.executed).toHaveLength(1);
+  });
+
+  it('a wallet refusal is rejected with nothing sent; a submit whose answer was lost is never shown as merely awaiting a signature', async () => {
+    const s = await perps('open-short-btc'), record = await s.reviewed(), begin = await s.begin(record.id);
+    expect(jupiterPerpsStatus(begin.record, true)).toBe('OUTCOME_NOT_VERIFIED');
+    expect(label(begin.record, true)).toBe('Outcome not yet verified');
+    const refused = await s.service.walletFailure(begin.record.id, { stage: 'SIGN', code: 'JUPITER_PERPS_WALLET_REJECTED', error: { message: 'User rejected the request.' } });
+    expect(jupiterPerpsStatus(refused)).toBe('FAILED_OR_REJECTED');
+    expect(label(refused)).toBe('Failed or rejected');
+    expect(jupiterPerpsConfirmation(refused, 'EN')!.text).toBe('Rejected: you declined the request in your wallet. Nothing was sent and no position changed.');
+    expect(s.executed).toHaveLength(0);
+  });
+
+  it('never says a position without the reconciler evidence, and words every status in both languages', () => {
+    const facts = (patch: Partial<JupiterPerpsRunFacts>): JupiterPerpsRunFacts => ({ operation: 'open', verdict: 'PENDING', attempt: { state: 'PENDING', signature: 'sig', reconciled: false },
+      review: { marketLabel: 'SOL-PERP', side: 'long' }, observations: [], ...patch });
+    expect(jupiterPerpsStatus(facts({ attempt: { state: 'SUBMITTING', signature: 'sig', reconciled: false } }))).toBe('REQUEST_SUBMITTED');
+    // A verdict alone, a confirmed attempt alone or an observation alone is not completion.
+    expect(jupiterPerpsStatus(facts({ verdict: 'RECONCILED', attempt: { state: 'CONFIRMED', signature: 'sig', reconciled: true } }))).toBe('OUTCOME_NOT_VERIFIED');
+    expect(jupiterPerpsStatus(facts({ verdict: 'RECONCILED', attempt: { state: 'PENDING', signature: 'sig', reconciled: false }, observations: [{ verdict: 'RECONCILED', reason: 'X' }] }))).toBe('OUTCOME_NOT_VERIFIED');
+    expect(jupiterPerpsStatus(facts({ attempt: { state: 'CONFIRMED', signature: 'sig', reconciled: true }, observations: [{ verdict: 'RECONCILED', reason: 'X' }] }))).toBe('OUTCOME_NOT_VERIFIED');
+    expect(jupiterPerpsStatus(facts({ verdict: 'DIVERGENT', attempt: { state: 'RECONCILIATION_REQUIRED', signature: 'sig', reconciled: false } }))).toBe('OUTCOME_NOT_VERIFIED');
+    expect(jupiterPerpsStatus(facts({ verdict: 'DIVERGENT', attempt: { state: 'REVERTED', signature: 'sig', reconciled: false } }))).toBe('FAILED_OR_REJECTED');
+    // A position that changed again after landing (a size change elsewhere, a liquidation) is said as such, without restating its figures.
+    const changed = facts({ verdict: 'RECONCILED', attempt: { state: 'CONFIRMED', signature: 'sig', reconciled: true }, spentAmounts: [{ amount: '20000000' }],
+      observations: [{ verdict: 'RECONCILED', reason: 'JUPITER_PERPS_POSITION_CHANGED_AFTER_EXECUTION' }] });
+    expect(jupiterPerpsConfirmation(changed, 'EN')).toMatchObject({ status: 'POSITION_OPENED', text: 'Position opened: Long SOL-PERP on Jupiter Perps. You paid 20 USDC of collateral.' });
+    expect(jupiterPerpsConfirmation(changed, 'EN')!.notes[0]).toMatch(/^The position changed again after this transaction/);
+    for (const text of Object.values(JUPITER_PERPS_STATUS_LABEL)) expect(portuguese[text], text).toBeTruthy();
+    for (const state of ['PREPARED', 'SUBMITTING', 'PENDING', 'SUBMISSION_RESULT_UNKNOWN', 'REVERTED', 'CANCELLED']) {
+      const en = jupiterPerpsConfirmation(facts({ attempt: { state, signature: null, reconciled: false } }), 'EN')!, pt = jupiterPerpsConfirmation(facts({ attempt: { state, signature: null, reconciled: false } }), 'PT')!;
+      expect(pt.text, state).not.toBe(en.text);
+    }
+  });
+
+  it('Execution History projects a reconciled run once, by its own run id and owner, titled by its operation', async () => {
+    const s = await perps('open-short-btc'), record = await s.reviewed(), begin = await s.begin(record.id);
+    const observed = await s.observe(await s.submit(record.id, begin.unsignedTransaction));
+    const run = { flow: 'jupiter-perps', runId: observed.id, ownerAccount: s.wallet.owner };
+    const detail = { run, attempts: [], evidence: [], record: JSON.parse(JSON.stringify(observed)), evidenceUnavailable: false, recordUnavailable: false } as unknown as DashboardRunDetail;
+    const projected = projectDashboardRecord(detail, context)!;
+    expect(projected).toMatchObject({ runKey: observed.id, state: 'complete', completed: 1 });
+    const operations = projected.steps.flatMap(step => step.operations);
+    expect(operations).toHaveLength(1);
+    expect(operations[0]).toMatchObject({ title: 'Open Short', label: 'Position opened', state: 'confirmed', hash: observed.attempt!.signature });
+    // A replayed (MOCKED) run links to no public explorer; a mainnet run's transaction links to its public page.
+    expect(operations[0]!.explorer).toBeNull();
+    expect(executionExplorer(P.chain, observed.attempt!.signature!)).toMatch(new RegExp(`^https://.*${observed.attempt!.signature}`));
+    expect(projected.evidence.wallet).toBe(s.wallet.owner);
+    expect(projectExecutionEvidence(source(observed), projected).operations.transaction?.values.map(value => value.label)).toContain('Collateral paid');
+    // Another account's history never shows it, and a run of another flow is never read as a perps run.
+    expect(projectDashboardRecord({ ...detail, run: { ...run, ownerAccount: P.pool } } as unknown as DashboardRunDetail, context)).toBeNull();
+    expect(dashboardRunTitle({ flow: 'jupiter-perps', attempts: [{ step: 'OPEN' }] } as never)).toBe('Open perp position');
+    expect(dashboardRunTitle({ flow: 'jupiter-perps', attempts: [{ step: 'CLOSE' }] } as never)).toBe('Close perp position');
+    expect(dashboardRunTitle({ flow: 'jupiter-perps', attempts: [] } as never)).toBe('Jupiter Perps position');
   });
 });

@@ -37,6 +37,7 @@ import { projectCanvasAction } from '../domain/canvas-lifecycle';
 import { currentExecution, isFinalExecutionResult } from '../domain/execution-result';
 import { STEPS_COMPLETED } from '../domain/workflow-progress';
 import { OWNER_ACTIVE_RUN_PHASES, REPORTED_RUN_OUTCOMES, runConfirmation, runOutcome, type RunOutcome } from '../domain/run-confirmation';
+import { JUPITER_PERPS_FINAL_STATUSES, jupiterPerpsConfirmation, jupiterPerpsPositionsPrompt } from '../domain/jupiter-perps-lifecycle';
 import type { RunView } from '../workflow-runs/service';
 import { requotedMessage, simulationError } from '../domain/simulation-presentation';
 import { translate } from '../i18n/locale';
@@ -1103,6 +1104,23 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       const status = (language: ConversationLanguage) => whole && (phase === 'EXECUTING' || phase === 'RECONCILING' || phase === 'COMPLETED')
         ? translate(language, '{0}. {1}', translate(language, view.label), `${translate(language, STEPS_COMPLETED, whole.completed, whole.total)}.`)
         : translate(language, '{0}. {1}', translate(language, view.label), translate(language, view.message));
+      // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001 (Build C): a Jupiter Perps run is worded by what its durable record proves (said once per phase,
+      // like every run): a position is opened or closed only once the reconciler verified the transaction and the position account.
+      const perpsRecord = bridge.source.kind === 'solana-perps' && bridge.source.state.record?.id === live.runKey ? bridge.source.state.record : null;
+      // A submit whose answer never arrived: the shell's lifecycle reads the still-PREPARED attempt as uncertain, and so does the chat.
+      const perpsUnknown = perpsRecord?.attempt?.state === 'PREPARED' && view.operations.some(operation => operation.state === 'uncertain');
+      const perps = (language: ConversationLanguage) => perpsRecord ? jupiterPerpsConfirmation(perpsRecord, language, perpsUnknown) : null;
+      if (perpsRecord && perps(language) && phase !== 'AWAITING_WALLET' && phase !== 'EXECUTING') {
+        const final = phase === 'COMPLETED' || phase === 'PARTIAL' || phase === 'FAILED';
+        if (final) watch.current = null;
+        const pages = view.operations.filter(operation => operation.explorer && /^https:\/\//.test(operation.explorer)).slice(0, 1);
+        const startNew = final && view.final && Boolean(bridge.startNewWorkflow);
+        say(followed.scope, language, (language, c) => { const m = perps(language)!, opened = JUPITER_PERPS_FINAL_STATUSES.includes(m.status) && m.status !== 'FAILED_OR_REJECTED';
+          const options = [...opened ? [jupiterPerpsPositionsPrompt(language)] : [], ...phase === 'UNCERTAIN' && check ? [c.checkStatus] : [], ...startNew ? [c.startNew] : []];
+          return [m.text, { ...m.notes.length ? { notes: [...m.notes] } : {}, ...options.length ? { options } : {},
+            ...pages.length ? { explorer: pages.map(operation => ({ url: operation.explorer!, label: translate(language, 'View transaction') })) } : {} }]; });
+        return;
+      }
       if (phase === 'AWAITING_WALLET') say(followed.scope, language, language => translate(language, 'Confirm or decline the reviewed request in your wallet.'));
       else if (phase === 'UNCERTAIN') say(followed.scope, language, (language, c) => [status(language), check ? { options: [c.checkStatus] } : {}]);
       else if (phase === 'COMPLETED' || phase === 'PARTIAL' || phase === 'FAILED' || phase === 'REFUNDED') {
