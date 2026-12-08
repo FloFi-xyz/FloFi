@@ -233,10 +233,20 @@ describe('Build 006 editing the prepared Jupiter Perps plan', () => {
     expect(edited(decidePerpsTurn('troque a alavancagem para 3x', null, PLAN)).input).toEqual({ ...PLAN, leverage: '3' });
     // A relative change ("by N", "em N") is never read as the new value (review: workflow, chat): it is not a plan edit here.
     for (const message of ['increase the collateral by 5 USDC', 'aumente o colateral em 5 USDC', 'increase the leverage by 1', 'reduza a alavancagem em 1x',
-      'change the collateral by 5 USDC', 'mude o colateral em 5 USDC'])
+      'change the collateral by 5 USDC', 'mude o colateral em 5 USDC', 'mude o colateral para menos 5', 'change the collateral to minus 5 USDC',
+      'coloque 5 USDC a mais de colateral', 'change the collateral +5 USDC', 'make the leverage 1x higher', 'set the collateral 5 USDC higher',
+      'mude a alavancagem para 1x a mais', 'ajuste a alavancagem para 1x a menos', 'double the leverage'])
       expect(kind(decidePerpsTurn(message, null, PLAN)), message).not.toBe('OPEN');
     // A slippage without its unit is refused with the slippage range, never offered as collateral or leverage.
     for (const message of ['set the slippage to 1', 'mude o slippage para 1']) expect(kind(decidePerpsTurn(message, null, PLAN)), message).toBe('REFUSED');
+    for (const message of ['mude o slippage máximo para 1%', 'change the slippage to 1%', 'set 1% slippage', 'mude para 1% de slippage', 'set slippage: 1%', 'mude o slippage máximo de 1%'])
+      expect(edited(decidePerpsTurn(message, null, PLAN)).input, message).toEqual({ ...PLAN, slippage: '100' });
+    // Review (protocol-integrations): opens and closes read the same wordings, and a slippage they cannot read is refused, never the default.
+    expect(open(decidePerpsTurn('Open a SOL long with 20 USDC and 2x leverage, 0.5% slippage', null)).slippage).toBe('50');
+    expect(open(decidePerpsTurn('Open a SOL long with 20 USDC and 2x leverage, slippage: 0.5%', null)).slippage).toBe('50');
+    expect(kind(decidePerpsTurn('Open a SOL long with 20 USDC and 2x leverage, slippage 0.5', null))).toBe('REFUSED');
+    expect(decidePerpsTurn('close my SOL long with 1% slippage', null)).toMatchObject({ kind: 'CLOSE', request: { slippage: '100' } });
+    expect(kind(decidePerpsTurn('change the collateral to \u27965 USDC', null, PLAN))).toBe('REFUSED');
     expect(edited(decidePerpsTurn('change the slippage to 1%', null, PLAN)).input).toEqual({ ...PLAN, slippage: '100' });
     expect(edited(decidePerpsTurn('mude para comprado', null, { ...PLAN, side: 'short' })).input).toEqual(PLAN);
     for (const message of ['change the collateral to −5 USDC', 'change the collateral to –5 USDC']) expect(kind(decidePerpsTurn(message, null, PLAN)), message).toBe('REFUSED');

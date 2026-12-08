@@ -83,8 +83,12 @@ const statesPlanValue = (input: string) => /[0-9]\s*(?:usdc|x)\b/.test(input) ||
   /\b(?:collateral|margin|colateral|margem|garantia|market|mercado)\b/.test(input);
 const networkTalk = (input: string) => !statesPlanValue(input) && (NETWORK_TALK.test(input) || (/\b(?:solana|ethereum)\b/.test(input) && !/\b(?:sol|eth|btc|bitcoin)\b/.test(input)));
 /** Whether a message is a change of the prepared plan: an edit verb, nothing another reader owns, and (for "troque…", also a swap verb) a plan field. */
-// A relative change ("by 5 USDC", "em 1x", "mais 10") is never read as the new value (review: workflow, chat): only "to/para N" edits a value.
-const editRequest = (input: string) => !/\b(?:by|em|mais)\s+[0-9]/.test(input) && (EDIT.test(input) || (/\b(?:troqu\w*|troc(?:a|ar))\b/.test(input) && PLAN_FIELD.test(input)));
+/**
+ * Review (workflow, chat): a message with any relative or comparative marker ("by 5", "em 1x", "5 USDC a mais", "1x higher", "para menos 5", "+5",
+ * "double") is never a plan edit, wherever the marker sits: only an absolute value ("to/para N") edits the plan. It is left to the other readers.
+ */
+const RELATIVE = /\b(?:by|mais|menos|minus|plus|more|less|higher|lower|extra|another|double|dobro|dobre|metade|half|increase|decrease|raise|aument\w*|reduz\w*|reduc\w*|diminu\w*)\b|\bem\s+[0-9]|(?:^|[^\w.])\+\s*[0-9]/;
+const editRequest = (input: string) => !RELATIVE.test(input) && (EDIT.test(input) || (/\b(?:troqu\w*|troc(?:a|ar))\b/.test(input) && PLAN_FIELD.test(input)));
 const anotherRequest = (input: string) => OTHER_READER.test(input) || (OTHER_REQUEST.test(input) && !(PLAN_FIELD.test(input) && /\b(?:troqu\w*|troc(?:a|ar))\b/.test(input)));
 const COLLATERAL_WORD = /\b(?:collateral|margin|colateral|margem|garantia)\b/;
 const OTHER_PROTOCOL = /\b(?:hyperliquid|drift|phoenix|gmx|dydx|zeta|mango|flash ?trade|binance|bybit|okx)\b/;
@@ -172,12 +176,16 @@ function read(input: string, answering: PerpsField | null): Reading {
     else if (values.size > 1) conflict.push('leverage');
     else draft.leverage = [...values][0]!;
   }
-  const slippage = new RegExp(String.raw`\bslippage(?:\s+(?:of|de|max|maximo|maximum))?(?:\s+(?:to|para|pra))?\s+${NUMBER}\s*(bps|%)`).exec(input);
+  // "slippage 1%", "slippage to 1%", "slippage máximo de 1%", and number first: "1% slippage", "1% de slippage" (review: chat).
+  const slippage = new RegExp(String.raw`\bslippage:?(?:\s+(?:of|de|max|maximo|maximum|to|para|pra)){0,3}:?\s+${NUMBER}\s*(bps|%)`).exec(input)
+    ?? new RegExp(String.raw`${NUMBER}\s*(bps|%)\s+(?:de\s+|of\s+)?(?:max(?:imo|imum)?\s+)?slippage\b`).exec(input);
   if (slippage) {
     const value = decimal(slippage[1]!), bps = value === null ? NaN : slippage[2] === '%' ? Number(value) * 100 : Number(value);
     if (!Number.isInteger(bps) || bps < P.minimumSlippageBps || bps > P.maximumSlippageBps) refusal ??= COPY.slippage;
     else draft.slippage = String(bps);
-  }
+  } else if (/\bslippage\b/.test(input)) refusal ??= COPY.slippage;
+  // Review (protocol-integrations): a slippage the owner names but FloFi cannot read exactly is refused with its range, never replaced by the
+  // default (open, close and edit alike).
   const markets = marketsNamed(input, answering === 'market');
   if (markets.length > 1) conflict.push('market'); else if (markets.length === 1) draft.market = markets[0]!;
   // A bare answer to the open question: "3" / "3x" for the leverage, "20" / "20 usdc" for the collateral.
@@ -218,11 +226,9 @@ function editPlan(input: string, plan: JupiterPerpsOpenInput, asked: string | nu
   const refusal = unsupported(input, false);
   if (refusal) return { kind: 'REFUSED', text: refusal, open: null };
   // Any minus sign or dash before a number (review: protocol-integrations: "−5 USDC" with U+2212 is negative too).
-  if (/(?:^|[^\w.])[-\u2010-\u2015\u2212\uFE63\uFF0D]\s*[0-9]/.test(input)) return { kind: 'REFUSED', text: COPY.negative, open: null };
+  if (/(?:^|[^\w.])[\p{Pd}−➖⁻₋˗]\s*[0-9]/u.test(input)) return { kind: 'REFUSED', text: COPY.negative, open: null };
   const reading = read(input, null);
   if (reading.refusal) return { kind: 'REFUSED', text: reading.refusal, open: null };
-  // Review (chat, workflow): a slippage written without its unit ("slippage to 1") is never offered back as collateral or leverage.
-  if (/\bslippage\b/.test(input) && reading.draft.slippage === undefined) return { kind: 'REFUSED', text: COPY.slippage, open: null };
   const changes: { -readonly [K in keyof PerpsDraft]: PerpsDraft[K] } = { ...reading.draft };
   // A number with no unit: its field word decides ("colateral para 5", "alavancagem para 3"), else the question FloFi asked, else FloFi asks.
   const bare = [...input.matchAll(new RegExp(String.raw`(?<![\w.,])${NUMBER}(?![\w.,%]|\s*(?:x|usdc|usdt|sol|btc|eth|bps|%|times|vezes)\b)`, 'g'))].map(m => m[1]!);
@@ -250,7 +256,7 @@ function editPlan(input: string, plan: JupiterPerpsOpenInput, asked: string | nu
 const unsupported = (input: string, closing: boolean): Text | null =>
   OTHER_PROTOCOL.test(input) || OTHER_NETWORK.test(input) ? COPY.protocol : UNSUPPORTED_ORDER.test(input) ? COPY.order
     // A stated slippage ("slippage 1%") is not a share of the position.
-    : closing && PARTIAL.test(input.replace(/\bslippage[^,;]*?(?:bps|%)/, '')) ? COPY.partial : null;
+    : closing && PARTIAL.test(input.replace(/\bslippage[^,;]*?(?:bps|%)/, '').replace(new RegExp(String.raw`${NUMBER}\s*(?:bps|%)\s+(?:de\s+|of\s+)?(?:max(?:imo|imum)?\s+)?slippage\b`), '')) ? COPY.partial : null;
 
 /**
  * One chat message, read against the open perps question (if any). `NONE`: the message is not a perps request (the conversation continues with its
@@ -263,7 +269,7 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
   if (open && CANCEL.test(input)) return { kind: 'CANCELLED', text: COPY.cancelled };
   // Build 006: the answer to FloFi's own "which value?" question about the plan (its buttons, or the field named).
   // Review (security): the answer applies to the plan as it is NOW (a Canvas change made after FloFi asked is kept); no plan left, no question.
-  if (open?.kind === 'EDIT' && plan && !/\b(?:by|em|mais)\s+[0-9]/.test(input) && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) && !anotherRequest(input) && !(POSITION.test(input) && READ.test(input))) {
+  if (open?.kind === 'EDIT' && plan && !RELATIVE.test(input) && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) && !anotherRequest(input) && !(POSITION.test(input) && READ.test(input))) {
     const bareAnswer = open.value !== null && /^(?:collateral|colateral|o colateral|leverage|alavancagem|a alavancagem)[.!]?$/.test(input);
     return editPlan(bareAnswer ? `${input} ${open.value}` : input, plan, open.value !== null && !new RegExp(NUMBER).test(input) ? open.value : null);
   }
