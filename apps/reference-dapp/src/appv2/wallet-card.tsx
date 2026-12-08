@@ -2,12 +2,10 @@
 'use client';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import Link from 'next/link';
 import { useLocale } from '../i18n/locale';
 import type { TopBarWalletView } from '../components/top-bar';
 import { HeaderSettings, type HeaderSettingsView } from '../components/header-settings';
 import { Icon, paths } from './icons';
-import { routePath } from './paths';
 import { ecosystemValue, formatUsd, useSharedPortfolio } from './portfolio-store';
 import { SettingsDialog } from './settings';
 import { closeAccount, openAccount, returnFromAccount, useAccountSection } from './account-dialog';
@@ -184,8 +182,10 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
           {(['light', 'dark'] as const).map(value => <button key={value} type="button" role="menuitemradio" aria-checked={settings.theme === value}
             onClick={() => settings.setTheme(value)}>{tr(value === 'light' ? 'Light' : 'Dark')}</button>)}</span></div>
       <div className={styles.divider} role="separator"/>
-      {/* The wallets of this browser and of the account are managed on Credentials, as before. */}
-      <Link role="menuitem" className={styles.item} href={routePath('/app/credentials')} onClick={choose(closeDrawer)}>{tr('Switch wallet')}</Link>
+      {/* Switch wallet switches: to the other ecosystem's connected wallet, or through the existing connection flow for it (a cancel or a refusal
+          keeps the wallet shown). The wallets of this browser and of the account are still managed on Credentials, in the navigation. */}
+      <button type="button" role="menuitem" className={styles.item} disabled={wallet.connectBusy || !wallet.switchWallet}
+        onClick={choose(() => wallet.switchWallet?.(), true)}>{tr('Switch wallet')}</button>
       <button type="button" role="menuitem" className={styles.item} onClick={choose(() => setSettingsTab('general'))}>{tr('My account')}</button>
       {/* The existing Privacy and memory page, which says what this deployment keeps (nothing, where learning is not enabled). */}
       <button type="button" role="menuitem" className={styles.item} onClick={choose(() => setSettingsTab('privacy'))}>{tr('Privacy & memory')}</button>

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountWalletReconnectAllowed, forgetAccountWalletReconnect, rememberSignIn, walletPreferenceAfterSignIn } from './sign-in-wallet';
 import { floFiWalletKey } from './evm-discovery';
 import { walletPreference } from './wallet-registry';
-import { beginWalletSelection, currentSelectedWallet, forgetWalletSelection, selectorWalletOwner, subscribeSelectedWallet } from './wallet-hint';
+import { beginWalletSelection, currentSelectedWallet, forgetWalletSelection, selectorWalletOwner, subscribeSelectedWallet, walletSwitchStep } from './wallet-hint';
 
 const disconnected = { evm: 'io.metamask', solana: 'Phantom', evmDisconnected: true, solanaDisconnected: true };
 function memoryStorage() {
@@ -68,5 +68,24 @@ describe('selectorWalletOwner', () => {
     expect(selectorWalletOwner({ chosen: 'solana', login: null, evm, solana: null, fallback: null })).toBeNull();
     expect(selectorWalletOwner({ chosen: 'evm', login: null, evm: null, solana, fallback: plan })).toBeNull();
     expect(selectorWalletOwner({ chosen: null, login: null, evm: null, solana: null, fallback: null })).toBeNull();
+  });
+});
+
+// Switch wallet: the wallet menu's switch goes to the other ecosystem, never to the wallet already shown, in both directions.
+describe('walletSwitchStep', () => {
+  it('selects the other connected wallet: EVM to Solana and Solana to EVM', () => {
+    expect(walletSwitchStep('evm', ['evm', 'solana'])).toEqual({ kind: 'select', ecosystem: 'solana' });
+    expect(walletSwitchStep('solana', ['evm', 'solana'])).toEqual({ kind: 'select', ecosystem: 'evm' });
+    // The wallet shown may be a display-only one (the account's Solana wallet): the connected EVM session is still the other choice.
+    expect(walletSwitchStep('solana', ['evm'])).toEqual({ kind: 'select', ecosystem: 'evm' });
+  });
+  it('offers the existing connection flow for the other ecosystem when it has no connected wallet', () => {
+    expect(walletSwitchStep('evm', ['evm'])).toEqual({ kind: 'connect', ecosystems: ['solana'] });
+    expect(walletSwitchStep('solana', ['solana'])).toEqual({ kind: 'connect', ecosystems: ['evm'] });
+    expect(walletSwitchStep('evm', [])).toEqual({ kind: 'connect', ecosystems: ['solana'] });
+  });
+  it('with no wallet shown, the connection flow for any ecosystem (never a selection of a wallet that is not shown)', () => {
+    expect(walletSwitchStep(null, [])).toEqual({ kind: 'connect', ecosystems: null });
+    expect(walletSwitchStep(null, ['evm', 'solana'])).toEqual({ kind: 'connect', ecosystems: null });
   });
 });
