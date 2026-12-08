@@ -24,7 +24,7 @@ import { JUPITER_LEND_MAINNET, JUPITER_SOLANA_MAINNET, KAMINO_LEND_MAINNET, ORCA
   SOLANA_DEVNET_TRANSFER, SOLANA_MAINNET_TRANSFER, type AssetCatalog, type OrcaLiquidityProfile, type SolanaLendingProfile,
   type SolanaTransferProfile } from '@defi-workflow-engine/action-registry';
 import { CATALOG_NETWORKS, type CatalogNetworkRuntime } from '../src/server/catalog-networks.ts';
-import type { JupiterHttp, SolanaLendingPorts } from '@defi-workflow-engine/reference-compiler';
+import type { JupiterHttp, JupiterPerpsHttp, SolanaLendingPorts } from '@defi-workflow-engine/reference-compiler';
 import { nativeTransferEnabledNetworks, nativeTransferReadRpcs } from '../src/server/robinhood-rpc.ts';
 import { createCatalogLendingReadRpc, createLendingReadRpcs } from '../src/server/supply-rpc.ts';
 import { baseSepoliaSwapRpc, ethereumSepoliaSwapRpc } from '../src/server/public-testnet-rpc.ts';
@@ -37,6 +37,8 @@ import { readKoraGasConfig } from '../src/gas-abstraction/config.ts';
 import { createOrcaLiquidityService, type OrcaLiquidityRecord, type OrcaLiquidityWalletDiagnostic } from '../src/server/orca-liquidity-service.ts';
 import { createSolanaLendingService, solanaLendingConfiguredMode, solanaLendingExecutionEnabled, solanaLendingTransport, SOLANA_LENDING_DEPLOYMENT,
   type SolanaLendingRecord, type SolanaLendingWalletDiagnostic } from '../src/server/solana-lending-service.ts';
+import { createJupiterPerpsService, JUPITER_PERPS_DEPLOYMENT, jupiterPerpsExecutionEnabled, jupiterPerpsMode, jupiterPerpsTransport, type JupiterPerpsRecord,
+  type JupiterPerpsWalletDiagnostic } from '../src/server/jupiter-perps-service.ts';
 import { createSolanaCompositionService, type SolanaCompositionDiagnostic, type SolanaCompositionRecord } from '../src/server/solana-composition-service.ts';
 import { createUniswapLiquidityService, uniswapRunNeedsObservation, type UniswapLiquidityRecord,
   type UniswapWalletDiagnostic } from '../src/server/uniswap-liquidity-service.ts';
@@ -77,7 +79,9 @@ export type FlowName = `crosschain-router-${EthereumRouterNetwork}` | 'robinhood
   /** BUILD-FLOFI-AUTH-WALLETS-001: FloFi Wallet's EVM reads and attempt-bound broadcast on the four catalog mainnets (no runs of its own). */
   | 'managed-wallet-evm'
   /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana mainnet-beta lending, one flow per independent protocol adapter (Kamino Lend, Jupiter Lend). */
-  | 'kamino-lending' | 'jupiter-lend';
+  | 'kamino-lending' | 'jupiter-lend'
+  /** BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: Jupiter Perps on Solana mainnet-beta (market open with USDC, full close, the owner's positions). */
+  | 'jupiter-perps';
 export type Rpc = (method: string, params: readonly unknown[], context?: { readonly signal?: AbortSignal }) => Promise<unknown>;
 /** Network transport for one flow. Built from configuration in production; replaced by MOCKED chains in tests. */
 export type FlowDeps = { readonly rpc: Rpc; readonly mode: 'live' | 'harness'; readonly env: Readonly<Record<string, string | undefined>>; readonly http?: JupiterHttp;
@@ -103,7 +107,9 @@ export type FlowDeps = { readonly rpc: Rpc; readonly mode: 'live' | 'harness'; r
    */
   readonly solanaLendingReadRpc?: Rpc;
   /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a third transport for the read-only `markets` reads, never queued behind a position discovery. */
-  readonly solanaLendingMarketsRpc?: Rpc };
+  readonly solanaLendingMarketsRpc?: Rpc;
+  /** BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the official Jupiter Perps API port of the `jupiter-perps` flow. */
+  readonly jupiterPerpsHttp?: JupiterPerpsHttp };
 export type FlowMode = 'live' | 'harness' | 'off';
 type Args = readonly unknown[];
 export type FlowService = { readonly call: (method: string, args: Args) => Promise<unknown>; readonly load: (runId: string) => Promise<unknown>;
@@ -493,7 +499,8 @@ const liquidityRequest = (value: unknown) => isObject(value) && ['OPEN', 'DECREA
   Object.keys(value).every(k => ['operation', 'positionMint', 'partBps'].includes(k));
 type SolanaRecord = { id: string; review: { owner: string; workflow: SemanticWorkflow }; provenance: 'PUBLIC_MAINNET' | 'PUBLIC_DEVNET' | 'MOCKED';
   authorization: string | null; verdict: string; notSubmitted?: boolean; error: string | null; journal: TransferRecord['journal']; evidence: unknown;
-  attempt: { state: string; signature: string | null; preparedAtBlockHeight: number; reconciled: boolean } | null };
+  /** `preparedAtBlockHeight` is absent where the attempt is bound to a freshly prepared transaction instead (Jupiter Perps). */
+  attempt: { state: string; signature: string | null; preparedAtBlockHeight?: number; reconciled: boolean } | null };
 const solanaNeedsObservation = (value: unknown) => {
   const record = value as SolanaRecord;
   return record.verdict === 'PENDING' && !record.notSubmitted && !!record.attempt && OBSERVABLE.includes(record.attempt.state);
@@ -507,7 +514,7 @@ function solanaProjector(flow: FlowName, step: (record: SolanaRecord) => string)
       provenance: record.provenance, ownerAccount: record.review.owner, recoveryOf: null, errorCode: errorCode(record.error), needsObservation: observe,
       hasEvidence: evidence !== null,
       attempts: attempt ? [{ attemptId: `${record.id}.${step(record).toLowerCase()}`, step: step(record), state: attempt.state, nonce: null,
-        transactionHash: attempt.signature, preparedAtBlock: attempt.preparedAtBlockHeight, reconciled: attempt.reconciled }] : [],
+        transactionHash: attempt.signature, preparedAtBlock: attempt.preparedAtBlockHeight ?? null, reconciled: attempt.reconciled }] : [],
       journal: journalRows(record.journal) },
     work: work(flow, record.id, observe, 5_000, evidence !== null) };
   };
@@ -684,6 +691,43 @@ const solanaLendingFlow = (name: 'kamino-lending' | 'jupiter-lend', profile: Sol
     projector: solanaProjector(name, record => (record as unknown as SolanaLendingRecord).operation.toUpperCase()),
     evidence: record => evidenceOf(record as SolanaLendingRecord),
   };
+};
+
+/**
+ * BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: Jupiter Perps on Solana mainnet-beta. The strict Solana method surface (the owner's wallet signs in the
+ * browser; `begin` prepares a fresh transaction inside the reviewed bounds; `submit` verifies the exact prepared bytes and the owner signature and
+ * hands them once to Jupiter's execute endpoint) plus the read-only `positions`. `live` enables only the read-only surfaces; real-funds owner
+ * execution additionally needs the explicit owner-execution approval. There is no harness mode. Workers only observe by signature.
+ */
+const JUPITER_PERPS_ID = /^jperp-[a-f0-9]{32}$/;
+const jupiterPerps: FlowDefinition = {
+  name: 'jupiter-perps', busyCode: 'JUPITER_PERPS_BUSY', runId: JUPITER_PERPS_ID, unavailableCode: 'JUPITER_PERPS_SERVICE_UNAVAILABLE',
+  methods: { ...solanaSwapMethods(JUPITER_PERPS_ID), positions: { mutates: false, validate: shape(solanaOwner) } },
+  transport: (mode, env) => {
+    if (mode !== 'live') throw new Error('JUPITER_PERPS_CONFIGURATION_INVALID');
+    const t = jupiterPerpsTransport(env);
+    return { rpc: t.rpc, jupiterPerpsHttp: t.http };
+  },
+  create(storage, { rpc, mode, env, jupiterPerpsHttp }) {
+    if (!jupiterPerpsHttp || mode !== 'live') throw new Error('JUPITER_PERPS_CONFIGURATION_INVALID');
+    const s = createJupiterPerpsService({ storage, rpc, http: jupiterPerpsHttp, provenance: 'PUBLIC_MAINNET', executionEnabled: jupiterPerpsExecutionEnabled(env) });
+    const table: Record<string, (args: Args) => Promise<unknown>> = {
+      info: async () => ({ executionEnabled: s.executionEnabled }),
+      positions: ([o]) => s.positions(o as string),
+      simulate: ([w, o]) => s.simulate(w, o as string),
+      review: ([i, c, w]) => s.review(i as string, c as string, w as SemanticWorkflow),
+      invalidate: ([i]) => s.invalidate(i as string),
+      begin: ([i, o, w]) => s.begin(i as string, o as string, w as SemanticWorkflow),
+      walletFailure: ([i, d]) => s.walletFailure(i as string, d as JupiterPerpsWalletDiagnostic),
+      submit: ([i, t]) => s.submit(i as string, t as string),
+      observe: ([i]) => s.observe(i as string),
+      status: ([i]) => s.load(i as string),
+    };
+    return { call: (method, args) => table[method]!(args), load: runId => s.load(runId), observe: runId => s.observe(runId) };
+  },
+  needsObservation: solanaNeedsObservation,
+  projector: solanaProjector('jupiter-perps', record => (record as unknown as JupiterPerpsRecord).operation.toUpperCase()),
+  evidence: record => evidenceOf(record as JupiterPerpsRecord),
 };
 
 const SOLANA_COMPOSITION_ID = /^solcomp-[a-f0-9]{32}$/;
@@ -1203,7 +1247,8 @@ export const FLOWS: Readonly<Record<FlowName, FlowDefinition>> = Object.freeze({
   'crosschain-router-arbitrum-to-base': routerFlow('crosschain-router-arbitrum-to-base', 'arbitrum-to-base'), 'solana-devnet-composition': solanaComposition,
   'solana-transfer': solanaTransferFlow('solana-transfer', SOLANA_MAINNET_TRANSFER), 'solana-devnet-transfer': solanaTransferFlow('solana-devnet-transfer', SOLANA_DEVNET_TRANSFER),
   'crosschain-universal': crosschainUniversal, 'managed-wallet-evm': managedWalletEvm,
-  'kamino-lending': solanaLendingFlow('kamino-lending', KAMINO_LEND_MAINNET), 'jupiter-lend': solanaLendingFlow('jupiter-lend', JUPITER_LEND_MAINNET) });
+  'kamino-lending': solanaLendingFlow('kamino-lending', KAMINO_LEND_MAINNET), 'jupiter-lend': solanaLendingFlow('jupiter-lend', JUPITER_LEND_MAINNET),
+  'jupiter-perps': jupiterPerps });
 export const isFlowName = (value: string): value is FlowName => Object.hasOwn(FLOWS, value);
 
 /**
@@ -1236,6 +1281,9 @@ function configuredFlowMode(flow: FlowName, env: Readonly<Record<string, string 
   // execution additionally needs GRYLOO_KAMINO_OWNER_EXECUTION / GRYLOO_JUPITER_LEND_OWNER_EXECUTION. The MOCKED loopback harness wins.
   if (flow === 'kamino-lending') return solanaLendingConfiguredMode('kamino-lend', env);
   if (flow === 'jupiter-lend') return solanaLendingConfiguredMode('jupiter-lend', env);
+  // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: `GRYLOO_JUPITER_PERPS=live` enables the read-only positions / Simulate / Review; owner execution
+  // additionally needs GRYLOO_JUPITER_PERPS_OWNER_EXECUTION. No harness mode exists for this flow.
+  if (flow === 'jupiter-perps') return jupiterPerpsMode(env);
   // Base Sepolia Uniswap v3 liquidity (test tokens): explicit backend enablement; the MOCKED loopback harness wins.
   if (flow === 'uniswap-liquidity')
     return env.GRYLOO_UNISWAP_LIQUIDITY_HARNESS === 'MOCKED_LOOPBACK_ONLY' ? 'harness' : env.GRYLOO_UNISWAP_LIQUIDITY_TESTNET === 'live' ? 'live' : 'off';
@@ -1300,5 +1348,6 @@ const DISABLED: Readonly<Record<FlowName, string>> = { 'robinhood-transfer': 'TR
   'solana-devnet-composition': 'SOLANA_COMPOSITION_PUBLIC_DEVNET_NOT_ENABLED',
   'solana-transfer': 'SOLANA_TRANSFER_PUBLIC_MAINNET_NOT_ENABLED', 'solana-devnet-transfer': 'SOLANA_TRANSFER_PUBLIC_DEVNET_NOT_ENABLED',
   'crosschain-universal': 'UNIVERSAL_ROUTER_NOT_ENABLED', 'managed-wallet-evm': 'FLOFI_WALLET_NETWORK_UNSUPPORTED',
-  'kamino-lending': SOLANA_LENDING_DEPLOYMENT['kamino-lend'].disabledCode, 'jupiter-lend': SOLANA_LENDING_DEPLOYMENT['jupiter-lend'].disabledCode };
+  'kamino-lending': SOLANA_LENDING_DEPLOYMENT['kamino-lend'].disabledCode, 'jupiter-lend': SOLANA_LENDING_DEPLOYMENT['jupiter-lend'].disabledCode,
+  'jupiter-perps': JUPITER_PERPS_DEPLOYMENT.disabledCode };
 export const disabledCode = (flow: FlowName) => DISABLED[flow];

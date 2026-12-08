@@ -38,3 +38,4 @@ export * from './catalog-swap.js';
 
 export { validateWorkflowDraft } from './workflow-draft.js';
 export * from './solana-lending.js';
+export * from './jupiter-perps.js';

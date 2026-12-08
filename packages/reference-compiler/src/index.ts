@@ -84,6 +84,8 @@ export * from './jupiter-lend.js';
 export * from './solana-lending-dispatch.js';
 export * from './kamino-lend-mock.js';
 export * from './jupiter-lend-mock.js';
+// BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: Jupiter Perpetuals (official Perps API transactions, verified before the owner signs).
+export * from './jupiter-perps.js';
 export * from './solana-transfer-mock.js';
 // KAN-20: Batch Payment on Solana mainnet-beta, one atomic owner-signed transaction of transfer legs.
 export * from './solana-batch-payment.js';

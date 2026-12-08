@@ -22,6 +22,9 @@ export function nodeFeeAction(actionType: string): StrategyAction | 'NOT_APPLICA
   if (actionType === 'asset.transfer') return 'transfer';
   if (actionType === 'supply' || actionType === 'borrow' || actionType === 'repay' || actionType === 'withdraw') return actionType;
   if (actionType.startsWith('asset.liquidity.')) return 'NOT_APPLICABLE';
+  // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: no approved fee policy for perpetuals. Never charged, neither on the collateral nor on the leveraged
+  // notional; the protocol's own fees are paid inside its transaction and shown in the Review.
+  if (actionType.startsWith('perp.position.')) return 'NOT_APPLICABLE';
   return null;
 }
 const nonFinancial = (node: Node) => node.actionType.startsWith('mock-') || node.actionType === 'asset.liquidity.prepare';

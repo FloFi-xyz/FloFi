@@ -41,3 +41,4 @@ export * from './robinhood-transfer-verifier.js';
 // BUILD-JOURNEY-001: wallet sign-in verification (no signing).
 export { checksumAddress, personalSignDigest, recoverPersonalSigner } from './personal-sign.js';
 export * from './solana-lending.js';
+export * from './jupiter-perps.js';

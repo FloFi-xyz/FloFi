@@ -16,6 +16,8 @@ import { validateLendingComposition } from './lending-composition.js';
 import { validateSupplyWorkflow } from './supply.js';
 import { isSolanaLendingNode } from '@defi-workflow-engine/workflow-contracts';
 import { validateSolanaLendingWorkflow } from './solana-lending.js';
+import { isJupiterPerpsNode, isPerpAction } from '@defi-workflow-engine/workflow-contracts';
+import { validateJupiterPerpsWorkflow } from './jupiter-perps.js';
 import { validateNativeTransferWorkflow } from './native-transfer.js';
 import { validateBatchPaymentWorkflow, validateSolanaBatchPaymentWorkflow } from './batch-payment.js';
 import { validateSolanaTransferWorkflow } from './solana-transfer.js';
@@ -119,6 +121,10 @@ export function validateAuthoringWorkflow(input: unknown, context: ReviewContext
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend / Jupiter Lend on the same lending actions, recognized by their single adapter before the
   // Aave branch (which stays unchanged for every EVM lending node).
   if (workflow.nodes.some(isSolanaLendingNode)) { validateSolanaLendingWorkflow(workflow); return workflow; }
+  // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: one isolated Jupiter Perps step (open a market long or short, close a position in full). A perps
+  // action under any other adapter is refused: no other perpetuals venue is registered.
+  if (workflow.nodes.some(isJupiterPerpsNode)) { validateJupiterPerpsWorkflow(workflow); return workflow; }
+  if (workflow.nodes.some(node => isPerpAction(node.actionType))) fail('JUPITER_PERPS_ADAPTER_REQUIRED');
   if (workflow.nodes.some(node => ['supply','borrow','repay','withdraw'].includes(node.actionType))) validateSupplyWorkflow(workflow);
   // BUILD-SOLANA-TRANSFER-UX-001: the same transfer action on Solana (System Program / SPL TransferChecked) has its own validator.
   if (workflow.nodes.some(isSolanaTransferNode)) { validateSolanaTransferWorkflow(workflow); return workflow; }
