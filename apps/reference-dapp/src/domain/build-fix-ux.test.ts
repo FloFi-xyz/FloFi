@@ -57,14 +57,16 @@ describe('BUILD-FIX-UX-001 direct Canvas amount entry', () => {
     const again = editorHistoryReducer(state, { type: 'COMMAND', command, context, authoringId: node.nodeId, authoringAmount: actionReviewValue(null, node.nodeId, '10', undefined, draft.cryptoSelections[node.nodeId])! });
     expect(again).toBe(state);
   });
-  it.each(['0', '', 'abc', '1.0000001', '-1'])('an invalid amount (%j) is refused with a message and never changes the workflow', amount => {
+  // KAN-40 (intentional change): a USDC amount with a 7th decimal (1.0000001) is refused for its precision, not as "not greater than 0".
+  it.each([['0', 'Enter a valid amount greater than 0.'], ['', 'Enter a valid amount greater than 0.'], ['abc', 'Enter a valid amount greater than 0.'],
+    ['1.0000001', 'The amount has more decimal places than the token supports.'], ['-1', 'Enter a valid amount greater than 0.']])('an invalid amount (%j) is refused with a message and never changes the workflow', (amount, expected) => {
     const swap = baseSepoliaSwap('5'), node = swap.node;
     let state = swap.state;
     state = editorHistoryReducer(state, { type: 'EDIT_CANVAS_AMOUNT', id: node.nodeId, amount, context });
     const workflow = state.editor.workflow;
     let message: string | null = null;
     try { commit(state, node.nodeId); } catch (cause) { message = canvasAmountMessage(cause); }
-    expect(message).toBe('Enter a valid amount greater than 0.');
+    expect(message).toBe(expected);
     expect(state.editor.workflow).toBe(workflow);
   });
 });
@@ -158,5 +160,38 @@ describe('BUILD-FIX-UX-001 Canvas connections', () => {
   });
   it('the handle hit area compensates for zooming out, up to twice its size', () => {
     expect([1.4, 1, 0.75, 0.5, 0.35, 0, Number.NaN].map(handleHitScale)).toEqual([1, 1, 4 / 3, 2, 2, 1, 1]);
+  });
+});
+
+// KAN-40: the reported Canvas flow (Swap on Arbitrum One, USDC → WETH, typed on the Canvas, no chat). The wallet's network plays no part here.
+describe('KAN-40 Arbitrum One swap amount on the Canvas', () => {
+  const arbitrum = () => {
+    const started = editorHistoryReducer(initialEditorHistory(), { type: 'START_ACTION_SETUP', action: 'swap', position: { x: 0, y: 0 }, environment: 'mainnet' });
+    const id = started.actionSetup!.id;
+    const selection = { action: 'swap' as const, network: 'Arbitrum One', from: 'USDC', to: 'WETH' };
+    return { id, state: editorHistoryReducer(started, { type: 'EDIT_CRYPTO_SELECTION', id, selection, context: cryptoReviewContext('Arbitrum One') }) };
+  };
+  it('applies a valid USDC amount (Enter or leaving the field commit the same draft)', () => {
+    const { id, state } = arbitrum();
+    expect(state.actionSetup?.cryptoSelection).toEqual({ action: 'swap', network: 'Arbitrum One', from: 'USDC', to: 'WETH' });
+    const typed = editorHistoryReducer(state, { type: 'EDIT_CANVAS_AMOUNT', id, amount: '1.3375', context });
+    const applied = commit(typed, id);
+    expect(applied.editor.workflow.revision).toBe(typed.editor.workflow.revision + 1);
+    expect(applied.actionSetup).toBeNull();
+    const node = applied.editor.workflow.nodes.find(item => item.chainId === 'eip155:42161')!;
+    expect(applied.editor.workflow.nodes).toHaveLength(1);
+    expect(cryptoInputOf(node)).toMatchObject({ selection: { network: 'Arbitrum One', from: 'USDC', to: 'WETH' }, amount: '1.3375' });
+  });
+  it('refuses a 7th USDC decimal with the precision reason, keeps the typed text exactly and never changes the workflow', () => {
+    const { id, state } = arbitrum();
+    const typed = editorHistoryReducer(state, { type: 'EDIT_CANVAS_AMOUNT', id, amount: '1.3375123', context });
+    let message: string | null = null;
+    try { commit(typed, id); } catch (cause) { message = canvasAmountMessage(cause, 'Arbitrum One'); }
+    expect(message).toBe('The amount has more decimal places than the token supports.');
+    expect(typed.editor.workflow).toBe(state.editor.workflow);
+    expect(actionReviewValue(typed.actionSetup, id, typed.amountInputs[id], undefined, undefined)).toContain('1.3375123');
+    // Six decimals (USDC's own precision) apply unchanged.
+    const exact = commit(editorHistoryReducer(typed, { type: 'EDIT_CANVAS_AMOUNT', id, amount: '1.337512', context }), id);
+    expect(cryptoInputOf(exact.editor.workflow.nodes.find(item => item.chainId === 'eip155:42161')!)?.amount).toBe('1.337512');
   });
 });

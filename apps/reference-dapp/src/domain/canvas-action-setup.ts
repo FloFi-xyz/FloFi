@@ -367,6 +367,9 @@ export function canvasAmountMessage(cause: unknown, network?: string | null) {
   if (code === 'SOLANA_LENDING_POSITION_UNSUPPORTED') return 'A Jupiter Lend Earn deposit has no position to choose. Use your connected wallet’s Earn deposit.';
   if (code === 'SOLANA_LENDING_FULL_UNSUPPORTED') return 'Only Repay and Withdraw can use the whole position. Enter an exact amount.';
   if (code === 'SOLANA_LENDING_MARKET_UNSUPPORTED' || code === 'SOLANA_LENDING_OPERATION_UNSUPPORTED') return 'This market is not available for this action. Choose another market.';
+  // KAN-40: an amount with more decimals than its token allows (1.3375123 USDC) is refused as such, never as "not greater than 0", and is never
+  // rounded: the owner removes the extra digits (the field may show the amount shortened, so the reason must be explicit).
+  if (/(^|_)AMOUNT_PRECISION$/.test(code)) return 'The amount has more decimal places than the token supports.';
   if (/AMOUNT|PRECISION/.test(code)) return 'Enter a valid amount greater than 0.';
   if (code === 'ACTION_SELECTION_LOCKED') return 'This step cannot change to another kind of action. Remove it and add the new action instead.';
   if (/LOCK|PROTECTED/.test(code)) return 'This amount is protected.';

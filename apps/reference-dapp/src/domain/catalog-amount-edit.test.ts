@@ -82,8 +82,9 @@ describe('P0-C: an amount-only edit of an existing swap applies on Enter, on eve
   });
   it('an invalid amount still names the real problem, and the authored workflow is unchanged', () => {
     const before = authored({ action: 'swap', network: 'Arbitrum One', from: 'WETH', to: 'USDC' }, '0.01'), id = before.editor.workflow.nodes[0]!.nodeId;
+    // KAN-40 (intentional change): a 19th WETH decimal (WETH has 18) is named as a precision problem, not as "not greater than 0".
     const { state, message } = typeAndCommit(before, id, '0.0000000000000000001');
-    expect(message).toBe('Enter a valid amount greater than 0.');
+    expect(message).toBe('The amount has more decimal places than the token supports.');
     expect(state.editor.workflow).toBe(before.editor.workflow);
   });
 });
