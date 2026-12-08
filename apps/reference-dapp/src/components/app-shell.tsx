@@ -107,7 +107,7 @@ import { ReviewSummaryPanel } from './review-summary-panel';
 import { SimulationSummary } from './simulation-summary';
 import { networkQuestionPending, flightRefusalPlacement, flightSignerFor, recordNeedsAttention } from '../domain/approved-ux';
 import { projectSimulation, simulationAmount, simulationError, simulationStatusPresentation } from '../domain/simulation-presentation';
-import { SigningSurface } from './signing-surface';
+import { SigningSurface, type SigningCardRequest } from './signing-surface';
 import { TopBar, type ProductSection, type TopBarWalletView } from './top-bar';
 import { WorkflowCanvas } from './workflow-canvas';
 import { PoolPriceRangeProvider } from './pool-price-range';
@@ -174,6 +174,8 @@ import { ConversationBindingContext } from '../state/conversation-binding';
  * proposal's fresh read-only simulation once it is loaded for that signer; `onViewInFloFi` switches to the Canvas presentation. */
 type ProductNavigation = { engineering?: boolean; pathname?: string | null; navigate?: (path: string) => void;
   approvalSlot?: ((element: HTMLDivElement | null) => void) | undefined; approvalGate?: boolean;
+  /** V2-MCP-APPROVAL-UX-003 (`/approve` only): what the approval handoff says about the request on the signing card. */
+  approvalCard?: SigningCardRequest | undefined;
   surface?: 'workspace' | 'signing'; approvalWallet?: string | null; autoPrepare?: boolean; onViewInFloFi?: (() => void) | undefined;
   /**
    * BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001 (incident 9): `/approve` only. The shown execution's phase, so the proposal notice above
@@ -298,7 +300,7 @@ function PublishedStudioMetadata() {
     </li>)}</ul>
   </details>;
 }
-function AppShellContent({ engineering = false, pathname, navigate, approvalSlot, approvalGate = false, surface = 'workspace', approvalWallet = null, autoPrepare = false, onViewInFloFi,
+function AppShellContent({ engineering = false, pathname, navigate, approvalSlot, approvalGate = false, approvalCard, surface = 'workspace', approvalWallet = null, autoPrepare = false, onViewInFloFi,
   onExecutionPhase, presentation }: ProductNavigation) {
   const { t: tr, language } = useLocale();
   const { conversationScope = null, accountPresence, loginWallet, selectedWallet: bootstrapSelectedWallet } = useProductBootstrap();
@@ -1335,7 +1337,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     {flightNoticeView}
     <SigningSurface {...lifecycleState} controls={lifecycleControls} workflowName={workflowName} simulate={simulateAgain} simulationDisabled={simulationDisabled || !actionable}
       simulationReason={simulationReason} destinationIssue={destinationBlocked} destinationLoading={Boolean(destinationLoading)} destinationActions={destinationActions}
-      gated={approvalGate} walletIssue={walletIssue} networkAction={networkAction} walletRequestError={walletConnection.notice ? tr(...walletConnection.notice) : null} connectWallet={() => void walletConnection.connect()} approvalSlot={approvalSlot} onViewInFloFi={onViewInFloFi}
+      gated={approvalGate} walletIssue={walletIssue} networkAction={networkAction} walletRequestError={walletConnection.notice ? tr(...walletConnection.notice) : null} connectWallet={() => void walletConnection.connect()} approvalSlot={approvalSlot} request={approvalCard} onViewInFloFi={onViewInFloFi}
       startNewWorkflow={navigate ? () => { startNewWorkflow(); navigate('/app'); } : undefined}/>
   </div>;
   if (secondaryRoute) { const body = <main id="workspace" className="main secondary-workspace" tabIndex={-1} aria-label={tr('{0} workspace', tr(secondaryRoute.label))}>{secondaryPage(secondaryRoute.id)}

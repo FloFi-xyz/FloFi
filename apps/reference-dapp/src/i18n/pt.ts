@@ -82,6 +82,7 @@ import { portugueseUxRefinement, portugueseUxRefinementParameterized } from './p
 import { portugueseEditorFidelity } from './pt-editor-fidelity';
 import { portugueseGlobalPrecision } from './pt-global-precision';
 import { portugueseChannelExecutionParity } from './pt-channel-execution-parity';
+import { portugueseSigningCardV2 } from './pt-signing-card-v2';
 import { portugueseBatchPayment } from './pt-batch-payment';
 import { portugueseSolanaBatchPayment } from './pt-solana-batch-payment';
 /** English source messages are stable presentation keys. Technical identifiers never enter this catalog. */
@@ -398,6 +399,8 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseUxRefinementParameterized,
   // BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001: the state-aware proposal notice and the mobile wallet handoff (new keys).
   ...portugueseChannelExecutionParity,
+  // V2-MCP-APPROVAL-UX-003: the external approval card in the V2 Design System (new keys).
+  ...portugueseSigningCardV2,
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: position Review row values; last, so their templates never shadow another message.
   ...portugueseLiquidityPositionValues,
 };

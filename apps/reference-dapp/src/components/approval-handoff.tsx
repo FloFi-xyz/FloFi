@@ -15,7 +15,7 @@ import { useLocale } from '../i18n/locale';
  * never builds, signs or sends a transaction.
  *
  * BUILD-SOLANA-TRANSFER-UX-001: one compact notice for both presentations of `/approve` — the minimal signing surface (default) and the
- * Canvas ("View in FloFi"). One row (source, status, the wallet action), the status-sharing choice, and everything else (facts, workflow
+ * Canvas ("View on Canvas"). One row (source, status, the wallet action), the status-sharing choice, and everything else (facts, workflow
  * hash, disclosures, mobile wallet handoff) in a collapsed details element. The proven wallet that loaded the proposal is reported so the
  * workspace only authorizes with that same signer (a different connected wallet needs its own proof and a fresh simulation).
  */
@@ -36,6 +36,7 @@ import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts'
 import { useWorkflow } from '../state/workflow-store';
 import type { SolanaWalletChain } from '../wallet/solana-wallet';
 import { useWalletProof, WalletProof, walletProofMessage } from './wallet-proof';
+import { APPROVAL_DECLINE_EVENT, type SigningCardRequest } from './signing-surface';
 import { activeNetworkScope, mainnetCounterpart, TEST_NETWORK_NOT_AVAILABLE } from '../domain/network-scope';
 import { networkIdentity } from '../domain/network-registry';
 import { WorkflowRunPanel } from './workflow-run-panel';
@@ -143,13 +144,14 @@ function takeSecret(presented = typeof window === 'undefined' ? '' : window.loca
 /**
  * `slot`: the workspace element the notice is rendered into (AppShell's notice slot). `onAvailabilityChange`: the workspace may show
  * (a usable proposal was resolved). `onGateChange`: Simulate and Execute must stay closed (the proposal is not yet loaded for the proven
- * wallet). `onClaimedWallet`: the proven wallet the loaded proposal belongs to (null until loaded).
+ * wallet). `onClaimedWallet`: the proven wallet the loaded proposal belongs to (null until loaded). `onSigningCardChange` (V2-MCP-APPROVAL-UX-003):
+ * what the signing card may say about this request (whether "Reject request" is offered, see `declinable`; whether an AI client sent it).
  */
-export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChange, onAvailabilityChange, onGateChange, onClaimedWallet, onClaimedDestination, execution = null }: { slot?: HTMLElement | null;
+export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChange, onAvailabilityChange, onGateChange, onSigningCardChange, onClaimedWallet, onClaimedDestination, execution = null }: { slot?: HTMLElement | null;
   /** BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001: the shown execution's phase (AppShell), so a loaded proposal's notice follows it. */
   execution?: ApprovalNoticeExecution;
   surface?: 'signing' | 'canvas'; embedded?: boolean; onSurfaceChange?: ((surface: 'signing' | 'canvas') => void) | undefined; onAvailabilityChange?: (available: boolean) => void;
-  onGateChange?: (blocked: boolean) => void; onClaimedWallet?: (wallet: string | null) => void;
+  onGateChange?: (blocked: boolean) => void; onSigningCardChange?: (request: SigningCardRequest) => void; onClaimedWallet?: (wallet: string | null) => void;
   onClaimedDestination?: (wallet: { workflowId: string; address: string } | null) => void }) {
   const { language, t: tr } = useLocale();
   const { state, restoreWorkflow } = useWorkflow();
@@ -165,6 +167,8 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
   const [resolved, setResolved] = useState(false);
   const [recovery, setRecovery] = useState<ClaimedProposal | null>(null);
   const [closed, setClosed] = useState(false);
+  // V2-MCP-APPROVAL-UX-003: who the rejected request came from ('' unnamed), set only by "Reject request"; null for any other close or a new link.
+  const [declinedFrom, setDeclinedFrom] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [copied, setCopied] = useState(false);
   const [claimedBy, setClaimedBy] = useState<string | null>(null);
@@ -191,6 +195,7 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
       generation.current++;
       onAvailabilityChange?.(false);
       setSecret(found); setView(null); setPreview(null); setResolved(false); setError(null); setClaimed(false); setShare(null); setRecovery(null); setClosed(false); setClaimedBy(null);
+      setDeclinedFrom(null);
       setSharingOnly(manage);
       if (!found) { setResolved(true); return; }
       try {
@@ -400,11 +405,34 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
       }
     });
   };
-  const close = () => {
+  /** `declinedFrom`: set by "Reject request" only (who sent it, '' unnamed); every other close shows "Approval closed". */
+  const close = (declined: string | null = null) => {
     generation.current++;
     try { sessionStorage.removeItem(STORAGE_KEY); sessionStorage.removeItem(RECOVERY_KEY); } catch { /* tab only */ }
-    setClosed(true); setSecret(null); setView(null); setPreview(null); setClaimed(false); setClaimedBy(null);
+    setClosed(true); setSecret(null); setView(null); setPreview(null); setClaimed(false); setClaimedBy(null); setDeclinedFrom(declined);
   };
+  // V2-MCP-APPROVAL-UX-003: the signing card's "Reject request" is this close, said as what it is: nothing is signed and this tab forgets the
+  // link. FloFi has no decline the requesting app is told about, so the page never claims that it was told. It exists only where that is
+  // true (MCP review): a request still PENDING that this tab has not claimed, with no claim, apply, run or recovery in flight. Once claimed
+  // or APPLIED the request never "expires by itself" (handoff-store `lapsed`), the requester can read it as loaded, and a run's own wallet
+  // requests (grant, batch, user operation) do not show as a live execution, so there the card offers no Reject, as "Close approval" never was.
+  // Nor while a proven wallet's automatic load is about to claim it (MCP review: the claim would land after the rejection), nor once this tab
+  // learned the server moved on (a HANDOFF_* refusal: another tab or wallet claimed it) — its view may still read PENDING until the next poll.
+  const declinable = available && !claimed && !busy && !recoverable && recovery === null && view?.status === 'PENDING' && !view.workflowRun
+    && !(autoLoad && allProven) && !(error && /^HANDOFF_/.test(error));
+  // An MCP client or a FloFi conversation (Telegram, WhatsApp) is an AI requester; a developer app or the owner's own Editor is not.
+  const agentRequest = view?.requesterKind === 'MCP_ACCOUNT' || view?.requesterKind === 'CHANNEL_CONVERSATION';
+  useEffect(() => {
+    onSigningCardChange?.({ declinable, agentRequest });
+    return () => onSigningCardChange?.({ declinable: false, agentRequest: false });
+  }, [declinable, agentRequest, onSigningCardChange]);
+  // A developer project's name is unverified: the rejected page does not repeat it.
+  const declineName = view?.developerProjectId ? '' : view?.clientName ?? '';
+  useEffect(() => {
+    const decline = () => { if (declinable && !acting.current && applying.current === null) close(declineName); };
+    window.addEventListener(APPROVAL_DECLINE_EVENT, decline);
+    return () => window.removeEventListener(APPROVAL_DECLINE_EVENT, decline);
+  });
   useEffect(() => { onClaimedWallet?.(loadedFor); }, [loadedFor, onClaimedWallet]);
   useEffect(() => () => onClaimedWallet?.(null), [onClaimedWallet]);
   useEffect(() => { onClaimedDestination?.(loaded ? claimedDestination : null); }, [loaded, claimedDestination, onClaimedDestination]);
@@ -419,6 +447,9 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
   const fromEditor = view ? view.requesterKind === 'EDITOR_SESSION' : secret?.startsWith(EDITOR_LINK_PREFIX) === true;
   // An automation's proposal is opened from inside FloFi (Automations) and keeps the Canvas presentation.
   useEffect(() => { if (fromAutomation && surface === 'signing') onSurfaceChange?.('canvas'); }, [fromAutomation, surface, onSurfaceChange]);
+  if (closed && declinedFrom !== null) return <McpRouteState label="Approval" title="Request rejected" description={declinedFrom
+    ? tr('No transaction was signed. This tab forgot the request; {0} is not told automatically, and an unused request expires by itself.', declinedFrom)
+    : 'No transaction was signed. This tab forgot the request, and an unused request expires by itself.'}/>;
   if (closed) return <McpRouteState label="Approval" title="Approval closed" description={fromAutomation
     ? 'Closing this page grants no transaction authority. While the proposal is still waiting for you, open it again from FloFi → Automations.'
     : 'Return to the conversation that sent you here. Closing this page grants no transaction authority. You can reopen an unused link; ask for a new link if it has expired.'}/>;
@@ -500,7 +531,9 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
   else message = <p><strong>{tr("Nothing is authorized yet.")}</strong>{tr(" Connect your wallet to load this proposal for a fresh simulation and your signature.")}</p>;
   return createPortal(<section className="approval-notice approval-compact" data-surface={surface} aria-label={tr('Proposal from {0}', view.clientName)} data-approval-state={loaded ? 'loaded' : recoverable ? 'recoverable' : 'waiting'}>
     <div className="approval-notice-row">
-      <p className="approval-notice-source"><span className="eyebrow">{tr(view.developerProjectId ? 'From {0} (unverified project name)' : 'From {0}', view.clientName)}</span>
+      <p className="approval-notice-source"><svg className="approval-notice-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8"
+        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/></svg>
+        <span className="eyebrow">{tr(view.developerProjectId ? 'Request sent by {0} (unverified project name)' : 'Request sent by {0}', view.clientName)}</span>
         <span className="status-badge info" aria-label={tr("Approval status")}>{tr(STATUS_TEXT[view.status] ?? view.status)}</span>
         <span className="approval-network">{tr(view.networkEnvironment === 'MAINNET' ? 'Mainnet' : 'Public testnet')} · {tr(networks)}{real ? <> · <strong>{tr('Real funds')}</strong></> : null}</span></p>
       {message}
@@ -512,7 +545,7 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
         {error && !needsSharingChoice && !wrongWallet && !loaded && proven && !recoverable && <button type="button" className="secondary" disabled={busy} onClick={() => void (claimed
           ? run(async () => { const current = generation.current, result = unwrap(await markApprovalApplied(secret!, state.workflow)); if (current === generation.current) setView(result); })
           : claim())}>{tr('Retry loading proposal')}</button>}
-        {!claimed && <button type="button" className="quiet" disabled={busy} onClick={close}>{tr('Close approval')}</button>}
+        {!claimed && <button type="button" className="quiet" data-close-approval="" disabled={busy} onClick={() => close()}>{tr('Close approval')}</button>}
         {loaded && view.returnTarget && <a className="secondary" href={view.returnTarget} referrerPolicy="no-referrer">
           {tr('Return to {0}', new URL(view.returnTarget).hostname)}
         </a>}

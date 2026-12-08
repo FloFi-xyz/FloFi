@@ -116,7 +116,7 @@ test.describe(`MCP route presentation (OAuth ${enabled ? 'enabled' : 'disabled'}
       expect(await page.evaluate(() => sessionStorage.getItem('flofi.approval.secret'))).toMatch(/^flofi_hs_/);
       // Leaving a validated approval resets its gate before another approval is resolved.
       await expect(page.getByRole('button', { name: 'Open navigation', exact: true })).toHaveCount(0);
-      await page.getByRole('button', { name: 'Open Canvas', exact: true }).click();
+      await page.getByRole('button', { name: 'View on Canvas', exact: true }).click();
       await openDashboard(page);
       await expect(page).toHaveURL(/\/dashboard$/);
       await expect(page.getByRole('region', { name: /^Proposal from / })).toHaveCount(0);

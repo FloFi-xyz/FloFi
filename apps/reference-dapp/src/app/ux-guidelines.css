@@ -131,3 +131,71 @@
   .info-hint-text{max-width:min(240px,70vw)}
   .review-decision-rows dd :is(.review-fee-value,.numeric,.review-block-qualifier){white-space:normal;overflow-wrap:anywhere}
 }
+
+/*
+ * V2-MCP-APPROVAL-UX-003: the external approval (/approve, /mcp/approve) in the FloFi V2 Design System, after the approved board "/approve e
+ * /mcp/approve · Assinar pedido do agente": a white header with the logo and the wallet as a pill; the request's origin in a soft blue line; one
+ * 560px card (28px radius, no shadow) with the operation and its status pill, what is sent and received in a soft box, the network, app,
+ * slippage and fees in two columns, one full-width pill action, then View on Canvas and Reject request; a one-line note under it. Tokens are
+ * the shared palette (light and dark); amounts, networks and addresses in IBM Plex Mono, everything read in Outfit. Behaviour is unchanged.
+ */
+.signing-shell{background:var(--page)}
+.signing-shell .top-bar.top-bar-compact{height:auto;min-height:64px;padding:12px 28px;border-bottom:1px solid var(--line);background:var(--paper)}
+.signing-shell .top-bar-compact .header-wallet{gap:8px}
+.signing-shell .top-bar-compact .wallet-connection{display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:6px 12px;border:2px solid var(--line);border-radius:999px;font-family:var(--font-ibm-plex-mono),monospace;font-size:13px;color:var(--ink)}
+.signing-shell .signing-surface{padding:32px 16px 48px}
+.signing-shell .signing-column{max-width:560px;gap:16px}
+/* The origin: who sent the request, in a soft blue line; the notice's other parts (wallet proof, sharing, details) stay with it, compact. */
+.signing-shell .signing-proposal .approval-notice{padding:12px 16px;border:0;border-radius:14px;background:var(--blue-soft);color:var(--ink)}
+.signing-shell .signing-proposal .approval-notice-source{display:flex;align-items:center;gap:10px;margin:0;color:var(--accent-ink);font-size:14px}
+.signing-shell .signing-proposal .approval-notice-source .eyebrow{margin:0;color:inherit;font:500 14px/1.4 var(--font-outfit),sans-serif;letter-spacing:0;text-transform:none}
+.signing-shell .signing-proposal .approval-notice-icon{flex:none}
+.signing-shell .signing-proposal :is(.approval-notice-source .status-badge,.approval-network),.signing-shell .signing-proposal [data-close-approval]{display:none}
+.signing-shell .signing-proposal .approval-notice :is(p,label,summary){font-size:13px;line-height:1.5}
+/* The card. */
+.signing-shell .signing-card.panel{gap:18px;padding:24px;border:1px solid var(--line);border-radius:28px;background:var(--paper);box-shadow:none}
+.signing-shell .signing-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.signing-shell .signing-head h1{margin:0;font:600 22px/1.25 var(--font-outfit),sans-serif;letter-spacing:-.01em;color:var(--ink)}
+/* The pill wraps inside the card rather than past it (long states such as "Execution completed with attention" at 320px). */
+.signing-shell .signing-pill{display:inline-flex;align-items:center;gap:7px;max-width:100%;padding:5px 12px;border-radius:999px;font:400 12px/1.4 var(--font-ibm-plex-mono),monospace;white-space:normal;overflow-wrap:anywhere;background:var(--blue-soft);color:var(--accent-ink)}
+.signing-shell .signing-pill i{flex:none;width:7px;height:7px;border-radius:50%;background:currentColor}
+.signing-shell .signing-pill[data-tone="waiting"],.signing-shell .signing-pill[data-tone="attention"]{background:var(--amber-soft);color:var(--amber)}
+.signing-shell .signing-pill[data-tone="success"]{background:var(--success-surface);color:var(--success)}
+.signing-shell .signing-pill[data-tone="error"]{background:var(--danger-soft);color:var(--red)}
+.signing-shell .signing-actions li{gap:4px;padding:16px;border:0;border-radius:20px;background:var(--soft)}
+.signing-shell .signing-actions li small{font-size:12px}
+.signing-shell .signing-amount-label{font-size:12px;color:var(--muted)}
+.signing-shell .signing-amount{font:400 24px/1.3 var(--font-ibm-plex-mono),monospace;color:var(--ink);overflow-wrap:anywhere}
+.signing-shell .signing-amounts .signing-outcome{margin-top:8px}
+.signing-shell .signing-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 20px;margin:0;font-size:14px}
+.signing-shell .signing-grid>div{display:block;min-width:0;padding:0;border:0}
+.signing-shell .signing-grid dt{font-size:12px;color:var(--muted)}
+.signing-shell .signing-grid dd{display:block;align-items:flex-start;margin:2px 0 0;font-family:var(--font-ibm-plex-mono),monospace;color:var(--ink);text-align:left;overflow-wrap:anywhere}
+.signing-shell .signing-grid dd>*{margin-left:0}
+.signing-shell .signing-grid .simulation-summary-network{display:inline-flex;align-items:center;gap:6px;width:auto;margin:0;justify-content:flex-start}
+.signing-shell .signing-grid .signing-networks{display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:6px;color:var(--ink);font-size:14px}
+/* The reviewed network's funds (Mainnet · Real funds), under its name; anyone else the funds go to, across both columns (a whole address). */
+.signing-shell .signing-grid .signing-network-environment{flex-basis:100%;font:500 13px/1.4 var(--font-outfit),sans-serif;color:var(--ink)}
+.signing-shell .signing-grid>.signing-recipient{grid-column:1/-1}
+.signing-shell .top-bar-compact .header-wallet{padding:0;border:0;background:none}
+.signing-shell .signing-status{padding:0;border:0;background:transparent}
+.signing-shell .signing-status p{margin:0;font-size:13px;line-height:1.5;color:var(--muted)}
+.signing-shell .signing-actions-row{display:grid;grid-template-columns:minmax(0,1fr);justify-content:stretch;gap:10px}
+.signing-shell .signing-actions-row>*,.signing-shell .signing-actions-row .canvas-lifecycle-control,.signing-shell .signing-actions-row .canvas-lifecycle-control button{width:100%}
+.signing-shell .signing-actions-row .canvas-lifecycle-control button,.signing-shell .signing-actions-row>button.primary{min-height:52px;border-radius:999px;font:600 17px/1.2 var(--font-outfit),sans-serif}
+.signing-shell .signing-actions-row>button.secondary{min-height:48px;border-radius:999px}
+.signing-shell .signing-links{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.signing-shell .signing-link{min-height:44px;padding:0;border:0;background:none;color:var(--accent-ink);font:500 14px/1.4 var(--font-outfit),sans-serif;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.signing-shell .signing-link-muted{color:var(--muted)}
+.signing-shell .signing-link:disabled{cursor:not-allowed;opacity:.55;text-decoration:none}
+.signing-shell .signing-link:focus-visible{outline:3px solid var(--accent-ink);outline-offset:2px}
+.signing-shell .signing-details{border:1px solid var(--line);border-radius:20px;background:var(--paper)}
+.signing-shell .signing-details>summary{min-height:44px;display:flex;align-items:center;padding:0 16px;cursor:pointer;font-size:13px;color:var(--muted)}
+.signing-shell .signing-details>:not(summary){margin:0;padding:0 16px 14px}
+.signing-shell .signing-note{margin:0;text-align:center;font-size:12px;line-height:1.5;color:var(--muted)}
+@media(max-width:560px){
+  .signing-shell .top-bar.top-bar-compact{padding:10px 16px}
+  .signing-shell .signing-surface{padding:16px 12px 32px}
+  .signing-shell .signing-card.panel{padding:18px;border-radius:24px}
+  .signing-shell .signing-grid{grid-template-columns:minmax(0,1fr)}
+}

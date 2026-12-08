@@ -2769,6 +2769,10 @@
     "app.domain.transfer-message": {
       "path": "apps/reference-dapp/src/domain/transfer-message.test.ts",
       "stage": "unit"
+    },
+    "app.app.dev-preview.approve-preview": {
+      "path": "apps/reference-dapp/src/app/(dev-preview)/approve-preview/page.test.tsx",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -3990,7 +3994,10 @@
         "apps/reference-dapp/src/app/ux-guidelines.css",
         "apps/reference-dapp/src/app/editor-fidelity.css",
         "apps/reference-dapp/src/app/opengraph-image.png",
-        "apps/reference-dapp/src/app/opengraph-image.alt.txt"
+        "apps/reference-dapp/src/app/opengraph-image.alt.txt",
+        "apps/reference-dapp/src/app/(dev-preview)/approve-preview/preview.tsx",
+        "apps/reference-dapp/src/app/(dev-preview)/approve-preview/page.tsx",
+        "apps/reference-dapp/src/app/(dev-preview)/approve-preview/layout.tsx"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
@@ -4006,7 +4013,8 @@
         "app.e2e.chat-review-overflow",
         "app.e2e.chat-message-wrapping",
         "app.e2e.dashboard-productization",
-        "app.app.link-preview"
+        "app.app.link-preview",
+        "app.app.dev-preview.approve-preview"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps."
@@ -6672,6 +6680,7 @@
         "apps/reference-dapp/src/i18n/pt-global-precision.ts",
         "apps/reference-dapp/src/i18n/pt-beta-ux-intelligence.ts",
         "apps/reference-dapp/src/i18n/pt-channel-execution-parity.ts",
+        "apps/reference-dapp/src/i18n/pt-signing-card-v2.ts",
         "apps/reference-dapp/src/i18n/pt-batch-payment.ts",
         "apps/reference-dapp/src/i18n/pt-solana-batch-payment.ts",
         "apps/reference-dapp/src/i18n/pt-solana-lending-cards.ts",

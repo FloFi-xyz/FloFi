@@ -5,7 +5,7 @@
  * second presentation of the same workflow orchestration the Canvas uses (AppShell's runtime routing, Review binding and execution
  * controls), for every network and action: the exact requested action, the wallet that will sign, the fresh simulation's fees and limits,
  * one "Authorize in wallet" action, then the live status and the receipt. It never builds, signs or sends a transaction itself; the wallet's
- * confirmation stays mandatory and the existing runtimes keep every gate. "Open Canvas" explicitly shows the same proposal on the optional Canvas.
+ * confirmation stays mandatory and the existing runtimes keep every gate. "View on Canvas" explicitly shows the same proposal on the optional Canvas.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocale } from '../i18n/locale';
@@ -37,6 +37,8 @@ function LineValue({ line, rounding }: { line: SimulationLine; rounding: 'down' 
 }
 
 const short = (value: string) => value.length > 14 ? `${value.slice(0, 6)}…${value.slice(-4)}` : value;
+/** The page's "Reject request": approval-handoff.tsx closes the request in this tab (nothing is signed; the link is forgotten here). */
+export const APPROVAL_DECLINE_EVENT = 'flofi:approval-decline';
 const SIGNING_LIMITS = ['Max spend', 'Max per action', 'Max total spend', 'Max slippage', 'Minimum received', 'Max network cost', 'Max provider fees', 'Price range', 'Minimum health factor', 'Max loan-to-value'];
 
 export type SigningSurfaceProps = ExecutionControlsState & {
@@ -49,12 +51,12 @@ export type SigningSurfaceProps = ExecutionControlsState & {
    * resolved says so, in the status, instead of a disabled Simulate with no reason.
    * BUILD-FLOFI-SECURITY-0016-WALLET-RECOVERY-001: said ONCE (the status; not again under Simulate), worded for this page (it has no Bridge
    * card), with what can be done here: connect a wallet of the destination ecosystem, read the account's wallets again after a failed read; a
-   * choice or a typed address goes through the Canvas ("Open Canvas"). `destinationLoading`: the wallets are still being read (continues by itself).
+   * choice or a typed address goes through the Canvas ("View on Canvas"). `destinationLoading`: the wallets are still being read (continues by itself).
    */
   destinationIssue?: string | null;
   destinationLoading?: boolean;
   destinationActions?: { readonly connect: { readonly label: string; run(): Promise<boolean> } | null; readonly retry: (() => void) | null;
-    /** Whether this page offers "Open Canvas" (the embedded MCP approval does not). */ readonly canvas?: boolean } | null;
+    /** Whether this page offers "View on Canvas" (the embedded MCP approval does not). */ readonly canvas?: boolean } | null;
   /** The proposal is not loaded for the proven wallet yet: no simulation or authorization is offered. */
   gated: boolean;
   /** Why authorization cannot proceed with the connected wallet (e.g. it is not the wallet that loaded the proposal). */
@@ -63,10 +65,26 @@ export type SigningSurfaceProps = ExecutionControlsState & {
   networkAction?: { label: string; request(): void; disabled: boolean } | undefined;
   walletRequestError?: string | null;
   approvalSlot?: ((element: HTMLDivElement | null) => void) | undefined;
+  /** `/approve` only: what approval-handoff.tsx says about the request on this card (absent: nothing may be rejected here). */
+  request?: SigningCardRequest | undefined;
   onViewInFloFi?: (() => void) | undefined;
   startNewWorkflow?: (() => void) | undefined;
   footer?: ReactNode;
 };
+/**
+ * V2-MCP-APPROVAL-UX-003. `declinable`: "Reject request" may close it — an unused PENDING request this tab has not claimed, with nothing in
+ * flight (MCP review: once claimed, applied or running, a rejection could not be said truthfully). `agentRequest`: an AI client (MCP) or a
+ * FloFi conversation sent it, so the note says "The AI suggests"; a developer app or the owner's own Editor reads the note without it.
+ */
+export type SigningCardRequest = { readonly declinable: boolean; readonly agentRequest: boolean };
+/**
+ * Frontend-UX review: "You send" only where the single step's amount is what leaves the wallet. A borrow or a withdrawal receives it, a full
+ * repay or a liquidity deposit states a maximum and a position step names its position: those read the neutral "Amount".
+ */
+const SENDS_AMOUNT = new Set(['Swap', 'Stocks', 'Bridge', 'Send', 'Batch Payment', 'Supply']);
+/** The same EVM address in any letter case; any other address (Solana base58) only exactly. */
+const sameAddress = (address: string, other: string | null | undefined) => other != null
+  && (address === other || /^0x/i.test(address) && address.toLowerCase() === other.toLowerCase());
 
 export function SigningSurface(props: SigningSurfaceProps) {
   const { t: tr } = useLocale();
@@ -104,38 +122,64 @@ export function SigningSurface(props: SigningSurfaceProps) {
     && (!authorization.key || review.status === 'expired' || review.status === 'invalidated' || review.simulationBlocked);
   // Frontend-UX review: Connect and Try again replace themselves (the reason changes), so focus moves to the status that says what happened.
   const statusRef = useRef<HTMLDivElement>(null);
+  // V2-MCP-APPROVAL-UX-003 (approved "/approve e /mcp/approve · Assinar pedido do agente" board): the request as one compact card — what it is
+  // and its status, what is sent and the least received, network (with its funds: Mainnet · Real funds), app, slippage and fees, anyone else
+  // the funds go to, then one action. Everything else that was on this surface (wallet, the owner's own address as recipient, token
+  // contracts, other limits and fees, permissions) stays one tap away under Details; nothing is estimated that the Review or the simulation
+  // did not state.
+  const single = review.steps.length === 1 ? review.steps[0]! : null;
+  const recipients = Array.from(new Set((authorization.policy as { allowlists?: { recipients?: { address: string }[] } } | null)?.allowlists?.recipients?.map(recipient => recipient.address) ?? []));
+  const reviewedOwner = authorization.owner ?? wallet.account;
+  // Frontend-UX review: whoever else receives the funds (a Send's or a Batch Payment's payees) is read before signing, never collapsed.
+  const payees = recipients.filter(address => !sameAddress(address, reviewedOwner)), ownRecipients = recipients.filter(address => sameAddress(address, reviewedOwner));
+  const declinable = props.request?.declinable === true;
+  const title = single ? [tr(single.action), single.pair ? tr(single.pair) : null].filter(Boolean).join(' · ') : props.workflowName;
+  const providers = [...new Set(review.steps.map(step => step.provider).filter((value): value is string => Boolean(value)))];
+  const slippage = limits.find(line => line.label === 'Max slippage') ?? null;
+  const networkFees = simulation.fees.filter(line => /network/i.test(line.label) && !/FloFi/i.test(line.label));
+  const floFiFees = simulation.fees.filter(line => /FloFi/i.test(line.label));
+  const otherFees = simulation.fees.filter(line => !networkFees.includes(line) && !floFiFees.includes(line));
+  const otherLimits = limits.filter(line => line !== slippage);
+  // The status pill: what is happening now, in the state colours (awaiting the owner, in progress, done, needs attention, failed). A finished
+  // run reads its colour from the recorded result (execution-result.ts), never a tone the result does not have: "Execution failed" (as the
+  // Dashboard maps it, run-mapping.ts) is the error colour; completed, or completed with attention, partial, not submitted and refunded keep
+  // the result's own tone.
+  const finalPill = result?.label === 'Execution failed' ? 'error' : result ? ({ ready: 'success', attention: 'attention', neutral: 'info' } as const)[result.tone]
+    : live?.state === 'complete' ? 'success' : 'attention';
+  const pill = live ? final ? finalPill : 'info'
+    : status.tone === 'ready' ? 'waiting' : status.tone === 'blocked' ? 'error' : status.tone === 'attention' ? 'attention' : 'info';
   return <main id="workspace" className="main signing-surface" tabIndex={-1} aria-label={tr('Authorize with your wallet')}>
     <div className="signing-column">
       {props.approvalSlot && <div className="signing-proposal" ref={props.approvalSlot}/>}
       <section className="signing-card panel" aria-label={tr('Transaction to authorize')}>
         <header className="signing-head">
-          <p className="eyebrow">{tr(review.steps.length > 1 ? '{0} actions' : 'Action', String(review.steps.length))}</p>
-          <h1>{props.workflowName}</h1>
-          {networks.length > 0 && <p className="signing-networks">{networks.map(network => <span key={network} className="simulation-summary-network"><NetworkBrandIcon network={network.replace(/ \(\d+\)$/, '')}/>{tr(network)}</span>)}</p>}
+          <h1>{title}</h1>
+          <span className="signing-pill" data-tone={pill}><i aria-hidden="true"/>{tr(status.label)}</span>
         </header>
-        <ol className="signing-actions" aria-label={tr('Requested actions')}>
+        {/* What is sent and the least received (single action), or each requested action; after signing, the recorded result below. */}
+        <ol className={`signing-actions${single ? ' signing-amounts' : ''}`} aria-label={tr('Requested actions')}>
           {review.steps.map(step => {
             const outcome = !live && simulation.steps.find(value => value.id === step.id);
-            return <li key={step.id}><strong>{tr(step.action)}</strong><span>{tr(step.input)}</span>
-              {step.pair && <span>{tr(step.pair)}</span>}<small>{tr([step.network, step.provider].filter(Boolean).join(' · '))}</small>
+            return <li key={step.id}>{single ? <><span className="signing-amount-label">{tr(SENDS_AMOUNT.has(step.action) ? 'You send' : 'Amount')}</span><span className="signing-amount">{tr(step.input)}</span></>
+              : <><strong>{tr(step.action)}</strong><span>{tr(step.input)}</span>{step.pair && <span>{tr(step.pair)}</span>}</>}
+              <small>{tr([step.network, step.provider].filter(Boolean).join(' · '))}</small>
               {outcome && (outcome.result || outcome.minimum) && <div className="signing-outcome"><SimulationOutcome step={outcome}/></div>}
             </li>;
           })}
         </ol>
-        <dl className="signing-facts simulation-summary-values">
-          <div><dt>{tr('Wallet')}</dt><dd>{wallet.account ?? tr('Connect your wallet')}</dd></div>
-          {authorization.owner && authorization.owner !== wallet.account && <div><dt>{tr('Reviewed sender')}</dt><dd>{authorization.owner}</dd></div>}
-          {requiredNetwork && <div><dt>{tr('Network')}</dt><dd>{tr(requiredNetwork.environment === 'MAINNET' ? 'Mainnet · Real funds' : 'Public testnet · Test funds')}</dd></div>}
-          {Array.from(new Set((authorization.policy as { allowlists?: { recipients?: { address: string }[] } } | null)?.allowlists?.recipients?.map(recipient => recipient.address) ?? []))
-            .map(address => <div key={address}><dt>{tr('Recipient')}</dt><dd>{address}</dd></div>)}
-          {authorization.tokens.map(token => <div key={`${token.chain}:${token.address}`}><dt>{tr(token.chain.startsWith('solana:') ? 'Token mint' : 'Token contract')}</dt><dd>{token.symbol} · {token.address}</dd></div>)}
-          {simulation.fees.map((line, index) => <div key={`fee-${index}`}><dt>{tr(line.label)}</dt><dd><LineValue line={line} rounding="nearest"/></dd></div>)}
-          {limits.map((line, index) => <div key={`limit-${index}`}><dt>{tr(line.label)}</dt><dd><LineValue line={line} rounding={limitRounding(line.label)}/></dd></div>)}
+        <dl className="signing-facts signing-grid simulation-summary-values">
+          {/* The reviewed network's funds stay in view, also while the wallet is on another network (solana-transfer-ux.spec.ts). */}
+          {(networks.length > 0 || requiredNetwork) && <div><dt>{tr('Network')}</dt><dd className="signing-networks">{networks.map(network => <span key={network} className="simulation-summary-network"><NetworkBrandIcon network={network.replace(/ \(\d+\)$/, '')}/>{tr(network)}</span>)}
+            {requiredNetwork && <span className="signing-network-environment">{tr(requiredNetwork.environment === 'MAINNET' ? 'Mainnet · Real funds' : 'Public testnet · Test funds')}</span>}</dd></div>}
+          {providers.length > 0 && <div><dt>{tr('App')}</dt><dd>{tr(providers.join(' · '))}</dd></div>}
+          {payees.map(address => <div key={`recipient-${address}`} className="signing-recipient"><dt>{tr('Recipient')}</dt><dd>{address}</dd></div>)}
+          {slippage && <div><dt>{tr('Max slippage')}</dt><dd><LineValue line={slippage} rounding={limitRounding(slippage.label)}/></dd></div>}
+          {networkFees.map((line, index) => <div key={`network-fee-${index}`}><dt>{tr(line.label)}</dt><dd><LineValue line={line} rounding="nearest"/></dd></div>)}
+          {floFiFees.map((line, index) => <div key={`flofi-fee-${index}`}><dt>{tr(line.label)}</dt><dd><LineValue line={line} rounding="nearest"/></dd></div>)}
           {!live && seconds !== null && authorization.key && <div><dt>{tr('Valid for')}</dt><dd>{seconds > 0 ? tr('{0}s', String(seconds)) : tr('Expired')}</dd></div>}
         </dl>
         {realFundsTemplate(requiredNetwork?.chain) && <p className="signing-real-funds">{tr(...realFundsTemplate(requiredNetwork?.chain)!)}</p>}
-        <ReviewTokenPermissions review={review}/>
-        <div ref={statusRef} tabIndex={-1} className={`signing-status simulation-validity simulation-tone-${status.tone}`} role="status" aria-live="polite"><strong><span className="simulation-status-dot" aria-hidden="true"/>{tr(status.label)}</strong><p>{tr(status.message)}</p></div>
+        <div ref={statusRef} tabIndex={-1} className={`signing-status simulation-validity simulation-tone-${status.tone}`} role="status" aria-live="polite"><strong className="sr-only">{tr(status.label)}</strong><p>{tr(status.message)}</p></div>
         {destinationShown && props.destinationActions && <DestinationActions actions={props.destinationActions}
           focusStatus={() => requestAnimationFrame(() => statusRef.current?.focus())}/>}
         {!live && review.warnings.filter(w => w.message !== status.message).map((warning, index) => <p key={index} className={warning.severity === 'blocking' ? 'simulation-warning-blocking' : 'signing-risk'}>{tr(warning.message)}</p>)}
@@ -150,7 +194,7 @@ export function SigningSurface(props: SigningSurfaceProps) {
         {/* Incident 10: the reconciled result (amount sent and received, recorded network cost, the transaction), the same compact receipt the
             Canvas shows (PR #254), at six significant digits; never the pre-execution estimate once the record observed the real amount. */}
         {live && <ExecutionResultSummary live={live}/>}
-        {live && <details><summary>{tr('Transaction and reconciliation evidence')}</summary><ExecutionEvidenceDetails progress={live}/>
+        {live && <details className="signing-details"><summary>{tr('Transaction and reconciliation evidence')}</summary><ExecutionEvidenceDetails progress={live}/>
           {live.runKey && <a href={`/app/dashboard/runs/${encodeURIComponent(live.runKey)}`}>{tr('View receipt and evidence')}</a>}
         </details>}
         {final && <p className="signing-return">{tr('You can return to your conversation. Its status follows this result when status sharing is on.')}</p>}
@@ -161,10 +205,29 @@ export function SigningSurface(props: SigningSurfaceProps) {
               reasonShown={Boolean(props.simulationReason) && props.simulationReason === status.message}/>}
           {final && props.startNewWorkflow && <button type="button" className="secondary" onClick={props.startNewWorkflow}>{tr('Create new workflow')}</button>}
         </div>
+        {(props.onViewInFloFi || declinable && !live) && <div className="signing-links">
+          {props.onViewInFloFi && <button type="button" className="signing-link" onClick={props.onViewInFloFi}>{tr('View on Canvas')}</button>}
+          {/* The request's own "Close approval" (approval-handoff.tsx): nothing is signed, and this tab forgets the link. Offered only while the
+              handoff says the request is declinable (unused and unclaimed, nothing in flight there); closing unmounts this card, so it also
+              waits while this card's own wallet request, authorization or simulation is in flight. */}
+          {declinable && !live && <button type="button" className="signing-link signing-link-muted" disabled={c.requesting || c.authorizing || Boolean(source.state.busy)}
+            onClick={() => window.dispatchEvent(new CustomEvent(APPROVAL_DECLINE_EVENT))}>{tr('Reject request')}</button>}
+        </div>}
         {props.walletRequestError && <p className="simulation-warning-blocking" role="status">{tr(props.walletRequestError)}</p>}
         {(c.requestFailed || live && source.state.error) && <p className="simulation-warning-blocking" role="status">{tr('The last request could not complete. Check the recorded status before taking another action.')}</p>}
+        <details className="signing-details"><summary>{tr('Details')}</summary>
+          <dl className="signing-facts simulation-summary-values">
+            <div><dt>{tr('Wallet')}</dt><dd>{wallet.account ?? tr('Connect your wallet')}</dd></div>
+            {authorization.owner && authorization.owner !== wallet.account && <div><dt>{tr('Reviewed sender')}</dt><dd>{authorization.owner}</dd></div>}
+            {ownRecipients.map(address => <div key={address}><dt>{tr('Recipient')}</dt><dd>{address}</dd></div>)}
+            {authorization.tokens.map(token => <div key={`${token.chain}:${token.address}`}><dt>{tr(token.chain.startsWith('solana:') ? 'Token mint' : 'Token contract')}</dt><dd>{token.symbol} · {token.address}</dd></div>)}
+            {otherFees.map((line, index) => <div key={`fee-${index}`}><dt>{tr(line.label)}</dt><dd><LineValue line={line} rounding="nearest"/></dd></div>)}
+            {otherLimits.map((line, index) => <div key={`limit-${index}`}><dt>{tr(line.label)}</dt><dd><LineValue line={line} rounding={limitRounding(line.label)}/></dd></div>)}
+          </dl>
+          <ReviewTokenPermissions review={review}/>
+        </details>
       </section>
-      {props.onViewInFloFi && <p className="signing-foot"><button type="button" className="quiet" onClick={props.onViewInFloFi}>{tr('Open Canvas')}</button></p>}
+      <p className="signing-note">{tr(props.request?.agentRequest ? 'The AI suggests. You decide. Nothing happens without your signature.' : 'You decide. Nothing happens without your signature.')}</p>
       {props.footer}
     </div>
   </main>;

@@ -46,9 +46,10 @@ for (const hostName of ['ChatGPT fixture', 'Claude fixture']) {
     expect(metaMask.pathname + metaMask.search).not.toContain('flofi_hs_');
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    // Closing grants nothing, and reopening the original reference remains possible before it is consumed.
-    await region.getByRole('button', { name: 'Close approval' }).click();
-    await expect(page.getByRole('heading', { name: 'Approval closed' })).toBeVisible();
+    // Rejecting here (V2-MCP-APPROVAL-UX-003: the card's "Reject request", the request's own close) grants nothing, and reopening the original
+    // reference remains possible before it is consumed.
+    await signingSurface(page).getByRole('button', { name: 'Reject request', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Request rejected' })).toBeVisible();
     expect(await journeySends()).toBe(0);
     const reopened = await page.goto(fallback);
     expect(reopened?.status() ?? 200).toBe(200);
