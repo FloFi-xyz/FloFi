@@ -10,7 +10,8 @@ import { FloFiLogo } from '../components/flofi-logo';
 import { Icon, paths } from './icons';
 import { routePath, signInPath } from './paths';
 import { RecentRow } from './recent-row';
-import { conversationsState as conversationsStateNow, localMatches, rememberConversation, showConversation, useConversations, type RecentConversation } from './recents';
+import { addressConversationTaken, chooseConversation, conversationsState as conversationsStateNow, latestConversationChoice, localMatches, rememberConversation, showConversation,
+  takeAddressConversation, useConversations, type RecentConversation } from './recents';
 import { bindConversationScope, chooseHistory, deleteRecent, dropStashedVisit, expireStashedVisit, flushConversationSync, keepVisit, loadMoreConversations, readKept,
   refreshHistory, scheduleConversationSync, searchKept, stashedVisit, stashVisitForSignIn, syncConversation, type VisitConversation } from './conversation-sync';
 import { useProductBootstrap } from '../state/product-bootstrap';
@@ -129,7 +130,6 @@ export function AppV2Shell({ view }: { view: ShellView }) {
    * The account's history: read when the shell starts. A reload on a kept conversation (`?c=` in the address) reopens it; once the conversation
    * shown is kept, the address names it, so a reload returns to it. A guest who just signed in is offered this visit's conversations.
    */
-  const reopenedFromAddress = useRef(false);
   // The FloFi account this page was loaded for: every history write and deletion names it (`bindConversationScope`).
   const pageScope = useProductBootstrap().conversationScope ?? null;
   useEffect(() => {
@@ -137,9 +137,10 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     void refreshHistory().then(async () => {
       const status = conversationsStateNow().status;
       if (status.signedIn && status.available) setVisit(stashedVisit()); else if (status.signedIn) dropStashedVisit(); else expireStashedVisit();
+      // Once per document (`takeAddressConversation`): this shell is mounted again when the page moves between the conversation and the Editor,
+      // and the address may still name a conversation the person has left since.
       const wanted = new URLSearchParams(window.location.search).get('c');
-      if (reopenedFromAddress.current || !wanted) return;
-      reopenedFromAddress.current = true;
+      if (!takeAddressConversation() || !wanted) return;
       if (status.available && CONVERSATION_ID.test(wanted)) await reopen(wanted, null); else stripAddress();
     });
   // Once per page.
@@ -149,7 +150,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     if (view.pathname !== '/app' || typeof window === 'undefined') return;
     const url = new URL(window.location.href), named = url.searchParams.get('c');
     if (kept && named !== shown) { url.searchParams.set('c', shown); window.history.replaceState(window.history.state, '', url); }
-    else if (!kept && named && reopenedFromAddress.current) stripAddress();
+    else if (!kept && named && addressConversationTaken()) stripAddress();
   }, [kept, shown, view.pathname]);
   useEffect(() => {
     const wanted = query.trim();
@@ -248,13 +249,12 @@ export function AppV2Shell({ view }: { view: ShellView }) {
    * its plan and its open authoring question); one of this visit is reopened from this page. The plan comes back through the existing restore, so
    * every Review is asked again; nothing is simulated, reviewed or signed by reopening.
    */
-  const reopening = useRef(0);
   // Re-review F3: a new conversation is the person's later choice too: a reopen still reading (from a pristine conversation, whose identity a new
-  // conversation keeps) then shows nothing when its read lands.
-  const newConversation = () => { reopening.current += 1; view.newConversation(); };
+  // conversation keeps) then shows nothing when its read lands, and the address no longer names the conversation left (a reload starts here).
+  const newConversation = () => { chooseConversation(); stripAddress(); view.newConversation(); };
   async function reopen(id: string, item: RecentConversation | null) {
     // Only the latest request is applied: two quick clicks never show the earlier one once the later was chosen.
-    const request = ++reopening.current;
+    const request = chooseConversation();
     cameFrom.current = { ...cameFrom.current, recent: true };
     if (id === conversationsStateNow().current) { if (view.area !== 'editor') view.setTab('Build'); return; }
     // Review CHAT-9: another conversation shown while the read runs (New conversation, a deletion) is the person's later choice: it stays.
@@ -263,7 +263,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     let workflow = entry?.workflow ?? null, workflowId = entry?.workflowId ?? null, name = entry?.name ?? 'Your Workflow', open = entry?.canvasOpen ?? false;
     if (!entry || entry.persisted) {
       const state = await readKept(id);
-      if (request !== reopening.current || conversationsStateNow().current !== shownAtClick) return;
+      if (!latestConversationChoice(request) || conversationsStateNow().current !== shownAtClick) return;
       if (state === 'MISSING') { if (!entry) stripAddress(); return; }
       if (state) { workflow = state.workflow; workflowId = state.workflowId; name = state.name; open = state.canvas.open; }
     }
@@ -375,7 +375,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
       {view.area === 'chat'
         ? <>
           {/* The start of a conversation is V2's own screen; the notices' functional parts stay mounted (their words are the screen's own notice). */}
-          <div className={styles.startScroll}><div className={styles.startNotices}>{view.notices}</div><ChatStart view={view}/></div>
+          <div className={styles.startScroll}><div className={styles.startNotices}>{view.notices}</div><ChatStart key={shown} view={view}/></div>
         </>
         : conversing ? <>
           {/* A conversation with a plan: the one conversation, and the existing Canvas beside it when it is open (`editor.tsx`). */}

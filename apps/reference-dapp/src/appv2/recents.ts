@@ -65,8 +65,34 @@ export function conversationTitle(messages: readonly { readonly role: string; re
 /** Whether a workflow holds a real step (the untouched draft and its placeholders are not a plan). */
 export const hasPlan = (workflow: { readonly nodes: readonly { readonly actionType: string }[] }) => workflow.nodes.some(node => !node.actionType.startsWith('mock-'));
 
+/**
+ * Which conversation is shown is decided here, once per document, not in the V2 shell: the shell is mounted again whenever the page moves between
+ * the conversation and the Editor (New conversation does), so its own memory would forget that the address was already read, or which reopen is
+ * the person's latest.
+ *   - The conversation the address named when the page loaded (`?c=`) is reopened at most once (`takeAddressConversation`), and never after the
+ *     person chose another conversation: that choice takes the address too.
+ *   - A reopen still reading the account's history applies only while it is the person's latest choice (`chooseConversation`): New conversation,
+ *     another reopen or a new workflow supersede it, so a late read never brings an older conversation back.
+ */
+let addressTaken = false;
+let choice = 0;
+/** True only for the first read of the address in this document (the page-load reopen); every later read is not a reopen. */
+export function takeAddressConversation(): boolean {
+  if (addressTaken) return false;
+  addressTaken = true;
+  return true;
+}
+/** Whether the address was already read or superseded (from then on, an address naming another conversation than the one shown is stale). */
+export const addressConversationTaken = () => addressTaken;
+/** The person chose the conversation shown (New conversation, a reopen): it supersedes the page-load address and any reopen still reading. */
+export function chooseConversation(): number {
+  addressTaken = true;
+  return ++choice;
+}
+/** Whether `request` (a `chooseConversation` result) is still the person's latest choice. */
+export const latestConversationChoice = (request: number) => request === choice;
 /** A new conversation begins (the workspace's own "new" actions call it through the binding): a new identity, nothing listed yet. */
-export function renewConversation(): void { set({ ...state, current: newConversationId() }); }
+export function renewConversation(): void { chooseConversation(); set({ ...state, current: newConversationId() }); }
 /** The chat now shows `id` (reopened from Recentes, or read back on a reload). */
 export function showConversation(id: string): void { if (CONVERSATION_ID.test(id) && id !== state.current) set({ ...state, current: id }); }
 /** Hands the chat a conversation read back from the account's history, once. */
@@ -144,4 +170,4 @@ export const visitConversations = () => state.entries.filter(item => !item.persi
 /** Title search over this visit's entries (the account's history is searched by the server). */
 export const localMatches = (query: string) => { const wanted = foldTitle(query); return wanted ? state.entries.filter(item => foldTitle(item.title).includes(wanted)) : state.entries; };
 /** Only for tests: a clean store. */
-export function forgetRecentConversations() { restoring.clear(); deleted.clear(); set({ entries: [], current: newConversationId(), status: OFF, next: null }); }
+export function forgetRecentConversations() { restoring.clear(); deleted.clear(); addressTaken = false; choice = 0; set({ entries: [], current: newConversationId(), status: OFF, next: null }); }
