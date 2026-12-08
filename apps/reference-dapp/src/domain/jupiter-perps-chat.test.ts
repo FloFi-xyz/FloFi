@@ -231,8 +231,12 @@ describe('Build 006 editing the prepared Jupiter Perps plan', () => {
       expect(kind(decidePerpsTurn(message, null, PLAN)), message).not.toBe('OPEN');
     }
     expect(edited(decidePerpsTurn('troque a alavancagem para 3x', null, PLAN)).input).toEqual({ ...PLAN, leverage: '3' });
-    expect(edited(decidePerpsTurn('increase the leverage to 3x', null, PLAN)).input).toEqual({ ...PLAN, leverage: '3' });
-    expect(edited(decidePerpsTurn('aumente o colateral para 30 USDC', null, PLAN)).input).toEqual({ ...PLAN, collateral: '30' });
+    // A relative change ("by N", "em N") is never read as the new value (review: workflow, chat): it is not a plan edit here.
+    for (const message of ['increase the collateral by 5 USDC', 'aumente o colateral em 5 USDC', 'increase the leverage by 1', 'reduza a alavancagem em 1x',
+      'change the collateral by 5 USDC', 'mude o colateral em 5 USDC'])
+      expect(kind(decidePerpsTurn(message, null, PLAN)), message).not.toBe('OPEN');
+    // A slippage without its unit is refused with the slippage range, never offered as collateral or leverage.
+    for (const message of ['set the slippage to 1', 'mude o slippage para 1']) expect(kind(decidePerpsTurn(message, null, PLAN)), message).toBe('REFUSED');
     expect(edited(decidePerpsTurn('change the slippage to 1%', null, PLAN)).input).toEqual({ ...PLAN, slippage: '100' });
     expect(edited(decidePerpsTurn('mude para comprado', null, { ...PLAN, side: 'short' })).input).toEqual(PLAN);
     for (const message of ['change the collateral to −5 USDC', 'change the collateral to –5 USDC']) expect(kind(decidePerpsTurn(message, null, PLAN)), message).toBe('REFUSED');

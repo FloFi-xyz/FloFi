@@ -64,7 +64,7 @@ const MARGIN = /\b(?:add|remove|deposit|withdraw|increase|decrease|adicion\w*|re
  * Build 006: a change to the prepared (unexecuted) plan: "Alterar para 1 USDC", "mude a alavancagem para 3x", "change the market to BTC", "switch to
  * short". Never "open"/"abra" (that is a new open, which replaces the plan as before) and never another kind of request.
  */
-const EDIT = /\b(?:change|set|make|update|switch|edit|modify|alter|adjust|increase|decrease|raise|lower|alter(?:e|ar|a|o)|mud(?:e|ar|a|o)|ajust(?:e|ar|a|o)|coloqu(?:e)|coloc(?:ar|a|o)|edit(?:e|ar|a|o)|modifiqu(?:e)|modific(?:ar|a|o)|corrij(?:a)|corrig(?:ir|e)|aument(?:e|ar|a|o)|reduz(?:a|ir|o)?|diminu(?:a|ir|o)|pass(?:e|ar|a) (?:para|pra))\b/;
+const EDIT = /\b(?:change|set|make|update|switch|edit|modify|alter|adjust|alter(?:e|ar|a|o)|mud(?:e|ar|a|o)|ajust(?:e|ar|a|o)|coloqu(?:e)|coloc(?:ar|a|o)|edit(?:e|ar|a|o)|modifiqu(?:e)|modific(?:ar|a|o)|corrij(?:a)|corrig(?:ir|e)|pass(?:e|ar|a) (?:para|pra))\b/;
 /** A plan field named in the message ("troque a alavancagem para 3x": a change of this plan, not a swap). */
 const PLAN_FIELD = /\b(?:collateral|colateral|margin|margem|garantia|leverage|alavancagem|market|mercado|direction|direcao|side|lado|slippage)\b/;
 /**
@@ -83,7 +83,8 @@ const statesPlanValue = (input: string) => /[0-9]\s*(?:usdc|x)\b/.test(input) ||
   /\b(?:collateral|margin|colateral|margem|garantia|market|mercado)\b/.test(input);
 const networkTalk = (input: string) => !statesPlanValue(input) && (NETWORK_TALK.test(input) || (/\b(?:solana|ethereum)\b/.test(input) && !/\b(?:sol|eth|btc|bitcoin)\b/.test(input)));
 /** Whether a message is a change of the prepared plan: an edit verb, nothing another reader owns, and (for "troque…", also a swap verb) a plan field. */
-const editRequest = (input: string) => EDIT.test(input) || (/\b(?:troqu\w*|troc(?:a|ar))\b/.test(input) && PLAN_FIELD.test(input));
+// A relative change ("by 5 USDC", "em 1x", "mais 10") is never read as the new value (review: workflow, chat): only "to/para N" edits a value.
+const editRequest = (input: string) => !/\b(?:by|em|mais)\s+[0-9]/.test(input) && (EDIT.test(input) || (/\b(?:troqu\w*|troc(?:a|ar))\b/.test(input) && PLAN_FIELD.test(input)));
 const anotherRequest = (input: string) => OTHER_READER.test(input) || (OTHER_REQUEST.test(input) && !(PLAN_FIELD.test(input) && /\b(?:troqu\w*|troc(?:a|ar))\b/.test(input)));
 const COLLATERAL_WORD = /\b(?:collateral|margin|colateral|margem|garantia)\b/;
 const OTHER_PROTOCOL = /\b(?:hyperliquid|drift|phoenix|gmx|dydx|zeta|mango|flash ?trade|binance|bybit|okx)\b/;
@@ -220,6 +221,8 @@ function editPlan(input: string, plan: JupiterPerpsOpenInput, asked: string | nu
   if (/(?:^|[^\w.])[-\u2010-\u2015\u2212\uFE63\uFF0D]\s*[0-9]/.test(input)) return { kind: 'REFUSED', text: COPY.negative, open: null };
   const reading = read(input, null);
   if (reading.refusal) return { kind: 'REFUSED', text: reading.refusal, open: null };
+  // Review (chat, workflow): a slippage written without its unit ("slippage to 1") is never offered back as collateral or leverage.
+  if (/\bslippage\b/.test(input) && reading.draft.slippage === undefined) return { kind: 'REFUSED', text: COPY.slippage, open: null };
   const changes: { -readonly [K in keyof PerpsDraft]: PerpsDraft[K] } = { ...reading.draft };
   // A number with no unit: its field word decides ("colateral para 5", "alavancagem para 3"), else the question FloFi asked, else FloFi asks.
   const bare = [...input.matchAll(new RegExp(String.raw`(?<![\w.,])${NUMBER}(?![\w.,%]|\s*(?:x|usdc|usdt|sol|btc|eth|bps|%|times|vezes)\b)`, 'g'))].map(m => m[1]!);
@@ -260,7 +263,7 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
   if (open && CANCEL.test(input)) return { kind: 'CANCELLED', text: COPY.cancelled };
   // Build 006: the answer to FloFi's own "which value?" question about the plan (its buttons, or the field named).
   // Review (security): the answer applies to the plan as it is NOW (a Canvas change made after FloFi asked is kept); no plan left, no question.
-  if (open?.kind === 'EDIT' && plan && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) && !anotherRequest(input) && !(POSITION.test(input) && READ.test(input))) {
+  if (open?.kind === 'EDIT' && plan && !/\b(?:by|em|mais)\s+[0-9]/.test(input) && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) && !anotherRequest(input) && !(POSITION.test(input) && READ.test(input))) {
     const bareAnswer = open.value !== null && /^(?:collateral|colateral|o colateral|leverage|alavancagem|a alavancagem)[.!]?$/.test(input);
     return editPlan(bareAnswer ? `${input} ${open.value}` : input, plan, open.value !== null && !new RegExp(NUMBER).test(input) ? open.value : null);
   }

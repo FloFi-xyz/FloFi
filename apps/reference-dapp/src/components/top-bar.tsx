@@ -290,7 +290,8 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
   // APPV2: the same values the header below draws, handed to the V2 wallet card instead (presentation only; nothing above changes with it).
   // KAN-40: the sidebar wallet menu's own controls, from the page's operational sessions (never a display-only Privy wallet).
   const connectedWallets = [evm, solana].filter((item): item is NonNullable<typeof item> => Boolean(item))
-    .map(item => ({ ecosystem: item.ecosystem, address: item.address, selected: active?.ecosystem === item.ecosystem && active.address === item.address }));
+    .map(item => ({ ecosystem: item.ecosystem, address: item.address, selected: active?.ecosystem === item.ecosystem &&
+      (item.ecosystem === 'evm' ? active.address.toLowerCase() === item.address.toLowerCase() : active.address === item.address) }));
   const evmShown = Boolean(active?.ecosystem === 'evm' && build009.account && active.address.toLowerCase() === build009.account.toLowerCase());
   const networks = evmShown ? { busy: build009.busy, switchNetwork: (chain: string) => void connection.switchNetwork(chain),
     options: EVM_WALLET_NETWORKS.filter(network => network.environment === 'mainnet' && walletNetworkTarget(network.chain))
