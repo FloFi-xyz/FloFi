@@ -20,7 +20,7 @@ function lifecycleDeps(privy: FloFiPrivy): LifecycleDeps {
     privy: { userId: privy.userId, embedded: privy.embedded, getAccessToken: () => privy.getAccessToken(), createWallet: ecosystem => privy.createWallet(ecosystem) },
     sync: async token => {
       const result = await syncPrivyWallets(token);
-      return result.ok ? { ok: true, value: { wallets: result.value.wallets.map(wallet => ({ ecosystem: wallet.ecosystem, address: wallet.address })), method: result.value.method,
+      return result.ok ? { ok: true, value: { wallets: result.value.wallets.map(wallet => ({ ecosystem: wallet.ecosystem, address: wallet.address, addedAt: wallet.addedAt })), method: result.value.method,
         heldElsewhere: result.value.heldElsewhere } } : result;
     },
     refresh: () => syncFloFiWallets({ force: true }),

@@ -58,8 +58,11 @@ export type OperationalSimulation = { readonly status: string; readonly revision
   readonly costs: readonly { readonly label: string; readonly value: string }[];
   readonly platformFee: { readonly rate: string; readonly amounts: readonly string[]; readonly recorded: string | null; readonly charged: boolean } };
 /** Wallet addresses, Solana public keys, position ids and node ids never leave FloFi in a context card. */
-export const redactCard = (text: string): string => redactPositionIds(text.replace(/0x[0-9a-fA-F]{40}/g, '[address]').replace(/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g, '[address]')
-  .replace(/node-\d+/g, 'step').replace(/eip155:\d+|solana:[A-Za-z0-9]+/g, '')).slice(0, CONTEXT_CARD_LIMITS.maxSummaryLength);
+// Build 006 (KAN Perps chat): chain ids go FIRST. Redacting the base58 genesis hash first left "solana:[address]", the chain pattern no longer matched,
+// and the server refused the whole card as COPILOT_INPUT_INVALID ("…up to 1,024 characters") for every message while a Perps step (an `OTHER`
+// step summarised as "perp.position.open · solana:…") was on the plan.
+export const redactCard = (text: string): string => redactPositionIds(text.replace(/eip155:\d+|solana:[A-Za-z0-9]+/g, '').replace(/0x[0-9a-fA-F]{40}/g, '[address]')
+  .replace(/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g, '[address]').replace(/node-\d+/g, 'step')).slice(0, CONTEXT_CARD_LIMITS.maxSummaryLength);
 
 const OPERATION: Readonly<Record<string, string>> = { SWAP: 'swap', BRIDGE: 'bridge', SUPPLY: 'supply', BORROW: 'borrow', REPAY: 'repay', WITHDRAW: 'withdraw',
   LIQUIDITY: 'add_liquidity', TRANSFER: 'transfer' };

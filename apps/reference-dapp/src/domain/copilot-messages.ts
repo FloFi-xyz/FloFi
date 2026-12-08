@@ -270,6 +270,8 @@ const EN = {
   connectedRecipientNote: 'Recipient: your connected wallet, bound at Review.',
   // UX-001: a Send names its destination; Flofi asks rather than defaulting to the connected wallet.
   sendRecipientQuestion: 'Which wallet should I send it to?',
+  /** Chat "Send all USDC" (Build 005): once the network is known, the destination asked is an address of that network (never a 0x on Solana). */
+  sendRecipientQuestionOn: (network: string) => `Which ${network} wallet should I send it to? Paste its full address.`,
   sendRecipientNotFound: 'Flofi could not find that destination address in your message. Paste the full wallet address.',
   sendRecipientInvalid: (network: string) => `That is not a valid ${network} address. Paste the full destination wallet address.`,
   mainnetFundsNote: ROUTER_NETWORK_OPTIONS.mainnet.funds as string,
@@ -554,6 +556,7 @@ const PT: CopilotCopy = {
   autoRoutingNote: 'Roteamento: automático (LI.FI primeiro, Across direto se a LI.FI não tiver rota reconciliável).',
   connectedRecipientNote: 'Destinatário: sua carteira conectada, definida na Review.',
   sendRecipientQuestion: 'Para qual carteira devo enviar?',
+  sendRecipientQuestionOn: network => `Para qual carteira na ${network} devo enviar? Cole o endereço completo.`,
   sendRecipientNotFound: 'O Flofi não encontrou esse endereço de destino na sua mensagem. Cole o endereço completo da carteira.',
   sendRecipientInvalid: network => `Esse não é um endereço válido na ${network}. Cole o endereço completo da carteira de destino.`,
   mainnetFundsNote: 'Fundos reais: Base mainnet e Arbitrum One.',

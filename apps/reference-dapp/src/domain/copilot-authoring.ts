@@ -306,6 +306,12 @@ function numbersIn(text: string): Reading[] {
   }
   return out;
 }
+/** Review (workflow): `value` appears in `text` only as a percentage ("25%", "100% of my USDC"): a share of a balance, never a token amount. */
+export function percentOnlyAmount(text: string, value: string): boolean {
+  // "100 percent of my USDC" and "25 por cento do meu USDC" are the same share as "100%" (review: chat), as `relativeAmountIn` reads them.
+  const wanted = canonicalDecimal(value), readings = numbersIn(text.replace(/(\d)\s*(?:por\s*cento|percent)\b/gi, '$1%')).filter(reading => reading.value === wanted);
+  return readings.length > 0 && readings.every(reading => reading.percent);
+}
 export function groundedAmount(text: string, value: string): boolean {
   const wanted = canonicalDecimal(value);
   return numbersIn(text).some(reading => reading.value === wanted);
@@ -458,8 +464,9 @@ export function ambiguousAmount(text: string, value: string): { readonly written
  * BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001: "todo o USDC que tenho" names its amount relative to a balance FloFi can only read once the network and
  * the token are settled, so those are asked first; the amount question comes last, where the balance shortcut can answer it (never a guess).
  */
-function deferRelativeAmount(missing: string[], g: Grounding): void {
-  if (missing.length > 1 && missing.includes('amount') && relativeAmountIn(g.text)) missing.splice(missing.indexOf('amount'), 1);
+function deferRelativeAmount(missing: string[], g: Grounding, alsoMissing = 0): void {
+  // `alsoMissing`: slots a planner asks after these (a Send's destination), which the amount must wait for too.
+  if (missing.length + alsoMissing > 1 && missing.includes('amount') && relativeAmountIn(g.text)) missing.splice(missing.indexOf('amount'), 1);
 }
 function amountOf(value: string | null, g: Grounding, subject: Subject, field: CarriedField = 'amount'): string {
   const m = copyOf(g);
@@ -843,8 +850,11 @@ function planBridge(a: CopilotBridgeAction, g: Grounding): Plan {
 /** "To me" / "para minha carteira": the connected owner wallet (also read by the conversation: a saved name never replaces it). */
 export const SELF_RECIPIENT = /\b(?:to|into)\s+(?:me|myself|my(?:\s+own)?(?:\s+connected)?\s+wallet)\b|\b(?:para|pra)\s+(?:mim(?:\s+mesm[oa])?|(?:a\s+)?minha(?:\s+própria)?\s+carteira)(?![\p{L}\p{N}])/iu;
 const SELF_ANSWER = /^(?:(?:to\s+)?(?:me|myself|my(?:\s+own)?(?:\s+connected)?\s+wallet)|(?:para\s+)?(?:mim(?:\s+mesm[oa])?|(?:a\s+)?minha(?:\s+própria)?\s+carteira))[.!]?$/iu;
-function planTransfer(a: CopilotTransferAction, g: Grounding): Plan {
+function planTransfer(input: CopilotTransferAction, g: Grounding): Plan {
   const m = copyOf(g), notes: string[] = [];
+  // Review (workflow): a number the user wrote only as a percentage ("send 100% of my USDC") is never the Send's amount, whatever the model reported:
+  // the amount stays unstated, so FloFi asks it last and the balance shortcut answers it from a fresh read the owner picks.
+  const a: CopilotTransferAction = input.amount !== null && !g.carried.has('amount') && percentOnlyAmount(g.text, input.amount) ? { ...input, amount: null } : input;
   if (!g.policy.catalog) return refuse(m.cannotAuthor);
   const TRANSFER_COPILOT_NETWORKS = actionNetworks('transfer', g);
   const named = namedNetworks(g);
@@ -853,7 +863,11 @@ function planTransfer(a: CopilotTransferAction, g: Grounding): Plan {
   const self = a.recipient === null && (SELF_RECIPIENT.test(g.text) || SELF_ANSWER.test((g.latest ?? '').trim()));
   const missing: CopilotMissingField[] = [...(a.amount === null ? ['amount' as const] : []), ...(a.asset === null ? ['asset' as const] : []),
     ...(a.network === null && !TRANSFER_COPILOT_NETWORKS.some(n => named.includes(n)) ? ['network' as const] : [])];
-  deferRelativeAmount(missing, g);
+  // Chat "Send all USDC" (Build 005): a whole-balance amount waits for the destination too, so the amount question (answered from a fresh balance
+  // read of that network's wallet) comes last; before, answering only the network asked for the amount again.
+  // The destination counts while it is not yet checked against the network (absent, or typed but still to be validated).
+  deferRelativeAmount(missing, g, self ? 0 : 1);
+  const relative = a.amount === null && !missing.includes('amount');
   // One combined question when other slots are missing too; a lone missing destination is asked once the asset and network resolve.
   if (missing.length) ask(a.recipient === null && !self ? [...missing, 'recipient'] : missing, stillNeeds(m, a.recipient === null && !self ? [...missing, 'recipient'] : missing, 'transfer'),
     missing.length === 1 && missing[0] === 'network' ? labels(TRANSFER_COPILOT_NETWORKS) : []);
@@ -863,9 +877,13 @@ function planTransfer(a: CopilotTransferAction, g: Grounding): Plan {
     const token = a.asset && solanaTransferAsset(profile, a.asset);
     if (!token) return refuse(m.tokenUnsupported(m.tokenSubject.transfer));
     if (!g.carried.has('asset') && !symbolNamed(g.text, a.asset!)) return ask(['asset'], m.tokenNotFound(a.asset!));
+    // A whole-balance Send settles its Solana destination before its amount (the amount is then read from that wallet's balance).
+    const recipientCheck = () => checkRecipient(label, addressOf(a.recipient, g, 'recipient', m.sendRecipientNotFound));
+    const early = relative ? recipientCheck() : null;
+    if (early && !early.ok) return ask(['recipient'], early.code === 'TRANSFER_RECIPIENT_REQUIRED' ? m.sendRecipientQuestionOn(label) : m.sendRecipientInvalid(label));
     const amount = amountOf(a.amount, g, 'transfer');
-    const recipient = addressOf(a.recipient, g, 'recipient', m.sendRecipientNotFound), check = checkRecipient(label, recipient);
-    if (!check.ok) return ask(['recipient'], check.code === 'TRANSFER_RECIPIENT_REQUIRED' ? m.sendRecipientQuestion : m.sendRecipientInvalid(label));
+    const check = early ?? recipientCheck();
+    if (!check.ok) return ask(['recipient'], check.code === 'TRANSFER_RECIPIENT_REQUIRED' ? m.sendRecipientQuestionOn(label) : m.sendRecipientInvalid(label));
     return { sentence: `send ${amount} ${token.symbol} to ${check.recipient} on ${label}`, expect: 'ADD_RH_TRANSFER', notes };
   }
   if (network === 'ETHEREUM_SEPOLIA' || network === 'ROBINHOOD_TESTNET') {
@@ -877,11 +895,16 @@ function planTransfer(a: CopilotTransferAction, g: Grounding): Plan {
     return { sentence: `transfer ${amount} ETH on ${label}`, expect: 'ADD_RH_TRANSFER', notes };
   }
   const token = catalogToken(a.asset, network, g, 'transfer', 'asset', 'ANY', notes).asset;
-  const amount = amountOf(a.amount, g, 'transfer');
-  // The Canvas "To" field's own network-aware check: the same canonical recipient whichever surface authored it.
-  const typed = self ? null : addressOf(a.recipient, g, 'recipient', m.sendRecipientNotFound, { address: (token as { readonly address?: string | null }).address ?? null });
-  const check = self ? { ok: true as const, recipient: 'CONNECTED_OWNER' } : checkRecipient(label, typed === null ? null : typedAddress(g.text, typed));
-  if (!check.ok) return check.code === 'TRANSFER_RECIPIENT_REQUIRED' ? ask(['recipient'], m.sendRecipientQuestion)
+  // The Canvas "To" field's own network-aware check: the same canonical recipient whichever surface authored it. A whole-balance Send settles
+  // it before its amount (Build 005), as on Solana.
+  const recipientCheck = () => {
+    const typed = self ? null : addressOf(a.recipient, g, 'recipient', m.sendRecipientNotFound, { address: (token as { readonly address?: string | null }).address ?? null });
+    return self ? { ok: true as const, recipient: 'CONNECTED_OWNER' } : checkRecipient(label, typed === null ? null : typedAddress(g.text, typed));
+  };
+  const early = relative ? recipientCheck() : null;
+  const amount = early && !early.ok ? '' : amountOf(a.amount, g, 'transfer');
+  const check = early ?? recipientCheck();
+  if (!check.ok) return check.code === 'TRANSFER_RECIPIENT_REQUIRED' ? ask(['recipient'], m.sendRecipientQuestionOn(label))
     : check.code === 'TRANSFER_RECIPIENT_INVALID' ? ask(['recipient'], m.sendRecipientInvalid(label)) : refuse(m.cannotAuthor);
   if (check.recipient === 'CONNECTED_OWNER') notes.push(m.connectedRecipientNote);
   notes.push(m.catalogFundsNote(label));

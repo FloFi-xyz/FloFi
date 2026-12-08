@@ -57,6 +57,9 @@
   padding: 6px;
   background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-md);
   color: var(--v2-ink); font: var(--v2-text-body);
+  /* KAN-40: with its wallet and network sections the menu may be taller than the room above the card: it scrolls (its height is set from that
+     room when it opens; this is the fallback). */
+  max-height: calc(100dvh - 24px); overflow-y: auto;
 }
 .menuWallet { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px 6px; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; padding: 0 6px 0 12px; }
@@ -77,6 +80,13 @@
 }
 .item:hover:not(:disabled) { background: var(--v2-blue-soft); color: var(--v2-blue-ink); }
 .item:disabled { color: var(--v2-muted); cursor: default; }
+/* KAN-40: the wallet block opens its menu; the wallet and network choices are the menu's own items, the current one checked. */
+.card[data-menu-trigger] { cursor: pointer; }
+.group { display: flex; flex-direction: column; }
+.groupTitle { margin: 0; padding: 6px 12px 2px; font: 400 11px/1.35 var(--v2-font-mono); color: var(--v2-muted); }
+.item[role="menuitemradio"] { justify-content: space-between; gap: 8px; }
+.item[aria-checked="true"] { color: var(--v2-link); }
+.itemText { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; }
 
 /* Wallet attention, above the page. State is never color alone: each line is a sentence. */
 .attention {

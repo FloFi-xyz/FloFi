@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { useMemo } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import { JUPITER_SOLANA_MAINNET, ORCA_WHIRLPOOLS_DEVNET, orcaLiquidityProfile, resolveWorkflowCapability, type ExecutionEnvironment } from '@defi-workflow-engine/action-registry';
 import { chainStatus } from '../domain/artifact-chain';
 import { useWorkflow } from './workflow-store';
@@ -27,6 +27,9 @@ import { useOptionalSolanaLending } from './solana-lending-store';
 import { useOptionalJupiterPerps } from './jupiter-perps-store';
 import { isJupiterPerpsNode } from '@defi-workflow-engine/workflow-contracts';
 import { lendingProtocolOf } from '../domain/solana-lending-authoring';
+import { currentSelectedWallet, subscribeSelectedWallet } from '../wallet/wallet-hint';
+import { useProductBootstrap } from './product-bootstrap';
+import { neutralWalletEcosystem, subscribeWalletLifecycle, walletLifecycle } from './account-wallet-lifecycle';
 
 export function useExecutionEnvironment(operationChain?: string | null) {
   const wallet = useBuild009Wallet(), jupiter = useJupiter();
@@ -37,7 +40,15 @@ export function useExecutionEnvironment(operationChain?: string | null) {
   // stands in for its signer. BUILD-FLOFI-UNIVERSAL-E2E-001: the same holds the other way: an EVM workflow is reviewed against the EVM
   // wallet (or none), never against a Solana session that happens to be the only connected wallet.
   const evmWorkflow = !solanaWorkflow && workflow.nodes.some(node => node.chainId.startsWith('eip155:'));
-  const walletKind = operationWalletEcosystem(operationChain) ?? (solanaWorkflow || !evmWorkflow && jupiter.session && !wallet.account ? 'solana' : 'evm');
+  // KAN-39: with no workflow network, the person's choice, sign-in wallet or account's own first wallet decides (neutralWalletEcosystem), never
+  // "EVM whenever an EVM session exists": a Solana account's auto-provisioned embedded EVM wallet (on Base) no longer takes over.
+  const bootstrap = useProductBootstrap();
+  const selected = useSyncExternalStore(subscribeSelectedWallet, currentSelectedWallet, () => bootstrap.selectedWallet ?? null);
+  const lifecycle = useSyncExternalStore(subscribeWalletLifecycle, walletLifecycle, walletLifecycle);
+  const neutral = neutralWalletEcosystem({ selected, login: bootstrap.loginWallet?.ecosystem ?? null, lifecycle, evm: Boolean(wallet.account),
+    solana: Boolean(jupiter.session) });
+  const walletKind = operationWalletEcosystem(operationChain) ?? (solanaWorkflow ? 'solana' : evmWorkflow ? 'evm'
+    : neutral ?? (jupiter.session && !wallet.account ? 'solana' : 'evm'));
   const walletChain = walletKind === 'solana'
     ? jupiter.session?.account.chains.includes(jupiter.session.chain) ? jupiter.session.chain : null
     : wallet.account ? wallet.chainId : null;

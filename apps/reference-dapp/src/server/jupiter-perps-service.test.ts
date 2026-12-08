@@ -141,6 +141,23 @@ describe('Jupiter Perps coordinator (MOCKED re-keyed transcripts)', () => {
     expect(s.executed).toHaveLength(1);
   });
 
+  // Build 008 (PR #276 residual finding 4): whatever the execute endpoint answers after the one submission — a provider error, a rate limit, a
+  // malformed body or another transaction id — the run is "result unknown, observe", never confirmed and never submitted again.
+  it.each([
+    ['a provider error', { status: 503, body: null }], ['a rate limit', { status: 429, body: { error: 'too many requests' } }],
+    ['a malformed answer', { status: 200, body: null }], ['another transaction id', { status: 200, body: { txid: '1'.repeat(88) } }],
+  ] as const)('an execute answer that is %s is never a confirmation nor a second submission', async (_label, answer) => {
+    const s = await perps('open-short-btc', { execute: () => answer });
+    const record = await s.reviewed(), begin = await s.begin(record.id), submitted = await s.submit(record.id, begin.unsignedTransaction);
+    expect(submitted).toMatchObject({ verdict: 'PENDING', error: 'JUPITER_PERPS_SUBMISSION_UNKNOWN_OBSERVE_EXISTING', attempt: { state: 'SUBMISSION_RESULT_UNKNOWN', signature: s.stage.signature } });
+    expect(submitted.submissionError).toMatch(/^JUPITER_PERPS_(API_UNAVAILABLE|API_RESPONSE_INVALID|EXECUTE_ANSWER_INVALID)$/);
+    await expect(s.service.submit(record.id, submitted.attempt!.transaction!)).rejects.toThrow('JUPITER_PERPS_WALLET_HANDOFF_NOT_AUTHORIZED');
+    expect(s.executed).toHaveLength(1);
+    // Only the chain decides: absent while the blockhash can still land, it stays pending.
+    expect(await s.observe(submitted, { status: null })).toMatchObject({ verdict: 'PENDING', attempt: { state: 'SUBMISSION_RESULT_UNKNOWN' } });
+    expect(s.executed).toHaveLength(1);
+  });
+
   it('NOT_EXECUTED only on the absence proof past the prepared block height', async () => {
     const s = await perps('open-short-btc', { execute: () => ({ status: 503, body: null }) });
     const record = await s.reviewed(), begin = await s.begin(record.id), submitted = await s.submit(record.id, begin.unsignedTransaction);

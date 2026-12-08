@@ -159,3 +159,120 @@ describe('the chat confirmation of a prepared step', () => {
     expect(closed.notes.PT[0]).toBe('Slippage máximo no preço de saída: 1%.');
   });
 });
+
+// Build 006 (production report): editing the prepared, unexecuted plan from the chat, in Portuguese and English.
+describe('Build 006 editing the prepared Jupiter Perps plan', () => {
+  const PLAN = { operation: 'open' as const, market: 'SOL' as const, side: 'long' as const, collateral: '20', leverage: '2', slippage: '200' };
+  const edited = (turn: PerpsTurn) => { if (turn.kind !== 'OPEN' || !turn.edited) throw new Error(`expected an edited OPEN, got ${JSON.stringify(turn)}`); return turn; };
+  const refused = (turn: PerpsTurn) => { if (turn.kind !== 'REFUSED') throw new Error(`expected REFUSED, got ${JSON.stringify(turn)}`); return turn; };
+  it('changes the collateral only, keeping every other value ("Alterar para 1 USDC", "change the collateral to 1 USDC")', () => {
+    for (const message of ['Alterar para 1 USDC', 'altere o colateral para 1', 'change the collateral to 1 USDC', 'make it 1 USDC', 'set collateral to 1']) {
+      const turn = edited(decidePerpsTurn(message, null, PLAN));
+      expect(turn.input, message).toEqual({ ...PLAN, collateral: '1' });
+      expect(turn.edited, message).toEqual(['collateral']);
+    }
+  });
+  it('refuses 0, a negative or an unreadable collateral with its reason and leaves the plan as it was', () => {
+    expect(refused(decidePerpsTurn('Alterar para 0', null, PLAN)).text.PT).toBe('0 não é um colateral válido (precisa ser maior que 0 USDC) nem uma alavancagem válida (pelo menos 1x), então o plano não foi alterado.');
+    expect(refused(decidePerpsTurn('change the collateral to 0', null, PLAN)).text.EN).toBe('The collateral must be more than 0 USDC, so the plan was not changed.');
+    expect(refused(decidePerpsTurn('alterar para 0 USDC', null, PLAN)).text.EN).toBe('The collateral must be more than 0 USDC, so the plan was not changed.');
+    expect(refused(decidePerpsTurn('change collateral to -5 USDC', null, PLAN)).text.EN).toBe('A negative amount is not valid here, so the plan was not changed.');
+    expect(refused(decidePerpsTurn('alterar para 1.000 USDC', null, PLAN)).text.EN).toMatch(/could not read that amount safely/);
+    expect(refused(decidePerpsTurn('change leverage to 0x', null, PLAN)).text.EN).toMatch(/leverage is not valid/);
+    expect(refused(decidePerpsTurn('alterar para 20 USDC', null, PLAN)).text.EN).toBe('That is already the plan, so nothing changed.');
+  });
+  it('changes the leverage, the market and the direction, one at a time or together', () => {
+    expect(edited(decidePerpsTurn('change leverage to 3x', null, PLAN)).input).toEqual({ ...PLAN, leverage: '3' });
+    expect(edited(decidePerpsTurn('mude a alavancagem para 5', null, PLAN)).input).toEqual({ ...PLAN, leverage: '5' });
+    expect(edited(decidePerpsTurn('change the market to BTC', null, PLAN)).input).toEqual({ ...PLAN, market: 'BTC' });
+    expect(edited(decidePerpsTurn('mudar para ETH', null, PLAN)).input).toEqual({ ...PLAN, market: 'ETH' });
+    expect(edited(decidePerpsTurn('switch to short', null, PLAN)).input).toEqual({ ...PLAN, side: 'short' });
+    expect(edited(decidePerpsTurn('alterar para vendido', null, PLAN)).input).toEqual({ ...PLAN, side: 'short' });
+    const both = edited(decidePerpsTurn('change to 5 USDC and 3x', null, PLAN));
+    expect(both.input).toEqual({ ...PLAN, collateral: '5', leverage: '3' }); expect(both.edited).toEqual(['collateral', 'leverage']);
+  });
+  it('asks which value a bare number changes, and what to change when nothing is said; the answer completes the edit', () => {
+    const which = ask(decidePerpsTurn('Alterar para 5', null, PLAN));
+    expect(which.text.PT).toBe('Mudar o colateral para 5 USDC ou a alavancagem para 5x?');
+    expect(which.options.EN).toEqual(['5 USDC collateral', '5x leverage']);
+    expect(edited(decidePerpsTurn('5x leverage', which.open, PLAN)).input).toEqual({ ...PLAN, leverage: '5' });
+    expect(edited(decidePerpsTurn('5 USDC de colateral', which.open, PLAN)).input).toEqual({ ...PLAN, collateral: '5' });
+    expect(edited(decidePerpsTurn('colateral', which.open, PLAN)).input).toEqual({ ...PLAN, collateral: '5' });
+    const what = ask(decidePerpsTurn('change it', null, PLAN));
+    expect(what.text.EN).toMatch(/What should change in the plan/);
+    expect(edited(decidePerpsTurn('BTC', what.open, PLAN)).input).toEqual({ ...PLAN, market: 'BTC' });
+  });
+  it('applies an answer to the plan as it is now, and drops the question when the plan is gone (review: security)', () => {
+    const which = ask(decidePerpsTurn('Alterar para 5', null, PLAN));
+    // The leverage was changed on the Canvas after FloFi asked: the answer keeps it.
+    const now = { ...PLAN, leverage: '3' };
+    expect(edited(decidePerpsTurn('colateral', which.open, now)).input).toEqual({ ...now, collateral: '5' });
+    expect(kind(decidePerpsTurn('colateral', which.open, null))).toBe('NONE');
+  });
+  it('never reads wallet or network talk as a change of the market (review: wallet-execution)', () => {
+    for (const message of ['switch to solana', 'change network to ethereum', 'mude a rede para Solana', 'switch wallet', 'trocar de carteira'])
+      expect(kind(decidePerpsTurn(message, null, { ...PLAN, market: 'BTC' })), message).toBe('NONE');
+    expect(edited(decidePerpsTurn('change the market to SOL', null, { ...PLAN, market: 'BTC' })).input).toEqual(PLAN);
+    expect(edited(decidePerpsTurn('switch to ETH', null, PLAN)).input).toEqual({ ...PLAN, market: 'ETH' });
+    const which = ask(decidePerpsTurn('Alterar para 5', null, PLAN));
+    expect(kind(decidePerpsTurn('switch to solana', which.open, PLAN))).toBe('NONE');
+    // A message that states a plan value stays an edit, whatever network or wallet it mentions ("on/na Solana" never names the market).
+    for (const message of ['Change the collateral to 5 USDC on Solana', 'Mude o colateral para 5 USDC da minha carteira'])
+      expect(edited(decidePerpsTurn(message, null, PLAN)).input, message).toEqual({ ...PLAN, collateral: '5' });
+    expect(edited(decidePerpsTurn('collateral, on solana', which.open, PLAN)).input).toEqual({ ...PLAN, collateral: '5' });
+    // A ticker alone does not make wallet talk an edit (review: chat).
+    for (const message of ['switch to my ETH wallet', 'change wallet to the SOL one']) expect(kind(decidePerpsTurn(message, null, PLAN)), message).toBe('NONE');
+  });
+  it('leaves other readers\' requests alone and reads the common edit phrasings (review: chat, protocol-integrations)', () => {
+    for (const message of ['Set up a weekly DCA of 10 USDC into SOL every Monday', 'Set a price alert if BTC drops below 60000', 'Crie um alerta se o SOL cair abaixo de 100',
+      'Agende uma compra de 10 USDC de SOL toda semana'])
+    {
+      expect(kind(decidePerpsTurn(message, { kind: 'EDIT', plan: PLAN, value: null }, PLAN)), message).not.toBe('OPEN');
+      expect(kind(decidePerpsTurn(message, null, PLAN)), message).not.toBe('OPEN');
+    }
+    expect(edited(decidePerpsTurn('troque a alavancagem para 3x', null, PLAN)).input).toEqual({ ...PLAN, leverage: '3' });
+    // A relative change ("by N", "em N") is never read as the new value (review: workflow, chat): it is not a plan edit here.
+    for (const message of ['increase the collateral by 5 USDC', 'aumente o colateral em 5 USDC', 'increase the leverage by 1', 'reduza a alavancagem em 1x',
+      'change the collateral by 5 USDC', 'mude o colateral em 5 USDC', 'mude o colateral para menos 5', 'change the collateral to minus 5 USDC',
+      'coloque 5 USDC a mais de colateral', 'change the collateral +5 USDC', 'make the leverage 1x higher', 'set the collateral 5 USDC higher',
+      'mude a alavancagem para 1x a mais', 'ajuste a alavancagem para 1x a menos', 'double the leverage'])
+      expect(kind(decidePerpsTurn(message, null, PLAN)), message).not.toBe('OPEN');
+    // A slippage without its unit is refused with the slippage range, never offered as collateral or leverage.
+    for (const message of ['set the slippage to 1', 'mude o slippage para 1']) expect(kind(decidePerpsTurn(message, null, PLAN)), message).toBe('REFUSED');
+    for (const message of ['mude o slippage máximo para 1%', 'change the slippage to 1%', 'set 1% slippage', 'mude para 1% de slippage', 'set slippage: 1%', 'mude o slippage máximo de 1%'])
+      expect(edited(decidePerpsTurn(message, null, PLAN)).input, message).toEqual({ ...PLAN, slippage: '100' });
+    // Review (protocol-integrations): opens and closes read the same wordings, and a slippage they cannot read is refused, never the default.
+    expect(open(decidePerpsTurn('Open a SOL long with 20 USDC and 2x leverage, 0.5% slippage', null)).slippage).toBe('50');
+    expect(open(decidePerpsTurn('Open a SOL long with 20 USDC and 2x leverage, slippage: 0.5%', null)).slippage).toBe('50');
+    expect(kind(decidePerpsTurn('Open a SOL long with 20 USDC and 2x leverage, slippage 0.5', null))).toBe('REFUSED');
+    expect(decidePerpsTurn('close my SOL long with 1% slippage', null)).toMatchObject({ kind: 'CLOSE', request: { slippage: '100' } });
+    expect(kind(decidePerpsTurn('change the collateral to \u27965 USDC', null, PLAN))).toBe('REFUSED');
+    expect(edited(decidePerpsTurn('change the slippage to 1%', null, PLAN)).input).toEqual({ ...PLAN, slippage: '100' });
+    expect(edited(decidePerpsTurn('mude para comprado', null, { ...PLAN, side: 'short' })).input).toEqual(PLAN);
+    for (const message of ['change the collateral to −5 USDC', 'change the collateral to –5 USDC']) expect(kind(decidePerpsTurn(message, null, PLAN)), message).toBe('REFUSED');
+    expect(ask(decidePerpsTurn('change it', null, PLAN)).text.EN).toMatch(/max slippage/);
+  });
+  it('final review: amounts, questions, released questions and close slippage are read exactly or refused', () => {
+    // An amount is never read from inside a thousands-separated number (wallet-execution).
+    for (const message of ['abra um long de SOL com 1.234,56 USDC e 2x', 'open a SOL long with 12,345.67 USDC and 2x']) expect(kind(decidePerpsTurn(message, null)), message).toBe('REFUSED');
+    expect(kind(decidePerpsTurn('change collateral to 1,234.5 USDC', null, PLAN))).toBe('REFUSED');
+    // A question is never an answer or an edit, and a message about nothing in the plan releases an open edit question (chat).
+    expect(kind(decidePerpsTurn('what is leverage?', { kind: 'EDIT', plan: PLAN, value: '5' }, PLAN))).toBe('NONE');
+    expect(kind(decidePerpsTurn("what's the price of BTC?", { kind: 'EDIT', plan: PLAN, value: null }, PLAN))).toBe('NONE');
+    for (const message of ['thanks', 'hello']) expect(kind(decidePerpsTurn(message, { kind: 'EDIT', plan: PLAN, value: null }, PLAN)), message).toBe('NONE');
+    expect(kind(decidePerpsTurn('my perps', { kind: 'EDIT', plan: PLAN, value: null }, PLAN))).toBe('POSITIONS');
+    // Close slippage: a decimal comma is a slippage, not a partial close; a named unreadable slippage is refused even after another refusal.
+    expect(decidePerpsTurn('feche minha posição long de SOL com slippage de 0,5%', null)).toMatchObject({ kind: 'CLOSE', request: { slippage: '50' } });
+    expect(decidePerpsTurn('close my 2 SOL long with slippage tolerance 1%', null)).toMatchObject({ kind: 'REFUSED' });
+  });
+  it('is never an edit without a plan, nor a new open, a close, a positions read or another kind of request', () => {
+    expect(kind(decidePerpsTurn('Alterar para 1 USDC', null, null))).toBe('NONE');
+    expect(open(decidePerpsTurn('Open a BTC short with 10 USDC and 3x leverage', null, PLAN))).toEqual({ ...PLAN, market: 'BTC', side: 'short', collateral: '10', leverage: '3' });
+    expect(kind(decidePerpsTurn('Close my SOL long position', null, PLAN))).toBe('CLOSE');
+    expect(kind(decidePerpsTurn('Show my open perpetual positions', null, PLAN))).toBe('POSITIONS');
+    expect(kind(decidePerpsTurn('change it and send 5 USDC to my wallet', null, PLAN))).toBe('NONE');
+    const which = ask(decidePerpsTurn('Alterar para 5', null, PLAN));
+    expect(kind(decidePerpsTurn('swap 5 USDC to SOL', which.open, PLAN))).toBe('NONE');
+    expect(refused(decidePerpsTurn('change to a limit order at 150', null, PLAN)).text.EN).toMatch(/only opens market positions/);
+  });
+});

@@ -18,7 +18,9 @@ import { catalogNetworksNamed } from '../domain/network-registry';
 import { useWorkflow } from './workflow-store';
 import { completeSendDestination, sendDestinationIssue, SEND_DESTINATION_INVALID, SEND_DESTINATION_QUESTION } from '../domain/send-destination';
 import { useBuild009Wallet } from './build009-wallet-store';
-import { decidePerpsTurn, PERPS_CHAT_COPY, perpsPreparedText, resolvePerpsClose, type PerpsQuestion, type PerpsTurn } from '../domain/jupiter-perps-chat';
+import { decidePerpsTurn, PERPS_CHAT_COPY, perpsEditedText, perpsPreparedText, resolvePerpsClose, type PerpsQuestion, type PerpsTurn } from '../domain/jupiter-perps-chat';
+import { jupiterPerpsInputOf } from '../domain/jupiter-perps-authoring';
+import { canonicalContent } from '../domain/step-content';
 import { jupiterPerpsPositionsAnswer, jupiterPerpsRefusal } from '../domain/jupiter-perps-presentation';
 import { isJupiterPerpsNode } from '@defi-workflow-engine/workflow-contracts';
 import type { JupiterPerpsStore } from './jupiter-perps-context';
@@ -1503,7 +1505,10 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   async function perpsTurn(scope: number, text: string, language: ConversationLanguage, now: typeof latest.current): Promise<boolean> {
     const store = now.bridge.perps;
     if (!store) return false;
-    let turn: PerpsTurn = decidePerpsTurn(text, perpsQuestion.current);
+    // Build 006: the workflow's prepared Jupiter Perps open, which an edit ("Alterar para 1 USDC") changes in place.
+    const planNode = now.state.workflow.nodes.find(isJupiterPerpsNode), planInput = planNode ? jupiterPerpsInputOf(planNode) : null;
+    const plan = planInput?.operation === 'open' ? planInput : null;
+    let turn: PerpsTurn = decidePerpsTurn(text, perpsQuestion.current, plan);
     if (turn.kind === 'NONE') { perpsQuestion.current = null; return false; }
     setDestination(null); buyBitcoin.current = null; copilot.reset(); setQuestion(null);
     const refuse = (message: Readonly<Record<ConversationLanguage, string>>, options: (c: Copy, shown: ConversationLanguage) => readonly string[] = () => []) => {
@@ -1556,9 +1561,15 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (workflow.nodes.some(node => !node.actionType.startsWith('mock-') && !isJupiterPerpsNode(node))) {
       refuse(PERPS_CHAT_COPY.otherSteps, c => now.bridge.startNewWorkflow ? [c.startNew] : []); return true;
     }
-    if (store.signing || store.record?.attempt && store.record.verdict === 'PENDING' && !store.record.notSubmitted && !store.retired) { refuse(PERPS_CHAT_COPY.busy); return true; }
+    // Review (workflow): the record's plan is the shown one by content, not by raw JSON text (a restored copy may order its keys differently).
+    const sameContent = () => { const reviewed = store.record!.review.workflow.nodes.find(isJupiterPerpsNode); return Boolean(reviewed && planNode && canonicalContent(reviewed) === canonicalContent(planNode)); };
+    const samePlan = Boolean(store.record && (!store.retired || sameContent()));
+    if (store.signing || store.record?.attempt && store.record.verdict === 'PENDING' && !store.record.notSubmitted && samePlan) { refuse(PERPS_CHAT_COPY.busy); return true; }
+    // Build 006: an edit never touches a plan already sent (its record is that transaction's, and the position is on chain).
+    const edited = turn.kind === 'OPEN' ? turn.edited : undefined;
+    if (edited && store.record?.attempt && !store.record.notSubmitted && samePlan) { refuse(PERPS_CHAT_COPY.submitted); return true; }
     const command: Command = { type: 'AUTHOR_PERP', input: turn.input, source: 'CHAT', baseRevision: workflow.revision };
-    const prepared = perpsPreparedText(turn.input);
+    const prepared = edited && turn.input.operation === 'open' ? perpsEditedText(turn.input, edited) : perpsPreparedText(turn.input);
     if (direct) { commit(scope, command, { exact: true, role: 'flofi', language, notes: [...prepared.notes[language]], confirmation: prepared.text }); return true; }
     propose(command);
     append(scope, { role: 'system', text: 'Proposal: {0}. Review against revision {1} before applying.', params: [prepared.text.EN, String(command.baseRevision)] });

@@ -8,7 +8,6 @@ import { parseArbitrumTokenList, toChecksumAddress } from '@defi-workflow-engine
 import { registerNetworkCatalog } from './asset-catalogs';
 import { CopilotSession, act, intent } from './copilot-session.test-harness';
 import { copilotBinding, rebindCopilot, restorableCopilot, restoredCopilot, snapshotOf, UNBOUND_SNAPSHOT } from './copilot-conversation';
-import { SEND_DESTINATION_QUESTION } from './send-destination';
 import { validateSavedWorkflow } from './saved-workflow';
 import type { SavedRecipient } from './saved-recipients';
 
@@ -22,7 +21,8 @@ beforeAll(() => {
 function asked() {
   const session = new CopilotSession(['swap 1 USDC to WETH on Arbitrum One']);
   const ask = session.say('Please send 5 USDC on Arbitrum', intent.action(act.transfer({ network: 'ARBITRUM', asset: 'USDC', amount: '5' })))!;
-  expect(ask).toMatchObject({ kind: 'CLARIFICATION', text: SEND_DESTINATION_QUESTION });
+  // Build 005 (intentional): the chat's destination question names the network whose address it needs.
+  expect(ask).toMatchObject({ kind: 'CLARIFICATION', text: 'Which Arbitrum One wallet should I send it to? Paste its full address.' });
   expect(session.state.draft).not.toBeNull();
   return session;
 }

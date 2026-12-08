@@ -25,6 +25,25 @@ const HALF = new RegExp(String.raw`\b(?:half\s+(?:of\s+)?(?:my|the)|metade\s+(?:
 /** "25% of my SOL", "25 por cento do meu SOL"; never a slippage ("slippage 1%", "1% de slippage"). */
 const PERCENT = new RegExp(String.raw`(?<![\w.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:%|por\s*cento|percent)\s+(?:of|do|da|dos|das|de)\s+(?!(?:slippage|deslizamento|desvio|price|preco|impacto)\b)(?:(?:my|meu|minha|meus|minhas|the|o|a)\s+)?` + TOKEN);
 const SLIPPAGE_NEAR = /\b(?:slippage|deslizamento|price\s+difference|diferenca\s+de\s+preco)\b/;
+/**
+ * KAN-40 follow-up (chat "Send all USDC"): words that follow "all"/"max" without being a token ("max slippage", "all networks", "all the way",
+ * "o máximo de 1% de slippage" never reaches here: a token starts with a letter).
+ */
+const NOT_A_TOKEN = new Set(['slippage', 'deslizamento', 'fee', 'fees', 'taxa', 'taxas', 'gas', 'price', 'prices', 'preco', 'precos', 'network', 'networks', 'rede',
+  'redes', 'chain', 'chains', 'pool', 'pools', 'position', 'positions', 'posicao', 'posicoes', 'token', 'tokens', 'step', 'steps', 'way', 'time', 'times', 'day', 'days',
+  'the', 'my', 'of', 'in', 'on', 'to', 'for', 'and', 'at', 'it', 'that', 'this', 'de', 'do', 'da', 'em', 'na', 'no', 'para', 'por', 'que', 'e', 'o', 'a', 'difference', 'diferenca',
+  'balance', 'balances', 'saldo', 'saldos', 'transactions', 'history', 'amount', 'value', 'valor']);
+/** "send all USDC", "send max USDC", "maximum USDC" (the token right after; "all my/the USDC" is `ALL_EN`). */
+const ALL_BARE = new RegExp(String.raw`\b(?:all|max|maximum)\s+` + TOKEN, 'g');
+/** "o máximo de USDC", "o saldo máximo de USDC", "máximo do meu USDC". */
+const MAX_PT = new RegExp(String.raw`\b(?:saldo\s+)?maximo\s+(?:de|do|da)\s+(?:(?:meu|minha)\s+)?` + TOKEN);
+/**
+ * A send whose amount is the whole balance of the asset the request is about ("send everything", "send it all", "send the max", "enviar tudo",
+ * "mande todo o saldo", "enviar o saldo máximo"). Bound to a send verb (never a bare "tudo": "tudo bem", "tudo certo"); a token written right after
+ * ("enviar tudo de SOL") must be the asked one.
+ */
+const SEND_ALL = new RegExp(String.raw`\b(?:send|transfer|envi\w*|mand\w*|transfir\w*|transferir)\s+(?:it\s+all|everything|all|(?:the\s+)?max(?:imum)?|(?:o\s+|a\s+)?tudo|todo\s+o\s+saldo|(?:o\s+|meu\s+)?saldo\s+(?:maximo|total|inteiro|todo)|o\s+maximo)(?![\w$])`
+  + String.raw`(?:\s+(?:de|do|da|of)\s+(?:(?:meu|minha|my|the|o|a)\s+)?` + TOKEN + ')?');
 
 /**
  * The relative amount the user wrote about `asset` (the token FloFi is asking the amount of), or null. Without `asset`, any token counts (used
@@ -48,9 +67,26 @@ export function relativeAmountIn(raw: string, asset?: string | null): RelativeAm
     const match = pattern.exec(text);
     if (match && about(match[1])) return { kind: 'ALL' };
   }
+  for (const match of text.matchAll(ALL_BARE)) if (!NOT_A_TOKEN.has(match[1]!.replace(/[.!?,;:]+$/, '')) && about(match[1])) return { kind: 'ALL' };
+  const maximum = MAX_PT.exec(text);
+  if (maximum && !NOT_A_TOKEN.has(maximum[1]!.replace(/[.!?,;:]+$/, '')) && about(maximum[1])) return { kind: 'ALL' };
+  const send = SEND_ALL.exec(text);
+  if (send && (send[1] === undefined ? !asset || !otherTokenAfter(text, send.index + send[0].length, asset) : !NOT_A_TOKEN.has(send[1].replace(/[.!?,;:]+$/, '')) && about(send[1])))
+    return { kind: 'ALL' };
   const named = !asset || new RegExp(String.raw`(?<![\w$])(?:${tokenKey(asset) === 'SOL' ? 'sol|solana' : tokenKey(asset) === 'ETH' ? 'w?eth|ether' : asset.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(?![\w$])`).test(text);
   return ALL_UNNAMED.test(text) && named ? { kind: 'ALL' } : null;
 }
+
+/** Whether the words right after a send-all phrase name a token other than `asset` ("enviar tudo para ..." names none). */
+function otherTokenAfter(text: string, at: number, asset: string): boolean {
+  const next = /^\s+([a-z$][\w.$]*)/.exec(text.slice(at));
+  if (!next) return false;
+  const word = next[1]!.replace(/[.!?,;:]+$/, '');
+  return isTokenSymbolLike(word) && tokenKey(word) !== tokenKey(asset);
+}
+/** A short word written like a ticker FloFi lists (the asked asset's symbol is compared by `tokenKey`); prepositions and plain words are not. */
+const KNOWN_SYMBOLS = new Set(['usdc', 'usdt', 'eth', 'weth', 'sol', 'solana', 'wbtc', 'cbbtc', 'btc', 'usdg', 'dai', 'devusdc', 'jup', 'bonk']);
+const isTokenSymbolLike = (word: string) => KNOWN_SYMBOLS.has(word.toLowerCase());
 
 /** The percentage in basis points of a hundred (12.5% → 1250), for integer math; ALL is 10000. */
 export function relativeBasisPoints(relative: RelativeAmount): bigint {

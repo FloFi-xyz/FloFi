@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cancelWalletLifecycle, initializeAccountWallets, observePrivySession, provisioningPlan, resetWalletLifecycleForTests, runWalletLifecycle, walletLifecycle, walletSlotState,
+import { accountPrimaryEcosystem, cancelWalletLifecycle, initializeAccountWallets, neutralWalletEcosystem, observePrivySession, provisioningPlan, resetWalletLifecycleForTests, runWalletLifecycle, walletLifecycle, walletSlotState,
   markPrivyUnavailable, type LifecycleDeps, type SavedWallet } from './account-wallet-lifecycle';
 import type { SessionMethod } from '../accounts/account-model';
 import type { PrivyEmbedded } from '../accounts/privy-context';
@@ -211,5 +211,39 @@ describe('walletSlotState (no false "Wallet not connected")', () => {
     expect(walletSlotState({ status: 'failed', code: 'PRIVY_WALLET_CREATE_FAILED' }, true, false)).toBe('failed');
     expect(walletSlotState({ status: 'failed', code: 'PRIVY_UNAVAILABLE' }, false, true)).toBe('disconnected');
     expect(walletSlotState({ status: 'failed', code: 'PRIVY_UNAVAILABLE' }, true, true)).toBe('failed');
+  });
+});
+
+describe('KAN-39 account primary ecosystem and the ecosystem without a workflow network', () => {
+  const at = (minute: number) => `2026-12-01T10:${String(minute).padStart(2, '0')}:00.000Z`;
+  it('is the ecosystem of the wallet the account saved first, and undecided without valid dates or on a cross-ecosystem tie', () => {
+    expect(accountPrimaryEcosystem([{ ecosystem: 'evm', address: EVM, addedAt: at(5) }, { ecosystem: 'solana', address: SOL, addedAt: at(1) }])).toBe('solana');
+    expect(accountPrimaryEcosystem([{ ecosystem: 'evm', address: EVM, addedAt: at(1) }, { ecosystem: 'solana', address: SOL, addedAt: at(5) }])).toBe('evm');
+    expect(accountPrimaryEcosystem([])).toBeNull();
+    expect(accountPrimaryEcosystem([{ ecosystem: 'solana', address: SOL }])).toBeNull();
+    expect(accountPrimaryEcosystem([{ ecosystem: 'solana', address: SOL, addedAt: 'not a date' }])).toBeNull();
+    expect(accountPrimaryEcosystem([{ ecosystem: 'evm', address: EVM, addedAt: at(1) }, { ecosystem: 'solana', address: SOL, addedAt: at(1) }])).toBeNull();
+  });
+  it('reports the Solana wallet created during onboarding as primary after /app provisions the missing EVM wallet', async () => {
+    const held: PrivyEmbedded[] = [{ ecosystem: 'solana', address: SOL, imported: false }];
+    const saved: SavedWallet[] = [{ ecosystem: 'solana', address: SOL, addedAt: at(1) }];
+    const deps: LifecycleDeps = { privy: { userId: 'did:privy:one', get embedded() { return [...held]; }, getAccessToken: async () => 'token',
+      createWallet: async ecosystem => { held.push({ ecosystem, address: EVM, imported: false }); saved.push({ ecosystem, address: EVM, addedAt: at(9) }); return { address: EVM }; } },
+      sync: async () => ({ ok: true, value: { wallets: [...saved], method: 'google' } }), refresh: async () => undefined };
+    expect(await initializeAccountWallets(deps)).toEqual({ status: 'ready', code: null, provisioned: ['evm'], primary: 'solana' });
+    // A refresh: nothing to provision, the same account records, the same answer.
+    expect(await initializeAccountWallets(deps)).toEqual({ status: 'ready', code: null, provisioned: [], primary: 'solana' });
+  });
+  it('resolves explicit choice, then sign-in wallet, then the account first wallet, then the connected session; waits while the account is read', () => {
+    const base = { selected: null, login: null, evm: true, solana: true } as const;
+    expect(neutralWalletEcosystem({ ...base, selected: 'evm', lifecycle: { status: 'ready', primary: 'solana' } })).toBe('evm');
+    expect(neutralWalletEcosystem({ ...base, login: 'evm', lifecycle: { status: 'ready', primary: 'solana' } })).toBe('evm');
+    expect(neutralWalletEcosystem({ ...base, lifecycle: { status: 'ready', primary: 'solana' } })).toBe('solana');
+    expect(neutralWalletEcosystem({ ...base, lifecycle: { status: 'initializing' } })).toBeNull();
+    expect(neutralWalletEcosystem({ ...base, lifecycle: { status: 'authenticating' } })).toBeNull();
+    // No Privy (idle), a failed or signed-out read: the previous rule, unchanged.
+    expect(neutralWalletEcosystem({ ...base, lifecycle: { status: 'idle' } })).toBe('evm');
+    expect(neutralWalletEcosystem({ ...base, evm: false, lifecycle: { status: 'failed' } })).toBe('solana');
+    expect(neutralWalletEcosystem({ ...base, evm: false, solana: false, lifecycle: { status: 'signed-out' } })).toBe('evm');
   });
 });

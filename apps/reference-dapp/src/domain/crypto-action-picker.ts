@@ -328,7 +328,9 @@ export function selectCryptoToken(selection: CryptoSelection, side: 'source' | '
   const searchable = found?.catalog && (erc20Only(selection.action) || (selection.action === 'transfer' && side === 'source'));
   if (!found || (!cryptoTokenOptions(selection, side).includes(token) && !(searchable && profileHasToken(found, token, selection.action))))
     throw new Error('ACTION_TOKEN_UNSUPPORTED');
-  if (selection.action === 'transfer' && found.catalog && side === 'source') return { ...selection, from: token };
+  // KAN-39: a Send card's asset is its source token on every network, catalog or not (Solana's SOL / USDC / USDT shortcuts). Before, a
+  // non-catalog network fell through to the unchanged selection below, so the Solana Send card silently ignored every token choice.
+  if (selection.action === 'transfer') return side === 'source' ? { ...selection, from: token } : selection;
   // BUILD AAVE-V3-CARD-CATALOG-FIX-001: a lending card selects one registered reserve of its market (its only asset). The label must name exactly
   // that reserve (a label the token list resolves to another token is refused), so the authored node carries the registry's address and decimals.
   if (lendingAction(selection.action)) {
