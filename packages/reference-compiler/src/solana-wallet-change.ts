@@ -35,6 +35,12 @@ export type SolanaWalletChange = {
   returnedInstructions: number | null;
   /** Every reviewed instruction is still present, byte for byte and in order. */
   reviewedInstructionsPreserved: boolean | null;
+  /**
+   * Build 003: the same question for every reviewed instruction except the Compute Budget program's (the fee settings, reported in
+   * `computeBudget`), so a wallet that only changed the fee settings is told apart from one that changed what the transaction does. Description
+   * only: the integrity rule (solana-wallet-guard.ts) still refuses any change. Absent from diagnostics recorded before it.
+   */
+  otherInstructionsPreserved?: boolean | null;
   /** Returned instructions that are not reviewed ones (bounded). */
   added: { index: number; programId: string; accounts: number; dataBytes: number }[];
   /** Reviewed instructions that are missing or changed (bounded). */
@@ -95,6 +101,11 @@ export function describeSolanaWalletChange(reviewedMessage: string, returned: un
     if (change.added.length < LIMIT) change.added.push({ index, programId: ix.programId, accounts: ix.accounts.length, dataBytes: ix.data.length });
   });
   change.reviewedInstructionsPreserved = next === reviewedIxs.length;
+  const other = (list: readonly SolanaInstruction[]) => list.filter(ix => ix.programId !== COMPUTE_BUDGET).map(key);
+  const reviewedOther = other(reviewedIxs);
+  let matched = 0;
+  for (const item of other(returnedIxs)) if (matched < reviewedOther.length && item === reviewedOther[matched]) matched++;
+  change.otherInstructionsPreserved = matched === reviewedOther.length;
   for (let index = next; index < reviewedIxs.length && change.missing.length < LIMIT; index++) change.missing.push({ index, programId: reviewedIxs[index]!.programId });
   const seen = new Set<string>();
   for (const ix of returnedIxs) for (const account of [{ pubkey: ix.programId, isWritable: false, isSigner: false }, ...ix.accounts]) {

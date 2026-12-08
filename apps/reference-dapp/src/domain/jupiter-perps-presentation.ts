@@ -96,6 +96,10 @@ export function jupiterPerpsReviewView(q: JupiterPerpsReview): PerpsReviewView {
 const tokenDecimals = (market: string) => market === 'SOL' ? 9 : 8;
 
 const REFUSALS: Readonly<Record<string, string>> = Object.freeze({
+  // Build 003: the wallet returned bytes other than the prepared transaction (never Jupiter's answer), and FloFi's own last steps failing after a
+  // verified signature (never a wallet change). Nothing was sent in either case.
+  TRANSACTION_CHANGED: 'Your wallet returned a different transaction than the one you reviewed. FloFi did not send it, and nothing reached Solana. Prepare it again for a fresh Review.',
+  SUBMISSION_CHECK_UNAVAILABLE: 'Your wallet signed the transaction you reviewed, but FloFi could not record it before sending, so FloFi did not send it and nothing reached Solana. Prepare it again for a fresh Review.',
   COLLATERAL_BELOW_MINIMUM: 'Jupiter Perps needs at least 10 USD of collateral for a new position. Nothing was prepared.',
   LEVERAGE_OUT_OF_RANGE: 'Jupiter Perps refused this leverage: it is outside the range this market allows. Nothing was prepared.',
   TRADE_SIZE_ABOVE_MAXIMUM: 'Jupiter Perps refused this size: it is above what the market accepts right now. Nothing was prepared.',

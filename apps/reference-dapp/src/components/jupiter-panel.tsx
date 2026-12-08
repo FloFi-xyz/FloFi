@@ -115,6 +115,7 @@ const shared: Record<string, string> = {
   WALLET_SIGN_FAILED: 'The wallet did not return a signed transaction. Nothing was sent.',
   WALLET_NOT_SUBMITTED: 'No signed transaction was returned. Nothing was sent; simulate again to retry.',
   TRANSACTION_CHANGED: 'The wallet returned a different transaction than the one you reviewed. Flofi did not send it.',
+  SUBMISSION_CHECK_UNAVAILABLE: 'Your wallet signed the transaction you reviewed, but FloFi could not complete its final checks before sending it (the Solana network or FloFi’s records did not respond). FloFi did not send it, and nothing reached Solana. Simulate again for a fresh Review.',
   SIGNATURE_INVALID: 'The returned signature does not belong to the reviewed owner. Flofi did not send it.',
   QUOTE_STALE: 'This quote has expired. Simulate again for a fresh quote.',
   WRONG_OWNER: 'Select the wallet account shown in Review.',
