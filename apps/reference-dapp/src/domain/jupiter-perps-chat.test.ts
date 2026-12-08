@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { describe, expect, it } from 'vitest';
+import { decidePerpsTurn, perpsPreparedText, resolvePerpsClose, type PerpsCandidate, type PerpsQuestion, type PerpsTurn } from './jupiter-perps-chat';
+
+/** BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the deterministic EN/PT grammar of the chat's Jupiter Perps requests. */
+const kind = (turn: PerpsTurn) => turn.kind;
+const ask = (turn: PerpsTurn): Extract<PerpsTurn, { kind: 'ASK' }> => { if (turn.kind !== 'ASK') throw new Error(`expected ASK, got ${turn.kind}`); return turn; };
+const open = (turn: PerpsTurn) => { if (turn.kind !== 'OPEN') throw new Error(`expected OPEN, got ${turn.kind}`); return turn.input; };
+const SOL_LONG: PerpsCandidate = { position: 'So1LongPosition1111111111111111111111111111', market: 'SOL', side: 'long', sizeUsd: '40120000' };
+const SOL_SHORT: PerpsCandidate = { position: 'So1ShortPosition111111111111111111111111111', market: 'SOL', side: 'short', sizeUsd: '60000000' };
+const BTC_SHORT: PerpsCandidate = { position: 'BtcShortPosition111111111111111111111111111', market: 'BTC', side: 'short', sizeUsd: '90500000' };
+
+describe('opening a position', () => {
+  it('reads the build order\'s English examples exactly, with nothing chosen for the owner', () => {
+    expect(open(decidePerpsTurn('Open a SOL long with 20 USDC collateral and 2x leverage.', null)))
+      .toEqual({ operation: 'open', market: 'SOL', side: 'long', collateral: '20', leverage: '2', slippage: '200' });
+    expect(open(decidePerpsTurn('Open a BTC short with 20 USDC and 3x leverage.', null)))
+      .toEqual({ operation: 'open', market: 'BTC', side: 'short', collateral: '20', leverage: '3', slippage: '200' });
+  });
+  it('reads the same requests in Portuguese (accents optional)', () => {
+    expect(open(decidePerpsTurn('Abra um long de SOL com 20 USDC de colateral e alavancagem de 2x.', null)))
+      .toEqual({ operation: 'open', market: 'SOL', side: 'long', collateral: '20', leverage: '2', slippage: '200' });
+    expect(open(decidePerpsTurn('Abrir short de BTC com 20 USDC e 3x de alavancagem', null)))
+      .toEqual({ operation: 'open', market: 'BTC', side: 'short', collateral: '20', leverage: '3', slippage: '200' });
+    expect(open(decidePerpsTurn('abra uma posição vendida em ETH com 50,5 USDC e alavancagem 2.5x', null)))
+      .toEqual({ operation: 'open', market: 'ETH', side: 'short', collateral: '50.5', leverage: '2.5', slippage: '200' });
+  });
+  it('keeps a stated slippage and refuses one outside the profile', () => {
+    expect(open(decidePerpsTurn('Open a SOL long with 20 USDC and 2x leverage, slippage 1%', null)).slippage).toBe('100');
+    expect(kind(decidePerpsTurn('Open a SOL long with 20 USDC and 2x leverage, slippage 50%', null))).toBe('REFUSED');
+  });
+  it('never picks the leverage: a request without it is asked, and the answer completes it', () => {
+    const first = ask(decidePerpsTurn('Open a SOL long with 20 USDC collateral', null));
+    expect(first.open).toMatchObject({ kind: 'OPEN', field: 'leverage', draft: { market: 'SOL', side: 'long', collateral: '20' } });
+    expect(first.text.EN).toMatch(/never picks the leverage/);
+    expect(first.text.PT).toMatch(/nunca escolhe a alavancagem/);
+    expect(open(decidePerpsTurn('2x', first.open))).toEqual({ operation: 'open', market: 'SOL', side: 'long', collateral: '20', leverage: '2', slippage: '200' });
+  });
+  it('holds an answer to the same scope: unsupported wording is refused, and another request is not an answer', () => {
+    const leverage = ask(decidePerpsTurn('Open a SOL long with 20 USDC', null)).open, collateral = ask(decidePerpsTurn('Open a SOL long with 2x leverage', null)).open;
+    for (const answer of ['3x with a stop loss at 150', '3x on Drift', '3x on Base']) expect(kind(decidePerpsTurn(answer, leverage)), answer).toBe('REFUSED');
+    for (const message of ['Send 10 USDC to Maria', 'Swap 10 USDC to ETH', 'Troque 10 USDC por ETH']) expect(kind(decidePerpsTurn(message, collateral)), message).toBe('NONE');
+    expect(kind(decidePerpsTurn("I'm short of SOL for fees, swap 5 USDC to SOL", null))).toBe('NONE');
+    expect(open(decidePerpsTurn('10 USDC', collateral))).toMatchObject({ market: 'SOL', side: 'long', collateral: '10', leverage: '2' });
+  });
+  it('never picks the direction: it is asked with Long and Short only', () => {
+    const first = ask(decidePerpsTurn('Open a SOL perp with 20 USDC and 2x leverage', null));
+    expect(first.open).toMatchObject({ field: 'side' });
+    expect(first.options.EN).toEqual(['Long', 'Short']);
+    expect(open(decidePerpsTurn('Short', first.open)).side).toBe('short');
+  });
+  it('asks one missing field at a time: market, then direction, then collateral, then leverage', () => {
+    let question: PerpsQuestion | null = null;
+    const fields: string[] = [];
+    for (const message of ['open a perp position', 'BTC', 'long', '25 USDC', '4x']) {
+      const turn = decidePerpsTurn(message, question);
+      if (turn.kind === 'ASK') { fields.push((turn.open as Extract<PerpsQuestion, { kind: 'OPEN' }>).field); question = turn.open; continue; }
+      expect(open(turn)).toEqual({ operation: 'open', market: 'BTC', side: 'long', collateral: '25', leverage: '4', slippage: '200' });
+      question = null;
+    }
+    expect(fields).toEqual(['market', 'side', 'collateral', 'leverage']);
+    expect(ask(decidePerpsTurn('open a perp position', null)).options.EN).toEqual(['SOL', 'BTC', 'ETH']);
+  });
+  it('asks again when two values conflict instead of choosing one', () => {
+    expect(ask(decidePerpsTurn('Open a SOL long short with 20 USDC and 2x leverage', null)).open).toMatchObject({ field: 'side' });
+    expect(ask(decidePerpsTurn('Open a SOL or BTC long with 20 USDC and 2x leverage', null)).open).toMatchObject({ field: 'market' });
+  });
+  it('takes collateral only in USDC and never reads a position size as collateral', () => {
+    const other = decidePerpsTurn('Open a SOL long with 1 SOL collateral and 2x leverage', null);
+    expect(other.kind).toBe('REFUSED');
+    expect(other.kind === 'REFUSED' && other.text.EN).toMatch(/USDC only/);
+    expect(kind(decidePerpsTurn('Open a SOL long with 1,000 USDC and 2x leverage', null))).toBe('REFUSED');
+  });
+  it('reads "Solana" as the network, not as the SOL market', () => {
+    expect(ask(decidePerpsTurn('Open a long on Solana with 20 USDC and 2x leverage', null)).open).toMatchObject({ field: 'market' });
+    expect(open(decidePerpsTurn('Abra um long de BTC na Solana com 20 USDC e 2x de alavancagem', null)).market).toBe('BTC');
+  });
+  it('cancels an open question and prepares nothing', () => {
+    const first = ask(decidePerpsTurn('Open a SOL long with 20 USDC collateral', null));
+    expect(kind(decidePerpsTurn('cancel', first.open))).toBe('CANCELLED');
+    expect(kind(decidePerpsTurn('cancelar', first.open))).toBe('CANCELLED');
+  });
+});
+
+describe('what is not part of this integration is refused, never approximated', () => {
+  it.each([
+    ['Open a SOL long with 20 USDC and 2x leverage with a limit at 150', /market positions/],
+    ['Open a SOL long with 20 USDC and 2x leverage and a stop loss at 120', /market positions/],
+    ['Abra um long de SOL com 20 USDC e 2x com take profit em 200', /market positions/],
+    ['Open a SOL long with 20 USDC and 2x leverage on Hyperliquid', /only on Jupiter Perps/],
+    ['Open a SOL long with 20 USDC and 2x leverage on Base', /only on Jupiter Perps/],
+    ['Close half of my SOL long position', /full close/],
+    ['Feche 50% da minha posição long de SOL', /full close/],
+    ['Add 10 USDC collateral to my SOL long', /not available here/],
+    ['Remova colateral da minha posição short de BTC', /not available here/],
+  ])('%s', (message, expected) => {
+    const turn = decidePerpsTurn(message, null);
+    expect(turn.kind).toBe('REFUSED');
+    expect(turn.kind === 'REFUSED' && turn.text.EN).toMatch(expected);
+    expect(turn.kind === 'REFUSED' && turn.text.PT.length).toBeGreaterThan(10);
+  });
+});
+
+describe('positions and closing', () => {
+  it('reads a positions request in both languages', () => {
+    for (const message of ['Show my open perpetual positions.', 'What perp positions do I have?', 'Mostre minhas posições perpétuas abertas', 'Quais são as minhas posições de perps?', 'my perps'])
+      expect(kind(decidePerpsTurn(message, null)), message).toBe('POSITIONS');
+  });
+  it('leaves messages that are not perps requests to the other readers', () => {
+    for (const message of ['What is a long position?', 'Swap 20 USDC to SOL', 'Send 5 USDC to Maria', 'long', 'Bridge 10 USDC to Solana', 'Show my positions on Aave'])
+      expect(kind(decidePerpsTurn(message, null)), message).toBe('NONE');
+  });
+  it('reads a close request and resolves it only against positions the protocol reports', () => {
+    const turn = decidePerpsTurn('Close my SOL long position.', null);
+    expect(turn).toEqual({ kind: 'CLOSE', request: { market: 'SOL', side: 'long', slippage: '200' } });
+    if (turn.kind !== 'CLOSE') return;
+    expect(resolvePerpsClose(turn.request, [SOL_LONG, BTC_SHORT]))
+      .toEqual({ kind: 'CLOSE_SELECTED', input: { operation: 'close', market: 'SOL', side: 'long', position: SOL_LONG.position, slippage: '200' } });
+    const none = resolvePerpsClose(turn.request, []);
+    expect(none.kind === 'REFUSED' && none.text.EN).toMatch(/no open positions/);
+    const other = resolvePerpsClose(turn.request, [BTC_SHORT]);
+    expect(other.kind === 'REFUSED' && other.text.EN).toMatch(/no open SOL Long position.*BTC Short/);
+    expect(decidePerpsTurn('Feche minha posição long de SOL', null)).toEqual(turn);
+  });
+  it('asks which position when several match, and never picks one', () => {
+    // Without a perps word the message belongs to the other readers (a liquidity or lending position may be meant).
+    expect(kind(decidePerpsTurn('Close my SOL position', null))).toBe('NONE');
+    const request = decidePerpsTurn('Close my SOL perp position', null);
+    if (request.kind !== 'CLOSE') throw new Error(request.kind);
+    expect(request.request).toEqual({ market: 'SOL', side: null, slippage: '200' });
+    const question = ask(resolvePerpsClose(request.request, [SOL_LONG, SOL_SHORT, BTC_SHORT]));
+    expect(question.options.EN).toEqual(['SOL Long · 40.12 USD', 'SOL Short · 60.00 USD']);
+    expect(question.text.PT).toMatch(/Qual posição/);
+    const selected = { kind: 'CLOSE_SELECTED', input: { operation: 'close', market: 'SOL', side: 'short', position: SOL_SHORT.position, slippage: '200' } };
+    expect(decidePerpsTurn('SOL Short · 60.00 USD', question.open)).toEqual(selected);
+    expect(decidePerpsTurn('2', question.open)).toEqual(selected);
+    expect(decidePerpsTurn('the short', question.open)).toEqual(selected);
+    // An answer that still leaves several is asked again; one that names nothing offered is not a perps answer.
+    expect(kind(decidePerpsTurn('SOL', question.open))).toBe('ASK');
+    expect(kind(decidePerpsTurn('3', question.open))).toBe('ASK');
+  });
+  it('closes the only position when the request names none', () => {
+    const request = decidePerpsTurn('Close my perp position', null);
+    if (request.kind !== 'CLOSE') throw new Error(request.kind);
+    expect(resolvePerpsClose(request.request, [BTC_SHORT]).kind).toBe('CLOSE_SELECTED');
+    expect(resolvePerpsClose(request.request, [BTC_SHORT, SOL_LONG]).kind).toBe('ASK');
+  });
+});
+
+describe('the chat confirmation of a prepared step', () => {
+  it('says exactly what was asked, that nothing is signed yet, and the slippage bound, in both languages', () => {
+    const opened = perpsPreparedText({ operation: 'open', market: 'SOL', side: 'long', collateral: '20', leverage: '2', slippage: '200' });
+    expect(opened.text.EN).toBe('Prepared: open a Long on SOL-PERP with 20 USDC collateral and 2x leverage on Jupiter Perps (Solana mainnet). Nothing is signed or sent until you review it and sign in your wallet.');
+    expect(opened.text.PT).toMatch(/abrir um Long em SOL-PERP com 20 USDC de colateral e alavancagem de 2x/);
+    expect(opened.notes.EN[0]).toBe('Max slippage on the entry price: 2%.');
+    expect(opened.notes.EN[1]).toMatch(/already hold this position, the protocol increases it/);
+    const closed = perpsPreparedText({ operation: 'close', market: 'BTC', side: 'short', position: BTC_SHORT.position, slippage: '100' });
+    expect(closed.text.EN).toMatch(/close your BTC-PERP Short position in full/);
+    expect(closed.notes.PT[0]).toBe('Slippage máximo no preço de saída: 1%.');
+  });
+});

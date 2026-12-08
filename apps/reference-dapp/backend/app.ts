@@ -231,7 +231,10 @@ export function createBackend(options: BackendOptions) {
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a lending flow's separate discovery transport is observe-only in a worker as well.
     const lendingReads = readOnly ? { ...transport.solanaLendingReadRpc ? { solanaLendingReadRpc: observeOnly(transport.solanaLendingReadRpc) } : {},
       ...transport.solanaLendingMarketsRpc ? { solanaLendingMarketsRpc: observeOnly(transport.solanaLendingMarketsRpc) } : {} } : {};
-    return { ...transport, ...router, ...universal, ...lendingReads, mode, env, rpc: readOnly ? observeOnly(transport.rpc) : transport.rpc };
+    // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: a worker's Perps API port can never reach the execute endpoint (the only call that submits).
+    const perpsHttp = transport.jupiterPerpsHttp, perps = perpsHttp && readOnly ? { jupiterPerpsHttp: ((request: Parameters<typeof perpsHttp>[0]) =>
+      request.path === '/transaction/execute' ? Promise.reject(new Error('JUPITER_PERPS_API_PATH_DENIED')) : perpsHttp(request)) } : {};
+    return { ...transport, ...router, ...universal, ...lendingReads, ...perps, mode, env, rpc: readOnly ? observeOnly(transport.rpc) : transport.rpc };
   };
   function storage(flow: FlowName, tenantId: string): ExecutionStorage {
     const definition = FLOWS[flow], namespace = definition.namespace ?? flow;

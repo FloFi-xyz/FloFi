@@ -73,6 +73,14 @@ export function describeProposal(before: EditorState, after: EditorState, comman
         (removed.length ? `; removed steps: ${removed.map(node => node.nodeId).join(', ')}` : ''),
       'Applying only prepares the operation for simulation. Nothing is removed or collected until you review, confirm and sign in your wallet. Real funds on mainnet.']);
   }
+  if (command.type === 'AUTHOR_PERP') {
+    // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: one Jupiter Perps step, its workflow's only financial step.
+    const i = command.input;
+    return Object.freeze([after.workflow === before.workflow ? `Revision ${before.workflow.revision} (workflow unchanged)` : `Revision ${before.workflow.revision} → ${after.workflow.revision}`,
+      i.operation === 'open' ? `Open a ${i.market} ${i.side} on Jupiter Perps (Solana): ${i.collateral} USDC input collateral, ${i.leverage}x leverage, slippage ${i.slippage} bps`
+        : `Close the ${i.market} ${i.side} position ${i.position} on Jupiter Perps (Solana) in full; slippage ${i.slippage} bps`,
+      'Nothing is opened or closed until you simulate, review and sign in your wallet. Real funds on Solana mainnet; a leveraged position can be liquidated.']);
+  }
   if(command.type==='AUTHOR_LENDING')return [`Revision ${before.workflow.revision} → ${after.workflow.revision}`,`Supply ${command.input.supply} Aave USDC → health checkpoint HF ≥ 2.0 → Borrow ${command.input.borrow} Aave USDC → Swap exactly borrowed USDC to WETH`, `Owner ${command.input.owner}; Base Sepolia; slippage ${command.input.slippage} bps`, 'Debt remains after Swap. If Swap fails, borrowed USDC and debt remain; no automatic repayment or retry.', 'Acceptance replaces the workflow and invalidates previous simulation, Manifest and Review. Full public path must pass before any transaction.'];
   if (command.type === 'AUTHOR_CROSS_CHAIN_LIQUIDITY') return Object.freeze([
     `Revision ${before.workflow.revision} → ${after.workflow.revision}`,

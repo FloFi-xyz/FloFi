@@ -15,6 +15,7 @@ vi.mock('./jupiter-store', () => ({ useJupiter: () => f.stores.jupiter }));
 vi.mock('./solana-transfer-store', () => ({ useSolanaTransfer: () => f.stores.solanaTransfer ?? {} }));
 // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Solana lending store is not mounted in this harness (idle: no lending run).
 vi.mock('./solana-lending-store', () => ({ useOptionalSolanaLending: () => f.stores.solanaLending ?? null }));
+vi.mock('./jupiter-perps-store', () => ({ useOptionalJupiterPerps: () => null }));
 vi.mock('./solana-liquidity-store', () => ({ useSolanaLiquidity: () => f.stores.solanaPool }));
 vi.mock('./solana-composition-store', () => ({ useSolanaComposition: () => ({ record: null, busy: false, error: null, retired: false, recovered: false, executionEnabled: false, signing: false, owner: null, authorized: false }) }));
 vi.mock('./universal-router-store', () => ({ useUniversalRouter: () => ({ record: null, busy: false, error: null, retired: false, executionEnabled: false, signing: false, review: () => undefined, execute: () => undefined, observe: () => undefined }) })); // BUILD-CROSSCHAIN-UNIVERSAL-001: idle

@@ -18,6 +18,10 @@ import { catalogNetworksNamed } from '../domain/network-registry';
 import { useWorkflow } from './workflow-store';
 import { completeSendDestination, sendDestinationIssue, SEND_DESTINATION_INVALID, SEND_DESTINATION_QUESTION } from '../domain/send-destination';
 import { useBuild009Wallet } from './build009-wallet-store';
+import { decidePerpsTurn, PERPS_CHAT_COPY, perpsPreparedText, resolvePerpsClose, type PerpsQuestion, type PerpsTurn } from '../domain/jupiter-perps-chat';
+import { jupiterPerpsPositionsAnswer, jupiterPerpsRefusal } from '../domain/jupiter-perps-presentation';
+import { isJupiterPerpsNode } from '@defi-workflow-engine/workflow-contracts';
+import type { JupiterPerpsStore } from './jupiter-perps-context';
 import { BUY_BITCOIN_QUESTION_TTL_MS, buyBitcoinCopilotNetwork, buyBitcoinTurn as decideBuyBitcoin, type BuyBitcoinOpen } from '../domain/buy-bitcoin';
 import type { AwaitingAmount } from '../domain/amount-shortcuts';
 import { usesFloFiWallet } from '../wallet/flofi-wallet-channel';
@@ -33,6 +37,7 @@ import { projectCanvasAction } from '../domain/canvas-lifecycle';
 import { currentExecution, isFinalExecutionResult } from '../domain/execution-result';
 import { STEPS_COMPLETED } from '../domain/workflow-progress';
 import { OWNER_ACTIVE_RUN_PHASES, REPORTED_RUN_OUTCOMES, runConfirmation, runOutcome, type RunOutcome } from '../domain/run-confirmation';
+import { JUPITER_PERPS_FINAL_STATUSES, jupiterPerpsConfirmation, jupiterPerpsPositionsPrompt } from '../domain/jupiter-perps-lifecycle';
 import type { RunView } from '../workflow-runs/service';
 import { requotedMessage, simulationError } from '../domain/simulation-presentation';
 import { translate } from '../i18n/locale';
@@ -97,6 +102,8 @@ export type ConversationBridge = LifecycleView & {
   readonly controls: ExecutionControls;
   readonly networkAction?: { readonly label: string; readonly labelIn?: (language: ConversationLanguage) => string; readonly network?: string; readonly disabled: boolean; request(): void } | undefined;
   readonly connectWallet: () => void; readonly startNewWorkflow?: (() => void) | undefined;
+  /** BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the Jupiter Perps store (positions read, availability, the current run); absent where it is not mounted. */
+  readonly perps?: Pick<JupiterPerpsStore, 'owner' | 'availabilityKnown' | 'available' | 'signing' | 'record' | 'retired' | 'positions'> | null | undefined;
   /**
    * BUILD-FLOFI-BETA-REGRESSION-FIX-001 (FIX-07): this step's simulation may open a wallet request by itself (the universal bridge's SIWE
    * sign-in; the Router without a session), so FloFi never starts it on its own — the same invariant the shell's auto-continue keeps. The
@@ -139,7 +146,9 @@ type Question = { readonly open: PendingQuestion; readonly language: Conversatio
 type Workflow = LifecycleView['workflow'];
 type Commit = { readonly before: Workflow; readonly expected: Workflow; readonly role: 'flofi' | 'ai'; readonly language: ConversationLanguage; readonly notes: readonly string[]; readonly reviewed: boolean;
   /** What a position operation does (it may leave the IR as it is): said instead of the step diff. */ readonly summary?: string | undefined;
-  /** The Batch Payment the commit adds (its lines are written in each language the message is shown in). */ readonly batch?: CommitBatch | undefined };
+  /** The Batch Payment the commit adds (its lines are written in each language the message is shown in). */ readonly batch?: CommitBatch | undefined;
+  /** BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: a perps step's own confirmation (a perps workflow takes no other action, so none is offered). */
+  readonly confirmation?: Readonly<Record<ConversationLanguage, string>> | undefined };
 /** The Copilot's interpretation without its proposal instruction ("…nothing changes until you apply it"): the chat commits instead. */
 const APPLY_INSTRUCTION = /\s*(?:Review (?:the proposal |it )?below: nothing changes until you apply it\.|Apply the proposal, then Simulate, Review and sign in your wallet\.|Revise (?:a proposta )?abaixo: nada muda até você aplicá-la\.|Aplique a proposta e depois simule, revise e assine na sua carteira\.)\s*$/;
 const short = (value: string) => value.length > 14 ? `${value.slice(0, 6)}…${value.slice(-4)}` : value;
@@ -244,6 +253,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   const [destination, setDestination] = useState<{ request: string; network: string } | null>(null);
   // BTC-NATIVE-001: a Buy Bitcoin request waiting for exactly one field (asset, source network, amount or Bitcoin address).
   const buyBitcoin = useRef<{ open: BuyBitcoinOpen; awaiting: AwaitingAmount | null } | null>(null);
+  // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the open Jupiter Perps question (a missing field of an open, or which position to close).
+  const perpsQuestion = useRef<PerpsQuestion | null>(null);
   /**
    * BUILD-FLOFI-CONVERSATION-HISTORY-001: the plan and wallet a restored destination or Buy Bitcoin question was asked against. Checked once, at
    * the next message: answered in another context, the restored slot is dropped and the message is read as a new request.
@@ -365,7 +376,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     ids.current = Math.max(0, ...next.map(message => message.id)) + 1;
     threadKey.current = key;
     setThread({ key, messages: next });
-    setQuestion(null); setAutomation(null); setManage(null); setDestination(null); buyBitcoin.current = null;
+    setQuestion(null); setAutomation(null); setManage(null); setDestination(null); buyBitcoin.current = null; perpsQuestion.current = null;
     if (clearInput) setInput('');
     copilot.clear(); pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
     resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
@@ -401,7 +412,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const shown = latest.current.state.workflow;
     if (!direct || !conversation || workflowId === shown.workflowId || !actionable(shown)) return;
     session.current += 1;
-    if (!restoredSlots.current) { slotQuestion.current = null; setDestination(null); buyBitcoin.current = null; }
+    if (!restoredSlots.current) { slotQuestion.current = null; setDestination(null); buyBitcoin.current = null; perpsQuestion.current = null; }
     // Re-review F6: the automation proposal and management cards stay, as the approved V2 shows them (the management card is not the plan's).
     setQuestion(null);
     copilot.clear(); pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
@@ -529,6 +540,14 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const batch = commit.summary ? null : batchChatChange(commit.before, stored), names = copilot.savedRecipients?.() ?? [];
     // P1-03: the cards this change added or edited (highlighted on the Canvas, and "View in plan" brings the first into view), and the steps it affects.
     const changed = commit.summary ? [] : chatChangedSteps(commit.before, stored), funding = sequenceFunding(stored, context);
+    if (commit.confirmation) {
+      // A perps step is its workflow's only action: its confirmation says exactly what was asked, and offers Review or Undo (never another action).
+      const confirmation = commit.confirmation;
+      say(scope, commit.language, (language, c) => [confirmation[language], { notes: commitNotes(commit, language), options: [c.review, c.undo] }], commit.role, changed[0] ? { focus: changed[0] } : {});
+      if (changed.length) highlightCanvasSteps(changed);
+      setQuestion({ open: { kind: 'NEXT_STEP', workflowId: stored.workflowId, revision: stored.revision }, language: commit.language });
+      return;
+    }
     say(scope, commit.language, (language, c) => {
       const history = executed?.executed ? executed.executed > executed.carried ? [c.executedAgain] : [c.executedKept(executed.carried)] : whole ? [c.executedAgain] : [];
       const after = [...chatChangeDependents(commit.before, stored, context, language, funding), ...commit.reviewed ? [c.changed] : [], ...history];
@@ -563,7 +582,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   }
 
   function commit(scope: number, command: Command, meta: { exact: boolean; role: 'flofi' | 'ai'; language: ConversationLanguage; notes: readonly string[]; summary?: string;
-    readonly batch?: CommitBatch }) {
+    readonly batch?: CommitBatch; readonly confirmation?: Readonly<Record<ConversationLanguage, string>> }) {
     const now = latest.current, before = now.state.workflow;
     if (now.bridge.editingPaused) { say(scope, meta.language, language => [translate(language, EDITING_PAUSED), { notes: commitNotes(meta, language) }], meta.role); return; }
     const preview = editorReducer(now.state, command, now.context);
@@ -586,7 +605,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     copilot.committed(command, result.expected, meta.exact);
     setQuestion(null);
     const pending: Commit = { before: result.before, expected: result.expected, role: meta.role, language: meta.language, notes: meta.notes, reviewed: Boolean(now.bridge.authorization.key),
-      summary: meta.summary, batch: meta.batch };
+      summary: meta.summary, batch: meta.batch, confirmation: meta.confirmation };
     // A position operation on the step the workflow already holds leaves the IR as it is: it only prepares the operation for Simulate.
     if (result.expected === result.before) { lastCommit.current = null; confirm(scope, pending, result.before); return; }
     pendingCommit.current = pending;
@@ -1085,6 +1104,23 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       const status = (language: ConversationLanguage) => whole && (phase === 'EXECUTING' || phase === 'RECONCILING' || phase === 'COMPLETED')
         ? translate(language, '{0}. {1}', translate(language, view.label), `${translate(language, STEPS_COMPLETED, whole.completed, whole.total)}.`)
         : translate(language, '{0}. {1}', translate(language, view.label), translate(language, view.message));
+      // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001 (Build C): a Jupiter Perps run is worded by what its durable record proves (said once per phase,
+      // like every run): a position is opened or closed only once the reconciler verified the transaction and the position account.
+      const perpsRecord = bridge.source.kind === 'solana-perps' && bridge.source.state.record?.id === live.runKey ? bridge.source.state.record : null;
+      // A submit whose answer never arrived: the shell's lifecycle reads the still-PREPARED attempt as uncertain, and so does the chat.
+      const perpsUnknown = perpsRecord?.attempt?.state === 'PREPARED' && view.operations.some(operation => operation.state === 'uncertain');
+      const perps = (language: ConversationLanguage) => perpsRecord ? jupiterPerpsConfirmation(perpsRecord, language, perpsUnknown) : null;
+      if (perpsRecord && perps(language) && phase !== 'AWAITING_WALLET' && phase !== 'EXECUTING') {
+        const final = phase === 'COMPLETED' || phase === 'PARTIAL' || phase === 'FAILED';
+        if (final) watch.current = null;
+        const pages = view.operations.filter(operation => operation.explorer && /^https:\/\//.test(operation.explorer)).slice(0, 1);
+        const startNew = final && view.final && Boolean(bridge.startNewWorkflow);
+        say(followed.scope, language, (language, c) => { const m = perps(language)!, opened = JUPITER_PERPS_FINAL_STATUSES.includes(m.status) && m.status !== 'FAILED_OR_REJECTED';
+          const options = [...opened ? [jupiterPerpsPositionsPrompt(language)] : [], ...phase === 'UNCERTAIN' && check ? [c.checkStatus] : [], ...startNew ? [c.startNew] : []];
+          return [m.text, { ...m.notes.length ? { notes: [...m.notes] } : {}, ...options.length ? { options } : {},
+            ...pages.length ? { explorer: pages.map(operation => ({ url: operation.explorer!, label: translate(language, 'View transaction') })) } : {} }]; });
+        return;
+      }
       if (phase === 'AWAITING_WALLET') say(followed.scope, language, language => translate(language, 'Confirm or decline the reviewed request in your wallet.'));
       else if (phase === 'UNCERTAIN') say(followed.scope, language, (language, c) => [status(language), check ? { options: [c.checkStatus] } : {}]);
       else if (phase === 'COMPLETED' || phase === 'PARTIAL' || phase === 'FAILED' || phase === 'REFUNDED') {
@@ -1259,7 +1295,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       restoredSlots.current = null;
       const now = latest.current;
       if (!now.workflow.pending && JSON.stringify(planBinding(now.state.workflow, wallet.account ?? null)) === JSON.stringify(bound)) return true;
-      buyBitcoin.current = null; setDestination(null);
+      buyBitcoin.current = null; perpsQuestion.current = null; setDestination(null);
       return false;
     })();
     if (direct && chose) {
@@ -1367,6 +1403,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     }
     // BTC-NATIVE-001: "Compre 100 USDC em Bitcoin", "Buy $100 worth of native Bitcoin using USDC on Base": read deterministically, asked one field at a
     // time, and authored as the ordinary universal bridge command to Bitcoin (never a model's reading; never a wallet assumed as the BTC address).
+    // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: "Open a SOL long with 20 USDC collateral and 2x leverage", "Show my open perpetual positions",
+    // "Close my SOL long position": read deterministically (never a model's reading), asked one missing field at a time.
+    if (await perpsTurn(scope, text, language, now)) return;
     if (await buyBitcoinTurn(scope, text, language, now, exactCommand)) return;
     // UX-001: a one-word answer completes the pending exact Send with that destination; anything else starts a new request.
     let request = text;
@@ -1456,6 +1495,75 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       system(scope, language, guidance);
     }
   }
+  /**
+   * BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: one Jupiter Perps turn (domain/jupiter-perps-chat.ts); false when the message is neither a perps
+   * request nor an answer to its open question. Opening and closing author the workflow's one perps step (then the ordinary Simulate → Review →
+   * wallet signature); positions are a read-only protocol read for the connected wallet. Nothing here signs, submits or picks a value for the owner.
+   */
+  async function perpsTurn(scope: number, text: string, language: ConversationLanguage, now: typeof latest.current): Promise<boolean> {
+    const store = now.bridge.perps;
+    if (!store) return false;
+    let turn: PerpsTurn = decidePerpsTurn(text, perpsQuestion.current);
+    if (turn.kind === 'NONE') { perpsQuestion.current = null; return false; }
+    setDestination(null); buyBitcoin.current = null; copilot.reset(); setQuestion(null);
+    const refuse = (message: Readonly<Record<ConversationLanguage, string>>, options: (c: Copy, shown: ConversationLanguage) => readonly string[] = () => []) => {
+      perpsQuestion.current = null;
+      say(scope, language, (shown, c) => { const list = options(c, shown); return [message[shown], list.length ? { options: [...list] } : {}]; }, 'system');
+    };
+    if (turn.kind === 'CANCELLED') { refuse(turn.text); return true; }
+    // The deployment's own answer: a flow that is off is said as such, never simulated from fixtures.
+    if (store.availabilityKnown && !store.available) { refuse(PERPS_CHAT_COPY.unavailable); return true; }
+    if (turn.kind === 'POSITIONS' || turn.kind === 'CLOSE') {
+      if (!store.owner) { refuse(PERPS_CHAT_COPY.connect, (_, shown) => [translate(shown, 'Connect wallet')]); return true; }
+      let read;
+      try { read = await store.positions(); }
+      catch (cause) {
+        if (scope !== session.current) return true;
+        const code = cause instanceof Error ? cause.message : 'JUPITER_PERPS_API_UNAVAILABLE', sentence = jupiterPerpsRefusal(code);
+        if (code === 'JUPITER_PERPS_SOLANA_WALLET_SELECTION_REQUIRED') refuse(PERPS_CHAT_COPY.connect, (_, shown) => [translate(shown, 'Connect wallet')]);
+        else refuse({ EN: translate('EN', sentence ?? 'Jupiter Perps did not answer, so nothing was prepared, signed or sent. Try again shortly.'),
+          PT: translate('PT', sentence ?? 'Jupiter Perps did not answer, so nothing was prepared, signed or sent. Try again shortly.') });
+        return true;
+      }
+      if (scope !== session.current) return true;
+      // A closed-replay answer is test data: it is never shown as the owner's positions.
+      if (read.provenance !== 'PUBLIC_READ_ONLY') { refuse(PERPS_CHAT_COPY.unverified); return true; }
+      if (turn.kind === 'POSITIONS') {
+        perpsQuestion.current = null;
+        say(scope, language, shown => { const answer = jupiterPerpsPositionsAnswer(read, shown); return [answer.text, answer.notes.length ? { notes: [...answer.notes] } : {}]; });
+        return true;
+      }
+      turn = resolvePerpsClose(turn.request, read.positions.map(position => ({ position: position.position, market: position.market, side: position.side, sizeUsd: position.sizeUsd })));
+    }
+    if (turn.kind === 'REFUSED') {
+      perpsQuestion.current = turn.open;
+      const refused = turn, before = ids.current;
+      say(scope, language, shown => refused.text[shown], 'system');
+      if (refused.open) markAsked(before);
+      return true;
+    }
+    if (turn.kind === 'ASK') {
+      perpsQuestion.current = turn.open;
+      const asked = turn, before = ids.current;
+      say(scope, language, shown => [asked.text[shown], asked.options[shown].length ? { options: [...asked.options[shown]] } : {}]);
+      markAsked(before);
+      return true;
+    }
+    if (turn.kind !== 'OPEN' && turn.kind !== 'CLOSE_SELECTED') return false;
+    perpsQuestion.current = null;
+    // A perps step is its workflow's only action; a run still being signed or verified is never replaced under the owner.
+    const workflow = now.state.workflow;
+    if (workflow.nodes.some(node => !node.actionType.startsWith('mock-') && !isJupiterPerpsNode(node))) {
+      refuse(PERPS_CHAT_COPY.otherSteps, c => now.bridge.startNewWorkflow ? [c.startNew] : []); return true;
+    }
+    if (store.signing || store.record?.attempt && store.record.verdict === 'PENDING' && !store.record.notSubmitted && !store.retired) { refuse(PERPS_CHAT_COPY.busy); return true; }
+    const command: Command = { type: 'AUTHOR_PERP', input: turn.input, source: 'CHAT', baseRevision: workflow.revision };
+    const prepared = perpsPreparedText(turn.input);
+    if (direct) { commit(scope, command, { exact: true, role: 'flofi', language, notes: [...prepared.notes[language]], confirmation: prepared.text }); return true; }
+    propose(command);
+    append(scope, { role: 'system', text: 'Proposal: {0}. Review against revision {1} before applying.', params: [prepared.text.EN, String(command.baseRevision)] });
+    return true;
+  }
   /** BTC-NATIVE-001: one Buy Bitcoin turn (domain/buy-bitcoin.ts); false when the message is neither a Buy Bitcoin request nor an answer to its question. */
   async function buyBitcoinTurn(scope: number, text: string, language: ConversationLanguage, now: typeof latest.current, exactCommand: boolean): Promise<boolean> {
     // BTC-NATIVE-001 (Bitcoin Address Book): the signed-in account's saved Bitcoin addresses are offered at the address question (picked by their
@@ -1509,7 +1617,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (!open?.awaiting) return null;
     return { request: open.awaiting, evm: wallet.account, solana: copilot.solanaOwner?.() ?? null, workflow: latest.current.state.workflow };
   };
-  const phase = direct ? conversationPhase(bridge, question?.open ?? null, Boolean(destination) || Boolean(buyBitcoin.current) || copilot.drafting() || question?.open.kind === 'RESOLVE_EDIT' || question?.open.kind === 'RESOLVE_PROPOSAL') : null;
+  const phase = direct ? conversationPhase(bridge, question?.open ?? null, Boolean(destination) || Boolean(buyBitcoin.current) || Boolean(perpsQuestion.current) || copilot.drafting() || question?.open.kind === 'RESOLVE_EDIT' || question?.open.kind === 'RESOLVE_PROPOSAL') : null;
   // BUILD0-UX-001: `submit` is the same `send`, awaitable, for Build 0 (the request and FloFi's answer stay in this conversation).
   return { messages, input, setInput, send: (text: string) => void send(text), submit: send, busy: copilot.busy || sending, copilot, automation, dismissAutomation: () => setAutomation(null),
     manage, dismissManage: () => setManage(null), buyBitcoinAwaiting,

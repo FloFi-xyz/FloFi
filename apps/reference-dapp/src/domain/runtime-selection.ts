@@ -10,7 +10,7 @@
  * Base Sepolia workflow; a recovered Aave run claimed every workflow below it in the order (Solana included).
  */
 import { isBoundComposition, uniswapCatalogDeployment, uniswapLiquidityProfile } from '@defi-workflow-engine/action-registry';
-import { isLendingComposition, isSolanaTransferNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { isJupiterPerpsNode, isLendingComposition, isSolanaTransferNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { isPristineDraft, type Workflow } from './initial-workflow';
 import { ownerWalletSwapServes } from './public-testnet-swap';
 import { routerDetails } from './router-authoring';
@@ -29,18 +29,22 @@ export type OwnerRuntimeSignals = {
   readonly supply: HeldRun & { readonly operation: 'supply' | 'borrow' | 'repay' | 'withdraw' | null };
   /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Kamino Lend / Jupiter Lend run (absent: no such store, e.g. older harnesses). */
   readonly solanaLending?: HeldRun;
+  /** BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the Jupiter Perps run (absent: no such store, e.g. older harnesses). */
+  readonly solanaPerps?: HeldRun;
   /** The public owner-wallet swap: a run recovered for observation only, or a confirmed approval that continues into its swap. */
   readonly publicSwap: { readonly recoveryOnly: boolean; readonly workflow: unknown; readonly continuedApproval: boolean };
   /** Base USDC ⇄ WETH joins the owner-wallet swap only where Base mainnet swaps are served and no local fork runtime is available. */
   readonly baseReferenceServed: boolean;
 };
-export type OwnerRuntimeKind = 'universal' | 'router' | 'solana-transfer' | 'transfer' | 'lending' | 'solana-lending' | 'supply' | 'uniswap-pool' | 'solana-composition' | 'solana-pool' | 'solana-swap' | 'public';
+export type OwnerRuntimeKind = 'universal' | 'router' | 'solana-transfer' | 'transfer' | 'lending' | 'solana-lending' | 'solana-perps' | 'supply' | 'uniswap-pool' | 'solana-composition' | 'solana-pool' | 'solana-swap' | 'public';
 export type OwnerRuntime = {
   readonly kind: OwnerRuntimeKind | null;
   readonly universalPath: boolean; readonly routerPath: boolean; readonly solanaTransferPath: boolean; readonly transferPath: boolean; readonly lendingPath: boolean;
   readonly withdrawPath: boolean; readonly repayPath: boolean; readonly borrowPath: boolean; readonly supplyPath: boolean;
   /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend step (its own runtime; never the Aave EVM supply runtime). */
   readonly solanaLendingPath: boolean;
+  /** BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: a Jupiter Perps step (its own runtime; never a swap, transfer or lending runtime). */
+  readonly solanaPerpsPath: boolean;
   readonly uniswapLiquidityPath: boolean; readonly solanaCompositionPath: boolean; readonly solanaLiquidityPath: boolean; readonly solanaPath: boolean;
   readonly publicPath: boolean;
 };
@@ -90,9 +94,15 @@ export function selectOwnerRuntime(workflow: Workflow, signals: OwnerRuntimeSign
   const testnetWorkflow = !legacyComposition && nodes.some(n => ownerWalletSwapServes(n, signals.baseReferenceServed));
   const publicRecovery = recovers({ recovered: signals.publicSwap.recoveryOnly, workflow: signals.publicSwap.workflow });
   const publicPath = testnetWorkflow || publicRecovery || signals.publicSwap.continuedApproval;
-  const kind: OwnerRuntimeKind | null = universalPath ? 'universal' : routerPath ? 'router' : solanaTransferPath ? 'solana-transfer' : transferPath ? 'transfer' : lendingPath ? 'lending'
+  // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: a workflow that holds a Jupiter Perps step is served only by the perps runtime (the step is its only
+  // financial step). A recovered perps run claims the untouched draft only when no other runtime does, so every earlier recovery keeps its order.
+  const perpsAuthored = nodes.some(n => isJupiterPerpsNode(n as SemanticWorkflow['nodes'][number]));
+  const others = universalPath || routerPath || solanaTransferPath || transferPath || lendingPath || solanaLendingPath || supplyPath || borrowPath || repayPath || withdrawPath ||
+    uniswapLiquidityPath || solanaCompositionPath || solanaLiquidityPath || solanaPath || publicPath;
+  const solanaPerpsPath = perpsAuthored || (!others && (signals.solanaPerps ? recovers(signals.solanaPerps) : false));
+  const kind: OwnerRuntimeKind | null = perpsAuthored ? 'solana-perps' : universalPath ? 'universal' : routerPath ? 'router' : solanaTransferPath ? 'solana-transfer' : transferPath ? 'transfer' : lendingPath ? 'lending'
     : solanaLendingPath ? 'solana-lending' : supplyPath || borrowPath || repayPath || withdrawPath ? 'supply' : uniswapLiquidityPath ? 'uniswap-pool' : solanaCompositionPath ? 'solana-composition'
-    : solanaLiquidityPath ? 'solana-pool' : solanaPath ? 'solana-swap' : publicPath ? 'public' : null;
-  return { kind, universalPath, routerPath, solanaTransferPath, transferPath, lendingPath, withdrawPath, repayPath, borrowPath, supplyPath, solanaLendingPath, uniswapLiquidityPath,
+    : solanaLiquidityPath ? 'solana-pool' : solanaPath ? 'solana-swap' : publicPath ? 'public' : solanaPerpsPath ? 'solana-perps' : null;
+  return { kind, universalPath, routerPath, solanaTransferPath, transferPath, lendingPath, withdrawPath, repayPath, borrowPath, supplyPath, solanaLendingPath, solanaPerpsPath, uniswapLiquidityPath,
     solanaCompositionPath, solanaLiquidityPath, solanaPath, publicPath };
 }

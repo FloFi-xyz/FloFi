@@ -38,3 +38,4 @@ export { memorySignerProvider, localDisposableSignerProvider, type DelegatedSign
 export { awsKmsSignerProvider, awsCredentialsFromEnv, sigV4Headers, kmsSignatureToEvm, parseDerEcdsaSignature, secp256k1PublicKeyFromSpki, evmAddressOfPublicKey,
   type AwsCredentials, type KmsSignerConfig, type KmsAuditEvent } from './kms-signer.js';
 export * from './solana-lending.js';
+export * from './jupiter-perps.js';

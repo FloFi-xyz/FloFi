@@ -25,6 +25,9 @@ import type { useUniswapPosition } from '../state/uniswap-position-store';
 import type { useRobinhoodTransfer } from '../state/robinhood-transfer-store';
 import type { useSolanaTransfer } from '../state/solana-transfer-store';
 import type { useSolanaLending } from '../state/solana-lending-store';
+import type { useJupiterPerps } from '../state/jupiter-perps-store';
+import { jupiterPerpsTitle } from './jupiter-perps-authoring';
+import { JUPITER_PERPS_STATUS_LABEL, jupiterPerpsStatus } from './jupiter-perps-lifecycle';
 import type { useModeA } from '../state/mode-a-store';
 import type { useModeB } from '../state/mode-b-store';
 import type { useComposition } from '../state/composition-store';
@@ -59,6 +62,7 @@ export type ExecutionLifecycleSource =
   | { kind: 'solana-transfer'; state: ReadonlyStore<ReturnType<typeof useSolanaTransfer>> }
   /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: one owner-signed Kamino Lend / Jupiter Lend transaction. */
   | { kind: 'solana-lending'; state: ReadonlyStore<ReturnType<typeof useSolanaLending>> }
+  | { kind: 'solana-perps'; state: ReadonlyStore<ReturnType<typeof useJupiterPerps>> }
   | { kind: 'fork-swap'; state: ReadonlyStore<ReturnType<typeof useModeA>> }
   | { kind: 'fork-pool'; state: ReadonlyStore<ReturnType<typeof useLiquidity>> }
   | { kind: 'delegated-swap'; state: ReadonlyStore<ReturnType<typeof useModeB>> }
@@ -350,21 +354,24 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
         notSubmittedReason(operations.at(-1)!, expiredBeforeHandoff ? { ...a, note: 'UNISWAP_REVIEW_EXPIRED' } : a);
       } break;
     }
-    case 'solana-swap': case 'solana-pool': case 'solana-transfer': case 'solana-lending': {
+    case 'solana-swap': case 'solana-pool': case 'solana-transfer': case 'solana-lending': case 'solana-perps': {
       const r = source.state.record; if (!r) break;
       select(r.review.workflow, r.id, r.provenance, source.state.recovered);
       const title = source.kind === 'solana-swap' ? 'Swap' : source.kind === 'solana-transfer' ? 'Send'
-        : source.kind === 'solana-lending' ? LENDING_TITLES[source.state.record!.review.operation] : 'Liquidity transaction';
+        : source.kind === 'solana-lending' ? LENDING_TITLES[source.state.record!.review.operation]
+        : source.kind === 'solana-perps' ? jupiterPerpsTitle(source.state.record!.review) : 'Liquidity transaction';
       const a = r.attempt;
       // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a lending submit whose answer never arrived may have been sent: its PREPARED attempt reads as
       // uncertain (observed, never resent) until the durable record answers, never as a request still being prepared.
-      const attempted = source.kind === 'solana-lending' && source.state.submitAttempted && a?.state === 'PREPARED';
+      const attempted = (source.kind === 'solana-lending' || source.kind === 'solana-perps') && source.state.submitAttempted && a?.state === 'PREPARED';
       add('transaction', composerActions(workflow)[0]?.nodeId ?? '', title, r.review.chain, attempted ? 'SUBMISSION_RESULT_UNKNOWN' : a?.state ?? null, a?.signature ?? null,
         Boolean(a?.reconciled));
       if (a && r.verdict === 'NOT_EXECUTED') { const op = operations.at(-1)!; op.state = 'expired'; op.label = labels.expired; }
       if (a?.state === 'SUBMITTING' && a.signature) { const op = operations.at(-1)!; op.state = 'submitting'; op.label = labels.submitting; }
       // Refused before any broadcast (declined, wallet error, changed or stale bytes): no transaction exists for this attempt.
       if (a && r.notSubmitted && !a.signature && !a.reconciled) { const op = operations.at(-1)!; op.state = 'not-submitted'; op.label = labels['not-submitted']; }
+      // Build C: a Jupiter Perps request is worded by what its record proves (seven statuses); its lifecycle state is unchanged.
+      if (source.kind === 'solana-perps') { const status = jupiterPerpsStatus(source.state.record!, attempted); if (status) operations.at(-1)!.label = JUPITER_PERPS_STATUS_LABEL[status]; }
       break;
     }
     case 'solana-composition': {

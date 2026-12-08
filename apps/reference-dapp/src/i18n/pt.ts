@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { portugueseFinancialExecution } from './pt-financial-execution';
 import { portugueseSolanaLendingExec } from './pt-solana-lending-exec';
+import { portugueseJupiterPerps } from './pt-jupiter-perps';
 import { portugueseSolanaLendingCards } from './pt-solana-lending-cards';
 import { portugueseIntegratedFee } from './pt-integrated-fee';
 import { portugueseSolanaLendingChat } from './pt-solana-lending-chat';
@@ -89,6 +90,7 @@ import { portugueseSolanaBatchPayment } from './pt-solana-batch-payment';
 export const portuguese: Readonly<Record<string, string>> = {
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend / Jupiter Lend (new keys only), first so every existing translation of a shared word still wins.
   ...portugueseSolanaLendingExec,
+  ...portugueseJupiterPerps,
   ...portugueseSolanaLendingCards,
   ...portugueseIntegratedFee,
   ...portugueseSolanaLendingChat,

@@ -33,6 +33,8 @@ import { createRouterNode, routerDetails } from './router-authoring';
 import { createUniversalBridgeFromInput, universalBridgeDetails } from './universal-bridge-authoring';
 import { createCryptoActionNode, canSelectCryptoAssets, cryptoSelectionOf, cryptoReviewContext } from './crypto-action-picker';
 import { lendingProtocolOf } from './solana-lending-authoring';
+import { createJupiterPerpsWorkflowNode, JUPITER_PERPS_NETWORK } from './jupiter-perps-authoring';
+import { isJupiterPerpsNode } from '@defi-workflow-engine/workflow-contracts';
 import { acknowledgeDependency, nextDependencyBases, type DependencyBases } from './dependency-consistency';
 // V2-QA-014: an edit that yields the same step content is a no-op even when the stored step (restored from PostgreSQL jsonb) has its keys in
 // another order: no new revision, no retired Simulation or Review, the stored step kept as it is.
@@ -65,6 +67,10 @@ export function editorReducer(state: EditorState, command: Command, context?: Re
   // workflow that already mixes them (restored from elsewhere) can still be edited, e.g. to remove a step.
   if (!next.error && next.workflow !== state.workflow && workflowMixesPositionManagement(next.workflow) && !workflowMixesPositionManagement(state.workflow))
     return withBases({ workflow: state.workflow, error: 'POSITION_WORKFLOW_HAS_OTHER_STEPS' }, state.dependencyBases);
+  // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: a Jupiter Perps step is never composed with another financial step (no sequence, no composition):
+  // a change that would put one beside it is refused; a workflow that already mixes them (restored from elsewhere) can still be edited.
+  if (!next.error && next.workflow !== state.workflow && workflowMixesPerps(next.workflow) && !workflowMixesPerps(state.workflow))
+    return withBases({ workflow: state.workflow, error: 'JUPITER_PERPS_WORKFLOW_HAS_OTHER_STEPS' }, state.dependencyBases);
   // A refused or empty change keeps the record; an accepted one updates it (a dependent step edited by hand follows its earlier step again).
   if (next.error) return withBases(next, state.dependencyBases);
   if (next.workflow !== state.workflow) return withBases(next, nextDependencyBases(state.workflow, next.workflow, state.dependencyBases));
@@ -72,6 +78,10 @@ export function editorReducer(state: EditorState, command: Command, context?: Re
   const nodeId = (command as { nodeId?: unknown }).nodeId;
   return withBases(next, command.type.startsWith('SET_') && command.type !== 'SET_SLIPPAGE' && typeof nodeId === 'string'
     ? acknowledgeDependency(state.workflow, nodeId, state.dependencyBases) : state.dependencyBases);
+}
+function workflowMixesPerps(workflow: Workflow): boolean {
+  const financial = workflow.nodes.filter(node => !node.actionType.startsWith('mock-'));
+  return financial.length > 1 && financial.some(node => isJupiterPerpsNode(node));
 }
 function withBases(state: EditorState, bases: DependencyBases | undefined): EditorState {
   if (bases) return { ...state, dependencyBases: bases };
@@ -126,6 +136,20 @@ function reduceEditor(state: EditorState, command: Command, context?: ReviewCont
       validateWorkflowDraft(workflow, cryptoReviewContext(command.input.selection.network));
       return { workflow: freeze(workflow), error: null };
     } catch (cause) { return reject(cause instanceof Error ? cause.message : 'ACTION_SELECTION_INVALID'); }
+  }
+  if (command.type === 'AUTHOR_PERP') {
+    // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: a perps step is its workflow's only financial step. A perps step already there is replaced (it keeps
+    // its id); any other financial step blocks the command, so nothing the owner authored is dropped or composed with a leveraged position.
+    const financial = current.nodes.filter(node => !node.actionType.startsWith('mock-'));
+    if (financial.some(node => !isJupiterPerpsNode(node))) return reject('JUPITER_PERPS_WORKFLOW_HAS_OTHER_STEPS');
+    try {
+      const id = financial[0]?.nodeId ?? `node-${String(current.revision + 2).padStart(3, '0')}`;
+      const replacement = createJupiterPerpsWorkflowNode(id, command.input);
+      if (financial.length === 1 && canonicalContent(financial[0]) === canonicalContent(replacement)) return { workflow: current, error: null };
+      const workflow = { ...current, revision: current.revision + 1, nodes: [...current.nodes.filter(node => node.actionType.startsWith('mock-')), replacement], resourceEdges: [] };
+      validateWorkflowDraft(workflow, cryptoReviewContext(JUPITER_PERPS_NETWORK));
+      return { workflow: freeze(workflow), error: null };
+    } catch (cause) { return reject(cause instanceof Error ? cause.message : 'JUPITER_PERPS_INPUT_INVALID'); }
   }
   if(command.type==='AUTHOR_LENDING'){try{const workflow=createAuthoredLending(current.workflowId,current.revision+1,command.input);validateWorkflowDraft(workflow,createBaseSepoliaReviewContext());return{workflow:freeze(workflow),error:null};}catch(cause){return reject(cause instanceof Error?cause.message:'LENDING_INPUT_INVALID');}}
   if (command.type === 'ADD_RH_TRANSFER' || command.type === 'SET_RH_TRANSFER') {

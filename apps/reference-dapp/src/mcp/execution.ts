@@ -48,7 +48,9 @@ export const FLOWS_WITH_EXECUTION_SWITCH: readonly FlowName[] = Object.freeze(['
   // BUILD-SOLANA-TRANSFER-UX-001: Solana transfers (mainnet real-funds opt-in; Devnet execution switch).
   'solana-transfer', 'solana-devnet-transfer',
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana lending, each protocol with its own real-funds owner-execution approval.
-  'kamino-lending', 'jupiter-lend']);
+  'kamino-lending', 'jupiter-lend',
+  // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: Jupiter Perps exposes the same switch; no MCP strategy plans it (Perps is not exposed through MCP).
+  'jupiter-perps']);
 
 /**
  * Review findings that are not defects but the owner's own pre-execution steps in FloFi: every executable flow quotes, simulates

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
+import { JUPITER_PERPS_MATERIAL_DETAILS } from '../domain/jupiter-perps-presentation';
 import { useEffect, useId } from 'react';
 import { translate, useLocale } from '../i18n/locale';
 import { sumByAsset, type ConversationLanguage, type ConversationReview } from '../domain/conversation-lifecycle';
@@ -80,7 +81,9 @@ export function compactNetworkFee(fees: readonly ConversationReview['fees'][numb
  */
 export const MATERIAL_STEP_DETAILS: readonly string[] = ['Health factor after', 'Step status', 'Funded by', 'Bound amount', 'Token mint',
   // BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: how many wallet prompts a 0x Gasless swap needs, when more than one.
-  'Signatures'];
+  'Signatures',
+  // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: a perpetual position's terms and protocol fees (the owner authorizes exactly these bounds).
+  ...JUPITER_PERPS_MATERIAL_DETAILS];
 const materialDetail = (line: { readonly label: string }) => MATERIAL_STEP_DETAILS.includes(line.label);
 /**
  * A step of the compact Review. `destinationOwned` (optional, review round 2): the step's producer says whether the destination is one of the
@@ -124,7 +127,8 @@ export function ConversationReviewCard({ review, language }: { review: Conversat
   useEffect(() => { if (destinations) void loadSavedRecipients({ ifStale: true }); }, [destinations, idle]);
   const savedName = (step: CompactReviewStep) => savedRecipientForAddress(step.destination, saved.recipients)?.label ?? null;
   const compact = (step: CompactReviewStep) => <dl className="conversation-review-compact">
-    {step.input !== '—' && <div><dt>{t('Sends')}</dt><dd title={step.input}>{shortAmount(t(step.input), 'up')}</dd></div>}
+    {/* A perps close sends nothing from the wallet: its input is the position it closes in full. */}
+    {step.input !== '—' && <div><dt>{t(/^Close (?:Long|Short)$/.test(step.action) ? 'Closes' : 'Sends')}</dt><dd title={step.input}>{shortAmount(t(step.input), 'up')}</dd></div>}
     {step.result && <div><dt>{t(step.resultLabel === 'Estimated BTC' ? 'Estimated BTC' : 'Receives')}</dt><dd title={step.result}>{/^\d/.test(step.result) ? t('≈ {0}', shortAmount(step.result, 'down')) : t(step.result)}</dd></div>}
     {step.minimum && <div><dt>{t('Minimum')}</dt><dd title={step.minimum}>{shortAmount(step.minimum, 'down')}</dd></div>}
     {stepFee && <div><dt>{t('Network fee')}</dt><dd>{stepFee}</dd></div>}

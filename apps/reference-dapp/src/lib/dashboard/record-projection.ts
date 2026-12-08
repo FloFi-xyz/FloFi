@@ -18,7 +18,9 @@ export function projectDashboardRecord(detail: DashboardRunDetail, context: Revi
     'solana-devnet-swap': 'solana-swap', 'jupiter-swap': 'solana-swap', 'orca-liquidity': 'solana-pool', 'orca-liquidity-mainnet': 'solana-pool', 'uniswap-liquidity': 'uniswap-pool',
     'solana-transfer': 'solana-transfer', 'solana-devnet-transfer': 'solana-transfer',
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend (`kamino-…`) and Jupiter Lend (`jlend-…`) runs.
-    'kamino-lending': 'solana-lending', 'jupiter-lend': 'solana-lending' };
+    'kamino-lending': 'solana-lending', 'jupiter-lend': 'solana-lending',
+    // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: Jupiter Perps (`jperp-…`) runs.
+    'jupiter-perps': 'solana-perps' };
   const kind = kinds[detail.run.flow] ?? (detail.run.flow.startsWith('crosschain-router-') ? 'router'
     : /^(base|arbitrum|ethereum|robinhood)-swap$/.test(detail.run.flow) ? 'public'
     : /^(base|arbitrum|ethereum|robinhood)-mainnet-transfer$/.test(detail.run.flow) ? 'transfer'

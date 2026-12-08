@@ -2777,6 +2777,54 @@
     "app.app.dev-preview.approve-preview": {
       "path": "apps/reference-dapp/src/app/(dev-preview)/approve-preview/page.test.tsx",
       "stage": "unit"
+    },
+    "workflow-contracts.jupiter-perps": {
+      "path": "packages/workflow-contracts/test/jupiter-perps.test.ts",
+      "stage": "unit"
+    },
+    "action-registry.jupiter-perps": {
+      "path": "packages/action-registry/test/jupiter-perps.test.ts",
+      "stage": "unit"
+    },
+    "reference-compiler.jupiter-perps-mainnet-replay": {
+      "path": "packages/reference-compiler/test/jupiter-perps-mainnet-replay.test.ts",
+      "stage": "unit"
+    },
+    "reference-compiler.jupiter-perps-signing": {
+      "path": "packages/reference-compiler/test/jupiter-perps-signing.test.ts",
+      "stage": "unit"
+    },
+    "reference-executor.jupiter-perps": {
+      "path": "packages/reference-executor/test/jupiter-perps.test.ts",
+      "stage": "unit"
+    },
+    "reference-linter.jupiter-perps": {
+      "path": "packages/reference-linter/test/jupiter-perps.test.ts",
+      "stage": "unit"
+    },
+    "reference-reconciler.jupiter-perps": {
+      "path": "packages/reference-reconciler/test/jupiter-perps.test.ts",
+      "stage": "unit"
+    },
+    "app.server.jupiter-perps-service": {
+      "path": "apps/reference-dapp/src/server/jupiter-perps-service.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.jupiter-perps-chat": {
+      "path": "apps/reference-dapp/src/domain/jupiter-perps-chat.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.jupiter-perps-presentation": {
+      "path": "apps/reference-dapp/src/domain/jupiter-perps-presentation.test.ts",
+      "stage": "unit"
+    },
+    "app.state.flofi-conversation-perps": {
+      "path": "apps/reference-dapp/src/state/flofi-conversation-perps.test.ts",
+      "stage": "unit"
+    },
+    "app.components.review-summary-panel-perps": {
+      "path": "apps/reference-dapp/src/components/review-summary-panel-perps.test.tsx",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -3056,7 +3104,19 @@
     "app.appv2.conversation-sync",
     "app.components.copilot-ai-restore",
     "app.app.conversation-action",
-    "app.accounts.conversation-seal"
+    "app.accounts.conversation-seal",
+    "workflow-contracts.jupiter-perps",
+    "action-registry.jupiter-perps",
+    "reference-compiler.jupiter-perps-mainnet-replay",
+    "reference-compiler.jupiter-perps-signing",
+    "reference-executor.jupiter-perps",
+    "reference-linter.jupiter-perps",
+    "reference-reconciler.jupiter-perps",
+    "app.server.jupiter-perps-service",
+    "app.domain.jupiter-perps-chat",
+    "app.domain.jupiter-perps-presentation",
+    "app.state.flofi-conversation-perps",
+    "app.components.review-summary-panel-perps"
   ],
   "modules": [
     {
@@ -6695,7 +6755,8 @@
         "apps/reference-dapp/src/i18n/pt-solana-lending-exec.ts",
         "apps/reference-dapp/src/i18n/pt-solana-lending-surfaces.ts",
         "apps/reference-dapp/src/i18n/pt-buy-bitcoin.ts",
-        "apps/reference-dapp/src/i18n/pt-appv2.ts"
+        "apps/reference-dapp/src/i18n/pt-appv2.ts",
+        "apps/reference-dapp/src/i18n/pt-jupiter-perps.ts"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
@@ -10797,6 +10858,268 @@
       ],
       "gaps": [
         "Informational CoinGecko market data (V2 home cards and the token selector preview): unit suites use recorded response shapes; live reads with the configured Pro key were verified only on loopback (2026-12-07), no CI job calls the provider, and Staging needs COINGECKO_API_PLAN=pro. Nothing in quotes, simulation or execution reads it."
+      ]
+    },
+    {
+      "id": "workflow-contracts--jupiter-perps",
+      "primary": "flofi-protocol-integrations",
+      "dependencies": [
+        "flofi-security",
+        "flofi-wallet-execution",
+        "flofi-workflow"
+      ],
+      "sharedFinancialCore": true,
+      "sources": [
+        "packages/workflow-contracts/src/jupiter-perps.ts"
+      ],
+      "suites": [
+        "workflow-contracts.jupiter-perps",
+        "action-registry.jupiter-perps",
+        "reference-compiler.jupiter-perps-mainnet-replay",
+        "reference-compiler.jupiter-perps-signing",
+        "reference-executor.jupiter-perps",
+        "reference-linter.jupiter-perps",
+        "reference-reconciler.jupiter-perps",
+        "app.server.jupiter-perps-service"
+      ],
+      "gaps": [
+        "Offline replays of read-only mainnet transcripts and an in-process chain double: these suites do not certify an owner-signed mainnet open or close, Jupiter Perps API uptime or keeper execution."
+      ]
+    },
+    {
+      "id": "action-registry--jupiter-perps",
+      "primary": "flofi-protocol-integrations",
+      "dependencies": [
+        "flofi-security",
+        "flofi-wallet-execution",
+        "flofi-workflow"
+      ],
+      "sharedFinancialCore": true,
+      "sources": [
+        "packages/action-registry/src/jupiter-perps.ts"
+      ],
+      "suites": [
+        "workflow-contracts.jupiter-perps",
+        "action-registry.jupiter-perps",
+        "reference-compiler.jupiter-perps-mainnet-replay",
+        "reference-compiler.jupiter-perps-signing",
+        "reference-executor.jupiter-perps",
+        "reference-linter.jupiter-perps",
+        "reference-reconciler.jupiter-perps",
+        "app.server.jupiter-perps-service"
+      ],
+      "gaps": [
+        "Offline replays of read-only mainnet transcripts and an in-process chain double: these suites do not certify an owner-signed mainnet open or close, Jupiter Perps API uptime or keeper execution."
+      ]
+    },
+    {
+      "id": "reference-compiler--jupiter-perps",
+      "primary": "flofi-protocol-integrations",
+      "dependencies": [
+        "flofi-security",
+        "flofi-wallet-execution",
+        "flofi-workflow"
+      ],
+      "sharedFinancialCore": true,
+      "sources": [
+        "packages/reference-compiler/src/jupiter-perps.ts"
+      ],
+      "suites": [
+        "workflow-contracts.jupiter-perps",
+        "action-registry.jupiter-perps",
+        "reference-compiler.jupiter-perps-mainnet-replay",
+        "reference-compiler.jupiter-perps-signing",
+        "reference-executor.jupiter-perps",
+        "reference-linter.jupiter-perps",
+        "reference-reconciler.jupiter-perps",
+        "app.server.jupiter-perps-service"
+      ],
+      "gaps": [
+        "Offline replays of read-only mainnet transcripts and an in-process chain double: these suites do not certify an owner-signed mainnet open or close, Jupiter Perps API uptime or keeper execution."
+      ]
+    },
+    {
+      "id": "reference-executor--jupiter-perps",
+      "primary": "flofi-protocol-integrations",
+      "dependencies": [
+        "flofi-security",
+        "flofi-wallet-execution",
+        "flofi-workflow"
+      ],
+      "sharedFinancialCore": true,
+      "sources": [
+        "packages/reference-executor/src/jupiter-perps.ts"
+      ],
+      "suites": [
+        "workflow-contracts.jupiter-perps",
+        "action-registry.jupiter-perps",
+        "reference-compiler.jupiter-perps-mainnet-replay",
+        "reference-compiler.jupiter-perps-signing",
+        "reference-executor.jupiter-perps",
+        "reference-linter.jupiter-perps",
+        "reference-reconciler.jupiter-perps",
+        "app.server.jupiter-perps-service"
+      ],
+      "gaps": [
+        "Offline replays of read-only mainnet transcripts and an in-process chain double: these suites do not certify an owner-signed mainnet open or close, Jupiter Perps API uptime or keeper execution."
+      ]
+    },
+    {
+      "id": "reference-linter--jupiter-perps",
+      "primary": "flofi-protocol-integrations",
+      "dependencies": [
+        "flofi-security",
+        "flofi-wallet-execution",
+        "flofi-workflow"
+      ],
+      "sharedFinancialCore": true,
+      "sources": [
+        "packages/reference-linter/src/jupiter-perps.ts"
+      ],
+      "suites": [
+        "workflow-contracts.jupiter-perps",
+        "action-registry.jupiter-perps",
+        "reference-compiler.jupiter-perps-mainnet-replay",
+        "reference-compiler.jupiter-perps-signing",
+        "reference-executor.jupiter-perps",
+        "reference-linter.jupiter-perps",
+        "reference-reconciler.jupiter-perps",
+        "app.server.jupiter-perps-service"
+      ],
+      "gaps": [
+        "Offline replays of read-only mainnet transcripts and an in-process chain double: these suites do not certify an owner-signed mainnet open or close, Jupiter Perps API uptime or keeper execution."
+      ]
+    },
+    {
+      "id": "reference-reconciler--jupiter-perps",
+      "primary": "flofi-protocol-integrations",
+      "dependencies": [
+        "flofi-security",
+        "flofi-wallet-execution",
+        "flofi-workflow"
+      ],
+      "sharedFinancialCore": true,
+      "sources": [
+        "packages/reference-reconciler/src/jupiter-perps.ts"
+      ],
+      "suites": [
+        "workflow-contracts.jupiter-perps",
+        "action-registry.jupiter-perps",
+        "reference-compiler.jupiter-perps-mainnet-replay",
+        "reference-compiler.jupiter-perps-signing",
+        "reference-executor.jupiter-perps",
+        "reference-linter.jupiter-perps",
+        "reference-reconciler.jupiter-perps",
+        "app.server.jupiter-perps-service"
+      ],
+      "gaps": [
+        "Offline replays of read-only mainnet transcripts and an in-process chain double: these suites do not certify an owner-signed mainnet open or close, Jupiter Perps API uptime or keeper execution."
+      ]
+    },
+    {
+      "id": "server--jupiter-perps",
+      "primary": "flofi-protocol-integrations",
+      "dependencies": [
+        "flofi-chat",
+        "flofi-frontend-ux",
+        "flofi-security",
+        "flofi-wallet-execution",
+        "flofi-workflow"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/src/server/jupiter-perps-deployment.ts",
+        "apps/reference-dapp/src/server/jupiter-perps-http.ts",
+        "apps/reference-dapp/src/server/jupiter-perps-service.ts"
+      ],
+      "suites": [
+        "app.server.jupiter-perps-service",
+        "app.domain.jupiter-perps-chat",
+        "app.domain.jupiter-perps-presentation",
+        "app.state.flofi-conversation-perps",
+        "app.components.review-summary-panel-perps"
+      ],
+      "gaps": [
+        "Offline replays of read-only mainnet transcripts and an in-process chain double: these suites do not certify an owner-signed mainnet open or close, Jupiter Perps API uptime or keeper execution."
+      ]
+    },
+    {
+      "id": "app--jupiter-perps",
+      "primary": "flofi-protocol-integrations",
+      "dependencies": [
+        "flofi-chat",
+        "flofi-frontend-ux",
+        "flofi-security",
+        "flofi-wallet-execution",
+        "flofi-workflow"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/src/app/jupiter-perps-action.ts"
+      ],
+      "suites": [
+        "app.server.jupiter-perps-service",
+        "app.domain.jupiter-perps-chat",
+        "app.domain.jupiter-perps-presentation",
+        "app.state.flofi-conversation-perps",
+        "app.components.review-summary-panel-perps"
+      ],
+      "gaps": [
+        "Offline replays of read-only mainnet transcripts and an in-process chain double: these suites do not certify an owner-signed mainnet open or close, Jupiter Perps API uptime or keeper execution."
+      ]
+    },
+    {
+      "id": "domain--jupiter-perps",
+      "primary": "flofi-protocol-integrations",
+      "dependencies": [
+        "flofi-chat",
+        "flofi-frontend-ux",
+        "flofi-security",
+        "flofi-wallet-execution",
+        "flofi-workflow"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/src/domain/jupiter-perps-authoring.ts",
+        "apps/reference-dapp/src/domain/jupiter-perps-chat.ts",
+        "apps/reference-dapp/src/domain/jupiter-perps-lifecycle.ts",
+        "apps/reference-dapp/src/domain/jupiter-perps-presentation.ts"
+      ],
+      "suites": [
+        "app.server.jupiter-perps-service",
+        "app.domain.jupiter-perps-chat",
+        "app.domain.jupiter-perps-presentation",
+        "app.state.flofi-conversation-perps",
+        "app.components.review-summary-panel-perps"
+      ],
+      "gaps": [
+        "Offline replays of read-only mainnet transcripts and an in-process chain double: these suites do not certify an owner-signed mainnet open or close, Jupiter Perps API uptime or keeper execution."
+      ]
+    },
+    {
+      "id": "state--jupiter-perps",
+      "primary": "flofi-protocol-integrations",
+      "dependencies": [
+        "flofi-chat",
+        "flofi-frontend-ux",
+        "flofi-security",
+        "flofi-wallet-execution",
+        "flofi-workflow"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/src/state/jupiter-perps-context.ts",
+        "apps/reference-dapp/src/state/jupiter-perps-store.tsx"
+      ],
+      "suites": [
+        "app.server.jupiter-perps-service",
+        "app.domain.jupiter-perps-chat",
+        "app.domain.jupiter-perps-presentation",
+        "app.state.flofi-conversation-perps",
+        "app.components.review-summary-panel-perps"
+      ],
+      "gaps": [
+        "Offline replays of read-only mainnet transcripts and an in-process chain double: these suites do not certify an owner-signed mainnet open or close, Jupiter Perps API uptime or keeper execution."
       ]
     }
   ],

@@ -42,13 +42,13 @@ const mockReadOnly = flags(['AUTHOR', 'QUOTE_OR_READ', 'SIMULATE', 'REVIEW']);
 const fork = flags(['AUTHOR', 'QUOTE_OR_READ', 'SIMULATE', 'REVIEW', 'AUTHORIZE', 'EXECUTE', 'RECONCILE', 'RECOVER', 'EVIDENCE']);
 const preparation = flags(['AUTHOR', 'QUOTE_OR_READ', 'SIMULATE', 'REVIEW', 'EVIDENCE']);
 const templateKinds = new Set(['mock-read', 'mock-transform', 'mock-condition', 'mock-bridge', 'mock-pool', 'mock-supply', 'mock-lending', 'mock-borrow']);
-const definedActions = new Set(['asset.transfer', 'asset.transfer.batch', 'withdraw', 'repay', 'borrow', 'supply', 'asset.swap.exact-input', 'asset.bridge', 'asset.liquidity.uniswap-v3', 'asset.liquidity.concentrated', 'asset.liquidity.prepare', ...templateKinds]);
+const definedActions = new Set(['asset.transfer', 'asset.transfer.batch', 'withdraw', 'repay', 'borrow', 'supply', 'asset.swap.exact-input', 'asset.bridge', 'asset.liquidity.uniswap-v3', 'asset.liquidity.concentrated', 'asset.liquidity.prepare', 'perp.position.open', 'perp.position.close', ...templateKinds]);
 const adapterVersions: Readonly<Record<string, string>> = Object.freeze({
   'aave-v3': '1.0.0', 'kamino.klend': '1.0.0', 'jupiter.lend': '1.0.0', 'uniswap.v3': '1.0.0', 'weth9.wrap': '1.0.0', 'cow.protocol': '1.0.0', 'lifi.rest': '1.0.0', 'across.direct': '1.0.0',
   'gryloo.calculated-split': '1.0.0', 'gryloo.template': '1.0.0', 'jupiter.swap-v2': '1.0.0',
   'orca.whirlpools-devnet': '1.0.0', 'orca.whirlpools-devnet-liquidity': '1.0.0', 'orca.whirlpools-mainnet-liquidity': '1.0.0', 'evm.native-transfer': '1.0.0',
   'flofi.router': '1.0.0', 'flofi.router.universal': '1.0.0', 'evm.token-transfer': '1.0.0', 'solana.system-transfer': '1.0.0', 'solana.spl-transfer': '1.0.0',
-  'evm.batch-payment': '1.0.0', 'solana.batch-payment': '1.0.0',
+  'evm.batch-payment': '1.0.0', 'solana.batch-payment': '1.0.0', 'jupiter.perps': '1.0.0',
 });
 const rows: ExecutionCapabilityProfile[] = [];
 function add(actionType: string, adapterId: string, chainId: string, environment: ExecutionEnvironment,
@@ -92,6 +92,11 @@ for (const adapter of ['solana.system-transfer', 'solana.spl-transfer']) {
 for (const adapter of ['kamino.klend', 'jupiter.lend'])
   for (const action of ['supply', 'borrow', 'repay', 'withdraw'])
     add(action, adapter, 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', 'MAINNET', fork, null, 'DIRECT_TRANSACTION', ['INJECTED_WALLET', 'QUOTE_PROVIDER', 'REVIEWED_ARTIFACTS'], ['A']);
+// BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: Jupiter Perpetuals on Solana mainnet-beta (open a market long or short, close a position in full),
+// built by the official Perps API, verified by FloFi, signed only by the owner's wallet and submitted through Jupiter's own execute endpoint.
+// Gated by an explicit deployment opt-in. Owner execution is implemented; none is demonstrated yet, so no evidence ceiling is claimed.
+for (const action of ['perp.position.open', 'perp.position.close'])
+  add(action, 'jupiter.perps', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', 'MAINNET', fork, null, 'DIRECT_TRANSACTION', ['INJECTED_WALLET', 'QUOTE_PROVIDER', 'REVIEWED_ARTIFACTS'], ['A']);
 // Orca Whirlpools on Solana Devnet with valueless test tokens. Owner execution is implemented; none is demonstrated yet.
 add('asset.swap.exact-input', 'orca.whirlpools-devnet', 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1', 'PUBLIC_TESTNET', fork, null, 'DIRECT_TRANSACTION', ['INJECTED_WALLET', 'QUOTE_PROVIDER', 'REVIEWED_ARTIFACTS'], ['A']);
 // The canonical concentrated-liquidity action on Solana Devnet via Orca Whirlpools (valueless test tokens). Owner execution is implemented; none is demonstrated yet.
