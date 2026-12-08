@@ -110,7 +110,8 @@ test.describe('UX-001 / UX-005 Send card and destination', () => {
     await open(page);
     await say(page, 'Please send 5 USDC on Arbitrum');
     const answer = () => conversation(page).locator('.message.ai').last();
-    await expect(answer()).toContainText('Which wallet should I send it to?');
+    // Build 005: the interpreted Send names the operation network in its recipient question (the exact-command path above keeps the generic one).
+    await expect(answer()).toContainText('Which Arbitrum One wallet should I send it to? Paste its full address.');
     await expect(page.getByRole('button', { name: /^Review proposed change:/ })).toHaveCount(0);
     await say(page, MIXED);
     await expect(answer()).toContainText(`Interpreted as “transfer 5 USDC on Arbitrum One to ${MIXED.toLowerCase()}”`);
