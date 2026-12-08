@@ -65,15 +65,17 @@ export function jupiterPerpsConfirmation(record: JupiterPerpsRunFacts, language:
   if (!status) return null;
   const t = (key: string, ...args: string[]) => translate(language, key, ...args);
   const position = `${record.review.side === 'long' ? 'Long' : 'Short'} ${record.review.marketLabel}`;
+  // When the position read did not isolate this transaction's effect, only the transaction and its USDC are proven: the position-account note is not said.
   const changed = /_POSITION_CHANGED_AFTER_EXECUTION$/.test(record.observations.at(-1)?.reason ?? '')
-    ? [t('The position changed again after this transaction (another operation or a liquidation), so only the transaction and the USDC it moved are proven.')] : [];
+    ? [t('The position changed again after this transaction (another operation or a liquidation), so only the transaction and the USDC it moved are proven.')]
+    : [t('Verified from the finalized transaction and the position account on Solana mainnet.')];
   switch (status) {
     case 'POSITION_OPENED': { const paid = usdc(record.spentAmounts, language);
       return { status, text: paid ? t('Position opened: {0} on Jupiter Perps. You paid {1} of collateral.', position, paid) : t('Position opened: {0} on Jupiter Perps.', position),
-        notes: [...changed, t('Verified from the finalized transaction and the position account on Solana mainnet.')] }; }
+        notes: changed }; }
     case 'POSITION_CLOSED': { const received = usdc(record.receivedAmounts, language);
       return { status, text: received ? t('Position closed: {0} on Jupiter Perps. You received {1}.', position, received) : t('Position closed: {0} on Jupiter Perps.', position),
-        notes: [...changed, t('Verified from the finalized transaction and the position account on Solana mainnet.')] }; }
+        notes: changed }; }
     case 'FAILED_OR_REJECTED': {
       const code = record.walletDiagnostic?.code ?? record.error ?? '';
       const text = record.attempt?.state === 'REVERTED' ? t('Failed: the transaction landed and failed on Solana. The position did not change; only the network fee was charged.')

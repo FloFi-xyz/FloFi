@@ -36,6 +36,13 @@ describe('opening a position', () => {
     expect(first.text.PT).toMatch(/nunca escolhe a alavancagem/);
     expect(open(decidePerpsTurn('2x', first.open))).toEqual({ operation: 'open', market: 'SOL', side: 'long', collateral: '20', leverage: '2', slippage: '200' });
   });
+  it('holds an answer to the same scope: unsupported wording is refused, and another request is not an answer', () => {
+    const leverage = ask(decidePerpsTurn('Open a SOL long with 20 USDC', null)).open, collateral = ask(decidePerpsTurn('Open a SOL long with 2x leverage', null)).open;
+    for (const answer of ['3x with a stop loss at 150', '3x on Drift', '3x on Base']) expect(kind(decidePerpsTurn(answer, leverage)), answer).toBe('REFUSED');
+    for (const message of ['Send 10 USDC to Maria', 'Swap 10 USDC to ETH', 'Troque 10 USDC por ETH']) expect(kind(decidePerpsTurn(message, collateral)), message).toBe('NONE');
+    expect(kind(decidePerpsTurn("I'm short of SOL for fees, swap 5 USDC to SOL", null))).toBe('NONE');
+    expect(open(decidePerpsTurn('10 USDC', collateral))).toMatchObject({ market: 'SOL', side: 'long', collateral: '10', leverage: '2' });
+  });
   it('never picks the direction: it is asked with Long and Short only', () => {
     const first = ask(decidePerpsTurn('Open a SOL perp with 20 USDC and 2x leverage', null));
     expect(first.open).toMatchObject({ field: 'side' });

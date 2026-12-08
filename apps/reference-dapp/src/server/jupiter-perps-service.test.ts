@@ -370,7 +370,8 @@ describe('Jupiter Perps lifecycle: status, Chat confirmation and Execution Histo
     const changed = facts({ verdict: 'RECONCILED', attempt: { state: 'CONFIRMED', signature: 'sig', reconciled: true }, spentAmounts: [{ amount: '20000000' }],
       observations: [{ verdict: 'RECONCILED', reason: 'JUPITER_PERPS_POSITION_CHANGED_AFTER_EXECUTION' }] });
     expect(jupiterPerpsConfirmation(changed, 'EN')).toMatchObject({ status: 'POSITION_OPENED', text: 'Position opened: Long SOL-PERP on Jupiter Perps. You paid 20 USDC of collateral.' });
-    expect(jupiterPerpsConfirmation(changed, 'EN')!.notes[0]).toMatch(/^The position changed again after this transaction/);
+    // Only the transaction and its USDC are proven then: the position-account verification note is not said.
+    expect(jupiterPerpsConfirmation(changed, 'EN')!.notes).toEqual([expect.stringMatching(/^The position changed again after this transaction/)]);
     for (const text of Object.values(JUPITER_PERPS_STATUS_LABEL)) expect(portuguese[text], text).toBeTruthy();
     for (const state of ['PREPARED', 'SUBMITTING', 'PENDING', 'SUBMISSION_RESULT_UNKNOWN', 'REVERTED', 'CANCELLED']) {
       const en = jupiterPerpsConfirmation(facts({ attempt: { state, signature: null, reconciled: false } }), 'EN')!, pt = jupiterPerpsConfirmation(facts({ attempt: { state, signature: null, reconciled: false } }), 'PT')!;

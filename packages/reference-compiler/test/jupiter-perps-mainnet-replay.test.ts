@@ -137,6 +137,10 @@ describe('Jupiter Perps mainnet replays (PUBLIC_READ_ONLY transcripts, offline)'
     // The quote must be the transaction's: a different size than the instruction carries is refused.
     await expect(attempt(tamper(s, P.endpoints.increase, body => { const q = body.quote as { sizeUsdDelta: string }; q.sizeUsdDelta = (BigInt(q.sizeUsdDelta) + 1n).toString(); })))
       .rejects.toThrow('JUPITER_PERPS_TRANSACTION_INVALID');
+    // An answer consistent with itself (signed, quote equal to the instruction) that opens more leverage than the owner declared is refused.
+    const lower = perpsReplay(s.simulate.map(c => c.port === 'http' && c.request.path === P.endpoints.increase && c.request.body ? { ...c, request: { ...c.request, body: { ...c.request.body, leverage: '1' } } } : c));
+    await expect(simulateJupiterPerps({ workflow: perpsWorkflow({ ...s.fields, leverage: '1' }), owner: s.owner, rpc: lower.rpc, http: lower.http, now: s.now }))
+      .rejects.toThrow('JUPITER_PERPS_API_RESPONSE_INVALID');
     // A stale transaction (its request time far from now) and a price limit outside the owner's slippage are refused.
     const r = perpsReplay(s.simulate);
     await expect(simulateJupiterPerps({ workflow, owner: s.owner, rpc: r.rpc, http: r.http, now: s.now + 10 * 60_000 })).rejects.toThrow('JUPITER_PERPS_REQUEST_STALE');
@@ -175,6 +179,15 @@ describe('Jupiter Perps mainnet replays (PUBLIC_READ_ONLY transcripts, offline)'
     const reviewedOther = { ...content, commitment: solanaSwapHash(content) };
     const r = perpsReplay(s.prepare);
     await expect(prepareJupiterPerpsTransaction({ review: reviewedOther, rpc: r.rpc, http: r.http, now: s.now2! })).rejects.toThrow('JUPITER_PERPS_POSITION_CHANGED');
+    // The signed price limit is bound to the price the owner reviewed: a fresh fill still inside the owner's slippage of the reviewed entry, whose
+    // on-chain limit would fall further than slippage plus tolerance below it, is refused (an open short sells: its limit is a floor).
+    const fresh = (s.prepare.find(c => c.port === 'http' && c.request.path === P.endpoints.increase) as { answer: { body: { quote: { sizeUsdDelta: string; sizeTokenDelta: string } } } }).answer.body.quote;
+    const freshFill = BigInt(fresh.sizeUsdDelta) * 10n ** 9n / BigInt(fresh.sizeTokenDelta), entryPriceUsd = (freshFill * 10_000n / (10_000n - BigInt(review.slippageBps))).toString();
+    const higher: Omit<typeof review, 'commitment'> & { commitment?: string } = { ...review, open: { ...review.open!, entryPriceUsd } };
+    delete higher.commitment;
+    const rh = perpsReplay(s.prepare);
+    await expect(prepareJupiterPerpsTransaction({ review: { ...higher, commitment: solanaSwapHash(higher) }, rpc: rh.rpc, http: rh.http, now: s.now2! }))
+      .rejects.toThrow('JUPITER_PERPS_QUOTE_DRIFTED');
     // A close whose fresh quote falls under the accepted minimum is refused.
     const c = perpsScenario('close-short-sol'), closeReview = (await run(c)).review, low = { ...closeReview.close!, minimumReceive: (BigInt(closeReview.close!.quotedReceive) * 2n).toString() };
     const closeContent: Omit<typeof closeReview, 'commitment'> & { commitment?: string } = { ...closeReview, close: low };

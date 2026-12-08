@@ -7,7 +7,7 @@ export const portugueseJupiterPerps: Readonly<Record<string, string>> = Object.f
   'Close Long': 'Fechar Long',
   'Close Short': 'Fechar Short',
   'Perpetual': 'Perpétuo',
-  'Full position': 'Posição inteira',
+  'Full position': 'Posição inteira', 'Closes': 'Fecha',
   'Liquidation risk': 'Risco de liquidação',
   // The protocol's own name, kept as written (an exact entry, so no fallback template rewrites it).
   'Jupiter Perps': 'Jupiter Perps',
@@ -113,9 +113,9 @@ export const portugueseJupiterPerps: Readonly<Record<string, string>> = Object.f
   'Failed: the request expired without executing. Nothing moved and no position changed.': 'Falhou: a solicitação expirou sem ser executada. Nada foi movimentado e nenhuma posição mudou.',
   'Failed: the request was not sent, so nothing reached the network and no position changed.': 'Falhou: a solicitação não foi enviada, então nada chegou à rede e nenhuma posição mudou.',
   'Outcome not yet verified: FloFi could not confirm what happened to this request. Nothing is sent again; check the status before trying anything else.':
-    'Resultado ainda não verificado: o FloFi não conseguiu confirmar o que aconteceu com esta solicitação. Nada é enviado de novo; verifique o status antes de tentar qualquer outra coisa.',
+    'Resultado ainda não verificado: a FloFi não conseguiu confirmar o que aconteceu com esta solicitação. Nada é enviado de novo; verifique o status antes de tentar qualquer outra coisa.',
   'Awaiting protocol execution: Jupiter Perps accepted the request. FloFi confirms here once the transaction and your position are verified; nothing is sent again.':
-    'Aguardando execução do protocolo: a Jupiter Perps aceitou a solicitação. O FloFi confirma aqui quando a transação e a sua posição forem verificadas; nada é enviado de novo.',
+    'Aguardando execução do protocolo: a Jupiter Perps aceitou a solicitação. A FloFi confirma aqui quando a transação e a sua posição forem verificadas; nada é enviado de novo.',
   'Request submitted to Jupiter Perps. Nothing is sent again while its answer is awaited.': 'Solicitação enviada à Jupiter Perps. Nada é enviado de novo enquanto a resposta é aguardada.',
   'Awaiting signature: confirm or decline the reviewed request in your wallet.': 'Aguardando assinatura: confirme ou recuse na sua carteira a solicitação revisada.',
   'Jupiter Perps position': 'Posição na Jupiter Perps',

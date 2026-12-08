@@ -154,6 +154,14 @@ describe('BUILD-FLOFI-MAINNET-EXEC-002 compact chat Review', () => {
     expect(technical(html)).toContain('<li data-severity="info">Delivery is quoted, not simulated.</li>');
     expect(technical(html)).not.toContain('The route pays the provider in ETH.');
   });
+  it('a perpetual close sends nothing from the wallet: its input reads as the position it closes, in both languages', () => {
+    const close = review({ steps: [step({ action: 'Close Short', input: 'Full position', resultLabel: 'Expected output', result: '39.2 USDC', minimum: '38.4 USDC' })] });
+    const en = visible(renderToStaticMarkup(createElement(ConversationReviewCard, { review: close, language: 'EN' })));
+    expect(en).toContain('<dt>Closes</dt>'); expect(en).not.toContain('<dt>Sends</dt>');
+    const pt = visible(renderToStaticMarkup(createElement(ConversationReviewCard, { review: close, language: 'PT' })));
+    expect(pt).toContain('<dt>Fecha</dt>'); expect(pt).toContain('Posição inteira');
+    expect(visible(renderToStaticMarkup(createElement(ConversationReviewCard, { review: review(), language: 'EN' })))).toContain('<dt>Sends</dt>');
+  });
   it('keeps the material step details visible (health factor, step status, funding, bound amount, token mint); other details stay technical', () => {
     // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the list also keeps a perpetual position's terms and protocol fees visible (its own labels, added after these).
     expect(MATERIAL_STEP_DETAILS.slice(0, 6)).toEqual(['Health factor after', 'Step status', 'Funded by', 'Bound amount', 'Token mint', 'Signatures']);

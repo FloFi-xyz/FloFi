@@ -58,6 +58,8 @@ const UNSUPPORTED_ORDER = /\b(?:limit|limite|stop|stop ?loss|take ?profit|tp|sl|
 const PARTIAL = /\b(?:half|metade|partial(?:ly)?|parcial(?:mente)?|part of|parte d[aeo])\b|[0-9]\s*%/;
 const MARGIN = /\b(?:add|remove|deposit|withdraw|increase|decrease|adicion\w*|remov\w*|deposit\w*|sac\w*|retir\w*|aument\w*|reduz\w*|diminu\w*)\b.*\b(?:collateral|margin|colateral|margem|garantia)\b/;
 const OTHER_PROTOCOL = /\b(?:hyperliquid|drift|phoenix|gmx|dydx|zeta|mango|flash ?trade|binance|bybit|okx)\b/;
+/** Another kind of request (transfer, swap, bridge, lending): never read as a perps answer or as a fresh perps request from "long"/"short" alone. */
+const OTHER_REQUEST = /\b(?:send|transfer|pay|swap|convert|exchange|bridge|supply|lend|deposit|withdraw|borrow|repay|stake|envi(?:e|ar|a)|transfir\w*|pag(?:ue|ar|a)|troc(?:a|ar)|troqu\w*|convert\w*|empreste\w*|depositar|sacar|ponte)\b/;
 const OTHER_NETWORK = /\b(?:on|in|na|no|em)\s+(?:the\s+)?(?:base|arbitrum|optimism|polygon|bnb(?: chain)?|bsc|avalanche|robinhood(?: chain)?|devnet|testnet)\b/;
 const MARKETS: readonly (readonly [JupiterPerpsMarketId, RegExp])[] = [
   ['SOL', /\bsol(?:[-/ ]?perp|[-/]?usd)?\b/], ['BTC', /\b(?:btc(?:[-/ ]?perp|[-/]?usd)?|bitcoin)\b/], ['ETH', /\b(?:eth(?:[-/ ]?perp|[-/]?usd)?|ethereum|ether)\b/]];
@@ -194,7 +196,7 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null): Pe
     return { kind: 'CLOSE', request: { market: reading.conflict.includes('market') ? null : reading.draft.market ?? null,
       side: reading.conflict.includes('side') ? null : reading.draft.side ?? null, slippage: reading.draft.slippage ?? JUPITER_PERPS_DEFAULT_SLIPPAGE } };
   }
-  const fresh = (OPEN.test(input) && (side || perp || leveraged)) || (side && (leveraged || /[0-9]\s*usdc\b/.test(input))) || /^(?:long|short)\s+\S/.test(input);
+  const fresh = (OPEN.test(input) && (side || perp || leveraged)) || (side && !OTHER_REQUEST.test(input) && (leveraged || /[0-9]\s*usdc\b/.test(input))) || /^(?:long|short)\s+\S/.test(input);
   if (fresh && !(open?.kind === 'OPEN' && /^(?:long|short|comprad[oa]|vendid[oa])[.!]?$/.test(input))) {
     const refusal = unsupported(input, false);
     if (refusal) return { kind: 'REFUSED', text: refusal, open: null };
@@ -214,6 +216,11 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null): Pe
     const left = open.candidates.filter(c => (!markets.length || markets.includes(c.market)) && (long === short || c.side === (long ? 'long' : 'short')));
     return left.length === 1 ? selected(left[0]!, open.slippage) : again(open);
   }
+  // An answer is held to the same scope as a request: unsupported orders, protocols and networks are refused, never dropped; another kind of
+  // request (a transfer, a swap) is not an answer, and is left to the other readers.
+  const refusal = unsupported(input, false);
+  if (refusal) return { kind: 'REFUSED', text: refusal, open };
+  if (OTHER_REQUEST.test(input)) return NONE;
   const reading = read(input, open.field);
   const stated = Object.keys(reading.draft).length > 0 || reading.conflict.length > 0 || reading.refusal !== null;
   if (!stated) return NONE;

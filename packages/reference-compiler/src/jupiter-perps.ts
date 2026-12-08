@@ -189,6 +189,13 @@ async function build(http: JupiterPerpsHttp, intent: JupiterPerpsIntent, fetched
     priceImpactFeeUsd: n('priceImpactFeeUsd'), sizeUsdDelta: n('sizeUsdDelta'), totalFeeUsd: n('totalFeeUsd'), transferAmountToken: n('transferAmountToken'),
     transferAmountUsd: n('transferAmountUsd') } : null;
   if (close && q.transferTokenMint !== P.collateral.mint) fail('API_RESPONSE_INVALID');
+  // The size built may not exceed what the owner's input and declared leverage allow (USDC at par, within the owner's slippage): an answer that is
+  // consistent with itself but opens more leverage than the owner asked for is refused, since the Review shows the declared leverage.
+  if (open && intent.fields.operation === 'open') {
+    const [whole, cents = ''] = intent.fields.leverage.split('.'), leverageCents = BigInt(whole!) * 100n + BigInt(cents.padEnd(2, '0').slice(0, 2) || '0');
+    const inputUsd = BigInt(intent.fields.collateral.amount) * 1_000_000n / 10n ** BigInt(P.collateral.decimals);
+    if (BigInt(open.sizeUsdDelta) * 100n * 10_000n > inputUsd * leverageCents * (10_000n + BigInt(intent.fields.slippageBps))) fail('API_RESPONSE_INVALID');
+  }
   let transaction: Uint8Array, parsed: ReturnType<typeof parseTransaction>;
   try { transaction = fromBase64(b.serializedTxBase64, 2048); parsed = parseTransaction(transaction); } catch (cause) { return fail('TRANSACTION_INVALID', cause); }
   return { open, close, transaction, signatures: parsed.signatures, message: parsed.message, blockhash: base58(meta.blockhash, bad),
@@ -544,6 +551,11 @@ export async function prepareJupiterPerpsTransaction(input: { review: JupiterPer
   const { built, inspection, tables, simulation } = await buildAndCheck(intent, input.rpc, input.http, now);
   const up = (reviewed: string) => BigInt(reviewed) * (10_000n + s) / 10_000n, down = (reviewed: string) => BigInt(reviewed) * (10_000n - s) / 10_000n;
   const was = review.simulationResult.positionBefore, is = simulation.positionBefore;
+  // The signed on-chain price limit stays within the owner's slippage (plus the registry tolerance) of the price the owner reviewed, not only of the
+  // fresh quote, so a move between Review and Sign cannot widen the worst price the owner accepted.
+  const reviewedPrice = BigInt(review.open?.entryPriceUsd ?? review.close?.markPriceUsd ?? '0'), limit = BigInt(inspection.priceLimitUsd);
+  const buying = (intent.side === 'long') === (intent.fields.operation === 'open'), slack = s + BigInt(P.priceLimitToleranceBps);
+  if (reviewedPrice <= 0n || (buying ? limit * 10_000n > reviewedPrice * (10_000n + slack) : limit * 10_000n < reviewedPrice * (10_000n - slack))) fail('QUOTE_DRIFTED');
   if ((was?.sizeUsd ?? '0') !== (is?.sizeUsd ?? '0') || (was?.collateralUsd ?? '0') !== (is?.collateralUsd ?? '0')) fail('POSITION_CHANGED');
   if (review.open && built.open) {
     const r = review.open, q = built.open, long = intent.side === 'long', size = BigInt(q.sizeUsdDelta), fees = BigInt(q.openFeeUsd) + BigInt(q.priceImpactFeeUsd);

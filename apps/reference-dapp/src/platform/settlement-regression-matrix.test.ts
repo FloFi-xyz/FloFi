@@ -71,6 +71,15 @@ const SETTLEMENT: Readonly<Record<string, Settlement>> = {
   'asset.liquidity.concentrated|orca.whirlpools-mainnet-liquidity': { proof: 'Finalized transaction and the position account; COLLECT (BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001): the fee checkpoint and collect_fees_v2 vault outflows to the owner with liquidity and principal unchanged and the position authority re-verified',
     finality: 'Finalized commitment',
     suites: [S + 'orca-mainnet-liquidity-service.test.ts', 'packages/reference-reconciler/test/orca-mainnet-liquidity.test.ts', 'packages/reference-compiler/test/orca-mainnet-liquidity.test.ts'] },
+  // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: a Jupiter Perps market open or full close settles only as its one owner-signed transaction (co-signed and
+  // broadcast by Jupiter's keeper), reconciled from finalized meta and the position account read at or after the landed slot.
+  ...Object.fromEntries(['perp.position.open', 'perp.position.close'].map(action => [`${action}|jupiter.perps`, { proof: 'One owner-signed v0 transaction with ' +
+    'exactly the prepared message (the API signature untouched, the keeper slot filled by Jupiter): finalized meta with the owner\'s exact USDC delta (an open ' +
+    'spends exactly the declared collateral; a close receives at least the reviewed minimum) and the derived position account read at or after the landed slot ' +
+    '(an open grows by the reviewed size, a close leaves it empty); a later position change proves only the transaction and its USDC; a failed transaction ' +
+    'settles nothing; nothing is ever resent', finality: 'Finalized commitment; absent after lastValidBlockHeight is NOT_EXECUTED',
+    suites: ['packages/reference-executor/test/jupiter-perps.test.ts', 'packages/reference-reconciler/test/jupiter-perps.test.ts',
+      'packages/reference-compiler/test/jupiter-perps-mainnet-replay.test.ts', S + 'jupiter-perps-service.test.ts'] } satisfies Settlement])),
 };
 /** How a step's settlement reaches every surface, for every row above. */
 const PROPAGATION = [
