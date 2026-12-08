@@ -76,4 +76,3 @@ describe('GET /api/dashboard/activity — private transfer messages (V2-UX-TRANS
     expect(((await response.json()) as { value: { transfers: { message?: string }[] } }).value.transfers[0]!.message).toBeUndefined();
   });
 });
-

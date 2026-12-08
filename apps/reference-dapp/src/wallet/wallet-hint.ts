@@ -124,4 +124,3 @@ export function selectorWalletOwner(input: { readonly chosen: WalletHintEcosyste
   if (kind === 'solana') return solana;
   return evm && solana ? input.fallback ?? evm : evm ?? solana;
 }
-

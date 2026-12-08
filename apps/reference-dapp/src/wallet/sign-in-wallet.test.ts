@@ -70,4 +70,3 @@ describe('selectorWalletOwner', () => {
     expect(selectorWalletOwner({ chosen: null, login: null, evm: null, solana: null, fallback: null })).toBeNull();
   });
 });
-

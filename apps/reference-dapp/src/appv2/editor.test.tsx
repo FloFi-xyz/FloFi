@@ -235,4 +235,3 @@ describe('V2-UX-TRANSFERS-002 Workflow progress card', () => {
     expect(css).toContain('canvas-review-dock > .review-block-host > .execution-status-actions) {\n  position: sticky; bottom: 0;');
   });
 });
-

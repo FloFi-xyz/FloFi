@@ -61,4 +61,3 @@ describe('V2 Canvas tool rail', () => {
     expect(shownToolboxMode('top', false)).toBe('top');
   });
 });
-

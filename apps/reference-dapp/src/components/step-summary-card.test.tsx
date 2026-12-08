@@ -49,4 +49,3 @@ describe('V2-UX-TRANSFERS-002: the private message in Review', () => {
     expect(render(<StepSummaryCard items={[send]} variant="numbered"/>)).not.toContain('data-private-message');
   });
 });
-
