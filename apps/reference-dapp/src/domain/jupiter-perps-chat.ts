@@ -55,6 +55,8 @@ const READ = /\b(?:show|list|view|see|check|display|what|which|do i have|mostr(?
 const OWN = /\b(?:my|mine|i have|minhas?|meus?|tenho|open|abert[oa]s?)\b/;
 const CLOSE = /\b(?:close|exit|fech(?:e|ar|a)|encerr(?:e|ar|a)|zer(?:e|ar|a)|sair|saia)\b/;
 const OPEN = /\b(?:open|enter|go|buy|sell|abr(?:a|ir|e)|entr(?:e|ar)|compr(?:e|ar)|vend(?:a|er)|operar|opere)\b/;
+/** Build 004: a position of another kind (liquidity, a pool, lending): never read as a Jupiter Perps position, whatever the conversation is about. */
+const OTHER_POSITION = /\b(?:liquidity|liquidez|pools?|lp|ranges?|faixas?|lend\w*|borrow\w*|emprest\w*|supply|deposit\w*|kamino|orca|uniswap|aave|whirlpools?|vaults?|cofres?)\b/;
 const CANCEL = /^(?:cancel|cancelar|cancela|never ?mind|forget it|deixa|deixa pra la|esquece|esqueca|stop|parar)[.!]?$/;
 const LEVERAGE_WORD = /\b(?:leverage|alavancagem|alavancad[oa])\b/;
 const UNSUPPORTED_ORDER = /\b(?:limit|limite|stop|stop ?loss|take ?profit|tp|sl|trigger|gatilho|trailing)\b/;
@@ -267,7 +269,11 @@ const unsupported = (input: string, closing: boolean): Text | null =>
  * One chat message, read against the open perps question (if any). `NONE`: the message is not a perps request (the conversation continues with its
  * other readers). Pure: the wallet's positions are read by the caller for `POSITIONS` and `CLOSE` and resolved with `resolvePerpsClose`.
  */
-export function decidePerpsTurn(message: string, open: PerpsQuestion | null, plan: JupiterPerpsOpenInput | null = null): PerpsTurn {
+/**
+ * `perpsContext` (Build 004): the conversation is about Jupiter Perps (its plan holds a Perps step, or a Perps run of this page): there "show my
+ * positions" and "close my SOL positions" are about the wallet's Perps positions, read from the protocol as always (never assumed still open).
+ */
+export function decidePerpsTurn(message: string, open: PerpsQuestion | null, plan: JupiterPerpsOpenInput | null = null, perpsContext = false): PerpsTurn {
   if (typeof message !== 'string' || message.length > 1024) return NONE;
   const input = plain(message);
   if (!input) return NONE;
@@ -284,14 +290,17 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
   // Build 006: a change to the workflow's prepared, unexecuted open ("Alterar para 1 USDC"), never a new open, a close, another request or wallet talk.
   if (plan && editRequest(input) && !QUESTION.test(input) && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) && !anotherRequest(input)) return editPlan(input, plan, null);
   const side = LONG.test(input) || SHORT.test(input), perp = PERP.test(input);
+  // Build 004: in a Perps conversation a position request needs no "perp" or direction; a position of another kind stays with its own reader.
+  const contextual = perpsContext && POSITION.test(input) && !OTHER_POSITION.test(input);
   const leveraged = new RegExp(String.raw`[0-9]\s*x\b`).test(input) || LEVERAGE_WORD.test(input);
   // A fresh request is recognised by its own words, whatever question is open (it replaces that question).
   // "Show my open perpetual positions" (the owner's own positions: "what is a long position?" is a question for the other readers).
-  if ((perp || side) && POSITION.test(input) && READ.test(input) && OWN.test(input) && !CLOSE.test(input)) return { kind: 'POSITIONS' };
+  if ((perp || side || contextual) && POSITION.test(input) && READ.test(input) && OWN.test(input) && !CLOSE.test(input)) return { kind: 'POSITIONS' };
   // Collateral changes on an open position are not part of this integration; they are said as such, never read as an open or a close.
   if (MARGIN.test(input) && (perp || side) && !leveraged) return { kind: 'REFUSED', text: COPY.margin, open: null };
   if (/^(?:my |meus? |minhas? )?perps?(?: positions?)?[.?!]?$/.test(input)) return { kind: 'POSITIONS' };
-  if (CLOSE.test(input) && (perp || side)) {
+  if (contextual && /^(?:my |meus? |minhas? )?(?:positions?|posic(?:ao|oes))[.?!]?$/.test(input)) return { kind: 'POSITIONS' };
+  if (CLOSE.test(input) && (perp || side || contextual)) {
     const refusal = unsupported(input, true);
     if (refusal) return { kind: 'REFUSED', text: refusal, open: null };
     const reading = read(input, null);
