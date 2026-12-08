@@ -54,6 +54,11 @@ describe('Build 005 chat Send all USDC across networks', () => {
     expect(awaitingAmount(s.state)).toMatchObject({ action: 'TRANSFER', asset: 'USDC', network: 'SOLANA', relative: { kind: 'ALL' } });
     const quarter = new CopilotSession().say(`send 25% of my USDC on Arbitrum to ${EVM_RECIPIENT}`, usdc({ network: 'ARBITRUM', recipient: EVM_RECIPIENT, amount: '25' }))!;
     expect(quarter.kind).toBe('CLARIFICATION'); expect(quarter.command).toBeUndefined();
+    // The same share in words (review: chat).
+    for (const text of [`send 100 percent of my USDC on Arbitrum to ${EVM_RECIPIENT}`, `envie 25 por cento do meu USDC na Arbitrum para ${EVM_RECIPIENT}`]) {
+      const words = new CopilotSession().say(text, usdc({ network: 'ARBITRUM', recipient: EVM_RECIPIENT, amount: text.includes('100') ? '100' : '25' }))!;
+      expect(words.kind, text).toBe('CLARIFICATION'); expect(words.command, text).toBeUndefined();
+    }
     // A number written as a token amount is still the amount.
     expect(new CopilotSession().say(`Please send 25 USDC on Arbitrum to ${EVM_RECIPIENT}`, usdc({ network: 'ARBITRUM', recipient: EVM_RECIPIENT, amount: '25' })))
       .toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_RH_TRANSFER', input: { amount: '25' } } });

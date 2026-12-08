@@ -57,7 +57,8 @@
   padding: 6px;
   background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-md);
   color: var(--v2-ink); font: var(--v2-text-body);
-  /* KAN-40: with its wallet and network sections the menu may be taller than a short window: it scrolls instead of leaving the screen. */
+  /* KAN-40: with its wallet and network sections the menu may be taller than the room above the card: it scrolls (its height is set from that
+     room when it opens; this is the fallback). */
   max-height: calc(100dvh - 24px); overflow-y: auto;
 }
 .menuWallet { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px 6px; }

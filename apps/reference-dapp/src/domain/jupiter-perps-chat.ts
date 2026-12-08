@@ -64,16 +64,27 @@ const MARGIN = /\b(?:add|remove|deposit|withdraw|increase|decrease|adicion\w*|re
  * Build 006: a change to the prepared (unexecuted) plan: "Alterar para 1 USDC", "mude a alavancagem para 3x", "change the market to BTC", "switch to
  * short". Never "open"/"abra" (that is a new open, which replaces the plan as before) and never another kind of request.
  */
-const EDIT = /\b(?:change|set|make|update|switch|edit|modify|alter|adjust|alter(?:e|ar|a|o)|mud(?:e|ar|a|o)|ajust(?:e|ar|a|o)|coloqu(?:e)|coloc(?:ar|a|o)|edit(?:e|ar|a|o)|modifiqu(?:e)|modific(?:ar|a|o)|corrij(?:a)|corrig(?:ir|e)|pass(?:e|ar|a) (?:para|pra))\b/;
+const EDIT = /\b(?:change|set|make|update|switch|edit|modify|alter|adjust|increase|decrease|raise|lower|alter(?:e|ar|a|o)|mud(?:e|ar|a|o)|ajust(?:e|ar|a|o)|coloqu(?:e)|coloc(?:ar|a|o)|edit(?:e|ar|a|o)|modifiqu(?:e)|modific(?:ar|a|o)|corrij(?:a)|corrig(?:ir|e)|aument(?:e|ar|a|o)|reduz(?:a|ir|o)?|diminu(?:a|ir|o)|pass(?:e|ar|a) (?:para|pra))\b/;
+/** A plan field named in the message ("troque a alavancagem para 3x": a change of this plan, not a swap). */
+const PLAN_FIELD = /\b(?:collateral|colateral|margin|margem|garantia|leverage|alavancagem|market|mercado|direction|direcao|side|lado|slippage)\b/;
+/**
+ * Review (chat): another reader's request is never a plan edit, even with an edit verb ("set up a weekly DCA…", "set a price alert if BTC drops
+ * below…", "schedule…", Buy Bitcoin): automations, alerts, schedules and purchases have their own readers.
+ */
+const OTHER_READER = /\b(?:dca|daily|weekly|monthly|every|recurring|schedul\w*|alert\w*|alerta\w*|watch|monitor\w*|notify|notifi\w*|below|above|drops?|rises?|diari\w*|semana\w*|mensal\w*|tod[oa]s?\s+(?:os|as)\b|cada|recorrente|agend\w*|avis\w*|abaixo|acima|cair|subir|buy|compr(?:e|ar|a))\b/;
 /**
  * Review (wallet-execution): wallet or network talk ("switch to Solana", "change network to Ethereum", "mude a rede") is never a change of the plan's
  * market: the sidebar switches wallets and networks. A market is changed by its ticker or the word market/mercado.
  */
 const NETWORK_TALK = /\b(?:network|networks|rede|redes|chain|wallet|carteira)\b/;
-// A message that states a plan value ("collateral 5 USDC on Solana", "3x", "short") stays an edit: "on/na Solana" never names the market there.
+// A message that states a plan value ("collateral 5 USDC on Solana", "3x", "short", "market BTC") stays an edit: "on/na Solana" never names the
+// market there. A ticker alone does not make wallet or network talk an edit ("switch to my ETH wallet" is about a wallet, review: chat).
 const statesPlanValue = (input: string) => /[0-9]\s*(?:usdc|x)\b/.test(input) || LEVERAGE_WORD.test(input) || LONG.test(input) || SHORT.test(input) ||
-  /\b(?:collateral|margin|colateral|margem|garantia|market|mercado|sol|eth|btc|bitcoin)\b/.test(input);
-const networkTalk = (input: string) => !statesPlanValue(input) && (NETWORK_TALK.test(input) || /\b(?:solana|ethereum)\b/.test(input));
+  /\b(?:collateral|margin|colateral|margem|garantia|market|mercado)\b/.test(input);
+const networkTalk = (input: string) => !statesPlanValue(input) && (NETWORK_TALK.test(input) || (/\b(?:solana|ethereum)\b/.test(input) && !/\b(?:sol|eth|btc|bitcoin)\b/.test(input)));
+/** Whether a message is a change of the prepared plan: an edit verb, nothing another reader owns, and (for "troque…", also a swap verb) a plan field. */
+const editRequest = (input: string) => EDIT.test(input) || (/\b(?:troqu\w*|troc(?:a|ar))\b/.test(input) && PLAN_FIELD.test(input));
+const anotherRequest = (input: string) => OTHER_READER.test(input) || (OTHER_REQUEST.test(input) && !(PLAN_FIELD.test(input) && /\b(?:troqu\w*|troc(?:a|ar))\b/.test(input)));
 const COLLATERAL_WORD = /\b(?:collateral|margin|colateral|margem|garantia)\b/;
 const OTHER_PROTOCOL = /\b(?:hyperliquid|drift|phoenix|gmx|dydx|zeta|mango|flash ?trade|binance|bybit|okx)\b/;
 /** Another kind of request (transfer, swap, bridge, lending): never read as a perps answer or as a fresh perps request from "long"/"short" alone. */
@@ -107,8 +118,8 @@ const COPY = {
   none: text('You have no open positions on Jupiter Perps for this wallet.', 'Você não tem posições abertas na Jupiter Perps nesta carteira.'),
   which: text('Which position do you want to close in full?', 'Qual posição você quer fechar por inteiro?'),
   // Build 006: editing the prepared plan.
-  editWhat: text('What should change in the plan: the collateral, the leverage, the market (SOL, BTC or ETH) or the direction (Long or Short)?',
-    'O que devo mudar no plano: o colateral, a alavancagem, o mercado (SOL, BTC ou ETH) ou a direção (Long ou Short)?'),
+  editWhat: text('What should change in the plan: the collateral, the leverage, the market (SOL, BTC or ETH), the direction (Long or Short) or the max slippage?',
+    'O que devo mudar no plano: o colateral, a alavancagem, o mercado (SOL, BTC ou ETH), a direção (Long ou Short) ou o slippage máximo?'),
   collateralZero: text('The collateral must be more than 0 USDC, so the plan was not changed.', 'O colateral precisa ser maior que 0 USDC, então o plano não foi alterado.'),
   negative: text('A negative amount is not valid here, so the plan was not changed.', 'Um valor negativo não é válido aqui, então o plano não foi alterado.'),
   zeroEither: text('0 is not a valid collateral (it must be more than 0 USDC) nor a valid leverage (at least 1x), so the plan was not changed.',
@@ -160,7 +171,7 @@ function read(input: string, answering: PerpsField | null): Reading {
     else if (values.size > 1) conflict.push('leverage');
     else draft.leverage = [...values][0]!;
   }
-  const slippage = new RegExp(String.raw`\bslippage(?:\s+(?:of|de|max|maximo|maximum))?\s+${NUMBER}\s*(bps|%)`).exec(input);
+  const slippage = new RegExp(String.raw`\bslippage(?:\s+(?:of|de|max|maximo|maximum))?(?:\s+(?:to|para|pra))?\s+${NUMBER}\s*(bps|%)`).exec(input);
   if (slippage) {
     const value = decimal(slippage[1]!), bps = value === null ? NaN : slippage[2] === '%' ? Number(value) * 100 : Number(value);
     if (!Number.isInteger(bps) || bps < P.minimumSlippageBps || bps > P.maximumSlippageBps) refusal ??= COPY.slippage;
@@ -205,7 +216,8 @@ const editWhich = (value: string): Text => text(`Change the collateral to ${valu
 function editPlan(input: string, plan: JupiterPerpsOpenInput, asked: string | null): PerpsTurn {
   const refusal = unsupported(input, false);
   if (refusal) return { kind: 'REFUSED', text: refusal, open: null };
-  if (/(?:^|[^\w.])-\s*[0-9]/.test(input)) return { kind: 'REFUSED', text: COPY.negative, open: null };
+  // Any minus sign or dash before a number (review: protocol-integrations: "−5 USDC" with U+2212 is negative too).
+  if (/(?:^|[^\w.])[-\u2010-\u2015\u2212\uFE63\uFF0D]\s*[0-9]/.test(input)) return { kind: 'REFUSED', text: COPY.negative, open: null };
   const reading = read(input, null);
   if (reading.refusal) return { kind: 'REFUSED', text: reading.refusal, open: null };
   const changes: { -readonly [K in keyof PerpsDraft]: PerpsDraft[K] } = { ...reading.draft };
@@ -248,12 +260,12 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
   if (open && CANCEL.test(input)) return { kind: 'CANCELLED', text: COPY.cancelled };
   // Build 006: the answer to FloFi's own "which value?" question about the plan (its buttons, or the field named).
   // Review (security): the answer applies to the plan as it is NOW (a Canvas change made after FloFi asked is kept); no plan left, no question.
-  if (open?.kind === 'EDIT' && plan && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) && !OTHER_REQUEST.test(input) && !(POSITION.test(input) && READ.test(input))) {
+  if (open?.kind === 'EDIT' && plan && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) && !anotherRequest(input) && !(POSITION.test(input) && READ.test(input))) {
     const bareAnswer = open.value !== null && /^(?:collateral|colateral|o colateral|leverage|alavancagem|a alavancagem)[.!]?$/.test(input);
     return editPlan(bareAnswer ? `${input} ${open.value}` : input, plan, open.value !== null && !new RegExp(NUMBER).test(input) ? open.value : null);
   }
   // Build 006: a change to the workflow's prepared, unexecuted open ("Alterar para 1 USDC"), never a new open, a close, another request or wallet talk.
-  if (plan && EDIT.test(input) && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) && !OTHER_REQUEST.test(input)) return editPlan(input, plan, null);
+  if (plan && editRequest(input) && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) && !anotherRequest(input)) return editPlan(input, plan, null);
   const side = LONG.test(input) || SHORT.test(input), perp = PERP.test(input);
   const leveraged = new RegExp(String.raw`[0-9]\s*x\b`).test(input) || LEVERAGE_WORD.test(input);
   // A fresh request is recognised by its own words, whatever question is open (it replaces that question).

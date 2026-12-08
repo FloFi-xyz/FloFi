@@ -308,7 +308,8 @@ function numbersIn(text: string): Reading[] {
 }
 /** Review (workflow): `value` appears in `text` only as a percentage ("25%", "100% of my USDC"): a share of a balance, never a token amount. */
 export function percentOnlyAmount(text: string, value: string): boolean {
-  const wanted = canonicalDecimal(value), readings = numbersIn(text).filter(reading => reading.value === wanted);
+  // "100 percent of my USDC" and "25 por cento do meu USDC" are the same share as "100%" (review: chat), as `relativeAmountIn` reads them.
+  const wanted = canonicalDecimal(value), readings = numbersIn(text.replace(/(\d)\s*(?:por\s*cento|percent)\b/gi, '$1%')).filter(reading => reading.value === wanted);
   return readings.length > 0 && readings.every(reading => reading.percent);
 }
 export function groundedAmount(text: string, value: string): boolean {

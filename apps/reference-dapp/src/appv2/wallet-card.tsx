@@ -73,8 +73,10 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
   useLayoutEffect(() => {
     if (!open || !card.current) return;
     const box = card.current.getBoundingClientRect();
-    setPlace(rail ? { left: box.right + 12, bottom: Math.max(12, window.innerHeight - box.bottom), width: 248 }
-      : { left: box.left, bottom: window.innerHeight - box.top + 8, width: Math.max(box.width, 232) });
+    // Review (frontend-ux): the menu grows upward from its bottom edge, so its height is bounded by the room above that edge (it scrolls there),
+    // never by the window alone: its first items (wallet and network choices) always stay on screen.
+    const bottom = rail ? Math.max(12, window.innerHeight - box.bottom) : window.innerHeight - box.top + 8;
+    setPlace({ left: rail ? box.right + 12 : box.left, bottom, width: rail ? 248 : Math.max(box.width, 232), maxHeight: Math.max(160, window.innerHeight - bottom - 12) });
   }, [open, rail]);
   useEffect(() => {
     if (!open) return;
@@ -86,7 +88,8 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', key); window.removeEventListener('resize', away); };
   }, [open]);
   // Opened from the keyboard or the pointer alike: focus enters the menu, and the arrow keys move through its items.
-  useEffect(() => { if (open && place) menu.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus({ preventScroll: true }); }, [open, place]);
+  // Review (frontend-ux): the first item that can take focus (a network choice is disabled while the wallet is busy).
+  useEffect(() => { if (open && place) menu.current?.querySelector<HTMLElement>('[role^="menuitem"]:not(:disabled)')?.focus({ preventScroll: true }); }, [open, place]);
   function onMenuKey(event: ReactKeyboardEvent<HTMLDivElement>) {
     // APPV2 (FRONTEND-UX-13): the menu is drawn at the end of the V2 root, so Tab past its last item (or back past its first) would leave the
     // page: the menu closes and Tab goes on from the button that opened it (the browser moves focus on from there; nothing is prevented).
@@ -140,6 +143,8 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
             onClick={toggle} onPointerEnter={settings.prefetch} onFocus={settings.prefetch}><Icon size={16}>{paths.updown}</Icon></button>
         </>}
     </div>
+    {/* Review (frontend-ux): the wallet and network shown, announced when they change (a switch or a choice from the menu). */}
+    {active && <span className={styles.srOnly} role="status" aria-live="polite">{`${tr(active.ecosystem === 'solana' ? 'Solana wallet' : 'EVM wallet')}${active.network ? ` · ${tr(active.network)}` : ''}`}</span>}
     {!rail && active && <span className={styles.srOnly} role="status" aria-live="polite">{copy === 'copied' ? tr(active.ecosystem === 'solana' ? 'Solana address copied.' : 'EVM address copied.') : copy === 'failed' ? `${tr('Copy unavailable.')} ${active.address}` : ''}</span>}
     {!rail && active && copy === 'failed' && <p className={styles.copyFallback} aria-hidden="true">{tr('Copy unavailable.')} <span>{active.address}</span></p>}
 

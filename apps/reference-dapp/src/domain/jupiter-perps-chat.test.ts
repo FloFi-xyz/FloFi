@@ -220,6 +220,23 @@ describe('Build 006 editing the prepared Jupiter Perps plan', () => {
     for (const message of ['Change the collateral to 5 USDC on Solana', 'Mude o colateral para 5 USDC da minha carteira'])
       expect(edited(decidePerpsTurn(message, null, PLAN)).input, message).toEqual({ ...PLAN, collateral: '5' });
     expect(edited(decidePerpsTurn('collateral, on solana', which.open, PLAN)).input).toEqual({ ...PLAN, collateral: '5' });
+    // A ticker alone does not make wallet talk an edit (review: chat).
+    for (const message of ['switch to my ETH wallet', 'change wallet to the SOL one']) expect(kind(decidePerpsTurn(message, null, PLAN)), message).toBe('NONE');
+  });
+  it('leaves other readers\' requests alone and reads the common edit phrasings (review: chat, protocol-integrations)', () => {
+    for (const message of ['Set up a weekly DCA of 10 USDC into SOL every Monday', 'Set a price alert if BTC drops below 60000', 'Crie um alerta se o SOL cair abaixo de 100',
+      'Agende uma compra de 10 USDC de SOL toda semana'])
+    {
+      expect(kind(decidePerpsTurn(message, { kind: 'EDIT', plan: PLAN, value: null }, PLAN)), message).not.toBe('OPEN');
+      expect(kind(decidePerpsTurn(message, null, PLAN)), message).not.toBe('OPEN');
+    }
+    expect(edited(decidePerpsTurn('troque a alavancagem para 3x', null, PLAN)).input).toEqual({ ...PLAN, leverage: '3' });
+    expect(edited(decidePerpsTurn('increase the leverage to 3x', null, PLAN)).input).toEqual({ ...PLAN, leverage: '3' });
+    expect(edited(decidePerpsTurn('aumente o colateral para 30 USDC', null, PLAN)).input).toEqual({ ...PLAN, collateral: '30' });
+    expect(edited(decidePerpsTurn('change the slippage to 1%', null, PLAN)).input).toEqual({ ...PLAN, slippage: '100' });
+    expect(edited(decidePerpsTurn('mude para comprado', null, { ...PLAN, side: 'short' })).input).toEqual(PLAN);
+    for (const message of ['change the collateral to −5 USDC', 'change the collateral to –5 USDC']) expect(kind(decidePerpsTurn(message, null, PLAN)), message).toBe('REFUSED');
+    expect(ask(decidePerpsTurn('change it', null, PLAN)).text.EN).toMatch(/max slippage/);
   });
   it('is never an edit without a plan, nor a new open, a close, a positions read or another kind of request', () => {
     expect(kind(decidePerpsTurn('Alterar para 1 USDC', null, null))).toBe('NONE');

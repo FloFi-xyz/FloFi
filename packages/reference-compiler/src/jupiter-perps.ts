@@ -552,6 +552,8 @@ export function assertJupiterPerpsReview(review: JupiterPerpsReview, workflow: S
  * combined adverse effect may not exceed the slippage share of notional the owner reviewed: the cost of the fresh fill against the reviewed entry
  * on the owner's adverse side (fresh size × price move ÷ reviewed entry) plus any increase of the open and price-impact fees, in USD (6 decimals),
  * at most reviewed size × slippage. A move in the owner's favour never offsets a fee increase. Before, each could use the whole slippage at once.
+ * This bounds the fresh quote the owner signs at Sign; at execution the keeper is bound on chain by the price limit (slippage plus the registry
+ * tolerance) and the protocol's actual fees.
  */
 export function withinReviewedSlippage(reviewed: Pick<JupiterPerpsOpenTerms, 'entryPriceUsd' | 'sizeUsdDelta' | 'openFeeUsd' | 'priceImpactFeeUsd'>,
   fresh: Pick<JupiterPerpsOpenQuote, 'fillPriceUsd' | 'sizeUsdDelta' | 'openFeeUsd' | 'priceImpactFeeUsd'>, long: boolean, slippageBps: bigint): boolean {
