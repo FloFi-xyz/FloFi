@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { canvasPosition, defaultCanvasPosition, flowCanvasPositions, lendingCanvasPosition, reconcileCanvasLayout, shownCanvasPositions, CANVAS_COLUMN, CANVAS_ROW } from './canvas-layout';
+import { canvasPosition, defaultCanvasPosition, flowCanvasPositions, lendingCanvasPosition, reconcileCanvasLayout, shownCanvasPositions, shownToolboxMode, CANVAS_COLUMN, CANVAS_ROW } from './canvas-layout';
 import { templateWorkflow } from './initial-workflow';
 import { editorReducer, templateEditor } from './editor';
 import { parseMockCommand } from './commands';
@@ -51,3 +51,14 @@ describe('workflow canvas layout', () => {
     expect(shownCanvasPositions(nodes, { s: { x: 7, y: 9, actionType: nodes[0]!.actionType } }, { lending: true }).s).toEqual({ x: 7, y: 9 });
   });
 });
+
+// V2-UX-TRANSFERS-002 (#4): the official V2 never shows the tool rail, whatever this browser remembers; the legacy surface keeps the choice.
+describe('V2 Canvas tool rail', () => {
+  it('is never shown where the Editor presents its own header, even for a remembered floating rail', () => {
+    expect(shownToolboxMode('floating', true)).toBe('top');
+    expect(shownToolboxMode('top', true)).toBe('top');
+    expect(shownToolboxMode('floating', false)).toBe('floating');
+    expect(shownToolboxMode('top', false)).toBe('top');
+  });
+});
+

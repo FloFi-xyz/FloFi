@@ -59,7 +59,7 @@ import { EDGE_STROKE, SimulateWorkflowCanvas } from './simulate-workflow-canvas'
 import { CANVAS_VISUAL_LABEL, canvasExecutionFor, edgeExecution, type CanvasExecution } from '../domain/canvas-execution';
 import { composerActions, composerSummary, composerNodeState, composerConnections, singleAmountProposalTarget, solanaLendingAmountKind, solanaLendingDetailLine } from '../domain/composer-presentation';
 import { canDeleteCanvasEdge, canDeleteCanvasNode, isTextEntry } from '../domain/canvas-keyboard';
-import { CANVAS_CLEARANCE, defaultCanvasPosition, shownCanvasPositions, readToolboxMode, saveToolboxMode, type ToolboxMode } from '../domain/canvas-layout';
+import { CANVAS_CLEARANCE, defaultCanvasPosition, shownCanvasPositions, readToolboxMode, saveToolboxMode, shownToolboxMode, type ToolboxMode } from '../domain/canvas-layout';
 import { canvasCardParams } from '../domain/canvas-card-summary';
 import { canvasCardStatus, editorStateDetail, hasCanvasDraft, EDITOR_STATE_LABEL, type EditorOverview } from '../domain/editor-overview';
 import { CANVAS_FOCUS_EVENT, CANVAS_HIGHLIGHT_EVENT } from './editor-overview-panel';
@@ -521,6 +521,11 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   const [toolboxReady, setToolboxReady] = useState(false);
   // P0 approved UX (board 04): the rail is icon-only until the viewer expands it; the choice is remembered in this browser (read after mount).
   const [railExpanded, setRailExpanded] = useState(false);
+  // V2-UX-TRANSFERS-002 (#4): where the Editor presents its own header (the official V2: "Add step" opens every action), the Canvas never shows the
+  // tool rail, whatever layout this browser remembers. The remembered choice ('gryloo:toolbox-mode', the legacy surface's own) is read and kept
+  // as it is; it only no longer decides the V2 layout, so an old 'floating' choice cannot bring the rail back.
+  const presentsOwnHead = Boolean(useContext(CanvasHeadContext));
+  const shownToolbox = shownToolboxMode(toolboxMode, presentsOwnHead);
   const compactRail = useCompactRail();
   const railWide = railExpanded && !compactRail;
   const [lastAdded, setLastAdded] = useState<RailAction | null>(null);
@@ -551,7 +556,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   const railId = useId();
   useEffect(() => { setToolboxMode(readToolboxMode()); setRailExpanded(readRailExpanded()); setToolboxReady(true); }, []);
   useEffect(() => () => { if (tipTimer.current) clearTimeout(tipTimer.current); }, []);
-  useEffect(() => { onToolboxModeChange?.(toolboxMode); }, [toolboxMode, onToolboxModeChange]);
+  useEffect(() => { onToolboxModeChange?.(shownToolbox); }, [shownToolbox, onToolboxModeChange]);
   function changeToolboxMode(mode: ToolboxMode) {
     setToolboxMode(mode);
     saveToolboxMode(mode);
@@ -1296,8 +1301,8 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     selectNodes([], null);
     if (plan?.cascaded.length) setFeedback(removalFeedback(plan.cascaded.length));
   }
-  const fitPadding = toolboxMode === 'floating' ? railWide ? RAIL_EXPANDED_FIT_PADDING : RAIL_FIT_PADDING : COMPOSER_FIT_PADDING;
-  const rail = toolboxMode === 'floating';
+  const fitPadding = shownToolbox === 'floating' ? railWide ? RAIL_EXPANDED_FIT_PADDING : RAIL_FIT_PADDING : COMPOSER_FIT_PADDING;
+  const rail = shownToolbox === 'floating';
   const railTips = rail && !railWide;
   const lendingAllowed = activeNetworkScope() === 'ENGINEERING';
   const railButton = (action: RailAction) => {
@@ -1349,7 +1354,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     <button type="button" title={tr("Duplicate selection")} aria-label={tr("Duplicate selection")} disabled={!canDuplicate} onClick={() => selectionHandlers.current.duplicateSelection()}><DuplicateIcon/></button>
     <button type="button" className="canvas-selection-delete" aria-label={tr("Delete")} title={tr(deleteAllowed ? 'Delete' : 'Select a card to delete')} disabled={!deleteAllowed} onClick={() => selectionHandlers.current.deleteSelectedCard()}><DeleteIcon/></button>
   </div> } : null, [toolsInCard, canDuplicate, deleteAllowed, tr]);
-  return <section className={`canvas panel ${isLendingComposition(workflow)?'lending-canvas':''}`} tabIndex={-1} aria-label={tr("Workflow canvas")} data-toolbox={toolboxMode} data-toolbox-ready={toolboxReady} data-run-active={runActive || undefined} data-execution={execution ? execution.settled ? 'settled' : 'live' : undefined}>
+  return <section className={`canvas panel ${isLendingComposition(workflow)?'lending-canvas':''}`} tabIndex={-1} aria-label={tr("Workflow canvas")} data-toolbox={shownToolbox} data-toolbox-ready={toolboxReady} data-run-active={runActive || undefined} data-execution={execution ? execution.settled ? 'settled' : 'live' : undefined}>
     {/* UX-02: the shared Editor header row — identity on the left, the stage indicator centred, the Canvas controls on the right — the same row
         (and height) as on Simulate and Execute; the Create-only toolbar stays in its own row below. */}
     {presentHead ? presentHead({ runActive,
