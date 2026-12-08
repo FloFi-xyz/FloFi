@@ -12,6 +12,7 @@ import type { Command } from '../domain/commands';
 import type { CanvasAction } from '../domain/canvas-authoring';
 import { BatchPaymentFields, type BatchPaymentCardData } from './batch-payment-fields';
 import { ActionIcon } from './action-icon';
+import { TRANSFER_MESSAGE_MAX, TRANSFER_MESSAGE_PROBLEM_TEXT, transferMessageProblem } from '../domain/transfer-message';
 import { TokenBrandIcon, NetworkBrandIcon } from './brand-icon';
 import { cloneElement, createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import { PoolPriceRange, usePoolPriceRange, type PoolPricePreset } from './pool-price-range';
@@ -119,6 +120,27 @@ function TokenPicker({ symbol, network, options, onChange }: { symbol: string; n
       <svg className="composer-stock-check" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg>
     </label>)}
   </fieldset>;
+}
+
+/**
+ * V2-UX-TRANSFERS-002: a Send card's optional private message. It is never part of the workflow or the transaction: it is kept with the sender's
+ * transfer in FloFi, read only by the sender and, once the transfer is confirmed, by the recipient. `available`: whether this deployment keeps
+ * private messages (null while unknown); where it does not, the field says so and a transfer carrying a message is not sent.
+ */
+export type CardMessage = { value: string; available: boolean | null; onChange(value: string): void };
+function MessageField({ message }: { message: CardMessage }) {
+  const { t: tr } = useLocale();
+  const id = useId(), problem = message.value.trim() ? transferMessageProblem(message.value) : null;
+  const note = problem ? TRANSFER_MESSAGE_PROBLEM_TEXT[problem] : message.available === false
+    ? 'Private messages are not available on this deployment yet. A transfer with a message is not sent.'
+    : 'Only you and the recipient can read it in FloFi. Never written on the blockchain.';
+  return <div className="composer-message nodrag nopan" onClick={event => event.stopPropagation()}>
+    <label htmlFor={id} className="composer-message-label">{tr('Private message (optional)')}</label>
+    <input id={id} className="composer-message-input" type="text" autoComplete="off" maxLength={TRANSFER_MESSAGE_MAX + 40} value={message.value}
+      placeholder={tr('e.g. Payment for your notebook')} aria-invalid={problem ? true : undefined} aria-describedby={`${id}-note`}
+      onChange={event => message.onChange(event.target.value)}/>
+    <span id={`${id}-note`} className={problem || message.available === false ? 'composer-recipient-error' : 'composer-message-note'}>{tr(note)}</span>
+  </div>;
 }
 
 /** UX-001: the Send card's destination, on the card itself. It edits only the draft of the transfer's one canonical `recipient`. */
@@ -703,6 +725,8 @@ export type ComposerCardData = {
   stocks?: { equity: string; side: 'source' | 'destination'; onEquityChange?(equity: string): void };
   supplyProposal?: { formId: string; reviewLabel?: string; canReview: boolean; hasProposal: boolean; canApply: boolean; onApply(): void };
   recipient?: CardRecipient;
+  /** V2-UX-TRANSFERS-002: a Send card's optional private message (never the workflow's). */
+  message?: CardMessage;
   /** BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a Batch Payment card's network, asset, recipients and exact total (its own fields). */
   batchPayment?: BatchPaymentCardData;
   /** BUILD-FLOFI-MAINNET-EXEC-002: a Bridge card's destination wallet (auto-filled, editable). */
@@ -1010,6 +1034,7 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
         {tr(card.provenance.message, card.provenance.step)}</span>}
       {!card.inspection && card.recipient && <RecipientField recipient={card.recipient} formId={card.supplyProposal?.formId}
         onCommit={directCommit ? commitAmount : undefined} onLeave={directCommit ? commitOnLeave : undefined}/>}
+      {!card.inspection && card.message && <MessageField message={card.message}/>}
       {/* Review round 2: a destination drafted alone says how it applies (Enter) and can be cancelled with the card's own cancel, which clears the
           recipient draft; with an amount draft the amount form already says both. */}
       {!card.inspection && card.destination && <DestinationField destination={card.destination}

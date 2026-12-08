@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
+import { useTransferMessages } from '../state/transfer-message-draft';
+import { transferMessageKey, transferMessageOf } from '../domain/transfer-message';
 import { useState, type ReactNode } from 'react';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { useLocale } from '../i18n/locale';
@@ -78,6 +80,8 @@ export function OperationSummary({ workflow, context, heading = 'Operation summa
   // BUILD-FLOFI-EDITOR-VISUAL-FIDELITY-002: re-rendered once a token catalog registers (the Simulate/Execute Canvas loads the steps' catalogs).
   useNetworkCatalogsVersion();
   const steps = operationSteps(workflow, context);
+  // V2-UX-TRANSFERS-002: a Send's private message, as Review shows it (the sender's own draft; never part of the workflow or the transaction).
+  const messages = useTransferMessages();
   if (!steps.length) return null;
   return <section className="operation-summary" data-variant={variant} aria-label={t(heading ?? 'Workflow actions')}>
     {heading && <h3>{t(heading)}</h3>}
@@ -91,6 +95,9 @@ export function OperationSummary({ workflow, context, heading = 'Operation summa
         </> : <span className="operation-summary-sentence"><StepSentence step={step}/></span>}
         {step.recipient && (step.recipient === OWN_WALLET ? <small className="operation-summary-recipient">{t('Recipient')}: {t('Your wallet')}</small>
           : <small className="operation-summary-recipient" title={step.recipient}>{t('Recipient')}: <code aria-hidden="true">{shortRecipient(step.recipient)}</code><span className="sr-only">{step.recipient}</span></small>)}
+        {steps.length === 1 && step.recipient && step.recipient !== OWN_WALLET && transferMessageOf(messages.get(transferMessageKey(workflow.workflowId, step.id)) ?? '') &&
+          <small className="operation-summary-message" data-private-message="">{t('Private message')}: <q>{transferMessageOf(messages.get(transferMessageKey(workflow.workflowId, step.id))!)}</q>
+            <span className="operation-summary-message-note"> · {t('only you and the recipient, never on the blockchain')}</span></small>}
       </div>
       {variant === 'icons' && <span className="operation-summary-chip">{t(networkName(step.network))}</span>}
     </li>)}</ol>
@@ -154,7 +161,9 @@ export function RecipientFull({ address, own = false }: { address: string; own?:
 export type StepSummaryItem = { readonly key: string; readonly action: string; readonly title: string;
   /** The step's amounts as the panel words them (exact values one click away), or null when the Review has none for it. */
   readonly amount: ReactNode | null; readonly network: string | null;
-  readonly recipient?: { readonly address: string; readonly own: boolean } | null };
+  readonly recipient?: { readonly address: string; readonly own: boolean } | null;
+  /** V2-UX-TRANSFERS-002: a Send's private message as Review shows it (kept in FloFi, never on chain). */
+  readonly message?: string | null };
 /**
  * UX-01 (Simulate, `icons`) and UX-03 (Execute, `numbered`): the steps of the simulated or reviewed workflow in ONE rounded card — each step on its
  * own row with its action icon (or its number in a circle and the icon beside its name), its amounts on their own line, its network in a small
@@ -173,6 +182,8 @@ export function StepSummaryCard({ items, variant = 'icons', label = 'Steps' }: {
         {item.amount && <span className="operation-summary-line step-summary-amount">{item.amount}</span>}
         {item.recipient && (variant === 'numbered' ? <RecipientFull address={item.recipient.address} own={item.recipient.own}/>
           : <RecipientShort address={item.recipient.address} own={item.recipient.own}/>)}
+        {item.message && <small className="operation-summary-message" data-private-message="">{t('Private message')}: <q>{item.message}</q>
+          <span className="operation-summary-message-note"> · {t('only you and the recipient, never on the blockchain')}</span></small>}
       </div>
       {item.network && <span className="operation-summary-chip">{t(networkName(item.network))}</span>}
     </li>)}</ol>

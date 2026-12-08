@@ -103,6 +103,8 @@ export const CERTIFIED_FORWARD_MIGRATIONS: readonly ForwardCompatibilityCertific
     // BUILD-FLOFI-CONVERSATION-HISTORY-001: 0042 adds three new tables (an account's opt-in conversation history: its choice, its conversations and
     // their messages, every content column sealed by the application), each removed with its account; nothing pre-existing changes. Applied by an
     // operator command on exact schema 41; never by default.
+    // V2-UX-TRANSFERS-002: 0043 adds one new table (a sender's private message attached to their own FloFi transfer run, sealed by the application)
+    // with the two indexes of its own keys; nothing pre-existing changes. Applied by an operator command on exact schema 42; never by default.
     base: { version: 28, name: 'saved_recipients', sha256: 'ee73e909b6747c47c0bca877c8621d55229348177f0e7c6d68e47000a8fca64f' },
     migrations: [{ version: 29, name: 'finops_ledger', sha256: '9c04f837b7409622b6b485a21facafb25ce1d579ea2bd492ae859e71795c8de7' },
       { version: 30, name: 'finops_sync', sha256: '63b3c6ca82f69787fcb1d5527b7e3fe28b93b01cc8f5af0df85cc8efd597508b' },
@@ -117,8 +119,9 @@ export const CERTIFIED_FORWARD_MIGRATIONS: readonly ForwardCompatibilityCertific
       { version: 39, name: 'lending_history_purge', sha256: '41e7f8e0c981a69ffe1ab3513a6069e8a2386eac107ba81a9c935beb1fa9e916' },
       { version: 40, name: 'bitcoin_recipients', sha256: 'eb8d1d7c5c29dc92b89a2bdc644f624c00eb9df55389d4181aaef7f66cddc682' },
       { version: 41, name: 'bitcoin_wallet_links', sha256: '135b284c540fd73a8b6ca4b810ed271350d43d98a58375494797b5fd43616dea' },
-      { version: 42, name: 'conversation_history', sha256: '9cfe708908ac11c085f85e115430da01a15ab9cceea987da9f612eccff3f6fa1' }],
-    assessment: 'docs/deploy/SCHEMA-COMPATIBILITY.md#34-certificate-0042_conversation_history',
+      { version: 42, name: 'conversation_history', sha256: '9cfe708908ac11c085f85e115430da01a15ab9cceea987da9f612eccff3f6fa1' },
+      { version: 43, name: 'transfer_messages', sha256: 'f0071c6af8a4ca8c9e3bd77789b5c6d382a3aaa5d5d811544136691bb3e9483f' }],
+    assessment: 'docs/deploy/SCHEMA-COMPATIBILITY.md#35-certificate-0043_transfer_messages',
   },
   {
     // BUILD-FLOFI-UNIFIED-COPILOT-001 (Release A): the v27 build keeps working on a database with 0028 — one new table, flofi_account_recipients

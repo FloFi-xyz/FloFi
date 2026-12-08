@@ -96,9 +96,9 @@ async function reverse(t: TestDatabase): Promise<string | null> {
 describe('BUILD-FLOFI-CONVERSATION-HISTORY-001: certificate for 0042 conversation_history (v28 build, PostgreSQL)', { timeout: 120_000 }, () => {
   it('certifies the exact bytes after 0029–0041 for the v28 build; three CREATE TABLE and one CREATE INDEX, nothing else', async () => {
     expect(CERTIFICATE.base).toEqual(V28[27]);
-    expect(CERTIFICATE.migrations.map(m => m.version)).toEqual([29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42]);
+    expect(CERTIFICATE.migrations.slice(0, 14).map(m => m.version)).toEqual([29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42]);
     expect(CERTIFICATE.migrations[13]).toEqual({ version: 42, name: 'conversation_history', sha256: SHA_0042 });
-    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#34-certificate-0042_conversation_history');
+    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#35-certificate-0043_transfer_messages');
     expect(forwardMigrationSqlUrl(CERTIFICATE.migrations[13]!).pathname).toMatch(/\/packages\/cloud-runtime\/optional-migrations\/0042_conversation_history\.sql$/);
     const { sql } = await forward(42);
     expect(sha(sql)).toBe(SHA_0042);
@@ -140,7 +140,7 @@ describe('BUILD-FLOFI-CONVERSATION-HISTORY-001: certificate for 0042 conversatio
 
     // The v28 build serves 42 through this certificate; the certificate as it stood at 0041, no certificate and a strict check refuse it.
     expect(await assertSchemaCompatible(t.db, V28)).toMatchObject({ version: 42, application: 28,
-      forward: CERTIFICATE.migrations.map(m => ({ version: m.version })) });
+      forward: CERTIFICATE.migrations.slice(0, 14).map(m => ({ version: m.version })) });
     await expect(assertSchemaCompatible(t.db, V28, [PREVIOUS])).rejects.toThrow('MIGRATION_HISTORY_MISMATCH');
     await expect(assertSchemaCompatible(t.db, V28, [])).rejects.toThrow('MIGRATION_HISTORY_MISMATCH');
     await expect(assertSchemaCurrent(t.db, V28)).rejects.toThrow('MIGRATION_HISTORY_MISMATCH');

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
+import { chatTransferMessage } from '../domain/transfer-message';
+import { setPendingChatMessage } from '../state/transfer-message-draft';
 import { FLOFI_WELCOME, FLOFI_WELCOME_COMMANDS, FLOFI_WELCOME_REPLAY } from '../domain/assistant-welcome';
 import { useLocale } from '../i18n/locale';
 
@@ -504,7 +506,11 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     } finally { setBusy(false); }
   }, [contextNow, recipientsNow, environmentNow, show, settle, loadVerified, loadPositions]);
   /** The Copilot's reply, or null when it is not enabled on this server (the caller shows its exact-grammar guidance). */
-  const respond = useCallback(async (text: string, language?: 'EN' | 'PT'): Promise<CopilotReply | null> => {
+  const respond = useCallback(async (written: string, language?: 'EN' | 'PT'): Promise<CopilotReply | null> => {
+    // V2-UX-TRANSFERS-002: a quoted private message ("… with the message 'Pagamento do seu caderno'") is taken out of the request before anything
+    // reads it — the assistant, its learning and its reports receive the request without it — and waits for this request's Send step.
+    const { request: text, message } = chatTransferMessage(written);
+    if (message) setPendingChatMessage(message);
     // A09: this turn is answered in the person's conversational language (absent: the interface language, as before).
     replyLanguageRef.current = language ?? null;
     const resolved = await (status.current ?? Promise.resolve<CopilotMode>('off'));

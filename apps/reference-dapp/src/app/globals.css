@@ -539,6 +539,14 @@
 .composer-recipient-input:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 .composer-recipient-input[readonly]{background:var(--soft);color:var(--muted)}
 .composer-recipient-input[aria-invalid="true"]{border-color:var(--danger-line)}
+/* V2-UX-TRANSFERS-002: a Send card's optional private message, under its recipient (the recipient field's own sizes). */
+.composer-message{display:flex;flex-direction:column;gap:3px;margin:2px 0 4px}
+.composer-message-label{color:var(--muted);font-size:11px;font-weight:600}
+.composer-message-input{width:100%;min-width:0;height:28px;padding:0 8px;border:1px solid var(--accent-line);border-radius:6px;background:var(--paper);color:var(--ink);font-size:11px;font-family:inherit}
+.composer-message-input:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.composer-message-input[aria-invalid="true"]{border-color:var(--danger-line)}
+.composer-message-note{color:var(--muted);font-size:10px;line-height:1.35}
+.composer-message .composer-recipient-error{font-size:10px;line-height:1.35}
 .composer-recipient-error{color:var(--red);font-size:10px;line-height:1.3}
 .composer-amount-form{display:flex;flex-direction:column;gap:4px;margin:0}
 .composer-value-pair{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 6px auto}

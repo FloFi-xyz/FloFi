@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { SentTransferMessage } from '../transfer-message-note';
 import { useLocale } from '../../i18n/locale';
 import { ExecutionTimeline } from '../execution-timeline';
 import { ExecutionEvidenceDetails } from '../execution-evidence-details';
@@ -55,6 +56,8 @@ export function RunDetailView({ view, detail, connection, loading, restoring = f
       {/* BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 (PERF-01): the listed summary is shown while the full record is read; its requests, timeline and
           evidence follow, never guessed in the meantime. */}
       {!view.progress && !detail && loading && <section className="panel dashboard-detail-loading" role="status"><p>{tr('Loading execution details…')}</p></section>}
+      {/* V2-UX-TRANSFERS-002: a transfer's private message, for its sender only (owner-checked on the server). */}
+      {/transfer/i.test(view.run.flow) && <SentTransferMessage runId={view.run.runId} owner={view.run.ownerAccount}/>}
       <details className="review-panel-technical execution-receipt-technical"><summary>{tr("Technical details")}</summary>
         <section className="execution-receipt-record" aria-label={tr('Execution record')}>
           <p className="execution-receipt-record-context">{tr(view.current ? 'Current execution · read-only' : 'Saved execution · read-only')}{!view.current && <> · {tr("Saved workflow · original title not recorded")}</>}</p>

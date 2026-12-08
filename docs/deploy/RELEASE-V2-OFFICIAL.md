@@ -48,3 +48,4 @@ its unit and component suites (`src/appv2`) and by Staging acceptance; no browse
 | `COINGECKO_API_KEY`, `COINGECKO_API_PLAN` | Vercel | Start-screen market cards and the token selector's market preview. The plan must match the key (`pro` for a Pro key). Without them the cards say "Unavailable"; nothing else is affected. |
 | `FLOFI_APP_SURFACE` | Vercel | Leave unset. |
 | `FLOFI_CONVERSATION_SECRET` | Vercel | Only with the 0042 activation. Never copy the Staging value. |
+| `FLOFI_TRANSFER_MESSAGE_SECRET` | Vercel | Only with the 0043 activation (private transfer messages, [runbook](./RELEASE-TRANSFER-MESSAGES-0043.md)). Generated fresh; never copy the Staging value. |

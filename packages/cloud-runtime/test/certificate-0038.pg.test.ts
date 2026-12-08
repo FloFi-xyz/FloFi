@@ -68,7 +68,7 @@ describe('certificate 0038_platform_fee_authorizations', () => {
     // keeps §30); 0038 keeps its exact identity and position (certificate-0039.pg.test.ts). BTC-NATIVE-001 (intentional) extended it with 0040
     // (anchor §32, certificate-0040.pg.test.ts).
     expect(CERTIFICATE.migrations.map(m => [m.version, m.name])[9]).toEqual([38, 'platform_fee_authorizations']);
-    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#34-certificate-0042_conversation_history');
+    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#35-certificate-0043_transfer_messages');
     const { t, chain, m38 } = await schema37();
     const before = await catalog(t.db);
     expect(await migrate(t.db, [...chain, m38])).toEqual([38]);

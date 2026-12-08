@@ -39,6 +39,7 @@ import { portugueseBuyBitcoin } from './pt-buy-bitcoin';
 import { portugueseCatalogReliability } from './pt-catalog-reliability';
 import { portugueseWorkflowExecution } from './pt-workflow-execution';
 import { portugueseConversation } from './pt-conversation';
+import { portugueseTransferMessages } from './pt-transfer-messages';
 import { portugueseChatE2eFix } from './pt-chat-e2e-fix';
 import { portugueseE2eReliability } from './pt-e2e-reliability';
 import { portugueseStatusTruth } from './pt-status-truth';
@@ -142,6 +143,7 @@ export const portuguese: Readonly<Record<string, string>> = {
   // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001: dependency consumption modes, stale dependent amounts, the bridge-fee minimum (new keys).
   ...portugueseDependencyModes,
   ...portugueseConversation,
+  ...portugueseTransferMessages,
   ...portugueseChatE2eFix,
   ...portugueseE2eReliability,
   ...portugueseBridgeLiveFix,

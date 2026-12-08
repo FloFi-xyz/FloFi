@@ -2749,6 +2749,26 @@
     "app.components.site.site-networks": {
       "path": "apps/reference-dapp/src/components/site/site-networks.test.ts",
       "stage": "unit"
+    },
+    "app.backend.transfer-messages-migrate.pg": {
+      "path": "apps/reference-dapp/backend/transfer-messages-migrate.pg.test.ts",
+      "stage": "postgres"
+    },
+    "cloud-runtime.certificate-0043.pg": {
+      "path": "packages/cloud-runtime/test/certificate-0043.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.accounts.transfer-message-store.pg": {
+      "path": "apps/reference-dapp/src/accounts/transfer-message-store.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.app.transfer-message-action": {
+      "path": "apps/reference-dapp/src/app/transfer-message-action.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.transfer-message": {
+      "path": "apps/reference-dapp/src/domain/transfer-message.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -3171,7 +3191,9 @@
         "apps/reference-dapp/src/app/api/account/presence/route.ts",
         "apps/reference-dapp/src/domain/flofi-wallet-bridge.ts",
         "apps/reference-dapp/src/accounts/conversation-store.ts",
-        "apps/reference-dapp/src/app/conversation-action.ts"
+        "apps/reference-dapp/src/accounts/transfer-message-store.ts",
+        "apps/reference-dapp/src/app/conversation-action.ts",
+        "apps/reference-dapp/src/app/transfer-message-action.ts"
       ],
       "suites": [
         "app.accounts.account-csp",
@@ -3240,7 +3262,9 @@
         "app.appv2.conversation-sync",
         "app.app.conversation-action",
         "app.accounts.conversation-seal",
-        "app.accounts.conversation-store-page.pg"
+        "app.accounts.conversation-store-page.pg",
+        "app.accounts.transfer-message-store.pg",
+        "app.app.transfer-message-action"
       ],
       "gaps": [
         "Live Privy is unverified: the suites verify real ES256 access tokens with the official @privy-io/node SDK against a local key, and the browser suite uses the MOCKED loopback Privy stand-in (e2e/privy-emulator.ts). They certify FloFi's verification, linking, isolation and signing-gate rules, not Privy itself; docs/deploy/LIVE-VERIFICATION-PRIVY.md is the owner's live check.",
@@ -3607,7 +3631,8 @@
         "app.backend.execution-origins-cloud.pg",
         "app.backend.bitcoin-recipients-migrate.pg",
         "app.backend.bitcoin-wallet-links-migrate.pg",
-        "app.backend.conversation-history-migrate.pg"
+        "app.backend.conversation-history-migrate.pg",
+        "app.backend.transfer-messages-migrate.pg"
       ],
       "gaps": [
         "Synthetic events verify projection contracts, not production metrics completeness or telemetry delivery.",
@@ -4737,7 +4762,9 @@
         "docs/deploy/RELEASE-BITCOIN-RECIPIENTS-0040.reversal.sql",
         "docs/deploy/RELEASE-BITCOIN-WALLET-LINKS-0041.reversal.sql",
         "docs/deploy/RELEASE-CONVERSATION-HISTORY-0042.reversal.sql",
-        "packages/cloud-runtime/optional-migrations/0042_conversation_history.sql"
+        "packages/cloud-runtime/optional-migrations/0042_conversation_history.sql",
+        "docs/deploy/RELEASE-TRANSFER-MESSAGES-0043.reversal.sql",
+        "packages/cloud-runtime/optional-migrations/0043_transfer_messages.sql"
       ],
       "suites": [
         "app.learning.automatic",
@@ -4773,7 +4800,9 @@
         "app.backend.bitcoin-wallet-links-migrate.pg",
         "cloud-runtime.certificate-0042.pg",
         "app.backend.conversation-history-migrate.pg",
-        "app.accounts.conversation-store.pg"
+        "app.accounts.conversation-store.pg",
+        "cloud-runtime.certificate-0043.pg",
+        "app.backend.transfer-messages-migrate.pg"
       ],
       "gaps": [
         "Disposable PostgreSQL does not establish hosted Neon operational compatibility, retention operations or legal LGPD compliance."
@@ -4863,7 +4892,8 @@
         "cloud-runtime.list-runs-single-card.pg",
         "cloud-runtime.certificate-0040.pg",
         "cloud-runtime.certificate-0041.pg",
-        "cloud-runtime.certificate-0042.pg"
+        "cloud-runtime.certificate-0042.pg",
+        "cloud-runtime.certificate-0043.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -5111,6 +5141,7 @@
         "apps/reference-dapp/src/components/dashboard/portfolio-widget.module.css",
         "apps/reference-dapp/src/components/dashboard/portfolio-widget.tsx",
         "apps/reference-dapp/src/components/dashboard/run-detail-view.tsx",
+        "apps/reference-dapp/src/components/transfer-message-note.tsx",
         "apps/reference-dapp/src/components/dashboard/execution-receipt.tsx",
         "apps/reference-dapp/src/components/dashboard/run-evidence.tsx",
         "apps/reference-dapp/src/components/editor-overview-panel.tsx",
@@ -6143,6 +6174,7 @@
         "apps/reference-dapp/src/domain/recipient-address.ts",
         "apps/reference-dapp/src/domain/robinhood-transfer-authoring.ts",
         "apps/reference-dapp/src/domain/send-destination.ts",
+        "apps/reference-dapp/src/domain/transfer-message.ts",
         "apps/reference-dapp/src/domain/solana-transfer-authoring.ts"
       ],
       "suites": [
@@ -6155,7 +6187,8 @@
         "reference-compiler.solana-transfer",
         "workflow-contracts.native-transfer",
         "app.workflow-runs.solana-batch-payment-run.pg",
-        "app.domain.copilot-batch-payment-solana"
+        "app.domain.copilot-batch-payment-solana",
+        "app.domain.transfer-message"
       ],
       "gaps": [
         "Real recipient settlement and provider availability require separate acceptance; draft contracts do not establish executable destinations."
@@ -6581,6 +6614,7 @@
         "apps/reference-dapp/src/i18n/pt-chat-editor.ts",
         "apps/reference-dapp/src/i18n/pt-concurrency.ts",
         "apps/reference-dapp/src/i18n/pt-conversation.ts",
+        "apps/reference-dapp/src/i18n/pt-transfer-messages.ts",
         "apps/reference-dapp/src/i18n/pt-copilot-assist.ts",
         "apps/reference-dapp/src/i18n/pt-cross-chain.ts",
         "apps/reference-dapp/src/i18n/pt-delegation.ts",
@@ -9634,6 +9668,7 @@
       "sharedFinancialCore": false,
       "sources": [
         "apps/reference-dapp/src/state/robinhood-transfer-store.tsx",
+        "apps/reference-dapp/src/state/transfer-message-draft.ts",
         "apps/reference-dapp/src/state/solana-transfer-store.tsx"
       ],
       "suites": [
@@ -10852,6 +10887,9 @@
     "app.accounts.conversation-store.pg",
     "cloud-runtime.certificate-0042.pg",
     "app.backend.conversation-history-migrate.pg",
-    "app.accounts.conversation-store-page.pg"
+    "app.accounts.conversation-store-page.pg",
+    "cloud-runtime.certificate-0043.pg",
+    "app.backend.transfer-messages-migrate.pg",
+    "app.accounts.transfer-message-store.pg"
   ]
 }

@@ -212,6 +212,8 @@
 .activity :global(.wallet-activity-network img), .activity :global(.wallet-activity-amount img) { width: 16px; height: 16px; }
 .activity :global(.wallet-activity-amount) { display: inline-flex; align-items: center; gap: 6px; margin: 0; font: 600 14px/1.4 var(--v2-font-sans); white-space: nowrap; color: var(--v2-ink); }
 .activity :global(.wallet-activity-amount[data-direction="IN"]) { color: var(--v2-green); }
+.activity :global(.wallet-activity-message) { padding: 8px 10px; border-radius: var(--v2-radius-md); background: var(--v2-soft); font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-ink); overflow-wrap: anywhere; }
+.activity :global(.wallet-activity-message > span) { color: var(--v2-muted); }
 .activity :global(.wallet-activity-coverage) { display: grid; gap: 4px; margin: 0; padding-left: 18px; font: 400 12px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
 .activity :global(.ux-notice) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 12px 14px; border-radius: var(--v2-radius-lg); background: var(--v2-soft); }
 .activity :global(.ux-notice) p { flex: 1; min-width: min(220px, 100%); margin: 0; font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-ink); }

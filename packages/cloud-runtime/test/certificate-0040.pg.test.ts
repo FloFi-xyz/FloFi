@@ -160,8 +160,8 @@ describe('BTC-NATIVE-001: certificate for 0040 bitcoin_recipients (v28 build, Po
     expect(CERTIFICATE.base).toEqual(V28[27]);
     expect(CERTIFICATE.migrations.map(m => [m.version, m.name])).toEqual([[29, 'finops_ledger'], [30, 'finops_sync'], [31, 'position_history_purge'],
       [32, 'single_step_runs'], [33, 'workflow_run_purge'], [34, 'developer_project_ownership'], [35, 'studio_integrations'], [36, 'studio_certification'],
-      [37, 'execution_origins_platform_fees'], [38, 'platform_fee_authorizations'], [39, 'lending_history_purge'], [40, 'bitcoin_recipients'], [41, 'bitcoin_wallet_links'], [42, 'conversation_history']]);
-    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#34-certificate-0042_conversation_history');
+      [37, 'execution_origins_platform_fees'], [38, 'platform_fee_authorizations'], [39, 'lending_history_purge'], [40, 'bitcoin_recipients'], [41, 'bitcoin_wallet_links'], [42, 'conversation_history'], [43, 'transfer_messages']]);
+    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#35-certificate-0043_transfer_messages');
     expect(forwardMigrationSqlUrl(CERTIFICATE.migrations[11]!).pathname).toMatch(/\/packages\/cloud-runtime\/optional-migrations\/0040_bitcoin_recipients\.sql$/);
     const m40 = await forward(40);
     expect(m40.sha256).toBe(SHA_0040);

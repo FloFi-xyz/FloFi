@@ -90,6 +90,12 @@ const messages: Record<string, string> = {
   TRANSFER_STOCK_MULTIPLIER_CHANGE_PENDING: 'A corporate action will change the shares per token before this Review could be used. Try again after it takes effect.',
   TRANSFER_STOCK_MULTIPLIER_CHANGED_REVIEW_REQUIRED: 'A corporate action changed the shares per token. Simulate and review again.',
   STOCK_REGISTRY_UNAVAILABLE: 'The official Robinhood asset registry is unavailable. Try again later.',
+  // V2-UX-TRANSFERS-002: a private message is kept before anything is prepared; its refusals stop the transfer with nothing sent.
+  TRANSFER_MESSAGES_UNAVAILABLE: 'Private messages are not available on this deployment yet. Remove the message to send this transfer. Nothing was sent.',
+  TRANSFER_MESSAGE_INVALID: 'The private message could not be kept: check it and try again. Nothing was sent.',
+  TRANSFER_MESSAGE_LOCKED: 'This transfer already has a private message that can no longer change. Nothing was sent.',
+  TRANSFER_MESSAGE_SIGN_IN_REQUIRED: 'Verify this wallet to keep a private message with the transfer. Nothing was sent.',
+  TRANSFER_MESSAGES_RATE_LIMITED: 'Too many private messages in a short time. Try again in a few minutes. Nothing was sent.',
   TRANSFER_WRONG_CHAIN: 'Switch your wallet to Robinhood Chain Testnet.', TRANSFER_WRONG_ACCOUNT: 'Select the owner wallet shown in Review.',
   TRANSFER_INSUFFICIENT_TEST_ETH: 'The owner wallet needs Robinhood Testnet ETH from the faucet.', TRANSFER_OWNER_NOT_EOA: 'This address is a smart contract wallet (for example a Safe), so it cannot send this transfer itself. Use a standard account or a MetaMask Smart Account.',
   // BUILD-FLOFI-7702-TRANSFER-001: MetaMask Smart Account (EIP-7702) owners, sent directly or relayed by MetaMask.

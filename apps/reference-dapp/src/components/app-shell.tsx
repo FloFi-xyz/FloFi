@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
+import { claimPendingChatMessage, useTransferMessages } from '../state/transfer-message-draft';
+import { transferMessageKey, transferMessageOf } from '../domain/transfer-message';
 import { platformFeeCharged, reviewedPlatformFee } from '../domain/platform-fee-review';
 import { simulationUnavailableReason } from '../domain/simulation-unavailable';
 import { refreshBridgeAfterApproval } from '../domain/bridge-review-recovery';
@@ -340,6 +342,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const [workflowName, setWorkflowName] = useState('Your Workflow');
   const connectedWallet = useBuild009Wallet();
   const walletIdentity = useExecutionEnvironment();
+  // V2-UX-TRANSFERS-002: the Send cards' private message drafts (this page's memory only).
+  const messageDrafts = useTransferMessages();
   const jupiterWallet = useJupiter();
   const solanaSession = jupiterWallet.session;
   // BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001: the Simulate canvas quotes with the connected addresses (display only).
@@ -785,8 +789,15 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // workflow: one Authorize, ONE wallet confirmation (an atomic batch with any exact approval folded in, only where the allowance is short), then
   // automatic reconciliation. Only where the deployment's database accepts one-step runs (the hook's availability); otherwise, and whenever its
   // Review shows the card cannot run as one confirmation, the card keeps its own flow exactly as before.
+  // V2-UX-TRANSFERS-002: a Send carrying a private message keeps the transfer's own flow, which keeps the message with its run before the wallet
+  // opens (and confirms it from that run once reconciled); a Send without one is unchanged.
+  const sendWithMessage = soleAction.length === 1 && soleAction[0]!.actionType === 'asset.transfer'
+    && Boolean(transferMessageOf(messageDrafts.get(transferMessageKey(state.workflow.workflowId, soleAction[0]!.nodeId)) ?? ''));
+  // V2-UX-TRANSFERS-002: a message written in a chat request goes to that request's Send once it is on the Canvas (the only step, without one yet).
+  const soleSendKey = soleAction.length === 1 && soleAction[0]!.actionType === 'asset.transfer' ? transferMessageKey(state.workflow.workflowId, soleAction[0]!.nodeId) : null;
+  useEffect(() => { if (soleSendKey) claimPendingChatMessage(soleSendKey); }, [soleSendKey, state.workflow.revision]);
   const singleCardRun = !sequence && soleAction.length === 1 && SINGLE_CARD_RUNTIMES.includes(runtime.kind ?? '') && soleAction[0]!.chainId.startsWith('eip155:')
-    && !compositionWorkflow(state.workflow);
+    && !compositionWorkflow(state.workflow) && !sendWithMessage;
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (WS02): ONE Batch Payment card has no per-card flow: it always runs as the shared workflow run of its
   // payments (one atomic group), exactly like a multi-step sequence.
   const batchPaymentRun = !sequence && soleAction.length === 1 && isBatchPaymentNode(soleAction[0]!);

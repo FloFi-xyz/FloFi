@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
+import { chatTransferMessage } from '../domain/transfer-message';
+import { setPendingChatMessage } from './transfer-message-draft';
 import { loadSavedRecipients } from './saved-recipients-store';
 import { displayAmountText } from '../domain/token-amount-display';
 import { useEffect, useRef, useState } from 'react';
@@ -1194,7 +1196,11 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const scope = session.current;
     // The request is shown at once; FloFi's answer follows (catalog reads and interpretation can take a moment).
     append(scope, { role: 'you', text });
-    try { await handle(scope, text); } finally { lock.current = false; setSending(false); }
+    // V2-UX-TRANSFERS-002: a quoted private message ("… with the message 'Pagamento do seu caderno'") is taken out of the request before the
+    // grammar or the assistant reads it, and waits for this request's Send step (the person's own transcript keeps what they wrote).
+    const { request, message } = chatTransferMessage(text);
+    if (message) setPendingChatMessage(message);
+    try { await handle(scope, request || text); } finally { lock.current = false; setSending(false); }
   }
   async function handle(scope: number, text: string) {
     // A09: the person's conversational language (their words, or an explicit choice), whatever the interface shows; the interface's only as a fallback.
