@@ -163,3 +163,46 @@ describe('one network per crypto action', () => {
     expect(undone.actionSetup?.cryptoSelection).toEqual(state.actionSetup?.cryptoSelection);
   });
 });
+
+// KAN-39: a card's tokens come from its own network's profile, never from the connected wallet; a Solana Send card changes its asset like any other.
+describe('KAN-39 token selection by the operation network', () => {
+  it('changes a Solana Send card asset (it used to keep SOL whatever was picked), on the card and through the editor', () => {
+    const solana = selectCryptoNetwork('transfer', 'Solana');
+    expect(cryptoTokenOptions(solana, 'source')).toEqual(['SOL', 'USDC', 'USDT']);
+    expect(selectCryptoToken(solana, 'source', 'USDC')).toEqual({ action: 'transfer', network: 'Solana', from: 'USDC' });
+    expect(selectCryptoToken({ ...solana, from: 'USDC' }, 'source', 'USDT')).toEqual({ action: 'transfer', network: 'Solana', from: 'USDT' });
+    expect(() => selectCryptoToken(solana, 'source', 'WETH')).toThrow('ACTION_TOKEN_UNSUPPORTED');
+    // A Send has no destination asset: that side never changes the selection.
+    expect(selectCryptoToken(solana, 'destination', 'USDC')).toBe(solana);
+    const started = editorHistoryReducer(initialEditorHistory(), { type: 'START_ACTION_SETUP', action: 'transfer', position: { x: 0, y: 0 }, environment: 'mainnet' });
+    const id = started.actionSetup!.id;
+    const onSolana = editorHistoryReducer(started, { type: 'EDIT_CRYPTO_SELECTION', id, selection: selectCryptoNetwork('transfer', 'Solana', started.actionSetup!.cryptoSelection), context });
+    const usdc = editorHistoryReducer(onSolana, { type: 'EDIT_CRYPTO_SELECTION', id, selection: selectCryptoToken(onSolana.actionSetup!.cryptoSelection!, 'source', 'USDC'), context });
+    expect(usdc.actionSetup?.cryptoSelection).toEqual({ action: 'transfer', network: 'Solana', from: 'USDC' });
+  });
+  it('keeps catalog-network Send cards (Base, Arbitrum One, Ethereum, Robinhood Chain) and their searched assets unchanged', () => {
+    for (const network of ['Base', 'Arbitrum One', 'Ethereum', 'Robinhood Chain']) {
+      const selection = selectCryptoNetwork('transfer', network), other = cryptoTokenOptions(selection, 'source').find(token => token !== selection.from)!;
+      expect(selectCryptoToken(selection, 'source', other)).toEqual({ action: 'transfer', network, from: other });
+    }
+  });
+  it('offers each mainnet swap network its own tokens on both sides, whatever network a wallet is on', () => {
+    const networks = cryptoNetworks('swap', 'mainnet').map(profile => profile.network);
+    expect(networks).toEqual(expect.arrayContaining(['Solana', 'Arbitrum One', 'Base', 'Ethereum', 'Robinhood Chain']));
+    const solana = selectCryptoNetwork('swap', 'Solana');
+    expect(selectCryptoToken(solana, 'destination', 'USDT')).toEqual({ action: 'swap', network: 'Solana', from: 'SOL', to: 'USDT' });
+    expect(selectCryptoToken(solana, 'source', 'USDT')).toEqual({ action: 'swap', network: 'Solana', from: 'USDT', to: 'USDC' });
+    const arbitrum = selectCryptoNetwork('swap', 'Arbitrum One');
+    expect(selectCryptoToken(arbitrum, 'source', 'WETH')).toEqual({ action: 'swap', network: 'Arbitrum One', from: 'WETH', to: 'USDC' });
+  });
+  it('drops tokens the new network does not offer when a card changes network', () => {
+    const solanaSend = { action: 'transfer' as const, network: 'Solana', from: 'USDT' };
+    expect(selectCryptoNetwork('transfer', 'Base', solanaSend).from).not.toBe('USDT');
+    expect(validCryptoSelection(selectCryptoNetwork('transfer', 'Base', solanaSend))).toBe(true);
+    const baseSwap = selectCryptoNetwork('swap', 'Base');
+    const moved = selectCryptoNetwork('swap', 'Solana', { ...baseSwap, from: 'WETH' });
+    expect(cryptoTokenOptions(moved, 'source')).toContain(moved.from);
+    expect(moved.to && cryptoTokenOptions(moved, 'destination')).toContain(moved.to);
+    expect(validCryptoSelection(moved)).toBe(true);
+  });
+});
