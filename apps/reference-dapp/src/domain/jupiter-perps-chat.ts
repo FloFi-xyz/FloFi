@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { JUPITER_PERPS_MAINNET } from '@defi-workflow-engine/action-registry';
+import type { JupiterPerpsMarketId, JupiterPerpsSideId } from '@defi-workflow-engine/workflow-contracts';
+import { perpsUsdAmount } from './jupiter-perps-presentation';
+import { canonicalPerpsLeverage, JUPITER_PERPS_DEFAULT_SLIPPAGE, type JupiterPerpsCloseInput, type JupiterPerpsOpenInput } from './jupiter-perps-authoring';
+
+/**
+ * BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the Chat's deterministic reading of a Jupiter Perps request, in English and Portuguese. No model reads
+ * these sentences and nothing is guessed:
+ *
+ *   Open a SOL long with 20 USDC collateral and 2x leverage.     Abra um long de SOL com 20 USDC de colateral e alavancagem de 2x.
+ *   Open a BTC short with 20 USDC and 3x leverage.                Abrir short de BTC com 20 USDC e 3x.
+ *   Show my open perpetual positions.                             Mostre minhas posições abertas de perpétuos.
+ *   Close my SOL long position.                                   Feche minha posição long de SOL.
+ *
+ * An open needs its market (SOL, BTC or ETH), its direction, its USDC input collateral and its leverage: whatever the sentence does not state is
+ * asked, one question at a time; direction and leverage are never chosen for the owner. A close is resolved against the positions the protocol
+ * reports for the connected wallet (`resolvePerpsClose`): one match is prepared, several are asked, none is said. Only a market open and a full
+ * close exist here: limit orders, take profit / stop loss, a partial close and margin changes are refused as unsupported, never approximated.
+ */
+export type PerpsLanguage = 'EN' | 'PT';
+type Text = Readonly<Record<PerpsLanguage, string>>;
+type Options = Readonly<Record<PerpsLanguage, readonly string[]>>;
+export type PerpsDraft = { readonly market?: JupiterPerpsMarketId; readonly side?: JupiterPerpsSideId; readonly collateral?: string; readonly leverage?: string;
+  readonly slippage?: string };
+export type PerpsField = 'market' | 'side' | 'collateral' | 'leverage';
+/** One position the owner may close, as the protocol reported it (display values only; the position account identifies it). */
+export type PerpsCandidate = { readonly position: string; readonly market: JupiterPerpsMarketId; readonly side: JupiterPerpsSideId; readonly sizeUsd: string };
+export type PerpsQuestion =
+  | { readonly kind: 'OPEN'; readonly field: PerpsField; readonly draft: PerpsDraft }
+  | { readonly kind: 'CLOSE'; readonly candidates: readonly PerpsCandidate[]; readonly slippage: string };
+export type PerpsCloseRequest = { readonly market: JupiterPerpsMarketId | null; readonly side: JupiterPerpsSideId | null; readonly slippage: string };
+export type PerpsTurn =
+  | { readonly kind: 'NONE' }
+  | { readonly kind: 'CANCELLED'; readonly text: Text }
+  | { readonly kind: 'REFUSED'; readonly text: Text; readonly open: PerpsQuestion | null }
+  | { readonly kind: 'ASK'; readonly open: PerpsQuestion; readonly text: Text; readonly options: Options }
+  | { readonly kind: 'OPEN'; readonly input: JupiterPerpsOpenInput }
+  | { readonly kind: 'POSITIONS' }
+  | { readonly kind: 'CLOSE'; readonly request: PerpsCloseRequest }
+  | { readonly kind: 'CLOSE_SELECTED'; readonly input: JupiterPerpsCloseInput };
+
+const P = JUPITER_PERPS_MAINNET;
+const NONE: PerpsTurn = Object.freeze({ kind: 'NONE' });
+/** Lower case, no diacritics ("posições" → "posicoes"), single spaces: the grammar below is written against this form. */
+const plain = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const NUMBER = String.raw`([0-9]+(?:[.,][0-9]+)?)`;
+const LONG = /\b(?:long|comprad[oa])\b/, SHORT = /\b(?:short|vendid[oa])\b/;
+const PERP = /\bperp(?:s|etual|etuals|etuais|etuo|etuos|etua|etuas)?\b/;
+const POSITION = /\b(?:positions?|posic(?:ao|oes))\b/;
+const READ = /\b(?:show|list|view|see|check|display|what|which|do i have|mostr(?:e|ar|a)|list(?:e|ar|a)|ver|veja|quais|qual|exib(?:a|ir|e)|consult(?:e|ar|a)|tenho)\b/;
+const OWN = /\b(?:my|mine|i have|minhas?|meus?|tenho|open|abert[oa]s?)\b/;
+const CLOSE = /\b(?:close|exit|fech(?:e|ar|a)|encerr(?:e|ar|a)|zer(?:e|ar|a)|sair|saia)\b/;
+const OPEN = /\b(?:open|enter|go|buy|sell|abr(?:a|ir|e)|entr(?:e|ar)|compr(?:e|ar)|vend(?:a|er)|operar|opere)\b/;
+const CANCEL = /^(?:cancel|cancelar|cancela|never ?mind|forget it|deixa|deixa pra la|esquece|esqueca|stop|parar)[.!]?$/;
+const LEVERAGE_WORD = /\b(?:leverage|alavancagem|alavancad[oa])\b/;
+const UNSUPPORTED_ORDER = /\b(?:limit|limite|stop|stop ?loss|take ?profit|tp|sl|trigger|gatilho|trailing)\b/;
+const PARTIAL = /\b(?:half|metade|partial(?:ly)?|parcial(?:mente)?|part of|parte d[aeo])\b|[0-9]\s*%/;
+const MARGIN = /\b(?:add|remove|deposit|withdraw|increase|decrease|adicion\w*|remov\w*|deposit\w*|sac\w*|retir\w*|aument\w*|reduz\w*|diminu\w*)\b.*\b(?:collateral|margin|colateral|margem|garantia)\b/;
+const OTHER_PROTOCOL = /\b(?:hyperliquid|drift|phoenix|gmx|dydx|zeta|mango|flash ?trade|binance|bybit|okx)\b/;
+const OTHER_NETWORK = /\b(?:on|in|na|no|em)\s+(?:the\s+)?(?:base|arbitrum|optimism|polygon|bnb(?: chain)?|bsc|avalanche|robinhood(?: chain)?|devnet|testnet)\b/;
+const MARKETS: readonly (readonly [JupiterPerpsMarketId, RegExp])[] = [
+  ['SOL', /\bsol(?:[-/ ]?perp|[-/]?usd)?\b/], ['BTC', /\b(?:btc(?:[-/ ]?perp|[-/]?usd)?|bitcoin)\b/], ['ETH', /\b(?:eth(?:[-/ ]?perp|[-/]?usd)?|ethereum|ether)\b/]];
+const text = (EN: string, PT: string): Text => Object.freeze({ EN, PT });
+const noOptions: Options = Object.freeze({ EN: Object.freeze([]), PT: Object.freeze([]) });
+
+const COPY = {
+  cancelled: text('Cancelled. Nothing was prepared.', 'Cancelado. Nada foi preparado.'),
+  market: text('Which market: SOL, BTC or ETH?', 'Qual mercado: SOL, BTC ou ETH?'),
+  side: text('Long or Short? FloFi never picks the direction for you.', 'Long (comprado) ou Short (vendido)? A FloFi nunca escolhe a direção por você.'),
+  collateral: text('How much USDC do you want to put in as collateral? The position size is the collateral times the leverage.',
+    'Quanto USDC você quer colocar como colateral? O tamanho da posição é o colateral vezes a alavancagem.'),
+  leverage: text('What leverage? For example 2x. FloFi never picks the leverage for you.', 'Qual alavancagem? Por exemplo 2x. A FloFi nunca escolhe a alavancagem por você.'),
+  order: text('Jupiter Perps in FloFi only opens market positions. Limit orders, take profit, stop loss and triggers are not available here.',
+    'A Jupiter Perps na FloFi só abre posições a mercado. Ordens limite, take profit, stop loss e gatilhos não estão disponíveis aqui.'),
+  partial: text('Only a full close is available here. FloFi closes the whole position or nothing.', 'Só o fechamento total está disponível aqui. A FloFi fecha a posição inteira ou nada.'),
+  margin: text('Adding or removing collateral on an open position is not available here. You can open a position or close one in full.',
+    'Adicionar ou remover colateral de uma posição aberta não está disponível aqui. Você pode abrir uma posição ou fechar uma por inteiro.'),
+  protocol: text('Perpetuals in FloFi run only on Jupiter Perps, on Solana mainnet.', 'Os perpétuos na FloFi rodam apenas na Jupiter Perps, na Solana mainnet.'),
+  collateralAsset: text('The input collateral is USDC only. A long is collateralised by the market token: Jupiter converts your USDC inside the same transaction, and Review shows it.',
+    'O colateral de entrada é apenas USDC. Um long é colateralizado pelo token do mercado: a Jupiter converte o seu USDC na mesma transação, e a Revisão mostra isso.'),
+  amount: text('I could not read that amount safely. Write it without thousands separators, for example 20 or 20.5 USDC.',
+    'Não consegui ler esse valor com segurança. Escreva sem separador de milhar, por exemplo 20 ou 20.5 USDC.'),
+  leverageInvalid: text('That leverage is not valid here. Use a number of at least 1 with at most two decimals, for example 2x or 2.5x. The protocol applies its own range at simulation.',
+    'Essa alavancagem não é válida aqui. Use um número a partir de 1 com no máximo duas casas decimais, por exemplo 2x ou 2.5x. O protocolo aplica a própria faixa na simulação.'),
+  slippage: text(`Slippage must be between ${P.minimumSlippageBps / 100}% and ${P.maximumSlippageBps / 100}%.`, `O slippage precisa ficar entre ${P.minimumSlippageBps / 100}% e ${P.maximumSlippageBps / 100}%.`),
+  none: text('You have no open positions on Jupiter Perps for this wallet.', 'Você não tem posições abertas na Jupiter Perps nesta carteira.'),
+  which: text('Which position do you want to close in full?', 'Qual posição você quer fechar por inteiro?'),
+};
+const marketOptions: Options = Object.freeze({ EN: Object.freeze(['SOL', 'BTC', 'ETH']), PT: Object.freeze(['SOL', 'BTC', 'ETH']) });
+const sideOptions: Options = Object.freeze({ EN: Object.freeze(['Long', 'Short']), PT: Object.freeze(['Long', 'Short']) });
+const sideLabel = (side: JupiterPerpsSideId) => side === 'long' ? 'Long' : 'Short';
+/** A position's button: its market, direction and size as the protocol reported it (display only). */
+export const perpsCandidateLabel = (c: PerpsCandidate) => `${c.market} ${sideLabel(c.side)} · ${perpsUsdAmount(c.sizeUsd)} USD`;
+const candidateLabel = perpsCandidateLabel;
+
+/** A decimal as written ("20,5" → "20.5"), or null when its separator could be a thousands separator ("1,000", "1.000"). */
+function decimal(written: string): string | null {
+  if (/^[0-9]{1,3}[.,][0-9]{3}$/.test(written)) return null;
+  const value = written.replace(',', '.');
+  return /^(0|[1-9][0-9]*)(\.[0-9]+)?$/.test(value) ? value : null;
+}
+function marketsNamed(input: string, answering: boolean): JupiterPerpsMarketId[] {
+  const found = MARKETS.filter(([, pattern]) => pattern.test(input)).map(([id]) => id);
+  // "Solana" names the network in "on Solana" / "na Solana"; it names the market only when nothing else does and it is not that phrase.
+  if (!found.includes('SOL') && /\bsolana\b/.test(input) && (answering || (!found.length && !/\b(?:on|in|na|no|em)\s+(?:the\s+)?solana\b/.test(input)))) found.push('SOL');
+  return found;
+}
+type Reading = { readonly draft: PerpsDraft; readonly refusal: Text | null; readonly conflict: readonly PerpsField[] };
+/** Everything a message states about an open, each value exactly as written; a value written twice differently is a conflict (asked, never picked). */
+function read(input: string, answering: PerpsField | null): Reading {
+  const draft: { -readonly [K in keyof PerpsDraft]: PerpsDraft[K] } = {}, conflict: PerpsField[] = [];
+  const long = LONG.test(input), short = SHORT.test(input);
+  if (long && short) conflict.push('side'); else if (long || short) draft.side = long ? 'long' : 'short';
+  // Collateral: an amount in USDC. An amount in another token is refused (the input collateral is USDC only); "size" words leave it to be asked.
+  const foreign = new RegExp(String.raw`${NUMBER}\s*(?:usdt|sol|btc|eth|wbtc|weth|jlp)\b`).test(input.replace(/\b(?:sol|btc|eth)[-/ ]?(?:perp|usd)\b/g, ''));
+  const amounts = [...input.matchAll(new RegExp(String.raw`${NUMBER}\s*usdc\b`, 'g'))].map(m => m[1]!);
+  const sized = /\b(?:size|sized|notional|tamanho|nocional)\b/.test(input);
+  let refusal: Text | null = foreign ? COPY.collateralAsset : null;
+  if (amounts.length && !sized) {
+    const values = new Set(amounts.map(decimal));
+    if (values.has(null)) refusal ??= COPY.amount;
+    else if (values.size > 1) conflict.push('collateral');
+    else draft.collateral = [...values][0]!;
+  }
+  // Leverage: "2x", "2.5 x", "leverage 2", "alavancagem de 2", "2 times" / "2 vezes".
+  const leverages = [...input.matchAll(new RegExp(String.raw`${NUMBER}\s*x\b`, 'g')), ...input.matchAll(new RegExp(String.raw`${NUMBER}\s*(?:times|vezes)\b`, 'g')),
+    ...input.matchAll(new RegExp(String.raw`\b(?:leverage|alavancagem)(?:\s+(?:of|de|em|at|a))?\s+${NUMBER}(?!\s*(?:usdc|%|bps|[0-9.,]))`, 'g'))].map(m => m[1]!);
+  if (leverages.length) {
+    const values = new Set(leverages.map(written => { const value = decimal(written); try { return value === null ? null : canonicalPerpsLeverage(value); } catch { return null; } }));
+    if (values.has(null)) refusal ??= COPY.leverageInvalid;
+    else if (values.size > 1) conflict.push('leverage');
+    else draft.leverage = [...values][0]!;
+  }
+  const slippage = new RegExp(String.raw`\bslippage(?:\s+(?:of|de|max|maximo|maximum))?\s+${NUMBER}\s*(bps|%)`).exec(input);
+  if (slippage) {
+    const value = decimal(slippage[1]!), bps = value === null ? NaN : slippage[2] === '%' ? Number(value) * 100 : Number(value);
+    if (!Number.isInteger(bps) || bps < P.minimumSlippageBps || bps > P.maximumSlippageBps) refusal ??= COPY.slippage;
+    else draft.slippage = String(bps);
+  }
+  const markets = marketsNamed(input, answering === 'market');
+  if (markets.length > 1) conflict.push('market'); else if (markets.length === 1) draft.market = markets[0]!;
+  // A bare answer to the open question: "3" / "3x" for the leverage, "20" / "20 usdc" for the collateral.
+  const bare = new RegExp(String.raw`^${NUMBER}\s*(x|usdc)?[.!]?$`).exec(input);
+  if (bare && answering === 'leverage' && bare[2] !== 'usdc' && draft.leverage === undefined) {
+    const value = decimal(bare[1]!);
+    try { if (value === null) throw new Error('AMBIGUOUS'); draft.leverage = canonicalPerpsLeverage(value); refusal = null; } catch { refusal = COPY.leverageInvalid; }
+  }
+  if (bare && answering === 'collateral' && bare[2] !== 'x' && draft.collateral === undefined) {
+    const value = decimal(bare[1]!);
+    if (value === null) refusal = COPY.amount; else { draft.collateral = value; refusal = null; }
+  }
+  return { draft, refusal, conflict };
+}
+const ASK_ORDER: readonly PerpsField[] = ['market', 'side', 'collateral', 'leverage'];
+function ask(field: PerpsField, draft: PerpsDraft): PerpsTurn {
+  return { kind: 'ASK', open: { kind: 'OPEN', field, draft }, text: COPY[field], options: field === 'market' ? marketOptions : field === 'side' ? sideOptions : noOptions };
+}
+/** The open the draft states, or the next question it still needs. */
+function advance(draft: PerpsDraft, conflict: readonly PerpsField[] = []): PerpsTurn {
+  const missing = ASK_ORDER.find(field => conflict.includes(field) || draft[field] === undefined);
+  if (missing) return ask(missing, draft);
+  if (!/^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$/.test(draft.collateral!) || /^0(\.0+)?$/.test(draft.collateral!)) return { kind: 'REFUSED', text: COPY.amount, open: { kind: 'OPEN', field: 'collateral', draft } };
+  return { kind: 'OPEN', input: { operation: 'open', market: draft.market!, side: draft.side!, collateral: draft.collateral!, leverage: draft.leverage!,
+    slippage: draft.slippage ?? JUPITER_PERPS_DEFAULT_SLIPPAGE } };
+}
+const unsupported = (input: string, closing: boolean): Text | null =>
+  OTHER_PROTOCOL.test(input) || OTHER_NETWORK.test(input) ? COPY.protocol : UNSUPPORTED_ORDER.test(input) ? COPY.order
+    // A stated slippage ("slippage 1%") is not a share of the position.
+    : closing && PARTIAL.test(input.replace(/\bslippage[^,;]*?(?:bps|%)/, '')) ? COPY.partial : null;
+
+/**
+ * One chat message, read against the open perps question (if any). `NONE`: the message is not a perps request (the conversation continues with its
+ * other readers). Pure: the wallet's positions are read by the caller for `POSITIONS` and `CLOSE` and resolved with `resolvePerpsClose`.
+ */
+export function decidePerpsTurn(message: string, open: PerpsQuestion | null): PerpsTurn {
+  if (typeof message !== 'string' || message.length > 1024) return NONE;
+  const input = plain(message);
+  if (!input) return NONE;
+  if (open && CANCEL.test(input)) return { kind: 'CANCELLED', text: COPY.cancelled };
+  const side = LONG.test(input) || SHORT.test(input), perp = PERP.test(input);
+  const leveraged = new RegExp(String.raw`[0-9]\s*x\b`).test(input) || LEVERAGE_WORD.test(input);
+  // A fresh request is recognised by its own words, whatever question is open (it replaces that question).
+  // "Show my open perpetual positions" (the owner's own positions: "what is a long position?" is a question for the other readers).
+  if ((perp || side) && POSITION.test(input) && READ.test(input) && OWN.test(input) && !CLOSE.test(input)) return { kind: 'POSITIONS' };
+  // Collateral changes on an open position are not part of this integration; they are said as such, never read as an open or a close.
+  if (MARGIN.test(input) && (perp || side) && !leveraged) return { kind: 'REFUSED', text: COPY.margin, open: null };
+  if (/^(?:my |meus? |minhas? )?perps?(?: positions?)?[.?!]?$/.test(input)) return { kind: 'POSITIONS' };
+  if (CLOSE.test(input) && (perp || side)) {
+    const refusal = unsupported(input, true);
+    if (refusal) return { kind: 'REFUSED', text: refusal, open: null };
+    const reading = read(input, null);
+    if (reading.refusal === COPY.slippage) return { kind: 'REFUSED', text: COPY.slippage, open: null };
+    return { kind: 'CLOSE', request: { market: reading.conflict.includes('market') ? null : reading.draft.market ?? null,
+      side: reading.conflict.includes('side') ? null : reading.draft.side ?? null, slippage: reading.draft.slippage ?? JUPITER_PERPS_DEFAULT_SLIPPAGE } };
+  }
+  const fresh = (OPEN.test(input) && (side || perp || leveraged)) || (side && (leveraged || /[0-9]\s*usdc\b/.test(input))) || /^(?:long|short)\s+\S/.test(input);
+  if (fresh && !(open?.kind === 'OPEN' && /^(?:long|short|comprad[oa]|vendid[oa])[.!]?$/.test(input))) {
+    const refusal = unsupported(input, false);
+    if (refusal) return { kind: 'REFUSED', text: refusal, open: null };
+    const reading = read(input, null);
+    if (reading.refusal) return { kind: 'REFUSED', text: reading.refusal, open: null };
+    return advance(reading.draft, reading.conflict);
+  }
+  if (!open) return NONE;
+  if (open.kind === 'CLOSE') {
+    // The answer names one of the offered positions: its button, its number, or the market and/or direction that leaves exactly one.
+    const ordinal = /^(?:#|n[o.]? ?)?([1-9])[.)]?$/.exec(input);
+    if (ordinal) { const chosen = open.candidates[Number(ordinal[1]) - 1]; return chosen ? selected(chosen, open.slippage) : again(open); }
+    const exact = open.candidates.find(c => plain(candidateLabel(c)) === input);
+    if (exact) return selected(exact, open.slippage);
+    const markets = marketsNamed(input, true), long = LONG.test(input), short = SHORT.test(input);
+    if (!markets.length && !long && !short) return NONE;
+    const left = open.candidates.filter(c => (!markets.length || markets.includes(c.market)) && (long === short || c.side === (long ? 'long' : 'short')));
+    return left.length === 1 ? selected(left[0]!, open.slippage) : again(open);
+  }
+  const reading = read(input, open.field);
+  const stated = Object.keys(reading.draft).length > 0 || reading.conflict.length > 0 || reading.refusal !== null;
+  if (!stated) return NONE;
+  if (reading.refusal) return { kind: 'REFUSED', text: reading.refusal, open };
+  // The answer fills what was asked (and anything else it states); it never overwrites what the owner already said unless it says so again.
+  return advance({ ...open.draft, ...reading.draft }, reading.conflict);
+}
+const selected = (c: PerpsCandidate, slippage: string): PerpsTurn =>
+  ({ kind: 'CLOSE_SELECTED', input: { operation: 'close', market: c.market, side: c.side, position: c.position, slippage } });
+const again = (open: Extract<PerpsQuestion, { kind: 'CLOSE' }>): PerpsTurn =>
+  ({ kind: 'ASK', open, text: COPY.which, options: { EN: open.candidates.map(candidateLabel), PT: open.candidates.map(candidateLabel) } });
+
+/**
+ * A close request against the positions the protocol reports for the connected wallet now. One match is prepared (its position account is the
+ * protocol's own); several are asked with one button each; none is said as such. Never a position chosen for the owner.
+ */
+export function resolvePerpsClose(request: PerpsCloseRequest, positions: readonly PerpsCandidate[]): PerpsTurn {
+  if (!positions.length) return { kind: 'REFUSED', text: COPY.none, open: null };
+  const matches = positions.filter(p => (request.market === null || p.market === request.market) && (request.side === null || p.side === request.side));
+  if (!matches.length) {
+    const wanted = [request.market, request.side ? sideLabel(request.side) : null].filter(Boolean).join(' ');
+    const held = positions.map(p => `${p.market} ${sideLabel(p.side)}`).join(', ');
+    return { kind: 'REFUSED', open: null, text: text(`You have no open ${wanted} position on Jupiter Perps. Open positions: ${held}.`,
+      `Você não tem posição ${wanted} aberta na Jupiter Perps. Posições abertas: ${held}.`) };
+  }
+  if (matches.length === 1) return selected(matches[0]!, request.slippage);
+  return again({ kind: 'CLOSE', candidates: matches.map(p => ({ position: p.position, market: p.market, side: p.side, sizeUsd: p.sizeUsd })), slippage: request.slippage });
+}
+/** The canonical English sentence of an open (what the chat echoes and the tests re-read). */
+export const perpsOpenSentence = (i: JupiterPerpsOpenInput): string =>
+  `open a ${i.market} ${i.side} with ${i.collateral} USDC collateral and ${i.leverage}x leverage`;
+
+/** What the chat says around a perps turn (both languages). */
+export const PERPS_CHAT_COPY = Object.freeze({
+  connect: text('Connect your Solana wallet first: positions are read for the connected wallet on Solana mainnet.',
+    'Conecte a sua carteira Solana primeiro: as posições são lidas da carteira conectada na Solana mainnet.'),
+  unavailable: text('Jupiter Perps is not enabled in this FloFi deployment, so nothing was read or prepared.',
+    'A Jupiter Perps não está habilitada nesta implantação da FloFi, então nada foi lido nem preparado.'),
+  unverified: text('Jupiter Perps positions could not be read from the public protocol here, so nothing is shown.',
+    'As posições da Jupiter Perps não puderam ser lidas do protocolo público aqui, então nada é mostrado.'),
+  otherSteps: text('A perpetual position is its own workflow: it is never combined with other actions. Create a new workflow to continue.',
+    'Uma posição perpétua é um fluxo próprio: ela nunca é combinada com outras ações. Crie um novo fluxo para continuar.'),
+  busy: text('A Jupiter Perps request is still being signed or verified. Wait for its result before preparing another one.',
+    'Uma solicitação da Jupiter Perps ainda está sendo assinada ou verificada. Aguarde o resultado antes de preparar outra.'),
+});
+const percent = (bps: string) => `${Number(bps) / 100}%`;
+/**
+ * The chat's confirmation of a prepared perps step: exactly what the owner asked, and that nothing is signed or sent before Review. The slippage
+ * bound is said because the owner may not have stated it (the profile's default is used; any other value is the owner's own words).
+ */
+export function perpsPreparedText(input: JupiterPerpsOpenInput | JupiterPerpsCloseInput): { readonly text: Text; readonly notes: Readonly<Record<PerpsLanguage, readonly string[]>> } {
+  const side = sideLabel(input.side), market = `${input.market}-PERP`;
+  if (input.operation === 'open') return {
+    text: text(`Prepared: open a ${side} on ${market} with ${input.collateral} USDC collateral and ${input.leverage}x leverage on Jupiter Perps (Solana mainnet). Nothing is signed or sent until you review it and sign in your wallet.`,
+      `Preparado: abrir um ${side} em ${market} com ${input.collateral} USDC de colateral e alavancagem de ${input.leverage}x na Jupiter Perps (Solana mainnet). Nada é assinado nem enviado até você revisar e assinar na sua carteira.`),
+    notes: { EN: [`Max slippage on the entry price: ${percent(input.slippage)}.`, 'Review shows the position size, entry and liquidation prices and every protocol fee before you sign. If you already hold this position, the protocol increases it and Review shows the result.'],
+      PT: [`Slippage máximo no preço de entrada: ${percent(input.slippage)}.`, 'A Revisão mostra o tamanho da posição, os preços de entrada e de liquidação e todas as taxas do protocolo antes de você assinar. Se você já tem essa posição, o protocolo a aumenta e a Revisão mostra o resultado.'] } };
+  return {
+    text: text(`Prepared: close your ${market} ${side} position in full on Jupiter Perps (Solana mainnet). Nothing is signed or sent until you review it and sign in your wallet.`,
+      `Preparado: fechar por inteiro a sua posição ${side} em ${market} na Jupiter Perps (Solana mainnet). Nada é assinado nem enviado até você revisar e assinar na sua carteira.`),
+    notes: { EN: [`Max slippage on the exit price: ${percent(input.slippage)}.`, 'Review shows the size closed, estimated proceeds, PnL and fees before you sign.'],
+      PT: [`Slippage máximo no preço de saída: ${percent(input.slippage)}.`, 'A Revisão mostra o tamanho fechado, o valor estimado a receber, o PnL e as taxas antes de você assinar.'] } };
+}

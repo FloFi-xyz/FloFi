@@ -22,13 +22,14 @@ import { useUniswapLiquidity } from './uniswap-liquidity-store';
 import { useRobinhoodTransfer } from './robinhood-transfer-store';
 import { useSolanaTransfer } from './solana-transfer-store';
 import { useOptionalSolanaLending } from './solana-lending-store';
+import { useOptionalJupiterPerps } from './jupiter-perps-store';
 
 /** Explicit requests only. Existing stores retain all submission and journal semantics. */
 export function useExecutionStart(kind: SimulationSource['kind'], wallet: ReviewWallet): ExecutionStart {
   const modeA = useModeA(), modeB = useModeB(), composition = useComposition(), liquidity = useLiquidity();
   const supply = useSupply(), lending = useLending(), router = useRouter(), universal = useUniversalRouter(), publicSwap = usePublicTestnet();
   const jupiter = useJupiter(), solanaPool = useSolanaLiquidity(), uniswapPool = useUniswapLiquidity(), transfer = useRobinhoodTransfer(), solanaComposition = useSolanaComposition();
-  const solanaTransfer = useSolanaTransfer(), solanaLending = useOptionalSolanaLending();
+  const solanaTransfer = useSolanaTransfer(), solanaLending = useOptionalSolanaLending(), solanaPerps = useOptionalJupiterPerps();
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: a staged (or attached) Uniswap position-management run is served by the position store.
   const position = useOptionalUniswapPosition(), positionRun = position?.engaged ? position : null;
   const result: ExecutionStart = { ready: false, started: false, start: null, prompt: null, expiresAt: null };
@@ -91,6 +92,15 @@ export function useExecutionStart(kind: SimulationSource['kind'], wallet: Review
       attach(Boolean(r?.authorization && r.authorization === r.review.commitment && !solanaLending.retired && !solanaLending.busy && !r.attempt && r.verdict === 'PENDING' &&
         solanaLending.executionEnabled), Boolean(r?.attempt), solanaLending.execute, 'Sign the reviewed lending transaction in your wallet.');
       if (!solanaLending.executionEnabled) result.reason = 'Execution is unavailable on this network.'; break;
+    }
+    case 'solana-perps': {
+      // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: one exact wallet request, only under the run's accepted Review, nothing attempted yet. The owner
+      // signs in the wallet; FloFi never signs and never starts this on its own.
+      const r = solanaPerps?.record;
+      if (!solanaPerps) { result.reason = 'Wallet execution is unavailable for this workflow.'; break; }
+      attach(Boolean(r?.authorization && r.authorization === r.review.commitment && !solanaPerps.retired && !solanaPerps.busy && !r.attempt && r.verdict === 'PENDING' &&
+        solanaPerps.executionEnabled), Boolean(r?.attempt), solanaPerps.execute, 'Sign the reviewed Jupiter Perps transaction in your wallet.');
+      if (!solanaPerps.executionEnabled) result.reason = 'Execution is unavailable on this network.'; break;
     }
     case 'solana-pool': {
       const r = solanaPool.record;
@@ -213,7 +223,7 @@ export function useExecutionStart(kind: SimulationSource['kind'], wallet: Review
     result.next = result.ready && safeNext ? result.start : null;
   }
   result.check = kind === 'supply' ? supply.observe : kind === 'lending' ? lending.observe : kind === 'router' ? router.observe : kind === 'universal' ? universal.observe : kind === 'public' ? publicSwap.observe
-    : kind === 'solana-swap' ? jupiter.observe : kind === 'solana-transfer' ? solanaTransfer.observe : kind === 'solana-lending' ? solanaLending?.observe ?? null : kind === 'solana-pool' ? solanaPool.observe : kind === 'solana-composition' ? solanaComposition.observe : kind === 'uniswap-pool' ? positionRun?.observe ?? uniswapPool.observe : kind === 'transfer' ? transfer.observe
+    : kind === 'solana-swap' ? jupiter.observe : kind === 'solana-transfer' ? solanaTransfer.observe : kind === 'solana-lending' ? solanaLending?.observe ?? null : kind === 'solana-perps' ? solanaPerps?.observe ?? null : kind === 'solana-pool' ? solanaPool.observe : kind === 'solana-composition' ? solanaComposition.observe : kind === 'uniswap-pool' ? positionRun?.observe ?? uniswapPool.observe : kind === 'transfer' ? transfer.observe
     : kind === 'fork-swap' ? () => { const a = modeA.execution?.attempts.at(-1); if (a && (a.stepId === 'step-approve' || a.stepId === 'step-swap')) modeA.observe(a.stepId); }
     : kind === 'delegated-swap' ? modeB.refresh : kind === 'composition' ? composition.refresh : null;
   return result;

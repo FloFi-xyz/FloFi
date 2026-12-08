@@ -108,6 +108,17 @@ describe('Jupiter Perps mainnet replays (PUBLIC_READ_ONLY transcripts, offline)'
       expect(s.refusal).toBe(code);
     });
 
+  it('reports the API\'s insufficient-funds refusal as such, without naming which balance is short', async () => {
+    // The answer the public API gave a read-only request for a wallet without the funds (observed 2026-12-08), put in place of the recorded one.
+    const s = perpsScenario('open-long-sol');
+    const calls = s.simulate.map((c): PerpsCall => c.port === 'http' && c.request.path === P.endpoints.increase ? { ...c, answer: { status: 422,
+      body: { code: 'insufficient_funds', message: 'Insufficient funds to execute the request. Please check your SOL or token balance.', metadata: null } } } : c);
+    const r = perpsReplay(calls);
+    const error = await simulateJupiterPerps({ workflow: perpsWorkflow(s.fields), owner: s.owner, rpc: r.rpc, http: r.http, now: s.now }).then(() => null, (e: unknown) => e);
+    expect(error).toBeInstanceOf(JupiterPerpsRefusal);
+    expect(error).toMatchObject({ message: 'JUPITER_PERPS_INSUFFICIENT_FUNDS', protocolCode: 'insufficient_funds' });
+  });
+
   it('refuses an API answer that is not exactly the declared operation', async () => {
     const s = perpsScenario('open-short-btc'), workflow = perpsWorkflow(s.fields), wrongOwner = perpsScenario('close-long-eth').owner;
     const attempt = (calls: PerpsCall[]) => { const r = perpsReplay(calls); return simulateJupiterPerps({ workflow, owner: s.owner, rpc: r.rpc, http: r.http, now: s.now }); };

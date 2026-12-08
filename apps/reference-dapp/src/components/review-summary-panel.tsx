@@ -25,6 +25,7 @@ import { isIncludedNetworkFee, paidToPimlicoNote, SIGNATURES_LABEL } from '../do
 import type { NativeFeeShortfall } from '../user-funded/groups';
 import { OperationSummary, StepSummaryCard, WorkflowTechnicalFacts } from './operation-summary';
 import { liquidityPositionResultRows, positionWorkflowOf } from '../domain/liquidity-position-summary';
+import { JUPITER_PERPS_MATERIAL_DETAILS } from '../domain/jupiter-perps-presentation';
 
 export type ReviewSummaryPanelProps = {
   workflow: Workflow; context: ReviewContext; source: SimulationSource; authorization: ReviewAuthorization; wallet: ReviewWallet;
@@ -143,6 +144,10 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
     {position ? positionRows(stage) : <>
       {step?.minimum && <div><dt>{t(poolQuote ? 'Estimated minimum' : 'Minimum you receive')}</dt><dd className="numeric"><TokenAmountText value={step.minimum} rounding="down"/></dd></div>}
     </>}
+    {/* Jupiter Perps: the position terms the owner authorizes (market and side, size, leverage, entry and liquidation price, slippage, the
+        protocol's fees) are the Review's own rows; the labels exist only on a perps step, and every other detail stays under Technical details. */}
+    {step?.details.filter(line => JUPITER_PERPS_MATERIAL_DETAILS.includes(line.label)).map(line =>
+      <div key={line.label} data-perps-row={line.label}><dt>{t(line.label)}</dt><dd className="numeric">{t(line.value)}</dd></div>)}
     {sim.fees.filter(line => line.treatment === 'CEILING' || line.treatment === 'ADDITIONAL').map(line => {
       // ADR-0010 §4 review UX6: a fee paid in a token to Pimlico says so beside its amount (who is paid, in which token).
       const paidTo = paidToPimlicoNote(line);

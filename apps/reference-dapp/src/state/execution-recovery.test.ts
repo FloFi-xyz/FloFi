@@ -22,6 +22,7 @@ vi.mock('./robinhood-transfer-store', () => ({ useRobinhoodTransfer: () => f.sto
 vi.mock('./solana-transfer-store', () => ({ useSolanaTransfer: () => ({ record: null, busy: false, retired: false, recovered: false, error: null }) }));
 // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Solana lending store is not mounted in this harness (idle: no lending run).
 vi.mock('./solana-lending-store', () => ({ useOptionalSolanaLending: () => null }));
+vi.mock('./jupiter-perps-store', () => ({ useOptionalJupiterPerps: () => null }));
 vi.mock('./cow-store', () => ({ useCow: () => f.stores.cow }));
 beforeEach(() => {
   const fixture = reviewFixture(); f.workflow = fixture.workflow; f.context = fixture.context;

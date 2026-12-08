@@ -18,6 +18,8 @@ import type { DisplayRounding } from './token-amount-display';
 import type { useRobinhoodTransfer } from '../state/robinhood-transfer-store';
 import type { useSolanaTransfer } from '../state/solana-transfer-store';
 import type { useSolanaLending } from '../state/solana-lending-store';
+import type { useJupiterPerps } from '../state/jupiter-perps-store';
+import { jupiterPerpsRefusal, jupiterPerpsReviewView } from './jupiter-perps-presentation';
 import { lendingPercent, SOLANA_LENDING_OPERATION_LABELS, SOLANA_LENDING_POSITION_KINDS } from './solana-lending-review';
 import type { useModeA } from '../state/mode-a-store';
 import type { useModeB } from '../state/mode-b-store';
@@ -60,6 +62,8 @@ export type SimulationSource =
   | { kind: 'solana-transfer'; state: Snapshot<ReturnType<typeof useSolanaTransfer>> }
   /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend step on Solana mainnet-beta. */
   | { kind: 'solana-lending'; state: Snapshot<ReturnType<typeof useSolanaLending>> }
+  /** BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: a Jupiter Perps step on Solana mainnet-beta. */
+  | { kind: 'solana-perps'; state: Snapshot<ReturnType<typeof useJupiterPerps>> }
   | { kind: 'fork-swap'; state: Snapshot<ReturnType<typeof useModeA>> }
   | { kind: 'delegated-swap'; state: Snapshot<ReturnType<typeof useModeB>> }
   | { kind: 'composition'; state: Snapshot<ReturnType<typeof useComposition>> }
@@ -272,6 +276,9 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend refusal keeps its protocol-native sentence (before the broad rules).
   const lending = solanaLendingRefusal(error);
   if (lending) return lending;
+  // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: a Jupiter Perps refusal keeps its own sentence (before the broad rules).
+  const perps = jupiterPerpsRefusal(error);
+  if (perps) return perps;
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: a position operation's own refusals (Uniswap v3 and Orca), before the broad rules below.
   if (/^(?:UNISWAP|ORCA)_POSITION_NOTHING_TO_COLLECT$/.test(error)) return 'This position has nothing to collect right now, so nothing was simulated or sent.';
   if (/^(?:UNISWAP|ORCA)_POSITION_EMPTY$/.test(error)) return 'This position has no liquidity left to remove, so nothing was simulated or sent.';
@@ -973,6 +980,20 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       if (q.product === 'JUPITER_EARN' && q.operation === 'supply') warn('info', 'Not collateral: a Jupiter Lend Earn deposit cannot back a loan.');
       if (q.mode === 'FULL' && q.operation === 'repay') warn('info', 'Repay all spends at most the amount shown. Whether any debt is left is confirmed after the transaction lands.');
       warn('info', 'Rates are variable and read on chain; they can change after this Review.');
+      break;
+    }
+    case 'solana-perps': {
+      // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the position terms and the protocol's own fees (deducted from the collateral, never paid on top), the
+      // SOL network fee, and the liquidation risk. Every figure is the protocol's quote or the read-only simulation of its transaction: an estimate
+      // until reconciled. A MOCKED run (closed replay) is never presented as a result (`guard`).
+      const r = source.state.record; if (!r) break; const q = r.review;
+      if (!guard(same(q.workflow), r.provenance, iso(q.expiresAt), r.error)) break;
+      const s = step(), shown = jupiterPerpsReviewView(q);
+      result(s, shown.input, shown.result, q.providerLabel, shown.minimum);
+      if (s) { s.action = shown.action; s.resultLabel = q.operation === 'close' ? 'Expected output' : 'Expected action'; s.details.push(...shown.details); }
+      fee('Estimated network fee', q.networkCost.feeLamports, 9, 'SOL', undefined, 'ADDITIONAL');
+      fee('Maximum network fee and account rent', q.networkCost.maximumNetworkCostLamports, 9, 'SOL', 'Ceiling for the fee and any one-time account rent, not an additional charge.', 'CEILING');
+      for (const warning of shown.warnings) warn(warning.severity, warning.message);
       break;
     }
     case 'fork-swap': {

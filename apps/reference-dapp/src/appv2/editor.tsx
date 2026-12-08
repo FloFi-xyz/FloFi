@@ -233,7 +233,7 @@ function PlanCard({ view, staged, closer }: { view: ShellView; staged: boolean; 
     </div>
     <ol className={styles.planSteps}>{view.plan.map((step, index) => {
       const where = [step.provider ? tr(step.provider.replace(/Cross-chain Router/g, 'Router')) : null, step.chain.split(' → ').map(side => tr(plainNetwork(side))).join(' → ')].filter(Boolean).join(' · ');
-      const what = planValue(step.amount, step.pair);
+      const what = planValue(tr(step.amount), step.pair);
       return <li key={step.nodeId} className={styles.planStep}>
         <span className={styles.planNumber} aria-hidden="true">{index + 1}</span>
         <span className={styles.planText}><strong>{tr(step.action)}</strong>{where && <span>{where}</span>}</span>

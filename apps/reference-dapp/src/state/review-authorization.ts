@@ -21,6 +21,8 @@ import { useOptionalUniswapPosition } from './uniswap-position-store';
 import { useRobinhoodTransfer } from './robinhood-transfer-store';
 import { useSolanaTransfer } from './solana-transfer-store';
 import { useOptionalSolanaLending } from './solana-lending-store';
+import { useOptionalJupiterPerps } from './jupiter-perps-store';
+import { JUPITER_PERPS_MAINNET } from '@defi-workflow-engine/action-registry';
 import { useAcross } from './across-store';
 import { useBuild009Wallet } from './build009-wallet-store';
 import { useExecutionEnvironment } from './capability-store';
@@ -66,7 +68,8 @@ export function useReviewAuthorization(kind: SimulationSource['kind'], operation
   const modeA = useModeA(), modeB = useModeB(), composition = useComposition(), liquidity = useLiquidity();
   const supply = useSupply(), lending = useLending(), router = useRouter(), universal = useUniversalRouter(), publicSwap = usePublicTestnet();
   const jupiter = useJupiter(), solanaPool = useSolanaLiquidity(), uniswapPool = useUniswapLiquidity(), transfer = useRobinhoodTransfer(), across = useAcross();
-  const sharedWallet = useBuild009Wallet(), solanaComposition = useSolanaComposition(), solanaTransfer = useSolanaTransfer(), solanaLending = useOptionalSolanaLending();
+  const sharedWallet = useBuild009Wallet(), solanaComposition = useSolanaComposition(), solanaTransfer = useSolanaTransfer(), solanaLending = useOptionalSolanaLending()
+  const solanaPerps = useOptionalJupiterPerps();
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: a staged (or attached) Uniswap position-management run is served by the position store.
   const uniswapPosition = useOptionalUniswapPosition();
   const { restorationEpoch } = useWorkflow();
@@ -127,6 +130,15 @@ export function useReviewAuthorization(kind: SimulationSource['kind'], operation
       attach(q.commitment, q.manifest, q.policy, r.authorization === q.commitment, solanaLending.review,
         !solanaLending.busy && !solanaLending.retired && !r.attempt && r.verdict === 'PENDING', q);
       authorization.tokens.push({ address: q.asset.mint, chain: q.chain, symbol: q.asset.symbol, decimals: q.asset.decimals });
+      break;
+    }
+    case 'solana-perps': {
+      // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the exact Jupiter Perps Review (its manifest binds the owner, the market, the direction and the
+      // USDC bound); approvable only before any attempt exists. The protocol asks no token approval.
+      const r = solanaPerps?.record, q = r?.review; if (!solanaPerps || !r || !q) break;
+      attach(q.commitment, q.manifest, q.policy, r.authorization === q.commitment, solanaPerps.review,
+        !solanaPerps.busy && !solanaPerps.retired && !r.attempt && r.verdict === 'PENDING', q);
+      authorization.tokens.push({ address: JUPITER_PERPS_MAINNET.collateral.mint, chain: q.chain, symbol: JUPITER_PERPS_MAINNET.collateral.symbol, decimals: JUPITER_PERPS_MAINNET.collateral.decimals });
       break;
     }
     case 'solana-pool': {

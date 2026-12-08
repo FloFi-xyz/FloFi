@@ -12,6 +12,7 @@ import { resolveNetworkAsset } from './asset-catalogs';
 import { shellChainLabel } from './product-shell';
 import { solanaNotSubmittedReason } from './solana-refusal';
 import type { SolanaWalletChange } from '@defi-workflow-engine/reference-compiler';
+import { JUPITER_PERPS_MAINNET } from '@defi-workflow-engine/action-registry';
 import { solanaLendingRepayOutcome, type SolanaLendingObservedFacts } from './solana-lending-review';
 
 export type EvidenceIdentifier = { label: string; value: string; kind: 'transaction' | 'order' | 'reference'; chain?: string; explorer?: string | null; status?: string;
@@ -348,6 +349,25 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
       }
       detail('Protocol', record.review.providerLabel); detail('Market', record.review.marketLabel); detail('Market account', record.review.market, true);
       if (record.review.position.address) detail('Position account', record.review.position.address, true);
+      break;
+    }
+    case 'solana-perps': {
+      // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the USDC the owner's wallet actually paid (an open) or received (a close), as the finalized
+      // transaction's own token balances prove it, the SOL fee, and the position account. Position figures are never inferred here.
+      const record = source.state.record; if (!record) break;
+      evidence.wallet = record.review.owner; bundle(record.evidence?.bundle, record.evidence?.bundleHash);
+      if (record.attempt) failure('transaction', record.attempt.state, record.attempt.signature, record.notSubmitted ? record.walletDiagnostic?.code : undefined);
+      refused('transaction', record);
+      const observed = (record.observations as readonly ((typeof record.observations)[number] & { readonly feeLamports?: string | null; readonly positionEffect?: string | null })[])
+        .findLast(item => item.signature === record.attempt?.signature);
+      fee('transaction', record.review.chain, observed?.signature, observed?.feeLamports, 9, 'SOL');
+      if (record.attempt?.reconciled && observed?.verdict === 'RECONCILED') {
+        const q = record.review, usdc = JUPITER_PERPS_MAINNET.collateral;
+        if (q.operation === 'open') amount('transaction', 'Collateral paid', record.spentAmounts?.[0]?.amount, usdc.decimals, usdc.symbol, q.open?.input.amount);
+        else amount('transaction', 'Actual received', record.receivedAmounts?.[0]?.amount, usdc.decimals, usdc.symbol, q.close?.estimatedReceive);
+        if (observed.positionEffect === 'NOT_ISOLATED') evidence.limitations.push('The position changed after the transaction landed (another operation or a liquidation), so only the transaction and the balances it moved are proven.');
+      }
+      detail('Protocol', record.review.providerLabel); detail('Perp market', record.review.marketLabel); detail('Position account', record.review.position, true);
       break;
     }
     case 'solana-pool': {

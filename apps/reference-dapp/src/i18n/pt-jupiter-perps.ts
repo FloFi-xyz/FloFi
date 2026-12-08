@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/** BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: Portuguese for Jupiter Perps (new keys only). */
+export const portugueseJupiterPerps: Readonly<Record<string, string>> = Object.freeze({
+  // Step titles and card.
+  'Open Long': 'Abrir Long',
+  'Open Short': 'Abrir Short',
+  'Close Long': 'Fechar Long',
+  'Close Short': 'Fechar Short',
+  'Perpetual': 'Perpétuo',
+  'Full position': 'Posição inteira',
+  'Liquidation risk': 'Risco de liquidação',
+  // The protocol's own name, kept as written (an exact entry, so no fallback template rewrites it).
+  'Jupiter Perps': 'Jupiter Perps',
+  'Jupiter Perps is reviewed and authorized in the chat.': 'A Jupiter Perps é revisada e autorizada no chat.',
+  'Sign the reviewed Jupiter Perps transaction in your wallet.': 'Assine na sua carteira a transação da Jupiter Perps que você revisou.',
+  'Wallet execution is unavailable for this workflow.': 'A execução pela carteira não está disponível para este fluxo.',
+  'FloFi Wallet can’t sign Jupiter Perps yet. Use Phantom, Solflare or another Solana wallet for this position.':
+    'A FloFi Wallet ainda não assina a Jupiter Perps. Use a Phantom, a Solflare ou outra carteira Solana nesta posição.',
+  // Review rows.
+  'Perp market': 'Mercado perpétuo',
+  'Position size (estimated)': 'Tamanho da posição (estimado)',
+  'Leverage': 'Alavancagem',
+  'Entry price (estimated)': 'Preço de entrada (estimado)',
+  'Liquidation price (estimated)': 'Preço de liquidação (estimado)',
+  'Protocol fees (open · price impact)': 'Taxas do protocolo (abertura · impacto de preço)',
+  'Borrow fee (hourly rate, variable)': 'Taxa de empréstimo (por hora, variável)',
+  'Existing position (size · collateral)': 'Posição existente (tamanho · colateral)',
+  'Position after (size · collateral · leverage)': 'Posição depois (tamanho · colateral · alavancagem)',
+  'Borrow fees settled from the existing position': 'Taxas de empréstimo liquidadas da posição existente',
+  'Collateral value added (estimated)': 'Valor de colateral adicionado (estimado)',
+  'Worst entry price accepted on chain': 'Pior preço de entrada aceito on-chain',
+  'Position size in market token (estimated)': 'Tamanho da posição no token do mercado (estimado)',
+  'Average entry price after (estimated)': 'Preço médio de entrada depois (estimado)',
+  'Minimum collateral after conversion': 'Colateral mínimo após a conversão',
+  'Size closed (full position)': 'Tamanho fechado (posição inteira)',
+  'PnL after fees (estimated)': 'PnL após taxas (estimado)',
+  'PnL before fees (estimated)': 'PnL antes das taxas (estimado)',
+  'Protocol fees (close · price impact · borrow)': 'Taxas do protocolo (fechamento · impacto de preço · empréstimo)',
+  'Entry price': 'Preço de entrada',
+  'Mark price': 'Preço de marcação',
+  'Worst exit price accepted on chain': 'Pior preço de saída aceito on-chain',
+  'Collateral paid': 'Colateral pago',
+  // Review disclosures.
+  'Leveraged position with real funds: if the mark price reaches the liquidation price, Jupiter Perps closes the position and the collateral is lost. Borrow fees accrue hourly and move the liquidation price.':
+    'Posição alavancada com fundos reais: se o preço de marcação chegar ao preço de liquidação, a Jupiter Perps fecha a posição e o colateral é perdido. As taxas de empréstimo acumulam por hora e movem o preço de liquidação.',
+  'Prices, size and fees are estimates from Jupiter’s quote and a read-only simulation. The final values are the ones reconciled after execution.':
+    'Preços, tamanho e taxas são estimativas da cotação da Jupiter e de uma simulação somente leitura. Os valores finais são os reconciliados depois da execução.',
+  'You already hold a position on this market and side. Jupiter Perps keeps one position per market and side, so this adds to it: check the position after this transaction before you sign.':
+    'Você já tem uma posição neste mercado e nesta direção. A Jupiter Perps mantém uma posição por mercado e direção, então esta operação a aumenta: confira a posição depois desta transação antes de assinar.',
+  'A long is collateralised by the market token: Jupiter swaps your USDC to it inside this same transaction, and the collateral value then moves with the market.':
+    'Um long é colateralizado pelo token do mercado: a Jupiter troca o seu USDC por ele nesta mesma transação, e o valor do colateral passa a variar com o mercado.',
+  'This position’s collateral is the market token: Jupiter swaps it back to USDC inside this same transaction. FloFi checks the proceeds in simulation before you sign and again when it reconciles.':
+    'O colateral desta posição é o token do mercado: a Jupiter o troca de volta para USDC nesta mesma transação. A FloFi confere o valor recebido na simulação antes de você assinar e de novo na reconciliação.',
+  'This closes the whole position. Nothing is closed until you sign in your wallet.': 'Isto fecha a posição inteira. Nada é fechado até você assinar na sua carteira.',
+  'The position changed after the transaction landed (another operation or a liquidation), so only the transaction and the balances it moved are proven.':
+    'A posição mudou depois que a transação foi confirmada (outra operação ou uma liquidação), então só a transação e os saldos que ela moveu estão comprovados.',
+  // Refusals.
+  'Jupiter Perps needs at least 10 USD of collateral for a new position. Nothing was prepared.': 'A Jupiter Perps exige pelo menos 10 USD de colateral para uma nova posição. Nada foi preparado.',
+  'Jupiter Perps refused this leverage: it is outside the range this market allows. Nothing was prepared.': 'A Jupiter Perps recusou esta alavancagem: ela está fora da faixa que este mercado permite. Nada foi preparado.',
+  'Jupiter Perps refused this size: it is above what the market accepts right now. Nothing was prepared.': 'A Jupiter Perps recusou este tamanho: ele está acima do que o mercado aceita agora. Nada foi preparado.',
+  'This position is no longer open on Jupiter Perps, so nothing was prepared. Ask for your open positions again.': 'Esta posição não está mais aberta na Jupiter Perps, então nada foi preparado. Peça as suas posições abertas de novo.',
+  'This position changed since it was read, so nothing was prepared. Simulate again.': 'Esta posição mudou desde que foi lida, então nada foi preparado. Simule de novo.',
+  'The connected wallet does not own this position, so nothing was prepared.': 'A carteira conectada não é dona desta posição, então nada foi preparado.',
+  'This position does not match the market and direction requested, so nothing was prepared.': 'Esta posição não corresponde ao mercado e à direção pedidos, então nada foi preparado.',
+  'Jupiter Perps refused this request, so nothing was prepared.': 'A Jupiter Perps recusou esta solicitação, então nada foi preparado.',
+  'Jupiter Perps reports that this wallet does not hold enough USDC or SOL for this request. Nothing was prepared.':
+    'A Jupiter Perps informa que esta carteira não tem USDC ou SOL suficiente para esta solicitação. Nada foi preparado.',
+  'Your wallet does not hold enough USDC for this collateral. Nothing was prepared.': 'A sua carteira não tem USDC suficiente para este colateral. Nada foi preparado.',
+  'Your wallet does not hold enough SOL for the network fee and account rent. Nothing was prepared.': 'A sua carteira não tem SOL suficiente para a taxa de rede e o aluguel de conta. Nada foi preparado.',
+  'The market moved beyond what you reviewed, so nothing was signed or sent. Simulate again for a fresh Review.': 'O mercado se moveu além do que você revisou, então nada foi assinado nem enviado. Simule de novo para uma nova Revisão.',
+  'Jupiter’s transaction did not respect your slippage limit, so nothing was signed or sent. Simulate again.': 'A transação da Jupiter não respeitou o seu limite de slippage, então nada foi assinado nem enviado. Simule de novo.',
+  'This Review expired (perpetual quotes are short-lived), so nothing was signed or sent. Simulate again for a fresh Review.': 'Esta Revisão expirou (cotações de perpétuos duram pouco), então nada foi assinado nem enviado. Simule de novo para uma nova Revisão.',
+  'The signature arrived after the transaction’s short validity window, so it was not sent. Review again and sign promptly.': 'A assinatura chegou depois da curta janela de validade da transação, então ela não foi enviada. Revise de novo e assine em seguida.',
+  'Jupiter’s answer was too old to use safely, so nothing was signed or sent. Simulate again.': 'A resposta da Jupiter estava antiga demais para ser usada com segurança, então nada foi assinado nem enviado. Simule de novo.',
+  'You declined the request in your wallet. Nothing was sent.': 'Você recusou a solicitação na sua carteira. Nada foi enviado.',
+  'Your wallet could not sign the transaction. Nothing was sent.': 'A sua carteira não conseguiu assinar a transação. Nada foi enviado.',
+  'The connected wallet changed, so nothing was sent. Simulate again with the wallet you want to use.': 'A carteira conectada mudou, então nada foi enviado. Simule de novo com a carteira que você quer usar.',
+  'The connected wallet is not the one this Review was prepared for. Simulate again with this wallet.': 'A carteira conectada não é a mesma para a qual esta Revisão foi preparada. Simule de novo com esta carteira.',
+  'Connect your wallet on Solana mainnet to continue.': 'Conecte a sua carteira na Solana mainnet para continuar.',
+  'Connect a Solana wallet to use Jupiter Perps.': 'Conecte uma carteira Solana para usar a Jupiter Perps.',
+  'Jupiter Perps is not enabled on this FloFi deployment.': 'A Jupiter Perps não está habilitada nesta implantação da FloFi.',
+  'Jupiter Perps is available here for positions, simulation and Review only: execution is not enabled on this FloFi deployment.':
+    'A Jupiter Perps está disponível aqui apenas para posições, simulação e Revisão: a execução não está habilitada nesta implantação da FloFi.',
+  'A perpetual position is always its own workflow. Start a new workflow for it; nothing was changed.': 'Uma posição perpétua é sempre um fluxo próprio. Crie um novo fluxo para ela; nada foi alterado.',
+  'The workflow changed while this was being prepared. Simulate again.': 'O fluxo mudou enquanto isto era preparado. Simule de novo.',
+  'This request was already handed to the network. FloFi keeps checking it and never sends it twice.': 'Esta solicitação já foi entregue à rede. A FloFi continua verificando e nunca a envia duas vezes.',
+  'The transaction failed on chain, and the position did not change. Simulate again for a fresh Review.': 'A transação falhou on-chain e a posição não mudou. Simule de novo para uma nova Revisão.',
+  'The transaction expired without being executed, and the position did not change. Simulate again for a fresh Review.': 'A transação expirou sem ser executada e a posição não mudou. Simule de novo para uma nova Revisão.',
+  'This signed transaction is already tracked by another FloFi execution, so it was not sent again.': 'Esta transação assinada já é acompanhada por outra execução da FloFi, então não foi enviada de novo.',
+  'Another Jupiter Perps request of yours is still being prepared. Try again in a moment.': 'Outra solicitação sua da Jupiter Perps ainda está sendo preparada. Tente de novo em instantes.',
+  'Jupiter Perps did not answer in time. Nothing was prepared; try again shortly.': 'A Jupiter Perps não respondeu a tempo. Nada foi preparado; tente de novo em breve.',
+  'Jupiter Perps returned position data FloFi could not verify, so it is not shown. Try again shortly.': 'A Jupiter Perps devolveu dados de posição que a FloFi não conseguiu verificar, então eles não são mostrados. Tente de novo em breve.',
+  'Jupiter Perps did not answer, so nothing was prepared, signed or sent. Try again shortly.': 'A Jupiter Perps não respondeu, então nada foi preparado, assinado nem enviado. Tente de novo em breve.',
+  'Jupiter Perps returned an answer FloFi could not verify, so nothing was prepared, signed or sent.': 'A Jupiter Perps devolveu uma resposta que a FloFi não conseguiu verificar, então nada foi preparado, assinado nem enviado.',
+  'This perpetual request is not valid, so nothing was prepared. Check the market, direction, collateral and leverage.': 'Esta solicitação de perpétuo não é válida, então nada foi preparado. Confira o mercado, a direção, o colateral e a alavancagem.',
+});

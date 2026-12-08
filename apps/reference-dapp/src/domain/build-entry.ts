@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { isPristineDraft } from './initial-workflow';
 import { lifecycleRequest } from './conversation-lifecycle';
+import { decidePerpsTurn } from './jupiter-perps-chat';
 
 /**
  * BUILD0-UX-001: Build 0, the intent entry before the existing builder (Build 1). It owns no workflow, interpreter or execution state: a request
@@ -52,6 +53,9 @@ export function buildEntryOutcome(before: BuildEntrySnapshot, after: BuildEntryS
   if (after.workflowId !== before.workflowId || after.revision !== before.revision) return { kind: 'BUILT' };
   if (after.proposal && after.proposal !== before.proposal) return { kind: 'PROPOSED' };
   if ((before.question && before.question !== 'NEXT_STEP') || lifecycleRequest(request) !== null) return { kind: 'CONVERSATION' };
+  // Jupiter Perps: a positions question is answered in the chat (it changes no workflow), and a request missing a parameter is asked there.
+  const perps = decidePerpsTurn(request, null).kind;
+  if (perps === 'POSITIONS' || perps === 'ASK') return { kind: 'CONVERSATION' };
   const replies = after.log.slice(before.messages).filter(message => message.role !== 'you');
   if (after.question || (after.automation && after.automation !== before.automation)
     || replies.some(message => message.role === 'ai' || message.question || message.review || message.options?.length)) return { kind: 'CONVERSATION' };

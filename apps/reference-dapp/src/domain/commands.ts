@@ -24,6 +24,7 @@ import { createRouterNode, parseRouterChat, routerDetails, ROUTER_ROUTING_LABEL,
 import { createUniversalBridgeFromInput, parseUniversalChat, universalBridgeDetails, type UniversalBridgeInput } from './universal-bridge-authoring';
 import { createCryptoActionNode, cryptoInputOf, type CryptoActionInput } from './crypto-action-picker';
 import { parseSolanaLendingChat } from './solana-lending-commands';
+import { createJupiterPerpsWorkflowNode, type JupiterPerpsInput } from './jupiter-perps-authoring';
 import { solanaLendingDetails } from './solana-lending-authoring';
 import { DEFAULT_SLIPPAGE } from './slippage-policy';
 import { BASE_CHAIN, authoringAssetSymbol } from './asset-catalogs';
@@ -88,6 +89,11 @@ export type Command = Base & (
   /** BUILD-FLOFI-INTELLIGENCE-001: several authoring steps applied in order as one change (one review of the proposal, one undo). */
   | { readonly type: 'ADD_SEQUENCE'; readonly steps: readonly Command[] }
   | { readonly type: 'ADD_CRYPTO_ACTION'; readonly input: CryptoActionInput }
+  /**
+   * BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: one Jupiter Perps step (a market Long/Short, or the full close of one position the owner holds). It is
+   * its workflow's only financial step: a perps step already there is replaced; any other financial step refuses the command.
+   */
+  | { readonly type: 'AUTHOR_PERP'; readonly input: JupiterPerpsInput }
   | { readonly type: 'SET_CRYPTO_ACTION'; readonly nodeId: string; readonly input: CryptoActionInput }
   | {readonly type:'AUTHOR_LENDING';readonly input:LendingInput}
   | { readonly type: 'ADD_RH_TRANSFER'; readonly input: RobinhoodTransferInput }
@@ -453,7 +459,7 @@ export function commandIsValid(input: unknown): input is Command {
   if (!Number.isSafeInteger(command.baseRevision) || (command.baseRevision as number) < 0
       || !['CHAT', 'CANVAS'].includes(command.source as string)) return false;
   const fields: Record<string, string[]> = {
-    ADD_SEQUENCE: ['steps'], ADD_CRYPTO_ACTION: ['input'], SET_CRYPTO_ACTION: ['nodeId', 'input'],
+    ADD_SEQUENCE: ['steps'], ADD_CRYPTO_ACTION: ['input'], SET_CRYPTO_ACTION: ['nodeId', 'input'], AUTHOR_PERP: ['input'],
     AUTHOR_LENDING:['input'], ADD_RH_TRANSFER: ['input'], SET_RH_TRANSFER: ['nodeId','input'], ADD_BATCH_PAYMENT: ['input'], SET_BATCH_PAYMENT: ['nodeId','input'], ADD_WITHDRAW: ['input'], SET_WITHDRAW: ['nodeId','input'], ADD_REPAY: ['input'], SET_REPAY: ['nodeId','input'], ADD_BORROW: ['input'], SET_BORROW: ['nodeId','input'], ADD_SUPPLY: ['input'], SET_SUPPLY: ['nodeId','input'], ADD_SOLANA_SWAP: ['input'], SET_SOLANA_SWAP: ['nodeId','input'], ADD_SOLANA_LIQUIDITY: ['input'], SET_SOLANA_LIQUIDITY: ['nodeId','input'], ADD_SOLANA_COMPOSITION: ['swap', 'from', 'liquidity'], MANAGE_SOLANA_POSITION: ['input', 'positionMint', 'operation', 'partBps'], MANAGE_LIQUIDITY_POSITION: ['choice', 'pool'], ADD_UNISWAP_LIQUIDITY: ['input'], SET_UNISWAP_LIQUIDITY: ['nodeId','input'], ADD_ROUTER_BRIDGE: ['input'], SET_ROUTER_BRIDGE: ['nodeId','input'], ADD_UNIVERSAL_BRIDGE: ['input'], SET_UNIVERSAL_BRIDGE: ['nodeId','input'], ADD: ['kind'], AUTHOR_CROSS_CHAIN_LIQUIDITY: ['input'], AUTHOR_BRIDGE_SWAP: ['input'], AUTHOR_ACROSS: ['input'], ADD_BRIDGE: ['input'], SET_BRIDGE: ['nodeId', 'input'], SET_AMOUNT: ['nodeId', 'amount'], LOCK: ['nodeId', 'locked'], AUTHOR_COMPOSITION: ['safe', 'input'], ADD_LIQUIDITY: ['input'], SET_LIQUIDITY: ['nodeId', 'input'],
     CONNECT: ['from', 'to'], DISCONNECT: ['from', 'to'], REMOVE: ['nodeId'], REMOVE_MANY: ['nodeIds'], ADD_SWAP: ['direction', 'amount', 'slippage'], ADD_TESTNET_SWAP: ['direction', 'amount', 'slippage'], ADD_ETHEREUM_SEPOLIA_SWAP: ['direction', 'amount', 'slippage'], ADD_COW_SWAP: ['direction', 'amount', 'slippage'],
     SET_SWAP_AMOUNT: ['nodeId', 'amount'], SET_SLIPPAGE: ['nodeId', 'slippage'],
@@ -474,6 +480,14 @@ export function commandIsValid(input: unknown): input is Command {
       try { createCryptoActionNode('node-preview', command.input as CryptoActionInput); return true; } catch { return false; }
     }
     case 'AUTHOR_LENDING': {try{createAuthoredLending('lending-preview',0,command.input as LendingInput);return true;}catch{return false;}}
+    case 'AUTHOR_PERP': {
+      // A closed input: exactly the fields of an open or of a close, all short strings; the contract re-checks every value.
+      const fields = command.input as Record<string, unknown> | null;
+      if (!fields || typeof fields !== 'object' || Array.isArray(fields) || Object.getPrototypeOf(fields) !== Object.prototype) return false;
+      const expected = fields.operation === 'open' ? 'collateral,leverage,market,operation,side,slippage' : fields.operation === 'close' ? 'market,operation,position,side,slippage' : null;
+      if (!expected || Reflect.ownKeys(fields).sort().join() !== expected || !Object.values(fields).every(v => typeof v === 'string' && v.length <= 64)) return false;
+      try { createJupiterPerpsWorkflowNode('node-preview', fields as unknown as JupiterPerpsInput); return true; } catch { return false; }
+    }
     case 'ADD_RH_TRANSFER':
     case 'SET_RH_TRANSFER': {
       if(command.type==='SET_RH_TRANSFER'&&!id(command.nodeId))return false;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
+import { JUPITER_PERPS_MATERIAL_DETAILS } from '../domain/jupiter-perps-presentation';
 import { useEffect, useId } from 'react';
 import { translate, useLocale } from '../i18n/locale';
 import { sumByAsset, type ConversationLanguage, type ConversationReview } from '../domain/conversation-lifecycle';
@@ -80,7 +81,9 @@ export function compactNetworkFee(fees: readonly ConversationReview['fees'][numb
  */
 export const MATERIAL_STEP_DETAILS: readonly string[] = ['Health factor after', 'Step status', 'Funded by', 'Bound amount', 'Token mint',
   // BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: how many wallet prompts a 0x Gasless swap needs, when more than one.
-  'Signatures'];
+  'Signatures',
+  // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: a perpetual position's terms and protocol fees (the owner authorizes exactly these bounds).
+  ...JUPITER_PERPS_MATERIAL_DETAILS];
 const materialDetail = (line: { readonly label: string }) => MATERIAL_STEP_DETAILS.includes(line.label);
 /**
  * A step of the compact Review. `destinationOwned` (optional, review round 2): the step's producer says whether the destination is one of the

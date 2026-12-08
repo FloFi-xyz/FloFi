@@ -80,7 +80,9 @@ export type JupiterPerpsHttpRequest = { readonly method: 'GET' | 'POST'; readonl
 export type JupiterPerpsHttpAnswer = { readonly status: number; readonly body: unknown };
 export type JupiterPerpsHttp = (request: JupiterPerpsHttpRequest) => Promise<JupiterPerpsHttpAnswer>;
 const REFUSALS: Readonly<Record<string, string>> = Object.freeze({ collateral_size_below_minimum: 'COLLATERAL_BELOW_MINIMUM', invalid_leverage: 'LEVERAGE_OUT_OF_RANGE',
-  trade_size_exceed_maximum: 'TRADE_SIZE_ABOVE_MAXIMUM', invalid_position: 'POSITION_NOT_FOUND' });
+  trade_size_exceed_maximum: 'TRADE_SIZE_ABOVE_MAXIMUM', invalid_position: 'POSITION_NOT_FOUND',
+  // The API does not say which balance is short (the input token or SOL for fees and rent), so neither is named.
+  insufficient_funds: 'INSUFFICIENT_FUNDS' });
 async function call(http: JupiterPerpsHttp, request: JupiterPerpsHttpRequest): Promise<Record<string, unknown>> {
   let answer: JupiterPerpsHttpAnswer;
   try { answer = await http(request); } catch (cause) { return fail('API_UNAVAILABLE', cause); }

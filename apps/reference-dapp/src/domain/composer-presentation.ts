@@ -20,6 +20,7 @@ import { transferDetails } from './robinhood-transfer-authoring';
 import { catalogSwapDetails } from './catalog-swap-authoring';
 import { liquidityPositionSummaryOf, type LiquidityPositionSummary } from './liquidity-position-summary';
 import { solanaLendingDetails } from './solana-lending-authoring';
+import { jupiterPerpsDetails, jupiterPerpsTitle } from './jupiter-perps-authoring';
 
 /** Display projections only. No editable values, validation rules or execution states live here. */
 export function composerActions(workflow: Workflow) {
@@ -95,6 +96,13 @@ export function composerSummary(workflow: Workflow, node: Workflow['nodes'][numb
   const managed = liquidityPositionSummaryOf(node);
   if (managed) return { action: managed.title, provider: managed.provider, chain: shellChainLabel(node.chainId), amount: managed.subject, detail: managed.pair ?? undefined,
     bridgePair: undefined, linked: false, position: managed, risk: undefined };
+  // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: a Jupiter Perps step names its direction, market, input collateral and leverage (an open) or the
+  // position it closes in full. Read before the swap and lending readers, which never describe it.
+  const perps = jupiterPerpsDetails(node);
+  if (perps) return { action: jupiterPerpsTitle(perps), provider: perps.provider, chain: shellChainLabel(node.chainId),
+    amount: perps.operation === 'open' ? `${perps.collateral} ${perps.collateralSymbol}` : 'Full position',
+    detail: perps.operation === 'open' ? `${perps.marketLabel} · ${perps.leverage}x` : perps.marketLabel, bridgePair: undefined, linked: false,
+    risk: perps.operation === 'open' ? 'Liquidation risk' : undefined };
   // A Robinhood Chain catalog swap between USDG and an official Stock Token is a Stocks card in either direction.
   const catalogSwap = catalogSwapDetails(node);
   const action = catalogSwap?.stockSide ? 'Stocks' : actionLabels[node.actionType] ?? 'Action';

@@ -16,6 +16,8 @@ export const FLOFI_WALLET_BRIDGE_ISSUE = Object.freeze({
   laterSolana: 'This workflow includes a bridge, and FloFi Wallet can’t sign bridges yet. Use Phantom, Solflare or another Solana wallet for this workflow.',
   /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend / Jupiter Lend are not FloFi Wallet signing flows either (workflow review). */
   lending: 'FloFi Wallet can’t sign Kamino Lend or Jupiter Lend yet. Use Phantom, Solflare or another Solana wallet for this step.',
+  /** BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: Jupiter Perps is not a FloFi Wallet signing flow. */
+  perps: 'FloFi Wallet can’t sign Jupiter Perps yet. Use Phantom, Solflare or another Solana wallet for this position.',
   laterLending: 'This workflow includes a Kamino Lend or Jupiter Lend step, and FloFi Wallet can’t sign it yet. Use Phantom, Solflare or another Solana wallet for this workflow.',
 } as const);
 const BRIDGE_KINDS: ReadonlySet<string> = new Set(['router', 'universal']);
@@ -29,6 +31,7 @@ export function floFiWalletBridgeIssue(input: { readonly kind: string; readonly 
   const solana = input.ecosystem === 'solana';
   if (BRIDGE_KINDS.has(input.kind)) return solana ? FLOFI_WALLET_BRIDGE_ISSUE.solana : FLOFI_WALLET_BRIDGE_ISSUE.evm;
   if (input.kind === LENDING_KIND) return FLOFI_WALLET_BRIDGE_ISSUE.lending;
+  if (input.kind === 'solana-perps') return FLOFI_WALLET_BRIDGE_ISSUE.perps;
   // A later Solana lending step would be signed by the same Solana FloFi Wallet that receives what the earlier steps deliver: named before step 1.
   if (solana && (input.laterSteps ?? []).some(step => step.kind === LENDING_KIND && step.chainId.startsWith('solana:'))) return FLOFI_WALLET_BRIDGE_ISSUE.laterLending;
   // A later bridge signed from the same ecosystem (its source chain) would be signed by the same FloFi Wallet.

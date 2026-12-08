@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { jupiterPerpsCodeText } from './jupiter-perps-presentation';
 import { relativeAmountIn } from './relative-amount';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { parseLocalCommand, type Command } from './commands';
@@ -1684,7 +1685,7 @@ const routerRanges = () => (publicScope() ? ['mainnet'] as const : ['testnet', '
 /** A closed rejection code with deterministic copy; unknown codes are named, never explained by the model. */
 export function copilotRejection(code: string, language: CopilotLanguage = 'EN'): Extract<CopilotOutcome, { kind: 'REJECTED' }> {
   const m = copilotCopy(language);
-  return { kind: 'REJECTED', code, message: m.rejection[code] ?? solanaLendingCodeText(code, language)
+  return { kind: 'REJECTED', code, message: m.rejection[code] ?? solanaLendingCodeText(code, language) ?? jupiterPerpsCodeText(code, language)
     ?? (code === 'ROUTER_AMOUNT_OUT_OF_RANGE' ? m.routerAmountRange(routerRanges()) : m.couldNotPrepare) };
 }
 

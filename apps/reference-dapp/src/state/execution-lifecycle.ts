@@ -23,6 +23,7 @@ import { useUniswapLiquidity } from './uniswap-liquidity-store';
 import { useRobinhoodTransfer } from './robinhood-transfer-store';
 import { useSolanaTransfer } from './solana-transfer-store';
 import { useOptionalSolanaLending } from './solana-lending-store';
+import { useOptionalJupiterPerps } from './jupiter-perps-store';
 import { useCow } from './cow-store';
 /** Subscribes to existing durable records. No effect, polling loop or execution callback. */
 export function useExecutionLifecycle(kind: SimulationSource['kind'], wallet: ReviewWallet) {
@@ -34,12 +35,14 @@ export function useExecutionLifecycle(kind: SimulationSource['kind'], wallet: Re
   const jupiter = useJupiter(), solanaPool = useSolanaLiquidity(), uniswapPool = useUniswapLiquidity(), transfer = useRobinhoodTransfer(), cow = useCow(), solanaTransfer = useSolanaTransfer();
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Kamino Lend / Jupiter Lend store (absent only in harnesses that do not mount it).
   const solanaLending = useOptionalSolanaLending();
+  // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the Jupiter Perps store (absent only in harnesses that do not mount it).
+  const solanaPerps = useOptionalJupiterPerps();
   const source: ExecutionLifecycleSource = kind === 'supply' ? { kind, state: supply }
     : kind === 'lending' ? { kind, state: lending } : kind === 'router' ? { kind, state: router } : kind === 'universal' ? { kind, state: universal }
     : kind === 'public' ? { kind, state: publicSwap } : kind === 'solana-swap' ? { kind, state: jupiter }
     : kind === 'solana-pool' ? { kind, state: solanaPool } : kind === 'solana-composition' ? { kind, state: solanaComposition } : kind === 'uniswap-pool' ? { kind, state: uniswapPool }
     : kind === 'transfer' ? { kind, state: transfer } : kind === 'solana-transfer' ? { kind, state: solanaTransfer }
-    : kind === 'solana-lending' && solanaLending ? { kind, state: solanaLending } : kind === 'fork-swap' ? { kind, state: modeA }
+    : kind === 'solana-lending' && solanaLending ? { kind, state: solanaLending } : kind === 'solana-perps' && solanaPerps ? { kind, state: solanaPerps } : kind === 'fork-swap' ? { kind, state: modeA }
     : kind === 'fork-pool' ? { kind, state: liquidity } : kind === 'delegated-swap' ? { kind, state: modeB }
     : kind === 'composition' ? { kind, state: composition }
     : runtimeWorkflow.nodes.some(node => node.adapterConstraints.protocols.includes('cow-protocol')) || cow.recoveryOnly ? { kind: 'cow', state: cow }
@@ -52,7 +55,7 @@ export function useExecutionLifecycle(kind: SimulationSource['kind'], wallet: Re
     : source.kind === 'router' ? router.observe : source.kind === 'universal' ? universal.observe : source.kind === 'public' ? publicSwap.observe
     : source.kind === 'solana-swap' ? jupiter.observe : source.kind === 'solana-pool' ? solanaPool.observe : source.kind === 'solana-composition' ? solanaComposition.observe
     : source.kind === 'uniswap-pool' ? uniswapPool.observe : source.kind === 'transfer' ? transfer.observe : source.kind === 'solana-transfer' ? solanaTransfer.observe
-    : source.kind === 'solana-lending' ? solanaLending!.observe
+    : source.kind === 'solana-lending' ? solanaLending!.observe : source.kind === 'solana-perps' ? solanaPerps!.observe
     : source.kind === 'fork-swap' ? view.action === 'reconcile' ? modeA.reconcile : () => modeA.observe(view.operationId as 'step-approve' | 'step-swap')
     : source.kind === 'fork-pool' ? view.action === 'recover-unknown' ? liquidity.recoverUnknown : liquidity.observe
     : source.kind === 'delegated-swap' ? view.action === 'reconcile' ? modeB.reconcile : modeB.refresh

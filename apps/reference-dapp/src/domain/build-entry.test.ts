@@ -64,6 +64,15 @@ describe('BUILD0-UX-001 Build 0 outcome (read from the stored workflow and FloFi
     expect(buildEntryOutcome(before, { ...before, messages: 3, log: [intro, you, { role: 'system', text: 'Which wallet should I send it to?', options: ['Connect wallet'] }] }).kind).toBe('CONVERSATION');
     expect(buildEntryOutcome(before, { ...before, automation: { rule: 1 }, messages: 3, log: [intro, you, { role: 'system', text: 'Automation proposed.' }] }).kind).toBe('CONVERSATION');
   });
+  // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: a positions answer and a missing-parameter question are the chat's, never "your text was kept".
+  it('a Jupiter Perps positions answer or parameter question continues in the chat; an unsupported perps request stays a refusal', () => {
+    const answered = (text: string, reply: string) => buildEntryOutcome(before, { ...before, messages: 3, log: [intro, { role: 'you', text }, { role: 'flofi', text: reply }] }, text).kind;
+    expect(answered('Show my open perpetual positions.', 'You have 1 open position on Jupiter Perps (Solana mainnet).')).toBe('CONVERSATION');
+    expect(answered('Mostre minhas posições de perpétuos abertas.', 'Você não tem posições abertas na Jupiter Perps.')).toBe('CONVERSATION');
+    expect(answered('Open a SOL long with 2x leverage.', 'How much USDC collateral?')).toBe('CONVERSATION');
+    expect(buildEntryOutcome(before, { ...before, messages: 3, log: [intro, { role: 'you', text: 'Open a SOL long with a limit order at 50' }, { role: 'system', text: 'Limit orders are not supported.' }] },
+      'Open a SOL long with 20 USDC and 2x leverage, limit order at 50').kind).toBe('REFUSED');
+  });
   // BUILD-FLOFI-CHAT-EDITOR-UX-001: a lifecycle answer or request typed on Chat is the conversation continuing (its progress, even a wallet
   // request, continues in the Editor's chat), never a refusal shown on Chat.
   it('an answer to an open lifecycle question continues in the Editor, never as a refusal', () => {
