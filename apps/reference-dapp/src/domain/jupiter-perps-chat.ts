@@ -87,6 +87,8 @@ const networkTalk = (input: string) => !statesPlanValue(input) && (NETWORK_TALK.
  * Review (workflow, chat): a message with any relative or comparative marker ("by 5", "em 1x", "5 USDC a mais", "1x higher", "para menos 5", "+5",
  * "double") is never a plan edit, wherever the marker sits: only an absolute value ("to/para N") edits the plan. It is left to the other readers.
  */
+/** A question about the plan or anything else ("what is leverage?", "qual o preço do BTC?") is never a plan edit nor an answer to one. */
+const QUESTION = /\?|^(?:what|whats|how|why|when|which|who|is|are|can|could|does|do|should|qual|quais|o que|oque|como|por que|porque|quando|quem|quanto|sera)\b/;
 const RELATIVE = /\b(?:by|mais|menos|minus|plus|more|less|higher|lower|extra|another|double|dobro|dobre|metade|half|increase|decrease|raise|aument\w*|reduz\w*|reduc\w*|diminu\w*)\b|\bem\s+[0-9]|(?:^|[^\w.])\+\s*[0-9]/;
 const editRequest = (input: string) => !RELATIVE.test(input) && (EDIT.test(input) || (/\b(?:troqu\w*|troc(?:a|ar))\b/.test(input) && PLAN_FIELD.test(input)));
 const anotherRequest = (input: string) => OTHER_READER.test(input) || (OTHER_REQUEST.test(input) && !(PLAN_FIELD.test(input) && /\b(?:troqu\w*|troc(?:a|ar))\b/.test(input)));
@@ -158,9 +160,12 @@ function read(input: string, answering: PerpsField | null): Reading {
   if (long && short) conflict.push('side'); else if (long || short) draft.side = long ? 'long' : 'short';
   // Collateral: an amount in USDC. An amount in another token is refused (the input collateral is USDC only); "size" words leave it to be asked.
   const foreign = new RegExp(String.raw`${NUMBER}\s*(?:usdt|sol|btc|eth|wbtc|weth|jlp)\b`).test(input.replace(/\b(?:sol|btc|eth)[-/ ]?(?:perp|usd)\b/g, ''));
-  const amounts = [...input.matchAll(new RegExp(String.raw`${NUMBER}\s*usdc\b`, 'g'))].map(m => m[1]!);
-  const sized = /\b(?:size|sized|notional|tamanho|nocional)\b/.test(input);
   let refusal: Text | null = foreign ? COPY.collateralAsset : null;
+  // Review (wallet-execution): an amount is read from its first digit only (never from inside "1.234,56 USDC", which read as 234.56), and an amount
+  // with more than one separator is refused, never guessed.
+  const amounts = [...input.matchAll(new RegExp(String.raw`(?<![\w.,])${NUMBER}\s*usdc\b`, 'g'))].map(m => m[1]!);
+  if (new RegExp(String.raw`(?<![\w.,])[0-9]+(?:[.,][0-9]+){2,}\s*usdc\b`).test(input)) refusal ??= COPY.amount;
+  const sized = /\b(?:size|sized|notional|tamanho|nocional)\b/.test(input);
   if (amounts.length && !sized) {
     const values = new Set(amounts.map(decimal));
     if (values.has(null)) refusal ??= COPY.amount;
@@ -256,7 +261,7 @@ function editPlan(input: string, plan: JupiterPerpsOpenInput, asked: string | nu
 const unsupported = (input: string, closing: boolean): Text | null =>
   OTHER_PROTOCOL.test(input) || OTHER_NETWORK.test(input) ? COPY.protocol : UNSUPPORTED_ORDER.test(input) ? COPY.order
     // A stated slippage ("slippage 1%") is not a share of the position.
-    : closing && PARTIAL.test(input.replace(/\bslippage[^,;]*?(?:bps|%)/, '').replace(new RegExp(String.raw`${NUMBER}\s*(?:bps|%)\s+(?:de\s+|of\s+)?(?:max(?:imo|imum)?\s+)?slippage\b`), '')) ? COPY.partial : null;
+    : closing && PARTIAL.test(input.replace(/\bslippage(?:[^,;]|,(?=[0-9]))*?(?:bps|%)/, '').replace(new RegExp(String.raw`${NUMBER}\s*(?:bps|%)\s+(?:de\s+|of\s+)?(?:max(?:imo|imum)?\s+)?slippage\b`), '')) ? COPY.partial : null;
 
 /**
  * One chat message, read against the open perps question (if any). `NONE`: the message is not a perps request (the conversation continues with its
@@ -269,12 +274,15 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
   if (open && CANCEL.test(input)) return { kind: 'CANCELLED', text: COPY.cancelled };
   // Build 006: the answer to FloFi's own "which value?" question about the plan (its buttons, or the field named).
   // Review (security): the answer applies to the plan as it is NOW (a Canvas change made after FloFi asked is kept); no plan left, no question.
-  if (open?.kind === 'EDIT' && plan && !RELATIVE.test(input) && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) && !anotherRequest(input) && !(POSITION.test(input) && READ.test(input))) {
-    const bareAnswer = open.value !== null && /^(?:collateral|colateral|o colateral|leverage|alavancagem|a alavancagem)[.!]?$/.test(input);
+  // Review (chat): a question is never an answer, and a message that states nothing about the plan (no number, field, market or side) releases the
+  // question instead of being held by it.
+  const bareAnswer = open?.kind === 'EDIT' && open.value !== null && /^(?:collateral|colateral|o colateral|leverage|alavancagem|a alavancagem)[.!]?$/.test(input);
+  const aboutPlan = bareAnswer || /[0-9]/.test(input) || PLAN_FIELD.test(input) || LONG.test(input) || SHORT.test(input) || marketsNamed(input, false).length > 0;
+  if (open?.kind === 'EDIT' && plan && aboutPlan && !QUESTION.test(input) && !RELATIVE.test(input) && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) && !anotherRequest(input) && !(POSITION.test(input) && READ.test(input))) {
     return editPlan(bareAnswer ? `${input} ${open.value}` : input, plan, open.value !== null && !new RegExp(NUMBER).test(input) ? open.value : null);
   }
   // Build 006: a change to the workflow's prepared, unexecuted open ("Alterar para 1 USDC"), never a new open, a close, another request or wallet talk.
-  if (plan && editRequest(input) && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) && !anotherRequest(input)) return editPlan(input, plan, null);
+  if (plan && editRequest(input) && !QUESTION.test(input) && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) && !anotherRequest(input)) return editPlan(input, plan, null);
   const side = LONG.test(input) || SHORT.test(input), perp = PERP.test(input);
   const leveraged = new RegExp(String.raw`[0-9]\s*x\b`).test(input) || LEVERAGE_WORD.test(input);
   // A fresh request is recognised by its own words, whatever question is open (it replaces that question).
@@ -287,7 +295,8 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
     const refusal = unsupported(input, true);
     if (refusal) return { kind: 'REFUSED', text: refusal, open: null };
     const reading = read(input, null);
-    if (reading.refusal === COPY.slippage) return { kind: 'REFUSED', text: COPY.slippage, open: null };
+    // Review (chat): a named slippage FloFi cannot read is refused even when another refusal was noted first (never the default).
+    if (reading.refusal === COPY.slippage || (/\bslippage\b/.test(input) && reading.draft.slippage === undefined)) return { kind: 'REFUSED', text: COPY.slippage, open: null };
     return { kind: 'CLOSE', request: { market: reading.conflict.includes('market') ? null : reading.draft.market ?? null,
       side: reading.conflict.includes('side') ? null : reading.draft.side ?? null, slippage: reading.draft.slippage ?? JUPITER_PERPS_DEFAULT_SLIPPAGE } };
   }

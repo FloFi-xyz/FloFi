@@ -252,6 +252,19 @@ describe('Build 006 editing the prepared Jupiter Perps plan', () => {
     for (const message of ['change the collateral to −5 USDC', 'change the collateral to –5 USDC']) expect(kind(decidePerpsTurn(message, null, PLAN)), message).toBe('REFUSED');
     expect(ask(decidePerpsTurn('change it', null, PLAN)).text.EN).toMatch(/max slippage/);
   });
+  it('final review: amounts, questions, released questions and close slippage are read exactly or refused', () => {
+    // An amount is never read from inside a thousands-separated number (wallet-execution).
+    for (const message of ['abra um long de SOL com 1.234,56 USDC e 2x', 'open a SOL long with 12,345.67 USDC and 2x']) expect(kind(decidePerpsTurn(message, null)), message).toBe('REFUSED');
+    expect(kind(decidePerpsTurn('change collateral to 1,234.5 USDC', null, PLAN))).toBe('REFUSED');
+    // A question is never an answer or an edit, and a message about nothing in the plan releases an open edit question (chat).
+    expect(kind(decidePerpsTurn('what is leverage?', { kind: 'EDIT', plan: PLAN, value: '5' }, PLAN))).toBe('NONE');
+    expect(kind(decidePerpsTurn("what's the price of BTC?", { kind: 'EDIT', plan: PLAN, value: null }, PLAN))).toBe('NONE');
+    for (const message of ['thanks', 'hello']) expect(kind(decidePerpsTurn(message, { kind: 'EDIT', plan: PLAN, value: null }, PLAN)), message).toBe('NONE');
+    expect(kind(decidePerpsTurn('my perps', { kind: 'EDIT', plan: PLAN, value: null }, PLAN))).toBe('POSITIONS');
+    // Close slippage: a decimal comma is a slippage, not a partial close; a named unreadable slippage is refused even after another refusal.
+    expect(decidePerpsTurn('feche minha posição long de SOL com slippage de 0,5%', null)).toMatchObject({ kind: 'CLOSE', request: { slippage: '50' } });
+    expect(decidePerpsTurn('close my 2 SOL long with slippage tolerance 1%', null)).toMatchObject({ kind: 'REFUSED' });
+  });
   it('is never an edit without a plan, nor a new open, a close, a positions read or another kind of request', () => {
     expect(kind(decidePerpsTurn('Alterar para 1 USDC', null, null))).toBe('NONE');
     expect(open(decidePerpsTurn('Open a BTC short with 10 USDC and 3x leverage', null, PLAN))).toEqual({ ...PLAN, market: 'BTC', side: 'short', collateral: '10', leverage: '3' });
