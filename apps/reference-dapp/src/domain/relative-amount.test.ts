@@ -46,3 +46,22 @@ describe('relative amounts (BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001)', () => {
     expect(relativeShortcut(10n ** 18n, { decimals: 18, native: true, chain: 'eip155:999999' }, { kind: 'ALL' }).amount).toBeNull();
   });
 });
+
+// Build 005 (chat "Send all USDC"): the whole-balance phrasings of a Send, in English and Portuguese, bound to the asked token.
+describe('Build 005 full-balance Send phrasings', () => {
+  it.each(['Send all USDC to wallet', 'Send max USDC', 'send maximum USDC', 'Send 100% of my USDC', 'Enviar todo o USDC', 'enviar o máximo de USDC',
+    'saldo máximo de USDC'])('%s is the whole USDC balance', text => {
+    expect(relativeAmountIn(text, 'USDC')).toEqual({ kind: 'ALL' });
+    expect(relativeAmountIn(text)).toEqual({ kind: 'ALL' });
+  });
+  it.each(['Send everything', 'send it all', 'send the max', 'Enviar tudo', 'mande tudo para minha outra carteira', 'Enviar o saldo máximo', 'transferir todo o saldo'])(
+    '%s (the token named in an earlier message) is the whole balance of the asked token', text => expect(relativeAmountIn(text, 'USDC')).toEqual({ kind: 'ALL' }));
+  it('never reads another token, a setting or a plain word as a whole balance', () => {
+    expect(relativeAmountIn('Send all USDC to wallet', 'SOL')).toBeNull();
+    expect(relativeAmountIn('enviar tudo de SOL', 'USDC')).toBeNull();
+    expect(relativeAmountIn('send everything SOL', 'USDC')).toBeNull();
+    for (const text of ['swap 10 USDC with max slippage 1%', 'show all networks', 'send 5 USDC on all the way', 'tudo bem, envie 5 USDC', 'tudo certo', 'max price difference 1%',
+      'list all positions', 'envie 5 USDC com o máximo de 1% de slippage', 'send 5 USDC'])
+      expect(relativeAmountIn(text, 'USDC')).toBeNull();
+  });
+});

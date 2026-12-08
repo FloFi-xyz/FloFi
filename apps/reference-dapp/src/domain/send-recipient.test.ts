@@ -6,7 +6,7 @@ import { ARBITRUM_ONE, parseArbitrumTokenList, toChecksumAddress } from '@defi-w
 import { TRANSFER_ACTION } from '@defi-workflow-engine/workflow-contracts';
 import { createMockedSolanaWallet } from '@defi-workflow-engine/reference-compiler';
 import { checkRecipient, recipientPolicy, RECIPIENT_FORMATS } from './recipient-address';
-import { completeSendDestination, sendDestinationIssue, SEND_DESTINATION_QUESTION } from './send-destination';
+import { completeSendDestination, sendDestinationIssue } from './send-destination';
 import { canvasAmountCommand, canvasAmountMessage, setupSummary, actionReviewValue } from './canvas-action-setup';
 import { editorHistoryReducer, templateEditorHistory, type EditorHistory } from './editor-history';
 import { parseLocalCommand } from './commands';
@@ -122,7 +122,8 @@ describe('UX-001 Copilot destination slot filling (same canonical recipient)', (
     // Natural language (the exact grammar is covered below): the model reports no recipient.
     const s = new CopilotSession();
     const ask = s.say('Please send 5 USDC on Arbitrum', intent.action(act.transfer({ network: 'ARBITRUM', asset: 'USDC', amount: '5' })))!;
-    expect(ask).toMatchObject({ kind: 'CLARIFICATION', text: SEND_DESTINATION_QUESTION }); expect(ask.command).toBeUndefined();
+    // Build 005 (intentional): the chat names the network whose address it needs; the Copilot box's exact-grammar question (send-destination.ts) is unchanged.
+    expect(ask).toMatchObject({ kind: 'CLARIFICATION', text: 'Which Arbitrum One wallet should I send it to? Paste its full address.' }); expect(ask.command).toBeUndefined();
     const reply = s.say(MIXED, intent.action(act.transfer({ network: 'ARBITRUM', asset: 'USDC', amount: '5', recipient: MIXED })))!;
     expect(reply).toMatchObject({ kind: 'PROPOSAL', sentence: `transfer 5 USDC on Arbitrum One to ${MIXED.toLowerCase()}`, command: { type: 'ADD_RH_TRANSFER', input: { recipient: MIXED.toLowerCase() } } });
     s.apply();
@@ -136,7 +137,7 @@ describe('UX-001 Copilot destination slot filling (same canonical recipient)', (
     const self = new CopilotSession().say('Please send 5 USDC on Arbitrum to my own wallet', intent.action(act.transfer({ network: 'ARBITRUM', asset: 'USDC', amount: '5' })))!;
     expect(self).toMatchObject({ kind: 'PROPOSAL', command: { input: { recipient: 'CONNECTED_OWNER' } } });
     const pt = new CopilotSession().say('Manda 5 USDC na Arbitrum', intent.action(act.transfer({ network: 'ARBITRUM', asset: 'USDC', amount: '5' }), 'PT'))!;
-    expect(pt).toMatchObject({ kind: 'CLARIFICATION', text: 'Para qual carteira devo enviar?' });
+    expect(pt).toMatchObject({ kind: 'CLARIFICATION', text: 'Para qual carteira na Arbitrum One devo enviar? Cole o endereço completo.' });
   });
   it('the Copilot box completes an exact Send that names no destination instead of defaulting to the connected wallet', () => {
     const workflow = templateEditorHistory().editor.workflow;

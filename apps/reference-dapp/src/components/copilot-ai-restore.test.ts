@@ -13,7 +13,8 @@ import { contextFor } from '../domain/copilot-test-fixtures';
 import { awaitingAmount, restorableCopilot, type RestorableCopilot } from '../domain/copilot-conversation';
 import { parseLocalCommand } from '../domain/commands';
 import { validateSavedWorkflow } from '../domain/saved-workflow';
-import { SEND_DESTINATION_QUESTION } from '../domain/send-destination';
+// Build 005 (intentional): the chat's destination question names the network whose address it needs.
+const ARBITRUM_DESTINATION_QUESTION = 'Which Arbitrum One wallet should I send it to? Paste its full address.';
 import type { Workflow } from '../domain/initial-workflow';
 import type { SavedRecipient } from '../domain/saved-recipients';
 
@@ -60,7 +61,7 @@ function askedAmount() {
 function askedDestination() {
   const session = new CopilotSession(['swap 1 USDC to WETH on Arbitrum One']);
   expect(session.say('Please send 5 USDC on Arbitrum', intent.action(act.transfer({ network: 'ARBITRUM', asset: 'USDC', amount: '5' }))))
-    .toMatchObject({ kind: 'CLARIFICATION', text: SEND_DESTINATION_QUESTION });
+    .toMatchObject({ kind: 'CLARIFICATION', text: ARBITRUM_DESTINATION_QUESTION });
   return session;
 }
 const kept = (session: CopilotSession): RestorableCopilot => roundTrip(restorableCopilot(session.state)!);
@@ -220,7 +221,7 @@ describe('useCopilotInterpreter: a kept question reopened (review CHAT-12)', () 
     // Asked where "Ana" was no saved recipient (nothing masked, so the question may be kept); reopened on a page where she is one.
     const asking = new CopilotSession(['swap 1 USDC to WETH on Arbitrum One']);
     expect(asking.say('Please send 5 USDC on Arbitrum, it is for Ana', intent.action(act.transfer({ network: 'ARBITRUM', asset: 'USDC', amount: '5' }))))
-      .toMatchObject({ kind: 'CLARIFICATION', text: SEND_DESTINATION_QUESTION });
+      .toMatchObject({ kind: 'CLARIFICATION', text: ARBITRUM_DESTINATION_QUESTION });
     const saved = kept(asking);
     expect(JSON.stringify(saved.state.transcript)).toMatch(/\bAna\b/);
     f.recipients = [{ id: `rcp_${'a'.repeat(26)}`, label: 'Ana', address: ANA, ecosystem: 'EVM', createdAt: '2026-11-15T12:00:00.000Z', updatedAt: '2026-11-15T12:00:00.000Z' }];

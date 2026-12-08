@@ -69,10 +69,10 @@ describe('KAN-20: a Solana Batch Payment from the chat', () => {
       expect(session.pending, JSON.stringify(model)).toBeNull();
       expect(reply.text, JSON.stringify(model)).not.toContain(A);
     }
-    // With the network named, the question is the recipient itself (as for an EVM send).
+    // With the network named, the question is the recipient itself (as for an EVM send), named as a Solana wallet (Build 005, intentional).
     const named = new CopilotSession([]);
     expect(named.say(`${text} on Solana`, intent.composition([sol('0.01', null), sol('0.02', null), sol('0.03', null)])))
-      .toMatchObject({ kind: 'CLARIFICATION', text: 'Which wallet should I send it to?' });
+      .toMatchObject({ kind: 'CLARIFICATION', text: 'Which Solana wallet should I send it to? Paste its full address.' });
     expect(named.pending).toBeNull();
     // An interpretation that carries the placeholder itself as a recipient is not a valid answer: it is discarded, nothing is proposed.
     const literal = new CopilotSession([]);
