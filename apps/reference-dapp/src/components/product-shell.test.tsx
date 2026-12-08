@@ -13,8 +13,9 @@ import { BUILD_ENTRY } from '../domain/build-entry';
 import { translate } from '../i18n/locale';
 import { portuguese } from '../i18n/pt';
 import { ProductBootstrapProvider } from '../state/product-bootstrap';
-import { FloFiPrivyContext, type FloFiPrivy } from '../accounts/privy-context';
+import { FloFiAccountsContext, FloFiPrivyContext, type FloFiPrivy } from '../accounts/privy-context';
 import type { SolanaSession } from '../wallet/solana-wallet';
+import { resetWalletLifecycleForTests, runWalletLifecycle, type SavedWallet } from '../state/account-wallet-lifecycle';
 
 const fixture = vi.hoisted(() => ({ workflow: null as unknown as Workflow, diagnosticsAvailable: false }));
 const wallet = vi.hoisted(() => ({ account: null as string | null, chainId: null as string | null,
@@ -57,10 +58,70 @@ beforeEach(() => {
   solana.session = null; solana.restoring = false;
   vi.clearAllMocks();
 });
-afterEach(() => setActiveNetworkScope(null));
+afterEach(() => { setActiveNetworkScope(null); resetWalletLifecycleForTests(); });
 
 
 describe('product shell rendering', () => {
+  // KAN-39: an email/Google account whose own wallet is Solana (created during onboarding) also gets an embedded EVM wallet provisioned by /app.
+  // Both auto-connect; the EVM one starts on Base. With no workflow network, the header follows the account's first wallet, not "EVM wins".
+  describe('KAN-39 account wallet ecosystem without a workflow network', () => {
+    const SOL = 'So11111111111111111111111111111111111111112', EVM = '0x1111111111111111111111111111111111111111';
+    const chains = ['solana:mainnet'], features = ['solana:signTransaction'];
+    const managed = { copilotMode: null, walletHint: ['evm', 'solana'] as const, accountPresence: { accounts: true, signedIn: true } };
+    // A deployment with FloFi accounts (the wallet slot reports the account wallet lifecycle).
+    const render = (bootstrap: Parameters<typeof ProductBootstrapProvider>[0]['value'] = managed) => renderToStaticMarkup(createElement(FloFiAccountsContext.Provider,
+      { value: true, children: createElement(ProductBootstrapProvider, { value: bootstrap, children: createElement(TopBar, { tab: 'Dashboard', setTab: vi.fn() }) }) }));
+    const connectBoth = () => {
+      wallet.account = EVM; wallet.chainId = '0x2105';
+      solana.session = { wallet: { name: 'FloFi Wallet', chains, accounts: [], features: {} }, account: { address: SOL, chains, features }, chain: 'solana:mainnet' };
+    };
+    /** Deterministic account read: the server's saved wallets with their real `addedAt`, nothing to provision. */
+    const lifecycle = (wallets: SavedWallet[], hold?: Promise<void>) => runWalletLifecycle({
+      privy: { userId: 'did:privy:kan39', embedded: wallets.map(item => ({ ecosystem: item.ecosystem, address: item.address, imported: false })),
+        getAccessToken: async () => 'token', createWallet: vi.fn() },
+      sync: async () => { await hold; return { ok: true, value: { wallets, method: 'email' } }; }, refresh: async () => undefined });
+    const solanaFirst: SavedWallet[] = [{ ecosystem: 'solana', address: SOL, addedAt: '2026-12-01T10:00:00.000Z' },
+      { ecosystem: 'evm', address: EVM, addedAt: '2026-12-01T10:05:00.000Z' }];
+
+    it('shows the Solana wallet of a Solana-first account, never the auto-provisioned EVM wallet on Base (login and every refresh)', async () => {
+      connectBoth();
+      await lifecycle(solanaFirst);
+      const html = render();
+      expect(html).toContain(`data-wallet-address="${SOL}" data-ecosystem="solana"`);
+      expect(html).not.toContain(' · Base</span>');
+      expect(wallet.switchTo).not.toHaveBeenCalled();
+    });
+    it('keeps a Solana-only session on Solana once the account is read', async () => {
+      solana.session = { wallet: { name: 'FloFi Wallet', chains, accounts: [], features: {} }, account: { address: SOL, chains, features }, chain: 'solana:mainnet' };
+      await lifecycle([{ ecosystem: 'solana', address: SOL, addedAt: '2026-12-01T10:00:00.000Z' }]);
+      expect(render()).toContain(`data-wallet-address="${SOL}" data-ecosystem="solana"`);
+    });
+    it('shows no session while the account wallets are still read, so a Base session connecting first never flashes', async () => {
+      connectBoth();
+      let release!: () => void;
+      const running = lifecycle(solanaFirst, new Promise<void>(resolve => { release = resolve; }));
+      const pending = render();
+      expect(pending).toContain('Setting up your wallet…');
+      expect(pending).not.toContain(' · Base</span>');
+      expect(pending).not.toContain(`data-wallet-address="${EVM}"`);
+      release(); await running;
+      expect(render()).toContain(`data-wallet-address="${SOL}" data-ecosystem="solana"`);
+    });
+    it('keeps an EVM-first account on its EVM wallet and network', async () => {
+      connectBoth();
+      await lifecycle([{ ecosystem: 'evm', address: EVM, addedAt: '2026-12-01T10:00:00.000Z' }, { ecosystem: 'solana', address: SOL, addedAt: '2026-12-01T10:00:01.000Z' }]);
+      const html = render();
+      expect(html).toContain(`data-wallet-address="${EVM}" data-ecosystem="evm"`);
+      expect(html).toContain(' · Base</span>');
+    });
+    it('respects the explicitly selected wallet of a mixed account over the account first wallet', async () => {
+      connectBoth();
+      await lifecycle(solanaFirst);
+      expect(render({ ...managed, selectedWallet: 'evm' })).toContain(`data-wallet-address="${EVM}" data-ecosystem="evm"`);
+      expect(render({ ...managed, selectedWallet: 'solana' })).toContain(`data-wallet-address="${SOL}" data-ecosystem="solana"`);
+    });
+  });
+
   it('keeps a verified Privy Solana login neutral while Solana hydrates and then renders that wallet on a mixed-wallet account', () => {
     const address = 'So11111111111111111111111111111111111111112';
     const bootstrap = { copilotMode: null, walletHint: ['evm', 'solana'] as const,

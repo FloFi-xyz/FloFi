@@ -29,8 +29,10 @@ import type { WalletEcosystem } from '../wallet/wallet-registry';
 
 export type WalletLifecycleStatus = 'idle' | 'authenticating' | 'initializing' | 'ready' | 'failed' | 'signed-out';
 export type WalletLifecycle = { readonly status: WalletLifecycleStatus; readonly code: string | null; readonly userId: string | null;
-  /** Ecosystems this page provisioned for the account (shown once: "Your wallet is ready"). */ readonly provisioned: readonly WalletEcosystem[] };
-export type SavedWallet = { readonly ecosystem: WalletEcosystem; readonly address: string };
+  /** Ecosystems this page provisioned for the account (shown once: "Your wallet is ready"). */ readonly provisioned: readonly WalletEcosystem[];
+  /** KAN-39: the ecosystem of the account's own first wallet (`accountPrimaryEcosystem`), once the account's wallets were read; absent otherwise. */
+  readonly primary?: WalletEcosystem };
+export type SavedWallet = { readonly ecosystem: WalletEcosystem; readonly address: string; readonly addedAt?: string };
 type Result<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly code: string };
 export type WalletSyncValue = { readonly wallets: readonly SavedWallet[]; readonly method: SessionMethod; readonly heldElsewhere?: number };
 export type LifecycleDeps = {
@@ -69,16 +71,47 @@ export function provisioningPlan(method: SessionMethod, embedded: readonly Privy
 }
 
 /**
+ * KAN-39: the ecosystem of the wallet the account saved first (server `addedAt`), e.g. the Solana wallet a person created during onboarding
+ * before this page provisioned the missing EVM one. Null when it cannot be decided from the account's own records: no wallet, a wallet without
+ * a valid date, or wallets of both ecosystems saved at the same instant. Pure; never a default.
+ */
+export function accountPrimaryEcosystem(wallets: readonly SavedWallet[]): WalletEcosystem | null {
+  let first: { readonly ecosystem: WalletEcosystem; readonly at: number } | null = null, tie = false;
+  for (const wallet of wallets) {
+    const at = typeof wallet.addedAt === 'string' ? Date.parse(wallet.addedAt) : Number.NaN;
+    if (!Number.isFinite(at)) return null;
+    if (!first || at < first.at) { first = { ecosystem: wallet.ecosystem, at }; tie = false; }
+    else if (at === first.at && wallet.ecosystem !== first.ecosystem) tie = true;
+  }
+  return first && !tie ? first.ecosystem : null;
+}
+/**
+ * KAN-39 / KAN-40: the ecosystem the page shows and acts for when nothing on it names a network (an empty Canvas, Chat, Dashboard). In order:
+ * the person's explicit wallet choice (persisted), the wallet they signed in with, the account's own first wallet, else the connected session
+ * (Solana only when it is the only one, as before). Null while the account's wallets are still being read or provisioned and nothing above
+ * decides: the header then waits instead of showing whichever session connected first (the embedded EVM wallet starts on Base).
+ */
+export function neutralWalletEcosystem(input: { readonly selected: WalletEcosystem | null; readonly login: WalletEcosystem | null;
+  readonly lifecycle: Pick<WalletLifecycle, 'status' | 'primary'>; readonly evm: boolean; readonly solana: boolean }): WalletEcosystem | null {
+  if (input.selected) return input.selected;
+  if (input.login) return input.login;
+  if (input.lifecycle.primary) return input.lifecycle.primary;
+  if (input.lifecycle.status === 'authenticating' || input.lifecycle.status === 'initializing') return null;
+  return input.solana && !input.evm ? 'solana' : 'evm';
+}
+
+/**
  * One run of steps 1–3. Never throws: a failure is a lifecycle state with its code. Each ecosystem is provisioned independently, so a Solana
  * failure never undoes or hides a ready EVM wallet (the page still refreshes, and the failure is reported for `retry`).
  */
-export async function initializeAccountWallets(deps: LifecycleDeps): Promise<Pick<WalletLifecycle, 'status' | 'code' | 'provisioned'>> {
+export async function initializeAccountWallets(deps: LifecycleDeps): Promise<Pick<WalletLifecycle, 'status' | 'code' | 'provisioned' | 'primary'>> {
   const token = await bounded(deps.privy.getAccessToken(), LIFECYCLE_STEP_TIMEOUT_MS, 'PRIVY_UNAVAILABLE').catch(() => null);
   if (!token) return { status: 'signed-out', code: 'PRIVY_SESSION_REQUIRED', provisioned: [] };
   const first = await bounded(deps.sync(token), LIFECYCLE_STEP_TIMEOUT_MS, 'WALLET_OPERATION_TIMEOUT')
     .catch(cause => ({ ok: false as const, code: cause instanceof Error && cause.message === 'WALLET_OPERATION_TIMEOUT' ? cause.message : 'ACCOUNT_WALLET_SAVE_FAILED' }));
   if (!first.ok) return SIGNED_OUT.has(first.code) ? { status: 'signed-out', code: first.code, provisioned: [] } : { status: 'failed', code: first.code, provisioned: [] };
   const live = deps.live ?? (() => true);
+  let primary = accountPrimaryEcosystem(first.value.wallets);
   const plan = provisioningPlan(first.value.method, deps.privy.embedded, first.value.wallets);
   const provisioned: WalletEcosystem[] = [];
   // A wallet of this Privy user is held by another FloFi account: creating would only hit Privy's limit again on every page; say so instead.
@@ -98,11 +131,15 @@ export async function initializeAccountWallets(deps: LifecycleDeps): Promise<Pic
     const second = again ? await bounded(deps.sync(again), LIFECYCLE_STEP_TIMEOUT_MS, 'WALLET_OPERATION_TIMEOUT').catch(() => ({ ok: false as const, code: 'ACCOUNT_WALLET_SAVE_FAILED' }))
       : { ok: false as const, code: 'PRIVY_SESSION_REQUIRED' };
     if (!second.ok) failure ??= second.code;
-    else for (const ecosystem of plan) if (!second.value.wallets.some(wallet => wallet.ecosystem === ecosystem)) failure ??= 'ACCOUNT_WALLET_SAVE_FAILED';
+    else {
+      primary = accountPrimaryEcosystem(second.value.wallets);
+      for (const ecosystem of plan) if (!second.value.wallets.some(wallet => wallet.ecosystem === ecosystem)) failure ??= 'ACCOUNT_WALLET_SAVE_FAILED';
+    }
   }
   if (!live()) return STALE;
   await bounded(deps.refresh(), LIFECYCLE_STEP_TIMEOUT_MS, 'WALLET_OPERATION_TIMEOUT').catch(() => undefined);
-  return failure ? { status: 'failed', code: failure, provisioned } : { status: 'ready', code: null, provisioned };
+  const known = primary ? { primary } : {};
+  return failure ? { status: 'failed', code: failure, provisioned, ...known } : { status: 'ready', code: null, provisioned, ...known };
 }
 
 // The page's one lifecycle, keyed by the Privy user it describes (never another user's state).

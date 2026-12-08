@@ -3,7 +3,8 @@
 import { disconnectToLogin } from '../accounts/disconnect';
 import { useAccountsOffered, useFloFiPrivy } from '../accounts/privy-context';
 import { useAccountWalletLifecycle } from '../state/account-wallet-provisioner';
-import { walletSlotState } from '../state/account-wallet-lifecycle';
+import { neutralWalletEcosystem, walletSlotState } from '../state/account-wallet-lifecycle';
+import { operationWalletEcosystem } from '../domain/wallet-inventory';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { WalletAddress } from './wallet-address';
 import { useLocale } from '../i18n/locale';
@@ -178,13 +179,20 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
   // The account's sign-in wallet chooses the header until the person connects another wallet explicitly. The compact signer still
   // names the wallet of its workflow. An unrelated session restoring faster cannot replace a chosen wallet in the global header.
   const login = !compact && !selected ? bootstrap.loginWallet : undefined;
-  const connectedKind = requiredChain ? walletKind : jupiter.restoring && !jupiter.session ? 'solana'
+  // A network taken from a recovered run (no workflow network) keeps naming its own ecosystem: the account's first wallet (KAN-39) never
+  // replaces the wallet that run needs.
+  const recoveredKind = context.requiredChain ? null : operationWalletEcosystem(requiredChain);
+  const connectedKind = requiredChain ? recoveredKind ?? walletKind : jupiter.restoring && !jupiter.session ? 'solana'
     : build009.account && jupiter.session ? walletKind : jupiter.session ? 'solana' : walletKind;
   const displayedKind = compact ? walletKind : selected ?? login?.ecosystem ?? connectedKind;
+  // KAN-39: with no workflow network and the account's wallets still being read or provisioned, no session is shown yet ("Setting up your
+  // wallet…"): the embedded EVM wallet connecting first on Base must not stand in for the account's own (e.g. Solana) wallet.
+  const ecosystemPending = !compact && !requiredChain && neutralWalletEcosystem({ selected, login: login?.ecosystem ?? null, lifecycle,
+    evm: Boolean(build009.account), solana: Boolean(jupiter.session) }) === null;
   const evm = build009.account ? { ecosystem: 'evm' as const, address: build009.account, chainId: build009.chainId, provider: build009.provider } : null;
   const solana = jupiter.session ? { ecosystem: 'solana' as const, address: jupiter.session.account.address, chainId: jupiter.session.chain,
     provider: { name: jupiter.session.wallet.name, icon: jupiter.session.wallet.icon ?? null } } : null;
-  const session = displayedKind === 'solana' ? solana : evm;
+  const session = ecosystemPending ? null : displayedKind === 'solana' ? solana : evm;
   const loginKey = login?.address ? `${login.ecosystem}:${login.address}` : null;
   const loginRestoreKey = login ? `${login.ecosystem}:${login.address ?? ''}` : null;
   const [timedOut, setTimedOut] = useState<string | null>(null);
