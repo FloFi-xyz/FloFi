@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
+import { currentSelectedWallet, selectorWalletOwner, subscribeSelectedWallet } from '../wallet/wallet-hint';
 import { claimPendingChatMessage, useTransferMessages } from '../state/transfer-message-draft';
 import { transferMessageKey, transferMessageOf } from '../domain/transfer-message';
 import { platformFeeCharged, reviewedPlatformFee } from '../domain/platform-fee-review';
@@ -37,7 +38,7 @@ import { useSolanaTransfer } from '../state/solana-transfer-store';
 import { SolanaLendingPanel } from './solana-lending-panel';
 import { useSolanaLending } from '../state/solana-lending-store';
 import { useRobinhoodTransfer } from '../state/robinhood-transfer-store';
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { ToolboxMode } from '../domain/canvas-layout';
 import { CowPanel } from './cow-panel';
@@ -300,7 +301,7 @@ function PublishedStudioMetadata() {
 function AppShellContent({ engineering = false, pathname, navigate, approvalSlot, approvalGate = false, surface = 'workspace', approvalWallet = null, autoPrepare = false, onViewInFloFi,
   onExecutionPhase, presentation }: ProductNavigation) {
   const { t: tr, language } = useLocale();
-  const { conversationScope = null, accountPresence } = useProductBootstrap();
+  const { conversationScope = null, accountPresence, loginWallet, selectedWallet: bootstrapSelectedWallet } = useProductBootstrap();
   // APPV2 (conversation history): the conversation identity the V2 presentation gives the chat; absent on every other surface.
   const conversationBinding = useContext(ConversationBindingContext);
   // Server HTML is visible before handlers and initial canvas preferences are ready.
@@ -353,6 +354,16 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     : connectedWallet.account ? { namespace: 'eip155' as const, address: connectedWallet.account } : null;
   const walletRestoring = !owner && (connectedWallet.restoring || jupiterWallet.restoring);
   const proof = useWalletProof(owner?.namespace ?? null, solanaSession?.chain ?? defaultProofChain());
+  // V2-UX-TRANSFERS-002 (#6): Automations acts for the wallet the wallet selector shows (`selectorWalletOwner`), not for the plan's ecosystem: a plan
+  // with a Solana step made `owner` the Solana session, so a connected MetaMask read as "no wallet" there. Its proof follows that wallet (the
+  // shell's own proof when they are the same namespace); the page's ownership checks are unchanged.
+  const chosenWallet = useSyncExternalStore(subscribeSelectedWallet, currentSelectedWallet, () => bootstrapSelectedWallet ?? null);
+  const automationOwner = selectorWalletOwner({ chosen: chosenWallet, login: loginWallet?.ecosystem ?? null, evm: connectedWallet.account,
+    solana: solanaSession?.account.address ?? null, fallback: owner });
+  const automationRestoring = !automationOwner && (connectedWallet.restoring || jupiterWallet.restoring);
+  const ownAutomationProof = useWalletProof(automationOwner && automationOwner.namespace !== owner?.namespace ? automationOwner.namespace : null,
+    solanaSession?.chain ?? defaultProofChain());
+  const automationProof = automationOwner && automationOwner.namespace !== owner?.namespace ? ownAutomationProof : proof;
   // BUILD-AUTOMATION-002: "Automate this workflow" is offered only where automations run; it carries the exact Canvas workflow (shared state).
   const [automationsReady, setAutomationsReady] = useState(false), [automateCanvas, setAutomateCanvas] = useState(false);
   useEffect(() => { void automationsAvailability().then(r => setAutomationsReady(r.enabled)).catch(() => setAutomationsReady(false)); }, []);
@@ -1277,7 +1288,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       records: id === 'workflows' && owner ? <DashboardWorkspace mode="records" workflowName={workflowName} progress={executionProgress} recovery={executionProgress.recovery} workflowProgress={workflowProgress}
         wallet={{ ...reviewBinding.wallet, account: owner.address }} context={context} runId={null} build={() => setTab('Build')} execute={() => setTab('Execute')} navigate={navigate ?? (() => undefined)}
         openWorkflow={{ names: new Map(library.list?.items.map(item => [item.workflowId, item.name] as const) ?? []), open: id => { void reopenWorkflow(id); } }} signInPrompt={library.error === 'WALLET_SESSION_REQUIRED'}/> : undefined }}
-      automations={{ owner, restoring: walletRestoring, proof, openChat: () => setTab(BUILD_ENTRY), onPropose: command => { propose(command); setTab('Build'); },
+      automations={{ owner: automationOwner, restoring: automationRestoring, proof: automationProof, openChat: () => setTab(BUILD_ENTRY), onPropose: command => { propose(command); setTab('Build'); },
         canvas: automateCanvas ? { workflow: state.workflow, name: workflowName, dismiss: () => setAutomateCanvas(false) } : null }}/>;
   // APPV2: what an optional presentation receives (see `ShellView`). Built only when one is given; nothing below changes without it.
   const shellView = (area: ShellArea, body: ReactNode, parts: Pick<ShellView, 'footer' | 'mobilePane' | 'portfolio' | 'chat' | 'saveStatus'> = {}): ShellView => ({ area, interactive, pathname: pathname ?? null, tab,

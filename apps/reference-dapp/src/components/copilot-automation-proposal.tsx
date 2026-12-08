@@ -103,7 +103,7 @@ export function CopilotAutomationProposal({ input, owner, proof, dismiss, onCrea
       <p>{t('Execution')}: {t('Ask me before every execution')}</p>
       <p>{t('Creating a rule authorizes no transaction. Each proposal still requires fresh simulation, Manifest Review, explicit approval and your wallet signature.')}</p>
     </> : <p>{t('Execution: Automatic within limits — FloFi executes each occurrence without asking you again, inside the limits you sign once.')} {t('Set every limit and the expiry yourself: the assistant never chooses them.')}</p>}
-    {!owner ? <p>{t('Connect a wallet from the header to use automations.')}</p> : verification === ownerKey && proof
+    {!owner ? <p>{t('Connect a wallet in the wallet selector to use automations.')}</p> : verification === ownerKey && proof
       ? <WalletProof namespace={owner.namespace} proof={{ ...proof, proven: null }}/>
       : !capabilities && !error ? <p role="status">{t('Loading automations…')}</p> : null}
     {(issue ?? error) && <p role="alert">{t(issue ?? error)}</p>}

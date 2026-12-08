@@ -106,7 +106,7 @@ describe('CopilotAutomationManager', () => {
     host.unmount(); host = new HookHarness();
     show('LIST', 'minhas automações', null);
     await flush();
-    expect(textOf(show('LIST', 'minhas automações', null))).toContain('Connect a wallet from the header to use automations.');
+    expect(textOf(show('LIST', 'minhas automações', null))).toContain('Connect a wallet in the wallet selector to use automations.');
     expect(f.overview).toHaveBeenCalledTimes(1);
   });
 });

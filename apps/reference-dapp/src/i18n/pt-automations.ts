@@ -6,7 +6,7 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   'FloFi evaluates the schedules and price conditions you set, and asks you before every execution. Nothing runs or signs on its own: each proposal goes through a fresh simulation, your Strategy Manifest review and your own wallet signature.':
     'O FloFi avalia os agendamentos e as condições de preço que definir e pergunta-lhe antes de cada execução. Nada corre nem assina sozinho: cada proposta passa por uma nova simulação, pela sua revisão do Strategy Manifest e pela assinatura da sua própria carteira.',
   'Automations are not enabled on this deployment.': 'As automações não estão ativas neste ambiente.',
-  'Connect a wallet from the header to use automations.': 'Conecte uma carteira no cabeçalho para usar automações.',
+  'Connect a wallet in the wallet selector to use automations.': 'Conecte uma carteira no seletor de carteira para usar automações.',
   'Verify wallet ownership to use automations.': 'Verifique a titularidade da carteira para usar automações.',
   'Verify wallet ownership to create an automation.': 'Verifique a titularidade da carteira para criar uma automação.',
   'Verify wallet ownership to see your automations.': 'Verifique a titularidade da carteira para ver as suas automações.',

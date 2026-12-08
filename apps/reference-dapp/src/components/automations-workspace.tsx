@@ -569,7 +569,7 @@ export function AutomationsWorkspace({ owner: ownerProp, proof, onPropose, openC
       // P0 approved UX (board 12): a deployment without automations shows one "Coming soon" state, never a form or a disabled control.
       : !enabled ? <section className="ux-panel ux-empty automation-coming-soon" aria-label={t('Automations')}><StatusTag tone="soon">{t('Coming soon')}</StatusTag>
         <h2>{t('Recurring buys, price triggers and daily watches')}</h2><p>{t('Automations are not enabled on this deployment.')}</p></section>
-        : !owner ? <div className="ux-panel ux-list-empty" role={restoring ? 'status' : undefined}><p>{t(restoring ? 'Restoring wallet…' : 'Connect a wallet from the header to use automations.')}</p></div>
+        : !owner ? <div className="ux-panel ux-list-empty" role={restoring ? 'status' : undefined}><p>{t(restoring ? 'Restoring wallet…' : 'Connect a wallet in the wallet selector to use automations.')}</p></div>
           // V2-QA-020: the page opens for the connected wallet. Its automations, proposals and settings are private: until this wallet is proven
           // in this browser or held by the signed-in FloFi account, those sections ask for the existing wallet proof in place (one explicit
           // signature, only when the owner asks for it) and creating asks for it before the form. Nothing private is read or shown without it.
