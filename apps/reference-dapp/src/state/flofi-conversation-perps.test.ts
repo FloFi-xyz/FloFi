@@ -124,6 +124,45 @@ describe('opening a perpetual position from the chat', () => {
   });
 });
 
+// Build 006 (production report): the exact conversation, then the same edits in English; an edit replaces the one step and needs a fresh Review.
+describe('editing the prepared plan from the chat (Build 006)', () => {
+  it('reads no positions, opens the plan, refuses 0 with its reason, and changes the collateral to 1 USDC keeping everything else', async () => {
+    language = 'PT';
+    perps.positions = async () => { reads += 1; return { owner: OWNER, positions: [], observedAt: '2026-12-08T12:00:00.000Z', provenance: 'PUBLIC_READ_ONLY' } as never; };
+    let chat = await say('Mostre minhas posições perpétuas abertas.');
+    expect(reads).toBe(1); expect(perpsNode()).toBeUndefined();
+    expect(last(chat).text).toMatch(/Você não tem posições abertas na Jupiter Perps/);
+    chat = await say('Abra um long de SOL com 20 USDC de colateral e alavancagem de 2x.');
+    expect(last(chat).text).toMatch(/^Preparado: abrir um Long em SOL-PERP com 20 USDC de colateral e alavancagem de 2x/);
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ operation: 'open', market: 'SOL', side: 'long', collateral: '20', leverage: '2', slippage: '200' });
+    const opened = editor.workflow.revision;
+    chat = await say('Alterar para 0');
+    expect(last(chat).text).toBe('0 não é um colateral válido (precisa ser maior que 0 USDC) nem uma alavancagem válida (pelo menos 1x), então o plano não foi alterado.');
+    expect(last(chat).text).not.toMatch(/1\.024|caracteres/);
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ collateral: '20' }); expect(editor.workflow.revision).toBe(opened);
+    chat = await say('Alterar para 1 USDC');
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ operation: 'open', market: 'SOL', side: 'long', collateral: '1', leverage: '2', slippage: '200' });
+    // The step is replaced, never duplicated, and the plan changed (its earlier simulation and Review no longer apply).
+    expect(editor.workflow.nodes.filter(isJupiterPerpsNode)).toHaveLength(1); expect(editor.workflow.revision).toBe(opened + 1);
+    expect(last(chat).text).toMatch(/^Plano atualizado \(colateral\): abrir um Long em SOL-PERP com 1 USDC de colateral e alavancagem de 2x .*simule e revise de novo antes de assinar/);
+    expect(simulate).not.toHaveBeenCalled(); expect(f.propose).toEqual([]);
+  });
+  it('edits leverage, market and direction in English, and never edits a plan already sent', async () => {
+    await say('Open a SOL long with 20 USDC collateral and 2x leverage.');
+    let chat = await say('change leverage to 3x');
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ market: 'SOL', side: 'long', collateral: '20', leverage: '3' });
+    expect(last(chat).text).toMatch(/^Updated the plan \(leverage\): open a Long on SOL-PERP with 20 USDC collateral and 3x leverage.*simulate and review it again/);
+    await say('change the market to BTC'); await say('switch to short');
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ market: 'BTC', side: 'short', collateral: '20', leverage: '3' });
+    // Sent to the network: the record is that transaction's; editing it would not change the open position.
+    perps.record = { operation: 'open', verdict: 'CONFIRMED', notSubmitted: false, attempt: { state: 'CONFIRMED', signature: 'sig', reconciled: true } } as never; lifecycle();
+    const revision = editor.workflow.revision;
+    chat = await say('change the collateral to 5 USDC');
+    expect(last(chat).text).toMatch(/already sent to Jupiter Perps, so it cannot be edited/);
+    expect(editor.workflow.revision).toBe(revision);
+  });
+});
+
 describe('positions and closing from the chat', () => {
   it('shows the connected wallet\'s positions with the protocol\'s values and when they were read', async () => {
     const chat = await say('Show my open perpetual positions.');

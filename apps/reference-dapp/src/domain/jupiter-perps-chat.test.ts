@@ -159,3 +159,57 @@ describe('the chat confirmation of a prepared step', () => {
     expect(closed.notes.PT[0]).toBe('Slippage máximo no preço de saída: 1%.');
   });
 });
+
+// Build 006 (production report): editing the prepared, unexecuted plan from the chat, in Portuguese and English.
+describe('Build 006 editing the prepared Jupiter Perps plan', () => {
+  const PLAN = { operation: 'open' as const, market: 'SOL' as const, side: 'long' as const, collateral: '20', leverage: '2', slippage: '200' };
+  const edited = (turn: PerpsTurn) => { if (turn.kind !== 'OPEN' || !turn.edited) throw new Error(`expected an edited OPEN, got ${JSON.stringify(turn)}`); return turn; };
+  const refused = (turn: PerpsTurn) => { if (turn.kind !== 'REFUSED') throw new Error(`expected REFUSED, got ${JSON.stringify(turn)}`); return turn; };
+  it('changes the collateral only, keeping every other value ("Alterar para 1 USDC", "change the collateral to 1 USDC")', () => {
+    for (const message of ['Alterar para 1 USDC', 'altere o colateral para 1', 'change the collateral to 1 USDC', 'make it 1 USDC', 'set collateral to 1']) {
+      const turn = edited(decidePerpsTurn(message, null, PLAN));
+      expect(turn.input, message).toEqual({ ...PLAN, collateral: '1' });
+      expect(turn.edited, message).toEqual(['collateral']);
+    }
+  });
+  it('refuses 0, a negative or an unreadable collateral with its reason and leaves the plan as it was', () => {
+    expect(refused(decidePerpsTurn('Alterar para 0', null, PLAN)).text.PT).toBe('0 não é um colateral válido (precisa ser maior que 0 USDC) nem uma alavancagem válida (pelo menos 1x), então o plano não foi alterado.');
+    expect(refused(decidePerpsTurn('change the collateral to 0', null, PLAN)).text.EN).toBe('The collateral must be more than 0 USDC, so the plan was not changed.');
+    expect(refused(decidePerpsTurn('alterar para 0 USDC', null, PLAN)).text.EN).toBe('The collateral must be more than 0 USDC, so the plan was not changed.');
+    expect(refused(decidePerpsTurn('change collateral to -5 USDC', null, PLAN)).text.EN).toBe('A negative amount is not valid here, so the plan was not changed.');
+    expect(refused(decidePerpsTurn('alterar para 1.000 USDC', null, PLAN)).text.EN).toMatch(/could not read that amount safely/);
+    expect(refused(decidePerpsTurn('change leverage to 0x', null, PLAN)).text.EN).toMatch(/leverage is not valid/);
+    expect(refused(decidePerpsTurn('alterar para 20 USDC', null, PLAN)).text.EN).toBe('That is already the plan, so nothing changed.');
+  });
+  it('changes the leverage, the market and the direction, one at a time or together', () => {
+    expect(edited(decidePerpsTurn('change leverage to 3x', null, PLAN)).input).toEqual({ ...PLAN, leverage: '3' });
+    expect(edited(decidePerpsTurn('mude a alavancagem para 5', null, PLAN)).input).toEqual({ ...PLAN, leverage: '5' });
+    expect(edited(decidePerpsTurn('change the market to BTC', null, PLAN)).input).toEqual({ ...PLAN, market: 'BTC' });
+    expect(edited(decidePerpsTurn('mudar para ETH', null, PLAN)).input).toEqual({ ...PLAN, market: 'ETH' });
+    expect(edited(decidePerpsTurn('switch to short', null, PLAN)).input).toEqual({ ...PLAN, side: 'short' });
+    expect(edited(decidePerpsTurn('alterar para vendido', null, PLAN)).input).toEqual({ ...PLAN, side: 'short' });
+    const both = edited(decidePerpsTurn('change to 5 USDC and 3x', null, PLAN));
+    expect(both.input).toEqual({ ...PLAN, collateral: '5', leverage: '3' }); expect(both.edited).toEqual(['collateral', 'leverage']);
+  });
+  it('asks which value a bare number changes, and what to change when nothing is said; the answer completes the edit', () => {
+    const which = ask(decidePerpsTurn('Alterar para 5', null, PLAN));
+    expect(which.text.PT).toBe('Mudar o colateral para 5 USDC ou a alavancagem para 5x?');
+    expect(which.options.EN).toEqual(['5 USDC collateral', '5x leverage']);
+    expect(edited(decidePerpsTurn('5x leverage', which.open, PLAN)).input).toEqual({ ...PLAN, leverage: '5' });
+    expect(edited(decidePerpsTurn('5 USDC de colateral', which.open, PLAN)).input).toEqual({ ...PLAN, collateral: '5' });
+    expect(edited(decidePerpsTurn('colateral', which.open, PLAN)).input).toEqual({ ...PLAN, collateral: '5' });
+    const what = ask(decidePerpsTurn('change it', null, PLAN));
+    expect(what.text.EN).toMatch(/What should change in the plan/);
+    expect(edited(decidePerpsTurn('BTC', what.open, PLAN)).input).toEqual({ ...PLAN, market: 'BTC' });
+  });
+  it('is never an edit without a plan, nor a new open, a close, a positions read or another kind of request', () => {
+    expect(kind(decidePerpsTurn('Alterar para 1 USDC', null, null))).toBe('NONE');
+    expect(open(decidePerpsTurn('Open a BTC short with 10 USDC and 3x leverage', null, PLAN))).toEqual({ ...PLAN, market: 'BTC', side: 'short', collateral: '10', leverage: '3' });
+    expect(kind(decidePerpsTurn('Close my SOL long position', null, PLAN))).toBe('CLOSE');
+    expect(kind(decidePerpsTurn('Show my open perpetual positions', null, PLAN))).toBe('POSITIONS');
+    expect(kind(decidePerpsTurn('change it and send 5 USDC to my wallet', null, PLAN))).toBe('NONE');
+    const which = ask(decidePerpsTurn('Alterar para 5', null, PLAN));
+    expect(kind(decidePerpsTurn('swap 5 USDC to SOL', which.open, PLAN))).toBe('NONE');
+    expect(refused(decidePerpsTurn('change to a limit order at 150', null, PLAN)).text.EN).toMatch(/only opens market positions/);
+  });
+});
