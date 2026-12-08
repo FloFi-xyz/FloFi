@@ -65,6 +65,12 @@ const MARGIN = /\b(?:add|remove|deposit|withdraw|increase|decrease|adicion\w*|re
  * short". Never "open"/"abra" (that is a new open, which replaces the plan as before) and never another kind of request.
  */
 const EDIT = /\b(?:change|set|make|update|switch|edit|modify|alter|adjust|alter(?:e|ar|a|o)|mud(?:e|ar|a|o)|ajust(?:e|ar|a|o)|coloqu(?:e)|coloc(?:ar|a|o)|edit(?:e|ar|a|o)|modifiqu(?:e)|modific(?:ar|a|o)|corrij(?:a)|corrig(?:ir|e)|pass(?:e|ar|a) (?:para|pra))\b/;
+/**
+ * Review (wallet-execution): wallet or network talk ("switch to Solana", "change network to Ethereum", "mude a rede") is never a change of the plan's
+ * market: the sidebar switches wallets and networks. A market is changed by its ticker or the word market/mercado.
+ */
+const NETWORK_TALK = /\b(?:network|networks|rede|redes|chain|wallet|carteira)\b/;
+const networkTalk = (input: string) => NETWORK_TALK.test(input) || (/\b(?:solana|ethereum)\b/.test(input) && !/\b(?:sol|eth|btc|bitcoin|market|mercado)\b/.test(input));
 const COLLATERAL_WORD = /\b(?:collateral|margin|colateral|margem|garantia)\b/;
 const OTHER_PROTOCOL = /\b(?:hyperliquid|drift|phoenix|gmx|dydx|zeta|mango|flash ?trade|binance|bybit|okx)\b/;
 /** Another kind of request (transfer, swap, bridge, lending): never read as a perps answer or as a fresh perps request from "long"/"short" alone. */
@@ -238,12 +244,13 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
   if (!input) return NONE;
   if (open && CANCEL.test(input)) return { kind: 'CANCELLED', text: COPY.cancelled };
   // Build 006: the answer to FloFi's own "which value?" question about the plan (its buttons, or the field named).
-  if (open?.kind === 'EDIT' && !OPEN.test(input) && !CLOSE.test(input) && !OTHER_REQUEST.test(input) && !(POSITION.test(input) && READ.test(input))) {
+  // Review (security): the answer applies to the plan as it is NOW (a Canvas change made after FloFi asked is kept); no plan left, no question.
+  if (open?.kind === 'EDIT' && plan && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) && !OTHER_REQUEST.test(input) && !(POSITION.test(input) && READ.test(input))) {
     const bareAnswer = open.value !== null && /^(?:collateral|colateral|o colateral|leverage|alavancagem|a alavancagem)[.!]?$/.test(input);
-    return editPlan(bareAnswer ? `${input} ${open.value}` : input, open.plan, open.value !== null && !new RegExp(NUMBER).test(input) ? open.value : null);
+    return editPlan(bareAnswer ? `${input} ${open.value}` : input, plan, open.value !== null && !new RegExp(NUMBER).test(input) ? open.value : null);
   }
-  // Build 006: a change to the workflow's prepared, unexecuted open ("Alterar para 1 USDC"), never a new open, a close or another request.
-  if (plan && EDIT.test(input) && !OPEN.test(input) && !CLOSE.test(input) && !OTHER_REQUEST.test(input)) return editPlan(input, plan, null);
+  // Build 006: a change to the workflow's prepared, unexecuted open ("Alterar para 1 USDC"), never a new open, a close, another request or wallet talk.
+  if (plan && EDIT.test(input) && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) && !OTHER_REQUEST.test(input)) return editPlan(input, plan, null);
   const side = LONG.test(input) || SHORT.test(input), perp = PERP.test(input);
   const leveraged = new RegExp(String.raw`[0-9]\s*x\b`).test(input) || LEVERAGE_WORD.test(input);
   // A fresh request is recognised by its own words, whatever question is open (it replaces that question).

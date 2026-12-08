@@ -20,6 +20,7 @@ import { completeSendDestination, sendDestinationIssue, SEND_DESTINATION_INVALID
 import { useBuild009Wallet } from './build009-wallet-store';
 import { decidePerpsTurn, PERPS_CHAT_COPY, perpsEditedText, perpsPreparedText, resolvePerpsClose, type PerpsQuestion, type PerpsTurn } from '../domain/jupiter-perps-chat';
 import { jupiterPerpsInputOf } from '../domain/jupiter-perps-authoring';
+import { canonicalContent } from '../domain/step-content';
 import { jupiterPerpsPositionsAnswer, jupiterPerpsRefusal } from '../domain/jupiter-perps-presentation';
 import { isJupiterPerpsNode } from '@defi-workflow-engine/workflow-contracts';
 import type { JupiterPerpsStore } from './jupiter-perps-context';
@@ -1560,10 +1561,13 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (workflow.nodes.some(node => !node.actionType.startsWith('mock-') && !isJupiterPerpsNode(node))) {
       refuse(PERPS_CHAT_COPY.otherSteps, c => now.bridge.startNewWorkflow ? [c.startNew] : []); return true;
     }
-    if (store.signing || store.record?.attempt && store.record.verdict === 'PENDING' && !store.record.notSubmitted && !store.retired) { refuse(PERPS_CHAT_COPY.busy); return true; }
+    // Review (workflow): the record's plan is the shown one by content, not by raw JSON text (a restored copy may order its keys differently).
+    const sameContent = () => { const reviewed = store.record!.review.workflow.nodes.find(isJupiterPerpsNode); return Boolean(reviewed && planNode && canonicalContent(reviewed) === canonicalContent(planNode)); };
+    const samePlan = Boolean(store.record && (!store.retired || sameContent()));
+    if (store.signing || store.record?.attempt && store.record.verdict === 'PENDING' && !store.record.notSubmitted && samePlan) { refuse(PERPS_CHAT_COPY.busy); return true; }
     // Build 006: an edit never touches a plan already sent (its record is that transaction's, and the position is on chain).
     const edited = turn.kind === 'OPEN' ? turn.edited : undefined;
-    if (edited && store.record?.attempt && !store.record.notSubmitted && !store.retired) { refuse(PERPS_CHAT_COPY.submitted); return true; }
+    if (edited && store.record?.attempt && !store.record.notSubmitted && samePlan) { refuse(PERPS_CHAT_COPY.submitted); return true; }
     const command: Command = { type: 'AUTHOR_PERP', input: turn.input, source: 'CHAT', baseRevision: workflow.revision };
     const prepared = edited && turn.input.operation === 'open' ? perpsEditedText(turn.input, edited) : perpsPreparedText(turn.input);
     if (direct) { commit(scope, command, { exact: true, role: 'flofi', language, notes: [...prepared.notes[language]], confirmation: prepared.text }); return true; }

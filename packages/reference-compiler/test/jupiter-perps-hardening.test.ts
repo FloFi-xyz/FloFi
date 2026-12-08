@@ -77,7 +77,7 @@ describe('finding 3: price slippage and fee drift share one bound, the slippage 
     // on-chain limit's tolerance, but together they exceed what the owner reviewed.
     const freshFill = BigInt((await prepare(review)).quote.fillPriceUsd as string);
     const entryPriceUsd = (freshFill * (10_000n + slip / 5n) / 10_000n).toString();
-    await expect(prepare({ ...review, open: { ...review.open!, entryPriceUsd } })).resolves.toMatchObject({});
+    await expect(prepare({ ...review, open: { ...review.open!, entryPriceUsd } })).resolves.toHaveProperty('messageHash', expect.stringMatching(/^0x[0-9a-f]{64}$/));
     await expect(prepare({ ...review, open: { ...review.open!, entryPriceUsd } }, costlier(s.prepare))).rejects.toThrow('JUPITER_PERPS_QUOTE_DRIFTED');
   });
 });

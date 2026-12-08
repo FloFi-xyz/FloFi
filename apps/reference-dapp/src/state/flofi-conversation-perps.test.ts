@@ -161,6 +161,21 @@ describe('editing the prepared plan from the chat (Build 006)', () => {
     expect(last(chat).text).toMatch(/already sent to Jupiter Perps, so it cannot be edited/);
     expect(editor.workflow.revision).toBe(revision);
   });
+  it('never edits a sent plan restored with its keys in another order (review: workflow)', async () => {
+    await say('Open a SOL long with 20 USDC collateral and 2x leverage.');
+    // The same plan read back from storage that orders object keys differently: raw JSON differs, so the store calls it retired.
+    const reorder = (value: unknown): unknown => Array.isArray(value) ? value.map(reorder) : value && typeof value === 'object'
+      ? Object.fromEntries(Object.entries(value as Record<string, unknown>).reverse().map(([k, v]) => [k, reorder(v)])) : value;
+    const restored = reorder(editor.workflow);
+    expect(JSON.stringify(restored)).not.toBe(JSON.stringify(editor.workflow));
+    perps.record = { operation: 'open', verdict: 'CONFIRMED', notSubmitted: false, attempt: { state: 'CONFIRMED', signature: 'sig', reconciled: true },
+      review: { workflow: restored } } as never;
+    perps.retired = true; lifecycle();
+    const revision = editor.workflow.revision;
+    const chat = await say('change the collateral to 5 USDC');
+    expect(last(chat).text).toMatch(/already sent to Jupiter Perps, so it cannot be edited/);
+    expect(editor.workflow.revision).toBe(revision);
+  });
 });
 
 describe('positions and closing from the chat', () => {

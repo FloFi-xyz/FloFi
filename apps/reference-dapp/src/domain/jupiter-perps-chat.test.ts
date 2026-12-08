@@ -202,6 +202,21 @@ describe('Build 006 editing the prepared Jupiter Perps plan', () => {
     expect(what.text.EN).toMatch(/What should change in the plan/);
     expect(edited(decidePerpsTurn('BTC', what.open, PLAN)).input).toEqual({ ...PLAN, market: 'BTC' });
   });
+  it('applies an answer to the plan as it is now, and drops the question when the plan is gone (review: security)', () => {
+    const which = ask(decidePerpsTurn('Alterar para 5', null, PLAN));
+    // The leverage was changed on the Canvas after FloFi asked: the answer keeps it.
+    const now = { ...PLAN, leverage: '3' };
+    expect(edited(decidePerpsTurn('colateral', which.open, now)).input).toEqual({ ...now, collateral: '5' });
+    expect(kind(decidePerpsTurn('colateral', which.open, null))).toBe('NONE');
+  });
+  it('never reads wallet or network talk as a change of the market (review: wallet-execution)', () => {
+    for (const message of ['switch to solana', 'change network to ethereum', 'mude a rede para Solana', 'switch wallet', 'trocar de carteira'])
+      expect(kind(decidePerpsTurn(message, null, { ...PLAN, market: 'BTC' })), message).toBe('NONE');
+    expect(edited(decidePerpsTurn('change the market to SOL', null, { ...PLAN, market: 'BTC' })).input).toEqual(PLAN);
+    expect(edited(decidePerpsTurn('switch to ETH', null, PLAN)).input).toEqual({ ...PLAN, market: 'ETH' });
+    const which = ask(decidePerpsTurn('Alterar para 5', null, PLAN));
+    expect(kind(decidePerpsTurn('switch to solana', which.open, PLAN))).toBe('NONE');
+  });
   it('is never an edit without a plan, nor a new open, a close, a positions read or another kind of request', () => {
     expect(kind(decidePerpsTurn('Alterar para 1 USDC', null, null))).toBe('NONE');
     expect(open(decidePerpsTurn('Open a BTC short with 10 USDC and 3x leverage', null, PLAN))).toEqual({ ...PLAN, market: 'BTC', side: 'short', collateral: '10', leverage: '3' });
