@@ -225,3 +225,14 @@ describe('V2-UX-TRANSFERS-002 action picker headings', () => {
   });
 });
 
+// V2-UX-TRANSFERS-002 (#5): Execute's Workflow progress card — the run panel is the card's content (no frame within the frame, as on Simulate),
+// its word facts wrap in the card's sans, and the card's own actions stay in view at its bottom while the steps scroll.
+describe('V2-UX-TRANSFERS-002 Workflow progress card', () => {
+  const css = readCss(new URL('./editor.module.css', import.meta.url), 'utf8');
+  it('drops the nested panel frame, keeps long values inside the card and keeps the card actions reachable', () => {
+    expect(css).toContain('.editor .stage :global(.canvas-review-dock > .review-block-host > .editor-workflow-run.panel:not(.editor-review-block)) {\n  margin: 0; padding: 0; border: 0;');
+    expect(css).toContain('.editor .stage :global(.canvas-review-dock .editor-workflow-run .editor-run-facts dd) { min-width: 0; font-family: var(--v2-font-sans); overflow-wrap: anywhere; }');
+    expect(css).toContain('canvas-review-dock > .review-block-host > .execution-status-actions) {\n  position: sticky; bottom: 0;');
+  });
+});
+

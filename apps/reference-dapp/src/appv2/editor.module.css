@@ -420,6 +420,22 @@
   box-sizing: border-box; flex: none; margin: var(--stage-card-gap, 12px); padding: 20px; border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl);
   background: var(--v2-paper); animation: stage-card-in 220ms cubic-bezier(.2, .8, .2, 1) 100ms backwards;
 }
+/*
+ * V2-UX-TRANSFERS-002 (#5): Execute's Workflow progress card. Its run panel kept the global `.panel` frame (a 1px border and 12px radius, no
+ * padding) inside the docked card, so its heading, steps and facts ran into a frame within the frame — Simulate's own panel already resets it
+ * (`.simulation-context-panel .editor-workflow-run.panel`, editor-workspace.css); here it is the card's content too, inside the card's 20px padding.
+ * Its facts are words ("Reconciled", "Sent to the network"), read in the card's sans and wrapping inside their column like every other row
+ * (figures and addresses stay mono and wrap anywhere). The card's own actions stay in view at its bottom while the steps scroll above them.
+ */
+.editor .stage :global(.canvas-review-dock > .review-block-host > .editor-workflow-run.panel:not(.editor-review-block)) {
+  margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none;
+}
+.editor .stage :global(.canvas-review-dock .editor-workflow-run .editor-run-facts dd) { min-width: 0; font-family: var(--v2-font-sans); overflow-wrap: anywhere; }
+.editor .stage :global(.canvas-review-dock .editor-workflow-run :is(code, .numeric, [title^="0x"])) { overflow-wrap: anywhere; }
+.editor .stage :global(.canvas-review-dock > .review-block-host > .execution-status-actions) {
+  position: sticky; bottom: 0; z-index: 1; align-self: stretch; width: auto; margin: 12px -20px -20px; padding: 12px 20px 20px;
+  border-top: 1px solid var(--v2-line); background: var(--v2-paper);
+}
 @media (prefers-reduced-motion: reduce) {
   .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock),
   .editor .stage :global(.workflow-workspace .execute-workspace) > :global(.execution-status-panel) { animation: none; }
