@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { initialWorkflow, freeze, type Workflow } from '../domain/initial-workflow';
 import { setActiveNetworkScope } from '../domain/network-scope';
 import { createRouterNode } from '../domain/router-authoring';
-import { TopBar } from './top-bar';
+import { TopBar, type TopBarWalletView } from './top-bar';
 import { HeaderSettings } from './header-settings';
 import { NavigationDrawer } from './navigation-drawer';
 import { WORKFLOW_STAGES } from '../domain/product-shell';
@@ -20,7 +20,8 @@ import { resetWalletLifecycleForTests, runWalletLifecycle, type SavedWallet } fr
 const fixture = vi.hoisted(() => ({ workflow: null as unknown as Workflow, diagnosticsAvailable: false }));
 const wallet = vi.hoisted(() => ({ account: null as string | null, chainId: null as string | null,
   provider: null as { name: string; icon: string | null } | null,
-  busy: false, restoring: false, providerError: null, error: null, connect: vi.fn(), switchTo: vi.fn(), reset: vi.fn() }));
+  busy: false, restoring: false, providerError: null, error: null as string | null, notice: null as [string, ...string[]] | null, connect: vi.fn(), switchTo: vi.fn(), reset: vi.fn(),
+  switchNetwork: vi.fn() }));
 const solana = vi.hoisted(() => ({ record: null, recovered: false, owner: null, network: 'Solana', session: null as SolanaSession | null,
   busy: false, restoring: false, disconnect: vi.fn() }));
 vi.mock('../state/workflow-store', () => ({ useWorkflow: () => ({ state: { workflow: fixture.workflow } }) }));
@@ -47,14 +48,15 @@ vi.mock('../state/bridge-swap-store', () => ({ useBridgeSwap: () => ({ run: null
 vi.mock('../state/router-store', () => ({ useRouter: () => ({ record: null, recovered: false, network: 'testnet' }) }));
 vi.mock('../state/jupiter-store', () => ({ useJupiter: () => solana }));
 // Header → Connect Wallet goes through the canonical selector hook; rendering never opens it or touches a wallet.
-vi.mock('../state/wallet-connection', () => ({ useWalletConnection: () => ({ connect: wallet.connect, error: null, solanaChain: 'solana:devnet' }) }));
+vi.mock('../state/wallet-connection', async importOriginal => ({ walletNetworkTarget: (await importOriginal<typeof import('../state/wallet-connection')>()).walletNetworkTarget,
+  useWalletConnection: () => ({ connect: wallet.connect, switchNetwork: wallet.switchNetwork, error: null, solanaChain: 'solana:devnet' }) }));
 
 beforeEach(() => {
   fixture.workflow = initialWorkflow();
   fixture.diagnosticsAvailable = false;
   wallet.account = null; wallet.chainId = null;
   wallet.provider = null;
-  wallet.busy = false;
+  wallet.busy = false; wallet.error = null; wallet.notice = null;
   solana.session = null; solana.restoring = false;
   vi.clearAllMocks();
 });
@@ -410,4 +412,44 @@ describe('product shell rendering', () => {
     expect(wallet.connect).not.toHaveBeenCalled();
   });
 
+});
+
+// KAN-40: the V2 sidebar wallet menu's controls come from the header's own sessions and the existing explicit switch.
+describe('KAN-40 sidebar wallet menu view', () => {
+  const EVM = '0x1111111111111111111111111111111111111111', SOL = 'So11111111111111111111111111111111111111112';
+  const chains = ['solana:mainnet'], features = ['solana:signTransaction'];
+  const view = (bootstrap: Parameters<typeof ProductBootstrapProvider>[0]['value'] = { copilotMode: null, walletHint: [] }) => {
+    let captured: TopBarWalletView | null = null;
+    renderToStaticMarkup(createElement(ProductBootstrapProvider, { value: bootstrap,
+      children: createElement(TopBar, { tab: 'Dashboard', setTab: vi.fn(), wallet: value => { captured = value; return null; } }) }));
+    return captured! as TopBarWalletView;
+  };
+  it('offers the supported EVM mainnets with the wallet\'s real network checked, and switches only through the explicit switch', () => {
+    wallet.account = EVM; wallet.chainId = '0x2105';
+    const shown = view();
+    expect(shown.active).toMatchObject({ ecosystem: 'evm', network: 'Base' });
+    expect(shown.networks?.options.map(option => [option.label, option.current])).toEqual([['Base', true], ['Arbitrum', false], ['Robinhood Chain', false], ['Ethereum Mainnet', false]]);
+    expect(shown.networks?.options.map(option => option.chain)).not.toEqual(expect.arrayContaining(['eip155:84532', 'eip155:11155111']));
+    expect(wallet.switchNetwork).not.toHaveBeenCalled();
+    shown.networks!.switchNetwork('eip155:42161');
+    expect(wallet.switchNetwork).toHaveBeenCalledWith('eip155:42161');
+    expect(wallet.switchTo).not.toHaveBeenCalled();
+    // Only the wallet's own report moves the check (a refused switch leaves it, and its notice is shown).
+    wallet.notice = ['You declined the network switch in {0}. Nothing changed.', 'MetaMask']; wallet.error = 'You declined the network switch in MetaMask. Nothing changed.';
+    const refused = view();
+    expect(refused.networks?.options.find(option => option.current)?.label).toBe('Base');
+    expect(refused.error).toEqual(['You declined the network switch in {0}. Nothing changed.', 'MetaMask']);
+  });
+  it('has no EVM network list for a Solana wallet, and lists both wallets for an explicit choice when both are connected', () => {
+    solana.session = { wallet: { name: 'Phantom', chains, accounts: [], features: {} }, account: { address: SOL, chains, features }, chain: 'solana:mainnet' };
+    const solanaOnly = view();
+    expect(solanaOnly.active).toMatchObject({ ecosystem: 'solana', network: 'Solana' });
+    expect(solanaOnly.networks).toBeNull();
+    expect(solanaOnly.wallets).toEqual([]);
+    wallet.account = EVM; wallet.chainId = '0xa4b1';
+    const both = view({ copilotMode: null, walletHint: [], selectedWallet: 'solana' });
+    expect(both.wallets).toEqual([{ ecosystem: 'evm', address: EVM, selected: false }, { ecosystem: 'solana', address: SOL, selected: true }]);
+    expect(both.networks).toBeNull();
+    expect(view({ copilotMode: null, walletHint: [], selectedWallet: 'evm' }).networks?.options.find(option => option.current)?.label).toBe('Arbitrum');
+  });
 });

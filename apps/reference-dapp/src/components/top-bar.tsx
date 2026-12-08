@@ -32,11 +32,11 @@ import { FloFiLogo } from './flofi-logo';
 import { HeaderSettings } from './header-settings';
 import { useExecutionEnvironment } from '../state/capability-store';
 import { NavigationDrawer } from './navigation-drawer';
-import { useWalletConnection } from '../state/wallet-connection';
+import { useWalletConnection, walletNetworkTarget } from '../state/wallet-connection';
 import { WalletMark } from './wallet-selector';
 import { BUILD_ENTRY, type BuildEntrySection } from '../domain/build-entry';
 import { PRODUCT_AREAS, productArea } from '../domain/product-areas';
-import { currentSelectedWallet, isNativeWalletSelection, nativeWalletSelection, privySolanaWalletHint, rememberNativeWalletSelection, rememberPrivySolanaWallet,
+import { beginWalletSelection, currentSelectedWallet, isNativeWalletSelection, nativeWalletSelection, privySolanaWalletHint, rememberNativeWalletSelection, rememberPrivySolanaWallet,
   subscribeSelectedWallet } from '../wallet/wallet-hint';
 import { connectSolanaWallet, solanaWallets, subscribeSolanaDiscovery, subscribeSolanaSession, subscribeSolanaWalletAccounts, type SolanaSession } from '../wallet/solana-wallet';
 import { safeWalletIcon, safeWalletName } from '../wallet/wallet-registry';
@@ -134,6 +134,18 @@ export type TopBarWalletView = {
   retry(): void; connect(): void; readonly connectBusy: boolean; disconnect(): void; readonly disconnectDisabled: boolean;
   readonly networkAttention: { readonly current: string; readonly target: string; switchNetwork(): void; readonly busy: boolean } | null;
   readonly providerError: string | null; readonly error: readonly [string, ...(string | number)[]] | null;
+  /**
+   * KAN-40: the wallets connected in this page (one per ecosystem; listed when there are two) and the owner's explicit choice between them, the
+   * same choice the wallet selector records (`beginWalletSelection`). Choosing one connects, signs and authorizes nothing.
+   */
+  readonly wallets?: readonly { readonly ecosystem: 'evm' | 'solana'; readonly address: string; readonly selected: boolean }[];
+  selectWallet?(ecosystem: 'evm' | 'solana'): void;
+  /**
+   * KAN-40: the supported EVM networks the shown EVM wallet can be asked to switch to (the existing explicit switch, `useWalletConnection`), with the
+   * wallet's own current network checked. The wallet decides: a refusal leaves its network as it was and is reported in `error`. Never automatic.
+   */
+  readonly networks?: { readonly options: readonly { readonly chain: string; readonly label: string; readonly current: boolean }[]; switchNetwork(chain: string): void;
+    readonly busy: boolean } | null;
 };
 export function TopBar({ tab, setTab, pathname, engineering = false, compact = false, entry = false, center, newWorkflow, wallet: walletView }: { tab: ProductSection; setTab: (value: ProductSection) => void; pathname?: string | null; engineering?: boolean; compact?: boolean; entry?: boolean;
   /** APPV2: an optional presentation of the wallet this header resolved (see `TopBarWalletView`). Absent, the header renders exactly as before. */
@@ -275,6 +287,13 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
   const walletProviderError = Boolean(!solanaActive && !build009.account && build009.providerError);
   const area = productArea(pathname, tab);
   // APPV2: the same values the header below draws, handed to the V2 wallet card instead (presentation only; nothing above changes with it).
+  // KAN-40: the sidebar wallet menu's own controls, from the page's operational sessions (never a display-only Privy wallet).
+  const connectedWallets = [evm, solana].filter((item): item is NonNullable<typeof item> => Boolean(item))
+    .map(item => ({ ecosystem: item.ecosystem, address: item.address, selected: active?.ecosystem === item.ecosystem && active.address === item.address }));
+  const evmShown = Boolean(active?.ecosystem === 'evm' && build009.account && active.address.toLowerCase() === build009.account.toLowerCase());
+  const networks = evmShown ? { busy: build009.busy, switchNetwork: (chain: string) => void connection.switchNetwork(chain),
+    options: EVM_WALLET_NETWORKS.filter(network => network.environment === 'mainnet' && walletNetworkTarget(network.chain))
+      .map(network => ({ chain: network.chain, label: networkName(network.hex), current: network.hex.toLowerCase() === build009.chainId?.toLowerCase() })) } : null;
   if (walletView) return walletView({
     state: active ? 'connected' : restoring ? 'restoring' : slot,
     active: active ? { ecosystem: active.ecosystem, address: active.address, network: active.ecosystem === 'evm' ? active.chainId ? networkName(active.chainId) : null : 'Solana',
@@ -283,7 +302,10 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
     connect: () => void connection.connect(), connectBusy: build009.busy || jupiter.busy, disconnect, disconnectDisabled,
     networkAttention: networkAttention ? { current: networkName(build009.chainId), target: networkName(switchTarget!.hex), switchNetwork: () => void connection.switchNetwork(switchTarget!.chain), busy: build009.busy } : null,
     providerError: walletProviderError ? build009.providerError! : null,
-    error: walletError ? walletNotice ?? [walletError] : null });
+    // The shown EVM wallet's own notice (a refused or failed network switch from the menu) is reported even while a Solana workflow is open.
+    error: walletError ? walletNotice ?? [walletError] : evmShown && build009.error ? build009.notice ?? [build009.error] : null,
+    wallets: connectedWallets.length > 1 ? connectedWallets : [], selectWallet: ecosystem => { if (connectedWallets.some(item => item.ecosystem === ecosystem)) beginWalletSelection(ecosystem)(); },
+    networks });
   return <header className={`top-bar${compact ? ' top-bar-compact' : ''}`}>
     <div className="brand">{!compact && <NavigationDrawer pathname={pathname ?? null} section={tab === BUILD_ENTRY ? 'Chat' : tab} onBuild={() => setTab('Build')} onChat={entry ? newWorkflow ?? (() => setTab(BUILD_ENTRY)) : undefined}
       onDisconnect={disconnect} disconnectDisabled={disconnectDisabled}/>}
