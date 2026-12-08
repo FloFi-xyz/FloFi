@@ -354,22 +354,30 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     : connectedWallet.account ? { namespace: 'eip155' as const, address: connectedWallet.account } : null;
   const walletRestoring = !owner && (connectedWallet.restoring || jupiterWallet.restoring);
   const proof = useWalletProof(owner?.namespace ?? null, solanaSession?.chain ?? defaultProofChain());
-  // V2-UX-TRANSFERS-002 (#6): Automations acts for the wallet the wallet selector shows (`selectorWalletOwner`), not for the plan's ecosystem: a plan
-  // with a Solana step made `owner` the Solana session, so a connected MetaMask read as "no wallet" there. Its proof follows that wallet (the
-  // shell's own proof when they are the same namespace); the page's ownership checks are unchanged.
+  // V2-UX-TRANSFERS-002 (#6): the pages that are about the person's wallet, not the plan — Automations, History and Saved plans — act for the wallet
+  // the wallet selector shows (`selectorWalletOwner`), not for the plan's ecosystem: a plan with a Solana step made `owner` the Solana session, so a
+  // connected MetaMask read as "no wallet" there. Their proof follows that wallet (the shell's own proof when it is the same namespace); every
+  // ownership check of those pages is unchanged. The Canvas (review, signing, saving the plan) keeps `owner`.
   const chosenWallet = useSyncExternalStore(subscribeSelectedWallet, currentSelectedWallet, () => bootstrapSelectedWallet ?? null);
-  const automationOwner = selectorWalletOwner({ chosen: chosenWallet, login: loginWallet?.ecosystem ?? null, evm: connectedWallet.account,
+  const pageOwner = selectorWalletOwner({ chosen: chosenWallet, login: loginWallet?.ecosystem ?? null, evm: connectedWallet.account,
     solana: solanaSession?.account.address ?? null, fallback: owner });
-  const automationRestoring = !automationOwner && (connectedWallet.restoring || jupiterWallet.restoring);
-  const ownAutomationProof = useWalletProof(automationOwner && automationOwner.namespace !== owner?.namespace ? automationOwner.namespace : null,
+  const pageRestoring = !pageOwner && (connectedWallet.restoring || jupiterWallet.restoring);
+  const ownPageProof = useWalletProof(pageOwner && pageOwner.namespace !== owner?.namespace ? pageOwner.namespace : null,
     solanaSession?.chain ?? defaultProofChain());
-  const automationProof = automationOwner && automationOwner.namespace !== owner?.namespace ? ownAutomationProof : proof;
+  const pageProof = pageOwner && pageOwner.namespace !== owner?.namespace ? ownPageProof : proof;
   // BUILD-AUTOMATION-002: "Automate this workflow" is offered only where automations run; it carries the exact Canvas workflow (shared state).
   const [automationsReady, setAutomationsReady] = useState(false), [automateCanvas, setAutomateCanvas] = useState(false);
   useEffect(() => { void automationsAvailability().then(r => setAutomationsReady(r.enabled)).catch(() => setAutomationsReady(false)); }, []);
   const library = useSavedWorkflows(owner);
   const refreshLibrary = library.refresh;
   useEffect(() => { if (proof.proven === owner?.address) refreshLibrary(); }, [proof.proven, owner?.address, refreshLibrary]);
+  // History and Saved plans list the selector wallet's plans and records: the same library as the Canvas's when it is the same wallet (one read),
+  // its own otherwise (a null owner reads nothing).
+  const samePageOwner = pageOwner?.namespace === owner?.namespace && pageOwner?.address === owner?.address;
+  const ownPageLibrary = useSavedWorkflows(samePageOwner ? null : pageOwner);
+  const pageLibrary = samePageOwner ? library : ownPageLibrary;
+  const refreshPageLibrary = pageLibrary.refresh;
+  useEffect(() => { if (pageProof.proven && pageProof.proven === pageOwner?.address) refreshPageLibrary(); }, [pageProof.proven, pageOwner?.address, refreshPageLibrary]);
   const [saveNotice, setSaveNotice] = useState<{ owner: string | null; message: string } | null>(null);
   const [showVerification, setShowVerification] = useState(false);
   const ownerKey = owner ? `${owner.namespace}:${owner.address}` : null;
@@ -381,8 +389,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     const saved = await library.save(state.workflow as SemanticWorkflow, workflowName, code => { if (code === 'WALLET_SESSION_REQUIRED') setShowVerification(true); });
     if (saved) setSaveNotice({ owner: ownerKey, message: 'Workflow saved.' });
   }
-  async function reopenWorkflow(id: string) {
-    const document = await library.open(id);
+  async function reopenWorkflow(id: string, from: typeof library = library) {
+    const document = await from.open(id);
     if (!document) return false;
     // APPV2 (review CHAT-1): a conversation the presentation gave its own identity outlives the plan it is about, so another plan put in the
     // Editor first ends the previous plan's chat follow-ups (on /app the chat's thread changes with the workflow; there this does nothing).
@@ -394,7 +402,10 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   }
   const workflows = { list: library.list, busy: library.busy, error: library.error, changeHistory: library.changeHistory,
     open: (id: string) => { void reopenWorkflow(id); }, refresh: () => { void proof.refresh(); library.refresh(); } };
-  useEffect(() => { if (secondaryRoute?.id === 'workflows') refreshLibrary(); }, [secondaryRoute?.id, refreshLibrary]);
+  // The pages' view of the library (the selector wallet's); reopening a plan from it puts that plan on the Canvas as before.
+  const pageWorkflows = { list: pageLibrary.list, busy: pageLibrary.busy, error: pageLibrary.error, changeHistory: pageLibrary.changeHistory,
+    open: (id: string) => { void reopenWorkflow(id, pageLibrary); }, refresh: () => { void pageProof.refresh(); pageLibrary.refresh(); } };
+  useEffect(() => { if (secondaryRoute?.id === 'workflows') refreshPageLibrary(); }, [secondaryRoute?.id, refreshPageLibrary]);
   const verification = owner && showVerification && proof.proven !== owner.address
     ? <WorkflowVerification namespace={owner.namespace} account={owner.address} proof={proof} onRefresh={workflows.refresh}/> : undefined;
 
@@ -1283,12 +1294,12 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       {tr(flightNotice.action === 'LINK_WALLET' ? 'Open Credentials' : flightNotice.action === 'SIGN_IN' ? 'Sign in' : 'Open Board')}</a>}</div>;
   const entry = chatFirst;
   // APPV2: the secondary page's element is built by one function, so the page's own route and an optional presentation show the same element.
-  const secondaryPage = (id: SecondaryWorkspace['id'], secondaryPresentation?: SecondaryPresentation) => <SecondaryProductWorkspace workspace={id} presentation={secondaryPresentation} workflows={{ ...workflows, loading: library.loading, connected: Boolean(owner), restoring: walletRestoring, activityAccount: owner?.address ?? null, verification: owner && library.error === 'WALLET_SESSION_REQUIRED' ? <WorkflowVerification namespace={owner.namespace} account={owner.address} proof={proof} onRefresh={workflows.refresh}/> : undefined,
+  const secondaryPage = (id: SecondaryWorkspace['id'], secondaryPresentation?: SecondaryPresentation) => <SecondaryProductWorkspace workspace={id} presentation={secondaryPresentation} workflows={{ ...pageWorkflows, loading: pageLibrary.loading, connected: Boolean(pageOwner), restoring: pageRestoring, activityAccount: pageOwner?.address ?? null, verification: pageOwner && pageLibrary.error === 'WALLET_SESSION_REQUIRED' ? <WorkflowVerification namespace={pageOwner.namespace} account={pageOwner.address} proof={pageProof} onRefresh={pageWorkflows.refresh}/> : undefined,
       // BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: the execution history moved here from the Dashboard (same records, same server-checked actions).
-      records: id === 'workflows' && owner ? <DashboardWorkspace mode="records" workflowName={workflowName} progress={executionProgress} recovery={executionProgress.recovery} workflowProgress={workflowProgress}
-        wallet={{ ...reviewBinding.wallet, account: owner.address }} context={context} runId={null} build={() => setTab('Build')} execute={() => setTab('Execute')} navigate={navigate ?? (() => undefined)}
-        openWorkflow={{ names: new Map(library.list?.items.map(item => [item.workflowId, item.name] as const) ?? []), open: id => { void reopenWorkflow(id); } }} signInPrompt={library.error === 'WALLET_SESSION_REQUIRED'}/> : undefined }}
-      automations={{ owner: automationOwner, restoring: automationRestoring, proof: automationProof, openChat: () => setTab(BUILD_ENTRY), onPropose: command => { propose(command); setTab('Build'); },
+      records: id === 'workflows' && pageOwner ? <DashboardWorkspace mode="records" workflowName={workflowName} progress={executionProgress} recovery={executionProgress.recovery} workflowProgress={workflowProgress}
+        wallet={{ ...reviewBinding.wallet, account: pageOwner.address }} context={context} runId={null} build={() => setTab('Build')} execute={() => setTab('Execute')} navigate={navigate ?? (() => undefined)}
+        openWorkflow={{ names: new Map(pageLibrary.list?.items.map(item => [item.workflowId, item.name] as const) ?? []), open: id => { void reopenWorkflow(id, pageLibrary); } }} signInPrompt={pageLibrary.error === 'WALLET_SESSION_REQUIRED'}/> : undefined }}
+      automations={{ owner: pageOwner, restoring: pageRestoring, proof: pageProof, openChat: () => setTab(BUILD_ENTRY), onPropose: command => { propose(command); setTab('Build'); },
         canvas: automateCanvas ? { workflow: state.workflow, name: workflowName, dismiss: () => setAutomateCanvas(false) } : null }}/>;
   // APPV2: what an optional presentation receives (see `ShellView`). Built only when one is given; nothing below changes without it.
   const shellView = (area: ShellArea, body: ReactNode, parts: Pick<ShellView, 'footer' | 'mobilePane' | 'portfolio' | 'chat' | 'saveStatus'> = {}): ShellView => ({ area, interactive, pathname: pathname ?? null, tab,
@@ -1302,7 +1313,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     body, page: secondaryPage, conversation, workflow: state.workflow, proposal, draft: entryDraft, setDraft: setEntryDraft,
     walletNetwork: reviewBinding.wallet.chain ? shellChainLabel(reviewBinding.wallet.chain) : null,
     wallets: { evm: connectedWallet.account, solana: solanaSession?.account.address ?? null },
-    savedPlans: { items: library.list?.items ?? null, loading: library.loading, open: workflows.open, reopen: reopenWorkflow, owner: owner ?? null,
+    savedPlans: { items: pageLibrary.list?.items ?? null, loading: pageLibrary.loading, open: pageWorkflows.open, reopen: (id: string) => reopenWorkflow(id, pageLibrary), owner: pageOwner ?? null,
       overview: workflow => editorOverview(workflow as Workflow, context, null) },
     // Review CHAT-1: the same as the reopen above (another plan ends the previous plan's chat follow-ups; inert on /app).
     restoreWorkflow: (workflow, name) => { conversation.endFollowUps(workflow.workflowId); restoreWorkflow(workflow); setWorkflowName(name); setTab('Build'); },
