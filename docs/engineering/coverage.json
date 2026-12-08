@@ -1598,6 +1598,10 @@
       "path": "apps/reference-dapp/src/domain/conversation-persistence.test.ts",
       "stage": "unit"
     },
+    "app.domain.run-confirmation": {
+      "path": "apps/reference-dapp/src/domain/run-confirmation.test.ts",
+      "stage": "unit"
+    },
     "app.server.conversation-scope": {
       "path": "apps/reference-dapp/src/server/conversation-scope.test.ts",
       "stage": "unit"
@@ -5870,6 +5874,7 @@
         "apps/reference-dapp/src/domain/commands.ts",
         "apps/reference-dapp/src/domain/conversation-copy.ts",
         "apps/reference-dapp/src/domain/conversation-lifecycle.ts",
+        "apps/reference-dapp/src/domain/run-confirmation.ts",
         "apps/reference-dapp/src/domain/copilot-adaptation.ts",
         "apps/reference-dapp/src/domain/copilot-answers.ts",
         "apps/reference-dapp/src/domain/copilot-asset-intent.ts",
@@ -5967,7 +5972,8 @@
         "app.domain.solana-lending-copilot",
         "app.platform.solana-lending-surfaces",
         "app.domain.copilot-restore",
-        "app.state.flofi-conversation-history"
+        "app.state.flofi-conversation-history",
+        "app.domain.run-confirmation"
       ],
       "gaps": [
         "Goal plans compose certified sequence steps including funded liquidity after a conversion when the position and range are stated; Channel Core uses the public-quote discovery adapter.",

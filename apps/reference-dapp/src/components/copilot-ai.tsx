@@ -581,7 +581,9 @@ export function useFollowLatest(enabled: boolean, messages: number, busy: boolea
   return ref;
 }
 /** A Copilot answer: plain text, deterministic notes, and clarification options that are sent as the next message. */
-export function CopilotMessage({ text, notes, options, link, verbatim, disabled, onPick }: { text: string; notes?: readonly string[] | undefined; options?: readonly string[] | undefined;
+export function CopilotMessage({ text, notes, options, link, explorer, verbatim, disabled, onPick }: { text: string; notes?: readonly string[] | undefined; options?: readonly string[] | undefined;
+  /** BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: an execution confirmation's transaction pages (https only; written by FloFi from the run's record). */
+  explorer?: readonly { readonly url: string; readonly label: string }[] | undefined;
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: options that are the user's own words (saved names): shown and sent exactly as saved, never translated. */
   verbatim?: boolean | undefined;
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: a FloFi page from the platform guide (a relative path; never a link the model wrote). */
@@ -592,6 +594,8 @@ export function CopilotMessage({ text, notes, options, link, verbatim, disabled,
     <p>{tr(text)}</p>
     {notes && notes.length > 0 && <ul className="copilot-notes">{notes.map((note, index) => <li key={index}>{tr(note)}</li>)}</ul>}
     {link && /^\/(?:app|connections)(?:\/[a-z-]+)*$/.test(link.path) && <p className="copilot-link"><a href={link.path}>{tr(link.label)} →</a></p>}
+    {explorer?.filter(item => /^https:\/\//.test(item.url)).map(item => <p key={item.url} className="copilot-link copilot-explorer-link">
+      <a href={item.url} target="_blank" rel="noreferrer noopener">{tr(item.label)} ↗</a></p>)}
     {options && options.length > 0 && <ChatActions options={options} verbatim={verbatim} busy={disabled} onPick={onPick}/>}
   </>;
 }

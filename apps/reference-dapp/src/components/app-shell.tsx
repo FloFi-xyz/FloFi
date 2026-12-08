@@ -1228,7 +1228,9 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         : simulationDisabled || !actionable || lifecycleState.invalidWorkflow ? destinationIssueIn(shown, 'approve-embedded')
           ?? simulationReasonIn(shown) ?? translate(shown, 'Simulation is not available for this workflow.') : null),
       connectWallet: () => void walletConnection.connect(), startNewWorkflow, executedActions, continuable: Boolean(sequence?.finished) || actionDone || groupedSingleDone, blocker: blockerView, editingPaused,
-      workflowProgress } });
+      workflowProgress,
+      // BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: this workflow's own whole-workflow run, so the chat confirms its outcome once from the run's record.
+      workflowRun: { run: ownWorkflowRun, phase: workflowRunHere.phase, error: workflowRunHere.error, owner: workflowRunHere.review?.owner ?? ownWorkflowRun?.groups[0]?.feePayer ?? null } } });
   // The reference is the signed-in account's (none without an account session); refreshed in the background as the person talks to the chat.
   const personTurns = conversation.messages.filter(message => message.role === 'you').length;
   useEffect(() => { if (chatSurface && conversationScope) void ensureChatInitiation(Date.now(), conversationScope); else forgetChatInitiation(); },

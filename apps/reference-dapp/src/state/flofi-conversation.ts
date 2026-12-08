@@ -32,6 +32,8 @@ import { composerActions } from '../domain/composer-presentation';
 import { projectCanvasAction } from '../domain/canvas-lifecycle';
 import { currentExecution, isFinalExecutionResult } from '../domain/execution-result';
 import { STEPS_COMPLETED } from '../domain/workflow-progress';
+import { OWNER_ACTIVE_RUN_PHASES, REPORTED_RUN_OUTCOMES, runConfirmation, runOutcome, type RunOutcome } from '../domain/run-confirmation';
+import type { RunView } from '../workflow-runs/service';
 import { requotedMessage, simulationError } from '../domain/simulation-presentation';
 import { translate } from '../i18n/locale';
 import type { ExecutionControls } from './execution-controls';
@@ -126,6 +128,11 @@ export type ConversationBridge = LifecycleView & {
    * is then its own next step. Otherwise (a composition, a runtime that runs the workflow as a whole) any change is reviewed as a whole again.
    */
   readonly continuable?: boolean | undefined;
+  /**
+   * BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: this workflow's own whole-workflow run (the Execute stage's "Workflow progress"), its run panel's phase
+   * and last action error, and the run's wallet. The chat confirms the run's outcome once, from the run's record (`domain/run-confirmation.ts`).
+   */
+  readonly workflowRun?: { readonly run: RunView | null; readonly phase: string; readonly error: string | null; readonly owner: string | null } | null | undefined;
 };
 export type PendingEdit = { readonly nodeId: string; readonly step: number; readonly action: string; readonly value: string; readonly draft?: string | undefined };
 type Question = { readonly open: PendingQuestion; readonly language: ConversationLanguage };
@@ -290,6 +297,12 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
      */
     auto?: boolean | undefined } | null>(null);
   const restored = useRef<string | null>(null);
+  /**
+   * BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: the whole-workflow runs this page saw (their last outcome), the outcomes already said, and whether an
+   * owner action in this tab is under way with no run yet (its run is then followed from its first view). A run first seen already final (e.g.
+   * restored after a reload) is never announced; each outcome of a run is said at most once (polling, re-renders and reconnections repeat none).
+   */
+  const runWatch = useRef<{ armed: boolean; seen: Map<string, RunOutcome>; said: Set<string> }>({ armed: false, seen: new Map(), said: new Set() });
   // BUILD-FLOFI-CHAT-E2E-FIX-002: a Review the chat continues by itself once what blocked it is resolved (the wallet's network switched, an edit
   // applied or discarded), and the sequence step whose completion hands over to the next step's own Review.
   // BUILD-FLOFI-SECURITY-0016-WALLET-RECOVERY-001: `WALLETS` waits for the destination's wallets to be read, for exactly the workflow revision,
@@ -536,14 +549,16 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
    * (it becomes this workflow's next step; what executed is not sent again), modify it, or create a new workflow. Authoring only: nothing is
    * simulated, reviewed or signed until the owner asks, and every later request still needs its own fresh Review and wallet confirmation.
    */
-  function offerNextSteps(scope: number, language: ConversationLanguage, result: (language: ConversationLanguage, c: Copy) => readonly [string, readonly string[]], sequence = false) {
+  function offerNextSteps(scope: number, language: ConversationLanguage,
+    result: (language: ConversationLanguage, c: Copy) => readonly [string, readonly string[], ChatContent['explorer']?], sequence = false) {
     const view = latest.current.bridge, workflow = latest.current.state.workflow;
     // Only a workflow that continues as steps is promised that what executed is not sent again; anything else says it is reviewed as a whole.
     // A sequence's steps are carried by construction (its last step's completion is recorded on the next render).
     const continuable = sequence || view.continuable === true;
     finished.current = { workflowId: workflow.workflowId, continuable };
     setQuestion({ open: { kind: 'NEXT_STEP', workflowId: workflow.workflowId, revision: workflow.revision, executed: true }, language });
-    say(scope, language, (language, c) => { const [text, notes] = result(language, c); return [text, { ...notes.length ? { notes } : {}, question: continuable ? c.afterExecution : c.afterExecutionWhole,
+    say(scope, language, (language, c) => { const [text, notes, explorer] = result(language, c); return [text, { ...notes.length ? { notes } : {}, ...explorer?.length ? { explorer } : {},
+      question: continuable ? c.afterExecution : c.afterExecutionWhole,
       options: [c.addAnother, c.modify, ...view.startNewWorkflow ? [c.startNew] : []] }]; });
   }
 
@@ -1074,15 +1089,20 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       else if (phase === 'UNCERTAIN') say(followed.scope, language, (language, c) => [status(language), check ? { options: [c.checkStatus] } : {}]);
       else if (phase === 'COMPLETED' || phase === 'PARTIAL' || phase === 'FAILED' || phase === 'REFUNDED') {
         watch.current = null;
+        // BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: the final message links each transaction this run submitted (its public explorer page).
+        const pages = view.operations.filter((operation, at, all) => operation.explorer && /^https:\/\//.test(operation.explorer)
+          && all.findIndex(other => other.explorer === operation.explorer) === at).slice(0, 8);
+        const explorer = (language: ConversationLanguage) => pages.map(operation => ({ url: operation.explorer!,
+          label: pages.length === 1 ? translate(language, 'View transaction') : `${translate(language, 'View transaction')} · ${translate(language, operation.title)}` }));
         // BUILD-FLOFI-CHAT-E2E-FIX-002: a completed step of a sequence is not the workflow's result. The next step gets its own fresh Review once
         // the shell records this step's reconciled delivery (`handover`); a step that did not complete stops the sequence there.
         const sequence = bridge.sequence;
         if (sequence && phase === 'COMPLETED' && sequence.current < sequence.total) { handover.current = { scope: followed.scope, language, from: sequence.current, waiting: false }; setTick(n => n + 1); return; }
-        if (sequence && phase === 'COMPLETED') { offerNextSteps(followed.scope, language, language => [completedSequenceText(language, sequence), []], true); return; }
-        if (!sequence && phase === 'COMPLETED' && view.final) { offerNextSteps(followed.scope, language, (language, c) => [status(language), [c.finished]]); return; }
+        if (sequence && phase === 'COMPLETED') { offerNextSteps(followed.scope, language, language => [completedSequenceText(language, sequence), [], explorer(language)], true); return; }
+        if (!sequence && phase === 'COMPLETED' && view.final) { offerNextSteps(followed.scope, language, (language, c) => [status(language), [c.finished], explorer(language)]); return; }
         const startNew = view.final && Boolean(bridge.startNewWorkflow);
         say(followed.scope, language, (language, c) => [status(language), { ...sequence ? { notes: [c.stepStopped(sequence.current, sequence.total)] } : startNew ? { notes: [c.finished] } : {},
-          ...startNew ? { options: [c.startNew] } : {} }]);
+          ...startNew ? { options: [c.startNew] } : {}, ...pages.length ? { explorer: explorer(language) } : {} }]);
         return;
       } else if (phase === 'RECONCILING') {
         if (whole) say(followed.scope, language, language => status(language));
@@ -1124,6 +1144,26 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       }
     }
   });
+
+  // BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: the whole-workflow run's outcome, said once in the conversation without being asked — read from the run's
+  // record only (completed only once every step reconciled; pending, partial, failed, declined and not-sent told apart). A completed run keeps
+  // the existing next-step offer. Deterministic: no model call. Observation only: nothing is signed, sent, retried or resumed.
+  useEffect(() => {
+    const own = bridge.workflowRun, watched = runWatch.current;
+    if (!own || !direct) return;
+    if (!own.run) { watched.armed = OWNER_ACTIVE_RUN_PHASES.includes(own.phase); return; }
+    const run = own.run, outcome = runOutcome(run, own.error), id = run.workflowRunId;
+    const before = watched.seen.get(id) ?? (watched.armed ? 'OPEN' : undefined);
+    watched.seen.set(id, outcome); watched.armed = false;
+    if (before === undefined || before === outcome || !REPORTED_RUN_OUTCOMES.includes(outcome) || watched.said.has(`${id}:${outcome}`)) return;
+    watched.said.add(`${id}:${outcome}`);
+    const scope = session.current, language = spoken.current?.language ?? interfaceLanguage;
+    const names = (copilot.savedRecipients?.() ?? []).map(recipient => ({ label: recipient.label, address: recipient.address }));
+    const confirmation = (language: ConversationLanguage) => runConfirmation(run, outcome, language, names, own.owner);
+    if (!confirmation(language)) return;
+    if (outcome === 'COMPLETED') { offerNextSteps(scope, language, language => { const m = confirmation(language)!; return [m.text, m.notes, m.explorer]; }); return; }
+    say(scope, language, language => { const m = confirmation(language)!; return [m.text, { ...m.notes.length ? { notes: m.notes } : {}, ...m.explorer.length ? { explorer: m.explorer } : {} }]; });
+  }, [bridge.workflowRun?.run, bridge.workflowRun?.phase, bridge.workflowRun?.error, direct]);
 
   // BUILD-FLOFI-CHAT-E2E-FIX-002: the next step of a sequence is simulated (read-only) as soon as the shell recorded the previous step's reconciled
   // delivery; while that delivery is not proven yet, FloFi says so once and waits (observation only, nothing is resent).

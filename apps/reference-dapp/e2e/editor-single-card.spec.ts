@@ -205,7 +205,8 @@ test('insufficient allowance: one Authorize asks the wallet for ONE wallet_sendC
   await page.reload();
   await openEditorSection(page, 'Execute');
   const load = panel(page).getByRole('button', { name: 'Load workflow progress', exact: true });
-  await expect(panel(page).locator('[role=status]', { hasText: 'Every step reconciled.' }).or(load)).toBeVisible({ timeout: 30_000 });
+  // UX-004: the visible status of a completed run is "Workflow completed"; "Every step reconciled." is under its Details (asserted below).
+  await expect(panel(page).locator('[role=status]', { hasText: 'Workflow completed' }).or(load)).toBeVisible({ timeout: 30_000 });
   if (await load.isVisible()) await load.click();
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 60_000 });
   await expect(panel(page)).toContainText('Every step reconciled.');

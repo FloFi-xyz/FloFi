@@ -11,6 +11,11 @@ export type ChatMessage = {
   readonly notes?: readonly string[]; readonly options?: readonly string[];
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: a FloFi page that answers a "where/how" question (a relative path from the platform guide). */
   readonly link?: { readonly path: string; readonly label: string };
+  /**
+   * BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: the public block-explorer pages of the transactions an execution confirmation is about (https only;
+   * written by FloFi from the run's own record, never by a model).
+   */
+  readonly explorer?: readonly { readonly url: string; readonly label: string }[];
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: the options are the user's own saved names (rendered and sent untranslated). */
   readonly verbatim?: boolean;
   /** FloFi's lifecycle copy is written in this language; other `system` copy is translated by the interface. */
@@ -41,7 +46,7 @@ export type ChatMessage = {
   readonly focus?: string;
 };
 /** One rendering of a FloFi message. */
-export type ChatContent = Pick<ChatMessage, 'text' | 'notes' | 'options' | 'question' | 'review'>;
+export type ChatContent = Pick<ChatMessage, 'text' | 'notes' | 'options' | 'question' | 'review' | 'explorer'>;
 /**
  * The message as the interface shows it now: a message rendered in both languages follows the CURRENT language, unless it was written in the
  * person's own conversational language (`fixedLanguage`), which it keeps; any other stays as written.
