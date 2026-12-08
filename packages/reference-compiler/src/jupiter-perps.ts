@@ -213,6 +213,21 @@ export type JupiterPerpsInspection = { readonly keeper: string; readonly instruc
   readonly postSwap: boolean };
 const eq = (ix: SolanaInstruction, expected: readonly (string | null)[]) =>
   ix.accounts.length === expected.length && expected.every((key, i) => key === null || ix.accounts[i]!.pubkey === key);
+/** The `tokenLedger` slot of `instant_increase_position` (Jupiter Perps IDL: account 14, optional, neither mutable nor a signer). */
+export const JUPITER_PERPS_INCREASE_TOKEN_LEDGER_INDEX = 14;
+/**
+ * Build 008 (PR #276 residual finding 1): a short's `instant_increase_position` names a token ledger it does not use (its collateral is the
+ * owner's exact USDC, `collateralTokenDelta = Some`), so the API may pass any ledger account — or the program id, Anchor's marker for an absent
+ * optional account. Jupiter publishes no derivation for it (the IDL declares no seeds; recorded mainnet opens show one market-independent account
+ * for shorts and market-specific ledgers for longs), so FloFi cannot pin one address. It enforces the IDL's own constraints instead: read-only,
+ * never a signer, never one of the owner's accounts and never another account of the instruction (no alias of the pool, a custody, the position
+ * or the event authority). Anything else is refused before the transaction can be shown for Review or handed to a wallet.
+ */
+export function shortTokenLedgerAllowed(ix: Pick<SolanaInstruction, 'accounts'>, owned: ReadonlySet<string>, perpsProgram: string): boolean {
+  const at = JUPITER_PERPS_INCREASE_TOKEN_LEDGER_INDEX, meta = ix.accounts[at];
+  if (!meta || meta.isSigner || meta.isWritable || owned.has(meta.pubkey)) return false;
+  return meta.pubkey === perpsProgram || !ix.accounts.some((other, i) => i !== at && other.pubkey === meta.pubkey);
+}
 /**
  * The API's transaction, decoded and checked against the intent. `referencePriceUsd` is the price the owner is shown (the quote's average
  * own fill price for an open, the position's mark price for a close): the on-chain price limit must sit within the owner's slippage of it.
@@ -278,6 +293,7 @@ export function inspectJupiterPerpsTransaction(intent: JupiterPerpsIntent, built
         custody.dovesPrice, custody.dovesPrice, collateralCustody.custody, collateralCustody.dovesPrice, collateralCustody.dovesPrice, collateralCustody.tokenAccount,
         long ? ledgers[0] ?? bad('TOKEN_LEDGER') : null, programs.perps, programs.token, programs.system, P.eventAuthority, programs.perps]) ||
           long !== (preSwapMinimumOut !== null)) bad('INCREASE_ACCOUNTS');
+      if (!long && !shortTokenLedgerAllowed(ix, mine, programs.perps)) bad('SHORT_TOKEN_LEDGER');
       position = { size: readU64(d, 8), priceLimit: readU64(d, at + 1), requestTime: readU64(d, at + 9) };
     } else if (ix.programId === programs.perps && disc === P.instructions.instantDecreasePosition2 && f.operation === 'close') {
       once('instant_decrease_position2', ix.programId);
@@ -531,6 +547,22 @@ export function assertJupiterPerpsReview(review: JupiterPerpsReview, workflow: S
   return intent;
 }
 
+/**
+ * Build 008 (PR #276 residual finding 3): price slippage and fee drift are measured separately (each is shown as itself in the Review), but their
+ * combined adverse effect may not exceed the slippage share of notional the owner reviewed: the cost of the fresh fill against the reviewed entry
+ * on the owner's adverse side (fresh size × price move ÷ reviewed entry) plus any increase of the open and price-impact fees, in USD (6 decimals),
+ * at most reviewed size × slippage. A move in the owner's favour never offsets a fee increase. Before, each could use the whole slippage at once.
+ */
+export function withinReviewedSlippage(reviewed: Pick<JupiterPerpsOpenTerms, 'entryPriceUsd' | 'sizeUsdDelta' | 'openFeeUsd' | 'priceImpactFeeUsd'>,
+  fresh: Pick<JupiterPerpsOpenQuote, 'fillPriceUsd' | 'sizeUsdDelta' | 'openFeeUsd' | 'priceImpactFeeUsd'>, long: boolean, slippageBps: bigint): boolean {
+  const entry = BigInt(reviewed.entryPriceUsd);
+  if (entry <= 0n) return false;
+  const move = long ? BigInt(fresh.fillPriceUsd) - entry : entry - BigInt(fresh.fillPriceUsd), adverse = move > 0n ? move : 0n;
+  const feeDrift = BigInt(fresh.openFeeUsd) + BigInt(fresh.priceImpactFeeUsd) - BigInt(reviewed.openFeeUsd) - BigInt(reviewed.priceImpactFeeUsd), feeIncrease = feeDrift > 0n ? feeDrift : 0n;
+  // (size × adverse ÷ entry + feeIncrease) × 10 000 ≤ reviewedSize × slippage, multiplied through by entry to stay exact.
+  return (BigInt(fresh.sizeUsdDelta) * adverse + feeIncrease * entry) * 10_000n <= BigInt(reviewed.sizeUsdDelta) * slippageBps * entry;
+}
+
 // ---------------------------------------------------------------------------------------------------------------- prepare and sign
 /**
  * The exact transaction the owner is asked to sign, built after the owner accepted the Review. `transaction` carries the API signer's signature
@@ -562,6 +594,7 @@ export async function prepareJupiterPerpsTransaction(input: { review: JupiterPer
     if (size > up(r.sizeUsdDelta) || size < down(r.sizeUsdDelta) || (long ? BigInt(q.fillPriceUsd) > up(r.entryPriceUsd) : BigInt(q.fillPriceUsd) < down(r.entryPriceUsd)) ||
         (long ? BigInt(q.liquidationPriceUsd) > up(r.liquidationPriceUsd) : BigInt(q.liquidationPriceUsd) < down(r.liquidationPriceUsd)) ||
         fees > BigInt(r.openFeeUsd) + BigInt(r.priceImpactFeeUsd) + BigInt(r.sizeUsdDelta) * s / 10_000n) fail('QUOTE_DRIFTED');
+      if (!withinReviewedSlippage(r, q, long, s)) fail('QUOTE_DRIFTED');
   } else if (review.close && built.close) {
     if (built.close.sizeUsdDelta !== review.close.sizeUsd) fail('POSITION_CHANGED');
     // The owner accepted a minimum: the fresh quote and the fresh simulation must both still clear it.
