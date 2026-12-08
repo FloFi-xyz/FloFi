@@ -121,7 +121,7 @@ test('a simulated multi-step Canvas workflow starts the shared workflow run on /
   await page.waitForURL(url => url.pathname === '/approve', { timeout: 30_000 });
   const notice = page.getByRole('region', { name: 'Proposal from FloFi Editor', exact: true });
   await expect(notice).toContainText('Nothing is authorized yet.');
-  await expect(notice).toContainText('From FloFi Editor');
+  await expect(notice).toContainText('Request sent by FloFi Editor');
   // The secret left the address bar (it is only in this tab's memory).
   await expect.poll(() => new URL(page.url()).hash).toBe('');
   const created = await query<{ handoff_id: string; requester_kind: string; requester_ref: string; status: string; plan: string; steps: number; strategy: unknown }>(

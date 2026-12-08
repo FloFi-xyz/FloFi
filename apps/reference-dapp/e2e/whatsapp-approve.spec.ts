@@ -94,7 +94,7 @@ test.describe('BUILD-CHANNELS-001 WhatsApp → /approve (fixture provider, MOCKE
     const other = await context.newPage();
     await installJourneyWallet(other, [stranger]);
     await other.goto(url);
-    await expect(approval(other)).toContainText('From WhatsApp');
+    await expect(approval(other)).toContainText('Request sent by WhatsApp');
     await expect(approval(other)).toContainText('Nothing is authorized yet.');
     await expect(approval(other).getByRole('checkbox')).not.toBeChecked();
     await proveConnectedEvmWallet(other, approval(other), stranger.address);
@@ -112,7 +112,7 @@ test.describe('BUILD-CHANNELS-001 WhatsApp → /approve (fixture provider, MOCKE
     await installLendingWallet(signing, { signer: fixtureOwner });
     await signing.goto(url);
     const region = approval(signing);
-    await expect(region).toContainText('From WhatsApp');
+    await expect(region).toContainText('Request sent by WhatsApp');
     // The secret left the address bar for this tab's session storage (where the ping reads it too).
     await expect(signing).not.toHaveURL(/flofi_chs_/);
     // BUILD-SOLANA-TRANSFER-UX-001: the signing surface already lists the three requested actions; nothing can be simulated or authorized

@@ -110,7 +110,7 @@ async function proposalIntoWorkflow(signing: Page, url: string, wallet: 'evm' | 
   expect(response?.headers()['content-security-policy']).toContain("frame-ancestors 'none'");
   await expect(signing.locator('.app-shell')).toHaveCount(1);
   const region = approval(signing);
-  await expect(region).toContainText(`From ${CLIENT_NAME}`);
+  await expect(region).toContainText(`Request sent by ${CLIENT_NAME}`);
   await expect(region).toContainText('Nothing is authorized yet.');
   await expect(region).toContainText('Test funds');
   await region.getByText('Proposal details', { exact: true }).click();

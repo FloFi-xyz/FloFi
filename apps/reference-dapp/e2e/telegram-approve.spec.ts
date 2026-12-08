@@ -84,7 +84,7 @@ test.describe('BUILD-CHANNELS-001 Telegram → /approve (loopback Bot API double
     await installJourneyWallet(page, [owner]);
     await page.goto(url);
     const region = approval(page);
-    await expect(region).toContainText('From Telegram');
+    await expect(region).toContainText('Request sent by Telegram');
     await expect(region).toContainText('Nothing is authorized yet.');
     expect(page.url()).not.toContain('flofi_chs_');
     // BUILD-FLOFI-UX-UI-002: no panel, no Load step. BUILD-SOLANA-TRANSFER-UX-001: "Open FloFi" lands on the minimal signing surface, which
