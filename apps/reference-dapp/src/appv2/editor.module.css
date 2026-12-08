@@ -787,7 +787,12 @@
 .menuSearch input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--v2-ink); font: var(--v2-text-body); appearance: none; }
 .menuSearch input::-webkit-search-cancel-button { display: none; }
 .menuList, .menuGroup { display: flex; flex-direction: column; gap: 4px; }
-.menuTitle { display: flex; align-items: center; gap: 6px; margin: 8px 12px 2px; font: var(--v2-text-label); color: var(--v2-muted); }
+.menuTitle { display: flex; align-items: center; gap: 6px; margin: 8px 12px 2px; font: var(--v2-text-label); color: var(--edge-label); }
+/* V2-UX-TRANSFERS-002: the non-interactive group headings (Move · Yield · More / Mover · Render · Mais), text and icon, take a muted secondary
+   tone of the FloFi tokens, distinct from the rows' icon gray (--v2-muted), so a heading never reads as a choosable action: --edge-label in
+   light (#536780 on white, 5.80:1), and in dark — where the FloFi secondary tokens all resolve to that same gray — --v2-muted dimmed toward the
+   menu's paper (#868C97 on #15181F, 5.2:1). Both meet WCAG AA for their 12px text. The rows' colors are unchanged. */
+:global(:root[data-theme="dark"]) .menuTitle { color: color-mix(in srgb, var(--v2-muted) 78%, var(--v2-paper)); }
 .menuTitle > svg { flex: none; }
 .menuItem {
   display: flex; align-items: center; min-height: 40px; padding: 0 12px;
