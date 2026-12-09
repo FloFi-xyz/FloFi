@@ -18,7 +18,7 @@ import { claimApproval, deploymentEngineRuntime, viewApproval } from './index.ts
 import { platformStateHost } from '../server/platform-state-host.ts';
 
 type Env = Record<string, string>;
-const REMOTE = { API_BASE_URL: 'https://api.example', API_AUTH_TOKEN: 'platform state test token '.padEnd(48, '.') };
+const REMOTE = { API_BASE_URL: 'https://api.example', API_AUTH_TOKEN: 'fixture'.padEnd(48, '.') };
 const OWNER = '0x' + '1'.repeat(40);
 const BRIDGE = { action: 'bridge', sourceNetwork: 'base-sepolia', destinationNetwork: 'arbitrum-sepolia', asset: 'USDC', amount: '5' };
 let t: TestDatabase;
