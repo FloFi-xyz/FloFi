@@ -21,7 +21,7 @@ import { useBuild009Wallet } from './build009-wallet-store';
 import { decidePerpsTurn, PERPS_CHAT_COPY, perpsEditedText, perpsPreparedText, resolvePerpsClose, type PerpsQuestion, type PerpsTurn } from '../domain/jupiter-perps-chat';
 import { jupiterPerpsInputOf } from '../domain/jupiter-perps-authoring';
 import { canonicalContent } from '../domain/step-content';
-import { jupiterPerpsPositionsAnswer, jupiterPerpsRefusal } from '../domain/jupiter-perps-presentation';
+import { jupiterPerpsInfoAnswer, jupiterPerpsPositionsAnswer, jupiterPerpsRefusal, type PerpsPositionEvidence } from '../domain/jupiter-perps-presentation';
 import { isJupiterPerpsNode } from '@defi-workflow-engine/workflow-contracts';
 import type { JupiterPerpsStore } from './jupiter-perps-context';
 import { BUY_BITCOIN_QUESTION_TTL_MS, buyBitcoinCopilotNetwork, buyBitcoinTurn as decideBuyBitcoin, type BuyBitcoinOpen } from '../domain/buy-bitcoin';
@@ -258,6 +258,15 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the open Jupiter Perps question (a missing field of an open, or which position to close).
   const perpsQuestion = useRef<PerpsQuestion | null>(null);
   /**
+   * V2 Build 001: the Perps positions this conversation last read for a wallet (a listing, a question about them, a close resolved against them), so a
+   * follow-up ("fui liquidada?", "fecha ela", "remove") refers to them. Bound to that wallet and workflow: another wallet, another conversation or
+   * another plan never inherits it. `revision`: a reference alone ("close it") needs the plan unchanged since that read.
+   */
+  const perpsFocus = useRef<{ readonly owner: string; readonly workflowId: string; readonly revision: number;
+    readonly seen: readonly { readonly market: string; readonly side: 'long' | 'short'; readonly observedAt: string }[] } | null>(null);
+  /** V2 Build 001: the wallet FloFi's open Perps question was asked for (an answer never applies to another wallet's positions). */
+  const perpsQuestionOwner = useRef<string | null>(null);
+  /**
    * BUILD-FLOFI-CONVERSATION-HISTORY-001: the plan and wallet a restored destination or Buy Bitcoin question was asked against. Checked once, at
    * the next message: answered in another context, the restored slot is dropped and the message is read as a new request.
    */
@@ -378,7 +387,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     ids.current = Math.max(0, ...next.map(message => message.id)) + 1;
     threadKey.current = key;
     setThread({ key, messages: next });
-    setQuestion(null); setAutomation(null); setManage(null); setDestination(null); buyBitcoin.current = null; perpsQuestion.current = null;
+    setQuestion(null); setAutomation(null); setManage(null); setDestination(null); buyBitcoin.current = null; perpsQuestion.current = null; perpsFocus.current = null;
     if (clearInput) setInput('');
     copilot.clear(); pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
     resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
@@ -415,6 +424,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (!direct || !conversation || workflowId === shown.workflowId || !actionable(shown)) return;
     session.current += 1;
     if (!restoredSlots.current) { slotQuestion.current = null; setDestination(null); buyBitcoin.current = null; perpsQuestion.current = null; }
+    perpsFocus.current = null;
     // Re-review F6: the automation proposal and management cards stay, as the approved V2 shows them (the management card is not the plan's).
     setQuestion(null);
     copilot.clear(); pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
@@ -1297,7 +1307,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       restoredSlots.current = null;
       const now = latest.current;
       if (!now.workflow.pending && JSON.stringify(planBinding(now.state.workflow, wallet.account ?? null)) === JSON.stringify(bound)) return true;
-      buyBitcoin.current = null; perpsQuestion.current = null; setDestination(null);
+      buyBitcoin.current = null; perpsQuestion.current = null; perpsFocus.current = null; setDestination(null);
       return false;
     })();
     if (direct && chose) {
@@ -1407,7 +1417,11 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     // time, and authored as the ordinary universal bridge command to Bitcoin (never a model's reading; never a wallet assumed as the BTC address).
     // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: "Open a SOL long with 20 USDC collateral and 2x leverage", "Show my open perpetual positions",
     // "Close my SOL long position": read deterministically (never a model's reading), asked one missing field at a time.
-    if (await perpsTurn(scope, text, language, now)) return;
+    // V2 Build 001: a close FloFi asked "which kind of position?" about, answered with another kind (liquidity, lending), continues with the other
+    // readers as the owner's request with that answer; nothing was read or prepared for Perps.
+    const perps = await perpsTurn(scope, text, language, now);
+    if (perps === true) return;
+    if (typeof perps === 'string') text = perps;
     if (await buyBitcoinTurn(scope, text, language, now, exactCommand)) return;
     // UX-001: a one-word answer completes the pending exact Send with that destination; anything else starts a new request.
     let request = text;
@@ -1502,7 +1516,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
    * request nor an answer to its open question. Opening and closing author the workflow's one perps step (then the ordinary Simulate → Review →
    * wallet signature); positions are a read-only protocol read for the connected wallet. Nothing here signs, submits or picks a value for the owner.
    */
-  async function perpsTurn(scope: number, text: string, language: ConversationLanguage, now: typeof latest.current): Promise<boolean> {
+  async function perpsTurn(scope: number, text: string, language: ConversationLanguage, now: typeof latest.current): Promise<boolean | string> {
     const store = now.bridge.perps;
     if (!store) return false;
     // Build 006: the workflow's prepared Jupiter Perps open, which an edit ("Alterar para 1 USDC") changes in place.
@@ -1513,8 +1527,21 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     // Build 006 (review: chat, workflow): only a run of THIS workflow gives that context, never an earlier one this page still remembers (a New
     // conversation starts without it).
     const ownRun = Boolean(store.record && store.record.review?.workflow?.workflowId === now.state.workflow.workflowId);
-    let turn: PerpsTurn = decidePerpsTurn(text, perpsQuestion.current, plan, Boolean(planNode) || ownRun);
+    // V2 Build 001: a positions read of this conversation gives that context too, for the same wallet and workflow only (never another wallet's).
+    const workflow = now.state.workflow;
+    const focused = perpsFocus.current;
+    const focus = focused && store.owner && focused.owner === store.owner && focused.workflowId === workflow.workflowId ? focused : null;
+    if (focused && !focus) perpsFocus.current = null;
+    // A question FloFi asked for another wallet is never answered for this one.
+    if (perpsQuestion.current && perpsQuestionOwner.current !== (store.owner ?? null)) perpsQuestion.current = null;
+    // A reference alone ("close it", "fecha ela", "remove") needs the position read to be the latest subject (the plan unchanged since), or this
+    // workflow's own Perps run already sent.
+    const sentRun = ownRun && Boolean(store.record?.attempt) && !store.record?.notSubmitted;
+    const context = { active: Boolean(planNode) || ownRun || Boolean(focus), focus: Boolean(focus && focus.revision === workflow.revision) || sentRun,
+      offered: Boolean(store.owner) && (!store.availabilityKnown || store.available) };
+    let turn: PerpsTurn = decidePerpsTurn(text, perpsQuestion.current, plan, context);
     if (turn.kind === 'NONE') { perpsQuestion.current = null; return false; }
+    if (turn.kind === 'HANDOFF') { perpsQuestion.current = null; return turn.text; }
     setDestination(null); buyBitcoin.current = null; copilot.reset(); setQuestion(null);
     const refuse = (message: Readonly<Record<ConversationLanguage, string>>, options: (c: Copy, shown: ConversationLanguage) => readonly string[] = () => []) => {
       perpsQuestion.current = null;
@@ -1523,9 +1550,11 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (turn.kind === 'CANCELLED') { refuse(turn.text); return true; }
     // The deployment's own answer: a flow that is off is said as such, never simulated from fixtures.
     if (store.availabilityKnown && !store.available) { refuse(PERPS_CHAT_COPY.unavailable); return true; }
-    if (turn.kind === 'POSITIONS' || turn.kind === 'CLOSE') {
+    if (turn.kind === 'POSITIONS' || turn.kind === 'CLOSE' || turn.kind === 'INFO') {
       if (!store.owner) { refuse(PERPS_CHAT_COPY.connect, (_, shown) => [translate(shown, 'Connect wallet')]); return true; }
+      const owner = store.owner;
       let read;
+      // Every answer and every close is read from the protocol now: a position is never assumed still open (or closed) from an earlier read.
       try { read = await store.positions(); }
       catch (cause) {
         if (scope !== session.current) return true;
@@ -1538,13 +1567,31 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       if (scope !== session.current) return true;
       // A closed-replay answer is test data: it is never shown as the owner's positions.
       if (read.provenance !== 'PUBLIC_READ_ONLY') { refuse(PERPS_CHAT_COPY.unverified); return true; }
+      // A read for another wallet than the one connected now (it changed while reading) is never used.
+      if (read.owner !== owner || latest.current.bridge.perps?.owner !== owner) { refuse(PERPS_CHAT_COPY.connect, (_, shown) => [translate(shown, 'Connect wallet')]); return true; }
+      // V2 Build 001: this read is now what the conversation is about (what it held is kept only as "read open at", never as a current fact).
+      const earlier = focus?.seen ?? [];
+      const seen = [...earlier.filter(p => !read.positions.some(open => open.market === p.market && open.side === p.side)),
+        ...read.positions.map(p => ({ market: p.market, side: p.side, observedAt: read.observedAt }))];
+      perpsFocus.current = { owner, workflowId: latest.current.state.workflow.workflowId, revision: latest.current.state.workflow.revision, seen };
       if (turn.kind === 'POSITIONS') {
         perpsQuestion.current = null;
         say(scope, language, shown => { const answer = jupiterPerpsPositionsAnswer(read, shown); return [answer.text, answer.notes.length ? { notes: [...answer.notes] } : {}]; });
         return true;
       }
+      if (turn.kind === 'INFO') {
+        perpsQuestion.current = null;
+        // Only what this conversation proves: a close of this workflow it sent and reconciled on chain (never a liquidation record).
+        const record = store.record, closedHere = ownRun && record?.operation === 'close' && record.verdict === 'RECONCILED' && record.review
+          ? [{ market: record.review.market, side: record.review.side }] : [];
+        const evidence: PerpsPositionEvidence = { closedHere, seen: earlier };
+        const request = turn.request;
+        say(scope, language, shown => { const answer = jupiterPerpsInfoAnswer(read, request, evidence, shown); return [answer.text, { notes: [...answer.notes] }]; });
+        return true;
+      }
       turn = resolvePerpsClose(turn.request, read.positions.map(position => ({ position: position.position, market: position.market, side: position.side, sizeUsd: position.sizeUsd })));
     }
+    perpsQuestionOwner.current = store.owner ?? null;
     if (turn.kind === 'REFUSED') {
       perpsQuestion.current = turn.open;
       const refused = turn, before = ids.current;
@@ -1562,7 +1609,6 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (turn.kind !== 'OPEN' && turn.kind !== 'CLOSE_SELECTED') return false;
     perpsQuestion.current = null;
     // A perps step is its workflow's only action; a run still being signed or verified is never replaced under the owner.
-    const workflow = now.state.workflow;
     if (workflow.nodes.some(node => !node.actionType.startsWith('mock-') && !isJupiterPerpsNode(node))) {
       refuse(PERPS_CHAT_COPY.otherSteps, c => now.bridge.startNewWorkflow ? [c.startNew] : []); return true;
     }

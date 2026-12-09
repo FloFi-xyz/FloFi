@@ -54,8 +54,9 @@ export function buildEntryOutcome(before: BuildEntrySnapshot, after: BuildEntryS
   if (after.proposal && after.proposal !== before.proposal) return { kind: 'PROPOSED' };
   if ((before.question && before.question !== 'NEXT_STEP') || lifecycleRequest(request) !== null) return { kind: 'CONVERSATION' };
   // Jupiter Perps: a positions question is answered in the chat (it changes no workflow), and a request missing a parameter is asked there.
+  // V2 Build 001: a question about the actual positions ("what is my perps PnL?") is answered there too.
   const perps = decidePerpsTurn(request, null).kind;
-  if (perps === 'POSITIONS' || perps === 'ASK') return { kind: 'CONVERSATION' };
+  if (perps === 'POSITIONS' || perps === 'INFO' || perps === 'ASK') return { kind: 'CONVERSATION' };
   const replies = after.log.slice(before.messages).filter(message => message.role !== 'you');
   if (after.question || (after.automation && after.automation !== before.automation)
     || replies.some(message => message.role === 'ai' || message.question || message.review || message.options?.length)) return { kind: 'CONVERSATION' };

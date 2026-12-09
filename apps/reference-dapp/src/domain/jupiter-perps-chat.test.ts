@@ -471,3 +471,164 @@ describe('Build 006 final review: negated actions, advice and kept values', () =
       expect(decidePerpsTurn(message, null, PLAN, true), message).toMatchObject({ kind: 'REFUSED' });
   });
 });
+
+/**
+ * V2 Build 001: the interpretation findings left open in PR #278 (its "Documented limitations"), each on the turn the conversation engine acts on:
+ * the prepared plan, the question FloFi asks, or that nothing is prepared. Real negations, advice and limits keep failing closed.
+ */
+describe('V2 Build 001: PR #278 interpretation findings', () => {
+  const PLAN = { operation: 'open' as const, market: 'SOL' as const, side: 'long' as const, collateral: '20', leverage: '2', slippage: '200' };
+  const FOCUS = { active: true, focus: true, offered: true } as const, ACTIVE = { active: true, offered: true } as const;
+  const edit = (message: string) => decidePerpsTurn(message, null, PLAN, true);
+  const text = (turn: PerpsTurn) => turn.kind === 'REFUSED' || turn.kind === 'ASK' ? turn.text.EN : `<${turn.kind}>`;
+  const leverageAsked = { kind: 'OPEN' as const, field: 'leverage' as const, draft: { market: 'SOL' as const, side: 'long' as const, collateral: '20' } };
+
+  it('Portuguese "no" is "in the", never a negation; English "no", informal negations and Portuguese negations still refuse', () => {
+    expect(open(decidePerpsTurn('Abra um long no BTC com 20 USDC e 2x.', null))).toEqual({ operation: 'open', market: 'BTC', side: 'long', collateral: '20', leverage: '2', slippage: '200' });
+    expect(decidePerpsTurn('Feche meu long no SOL.', null)).toMatchObject({ kind: 'CLOSE', request: { market: 'SOL', side: 'long' } });
+    expect(ask(decidePerpsTurn('Quero abrir uma posição no ETH.', null, null, ACTIVE)).open).toMatchObject({ kind: 'OPEN', field: 'side', draft: { market: 'ETH' } });
+    const which = { kind: 'CLOSE' as const, candidates: [SOL_LONG, BTC_SHORT], slippage: '200' };
+    expect(decidePerpsTurn('no 1', which)).toMatchObject({ kind: 'CLOSE_SELECTED', input: { position: SOL_LONG.position } });
+    for (const message of ['No, close my SOL long', 'no more, open a SOL long with 20 USDC and 2x', 'nah, close my SOL long', 'nope, open a BTC short with 20 USDC and 3x',
+      'Não feche meu long no SOL', 'não abra um long no BTC com 20 USDC e 2x', 'n feche meu long no SOL'])
+      expect(text(decidePerpsTurn(message, null, null, true)), message).toMatch(/^That reads as not wanting to do it/);
+    expect(edit('nah, set the leverage to 3x')).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^That reads as a limit or a negation/) } });
+    expect(decidePerpsTurn('nope, 5x', leverageAsked)).toMatchObject({ kind: 'REFUSED', open: leverageAsked });
+  });
+  it('"no máximo", "até", "up to" and "less than" in a new open are limits, never the value: that field is asked, the rest is kept', () => {
+    for (const message of ['Abra um long no SOL com 20 USDC e no máximo 3x', 'Abra um long de SOL com 20 USDC e alavancagem até 3x', 'open a SOL long with 20 USDC up to 3x',
+      'Open a SOL long with 20 USDC and less than 3x leverage', 'open a SOL long with 20 USDC and 3x max', 'open a SOL long with 20 USDC and at most 3x leverage']) {
+      const asked = ask(decidePerpsTurn(message, null));
+      expect(asked.open, message).toEqual({ kind: 'OPEN', field: 'leverage', draft: { market: 'SOL', side: 'long', collateral: '20' } });
+      expect(asked.text.EN, message).toMatch(/^That is a limit, not a leverage/);
+      expect(asked.text.PT, message).toMatch(/^Isso é um limite, não uma alavancagem/);
+    }
+    expect(ask(decidePerpsTurn('Open a SOL long with up to 50 USDC and 2x', null)).open).toEqual({ kind: 'OPEN', field: 'collateral', draft: { market: 'SOL', side: 'long', leverage: '2' } });
+    // The same limit answering the question asks it again, in both languages (até / up to symmetric); a max slippage stays a value.
+    for (const answer of ['até 3x', 'up to 3x', 'no máximo 3x', 'less than 3x']) expect(decidePerpsTurn(answer, leverageAsked), answer).toMatchObject({ kind: 'ASK', open: leverageAsked });
+    expect(open(decidePerpsTurn('open a SOL long with 20 USDC and 2x, max slippage 1%', null)).slippage).toBe('100');
+    // With a change verb both are the new value of the plan.
+    expect(edit('raise the leverage up to 4x')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, leverage: '4' } });
+    expect(edit('aumente a alavancagem até 4x')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, leverage: '4' } });
+  });
+  it('advice is never a request, even when polite; explicit polite requests still are', () => {
+    for (const message of ['Can you tell me if I should close my SOL long?', 'could you tell me whether I should close my SOL long', 'Você acha que devo fechar minha posição?',
+      'você acha que devo fechar meu long de SOL', 'Would it be better to close my SOL long?', 'is it worth closing my SOL long'])
+      expect(kind(decidePerpsTurn(message, null, null, FOCUS)), message).toBe('NONE');
+    for (const message of ['Would it be better to set the leverage to 3x?', 'would it be better to set the leverage to 3x', 'seria melhor colocar a alavancagem em 3x'])
+      expect(kind(decidePerpsTurn(message, null, PLAN, true)), message).toBe('NONE');
+    for (const message of ['can you close my SOL long?', 'você pode fechar meu long de SOL?', 'please close my SOL long', 'pode fechar ela'])
+      expect(kind(decidePerpsTurn(message, null, null, FOCUS)), message).toBe('CLOSE');
+    for (const message of ['can you set the leverage to 3x', 'could you change the leverage to 3x?', 'pode mudar a alavancagem para 3x'])
+      expect(edit(message), message).toMatchObject({ kind: 'OPEN', input: { ...PLAN, leverage: '3' } });
+  });
+  it('a condition, a time or a cancellation is never turned into an operation now', () => {
+    for (const message of ['Close my SOL long if it drops.', 'Close my position tomorrow.', 'Close when SOL reaches 150.', 'feche meu long de SOL quando o SOL cair para 120',
+      'Feche minha posição amanhã', 'close it once SOL hits 200', 'Abra um long de SOL com 20 USDC e 2x amanhã', 'open a SOL long with 20 USDC and 2x when BTC drops'])
+      expect(text(decidePerpsTurn(message, null, null, FOCUS)), message).toMatch(/^FloFi only prepares an operation to run now/);
+    expect(text(edit('set the leverage to 3x tomorrow'))).toMatch(/^FloFi only prepares an operation to run now/);
+    for (const message of ['Cancel the SOL long with 20 USDC and 2x.', 'cancela o long de SOL com 20 USDC e 2x', 'forget the SOL long with 20 USDC and 2x', 'cancel the close of my SOL long'])
+      expect(text(decidePerpsTurn(message, null, null, FOCUS)), message).toMatch(/^That reads as cancelling, so nothing was prepared or changed/);
+    expect(text(edit('cancel the leverage change to 3x'))).toMatch(/^That reads as cancelling/);
+    for (const message of ['Forget that operation.', 'esquece isso', 'cancel']) expect(kind(decidePerpsTurn(message, leverageAsked)), message).toBe('CANCELLED');
+    for (const message of ["Don't open that position.", 'não feche ela', "don't close it"]) expect(text(decidePerpsTurn(message, null, null, FOCUS)), message).toMatch(/^That reads as not wanting/);
+    // Never an open or a close, with or without context.
+    for (const message of ['Forget that operation.', "Don't open that position."]) expect(['OPEN', 'CLOSE'], message).not.toContain(kind(decidePerpsTurn(message, null, PLAN, true)));
+  });
+  it('a relative edit agrees with its direction and its position, "from 5x to 3x" is one change, and "2x more" is never guessed', () => {
+    expect(text(edit('increase the leverage to 1x'))).toMatch(/^The direction and the value you named disagree/);
+    expect(text(edit('reduce the collateral to 30 USDC'))).toMatch(/^The direction and the value you named disagree/);
+    expect(text(edit('aumente o colateral para 10 USDC'))).toMatch(/^The direction and the value you named disagree/);
+    expect(edit('increase the leverage to 3x')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, leverage: '3' }, edited: ['leverage'] });
+    for (const message of ['add 5 USDC to the BTC short collateral', 'aumente a alavancagem do short em 1x', 'add 1x of leverage to my ETH long'])
+      expect(text(edit(message)), message).toMatch(/^The prepared plan is a SOL Long, and that names another position/);
+    expect(edit('add 5 USDC to the SOL long collateral')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, collateral: '25' } });
+    for (const [message, change] of [['change the leverage from 2x to 3x', { leverage: '3' }], ['reduce the leverage from 2x to 1.5x', { leverage: '1.5' }],
+      ['mude a alavancagem de 2x para 3x', { leverage: '3' }], ['mude o colateral de 20 para 30 USDC', { collateral: '30' }], ['increase the collateral from 20 USDC to 25 USDC', { collateral: '25' }]] as const) {
+      const turn = edit(message);
+      expect(turn, message).toMatchObject({ kind: 'OPEN', input: { ...PLAN, ...change } });
+      expect(turn.kind === 'OPEN' && turn.edited, message).toEqual([Object.keys(change)[0]]);
+    }
+    expect(text(edit('change the leverage from 5x to 3x'))).toBe('The plan\'s leverage is 2x, so nothing changed. Say the new value, for example "set the leverage to 3x".');
+    expect(text(edit('mude o colateral de 50 para 30 USDC'))).toMatch(/^The plan's collateral is 20 USDC, so nothing changed/);
+    for (const message of ['make the leverage 2x more', 'add 3 times more collateral', 'coloque 2x mais de alavancagem', 'use 2 vezes mais colateral'])
+      expect(text(edit(message)), message).toMatch(/^That could mean adding that amount or multiplying by it/);
+    // Additive wordings already read exactly stay additive.
+    expect(edit('make the leverage 1x higher')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, leverage: '3' } });
+    expect(edit('mude a alavancagem para 1x a mais')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, leverage: '3' } });
+  });
+  it('a partial close in words or numbers is never a full close, and a slippage is never a share', () => {
+    for (const message of ['Fifty percent.', 'Vinte por cento.', '50%', 'metade', 'Close partly.', 'Close half of my position.', 'Close a fraction of my position.',
+      'feche uma parte da minha posição', 'close twenty five percent of it', 'fecha só metade'])
+      expect(text(decidePerpsTurn(message, null, null, FOCUS)), message).toMatch(/^Only a full close is available here/);
+    for (const message of ['close fifty percent of my SOL long', 'feche vinte por cento do meu long de SOL', 'close my SOL long partly', 'close a fraction of my SOL long'])
+      expect(text(decidePerpsTurn(message, null)), message).toMatch(/^Only a full close is available here/);
+    // Answering "which position?", the share is refused and the question stays.
+    const which = { kind: 'CLOSE' as const, candidates: [SOL_LONG, SOL_SHORT], slippage: '200' };
+    expect(decidePerpsTurn('Fifty percent', which)).toMatchObject({ kind: 'REFUSED', open: which });
+    // A slippage written in words or with "percent" is a slippage FloFi cannot read exactly: refused with its range, never a partial close or the default.
+    for (const message of ['close my SOL long with slippage of one percent', 'close my SOL long with 1 percent slippage'])
+      expect(text(decidePerpsTurn(message, null)), message).toMatch(/^Slippage must be between/);
+    expect(decidePerpsTurn('close my SOL long with 1% slippage', null)).toMatchObject({ kind: 'CLOSE', request: { slippage: '100' } });
+  });
+});
+
+/** V2 Build 001: questions about the actual positions, and closes resolved against the conversation (the engine reads and resolves them). */
+describe('V2 Build 001: contextual position questions and closes', () => {
+  const text = (turn: PerpsTurn) => turn.kind === 'REFUSED' || turn.kind === 'ASK' ? turn.text.EN : `<${turn.kind}>`;
+  const FOCUS = { active: true, focus: true, offered: true } as const, ACTIVE = { active: true, offered: true } as const, OFFERED = { active: false, offered: true } as const;
+  it('reads the reported questions as read-only questions about the actual positions, in both languages', () => {
+    for (const [message, topic] of [['Fui liquidada?', 'LIQUIDATED'], ['fui liquidado', 'LIQUIDATED'], ['Qual meu preço de liquidação?', 'LIQUIDATION_PRICE'],
+      ['Estou perto de ser liquidada?', 'NEAR_LIQUIDATION'], ['Estou no lucro?', 'PNL'], ['Quanto estou ganhando?', 'PNL'], ['Quanto estou perdendo?', 'PNL'],
+      ['Minha posição continua aberta?', 'OPEN_STATUS'], ['Quanto tenho de colateral?', 'COLLATERAL'], ['Qual minha alavancagem?', 'LEVERAGE'],
+      ['What is my current PnL?', 'PNL'], ['Am I close to liquidation?', 'NEAR_LIQUIDATION'], ['Is my position still open?', 'OPEN_STATUS'],
+      ['was I liquidated?', 'LIQUIDATED'], ["what's my entry price?", 'ENTRY']] as const)
+      expect(decidePerpsTurn(message, null, null, ACTIVE), message).toEqual({ kind: 'INFO', request: { topic, market: null, side: null } });
+    // A direction or Perps named is a Perps question anywhere; the position it names is kept.
+    expect(decidePerpsTurn('What is my SOL long PnL?', null)).toEqual({ kind: 'INFO', request: { topic: 'PNL', market: 'SOL', side: 'long' } });
+    expect(decidePerpsTurn('minha posição perps foi liquidada?', null)).toMatchObject({ kind: 'INFO', request: { topic: 'LIQUIDATED' } });
+    // Outside a Perps conversation a liquidation or PnL question may be about lending: left to the other readers.
+    for (const message of ['Fui liquidada?', 'What is my current PnL?', 'Am I close to liquidation?']) expect(kind(decidePerpsTurn(message, null)), message).toBe('NONE');
+    // A concept, a hypothetical, an action question or another kind of position is never an answer about the position.
+    for (const message of ['what is leverage?', 'qual o preço de liquidação se eu usar 5x?', 'can I add 5 USDC to the collateral?', 'what is my liquidity position PnL?', 'what is a liquidation?'])
+      expect(kind(decidePerpsTurn(message, null, null, ACTIVE)), message).not.toBe('INFO');
+  });
+  it('resolves natural closes against the conversation: by reference only with a position just read', () => {
+    for (const message of ['Remove minha posição.', 'Remove.', 'Fecha ela.', 'Fecha essa posição.', 'Quero sair dessa posição.', 'Close it.', 'Remove my position.', 'Exit this trade.',
+      'remove', 'encerra', 'zera tudo'])
+      expect(decidePerpsTurn(message, null, null, FOCUS), message).toEqual({ kind: 'CLOSE', request: { market: null, side: null, slippage: '200' } });
+    expect(decidePerpsTurn('Encerra meu long.', null, null, FOCUS)).toMatchObject({ kind: 'CLOSE', request: { market: null, side: 'long' } });
+    expect(decidePerpsTurn('fecha a de SOL', null, null, FOCUS)).toMatchObject({ kind: 'CLOSE', request: { market: 'SOL' } });
+    // A Perps conversation without a fresh read: a position named closes; a reference alone ("remove", "close it") stays with the other readers
+    // (it may mean the prepared step).
+    expect(kind(decidePerpsTurn('Remove my position.', null, null, ACTIVE))).toBe('CLOSE');
+    for (const message of ['Remove.', 'Close it.', 'fecha ela']) expect(kind(decidePerpsTurn(message, null, null, ACTIVE)), message).toBe('NONE');
+    // Collateral removal or a share is never a full close; a workflow step, liquidity or lending stays with its readers.
+    expect(text(decidePerpsTurn('remove collateral from my position', null, null, FOCUS))).toMatch(/^Adding or removing collateral on an open position is not available/);
+    for (const message of ['remove step 2', 'remova a etapa de swap', 'remove my liquidity position', 'withdraw from my Kamino position', 'remove the recipient Maria'])
+      expect(['CLOSE', 'ASK'], message).not.toContain(kind(decidePerpsTurn(message, null, null, FOCUS)));
+  });
+  it('asks which kind of position when nothing says, keeps the owner\'s own words, and resumes them with the answer', () => {
+    const asked = ask(decidePerpsTurn('remove minha posicao', null, null, OFFERED));
+    expect(asked.open).toEqual({ kind: 'TARGET', request: 'remove minha posicao', jupiter: false });
+    expect(asked.options).toEqual({ EN: ['Jupiter Perps', 'Liquidity', 'Lending'], PT: ['Jupiter Perps', 'Liquidez', 'Empréstimo'] });
+    expect(asked.text.PT).toMatch(/^Qual posição você quer fechar\? A FloFi pode fechar uma posição na Jupiter Perps/);
+    for (const answer of ['perps', 'Perps', 'Jupiter Perps', 'na perps', 'a posição perps', 'perpetual']) expect(decidePerpsTurn(answer, asked.open), answer).toEqual({ kind: 'CLOSE', request: { market: null, side: null, slippage: '200' } });
+    // "Jupiter" alone names Perps or Lend: asked, never assumed.
+    const jupiter = ask(decidePerpsTurn('jupiter', asked.open));
+    expect(jupiter.open).toEqual({ kind: 'TARGET', request: 'remove minha posicao', jupiter: true });
+    expect(jupiter.options.EN).toEqual(['Jupiter Perps', 'Jupiter Lend']);
+    expect(kind(decidePerpsTurn('Jupiter Perps', jupiter.open))).toBe('CLOSE');
+    expect(decidePerpsTurn('Jupiter Lend', jupiter.open)).toEqual({ kind: 'HANDOFF', text: 'remove minha posicao (jupiter lend)' });
+    expect(decidePerpsTurn('lend', jupiter.open)).toEqual({ kind: 'HANDOFF', text: 'remove minha posicao (jupiter lend)' });
+    for (const [answer, handoff] of [['Liquidez', 'remove minha posicao (liquidez)'], ['Lending', 'remove minha posicao (lending)'], ['orca', 'remove minha posicao (orca)']] as const)
+      expect(decidePerpsTurn(answer, asked.open), answer).toEqual({ kind: 'HANDOFF', text: handoff });
+    // The kept request is checked again: a share is still partial once Perps is named.
+    expect(text(decidePerpsTurn('perps', ask(decidePerpsTurn('close half of my position', null, null, OFFERED)).open))).toMatch(/^Only a full close is available here/);
+    // A new request replaces the question; Perps not offered (no Solana wallet, not served) leaves the words to the other readers.
+    expect(kind(decidePerpsTurn('show my perps positions', asked.open))).toBe('POSITIONS');
+    expect(kind(decidePerpsTurn('cancel', asked.open))).toBe('CANCELLED');
+    expect(kind(decidePerpsTurn('remove minha posicao', null, null, false))).toBe('NONE');
+    expect(kind(decidePerpsTurn('remove minha posicao de liquidez', null, null, OFFERED))).toBe('NONE');
+  });
+});

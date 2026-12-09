@@ -180,3 +180,106 @@ export function jupiterPerpsPositionsAnswer(read: Pick<JupiterPerpsPositions, 'p
     return `${line.title}: ${line.facts.map(fact => `${c.labels[fact.label as keyof typeof c.labels] ?? fact.label} ${fact.value}`).join(' · ')}`; });
   return { text: c.heading(read.positions.length), notes: [...lines, c.source(time)] };
 }
+
+// ── V2 Build 001: answers to questions about the actual positions ─────────────────────────────────────────────────────────────────────────
+export type PerpsInfoTopicId = 'LIQUIDATED' | 'LIQUIDATION_PRICE' | 'NEAR_LIQUIDATION' | 'PNL' | 'OPEN_STATUS' | 'COLLATERAL' | 'LEVERAGE' | 'ENTRY';
+/**
+ * What the conversation itself proves about a position no longer listed: a close of it this conversation sent and reconciled (`closedHere`), or that
+ * FloFi read it open earlier in this conversation (`seen`). Neither is a liquidation record: FloFi holds no Jupiter Perps trade history.
+ */
+export type PerpsPositionEvidence = { readonly closedHere: readonly { readonly market: string; readonly side: 'long' | 'short' }[];
+  readonly seen: readonly { readonly market: string; readonly side: 'long' | 'short'; readonly observedAt: string }[] };
+const at = (iso: string, language: Language) => { const when = new Date(iso); return Number.isFinite(when.getTime()) ? when.toLocaleTimeString(language === 'PT' ? 'pt-BR' : 'en-US', { timeZoneName: 'short' }) : iso; };
+const RAW = /^-?(0|[1-9][0-9]*)$/;
+/** How far the mark price is from the liquidation price, in percent of the mark price (two decimals, half up), from the protocol's own two values. */
+function liquidationDistance(p: JupiterPerpsPositionView): { readonly percent: string; readonly reached: boolean } | null {
+  if (!RAW.test(p.markPriceUsd) || !RAW.test(p.liquidationPriceUsd)) return null;
+  const mark = BigInt(p.markPriceUsd), liquidation = BigInt(p.liquidationPriceUsd);
+  if (mark <= 0n || liquidation <= 0n) return null;
+  const gap = p.side === 'long' ? mark - liquidation : liquidation - mark;
+  if (gap <= 0n) return { percent: '0', reached: true };
+  const hundredths = (gap * 10000n + mark / 2n) / mark;
+  return { percent: `${hundredths / 100n}.${(hundredths % 100n).toString().padStart(2, '0')}`, reached: false };
+}
+const INFO_COPY = {
+  EN: {
+    title: (p: JupiterPerpsPositionView) => `${p.marketLabel} ${sideLabel(p.side)}`,
+    noneOpen: 'You have no open position on Jupiter Perps for this wallet right now.',
+    noneMatching: (wanted: string, held: string) => `You have no open ${wanted} position on Jupiter Perps. Open positions: ${held}.`,
+    notProof: 'A position that is no longer open is not proof of a liquidation: it may also have been closed.',
+    closedHere: (what: string) => `This conversation's close of your ${what} was confirmed on Solana, so it was closed by you, not liquidated.`,
+    seen: (what: string, time: string) => `FloFi read your ${what} open at ${time}.`,
+    noHistory: 'FloFi has no Jupiter Perps trade history here, so it cannot confirm how it ended. Your wallet\'s transaction history shows it.',
+    liquidatedNo: (t: string, mark: string, liq: string) => `No. Your ${t} is still open: mark price ${mark}, liquidation price ${liq}. Jupiter Perps liquidates it only if the mark price reaches the liquidation price.`,
+    liquidationPrice: (t: string, liq: string, mark: string) => `Your ${t} liquidation price is ${liq} (mark price ${mark}). Borrow fees accrue hourly and move it.`,
+    distance: (t: string, mark: string, liq: string, pct: string, side: 'long' | 'short') => `Your ${t}: mark price ${mark}, liquidation price ${liq}. The price would have to ${side === 'long' ? 'fall' : 'rise'} about ${pct}% to reach it.`,
+    reached: (t: string, mark: string, liq: string) => `Your ${t} is reported with a mark price of ${mark} at or past its liquidation price of ${liq}. Jupiter Perps may liquidate it at any moment.`,
+    pnl: (t: string, value: string, pct: string, sign: number) => `Your ${t} is ${sign > 0 ? 'in profit' : sign < 0 ? 'at a loss' : 'at break-even'} right now: unrealized PnL after fees ${value} (${pct}%).`,
+    open: (t: string, size: string, collateral: string) => `Yes. Your ${t} is still open: size ${size}, collateral ${collateral}.`,
+    notOpen: 'No.',
+    collateral: (t: string, value: string) => `Your ${t} holds ${value} of collateral.`,
+    leverage: (t: string, value: string) => `Your ${t} is at ${value} leverage.`,
+    entry: (t: string, value: string) => `Your ${t} entry price is ${value}.`,
+    readOnly: 'Read only: nothing was prepared, signed or sent.',
+    source: (time: string) => `Values reported by Jupiter Perps at ${time}. They change with the market.`,
+  },
+  PT: {
+    title: (p: JupiterPerpsPositionView) => `${sideLabel(p.side)} em ${p.marketLabel}`,
+    noneOpen: 'Você não tem posição aberta na Jupiter Perps nesta carteira agora.',
+    noneMatching: (wanted: string, held: string) => `Você não tem posição ${wanted} aberta na Jupiter Perps. Posições abertas: ${held}.`,
+    notProof: 'Uma posição que não está mais aberta não prova uma liquidação: ela também pode ter sido fechada.',
+    closedHere: (what: string) => `O fechamento do seu ${what} feito nesta conversa foi confirmado na Solana, então ela foi fechada por você, não liquidada.`,
+    seen: (what: string, time: string) => `A FloFi leu o seu ${what} aberto às ${time}.`,
+    noHistory: 'A FloFi não tem o histórico de operações da Jupiter Perps aqui, então não consegue confirmar como ela terminou. O histórico de transações da sua carteira mostra isso.',
+    liquidatedNo: (t: string, mark: string, liq: string) => `Não. O seu ${t} continua aberto: preço de marcação ${mark}, preço de liquidação ${liq}. A Jupiter Perps só liquida a posição se o preço de marcação chegar ao preço de liquidação.`,
+    liquidationPrice: (t: string, liq: string, mark: string) => `O preço de liquidação do seu ${t} é ${liq} (preço de marcação ${mark}). As taxas de empréstimo acumulam por hora e o movem.`,
+    distance: (t: string, mark: string, liq: string, pct: string, side: 'long' | 'short') => `O seu ${t}: preço de marcação ${mark}, preço de liquidação ${liq}. O preço precisaria ${side === 'long' ? 'cair' : 'subir'} cerca de ${pct.replace('.', ',')}% para chegar lá.`,
+    reached: (t: string, mark: string, liq: string) => `O seu ${t} aparece com preço de marcação ${mark}, no preço de liquidação de ${liq} ou além dele. A Jupiter Perps pode liquidá-lo a qualquer momento.`,
+    pnl: (t: string, value: string, pct: string, sign: number) => `O seu ${t} está ${sign > 0 ? 'no lucro' : sign < 0 ? 'no prejuízo' : 'no zero a zero'} agora: PnL não realizado após taxas ${value} (${pct.replace('.', ',')}%).`,
+    open: (t: string, size: string, collateral: string) => `Sim. O seu ${t} continua aberto: tamanho ${size}, colateral ${collateral}.`,
+    notOpen: 'Não.',
+    collateral: (t: string, value: string) => `O seu ${t} tem ${value} de colateral.`,
+    leverage: (t: string, value: string) => `O seu ${t} está com alavancagem de ${value}.`,
+    entry: (t: string, value: string) => `O preço de entrada do seu ${t} é ${value}.`,
+    readOnly: 'Somente leitura: nada foi preparado, assinado nem enviado.',
+    source: (time: string) => `Valores informados pela Jupiter Perps às ${time}. Eles mudam com o mercado.`,
+  },
+} as const;
+/**
+ * V2 Build 001: the chat's answer to a question about the owner's actual Jupiter Perps positions ("fui liquidada?", "what is my current PnL?",
+ * "minha posição continua aberta?"), from a fresh protocol read only. A liquidation price is never said as a liquidation, and an absent position is
+ * never said as liquidated: only what this conversation proves (a close it sent and reconciled) is said, otherwise that it cannot be confirmed.
+ */
+export function jupiterPerpsInfoAnswer(read: Pick<JupiterPerpsPositions, 'positions' | 'observedAt'>, request: { readonly topic: PerpsInfoTopicId; readonly market: string | null; readonly side: 'long' | 'short' | null },
+  evidence: PerpsPositionEvidence, language: Language): { readonly text: string; readonly notes: readonly string[] } {
+  const c = INFO_COPY[language];
+  const matches = read.positions.filter(p => (request.market === null || p.market === request.market) && (request.side === null || p.side === request.side));
+  const source = c.source(at(read.observedAt, language));
+  if (!matches.length) {
+    const wanted = [request.market, request.side ? sideLabel(request.side) : null].filter(Boolean).join(' ');
+    const lead = read.positions.length && wanted ? c.noneMatching(wanted, read.positions.map(p => `${p.market} ${sideLabel(p.side)}`).join(', ')) : c.noneOpen;
+    if (request.topic !== 'LIQUIDATED' && request.topic !== 'OPEN_STATUS') return { text: lead, notes: [c.readOnly, source] };
+    const fits = (p: { readonly market: string; readonly side: 'long' | 'short' }) => (request.market === null || p.market === request.market) && (request.side === null || p.side === request.side)
+      && !read.positions.some(open => open.market === p.market && open.side === p.side);
+    const name = (p: { readonly market: string; readonly side: 'long' | 'short' }) => language === 'PT' ? `${sideLabel(p.side)} em ${p.market}-PERP` : `${p.market}-PERP ${sideLabel(p.side)}`;
+    const closed = evidence.closedHere.filter(fits), seen = evidence.seen.filter(fits).filter(p => !closed.some(k => k.market === p.market && k.side === p.side));
+    const facts = [...closed.map(p => c.closedHere(name(p))), ...seen.map(p => c.seen(name(p), at(p.observedAt, language)))];
+    const unknown = !closed.length || seen.length > 0;
+    return { text: [request.topic === 'OPEN_STATUS' ? `${c.notOpen} ${lead}` : lead, ...facts, ...unknown ? [c.notProof, c.noHistory] : []].join(' '), notes: [c.readOnly, source] };
+  }
+  const lines = matches.map(p => {
+    const t = c.title(p), mark = usd(p.markPriceUsd), liq = usd(p.liquidationPriceUsd);
+    switch (request.topic) {
+      case 'LIQUIDATED': return c.liquidatedNo(t, mark, liq);
+      case 'LIQUIDATION_PRICE': return c.liquidationPrice(t, liq, mark);
+      case 'NEAR_LIQUIDATION': { const d = liquidationDistance(p); return !d ? c.liquidationPrice(t, liq, mark) : d.reached ? c.reached(t, mark, liq) : c.distance(t, mark, liq, d.percent, p.side); }
+      case 'PNL': { const sign = !RAW.test(p.pnlAfterFeesUsd) || p.pnlAfterFeesUsd === '0' ? 0 : p.pnlAfterFeesUsd.startsWith('-') ? -1 : 1;
+        return c.pnl(t, signedUsd(p.pnlAfterFeesUsd), `${sign > 0 ? '+' : ''}${p.pnlAfterFeesPct}`, sign); }
+      case 'OPEN_STATUS': return c.open(t, usd(p.sizeUsd), usd(p.collateralUsd));
+      case 'COLLATERAL': return c.collateral(t, usd(p.collateralUsd));
+      case 'LEVERAGE': return c.leverage(t, perpsLeverage(p.leverage));
+      case 'ENTRY': return c.entry(t, usd(p.entryPriceUsd));
+    }
+  });
+  return { text: lines.join(' '), notes: [c.readOnly, source] };
+}
