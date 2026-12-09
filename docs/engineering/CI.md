@@ -154,3 +154,39 @@ CircleCI runs the digest-pinned scanner and its focused tests in the existing
 governance job. Branch pipelines scan from their merge base with main. The
 normal main merge scans the commits introduced after its first parent. Run the
 range scan with the actual prior tip before any direct multi-commit push.
+
+## Publishing operational evidence
+
+Keep the original capture in restricted storage outside the checkout. Publish a
+reviewed summary when readers need the result. For hosted estimate captures and
+isolated migration rehearsals, generate and verify the corresponding summary:
+
+```sh
+python3 scripts/public_evidence.py --project /path/to/private/capture.json > capture.public-evidence.json
+python3 scripts/public_evidence.py --check capture.public-evidence.json --source /path/to/private/capture.json
+python3 scripts/secret_scan.py --artifact capture.public-evidence.json
+```
+
+The summary retains the capture classification and a SHA-256 reference to its
+original bytes. Use public test inputs for hosted quote captures. The projection
+retains amounts, public networks and assets, quote results and limits, and migration
+versions, checksums and outcomes. It omits raw provider exchanges, free text,
+credentials, session material, personal data and deployment identifiers.
+The scanner enforces the summary formats at the three registered paths, at
+`*.public-evidence.json` paths, and for JSON carrying either capture classification.
+The optional source comparison checks derivation against the supplied original.
+Evidence that other verifiers hash or replay keeps its canonical bytes.
+
+Keep production captures, operator links, private messages, debug logs and raw
+investigation material in restricted storage. Use the `private-evidence/` directory
+name or the `.private-evidence` filename marker for restricted exports. The scanner
+rejects those paths in staged files, commit ranges and explicit artifacts.
+It also rejects operator incident links carrying record identifiers in build
+reports and `*.public-evidence.md` files.
+
+Use synthetic data for public Admin, FinOps and wallet screenshots. The existing
+Admin operations and FinOps fixture collections, and images marked
+`.admin-screenshot` or `.finops-screenshot` before their extension, require a
+reviewed SHA-256 digest in the validator. Review the rendered content, fixture
+provenance and metadata before adding a digest. Apply that review to other
+evidence formats before sharing as well.

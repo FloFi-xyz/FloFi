@@ -42,7 +42,7 @@ GOVERNANCE = ".github/workflows/governance.yml"
 CONTRACTS = ".github/workflows/contracts.yml"
 CIRCLECI = ".circleci/config.yml"
 SECRET_SCAN_FILES = ("scripts/secret_scan.py", "scripts/gitleaks.toml", "scripts/bootstrap-gitleaks.py",
-                     "scripts/test_secret_scan.py")
+                     "scripts/test_secret_scan.py", "scripts/public_evidence.py", "scripts/test_ci_public_evidence.py")
 DEPENDENCY_POLICY = "docs/security/dependency-policy.json"
 SBOM_SCRIPT = "scripts/ci-sbom.sh"
 # BUILD-FLOFI-CI-ARCHITECTURE-001 (owner decision): no time-based installation restriction. pnpm 11 applies a 1440-minute

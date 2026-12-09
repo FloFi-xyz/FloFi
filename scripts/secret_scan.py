@@ -12,6 +12,8 @@ import subprocess
 import sys
 import tempfile
 
+import public_evidence
+
 
 VERSION = "8.30.1"
 CONFIG = Path(__file__).with_name("gitleaks.toml").resolve()
@@ -96,6 +98,7 @@ def snapshot(input_root, entries, artifacts):
             result = subprocess.run(["git", "cat-file", "blob", oid], env=GIT_ENV, stdout=stream, stderr=subprocess.PIPE)
         if result.returncode or result.stderr:
             raise ScanError("Git could not read a selected blob")
+        validate_public_evidence(target, relative)
         file_count = index
 
     for path in artifacts:
@@ -105,7 +108,17 @@ def snapshot(input_root, entries, artifacts):
         target = input_root / f"{file_count:06d}" / path.name
         target.parent.mkdir()
         shutil.copyfile(path, target)
+        validate_public_evidence(target, path)
     return file_count
+
+
+def validate_public_evidence(target, relative):
+    try:
+        public_evidence.validate_selected(relative, target)
+    except public_evidence.EvidenceError as error:
+        raise ScanError(str(error)) from None
+    except (ValueError, RecursionError):
+        raise ScanError("Selected public evidence requires a valid classified summary") from None
 
 
 def run_scan(executable, entries, artifacts):

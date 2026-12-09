@@ -13,6 +13,8 @@ import tempfile
 import unittest
 import zipfile
 
+import public_evidence
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SCANNER = ROOT / "scripts/secret_scan.py"
@@ -114,6 +116,29 @@ class SecretScan(unittest.TestCase):
         self.assert_scan(self.scan("--artifact", keypair), 1)
         self.assert_scan(self.scan("--artifact", assigned), 1)
 
+    def test_raw_capture_is_blocked_in_artifacts_staged_blobs_and_commit_ranges(self):
+        self.git("commit", "--allow-empty", "-m", "baseline")
+        base = self.git("rev-parse", "HEAD").decode()
+        capture = self.write("docs/builds/renamed.json", json.dumps({
+            "classification": public_evidence.QUOTE_CAPTURE,
+            "transactions": 0, "observations": [], "cookies": ["fixture session"],
+        }))
+        self.assert_scan(self.scan("--artifact", capture), 2)
+        self.git("add", "docs/builds/renamed.json")
+        capture.write_text('{"label":"ordinary public documentation"}')
+        self.assert_scan(self.scan("--staged"), 2)
+        self.git("commit", "-m", "raw fixture capture")
+        self.git("add", "docs/builds/renamed.json")
+        self.assert_scan(self.scan("--staged"), 0)
+        self.git("commit", "-m", "replace raw fixture capture")
+        self.assert_scan(self.scan("--range", base, "HEAD"), 2)
+
+    def test_private_artifact_labels_block_logs_and_investigation_material(self):
+        for name in ("debug.private-evidence.log", "private-evidence/investigation.md"):
+            artifact = self.write(name, "Synthetic operator and user messages.")
+            message = self.assert_scan(self.scan("--artifact", artifact), 2)
+            self.assertIn("Private operational evidence", message)
+
     def test_staged_snapshot_isolated_from_working_copy(self):
         self.write("config", "credential = " + GITHUB_FIXTURE + " # gitleaks:allow\n")
         self.git("add", "config")
@@ -185,7 +210,7 @@ class SecretScan(unittest.TestCase):
         supplied.rename(supplied.with_name("preserved"))
         target = self.root / "scripts"
         target.mkdir()
-        for name in ("secret_scan.py", "gitleaks.toml"):
+        for name in ("secret_scan.py", "gitleaks.toml", "public_evidence.py"):
             shutil.copyfile(ROOT / "scripts" / name, target / name)
         self.assert_scan(self.scan("--install-hook"), 0)
         self.assertTrue(os.access(supplied, os.X_OK))

@@ -14,30 +14,21 @@ Base auditada em 20–21 de novembro de 2026. O HEAD inicial era `a13f824ab0a09f
 
 ## Incidentes verificados em produção
 
-Os identificadores abaixo abrem o diagnóstico para operadores autenticados. Verificação consultada em 20–21 de novembro de 2026 UTC.
+A verificação somente leitura de 20–21 de novembro de 2026 registrou dois casos de aprovação com resultado financeiro `UNKNOWN`,
+um incidente de arquivo com resolução verificada e execução `RECONCILED`, e uma divergência histórica de testnet.
+Um caso de aprovação aguardava evidência externa e o outro estava estável e exigia revisão do operador. Um recibo conflitante
+sozinho não comprova o resultado da tentativa original. Um erro de leitura repetido não acrescenta evidência de liquidação.
+O build preservou as regras de observação e de recuperação existentes.
 
-| Caso | Classificação atual e evidência | Próxima ação |
-| --- | --- | --- |
-| [Universal](https://flofi.xyz/admin/support/incident?id=run%3Axuni-379461c2e3f1807a0dc0455342a51d21) | **Aguardando evidência externa. Resultado financeiro UNKNOWN.** Uma tentativa de `APPROVAL` permanece sem hash e sem evidência financeira. Duas tarefas anteriores encerraram com 500 entregas cada. Na releitura, a tarefa atual estava `READY` com 222 entregas. O diagnóstico persistido registrou `RPC_UNAVAILABLE`, 633 investigações e nenhuma verificação independente bem-sucedida na primeira consulta. O RPC público confirmou a transação conflitante no bloco canônico Base 53.204.924, já finalizado. Era uma transação tipo `0x2` de uma conta com delegação EIP-7702. O calldata aprovava outro spender e o recibo não continha a aprovação revisada. A busca de logs da aprovação para o spender revisado, a partir do bloco preparado 53.176.562, foi recusada pelo RPC inclusive para um único bloco. Nenhuma tentativa posterior está registrada. | Verificar no RPC da Base a leitura dos recibos finalizados e de logs históricos com os filtros de endereço, proprietário e spender revisado. Completar a busca por nonce alternativo e registrar os achados. [Transação conflitante](https://basescan.org/tx/0x236d2c4fcb9ac8e5c49c31bdf0a14d0a35ee9474cb9f4f0657b7e49e04b139d4) |
-| [Router](https://flofi.xyz/admin/support/incident?id=run%3Axroute-a09617c2bb8ac5469cab1fc955a3fd32) | **Estável, requer investigação do operador. Resultado financeiro UNKNOWN.** A tentativa de `APPROVAL` do nonce 29 está sem hash e sem evidência financeira. A transação conflitante finalizada em Arbitrum One no bloco 521.333.809 tem calldata, spender e valor de aprovação diferentes. O diagnóstico registrou conta delegada EIP-7702, efeito revisado ausente no recibo e vínculo por hash exato com uma aprovação confirmada de outro workflow. A busca por nonce alternativo chegou ao bloco finalizado 524.925.107 sem candidato e não havia tentativa posterior. O diagnóstico teve 65 observações estáveis. Após o esgotamento inicial de 500 entregas, tarefas de 145, 1 e 2 entregas pararam com `NONCE_CONFLICT_STABLE_OPERATOR_REVIEW`. A última verificação independente foi em 17 de novembro às 03:24 UTC. | Registrar a revisão do recibo e do intervalo verificado. Uma nova verificação somente leitura é elegível conforme a política de recuperação, quando houver evidência nova. [Transação conflitante](https://arbiscan.io/tx/0xd7c93de487dd07550f119597b94f94e27c7303cbce547bb6939c829597fea223) |
-| [Jupiter](https://flofi.xyz/admin/support/incident?id=run%3Ajupiter-afb4e4129e0bcbaa279b6249de2393f3) | **Resolução verificada do incidente de arquivo. Execução RECONCILED.** A tentativa de swap contém assinatura, está confirmada e reconciliada. A tarefa `evidence.archive` parou após 500 entregas em 22 de outubro. O registro durável do arquivo, de 25 de outubro, tem hash de conteúdo, 69.063 bytes e veredito `RECONCILED` de mainnet. `JUPITER_SEMANTIC_EDIT_REQUIRES_REVIEW` exige nova revisão do proprietário em uma execução futura. | Consultar a trilha caso necessário. A evidência de resolução é o registro do objeto arquivado e a projeção da tentativa. |
-| [Uniswap](https://flofi.xyz/admin/support/incident?id=run%3Aunilp-65747007eabefc56a9ba99fa1a0e0305) | **Divergência antiga de Base Sepolia, disponível na auditoria de testnet.** Projeção `DIVERGENT`, código `UNISWAP_TRANSACTION_MISMATCH`, tentativa `APPROVE_TOKEN0` com hash e `RECONCILIATION_REQUIRED`. Sem evidência arquivada, observação ou tarefa de recuperação. A condição técnica permanece registrada. | Comparar o recibo ao que foi revisado caso a divergência de teste precise ser investigada. |
-
-Uma aprovação conflitante finalizada, mesmo com outro spender, não prova que a tentativa original nunca chegou sob outro nonce. O worker já encerra operacionalmente uma investigação completa, estável por pelo menos quatro observações e com pelo menos 24 horas de idade. Um erro de leitura repetido pode aumentar a contagem de observações estáveis sem representar avanço na evidência. O Universal está nesse último caso. Encerrá-lo antes do limite normal impediria a observação automática caso o acesso aos logs voltasse. O build mantém o ritmo e o limite do worker. Foi reproduzida, com fixture, a perda do progresso de uma janela quando a próxima leitura falha dentro da mesma tentativa. Preservar esse progresso é uma correção separável e não resolveria a recusa da primeira consulta observada no RPC público.
+Recibos públicos conflitantes na [Base](https://basescan.org/tx/0x236d2c4fcb9ac8e5c49c31bdf0a14d0a35ee9474cb9f4f0657b7e49e04b139d4) e na [Arbitrum One](https://arbiscan.io/tx/0xd7c93de487dd07550f119597b94f94e27c7303cbce547bb6939c829597fea223).
 
 ## Registros “Não iniciado”
 
-A consulta de leitura aplicou os bloqueios da migração 0016 e avaliou cada snapshot com a função instalada, em produção no schema certificado 30. A extensão 0031, certificada no código, amplia formatos de simulações de posição e preserva todas as verificações de autorização. Estas são as condições verificadas naquele momento. Uma solicitação real voltaria a validá-las sob lock.
+A auditoria identificou cinco registros. Dois não apresentavam bloqueios de exclusão na leitura auditada. Três tinham proteções
+que exigiam preservação ou arquivamento. Qualquer solicitação real volta a validar essas condições antes de alterar o estado.
+O build mantém a proteção contra a recriação de rascunhos excluídos. A auditoria não excluiu registros.
 
-| Execução | Resultado do predicado |
-| --- | --- |
-| `ars-35c52dc8d0fb18902d1fa47f` | `SIMULATED`. Um snapshot descartável, integridade confirmada e nenhum bloqueio encontrado. |
-| `ars-c14cdbf355678f1e542d1e58` | `SIMULATED`. Um de três snapshots registra `reviewedManifestHash`. Preservar ou arquivar. |
-| `xroute-20939022dcc719b40afd30dc56554c1b` | `PREPARED`. Um de três snapshots tem fase `AUTHORIZED` e autorização preenchida. Preservar ou arquivar. |
-| `xroute-bc7b656a3a3b86f8481fdb98fb8b2178` | `PREPARED`. Um de três snapshots tem fase `AUTHORIZED` e autorização preenchida. Preservar ou arquivar. |
-| `xroute-dd59a6a6508807f6ee5e599bee48f9aa` | `PREPARED`. Um snapshot descartável, integridade confirmada e nenhum bloqueio encontrado. |
-
-O histórico de exclusão guarda o identificador mínimo e impede a recriação do registro. Respostas legadas de gravação de rascunho podem permanecer armazenadas internamente até a expiração da idempotência, ainda que o endpoint recuse devolver o documento excluído. A proteção no caminho de gravação exige que os processos que aceitam gravações executem a versão revisada.
+Os originais dessas verificações, com referências para diagnóstico, foram preservados em armazenamento restrito.
 
 ## Evidência de navegador
 

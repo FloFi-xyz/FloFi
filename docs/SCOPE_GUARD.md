@@ -45,9 +45,8 @@ for generated artifacts, a commit range, or opt-in commit checks.
 The existing `Governance` workflow/job runs one lightweight safety gate and its
 focused self-tests. It scans the current tree for secret indicators, detects
 obvious CI bypass/auto-merge changes, checks policy files and license copies,
-and checks whitespace. Checkout includes only the current revision and immediate
-parents to check the current diff, with no reviewed historical baselines or network
-access during validation. The separate Contracts workflow
+and checks whitespace. CircleCI scans introduced commits in the selected range using
+a full checkout. The local validator remains offline. The separate Contracts workflow
 retains broad product, dependency, audit, fork, browser and SBOM checks.
 
 Self-tests surface obvious disabling changes; they cannot make PR-controlled

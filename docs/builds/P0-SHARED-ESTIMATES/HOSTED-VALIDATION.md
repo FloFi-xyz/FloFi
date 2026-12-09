@@ -6,8 +6,7 @@ nenhuma credencial ou cópia de dados de produção foi compartilhada.
 
 ## Estimativas reais no navegador
 
-Preview do código de produto `156281b250b4ee9a9c32a56ed2dabee4f95fb0d6`:
-[abrir aplicativo](https://flofi-ji625jhl6-alrimarleskovars-projects.vercel.app/app), deployment `dpl_FRQmxs6vQTbg3eTV5RibjNdMs9d8`.
+O preview usou o código de produto do commit `156281b250b4ee9a9c32a56ed2dabee4f95fb0d6`.
 Os commits posteriores de #127 acrescentam somente testes/evidências; os fontes do produto testados permanecem iguais.
 
 **27 casos passaram: 26 cotações disponíveis e uma recusa legítima.** As 20 direções entre Base, Arbitrum One, Ethereum, Robinhood Chain
@@ -24,8 +23,9 @@ verificados; nenhum resultado foi substituído por fixture. Valores em USD conti
 | Robinhood Chain | 0.01 WETH | 23.44662 USDG |
 | Solana | 0.1 SOL | 10.101379 USDC |
 
-São amostras no instante registrado, não preços fixos. Os registros completos, horários, valores, mínimos, estados de cada provedor e
-correlações estão em [hosted-live-estimates.json](./hosted-live-estimates.json).
+São amostras no instante registrado. O [resumo público](./hosted-live-estimates.json) preserva os casos, códigos de resposta,
+valores esperados, mínimos, slippage, correspondência com o navegador e prontidão para Review. Os originais foram preservados
+em armazenamento restrito. O hash da captura permite conferir a origem do resumo.
 
 Das 21 Bridges com cotação, **13 ficaram `QUOTE_ONLY` e oito tinham builder verificado**, ainda exigindo simulação e Review. Em particular,
 1 USDC Base → Arbitrum WETH exibiu `0.000422295886315409 WETH` e continuou `QUOTE_ONLY`.
@@ -44,15 +44,14 @@ como corrigidos neste fechamento.
 
 ## Migração e cold start hospedado
 
-Projeto de teste `mute-bird-69509890`, branch `br-sparkling-silence-b5k6cg13`, criado vazio. O migrador real aplicou 1–15; depois, o migrador
+O ensaio usou um banco de teste criado vazio. O migrador real aplicou 1–15; depois, o migrador
 do #128 aplicou exatamente 0016, hash `a3c258cadd9d7865ad9d36d63ec0921fc47455bb3651c201074f3b0486b4be6f`. As 65 tabelas preexistentes
 mantiveram os mesmos fingerprints de dados. A versão A aceita schema 16 como aplicação 15; B aceita como aplicação 16. Reexecutar os dois
-migradores foi no-op. [Registro do ensaio](./migration0016-rehearsal.json).
+migradores foi no-op. [Resumo do ensaio](./migration0016-rehearsal.json).
 
-Um novo deployment de A, commit `09eefd56e066a4497448eba0cbddc8d1fffa9fb3`, foi construído depois da migração:
-[preview schema 16](https://flofi-qbzpcrpu9-alrimarleskovars-projects.vercel.app/app), `dpl_3wQciJqEENCSzfjukGSHBBxJvAjt`.
+A versão A, commit `09eefd56e066a4497448eba0cbddc8d1fffa9fb3`, foi construída novamente depois da migração.
 Bridge Base/Arbitrum e Swap Base tiveram novamente correspondência exata navegador/backend em cold start.
-[Respostas](./hosted-schema16-cold-start.json).
+[Resumo das consultas](./hosted-schema16-cold-start.json).
 
 SELECT final no banco isolado: schema 16; zero `execution_runs`, `execution_attempts`, `journal_entries`, `work_items` e `execution_purge_audit`.
 As consultas não criaram execuções ou evidências financeiras. Esse banco de cotações não foi usado como substituto da certificação de exclusão.

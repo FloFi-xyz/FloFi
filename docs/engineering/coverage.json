@@ -2582,6 +2582,10 @@
       "path": "scripts/test_secret_scan.py",
       "stage": "governance"
     },
+    "scripts.test_ci_public_evidence": {
+      "path": "scripts/test_ci_public_evidence.py",
+      "stage": "governance"
+    },
     "app.server.ordered-reads": {
       "path": "apps/reference-dapp/src/server/ordered-reads.test.ts",
       "stage": "unit"
@@ -7264,7 +7268,8 @@
         "scripts/ci-build-sentinels.sh",
         "scripts/bootstrap-gitleaks.py",
         "scripts/gitleaks.toml",
-        "scripts/secret_scan.py"
+        "scripts/secret_scan.py",
+        "scripts/public_evidence.py"
       ],
       "suites": [
         "scripts.test_ci_agent_evolution",
@@ -7278,7 +7283,8 @@
         "scripts.test_ci_source_snapshot",
         "scripts.test_ci_vercel_deployment_cleanup",
         "scripts.test_governance_lite",
-        "scripts.test_secret_scan"
+        "scripts.test_secret_scan",
+        "scripts.test_ci_public_evidence"
       ],
       "gaps": [
         "Static/config contracts do not deploy or prove hosted Vercel/Railway/Cloud Build operations; CI branch protection remains owner-managed.",
