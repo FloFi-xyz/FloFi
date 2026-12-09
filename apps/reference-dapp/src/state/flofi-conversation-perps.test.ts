@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isJupiterPerpsNode } from '@defi-workflow-engine/workflow-contracts';
+import { isJupiterPerpsNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import type { JupiterPerpsPositionView } from '@defi-workflow-engine/reference-compiler';
-import { HookHarness } from '../test-utils/hook-harness';
+import { deferred, HookHarness } from '../test-utils/hook-harness';
 import { reviewFixture, reviewNow, reviewOwner } from '../test-utils/review-fixture';
 import { editorReducer, initialEditor, type EditorState } from '../domain/editor';
 import type { Command } from '../domain/commands';
@@ -13,7 +13,9 @@ import { perpsReplay, perpsScenario, perpsWorkflow } from '../../../../packages/
 import { cryptoReviewContext } from '../domain/crypto-action-picker';
 import { projectExecutionLifecycle, type ExecutionLifecycleSource } from '../domain/execution-lifecycle';
 import { setActiveNetworkScope } from '../domain/network-scope';
-import type { ConversationBridge, FlofiConversation } from './flofi-conversation';
+import type { ChatMessage } from '../domain/chat-message';
+import { newConversationId, stateShape, type ConversationState } from '../domain/conversation-history';
+import type { ConversationBridge, ConversationIdentity, FlofiConversation } from './flofi-conversation';
 
 /**
  * BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: Jupiter Perps in the chat, over the real editor reducer and the real perps grammar. The workflow
@@ -32,13 +34,41 @@ vi.mock('../components/copilot-ai', () => ({ copilotHelp: () => null,
   // V2 Build 001: the interpreter double records what the other readers receive (`mayInterpret` on): a handed-off request is observable there.
   useCopilotInterpreter: () => ({ mode: 'off', enabled: false, busy: false, mayInterpret: f.mayInterpret, reset: () => undefined, clear: () => undefined, committed: () => undefined, language: () => 'EN',
     drafting: () => false, respond: async (text: string) => { f.interpreted.push(text); return { kind: 'ANSWER', text: 'Answered by the other readers.', notes: [], options: [] }; },
-    savedRecipients: () => [] }) }));
+    savedRecipients: () => [], restorable: () => null }) }));
+type History = { messages: ChatMessage[]; state: ConversationState | null; stateVersion: number };
+const history = new Map<string, History>();
+let historyScope: string, readGate: Promise<void> | null;
+vi.mock('../app/conversation-action', () => ({
+  createConversationRecord: async (id: string, _title: string, account: string) => {
+    history.set(`${account}|${id}`, { messages: [], state: null, stateVersion: 0 });
+    return { ok: true, value: { conversation: { stateVersion: 0 }, created: true } };
+  },
+  appendConversationMessages: async (id: string, items: { message: ChatMessage }[], account: string) => {
+    const row = history.get(`${account}|${id}`)!;
+    for (const { message } of items) row.messages.push({ ...message, id: row.messages.length + 1 });
+    return { ok: true, value: { appended: items.length, messageCount: row.messages.length } };
+  },
+  saveConversationState: async (id: string, state: unknown, version: number, account: string) => {
+    const row = history.get(`${account}|${id}`)!;
+    expect(row.stateVersion).toBe(version);
+    row.state = stateShape(JSON.parse(JSON.stringify(state)));
+    return { ok: true, value: { stateVersion: ++row.stateVersion } };
+  },
+  readConversationRecord: async (id: string, _after: number, account: string) => {
+    const row = history.get(`${account}|${id}`);
+    if (readGate) await readGate;
+    return row && account === historyScope ? { ok: true, value: { ...row, state: stateShape(row.state), next: null } }
+      : { ok: false, code: 'CONVERSATION_NOT_FOUND' };
+  },
+}));
 const { useFlofiConversation } = await import('./flofi-conversation');
+const { bindConversationScope, forgetConversationSync, readKept, syncConversation } = await import('../appv2/conversation-sync');
+const recents = await import('../appv2/recents');
 
-const fixture = reviewFixture(), context = fixture.context, OWNER = '7Y2yq6mEoB1ZJcUQ8u6Zc5N1b9h3xk4s2d1f6g8h9j0k';
+const fixture = reviewFixture(), context = fixture.context, OWNER = '7Y2yq6mEoB1ZJcUQ8u6Zc5N1b9h3xk4s2d1f6g8h9jyk';
 const position = (market: 'SOL' | 'BTC', side: 'long' | 'short', address: string, sizeUsd: string): JupiterPerpsPositionView => ({ position: address, market, marketLabel: `${market}-PERP`, side,
   sizeUsd, collateralUsd: '19950000', leverage: '2.011', entryPriceUsd: '151230000', markPriceUsd: '152010000', liquidationPriceUsd: '80450000', pnlAfterFeesUsd: '-120000',
-  pnlAfterFeesPct: '-0.60' }) as unknown as JupiterPerpsPositionView;
+  pnlAfterFeesPct: '-0.60', createdTime: 1796732376 }) as unknown as JupiterPerpsPositionView;
 const SOL_LONG = position('SOL', 'long', 'So1LongPosition1111111111111111111111111111', '40120000');
 const SOL_SHORT = position('SOL', 'short', 'So1ShortPosition111111111111111111111111111', '60000000');
 type Perps = NonNullable<ConversationBridge['perps']>;
@@ -63,7 +93,9 @@ function lifecycle() {
       authorize: vi.fn(), request: vi.fn(), checkStatus: vi.fn() } as unknown as ConversationBridge['controls'] };
 }
 const harness = new HookHarness();
-const render = () => harness.render(() => useFlofiConversation({ owner: { namespace: 'eip155', address: reviewOwner }, epoch: 0, bridge, direct: true, interfaceLanguage: language }));
+let identity: ConversationIdentity | null, selectedWallet: 'evm' | 'solana' | null;
+const render = () => harness.render(() => useFlofiConversation({ owner: { namespace: 'eip155', address: reviewOwner }, epoch: 0, bridge, direct: true,
+  interfaceLanguage: language, conversation: identity, accountScope: identity ? historyScope : null, selectedWallet }));
 const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setTimeout(resolve, 0)); };
 async function say(text: string): Promise<FlofiConversation> { render().send(text); await flush(); store(); lifecycle(); const chat = render(); await flush(); return render() ?? chat; }
 const last = (chat: FlofiConversation) => chat.messages.at(-1)!;
@@ -73,7 +105,10 @@ beforeEach(() => {
   setActiveNetworkScope('PUBLIC_MAINNET');
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(reviewNow);
   editor = initialEditor(); f.propose = []; f.mayInterpret = false; f.interpreted = []; reads = 0; language = 'EN';
-  perps = { owner: OWNER, availabilityKnown: true, available: true, signing: false, record: null, retired: false,
+  identity = null; selectedWallet = null; historyScope = 'account-a'; readGate = null; history.clear();
+  forgetConversationSync(); recents.forgetRecentConversations(); bindConversationScope(historyScope);
+  recents.setHistoryStatus({ available: true, erasable: true, signedIn: true, enabled: true, kept: 0 });
+  perps = { owner: OWNER, availabilityKnown: true, available: true, busy: false, recovered: false, signing: false, record: null, retired: false,
     positions: async () => { reads += 1; return { owner: OWNER, positions: [SOL_LONG], observedAt: '2026-12-08T12:00:00.000Z', provenance: 'PUBLIC_READ_ONLY' } as never; } };
   harness.slots = []; store(); lifecycle(); simulate.mockClear();
 });
@@ -637,5 +672,194 @@ describe('V2 Build 001: contextual Perps questions and closes in the conversatio
     await say('Abra um short de BTC com 20 USDC e 3x');
     expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ operation: 'open', market: 'BTC', side: 'short', collateral: '20', leverage: '3' });
     expect(simulate).not.toHaveBeenCalled(); expect(f.propose).toEqual([]);
+  });
+});
+
+describe('V2 Perps context through authenticated conversation history', () => {
+  const active = (id = newConversationId()) => { identity = { id, restore: recents.takeRestoredThread }; return id; };
+  const report = (positions: readonly JupiterPerpsPositionView[], owner = OWNER, observedAt = '2026-12-08T12:05:00.000Z') => {
+    perps.positions = async () => { reads++; return { owner, positions, observedAt, source: 'JUPITER_PERPS_API', provenance: 'PUBLIC_READ_ONLY' }; };
+    lifecycle();
+  };
+  const keep = async () => {
+    const chat = render(), id = identity!.id;
+    await syncConversation({ id, workflow: editor.workflow as SemanticWorkflow, name: 'Perps conversation', canvasOpen: false, messages: chat.messages,
+      clarification: chat.clarification(), perps: chat.perpsContext });
+    return history.get(`${historyScope}|${id}`)!.state!;
+  };
+  async function reopen(id: string, reload = true) {
+    if (reload) {
+      harness.unmount(); harness.slots = []; forgetConversationSync(); recents.forgetRecentConversations(); bindConversationScope(historyScope);
+      recents.setHistoryStatus({ available: true, erasable: true, signedIn: true, enabled: true, kept: 1 });
+    }
+    const state = await readKept(id);
+    if (!state || state === 'MISSING') throw Error('Expected a saved conversation');
+    editor = { ...initialEditor(), workflow: (state.workflow ?? { ...initialEditor().workflow, workflowId: state.workflowId! }) as EditorState['workflow'] };
+    active(id); store(); lifecycle(); return render();
+  }
+  const runtimeRecord = (verdict: 'PENDING' | 'RECONCILED', attempted = true) => ({ id: 'jperp-' + 'b'.repeat(32), operation: 'open', verdict, provenance: 'PUBLIC_MAINNET',
+    review: { workflow: editor.workflow, owner: OWNER, position: SOL_LONG.position, market: 'SOL', side: 'long' },
+    attempt: attempted ? { state: verdict === 'PENDING' ? 'PENDING' : 'CONFIRMED', signature: '5'.repeat(88) } : null }) as unknown as Perps['record'];
+
+  it.each([
+    ['PT', 'Mostre minhas posições perps', 'continua aberta?', 'estou no lucro?', 'fui liquidada?', 'fecha ela'],
+    ['EN', 'Show my perps positions', 'Is it still open?', 'Am I in profit?', 'Was I liquidated?', 'Remove my position'],
+  ] as const)('restores a listing after refresh and reads each %s follow-up and close anew', async (spoken, list, status, pnl, liquidation, close) => {
+    language = spoken; const id = active();
+    await say(list);
+    const saved = await keep();
+    expect(saved).toMatchObject({ workflow: null, perps: { owner: OWNER, positions: [{ position: SOL_LONG.position, market: 'SOL', side: 'long' }] } });
+    expect(saved.perps?.positions[0]).not.toHaveProperty('pnlAfterFeesUsd');
+    report([{ ...SOL_LONG, pnlAfterFeesUsd: '570000', pnlAfterFeesPct: '2.85' }, SOL_SHORT]);
+    // The conversation can hydrate before the wallet. It must still be there once that same wallet is ready.
+    perps.owner = null; await reopen(id);
+    perps.owner = OWNER; lifecycle();
+    expect(last(await say(status)).text).toMatch(/continua aberto|still open/i);
+    expect(last(await say(pnl)).text).toMatch(/no lucro|in profit/i);
+    expect(last(await say(liquidation)).text).toMatch(/^(Não|No)\./);
+    const chat = await say(close);
+    expect(reads).toBe(5);
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ operation: 'close', position: SOL_LONG.position });
+    expect(last(chat).options).toContain(spoken === 'PT' ? 'Revisar fluxo' : 'Review workflow');
+    expect(simulate).not.toHaveBeenCalled(); expect(bridge.controls.request).not.toHaveBeenCalled();
+  });
+
+  it('restores the reconciled open as the subject even when the runtime record is no longer loaded', async () => {
+    const id = active();
+    await say('Open a SOL long with 20 USDC collateral and 2x leverage.');
+    perps.record = runtimeRecord('PENDING', false); lifecycle(); render();
+    perps.record = runtimeRecord('RECONCILED'); lifecycle();
+    const saved = await keep();
+    expect(saved.perps?.positions).toEqual([{ position: SOL_LONG.position, market: 'SOL', side: 'long' }]);
+    expect(saved).not.toHaveProperty('record');
+    perps.record = null; report([SOL_LONG, SOL_SHORT]);
+    await reopen(id);
+    expect(last(await say('Is it still open?')).text).toMatch(/SOL-PERP Long is still open/);
+    await say('close it');
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ operation: 'close', position: SOL_LONG.position });
+    expect(simulate).not.toHaveBeenCalled(); expect(bridge.controls.request).not.toHaveBeenCalled();
+  });
+
+  it('keeps an ambiguous selection through refresh and rechecks the selected account even if protocol ordering changes', async () => {
+    const id = active(); report([SOL_LONG, SOL_SHORT]);
+    await say('Show my perps positions');
+    const question = await say('close it');
+    expect(last(question).options).toEqual(['SOL Long · 40.12 USD', 'SOL Short · 60.00 USD']);
+    expect((await keep()).clarification?.perps?.open.kind).toBe('CLOSE');
+    report([{ ...SOL_SHORT, sizeUsd: '80000000' }, SOL_LONG]);
+    const reopened = await reopen(id);
+    expect(last(reopened).options).toEqual(last(question).options);
+    await say('2');
+    expect(reads).toBe(3);
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ operation: 'close', position: SOL_SHORT.position });
+  });
+
+  it('refuses a stale selection and asks explicitly about the sole survivor of a previously ambiguous listing', async () => {
+    const id = active(); report([SOL_LONG, SOL_SHORT]);
+    await say('Show my perps positions'); await keep();
+    report([SOL_SHORT]); await reopen(id);
+    expect(last(await say('close it')).options).toEqual(['SOL Short · 60.00 USD']);
+    await keep();
+    report([SOL_LONG]); await reopen(id);
+    expect(last(await say('1')).text).toMatch(/no longer reported open/);
+    expect(perpsNode()).toBeUndefined();
+  });
+
+  it('never substitutes an unrelated position or infers liquidation when the saved position is gone', async () => {
+    const id = active();
+    await say('Show my perps positions'); await keep();
+    report([SOL_SHORT, { ...SOL_LONG, createdTime: SOL_LONG.createdTime + 1 }]); await reopen(id);
+    expect(last(await say('Was I liquidated?')).text).toMatch(/SOL Long position discussed here is no longer reported open.*cannot confirm/i);
+    expect(last(await say('close it')).text).toMatch(/no longer reported open/);
+    expect(perpsNode()).toBeUndefined();
+    report([]);
+    expect(last(await say('close it')).text).toMatch(/no open positions/);
+    expect(perpsNode()).toBeUndefined();
+  });
+
+  it('retires restored position choices when another wallet is selected', async () => {
+    const id = active(); report([SOL_LONG, SOL_SHORT]);
+    await say('Show my perps positions'); await say('close it'); await keep();
+    expect(last(await reopen(id)).options).toHaveLength(2);
+    selectedWallet = 'evm';
+    expect(last(render()).options).toBeUndefined();
+    await say('2');
+    expect(reads).toBe(2); expect(perpsNode()).toBeUndefined();
+  });
+
+  it('keeps New Conversation and reopened conversations independent, including wallet and account changes', async () => {
+    const one = active();
+    await say('Show my perps positions'); await keep();
+    const two = active(); editor = initialEditor(); store(); lifecycle();
+    expect(render().messages.filter(message => message.role === 'you')).toEqual([]);
+    f.mayInterpret = true;
+    await say('Is it still open?');
+    expect(f.interpreted).toEqual(['Is it still open?']); expect(reads).toBe(1);
+    report([SOL_SHORT]);
+    await say('Show my perps positions'); await keep();
+    report([SOL_SHORT, SOL_LONG]);
+    await reopen(one, false);
+    expect(last(await say('Is it still open?')).text).toMatch(/SOL-PERP Long is still open/);
+    selectedWallet = 'evm';
+    expect(last(await say('close it')).text).toMatch(/different Solana wallet/);
+    expect(reads).toBe(3); expect(perpsNode()).toBeUndefined();
+    selectedWallet = 'solana'; perps.owner = '8'.repeat(43); lifecycle();
+    expect(last(await say('close it')).text).toMatch(/different Solana wallet/);
+    expect(reads).toBe(3); expect(perpsNode()).toBeUndefined();
+    perps.owner = OWNER; report([SOL_SHORT, SOL_LONG]); await reopen(two, false);
+    expect(last(await say('Is it still open?')).text).toMatch(/SOL-PERP Short is still open/);
+    historyScope = 'account-b'; bindConversationScope(historyScope);
+    expect(await readKept(two)).toBe('MISSING');
+    expect(render().messages.filter(message => message.role === 'you')).toEqual([]);
+    await say('Is it still open?'); expect(reads).toBe(4);
+  });
+
+  it('discards delayed history after a newer choice without installing its thread or context', async () => {
+    const old = active(); await say('Show my perps positions'); await keep();
+    const slow = deferred<void>(); readGate = slow.promise;
+    const choice = recents.chooseConversation(), opening = readKept(old, () => recents.latestConversationChoice(choice));
+    recents.renewConversation(); active(recents.currentConversation());
+    render(); slow.resolve();
+    expect(await opening).toBe('MISSING');
+    expect(recents.takeRestoredThread(old, historyScope)).toBeNull();
+    expect(render().messages.filter(message => message.role === 'you')).toEqual([]);
+    await say('Is it still open?'); expect(reads).toBe(1);
+  });
+
+  it('routes explicit lending, liquidity and workflow-removal turns to their own readers and supersedes Perps focus', async () => {
+    f.mayInterpret = true;
+    for (const text of ['show my liquidity positions', 'withdraw my Kamino position', 'remove step 1']) {
+      const id = active(); await say('Show my perps positions'); await keep(); await reopen(id);
+      const before = reads;
+      await say(text);
+      expect(f.interpreted).toContain(text);
+      await say('Is it still open?');
+      expect(reads).toBe(before);
+      expect(perpsNode()).toBeUndefined();
+    }
+  });
+
+  it('preserves a previously submitted request for status while refusing to replace it or ask for another signature', async () => {
+    const id = active(); await say('Open a SOL long with 20 USDC collateral and 2x leverage.');
+    perps.record = runtimeRecord('PENDING', false); lifecycle(); render();
+    perps.record = runtimeRecord('PENDING'); lifecycle(); await keep();
+    perps.recovered = true;
+    const fresh = await reopen(id);
+    expect(fresh.messages.every(message => !message.options?.includes('Confirm and execute'))).toBe(true);
+    expect(last(await say('close it')).text).toMatch(/still being signed or verified/);
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ operation: 'open' });
+    expect(simulate).not.toHaveBeenCalled();
+    expect(bridge.controls.authorize).not.toHaveBeenCalled(); expect(bridge.controls.request).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('a late run cannot retake focus after a new topic, including a different thread (%s)', async switchThread => {
+    active(); await say('Open a SOL long with 20 USDC collateral and 2x leverage.');
+    perps.record = runtimeRecord('PENDING', false); lifecycle(); render();
+    if (switchThread) active();
+    await say('What is a swap?');
+    perps.record = runtimeRecord('RECONCILED'); lifecycle();
+    await say('Is it still open?');
+    expect(reads).toBe(0);
+    expect(render().perpsContext).toBeNull();
   });
 });

@@ -137,7 +137,7 @@ describe('BUILD-FLOFI-CONVERSATION-HISTORY-001 chat threads keyed by conversatio
     handed[C] = { messages: [{ id: 0, role: 'system', text: 'Welcome' }, { id: 1, role: 'you', text: 'swap 1 USDC' },
       { id: 2, role: 'flofi', text: 'Added.', options: ['Review workflow'], question: 'Review?' }], clarification: null };
     let chat = await show(C);
-    expect(restore).toHaveBeenCalledWith(C);
+    expect(restore).toHaveBeenCalledWith(C, null);
     expect(texts(chat)).toEqual(['system:Welcome', 'you:swap 1 USDC', 'flofi:Added.']);
     // Read-only: no answer button or open question comes back with a plain history.
     expect(chat.messages.at(-1)).not.toHaveProperty('options');

@@ -27,7 +27,7 @@ import { applyPinned, applyTitle, conversationsState, conversationTitle, hasPlan
  */
 type Upload = {
   writer: string; base: number; sent: Set<number>; created: boolean; createTried: boolean; stateVersion: number; stateJson: string | null;
-  busy: boolean; again: boolean; latest: ConversationSnapshot | null;
+  writing: Promise<void> | null; again: boolean; latest: ConversationSnapshot | null;
   /** Another device wrote a newer state: this page writes none for this conversation until it is read again. */
   stateHeld: boolean;
   /**
@@ -40,7 +40,7 @@ type Upload = {
 };
 const uploads = new Map<string, Upload>();
 const freshUpload = (): Upload => ({ writer: randomBase32(), base: 0, sent: new Set(), created: false, createTried: false, stateVersion: 0, stateJson: null,
-  busy: false, again: false, latest: null, stateHeld: false, quiet: false, awaiting: null });
+  writing: null, again: false, latest: null, stateHeld: false, quiet: false, awaiting: null });
 const uploadOf = (id: string): Upload => {
   let upload = uploads.get(id);
   if (!upload) { upload = freshUpload(); uploads.set(id, upload); }
@@ -63,7 +63,7 @@ export function bindConversationScope(scope: string | null): void { pageScope = 
 const PAGE_START = Date.now(), CLOCK_MARGIN_MS = 5 * 60_000;
 /** What the chat shows now, for the conversation it shows. */
 export type ConversationSnapshot = { readonly id: string; readonly messages: readonly ChatMessage[]; readonly workflow: SemanticWorkflow; readonly name: string;
-  readonly canvasOpen: boolean; readonly clarification: SavedClarification | null };
+  readonly canvasOpen: boolean; readonly clarification: SavedClarification | null; readonly perps?: ConversationState['perps'] | null; readonly scope?: string | null };
 
 let refreshing: Promise<void> | null = null;
 /**
@@ -117,7 +117,7 @@ function stateOf(snapshot: ConversationSnapshot): ConversationState | null {
   const planned = hasPlan(snapshot.workflow);
   // The clean copy the server keeps too (`stateShape`): a question that does not qualify, or may hold a secret, is dropped and the plan still kept.
   return stateShape({ format: 'flofi.conversation-state.v1', name: snapshot.name.trim().slice(0, 80) || 'Your Workflow', workflowId: snapshot.workflow.workflowId,
-    workflow: planned ? snapshot.workflow : null, canvas: { open: snapshot.canvasOpen }, clarification: snapshot.clarification });
+    workflow: planned ? snapshot.workflow : null, canvas: { open: snapshot.canvasOpen }, clarification: snapshot.clarification, perps: snapshot.perps });
 }
 /**
  * Messages as they are kept (`keptMessage`), in requests of at most `appendBatch` messages and `appendBytes` of JSON. A message that is not kept
@@ -161,7 +161,7 @@ export function flushConversationSync(): void {
 
 /** Writes what is new of the conversation shown (only while the person's history is on). Calls made while one runs fold into one more write of the newest. */
 export async function syncConversation(snapshot: ConversationSnapshot): Promise<void> {
-  if (!CONVERSATION_ID.test(snapshot.id)) return;
+  if (!CONVERSATION_ID.test(snapshot.id) || snapshot.scope !== undefined && snapshot.scope !== pageScope) return;
   if (snapshot.messages.some(message => message.role === 'you')) spoken.add(snapshot.id);
   if (sessionChanged || erased.has(snapshot.id)) return;
   if (!conversationsState().status.enabled) {
@@ -173,31 +173,33 @@ export async function syncConversation(snapshot: ConversationSnapshot): Promise<
   const upload = uploadOf(snapshot.id);
   if (!upload.created && unconsented.has(snapshot.id)) return;
   upload.latest = snapshot;
-  if (upload.busy) { upload.again = true; return; }
-  upload.busy = true;
-  try { await write(snapshot, upload); } catch { /* a later change retries */ } finally {
-    upload.busy = false;
+  if (upload.writing) { upload.again = true; return; }
+  upload.writing = write(snapshot, upload).catch(() => { /* a later change retries */ });
+  try { await upload.writing; } finally {
+    upload.writing = null;
     const next = upload.latest;
     if (upload.again && next && uploads.get(next.id) === upload) { upload.again = false; void syncConversation(next); }
   }
 }
 async function write(snapshot: ConversationSnapshot, upload: Upload): Promise<void> {
-  const id = snapshot.id, live = () => uploads.get(id) === upload && !erased.has(id) && conversationsState().status.enabled;
+  const id = snapshot.id, scope = snapshot.scope ?? pageScope;
+  const live = () => pageScope === scope && uploads.get(id) === upload && !erased.has(id) && conversationsState().status.enabled;
   if (!upload.created) {
     const title = conversationTitle(snapshot.messages);
     if (!title) return;
     upload.createTried = true;
-    const created = await createConversationRecord(id, title, pageScope);
+    const created = await createConversationRecord(id, title, scope);
     if (!created.ok) { stopWriting(created.code); return; }
     // Deleted while it was being created: the deletion stands.
-    if (erased.has(id)) { await deleteConversationRecord(id, pageScope).catch(() => null); return; }
+    if (erased.has(id)) { await deleteConversationRecord(id, scope).catch(() => null); return; }
+    if (pageScope !== scope) return;
     upload.created = true; markPersisted(id);
   }
   const pending = snapshot.messages.filter(message => message.id >= upload.base && !upload.sent.has(message.id));
   for (const batch of messageBatches(pending, upload.writer)) {
     if (!live()) return;
     if (batch.items.length) {
-      const appended = await appendConversationMessages(id, batch.items, pageScope);
+      const appended = await appendConversationMessages(id, batch.items, scope);
       if (!appended.ok) {
         // Refused because history is off (turned off elsewhere): these messages were said while it was off and are never kept later.
         if (appended.code === 'CONVERSATION_HISTORY_DISABLED') for (const message of pending) { upload.sent.add(message.id); upload.quiet = true; }
@@ -213,9 +215,9 @@ async function write(snapshot: ConversationSnapshot, upload: Upload): Promise<vo
     if (workflowId !== null && (snapshot.workflow.workflowId !== workflowId || revision !== null && snapshot.workflow.revision !== revision)) return;
     upload.awaiting = null;
   }
-  const state = stateOf(upload.quiet ? { ...snapshot, clarification: null } : snapshot), json = state ? JSON.stringify(state) : null;
+  const state = stateOf(upload.quiet ? { ...snapshot, clarification: null, perps: null } : snapshot), json = state ? JSON.stringify(state) : null;
   if (!state || json === upload.stateJson) return;
-  const saved = await saveConversationState(id, state, upload.stateVersion, pageScope);
+  const saved = await saveConversationState(id, state, upload.stateVersion, scope);
   if (saved.ok) { upload.stateVersion = saved.value.stateVersion; upload.stateJson = json; }
   else if (saved.code === 'CONVERSATION_STATE_CONFLICT') upload.stateHeld = true;
   else stopWriting(saved.code);
@@ -225,19 +227,26 @@ async function write(snapshot: ConversationSnapshot, upload: Upload): Promise<vo
  * A kept conversation read back for the chat, page by page: its messages and question are handed over once; this page writes after what it read,
  * and its state only once the plan read is shown.
  */
-export async function readKept(id: string): Promise<ConversationState | null | 'MISSING'> {
-  if (sessionChanged) return 'MISSING';
+export async function readKept(id: string, isCurrent: () => boolean = () => true): Promise<ConversationState | null | 'MISSING'> {
+  const scope = pageScope, current = () => isCurrent() && !sessionChanged && pageScope === scope && !erased.has(id);
+  if (!current()) return 'MISSING';
+  // Reopening quickly can race the write flushed when this conversation was left. Read the resulting state and version.
+  for (let writing = uploads.get(id)?.writing; writing; writing = uploads.get(id)?.writing) {
+    await writing;
+    if (!current()) return 'MISSING';
+  }
   const messages: ChatMessage[] = [];
   let after = 0, state: ConversationState | null = null, stateVersion = 0;
   for (let pages = 0; pages < 10_000; pages++) {
-    const read = await readConversationRecord(id, after).catch(() => null);
+    const read = await readConversationRecord(id, after, scope).catch(() => null);
+    if (!current()) return 'MISSING';
     if (!read?.ok) return 'MISSING';
     messages.push(...read.value.messages);
     if (after === 0) { state = read.value.state; stateVersion = read.value.stateVersion; }
     if (read.value.next === null) break;
     after = read.value.next;
   }
-  offerRestoredThread(id, { messages, clarification: state?.clarification ?? null });
+  offerRestoredThread(id, { messages, clarification: state?.clarification ?? null, ...state?.perps ? { perps: state.perps } : {} }, scope);
   unconsented.delete(id);
   uploads.set(id, { ...freshUpload(), base: messages.length ? Math.max(...messages.map(message => message.id)) + 1 : 0, created: true, createTried: true, stateVersion,
     stateJson: state ? JSON.stringify(state) : null, awaiting: state ? { workflowId: state.workflowId, revision: state.workflow?.revision ?? null } : null });

@@ -8,17 +8,18 @@
  *   - its title: the person's first message, shortened, until they rename it;
  *   - its messages, as the chat showed them, in arrival order (`historical`: never an answer button or an open question in a message);
  *   - its restorable state: the plan as last left (a validated workflow) with its name, whether the Canvas was open, and at most ONE open
- *     authoring question (`SavedClarification`): a missing amount, token, network or destination that FloFi asked for.
+ *     authoring question (`SavedClarification`), plus the wallet-bound Perps subject when one was discussed.
  *
  * Never kept: a Review binding, an authorization, a quote, a signing request, a run, an execution continuation or any financial confirmation; a
  * message, title, plan name or question that may hold a private key, secret key or recovery phrase (`holdsSecret`). A restored conversation can therefore
  * not sign, replay or execute anything: every Review is asked again against a fresh simulation.
  */
-import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { JUPITER_PERPS_MARKETS, JUPITER_PERPS_SIDES, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import type { ChatMessage } from './chat-message';
 import type { AwaitingAmount } from './amount-shortcuts';
 import { historical, mayHoldSecret, storedMessage } from './conversation-persistence';
 import { restoredCopilot, type PlanBinding } from './copilot-conversation';
+import type { PerpsCandidate, PerpsDraft, PerpsField, PerpsQuestion } from './jupiter-perps-chat';
 
 export const CONVERSATION_ID = /^cnv_[a-z2-7]{26}$/;
 /** A writer's idempotency reference for one message: its random page nonce and its own message number. */
@@ -132,7 +133,14 @@ export type SavedClarification = {
   readonly buyBitcoin?: { readonly open: { readonly draft: unknown; readonly field: string; readonly openedAt: number }; readonly awaiting: AwaitingAmount | null } | null;
   /** UX-001: an exact Send waiting for its destination. */
   readonly destination?: { readonly request: string; readonly network: string } | null;
+  readonly perps?: SavedPerpsQuestion;
 };
+type PerpsBinding = { readonly owner: string; readonly workflowId: string; readonly revision: number };
+export type PerpsPositionReference = Omit<PerpsCandidate, 'sizeUsd'> & { readonly observedAt?: string };
+export type SavedPerpsContext = PerpsBinding & { readonly positions: readonly PerpsPositionReference[]; readonly after: string };
+// EDIT is bound to the unchanged workflow and takes its plan from the Editor on restore.
+type RestorablePerpsQuestion = Exclude<PerpsQuestion, { kind: 'EDIT' }> | Pick<Extract<PerpsQuestion, { kind: 'EDIT' }>, 'kind' | 'value'>;
+type SavedPerpsQuestion = PerpsBinding & { readonly open: RestorablePerpsQuestion };
 export type ConversationState = {
   readonly format: 'flofi.conversation-state.v1';
   /** The plan's name (session identity, as the Editor shows it). */
@@ -141,6 +149,7 @@ export type ConversationState = {
   readonly workflowId: string | null; readonly workflow: SemanticWorkflow | null;
   readonly canvas: { readonly open: boolean };
   readonly clarification: SavedClarification | null;
+  readonly perps?: SavedPerpsContext;
 };
 const WORKFLOW_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -173,6 +182,56 @@ export function keptMessage(message: ChatMessage): ChatMessage | null {
 
 const BUY_FIELDS: ReadonlySet<unknown> = new Set(['asset', 'source', 'amount', 'recipient']);
 const short = (value: unknown, max: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= max;
+const PUBKEY = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const PERPS_FIELDS: readonly PerpsField[] = ['market', 'side', 'collateral', 'leverage'];
+const perpsMarket = (value: unknown): value is PerpsCandidate['market'] => JUPITER_PERPS_MARKETS.some(market => market === value);
+const perpsSide = (value: unknown): value is PerpsCandidate['side'] => JUPITER_PERPS_SIDES.some(side => side === value);
+const decimal = (value: unknown): value is string => short(value, 32) && /^\d+(?:\.\d+)?$/.test(value);
+const slippage = (value: unknown): value is string => short(value, 5) && /^[1-9]\d*$/.test(value) && Number(value) <= 10_000;
+function perpsBinding(value: Record<string, unknown>): PerpsBinding | null {
+  return typeof value.owner === 'string' && PUBKEY.test(value.owner) && typeof value.workflowId === 'string' && WORKFLOW_ID.test(value.workflowId)
+    && typeof value.revision === 'number' && Number.isSafeInteger(value.revision) && value.revision >= 0
+    ? { owner: value.owner, workflowId: value.workflowId, revision: value.revision } : null;
+}
+function positionReference(value: unknown): PerpsPositionReference | null {
+  if (!record(value) || typeof value.position !== 'string' || !PUBKEY.test(value.position) || !perpsMarket(value.market) || !perpsSide(value.side)) return null;
+  const observedAt = short(value.observedAt, 32) && Number.isFinite(Date.parse(value.observedAt)) ? new Date(value.observedAt).toISOString() : null;
+  const createdTime = typeof value.createdTime === 'number' && Number.isSafeInteger(value.createdTime) && value.createdTime > 0 ? value.createdTime : null;
+  return { position: value.position, market: value.market, side: value.side, ...observedAt ? { observedAt } : {}, ...createdTime ? { createdTime } : {} };
+}
+export function perpsContextShape(value: unknown): SavedPerpsContext | null {
+  if (!record(value) || !short(value.after, 1024) || holdsSecret(value.after) || !Array.isArray(value.positions) || value.positions.length > 6) return null;
+  const bound = perpsBinding(value), positions = value.positions.map(positionReference);
+  return bound && positions.every(p => p !== null) ? { ...bound, after: value.after, positions } : null;
+}
+function perpsQuestionShape(value: unknown): SavedPerpsQuestion | null {
+  if (!record(value) || !record(value.open)) return null;
+  const bound = perpsBinding(value), open = value.open;
+  if (!bound) return null;
+  switch (open.kind) {
+    case 'OPEN': {
+      const field = PERPS_FIELDS.find(field => field === open.field), draft = open.draft;
+      if (!field || !record(draft)) return null;
+      const fields: PerpsDraft = { ...perpsMarket(draft.market) ? { market: draft.market } : {}, ...perpsSide(draft.side) ? { side: draft.side } : {},
+        ...decimal(draft.collateral) ? { collateral: draft.collateral } : {}, ...decimal(draft.leverage) ? { leverage: draft.leverage } : {},
+        ...slippage(draft.slippage) ? { slippage: draft.slippage } : {} };
+      return { ...bound, open: { kind: 'OPEN', field, draft: fields } };
+    }
+    case 'EDIT': return open.value === null || decimal(open.value) ? { ...bound, open: { kind: 'EDIT', value: open.value } } : null;
+    case 'TARGET': return short(open.request, 1024) && typeof open.jupiter === 'boolean' ? { ...bound, open: { kind: 'TARGET', request: open.request, jupiter: open.jupiter } } : null;
+    case 'CLOSE': {
+      if (!Array.isArray(open.candidates) || !open.candidates.length || open.candidates.length > 6 || !slippage(open.slippage)) return null;
+      const candidates = open.candidates.map((candidate: unknown) => {
+        const reference = positionReference(candidate);
+        if (!reference || !record(candidate) || !short(candidate.sizeUsd, 32) || !/^\d+$/.test(candidate.sizeUsd)) return null;
+        const { position, market, side, createdTime } = reference;
+        return { position, market, side, sizeUsd: candidate.sizeUsd, ...createdTime ? { createdTime } : {} };
+      });
+      return candidates.every(candidate => candidate !== null) ? { ...bound, open: { kind: 'CLOSE', candidates, slippage: open.slippage } } : null;
+    }
+    default: return null;
+  }
+}
 /**
  * FloFi's question (its own, or the Copilot's) as it may be kept and re-attached: its words, answer buttons and question only (never a Review
  * summary, a step focus, a link or catalog values); null for anything else.
@@ -214,8 +273,10 @@ export function clarificationShape(value: unknown): SavedClarification | null {
   const buy = bound && record(value.buyBitcoin) && record(value.buyBitcoin.open) ? value.buyBitcoin : null, open = buy && record(buy.open) ? buy.open : null;
   const buyBitcoin = buy && open && record(open.draft) && BUY_FIELDS.has(open.field) && typeof open.openedAt === 'number' && Number.isFinite(open.openedAt)
     && (buy.awaiting === null || buy.awaiting === undefined || record(buy.awaiting)) ? { open: { draft: open.draft, field: open.field as string, openedAt: open.openedAt }, awaiting: (buy.awaiting ?? null) as AwaitingAmount | null } : null;
-  if (!copilot && !destination && !buyBitcoin) return null;
-  const kept: SavedClarification = { message, after, ...copilot ? { copilot } : {}, ...destination || buyBitcoin ? { bound } : {}, buyBitcoin, destination };
+  const perps = perpsQuestionShape(value.perps);
+  if (!copilot && !destination && !buyBitcoin && !perps) return null;
+  const kept: SavedClarification = { message, after, ...copilot ? { copilot } : {}, ...destination || buyBitcoin ? { bound } : {}, buyBitcoin, destination,
+    ...perps ? { perps } : {} };
   return clarificationHoldsSecret(kept) ? null : kept;
 }
 
@@ -231,9 +292,10 @@ export function stateShape(value: unknown): ConversationState | null {
   if (value.workflowId !== null && (typeof value.workflowId !== 'string' || !WORKFLOW_ID.test(value.workflowId))) return null;
   if (value.workflow !== null && !record(value.workflow)) return null;
   if (!record(value.canvas) || typeof value.canvas.open !== 'boolean') return null;
+  const perps = perpsContextShape(value.perps);
   const state: ConversationState = { format: 'flofi.conversation-state.v1', name: value.name, workflowId: value.workflowId as string | null,
     workflow: value.workflow as SemanticWorkflow | null, canvas: { open: value.canvas.open },
-    clarification: value.clarification === null || value.clarification === undefined ? null : clarificationShape(value.clarification) };
+    clarification: clarificationShape(value.clarification), ...perps && perps.workflowId === value.workflowId ? { perps } : {} };
   return utf8Bytes(JSON.stringify(state)) > CONVERSATION_LIMITS.stateBytes ? null : state;
 }
 

@@ -134,6 +134,20 @@ describe('APPV2 conversation history writer', () => {
     expect(batches.flatMap(batch => batch.items).some(item => item.message.role === 'you')).toBe(false);
   });
 
+  it('waits for the flushed state write before reading a conversation reopened in the same visit', async () => {
+    const id = newConversationId(), messages = said('show my perps positions', 'Positions listed');
+    let release!: () => void;
+    f.gate = new Promise(resolve => { release = resolve; });
+    f.read = { ok: true, value: { id, messages, next: null, stateVersion: 1, state: null } };
+    const writing = sync.syncConversation(snapshot(id, messages));
+    const reading = sync.readKept(id);
+    await settle();
+    expect(named('readConversationRecord')).toEqual([]);
+    release();
+    await writing; await reading;
+    expect(f.calls.map(call => call.name)).toEqual(['createConversationRecord', 'appendConversationMessages', 'saveConversationState', 'readConversationRecord']);
+  });
+
   it('never overwrites another device\'s newer state after a conflict, and writes no state after a reopen until the plan read is shown', async () => {
     const id = newConversationId();
     f.conflict = true;

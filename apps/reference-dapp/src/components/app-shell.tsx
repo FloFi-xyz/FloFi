@@ -1206,7 +1206,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (KAN-25 §8.1): the Review the chat itself starts runs with the Chat's server-issued initiation
   // reference presented (`state/chat-initiation.ts`), so its run is recorded as Web Chat; the Editor's own controls never present it.
   const chatSimulate = () => chatInitiated(() => simulateAgain());
-  const conversation = useFlofiConversation({ owner, epoch: workflowEpoch, direct: chatSurface, conversation: chatSurface ? conversationBinding : null,
+  const conversation = useFlofiConversation({ owner, epoch: workflowEpoch, direct: chatSurface, conversation: chatSurface ? conversationBinding : null, selectedWallet: conversationBinding ? chosenWallet : null,
     interfaceLanguage: language === 'PT' ? 'PT' : 'EN',
     // HOTFIX-P1-CHAT-RECOVERY: where the Editor keeps its Canvas (/app), this tab also keeps the signed-in account's conversation per workflow.
     // BUILD-FLOFI-CONVERSATION-HISTORY-001: a conversation with its own identity (V2) is never copied to this tab's storage: it is kept in the
@@ -1330,7 +1330,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     openConversation: (workflow, name) => {
       // Another plan, or the same plan at another revision (kept on another device): the plan the conversation holds is the one shown.
       const planned = workflow.nodes.some(node => !node.actionType.startsWith('mock-'));
-      if (workflow.workflowId !== state.workflow.workflowId || planned && workflow.revision !== state.workflow.revision) {
+      if (workflow.workflowId !== state.workflow.workflowId || planned && workflow.revision !== state.workflow.revision || !planned && actionable) {
         if (planned) restoreWorkflow(workflow);
         else { setFlightBlock(null); createNewWorkflow(); adoptDraftIdentity(workflow.workflowId); selectAction(null); setAutomateCanvas(false); }
         setSaveNotice(null); setShowVerification(false);

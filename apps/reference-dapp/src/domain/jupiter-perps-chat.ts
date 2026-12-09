@@ -30,7 +30,8 @@ export type PerpsDraft = { readonly market?: JupiterPerpsMarketId; readonly side
   readonly slippage?: string };
 export type PerpsField = 'market' | 'side' | 'collateral' | 'leverage';
 /** One position the owner may close, as the protocol reported it (display values only; the position account identifies it). */
-export type PerpsCandidate = { readonly position: string; readonly market: JupiterPerpsMarketId; readonly side: JupiterPerpsSideId; readonly sizeUsd: string };
+export type PerpsCandidate = { readonly position: string; readonly market: JupiterPerpsMarketId; readonly side: JupiterPerpsSideId;
+  readonly sizeUsd: string; readonly createdTime?: number };
 export type PerpsQuestion =
   | { readonly kind: 'OPEN'; readonly field: PerpsField; readonly draft: PerpsDraft }
   | { readonly kind: 'CLOSE'; readonly candidates: readonly PerpsCandidate[]; readonly slippage: string }
@@ -711,6 +712,7 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
   }
   if (!open || open.kind === 'EDIT' || open.kind === 'TARGET') return NONE;
   if (open.kind === 'CLOSE') {
+    if (anotherRequest(input) || OTHER_POSITION.test(input) || STEP_WORD.test(input)) return NONE;
     // Build 006 (final review, chat): "not the SOL one", "keep SOL" or "should I close the SOL one?" never selects that position.
     const not = notARequest(input, open);
     if (not) return not;
@@ -750,7 +752,7 @@ const again = (open: Extract<PerpsQuestion, { kind: 'CLOSE' }>): PerpsTurn =>
  * A close request against the positions the protocol reports for the connected wallet now. One match is prepared (its position account is the
  * protocol's own); several are asked with one button each; none is said as such. Never a position chosen for the owner.
  */
-export function resolvePerpsClose(request: PerpsCloseRequest, positions: readonly PerpsCandidate[]): PerpsTurn {
+export function resolvePerpsClose(request: PerpsCloseRequest, positions: readonly PerpsCandidate[], requireSelection = false): PerpsTurn {
   if (!positions.length) return { kind: 'REFUSED', text: COPY.none, open: null };
   const matches = positions.filter(p => (request.market === null || p.market === request.market) && (request.side === null || p.side === request.side));
   if (!matches.length) {
@@ -759,8 +761,8 @@ export function resolvePerpsClose(request: PerpsCloseRequest, positions: readonl
     return { kind: 'REFUSED', open: null, text: text(`You have no open ${wanted} position on Jupiter Perps. Open positions: ${held}.`,
       `Você não tem posição ${wanted} aberta na Jupiter Perps. Posições abertas: ${held}.`) };
   }
-  if (matches.length === 1) return selected(matches[0]!, request.slippage);
-  return again({ kind: 'CLOSE', candidates: matches.map(p => ({ position: p.position, market: p.market, side: p.side, sizeUsd: p.sizeUsd })), slippage: request.slippage });
+  if (matches.length === 1 && !requireSelection) return selected(matches[0]!, request.slippage);
+  return again({ kind: 'CLOSE', candidates: matches, slippage: request.slippage });
 }
 /** The canonical English sentence of an open (what the chat echoes and the tests re-read). */
 export const perpsOpenSentence = (i: JupiterPerpsOpenInput): string =>
@@ -768,6 +770,10 @@ export const perpsOpenSentence = (i: JupiterPerpsOpenInput): string =>
 
 /** What the chat says around a perps turn (both languages). */
 export const PERPS_CHAT_COPY = Object.freeze({
+  stalePosition: text('The Jupiter Perps position discussed here is no longer reported open for this wallet. Ask to see your open positions before choosing another one.',
+    'A posição da Jupiter Perps desta conversa já não aparece aberta nesta carteira. Peça para ver as suas posições abertas antes de escolher outra.'),
+  focusWallet: text('This conversation was about a position for a different Solana wallet. Switch back to that wallet, or ask explicitly about Jupiter Perps on your current Solana wallet.',
+    'Esta conversa era sobre uma posição de outra carteira Solana. Volte àquela carteira ou pergunte explicitamente sobre a Jupiter Perps na sua carteira Solana atual.'),
   connect: text('Connect your Solana wallet first: positions are read for the connected wallet on Solana mainnet.',
     'Conecte a sua carteira Solana primeiro: as posições são lidas da carteira conectada na Solana mainnet.'),
   unavailable: text('Jupiter Perps is not enabled in this FloFi deployment, so nothing was read or prepared.',

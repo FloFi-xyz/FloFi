@@ -2842,6 +2842,10 @@
       "path": "apps/reference-dapp/src/state/flofi-conversation-perps.test.ts",
       "stage": "unit"
     },
+    "app.state.jupiter-perps-store": {
+      "path": "apps/reference-dapp/src/state/jupiter-perps-store.test.tsx",
+      "stage": "unit"
+    },
     "app.components.review-summary-panel-perps": {
       "path": "apps/reference-dapp/src/components/review-summary-panel-perps.test.tsx",
       "stage": "unit"
@@ -3136,6 +3140,7 @@
     "app.domain.jupiter-perps-chat",
     "app.domain.jupiter-perps-presentation",
     "app.state.flofi-conversation-perps",
+    "app.state.jupiter-perps-store",
     "app.components.review-summary-panel-perps"
   ],
   "modules": [
@@ -11149,6 +11154,7 @@
         "app.domain.jupiter-perps-chat",
         "app.domain.jupiter-perps-presentation",
         "app.state.flofi-conversation-perps",
+        "app.state.jupiter-perps-store",
         "app.components.review-summary-panel-perps"
       ],
       "gaps": [

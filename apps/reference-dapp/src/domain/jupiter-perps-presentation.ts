@@ -206,6 +206,7 @@ const INFO_COPY = {
     title: (p: JupiterPerpsPositionView) => `${p.marketLabel} ${sideLabel(p.side)}`,
     noneOpen: 'You have no open position on Jupiter Perps for this wallet right now.',
     noneMatching: (wanted: string, held: string) => `You have no open ${wanted} position on Jupiter Perps. Open positions: ${held}.`,
+    noneReferenced: (wanted: string, held: string) => `The ${wanted} position discussed here is no longer reported open on Jupiter Perps. Open positions: ${held}.`,
     notProof: 'A position that is no longer open is not proof of a liquidation: it may also have been closed.',
     closedHere: (what: string) => `This conversation's close of your ${what} was confirmed on Solana, so it was closed by you, not liquidated.`,
     seen: (what: string, time: string) => `FloFi read your ${what} open at ${time}.`,
@@ -227,6 +228,7 @@ const INFO_COPY = {
     title: (p: JupiterPerpsPositionView) => `${sideLabel(p.side)} em ${p.marketLabel}`,
     noneOpen: 'Você não tem posição aberta na Jupiter Perps nesta carteira agora.',
     noneMatching: (wanted: string, held: string) => `Você não tem posição ${wanted} aberta na Jupiter Perps. Posições abertas: ${held}.`,
+    noneReferenced: (wanted: string, held: string) => `A posição ${wanted} desta conversa já não aparece aberta na Jupiter Perps. Posições abertas: ${held}.`,
     notProof: 'Uma posição que não está mais aberta não prova uma liquidação: ela também pode ter sido fechada.',
     closedHere: (what: string) => `O fechamento do seu ${what} feito nesta conversa foi confirmado na Solana, então ela foi fechada por você, não liquidada.`,
     seen: (what: string, time: string) => `A FloFi leu o seu ${what} aberto às ${time}.`,
@@ -250,14 +252,19 @@ const INFO_COPY = {
  * "minha posição continua aberta?"), from a fresh protocol read only. A liquidation price is never said as a liquidation, and an absent position is
  * never said as liquidated: only what this conversation proves (a close it sent and reconciled) is said, otherwise that it cannot be confirmed.
  */
-export function jupiterPerpsInfoAnswer(read: Pick<JupiterPerpsPositions, 'positions' | 'observedAt'>, request: { readonly topic: PerpsInfoTopicId; readonly market: string | null; readonly side: 'long' | 'short' | null },
+export function jupiterPerpsInfoAnswer(read: Pick<JupiterPerpsPositions, 'positions' | 'observedAt'>, request: { readonly topic: PerpsInfoTopicId; readonly market: string | null; readonly side: 'long' | 'short' | null;
+  readonly references?: readonly (Pick<JupiterPerpsPositionView, 'position' | 'market' | 'side'> & { readonly createdTime?: number })[] },
   evidence: PerpsPositionEvidence, language: Language): { readonly text: string; readonly notes: readonly string[] } {
   const c = INFO_COPY[language];
-  const matches = read.positions.filter(p => (request.market === null || p.market === request.market) && (request.side === null || p.side === request.side));
+  const matches = read.positions.filter(p => (request.market === null || p.market === request.market) && (request.side === null || p.side === request.side)
+    && (!request.references?.length || request.references.some(ref => ref.position === p.position && ref.market === p.market && ref.side === p.side
+      && (ref.createdTime === undefined || ref.createdTime === p.createdTime))));
   const source = c.source(at(read.observedAt, language));
   if (!matches.length) {
-    const wanted = [request.market, request.side ? sideLabel(request.side) : null].filter(Boolean).join(' ');
-    const lead = read.positions.length && wanted ? c.noneMatching(wanted, read.positions.map(p => `${p.market} ${sideLabel(p.side)}`).join(', ')) : c.noneOpen;
+    const wanted = request.references?.length ? request.references.map(ref => `${ref.market} ${sideLabel(ref.side)}`).join(', ')
+      : [request.market, request.side ? sideLabel(request.side) : null].filter(Boolean).join(' ');
+    const absent = request.references?.length ? c.noneReferenced : c.noneMatching;
+    const lead = read.positions.length && wanted ? absent(wanted, read.positions.map(p => `${p.market} ${sideLabel(p.side)}`).join(', ')) : c.noneOpen;
     if (request.topic !== 'LIQUIDATED' && request.topic !== 'OPEN_STATUS') return { text: lead, notes: [c.readOnly, source] };
     const fits = (p: { readonly market: string; readonly side: 'long' | 'short' }) => (request.market === null || p.market === request.market) && (request.side === null || p.side === request.side)
       && !read.positions.some(open => open.market === p.market && open.side === p.side);
