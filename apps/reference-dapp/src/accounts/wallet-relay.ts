@@ -20,7 +20,8 @@ const ALLOWED = new Map<string, string | null>([
   ['submit/export_wallet', 'ACTIVITY_TYPE_EXPORT_WALLET'], ['submit/export_wallet_account', 'ACTIVITY_TYPE_EXPORT_WALLET_ACCOUNT'],
   ['submit/export_private_key', 'ACTIVITY_TYPE_EXPORT_PRIVATE_KEY'], ['query/get_activity', null],
 ]);
-const STAMP = /^[A-Za-z0-9_-]{40,2048}$/, MAX_BODY = 65_536;
+const STAMP = /^[A-Za-z0-9_-]{40,2048}$/;
+export const WALLET_RELAY_MAX_BODY_BYTES = 65_536;
 /** A sign-in message only: SIWE/EIP-4361 or Sign-In With Solana text, bounded, printable. */
 const SIGN_IN_MESSAGE = /^[^\n]{1,256} wants you to sign in with your (?:Ethereum|Solana) account:\n[^\0]{1,4000}$/;
 export type WalletRelayDecision = { readonly ok: true; readonly url: string } | { readonly ok: false; readonly status: number; readonly code: string };
@@ -76,7 +77,7 @@ export async function walletRelayDecision(input: { readonly path: string; readon
   // Only the key this wallet session unlocked may be relayed (no other browser key, and nothing once the unlock has ended).
   const key = stampPublicKey(input.stamp);
   if (!key || !input.session.unlockedKey || !unlockedFor(input.session, key, input.now)) return deny(403, 'WALLET_UNLOCK_REQUIRED');
-  if (input.body.length > MAX_BODY) return deny(413, 'PROVIDER_REQUEST_TOO_LARGE');
+  if (Buffer.byteLength(input.body, 'utf8') > WALLET_RELAY_MAX_BODY_BYTES) return deny(413, 'PROVIDER_REQUEST_TOO_LARGE');
   let body: Record<string, unknown>;
   try { body = JSON.parse(input.body) as Record<string, unknown>; } catch { return deny(400, 'PROVIDER_REQUEST_INVALID'); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return deny(400, 'PROVIDER_REQUEST_INVALID');

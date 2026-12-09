@@ -27,6 +27,12 @@ async function insertTokens(tx: Queryable, tenantId: string, grantId: string, is
   await tx.query(insert, [tenantId, issue.accessDigest, 'ACCESS', grantId, issue.familyId, issue.scopes, issue.resource, issue.accessExpiresAt, issue.familyExpiresAt, now]);
   await tx.query(insert, [tenantId, issue.refreshDigest, 'REFRESH', grantId, issue.familyId, issue.scopes, issue.resource, issue.refreshExpiresAt, issue.familyExpiresAt, now]);
 }
+/** Rotation and revocation for the same grant serialize even when they present different tokens. Take the grant lock before
+ * any token locks, as code replay does, then read the token in a new statement to see changes committed by the previous holder. */
+async function lockTokenGrant(tx: Queryable, tenantId: string, digest: Buffer, clientId: string): Promise<boolean> {
+  return (await tx.query(`SELECT g.grant_id FROM mcp_oauth_grants g JOIN mcp_oauth_tokens t USING (tenant_id, grant_id)
+    WHERE g.tenant_id = $1 AND t.token_digest = $2 AND g.client_id = $3 FOR NO KEY UPDATE OF g`, [tenantId, digest, clientId])).rowCount === 1;
+}
 const refused = (error: 'invalid_grant' | 'invalid_scope' | 'invalid_target', reason: string): GrantResult => ({ ok: false, error, reason });
 
 export function createPgOAuthStore(db: Database, tenantId: string): McpOAuthStore {
@@ -97,6 +103,7 @@ export function createPgOAuthStore(db: Database, tenantId: string): McpOAuthStor
       return { ok: true, scopes: tokens.scopes, accountId: authorization.accountId! };
     }),
     rotateRefresh: (refreshDigest, clientId, now, graceMs, requested, issue) => db.transaction(async tx => {
+      if (!await lockTokenGrant(tx, tenantId, refreshDigest, clientId)) return refused('invalid_grant', 'REFRESH_UNKNOWN');
       const row = (await tx.query(`SELECT t.*, g.client_id, g.account_id, g.status AS grant_status, a.status AS account_status
         FROM mcp_oauth_tokens t JOIN mcp_oauth_grants g ON g.tenant_id = t.tenant_id AND g.grant_id = t.grant_id
         JOIN mcp_accounts a ON a.tenant_id = g.tenant_id AND a.account_id = g.account_id
@@ -128,6 +135,7 @@ export function createPgOAuthStore(db: Database, tenantId: string): McpOAuthStor
     },
     async revoke(digest, clientId, now) {
       await db.transaction(async tx => {
+        if (!await lockTokenGrant(tx, tenantId, digest, clientId)) return;
         const row = (await tx.query(`SELECT t.kind, t.family_id, g.client_id FROM mcp_oauth_tokens t JOIN mcp_oauth_grants g ON g.tenant_id = t.tenant_id AND g.grant_id = t.grant_id
           WHERE t.tenant_id = $1 AND t.token_digest = $2 FOR UPDATE OF t`, [tenantId, digest])).rows[0];
         // Unknown tokens and tokens of another client are ignored (RFC 7009 §2.2: no oracle about other clients' tokens).

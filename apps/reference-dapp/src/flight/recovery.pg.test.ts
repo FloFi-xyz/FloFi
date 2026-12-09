@@ -45,9 +45,10 @@ function fakeProvider(script: (email: OutgoingEmail) => SendOutcome = () => ({ k
   const sent: OutgoingEmail[] = [];
   return { sent, provider: { async send(email: OutgoingEmail) { sent.push(email); return script(email); }, async domainStatus(): Promise<'VERIFIED' | 'NOT_VERIFIED' | 'UNKNOWN'> { return 'VERIFIED'; } } };
 }
-const deliver = (provider: ReturnType<typeof fakeProvider>['provider'], now = BOARDING + 5_000) => createEmailDelivery({ db: t.db, tenantId: 'default', calendar: CAL,
+const deliver = (provider: ReturnType<typeof fakeProvider>['provider'], now = BOARDING + 5_000,
+  overrides?: Partial<Pick<Parameters<typeof createEmailDelivery>[0], 'db' | 'logger'>>) => createEmailDelivery({ db: t.db, tenantId: 'default', calendar: CAL,
   secret: SECRET, origin: 'https://flofi.xyz', provider, outbox: createEmailOutbox({ db: t.db, tenantId: 'default' }), store, access, logger, now: () => now,
-  sleep: async () => undefined, perSecond: 50, batchSize: 50 }).cycle();
+  sleep: async () => undefined, perSecond: 50, batchSize: 50, ...overrides }).cycle();
 
 beforeAll(async () => {
   t = await createTestDatabase();
@@ -58,6 +59,23 @@ afterAll(async () => { await t?.drop(); });
 beforeEach(async () => { await t.db.query("DELETE FROM flight_emails WHERE tenant_id = 'default'"); await t.db.query("DELETE FROM flight_access_attempts WHERE tenant_id = 'default'"); });
 
 describe('boarding recovery: "send me a link" from an address that already boarded', () => {
+  it('holds a render failure and logs its classification without the database error text', async () => {
+    const email = 'render-error@flofi-test.dev';
+    await boarded(email, null);
+    await request(email);
+    const lines: string[] = [];
+    const fake = fakeProvider();
+    await deliver(fake.provider, BOARDING + 5_000, {
+      db: { ...t.db, query: async () => { throw new Error('database role fixture_role unavailable'); } },
+      logger: createLogger({ service: 'flight-recovery-test', sink: line => lines.push(line) }),
+    });
+    expect(await rows('SELECT state, status_reason FROM flight_emails WHERE recipient = $1', [email]))
+      .toEqual([{ state: 'HELD', status_reason: 'RENDER_FAILED' }]);
+    expect(fake.sent).toEqual([]);
+    expect(lines.map(line => JSON.parse(line))).toContainEqual(expect.objectContaining({ event: 'flight.email.render_failed', error_code: 'RENDER_FAILED' }));
+    expect(lines.join('\n')).not.toContain('fixture_role');
+  });
+
   it('emails the sign-in method of the account that holds the pass — never a link, a code or a claim — and answers like any address', async () => {
     const owner = await boarded('owner@flofi-test.dev', 1);
     expect(await request('owner@flofi-test.dev')).toBe('OK');

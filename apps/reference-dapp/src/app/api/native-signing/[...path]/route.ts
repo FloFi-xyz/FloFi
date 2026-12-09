@@ -18,9 +18,12 @@ import { nativeMessage, nativeRefusalText } from '../../../../server/native-sign
 import { startPage, statusPage, walletPage, type PageLanguage } from '../../../../server/native-signing/pages';
 import { DEEPLINK_WALLETS } from '../../../../server/native-signing/deeplink/protocol';
 import { publicOrigin } from '../../../../server/deployment';
+import { readBoundedRequestText, RequestBodyTooLargeError } from '../../../../server/request-body';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
+// The start page posts one token. The channel token parser already caps it at 512 characters.
+const MAX_START_BODY_BYTES = 4_096;
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 const codeOf = (error: unknown) => error instanceof Error && CODE.test(error.message) ? error.message : 'NATIVE_SIGNING_UNAVAILABLE';
 const languageOf = (request: NextRequest): PageLanguage => /^pt\b/i.test(request.headers.get('accept-language') ?? '') ? 'PT' : 'EN';
@@ -76,18 +79,23 @@ export async function POST(request: NextRequest, { params }: Params): Promise<Re
   if (path.length !== 1 || path[0] !== 'start' || !nativeSigningEnabled(process.env)) return NextResponse.json({ ok: false }, { status: 404 });
   const origin = publicOrigin(process.env), sameOrigin = request.headers.get('origin');
   if (!origin || (sameOrigin !== null && sameOrigin !== origin)) return NextResponse.json({ ok: false }, { status: 403 });
-  let token: unknown;
-  try { token = ((await request.json()) as { token?: unknown })?.token; } catch { token = null; }
   try {
+    let token: unknown;
+    try { token = (JSON.parse(await readBoundedRequestText(request, MAX_START_BODY_BYTES)) as { token?: unknown } | null)?.token; }
+    catch (error) {
+      if (error instanceof RequestBodyTooLargeError) throw error;
+      token = null;
+    }
     const started = await startFromChannelToken(process.env, token);
     return NextResponse.json({ ok: true, url: started.connectUrl, label: language === 'PT' ? `Abrir o ${started.wallet}` : `Open ${started.wallet}` },
       { headers: { 'cache-control': 'no-store' } });
   } catch (error) {
-    const code = codeOf(error);
+    const tooLarge = error instanceof RequestBodyTooLargeError;
+    const code = tooLarge ? 'NATIVE_START_INVALID' : codeOf(error);
     // A known refusal in plain words (already sent, a request still open, status not shared, the approval ended); anything else: try again later.
     const known = code !== 'NATIVE_SIGNING_UNAVAILABLE' && code !== 'CLOUD_RUNTIME_UNAVAILABLE' && code !== 'NATIVE_SIGNING_BUSY' ? nativeRefusalText(code, language === 'PT' ? 'carteira' : 'wallet')[language] : null;
     const message = code === 'NATIVE_START_INVALID' ? (language === 'PT' ? 'Este botão não vale mais. Peça uma nova proposta na conversa.' : 'This button is no longer valid. Ask for a new proposal in your conversation.')
       : known ?? (language === 'PT' ? 'Não foi possível iniciar a assinatura agora. Nada foi assinado. Tente de novo pela conversa.' : 'Could not start signing right now. Nothing was signed. Try again from your conversation.');
-    return NextResponse.json({ ok: false, code, message }, { status: 400, headers: { 'cache-control': 'no-store' } });
+    return NextResponse.json({ ok: false, code, message }, { status: tooLarge ? 413 : 400, headers: { 'cache-control': 'no-store' } });
   }
 }

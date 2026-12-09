@@ -4,7 +4,7 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { archiveEvidence, createFilesystemEvidenceStore, createLogger, createS3EvidenceStore, formatTraceparent, parseTraceparent,
+import { archiveEvidence, createFilesystemEvidenceStore, createLogger, createS3EvidenceStore, createWorker, formatTraceparent, parseTraceparent,
   readVerifiedEvidence, redactFields, signS3Request, withSpan } from '../src/index.js';
 
 describe('BUILD-CLOUD-001 EvidenceStore', () => {
@@ -65,8 +65,25 @@ describe('BUILD-CLOUD-001 EvidenceStore', () => {
 });
 
 describe('BUILD-CLOUD-001 telemetry', () => {
+  it('records a queue claim failure using structured codes without its driver message', async () => {
+    const logged = Promise.withResolvers<string>();
+    const logger = createLogger({ service: 'worker', sink: logged.resolve });
+    const unavailable = Object.assign(new Error('database role fixture_role unavailable'), { code: '28P01' });
+    const noop = async () => true;
+    const worker = createWorker({ logger, workerId: 'fixture', handlers: {},
+      queue: { claim: async () => { throw unavailable; }, enqueue: noop, heartbeat: noop, complete: noop, retry: noop, dead: noop } });
+    void worker.start();
+    try {
+      const line = await logged.promise;
+      expect(JSON.parse(line)).toMatchObject({ event: 'work.claim_failed', error_code: 'WORK_CLAIM_FAILED', sql_state: '28P01' });
+      expect(line).not.toContain('fixture_role');
+    } finally { await worker.stop(); }
+  });
+
   it('redacts secrets by key and by shape', () => {
-    expect(redactFields({ api_auth_token: 'abc', authorization: 'Bearer x', rpc: 'https://rpc.example/v2?key=secretvalue', db: 'postgres://user:pass@host/db',
+    const database = new URL('postgres://user@host/db');
+    database.password = 'fixture';
+    expect(redactFields({ api_auth_token: 'abc', authorization: 'Bearer x', rpc: 'https://rpc.example/v2?key=secretvalue', db: database.href,
       signature: '0x' + 'a'.repeat(130), run_id: 'rhx-1', blob: '0x' + 'b'.repeat(200) })).toEqual({
       api_auth_token: '[REDACTED]', authorization: '[REDACTED]', rpc: 'https://rpc.example/v2?[REDACTED]', db: 'postgres://[REDACTED]@host/db',
       signature: '[REDACTED]', run_id: 'rhx-1', blob: '0x[REDACTED]' });

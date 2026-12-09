@@ -146,6 +146,33 @@ describe('BUILD-MCP-002 OAuth store (PostgreSQL)', () => {
     await store.revoke(credentialDigest(KEY, newCredential('access')), CLIENT, now);
   });
 
+  it('serializes rotation and revocation on the grant when they use different refresh tokens', async () => {
+    const store = createPgOAuthStore(t.db, 'tenant-a'), c = await consent(store, at(0));
+    const first = issue(['flofi.strategy'], at(0));
+    const second = issue(['flofi.strategy'], at(MIN), first.tokens.familyId, first.tokens.familyExpiresAt);
+    const third = issue(['flofi.strategy'], at(2 * MIN), first.tokens.familyId, first.tokens.familyExpiresAt);
+    const rotate = (token: string, next: TokenIssue, now: Date) => store.rotateRefresh(credentialDigest(KEY, token), CLIENT, now, 10_000,
+      { scopes: null, resource: null }, () => next);
+    expect((await store.redeemCode(credentialDigest(KEY, c.code), at(0), verifyWith(VERIFIER), () => first.tokens)).ok).toBe(true);
+    expect((await rotate(first.refresh, second.tokens, at(MIN))).ok).toBe(true);
+
+    let operations: Promise<readonly PromiseSettledResult<unknown>[]> | undefined;
+    try {
+      await t.db.transaction(async tx => {
+        await tx.query("SELECT 1 FROM mcp_oauth_grants WHERE tenant_id = 'tenant-a' AND grant_id = $1 FOR NO KEY UPDATE", [c.grantId]);
+        operations = Promise.allSettled([rotate(second.refresh, third.tokens, at(2 * MIN)), store.revoke(credentialDigest(KEY, first.refresh), CLIENT, at(2 * MIN))]);
+        await expect.poll(async () => (await t.db.query(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+          AND wait_event_type = 'Lock'`)).rowCount).toBe(2);
+      });
+    } finally {
+      const settled = await operations;
+      if (settled) expect(settled.map(result => result.status)).toEqual(['fulfilled', 'fulfilled']);
+    }
+    for (const token of [first.access, second.access, third.access])
+      expect(await store.authenticate(credentialDigest(KEY, token), at(2 * MIN))).toBeNull();
+    expect(await store.connectedClients(c.accountId, at(2 * MIN))).toEqual([]);
+  });
+
   it('a disabled account stops authenticating at once', async () => {
     const store = createPgOAuthStore(t.db, 'tenant-a'), now = at(0), c = await consent(store, now), minted = issue(['flofi.strategy'], now);
     expect((await store.redeemCode(credentialDigest(KEY, c.code), now, verifyWith(VERIFIER), () => minted.tokens)).ok).toBe(true);

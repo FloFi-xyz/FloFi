@@ -846,6 +846,10 @@
       "path": "apps/reference-dapp/src/server/history-principals.test.ts",
       "stage": "unit"
     },
+    "app.server.request-body": {
+      "path": "apps/reference-dapp/src/server/request-body.test.ts",
+      "stage": "unit"
+    },
     "app.server.journey-telemetry": {
       "path": "apps/reference-dapp/src/server/journey-telemetry.test.ts",
       "stage": "unit"
@@ -2084,6 +2088,10 @@
     },
     "app.server.native-signing.deeplink.nacl-box": {
       "path": "apps/reference-dapp/src/server/native-signing/deeplink/nacl-box.test.ts",
+      "stage": "unit"
+    },
+    "app.app.api.native-signing.route": {
+      "path": "apps/reference-dapp/src/app/api/native-signing/[...path]/route.test.ts",
       "stage": "unit"
     },
     "app.server.native-signing.deeplink.protocol": {
@@ -9124,6 +9132,7 @@
       "id": "server--security",
       "primary": "flofi-security",
       "dependencies": [
+        "flofi-channels",
         "flofi-chat",
         "flofi-data-privacy",
         "flofi-developers",
@@ -9139,7 +9148,8 @@
         "apps/reference-dapp/src/server/run-ownership.ts",
         "apps/reference-dapp/src/server/session-principal.ts",
         "apps/reference-dapp/src/server/history-principals.ts",
-        "apps/reference-dapp/src/server/public-request-limit.ts"
+        "apps/reference-dapp/src/server/public-request-limit.ts",
+        "apps/reference-dapp/src/server/request-body.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -9150,6 +9160,7 @@
         "app.server.history-principals",
         "app.copilot-action",
         "app.server.public-request-limit.pg",
+        "app.server.request-body",
         "app.card-action"
       ],
       "gaps": [
@@ -10700,6 +10711,7 @@
       "suites": [
         "app.channels.telegram.native-signing.pg",
         "app.mcp.native-signing.pg",
+        "app.app.api.native-signing.route",
         "app.server.native-signing.pages",
         "app.server.native-signing.pg",
         "app.server.native-signing.review",

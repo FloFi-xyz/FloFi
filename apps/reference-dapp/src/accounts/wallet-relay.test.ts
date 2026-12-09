@@ -65,6 +65,10 @@ describe('wallet relay: session, key, request shape and organization', () => {
     expect(await walletRelayDecision({ ...base, body: mismatched })).toEqual({ ok: false, status: 400, code: 'PROVIDER_ACTIVITY_MISMATCH' });
     expect(await walletRelayDecision({ ...base, body: body('submit/export_wallet', EXPORT) })).toEqual(forwarded('submit/export_wallet'));
   });
+  it('applies the relay limit to transmitted UTF-8 bytes', async () => {
+    expect(await decide('query/get_activity', { activityId: 'ã'.repeat(32_768) }))
+      .toEqual({ ok: false, status: 413, code: 'PROVIDER_REQUEST_TOO_LARGE' });
+  });
 });
 
 describe('wallet relay: legacy and export-only', () => {

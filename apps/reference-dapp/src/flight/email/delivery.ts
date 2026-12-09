@@ -175,8 +175,9 @@ export function createEmailDelivery(deps: DeliveryDeps) {
       let rendered: Rendered;
       try { rendered = await render(row, at); }
       catch (error) {
-        deps.logger.warn('flight.email.render_failed', { template: row.template, error_code: error instanceof Error ? error.message.slice(0, 60) : 'UNKNOWN' });
-        await deps.outbox.settle(row, { kind: 'HELD', code: error instanceof Error && error.message === 'TEMPLATE_VERSION_REVIEW' ? 'TEMPLATE_VERSION_REVIEW' : 'RENDER_FAILED' }, at); report.held++; continue;
+        const code = error instanceof Error && error.message === 'TEMPLATE_VERSION_REVIEW' ? 'TEMPLATE_VERSION_REVIEW' : 'RENDER_FAILED';
+        deps.logger.warn('flight.email.render_failed', { template: row.template, error_code: code });
+        await deps.outbox.settle(row, { kind: 'HELD', code }, at); report.held++; continue;
       }
       if (rendered.kind === 'CANCEL') { await deps.outbox.settle(row, { kind: 'CANCELLED', code: rendered.code }, at); report.cancelled++; continue; }
       if (index > 0) await sleep(Math.ceil(1000 / perSecond));

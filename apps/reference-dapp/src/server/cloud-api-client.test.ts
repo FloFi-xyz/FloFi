@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { callCloudFlow, cloudApiBaseUrl, CloudDeadlineError, listCloudRuns, previewCloudFlow, readCloudRun } from './cloud-api-client';
 
-const env = { API_BASE_URL: 'https://api.flofi.example', API_AUTH_TOKEN: 'server-only-token' };
+const env = { API_BASE_URL: 'https://api.flofi.example', API_AUTH_TOKEN: 'fixture' };
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const noSleep = async () => undefined;
 
@@ -45,8 +45,21 @@ describe('BUILD-CLOUD-001 BFF forwarding client', () => {
   it('accepts only https (or loopback http) base URLs without credentials', () => {
     expect(cloudApiBaseUrl({})).toBeNull();
     expect(cloudApiBaseUrl({ API_BASE_URL: 'http://127.0.0.1:8080' })?.href).toBe('http://127.0.0.1:8080/');
-    for (const bad of ['http://api.flofi.example', 'https://user:pass@api.flofi.example', 'not a url', 'https://api.flofi.example/?x=1'])
+    const userinfo = new URL('https://user@api.flofi.example');
+    userinfo.password = 'fixture';
+    for (const bad of ['http://api.flofi.example', userinfo.href, 'not a url', 'https://api.flofi.example/?x=1'])
       expect(() => cloudApiBaseUrl({ API_BASE_URL: bad })).toThrow('CLOUD_API_CONFIGURATION_INVALID');
+  });
+  it('requires HTTPS and usable service authentication before a hosted BFF forwards an owner request', async () => {
+    const transport = vi.fn<typeof fetch>();
+    const hosted = { ...env, VERCEL: '1', API_AUTH_TOKEN: 'fixture'.padEnd(32, 'x') };
+    expect(cloudApiBaseUrl(hosted)?.href).toBe('https://api.flofi.example/');
+    for (const invalid of [{ API_BASE_URL: 'http://127.0.0.1:8080' }, { API_BASE_URL: 'https://localhost' },
+      { API_AUTH_TOKEN: '' }, { API_AUTH_TOKEN: 'x'.repeat(31) }, { API_AUTH_TOKEN: hosted.API_AUTH_TOKEN + '\n' }]) {
+      expect(await callCloudFlow('robinhood-transfer', 'status', [], { env: { ...hosted, ...invalid }, transport, principal: 'owner-reference' }))
+        .toEqual({ ok: false, code: 'CLOUD_API_CONFIGURATION_INVALID' });
+    }
+    expect(transport).not.toHaveBeenCalled();
   });
   it('forwards the exact contract with bearer token, idempotency key and trace header; retries transport loss with the SAME key', async () => {
     const calls: { url: string; headers: Record<string, string>; body: unknown }[] = [];
@@ -60,7 +73,7 @@ describe('BUILD-CLOUD-001 BFF forwarding client', () => {
     expect(calls).toHaveLength(2);
     expect(calls[0]!.url).toBe('https://api.flofi.example/v1/flows/robinhood-transfer/begin');
     expect(calls[0]!.body).toEqual({ args: ['rhx-1', '0xabc', {}] });
-    expect(calls[0]!.headers.authorization).toBe('Bearer server-only-token');
+    expect(calls[0]!.headers.authorization).toBe(`Bearer ${env.API_AUTH_TOKEN}`);
     expect(calls[0]!.headers['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
     expect(calls[1]!.headers['idempotency-key']).toBe(calls[0]!.headers['idempotency-key']);
     expect(calls[0]!.headers.traceparent).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);

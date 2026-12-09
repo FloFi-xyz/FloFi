@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it } from 'vitest';
-import { readiness, readinessProbes } from './readiness.ts';
+import { describe, expect, it, vi } from 'vitest';
+import { publicReadiness, readiness, readinessProbes } from './readiness.ts';
 
-// Split so the fixture is never mistaken for a live key by secret scanners.
-const SECRETS = { OPENAI_API_KEY: ['sk', 'proj', 'SECRETOPENAIKEY000000000000'].join('-'), API_AUTH_TOKEN: 'apitoken-SECRET-0123456789abcdef0123456789',
-  FLOFI_SESSION_SECRET: 'session-SECRET-0123456789abcdef0123456789', DATABASE_URL: 'postgres://flofi:DBPASSWORD@db.internal.example:5432/flofi',
+const database = new URL('postgres://flofi@db.internal.example:5432/flofi');
+database.password = 'DBPASSWORD';
+const SECRETS = { OPENAI_API_KEY: 'MODELKEY'.repeat(4), API_AUTH_TOKEN: 'APIFIXTURE'.repeat(4),
+  FLOFI_SESSION_SECRET: 'SESSION'.repeat(6), DATABASE_URL: database.href,
   GRYLOO_BASE_SEPOLIA_RPC_URL: 'https://base-sepolia.g.example.com/v2/RPCKEYBASE123', GRYLOO_ETHEREUM_SEPOLIA_RPC_URL: 'https://eth-sepolia.example.com/RPCKEYETH456',
   GRYLOO_SOLANA_DEVNET_RPC_URL: 'https://devnet.example.com/RPCKEYSOL789', JUPITER_API_KEY: 'JUPITERSECRETKEY', LIFI_API_KEY: 'LIFISECRETKEY' };
 const leaked = (report: unknown) => Object.values(SECRETS).flatMap(secret => [secret, ...secret.match(/[A-Z]{6,}[A-Z0-9]*/g) ?? []])
@@ -77,6 +78,16 @@ describe('BUILD-CLOUD-PARITY-001 readiness', () => {
     const report = await readiness({ env, fetcher: down });
     expect(report).toMatchObject({ ok: false, runtime: { kind: 'remote', status: 'CLOUD_API_UNAVAILABLE' } });
     expect(JSON.stringify(report)).not.toContain('api.flofi.example');
+  });
+  it('does not contact an invalid hosted API configuration even for readiness', async () => {
+    const fetcher = vi.fn<typeof fetch>();
+    const env = { VERCEL: '1', VERCEL_ENV: 'preview', API_BASE_URL: 'http://127.0.0.1:8080', API_AUTH_TOKEN: SECRETS.API_AUTH_TOKEN };
+    expect(await publicReadiness({ env, fetcher })).toMatchObject({ ok: false });
+    for (const token of [undefined, 'short', SECRETS.API_AUTH_TOKEN + '\n']) {
+      expect(await publicReadiness({ env: { ...env, API_BASE_URL: 'https://api.flofi.example', API_AUTH_TOKEN: token }, fetcher }))
+        .toMatchObject({ ok: false });
+    }
+    expect(fetcher).not.toHaveBeenCalled();
   });
 });
 
