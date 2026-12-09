@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { authenticate, readMcpConfig } from './config';
+import { handleMcpRequest, MCP_MAX_BODY_BYTES } from './gateway';
 import { credential, digest, gatewayEnv, memoryLogger, session } from './gateway.test-harness';
 import { MCP_TOOL_NAMES } from './tools';
 import { STRATEGY_EXAMPLES } from '../engine/strategy-examples';
@@ -66,6 +67,24 @@ describe('BUILD-MCP-001 gateway: enablement and authentication fail closed', () 
     expect((await session({ env, token: alice.token }).post({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { origin: 'http://localhost:3000' })).status).toBe(403);
     const big = await session({ env, token: alice.token }).post({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'compose_strategy', arguments: { pad: 'x'.repeat(70_000) } } });
     expect(big.status).toBe(413);
+  });
+
+  it('cancels the body stream as soon as it crosses the protocol byte limit', async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(MCP_MAX_BODY_BYTES));
+        controller.enqueue(new Uint8Array(1));
+      },
+      cancel,
+    });
+    const init: RequestInit & { duplex: 'half' } = {
+      method: 'POST', duplex: 'half', body,
+      headers: { authorization: `Bearer ${alice.token}`, 'content-type': 'application/json' },
+    };
+    const response = await handleMcpRequest(new Request('https://flofi.test/api/mcp', init), { env });
+    expect([response.status, await response.json()]).toEqual([413, { ok: false, code: 'MCP_REQUEST_TOO_LARGE' }]);
+    expect(cancel).toHaveBeenCalledOnce();
   });
 });
 
@@ -204,7 +223,7 @@ describe('BUILD-MCP-001 gateway: protocol and tool surface', () => {
 describe('BUILD-MCP-001 gateway: no FloFi-owned model is ever called', () => {
   it('makes no network request at all for discovery, compose, validate and review', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    const client = session({ env: { ...env, OPENAI_API_KEY: 'sk-test-not-used', FLOFI_COPILOT: 'live', OPENAI_COPILOT_MODEL: 'gpt-test' }, token: alice.token });
+    const client = session({ env: { ...env, OPENAI_API_KEY: 'fixture-key', FLOFI_COPILOT: 'live', OPENAI_COPILOT_MODEL: 'gpt-test' }, token: alice.token });
     await client.request('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
     for (const [tool, args] of [['get_supported_networks', {}], ['get_supported_assets', {}], ['get_capabilities', {}], ['compose_strategy', { strategy: BRIDGE }],
       ['validate_strategy', { strategy: BRIDGE }], ['review_strategy', { strategy: BRIDGE }], ['simulate_strategy', { strategy: BRIDGE, workflowHash: '0x' + '0'.repeat(64), simulationSubject: OWNER }],

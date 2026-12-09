@@ -64,6 +64,7 @@ export function createHttpServer(options: HttpServerOptions): HttpServer {
    * left before its answer, so the database is closed only after every handler ended.
    */
   const reply = (response: ServerResponse, status: number, body: unknown, requestId: string) => send(response, status, body, requestId, !server.listening);
+  let inFlightReadiness: Promise<boolean> | undefined;
   let active = 0;
   const waiting: (() => void)[] = [];
   const drained = () => active === 0 ? Promise.resolve() : new Promise<void>(resolve => { waiting.push(resolve); });
@@ -77,7 +78,9 @@ export function createHttpServer(options: HttpServerOptions): HttpServer {
     if (method === 'GET' && url.pathname === '/healthz') { reply(response, 200, { ok: true }, requestId); return; }
     if (method === 'GET' && url.pathname === '/readyz') {
       if (!server.listening) { reply(response, 503, { ok: false }, requestId); return; }
-      (options.ready?.() ?? Promise.resolve(true)).then(ok => { const ready = ok && server.listening; reply(response, ready ? 200 : 503, { ok: ready }, requestId); },
+      // Share a pending check only. The next probe after either outcome checks again.
+      inFlightReadiness ??= Promise.resolve().then(() => options.ready?.() ?? true).finally(() => { inFlightReadiness = undefined; });
+      inFlightReadiness.then(ok => { const ready = ok && server.listening; reply(response, ready ? 200 : 503, { ok: ready }, requestId); },
         () => reply(response, 503, { ok: false }, requestId));
       return;
     }
