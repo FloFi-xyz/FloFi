@@ -5,8 +5,9 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import type { ChatMessage } from '../domain/chat-message';
 import { newConversationId } from '../domain/conversation-history';
-import { applyPinned, applyTitle, conversationsState, conversationTitle, forgetRecentConversations, hasPlan, localMatches, markPersisted, offerRestoredThread,
-  receiveServerList, rememberConversation, removeConversation, renewConversation, showConversation, takeRestoredThread, visitConversations } from './recents';
+import { addressConversationTaken, applyPinned, applyTitle, chooseConversation, conversationsState, conversationTitle, forgetRecentConversations, hasPlan,
+  latestConversationChoice, localMatches, markPersisted, offerRestoredThread, receiveServerList, rememberConversation, removeConversation, renewConversation, showConversation,
+  takeAddressConversation, takeRestoredThread, visitConversations } from './recents';
 
 const plan = (id: string, revision = 1, actionType = 'swap') => ({ workflowId: id, revision, nodes: [{ nodeId: 'a', actionType }], resourceEdges: [] }) as unknown as SemanticWorkflow;
 const draft = (id: string) => ({ workflowId: id, revision: 0, nodes: [], resourceEdges: [] }) as unknown as SemanticWorkflow;
@@ -112,5 +113,44 @@ describe('APPV2 recent conversations', () => {
     record(a, plan('w1'), said('Café com USDC'), 10); record(b, plan('w2'), said('swap ETH'), 20);
     expect(localMatches('cafe').map(item => item.id)).toEqual([a]);
     expect(localMatches('').map(item => item.id)).toEqual([b, a]);
+  });
+});
+
+// New conversation: the V2 shell is mounted again whenever the page moves between the conversation and the Editor (New conversation does), so the
+// choice of the conversation shown is kept per document, here. Before, the shell's own memory reopened the conversation the address still named.
+describe('APPV2 New conversation is never overridden by the address or a late read', () => {
+  it('reads the page-load address once per document: a shell mounted again never reopens it', () => {
+    expect(addressConversationTaken()).toBe(false);
+    expect(takeAddressConversation()).toBe(true);
+    // The shell mounted again (Editor → conversation) reads the address again: not a reopen.
+    expect(takeAddressConversation()).toBe(false);
+    expect(addressConversationTaken()).toBe(true);
+  });
+  it('New conversation before the page-load read lands takes the address: the late read reopens nothing', () => {
+    chooseConversation();
+    expect(takeAddressConversation()).toBe(false);
+    expect(addressConversationTaken()).toBe(true);
+  });
+  it('a reopen still reading applies only while it is the person\'s latest choice (New conversation, another reopen, a new workflow)', () => {
+    const reopen = chooseConversation();
+    expect(latestConversationChoice(reopen)).toBe(true);
+    chooseConversation();
+    expect(latestConversationChoice(reopen)).toBe(false);
+    const again = chooseConversation();
+    renewConversation();
+    expect(latestConversationChoice(again)).toBe(false);
+  });
+  it('every New conversation is a new identity and keeps the earlier conversations listed; repeated ones never return to an older one', () => {
+    const first = conversationsState().current;
+    record(first, draft('wf-1'), said('first conversation'), 1);
+    const seen = new Set([first]);
+    for (let i = 0; i < 3; i++) { renewConversation(); seen.add(conversationsState().current); }
+    expect(seen.size).toBe(4);
+    expect(ids()).toEqual([first]);
+    expect(conversationsState().entries[0]!.thread!.map(message => message.text)).toContain('first conversation');
+    // A late server list keeps the conversation shown as it is.
+    const shown = conversationsState().current;
+    receiveServerList([header(first, 'first conversation', '2026-12-08T00:00:00.000Z')], null);
+    expect(conversationsState().current).toBe(shown);
   });
 });

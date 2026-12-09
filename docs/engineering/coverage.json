@@ -886,6 +886,10 @@
       "path": "apps/reference-dapp/src/server/router-service.test.ts",
       "stage": "unit"
     },
+    "app.server.solana-submit-checks": {
+      "path": "apps/reference-dapp/src/server/solana-submit-checks.test.ts",
+      "stage": "unit"
+    },
     "app.server.solana-token-amount": {
       "path": "apps/reference-dapp/src/server/solana-token-amount.test.ts",
       "stage": "unit"
@@ -5965,6 +5969,7 @@
         "apps/reference-dapp/src/domain/privacy-notice.ts",
         "apps/reference-dapp/src/domain/chat-message.ts",
         "apps/reference-dapp/src/domain/token-fee.ts",
+        "apps/reference-dapp/src/domain/written-number.ts",
         "apps/reference-dapp/src/domain/token-amount-display.ts",
         "apps/reference-dapp/src/domain/adaptive-amount-display.ts",
         "apps/reference-dapp/src/domain/chat-action-variant.ts",
@@ -9206,10 +9211,12 @@
         "apps/reference-dapp/src/server/evm-submission-discovery.ts",
         "apps/reference-dapp/src/server/mode-a-service.ts",
         "apps/reference-dapp/src/server/mode-b-service.ts",
+        "apps/reference-dapp/src/server/solana-submit-checks.ts",
         "apps/reference-dapp/src/server/solana-transaction-claim.ts",
         "apps/reference-dapp/src/server/wallet-session.ts"
       ],
       "suites": [
+        "app.server.solana-submit-checks",
         "app.state.wallet-review-continuity",
         "app.state.wallet-synchronization",
         "app.wallet.eip1193",

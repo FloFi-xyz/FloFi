@@ -1508,7 +1508,12 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     // Build 006: the workflow's prepared Jupiter Perps open, which an edit ("Alterar para 1 USDC") changes in place.
     const planNode = now.state.workflow.nodes.find(isJupiterPerpsNode), planInput = planNode ? jupiterPerpsInputOf(planNode) : null;
     const plan = planInput?.operation === 'open' ? planInput : null;
-    let turn: PerpsTurn = decidePerpsTurn(text, perpsQuestion.current, plan);
+    // Build 004: a conversation about Jupiter Perps (a Perps step on the plan, or a Perps run of this page) reads "show my positions" and "close my
+    // SOL positions" as its own; elsewhere those words keep going to the other readers.
+    // Build 006 (review: chat, workflow): only a run of THIS workflow gives that context, never an earlier one this page still remembers (a New
+    // conversation starts without it).
+    const ownRun = Boolean(store.record && store.record.review?.workflow?.workflowId === now.state.workflow.workflowId);
+    let turn: PerpsTurn = decidePerpsTurn(text, perpsQuestion.current, plan, Boolean(planNode) || ownRun);
     if (turn.kind === 'NONE') { perpsQuestion.current = null; return false; }
     setDestination(null); buyBitcoin.current = null; copilot.reset(); setQuestion(null);
     const refuse = (message: Readonly<Record<ConversationLanguage, string>>, options: (c: Copy, shown: ConversationLanguage) => readonly string[] = () => []) => {

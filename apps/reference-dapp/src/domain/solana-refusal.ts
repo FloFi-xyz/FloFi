@@ -14,14 +14,27 @@ const reason = (text: string, ...args: string[]): SolanaRefusalReason => ({ text
 
 export function solanaNotSubmittedReason(code: string | null | undefined, change?: SolanaWalletChange | null): SolanaRefusalReason | null {
   if (!code || /_WALLET_REJECTED$/.test(code)) return null;
+  // Build 003: FloFi's own last checks failed after the wallet's bytes were verified as the reviewed transaction: never a wallet change.
+  if (/_SUBMISSION_CHECK_UNAVAILABLE$/.test(code)) return reason('Your wallet signed the transaction you reviewed, but FloFi could not complete its final checks before sending it (the Solana network or FloFi’s records did not respond). FloFi did not send it, and nothing reached Solana. Simulate again for a fresh Review.');
   if (/_TRANSACTION_CHANGED$/.test(code)) {
+    // Build 003: what the wallet changed, where its recorded description shows it. Every case stays refused; only the explanation differs.
+    const known = change?.parseable && !change.sameMessage ? change : null;
+    if (known && (known.feePayerChanged || known.signersChanged || known.blockhashChanged))
+      return reason('Your wallet changed who pays for or signs the transaction, or its validity window, after you reviewed it. FloFi did not send it, and nothing reached Solana. Simulate again for a fresh Review.');
+    const budget = known?.computeBudget, returned = budget?.returned;
+    if (known && budget && returned && known.otherInstructionsPreserved && (returned.unitLimit !== budget.reviewed.unitLimit || returned.unitPrice !== budget.reviewed.unitPrice))
+      return reason('Your wallet changed the transaction’s fee settings after you reviewed it (compute unit limit {0} → {1}, unit price {2} → {3} micro-lamports), so the network fee could differ from the one you reviewed. FloFi did not send it, and nothing reached Solana. Simulate again for a fresh Review.',
+        String(budget.reviewed.unitLimit ?? '—'), String(returned.unitLimit ?? '—'), budget.reviewed.unitPrice ?? '—', returned.unitPrice ?? '—');
     // HOTFIX-PHANTOM-LIGHTHOUSE-001: verified Lighthouse assertions are accepted; a refusal here means the additions could not be verified.
     if (change && walletAppendedInstructions(change)) return reason('Your wallet added {0} instruction(s) from {1} that FloFi could not verify as read-only protection checks of the transaction you reviewed, so it did not send it and nothing reached Solana. Simulate again for a fresh Review.',
       String(change.added.length), change.addedPrograms.map(programName).join(', '));
+    // Only from a description that set reviewed fee settings aside (older ones cannot tell a fee change from another change).
+    if (known && known.otherInstructionsPreserved === false)
+      return reason('Your wallet changed or removed instructions of the transaction you reviewed. FloFi did not send it, and nothing reached Solana. Simulate again for a fresh Review.');
     return reason('Your wallet returned a different transaction than the one you reviewed. FloFi did not send it, and nothing reached Solana. Simulate again for a fresh Review.');
   }
   if (/_DUPLICATE_SIGNATURE_NOT_SUBMITTED$/.test(code)) return reason('This signed transaction already belongs to another FloFi execution, so FloFi did not send it again and nothing new reached Solana. Simulate again for a fresh, separate transaction.');
-  if (/_(QUOTE|REVIEW)_STALE$/.test(code)) return reason('The reviewed quote expired before your wallet returned the signature. FloFi did not send the transaction, and nothing reached Solana. Simulate again for a fresh quote and Review.');
+  if (/_(QUOTE|REVIEW)_STALE$|_REVIEW_EXPIRED$/.test(code)) return reason('The reviewed quote expired before your wallet returned the signature. FloFi did not send the transaction, and nothing reached Solana. Simulate again for a fresh quote and Review.');
   if (/_SIGNATURE_INVALID$/.test(code)) return reason('The signature your wallet returned does not match the reviewed transaction and account. FloFi did not send it, and nothing reached Solana. Simulate again for a fresh Review.');
   if (/_WRONG_CLUSTER$/.test(code)) return reason('Your wallet is connected to a different Solana cluster than this workflow. Nothing was sent. Switch the wallet’s network, then simulate again.');
   if (/_WALLET_NOT_SUBMITTED$/.test(code)) return reason('No signed transaction was returned before this request was recovered. Nothing was sent. Simulate again for a fresh Review.');

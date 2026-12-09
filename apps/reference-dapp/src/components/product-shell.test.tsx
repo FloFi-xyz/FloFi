@@ -15,6 +15,7 @@ import { portuguese } from '../i18n/pt';
 import { ProductBootstrapProvider } from '../state/product-bootstrap';
 import { FloFiAccountsContext, FloFiPrivyContext, type FloFiPrivy } from '../accounts/privy-context';
 import type { SolanaSession } from '../wallet/solana-wallet';
+import { currentSelectedWallet, forgetWalletSelection } from '../wallet/wallet-hint';
 import { resetWalletLifecycleForTests, runWalletLifecycle, type SavedWallet } from '../state/account-wallet-lifecycle';
 
 const fixture = vi.hoisted(() => ({ workflow: null as unknown as Workflow, diagnosticsAvailable: false }));
@@ -447,6 +448,40 @@ describe('KAN-40 sidebar wallet menu view', () => {
     const refused = view();
     expect(refused.networks?.options.find(option => option.current)?.label).toBe('Base');
     expect(refused.error).toEqual(['You declined the network switch in {0}. Nothing changed.', 'MetaMask']);
+  });
+  it('Switch wallet selects the other connected wallet in both directions, and otherwise opens the existing connection for that ecosystem only', () => {
+    wallet.connect.mockClear();
+    try {
+      // No wallet shown: the existing connection flow, for any ecosystem.
+      view().switchWallet!();
+      expect(wallet.connect).toHaveBeenLastCalledWith({});
+      // One ecosystem connected: the selector for the other one only; nothing is selected until that connection succeeds.
+      wallet.account = EVM; wallet.chainId = '0x2105';
+      view().switchWallet!();
+      expect(wallet.connect).toHaveBeenLastCalledWith({ ecosystems: ['solana'] });
+      wallet.account = null; wallet.chainId = null;
+      solana.session = { wallet: { name: 'Phantom', chains, accounts: [], features: {} }, account: { address: SOL, chains, features }, chain: 'solana:mainnet' };
+      view().switchWallet!();
+      expect(wallet.connect).toHaveBeenLastCalledWith({ ecosystems: ['evm'] });
+      expect(currentSelectedWallet()).toBeNull();
+      // Both connected: an explicit selection of the other wallet, EVM ⇄ Solana, with no wallet asked for anything.
+      wallet.account = EVM; wallet.chainId = '0xa4b1';
+      const calls = wallet.connect.mock.calls.length;
+      view({ copilotMode: null, walletHint: [], selectedWallet: 'solana' }).switchWallet!();
+      expect(currentSelectedWallet()).toBe('evm');
+      view({ copilotMode: null, walletHint: [], selectedWallet: 'evm' }).switchWallet!();
+      expect(currentSelectedWallet()).toBe('solana');
+      // A signed-in account whose sign-in wallet is Solana: the header shows it until the person switches, and Switch wallet then selects EVM.
+      forgetWalletSelection();
+      const signedIn = view({ copilotMode: null, walletHint: [], loginWallet: { ecosystem: 'solana', address: SOL } });
+      expect(signedIn.active).toMatchObject({ ecosystem: 'solana', address: SOL });
+      signedIn.switchWallet!();
+      expect(currentSelectedWallet()).toBe('evm');
+      expect(view({ copilotMode: null, walletHint: [], loginWallet: { ecosystem: 'solana', address: SOL }, selectedWallet: 'evm' }).active)
+        .toMatchObject({ ecosystem: 'evm', address: EVM });
+      expect(wallet.connect).toHaveBeenCalledTimes(calls);
+      expect(wallet.switchTo).not.toHaveBeenCalled();
+    } finally { forgetWalletSelection(); }
   });
   it('has no EVM network list for a Solana wallet, and lists both wallets for an explicit choice when both are connected', () => {
     solana.session = { wallet: { name: 'Phantom', chains, accounts: [], features: {} }, account: { address: SOL, chains, features }, chain: 'solana:mainnet' };

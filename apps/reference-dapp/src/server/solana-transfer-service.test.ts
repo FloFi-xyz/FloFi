@@ -77,7 +77,10 @@ describe('Solana transfer service lifecycle', () => {
     s.fault.method = '';
     const begun = await s.service.begin(record.id, s.wallet.owner, wf);
     s.fault.method = 'getGenesisHash';
-    expect(await s.service.submit(record.id, s.wallet.sign(begun.unsignedTransaction))).toMatchObject({ notSubmitted: true, error: 'SOLANA_TRANSFER_WRONG_CLUSTER' });
+    // Build 003 (intentional change): at submit the cluster check is FloFi's own RPC, not the wallet, so it is an infrastructure refusal that never
+    // reads as a wallet change or a wallet on another cluster; the operators' diagnostic keeps the exact cause. Still nothing is sent.
+    expect(await s.service.submit(record.id, s.wallet.sign(begun.unsignedTransaction))).toMatchObject({ notSubmitted: true, error: 'SOLANA_TRANSFER_SUBMISSION_CHECK_UNAVAILABLE',
+      walletDiagnostic: { code: 'SOLANA_TRANSFER_SUBMISSION_CHECK_UNAVAILABLE', error: { cause: 'SOLANA_TRANSFER_WRONG_CLUSTER:SOLANA_WRONG_CLUSTER' } } });
     expect(s.chain.state.sent).toHaveLength(0);
   });
   it('SOL to another wallet: Review, durable PREPARED before signing, one broadcast, finality and independent reconciliation with evidence', async () => {

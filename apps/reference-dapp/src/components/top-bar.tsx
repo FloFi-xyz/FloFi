@@ -36,7 +36,7 @@ import { useWalletConnection, walletNetworkTarget } from '../state/wallet-connec
 import { WalletMark } from './wallet-selector';
 import { BUILD_ENTRY, type BuildEntrySection } from '../domain/build-entry';
 import { PRODUCT_AREAS, productArea } from '../domain/product-areas';
-import { beginWalletSelection, currentSelectedWallet, isNativeWalletSelection, nativeWalletSelection, privySolanaWalletHint, rememberNativeWalletSelection, rememberPrivySolanaWallet,
+import { beginWalletSelection, currentSelectedWallet, walletSwitchStep, isNativeWalletSelection, nativeWalletSelection, privySolanaWalletHint, rememberNativeWalletSelection, rememberPrivySolanaWallet,
   subscribeSelectedWallet } from '../wallet/wallet-hint';
 import { connectSolanaWallet, solanaWallets, subscribeSolanaDiscovery, subscribeSolanaSession, subscribeSolanaWalletAccounts, type SolanaSession } from '../wallet/solana-wallet';
 import { safeWalletIcon, safeWalletName } from '../wallet/wallet-registry';
@@ -140,6 +140,11 @@ export type TopBarWalletView = {
    */
   readonly wallets?: readonly { readonly ecosystem: 'evm' | 'solana'; readonly address: string; readonly selected: boolean }[];
   selectWallet?(ecosystem: 'evm' | 'solana'): void;
+  /**
+   * Switch wallet: the other ecosystem's connected wallet, the same explicit choice as `selectWallet`; where that ecosystem has no wallet
+   * connected in this page, the existing connection flow for it (`walletSwitchStep`). Cancelling or refusing it keeps the wallet shown.
+   */
+  switchWallet?(): void;
   /**
    * KAN-40: the supported EVM networks the shown EVM wallet can be asked to switch to (the existing explicit switch, `useWalletConnection`), with the
    * wallet's own current network checked. The wallet decides: a refusal leaves its network as it was and is reported in `error`. Never automatic.
@@ -307,6 +312,11 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
     // The shown EVM wallet's own notice (a refused or failed network switch from the menu) is reported even while a Solana workflow is open.
     error: walletError ? walletNotice ?? [walletError] : evmShown && build009.error ? build009.notice ?? [build009.error] : null,
     wallets: connectedWallets.length > 1 ? connectedWallets : [], selectWallet: ecosystem => { if (connectedWallets.some(item => item.ecosystem === ecosystem)) beginWalletSelection(ecosystem)(); },
+    switchWallet: () => {
+      const step = walletSwitchStep(active?.ecosystem ?? null, connectedWallets.map(item => item.ecosystem));
+      if (step.kind === 'select') beginWalletSelection(step.ecosystem)();
+      else void connection.connect(step.ecosystems ? { ecosystems: step.ecosystems } : {});
+    },
     networks });
   return <header className={`top-bar${compact ? ' top-bar-compact' : ''}`}>
     <div className="brand">{!compact && <NavigationDrawer pathname={pathname ?? null} section={tab === BUILD_ENTRY ? 'Chat' : tab} onBuild={() => setTab('Build')} onChat={entry ? newWorkflow ?? (() => setTab(BUILD_ENTRY)) : undefined}

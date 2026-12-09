@@ -13,6 +13,7 @@ import { reconcileSolanaSwapAttempt, buildSolanaSwapEvidence, classifySolanaSwap
   type SolanaSwapEvidenceClass } from '@defi-workflow-engine/reference-reconciler';
 import { isUniversalQuoteSubject, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { solanaTransactionClaim } from './solana-transaction-claim.ts';
+import { submissionCheckFailure } from './solana-submit-checks.ts';
 import { assertKoraStillSelected, withKoraFallback, type KoraGas, type KoraRelayOutcome } from '../gas-abstraction/kora/runtime.ts';
 import { SolanaPlatformFeeRefusal, type SolanaPlatformFeeRequest } from '@defi-workflow-engine/reference-compiler';
 import { legStillAuthorized, reviewedFeeLeg, type IntegratedFeePlan } from '../platform-fee/integrated-leg.ts';
@@ -206,8 +207,6 @@ export function createSolanaSwapService(input: { adapter: SolanaSwapAdapter; rpc
       try {
         // The reviewed bytes, or the reviewed bytes plus only verified Lighthouse assertions the wallet appended (HOTFIX-PHANTOM-LIGHTHOUSE-001).
         signed = input.adapter.verifySigned(record.review, signedTransaction);
-        if (now() >= Date.parse(record.review.expiresAt) || await blockHeight('confirmed') >= record.review.lastValidBlockHeight) throw new Error(`${X}_QUOTE_STALE`);
-        await claimTransaction('signature', signed.signature, id);
       } catch (cause) {
         const failure = code(cause, `${X}_TRANSACTION_CHANGED`);
         // Gryloo never broadcasts unverified, mis-signed or stale bytes; the reviewed blockhash bounds any copy's validity.
@@ -216,6 +215,16 @@ export function createSolanaSwapService(input: { adapter: SolanaSwapAdapter; rpc
         if (failure === `${X}_TRANSACTION_CHANGED`) try { change = describeSolanaWalletChange(record.review.message, signedTransaction, record.review.lookupTables); } catch { change = undefined; }
         return save({ ...record, ...solanaSwapTransition(record, 'CANCELLED'), authorization: null, notSubmitted: true, error: failure, submissionError: failure,
           walletDiagnostic: { stage: 'SIGN', code: failure, error: { message: failure }, ...change ? { change } : {} } });
+      }
+      try {
+        // Build 003: FloFi's own last checks of verified bytes (solana-submit-checks.ts): a failure here is never reported as a wallet change.
+        if (now() >= Date.parse(record.review.expiresAt) || await blockHeight('confirmed') >= record.review.lastValidBlockHeight) throw new Error(`${X}_QUOTE_STALE`);
+        await claimTransaction('signature', signed.signature, id);
+      } catch (cause) {
+        // Never broadcast a stale quote, a signature another execution owns, or bytes FloFi could not finish checking.
+        const failure = submissionCheckFailure(cause, X, [`${X}_QUOTE_STALE`, `${X}_DUPLICATE_SIGNATURE_NOT_SUBMITTED`]);
+        return save({ ...record, ...solanaSwapTransition(record, 'CANCELLED'), authorization: null, notSubmitted: true, error: failure.code, submissionError: failure.code,
+          walletDiagnostic: { stage: 'SIGN', code: failure.code, error: { message: failure.code, cause: failure.cause } } });
       }
       // Durable BEFORE any broadcast: the signature and bytes (Kora: the owner's signature and the owner-signed bytes, the transaction id unknown yet).
       let submitting = await save({ ...record, ...recordSolanaSwapSignature(record, signed), error: null });

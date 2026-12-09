@@ -231,12 +231,16 @@ describe('Build 006 editing the prepared Jupiter Perps plan', () => {
       expect(kind(decidePerpsTurn(message, null, PLAN)), message).not.toBe('OPEN');
     }
     expect(edited(decidePerpsTurn('troque a alavancagem para 3x', null, PLAN)).input).toEqual({ ...PLAN, leverage: '3' });
-    // A relative change ("by N", "em N") is never read as the new value (review: workflow, chat): it is not a plan edit here.
-    for (const message of ['increase the collateral by 5 USDC', 'aumente o colateral em 5 USDC', 'increase the leverage by 1', 'reduza a alavancagem em 1x',
-      'change the collateral by 5 USDC', 'mude o colateral em 5 USDC', 'mude o colateral para menos 5', 'change the collateral to minus 5 USDC',
-      'coloque 5 USDC a mais de colateral', 'change the collateral +5 USDC', 'make the leverage 1x higher', 'set the collateral 5 USDC higher',
-      'mude a alavancagem para 1x a mais', 'ajuste a alavancagem para 1x a menos', 'double the leverage'])
-      expect(kind(decidePerpsTurn(message, null, PLAN)), message).not.toBe('OPEN');
+    // A relative change ("by N", "em N", "N more") is never read as the new value (review: workflow, chat). Build 005 (intentional change): it is now
+    // applied to the plan's own value (collateral 20 USDC, leverage 2x here); one without a direction, a negative target or a multiplication is
+    // asked or refused, never guessed.
+    for (const [message, change] of [['increase the collateral by 5 USDC', { collateral: '25' }], ['aumente o colateral em 5 USDC', { collateral: '25' }],
+      ['increase the leverage by 1', { leverage: '3' }], ['reduza a alavancagem em 1x', { leverage: '1' }], ['coloque 5 USDC a mais de colateral', { collateral: '25' }],
+      ['change the collateral +5 USDC', { collateral: '25' }], ['make the leverage 1x higher', { leverage: '3' }], ['set the collateral 5 USDC higher', { collateral: '25' }],
+      ['mude a alavancagem para 1x a mais', { leverage: '3' }], ['ajuste a alavancagem para 1x a menos', { leverage: '1' }]] as const)
+      expect(edited(decidePerpsTurn(message, null, PLAN)).input, message).toEqual({ ...PLAN, ...change });
+    for (const message of ['change the collateral by 5 USDC', 'mude o colateral em 5 USDC', 'mude o colateral para menos 5', 'change the collateral to minus 5 USDC', 'double the leverage'])
+      expect(kind(decidePerpsTurn(message, null, PLAN)), message).toBe('REFUSED');
     // A slippage without its unit is refused with the slippage range, never offered as collateral or leverage.
     for (const message of ['set the slippage to 1', 'mude o slippage para 1']) expect(kind(decidePerpsTurn(message, null, PLAN)), message).toBe('REFUSED');
     for (const message of ['mude o slippage máximo para 1%', 'change the slippage to 1%', 'set 1% slippage', 'mude para 1% de slippage', 'set slippage: 1%', 'mude o slippage máximo de 1%'])
@@ -253,9 +257,12 @@ describe('Build 006 editing the prepared Jupiter Perps plan', () => {
     expect(ask(decidePerpsTurn('change it', null, PLAN)).text.EN).toMatch(/max slippage/);
   });
   it('final review: amounts, questions, released questions and close slippage are read exactly or refused', () => {
-    // An amount is never read from inside a thousands-separated number (wallet-execution).
-    for (const message of ['abra um long de SOL com 1.234,56 USDC e 2x', 'open a SOL long with 12,345.67 USDC and 2x']) expect(kind(decidePerpsTurn(message, null)), message).toBe('REFUSED');
-    expect(kind(decidePerpsTurn('change collateral to 1,234.5 USDC', null, PLAN))).toBe('REFUSED');
+    // An amount is never read from inside a thousands-separated number (wallet-execution). Build 005 (intentional change): it is read whole with the
+    // shared readers, so a number with one exact reading is read (1.234,56 and 12,345.67) and one with two ("1,234") is asked, never guessed.
+    expect(open(decidePerpsTurn('abra um long de SOL com 1.234,56 USDC e 2x', null)).collateral).toBe('1234.56');
+    expect(open(decidePerpsTurn('open a SOL long with 12,345.67 USDC and 2x', null)).collateral).toBe('12345.67');
+    expect(edited(decidePerpsTurn('change collateral to 1,234.5 USDC', null, PLAN)).input).toEqual({ ...PLAN, collateral: '1234.5' });
+    for (const message of ['open a SOL long with 1,234 USDC and 2x', 'abra um long de SOL com 1.234 USDC e 2x']) expect(kind(decidePerpsTurn(message, null)), message).toBe('REFUSED');
     // A question is never an answer or an edit, and a message about nothing in the plan releases an open edit question (chat).
     expect(kind(decidePerpsTurn('what is leverage?', { kind: 'EDIT', plan: PLAN, value: '5' }, PLAN))).toBe('NONE');
     expect(kind(decidePerpsTurn("what's the price of BTC?", { kind: 'EDIT', plan: PLAN, value: null }, PLAN))).toBe('NONE');
@@ -274,5 +281,193 @@ describe('Build 006 editing the prepared Jupiter Perps plan', () => {
     const which = ask(decidePerpsTurn('Alterar para 5', null, PLAN));
     expect(kind(decidePerpsTurn('swap 5 USDC to SOL', which.open, PLAN))).toBe('NONE');
     expect(refused(decidePerpsTurn('change to a limit order at 150', null, PLAN)).text.EN).toMatch(/only opens market positions/);
+  });
+});
+
+// Build 005: the documented interpretation findings of PR #277, each on the plan FloFi would prepare (never on the reply alone).
+describe('Build 005 Perps financial intent and numbers', () => {
+  const PLAN = { operation: 'open' as const, market: 'SOL' as const, side: 'long' as const, collateral: '20', leverage: '2', slippage: '200' };
+  const plan = (turn: PerpsTurn) => { if (turn.kind !== 'OPEN') throw new Error(`expected OPEN, got ${JSON.stringify(turn)}`); return turn; };
+  const refusal = (turn: PerpsTurn) => { if (turn.kind !== 'REFUSED') throw new Error(`expected REFUSED, got ${JSON.stringify(turn)}`); return turn.text.EN; };
+  const edit = (message: string, base = PLAN) => decidePerpsTurn(message, null, base, true);
+
+  it('1. a relative collateral or leverage change is applied to the plan\'s own value, keeping every other field', () => {
+    for (const [message, change] of [['add 5 USDC to the collateral', { collateral: '25' }], ['remove 2 USDC', { collateral: '18' }],
+      ['remove 2 USDC from the collateral', { collateral: '18' }], ['take 2 USDC off the collateral', { collateral: '18' }], ['reduce collateral by 2 USDC', { collateral: '18' }],
+      ['adicione 5 USDC ao colateral', { collateral: '25' }], ['retire 2 USDC do colateral', { collateral: '18' }], ['diminua o colateral em 2,5 USDC', { collateral: '17.5' }],
+      ['add 1x to the leverage', { leverage: '3' }], ['add 0.5x to the leverage', { leverage: '2.5' }], ['suba a alavancagem em 1x', { leverage: '3' }]] as const) {
+      const turn = plan(edit(message));
+      expect(turn.input, message).toEqual({ ...PLAN, ...change });
+      expect(turn.edited, message).toEqual([Object.keys(change)[0]]);
+    }
+    // An absolute value after a relative verb is that value.
+    expect(plan(edit('reduce the leverage to 1.5x')).input).toEqual({ ...PLAN, leverage: '1.5' });
+    expect(plan(edit('aumente o colateral para 30')).input).toEqual({ ...PLAN, collateral: '30' });
+  });
+  it('1. a relative change that cannot be read exactly, or would leave no collateral or an invalid leverage, is refused and the plan stays', () => {
+    expect(refusal(edit('remove 20 USDC from the collateral'))).toMatch(/must be more than 0 USDC/);
+    expect(refusal(edit('remove 1.5x of leverage'))).toMatch(/leverage is not valid/);
+    expect(refusal(edit('double the collateral'))).toMatch(/^Say the new value/);
+    expect(refusal(edit('change the collateral by 5 USDC'))).toMatch(/added or removed\?/);
+    expect(refusal(edit('add 5 USDC and 1x'))).toMatch(/^Change one value at a time/);
+    expect(refusal(edit('reduce the leverage'))).toMatch(/^By how much/);
+    expect(refusal(edit('add 1,000 USDC to the collateral'))).toMatch(/could not read that amount/);
+    expect(refusal(edit('change the collateral to minus 5 USDC'))).toMatch(/negative/);
+    // Another destination, a question or an open position's margin is never an edit of the plan.
+    expect(kind(edit('add 5 USDC to Aave'))).toBe('NONE');
+    expect(kind(edit('can I add 5 USDC to the collateral?'))).toBe('NONE');
+    expect(refusal(edit('add 5 USDC to my SOL long position'))).toMatch(/^Adding or removing collateral on an open position is not available/);
+  });
+  it('2. a partial close is never prepared as a full close, and a slippage is never read as a share of the position', () => {
+    for (const message of ['close 50% of my SOL long', 'close half of my sol long', 'feche 50% da minha posição long de sol', 'close 50% of my sol long with 1% slippage',
+      // PR #277 documented limitation: a number-first bps slippage followed by the share was prepared as a full close.
+      'close my sol long with 50 bps slippage and 25%', 'close my SOL long, 1% slippage, 30%'])
+      expect(refusal(decidePerpsTurn(message, null)), message).toMatch(/^Only a full close is available here/);
+    expect(decidePerpsTurn('close my sol long with 1% slippage', null)).toMatchObject({ kind: 'CLOSE', request: { market: 'SOL', side: 'long', slippage: '100' } });
+    expect(decidePerpsTurn('close my sol long, slippage 50 bps', null)).toMatchObject({ kind: 'CLOSE', request: { slippage: '50' } });
+    expect(decidePerpsTurn('feche minha posição long de sol com slippage de 1,5%', null)).toMatchObject({ kind: 'CLOSE', request: { slippage: '150' } });
+  });
+  it('3. numbers: one exact reading is read, several are asked, malformed or negative ones are refused (never read as another value)', () => {
+    const opened = (message: string) => plan(decidePerpsTurn(message, null)).input;
+    expect(opened('open a SOL long with 1.000,50 USDC collateral and 2x').collateral).toBe('1000.5');
+    expect(opened('open a SOL long with 1,000.50 USDC collateral and 2x').collateral).toBe('1000.5');
+    expect(opened('abra um long de SOL com 20,5 USDC e 2,5x')).toMatchObject({ collateral: '20.5', leverage: '2.5' });
+    for (const message of ['open a SOL long with 1,000 USDC collateral and 2x leverage', 'abra um long de SOL com 1.000 USDC e 2x', 'open a SOL long with 1 000 USDC and 2x'])
+      expect(refusal(decidePerpsTurn(message, null)), message).toMatch(/could not read that amount safely/);
+    for (const message of ['open a SOL long with 20 USDC and 2..5x', 'open a SOL long with 20 USDC and 1,000x'])
+      expect(refusal(decidePerpsTurn(message, null)), message).toMatch(/leverage is not valid/);
+    for (const message of ['open a SOL long with -5 USDC and 2x', 'open a sol long with 20 usdc and −2x', 'open a SOL long with –5 USDC and 2x'])
+      expect(refusal(decidePerpsTurn(message, null)), message).toMatch(/^A negative amount is not valid here/);
+    expect(refusal(edit('change the collateral to 20..5 USDC'))).toMatch(/could not read that amount/);
+  });
+  it('4. slippage: decimal percentages exactly, basis points, both languages; two different slippages are asked', () => {
+    for (const [message, bps] of [['open a sol long with 20 usdc 2x slippage 1.1%', '110'], ['open a sol long with 20 usdc 2x slippage 0.5%', '50'],
+      ['open a sol long with 20 usdc 2x 110 bps slippage', '110'], ['abra um long de sol com 20 usdc 2x slippage máximo de 1,5%', '150']] as const)
+      expect(plan(decidePerpsTurn(message, null)).input.slippage, message).toBe(bps);
+    expect(plan(edit('set slippage to 1.1%')).input).toEqual({ ...PLAN, slippage: '110' });
+    expect(plan(edit('mude o slippage para 0,75%')).input).toEqual({ ...PLAN, slippage: '75' });
+    expect(refusal(edit('set slippage to 1.234%'))).toMatch(/^Slippage must be between/);
+    for (const turn of [decidePerpsTurn('open a sol long with 20 usdc 2x slippage 1% and slippage 2%', null), decidePerpsTurn('open a sol long with 20 usdc 2x 1% slippage, slippage 3%', null),
+      edit('set slippage 1% and 2%'), decidePerpsTurn('close my sol long slippage 1% slippage 2%', null)])
+      expect(refusal(turn)).toMatch(/^You named two different slippages/);
+  });
+  it('5. contextual edits change only the named field; questions and wallet talk never change the plan', () => {
+    for (const [message, change] of [['troque para short', { side: 'short' }], ['coloque a alavancagem em 3x', { leverage: '3' }], ['coloque o colateral em 5 USDC', { collateral: '5' }],
+      ['use 3x leverage instead', { leverage: '3' }], ['switch to short', { side: 'short' }], ['change it to a short', { side: 'short' }], ['mude a direção para short', { side: 'short' }],
+      ['troque o mercado para BTC', { market: 'BTC' }]] as const)
+      expect(plan(edit(message)).input, message).toEqual({ ...PLAN, ...change });
+    for (const message of ['what if I use 3x?', 'is 3x leverage safe?', 'switch to my ETH wallet', 'use my ETH wallet', 'mude para a carteira ETH', 'use my BTC wallet',
+      'troque 5 USDC por SOL'])
+      expect(kind(edit(message)), message).toBe('NONE');
+  });
+});
+
+// Build 006 (consolidated review, flofi-chat): a limit, a negation, a hypothetical or two changes at once never edit the plan; a slippage stated
+// with a relative change is kept; other venues' positions are never Perps positions.
+describe('Build 006 review corrections of the Perps reader', () => {
+  const PLAN = { operation: 'open' as const, market: 'SOL' as const, side: 'long' as const, collateral: '20', leverage: '2', slippage: '200' };
+  const edit = (message: string) => decidePerpsTurn(message, null, PLAN, true);
+  it('never raises (or changes) the plan from a stated limit, a negation or a complaint', () => {
+    for (const message of ['never use more than 2x leverage', "that's more than I'd like, max 2x leverage", '3x is higher than I want', 'não quero mais que 2x de alavancagem',
+      "don't add 5 USDC to the collateral", "I don't want to use 5x leverage", 'nunca use mais de 3x']) {
+      const turn = edit(message);
+      expect(turn.kind, message).toBe('REFUSED');
+      expect(turn.kind === 'REFUSED' && turn.text.EN, message).toMatch(/^That reads as a limit or a negation, so the plan was not changed/);
+    }
+    // Not phrased as a change at all: left to the other readers, and the plan stays.
+    expect(kind(edit('at most 2x leverage please'))).toBe('NONE');
+    // A max slippage is a value, not a limit on the plan.
+    expect(edit('mude o slippage máximo de 1%')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, slippage: '100' } });
+  });
+  it('leaves a hypothetical to the other readers and another venue alone', () => {
+    for (const message of ["if I use 5x leverage, what's my liquidation price", 'e se eu usar 5x', 'what if I add 5 USDC to the collateral', 'use 10 USDC on Kamino',
+      'add 5 USDC to my staking position', 'set the Raydium position to 5 USDC'])
+      expect(kind(edit(message)), message).toBe('NONE');
+    for (const message of ['close my staking position', 'close my JLP position', 'show my Raydium positions', 'fechar minha posição de staking', 'show my Meteora positions'])
+      expect(kind(decidePerpsTurn(message, null, null, true)), message).toBe('NONE');
+  });
+  it('one change at a time, and a slippage stated with a relative change is kept', () => {
+    for (const message of ['add 5 USDC to the collateral and set the leverage to 3x', 'remove 5 USDC from the collateral and set leverage to 2x', 'add 5 USDC and 1x'])
+      expect(edit(message)).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^Change one value at a time/) } });
+    expect(edit('add 5 USDC to the collateral, slippage 50 bps')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, collateral: '25', slippage: '50' } });
+    expect(edit('remove 2 USDC from the collateral with 1% slippage')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, collateral: '18', slippage: '100' } });
+    // A stated slippage is never the amount of a relative change (review: protocol-integrations).
+    for (const message of ['raise the leverage with 1% slippage', 'increase the leverage, 50 bps slippage', 'aumente a alavancagem com slippage de 2%', 'add collateral with 2% slippage'])
+      expect(edit(message), message).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^By how much/) } });
+    expect(edit('set slippage to 1 %')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, slippage: '100' } });
+  });
+  it('re-review: any negation form (typographic apostrophe, contractions, nem/evite), "take … up", "até N", and the gate only where an edit would run', () => {
+    for (const message of ['I don’t want to use 5x leverage', "I can't use 5x leverage", "I didn't ask to use 5x leverage", "I wouldn't use 5x leverage",
+      'nem pense em usar 5x de alavancagem', 'evite usar 5x de alavancagem'])
+      expect(edit(message), message).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^That reads as a limit or a negation/) } });
+    for (const message of ['take the leverage up by 1x', 'take the collateral up by 5 USDC'])
+      expect(edit(message), message).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/added or removed\?/) } });
+    expect(edit('take 2 USDC off the collateral')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, collateral: '18' } });
+    // Words that merely end in "nt" are not negations (final review: workflow): these common edits still apply.
+    expect(edit('I want to change the leverage to 3x')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, leverage: '3' } });
+    expect(edit('set the collateral amount to 30 USDC')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, collateral: '30' } });
+    expect(edit('change the current leverage to 3x')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, leverage: '3' } });
+    for (const message of ['I dont want to use 5x leverage', 'I cant use 5x leverage']) expect(edit(message), message).toMatchObject({ kind: 'REFUSED' });
+    expect(edit('aumente a alavancagem até 3x')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, leverage: '3' } });
+    expect(edit('raise the leverage until 4x')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, leverage: '4' } });
+    expect(edit('aumente o colateral até 30 USDC')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, collateral: '30' } });
+    // Not an edit, so not held by the edit gate: wallet talk and another reader's request keep their readers. A close mixed with a negation is refused
+    // (final review: any negation fails closed) and asked to be said directly.
+    expect(edit("Change of plans, I don't want the long anymore, close my SOL long")).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^That reads as not wanting to do it/) } });
+    for (const message of ['switch to my Solana wallet, not the ETH one', 'set an alert when BTC is more than 100k']) expect(kind(edit(message)), message).toBe('NONE');
+  });
+  it('a close that names a share, an amount or a fraction is partial (never a full close); two positions named ask for one', () => {
+    for (const message of ['close 10 USDC of my SOL long', 'close 0.5 SOL of my SOL long', 'close 1.000 USDC of my SOL long', 'close 1/2 of my SOL long',
+      'close a quarter of my BTC short', 'feche um terço da minha posição long de SOL', 'close some of my SOL long', 'close most of my SOL long',
+      'close a portion of my SOL long', 'close a bit of my SOL long', 'feche um pouco do meu long de SOL', 'feche uma porção do long de sol'])
+      expect(decidePerpsTurn(message, null), message).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^Only a full close is available here/) } });
+    expect(decidePerpsTurn('close my SOL long and my BTC long', null)).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^Name the one position to close/) } });
+    expect(decidePerpsTurn('close my sol long with 1% slippage', null)).toMatchObject({ kind: 'CLOSE', request: { market: 'SOL', side: 'long', slippage: '100' } });
+  });
+});
+
+// Build 006 (final review: chat): a close or an open the owner says not to do, advice, or a negated answer never prepares a step.
+describe('Build 006 final review: negated actions, advice and kept values', () => {
+  const PLAN = { operation: 'open' as const, market: 'SOL' as const, side: 'long' as const, collateral: '20', leverage: '2', slippage: '200' };
+  it('refuses a negated close or open and leaves advice to the other readers; polite or later instructions stay requests', () => {
+    for (const message of ["don't close my SOL long", 'never close my BTC short', 'não feche meu long de SOL', 'não quero sair das minhas posições', "don't open a SOL long with 20 USDC and 2x"])
+      expect(decidePerpsTurn(message, null, null, true), message).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^That reads as not wanting to do it/) } });
+    for (const message of ['should I close my SOL long?', 'how do I close a long?', 'e se eu fechar meu short de BTC?', 'should I close my positions?', 'should I open a SOL long with 20 USDC and 10x?'])
+      expect(kind(decidePerpsTurn(message, null, null, true)), message).toBe('NONE');
+    for (const message of ['can you close my SOL long?', 'feche meu long de SOL', 'close my sol long with 1% slippage'])
+      expect(decidePerpsTurn(message, null, null, true), message).toMatchObject({ kind: 'CLOSE', request: { market: 'SOL', side: 'long' } });
+    // Intentional (final review: fail-closed): any negation in a close or open refuses it, even a later instruction after a change of mind.
+    expect(decidePerpsTurn("Change of plans, I don't want the long anymore, close my SOL long", null, null, true)).toMatchObject({ kind: 'REFUSED' });
+    for (const message of ["I don't want a SOL long with 20 USDC and 2x", "Don't go long on SOL with 20 USDC and 2x", 'Never buy a SOL long with 20 USDC at 2x',
+      'Não quero um long de SOL com 20 USDC e 2x', 'Não entre long em SOL com 20 USDC e 2x'])
+      expect(decidePerpsTurn(message, null, null, true), message).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^That reads as not wanting to do it/) } });
+    for (const message of ['Is it a good idea to close my SOL long?', 'When should I close my SOL long?', 'Do you think I should close my SOL long?',
+      'Você acha que devo fechar meu long de SOL?', 'Is it a good idea to open a SOL long with 20 USDC and 2x?'])
+      expect(kind(decidePerpsTurn(message, null, null, true)), message).toBe('NONE');
+    expect(decidePerpsTurn('could you open a SOL long with 20 USDC and 2x?', null)).toMatchObject({ kind: 'OPEN', input: { market: 'SOL', side: 'long', collateral: '20', leverage: '2' } });
+    expect(decidePerpsTurn('please open a BTC short with 20 USDC and 3x', null)).toMatchObject({ kind: 'OPEN', input: { market: 'BTC', side: 'short', collateral: '20', leverage: '3' } });
+  });
+  it('a negated, advice or "what if" answer to "which position?" never selects that position', () => {
+    const SOL_LONG = { position: 'So1Long', market: 'SOL' as const, side: 'long' as const, sizeUsd: '40120000' };
+    const BTC_SHORT = { position: 'Btc1Short', market: 'BTC' as const, side: 'short' as const, sizeUsd: '60000000' };
+    const which = { kind: 'CLOSE' as const, candidates: [SOL_LONG, BTC_SHORT], slippage: '200' };
+    for (const message of ['not the SOL one', "don't close the SOL one", 'não feche o de SOL', 'keep SOL'])
+      expect(decidePerpsTurn(message, which, null), message).toMatchObject({ kind: 'REFUSED', open: which });
+    for (const message of ['should I close the SOL one?', 'what if I close the SOL one?']) expect(kind(decidePerpsTurn(message, which, null)), message).toBe('NONE');
+    expect(decidePerpsTurn('the SOL one', which, null)).toMatchObject({ kind: 'CLOSE_SELECTED', input: { position: 'So1Long' } });
+    expect(decidePerpsTurn('2', which, null)).toMatchObject({ kind: 'CLOSE_SELECTED', input: { position: 'Btc1Short' } });
+  });
+  it('a negated answer keeps the question open; "keep the leverage" asks again; informal "n" and "cannot" are negations', () => {
+    const asked = { kind: 'OPEN' as const, field: 'leverage' as const, draft: { market: 'SOL' as const, side: 'long' as const, collateral: '20' } };
+    for (const message of ["I don't want 5x", 'not 10x', 'não quero 5x'])
+      expect(decidePerpsTurn(message, asked, null), message).toMatchObject({ kind: 'REFUSED', open: asked });
+    expect(decidePerpsTurn('3x', asked, null)).toMatchObject({ kind: 'OPEN', input: { leverage: '3' } });
+    // A limit instead of a value asks the same question again.
+    expect(decidePerpsTurn('max 3x', asked, null)).toMatchObject({ kind: 'ASK', open: { kind: 'OPEN', field: 'leverage' } });
+    const which = { kind: 'EDIT' as const, plan: PLAN, value: '5' };
+    for (const message of ['keep the leverage', 'mantenha a alavancagem']) expect(kind(decidePerpsTurn(message, which, PLAN)), message).toBe('ASK');
+    expect(decidePerpsTurn('5 USDC collateral', which, PLAN)).toMatchObject({ kind: 'OPEN', input: { ...PLAN, collateral: '5' } });
+    for (const message of ['n quero usar 5x', 'ñ quero usar 5x', 'I cannot use 5x leverage'])
+      expect(decidePerpsTurn(message, null, PLAN, true), message).toMatchObject({ kind: 'REFUSED' });
   });
 });

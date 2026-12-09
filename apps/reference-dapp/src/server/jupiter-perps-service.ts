@@ -29,6 +29,7 @@ import { buildJupiterPerpsEvidence, classifyJupiterPerpsEvidence, jupiterPerpsAb
 import { isJupiterPerpsNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { assertExecutionEnabled } from './execution-guard.ts';
 import { solanaTransactionClaim } from './solana-transaction-claim.ts';
+import { submissionCheckFailure } from './solana-submit-checks.ts';
 
 export { JUPITER_PERPS_DEPLOYMENT, jupiterPerpsExecutionEnabled, jupiterPerpsMode, jupiterPerpsTransport } from './jupiter-perps-deployment.ts';
 
@@ -218,18 +219,27 @@ export function createJupiterPerpsService(input: { rpc: SolanaRpc; http: Jupiter
       const record = await load(id), attempt = record.attempt;
       if (attempt?.state !== 'PREPARED' || record.authorization !== record.review.commitment) throw new Error(`${X}_WALLET_HANDOFF_NOT_AUTHORIZED`);
       let signed: SignedJupiterPerpsTransaction, submitting: JupiterPerpsRecord;
+      let next: ReturnType<typeof recordJupiterPerpsSignature>;
       try {
         signed = verifySignedJupiterPerps(attempt.prepared, record.review.owner, signedTransaction);
         // Refuses a signature that arrives after the signing window: its blockhash may no longer land, and a late answer is never sent.
-        const next = recordJupiterPerpsSignature(record, signed, now());
+        next = recordJupiterPerpsSignature(record, signed, now());
+      } catch (cause) {
+        // Changed bytes, a signature that does not verify or a late signature: FloFi sends nothing.
+        const failure = code(cause, `${X}_TRANSACTION_CHANGED`), refusal = failure.startsWith(`${X}_`) ? failure : `${X}_SUBMISSION_NOT_STARTED`;
+        return save({ ...record, ...jupiterPerpsTransition(record, 'CANCELLED', {}, now()), authorization: null, notSubmitted: true, error: refusal, submissionError: refusal,
+          walletDiagnostic: { stage: 'SIGN', code: refusal, error: { message: refusal } } });
+      }
+      try {
+        // Build 003: FloFi's own last steps for verified bytes (solana-submit-checks.ts): a storage failure is never reported as a wallet change.
         await claimTransaction('signature', signed.signature, id);
         // Durable BEFORE the submission: the owner's signature (the transaction identity) and the exact signed bytes.
         submitting = await save({ ...record, ...next, error: null });
       } catch (cause) {
-        // Changed bytes, a signature that does not verify, a late signature or a duplicate: FloFi sends nothing.
-        const failure = code(cause, `${X}_TRANSACTION_CHANGED`), refusal = failure.startsWith(`${X}_`) ? failure : `${X}_SUBMISSION_NOT_STARTED`;
-        return save({ ...record, ...jupiterPerpsTransition(record, 'CANCELLED', {}, now()), authorization: null, notSubmitted: true, error: refusal, submissionError: refusal,
-          walletDiagnostic: { stage: 'SIGN', code: refusal, error: { message: refusal } } });
+        // A duplicate, or a signature FloFi could not claim or record: FloFi sends nothing.
+        const failure = submissionCheckFailure(cause, X, [`${X}_DUPLICATE_SIGNATURE_NOT_SUBMITTED`]);
+        return save({ ...record, ...jupiterPerpsTransition(record, 'CANCELLED', {}, now()), authorization: null, notSubmitted: true, error: failure.code, submissionError: failure.code,
+          walletDiagnostic: { stage: 'SIGN', code: failure.code, error: { message: failure.code, cause: failure.cause } } });
       }
       try {
         assertExecutionEnabled();

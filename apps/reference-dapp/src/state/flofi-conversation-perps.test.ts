@@ -178,6 +178,39 @@ describe('editing the prepared plan from the chat (Build 006)', () => {
   });
 });
 
+// Build 005: the prepared plan the chat leaves after a relative or contextual edit (the step itself, its revision, and that nothing was sent).
+describe('Perps edits in the chat prepare the exact plan (Build 005)', () => {
+  it('applies a relative change to the prepared step, keeps the other values, and makes it a new revision to simulate and review again', async () => {
+    await say('Open a SOL long with 20 USDC collateral and 2x leverage.');
+    const before = editor.workflow.revision;
+    const chat = await say('add 5 USDC to the collateral');
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ operation: 'open', market: 'SOL', side: 'long', collateral: '25', leverage: '2', slippage: '200' });
+    expect(editor.workflow.revision).toBeGreaterThan(before);
+    expect(editor.workflow.nodes.filter(isJupiterPerpsNode)).toHaveLength(1);
+    expect(last(chat).options).toEqual(['Review workflow', 'Undo this change']);
+    await say('troque para short');
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ side: 'short', collateral: '25', leverage: '2' });
+    await say('coloque a alavancagem em 3x');
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ side: 'short', collateral: '25', leverage: '3' });
+    // Refused or ambiguous: the step stays exactly as it was.
+    const kept = jupiterPerpsDetails(perpsNode()!), revision = editor.workflow.revision;
+    for (const text of ['remove 30 USDC from the collateral', 'set slippage 1% and 2%', 'change the collateral by 5 USDC', 'is 4x leverage safe?', 'switch to my ETH wallet']) {
+      await say(text);
+      expect(jupiterPerpsDetails(perpsNode()!), text).toEqual(kept);
+      expect(editor.workflow.revision, text).toBe(revision);
+    }
+    expect(simulate).not.toHaveBeenCalled(); expect(reads).toBe(0);
+  });
+  it('never edits a plan that was already sent', async () => {
+    await say('Open a SOL long with 20 USDC collateral and 2x leverage.');
+    perps.record = { attempt: { state: 'CONFIRMED', signature: '5'.repeat(88), reconciled: true }, verdict: 'RECONCILED', error: null, notSubmitted: false,
+      review: { workflow: editor.workflow } } as never; lifecycle();
+    const chat = await say('add 5 USDC to the collateral');
+    expect(last(chat).text).toMatch(/already sent to Jupiter Perps/);
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ collateral: '20' });
+  });
+});
+
 describe('positions and closing from the chat', () => {
   it('shows the connected wallet\'s positions with the protocol\'s values and when they were read', async () => {
     const chat = await say('Show my open perpetual positions.');
@@ -234,6 +267,78 @@ describe('positions and closing from the chat', () => {
     const chat = await say('Close my SOL long position.');
     expect(last(chat).text).toMatch(/still being signed or verified/);
     expect(perpsNode()).toBeUndefined();
+  });
+});
+
+/**
+ * Build 004 (reported): after opening a position, "show my positions" and "close my sol positions" in the same conversation went to the model (the
+ * Perps grammar wanted "perp" or a direction), whose request the server then refused while a Perps step was on the plan ("…up to 1,024 characters",
+ * fixed by PR #277). In a conversation about Jupiter Perps those words are the owner's Perps positions, read from the protocol every time.
+ */
+describe('Perps conversation continuity after an operation (Build 004)', () => {
+  const reconciled = { attempt: { state: 'CONFIRMED', signature: '5'.repeat(88), reconciled: true }, verdict: 'RECONCILED', error: null } as never;
+  it('opens, then shows and closes the position in the same conversation, in the owner\'s own words', async () => {
+    await say('Open a SOL long with 20 USDC collateral and 2x leverage.');
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ operation: 'open', market: 'SOL', side: 'long' });
+    // The open was signed, executed and reconciled (the coordinator's record); the plan still holds the executed open.
+    perps.record = reconciled; lifecycle();
+    let chat = await say('show my positions');
+    expect(reads).toBe(1);
+    expect(last(chat).text).toBe('You have 1 open position on Jupiter Perps (Solana mainnet).');
+    expect(last(chat).notes?.[0]).toMatch(/^SOL-PERP · Long: size 40\.12 USD/);
+    chat = await say('close my sol positions');
+    expect(reads).toBe(2);
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ operation: 'close', market: 'SOL', side: 'long', position: SOL_LONG.position });
+    expect(last(chat).text).toMatch(/^Prepared: close your SOL-PERP Long position in full on Jupiter Perps/);
+    // The ordinary Simulate → Review → wallet signature follows; nothing was simulated, signed or sent by the chat.
+    expect(last(chat).options).toEqual(['Review workflow', 'Undo this change']);
+    expect(simulate).not.toHaveBeenCalled();
+    // The conversation goes on: the close is executed, and the positions are read again, never assumed (none left).
+    perps.positions = async () => { reads += 1; return { owner: OWNER, positions: [], observedAt: '2026-12-08T12:05:00.000Z', provenance: 'PUBLIC_READ_ONLY' } as never; }; lifecycle();
+    chat = await say('what are my positions?');
+    expect(reads).toBe(3);
+    expect(last(chat).text).toBe('You have no open positions on Jupiter Perps for this wallet.');
+  });
+  it('the same in Portuguese, and asks which position when the words name several', async () => {
+    language = 'PT';
+    perps.positions = async () => { reads += 1; return { owner: OWNER, positions: [SOL_LONG, SOL_SHORT], observedAt: '2026-12-08T12:00:00.000Z', provenance: 'PUBLIC_READ_ONLY' } as never; };
+    await say('Abra um long de SOL com 20 USDC de colateral e alavancagem de 2x');
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ operation: 'open', market: 'SOL' });
+    perps.record = reconciled; lifecycle();
+    let chat = await say('mostre minhas posições');
+    expect(reads).toBe(1);
+    expect(last(chat).text).toBe('Você tem 2 posições abertas na Jupiter Perps (Solana mainnet).');
+    chat = await say('feche minhas posições de sol');
+    expect(reads).toBe(2);
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ operation: 'open' });
+    expect(last(chat).options).toEqual(['SOL Long · 40.12 USD', 'SOL Short · 60.00 USD']);
+    chat = await say('SOL Short · 60.00 USD');
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ operation: 'close', side: 'short', position: SOL_SHORT.position });
+    expect(last(chat).text).toMatch(/^Preparado: fechar/);
+  });
+  it('Build 006 (review): a Perps run of another workflow (an earlier conversation) gives no Perps context to a new one', async () => {
+    perps.record = { attempt: { state: 'CONFIRMED', signature: '5'.repeat(88), reconciled: true }, verdict: 'RECONCILED', error: null,
+      review: { workflow: { workflowId: 'workflow-earlier-conversation', nodes: [] } } } as never; lifecycle();
+    for (const text of ['show my positions', 'close my position']) {
+      await say(text);
+      expect(reads, text).toBe(0); expect(perpsNode(), text).toBeUndefined();
+    }
+    // The same record bound to this workflow does give it (the plan's own run).
+    perps.record = { attempt: { state: 'CONFIRMED', signature: '5'.repeat(88), reconciled: true }, verdict: 'RECONCILED', error: null,
+      review: { workflow: { workflowId: editor.workflow.workflowId, nodes: [] } } } as never; lifecycle();
+    const chat = await say('show my positions');
+    expect(reads).toBe(1); expect(last(chat).text).toBe('You have 1 open position on Jupiter Perps (Solana mainnet).');
+  });
+  it('outside a Perps conversation, and for positions of another kind, those words stay with the other readers', async () => {
+    await say('show my positions');
+    expect(reads).toBe(0); expect(perpsNode()).toBeUndefined();
+    await say('Open a SOL long with 20 USDC collateral and 2x leverage.');
+    perps.record = reconciled; lifecycle();
+    for (const text of ['show my liquidity positions', 'close my orca position', 'what is a position?']) {
+      await say(text);
+      expect(reads, text).toBe(0);
+      expect(jupiterPerpsDetails(perpsNode()!), text).toMatchObject({ operation: 'open' });
+    }
   });
 });
 

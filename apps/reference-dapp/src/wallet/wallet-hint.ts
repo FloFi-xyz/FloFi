@@ -124,3 +124,16 @@ export function selectorWalletOwner(input: { readonly chosen: WalletHintEcosyste
   if (kind === 'solana') return solana;
   return evm && solana ? input.fallback ?? evm : evm ?? solana;
 }
+
+/**
+ * Switch wallet: what the wallet menu's "Switch wallet" does from the wallet shown. The other ecosystem's wallet when it is connected in this
+ * page (an explicit selection: it connects, signs and authorizes nothing); otherwise the existing connection flow, limited to that ecosystem
+ * (the wallet asks the person, and a cancel or a refusal changes nothing). With no wallet shown, the connection flow for any ecosystem.
+ */
+export type WalletSwitchStep = { readonly kind: 'select'; readonly ecosystem: WalletHintEcosystem }
+  | { readonly kind: 'connect'; readonly ecosystems: readonly WalletHintEcosystem[] | null };
+export function walletSwitchStep(shown: WalletHintEcosystem | null, connected: readonly WalletHintEcosystem[]): WalletSwitchStep {
+  if (!shown) return { kind: 'connect', ecosystems: null };
+  const other: WalletHintEcosystem = shown === 'evm' ? 'solana' : 'evm';
+  return connected.includes(other) ? { kind: 'select', ecosystem: other } : { kind: 'connect', ecosystems: [other] };
+}

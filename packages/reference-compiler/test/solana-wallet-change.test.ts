@@ -21,6 +21,29 @@ async function reviewed() {
 }
 
 describe('wallet-changed Solana transactions (MOCKED Devnet loopback)', () => {
+  it('Build 003: tells a change of the fee settings alone apart from a change of what the transaction does (description only; still refused)', async () => {
+    const { wallet, review } = await reviewed();
+    // Fee settings only: the compute unit limit raised (as Phantom did on mainnet to fit its Lighthouse assertions), with and without them.
+    const raised = (unsigned: string) => {
+      const parsed = parseMessageV0(parseTransaction(fromBase64(unsigned, 2048)).message), list = decompileMessageV0(parsed, {});
+      const limit = list.findIndex(ix => ix.programId === 'ComputeBudget111111111111111111111111111111' && ix.data[0] === 2), data = Uint8Array.from(list[limit]!.data);
+      new DataView(data.buffer).setUint32(1, new DataView(data.buffer).getUint32(1, true) + 4_811, true);
+      return toBase64(serializeTransaction(new Uint8Array(64), serializeMessageV0(compileMessageV0(parsed.staticKeys[0]!, list.map((ix, i) => i === limit ? { ...ix, data } : ix), parsed.blockhash, {}))));
+    };
+    const fee = describeSolanaWalletChange(review.message, wallet.sign(raised(review.unsignedTransaction)));
+    expect(fee).toMatchObject({ reviewedInstructionsPreserved: false, otherInstructionsPreserved: true });
+    expect(fee.computeBudget.returned!.unitLimit).toBe(fee.computeBudget.reviewed.unitLimit! + 4_811);
+    expect(describeSolanaWalletChange(review.message, wallet.sign(appendMockedWalletGuards(raised(review.unsignedTransaction), 2))))
+      .toMatchObject({ reviewedInstructionsPreserved: false, otherInstructionsPreserved: true });
+    expect(describeSolanaWalletChange(review.message, wallet.sign(appendMockedWalletGuards(review.unsignedTransaction, 2)))).toMatchObject({ reviewedInstructionsPreserved: true,
+      otherInstructionsPreserved: true });
+    // Another instruction changed: not a fee-settings change.
+    const message = parseMessageV0(fromBase64(review.message)), ixs = decompileMessageV0(message, {}), at = ixs.findIndex(ix => ix.programId !== 'ComputeBudget111111111111111111111111111111');
+    const data = Uint8Array.from(ixs[at]!.data); data[data.length - 1] = data[data.length - 1]! ^ 1;
+    const changed = serializeMessageV0(compileMessageV0(message.staticKeys[0]!, ixs.map((ix, i) => i === at ? { ...ix, data } : ix), message.blockhash, {}));
+    expect(describeSolanaWalletChange(review.message, wallet.sign(toBase64(serializeTransaction(new Uint8Array(64), changed)))))
+      .toMatchObject({ reviewedInstructionsPreserved: false, otherInstructionsPreserved: false });
+  });
   it('reports guard instructions a wallet appended, while the exact-byte check still refuses the signed transaction', async () => {
     const { wallet, review } = await reviewed();
     const signed = wallet.sign(appendMockedWalletGuards(review.unsignedTransaction, 4));

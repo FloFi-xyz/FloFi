@@ -21,6 +21,8 @@ import { FLOWS, disabledCode, flowMode } from '../../backend/flows';
 import { semanticWorkflowFeeBasis } from '../platform-fee/semantic-basis';
 import { createJupiterPerpsHttp } from './jupiter-perps-http';
 import { createJupiterPerpsService, jupiterPerpsExecutionEnabled, jupiterPerpsMode, type JupiterPerpsRecord } from './jupiter-perps-service';
+import { createFileExecutionStorage, type ExecutionStorage } from '@defi-workflow-engine/reference-executor';
+import { jupiterPerpsRefusal } from '../domain/jupiter-perps-presentation';
 import { cryptoReviewContext } from '../domain/crypto-action-picker';
 import { executionExplorer, projectExecutionLifecycle, type ExecutionLifecycleSource } from '../domain/execution-lifecycle';
 import { projectExecutionEvidence } from '../domain/execution-evidence';
@@ -37,7 +39,7 @@ type Execute = (body: Record<string, unknown>) => { status: number; body: unknow
  * One coordinator on a re-keyed transcript: the recorded Simulate and Prepare answers replay once each (anything else fails), the execute
  * endpoint is the test's own double, and observation reads `stage.chain` once the test sets it.
  */
-async function perps(id: string, options: { executionEnabled?: boolean; execute?: Execute } = {}) {
+async function perps(id: string, options: { executionEnabled?: boolean; execute?: Execute; storage?: (dir: string) => ExecutionStorage } = {}) {
   const wallet = perpsTestWallet(), scenario = rekeyed(perpsScenario(id), wallet.owner), executed: Record<string, unknown>[] = [];
   const replay = perpsReplay([...scenario.simulate, ...scenario.prepare], { execute: body => {
     executed.push(body);
@@ -51,7 +53,8 @@ async function perps(id: string, options: { executionEnabled?: boolean; execute?
     try { return await replay.rpc(method, params); } catch (cause) { if (method === 'getGenesisHash') return P.genesisHash; throw cause; }
   };
   const journalDir = await mkdtemp(join(tmpdir(), 'flofi-jupiter-perps-'));
-  const service = createJupiterPerpsService({ rpc, http: replay.http, journalDir, provenance: 'MOCKED', executionEnabled: options.executionEnabled ?? true, now: () => stage.now });
+  const service = createJupiterPerpsService({ rpc, http: replay.http, ...options.storage ? { storage: options.storage(journalDir) } : { journalDir }, provenance: 'MOCKED',
+    executionEnabled: options.executionEnabled ?? true, now: () => stage.now });
   const workflow = perpsWorkflow(scenario.fields);
   /** Simulate and accept the Review at the recorded instant. */
   const reviewed = async () => {
@@ -199,6 +202,29 @@ describe('Jupiter Perps coordinator (MOCKED re-keyed transcripts)', () => {
     expect(changed.executed).toEqual([]);
     // A cancelled attempt is final for its run: a new transaction needs a new Simulate and Review.
     await expect(changed.service.begin(c.id, changed.wallet.owner, changed.workflow)).rejects.toThrow('JUPITER_PERPS_REVIEW_REQUIRED');
+  });
+
+  it('Build 003: a storage failure while claiming the verified signature is never reported as a wallet change; changed bytes still are', async () => {
+    // File storage whose signature claim fails like a lost database connection; everything else is the real storage.
+    const failing = (dir: string): ExecutionStorage => {
+      const base = createFileExecutionStorage(dir, 'JUPITER_PERPS_BUSY');
+      const log = new Proxy(base.log, { get(target, property) {
+        if (property === 'create') return async (name: string, bytes: Uint8Array) => { if (name.endsWith('-signature')) throw new Error('Connection terminated unexpectedly'); return target.create(name, bytes); };
+        const value = Reflect.get(target, property) as unknown;
+        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      } });
+      return { log, leases: base.leases };
+    };
+    const s = await perps('open-short-btc', { storage: failing }), record = await s.reviewed(), begun = await s.begin(record.id);
+    const refused = await s.submit(record.id, begun.unsignedTransaction);
+    expect(refused).toMatchObject({ notSubmitted: true, authorization: null, error: 'JUPITER_PERPS_SUBMISSION_CHECK_UNAVAILABLE', attempt: { state: 'CANCELLED', signature: null },
+      walletDiagnostic: { code: 'JUPITER_PERPS_SUBMISSION_CHECK_UNAVAILABLE', error: { cause: 'Error' } } });
+    expect(s.executed).toEqual([]);
+    expect(jupiterPerpsRefusal('JUPITER_PERPS_SUBMISSION_CHECK_UNAVAILABLE')).toMatch(/^Your wallet signed the transaction you reviewed, but FloFi could not record it/);
+    // A wallet change is the wallet's, never Jupiter's answer.
+    expect(jupiterPerpsRefusal('JUPITER_PERPS_TRANSACTION_CHANGED')).toMatch(/^Your wallet returned a different transaction than the one you reviewed/);
+    expect(portuguese[jupiterPerpsRefusal('JUPITER_PERPS_SUBMISSION_CHECK_UNAVAILABLE')!]).toBeTruthy();
+    expect(portuguese[jupiterPerpsRefusal('JUPITER_PERPS_TRANSACTION_CHANGED')!]).toBeTruthy();
   });
 
   it('a wallet refusal records that nothing was sent', async () => {
