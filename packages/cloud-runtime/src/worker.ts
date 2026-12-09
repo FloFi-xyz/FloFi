@@ -73,7 +73,14 @@ export function createWorker(options: WorkerOptions) {
       const capacity = concurrency - inFlight.size;
       if (capacity > 0) {
         try { claimed = await options.queue.claim(capacity); }
-        catch (error) { logger.warn('work.claim_failed', { error_code: error instanceof Error ? error.message.slice(0, 80) : 'UNKNOWN' }); }
+        catch (error) {
+          const code = error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : '';
+          logger.warn('work.claim_failed', {
+            error_code: error instanceof Error && error.message === 'WORK_CLAIM_LIMIT_INVALID' ? error.message : 'WORK_CLAIM_FAILED',
+            sql_state: /^[0-9A-Z]{5}$/.test(code) ? code : undefined,
+            system_error: /^E[A-Z]{2,20}$/.test(code) ? code : undefined,
+          });
+        }
       }
       for (const item of claimed) {
         const task = handle(item).finally(() => { inFlight.delete(task); wake?.(); });

@@ -15,6 +15,10 @@ export type RuntimeConfig = {
   readonly workerId: string; readonly workerConcurrency: number; readonly production: boolean;
 };
 const TENANT = /^[a-z0-9][a-z0-9_-]{0,62}$/;
+/** Both ends of the hosted API connection use the same bearer format. */
+export function isApiAuthToken(token: string | null | undefined): token is string {
+  return typeof token === 'string' && token.length >= 32 && !/[^!-~]/.test(token);
+}
 function integer(value: string | undefined, fallback: number, min: number, max: number, code: string): number {
   if (value === undefined || value === '') return fallback;
   const n = Number(value);
@@ -27,9 +31,10 @@ export function readRuntimeConfig(env: Environment, role: 'api' | 'worker' | 'mi
   const tenantId = env.TENANT_ID || 'default';
   if (!TENANT.test(tenantId)) throw new Error('TENANT_ID_INVALID');
   const production = env.NODE_ENV === 'production';
+  const hosted = env.VERCEL === '1' || Boolean(env.RAILWAY_PROJECT_ID || env.RAILWAY_ENVIRONMENT_ID) || env.FLOFI_DEPLOYMENT === 'hosted';
   const apiAuthToken = env.API_AUTH_TOKEN || null;
-  // The API never runs unauthenticated in production; a short token is treated as absent.
-  if (role === 'api' && production && (!apiAuthToken || apiAuthToken.length < 32)) throw new Error('API_AUTH_TOKEN_REQUIRED');
+  // Hosted APIs require the service bearer even when NODE_ENV is overridden.
+  if (role === 'api' && (production || hosted) && !isApiAuthToken(apiAuthToken)) throw new Error('API_AUTH_TOKEN_REQUIRED');
   return {
     databaseUrl, databasePoolMax: integer(env.DATABASE_POOL_MAX, 10, 1, 100, 'DATABASE_POOL_MAX_INVALID'),
     tenantId, apiAuthToken, port: integer(env.PORT, 8080, 1, 65_535, 'PORT_INVALID'), host: env.HOST || '0.0.0.0',

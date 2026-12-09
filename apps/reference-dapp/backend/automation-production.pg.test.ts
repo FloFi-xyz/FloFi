@@ -135,6 +135,7 @@ describe('BUILD-AUTOMATION-001 production entry points (main.ts api + main.ts wo
     const misdeclaredApi = launch('misdeclared-api', 'api', { FLOFI_DEPLOYMENT_ENVIRONMENT: 'Staging', TENANT_ID: 'pv-staging-e919a753', ...secret,
       PORT: String(await freePort()) });
     const untenantedWorker = launch('untenanted-worker', 'worker', { FLOFI_DEPLOYMENT_ENVIRONMENT: 'staging', EVIDENCE_DIRECTORY: join(dir, 'untenanted-evidence') });
+    const unauthenticatedApi = launch('unauthenticated-api', 'api', { ...staging, HOST: '127.0.0.1', PORT: String(await freePort()) });
     const exited = (child: ChildProcess) => new Promise<number | null>(resolve => { if (child.exitCode !== null) resolve(child.exitCode); else child.once('exit', code => resolve(code)); });
     try {
       expect(await event('api', ['automation.api_enabled', 'automation.api_unavailable', 'automation.api_disabled'])).toMatchObject({ event: 'automation.api_enabled' });
@@ -148,12 +149,14 @@ describe('BUILD-AUTOMATION-001 production entry points (main.ts api + main.ts wo
       await until(async () => (await fetch(`http://127.0.0.1:${invalidPort}/readyz`)).ok);
       expect(await availability(port)).toEqual({ enabled: true, code: null });
       expect(await availability(invalidPort)).toEqual({ enabled: false, code: 'AUTOMATION_CONFIGURATION_INVALID' });
-      expect([await exited(misdeclaredApi), await exited(untenantedWorker)]).toEqual([1, 1]);
+      expect(await event('unauthenticated-api', ['backend.failed', 'api.starting']))
+        .toMatchObject({ event: 'backend.failed', stage: 'config', error_code: 'API_AUTH_TOKEN_REQUIRED' });
+      expect(await Promise.all([exited(misdeclaredApi), exited(untenantedWorker), exited(unauthenticatedApi)])).toEqual([1, 1, 1]);
       expect(events('misdeclared-api').find(e => e.event === 'backend.failed')).toMatchObject({ stage: 'config', error_code: 'DEPLOYMENT_ENVIRONMENT_INVALID' });
       expect(events('untenanted-worker').find(e => e.event === 'backend.failed')).toMatchObject({ stage: 'config', error_code: 'STAGING_TENANT_REQUIRED' });
-      expect([...events('misdeclared-api'), ...events('untenanted-worker')].filter(e => /starting$/.test(e.event ?? ''))).toEqual([]);
+      expect([...events('misdeclared-api'), ...events('untenanted-worker'), ...events('unauthenticated-api')].filter(e => /starting$/.test(e.event ?? ''))).toEqual([]);
       // The valid Staging worker keeps running beside them.
       expect(worker.exitCode).toBeNull();
-    } finally { await Promise.all([api, worker, production, misdeclaredApi, untenantedWorker].map(stop)); }
+    } finally { await Promise.all([api, worker, production, misdeclaredApi, untenantedWorker, unauthenticatedApi].map(stop)); }
   }, 120_000);
 });

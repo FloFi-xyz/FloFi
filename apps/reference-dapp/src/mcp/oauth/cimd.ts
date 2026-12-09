@@ -31,7 +31,9 @@ export function cimdClientId(clientId: string, hosts: readonly string[]): Client
   try { url = new URL(clientId); } catch { return { ok: false, reason: 'CLIENT_ID_NOT_URL' }; }
   if (url.href !== clientId || url.protocol !== 'https:' || url.port !== '' || url.username || url.password || url.search || url.hash) return { ok: false, reason: 'CLIENT_ID_URL_FORM' };
   if (!hosts.includes(url.hostname)) return { ok: false, reason: 'CLIENT_ID_HOST_NOT_ALLOWED' };
-  if (url.pathname === '/' || /(^|\/)\.\.?(\/|$)/.test(decodeURIComponent(url.pathname))) return { ok: false, reason: 'CLIENT_ID_PATH' };
+  let pathname: string;
+  try { pathname = decodeURIComponent(url.pathname); } catch { return { ok: false, reason: 'CLIENT_ID_PATH' }; }
+  if (pathname === '/' || /(^|\/)\.\.?(\/|$)/.test(pathname)) return { ok: false, reason: 'CLIENT_ID_PATH' };
   return { ok: true, url };
 }
 

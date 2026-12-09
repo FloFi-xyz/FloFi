@@ -50,6 +50,21 @@ web_modules/
 # Python bytecode (local governance checks)
 __pycache__/
 *.pyc
+*.pyo
+.pytest_cache/
+
+# Local security results, credential exports, database and debug dumps
+.secrets/
+.flofi-local/
+.security-scan/
+gitleaks-report*.json
+trufflehog-report*.json
+trufflehog-report*.jsonl
+*.credentials.json
+*.dump
+*.sql.gz
+*.har
+*.unredacted.*
 
 # Optional npm cache directory
 .npm

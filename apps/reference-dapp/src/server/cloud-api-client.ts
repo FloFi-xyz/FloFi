@@ -14,8 +14,9 @@ import { WALLET_PRINCIPAL_HEADER } from './run-ownership.ts';
 import { WORKFLOW_OWNER_HEADER } from '../domain/saved-workflow.ts';
 import { DEVELOPER_LIVE_HEADER } from '../workflow-runs/external-step.ts';
 import { originContextHeaders, type OriginContext } from '../workflow-runs/execution-origins.ts';
-import { currentTraceparent } from '@defi-workflow-engine/cloud-runtime';
+import { currentTraceparent, isApiAuthToken } from '@defi-workflow-engine/cloud-runtime';
 import { betaIdentityHeaders, currentBetaIdentity, type BetaRequestIdentity } from '../flight/beta-context.ts';
+import { isHostedDeployment } from './deployment.ts';
 import type { PreviewPurpose } from '../../backend/preview.ts';
 
 export type FlowResult<T> = { ok: true; value: T } | { ok: false; code: string; correlationId?: string;
@@ -48,7 +49,9 @@ export function cloudApiBaseUrl(env: Readonly<Record<string, string | undefined>
   if (!raw) return null;
   let url: URL; try { url = new URL(raw); } catch { throw new Error('CLOUD_API_CONFIGURATION_INVALID'); }
   const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
-  if (url.protocol !== 'https:' && !(loopback && url.protocol === 'http:') || url.username || url.password || url.search || url.hash) throw new Error('CLOUD_API_CONFIGURATION_INVALID');
+  const hosted = isHostedDeployment(env);
+  if (url.protocol !== 'https:' && !(loopback && url.protocol === 'http:' && !hosted) || url.username || url.password || url.search || url.hash
+    || hosted && (loopback || !isApiAuthToken(env.API_AUTH_TOKEN))) throw new Error('CLOUD_API_CONFIGURATION_INVALID');
   return url;
 }
 

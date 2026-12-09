@@ -221,7 +221,11 @@ export async function readFinopsReport(host: AdminHost, period: Period, now: Dat
     const overlapping = provider.coverage.filter(coverage => coverage.period.from < period.to && coverage.period.to > period.from).slice(0, 3);
     const meters = (await Promise.all(overlapping.map(async coverage => {
       const measurements = await readFinancialMeters(host, provider.id, coverage.period.from).catch(() => []);
-      return measurements.map(meter => ({ ...meter, collectedAt: coverage.collectedAt }));
+      // This report also supplies the client-side integrations panel. Keep internal
+      // project identifiers and storage-only dimensions out of its serialized data.
+      return measurements.map(({ service, metric, amount, unit, period, basis }) => (
+        { service, metric, amount, unit, period, basis, collectedAt: coverage.collectedAt }
+      ));
     }))).flat();
     // A selected period can intersect a provider's monthly aggregate without
     // containing it. Include only meters whose whole period fits.

@@ -85,7 +85,7 @@ async function attempt(deps: DispatchDeps, transport: WebhookTransport, claim: D
     return status;
   };
   if (!await deps.store.projectActive(scope.projectId)) return settle('DEAD', null, 'PROJECT_DISABLED', null);
-  if (claim.environment === 'production' && claim.event.type.startsWith('execution.')) {
+  if (claim.event.type.startsWith('execution.')) {
     const h = await deps.handoffs?.forRequester(claim.event.approvalId, { kind: 'DEVELOPER_PROJECT',
       ref: developerRequesterRef(scope.projectId, scope.environment) }, now);
     if (h?.status !== 'APPLIED' || !h.shareStatus) return settle('DEAD', null, 'SHARING_WITHDRAWN', null);

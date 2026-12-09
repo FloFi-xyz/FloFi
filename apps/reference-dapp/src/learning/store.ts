@@ -448,15 +448,21 @@ export function createLearningStore(db: Database, tenantId: string) {
      * SHA-256 of its jsonb text); null disables the glossary. ADMIN-style optimistic concurrency: a concurrent writer gets a version conflict.
      */
     async appendKnowledge(input: { readonly expectedVersion: number; readonly document: unknown | null; readonly evaluationId: string | null;
-      readonly restoredFrom: number | null; readonly createdBy: string; readonly reason: string | null }, now: Date): Promise<KnowledgeVersion> {
+      readonly restoredFrom: number | null; readonly createdBy: string; readonly reason: string | null }, now: Date,
+      audit?: (tx: Queryable, version: KnowledgeVersion) => Promise<void>): Promise<KnowledgeVersion> {
       if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0) throw new Error('LEARNING_KNOWLEDGE_VERSION_CONFLICT');
       if (!ACTOR.test(input.createdBy) || (input.reason !== null && !REASON.test(input.reason))) throw new Error('LEARNING_DECISION_INVALID');
+      async function append(tx: Queryable): Promise<KnowledgeVersion> {
+        const { rows } = await tx.query<VersionRecord>(`INSERT INTO learning_knowledge_versions (tenant_id, version, document, document_sha256, evaluation_id, restored_from,
+          created_by, reason, created_at) VALUES ($1, $2, $3::jsonb, CASE WHEN $3::jsonb IS NULL THEN NULL ELSE encode(sha256(convert_to($3::jsonb::text, 'UTF8')), 'hex') END,
+          $4::bigint, $5, $6, $7, $8) RETURNING ${VERSION_COLUMNS}`, [tenantId, input.expectedVersion + 1, input.document === null ? null : JSON.stringify(input.document),
+        input.evaluationId, input.restoredFrom, input.createdBy, input.reason, now]);
+        const version = versionOf(rows[0]!);
+        await audit?.(tx, version);
+        return version;
+      }
       try {
-        const { rows } = await db.query<VersionRecord>(`INSERT INTO learning_knowledge_versions (tenant_id, version, document, document_sha256, evaluation_id, restored_from,
-            created_by, reason, created_at) VALUES ($1, $2, $3::jsonb, CASE WHEN $3::jsonb IS NULL THEN NULL ELSE encode(sha256(convert_to($3::jsonb::text, 'UTF8')), 'hex') END,
-            $4::bigint, $5, $6, $7, $8) RETURNING ${VERSION_COLUMNS}`, [tenantId, input.expectedVersion + 1, input.document === null ? null : JSON.stringify(input.document),
-          input.evaluationId, input.restoredFrom, input.createdBy, input.reason, now]);
-        return versionOf(rows[0]!);
+        return audit ? await db.transaction(append) : await append(db);
       } catch (error) {
         const message = error instanceof Error ? error.message : '';
         if (isUniqueViolation(error) || message.includes('LEARNING_KNOWLEDGE_VERSION_CONFLICT')) throw new Error('LEARNING_KNOWLEDGE_VERSION_CONFLICT', { cause: error });

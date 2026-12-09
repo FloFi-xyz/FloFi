@@ -15,6 +15,27 @@ const call = (port: number, agent: Agent | false, method: 'GET' | 'POST', path: 
 });
 
 describe('BUILD-INFRA-API-FAILOVER-CERT-001: a draining HTTP server finishes its work and takes no new work', () => {
+  it('shares overlapping readiness checks and starts a fresh check after failure', async () => {
+    const firstCheck = Promise.withResolvers<boolean>(), requestsArrived = Promise.withResolvers<void>();
+    let checks = 0, requests = 0;
+    const server = createHttpServer({ logger: createLogger({ service: 'test', sink: () => undefined }), authToken: null,
+      routes: [], ready: () => ++checks === 1 ? firstCheck.promise : Promise.resolve(true) });
+    server.on('request', () => { if (++requests === 2) requestsArrived.resolve(); });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const responses = Promise.all([call(port, false, 'GET', '/readyz'), call(port, false, 'GET', '/readyz')]);
+      await requestsArrived.promise;
+      firstCheck.reject(new Error('Fixture database unavailable'));
+      expect((await responses).map(({ status, body }) => ({ status, body }))).toEqual([
+        { status: 503, body: { ok: false } }, { status: 503, body: { ok: false } },
+      ]);
+      expect(checks).toBe(1);
+      expect(await call(port, false, 'GET', '/readyz')).toMatchObject({ status: 200, body: { ok: true } });
+      expect(checks).toBe(2);
+    } finally { server.close(); }
+  });
+
   it('after close(): in-flight answers close their kept-alive connection, readiness reports false, new connections are refused, close completes', async () => {
     let release!: () => void, holdReadiness = false, releaseReadiness!: () => void, slowArrived!: () => void, probeArrived!: () => void;
     const work = new Promise<void>(resolve => { release = resolve; }), readiness = new Promise<void>(resolve => { releaseReadiness = resolve; });

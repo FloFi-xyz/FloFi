@@ -222,6 +222,28 @@ describe('BUILD-DEVELOPER-001 webhook delivery', () => {
     expect((await t.db.query(`SELECT count FROM developer_usage WHERE project_id = $1 AND metric = 'execution.reconciled'`, [p.projectId])).rows).toEqual([{ count: '1' }]);
   });
 
+  it('discards queued sandbox execution events when the owner withdraws sharing before delivery', async () => {
+    const p = await developerProject(t.db), runtime = recordingRuntime(), box = inbox();
+    const api = developerApi({ db: t.db, runtime, env: LOOPBACK_ENV, transport: box.transport }, p.key);
+    const { approval, secret, surface } = await claimedApproval(api, true, runtime);
+    const scope = { projectId: p.projectId, environment: 'sandbox' } as const;
+    const store = createPgDeveloperStore(t.db, 'default'), handoffs = createPgHandoffStore(t.db, 'default'), clock = new Date();
+    await store.createEndpoint(scope, 'https://hooks.example.com/queued', [], 5, clock);
+    await store.recordEvents(scope, [
+      { type: 'approval.applied', approvalId: approval.id, dedupeKey: `approval.applied:${approval.id}`, data: { approvalId: approval.id } },
+      { type: 'execution.started', approvalId: approval.id, dedupeKey: 'execution.started:run-queued', data: { executionId: 'run-queued' } },
+    ], clock);
+    expect(await shareApproval(surface, secret, [WALLET], false)).toEqual({ statusShared: false });
+
+    const deps = { config: developerConfig(LOOPBACK_ENV), tenantId: 'default', store, handoffs, transport: box.transport, now: () => clock };
+    expect(await dispatchDeliveries(deps, { scope }, 10)).toEqual({ attempted: 2, succeeded: 1, retrying: 0, dead: 1 });
+    expect(box.received.map(request => JSON.parse(request.body).type)).toEqual(['approval.applied']);
+    expect(await store.listDeliveries(p.projectId, 10)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ eventType: 'approval.applied', status: 'SUCCEEDED' }),
+      expect.objectContaining({ eventType: 'execution.started', status: 'DEAD', lastError: 'SHARING_WITHDRAWN' }),
+    ]));
+  });
+
   it('preserves queued production deliveries during pause and rechecks sharing when delivery resumes', async () => {
     const { projectId } = await developerProject(t.db);
     const scope = { projectId, environment: 'production' } as const;
@@ -292,5 +314,15 @@ describe('BUILD-DEVELOPER-001 scheduler endpoint', () => {
       retrying: expect.any(Number), dead: expect.any(Number) } }]);
     expect((await call(env, { authorization: `Bearer ${token}` }, 'POST')).status).toBe(200);
     expect((await call(env, { authorization: `Bearer ${token}` }, 'DELETE')).status).toBe(405);
+  });
+
+  it('requires a bearer even when scheduler configuration came from an empty input', async () => {
+    const env = { ...LOOPBACK_ENV, FLOFI_DEVELOPER_DISPATCH_TOKEN_SHA256: createHash('sha256').digest('hex') };
+    const api = developerApi({ db: t.db, runtime: recordingRuntime(), env, transport: inbox().transport }, null);
+    const invalidHeaders: Record<string, string>[] = [{}, { authorization: 'Bearer short' }];
+    for (const headers of invalidHeaders) {
+      const response = await api('GET', '/internal/dispatch', undefined, headers);
+      expect(response).toMatchObject({ status: 401, body: { error: { code: 'UNAUTHORIZED', reason: 'DISPATCH_TOKEN_INVALID' } } });
+    }
   });
 });

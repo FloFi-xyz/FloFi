@@ -1,0 +1,95 @@
+title = "FloFi repository publication guard"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Explicitly public hexadecimal verification-key field"
+regexTarget = "match"
+regexes = ['''(?i)^verificationKey["']?\s*[:=]\s*["']0x[0-9a-f]{64}["']?$''']
+
+[[rules.allowlists]]
+description = "FloFi dispatch bearer-token digest fields"
+regexTarget = "match"
+regexes = ['''(?i)^FLOFI_(?:AUTOMATION|CHANNEL|DELEGATION|DEVELOPER)_DISPATCH_TOKEN_SHA256["']?\s*[:=]\s*["']?[0-9a-f]{64}["']?$''']
+
+[[rules]]
+id = "flofi-telegram-token"
+description = "Telegram bot token outside a known assignment"
+regex = '''(?:^|[^0-9])([0-9]{8,12}:AA[A-Za-z0-9_-]{33})(?:[^A-Za-z0-9_-]|$)'''
+secretGroup = 1
+keywords = [":aa"]
+
+[[rules]]
+id = "flofi-aws-access-key-id"
+description = "AWS access key ID outside a known assignment"
+regex = '''\b((?:AKIA|ASIA)[A-Z0-9]{16})\b'''
+secretGroup = 1
+keywords = ["akia", "asia"]
+
+# These are literal assignments to known secret names. Public provider IDs,
+# addresses, KMS key IDs, public keys, and hashes have no secret shape here.
+[[rules]]
+id = "flofi-credential-assignment"
+description = "Credential assigned to a server or infrastructure secret"
+regex = '''(?i)\b(?:FLOFI_[A-Z0-9_]*(?:_SECRET|_API_KEY|_PRIVATE_KEY)|FLOFI_FINOPS_[A-Z0-9_]*_TOKEN|FLOFI_(?:READINESS|BACKEND|(?:AUTOMATION|CHANNEL|DELEGATION|DEVELOPER)_DISPATCH)_TOKEN|(?:OPENAI|ANTHROPIC|ALCHEMY|INFURA|HELIUS|QUICKNODE|ANKR|CHAINSTACK|NEON)_API_KEY|(?:VERCEL|RAILWAY|CIRCLECI|CIRCLE)(?:_API|_PROJECT)?_TOKEN|(?:TELEGRAM_BOT|API_AUTH|OAUTH)_TOKEN|PRIVY_(?:APP_SECRET|AUTHORIZATION_PRIVATE_KEY|WALLET_AUTHORIZATION_KEY)|TURNKEY_API_PRIVATE_KEY|AWS_(?:SECRET_ACCESS_KEY|SESSION_TOKEN)|(?:APP_)?(?:SESSION|OAUTH|ENCRYPTION|WEBHOOK|JWT|COOKIE_SIGNING)_(?:SECRET|KEY|CLIENT_SECRET))["']?[ \t]*([:=][ \t]*(?:"(?:[^"\\\r\n]|\\[^\r\n]){13,}"|'(?:[^'\\\r\n]|\\[^\r\n]){13,}')|=[ \t]*[A-Za-z0-9_][^\s'"`$#<>,;()]{12,})(?:[\r\n\t ,;}`]|$)'''
+secretGroup = 1
+keywords = ["secret", "_key", "_token"]
+
+[[rules.allowlists]]
+description = "Exact environment or angle-bracket template references in credential assignments"
+regexTarget = "secret"
+regexes = ['''^[:=][ \t]*["'](?:\$\{[A-Z_][A-Z0-9_]*\}|<[a-zA-Z0-9 _-]+>)["']$''',
+           '''^=[ \t]*process\.env\.[A-Z_][A-Z0-9_]*$''']
+
+[[rules]]
+id = "flofi-postgres-password"
+description = "Literal PostgreSQL URL password"
+regex = '''(?i)\bpostgres(?:ql)?://[^\s:@/"'`<>]+:([^\s@/"'`<>${}]{1,})@(?:[a-z0-9.-]+|\[[a-z0-9:]+\])'''
+secretGroup = 1
+keywords = ["postgres://", "postgresql://"]
+
+[[rules]]
+id = "flofi-http-basic-url"
+description = "Literal credentials in HTTP URL userinfo"
+regex = '''(?i)\bhttps?://[^\s:@/"'`<>]+:([^\s@/"'`<>${}]{3,})@[a-z0-9.-]+'''
+secretGroup = 1
+keywords = ["http://", "https://"]
+
+[[rules]]
+id = "flofi-rpc-url-key"
+description = "RPC credential in a provider URL or a named query parameter"
+regex = '''(?i)(?:alchemy\.com/v2/|infura\.io/v3/|quiknode\.pro/|[?&](?:api[_-]?key|access[_-]?token|auth[_-]?token)=)([A-Za-z0-9_-]{16,})(?:[^A-Za-z0-9_-]|$)'''
+secretGroup = 1
+keywords = ["alchemy.com", "infura.io", "quiknode.pro", "apikey=", "api_key=", "api-key=", "access_token=", "access-token=", "accesstoken=", "auth_token=", "auth-token=", "authtoken="]
+
+[[rules]]
+id = "flofi-wallet-private-key"
+description = "Wallet private key in a secret assignment or key import"
+regex = '''(?i)(?:\b(?:wallet[_-]?private[_-]?key|private[_-]?key|secret[_-]?key|privkey)["']?[ \t]*[:=][ \t]*|\bprivateKeyToAccount\([ \t]*|\b--private-key[ \t=]+)["']?((?:0x)?[0-9a-f]{64}|[1-9A-HJ-NP-Za-km-z]{80,90})(?:["'\r\n\t ,;)}`]|$)'''
+secretGroup = 1
+keywords = ["private", "secret", "privkey"]
+
+[[rules]]
+id = "flofi-solana-secret-array"
+description = "Solana secret-key bytes in an assignment or signer import"
+regex = '''(?i)(?:\b(?:secret[_-]?key|private[_-]?key)["']?[ \t]*[:=][ \t]*|\bfromSecretKey\(\s*(?:new Uint8Array\(\s*|Uint8Array\.from\(\s*)?)\[\s*((?:[0-9]{1,3}\s*,\s*){63}[0-9]{1,3})\s*\]'''
+secretGroup = 1
+keywords = ["secret", "private"]
+
+[[rules]]
+id = "flofi-solana-keypair-file"
+description = "Secret bytes in a conventionally named wallet keypair file"
+path = '''(?i)(?:^|/)(?:id|[a-z0-9_-]*keypair)\.json$'''
+regex = '''^\s*\[\s*((?:[0-9]{1,3}\s*,\s*){63}[0-9]{1,3})\s*\]\s*$'''
+secretGroup = 1
+
+[[rules]]
+id = "flofi-wallet-recovery-phrase"
+description = "Twelve to twenty-four words in a recovery phrase assignment"
+regex = '''(?i)\b(?:mnemonic|seed[_-]?phrase|recovery[_-]?phrase)["']?[ \t]*[:=][ \t]*["']?((?:[a-z]{3,8}[ \t]+){11}(?:(?:[a-z]{3,8}[ \t]+){3}){0,4}[a-z]{3,8})(?:["'`\r\n]|[ \t]*$)'''
+secretGroup = 1
+keywords = ["mnemonic", "seed", "recovery"]

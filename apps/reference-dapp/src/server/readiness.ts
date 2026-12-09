@@ -22,6 +22,7 @@ import { copilotConfig, copilotTuning } from './copilot-service.ts';
 import { copilotConfiguredMode } from './copilot-providers.ts';
 import { deploymentEnvironment, isHostedDeployment, type DeploymentEnvironment } from './deployment.ts';
 import { cloudFlowMode, embeddedRuntime, flowRuntimeKind, type FlowRuntimeKind } from './flow-runtime.ts';
+import { cloudApiBaseUrl } from './cloud-api-client.ts';
 import { baseSepoliaRpcUrl } from './public-testnet-rpc.ts';
 import { configuredEvmReadRpc } from './bridge-read-rpc.ts';
 import type { Rpc } from './public-testnet-service.ts';
@@ -195,7 +196,8 @@ async function runtimeReadiness(env: Env, fetcher: typeof fetch): Promise<Readin
   } else if (kind === 'remote') {
     let status = 'CLOUD_API_UNAVAILABLE';
     try {
-      const base = new URL(env.API_BASE_URL!), target = new URL('readyz', base.href.endsWith('/') ? base : new URL(base.href + '/'));
+      const base = cloudApiBaseUrl(env)!;
+      const target = new URL('readyz', base.href.endsWith('/') ? base : new URL(base.href + '/'));
       const response = await fetcher(target, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10_000) });
       if (response.ok && (await response.json() as { ok?: unknown }).ok === true) status = 'READY';
     } catch { /* reported as unavailable; the URL is never echoed */ }

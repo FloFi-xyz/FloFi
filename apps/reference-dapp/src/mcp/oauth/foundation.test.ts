@@ -4,7 +4,7 @@
  * the Client ID Metadata Document checks (SSRF guard, exact redirect matching, the real Claude/ChatGPT documents). Offline.
  */
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { cimdClientId, fetchClientMetadata, isPublicAddress, parseClientMetadata, pinnedHttpsGet, redirectMatches, redirectUriAcceptable } from './cimd.ts';
 import { deriveKey, inviteAccepted, publicOrigin, readOAuthConfig, type OAuthConfig } from './config.ts';
 import { credentialDigest, credentialOf, newCredential, newId, pkceMatches, sealValue, TOKEN_PREFIX, unsealValue } from './crypto.ts';
@@ -135,6 +135,14 @@ describe('BUILD-MCP-002 Client ID Metadata Documents', () => {
       'https://claude.ai/', 'https://evil.example/oauth/x', 'https://claude.ai.evil.example/x', 'https://127.0.0.1/x', 'https://claude.ai/a/../b', 'not a url', 'https://CLAUDE.ai/oauth/x'])
       expect((await fetchClientMetadata(id, HOSTS, NOW, never)).ok, id).toBe(false);
     expect(cimdClientId(CLAUDE, HOSTS).ok).toBe(true);
+  });
+  it('classifies invalid percent-encoded paths without fetching metadata', async () => {
+    const fetcher = vi.fn();
+    for (const pathname of ['/oauth/%', '/oauth/%E2']) {
+      expect(await fetchClientMetadata(`https://claude.ai${pathname}`, HOSTS, NOW, fetcher)).toEqual({ ok: false, reason: 'CLIENT_ID_PATH' });
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(cimdClientId('https://claude.ai/oauth/%C3%A9', HOSTS).ok).toBe(true);
   });
   it('refuses documents that do not describe the URL, carry unusable redirects, need a secret, or break the transport bounds', () => {
     const url = new URL(CLAUDE), good = DOCUMENTS[CLAUDE] as Record<string, unknown>;

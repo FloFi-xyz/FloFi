@@ -199,8 +199,8 @@ async function internalDispatch(request: Request, method: string, config: Develo
   if (method !== 'GET' && method !== 'POST') return fail('METHOD_NOT_ALLOWED', 'METHOD_NOT_ALLOWED');
   if (request.headers.get('origin') !== null || request.headers.get('sec-fetch-site') !== null) fail('FORBIDDEN', 'BROWSER_ORIGIN_FORBIDDEN');
   if (!config.dispatchTokenDigest) return fail('NOT_FOUND', 'ROUTE_NOT_FOUND');
-  const bearer = /^Bearer ([^\s]{16,512})$/.exec(request.headers.get('authorization') ?? '')?.[1] ?? '';
-  if (!timingSafeEqual(createHash('sha256').update(bearer, 'utf8').digest(), config.dispatchTokenDigest)) fail('UNAUTHORIZED', 'DISPATCH_TOKEN_INVALID');
+  const bearer = /^Bearer ([^\s]{16,512})$/.exec(request.headers.get('authorization') ?? '')?.[1];
+  if (!bearer || !timingSafeEqual(createHash('sha256').update(bearer, 'utf8').digest(), config.dispatchTokenDigest)) fail('UNAUTHORIZED', 'DISPATCH_TOKEN_INVALID');
   const host = await hostOf(env, options), store = createPgDeveloperStore(host.db, host.tenantId);
   const result = await syncAndDispatch({ config, tenantId: host.tenantId, store, handoffs: createPgHandoffStore(host.db, host.tenantId),
     workflowRuns: createPgWorkflowRunStore(host.db, host.tenantId),

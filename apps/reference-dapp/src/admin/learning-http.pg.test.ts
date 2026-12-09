@@ -95,6 +95,13 @@ describe('BUILD-CHAT-LEARNING-001 admin AI Learning API', () => {
     expect((await call(operator, { action: 'publish', expectedVersion: 1 })).body).toMatchObject({ ok: true, version: 2, evaluation: { entries: 3 } });
     expect((await call(operator, { action: 'rollback', expectedVersion: 2, toVersion: 1, reason: 'restore v1' })).body).toMatchObject({ ok: true, version: 3 });
     expect(await store.activeKnowledge()).toMatchObject({ version: 3, restoredFrom: 1 });
+    await t.db.query(`ALTER TABLE admin_audit_events ADD CONSTRAINT fixture_learning_audit
+      CHECK (kind <> 'ADMIN_LEARNING_DISABLED') NOT VALID`);
+    try {
+      expect(await call(operator, { action: 'disable', expectedVersion: 3 }))
+        .toMatchObject({ status: 503, body: { code: 'ADMIN_STORE_UNAVAILABLE' } });
+      expect(await store.activeKnowledge()).toMatchObject({ version: 3 });
+    } finally { await t.db.query('ALTER TABLE admin_audit_events DROP CONSTRAINT fixture_learning_audit'); }
     expect((await call(operator, { action: 'disable', expectedVersion: 3, reason: 'incident drill' })).body).toMatchObject({ ok: true, version: 4 });
     expect(await store.activeKnowledge()).toMatchObject({ version: 4, document: null });
     expect((await call(operator, { action: 'rollback', expectedVersion: 4, toVersion: 9 })).body).toMatchObject({ ok: false, code: 'ADMIN_LEARNING_VERSION_UNKNOWN' });
@@ -157,10 +164,17 @@ describe('BUILD-CHAT-LEARNING-001 admin AI Learning API', () => {
     expect(JSON.stringify(view)).not.toMatch(/zzsol|dddddddddd/);
 
     // The purge follows the deployment's current basis: under consent, every identity without a consent loses what automatic learning produced.
-    const purge = await handleLearningAdmin(new Request(`${ORIGIN}/admin/api/learning`, { method: 'POST', body: JSON.stringify({ action: 'purge-automatic' }),
+    const purge = () => handleLearningAdmin(new Request(`${ORIGIN}/admin/api/learning`, { method: 'POST', body: JSON.stringify({ action: 'purge-automatic' }),
       headers: { host: DOMAIN, 'x-forwarded-proto': 'https', origin: ORIGIN, 'content-type': 'application/json', cookie: operator.cookie, 'x-flofi-admin-csrf': operator.csrf } }),
     { ...options(), env: { ...adminEnv, ...learningEnv, FLOFI_LEARNING_AUTOMATIC: 'consent' } });
-    expect(await purge.json()).toEqual({ ok: true, mode: 'CONSENT', subjects: 1 });
+    await t.db.query(`ALTER TABLE admin_audit_events ADD CONSTRAINT fixture_purge_audit
+      CHECK (kind <> 'ADMIN_LEARNING_AUTOMATIC_PURGE_STARTED') NOT VALID`);
+    try {
+      expect((await purge()).status).toBe(503);
+      expect((await t.db.query(`SELECT count(*)::int AS n FROM learning_evidence`)).rows).toEqual([{ n: 1 }]);
+    } finally { await t.db.query('ALTER TABLE admin_audit_events DROP CONSTRAINT fixture_purge_audit'); }
+    expect(await (await purge()).json()).toEqual({ ok: true, mode: 'CONSENT', subjects: 1 });
+    expect((await audit('ADMIN_LEARNING_AUTOMATIC_PURGE_STARTED')).map(r => [r.outcome, r.detail])).toEqual([['OK', { mode: 'CONSENT' }]]);
     expect((await t.db.query(`SELECT count(*)::int AS n FROM learning_evidence`)).rows).toEqual([{ n: 0 }]);
     expect((await t.db.query(`SELECT count(*)::int AS n FROM learning_memories WHERE term = 'zzsol'`)).rows).toEqual([{ n: 0 }]);
     expect((await audit('ADMIN_LEARNING_AUTOMATIC_PURGED')).map(r => [r.outcome, r.detail])).toEqual([['OK', { mode: 'CONSENT', subjects: 1 }]]);

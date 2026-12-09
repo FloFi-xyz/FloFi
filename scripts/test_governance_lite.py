@@ -8,8 +8,8 @@ import sys
 import tempfile
 import unittest
 
-from governance_lite import (CONTRACTS, DEPENDENCY_POLICY, GOVERNANCE, SBOM_SCRIPT, control_errors, release_age_errors, secret_errors,
-                             validate)
+from governance_lite import (CIRCLECI, CONTRACTS, DEPENDENCY_POLICY, GOVERNANCE, SBOM_SCRIPT, SECRET_SCAN_FILES, control_errors,
+                             release_age_errors, secret_errors, secret_scan_control_errors, validate)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -19,7 +19,8 @@ def safety_files():
              "scripts/bootstrap-ci.py", "CLAUDE.md", "docs/SCOPE_GUARD.md", "package.json",
              "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", DEPENDENCY_POLICY, SBOM_SCRIPT,
              "scripts/dependency_security.py", "scripts/sbom_verify.py", "scripts/function_traces.py",
-             "scripts/client_artifact_scan.py", "scripts/ci-build-sentinels.sh", "LICENSES/Apache-2.0.txt", "LICENSES/AGPL-3.0-only.txt"]
+             "scripts/client_artifact_scan.py", "scripts/ci-build-sentinels.sh", "LICENSES/Apache-2.0.txt", "LICENSES/AGPL-3.0-only.txt",
+             CIRCLECI, *SECRET_SCAN_FILES]
     return {path: (ROOT / path).read_text() for path in paths}
 
 
@@ -29,6 +30,16 @@ class GovernanceLite(unittest.TestCase):
 
     def assert_passes(self, files=None, branch="codex/future-product"):
         self.assertEqual(validate(files or self.files, branch), [])
+
+    def test_circleci_credential_scan_cannot_be_removed_or_ignored(self):
+        self.assertEqual(secret_scan_control_errors(self.files), [])
+        command = 'python3 scripts/secret_scan.py --range "$base" HEAD'
+        for replacement in ("echo skipped", command + " || true", "exit 0\n            " + command,
+                            "if false; then\n            " + command + "\n            fi"):
+            altered = self.files | {CIRCLECI: self.files[CIRCLECI].replace(command, replacement)}
+            self.assertTrue(secret_scan_control_errors(altered))
+        loose = self.files["scripts/gitleaks.toml"].replace("useDefault = true", "useDefault = false")
+        self.assertTrue(secret_scan_control_errors(self.files | {"scripts/gitleaks.toml": loose}))
 
     def test_a_normal_product_changes_without_path_manifest(self):
         for path in ("packages/reference-compiler/src/ir.ts", "apps/reference-dapp/src/server/service.ts",

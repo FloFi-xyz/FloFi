@@ -27,6 +27,7 @@ import { appendSettingsVersion, readActiveSettings, readSettingsVersion, type Se
 import { networkScope } from '../server/network-scope.ts';
 import { COPILOT_TOOL_DEFINITIONS, copilotToolsEnabled, type CopilotToolkit } from '../platform/copilot-tools.ts';
 import { adminMutation, codeOf, json, readJsonObject, type AdminHttpOptions } from './http.ts';
+import { recordAudit } from './store.ts';
 
 export type SettingsHttpOptions = AdminHttpOptions & { readonly fetch?: typeof fetch };
 export const PROBE_WINDOW_MS = 600_000, PROBE_LIMIT = 10;
@@ -187,13 +188,19 @@ export async function handleCopilotSettings(request: Request, options: SettingsH
   if (active && same(active.document, stored)) return json(409, { ok: false, code: 'ADMIN_SETTINGS_UNCHANGED' });
   if (!active && document === null) return json(409, { ok: false, code: 'ADMIN_SETTINGS_UNCHANGED' });
   try {
-    const written = await appendSettingsVersion(db, tenantId, { key: 'copilot', expectedVersion: expected, document: stored, restoredFrom, createdBy: actor, reason });
-    await audit(kind, 'OK', null, { version: written.version, restoredFrom, model: document?.default.model ?? null,
-      providers: document ? documentProviders(document).join(',') : null,
-      overrides: document ? Object.keys(document.overrides).sort().join(',') || null : null });
+    const written = await db.transaction(async tx => {
+      const version = await appendSettingsVersion(tx, tenantId, { key: 'copilot', expectedVersion: expected, document: stored, restoredFrom, createdBy: actor, reason });
+      await recordAudit(tx, tenantId, { actor, kind, outcome: 'OK', target: 'settings:copilot',
+        detail: { version: version.version, restoredFrom, model: document?.default.model ?? null,
+          providers: document ? documentProviders(document).join(',') : null,
+          overrides: document ? Object.keys(document.overrides).sort().join(',') || null : null } });
+      return version;
+    });
     return json(200, { ok: true, version: written.version });
   } catch (error) {
-    const code = codeOf(error, 'ADMIN_STORE_UNAVAILABLE');
-    return json(code === 'ADMIN_SETTINGS_VERSION_CONFLICT' ? 409 : 503, { ok: false, code });
+    if (error instanceof Error && error.message === 'ADMIN_SETTINGS_VERSION_CONFLICT') {
+      return json(409, { ok: false, code: 'ADMIN_SETTINGS_VERSION_CONFLICT' });
+    }
+    return json(503, { ok: false, code: 'ADMIN_STORE_UNAVAILABLE' });
   }
 }

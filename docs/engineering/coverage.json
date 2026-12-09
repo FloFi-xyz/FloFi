@@ -846,6 +846,10 @@
       "path": "apps/reference-dapp/src/server/history-principals.test.ts",
       "stage": "unit"
     },
+    "app.server.request-body": {
+      "path": "apps/reference-dapp/src/server/request-body.test.ts",
+      "stage": "unit"
+    },
     "app.server.journey-telemetry": {
       "path": "apps/reference-dapp/src/server/journey-telemetry.test.ts",
       "stage": "unit"
@@ -2086,6 +2090,10 @@
       "path": "apps/reference-dapp/src/server/native-signing/deeplink/nacl-box.test.ts",
       "stage": "unit"
     },
+    "app.app.api.native-signing.route": {
+      "path": "apps/reference-dapp/src/app/api/native-signing/[...path]/route.test.ts",
+      "stage": "unit"
+    },
     "app.server.native-signing.deeplink.protocol": {
       "path": "apps/reference-dapp/src/server/native-signing/deeplink/protocol.test.ts",
       "stage": "unit"
@@ -2576,6 +2584,14 @@
     },
     "scripts.test_ci_client_artifact_scan": {
       "path": "scripts/test_ci_client_artifact_scan.py",
+      "stage": "governance"
+    },
+    "scripts.test_secret_scan": {
+      "path": "scripts/test_secret_scan.py",
+      "stage": "governance"
+    },
+    "scripts.test_ci_public_evidence": {
+      "path": "scripts/test_ci_public_evidence.py",
       "stage": "governance"
     },
     "app.server.ordered-reads": {
@@ -7257,7 +7273,11 @@
         "vitest.config.ts",
         "scripts/bitcoin-route-matrix.mjs",
         "scripts/client_artifact_scan.py",
-        "scripts/ci-build-sentinels.sh"
+        "scripts/ci-build-sentinels.sh",
+        "scripts/bootstrap-gitleaks.py",
+        "scripts/gitleaks.toml",
+        "scripts/secret_scan.py",
+        "scripts/public_evidence.py"
       ],
       "suites": [
         "scripts.test_ci_agent_evolution",
@@ -7270,7 +7290,9 @@
         "scripts.test_ci_optimization",
         "scripts.test_ci_source_snapshot",
         "scripts.test_ci_vercel_deployment_cleanup",
-        "scripts.test_governance_lite"
+        "scripts.test_governance_lite",
+        "scripts.test_secret_scan",
+        "scripts.test_ci_public_evidence"
       ],
       "gaps": [
         "Static/config contracts do not deploy or prove hosted Vercel/Railway/Cloud Build operations; CI branch protection remains owner-managed.",
@@ -9110,6 +9132,7 @@
       "id": "server--security",
       "primary": "flofi-security",
       "dependencies": [
+        "flofi-channels",
         "flofi-chat",
         "flofi-data-privacy",
         "flofi-developers",
@@ -9125,7 +9148,8 @@
         "apps/reference-dapp/src/server/run-ownership.ts",
         "apps/reference-dapp/src/server/session-principal.ts",
         "apps/reference-dapp/src/server/history-principals.ts",
-        "apps/reference-dapp/src/server/public-request-limit.ts"
+        "apps/reference-dapp/src/server/public-request-limit.ts",
+        "apps/reference-dapp/src/server/request-body.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -9136,6 +9160,7 @@
         "app.server.history-principals",
         "app.copilot-action",
         "app.server.public-request-limit.pg",
+        "app.server.request-body",
         "app.card-action"
       ],
       "gaps": [
@@ -10686,6 +10711,7 @@
       "suites": [
         "app.channels.telegram.native-signing.pg",
         "app.mcp.native-signing.pg",
+        "app.app.api.native-signing.route",
         "app.server.native-signing.pages",
         "app.server.native-signing.pg",
         "app.server.native-signing.review",

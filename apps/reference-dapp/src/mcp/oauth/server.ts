@@ -17,6 +17,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { betaAccessMode } from '../../flight/beta-access.ts';
 import { requireFlightAccess } from '../../server/flight-access.ts';
+import { readBoundedRequestText, RequestBodyTooLargeError } from '../../server/request-body.ts';
 import { bindMcpBetaAccount, type McpBetaHost } from '../beta-access.ts';
 import { mcpStateHost } from './runtime.ts';
 import type { BetaRequestIdentity } from '../../flight/beta-context.ts';
@@ -105,10 +106,12 @@ function ipBucket(config: OAuthConfig, request: Request): string {
 }
 async function readForm(request: Request): Promise<Map<string, string> | null> {
   if (!(request.headers.get('content-type') ?? '').toLowerCase().startsWith('application/x-www-form-urlencoded')) return null;
-  const declared = Number(request.headers.get('content-length') ?? '0');
-  if (Number.isFinite(declared) && declared > MAX_FORM_BYTES) return null;
-  const text = await request.text();
-  return text.length > MAX_FORM_BYTES ? null : single(new URLSearchParams(text));
+  try {
+    return single(new URLSearchParams(await readBoundedRequestText(request, MAX_FORM_BYTES)));
+  } catch (error) {
+    if (error instanceof RequestBodyTooLargeError) return null;
+    throw error;
+  }
 }
 
 /** The browser's FloFi account, from the sealed account cookie, if it is still an active account of this deployment. */
@@ -288,14 +291,11 @@ async function register(ctx: Context, request: Request): Promise<Response> {
   const { config } = ctx;
   if (!config.dcr.enabled) return json({ error: 'invalid_request' }, 404);
   if (!await ctx.store.allow(`register:ip:${ipBucket(config, request)}`, LIMITS.register[0], LIMITS.register[1], ctx.now)) return oauthError('slow_down', 429);
-  const declared = Number(request.headers.get('content-length') ?? '0');
-  if (!(request.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json') || (Number.isFinite(declared) && declared > MAX_FORM_BYTES))
+  if (!(request.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json'))
     return oauthError('invalid_client_metadata');
   let meta: Record<string, unknown>;
   try {
-    const text = await request.text();
-    if (text.length > MAX_FORM_BYTES) return oauthError('invalid_client_metadata');
-    const parsed: unknown = JSON.parse(text);
+    const parsed: unknown = JSON.parse(await readBoundedRequestText(request, MAX_FORM_BYTES));
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return oauthError('invalid_client_metadata');
     meta = parsed as Record<string, unknown>;
   } catch { return oauthError('invalid_client_metadata'); }

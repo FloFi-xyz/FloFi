@@ -4,7 +4,7 @@
  * CSRF and invite codes, PKCE S256, exact redirects, `iss`, resource binding, refresh rotation and reuse, revocation,
  * narrow DCR, abuse limits, fail-closed configuration and no credential in any log line. No network, no wallet.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../../../../packages/cloud-runtime/test/pg-harness.ts';
 import { createPgOAuthStore } from './pg-store.ts';
 import { CHATGPT, CHATGPT_REDIRECT, CLAUDE, CLAUDE_CODE, CLAUDE_REDIRECT, consentForm, INVITE, memoryOAuthLogger, oauthClient, oauthEnv, ORIGIN, pkce, signIn } from './oauth-test-harness.ts';
@@ -202,6 +202,29 @@ describe('BUILD-MCP-002 token endpoint', () => {
 });
 
 describe('BUILD-MCP-002 dynamic registration and abuse limits', () => {
+  it.each([
+    ['token', 'application/x-www-form-urlencoded', 'invalid_request'],
+    ['revoke', 'application/x-www-form-urlencoded', 'invalid_request'],
+    ['register', 'application/json', 'invalid_client_metadata'],
+  ] as const)('cancels an oversized %s stream at the OAuth byte limit', async (route, contentType, error) => {
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(8_192));
+        controller.enqueue(new Uint8Array(1));
+      },
+      cancel,
+    });
+    const init: RequestInit & { duplex: 'half' } = {
+      method: 'POST', duplex: 'half', body, headers: { 'content-type': contentType },
+    };
+    const response = await handleOAuthRequest(route, new Request(`${ORIGIN}/oauth/${route}`, init), {
+      env: oauthEnv({ FLOFI_MCP_OAUTH_DCR: 'enabled' }), store: store(),
+    });
+    expect([response.status, await response.json()]).toEqual([400, { error }]);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it('registers only narrow public clients when DCR is enabled', async () => {
     expect((await oauthClient({ env: oauthEnv(), store: store() }).register({ redirect_uris: [CLAUDE_REDIRECT] })).status).toBe(404);
     const client = oauthClient({ env: oauthEnv({ FLOFI_MCP_OAUTH_DCR: 'enabled' }), store: store() });

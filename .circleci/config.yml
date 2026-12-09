@@ -222,7 +222,8 @@ jobs:
       - image: cimg/node:24.21.0
     resource_class: small
     steps:
-      - checkout
+      - checkout:
+          method: full
       - run:
           name: "Governance gate"
           command: |
@@ -239,6 +240,19 @@ jobs:
             # A push build of a branch sees only its last commit as HEAD^1 HEAD; check every commit the branch adds to main.
             git fetch --no-tags origin main
             git diff --check "$(git merge-base FETCH_HEAD HEAD)" HEAD
+      - run:
+          name: "Scan credentials introduced by this revision"
+          command: |
+            set -euo pipefail
+            export PYTHONDONTWRITEBYTECODE=1
+            scanner_dir="$(mktemp -d)"
+            trap 'rm -rf -- "$scanner_dir"' EXIT
+            python3 scripts/bootstrap-gitleaks.py "$scanner_dir/gitleaks"
+            export PATH="$scanner_dir:$PATH"
+            python3 -m unittest discover -s scripts -p 'test_secret_scan.py'
+            base="$(git merge-base FETCH_HEAD HEAD)"
+            if [ "$CIRCLE_BRANCH" = main ]; then base="$(git rev-parse HEAD^1)"; fi
+            python3 scripts/secret_scan.py --range "$base" HEAD
       - run:
           name: "Advisory engineering knowledge impact"
           command: |

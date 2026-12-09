@@ -69,9 +69,17 @@ export function createAdminStore(db: Database, tenantId: string) {
         return principal(rows[0]);
       });
     },
-    async createSession(input: { readonly sessionId: string; readonly principalId: string; readonly createdAt: Date; readonly expiresAt: Date }): Promise<void> {
-      await db.query(`INSERT INTO admin_sessions (tenant_id, session_id, principal_id, created_at, expires_at) VALUES ($1, $2, $3, $4, $5)`,
+    async createSession(input: { readonly sessionId: string; readonly principalId: string; readonly createdAt: Date; readonly expiresAt: Date }): Promise<boolean> {
+      return db.transaction(async tx => {
+        // The lock serializes issuance with revocation of this grant.
+        const inserted = await tx.query(`INSERT INTO admin_sessions (tenant_id, session_id, principal_id, created_at, expires_at)
+          SELECT tenant_id, $2, principal_id, $4, $5 FROM admin_principals
+          WHERE tenant_id = $1 AND principal_id = $3 AND state = 'ACTIVE' FOR UPDATE`,
         [tenantId, input.sessionId, input.principalId, input.createdAt, input.expiresAt]);
+        if (inserted.rowCount !== 1) return false;
+        await recordAudit(tx, tenantId, { actor: input.principalId, kind: 'ADMIN_SIGN_IN', outcome: 'OK', target: input.principalId });
+        return true;
+      });
     },
     /** The live session and its ACTIVE principal, or null (unknown, ended, expired, or the grant was revoked). */
     async readSession(sessionId: string, principalId: string, now: Date): Promise<AdminSessionRow | null> {
@@ -83,16 +91,20 @@ export function createAdminStore(db: Database, tenantId: string) {
       const row = rows[0];
       return row ? { sessionId: row.session_id, principal: principal(row), expiresAt: row.expires_at } : null;
     },
-    async endSession(sessionId: string, reason: 'SIGNED_OUT' | 'REVOKED'): Promise<boolean> {
-      const { rowCount } = await db.query(`UPDATE admin_sessions SET ended_at = now(), end_reason = $3 WHERE tenant_id = $1 AND session_id = $2 AND ended_at IS NULL`,
-        [tenantId, sessionId, reason]);
-      return rowCount === 1;
+    async signOut(sessionId: string, principalId: string): Promise<void> {
+      await db.transaction(async tx => {
+        const { rowCount } = await tx.query(`UPDATE admin_sessions SET ended_at = now(), end_reason = 'SIGNED_OUT'
+          WHERE tenant_id = $1 AND session_id = $2 AND principal_id = $3 AND ended_at IS NULL`, [tenantId, sessionId, principalId]);
+        if (rowCount === 1) await recordAudit(tx, tenantId, { actor: principalId, kind: 'ADMIN_SIGN_OUT', outcome: 'OK', target: principalId });
+      });
     },
     /** Operator CLI: end every open admin session of the tenant (keeps the grants). */
     async endAllSessions(): Promise<number> {
-      const { rowCount } = await db.query(`UPDATE admin_sessions SET ended_at = now(), end_reason = 'REVOKED' WHERE tenant_id = $1 AND ended_at IS NULL`, [tenantId]);
-      await recordAudit(db, tenantId, { actor: 'cli', kind: 'ADMIN_SESSIONS_REVOKED', outcome: 'OK', detail: { sessionsEnded: rowCount } });
-      return rowCount;
+      return db.transaction(async tx => {
+        const { rowCount } = await tx.query(`UPDATE admin_sessions SET ended_at = now(), end_reason = 'REVOKED' WHERE tenant_id = $1 AND ended_at IS NULL`, [tenantId]);
+        await recordAudit(tx, tenantId, { actor: 'cli', kind: 'ADMIN_SESSIONS_REVOKED', outcome: 'OK', detail: { sessionsEnded: rowCount } });
+        return rowCount;
+      });
     },
     audit: (event: AuditInput) => recordAudit(db, tenantId, event),
     async recentAudit(limit: number): Promise<AuditEvent[]> {

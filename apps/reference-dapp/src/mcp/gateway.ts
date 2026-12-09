@@ -25,6 +25,7 @@ import { withBetaIdentity, type BetaRequestIdentity } from '../flight/beta-conte
 import { mcpBetaIdentity, mcpBetaWallets, type McpBetaHost } from './beta-access.ts';
 import { mcpStateHost } from './oauth/runtime.ts';
 import { networkScope } from '../server/network-scope.ts';
+import { readBoundedRequestText, RequestBodyTooLargeError } from '../server/request-body.ts';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { portfolioConsent, portfolioLinksFrom, authenticate, principalScopes, readMcpConfig, type McpOAuthPrincipal, type McpPrincipal } from './config.ts';
 import { approvalFrameAncestorList, claudeAppDomain } from '../server/embedded-approval.ts';
@@ -207,13 +208,18 @@ async function serve(request: Request, options: GatewayOptions, budget: RequestB
   }
   seen.principal = principal.id;
   const declared = Number(request.headers.get('content-length') ?? '0');
-  if (Number.isFinite(declared) && declared > MCP_MAX_BODY_BYTES) return reject(413, 'MCP_REQUEST_TOO_LARGE');
+  if (request.method !== 'POST' && Number.isFinite(declared) && declared > MCP_MAX_BODY_BYTES) return reject(413, 'MCP_REQUEST_TOO_LARGE');
   let body: string | null;
   // A client that does not finish sending its (≤ 64 KiB) body in time is not waited for.
-  try { body = request.method === 'POST' ? await withinBudget(budget, MCP_UPSTREAM_TIMEOUTS.read, () => request.text()) : null; }
-  catch (error) { if (isDeadlineError(error)) return reject(408, 'MCP_REQUEST_BODY_TIMEOUT'); throw error; }
+  try {
+    body = request.method === 'POST' ? await withinBudget(budget, MCP_UPSTREAM_TIMEOUTS.read,
+      signal => readBoundedRequestText(request, MCP_MAX_BODY_BYTES, signal)) : null;
+  } catch (error) {
+    if (error instanceof RequestBodyTooLargeError) return reject(413, 'MCP_REQUEST_TOO_LARGE');
+    if (isDeadlineError(error)) return reject(408, 'MCP_REQUEST_BODY_TIMEOUT');
+    throw error;
+  }
   seen.body = body;
-  if (body !== null && Buffer.byteLength(body, 'utf8') > MCP_MAX_BODY_BYTES) return reject(413, 'MCP_REQUEST_TOO_LARGE');
   let betaIdentity: BetaRequestIdentity | null = null;
   if (betaAccessMode(env) !== 'open') {
     if (betaAccessMode(env) !== 'beta') return reject(403, 'BETA_ACCESS_CLOSED');
