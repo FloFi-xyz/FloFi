@@ -37,7 +37,7 @@ function unseal<T extends { e: number }>(kind: 'ac1' | 'as1', token: string | un
   const [prefix, body, mac, ...rest] = token.split('.');
   if (prefix !== kind || !body || !mac || rest.length) return null;
   const expected = createHmac('sha256', key).update(`${kind}.${body}`).digest(), supplied = Buffer.from(mac, 'base64url');
-  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return null;
+  if (supplied.length !== expected.length || supplied.toString('base64url') !== mac || !timingSafeEqual(supplied, expected)) return null;
   let value: T;
   try { value = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as T; } catch { return null; }
   return value && typeof value === 'object' && Number.isSafeInteger(value.e) && value.e > seconds(now) ? value : null;

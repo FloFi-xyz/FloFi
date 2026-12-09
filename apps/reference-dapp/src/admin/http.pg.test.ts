@@ -168,4 +168,38 @@ describe('BUILD-ADMIN-001 admin API (PostgreSQL)', () => {
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(response.headers.get('x-robots-tag')).toBe('noindex, nofollow');
   });
+
+  it('limits both stages of authentication in a shared database window and recovers after reset', async () => {
+    const limitedClock = new Date(clock.getTime() + 60_000);
+    await t.db.query(`INSERT INTO mcp_rate_limits (tenant_id, bucket, window_start, count)
+      VALUES ('default', 'admin-auth:challenge:shared', $1, 120), ('default', 'admin-auth:sign-in:shared', $1, 120)`, [limitedClock]);
+    const wallet = createTestWallet(), body = { address: wallet.address, chainId: 8453 };
+    const limited = { ...options(), now: () => limitedClock };
+    const before = (await audit()).length;
+    for (const [path, handler] of [
+      ['/admin/api/session/challenge', handleAdminChallenge], ['/admin/api/session', handleAdminSignIn],
+    ] as const) {
+      const response = await handler(post(path, body, new Map()), limited);
+      expect([response.status, response.headers.get('retry-after'), await response.json()])
+        .toEqual([429, '60', { ok: false, code: 'ADMIN_SIGN_IN_RATE_LIMITED' }]);
+    }
+    expect(await audit()).toHaveLength(before);
+    const next = await handleAdminChallenge(post('/admin/api/session/challenge', body, new Map()), {
+      ...limited, now: () => new Date(limitedClock.getTime() + 60_000),
+    });
+    expect(next.status).toBe(200);
+  });
+
+  it('does not open a session when its required audit event cannot be saved', async () => {
+    const wallet = createTestWallet();
+    const principal = await createAdminStore(t.db, 'default').grant({ account: wallet.address, role: 'OPERATOR', label: null });
+    await t.db.query(`ALTER TABLE admin_audit_events ADD CONSTRAINT fixture_sign_in_audit
+      CHECK (kind <> 'ADMIN_SIGN_IN' OR outcome <> 'OK') NOT VALID`);
+    try {
+      const { response, jar } = await signIn(wallet);
+      expect(response.status).toBe(503);
+      expect(jar.has('flofi_admin_session')).toBe(false);
+      expect((await t.db.query('SELECT 1 FROM admin_sessions WHERE principal_id = $1', [principal.principalId])).rowCount).toBe(0);
+    } finally { await t.db.query('ALTER TABLE admin_audit_events DROP CONSTRAINT fixture_sign_in_audit'); }
+  });
 });

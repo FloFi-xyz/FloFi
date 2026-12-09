@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { assertSchemaCompatible, CERTIFIED_FORWARD_MIGRATIONS, createPostgresWorkQueue, ensureTenant, migrate, SHIPPED_MIGRATIONS } from '@defi-workflow-engine/cloud-runtime';
@@ -14,6 +14,8 @@ import {
   claimFinancialSync, configureFinancialSync, financialSyncPeriods, finishFinancialSync, queueFinancialSync, readFinancialMeters, readFinancialSync,
 } from './sync-store.ts';
 import { readLedger, writeLedger } from './store.ts';
+import { readFinopsReport } from './report.ts';
+import { createAdminStore } from '../store.ts';
 
 let database: TestDatabase;
 let tenantIndex = 0;
@@ -21,7 +23,7 @@ let tenantIndex = 0;
 const envOf = (tenantId: string) => ({ FLOFI_FINOPS_SYNC: 'enabled', FLOFI_FINOPS_BILLING_TENANT: tenantId });
 const target = (id: FinancialProviderId, read: FinancialSyncAdapter['read']): FinancialSyncAdapter => ({ id, configured: () => true, read });
 const notConfigured = target('anthropic', async () => { throw new Error('unexpected provider read'); });
-const meter = (period: Period) => ({ scope: 'circleci' as const, environment: 'production' as const, project: 'FloFi-xyz/FloFi',
+const meter = (period: Period) => ({ scope: 'circleci' as const, environment: 'production' as const, project: 'fixture-private-project',
   service: 'certification', metric: 'credits', unit: 'credits', amount: '42', period });
 const metered = (period: Period): FinancialSyncResult => ({ kind: 'COMPLETE', entries: [], meters: [meter(period)],
   coverage: 'PARTIAL', limitations: ['INVOICE_UNAVAILABLE'] });
@@ -80,6 +82,21 @@ describe('autonomous Financial Sync on disposable PostgreSQL', () => {
     await expect(assertSchemaCompatible(database.db, SHIPPED_MIGRATIONS, before0030)).rejects.toThrow('MIGRATION_HISTORY_MISMATCH');
     const path = new URL('../../../../../packages/cloud-runtime/test/fixtures/0030_finops_sync.sql', import.meta.url);
     expect(createHash('sha256').update(await readFile(path)).digest('hex')).toBe(certificate.migrations[1]!.sha256);
+  });
+
+  it('audits a meter-only result and projects only report fields for the client', async () => {
+    const h = await host();
+    const period = { from: '2026-11-01', to: '2026-11-02' };
+    await plan(h, 'circleci', [{ period, historical: false }]);
+    expect(await engine(h.tenantId, [target('circleci', async () => metered(period))]).runOnce()).toBe(true);
+    expect(await readFinancialMeters(h, 'circleci', period.from)).toEqual([meter(period)]);
+    const report = await readFinopsReport(h, period, new Date('2026-11-03T00:00Z'));
+    expect(report.integrations.providers.find(provider => provider.id === 'circleci')?.meters)
+      .toEqual([{ service: 'certification', metric: 'credits', unit: 'credits', amount: '42', period, collectedAt: expect.any(String) }]);
+    const audit = await createAdminStore(h.db, h.tenantId).recentAudit(10);
+    expect(audit).toContainEqual(expect.objectContaining({ kind: 'ADMIN_FINOPS_SYNC', target: 'provider:circleci', outcome: 'OK',
+      detail: { method: 'AUTOMATIC_SNAPSHOT', rangeStart: period.from, rangeEnd: period.to, coverage: 'PARTIAL', meterCount: 1 } }));
+    expect(JSON.stringify({ client: report.integrations, audit })).not.toContain('fixture-private-project');
   });
 
   it('plans closed UTC billing windows and only refreshes recently closed periods when due', () => {
@@ -239,7 +256,7 @@ describe('autonomous Financial Sync on disposable PostgreSQL', () => {
           projectId: RAILWAY_FINANCIAL_PROJECT, environmentId: RAILWAY_PRODUCTION_ENVIRONMENT } })) } }))
       .mockImplementationOnce(async () => Response.json({ data: { usage: [] } }))
       .mockImplementationOnce(async () => Response.json({ errors: [{ message: 'Too many usage queries are running at once. Retry later.' }] }));
-    const worker = createFinancialSyncEngine({ host: h, env: { ...envOf(h.tenantId), FLOFI_FINOPS_RAILWAY_API_TOKEN: 'fixture-inert' },
+    const worker = createFinancialSyncEngine({ host: h, env: { ...envOf(h.tenantId), FLOFI_FINOPS_RAILWAY_API_TOKEN: randomBytes(32).toString('hex') },
       adapters: [infraFinancialAdapters[1]], fetcher });
     const state = async () => (await readFinancialSync(h)).providers.find(row => row.id === 'railway');
     await plan(h, 'railway', [{ period, historical: false }, { period: historical, historical: true }]);
@@ -362,6 +379,10 @@ describe('autonomous Financial Sync on disposable PostgreSQL', () => {
     await abandon([{ period: current, historical: false }], null);
     expect(await claimFinancialSync(h, ['circleci'], 24)).toBeNull();
     expect(await row()).toMatchObject({ periods: [], last_error: 'FINOPS_PROVIDER_UNAVAILABLE' });
+    const events = (await createAdminStore(h.db, h.tenantId).recentAudit(10)).filter(event => event.target === 'provider:circleci');
+    expect(events).toHaveLength(2);
+    for (const event of events) expect(event).toMatchObject({ kind: 'ADMIN_FINOPS_SYNC', outcome: 'FAILED',
+      code: 'FINOPS_PROVIDER_UNAVAILABLE', detail: { method: 'AUTOMATIC_SNAPSHOT', reason: 'LEASE_EXHAUSTED' } });
   });
 
   it('ends an active cycle when the credential is removed and starts a fresh plan when it returns', async () => {
@@ -401,7 +422,7 @@ describe('autonomous Financial Sync on disposable PostgreSQL', () => {
       expect(String(request)).toMatch(new RegExp('/' + exportId + '$'));
       return Response.json({ usage_export_job_id: exportId, state: 'completed', download_urls: [signed] });
     });
-    const worker = createFinancialSyncEngine({ host: h, env: { ...envOf(h.tenantId), FLOFI_FINOPS_CIRCLECI_BILLING_TOKEN: 'fixture-inert' },
+    const worker = createFinancialSyncEngine({ host: h, env: { ...envOf(h.tenantId), FLOFI_FINOPS_CIRCLECI_BILLING_TOKEN: randomBytes(32).toString('hex') },
       adapters: [circleCiFinancialAdapter], fetcher });
     await plan(h, 'circleci', [{ period, historical: false }]);
     expect(await worker.runOnce()).toBe(true);

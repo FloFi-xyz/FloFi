@@ -128,11 +128,15 @@ export async function claimFinancialSync(host: AdminHost, enabled: readonly Fina
         'UNAVAILABLE', ARRAY[$3::text], 0, '[]'::jsonb FROM finops_sync_jobs
       WHERE tenant_id = $1 AND provider = ANY($2::text[]) AND lease_expires_at <= clock_timestamp() AND attempts >= $4
         AND periods #>> '{0,historical}' = 'true' ${GAP_CONFLICT}`, [host.tenantId, enabled, providerFailure, MAX_ATTEMPTS - 1]);
-    await tx.query(`UPDATE finops_sync_jobs SET lease_token = NULL, lease_expires_at = NULL,
+    const { rows: abandoned } = await tx.query<{ provider: FinancialProviderId }>(`UPDATE finops_sync_jobs SET lease_token = NULL, lease_expires_at = NULL,
       next_run_at = clock_timestamp() + $3 * interval '1 hour', cycle_started_at = NULL, periods = '[]', checkpoint = NULL,
       attempts = 0, polls = 0, last_error = CASE WHEN periods #>> '{0,historical}' = 'true' THEN last_error ELSE $4 END
-      WHERE tenant_id = $1 AND provider = ANY($2::text[]) AND lease_expires_at <= clock_timestamp() AND attempts >= $5`,
+      WHERE tenant_id = $1 AND provider = ANY($2::text[]) AND lease_expires_at <= clock_timestamp() AND attempts >= $5 RETURNING provider`,
     [host.tenantId, enabled, hours, providerFailure, MAX_ATTEMPTS - 1]);
+    for (const { provider } of abandoned) {
+      await recordAudit(tx, host.tenantId, { actor: 'cli', kind: 'ADMIN_FINOPS_SYNC', outcome: 'FAILED', code: providerFailure,
+        target: `provider:${provider}`, detail: { method: 'AUTOMATIC_SNAPSHOT', reason: 'LEASE_EXHAUSTED' } });
+    }
     const { rows: [job] } = await tx.query<JobRow>(`SELECT provider, attempts, polls, checkpoint, periods, historical_review_at, cycle_started_at,
       lease_token, clock_timestamp() AS now FROM finops_sync_jobs WHERE tenant_id = $1 AND configured AND provider = ANY($2::text[])
         AND next_run_at <= clock_timestamp() AND (lease_expires_at IS NULL OR lease_expires_at <= clock_timestamp())
@@ -190,6 +194,9 @@ export async function failFinancialSync(host: AdminHost, lease: FinancialSyncLea
       polls = CASE WHEN $5 THEN polls ELSE 0 END, checkpoint = CASE WHEN $5 THEN checkpoint ELSE NULL END,
       periods = CASE WHEN $5 THEN periods ELSE '[]' END, cycle_started_at = CASE WHEN $5 THEN cycle_started_at ELSE NULL END
       WHERE tenant_id = $1 AND provider = $2`, [host.tenantId, lease.id, delay, code, retry, historical && !ACCOUNT_CODES.has(code)]);
+    if (!retry) await recordAudit(tx, host.tenantId, { actor: 'cli', kind: 'ADMIN_FINOPS_SYNC', outcome: 'FAILED', code,
+      target: `provider:${lease.id}`, detail: { method: 'AUTOMATIC_SNAPSHOT',
+        rangeStart: planned?.period.from ?? null, rangeEnd: planned?.period.to ?? null } });
     return true;
   });
 }
@@ -218,6 +225,11 @@ export async function finishFinancialSync(host: AdminHost, lease: FinancialSyncL
         collected_at = EXCLUDED.collected_at
       WHERE EXCLUDED.quality <> 'UNAVAILABLE' OR snapshot.quality = 'UNAVAILABLE'`,
     [host.tenantId, lease.id, planned.period.from, planned.period.to, result.coverage, result.limitations, result.meters.length, JSON.stringify(result.meters)]);
+    if (!scopes.length) await recordAudit(tx, host.tenantId, { actor: 'cli', kind: 'ADMIN_FINOPS_SYNC',
+      outcome: result.coverage === 'UNAVAILABLE' ? 'FAILED' : 'OK',
+      code: result.coverage === 'UNAVAILABLE' ? 'FINOPS_PROVIDER_NO_DATA' : null,
+      target: `provider:${lease.id}`, detail: { method: 'AUTOMATIC_SNAPSHOT',
+        rangeStart: planned.period.from, rangeEnd: planned.period.to, coverage: result.coverage, meterCount: result.meters.length } });
     const completedCycle = remaining.length === 0;
     const historicalComplete = planned.historical && !remaining.some(period => period.historical);
     await tx.query(`UPDATE finops_sync_jobs SET lease_token = NULL, lease_expires_at = NULL,

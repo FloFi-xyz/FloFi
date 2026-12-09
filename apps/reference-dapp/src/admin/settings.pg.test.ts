@@ -25,7 +25,7 @@ import { handleCopilotSettings, PROBE_LIMIT } from './settings-http.ts';
 
 const ORIGIN = 'https://admin.flofi.example', DOMAIN = 'admin.flofi.example';
 const adminEnv = { FLOFI_ADMIN: 'enabled', FLOFI_ADMIN_SESSION_SECRET: randomBytes(32).toString('hex') };
-const copilotEnv = { FLOFI_COPILOT: 'live', OPENAI_API_KEY: 'sk-test-not-a-real-key', OPENAI_COPILOT_MODEL: 'gpt-4.1-mini', DATABASE_URL: 'postgres://placeholder' };
+const copilotEnv = { FLOFI_COPILOT: 'live', OPENAI_API_KEY: randomBytes(32).toString('hex'), OPENAI_COPILOT_MODEL: 'gpt-4.1-mini', DATABASE_URL: 'postgres://placeholder' };
 const key = (() => { const c = adminConfig(adminEnv); if (!c.enabled) throw new Error(c.code); return c.key; })();
 const replay = JSON.parse(readFileSync(new URL('../../e2e/copilot/replay-v2.json', import.meta.url), 'utf8')) as { entries: { user: string[]; answer: { output: unknown } }[] };
 const RECORDED = replay.entries.find(entry => entry.user.length === 1 && entry.user[0] === 'Put 1 USDC into Aave on Base Sepolia')!;
@@ -83,6 +83,17 @@ afterAll(async () => {
 });
 
 describe('BUILD-ADMIN-001 Copilot settings API (PostgreSQL)', () => {
+  it('does not activate a settings version if its required audit event is unavailable', async () => {
+    const operator = await adminSession('OPERATOR');
+    await t.db.query(`ALTER TABLE admin_audit_events ADD CONSTRAINT fixture_settings_audit
+      CHECK (kind <> 'ADMIN_COPILOT_SETTINGS_SAVED') NOT VALID`);
+    try {
+      expect(await settings(operator, { action: 'save', expectedVersion: 0, document: documentWith('gpt-5-mini') }))
+        .toEqual({ status: 503, body: { ok: false, code: 'ADMIN_STORE_UNAVAILABLE' } });
+      expect((await t.db.query('SELECT 1 FROM admin_settings_versions')).rowCount).toBe(0);
+    } finally { await t.db.query('ALTER TABLE admin_audit_events DROP CONSTRAINT fixture_settings_audit'); }
+  });
+
   it('only operators change settings; viewers are refused and audited', async () => {
     const viewer = await adminSession('VIEWER');
     expect(await settings(viewer, { action: 'save', expectedVersion: 0, document: documentWith('gpt-5-mini') }))

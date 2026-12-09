@@ -86,6 +86,17 @@ describe('FinOps ledger authorization and rollout on disposable PostgreSQL', () 
     expect((await handleFinopsExport(request('export', filters), options())).status).toBe(401);
     expect((await handleFinopsExport(request('export', filters, operator, { 'x-flofi-admin-csrf': 'mismatch' }), options())).status).toBe(403);
   });
+
+  it('withholds the CSV when its required audit event cannot be saved', async () => {
+    await database.db.query(`ALTER TABLE admin_audit_events ADD CONSTRAINT fixture_finops_export_audit
+      CHECK (kind <> 'ADMIN_FINOPS_EXPORTED') NOT VALID`);
+    try {
+      const response = await handleFinopsExport(request('export', filters, viewer), options());
+      expect(response.status).toBe(503);
+      expect(response.headers.has('content-disposition')).toBe(false);
+      expect(await response.json()).toEqual({ ok: false, code: 'FINOPS_EXPORT_UNAVAILABLE' });
+    } finally { await database.db.query('ALTER TABLE admin_audit_events DROP CONSTRAINT fixture_finops_export_audit'); }
+  });
   it('serializes concurrent duplicates and audits the authorized batch without amount, currency, or notes', async () => {
     const both = await Promise.all([write(invoice), write(invoice)]);
     expect(await Promise.all(both.map(response => response.json()))).toEqual(expect.arrayContaining([

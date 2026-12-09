@@ -9,6 +9,7 @@ import { createTestWallet } from '../../../../packages/reference-reconciler/test
 import { challengeMessage, issueWalletChallenge, readWalletSession, verifyWalletSignIn } from '../server/wallet-session.ts';
 import { adminConfig } from './config.ts';
 import { authenticateAdmin, cookieValue, csrfRefusal, mutationRefusal, type AdminContext } from './guard.ts';
+import { readJsonObject } from './http.ts';
 import { ADMIN_SIGN_IN_STATEMENT, adminChallengeMessage, adminCsrfToken, adminCsrfValid, issueAdminChallenge, readAdminSession, sealAdminSession,
   verifyAdminSignature } from './session.ts';
 import type { AdminSessionRow } from './store.ts';
@@ -113,6 +114,27 @@ describe('BUILD-ADMIN-001 sealed admin session reference and CSRF token', () => 
     expect(adminCsrfValid(key, SESSION, null)).toBe(false);
     expect(adminCsrfValid(key, SESSION, csrf.slice(1))).toBe(false);
   });
+
+  it('rejects a session with a noncanonical encoding', () => {
+    expect(readAdminSession(key, token + '=', later(60), origin.domain)).toBeNull();
+  });
+});
+
+it('caps an unknown-length Admin body and cancels it at the byte limit', async () => {
+  let cancelled = false, chunks = 0;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      chunks += 1;
+      if (chunks === 4) controller.close();
+      else controller.enqueue(new Uint8Array(8193).fill(32));
+    },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+  const request = new Request(origin.uri, { method: 'POST', body, duplex: 'half' } as RequestInit);
+  expect(await readJsonObject(request)).toBeNull();
+  expect(cancelled).toBe(true);
+  expect(chunks).toBe(2);
+  expect(await readJsonObject(new Request(origin.uri, { method: 'POST', body: '{"label":"ação"}' }))).toEqual({ label: 'ação' });
 });
 
 describe('BUILD-ADMIN-001 request guard', () => {
