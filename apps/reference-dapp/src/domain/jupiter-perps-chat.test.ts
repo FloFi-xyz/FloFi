@@ -396,9 +396,24 @@ describe('Build 006 review corrections of the Perps reader', () => {
       expect(edit(message), message).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^By how much/) } });
     expect(edit('set slippage to 1 %')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, slippage: '100' } });
   });
+  it('re-review: any negation form (typographic apostrophe, contractions, nem/evite), "take … up", "até N", and the gate only where an edit would run', () => {
+    for (const message of ['I don’t want to use 5x leverage', "I can't use 5x leverage", "I didn't ask to use 5x leverage", "I wouldn't use 5x leverage",
+      'nem pense em usar 5x de alavancagem', 'evite usar 5x de alavancagem'])
+      expect(edit(message), message).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^That reads as a limit/) } });
+    for (const message of ['take the leverage up by 1x', 'take the collateral up by 5 USDC'])
+      expect(edit(message), message).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/added or removed\?/) } });
+    expect(edit('take 2 USDC off the collateral')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, collateral: '18' } });
+    expect(edit('aumente a alavancagem até 3x')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, leverage: '3' } });
+    expect(edit('raise the leverage until 4x')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, leverage: '4' } });
+    expect(edit('aumente o colateral até 30 USDC')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, collateral: '30' } });
+    // Not an edit, so not held by the edit gate: a close, wallet talk and another reader's request keep their readers.
+    expect(edit("Change of plans, I don't want the long anymore, close my SOL long")).toMatchObject({ kind: 'CLOSE', request: { market: 'SOL', side: 'long' } });
+    for (const message of ['switch to my Solana wallet, not the ETH one', 'set an alert when BTC is more than 100k']) expect(kind(edit(message)), message).toBe('NONE');
+  });
   it('a close that names a share, an amount or a fraction is partial (never a full close); two positions named ask for one', () => {
     for (const message of ['close 10 USDC of my SOL long', 'close 0.5 SOL of my SOL long', 'close 1.000 USDC of my SOL long', 'close 1/2 of my SOL long',
-      'close a quarter of my BTC short', 'feche um terço da minha posição long de SOL'])
+      'close a quarter of my BTC short', 'feche um terço da minha posição long de SOL', 'close some of my SOL long', 'close most of my SOL long',
+      'close a portion of my SOL long', 'close a bit of my SOL long', 'feche um pouco do meu long de SOL', 'feche uma porção do long de sol'])
       expect(decidePerpsTurn(message, null), message).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^Only a full close is available here/) } });
     expect(decidePerpsTurn('close my SOL long and my BTC long', null)).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^Name the one position to close/) } });
     expect(decidePerpsTurn('close my sol long with 1% slippage', null)).toMatchObject({ kind: 'CLOSE', request: { market: 'SOL', side: 'long', slippage: '100' } });

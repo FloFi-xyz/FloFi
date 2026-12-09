@@ -47,7 +47,7 @@ export type PerpsTurn =
 const P = JUPITER_PERPS_MAINNET;
 const NONE: PerpsTurn = Object.freeze({ kind: 'NONE' });
 /** Lower case, no diacritics ("posições" → "posicoes"), single spaces: the grammar below is written against this form. */
-const plain = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const plain = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[‘’ʼ`´]/g, "'").toLowerCase().replace(/\s+/g, ' ').trim();
 // Build 005: a whole written number, separators included ("1.000,50"), never a piece of one ("5" inside "2..5", "000" inside "1,000"); its readings
 // decide (`decimal`).
 const NUMBER = String.raw`(?<![\w.,])([0-9]+(?:[.,][0-9]+)*)(?![0-9]|[.,][0-9])`;
@@ -71,7 +71,7 @@ const OTHER_POSITION = /\b(?:liquidity|liquidez|pools?|lp|ranges?|faixas?|lend\w
 const CANCEL = /^(?:cancel|cancelar|cancela|never ?mind|forget it|deixa|deixa pra la|esquece|esqueca|stop|parar)[.!]?$/;
 const LEVERAGE_WORD = /\b(?:leverage|alavancagem|alavancad[oa])\b/;
 const UNSUPPORTED_ORDER = /\b(?:limit|limite|stop|stop ?loss|take ?profit|tp|sl|trigger|gatilho|trailing)\b/;
-const PARTIAL = /\b(?:half|metade|partial(?:ly)?|parcial(?:mente)?|part of|parte d[aeo])\b|[0-9]\s*%/;
+const PARTIAL = /\b(?:half|metade|partial(?:ly)?|parcial(?:mente)?|part of|parte d[aeo]|some|most|portion|bit|little|piece|pouco|porcao|pedaco|maior parte|alguma parte)\b|[0-9]\s*%/;
 const MARGIN = /\b(?:add|remove|deposit|withdraw|increase|decrease|adicion\w*|remov\w*|deposit\w*|sac\w*|retir\w*|aument\w*|reduz\w*|diminu\w*)\b.*\b(?:collateral|margin|colateral|margem|garantia)\b/;
 /**
  * Build 006: a change to the prepared (unexecuted) plan: "Alterar para 1 USDC", "mude a alavancagem para 3x", "change the market to BTC", "switch to
@@ -107,16 +107,16 @@ const RELATIVE = /\b(?:by|mais|menos|minus|plus|more|less|higher|lower|extra|ano
 // Build 006 (review: chat): the direction comes only from an explicit verb, "+N", or the amount followed by more/less ("5 USDC more", "1x a menos"),
 // never from a comparative alone ("more than 2x", "mais que 2x"): a limit or a complaint is not an increase.
 const PLUS = /\b(?:add|increase|raise|adicion\w*|acrescent\w*|aument\w*|sub(?:a|ir|e))\b|(?:^|[^\w.])\+\s*[0-9]|[0-9][0-9.,]*\s*(?:usdc|x)?\s+(?:a\s+mais|more|higher|extra)\b/;
-const MINUS = /\b(?:remove|decrease|reduce|subtract|take|retir\w*|remov\w*|tir(?:e|ar|a)|diminu\w*|reduz\w*|reduc\w*|baix(?:e|ar|a)|abaix\w*)\b|^lower\b|[0-9][0-9.,]*\s*(?:usdc|x)?\s+(?:a\s+menos|less|lower)\b/;
+const MINUS = /\b(?:remove|decrease|reduce|subtract|retir\w*|remov\w*|tir(?:e|ar|a)|diminu\w*|reduz\w*|reduc\w*|baix(?:e|ar|a)|abaix\w*)\b|^lower\b|\btake\b(?=.*\b(?:off|away|out|from)\b)|[0-9][0-9.,]*\s*(?:usdc|x)?\s+(?:a\s+menos|less|lower)\b/;
 /**
  * Build 006 (review: chat): a negation, a stated limit or a hypothetical about the plan ("never use more than 2x leverage", "I don't want to use 5x",
  * "não quero mais que 2x", "if I use 5x, what's my liquidation price", "e se eu usar 5x") is never an edit of it.
  */
-const HEDGED = /\b(?:never|not|dont|don't|do not|doesnt|doesn't|wont|won't|nao|nunca|jamais|than|at most|no more|up to|no maximo|mais (?:do )?que|menos (?:do )?que)\b|\bmax(?:imum|imo)?\s+(?:of\s+|de\s+)?[0-9]|[0-9]\s*x?\s+max(?:imum|imo)?\b/;
+const HEDGED = /\b\w+n'?t\b|\b(?:never|not|do not|nao|nunca|jamais|nem|evit\w*|than|at most|no more|up to|no maximo|mais (?:do )?que|menos (?:do )?que)\b|\bmax(?:imum|imo)?\s+(?:of\s+|de\s+)?[0-9]|[0-9]\s*x?\s+max(?:imum|imo)?\b/;
 const HYPOTHETICAL = /^(?:if|what if|suppose|imagine|e se|se|caso)\b|\b(?:if i|if we|se eu|e se)\b/;
 const SCALE = /\b(?:double|twice|triple|half|dobro|dobre|dobrar|triplo|triplique|metade)\b/;
 /** An absolute target after a relative verb ("reduce the leverage to 3x", "aumente o colateral para 30"): an edit to that value. */
-const TARGET = /\b(?:to|para|pra)\s+(?:the\s+|o\s+|a\s+)?[0-9]/;
+const TARGET = /\b(?:to|para|pra|ate|until|till)\s+(?:the\s+|o\s+|a\s+)?[0-9]/;
 /** A relative marker after the amount ("para 1x a mais", "5 USDC higher"): the amount is a change, even after "to"/"para". */
 const AMOUNT_RELATIVE = /[0-9][0-9.,]*\s*(?:usdc|x)?\s+(?:a\s+mais|a\s+menos|more|less|higher|lower|extra)\b/;
 /** A negative target in words ("to minus 5", "para menos 5"): a negative amount, never a subtraction. */
@@ -418,7 +418,11 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
   const bareAnswer = open?.kind === 'EDIT' && open.value !== null && /^(?:collateral|colateral|o colateral|leverage|alavancagem|a alavancagem)[.!]?$/.test(input);
   const aboutPlan = bareAnswer || /[0-9]/.test(input) || PLAN_FIELD.test(input) || LONG.test(input) || SHORT.test(input) || marketsNamed(input, false).length > 0;
   // Build 006 (review: chat): a hypothetical is a question for the other readers; a negation or a limit is said back, and the plan stays.
-  if (plan && (open?.kind === 'EDIT' || relativeRequest(input) || editRequest(input)) && (aboutPlan || relativeRequest(input) || editRequest(input))) {
+  // Build 006 (re-review: chat): only where an edit of the plan would otherwise run (never a close, an open, wallet talk or another reader's request).
+  const answersEdit = open?.kind === 'EDIT' && aboutPlan && !QUESTION.test(input) && !relativeMarker(input) && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) &&
+    !anotherRequest(input) && !(POSITION.test(input) && READ.test(input));
+  const absoluteEdit = editRequest(input) && !QUESTION.test(input) && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) && !anotherRequest(input);
+  if (plan && (answersEdit || relativeRequest(input) || absoluteEdit)) {
     if (HYPOTHETICAL.test(input)) return NONE;
     // A max slippage ("slippage máximo de 1%") is a value, not a limit on the plan.
     if (HEDGED.test(input.replace(SLIPPAGE_FIRST(), ' ').replace(SLIPPAGE_AFTER(), ' '))) return { kind: 'REFUSED', text: COPY.hedged, open: null };
@@ -455,8 +459,7 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
     // ask for the one position, never widen to "any".
     if (reading.refusal) return { kind: 'REFUSED', text: reading.refusal, open: null };
     if (reading.conflict.includes('market') || reading.conflict.includes('side')) return { kind: 'REFUSED', text: COPY.closeOne, open: null };
-    return { kind: 'CLOSE', request: { market: reading.conflict.includes('market') ? null : reading.draft.market ?? null,
-      side: reading.conflict.includes('side') ? null : reading.draft.side ?? null, slippage: reading.draft.slippage ?? JUPITER_PERPS_DEFAULT_SLIPPAGE } };
+    return { kind: 'CLOSE', request: { market: reading.draft.market ?? null, side: reading.draft.side ?? null, slippage: reading.draft.slippage ?? JUPITER_PERPS_DEFAULT_SLIPPAGE } };
   }
   const fresh = (OPEN.test(input) && (side || perp || leveraged)) || (side && !OTHER_REQUEST.test(input) && (leveraged || /[0-9]\s*usdc\b/.test(input))) || /^(?:long|short)\s+\S/.test(input);
   if (fresh && !(open?.kind === 'OPEN' && /^(?:long|short|comprad[oa]|vendid[oa])[.!]?$/.test(input))) {
