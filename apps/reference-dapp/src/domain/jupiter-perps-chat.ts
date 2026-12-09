@@ -112,7 +112,7 @@ const MINUS = /\b(?:remove|decrease|reduce|subtract|retir\w*|remov\w*|tir(?:e|ar
  * Build 006 (review: chat): a negation, a stated limit or a hypothetical about the plan ("never use more than 2x leverage", "I don't want to use 5x",
  * "não quero mais que 2x", "if I use 5x, what's my liquidation price", "e se eu usar 5x") is never an edit of it.
  */
-const HEDGED = /\b\w+n'?t\b|\b(?:never|not|do not|nao|nunca|jamais|nem|evit\w*|than|at most|no more|up to|no maximo|mais (?:do )?que|menos (?:do )?que)\b|\bmax(?:imum|imo)?\s+(?:of\s+|de\s+)?[0-9]|[0-9]\s*x?\s+max(?:imum|imo)?\b/;
+const HEDGED = /\b\w+n't\b|\b(?:dont|cant|wont|didnt|doesnt|isnt|arent|wasnt|werent|wouldnt|shouldnt|couldnt|havent|hasnt|never|not|do not|nao|nunca|jamais|nem|evit\w*|than|at most|no more|up to|no maximo|mais (?:do )?que|menos (?:do )?que)\b|\bmax(?:imum|imo)?\s+(?:of\s+|de\s+)?[0-9]|[0-9]\s*x?\s+max(?:imum|imo)?\b/;
 const HYPOTHETICAL = /^(?:if|what if|suppose|imagine|e se|se|caso)\b|\b(?:if i|if we|se eu|e se)\b/;
 const SCALE = /\b(?:double|twice|triple|half|dobro|dobre|dobrar|triplo|triplique|metade)\b/;
 /** An absolute target after a relative verb ("reduce the leverage to 3x", "aumente o colateral para 30"): an edit to that value. */

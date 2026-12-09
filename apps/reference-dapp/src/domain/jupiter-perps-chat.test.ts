@@ -403,6 +403,11 @@ describe('Build 006 review corrections of the Perps reader', () => {
     for (const message of ['take the leverage up by 1x', 'take the collateral up by 5 USDC'])
       expect(edit(message), message).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/added or removed\?/) } });
     expect(edit('take 2 USDC off the collateral')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, collateral: '18' } });
+    // Words that merely end in "nt" are not negations (final review: workflow): these common edits still apply.
+    expect(edit('I want to change the leverage to 3x')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, leverage: '3' } });
+    expect(edit('set the collateral amount to 30 USDC')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, collateral: '30' } });
+    expect(edit('change the current leverage to 3x')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, leverage: '3' } });
+    for (const message of ['I dont want to use 5x leverage', 'I cant use 5x leverage']) expect(edit(message), message).toMatchObject({ kind: 'REFUSED' });
     expect(edit('aumente a alavancagem até 3x')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, leverage: '3' } });
     expect(edit('raise the leverage until 4x')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, leverage: '4' } });
     expect(edit('aumente o colateral até 30 USDC')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, collateral: '30' } });
