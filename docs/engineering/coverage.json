@@ -2986,6 +2986,7 @@
     "app.server.nonce-conflict",
     "app.server.evm-submission-discovery",
     "app.server.evm-transfer-reconciliation",
+    "app.server.arbitrum-runtime",
     "app.domain.observation-schedule",
     "app.state.robinhood-transfer-store",
     "app.server.solana-submit-checks",

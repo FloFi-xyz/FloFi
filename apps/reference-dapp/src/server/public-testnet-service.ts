@@ -2036,7 +2036,11 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
             return save({ ...run, divergence: 'RELAYED_DUPLICATE_EXECUTION' });
           const relayedHash = scan?.verified[0] ?? null, hash = relayedHash ?? found.hash;
           if (!hash) return run;
-          if (!relayedHash && found.mismatch) return save({ ...run, divergence: 'NONCE_CONSUMED_BY_DIFFERENT_TRANSACTION' });
+          if (!relayedHash && found.mismatch) {
+            // A different transaction used the owner nonce, but the reviewed call could still have been relayed.
+            if (scan && !scan.complete) return run;
+            return save({ ...run, divergence: 'NONCE_CONSUMED_BY_DIFFERENT_TRANSACTION' });
+          }
           const changed: PublicAttempt = { ...attempt, state: 'HASH', txHash: hash, submittedAt: now().toISOString() };
           run = await save({ ...run, attempts: run.attempts.map(a => a.attemptId === changed.attemptId ? changed : a) });
           attempt = changed;
