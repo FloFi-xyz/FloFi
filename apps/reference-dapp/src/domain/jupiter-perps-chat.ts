@@ -120,10 +120,14 @@ const HYPOTHETICAL = /^(?:if|what if|suppose|imagine|e se|se|caso)\b|\b(?:if i|i
  * A polite request ("can you close my SOL long?") and a later instruction after a change of mind ("…I don't want the long anymore, close my SOL long")
  * stay requests.
  */
-const NEGATED_ACTION = /\b(?:\w+n't|n|dont|cant|wont|cannot|do not|never|not|nao|nunca|nem)\s+(?:[a-z]+\s+){0,3}?(?:close|exit|fech\w*|encerr\w*|zer(?:e|ar|a)|sair|saia|open|abr(?:a|ir|e))\b/;
-const ADVICE = /^(?:should|shall|would it be|is it (?:wise|good|better)|devo|deveria|vale a pena|seria bom|how (?:do|can|should|to)|como (?:eu )?(?:fecho|fechar|abro|abrir))\b/;
-const notARequest = (input: string): PerpsTurn | null =>
-  ADVICE.test(input) || HYPOTHETICAL.test(input) ? NONE : NEGATED_ACTION.test(input) ? { kind: 'REFUSED', text: COPY.negatedAction, open: null } : null;
+// Build 006 (final review, chat): fail-closed instead of a list of phrasings. Any negation anywhere in a message that would prepare a Perps step (a
+// close, the answer to "which position?", an open, the answer to an open's question) refuses it; any question or request for advice is left to the
+// other readers, unless it is a polite request ("can you close my SOL long?", "please…", "pode…").
+const NEGATION = /\b\w+n't\b|\b(?:n|no|not|cannot|dont|cant|wont|didnt|doesnt|isnt|arent|wasnt|werent|wouldnt|shouldnt|couldnt|havent|hasnt|never|nao|nunca|nem|jamais|evit\w*|avoid|without|sem|except|exceto|keep|leave|manten\w*|mantem)\b/;
+const POLITE = /^(?:can|could|would|will) you\b|^(?:please|pls|pode|poderia|por favor|voce pode|vc pode)\b/;
+const ASKING = /\?|^(?:what|whats|how|why|when|which|who|is|are|can|could|does|do|did|should|shall|would|will|qual|quais|o que|oque|como|por que|porque|quando|quem|quanto|sera|devo|deveria|vale)\b|\b(?:should|shall|devo|deveria|good idea|boa ideia|do you think|voce acha|vc acha|what if|e se|if i|if we|se eu|is it (?:wise|good|better|safe|too late))\b/;
+const notARequest = (input: string, open: PerpsQuestion | null = null): PerpsTurn | null =>
+  NEGATION.test(input) ? { kind: 'REFUSED', text: COPY.negatedAction, open } : ASKING.test(input) && !POLITE.test(input) ? NONE : null;
 const SCALE = /\b(?:double|twice|triple|half|dobro|dobre|dobrar|triplo|triplique|metade)\b/;
 /** An absolute target after a relative verb ("reduce the leverage to 3x", "aumente o colateral para 30"): an edit to that value. */
 const TARGET = /\b(?:to|para|pra|ate|until|till)\s+(?:the\s+|o\s+|a\s+)?[0-9]/;
@@ -195,8 +199,8 @@ const COPY = {
     'Mude um valor de cada vez, por exemplo "adicione 5 USDC ao colateral" e depois "coloque a alavancagem em 3x".'),
   hedged: text('That reads as a limit or a negation, so the plan was not changed. Say the exact change, for example "set the leverage to 2x".',
     'Isso parece um limite ou uma negação, então o plano não foi alterado. Diga a mudança exata, por exemplo "coloque a alavancagem em 2x".'),
-  negatedAction: text('That reads as not wanting to do it, so nothing was prepared. To go ahead, say it directly, for example "close my SOL long".',
-    'Isso parece que você não quer fazer isso, então nada foi preparado. Para seguir, diga diretamente, por exemplo "feche meu long de SOL".'),
+  negatedAction: text('That reads as not wanting to do it, so nothing was prepared. To go ahead, say only what you want done, for example "close my SOL long" or "open a SOL long with 20 USDC and 2x".',
+    'Parece que você não quer fazer isso, então nada foi preparado. Para seguir, diga só o que quer fazer, por exemplo "feche meu long de SOL" ou "abra um long de SOL com 20 USDC e 2x".'),
   relativeAmount: text('By how much, or to what value? For example "remove 1x of leverage" or "set the leverage to 2x".',
     'Em quanto, ou para qual valor? Por exemplo "reduza a alavancagem em 1x" ou "coloque a alavancagem em 2x".'),
   relativeField: text('Which should change by that amount: the collateral (USDC) or the leverage (x)?', 'O que deve mudar nesse valor: o colateral (USDC) ou a alavancagem (x)?'),
@@ -491,6 +495,9 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
   }
   if (!open || open.kind === 'EDIT') return NONE;
   if (open.kind === 'CLOSE') {
+    // Build 006 (final review, chat): "not the SOL one", "keep SOL" or "should I close the SOL one?" never selects that position.
+    const not = notARequest(input, open);
+    if (not) return not;
     // The answer names one of the offered positions: its button, its number, or the market and/or direction that leaves exactly one.
     const ordinal = /^(?:#|n[o.]? ?)?([1-9])[.)]?$/.exec(input);
     if (ordinal) { const chosen = open.candidates[Number(ordinal[1]) - 1]; return chosen ? selected(chosen, open.slippage) : again(open); }
@@ -507,7 +514,10 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
   if (refusal) return { kind: 'REFUSED', text: refusal, open };
   if (OTHER_REQUEST.test(input)) return NONE;
   // Build 006 (final review: chat): "I don't want 5x" or "not 10x" answering "What leverage?" is not that leverage; the question stays open.
-  if (HEDGED.test(input.replace(SLIPPAGE_FIRST(), ' ').replace(SLIPPAGE_AFTER(), ' '))) return { kind: 'REFUSED', text: COPY.hedged, open };
+  const not = notARequest(input, open);
+  if (not) return not;
+  // A limit instead of a value ("max 3x", "more than 20 USDC") answers nothing: the same question is asked again.
+  if (HEDGED.test(input.replace(SLIPPAGE_FIRST(), ' ').replace(SLIPPAGE_AFTER(), ' '))) return ask(open.field, open.draft);
   const reading = read(input, open.field);
   const stated = Object.keys(reading.draft).length > 0 || reading.conflict.length > 0 || reading.refusal !== null;
   if (!stated) return NONE;

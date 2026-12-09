@@ -411,8 +411,9 @@ describe('Build 006 review corrections of the Perps reader', () => {
     expect(edit('aumente a alavancagem até 3x')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, leverage: '3' } });
     expect(edit('raise the leverage until 4x')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, leverage: '4' } });
     expect(edit('aumente o colateral até 30 USDC')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, collateral: '30' } });
-    // Not an edit, so not held by the edit gate: a close, wallet talk and another reader's request keep their readers.
-    expect(edit("Change of plans, I don't want the long anymore, close my SOL long")).toMatchObject({ kind: 'CLOSE', request: { market: 'SOL', side: 'long' } });
+    // Not an edit, so not held by the edit gate: wallet talk and another reader's request keep their readers. A close mixed with a negation is refused
+    // (final review: any negation fails closed) and asked to be said directly.
+    expect(edit("Change of plans, I don't want the long anymore, close my SOL long")).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^That reads as not wanting to do it/) } });
     for (const message of ['switch to my Solana wallet, not the ETH one', 'set an alert when BTC is more than 100k']) expect(kind(edit(message)), message).toBe('NONE');
   });
   it('a close that names a share, an amount or a fraction is partial (never a full close); two positions named ask for one', () => {
@@ -433,15 +434,36 @@ describe('Build 006 final review: negated actions, advice and kept values', () =
       expect(decidePerpsTurn(message, null, null, true), message).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^That reads as not wanting to do it/) } });
     for (const message of ['should I close my SOL long?', 'how do I close a long?', 'e se eu fechar meu short de BTC?', 'should I close my positions?', 'should I open a SOL long with 20 USDC and 10x?'])
       expect(kind(decidePerpsTurn(message, null, null, true)), message).toBe('NONE');
-    for (const message of ['can you close my SOL long?', "Change of plans, I don't want the long anymore, close my SOL long", 'feche meu long de SOL'])
+    for (const message of ['can you close my SOL long?', 'feche meu long de SOL', 'close my sol long with 1% slippage'])
       expect(decidePerpsTurn(message, null, null, true), message).toMatchObject({ kind: 'CLOSE', request: { market: 'SOL', side: 'long' } });
+    // Intentional (final review: fail-closed): any negation in a close or open refuses it, even a later instruction after a change of mind.
+    expect(decidePerpsTurn("Change of plans, I don't want the long anymore, close my SOL long", null, null, true)).toMatchObject({ kind: 'REFUSED' });
+    for (const message of ["I don't want a SOL long with 20 USDC and 2x", "Don't go long on SOL with 20 USDC and 2x", 'Never buy a SOL long with 20 USDC at 2x',
+      'Não quero um long de SOL com 20 USDC e 2x', 'Não entre long em SOL com 20 USDC e 2x'])
+      expect(decidePerpsTurn(message, null, null, true), message).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^That reads as not wanting to do it/) } });
+    for (const message of ['Is it a good idea to close my SOL long?', 'When should I close my SOL long?', 'Do you think I should close my SOL long?',
+      'Você acha que devo fechar meu long de SOL?', 'Is it a good idea to open a SOL long with 20 USDC and 2x?'])
+      expect(kind(decidePerpsTurn(message, null, null, true)), message).toBe('NONE');
+    expect(decidePerpsTurn('could you open a SOL long with 20 USDC and 2x?', null)).toMatchObject({ kind: 'OPEN', input: { market: 'SOL', side: 'long', collateral: '20', leverage: '2' } });
     expect(decidePerpsTurn('please open a BTC short with 20 USDC and 3x', null)).toMatchObject({ kind: 'OPEN', input: { market: 'BTC', side: 'short', collateral: '20', leverage: '3' } });
+  });
+  it('a negated, advice or "what if" answer to "which position?" never selects that position', () => {
+    const SOL_LONG = { position: 'So1Long', market: 'SOL' as const, side: 'long' as const, sizeUsd: '40120000' };
+    const BTC_SHORT = { position: 'Btc1Short', market: 'BTC' as const, side: 'short' as const, sizeUsd: '60000000' };
+    const which = { kind: 'CLOSE' as const, candidates: [SOL_LONG, BTC_SHORT], slippage: '200' };
+    for (const message of ['not the SOL one', "don't close the SOL one", 'não feche o de SOL', 'keep SOL'])
+      expect(decidePerpsTurn(message, which, null), message).toMatchObject({ kind: 'REFUSED', open: which });
+    for (const message of ['should I close the SOL one?', 'what if I close the SOL one?']) expect(kind(decidePerpsTurn(message, which, null)), message).toBe('NONE');
+    expect(decidePerpsTurn('the SOL one', which, null)).toMatchObject({ kind: 'CLOSE_SELECTED', input: { position: 'So1Long' } });
+    expect(decidePerpsTurn('2', which, null)).toMatchObject({ kind: 'CLOSE_SELECTED', input: { position: 'Btc1Short' } });
   });
   it('a negated answer keeps the question open; "keep the leverage" asks again; informal "n" and "cannot" are negations', () => {
     const asked = { kind: 'OPEN' as const, field: 'leverage' as const, draft: { market: 'SOL' as const, side: 'long' as const, collateral: '20' } };
     for (const message of ["I don't want 5x", 'not 10x', 'não quero 5x'])
       expect(decidePerpsTurn(message, asked, null), message).toMatchObject({ kind: 'REFUSED', open: asked });
     expect(decidePerpsTurn('3x', asked, null)).toMatchObject({ kind: 'OPEN', input: { leverage: '3' } });
+    // A limit instead of a value asks the same question again.
+    expect(decidePerpsTurn('max 3x', asked, null)).toMatchObject({ kind: 'ASK', open: { kind: 'OPEN', field: 'leverage' } });
     const which = { kind: 'EDIT' as const, plan: PLAN, value: '5' };
     for (const message of ['keep the leverage', 'mantenha a alavancagem']) expect(kind(decidePerpsTurn(message, which, PLAN)), message).toBe('ASK');
     expect(decidePerpsTurn('5 USDC collateral', which, PLAN)).toMatchObject({ kind: 'OPEN', input: { ...PLAN, collateral: '5' } });
