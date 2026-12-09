@@ -178,6 +178,39 @@ describe('editing the prepared plan from the chat (Build 006)', () => {
   });
 });
 
+// Build 005: the prepared plan the chat leaves after a relative or contextual edit (the step itself, its revision, and that nothing was sent).
+describe('Perps edits in the chat prepare the exact plan (Build 005)', () => {
+  it('applies a relative change to the prepared step, keeps the other values, and makes it a new revision to simulate and review again', async () => {
+    await say('Open a SOL long with 20 USDC collateral and 2x leverage.');
+    const before = editor.workflow.revision;
+    const chat = await say('add 5 USDC to the collateral');
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ operation: 'open', market: 'SOL', side: 'long', collateral: '25', leverage: '2', slippage: '200' });
+    expect(editor.workflow.revision).toBeGreaterThan(before);
+    expect(editor.workflow.nodes.filter(isJupiterPerpsNode)).toHaveLength(1);
+    expect(last(chat).options).toEqual(['Review workflow', 'Undo this change']);
+    await say('troque para short');
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ side: 'short', collateral: '25', leverage: '2' });
+    await say('coloque a alavancagem em 3x');
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ side: 'short', collateral: '25', leverage: '3' });
+    // Refused or ambiguous: the step stays exactly as it was.
+    const kept = jupiterPerpsDetails(perpsNode()!), revision = editor.workflow.revision;
+    for (const text of ['remove 30 USDC from the collateral', 'set slippage 1% and 2%', 'change the collateral by 5 USDC', 'is 4x leverage safe?', 'switch to my ETH wallet']) {
+      await say(text);
+      expect(jupiterPerpsDetails(perpsNode()!), text).toEqual(kept);
+      expect(editor.workflow.revision, text).toBe(revision);
+    }
+    expect(simulate).not.toHaveBeenCalled(); expect(reads).toBe(0);
+  });
+  it('never edits a plan that was already sent', async () => {
+    await say('Open a SOL long with 20 USDC collateral and 2x leverage.');
+    perps.record = { attempt: { state: 'CONFIRMED', signature: '5'.repeat(88), reconciled: true }, verdict: 'RECONCILED', error: null, notSubmitted: false,
+      review: { workflow: editor.workflow } } as never; lifecycle();
+    const chat = await say('add 5 USDC to the collateral');
+    expect(last(chat).text).toMatch(/already sent to Jupiter Perps/);
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ collateral: '20' });
+  });
+});
+
 describe('positions and closing from the chat', () => {
   it('shows the connected wallet\'s positions with the protocol\'s values and when they were read', async () => {
     const chat = await say('Show my open perpetual positions.');

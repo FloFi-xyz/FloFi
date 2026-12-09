@@ -3,6 +3,7 @@ import { JUPITER_PERPS_MAINNET } from '@defi-workflow-engine/action-registry';
 import type { JupiterPerpsMarketId, JupiterPerpsSideId } from '@defi-workflow-engine/workflow-contracts';
 import { perpsUsdAmount } from './jupiter-perps-presentation';
 import { canonicalPerpsLeverage, JUPITER_PERPS_DEFAULT_SLIPPAGE, type JupiterPerpsCloseInput, type JupiterPerpsOpenInput } from './jupiter-perps-authoring';
+import { amountReadings } from './written-number';
 
 /**
  * BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the Chat's deterministic reading of a Jupiter Perps request, in English and Portuguese. No model reads
@@ -47,7 +48,17 @@ const P = JUPITER_PERPS_MAINNET;
 const NONE: PerpsTurn = Object.freeze({ kind: 'NONE' });
 /** Lower case, no diacritics ("posições" → "posicoes"), single spaces: the grammar below is written against this form. */
 const plain = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
-const NUMBER = String.raw`([0-9]+(?:[.,][0-9]+)?)`;
+// Build 005: a whole written number, separators included ("1.000,50"), never a piece of one ("5" inside "2..5", "000" inside "1,000"); its readings
+// decide (`decimal`).
+const NUMBER = String.raw`(?<![\w.,])([0-9]+(?:[.,][0-9]+)*)`;
+/** Build 005: a number written with doubled separators ("2..5x", "20,,5 USDC"): refused, never read from one of its parts. */
+const MALFORMED = /(?<![\w])[0-9][0-9.,]*(?:[.,]\s*[.,])[0-9.,]*\s*(x|usdc|%|bps|times|vezes)?/;
+/** Build 005: the slippage phrases FloFi reads ("slippage 1%", "slippage to 50 bps", "1% de slippage"): the same for reading and for telling a slippage
+ * from a share of a position (a partial close). */
+const SLIPPAGE_FIRST = () => new RegExp(String.raw`\bslippage:?(?:\s+(?:of|de|max|maximo|maximum|to|para|pra)){0,3}:?\s+${NUMBER}\s*(bps|%)`, 'g');
+const SLIPPAGE_AFTER = () => new RegExp(String.raw`${NUMBER}\s*(bps|%)\s+(?:de\s+|of\s+)?(?:max(?:imo|imum)?\s+)?slippage\b`, 'g');
+/** Build 005: a minus sign or dash before a number ("-5 USDC", "−2x"): never read as the positive amount. */
+const NEGATIVE = /(?:^|[^\w.])[\p{Pd}−➖⁻₋˗]\s*[0-9]/u;
 const LONG = /\b(?:long|comprad[oa])\b/, SHORT = /\b(?:short|vendid[oa])\b/;
 const PERP = /\bperp(?:s|etual|etuals|etuais|etuo|etuos|etua|etuas)?\b/;
 const POSITION = /\b(?:positions?|posic(?:ao|oes))\b/;
@@ -66,7 +77,7 @@ const MARGIN = /\b(?:add|remove|deposit|withdraw|increase|decrease|adicion\w*|re
  * Build 006: a change to the prepared (unexecuted) plan: "Alterar para 1 USDC", "mude a alavancagem para 3x", "change the market to BTC", "switch to
  * short". Never "open"/"abra" (that is a new open, which replaces the plan as before) and never another kind of request.
  */
-const EDIT = /\b(?:change|set|make|update|switch|edit|modify|alter|adjust|alter(?:e|ar|a|o)|mud(?:e|ar|a|o)|ajust(?:e|ar|a|o)|coloqu(?:e)|coloc(?:ar|a|o)|edit(?:e|ar|a|o)|modifiqu(?:e)|modific(?:ar|a|o)|corrij(?:a)|corrig(?:ir|e)|pass(?:e|ar|a) (?:para|pra))\b/;
+const EDIT = /\b(?:change|set|make|update|switch|edit|modify|alter|adjust|use|usar|utiliz(?:e|ar|a)|alter(?:e|ar|a|o)|mud(?:e|ar|a|o)|ajust(?:e|ar|a|o)|coloqu(?:e)|coloc(?:ar|a|o)|edit(?:e|ar|a|o)|modifiqu(?:e)|modific(?:ar|a|o)|corrij(?:a)|corrig(?:ir|e)|pass(?:e|ar|a) (?:para|pra))\b/;
 /** A plan field named in the message ("troque a alavancagem para 3x": a change of this plan, not a swap). */
 const PLAN_FIELD = /\b(?:collateral|colateral|margin|margem|garantia|leverage|alavancagem|market|mercado|direction|direcao|side|lado|slippage)\b/;
 /**
@@ -91,9 +102,27 @@ const networkTalk = (input: string) => !statesPlanValue(input) && (NETWORK_TALK.
  */
 /** A question about the plan or anything else ("what is leverage?", "qual o preço do BTC?") is never a plan edit nor an answer to one. */
 const QUESTION = /\?|^(?:what|whats|how|why|when|which|who|is|are|can|could|does|do|should|qual|quais|o que|oque|como|por que|porque|quando|quem|quanto|sera)\b/;
-const RELATIVE = /\b(?:by|mais|menos|minus|plus|more|less|higher|lower|extra|another|double|dobro|dobre|metade|half|increase|decrease|raise|aument\w*|reduz\w*|reduc\w*|diminu\w*)\b|\bem\s+[0-9]|(?:^|[^\w.])\+\s*[0-9]/;
-const editRequest = (input: string) => !RELATIVE.test(input) && (EDIT.test(input) || (/\b(?:troqu\w*|troc(?:a|ar))\b/.test(input) && PLAN_FIELD.test(input)));
-const anotherRequest = (input: string) => OTHER_READER.test(input) || (OTHER_REQUEST.test(input) && !(PLAN_FIELD.test(input) && /\b(?:troqu\w*|troc(?:a|ar))\b/.test(input)));
+// Build 005: "em N" is not relative by itself ("coloque a alavancagem em 3x" sets 3x); relative edits are read against the plan (`relativeEdit`).
+const RELATIVE = /\b(?:by|mais|menos|minus|plus|more|less|higher|lower|extra|another|double|twice|triple|dobro|dobre|dobrar|triplo|metade|half|increase|decrease|raise|add|adicion\w*|acrescent\w*|remove|remov\w*|retir\w*|tir(?:e|ar|a)|subtract|take|sub(?:a|ir|e)|baix(?:e|ar|a)|abaix\w*|aument\w*|reduce|reduz\w*|reduc\w*|diminu\w*)\b|(?:^|[^\w.])\+\s*[0-9]/;
+const PLUS = /\b(?:add|plus|more|extra|another|increase|raise|higher|adicion\w*|acrescent\w*|aument\w*|mais|sub(?:a|ir|e))\b|(?:^|[^\w.])\+\s*[0-9]/;
+const MINUS = /\b(?:remove|minus|less|lower|decrease|reduce|subtract|take|retir\w*|remov\w*|tir(?:e|ar|a)|diminu\w*|reduz\w*|reduc\w*|menos|baix(?:e|ar|a)|abaix\w*)\b/;
+const SCALE = /\b(?:double|twice|triple|half|dobro|dobre|dobrar|triplo|triplique|metade)\b/;
+/** An absolute target after a relative verb ("reduce the leverage to 3x", "aumente o colateral para 30"): an edit to that value. */
+const TARGET = /\b(?:to|para|pra)\s+(?:the\s+|o\s+|a\s+)?[0-9]/;
+/** A relative marker after the amount ("para 1x a mais", "5 USDC higher"): the amount is a change, even after "to"/"para". */
+const AMOUNT_RELATIVE = /[0-9][0-9.,]*\s*(?:usdc|x)?\s+(?:a\s+mais|a\s+menos|more|less|higher|lower|extra)\b/;
+/** A negative target in words ("to minus 5", "para menos 5"): a negative amount, never a subtraction. */
+const NEGATIVE_TARGET = /\b(?:to|para|pra)\s+(?:minus|menos|negative|negativo)\s+[0-9]/;
+/**
+ * "em N" is a change by N after "mudar/alterar/ajustar/aumentar…" ("mude o colateral em 5 USDC") and the value itself after "colocar/deixar/
+ * definir" ("coloque a alavancagem em 3x").
+ */
+const SET_VERB = /\b(?:coloqu\w*|coloc(?:ar|a|o)|deix(?:e|ar|a)|defin(?:a|ir|e)|fix(?:e|ar|a)|ponha)\b/;
+const relativeMarker = (input: string) => RELATIVE.test(input) || AMOUNT_RELATIVE.test(input) || NEGATIVE_TARGET.test(input) || (/\bem\s+[0-9]/.test(input) && !SET_VERB.test(input));
+/** "troque o mercado para BTC", "troque para short": a change of this plan (a field or a direction named), not a swap of tokens. */
+const planSwap = (input: string) => /\b(?:troqu\w*|troc(?:a|ar))\b/.test(input) && (PLAN_FIELD.test(input) || LONG.test(input) || SHORT.test(input));
+const editRequest = (input: string) => !relativeMarker(input) && (EDIT.test(input) || planSwap(input));
+const anotherRequest = (input: string) => OTHER_READER.test(input) || (OTHER_REQUEST.test(input) && !planSwap(input));
 const COLLATERAL_WORD = /\b(?:collateral|margin|colateral|margem|garantia)\b/;
 const OTHER_PROTOCOL = /\b(?:hyperliquid|drift|phoenix|gmx|dydx|zeta|mango|flash ?trade|binance|bybit|okx)\b/;
 /** Another kind of request (transfer, swap, bridge, lending): never read as a perps answer or as a fresh perps request from "long"/"short" alone. */
@@ -134,6 +163,17 @@ const COPY = {
   zeroEither: text('0 is not a valid collateral (it must be more than 0 USDC) nor a valid leverage (at least 1x), so the plan was not changed.',
     '0 não é um colateral válido (precisa ser maior que 0 USDC) nem uma alavancagem válida (pelo menos 1x), então o plano não foi alterado.'),
   unchanged: text('That is already the plan, so nothing changed.', 'Isso já é o plano, então nada mudou.'),
+  // Build 005.
+  negativeValue: text('A negative amount is not valid here, so nothing was prepared or changed.', 'Um valor negativo não é válido aqui, então nada foi preparado nem alterado.'),
+  slippageConflict: text('You named two different slippages. Say the one max slippage you want, for example "slippage 1%".',
+    'Você indicou dois slippages diferentes. Diga o único slippage máximo que você quer, por exemplo "slippage 1%".'),
+  relativeScale: text('Say the new value instead, for example "change the collateral to 40 USDC" or "set the leverage to 3x", so nothing is multiplied by guess.',
+    'Diga o novo valor, por exemplo "mude o colateral para 40 USDC" ou "coloque a alavancagem em 3x", para que nada seja multiplicado por suposição.'),
+  relativeDirection: text('Should that be added or removed? For example "add 5 USDC to the collateral" or "remove 1x of leverage".',
+    'Isso deve ser adicionado ou removido? Por exemplo "adicione 5 USDC ao colateral" ou "reduza a alavancagem em 1x".'),
+  relativeAmount: text('By how much, or to what value? For example "remove 1x of leverage" or "set the leverage to 2x".',
+    'Em quanto, ou para qual valor? Por exemplo "reduza a alavancagem em 1x" ou "coloque a alavancagem em 2x".'),
+  relativeField: text('Which should change by that amount: the collateral (USDC) or the leverage (x)?', 'O que deve mudar nesse valor: o colateral (USDC) ou a alavancagem (x)?'),
 };
 const marketOptions: Options = Object.freeze({ EN: Object.freeze(['SOL', 'BTC', 'ETH']), PT: Object.freeze(['SOL', 'BTC', 'ETH']) });
 const sideOptions: Options = Object.freeze({ EN: Object.freeze(['Long', 'Short']), PT: Object.freeze(['Long', 'Short']) });
@@ -142,11 +182,21 @@ const sideLabel = (side: JupiterPerpsSideId) => side === 'long' ? 'Long' : 'Shor
 export const perpsCandidateLabel = (c: PerpsCandidate) => `${c.market} ${sideLabel(c.side)} · ${perpsUsdAmount(c.sizeUsd)} USD`;
 const candidateLabel = perpsCandidateLabel;
 
-/** A decimal as written ("20,5" → "20.5"), or null when its separator could be a thousands separator ("1,000", "1.000"). */
+/**
+ * A number as written, through the shared readers (`written-number.ts`): its one exact reading ("20,5" → "20.5", "1.000,50" → "1000.5",
+ * "1,000.50" → "1000.5"), or null when it has several ("1,000" or "1.000": one, or one thousand) or none: asked, never guessed.
+ */
 function decimal(written: string): string | null {
-  if (/^[0-9]{1,3}[.,][0-9]{3}$/.test(written)) return null;
-  const value = written.replace(',', '.');
-  return /^(0|[1-9][0-9]*)(\.[0-9]+)?$/.test(value) ? value : null;
+  const readings = amountReadings(written);
+  return readings.length === 1 ? readings[0]! : null;
+}
+/** Basis points of a slippage as written, exactly (1.1% → 110, never 110.00000000000001), or null when it is not a whole number of basis points. */
+function slippageBps(written: string, unit: string): number | null {
+  const value = decimal(written);
+  if (value === null) return null;
+  const [whole, fraction = ''] = value.split('.');
+  if (unit === 'bps') return fraction ? null : Number(whole);
+  return fraction.length > 2 ? null : Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
 }
 function marketsNamed(input: string, answering: boolean): JupiterPerpsMarketId[] {
   const found = MARKETS.filter(([, pattern]) => pattern.test(input)).map(([id]) => id);
@@ -163,10 +213,14 @@ function read(input: string, answering: PerpsField | null): Reading {
   // Collateral: an amount in USDC. An amount in another token is refused (the input collateral is USDC only); "size" words leave it to be asked.
   const foreign = new RegExp(String.raw`${NUMBER}\s*(?:usdt|sol|btc|eth|wbtc|weth|jlp)\b`).test(input.replace(/\b(?:sol|btc|eth)[-/ ]?(?:perp|usd)\b/g, ''));
   let refusal: Text | null = foreign ? COPY.collateralAsset : null;
-  // Review (wallet-execution): an amount is read from its first digit only (never from inside "1.234,56 USDC", which read as 234.56), and an amount
-  // with more than one separator is refused, never guessed.
-  const amounts = [...input.matchAll(new RegExp(String.raw`(?<![\w.,])${NUMBER}\s*usdc\b`, 'g'))].map(m => m[1]!);
-  if (new RegExp(String.raw`(?<![\w.,])[0-9]+(?:[.,][0-9]+){2,}\s*usdc\b`).test(input)) refusal ??= COPY.amount;
+  // Build 005: a negative or malformed number is refused with its reason, never read as another value ("-5 USDC" as 5, "2..5x" as 5x).
+  if (NEGATIVE.test(input)) refusal ??= COPY.negativeValue;
+  const malformed = MALFORMED.exec(input);
+  if (malformed) refusal ??= malformed[1] === 'x' || malformed[1] === 'times' || malformed[1] === 'vezes' ? COPY.leverageInvalid
+    : malformed[1] === '%' || malformed[1] === 'bps' ? COPY.slippage : COPY.amount;
+  // Review (wallet-execution): an amount is read whole, from its first digit (never from inside "1.234,56 USDC"), with the shared readers: one exact
+  // reading is read, several are asked.
+  const amounts = [...input.matchAll(new RegExp(String.raw`${NUMBER}\s*usdc\b`, 'g'))].map(m => m[1]!);
   const sized = /\b(?:size|sized|notional|tamanho|nocional)\b/.test(input);
   if (amounts.length && !sized) {
     const values = new Set(amounts.map(decimal));
@@ -184,12 +238,15 @@ function read(input: string, answering: PerpsField | null): Reading {
     else draft.leverage = [...values][0]!;
   }
   // "slippage 1%", "slippage to 1%", "slippage máximo de 1%", and number first: "1% slippage", "1% de slippage" (review: chat).
-  const slippage = new RegExp(String.raw`\bslippage:?(?:\s+(?:of|de|max|maximo|maximum|to|para|pra)){0,3}:?\s+${NUMBER}\s*(bps|%)`).exec(input)
-    ?? new RegExp(String.raw`${NUMBER}\s*(bps|%)\s+(?:de\s+|of\s+)?(?:max(?:imo|imum)?\s+)?slippage\b`).exec(input);
-  if (slippage) {
-    const value = decimal(slippage[1]!), bps = value === null ? NaN : slippage[2] === '%' ? Number(value) * 100 : Number(value);
-    if (!Number.isInteger(bps) || bps < P.minimumSlippageBps || bps > P.maximumSlippageBps) refusal ??= COPY.slippage;
-    else draft.slippage = String(bps);
+  // Build 005: every slippage the message states, read exactly; two different ones are a conflict FloFi asks about, never one picked.
+  const slippages = [...input.matchAll(SLIPPAGE_FIRST()), ...input.matchAll(SLIPPAGE_AFTER())];
+  // With the word slippage, every other percentage or bps value is a slippage too ("slippage 1% and 2%"): two different ones are asked.
+  const stated = /\bslippage\b/.test(input) ? [...input.matchAll(new RegExp(String.raw`${NUMBER}\s*(bps|%)`, 'g'))] : [];
+  if (slippages.length) {
+    const values = slippages.map(match => slippageBps(match[1]!, match[2]!)), others = stated.map(match => slippageBps(match[1]!, match[2]!));
+    if (values.some(bps => bps === null || bps < P.minimumSlippageBps || bps > P.maximumSlippageBps)) refusal ??= COPY.slippage;
+    else if (new Set([...values, ...others]).size > 1) refusal ??= COPY.slippageConflict;
+    else draft.slippage = String(values[0]);
   } else if (/\bslippage\b/.test(input)) refusal ??= COPY.slippage;
   // Review (protocol-integrations): a slippage the owner names but FloFi cannot read exactly is refused with its range, never replaced by the
   // default (open, close and edit alike).
@@ -260,10 +317,62 @@ function editPlan(input: string, plan: JupiterPerpsOpenInput, asked: string | nu
   if (!/^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$/.test(next.collateral)) return { kind: 'REFUSED', text: COPY.amount, open: null };
   return { kind: 'OPEN', input: { operation: 'open', market: next.market, side: next.side, collateral: next.collateral, leverage: next.leverage, slippage: next.slippage }, edited };
 }
+/** Fixed-point helpers for a relative edit: exact decimal strings, never floating point. */
+const toUnits = (value: string, scale: number): bigint => { const [whole, fraction = ''] = value.split('.'); return BigInt(whole! + fraction.padEnd(scale, '0').slice(0, scale)); };
+const fromUnits = (units: bigint, scale: number): string => {
+  const text = units.toString().padStart(scale + 1, '0'), whole = text.slice(0, -scale), fraction = text.slice(-scale).replace(/0+$/, '');
+  return fraction ? `${whole}.${fraction}` : whole;
+};
+/**
+ * Build 005: a change of the prepared, unexecuted open by an amount ("add 5 USDC to the collateral", "remove 2 USDC", "aumente o colateral em 5 USDC",
+ * "reduza a alavancagem em 1x"), read against the plan as it is now: the one field it names (by its word or unit) changes by the one amount it
+ * states, in the one direction it states; everything else is kept. A result of 0 or less, an invalid leverage, a multiplication ("double") or a
+ * message that does not say which field, which direction or how much is refused or asked, never guessed. An absolute target ("reduce the leverage
+ * to 3x") is an ordinary edit to that value. The edited step is simulated and reviewed again, as every edit.
+ */
+function relativeEdit(input: string, plan: JupiterPerpsOpenInput): PerpsTurn {
+  const refusal = unsupported(input, false);
+  if (refusal) return { kind: 'REFUSED', text: refusal, open: null };
+  if (NEGATIVE.test(input) || NEGATIVE_TARGET.test(input)) return { kind: 'REFUSED', text: COPY.negative, open: null };
+  if (TARGET.test(input) && !AMOUNT_RELATIVE.test(input)) return editPlan(input, plan, null);
+  if (SCALE.test(input)) return { kind: 'REFUSED', text: COPY.relativeScale, open: null };
+  const malformed = MALFORMED.exec(input);
+  if (malformed) return { kind: 'REFUSED', text: malformed[1] === 'x' ? COPY.leverageInvalid : COPY.amount, open: null };
+  // The stated amount is a change, never a value of its own: "add 0.5x" is no leverage of 0.5x (the result is checked below).
+  const reading = read(input, null);
+  if (reading.refusal && reading.refusal !== COPY.leverageInvalid) return { kind: 'REFUSED', text: reading.refusal, open: null };
+  const plus = PLUS.test(input), minus = MINUS.test(input);
+  if (plus === minus) return { kind: 'REFUSED', text: COPY.relativeDirection, open: null };
+  const collateral = COLLATERAL_WORD.test(input) || /[0-9]\s*usdc\b/.test(input), leverage = LEVERAGE_WORD.test(input) || /[0-9]\s*x\b/.test(input);
+  if (collateral === leverage) return { kind: 'REFUSED', text: COPY.relativeField, open: null };
+  const numbers = [...input.matchAll(new RegExp(String.raw`${NUMBER}(?!\s*(?:%|bps)\b)`, 'g'))].map(m => m[1]!);
+  if (numbers.length !== 1) return { kind: 'REFUSED', text: numbers.length ? COPY.amount : COPY.relativeAmount, open: null };
+  const delta = decimal(numbers[0]!);
+  if (delta === null || /^0(\.0+)?$/.test(delta)) return { kind: 'REFUSED', text: COPY.amount, open: null };
+  const field: PerpsField = collateral ? 'collateral' : 'leverage', scale = collateral ? 6 : 2;
+  if ((delta.split('.')[1] ?? '').length > scale) return { kind: 'REFUSED', text: collateral ? COPY.amount : COPY.leverageInvalid, open: null };
+  const units = toUnits(plan[field], scale) + (plus ? 1n : -1n) * toUnits(delta, scale);
+  if (field === 'collateral') {
+    if (units <= 0n) return { kind: 'REFUSED', text: COPY.collateralZero, open: null };
+    return { kind: 'OPEN', input: { ...plan, collateral: fromUnits(units, scale) }, edited: ['collateral'] };
+  }
+  let value: string;
+  try { value = canonicalPerpsLeverage(units <= 0n ? '0' : fromUnits(units, scale)); } catch { return { kind: 'REFUSED', text: COPY.leverageInvalid, open: null }; }
+  return { kind: 'OPEN', input: { ...plan, leverage: value }, edited: ['leverage'] };
+}
+/** Build 005: where an amount goes ("to Aave", "na Kamino"): a relative edit of the plan names only the plan's own words there. */
+const PLAN_WORD = /^(?:collateral|colateral|margin|margem|garantia|leverage|alavancagem|plan|plano|draft|rascunho|it|sol|btc|eth|long|short|perps?|position|posicao|minus|menos|negative|negativo|mais|more|less)$/;
+const otherDestination = (input: string) => [...input.matchAll(/\b(?:to|into|onto|ao|aos|à|na|no|nas|nos|para|pra)\s+(?:the\s+|my\s+|a\s+|o\s+|meu\s+|minha\s+)?([a-z][a-z0-9-]*)/g)]
+  .some(match => !PLAN_WORD.test(match[1]!));
+const relativeRequest = (input: string) => relativeMarker(input) && !otherDestination(input) && !QUESTION.test(input) && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) &&
+  !anotherRequest(input) && !POSITION.test(input) && (COLLATERAL_WORD.test(input) || LEVERAGE_WORD.test(input) || /[0-9]\s*(?:usdc|x)\b/.test(input));
 const unsupported = (input: string, closing: boolean): Text | null =>
   OTHER_PROTOCOL.test(input) || OTHER_NETWORK.test(input) ? COPY.protocol : UNSUPPORTED_ORDER.test(input) ? COPY.order
-    // A stated slippage ("slippage 1%") is not a share of the position.
-    : closing && PARTIAL.test(input.replace(/\bslippage(?:[^,;]|,(?=[0-9]))*?(?:bps|%)/, '').replace(new RegExp(String.raw`${NUMBER}\s*(?:bps|%)\s+(?:de\s+|of\s+)?(?:max(?:imo|imum)?\s+)?slippage\b`), '')) ? COPY.partial : null;
+    : closing && NEGATIVE.test(input) ? COPY.negativeValue
+    : closing && MALFORMED.test(input) ? (/[%]|bps/.test(MALFORMED.exec(input)![0]) ? COPY.slippage : COPY.amount)
+    // A stated slippage ("slippage 1%", "50 bps slippage") is not a share of the position; only exactly those phrases are set aside (Build 005: never
+    // "slippage and 25%", which left a partial close read as a full one).
+    : closing && PARTIAL.test(input.replace(SLIPPAGE_FIRST(), ' ').replace(SLIPPAGE_AFTER(), ' ')) ? COPY.partial : null;
 
 /**
  * One chat message, read against the open perps question (if any). `NONE`: the message is not a perps request (the conversation continues with its
@@ -284,9 +393,11 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
   // question instead of being held by it.
   const bareAnswer = open?.kind === 'EDIT' && open.value !== null && /^(?:collateral|colateral|o colateral|leverage|alavancagem|a alavancagem)[.!]?$/.test(input);
   const aboutPlan = bareAnswer || /[0-9]/.test(input) || PLAN_FIELD.test(input) || LONG.test(input) || SHORT.test(input) || marketsNamed(input, false).length > 0;
-  if (open?.kind === 'EDIT' && plan && aboutPlan && !QUESTION.test(input) && !RELATIVE.test(input) && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) && !anotherRequest(input) && !(POSITION.test(input) && READ.test(input))) {
+  if (open?.kind === 'EDIT' && plan && aboutPlan && !QUESTION.test(input) && !relativeMarker(input) && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) && !anotherRequest(input) && !(POSITION.test(input) && READ.test(input))) {
     return editPlan(bareAnswer ? `${input} ${open.value}` : input, plan, open.value !== null && !new RegExp(NUMBER).test(input) ? open.value : null);
   }
+  // Build 005: a change of the prepared plan by an amount ("add 5 USDC to the collateral"), read against the plan, never as the amount itself.
+  if (plan && relativeRequest(input)) return relativeEdit(input, plan);
   // Build 006: a change to the workflow's prepared, unexecuted open ("Alterar para 1 USDC"), never a new open, a close, another request or wallet talk.
   if (plan && editRequest(input) && !QUESTION.test(input) && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) && !anotherRequest(input)) return editPlan(input, plan, null);
   const side = LONG.test(input) || SHORT.test(input), perp = PERP.test(input);
@@ -298,6 +409,9 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
   if ((perp || side || contextual) && POSITION.test(input) && READ.test(input) && OWN.test(input) && !CLOSE.test(input)) return { kind: 'POSITIONS' };
   // Collateral changes on an open position are not part of this integration; they are said as such, never read as an open or a close.
   if (MARGIN.test(input) && (perp || side) && !leveraged) return { kind: 'REFUSED', text: COPY.margin, open: null };
+  // Build 005: "add 5 USDC to my SOL long position" is a margin change of an open position (not available), never a new open or a plan edit.
+  if (POSITION.test(input) && (PLUS.test(input) || MINUS.test(input)) && /[0-9]\s*usdc\b/.test(input) && !CLOSE.test(input) && !OPEN.test(input))
+    return { kind: 'REFUSED', text: COPY.margin, open: null };
   if (/^(?:my |meus? |minhas? )?perps?(?: positions?)?[.?!]?$/.test(input)) return { kind: 'POSITIONS' };
   if (contextual && /^(?:my |meus? |minhas? )?(?:positions?|posic(?:ao|oes))[.?!]?$/.test(input)) return { kind: 'POSITIONS' };
   if (CLOSE.test(input) && (perp || side || contextual)) {
@@ -305,6 +419,7 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
     if (refusal) return { kind: 'REFUSED', text: refusal, open: null };
     const reading = read(input, null);
     // Review (chat): a named slippage FloFi cannot read is refused even when another refusal was noted first (never the default).
+    if (reading.refusal === COPY.slippageConflict) return { kind: 'REFUSED', text: COPY.slippageConflict, open: null };
     if (reading.refusal === COPY.slippage || (/\bslippage\b/.test(input) && reading.draft.slippage === undefined)) return { kind: 'REFUSED', text: COPY.slippage, open: null };
     return { kind: 'CLOSE', request: { market: reading.conflict.includes('market') ? null : reading.draft.market ?? null,
       side: reading.conflict.includes('side') ? null : reading.draft.side ?? null, slippage: reading.draft.slippage ?? JUPITER_PERPS_DEFAULT_SLIPPAGE } };

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { jupiterPerpsCodeText } from './jupiter-perps-presentation';
 import { relativeAmountIn } from './relative-amount';
+import { amountReadings, canonicalDecimal } from './written-number';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { parseLocalCommand, type Command } from './commands';
 import type { Workflow } from './initial-workflow';
@@ -258,24 +259,8 @@ const testWording = (g: Grounding): boolean => TESTNET_WORDS.test(g.text) ||
 /** A pinned token the user named through their own (session or saved) term, e.g. "dólar digital" for USDC. */
 const lexiconNamesAsset = (g: Grounding, value: string): boolean =>
   !!g.lexicon?.length && lexiconAssets(g.text, g.lexicon).some(match => match.asset === value.toUpperCase());
-export const canonicalDecimal = (value: string): string => {
-  const [whole, fraction = ''] = value.split('.');
-  const trimmed = fraction.replace(/0+$/, '');
-  return whole!.replace(/^0+(?=\d)/, '') + (trimmed ? '.' + trimmed : '');
-};
-/**
- * Every exact reading of one written number: 1.5 / 1,5 as decimals, 1,000 / 1.000 as grouped thousands, 1,000.50 and 1.000,50.
- * BUILD-FLOFI-INTELLIGENCE-001: a thousands group never starts a number with 0 — "0.001" and "0,005" are decimals only, never 1 or 5.
- */
-export function amountReadings(token: string): string[] {
-  const out: string[] = [];
-  if (/^\d+(?:\.\d+)?$/.test(token)) out.push(token);
-  if (/^\d+,\d+$/.test(token)) out.push(token.replace(',', '.'));
-  if (/^[1-9]\d{0,2}(?:\.\d{3})+$/.test(token) || /^[1-9]\d{0,2}(?:,\d{3})+$/.test(token)) out.push(token.replace(/[.,]/g, ''));
-  if (/^[1-9]\d{0,2}(?:,\d{3})+\.\d+$/.test(token)) out.push(token.replace(/,/g, ''));
-  if (/^[1-9]\d{0,2}(?:\.\d{3})+,\d+$/.test(token)) out.push(token.replace(/\./g, '').replace(',', '.'));
-  return [...new Set(out.map(canonicalDecimal))];
-}
+// Build 005: the shared readers of a written number now live in `written-number.ts` (the Perps chat reads its numbers with them too).
+export { amountReadings, canonicalDecimal } from './written-number';
 type Reading = { readonly value: string; readonly negative: boolean; readonly percent: boolean };
 /**
  * QA-001/011: an amount written in words, read only when a unit follows it — a currency word or a token symbol — so it names a quantity of that

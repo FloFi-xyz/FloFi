@@ -5969,6 +5969,7 @@
         "apps/reference-dapp/src/domain/privacy-notice.ts",
         "apps/reference-dapp/src/domain/chat-message.ts",
         "apps/reference-dapp/src/domain/token-fee.ts",
+        "apps/reference-dapp/src/domain/written-number.ts",
         "apps/reference-dapp/src/domain/token-amount-display.ts",
         "apps/reference-dapp/src/domain/adaptive-amount-display.ts",
         "apps/reference-dapp/src/domain/chat-action-variant.ts",
