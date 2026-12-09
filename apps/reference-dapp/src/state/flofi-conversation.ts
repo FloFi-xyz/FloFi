@@ -21,7 +21,7 @@ import { useBuild009Wallet } from './build009-wallet-store';
 import { decidePerpsTurn, PERPS_CHAT_COPY, perpsEditedText, perpsPreparedText, resolvePerpsClose, type PerpsQuestion, type PerpsTurn } from '../domain/jupiter-perps-chat';
 import { jupiterPerpsInputOf } from '../domain/jupiter-perps-authoring';
 import { canonicalContent } from '../domain/step-content';
-import { jupiterPerpsPositionsAnswer, jupiterPerpsRefusal } from '../domain/jupiter-perps-presentation';
+import { jupiterPerpsInfoAnswer, jupiterPerpsPositionsAnswer, jupiterPerpsRefusal, type PerpsPositionEvidence } from '../domain/jupiter-perps-presentation';
 import { isJupiterPerpsNode } from '@defi-workflow-engine/workflow-contracts';
 import type { JupiterPerpsStore } from './jupiter-perps-context';
 import { BUY_BITCOIN_QUESTION_TTL_MS, buyBitcoinCopilotNetwork, buyBitcoinTurn as decideBuyBitcoin, type BuyBitcoinOpen } from '../domain/buy-bitcoin';
@@ -46,7 +46,7 @@ import { translate } from '../i18n/locale';
 import type { ExecutionControls } from './execution-controls';
 import { conversationStorage, forgetConversations, historical, pruneConversations, readConversation, writeConversation } from '../domain/conversation-persistence';
 import { conversationCopy } from '../domain/conversation-copy';
-import { clarificationShape, type SavedClarification } from '../domain/conversation-history';
+import { clarificationShape, perpsContextShape, type PerpsPositionReference, type SavedClarification, type SavedPerpsContext } from '../domain/conversation-history';
 import type { ChatContent, ChatMessage, Rendering } from '../domain/chat-message';
 import { languageRequest, replyLanguage, type ConversationLanguageState } from '../domain/conversation-language';
 import { assistantSimulation } from '../domain/assistant-facts';
@@ -105,7 +105,7 @@ export type ConversationBridge = LifecycleView & {
   readonly networkAction?: { readonly label: string; readonly labelIn?: (language: ConversationLanguage) => string; readonly network?: string; readonly disabled: boolean; request(): void } | undefined;
   readonly connectWallet: () => void; readonly startNewWorkflow?: (() => void) | undefined;
   /** BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the Jupiter Perps store (positions read, availability, the current run); absent where it is not mounted. */
-  readonly perps?: Pick<JupiterPerpsStore, 'owner' | 'availabilityKnown' | 'available' | 'signing' | 'record' | 'retired' | 'positions'> | null | undefined;
+  readonly perps?: Pick<JupiterPerpsStore, 'owner' | 'availabilityKnown' | 'available' | 'signing' | 'busy' | 'recovered' | 'record' | 'retired' | 'positions'> | null | undefined;
   /**
    * BUILD-FLOFI-BETA-REGRESSION-FIX-001 (FIX-07): this step's simulation may open a wallet request by itself (the universal bridge's SIWE
    * sign-in; the Router without a session), so FloFi never starts it on its own — the same invariant the shell's auto-continue keeps. The
@@ -175,6 +175,8 @@ function sequenceFunding(workflow: Workflow, context: LifecycleView['context']):
 const commitNotes = (commit: { readonly notes: readonly string[]; readonly batch?: CommitBatch | undefined }, language: ConversationLanguage): readonly string[] =>
   commit.batch ? [...commit.notes.slice(0, commit.batch.at), ...batchPaymentConfirmation(commit.batch.input, language), ...commit.notes.slice(commit.batch.at)] : commit.notes;
 const actionable = (workflow: LifecycleView['workflow']) => composerActions(workflow).length > 0;
+// V2 restores a conversation without a plan as a fresh draft under its original workflow identity.
+const perpsRevision = (workflow: LifecycleView['workflow']) => workflow.nodes.some(node => !node.actionType.startsWith('mock-')) ? workflow.revision : 0;
 /** BUILD-FLOFI-E2E-RELIABILITY-001: the public swap run behind the view (its quote binds the owner on owner-bound networks), else null. */
 type PublicRunFacts = { readonly quote?: { readonly ownerReview?: unknown } | null; readonly attempts?: readonly { readonly account?: string }[] } | null;
 const publicRun = (view: Pick<LifecycleView, 'source'>): PublicRunFacts => view.source.kind === 'public' ? (view.source.state as { run?: PublicRunFacts }).run ?? null : null;
@@ -203,16 +205,17 @@ function requotedOf(state: unknown): { readonly code: string; readonly runId?: s
  * other surface), a thread is the workflow's, exactly as before. `restore` hands over, once, a conversation read back from the account's
  * history: its messages (read-only history) and at most one open authoring question.
  */
-export type ConversationIdentity = { readonly id: string; readonly restore?: ((id: string) => RestoredThread | null) | undefined };
-export type RestoredThread = { readonly messages: readonly ChatMessage[]; readonly clarification: SavedClarification | null };
+export type ConversationIdentity = { readonly id: string; readonly restore?: ((id: string, accountScope: string | null) => RestoredThread | null) | undefined };
+export type RestoredThread = { readonly messages: readonly ChatMessage[]; readonly clarification: SavedClarification | null; readonly perps?: SavedPerpsContext };
 
-export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLanguage, persist = false, accountScope = null, conversation = null }: {
+export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLanguage, persist = false, accountScope = null, conversation = null, selectedWallet }: {
   owner: WorkflowOwner | null; epoch: number; bridge: ConversationBridge; direct: boolean; interfaceLanguage: ConversationLanguage;
   /** HOTFIX-P1-CHAT-RECOVERY: the product Editor (/app) keeps the signed-in account's conversation per workflow in this tab. */
   persist?: boolean;
   /** The opaque scope of the signed-in FloFi account the server verified for this page (`server/conversation-scope.ts`); null: none. */
   accountScope?: string | null;
   conversation?: ConversationIdentity | null;
+  selectedWallet?: 'evm' | 'solana' | null;
 }) {
   const workflow = useWorkflow();
   const { state, context, propose, dismissProposal, commitChatCommand, undoChatCommit } = workflow;
@@ -257,6 +260,13 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   const buyBitcoin = useRef<{ open: BuyBitcoinOpen; awaiting: AwaitingAmount | null } | null>(null);
   // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the open Jupiter Perps question (a missing field of an open, or which position to close).
   const perpsQuestion = useRef<PerpsQuestion | null>(null);
+  // The position references this thread discussed, bound to its Solana wallet and workflow revision.
+  const savedPerps = useRef<SavedPerpsContext | null>(null);
+  const restoredPerpsQuestion = useRef<SavedClarification | null>(null);
+  const perpsQuestionBinding = useRef<{ owner: string | null; workflowId: string; revision: number } | null>(null);
+  const perpsRunThread = useRef<{ id: string; key: string; superseded?: boolean } | null>(null);
+  const lastPerpsExecution = useRef<string | null>(null);
+  const latestUserText = useRef<string | undefined>(undefined);
   /**
    * BUILD-FLOFI-CONVERSATION-HISTORY-001: the plan and wallet a restored destination or Buy Bitcoin question was asked against. Checked once, at
    * the next message: answered in another context, the restored slot is dropped and the message is read as a new request.
@@ -276,7 +286,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   const questionRef = useRef<Question | null>(null);
   /** A09: the language this conversation is written in (the person's own words, or the language they explicitly chose), per conversation. */
   const spoken = useRef<ConversationLanguageState>(null);
-  const latest = useRef({ bridge, state, context, workflow }); latest.current = { bridge, state, context, workflow };
+  const latest = useRef({ bridge, state, context, workflow, selectedWallet }); latest.current = { bridge, state, context, workflow, selectedWallet };
   const pendingCommit = useRef<Commit | null>(null), lastCommit = useRef<{ readonly before: Workflow; readonly expected: Workflow } | null>(null);
   /** BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: the workflow FloFi last reported a final completed result for, and whether it continues as steps. */
   const finished = useRef<{ readonly workflowId: string; readonly continuable: boolean } | null>(null);
@@ -333,6 +343,11 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   const declined = useRef<Set<string>>(new Set());
   const setQuestion = (next: Question | null) => { questionRef.current = next; setQuestionState(next); };
   const threadKey = useRef<string | null>(null);
+  const supersedePerpsFocus = () => {
+    savedPerps.current = null;
+    const run = perpsRunThread.current;
+    if (run && run.key === threadKey.current) perpsRunThread.current = { ...run, superseded: true };
+  };
   const append = (scope: number, ...list: Omit<ChatMessage, 'id'>[]) => {
     if (scope !== session.current) return;
     const key = threadKey.current, added = list.map(message => ({ ...message, id: ids.current++ }) as ChatMessage);
@@ -363,28 +378,33 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
    * Opens the conversation `key` (`messages`: its history, or the welcome alone), ending the previous one: its open question, follow-ups and
    * permissions never carry over, and a late answer of it is dropped (`session`). BUILD-FLOFI-UNIFIED-COPILOT-001: the automation cards too.
    */
-  function open(key: string, history: readonly ChatMessage[] | null, clearInput: boolean, clarification: SavedClarification | null = null) {
+  function open(key: string, history: readonly ChatMessage[] | null, clearInput: boolean, restoredThread: RestoredThread | null = null) {
     session.current += 1;
     const next = history?.length ? [...history] : [intro()];
     // BUILD-FLOFI-CONVERSATION-HISTORY-001: the question this conversation was left on, re-attached only to the same last message (its answer
     // buttons back), and only when the engine's own state for it could be reopened below.
     restoredSlots.current = null; slotQuestion.current = null;
-    const saved = clarification ? clarificationShape(clarification) : null;
+    const saved = clarificationShape(restoredThread?.clarification);
     // Review CHAT-3: and only after the same message of the person (the one it answers): a newer identical question, kept while its state was
     // not, never brings back an older request.
     const answered = history?.filter(message => message.role === 'you').at(-1)?.text;
+    latestUserText.current = answered;
     const last = next.at(-1), reopens = Boolean(saved && history?.length && last && last.role !== 'you'
       && last.role === saved.message.role && last.text === saved.message.text && answered === saved.after);
     ids.current = Math.max(0, ...next.map(message => message.id)) + 1;
     threadKey.current = key;
     setThread({ key, messages: next });
     setQuestion(null); setAutomation(null); setManage(null); setDestination(null); buyBitcoin.current = null; perpsQuestion.current = null;
+    perpsQuestionBinding.current = null;
+    restoredPerpsQuestion.current = null;
+    savedPerps.current = restoredThread?.perps?.after === answered ? perpsContextShape(restoredThread?.perps) : null;
     if (clearInput) setInput('');
     copilot.clear(); pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
     resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
     spoken.current = null;
     // Only an authoring question comes back (a missing amount, token, network or destination): never a confirmation, a Review, a run or a continuation.
     if (reopens && saved) {
+      if (saved.perps) restoredPerpsQuestion.current = { ...saved, message: { ...saved.message, id: last!.id } };
       const copilotReopened = saved.copilot ? copilot.restore(saved.copilot) : false;
       // The destination and Buy Bitcoin slots come back bound to their plan and wallet (`restoredSlots`); a Buy Bitcoin question past its own
       // validity does not come back at all.
@@ -415,6 +435,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (!direct || !conversation || workflowId === shown.workflowId || !actionable(shown)) return;
     session.current += 1;
     if (!restoredSlots.current) { slotQuestion.current = null; setDestination(null); buyBitcoin.current = null; perpsQuestion.current = null; }
+    supersedePerpsFocus(); restoredPerpsQuestion.current = null; perpsQuestionBinding.current = null;
     // Re-review F6: the automation proposal and management cards stay, as the approved V2 shows them (the management card is not the plan's).
     setQuestion(null);
     copilot.clear(); pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
@@ -427,18 +448,21 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
    */
   const clarificationNow = (): SavedClarification | null => {
     const last = messages.at(-1);
+    const waiting = restoredPerpsQuestion.current;
+    if (waiting?.message.id === last?.id) return waiting;
     if (!last || last.role === 'you' || last.id !== slotQuestion.current || questionRef.current || automation || manage) return null;
     // A question asked while a proposal is pending is not kept (the proposal is not).
     const now = latest.current;
     if (now.workflow.pending) return null;
     const copilotQuestion = copilot.restorable(), buy = buyBitcoin.current;
-    if (!copilotQuestion && !buy && !destination) return null;
+    const perps = perpsQuestion.current && perpsQuestionBinding.current ? { ...perpsQuestionBinding.current, open: perpsQuestion.current } : null;
+    if (!copilotQuestion && !buy && !destination && !perps) return null;
     // Review CHAT-3: kept with the person's message it answers (their last one before it). Review CHAT-2: a restored destination or Buy Bitcoin
     // question not answered yet keeps the plan and wallet it was asked against (never the context of the page that reopened it).
     const answered = messages.filter(message => message.role === 'you').at(-1)?.text;
     try {
       return clarificationShape(JSON.parse(JSON.stringify({ message: last, after: answered, ...copilotQuestion ? { copilot: copilotQuestion } : {},
-        bound: restoredSlots.current ?? planBinding(now.state.workflow, wallet.account ?? null), buyBitcoin: buy ?? null, destination: destination ?? null })));
+        bound: restoredSlots.current ?? planBinding(now.state.workflow, wallet.account ?? null), buyBitcoin: buy ?? null, destination: destination ?? null, perps })));
     } catch { return null; }
   };
   /**
@@ -450,7 +474,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   const workflowId = state.workflow.workflowId, keep = direct && persist && scope !== null;
   // BUILD-FLOFI-CONVERSATION-HISTORY-001: a conversation given its own identity is that thread, whatever workflow it is about.
   const subject = direct && conversation ? conversation.id : workflowId;
-  const conversationKey = direct ? `${keep ? scope : '-'}|${subject}` : 'approval';
+  const conversationKey = direct ? `${keep || conversation ? scope ?? '-' : '-'}|${subject}` : 'approval';
   const cache = useRef(new Map<string, readonly ChatMessage[]>()), lastEpoch = useRef(epoch);
   /** Keeps a conversation's latest messages under its own key: in this page, and in this tab when it is the signed-in account's. */
   const remember = (key: string, list: readonly ChatMessage[]) => {
@@ -468,7 +492,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (fresh) { cache.current.delete(conversationKey); if (keep) forgetConversations(conversationStorage(), { scope, workflowId: subject }); }
     // A conversation read back from the account's history (handed over once, when it is reopened) comes first; then this page's own copy
     // (reopening one seen in this visit), else this tab's stored history (a reload): all read-only history.
-    const restoredThread = fresh || !direct || !conversation?.restore ? null : conversation.restore(subject);
+    const restoredThread = fresh || !direct || !conversation?.restore ? null : conversation.restore(subject, scope);
     const history = fresh ? null : restoredThread?.messages.length ? restoredThread.messages.map(historical)
       : cache.current.get(conversationKey)?.map(historical) ?? (keep ? readConversation(conversationStorage(), scope, subject, Date.now()) : null);
     // The same conversation under a better-known identity is carried on as it is (its open question, follow-ups and answers still due): the
@@ -476,15 +500,66 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     // own (a restored Canvas or a recovered run). Never another account's, never over a workflow's own history, never after New workflow.
     const [before, beforeWorkflow] = previous ? [previous.slice(0, previous.indexOf('|')), previous.slice(previous.indexOf('|') + 1)] : ['', ''];
     const after = conversationKey.slice(0, conversationKey.indexOf('|'));
-    const carried = direct && !fresh && previous !== null && thread.key === previous && !history?.length
+    const carried = direct && !conversation && !fresh && previous !== null && thread.key === previous && !history?.length
       && (beforeWorkflow === subject && before === '-' && after !== '-'
-        // A conversation with its own identity is never carried into another one (another identity is another conversation).
-        || !conversation && before === after && beforeWorkflow !== workflowId && shown.current?.key === previous && shown.current.untouched);
+        || before === after && beforeWorkflow !== workflowId && shown.current?.key === previous && shown.current.untouched);
     if (carried) { threadKey.current = conversationKey; setThread(old => old.key === previous ? { key: conversationKey, messages: old.messages } : old); return; }
     // What the previous conversation said last (even in the same update as this switch, e.g. its own "Create new workflow") stays with it.
     if (previous !== null && thread.key === previous && previous !== conversationKey) remember(previous, thread.messages);
-    open(conversationKey, history, fresh, restoredThread?.messages.length ? restoredThread.clarification : null);
+    open(conversationKey, history, fresh, restoredThread);
   }, [conversationKey, epoch]);
+  // The workflow and Solana session may hydrate after the conversation. Reattach the question only when both bindings match.
+  useEffect(() => {
+    const saved = restoredPerpsQuestion.current, bound = saved?.perps, current = state.workflow;
+    if (!saved || !bound || thread.key !== conversationKey || messages.at(-1)?.id !== saved.message.id || selectedWallet === 'evm' ||
+      bound.owner !== bridge.perps?.owner || bound.workflowId !== current.workflowId || bound.revision !== perpsRevision(current)) return;
+    restoredPerpsQuestion.current = null;
+    const node = bound.open.kind === 'EDIT' ? current.nodes.find(isJupiterPerpsNode) : null;
+    const plan = node ? jupiterPerpsInputOf(node) : null;
+    const open = bound.open.kind === 'EDIT' ? plan?.operation === 'open' ? { ...bound.open, plan } : null : bound.open;
+    if (!open) return;
+    perpsQuestion.current = open;
+    perpsQuestionBinding.current = bound;
+    slotQuestion.current = saved.message.id;
+    setThread(previous => previous.key === conversationKey ? { key: conversationKey, messages: [...previous.messages.slice(0, -1), saved.message] } : previous);
+  }, [conversationKey, thread, selectedWallet, bridge.perps?.owner, state.workflow]);
+  useEffect(() => {
+    const bound = perpsQuestionBinding.current;
+    if (!conversation || !perpsQuestion.current || !bound?.owner || thread.key !== conversationKey) return;
+    if (selectedWallet !== 'evm' && bound.owner === bridge.perps?.owner && bound.workflowId === workflowId && bound.revision === perpsRevision(state.workflow)) return;
+    perpsQuestion.current = null;
+    perpsQuestionBinding.current = null;
+    const id = slotQuestion.current;
+    slotQuestion.current = null;
+    const last = messages.at(-1);
+    if (last?.id === id) setThread({ key: conversationKey, messages: [...messages.slice(0, -1), historical(last)] });
+  }, [conversation, conversationKey, thread, selectedWallet, bridge.perps?.owner, state.workflow, workflowId]);
+  // Follow the position identity only in the thread that showed the new simulation. Saved plans can share a workflow ID across conversations.
+  const perpsStore = bridge.perps, perpsRecord = perpsStore?.record;
+  useEffect(() => {
+    if (!conversation || !perpsRecord || perpsRecord.provenance !== 'PUBLIC_MAINNET' || perpsStore?.recovered ||
+      !perpsStore?.owner || selectedWallet === 'evm' || perpsRecord.review.owner !== perpsStore.owner || thread.key !== conversationKey ||
+      perpsRecord.review.workflow.workflowId !== workflowId || perpsRecord.review.workflow.revision !== state.workflow.revision ||
+      !latestUserText.current) return;
+    const node = state.workflow.nodes.find(isJupiterPerpsNode), reviewed = perpsRecord.review.workflow.nodes.find(isJupiterPerpsNode);
+    if (!node || !reviewed || canonicalContent(node) !== canonicalContent(reviewed)) return;
+    if (!perpsRecord.attempt && perpsRunThread.current?.id !== perpsRecord.id) perpsRunThread.current = { id: perpsRecord.id, key: conversationKey };
+    if (perpsRunThread.current?.id !== perpsRecord.id || perpsRunThread.current.key !== conversationKey || perpsRunThread.current.superseded || !perpsRecord.attempt ||
+      perpsRecord.notSubmitted || perpsRecord.attempt.state === 'PREPARED' || !['PENDING', 'RECONCILED'].includes(perpsRecord.verdict)) return;
+    const { market, side, position } = perpsRecord.review;
+    const observation = perpsRecord.observations?.findLast(item => item.verdict === 'RECONCILED');
+    const verified = observation && 'positionEffect' in observation && observation.positionEffect === 'VERIFIED';
+    const after = verified && 'positionAfter' in observation ? observation.positionAfter : null;
+    const createdTime = after && typeof after === 'object' && 'openTime' in after ? after.openTime : null;
+    if (lastPerpsExecution.current === perpsRecord.id) {
+      const current = savedPerps.current;
+      if (!createdTime || current?.positions.length !== 1 || current.positions[0]?.position !== position || current.positions[0]?.createdTime) return;
+    }
+    savedPerps.current = perpsContextShape({ owner: perpsStore.owner, workflowId, revision: state.workflow.revision,
+      positions: [{ market, side, position, createdTime }], after: latestUserText.current });
+    lastPerpsExecution.current = perpsRecord.id;
+    setTick(n => n + 1);
+  }, [conversation, conversationKey, thread.key, perpsRecord, perpsStore?.recovered, perpsStore?.owner, selectedWallet, state.workflow, workflowId]);
   useEffect(() => { shown.current = { key: conversationKey, untouched: !actionable(state.workflow) }; });
   useEffect(() => {
     const key = thread.key;
@@ -529,6 +604,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     }
     pendingCommit.current = null;
     if (JSON.stringify(state.workflow) !== JSON.stringify(commit.expected)) { say(scope, commit.language, (_, c) => c.invalidated.WORKFLOW_CHANGED, commit.role); return; }
+    const focus = savedPerps.current;
+    if (focus?.workflowId === state.workflow.workflowId && state.workflow.nodes.some(isJupiterPerpsNode)) savedPerps.current = { ...focus, revision: state.workflow.revision };
     lastCommit.current = { before: commit.before, expected: state.workflow };
     confirm(scope, commit, state.workflow);
   }, [state]);
@@ -1272,13 +1349,17 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (!text || copilot.busy || lock.current) return;
     lock.current = true; setSending(true);
     const scope = session.current;
+    latestUserText.current = text;
     // The request is shown at once; FloFi's answer follows (catalog reads and interpretation can take a moment).
     append(scope, { role: 'you', text });
     // V2-UX-TRANSFERS-002: a quoted private message ("… with the message 'Pagamento do seu caderno'") is taken out of the request before the
     // grammar or the assistant reads it, and waits for this request's Send step (the person's own transcript keeps what they wrote).
     const { request, message } = chatTransferMessage(text);
     if (message) setPendingChatMessage(message);
-    try { await handle(scope, request || text); } finally { lock.current = false; setSending(false); }
+    try { await handle(scope, request || text); } finally {
+      if (scope === session.current && savedPerps.current) savedPerps.current = { ...savedPerps.current, after: text };
+      lock.current = false; setSending(false);
+    }
   }
   async function handle(scope: number, text: string) {
     // A09: the person's conversational language (their words, or an explicit choice), whatever the interface shows; the interface's only as a fallback.
@@ -1297,7 +1378,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       restoredSlots.current = null;
       const now = latest.current;
       if (!now.workflow.pending && JSON.stringify(planBinding(now.state.workflow, wallet.account ?? null)) === JSON.stringify(bound)) return true;
-      buyBitcoin.current = null; perpsQuestion.current = null; setDestination(null);
+      buyBitcoin.current = null; setDestination(null);
       return false;
     })();
     if (direct && chose) {
@@ -1407,7 +1488,11 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     // time, and authored as the ordinary universal bridge command to Bitcoin (never a model's reading; never a wallet assumed as the BTC address).
     // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: "Open a SOL long with 20 USDC collateral and 2x leverage", "Show my open perpetual positions",
     // "Close my SOL long position": read deterministically (never a model's reading), asked one missing field at a time.
-    if (await perpsTurn(scope, text, language, now)) return;
+    // V2 Build 001: a close FloFi asked "which kind of position?" about, answered with another kind (liquidity, lending), continues with the other
+    // readers as the owner's request with that answer; nothing was read or prepared for Perps.
+    const perps = await perpsTurn(scope, text, language, now);
+    if (perps === true) return;
+    if (typeof perps === 'string') text = perps;
     if (await buyBitcoinTurn(scope, text, language, now, exactCommand)) return;
     // UX-001: a one-word answer completes the pending exact Send with that destination; anything else starts a new request.
     let request = text;
@@ -1502,9 +1587,10 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
    * request nor an answer to its open question. Opening and closing author the workflow's one perps step (then the ordinary Simulate → Review →
    * wallet signature); positions are a read-only protocol read for the connected wallet. Nothing here signs, submits or picks a value for the owner.
    */
-  async function perpsTurn(scope: number, text: string, language: ConversationLanguage, now: typeof latest.current): Promise<boolean> {
+  async function perpsTurn(scope: number, text: string, language: ConversationLanguage, now: typeof latest.current): Promise<boolean | string> {
     const store = now.bridge.perps;
     if (!store) return false;
+    restoredPerpsQuestion.current = null;
     // Build 006: the workflow's prepared Jupiter Perps open, which an edit ("Alterar para 1 USDC") changes in place.
     const planNode = now.state.workflow.nodes.find(isJupiterPerpsNode), planInput = planNode ? jupiterPerpsInputOf(planNode) : null;
     const plan = planInput?.operation === 'open' ? planInput : null;
@@ -1512,39 +1598,116 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     // SOL positions" as its own; elsewhere those words keep going to the other readers.
     // Build 006 (review: chat, workflow): only a run of THIS workflow gives that context, never an earlier one this page still remembers (a New
     // conversation starts without it).
-    const ownRun = Boolean(store.record && store.record.review?.workflow?.workflowId === now.state.workflow.workflowId);
-    let turn: PerpsTurn = decidePerpsTurn(text, perpsQuestion.current, plan, Boolean(planNode) || ownRun);
-    if (turn.kind === 'NONE') { perpsQuestion.current = null; return false; }
+    const ownRun = Boolean(store.record && store.record.review?.workflow?.workflowId === now.state.workflow.workflowId
+      && (!conversation || store.record.review.owner === store.owner));
+    // V2 Build 001: a positions read of this conversation gives that context too, for the same wallet and workflow only (never another wallet's).
+    const workflow = now.state.workflow;
+    const revision = conversation ? perpsRevision(workflow) : workflow.revision;
+    const focused = savedPerps.current;
+    const focus = focused && store.owner && focused.owner === store.owner && now.selectedWallet !== 'evm' && focused.workflowId === workflow.workflowId
+      && (!conversation || focused.revision === revision) ? focused : null;
+    const bound = perpsQuestionBinding.current;
+    if (bound && (bound.owner !== (store.owner ?? null) || now.selectedWallet === 'evm' || bound.workflowId !== workflow.workflowId ||
+      (conversation && bound.revision !== revision))) perpsQuestion.current = null;
+    // A reference alone ("close it", "fecha ela", "remove") needs the position read to be the latest subject (the plan unchanged since), or this
+    // workflow's own Perps run already sent.
+    const sentRun = ownRun && Boolean(store.record?.attempt) && !store.record?.notSubmitted;
+    const active = Boolean(focus) || !conversation && (Boolean(planNode) || ownRun);
+    const context = { active, focus: Boolean(focus && focus.revision === revision) || !conversation && sentRun,
+      offered: Boolean(store.owner) && now.selectedWallet !== 'evm' && (!store.availabilityKnown || store.available) };
+    let turn: PerpsTurn = decidePerpsTurn(text, perpsQuestion.current, plan, context);
+    if (conversation && focused?.workflowId === workflow.workflowId && (focused.owner !== store.owner || now.selectedWallet === 'evm') &&
+      (turn.kind === 'NONE' || turn.kind === 'ASK' && turn.open.kind === 'TARGET')) {
+      const previous = decidePerpsTurn(text, null, null, { active: true, focus: true });
+      if (previous.kind === 'INFO' || previous.kind === 'CLOSE' || previous.kind === 'POSITIONS') {
+        say(scope, language, shown => PERPS_CHAT_COPY.focusWallet[shown]);
+        return true;
+      }
+    }
+    if (turn.kind === 'NONE' || turn.kind === 'HANDOFF') {
+      perpsQuestion.current = null;
+      if (conversation) supersedePerpsFocus();
+      return turn.kind === 'HANDOFF' ? turn.text : false;
+    }
     setDestination(null); buyBitcoin.current = null; copilot.reset(); setQuestion(null);
     const refuse = (message: Readonly<Record<ConversationLanguage, string>>, options: (c: Copy, shown: ConversationLanguage) => readonly string[] = () => []) => {
       perpsQuestion.current = null;
       say(scope, language, (shown, c) => { const list = options(c, shown); return [message[shown], list.length ? { options: [...list] } : {}]; }, 'system');
     };
-    if (turn.kind === 'CANCELLED') { refuse(turn.text); return true; }
+    if (turn.kind === 'CANCELLED') { if (conversation) supersedePerpsFocus(); refuse(turn.text); return true; }
     // The deployment's own answer: a flow that is off is said as such, never simulated from fixtures.
     if (store.availabilityKnown && !store.available) { refuse(PERPS_CHAT_COPY.unavailable); return true; }
-    if (turn.kind === 'POSITIONS' || turn.kind === 'CLOSE') {
+    if (turn.kind === 'POSITIONS' || turn.kind === 'CLOSE' || turn.kind === 'INFO' || turn.kind === 'CLOSE_SELECTED') {
       if (!store.owner) { refuse(PERPS_CHAT_COPY.connect, (_, shown) => [translate(shown, 'Connect wallet')]); return true; }
+      const owner = store.owner;
+      const current = () => scope === session.current && latest.current.state.workflow === workflow && latest.current.selectedWallet === now.selectedWallet
+        && latest.current.bridge.perps?.owner === owner;
       let read;
+      // Every answer and every close is read from the protocol now: a position is never assumed still open (or closed) from an earlier read.
       try { read = await store.positions(); }
       catch (cause) {
-        if (scope !== session.current) return true;
+        if (!current()) return true;
         const code = cause instanceof Error ? cause.message : 'JUPITER_PERPS_API_UNAVAILABLE', sentence = jupiterPerpsRefusal(code);
         if (code === 'JUPITER_PERPS_SOLANA_WALLET_SELECTION_REQUIRED') refuse(PERPS_CHAT_COPY.connect, (_, shown) => [translate(shown, 'Connect wallet')]);
         else refuse({ EN: translate('EN', sentence ?? 'Jupiter Perps did not answer, so nothing was prepared, signed or sent. Try again shortly.'),
           PT: translate('PT', sentence ?? 'Jupiter Perps did not answer, so nothing was prepared, signed or sent. Try again shortly.') });
         return true;
       }
-      if (scope !== session.current) return true;
+      if (!current()) return true;
       // A closed-replay answer is test data: it is never shown as the owner's positions.
       if (read.provenance !== 'PUBLIC_READ_ONLY') { refuse(PERPS_CHAT_COPY.unverified); return true; }
+      // A read for another wallet than the one connected now (it changed while reading) is never used.
+      if (read.owner !== owner) { refuse(PERPS_CHAT_COPY.connect, (_, shown) => [translate(shown, 'Connect wallet')]); return true; }
+      const fresh = read.positions.map(({ position, market, side, sizeUsd, createdTime }) => ({ position, market, side, sizeUsd, ...createdTime ? { createdTime } : {} }));
+      const matches = (ref: PerpsPositionReference, p: PerpsPositionReference) => ref.position === p.position && ref.market === p.market && ref.side === p.side
+        && (ref.createdTime === undefined || ref.createdTime === p.createdTime);
+      const references = (positions: readonly PerpsPositionReference[]) => positions.map(({ position, market, side, createdTime }) => ({ position, market, side,
+        observedAt: read.observedAt, ...createdTime ? { createdTime } : {} }));
+      const rememberPerps = (positions: readonly PerpsPositionReference[]) => {
+        if (latestUserText.current) savedPerps.current = { owner, workflowId: workflow.workflowId, revision, positions, after: latestUserText.current };
+      };
+      const earlier = focus?.positions ?? [];
       if (turn.kind === 'POSITIONS') {
+        rememberPerps(references(fresh));
         perpsQuestion.current = null;
         say(scope, language, shown => { const answer = jupiterPerpsPositionsAnswer(read, shown); return [answer.text, answer.notes.length ? { notes: [...answer.notes] } : {}]; });
         return true;
       }
-      turn = resolvePerpsClose(turn.request, read.positions.map(position => ({ position: position.position, market: position.market, side: position.side, sizeUsd: position.sizeUsd })));
+      if (turn.kind === 'INFO') {
+        perpsQuestion.current = null;
+        // Only what this conversation proves: a close of this workflow it sent and reconciled on chain (never a liquidation record).
+        const record = store.record, closedHere = ownRun && (!conversation || lastPerpsExecution.current === record?.id && perpsRunThread.current?.key === threadKey.current)
+          && record?.operation === 'close' && record.verdict === 'RECONCILED' && record.review
+          ? [{ market: record.review.market, side: record.review.side }] : [];
+        const evidence: PerpsPositionEvidence = { closedHere, seen: earlier.flatMap(p => p.observedAt ? [{ ...p, observedAt: p.observedAt }] : []) };
+        const { market, side } = turn.request, implicit = conversation && market === null && side === null;
+        const subjects = fresh.filter(p => (market === null || p.market === market) && (side === null || p.side === side) &&
+          (!implicit || !earlier.length || earlier.some(ref => matches(ref, p))));
+        // A missing reference still identifies the question's subject when other positions remain open.
+        rememberPerps(implicit && earlier.length ? earlier.map(ref => {
+          const subject = subjects.find(p => matches(ref, p));
+          return subject ? references([subject])[0]! : ref;
+        }) : subjects.length ? references(subjects) : earlier.filter(p => (market === null || p.market === market) && (side === null || p.side === side)));
+        const request = { ...turn.request, ...implicit ? { references: earlier } : {} };
+        say(scope, language, shown => { const answer = jupiterPerpsInfoAnswer(read, request, evidence, shown); return [answer.text, { notes: [...answer.notes] }]; });
+        return true;
+      }
+      if (turn.kind === 'CLOSE_SELECTED') {
+        const picked = turn.input, question = perpsQuestion.current;
+        const reference = question?.kind === 'CLOSE' ? question.candidates.find(p => matches(picked, p)) : null;
+        const selected = reference && fresh.find(p => matches(reference, p));
+        if (!selected) { refuse(PERPS_CHAT_COPY.stalePosition); return true; }
+        rememberPerps(references([selected]));
+      } else {
+        const { market, side } = turn.request, implicit = conversation && market === null && side === null && Boolean(focus);
+        const choices = implicit && earlier.length ? fresh.filter(p => earlier.some(ref => matches(ref, p))) : fresh;
+        if (fresh.length && !choices.length) { refuse(PERPS_CHAT_COPY.stalePosition); return true; }
+        const remaining = choices.filter(p => (market === null || p.market === market) && (side === null || p.side === side));
+        if (!implicit || earlier.length === 1 && remaining.length) rememberPerps(references(remaining));
+        turn = resolvePerpsClose(turn.request, choices, Boolean(implicit && earlier.length !== 1));
+      }
     }
+    perpsQuestionBinding.current = { owner: store.owner ?? null, workflowId: workflow.workflowId, revision };
     if (turn.kind === 'REFUSED') {
       perpsQuestion.current = turn.open;
       const refused = turn, before = ids.current;
@@ -1562,17 +1725,18 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (turn.kind !== 'OPEN' && turn.kind !== 'CLOSE_SELECTED') return false;
     perpsQuestion.current = null;
     // A perps step is its workflow's only action; a run still being signed or verified is never replaced under the owner.
-    const workflow = now.state.workflow;
     if (workflow.nodes.some(node => !node.actionType.startsWith('mock-') && !isJupiterPerpsNode(node))) {
       refuse(PERPS_CHAT_COPY.otherSteps, c => now.bridge.startNewWorkflow ? [c.startNew] : []); return true;
     }
     // Review (workflow): the record's plan is the shown one by content, not by raw JSON text (a restored copy may order its keys differently).
-    const sameContent = () => { const reviewed = store.record!.review.workflow.nodes.find(isJupiterPerpsNode); return Boolean(reviewed && planNode && canonicalContent(reviewed) === canonicalContent(planNode)); };
-    const samePlan = Boolean(store.record && (!store.retired || sameContent()));
-    if (store.signing || store.record?.attempt && store.record.verdict === 'PENDING' && !store.record.notSubmitted && samePlan) { refuse(PERPS_CHAT_COPY.busy); return true; }
+    const runtime = latest.current.bridge.perps ?? store;
+    const sameContent = () => { const reviewed = runtime.record?.review?.workflow?.nodes.find(isJupiterPerpsNode); return Boolean(reviewed && planNode && canonicalContent(reviewed) === canonicalContent(planNode)); };
+    const samePlan = Boolean(runtime.record && (!runtime.retired || sameContent()));
+    if (runtime.signing || runtime.busy || runtime.record?.attempt && runtime.record.verdict === 'PENDING' && !runtime.record.notSubmitted && samePlan) { refuse(PERPS_CHAT_COPY.busy); return true; }
     // Build 006: an edit never touches a plan already sent (its record is that transaction's, and the position is on chain).
     const edited = turn.kind === 'OPEN' ? turn.edited : undefined;
-    if (edited && store.record?.attempt && !store.record.notSubmitted && samePlan) { refuse(PERPS_CHAT_COPY.submitted); return true; }
+    if (edited && runtime.record?.attempt && !runtime.record.notSubmitted && samePlan) { refuse(PERPS_CHAT_COPY.submitted); return true; }
+    if (conversation && turn.kind === 'OPEN' && !edited) supersedePerpsFocus();
     const command: Command = { type: 'AUTHOR_PERP', input: turn.input, source: 'CHAT', baseRevision: workflow.revision };
     const prepared = edited && turn.input.operation === 'open' ? perpsEditedText(turn.input, edited) : perpsPreparedText(turn.input);
     if (direct) { commit(scope, command, { exact: true, role: 'flofi', language, notes: [...prepared.notes[language]], confirmation: prepared.text }); return true; }
@@ -1640,6 +1804,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     phase, question: question?.open.kind ?? null, direct,
     // BUILD-FLOFI-CONVERSATION-HISTORY-001: which thread these messages are (its identity: the conversation's, or the workflow's), and its open
     // authoring question as it may be kept; `endFollowUps` (review CHAT-1) for a plan switch inside a conversation with its own identity.
-    threadId: thread.key === null ? null : thread.key.slice(thread.key.indexOf('|') + 1), clarification: clarificationNow, endFollowUps };
+    threadId: thread.key !== conversationKey ? null : conversationKey.slice(conversationKey.indexOf('|') + 1), clarification: clarificationNow,
+    perpsContext: thread.key === conversationKey && savedPerps.current?.workflowId === workflowId && savedPerps.current.revision === perpsRevision(state.workflow)
+      ? savedPerps.current : null, endFollowUps };
 }
 export type FlofiConversation = ReturnType<typeof useFlofiConversation>;

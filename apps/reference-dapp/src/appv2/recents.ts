@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from 'react';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import type { ChatMessage } from '../domain/chat-message';
-import { CONVERSATION_ID, foldTitle, keptTitle, newConversationId, titleOfMessages, type ConversationHeader } from '../domain/conversation-history';
+import { CONVERSATION_ID, foldTitle, keptTitle, newConversationId, titleOfMessages, type ConversationHeader, type SavedClarification, type SavedPerpsContext } from '../domain/conversation-history';
 import type { RestoredThread } from '../state/flofi-conversation';
 
 /**
@@ -29,6 +29,9 @@ export type RecentConversation = {
   /** This visit's copy: the plan and its name, whether the Canvas was open, and the messages (memory entries; the server holds a kept one's). */
   readonly workflow: SemanticWorkflow | null; readonly workflowId: string | null; readonly name: string; readonly canvasOpen: boolean;
   readonly thread: readonly ChatMessage[] | null;
+  readonly threadScope?: string | null;
+  readonly perps?: SavedPerpsContext | null;
+  readonly perpsClarification?: SavedClarification | null;
 };
 /** `available`: history can be kept; `erasable`: it can at least be turned off and deleted; `kept`: how many the account keeps (server count). */
 export type HistoryStatus = { readonly available: boolean; readonly erasable: boolean; readonly signedIn: boolean; readonly enabled: boolean; readonly kept: number | null };
@@ -44,7 +47,7 @@ const OFF: HistoryStatus = { available: false, erasable: false, signedIn: false,
 let state: State = { entries: [], current: newConversationId(), status: OFF, next: null };
 const SERVER: State = { entries: [], current: 'cnv_aaaaaaaaaaaaaaaaaaaaaaaaaa', status: OFF, next: null };
 /** Conversations read back from the account's history, handed once to the chat when it opens them (`takeRestoredThread`). */
-const restoring = new Map<string, RestoredThread>();
+const restoring = new Map<string, { readonly scope: string | null; readonly thread: RestoredThread }>();
 /** Conversations the person deleted in this visit, by how many messages they had: shown again only if something new is said in them. */
 const deleted = new Map<string, number>();
 const listeners = new Set<() => void>();
@@ -96,30 +99,34 @@ export function renewConversation(): void { chooseConversation(); set({ ...state
 /** The chat now shows `id` (reopened from Recentes, or read back on a reload). */
 export function showConversation(id: string): void { if (CONVERSATION_ID.test(id) && id !== state.current) set({ ...state, current: id }); }
 /** Hands the chat a conversation read back from the account's history, once. */
-export function takeRestoredThread(id: string): RestoredThread | null {
-  const thread = restoring.get(id) ?? null;
-  restoring.delete(id);
-  return thread;
+export function takeRestoredThread(id: string, scope: string | null = null): RestoredThread | null {
+  const restored = restoring.get(id);
+  if (restored?.scope === scope) { restoring.delete(id); return restored.thread; }
+  const entry = state.entries.find(item => item.id === id && (item.threadScope ?? null) === scope);
+  return entry?.thread ? { messages: entry.thread, clarification: entry.perpsClarification ?? null, ...entry.perps ? { perps: entry.perps } : {} } : null;
 }
-export function offerRestoredThread(id: string, thread: RestoredThread): void { restoring.set(id, thread); }
+export function offerRestoredThread(id: string, thread: RestoredThread, scope: string | null = null): void { restoring.set(id, { scope, thread }); }
 
 /**
  * Records the conversation shown, once the person has said something in it: its title (their first message, unless they renamed it), its latest
  * activity (something new said, or its plan changed) and this visit's copy of it. Never throws.
  */
 export function rememberConversation(input: { readonly id: string; readonly workflow: SemanticWorkflow; readonly name: string; readonly messages: readonly ChatMessage[];
-  readonly canvasOpen: boolean }, now: number): void {
+  readonly canvasOpen: boolean; readonly threadScope?: string | null; readonly perps?: SavedPerpsContext | null; readonly perpsClarification?: SavedClarification | null }, now: number): void {
   const title = conversationTitle(input.messages);
   if (!title || !CONVERSATION_ID.test(input.id)) return;
   const gone = deleted.get(input.id);
   if (gone !== undefined) { if (input.messages.length <= gone) return; deleted.delete(input.id); }
   const known = state.entries.find(item => item.id === input.id);
   const planned = hasPlan(input.workflow) ? input.workflow : null;
-  if (known && known.messages === input.messages.length && known.workflow === planned && known.name === input.name && known.canvasOpen === input.canvasOpen) return;
+  if (known && known.thread === input.messages && known.workflow === planned && known.name === input.name && known.canvasOpen === input.canvasOpen &&
+    (known.perps ?? null) === (input.perps ?? null) && known.threadScope === input.threadScope) return;
   const active = !known || known.messages !== input.messages.length || (known.workflow?.revision ?? -1) !== (planned?.revision ?? -1);
   set({ ...state, entries: put({ id: input.id, title: known?.titleCustom ? known.title : known?.title ?? title, titleCustom: known?.titleCustom ?? false,
     pinned: known?.pinned ?? false, at: active ? now : known.at, messages: input.messages.length, persisted: known?.persisted ?? false, workflow: planned,
-    workflowId: input.workflow.workflowId, name: input.name, canvasOpen: input.canvasOpen, thread: input.messages }) });
+    workflowId: input.workflow.workflowId, name: input.name, canvasOpen: input.canvasOpen, thread: input.messages,
+    ...input.threadScope !== undefined ? { threadScope: input.threadScope } : {}, ...input.perps ? { perps: input.perps } : {},
+    ...input.perpsClarification ? { perpsClarification: input.perpsClarification } : {} }) });
 }
 /** The account's history as the server listed it, merged with this visit's entries (a kept one is the server's; this visit's copy is kept). */
 export function receiveServerList(items: readonly ConversationHeader[], next: string | null, append = false): void {
@@ -128,7 +135,9 @@ export function receiveServerList(items: readonly ConversationHeader[], next: st
     const mine = local.get(item.id);
     return { id: item.id, title: item.title, titleCustom: item.titleCustom, pinned: item.pinned, at: Math.max(Date.parse(item.lastActivityAt), mine?.at ?? 0),
       messages: Math.max(item.messageCount, mine?.messages ?? 0), persisted: true, workflow: mine?.workflow ?? null, workflowId: mine?.workflowId ?? null,
-      name: mine?.name ?? 'Your Workflow', canvasOpen: mine?.canvasOpen ?? false, thread: mine?.thread ?? null };
+      name: mine?.name ?? 'Your Workflow', canvasOpen: mine?.canvasOpen ?? false, thread: mine?.thread ?? null,
+      ...mine?.threadScope !== undefined ? { threadScope: mine.threadScope } : {}, ...mine?.perps ? { perps: mine.perps } : {},
+      ...mine?.perpsClarification ? { perpsClarification: mine.perpsClarification } : {} };
   });
   const ids = new Set(server.map(item => item.id));
   // A kept conversation the server no longer lists (deleted on another device) leaves; this visit's own and the current one stay.

@@ -135,7 +135,7 @@ export function useReviewAuthorization(kind: SimulationSource['kind'], operation
     case 'solana-perps': {
       // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the exact Jupiter Perps Review (its manifest binds the owner, the market, the direction and the
       // USDC bound); approvable only before any attempt exists. The protocol asks no token approval.
-      const r = solanaPerps?.record, q = r?.review; if (!solanaPerps || !r || !q) break;
+      const r = solanaPerps?.record, q = r?.review; if (!solanaPerps || solanaPerps.recovered || !r || !q) break;
       attach(q.commitment, q.manifest, q.policy, r.authorization === q.commitment, solanaPerps.review,
         !solanaPerps.busy && !solanaPerps.retired && !r.attempt && r.verdict === 'PENDING', q);
       authorization.tokens.push({ address: JUPITER_PERPS_MAINNET.collateral.mint, chain: q.chain, symbol: JUPITER_PERPS_MAINNET.collateral.symbol, decimals: JUPITER_PERPS_MAINNET.collateral.decimals });

@@ -69,7 +69,14 @@ export function JupiterPerpsProvider({ children }: { children: ReactNode }) {
       const pointer = JSON.parse(window.localStorage.getItem(key) ?? 'null') as { id?: unknown } | null;
       // Recovery only reads the durable record (read-only); an unresolved attempt is then observed on the owner's request.
       if (pointer && typeof pointer.id === 'string' && ID.test(pointer.id))
-        recovery = jupiterPerpsCall('status', [pointer.id]).then(result => { if (mounted.current && result.ok) { setRecord(result.value as JupiterPerpsRecord); setRecovered(true); } })
+        recovery = jupiterPerpsCall('status', [pointer.id]).then(result => {
+          if (!mounted.current || !result.ok) return;
+          const value = result.value as JupiterPerpsRecord;
+          // A simulation or Review alone cannot resume after reload. Only an attempt has execution state to recover.
+          if (!value.attempt) return;
+          setRecord(value); setRecovered(true);
+          if (value.attempt.state === 'PREPARED' && !value.notSubmitted) setAttemptedSubmit(value.id);
+        })
           .catch(() => undefined);
     } catch { setError(`${X}_RECOVERY_POINTER_INVALID`); }
     void recovery.finally(() => { if (mounted.current) setRecovering(false); });
@@ -78,11 +85,11 @@ export function JupiterPerpsProvider({ children }: { children: ReactNode }) {
   // A semantic edit after Review invalidates the authorization, only while nothing can have been sent (no attempt, or a PREPARED one); a submitted,
   // observed or settled run keeps its own state and stays observable.
   useEffect(() => {
-    if (!record || !retired || !record.authorization) return;
+    if (!record || recovered || !retired || !record.authorization) return;
     if (record.verdict !== 'PENDING' || record.attempt && record.attempt.state !== 'PREPARED') return;
     jupiterPerpsCall('invalidate', [record.id]).then(result => { if (result.ok) setRecord(current => current?.id === record.id ? result.value as JupiterPerpsRecord : current); })
       .catch(() => setError(`${X}_AUTHORIZATION_INVALIDATION_FAILED`));
-  }, [record, retired]);
+  }, [record, retired, recovered]);
   /** `financial`: Simulate, Review and Execute, which never start while the wallet is asked to sign (Observe stays available). */
   async function operation(action: () => Promise<void>, financial = true) {
     if (busyRef.current || recovering || financial && signingRef.current) return;
@@ -110,11 +117,11 @@ export function JupiterPerpsProvider({ children }: { children: ReactNode }) {
     accept(value); setRecovered(false); setAttemptedSubmit(null);
   }); }
   async function review() { await operation(async () => {
-    if (!record || retired) throw new Error(`${X}_SIMULATION_REQUIRED`);
+    if (!record || retired || recovered) throw new Error(`${X}_SIMULATION_REQUIRED`);
     accept(unwrap<JupiterPerpsRecord>(await jupiterPerpsCall('review', [record.id, record.review.commitment, latest.current])));
   }); }
   async function execute() { await operation(async () => {
-    if (!record || retired || record.authorization !== record.review.commitment) throw new Error(`${X}_REVIEW_REQUIRED`);
+    if (!record || retired || recovered || record.authorization !== record.review.commitment) throw new Error(`${X}_REVIEW_REQUIRED`);
     if (!info.executionEnabled) throw new Error(`${X}_MAINNET_EXECUTION_NOT_ENABLED`);
     const current = solana.session;
     // The wallet session must be the reviewed owner on Solana mainnet before any durable attempt exists.

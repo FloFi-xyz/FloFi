@@ -101,7 +101,7 @@ describe('conversation history store (PostgreSQL, schema 42)', { timeout: 120_00
     await t.db.query(`UPDATE flofi_account_conversations SET title_sealed = (SELECT title_sealed FROM flofi_account_conversations WHERE account_id = $1 AND conversation_id = $2)
       WHERE account_id = $3 AND conversation_id = $4`, [ACCOUNT, id, OTHER, other]);
     expect((await store().list(OTHER)).items).toEqual([]);
-    const otherKey = conversationSealKey({ FLOFI_CONVERSATION_SECRET: 'another-conversation-secret-' + 'y'.repeat(20) })!;
+    const otherKey = conversationSealKey({ FLOFI_CONVERSATION_SECRET: randomBytes(32).toString('hex') })!;
     expect((await store('default', otherKey).list(ACCOUNT)).items).toEqual([]);
   });
 
@@ -120,6 +120,21 @@ describe('conversation history store (PostgreSQL, schema 42)', { timeout: 120_00
     expect((await store().create(OTHER, id, 'theirs')).created).toBe(true);
     expect((await store().get(ACCOUNT, id)).title).toBe('mine');
     expect((await store().get(OTHER, id)).title).toBe('theirs');
+  });
+
+  it('seals and restores wallet-bound Perps references in the existing state payload', async () => {
+    await store().setEnabled(ACCOUNT, true); await store().setEnabled(OTHER, true);
+    const id = newConversationId(), after = 'Show my perps positions', owner = '7'.repeat(43), position = '8'.repeat(43);
+    const draft = { ...state(), workflowId: 'workflow-perps', workflow: null };
+    const perps = { owner, workflowId: draft.workflowId, revision: 0, after,
+      positions: [{ position, market: 'SOL', side: 'long', observedAt: '2026-12-08T12:05:00.000Z' }] };
+    await store().create(ACCOUNT, id, after);
+    await store().append(ACCOUNT, id, [{ ref: ref(1), message: said(1, after) }]);
+    await store().saveState(ACCOUNT, id, { ...draft, perps: { ...perps, authorization: 'discarded', pnlAfterFeesUsd: '17' } }, 0);
+    expect((await store().get(ACCOUNT, id)).state?.perps).toEqual(perps);
+    const stored = await bytes('flofi_account_conversations');
+    expect(stored).not.toContain(owner); expect(stored).not.toContain(position);
+    await expect(store().get(OTHER, id)).rejects.toThrow('CONVERSATION_NOT_FOUND');
   });
 
   it('an append retried is kept once; concurrent writers interleave and every message is kept once, in arrival order', async () => {

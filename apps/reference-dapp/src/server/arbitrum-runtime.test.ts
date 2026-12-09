@@ -607,6 +607,34 @@ describe('BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001 relayed MetaMask Smart Account
     expect(found.attempts[0]).toMatchObject({ state: 'CONFIRMED', txHash: hash, receipt: { gasPayer: relayer, submissionKind: 'DELEGATED_SINGLE' } });
   });
 
+  it('keeps a lost Smart Account swap observable until the RPC can check for its relay', async () => {
+    chain.state.allowances.set(`${UNI.usdc}:${owner}:${UNI.router}`, 10_000_000n);
+    const rpc = chain.rpc;
+    let refuseLogs = false;
+    chain.rpc = async (method, params) => {
+      if (refuseLogs && method === 'eth_getLogs') throw Object.assign(new Error('PUBLIC_RPC_UNAVAILABLE'), { rpcErrorCode: -32011 });
+      return rpc(method, params);
+    };
+    const s = swapService(), id = (await s.prepare(swap(), owner)).quote.executionId;
+    const begun = await step(s, id);
+    expect(begun.attempt.step).toBe('swap');
+    s.report(id, begun.attempt.attemptId, { kind: 'UNKNOWN' });
+    const hash = chain.relay(begun.tx, { relayer });
+    chain.apply({ from: owner, to: recipient, data: '0x', value: '0x1' });
+
+    refuseLogs = true;
+    const waiting = await s.observe(id);
+    expect(waiting.divergence ?? null).toBeNull();
+    expect(waiting.outcome).toBeNull();
+    expect(waiting.attempts).toMatchObject([{ state: 'UNKNOWN', txHash: null }]);
+
+    refuseLogs = false;
+    const recovered = await s.observe(id);
+    expect(recovered.divergence ?? null).toBeNull();
+    expect(recovered.attempts).toMatchObject([{ state: 'CONFIRMED', txHash: hash }]);
+    expect(recovered.outcome?.evidence).toMatchObject({ environment: 'MOCKED', outcome: 'RECONCILED' });
+  });
+
   it.each(['two relayed executions', 'a relayed and a direct execution'] as const)('records %s of one reviewed call as a duplicate (divergent, reservation kept)', async kind => {
     const s = swapService(), id = (await s.prepare(swap(), owner)).quote.executionId;
     const approve = await step(s, id); s.report(id, approve.attempt.attemptId, { kind: 'UNKNOWN' });

@@ -382,6 +382,10 @@
       "path": "apps/reference-dapp/src/domain/approved-ux.test.ts",
       "stage": "unit"
     },
+    "app.domain.copilot-authoring": {
+      "path": "apps/reference-dapp/src/domain/copilot-authoring.test.ts",
+      "stage": "unit"
+    },
     "app.domain.bridge-requote": {
       "path": "apps/reference-dapp/src/domain/bridge-requote.test.ts",
       "stage": "unit"
@@ -448,6 +452,10 @@
     },
     "app.domain.flight-refusal": {
       "path": "apps/reference-dapp/src/domain/flight-refusal.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.solana-refusal": {
+      "path": "apps/reference-dapp/src/domain/solana-refusal.test.ts",
       "stage": "unit"
     },
     "app.domain.sequence-presentation": {
@@ -1544,6 +1552,10 @@
     },
     "app.server.evm-submission-discovery": {
       "path": "apps/reference-dapp/src/server/evm-submission-discovery.test.ts",
+      "stage": "unit"
+    },
+    "app.server.evm-transfer-reconciliation": {
+      "path": "apps/reference-dapp/src/server/evm-transfer-reconciliation.test.ts",
       "stage": "unit"
     },
     "app.backend.nonce-conflict-cloud.pg": {
@@ -2842,6 +2854,10 @@
       "path": "apps/reference-dapp/src/state/flofi-conversation-perps.test.ts",
       "stage": "unit"
     },
+    "app.state.jupiter-perps-store": {
+      "path": "apps/reference-dapp/src/state/jupiter-perps-store.test.tsx",
+      "stage": "unit"
+    },
     "app.components.review-summary-panel-perps": {
       "path": "apps/reference-dapp/src/components/review-summary-panel-perps.test.tsx",
       "stage": "unit"
@@ -2969,6 +2985,13 @@
     "app.components.workflow-run-panel-flofi-circle",
     "app.server.nonce-conflict",
     "app.server.evm-submission-discovery",
+    "app.server.evm-transfer-reconciliation",
+    "app.server.arbitrum-runtime",
+    "app.domain.observation-schedule",
+    "app.state.robinhood-transfer-store",
+    "app.server.solana-submit-checks",
+    "app.domain.solana-refusal",
+    "app.domain.copilot-authoring",
     "app.backend.load-failure",
     "app.backend.plain-node-closure",
     "app.domain.conversation-persistence",
@@ -3136,6 +3159,7 @@
     "app.domain.jupiter-perps-chat",
     "app.domain.jupiter-perps-presentation",
     "app.state.flofi-conversation-perps",
+    "app.state.jupiter-perps-store",
     "app.components.review-summary-panel-perps"
   ],
   "modules": [
@@ -4662,6 +4686,7 @@
         "app.backend.load-failure",
         "app.backend.plain-node-closure",
         "app.backend.workflow-run-worker-startup.pg",
+        "app.server.evm-transfer-reconciliation",
         "app.platform.engineering-continuity",
         "app.platform.parity",
         "reference-compiler.review",
@@ -6006,6 +6031,7 @@
       ],
       "suites": [
         "app.domain.copilot-assist",
+        "app.domain.copilot-authoring",
         "app.domain.copilot-mainnet-bridge",
         "app.domain.build-entry",
         "app.domain.copilot-context",
@@ -6054,6 +6080,8 @@
         "app.platform.solana-lending-surfaces",
         "app.domain.copilot-restore",
         "app.state.flofi-conversation-history",
+        "app.state.flofi-conversation-perps",
+        "app.domain.jupiter-perps-chat",
         "app.domain.run-confirmation"
       ],
       "gaps": [
@@ -6429,6 +6457,7 @@
         "app.domain.editor-overview",
         "app.domain.editor-run",
         "app.domain.flight-refusal",
+        "app.domain.solana-refusal",
         "app.domain.sequence-presentation",
         "app.domain.p0-swap-bridge-connections",
         "app.domain.gas-payment",
@@ -9216,7 +9245,8 @@
         "app.server.solana-transfer-service",
         "reference-compiler.solana-transfer",
         "workflow-contracts.native-transfer",
-        "app.server.smart-account-transfer"
+        "app.server.smart-account-transfer",
+        "app.server.evm-transfer-reconciliation"
       ],
       "gaps": [
         "Real recipient settlement and provider availability require separate acceptance; draft contracts do not establish executable destinations."
@@ -9311,6 +9341,7 @@
       ],
       "suites": [
         "app.server.ethereum-runtime",
+        "app.server.evm-transfer-reconciliation",
         "action-registry.engineering-regression",
         "app.platform.engineering-continuity",
         "app.platform.parity",
@@ -9627,6 +9658,7 @@
         "app.domain.conversation-persistence",
         "app.state.chat-initiation",
         "app.state.flofi-conversation-history",
+        "app.state.flofi-conversation-perps",
         "app.domain.copilot-restore",
         "app.appv2.conversation-sync"
       ],
@@ -10850,6 +10882,7 @@
         "app.appv2.portfolio",
         "app.appv2.recents",
         "app.state.flofi-conversation-history",
+        "app.state.flofi-conversation-perps",
         "app.accounts.conversation-store.pg",
         "app.appv2.conversation-sync",
         "app.appv2.asset-picker",
@@ -11149,6 +11182,7 @@
         "app.domain.jupiter-perps-chat",
         "app.domain.jupiter-perps-presentation",
         "app.state.flofi-conversation-perps",
+        "app.state.jupiter-perps-store",
         "app.components.review-summary-panel-perps"
       ],
       "gaps": [

@@ -107,7 +107,9 @@ export function AppV2Shell({ view }: { view: ShellView }) {
    * sends and — only while their history is on — written to it. Only when the chat's thread IS the current conversation (`threadId`): while the
    * chat opens another one, nothing is attributed to the wrong conversation. Written a moment after the render, never in it.
    */
+  const pageScope = useProductBootstrap().conversationScope ?? null;
   const threadId = view.conversation.threadId, shown = conversations.current, clarification = view.conversation.clarification;
+  const perps = view.conversation.perpsContext;
   useEffect(() => {
     // Review CHAT-4: while the chat opens another conversation, the write scheduled for the one it leaves runs now instead of being dropped.
     if (threadId !== shown) { flushConversationSync(); return; }
@@ -115,11 +117,11 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     // Read now, from the render the messages come from: a write run later (when this conversation is left) is still this one's.
     const question = clarification();
     scheduleConversationSync(shown, () => {
-      rememberConversation({ id: shown, workflow, name, messages, canvasOpen }, Date.now());
-      void syncConversation({ id: shown, messages, workflow, name, canvasOpen, clarification: question });
+      rememberConversation({ id: shown, workflow, name, messages, canvasOpen, threadScope: pageScope, perps, perpsClarification: question?.perps ? question : null }, Date.now());
+      void syncConversation({ id: shown, messages, workflow, name, canvasOpen, clarification: question, perps, scope: pageScope });
     }, RECENTS_SETTLE);
   // `clarification` reads the chat's state of the render the messages come from.
-  }, [threadId, shown, view.workflow, view.workflowName, view.conversation.messages, canvasOpen, conversations.status.enabled]);
+  }, [threadId, shown, view.workflow, view.workflowName, view.conversation.messages, canvasOpen, conversations.status.enabled, pageScope, perps]);
   // Review CHAT-4: the page left (closed, reloaded, another address): the scheduled write runs at once.
   useEffect(() => {
     window.addEventListener('pagehide', flushConversationSync);
@@ -131,7 +133,6 @@ export function AppV2Shell({ view }: { view: ShellView }) {
    * shown is kept, the address names it, so a reload returns to it. A guest who just signed in is offered this visit's conversations.
    */
   // The FloFi account this page was loaded for: every history write and deletion names it (`bindConversationScope`).
-  const pageScope = useProductBootstrap().conversationScope ?? null;
   useEffect(() => {
     bindConversationScope(pageScope);
     void refreshHistory().then(async () => {
@@ -143,8 +144,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
       if (!takeAddressConversation() || !wanted) return;
       if (status.available && CONVERSATION_ID.test(wanted)) await reopen(wanted, null); else stripAddress();
     });
-  // Once per page.
-  }, []);
+  }, [pageScope]);
   const kept = conversations.entries.find(item => item.id === shown)?.persisted ?? false;
   useEffect(() => {
     if (view.pathname !== '/app' || typeof window === 'undefined') return;
@@ -259,11 +259,14 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     if (id === conversationsStateNow().current) { if (view.area !== 'editor') view.setTab('Build'); return; }
     // Review CHAT-9: another conversation shown while the read runs (New conversation, a deletion) is the person's later choice: it stays.
     const shownAtClick = conversationsStateNow().current;
-    const entry = item ?? conversationsStateNow().entries.find(candidate => candidate.id === id) ?? null;
+    const current = () => latestConversationChoice(request) && conversationsStateNow().current === shownAtClick;
+    const listed = item ?? conversationsStateNow().entries.find(candidate => candidate.id === id) ?? null;
+    const entry = listed?.threadScope === undefined || listed.threadScope === pageScope ? listed : null;
     let workflow = entry?.workflow ?? null, workflowId = entry?.workflowId ?? null, name = entry?.name ?? 'Your Workflow', open = entry?.canvasOpen ?? false;
+    flushConversationSync();
     if (!entry || entry.persisted) {
-      const state = await readKept(id);
-      if (!latestConversationChoice(request) || conversationsStateNow().current !== shownAtClick) return;
+      const state = await readKept(id, current);
+      if (!current()) return;
       if (state === 'MISSING') { if (!entry) stripAddress(); return; }
       if (state) { workflow = state.workflow; workflowId = state.workflowId; name = state.name; open = state.canvas.open; }
     }

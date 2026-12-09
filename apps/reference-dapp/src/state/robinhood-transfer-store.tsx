@@ -16,6 +16,7 @@ import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
 import { signingContextOf } from '../wallet/flofi-signing';
 import { observeWalletNonce, reviewNonceRefusal } from '../domain/wallet-nonce';
 import { OBSERVATION_TIMEOUT_MS, observeUntilSettled } from '../domain/observation-schedule';
+import { useDurableRecordSync } from './settlement-sync';
 
 const key = 'gryloo:rh-demo-001:transfer';
 const REFUSALS = [4001, 4100, 4200];
@@ -32,6 +33,27 @@ export function transferFollowSettled(value: TransferRecord): boolean {
 }
 /** A recovered run whose submitted attempt (its hash is known) has no final outcome yet keeps being followed after a reload. */
 export function transferFollowable(value: TransferRecord): boolean { return Boolean(value.attempt?.transactionHash) && !transferFollowSettled(value); }
+/**
+ * BUILD-V2-002 (production 2026-12-09: a confirmed Base Send stayed "0 of 1 actions completed"): an observation failure that says nothing about
+ * the transfer itself — a read the network or FloFi did not answer, the run lease held by the worker's own observation, an observation past its
+ * bound, or an unclassified browser/network failure. The page keeps following through it on the same schedule instead of stopping with "The
+ * last request could not complete". A classified transfer code (a mismatch, a missing run) still ends the follow as before.
+ */
+export function transferObservationTransient(cause: unknown): boolean {
+  const code = cause instanceof Error ? cause.message : '';
+  return !/^[A-Z][A-Z0-9_]{2,80}$/.test(code) || ['OBSERVATION_TIMEOUT', 'TRANSFER_BUSY', 'EXECUTION_LEASE_LOST', 'RPC_READ_ABANDONED'].includes(code)
+    || /^PUBLIC_RPC_|_UNAVAILABLE$|_TIMEOUT$|_RATE_LIMITED$/.test(code);
+}
+/**
+ * BUILD-V2-002: whether a durable read of the shown run (the worker may have reconciled it after the page stopped following) may replace it:
+ * the same run of the same owner, while the shown one has no final outcome, and never an older record (the journal and the observations are
+ * append-only, so a late answer is never adopted over a newer one).
+ */
+export function adoptTransferRead(shown: TransferRecord | null, incoming: TransferRecord): boolean {
+  if (!shown || shown.id !== incoming.id || transferFollowSettled(shown)) return false;
+  if (shown.review.account.toLowerCase() !== incoming.review.account.toLowerCase()) return false;
+  return incoming.journal.entries.length >= shown.journal.entries.length && incoming.observations.length >= shown.observations.length;
+}
 /** After the wallet returned a hash, a failed observation never reads as "nothing was sent": a classified code keeps its meaning, else unknown. */
 function afterHash(cause: unknown): string {
   const code = cause instanceof Error ? cause.message : '';
@@ -83,7 +105,7 @@ export function RobinhoodTransferProvider({ children }: { children: ReactNode })
       const observed = await transferObserve(id); if (!observed.ok) throw new Error(observed.code);
       if (shown()) accept(observed.value);
       return observed.value;
-    }, transferFollowSettled, { active: shown, timeoutMs: OBSERVATION_TIMEOUT_MS }).finally(() => setFollowing(current => current === id ? null : current));
+    }, transferFollowSettled, { active: shown, timeoutMs: OBSERVATION_TIMEOUT_MS, transient: transferObservationTransient }).finally(() => setFollowing(current => current === id ? null : current));
   }
   useEffect(() => {
     let mounted = true;
@@ -215,6 +237,14 @@ export function RobinhoodTransferProvider({ children }: { children: ReactNode })
     // The message becomes readable by the recipient once FloFi's own record of this run shows it reconciled (read server-side; idempotent).
     if (message) await confirmTransferMessage({ runId: id, sender: session.account }).catch(() => undefined);
   }); }
+  // BUILD-V2-002: once the page's own follow has ended without a final outcome (its schedule ran out, or it ended on a failure), the durable
+  // worker keeps reconciling the submitted transfer. The page re-reads the run's DURABLE record (`status`: no chain read, no observation) while it
+  // is visible, so a reconciliation that lands later reaches the execution card, progress and history without "Check status" (the manual check
+  // stays). A final answer also clears the notice of a request that could not complete: the recorded outcome now answers it.
+  useDurableRecordSync<TransferRecord>({ record, busy: () => busyRef.current, epoch: () => operationEpoch.current, visible: () => shownRun.current,
+    due: shown => Boolean(shown && following !== shown.id && transferFollowable(shown)),
+    adopt: adoptTransferRead, read: shown => transferStatus(shown.id),
+    accept: value => { accept(value); if (transferFollowSettled(value)) setError(null); } });
   return <Context.Provider value={{ record, busy, error, retired, signing, following: following !== null && following === record?.id, simulate, review, execute, observe, recoverReview, switchNetwork }}>
     {signing && <WalletPendingNotice/>}
     <div data-transfer-wallet-pending={signing ? 'true' : undefined}>{children}</div></Context.Provider>;

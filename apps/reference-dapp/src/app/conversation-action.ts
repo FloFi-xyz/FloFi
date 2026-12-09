@@ -129,8 +129,8 @@ export async function searchConversations(query: string): Promise<Result<readonl
   return run(context => context.conversations.search(context.accountId, query), 'read');
 }
 /** One page of a conversation (its messages after place `after`; the restorable state with the first page). */
-export async function readConversationRecord(id: string, after = 0): Promise<Result<ConversationRecord>> {
-  return run(context => context.conversations.get(context.accountId, id, after), 'read');
+export async function readConversationRecord(id: string, after = 0, scope?: string | null): Promise<Result<ConversationRecord>> {
+  return run(context => context.conversations.get(context.accountId, id, after), 'read', false, scope);
 }
 export async function createConversationRecord(id: string, title: string, scope: string | null = null): Promise<Result<{ readonly conversation: ConversationHeader; readonly created: boolean }>> {
   return run(context => context.conversations.create(context.accountId, id, title), 'write', true, scope);
