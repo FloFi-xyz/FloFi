@@ -372,7 +372,7 @@ describe('Build 006 review corrections of the Perps reader', () => {
       "don't add 5 USDC to the collateral", "I don't want to use 5x leverage", 'nunca use mais de 3x']) {
       const turn = edit(message);
       expect(turn.kind, message).toBe('REFUSED');
-      expect(turn.kind === 'REFUSED' && turn.text.EN, message).toMatch(/^That reads as a limit, a negation or a "what if", so the plan was not changed/);
+      expect(turn.kind === 'REFUSED' && turn.text.EN, message).toMatch(/^That reads as a limit or a negation, so the plan was not changed/);
     }
     // Not phrased as a change at all: left to the other readers, and the plan stays.
     expect(kind(edit('at most 2x leverage please'))).toBe('NONE');
@@ -399,7 +399,7 @@ describe('Build 006 review corrections of the Perps reader', () => {
   it('re-review: any negation form (typographic apostrophe, contractions, nem/evite), "take … up", "até N", and the gate only where an edit would run', () => {
     for (const message of ['I don’t want to use 5x leverage', "I can't use 5x leverage", "I didn't ask to use 5x leverage", "I wouldn't use 5x leverage",
       'nem pense em usar 5x de alavancagem', 'evite usar 5x de alavancagem'])
-      expect(edit(message), message).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^That reads as a limit/) } });
+      expect(edit(message), message).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^That reads as a limit or a negation/) } });
     for (const message of ['take the leverage up by 1x', 'take the collateral up by 5 USDC'])
       expect(edit(message), message).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/added or removed\?/) } });
     expect(edit('take 2 USDC off the collateral')).toMatchObject({ kind: 'OPEN', input: { ...PLAN, collateral: '18' } });
@@ -422,5 +422,30 @@ describe('Build 006 review corrections of the Perps reader', () => {
       expect(decidePerpsTurn(message, null), message).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^Only a full close is available here/) } });
     expect(decidePerpsTurn('close my SOL long and my BTC long', null)).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^Name the one position to close/) } });
     expect(decidePerpsTurn('close my sol long with 1% slippage', null)).toMatchObject({ kind: 'CLOSE', request: { market: 'SOL', side: 'long', slippage: '100' } });
+  });
+});
+
+// Build 006 (final review: chat): a close or an open the owner says not to do, advice, or a negated answer never prepares a step.
+describe('Build 006 final review: negated actions, advice and kept values', () => {
+  const PLAN = { operation: 'open' as const, market: 'SOL' as const, side: 'long' as const, collateral: '20', leverage: '2', slippage: '200' };
+  it('refuses a negated close or open and leaves advice to the other readers; polite or later instructions stay requests', () => {
+    for (const message of ["don't close my SOL long", 'never close my BTC short', 'não feche meu long de SOL', 'não quero sair das minhas posições', "don't open a SOL long with 20 USDC and 2x"])
+      expect(decidePerpsTurn(message, null, null, true), message).toMatchObject({ kind: 'REFUSED', text: { EN: expect.stringMatching(/^That reads as not wanting to do it/) } });
+    for (const message of ['should I close my SOL long?', 'how do I close a long?', 'e se eu fechar meu short de BTC?', 'should I close my positions?', 'should I open a SOL long with 20 USDC and 10x?'])
+      expect(kind(decidePerpsTurn(message, null, null, true)), message).toBe('NONE');
+    for (const message of ['can you close my SOL long?', "Change of plans, I don't want the long anymore, close my SOL long", 'feche meu long de SOL'])
+      expect(decidePerpsTurn(message, null, null, true), message).toMatchObject({ kind: 'CLOSE', request: { market: 'SOL', side: 'long' } });
+    expect(decidePerpsTurn('please open a BTC short with 20 USDC and 3x', null)).toMatchObject({ kind: 'OPEN', input: { market: 'BTC', side: 'short', collateral: '20', leverage: '3' } });
+  });
+  it('a negated answer keeps the question open; "keep the leverage" asks again; informal "n" and "cannot" are negations', () => {
+    const asked = { kind: 'OPEN' as const, field: 'leverage' as const, draft: { market: 'SOL' as const, side: 'long' as const, collateral: '20' } };
+    for (const message of ["I don't want 5x", 'not 10x', 'não quero 5x'])
+      expect(decidePerpsTurn(message, asked, null), message).toMatchObject({ kind: 'REFUSED', open: asked });
+    expect(decidePerpsTurn('3x', asked, null)).toMatchObject({ kind: 'OPEN', input: { leverage: '3' } });
+    const which = { kind: 'EDIT' as const, plan: PLAN, value: '5' };
+    for (const message of ['keep the leverage', 'mantenha a alavancagem']) expect(kind(decidePerpsTurn(message, which, PLAN)), message).toBe('ASK');
+    expect(decidePerpsTurn('5 USDC collateral', which, PLAN)).toMatchObject({ kind: 'OPEN', input: { ...PLAN, collateral: '5' } });
+    for (const message of ['n quero usar 5x', 'ñ quero usar 5x', 'I cannot use 5x leverage'])
+      expect(decidePerpsTurn(message, null, PLAN, true), message).toMatchObject({ kind: 'REFUSED' });
   });
 });
