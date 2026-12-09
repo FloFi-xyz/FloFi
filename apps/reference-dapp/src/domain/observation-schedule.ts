@@ -17,7 +17,8 @@ export type ObservationOutcome<T> = { readonly value: T | null; readonly settled
 
 /**
  * Calls `observe` until `settled` holds, the schedule ends or `active()` turns false (unmounted, replaced run). A failed observation ends the
- * loop with its error, as the stores' loops always did; the person can check again. Returns the last value seen.
+ * loop with its error, as the stores' loops always did, unless the store classifies it as `transient` (BUILD-V2-002); the person can check
+ * again. Returns the last value seen.
  */
 export async function observeUntilSettled<T>(observe: () => Promise<T>, settled: (value: T) => boolean, options: {
   readonly delays?: readonly number[]; readonly sleep?: (ms: number) => Promise<void>; readonly active?: () => boolean;
@@ -26,7 +27,15 @@ export async function observeUntilSettled<T>(observe: () => Promise<T>, settled:
    * the follow with `OBSERVATION_TIMEOUT` (an unknown outcome, never "nothing was sent"), so a lost read response never keeps a page following —
    * and its manual check hidden — forever; the person checks again. Absent: no bound (as before).
    */
-  readonly timeoutMs?: number } = {}): Promise<ObservationOutcome<T>> {
+  readonly timeoutMs?: number;
+  /**
+   * BUILD-V2-002: failures a store knows to be momentary (a read the network or FloFi did not answer, an observation past its bound). Such a
+   * failure does not end the follow: the next observation runs at the schedule's next delay, exactly as after an unsettled answer, so one lost
+   * read no longer leaves a submitted transaction "in progress" until the person presses Check status. The follow stays bounded by the same
+   * schedule; if its last observation failed, the follow ends with that error (as before). Observation stays read-only: nothing is signed,
+   * submitted or retried as a submission. Absent: every failure ends the follow (as before).
+   */
+  readonly transient?: (cause: unknown) => boolean } = {}): Promise<ObservationOutcome<T>> {
   const delays = options.delays ?? OBSERVATION_DELAYS_MS, active = options.active ?? (() => true);
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
   const bounded = (): Promise<T> => {
@@ -38,7 +47,14 @@ export async function observeUntilSettled<T>(observe: () => Promise<T>, settled:
   let value: T | null = null, observations = 0;
   for (let i = 0; i <= delays.length; i++) {
     if (!active()) return { value, settled: false, observations };
-    value = await bounded(); observations++;
+    try { value = await bounded(); }
+    catch (cause) {
+      observations++;
+      if (!options.transient?.(cause) || i === delays.length) throw cause;
+      await sleep(delays[i]!);
+      continue;
+    }
+    observations++;
     if (settled(value)) return { value, settled: true, observations };
     if (i === delays.length) break;
     await sleep(delays[i]!);

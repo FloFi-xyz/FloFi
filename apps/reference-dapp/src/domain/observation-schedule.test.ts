@@ -28,6 +28,25 @@ describe('BUILD-FLOFI-EXECUTION-PERFORMANCE-001 observation schedule', () => {
     await expect(observeUntilSettled(async () => { n++; throw new Error('PUBLIC_RPC_UNAVAILABLE'); }, () => false, { sleep: async () => undefined })).rejects.toThrow('PUBLIC_RPC_UNAVAILABLE');
     expect(n).toBe(1);
   });
+  it('BUILD-V2-002: a failure the caller classifies as transient continues the follow at the next delay, bounded by the same schedule', async () => {
+    const sleeps: number[] = [];
+    let n = 0;
+    const transient = (cause: unknown) => (cause as Error).message === 'PUBLIC_RPC_UNAVAILABLE';
+    const result = await observeUntilSettled(async () => { if (++n <= 2) throw new Error('PUBLIC_RPC_UNAVAILABLE'); return n; }, value => value === 4,
+      { delays: [1, 2, 3, 4], sleep: async ms => { sleeps.push(ms); }, transient });
+    expect(result).toEqual({ value: 4, settled: true, observations: 4 });
+    expect(sleeps).toEqual([1, 2, 3]);
+    // A failure on the last scheduled observation still ends the follow with its error (never an unbounded retry).
+    let m = 0;
+    await expect(observeUntilSettled(async () => { m++; throw new Error('PUBLIC_RPC_UNAVAILABLE'); }, () => false, { delays: [1, 1], sleep: async () => undefined, transient }))
+      .rejects.toThrow('PUBLIC_RPC_UNAVAILABLE');
+    expect(m).toBe(3);
+    // A failure the caller does not classify as transient ends the follow at once, as without the option.
+    let k = 0;
+    await expect(observeUntilSettled(async () => { k++; throw new Error('TRANSFER_HASH_DIVERGENT'); }, () => false, { delays: [1, 1], sleep: async () => undefined, transient }))
+      .rejects.toThrow('TRANSFER_HASH_DIVERGENT');
+    expect(k).toBe(1);
+  });
   it('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: a bounded observation that never answers ends the follow with OBSERVATION_TIMEOUT', async () => {
     vi.useFakeTimers();
     try {

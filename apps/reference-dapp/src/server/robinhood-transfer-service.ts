@@ -386,6 +386,7 @@ export function createRobinhoodTransferService(input: { rpc?: TransferRpc; rpcs?
         // This run's own submission cannot precede its own preparation: discovery scans from there (duplicates are checked from the first
         // attempt of the call below, once a submission is known).
         const scan = relayCapable(record.review) ? await relayScan(record, attempt.preparedAtBlock) : null;
+        if (scan?.unavailable) return note(record, 'TRANSFER_RELAY_SCAN_UNAVAILABLE');
         if (scan?.waiting) return note(record, 'TRANSFER_RELAYED_EXECUTION_PENDING');
         if (scan?.unclassified.length) return diverge(record, 'TRANSFER_RELAYED_EXECUTION_UNSUPPORTED_SHAPE', undefined, scan.unclassified);
         if (scan && (scan.verified.length > 1 || scan.verified.length === 1 && found.consumed && found.hash && !found.mismatch))
@@ -424,6 +425,9 @@ export function createRobinhoodTransferService(input: { rpc?: TransferRpc; rpcs?
         // execution since preparation, and (for a relayed receipt) a direct one at the reviewed nonce, are looked for before this receipt
         // becomes evidence; a scan that is not final or cannot cover the whole window keeps the attempt pending.
         const scan = await relayScan(record, sameCallFrom(record), RELAY_DUPLICATE_SCAN_REQUESTS);
+        // BUILD-V2-002: the network did not answer the duplicate check (the receipt itself is already verified): pending, read again by the
+        // page's follow and the durable worker, never an error of the observation and never a verdict without the check.
+        if (scan.unavailable) return note(record, 'TRANSFER_RELAY_SCAN_UNAVAILABLE');
         if (scan.waiting || !scan.complete) return note(record, 'TRANSFER_RELAYED_EXECUTION_PENDING');
         const direct = observation.facts?.submission === 'RELAYED' ? await nonceUse({ ...current, transactionHash: null }, record.review) : null;
         // An inconsistent read of the owner's nonce is retried until it has persisted past the settle window (then it is not a transaction of

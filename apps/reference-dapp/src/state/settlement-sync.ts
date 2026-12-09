@@ -13,12 +13,23 @@ import { adoptSettlementRead, SETTLEMENT_SYNC_MS, settlementSyncDue, type Settle
  * owner-scoped by the server (the store's status action); the router store's `accept` also checks the signed-in wallet. Stops by itself once
  * the run is final. Nothing is observed, retried, signed or submitted.
  */
-export function useSettlementSync<T extends SettlementRecord>(input: {
-  readonly record: T | null; readonly busy: () => boolean; readonly epoch: () => number; readonly visible: () => string | undefined;
+export function useSettlementSync<T extends SettlementRecord>(input: DurableSyncInput<T>): void {
+  useDurableRecordSync({ ...input, due: settlementSyncDue, adopt: adoptSettlementRead });
+}
+type DurableSyncInput<T extends { readonly id: string }> = {
+  readonly record: T | null; readonly busy: () => boolean; readonly epoch: () => number; readonly visible: () => string | null | undefined;
   readonly read: (record: T) => Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false } | null>; readonly accept: (value: T) => void;
+};
+/**
+ * BUILD-V2-002: the same durable re-read for any run whose record the worker keeps reconciling after the page stopped following it (an EVM
+ * transfer whose follow ended unsettled: the worker reconciles it later). `due` says whether the shown record can still change without the
+ * owner; `adopt` whether an answer may replace it (same run, never back). Reads only; nothing is observed, retried, signed or submitted.
+ */
+export function useDurableRecordSync<T extends { readonly id: string }>(input: DurableSyncInput<T> & {
+  readonly due: (record: T | null) => boolean; readonly adopt: (shown: T | null, incoming: T) => boolean;
 }): void {
   const latest = useRef(input); latest.current = input;
-  const due = settlementSyncDue(input.record), id = input.record?.id ?? null;
+  const due = input.due(input.record), id = input.record?.id ?? null;
   useEffect(() => {
     if (!due || !id || typeof document === 'undefined') return;
     let stopped = false, reading = false;
@@ -31,7 +42,7 @@ export function useSettlementSync<T extends SettlementRecord>(input: {
         const result = await now.read(shown).catch(() => null);
         const current = latest.current;
         if (stopped || !result?.ok || current.epoch() !== epoch || current.visible() !== id || current.busy()) return;
-        if (adoptSettlementRead(current.record, result.value)) current.accept(result.value);
+        if (current.adopt(current.record, result.value)) current.accept(result.value);
       } finally { reading = false; }
     };
     const timer = window.setInterval(() => { void tick(); }, SETTLEMENT_SYNC_MS);

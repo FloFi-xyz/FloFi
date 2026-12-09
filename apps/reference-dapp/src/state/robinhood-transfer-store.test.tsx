@@ -14,6 +14,7 @@ import { createNativeTransferNode, type SemanticWorkflow } from '@defi-workflow-
 import { HookHarness } from '../test-utils/hook-harness';
 import { createRobinhoodTransferChain, TRANSFER_OWNER, type TransferChain } from '../../e2e/robinhood-transfer-harness.mjs';
 import { createRobinhoodTransferService, type RobinhoodTransferService, type TransferRecord } from '../server/robinhood-transfer-service';
+import { OBSERVATION_DELAYS_MS } from '../domain/observation-schedule';
 
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 type Observed = { ok: true; value: TransferRecord } | { ok: false; code: string };
@@ -35,6 +36,8 @@ vi.mock('./build009-wallet-store', () => ({
     connect: async () => { f.connects++; return null; }, switchTo: async () => undefined }),
   injected: () => f.provider,
 }));
+// BUILD-V2-002: the durable re-read runs only where a test provides `document`; its 15 s cadence is shortened here so a test can watch it.
+vi.mock('../domain/settlement-sync', async original => ({ ...await original<typeof import('../domain/settlement-sync')>(), SETTLEMENT_SYNC_MS: 5 }));
 vi.mock('../domain/observation-schedule', async original => {
   const real = await original<typeof import('../domain/observation-schedule')>();
   return { ...real, observeUntilSettled: <T,>(observe: () => Promise<T>, settled: (value: T) => boolean, options: { readonly active?: () => boolean } = {}) =>
@@ -61,7 +64,7 @@ vi.mock('../app/robinhood-transfer-action', () => {
   };
 });
 // Imported after the mocks.
-const { RobinhoodTransferProvider, useRobinhoodTransfer, transferFollowSettled, transferFollowable } = await import('./robinhood-transfer-store');
+const { RobinhoodTransferProvider, useRobinhoodTransfer, transferFollowSettled, transferFollowable, transferObservationTransient, adoptTransferRead } = await import('./robinhood-transfer-store');
 
 const POINTER = 'gryloo:rh-demo-001:transfer';
 const workflow = (): SemanticWorkflow => ({ schemaVersion: '1.0.0', workflowId: 'rh-follow', revision: 1, resourceEdges: [],
@@ -172,12 +175,31 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: the transfer is followed
     expect(f.calls.begin).toBe(1);
   });
 
-  it('a failed follow keeps the honest pending transfer, says it is unknown (never "nothing sent"), and the manual check still works', async () => {
+  // BUILD-V2-002 (intentional change): one momentary failure used to end the follow with "The last request could not complete" and leave a
+  // confirmed transfer "in progress" until the owner pressed Check status (production 2026-12-09, Base). It no longer ends the follow.
+  it('BUILD-V2-002: a momentary observation failure does not end the follow; the transfer reconciles by itself, sent once, with no error', async () => {
     await authorized();
     wallet.awaiting = true;
-    f.nextObserve = [{ ok: false, code: 'TRANSFER_SERVICE_UNAVAILABLE' }];
+    mineOnObserve();
+    f.nextObserve = [{ ok: false, code: 'TRANSFER_SERVICE_UNAVAILABLE' }, { ok: false, code: 'TRANSFER_BUSY' }];
     await act(() => store.execute());
-    expect(f.calls.observe).toBe(1);
+    await until(() => store.record?.verdict === 'RECONCILED');
+    expect(store.record?.verdict).toBe('RECONCILED');
+    expect(store.record?.attempt).toMatchObject({ state: 'CONFIRMED', reconciled: true });
+    expect(store.error).toBeNull();
+    expect(f.calls.observe).toBeGreaterThan(2);
+    expect(sends()).toBe(1);
+    expect(f.calls.begin).toBe(1);
+    expect(f.calls.handoff).toBe(1);
+  });
+
+  it('a follow whose every observation fails keeps the honest pending transfer, says it is unknown (never "nothing sent"), and the manual check still works', async () => {
+    await authorized();
+    wallet.awaiting = true;
+    // Every observation of the bounded schedule fails: the follow ends (it never asks forever) with the unknown outcome.
+    f.nextObserve = Array.from({ length: OBSERVATION_DELAYS_MS.length + 1 }, () => ({ ok: false as const, code: 'TRANSFER_SERVICE_UNAVAILABLE' }));
+    await act(() => store.execute());
+    expect(f.calls.observe).toBe(OBSERVATION_DELAYS_MS.length + 1);
     expect(store.error).toBe('TRANSFER_SUBMISSION_UNKNOWN_OBSERVE_EXISTING');
     expect(store.record?.attempt).toMatchObject({ state: 'PENDING', reconciled: false });
     expect(store.record?.attempt?.transactionHash).toMatch(/^0x[0-9a-f]{64}$/);
@@ -211,12 +233,13 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: the transfer is followed
     expect(sends()).toBe(0);
   });
 
-  it('a classified observation code keeps its own meaning', async () => {
+  it('a classified observation code keeps its own meaning and ends the follow (a rate limit is momentary and does not, BUILD-V2-002)', async () => {
     await authorized();
     wallet.awaiting = true;
-    f.nextObserve = [{ ok: false, code: 'TRANSFER_RPC_RATE_LIMITED' }];
+    f.nextObserve = [{ ok: false, code: 'TRANSFER_RPC_RATE_LIMITED' }, { ok: false, code: 'TRANSFER_HASH_DIVERGENT' }];
     await act(() => store.execute());
-    expect(store.error).toBe('TRANSFER_RPC_RATE_LIMITED');
+    expect(f.calls.observe).toBe(2);
+    expect(store.error).toBe('TRANSFER_HASH_DIVERGENT');
     expect(store.record?.attempt?.state).toBe('PENDING');
   });
 });
@@ -279,6 +302,103 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: a reload with a submitte
     expect(store.record?.id).toBe(newer.id);
     expect(f.calls.observe).toBeLessThanOrEqual(seen + 1);
     expect(requests.filter(method => method === 'eth_sendTransaction')).toEqual([]);
+  });
+});
+
+describe('BUILD-V2-002: a confirmed transfer reaches the card without "Check status" (production 2026-12-09, Base Send)', () => {
+  /** A visible page: the durable re-read (`status`, never an observation) is active. */
+  const visiblePage = () => {
+    vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
+    vi.stubGlobal('window', { ...(globalThis as unknown as { window: object }).window, setInterval, clearInterval });
+  };
+  const failing = (code: string) => Array.from({ length: OBSERVATION_DELAYS_MS.length + 1 }, () => ({ ok: false as const, code }));
+  it('stale frontend: the follow ended unsettled, the worker reconciles later, and the page adopts the durable record and clears the error', async () => {
+    visiblePage();
+    await authorized();
+    wallet.awaiting = true;
+    // The page's whole follow fails (the provider refused every read), as in production.
+    f.nextObserve = failing('PUBLIC_RPC_UNAVAILABLE');
+    await act(() => store.execute());
+    expect(store.error).toBe('TRANSFER_SUBMISSION_UNKNOWN_OBSERVE_EXISTING');
+    expect(store.record?.attempt).toMatchObject({ state: 'PENDING', reconciled: false });
+    const id = store.record!.id, observed = f.calls.observe;
+    // The durable worker (another process) reconciles the run once the chain and the provider answer.
+    await chain.rpc('MOCK_mine', [3]);
+    expect((await (f.service as RobinhoodTransferService).observe(id)).verdict).toBe('RECONCILED');
+    await until(() => store.record?.verdict === 'RECONCILED');
+    expect(store.record).toMatchObject({ id, verdict: 'RECONCILED', attempt: { state: 'CONFIRMED', reconciled: true } });
+    expect(store.error).toBeNull();
+    // Only the durable record was read: the page observed nothing more, and nothing was begun, handed off or sent again.
+    expect(f.calls.observe).toBe(observed);
+    expect(sends()).toBe(1);
+    expect(f.calls).toMatchObject({ begin: 1, handoff: 1 });
+  });
+  it('a hidden page does not read; it adopts the reconciled record once visible again', async () => {
+    visiblePage();
+    const doc = (globalThis as unknown as { document: EventTarget & { visibilityState: string } }).document;
+    await authorized();
+    wallet.awaiting = true;
+    f.nextObserve = failing('TRANSFER_SERVICE_UNAVAILABLE');
+    await act(() => store.execute());
+    const id = store.record!.id;
+    doc.visibilityState = 'hidden';
+    await chain.rpc('MOCK_mine', [3]); await (f.service as RobinhoodTransferService).observe(id);
+    await settle(40);
+    expect(store.record?.verdict).toBe('PENDING');
+    doc.visibilityState = 'visible'; doc.dispatchEvent(new Event('visibilitychange'));
+    await until(() => store.record?.verdict === 'RECONCILED');
+    expect(store.record?.verdict).toBe('RECONCILED');
+    expect(sends()).toBe(1);
+  });
+  it('refresh during reconciliation: the resumed follow keeps going through momentary failures and reconciles; nothing is sent', async () => {
+    const { id, hash } = await sentBeforeReload();
+    mineOnObserve();
+    f.nextObserve = [{ ok: false, code: 'PUBLIC_RPC_UNAVAILABLE' }, { ok: false, code: 'TRANSFER_BUSY' }, { ok: false, code: 'OBSERVATION_TIMEOUT' }];
+    read(); await until(() => store.record?.verdict === 'RECONCILED');
+    expect(store.record).toMatchObject({ id, verdict: 'RECONCILED', attempt: { state: 'CONFIRMED', transactionHash: hash, reconciled: true } });
+    expect(store.error).toBeNull();
+    expect(f.calls).toMatchObject({ begin: 0, handoff: 0, failure: 0 });
+    expect(requests).toEqual([]);
+    expect(chain.transactions).toHaveLength(1);
+  });
+  it('a reverted transfer stays reverted: the follow ends on it and no re-read replaces it', async () => {
+    visiblePage();
+    await authorized();
+    // A momentary failure first; the next observation reads the reverted receipt.
+    f.nextObserve = [{ ok: false, code: 'PUBLIC_RPC_UNAVAILABLE' }];
+    chain.state.fault = 'revert';
+    await act(() => store.execute());
+    await until(() => store.record?.verdict === 'DIVERGENT');
+    expect(store.record).toMatchObject({ verdict: 'DIVERGENT', attempt: { state: 'REVERTED' } });
+    expect(f.calls.observe).toBe(2);
+    await settle(20);
+    expect(store.record?.verdict).toBe('DIVERGENT');
+    expect(sends()).toBe(1);
+  });
+});
+
+describe('BUILD-V2-002: which observation failures the follow outlasts, and which durable reads it adopts', () => {
+  it('momentary: unanswered reads, the worker holding the run, a timed-out or abandoned read, an unclassified browser failure', () => {
+    for (const code of ['PUBLIC_RPC_UNAVAILABLE', 'PUBLIC_RPC_RESPONSE_INVALID', 'TRANSFER_SERVICE_UNAVAILABLE', 'TRANSFER_RPC_RATE_LIMITED', 'TRANSFER_BUSY',
+      'OBSERVATION_TIMEOUT', 'EXECUTION_LEASE_LOST', 'RPC_READ_ABANDONED', 'Failed to fetch'])
+      expect(transferObservationTransient(new Error(code)), code).toBe(true);
+  });
+  it('final: a classified transfer code keeps its meaning and ends the follow', () => {
+    for (const code of ['TRANSFER_HASH_DIVERGENT', 'TRANSFER_NOT_FOUND', 'TRANSFER_RUN_ID_INVALID', 'TRANSFER_OWNER_MISMATCH'])
+      expect(transferObservationTransient(new Error(code)), code).toBe(false);
+  });
+  it('adopts only a later record of the same run and owner, and never replaces a final one', () => {
+    const base = { id: 'bat-1', verdict: 'PENDING', review: { account: '0xAbC' }, journal: { entries: [1, 2] }, observations: [1], attempt: { transactionHash: '0x1', state: 'PENDING' } };
+    const as = (over: Record<string, unknown>) => ({ ...base, ...over }) as unknown as TransferRecord;
+    const later = as({ verdict: 'RECONCILED', journal: { entries: [1, 2, 3] }, observations: [1, 2], attempt: { transactionHash: '0x1', state: 'CONFIRMED' } });
+    expect(adoptTransferRead(as({}), later)).toBe(true);
+    expect(adoptTransferRead(as({}), as({ review: { account: '0xabc' } }))).toBe(true);
+    expect(adoptTransferRead(null, later)).toBe(false);
+    expect(adoptTransferRead(as({ id: 'bat-2' }), later)).toBe(false);
+    expect(adoptTransferRead(as({ review: { account: '0xdef' } }), later)).toBe(false);
+    expect(adoptTransferRead(later, as({}))).toBe(false);
+    expect(adoptTransferRead(as({ journal: { entries: [1, 2, 3] } }), as({}))).toBe(false);
+    expect(adoptTransferRead(as({ observations: [1, 2] }), as({}))).toBe(false);
   });
 });
 

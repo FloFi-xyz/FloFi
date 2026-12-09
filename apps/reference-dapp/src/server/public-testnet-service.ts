@@ -553,23 +553,61 @@ export async function verifyOwnerSubmission(rpc: Rpc, attempt: { readonly txHash
 const RELAY_SCAN_BLOCKS = 5_000, RELAY_SCAN_REQUESTS = 40;
 export const RELAY_DUPLICATE_SCAN_REQUESTS = 400;
 /**
+ * BUILD-V2-002 (production 2026-12-09, a Base Send of 0.1 USDC from a MetaMask Smart Account): the narrowest `eth_getLogs` window the scan falls
+ * back to when the provider refuses a block range (Alchemy's Free plan answers at most 10 blocks on Base; other plans and providers cap the
+ * range or the result size). Each narrower request still counts against the request bound.
+ */
+export const RELAY_SCAN_MIN_BLOCKS = 10;
+/** JSON-RPC codes a provider uses for a block range or result size it will not answer (never a rate limit: those are not retried narrower). */
+const LOG_RANGE_CODES: readonly number[] = [-32005, -32600, -32602, -32614];
+/** A read the provider did not answer usefully (outage, rate limit, refused range or method): the scan's answer is then not final, never an error. */
+function scanReadRefused(cause: unknown): boolean {
+  return readNotAnswered(cause) || cause instanceof Error && ['PUBLIC_RPC_RESPONSE_INVALID', 'PUBLIC_RPC_METHOD_UNAVAILABLE', 'DELEGATION_RPC_UNAVAILABLE'].includes(cause.message);
+}
+/** A refusal that a narrower `eth_getLogs` window may avoid: a range or result-size limit, never an outage, a rate limit or a revert. */
+function logRangeRefused(cause: unknown): boolean {
+  if (!(cause instanceof Error)) return false;
+  const { rpcErrorCode: code, rpcReverted } = cause as { rpcErrorCode?: unknown; rpcReverted?: unknown };
+  return rpcReverted !== true && typeof code === 'number' && LOG_RANGE_CODES.includes(code)
+    && (cause.message === 'PUBLIC_RPC_RESPONSE_INVALID' || cause.message === 'PUBLIC_RPC_UNAVAILABLE');
+}
+/**
  * BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001: every relayed execution of an attempt's exact reviewed call by this owner since `fromBlock`. A relayed
  * redemption does not use the owner's nonce, so nonce discovery cannot see it; the Delegation Manager's `RedeemedDelegation` logs naming the
  * owner as root delegator are the candidates, and only those `verifyOwnerSubmission` proves to execute exactly the reviewed call count. A
  * transaction already credited to another attempt (another run's identical call) is that attempt's, not this one's. `waiting`: a candidate is
  * not canonical yet (or its receipt is not served yet), so the answer is not final. The scan is bounded (RELAY_SCAN_REQUESTS × RELAY_SCAN_BLOCKS
  * blocks): `complete` is false when it stopped before the head, and nothing is then assumed about the rest.
+ *
+ * BUILD-V2-002: a log read the provider refuses never fails the caller's whole observation. A refused block range is read again in halves down
+ * to RELAY_SCAN_MIN_BLOCKS; any other refusal (an outage, a rate limit, a provider without `eth_getLogs`) ends the scan with `complete: false` and
+ * `unavailable: true`. Every caller already keeps the attempt pending on an incomplete scan (fail closed: no duplicate check ever passes
+ * unread), and its next observation reads again. Before this, the refusal escaped as an error: an already confirmed transfer of a Smart Account
+ * owner stayed "in progress", the page's follow stopped with "The last request could not complete", and every "Check status" failed the same way.
  */
 export async function relayedExecutions(rpc: Rpc, P: { readonly chainId: number; readonly l1DataFee: boolean }, attempt: { readonly account: string; readonly tx: Pick<Tx, 'to' | 'data' | 'value'> }, fromBlock: number,
   claimedElsewhere: (txHash: string) => Promise<boolean>, maxRequests = RELAY_SCAN_REQUESTS):
-  Promise<{ readonly verified: readonly string[]; readonly unclassified: readonly string[]; readonly waiting: boolean; readonly complete: boolean }> {
-  const head = Number(quantity(await rpc('eth_blockNumber', [])));
+  Promise<{ readonly verified: readonly string[]; readonly unclassified: readonly string[]; readonly waiting: boolean; readonly complete: boolean;
+    /** BUILD-V2-002: the provider did not answer a read the scan needs (never a verdict: the scan is incomplete). */ readonly unavailable?: true }> {
+  const incomplete = { verified: [], unclassified: [], waiting: false, complete: false, unavailable: true } as const;
+  let headValue: unknown;
+  try { headValue = await rpc('eth_blockNumber', []); } catch (cause) { if (scanReadRefused(cause)) return incomplete; throw cause; }
+  const head = Number(quantity(headValue));
   if (!Number.isSafeInteger(head) || head < fromBlock) fail('RPC_RESPONSE_INVALID');
   const ownerTopic = '0x' + addrWord(attempt.account), candidates = new Set<string>();
-  let from = fromBlock;
-  for (let request = 0; from <= head && request < maxRequests; from += RELAY_SCAN_BLOCKS, request++) {
-    const logs = await rpc('eth_getLogs', [{ address: DELEGATION_MANAGER, topics: [REDEEMED_TOPIC, ownerTopic],
-      fromBlock: blockHex(from), toBlock: blockHex(Math.min(head, from + RELAY_SCAN_BLOCKS - 1)) }]);
+  let from = fromBlock, span = RELAY_SCAN_BLOCKS;
+  for (let request = 0; from <= head && request < maxRequests; request++) {
+    const to = Math.min(head, from + span - 1);
+    let logs: unknown;
+    try {
+      logs = await rpc('eth_getLogs', [{ address: DELEGATION_MANAGER, topics: [REDEEMED_TOPIC, ownerTopic], fromBlock: blockHex(from), toBlock: blockHex(to) }]);
+    } catch (cause) {
+      if (!scanReadRefused(cause)) throw cause;
+      // The same blocks again, narrower; a refusal no narrower window can avoid leaves the scan incomplete (the attempt stays pending).
+      if (logRangeRefused(cause) && to > from && span > RELAY_SCAN_MIN_BLOCKS) { span = Math.max(RELAY_SCAN_MIN_BLOCKS, Math.floor(span / 2)); continue; }
+      return incomplete;
+    }
+    from = to + 1;
     if (!Array.isArray(logs)) fail('RPC_RESPONSE_INVALID');
     for (const log of logs) {
       if (!isObject(log) || address(log.address) !== DELEGATION_MANAGER || !Array.isArray(log.topics) || log.topics[0] !== REDEEMED_TOPIC ||

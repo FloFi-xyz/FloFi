@@ -103,6 +103,8 @@ const messages: Record<string, string> = {
   TRANSFER_OWNER_ACCOUNT_CHANGED_REVIEW_REQUIRED: 'This wallet\'s account type changed since Review. Simulate and review again. Nothing was sent.',
   TRANSFER_OWNER_ACCOUNT_CODE_MISMATCH: 'The account\'s smart-account code was not the reviewed one when this transfer landed, so FloFi cannot confirm the result. It is recorded for review; nothing will be sent again.',
   TRANSFER_RELAYED_EXECUTION_PENDING: 'MetaMask may still relay this transfer. FloFi keeps checking the network and never sends it again; a new request for it is possible a few minutes after your wallet answered.',
+  // BUILD-V2-002: the transaction is on chain and verified; only the duplicate check is still waiting for the network to answer.
+  TRANSFER_RELAY_SCAN_UNAVAILABLE: 'Your transfer is on the network. FloFi is finishing its last check, which the network has not answered yet; it keeps checking by itself and never sends it again.',
   TRANSFER_RELAYED_DUPLICATE_EXECUTION: 'This transfer was executed more than once on the network. It is recorded for review; FloFi will not send anything again.',
   TRANSFER_RELAYED_EXECUTION_UNSUPPORTED_SHAPE: 'MetaMask relayed this transfer in a form FloFi cannot verify (for example together with a fee payment). It is recorded for review; nothing will be sent again.',
   TRANSFER_RELAYED_NATIVE_UNSUPPORTED: 'MetaMask relayed this ETH transfer, which FloFi cannot verify. It is recorded for review; nothing will be sent again.',

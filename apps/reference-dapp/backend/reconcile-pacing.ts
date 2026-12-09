@@ -49,7 +49,9 @@ export function reconcileDelayMs(input: { readonly outcome: string | null | unde
   if (inWindow && typeof input.outcome === 'string' && SETTLING_OUTCOMES.includes(input.outcome) && input.phase !== 'RECOVERY_REQUIRED')
     return Math.min(backoff, jitter(SETTLEMENT_CADENCE_MS));
   if (inWindow && (input.outcome === 'TEMPORARY_FAILURE' || input.reason === 'UNIVERSAL_REFUND_NOT_OBSERVED'
-    || input.reason === 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED' || input.reason === 'UNIVERSAL_PROVIDER_PROCESSING'))
+    || input.reason === 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED' || input.reason === 'UNIVERSAL_PROVIDER_PROCESSING'
+    // BUILD-V2-002: a verified transfer receipt waiting only for a duplicate check the provider did not answer is read again within a minute.
+    || input.reason === 'TRANSFER_RELAY_SCAN_UNAVAILABLE'))
     return Math.min(backoff, jitter(TRANSIENT_RETRY_MS));
   return backoff;
 }
