@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tomllib
 
 
 # Retain the old scanner's credential families. Never print matched values.
@@ -39,6 +40,9 @@ AUTO_MERGE = re.compile(
 )
 GOVERNANCE = ".github/workflows/governance.yml"
 CONTRACTS = ".github/workflows/contracts.yml"
+CIRCLECI = ".circleci/config.yml"
+SECRET_SCAN_FILES = ("scripts/secret_scan.py", "scripts/gitleaks.toml", "scripts/bootstrap-gitleaks.py",
+                     "scripts/test_secret_scan.py")
 DEPENDENCY_POLICY = "docs/security/dependency-policy.json"
 SBOM_SCRIPT = "scripts/ci-sbom.sh"
 # BUILD-FLOFI-CI-ARCHITECTURE-001 (owner decision): no time-based installation restriction. pnpm 11 applies a 1440-minute
@@ -128,6 +132,30 @@ def context_errors(branch, event="local"):
     return []
 
 
+def secret_scan_control_errors(files):
+    circle = files.get(CIRCLECI, "")
+    governance = circle.partition("\njobs:\n  governance:\n")[2].partition("\n  certification-build:\n")[0]
+    steps = re.split(r"(?m)^      - ", governance)
+    titled = [step for step in steps if 'name: "Scan credentials introduced by this revision"' in step]
+    commands = ['set -euo pipefail', 'export PYTHONDONTWRITEBYTECODE=1', 'scanner_dir="$(mktemp -d)"',
+                """trap 'rm -rf -- "$scanner_dir"' EXIT""",
+                'python3 scripts/bootstrap-gitleaks.py "$scanner_dir/gitleaks"', 'export PATH="$scanner_dir:$PATH"',
+                "python3 -m unittest discover -s scripts -p 'test_secret_scan.py'",
+                'base="$(git merge-base FETCH_HEAD HEAD)"',
+                'if [ "$CIRCLE_BRANCH" = main ]; then base="$(git rev-parse HEAD^1)"; fi',
+                'python3 scripts/secret_scan.py --range "$base" HEAD']
+    if (len(titled) != 1 or re.search(r"(?m)^\s*(?:when|if|continue-on-error):", titled[0])
+            or [line.strip() for line in titled[0].partition("command: |\n")[2].splitlines() if line.strip()] != commands):
+        return [f"{CIRCLECI}: credential scan must run unconditionally and fail fast"]
+    try:
+        config = tomllib.loads(files.get("scripts/gitleaks.toml", ""))
+    except (ValueError, TypeError):
+        return ["scripts/gitleaks.toml: invalid scanner configuration"]
+    if config.get("extend") != {"useDefault": True} or "allowlist" in config or "allowlists" in config:
+        return ["scripts/gitleaks.toml: keep upstream rules enabled and avoid global exceptions"]
+    return []
+
+
 def control_errors(files):
     """Surface obvious gate removal; no hashes, build scopes or approval manifests."""
     errors = []
@@ -135,7 +163,7 @@ def control_errors(files):
                 "scripts/test_governance_lite.py", "CLAUDE.md", "docs/SCOPE_GUARD.md",
                 "scripts/bootstrap-ci.py", "pnpm-lock.yaml", "pnpm-workspace.yaml", DEPENDENCY_POLICY,
                 "scripts/dependency_security.py", "scripts/sbom_verify.py", SBOM_SCRIPT, "scripts/function_traces.py",
-                "scripts/client_artifact_scan.py", "scripts/ci-build-sentinels.sh")
+                "scripts/client_artifact_scan.py", "scripts/ci-build-sentinels.sh", CIRCLECI, *SECRET_SCAN_FILES)
     errors.extend("Missing safety control: " + path for path in required if not files.get(path))
     for path, commands in {
         GOVERNANCE: ("python3 -m unittest discover -s scripts -p 'test_governance_lite.py'",
@@ -211,6 +239,7 @@ def control_errors(files):
     errors.extend(f"{path}: only the root pnpm-lock.yaml may define the installed graph" for path in files
                   if re.fullmatch(r"(?:.*/)?pnpm-lock(?:\.[^/]+)?\.yaml", path) and path != "pnpm-lock.yaml")
     errors.extend(dependency_policy_errors(files))
+    errors.extend(secret_scan_control_errors(files))
     # The one SBOM gate every CI provider calls: it must generate, validate and fail fast.
     sbom = files.get(SBOM_SCRIPT, "")
     for line in ("set -euo pipefail",

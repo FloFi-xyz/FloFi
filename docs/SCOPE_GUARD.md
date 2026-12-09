@@ -37,6 +37,11 @@ PR review and ordinary CI protect the resulting change.
 
 ## Checks and history
 
+Before publishing changes, scan the staged blobs with
+`python3 scripts/secret_scan.py --staged`. Use the
+[local scanner and hook guide](engineering/CI.md#local-credential-scanning)
+for generated artifacts, a commit range, or opt-in commit checks.
+
 The existing `Governance` workflow/job runs one lightweight safety gate and its
 focused self-tests. It scans the current tree for secret indicators, detects
 obvious CI bypass/auto-merge changes, checks policy files and license copies,

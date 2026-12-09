@@ -108,3 +108,49 @@ in 60 consecutive pipelines). Every `main` revision is certified; nothing cancel
 | Shard count | Change `BROWSER_SHARDS` and the browser jobs together (eight until BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002). |
 | Static checks job | Move the typecheck, lint and schema drift steps back to the head of `certification-checks` and drop `certification-static` from the workflow and the fan-in. |
 | Advisory containment (DEC-0058) | Revert its commit (the whole-graph audit step and BLOCK-only advisories return); removing one `contained_advisories` record makes that advisory BLOCK again. |
+## Local credential scanning
+
+Use Gitleaks 8.30.1 on your PATH. From the repository root, run the mode that
+matches what you intend to publish.
+
+```sh
+python3 scripts/secret_scan.py --staged
+python3 scripts/secret_scan.py --range "$(git merge-base origin/main HEAD)" HEAD
+python3 scripts/secret_scan.py --artifact /path/to/generated-file.zip
+```
+
+The staged scan reads index blobs, so partial staging checks the bytes Git will
+commit. Range scanning checks each introduced commit, including a credential
+removed in a later commit. Run the range command before pushing existing local
+commits or when a change spans multiple commits. Repeat `--artifact` to scan
+additional explicit files. The existing production-build client scan continues
+to check browser-delivered assets for source maps, credential formats and
+encoded server-secret sentinels.
+
+To opt in to pre-commit scanning, run:
+
+```sh
+python3 scripts/secret_scan.py --install-hook
+```
+
+The installer uses Git's effective hooks path, preserves existing hooks, and
+limits a generated hook to the current worktree. If a pre-commit hook already
+exists, add this as a fail-fast command in that hook before it exits successfully:
+
+```sh
+python3 "$(git rev-parse --show-toplevel)/scripts/secret_scan.py" --staged || exit $?
+```
+
+Exit 1 identifies findings and exit 2 identifies an incomplete scan. Output
+uses input numbers and line numbers when available. Resolve input numbers
+against the selected files in order, or isolate one candidate with
+`--artifact`. Keep raw audit material outside Git. The scanner uses upstream
+rules and context-specific FloFi rules without provider verification. Its
+format and archive coverage is limited to recognizable content and the
+configured decoding depth. Keep local credentials, database dumps and
+unredacted diagnostics outside the publication tree.
+
+CircleCI runs the digest-pinned scanner and its focused tests in the existing
+governance job. Branch pipelines scan from their merge base with main. The
+normal main merge scans the commits introduced after its first parent. Run the
+range scan with the actual prior tip before any direct multi-commit push.
