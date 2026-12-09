@@ -3,6 +3,7 @@
  * BUILD-ADMIN-001: the admin API as plain `Request → Response` handlers (the `app/admin/api/**` route files only delegate here), so the
  * authorization, CSRF and audit rules are tested exactly as served. Every response is JSON, `no-store`, with closed codes only.
  */
+import { createHmac } from 'node:crypto';
 import { adminConfig } from './config.ts';
 import { adminSessionToken, authenticateAdmin, adminPermits, csrfRefusal, mutationRefusal, cookieValue, type AdminContext, type RequestOrigin } from './guard.ts';
 import { adminHost, type AdminHost } from './host.ts';
@@ -11,6 +12,8 @@ import { ADMIN_CHALLENGE_COOKIE, ADMIN_CHALLENGE_TTL_SECONDS, ADMIN_COOKIE_PATH,
 import { createAdminStore, type AdminPermission, type AdminStore } from './store.ts';
 import { isUniqueViolation } from '@defi-workflow-engine/cloud-runtime';
 import { originFromHeaders } from '../server/session-principal.ts';
+import { rateLimitClient } from '../flight/rate-limit-client.ts';
+import { fixedWindow } from '../platform/fixed-window.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export type AdminHttpOptions = { readonly env?: Env; readonly host?: AdminHost | { readonly code: string }; readonly now?: () => Date };
@@ -18,6 +21,7 @@ export type AdminRequestContext = { readonly key: Buffer; readonly host: AdminHo
 
 const MAX_BODY = 16_384, CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 const REFUSED_AUDIT_WINDOW_MS = 600_000, REFUSED_AUDIT_MAX = 200;
+const AUTH_WINDOW_SECONDS = 60, AUTH_CLIENT_LIMIT = 30, AUTH_SHARED_LIMIT = 120;
 export function json(status: number, body: Record<string, unknown>, cookies: readonly string[] = []): Response {
   const headers = new Headers({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex, nofollow' });
   for (const cookie of cookies) headers.append('set-cookie', cookie);
@@ -32,14 +36,42 @@ const clear = (name: string, origin: RequestOrigin) => cookie(name, '', origin, 
 /** Parses a bounded JSON object body; null when absent, oversized or not a plain object. */
 export async function readJsonObject(request: Request): Promise<Record<string, unknown> | null> {
   const declared = Number(request.headers.get('content-length') ?? '0');
-  if (declared > MAX_BODY) return null;
-  let text: string;
-  try { text = await request.text(); } catch { return null; }
-  if (text.length > MAX_BODY) return null;
+  if (!request.body || !Number.isSafeInteger(declared) || declared < 0 || declared > MAX_BODY) return null;
+  const reader = request.body.getReader(), decoder = new TextDecoder('utf-8', { fatal: true });
+  let text = '', size = 0;
   try {
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      size += chunk.value.byteLength;
+      if (size > MAX_BODY) return null;
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+    text += decoder.decode();
     const value: unknown = JSON.parse(text);
     return value && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype ? value as Record<string, unknown> : null;
   } catch { return null; }
+  finally {
+    // Cancellation must not wait for a streaming caller to finish sending the request.
+    void reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+
+async function authThrottle(request: Request, base: AdminRequestContext, env: Env, operation: 'challenge' | 'sign-in'): Promise<Response | null> {
+  const client = env.VERCEL === '1' ? rateLimitClient(request.headers.get('x-vercel-forwarded-for') ?? '') : null;
+  const window = Math.floor(base.now.getTime() / (AUTH_WINDOW_SECONDS * 1000));
+  const bucket = client === null ? 'shared' : createHmac('sha256', base.key)
+    .update(JSON.stringify(['admin-auth', base.host.tenantId, window, client])).digest('hex').slice(0, 32);
+  try {
+    const hit = await fixedWindow(base.host.db, base.host.tenantId).hit(
+      `admin-auth:${operation}:${bucket}`, client === null ? AUTH_SHARED_LIMIT : AUTH_CLIENT_LIMIT, AUTH_WINDOW_SECONDS, base.now,
+    );
+    if (hit.allowed) return null;
+    const response = json(429, { ok: false, code: 'ADMIN_SIGN_IN_RATE_LIMITED' });
+    response.headers.set('retry-after', String(Math.max(1, Math.ceil((hit.resetAt.getTime() - base.now.getTime()) / 1000))));
+    return response;
+  } catch {
+    return json(503, { ok: false, code: 'ADMIN_STORE_UNAVAILABLE' });
+  }
 }
 
 /** Configuration, storage and origin for one admin request; a Response when the console is off or unavailable. */
@@ -76,6 +108,8 @@ export async function handleAdminChallenge(request: Request, options: AdminHttpO
   if (base instanceof Response) return base;
   const shape = mutationRefusal(request, base.origin);
   if (shape) return json(shape === 'METHOD_NOT_ALLOWED' ? 405 : 403, { ok: false, code: shape });
+  const throttled = await authThrottle(request, base, options.env ?? process.env, 'challenge');
+  if (throttled) return throttled;
   const body = await readJsonObject(request);
   const address = typeof body?.address === 'string' ? body.address.toLowerCase() : '', chainId = body?.chainId;
   try {
@@ -94,6 +128,8 @@ export async function handleAdminSignIn(request: Request, options: AdminHttpOpti
   if (base instanceof Response) return base;
   const shape = mutationRefusal(request, base.origin);
   if (shape) return json(shape === 'METHOD_NOT_ALLOWED' ? 405 : 403, { ok: false, code: shape });
+  const throttled = await authThrottle(request, base, options.env ?? process.env, 'sign-in');
+  if (throttled) return throttled;
   const clearChallenge = clear(ADMIN_CHALLENGE_COOKIE, base.origin);
   const refuse = async (status: number, code: string) => {
     // Refusals are audited without any address; a flood stops being recorded (it is still refused).
@@ -112,9 +148,12 @@ export async function handleAdminSignIn(request: Request, options: AdminHttpOpti
     const principal = await base.store.activePrincipalByAccount(account);
     if (!principal) return refuse(403, 'ADMIN_NOT_GRANTED');
     const expiresAt = new Date(base.now.getTime() + ADMIN_SESSION_TTL_SECONDS * 1000);
-    try { await base.store.createSession({ sessionId, principalId: principal.principalId, createdAt: base.now, expiresAt }); }
+    try {
+      if (!await base.store.createSession({ sessionId, principalId: principal.principalId, createdAt: base.now, expiresAt })) {
+        return refuse(403, 'ADMIN_NOT_GRANTED');
+      }
+    }
     catch (error) { if (isUniqueViolation(error)) return refuse(401, 'ADMIN_SIGN_IN_CHALLENGE_USED'); throw error; }
-    await base.store.audit({ actor: principal.principalId, kind: 'ADMIN_SIGN_IN', outcome: 'OK', target: principal.principalId });
     const token = sealAdminSession(base.key, { sessionId, principalId: principal.principalId, domain: base.origin.domain, issuedAt: base.now, expiresAt });
     return json(200, { ok: true, role: principal.role, expiresAt: expiresAt.toISOString() },
       [clearChallenge, cookie(ADMIN_SESSION_COOKIE, token, base.origin, ADMIN_SESSION_TTL_SECONDS)]);
@@ -127,8 +166,7 @@ export async function handleAdminSignOut(request: Request, options: AdminHttpOpt
   if (allowed instanceof Response) return allowed;
   const { context, request: base } = allowed;
   try {
-    await base.store.endSession(context.sessionId, 'SIGNED_OUT');
-    await base.store.audit({ actor: context.principal.principalId, kind: 'ADMIN_SIGN_OUT', outcome: 'OK', target: context.principal.principalId });
+    await base.store.signOut(context.sessionId, context.principal.principalId);
   } catch { return json(503, { ok: false, code: 'ADMIN_STORE_UNAVAILABLE' }); }
   return json(200, { ok: true }, [clear(ADMIN_SESSION_COOKIE, base.origin)]);
 }

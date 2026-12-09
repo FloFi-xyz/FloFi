@@ -27,6 +27,7 @@ import { CANDIDATE_ID, KNOWLEDGE_LANGUAGES, KNOWLEDGE_SCHEMA, KnowledgeError, ST
 import { learningConfig } from '../learning/config.ts';
 import { createLearningStore, type Candidate, type LearningStore } from '../learning/store.ts';
 import { adminMutation, codeOf, json, readJsonObject, type AdminHttpOptions } from './http.ts';
+import { recordAudit } from './store.ts';
 
 export const EVALUATION_WINDOW_MS = 600_000, EVALUATION_LIMIT = 30;
 const versionOf = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -122,8 +123,9 @@ export async function handleLearningAdmin(request: Request, options: AdminHttpOp
         const current = await active();
         if (current.version !== expected) return json(409, { ok: false, code: 'LEARNING_KNOWLEDGE_VERSION_CONFLICT', activeVersion: current.version });
         if (body.action === 'disable') {
-          const written = await store.appendKnowledge({ expectedVersion: expected, document: null, evaluationId: null, restoredFrom: null, createdBy: actor, reason }, now);
-          await audit('ADMIN_LEARNING_DISABLED', 'OK', null, 'learning:knowledge', { version: written.version });
+          const written = await store.appendKnowledge({ expectedVersion: expected, document: null, evaluationId: null, restoredFrom: null, createdBy: actor, reason },
+            now, (tx, version) => recordAudit(tx, base.host.tenantId, { actor, kind: 'ADMIN_LEARNING_DISABLED', outcome: 'OK',
+              target: 'learning:knowledge', detail: { version: version.version } }));
           return json(200, { ok: true, version: written.version });
         }
         let document: unknown = null, restoredFrom: number | null = null;
@@ -139,8 +141,9 @@ export async function handleLearningAdmin(request: Request, options: AdminHttpOp
           if (!restored) return json(400, { ok: false, code: 'ADMIN_LEARNING_VERSION_UNKNOWN' });
           restoredFrom = restored.version;
           if (restored.document === null) {
-            const written = await store.appendKnowledge({ expectedVersion: expected, document: null, evaluationId: null, restoredFrom, createdBy: actor, reason }, now);
-            await audit('ADMIN_LEARNING_ROLLED_BACK', 'OK', null, 'learning:knowledge', { version: written.version, restoredFrom });
+            const written = await store.appendKnowledge({ expectedVersion: expected, document: null, evaluationId: null, restoredFrom, createdBy: actor, reason },
+              now, (tx, version) => recordAudit(tx, base.host.tenantId, { actor, kind: 'ADMIN_LEARNING_ROLLED_BACK', outcome: 'OK',
+                target: 'learning:knowledge', detail: { version: version.version, restoredFrom } }));
             return json(200, { ok: true, version: written.version });
           }
           document = canonical(restored.document);
@@ -153,17 +156,21 @@ export async function handleLearningAdmin(request: Request, options: AdminHttpOp
           return json(409, { ok: false, code: 'LEARNING_EVALUATION_FAILED', evaluationId, evaluation: result });
         }
         // Exactly the evaluated document (the database also checks its SHA-256 against the passing evaluation).
-        const written = await store.appendKnowledge({ expectedVersion: expected, document, evaluationId, restoredFrom, createdBy: actor, reason }, now);
-        await audit(kind, 'OK', null, 'learning:knowledge', { version: written.version, evaluationId, entries: result.entries, restoredFrom });
+        const written = await store.appendKnowledge({ expectedVersion: expected, document, evaluationId, restoredFrom, createdBy: actor, reason },
+          now, (tx, version) => recordAudit(tx, base.host.tenantId, { actor, kind, outcome: 'OK', target: 'learning:knowledge',
+            detail: { version: version.version, evaluationId, entries: result.entries, restoredFrom } }));
         return json(200, { ok: true, version: written.version, evaluationId, evaluation: result });
       }
       case 'retention': {
+        // The retention store runs several independent batches. Record operator admission before the first deletion.
+        await base.store.audit({ actor, kind: 'ADMIN_LEARNING_RETENTION_STARTED', outcome: 'OK', target: 'learning:retention' });
         const purged = await store.purge(now);
         await audit('ADMIN_LEARNING_RETENTION', 'OK', null, 'learning:retention', purged);
         return json(200, { ok: true, purged });
       }
       case 'purge-automatic': {
         const config = learningConfig(options.env ?? process.env), mode = config.enabled ? config.automatic : 'OFF';
+        await base.store.audit({ actor, kind: 'ADMIN_LEARNING_AUTOMATIC_PURGE_STARTED', outcome: 'OK', target: 'learning:automatic', detail: { mode } });
         const subjects = await store.purgeAutomatic(mode);
         await audit('ADMIN_LEARNING_AUTOMATIC_PURGED', 'OK', null, 'learning:automatic', { mode, subjects });
         return json(200, { ok: true, mode, subjects });

@@ -161,7 +161,7 @@ it('preserves runtime startup, account authentication, durable logs, the queue a
   await accounts.revokeSession(session);
   expect(await accounts.verifySession(session)).toBe(false);
   // BUILD-FLOFI-CONVERSATION-HISTORY-001: the whole conversation lifecycle under the runtime role's 0042 grants (no more, no less).
-  const conversations = createConversationStore(runtime(), 'acl-runtime', conversationSealKey({ FLOFI_CONVERSATION_SECRET: 'acl-conversation-secret-' + nonce.repeat(3) })!);
+  const conversations = createConversationStore(runtime(), 'acl-runtime', conversationSealKey({ FLOFI_CONVERSATION_SECRET: randomBytes(32).toString('hex') })!);
   expect(await conversations.available()).toBe(true);
   await conversations.setEnabled(session.accountId, true);
   const conversation = newConversationId(), writer = randomBase32();
@@ -189,7 +189,7 @@ it('preserves runtime startup, account authentication, durable logs, the queue a
   // V2-UX-TRANSFERS-002: a private transfer message's whole lifecycle under the runtime role's 0043 grants (no more, no less): attach, replace
   // before confirmation, read as the sender, confirm once, read as the recipient; never another column, a deletion or a truncation.
   const transferMessages = createTransferMessageStore(runtime(), 'acl-runtime',
-    transferMessageSealKey({ FLOFI_TRANSFER_MESSAGE_SECRET: 'acl-transfer-message-secret-' + nonce.repeat(3) })!);
+    transferMessageSealKey({ FLOFI_TRANSFER_MESSAGE_SECRET: randomBytes(32).toString('hex') })!);
   expect(await transferMessages.available()).toBe(true);
   const sender = { namespace: 'eip155' as const, address: wallet }, recipient = { namespace: 'eip155' as const, address: '0x' + '22'.repeat(20) };
   const transfer = { runId: 'acl-transfer-run', sender, recipient, chain: 'eip155:8453', now: new Date() };
@@ -266,6 +266,14 @@ it('uses dedicated administrative logins for support, privacy, operator audit an
   expect(await lateAnswersReadable(web)).toBe(true);
   expect(await lateAnswersReadable(ops)).toBe(false);
   const now = new Date(), past = new Date(now.getTime() - 400 * 86_400_000);
+  const sessionStore = createAdminStore(web, tenantId), sessionId = randomBytes(16).toString('hex');
+  await expect(sessionStore.createSession({ sessionId, principalId: principal.principalId, createdAt: now,
+    expiresAt: new Date(now.getTime() + 60_000) })).resolves.toBe(true);
+  await expect(sessionStore.readSession(sessionId, principal.principalId, now)).resolves.toMatchObject({ sessionId });
+  await expect(runtime().query('SELECT session_id FROM admin_sessions')).rejects.toMatchObject(restricted);
+  await expect(runtime().query('SELECT record_id FROM finops_cost_records')).rejects.toMatchObject(restricted);
+  await sessionStore.signOut(sessionId, principal.principalId);
+  await expect(sessionStore.readSession(sessionId, principal.principalId, now)).resolves.toBeNull();
   const note = await web.transaction(tx => writeSupportText(tx, tenantId, { purpose: 'SUPPORT_NOTE', body: 'Retained fixture',
     actor: principal.principalId, runId: 'acl-run', incidentId: 'run:acl-run', now: past, retentionDays: 30 }));
   const cli = (command: Parameters<typeof runAdminCommand>[0], values: Record<string, string | boolean>) =>
@@ -289,5 +297,8 @@ it('uses dedicated administrative logins for support, privacy, operator audit an
   const lease = await claimFinancialSync(finance, ['openai'], 12);
   expect(lease).not.toBeNull();
   if (lease) await finishFinancialSync(finance, lease, { kind: 'COMPLETE', coverage: 'UNAVAILABLE', entries: [], meters: [], limitations: ['FINOPS_PROVIDER_NO_DATA'] }, 12);
+  expect((await web.query(`SELECT outcome, code FROM admin_audit_events
+    WHERE tenant_id = $1 AND kind = 'ADMIN_FINOPS_SYNC' AND target = 'provider:openai'`, [tenantId])).rows)
+    .toContainEqual({ outcome: 'FAILED', code: 'FINOPS_PROVIDER_NO_DATA' });
   await expect(finops.query('SELECT * FROM privacy_requests')).rejects.toMatchObject(restricted);
 });

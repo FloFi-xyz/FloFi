@@ -108,3 +108,85 @@ in 60 consecutive pipelines). Every `main` revision is certified; nothing cancel
 | Shard count | Change `BROWSER_SHARDS` and the browser jobs together (eight until BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002). |
 | Static checks job | Move the typecheck, lint and schema drift steps back to the head of `certification-checks` and drop `certification-static` from the workflow and the fan-in. |
 | Advisory containment (DEC-0058) | Revert its commit (the whole-graph audit step and BLOCK-only advisories return); removing one `contained_advisories` record makes that advisory BLOCK again. |
+## Local credential scanning
+
+Use Gitleaks 8.30.1 on your PATH. From the repository root, run the mode that
+matches what you intend to publish.
+
+```sh
+python3 scripts/secret_scan.py --staged
+python3 scripts/secret_scan.py --range "$(git merge-base origin/main HEAD)" HEAD
+python3 scripts/secret_scan.py --artifact /path/to/generated-file.zip
+```
+
+The staged scan reads index blobs, so partial staging checks the bytes Git will
+commit. Range scanning checks each introduced commit, including a credential
+removed in a later commit. Run the range command before pushing existing local
+commits or when a change spans multiple commits. Repeat `--artifact` to scan
+additional explicit files. The existing production-build client scan continues
+to check browser-delivered assets for source maps, credential formats and
+encoded server-secret sentinels.
+
+To opt in to pre-commit scanning, run:
+
+```sh
+python3 scripts/secret_scan.py --install-hook
+```
+
+The installer uses Git's effective hooks path, preserves existing hooks, and
+limits a generated hook to the current worktree. If a pre-commit hook already
+exists, add this as a fail-fast command in that hook before it exits successfully:
+
+```sh
+python3 "$(git rev-parse --show-toplevel)/scripts/secret_scan.py" --staged || exit $?
+```
+
+Exit 1 identifies findings and exit 2 identifies an incomplete scan. Output
+uses input numbers and line numbers when available. Resolve input numbers
+against the selected files in order, or isolate one candidate with
+`--artifact`. Keep raw audit material outside Git. The scanner uses upstream
+rules and context-specific FloFi rules without provider verification. Its
+format and archive coverage is limited to recognizable content and the
+configured decoding depth. Keep local credentials, database dumps and
+unredacted diagnostics outside the publication tree.
+
+CircleCI runs the digest-pinned scanner and its focused tests in the existing
+governance job. Branch pipelines scan from their merge base with main. The
+normal main merge scans the commits introduced after its first parent. Run the
+range scan with the actual prior tip before any direct multi-commit push.
+
+## Publishing operational evidence
+
+Keep the original capture in restricted storage outside the checkout. Publish a
+reviewed summary when readers need the result. For hosted estimate captures and
+isolated migration rehearsals, generate and verify the corresponding summary:
+
+```sh
+python3 scripts/public_evidence.py --project /path/to/private/capture.json > capture.public-evidence.json
+python3 scripts/public_evidence.py --check capture.public-evidence.json --source /path/to/private/capture.json
+python3 scripts/secret_scan.py --artifact capture.public-evidence.json
+```
+
+The summary retains the capture classification and a SHA-256 reference to its
+original bytes. Use public test inputs for hosted quote captures. The projection
+retains amounts, public networks and assets, quote results and limits, and migration
+versions, checksums and outcomes. It omits raw provider exchanges, free text,
+credentials, session material, personal data and deployment identifiers.
+The scanner enforces the summary formats at the three registered paths, at
+`*.public-evidence.json` paths, and for JSON carrying either capture classification.
+The optional source comparison checks derivation against the supplied original.
+Evidence that other verifiers hash or replay keeps its canonical bytes.
+
+Keep production captures, operator links, private messages, debug logs and raw
+investigation material in restricted storage. Use the `private-evidence/` directory
+name or the `.private-evidence` filename marker for restricted exports. The scanner
+rejects those paths in staged files, commit ranges and explicit artifacts.
+It also rejects operator incident links carrying record identifiers in build
+reports and `*.public-evidence.md` files.
+
+Use synthetic data for public Admin, FinOps and wallet screenshots. The existing
+Admin operations and FinOps fixture collections, and images marked
+`.admin-screenshot` or `.finops-screenshot` before their extension, require a
+reviewed SHA-256 digest in the validator. Review the rendered content, fixture
+provenance and metadata before adding a digest. Apply that review to other
+evidence formats before sharing as well.
