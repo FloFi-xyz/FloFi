@@ -316,6 +316,19 @@ describe('Perps conversation continuity after an operation (Build 004)', () => {
     expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ operation: 'close', side: 'short', position: SOL_SHORT.position });
     expect(last(chat).text).toMatch(/^Preparado: fechar/);
   });
+  it('Build 006 (review): a Perps run of another workflow (an earlier conversation) gives no Perps context to a new one', async () => {
+    perps.record = { attempt: { state: 'CONFIRMED', signature: '5'.repeat(88), reconciled: true }, verdict: 'RECONCILED', error: null,
+      review: { workflow: { workflowId: 'workflow-earlier-conversation', nodes: [] } } } as never; lifecycle();
+    for (const text of ['show my positions', 'close my position']) {
+      await say(text);
+      expect(reads, text).toBe(0); expect(perpsNode(), text).toBeUndefined();
+    }
+    // The same record bound to this workflow does give it (the plan's own run).
+    perps.record = { attempt: { state: 'CONFIRMED', signature: '5'.repeat(88), reconciled: true }, verdict: 'RECONCILED', error: null,
+      review: { workflow: { workflowId: editor.workflow.workflowId, nodes: [] } } } as never; lifecycle();
+    const chat = await say('show my positions');
+    expect(reads).toBe(1); expect(last(chat).text).toBe('You have 1 open position on Jupiter Perps (Solana mainnet).');
+  });
   it('outside a Perps conversation, and for positions of another kind, those words stay with the other readers', async () => {
     await say('show my positions');
     expect(reads).toBe(0); expect(perpsNode()).toBeUndefined();
