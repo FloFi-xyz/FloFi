@@ -442,7 +442,7 @@ test('Support & Recovery: discover a stopped check, preview, confirm, run and ve
     await db.query('ALTER TABLE execution_nonce_conflicts RENAME TO e2e_nonce_conflicts_unavailable');
     try {
       await page.reload();
-      await expect(page.getByRole('alert')).toContainText('Unavailable sources: Executions');
+      await expect(page.getByRole('alert').filter({ hasText: 'Incident feed incomplete.' })).toContainText('Unavailable sources: Executions');
       await expect(page.locator('.admin-incident-summary')).toContainText('Matching records Unavailable');
     } finally { await db.query('ALTER TABLE e2e_nonce_conflicts_unavailable RENAME TO execution_nonce_conflicts'); }
     await page.goto('/admin/support?network=ALL');
@@ -741,8 +741,15 @@ test('Support & Recovery closes and reopens a completed investigation while its 
     await expect(card).toContainText('Outcome unknown');
     await card.getByRole('link', { name: /^Diagnose/ }).click();
     const updated = 'The provider made a separate trace available for investigation.';
-    await resolution.getByLabel('Describe the material new evidence').fill(updated);
-    await resolution.getByRole('button', { name: 'Reopen incident' }).click();
+    const evidence = resolution.getByLabel('Describe the material new evidence');
+    const reopen = resolution.getByRole('button', { name: 'Reopen incident' });
+    // The form renders before hydration. Wait for the client to register the evidence before submitting.
+    await expect.poll(async () => {
+      await evidence.fill('');
+      await evidence.fill(updated);
+      return reopen.isEnabled();
+    }).toBe(true);
+    await reopen.click();
     await expect(resolution).toContainText(updated);
     await expect(resolution).toContainText(rationale);
     await expect(summary).toContainText('Outcome unknown (not established)');
