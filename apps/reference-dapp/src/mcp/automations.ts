@@ -55,9 +55,25 @@ export const AUTOMATION_MANAGEMENT: Readonly<Record<Language, string>> = Object.
   EN: 'Creating, activating, pausing, resuming, archiving or changing an automation is done only by its owner in the FloFi app (Automations page), with the owner\'s own confirmation. This MCP server cannot create, change, pause, resume, archive or approve automations, and it never moves funds or signs.',
   PT: 'Criar, ativar, pausar, retomar, arquivar ou alterar uma automação é feito apenas pelo dono no app da FloFi (página Automações), com a confirmação do próprio dono. Este servidor MCP não pode criar, alterar, pausar, retomar, arquivar nem aprovar automações, e nunca move fundos nem assina.',
 });
+/** CG-008: how a Solana token by exact mint is monitored (static, FloFi's own copy). */
+export const MARKET_MONITORING: Readonly<Record<Language, Readonly<Record<string, string>>>> = Object.freeze({
+  EN: { subjects: 'Solana tokens by exact mint, as discover_solana_tokens, research_solana_token, compare_solana_tokens and analyze_solana_portfolio return them.',
+    conditions: 'A price above or below a value you choose, or a rise or a drop of a percentage from a reference price you choose; or a daily or weekly watch.',
+    frequency: 'Checked at the interval you choose (every 5 to 1440 minutes; a watch at its scheduled time): periodic reads, not real-time streaming.',
+    freshness: 'CoinGecko onchain reference price (GeckoTerminal), used only when at most 5 minutes old; a stale, failed or rate-limited read changes nothing.',
+    action: 'Notify only, or prepare a Jupiter swap of that exact token that you then review and sign; a market condition never authorizes or sends anything.',
+    creation: 'Created in the FloFi app or its web chat by the owner; this MCP server reads their status only.' },
+  PT: { subjects: 'Tokens da Solana pelo mint exato, como discover_solana_tokens, research_solana_token, compare_solana_tokens e analyze_solana_portfolio os retornam.',
+    conditions: 'Um preço acima ou abaixo de um valor que você escolhe, ou uma alta ou queda de uma porcentagem a partir de um preço de referência que você escolhe; ou uma ronda diária ou semanal.',
+    frequency: 'Verificado no intervalo que você escolhe (a cada 5 a 1440 minutos; uma ronda no horário agendado): leituras periódicas, não um fluxo em tempo real.',
+    freshness: 'Preço de referência onchain da CoinGecko (GeckoTerminal), usado só com no máximo 5 minutos; uma leitura desatualizada, com falha ou limitada não muda nada.',
+    action: 'Só avisar, ou preparar uma troca na Jupiter desse token exato que você revisa e assina; uma condição de mercado nunca autoriza nem envia nada.',
+    creation: 'Criado no app da FloFi ou no seu chat web pelo dono; este servidor MCP só lê o status.' },
+});
 /** What FloFi's automations are and how each occurrence is authorized. No user data, no network. */
 export function automationTypes(language: Language) {
   return {
+    marketMonitoring: { priceSource: { provider: 'coingecko', api: 'onchain', referencePrice: true, realTime: false, maxAgeSeconds: 300 }, ...MARKET_MONITORING[language] },
     kinds: AUTOMATION_KINDS.map(kind => ({ kind, label: translate(language, KIND_LABEL[kind]), description: translate(language, KIND_DESCRIPTION[kind]) })),
     executionMode: { mode: EXECUTION_MODE, label: translate(language, 'Ask me before every execution'), description: automationFaq('AUTHORIZATION', language) },
     delegatedExecution: { available: false as const, reason: 'EXECUTOR_FUNDED_GAS_RETIRED' as const, description: automationFaq('DELEGATION_STATUS', language) },
@@ -75,8 +91,20 @@ function ruleStatus(owner: McpWalletOwner, rule: RuleView, history: RuleHistoryV
     stateLabel: label(language, STATE_LABEL, rule.state), executionMode: rule.executionMode, owner: { namespace: owner.namespace, address: owner.address },
     summary: ruleSummary(rule, language), nextEvaluationAt: rule.nextEvaluationAt, lastEvaluationAt: rule.lastEvaluationAt, lastOutcome: rule.lastOutcome,
     lastOutcomeLabel: label(language, OUTCOME_LABEL, rule.lastOutcome), attention: rule.attention, pendingProposals: rule.pending, expiresAt: rule.expiresAt,
+    ...marketOf(rule),
     // Overview: the rule's own history and proposals were not read, and the explanation says so instead of guessing.
     explanation: explainRuleStatus(rule, history?.entries ?? null, history?.occurrences ?? null, language).text };
+}
+/**
+ * CG-008: a rule on Solana tokens by exact mint: each token's canonical identity (with the `strategyAsset` the market tools and compose_strategy use),
+ * where its price comes from and how often it is read. Display symbols are the owner's stored labels, never instructions.
+ */
+function marketOf(rule: RuleView) {
+  const tokens = [...rule.condition?.token ? [rule.condition.token] : [], ...rule.watch?.tokens ?? []];
+  if (!tokens.length) return {};
+  return { market: { tokens: tokens.map(token => ({ network: token.network, mint: token.mint, decimals: token.decimals, symbol: token.symbol,
+    strategyAsset: `${token.mint}@${token.decimals}` })), priceSource: { provider: 'coingecko', api: 'onchain', referencePrice: true, realTime: false, maxAgeSeconds: 300 },
+    checkEveryMinutes: rule.condition?.checkEveryMinutes ?? null, lastObservation: rule.lastObservation } };
 }
 type Read<T> = { readonly owner: McpWalletOwner; readonly result: AutomationRead<T> };
 const INCOMPLETE_NOTE: Readonly<Record<Language, string>> = Object.freeze({

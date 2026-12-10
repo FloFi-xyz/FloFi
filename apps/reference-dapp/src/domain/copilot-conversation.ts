@@ -44,6 +44,8 @@ import { copilotLendingOwner, lendingChatPositionsText, lendingComparisonAnswer,
   lendingUnsupportedText, positionsFor, solanaLendingTalk, withoutLendingPromises, type CopilotLendingFacts, type CopilotLendingRead, type LendingLocalTurn,
   type OpenLendingQuestion } from './solana-lending-copilot';
 import { ambiguousAnswer, marketAnswer, marketLocalTurn, marketUnsupportedText, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
+import { marketMonitorAmbiguous, marketMonitorAnswer, marketMonitorAskText, marketMonitorTurn, marketMonitorUnsupportedText, monitorRequestLanguage, type MarketMonitorTurn,
+  type MonitorPending } from './market-monitoring-chat';
 import { portfolioAnswer, portfolioLocalTurn, portfolioRequestLanguage, portfolioUnsupportedText, portfolioWalletRequiredText } from './portfolio-intelligence-chat';
 import { marketDecimalsText, marketExecutionAmbiguous, marketExecutionNotes, marketExecutionRead, marketExecutionUnsupportedText, marketRequestLanguage, marketSellText,
   solanaKnownSymbol, type MarketOrderMemory } from './market-execution';
@@ -188,6 +190,8 @@ export type CopilotConversation = {
   readonly market?: MarketContext | null;
   /** CG-005: the last request to act on a market token (amount, asset, other network, direction): "into the third token instead" keeps the rest. */
   readonly marketOrder?: MarketOrderMemory | null;
+  /** CG-008: the market monitoring FloFi asked about last (its token, and the schedule read so far): the next message only may complete it. */
+  readonly marketMonitor?: MonitorPending | null;
   /** FloFi's open, optional offer to save a typed public address in Credentials (never required; anything else drops it). */
   readonly recipientOffer?: RecipientOffer | null;
   /** Addresses whose save offer the user declined in this conversation: never offered again. */
@@ -1402,14 +1406,16 @@ const MARKET_SUMMARY = { DISCOVER: 'Flofi listed Solana tokens from CoinGecko ma
  * A Solana market question (discovery with filters, research on a mint, a comparison, a follow-up about the tokens listed) answered by FloFi itself
  * from reads the surface makes on request; never by a model. Only on a surface that reads market data; a request to act on funds is never read here.
  */
-function marketTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, asked: CopilotLanguage): TurnStart | null {
+function marketTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, asked: CopilotLanguage, monitoring: MarketMonitorTurn | null = null,
+  monitorPending: MonitorPending | null = null): TurnStart | null {
   if (!env.marketReads) return null;
   const context = state.market ?? null, portfolio = portfolioLocalTurn(text, context);
   // CG-006: "Analise minha carteira Solana" is Portuguese even where the chat's own language reading finds too few listed words.
-  const language = portfolio && !preferredLanguage(state, env) && !messageLanguage(text) ? portfolioRequestLanguage(text) ?? asked : asked;
-  const answered = (value: CopilotReply, summary: string, market: MarketContext | null | undefined): TurnStart => {
+  const unread = !preferredLanguage(state, env) && !messageLanguage(text);
+  const language = portfolio && unread ? portfolioRequestLanguage(text) ?? asked : monitoring && unread ? monitorRequestLanguage(text) ?? asked : asked;
+  const answered = (value: CopilotReply, summary: string, market: MarketContext | null | undefined, extra: Partial<CopilotConversation> = {}): TurnStart => {
     // The conversation continues in the language FloFi just answered in ("pesquise o segundo" after a Portuguese list stays Portuguese).
-    const patch = { ...market === undefined ? {} : { market }, ...state.languageSet ? {} : { language } };
+    const patch = { ...market === undefined ? {} : { market }, ...state.languageSet ? {} : { language }, ...extra };
     const next: CopilotConversation = state.draft ? aside(state, text, summary, patch)
       : { ...closeSegment(state), ...patch, transcript: bounded([...state.transcript, { role: 'user', text }, { role: 'assistant', text: summary }]) };
     return { kind: 'LOCAL', reply: withDraftReminder(value, state, language), next };
@@ -1424,6 +1430,8 @@ function marketTurn(state: CopilotConversation, text: string, env: CopilotEnviro
     if (answer.read) return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: MARKET_READ_CODE, marketRead: answer.read }), next: state };
     return answered(reply('ANSWER', answer.text, { topic: 'MARKET_DATA' }), PORTFOLIO_SUMMARY.ANALYZE, answer.context);
   }
+  // CG-008: "notify me when the second token reaches $0.05", "monitore esse token diariamente": a proposal of the existing Automations domain.
+  if (monitoring) return monitorTurn(state, env, language, monitoring, monitorPending, answered);
   const turn = marketLocalTurn(text, context, Boolean(state.draft));
   if (!turn) return null;
   if (turn.kind === 'UNSUPPORTED') return answered(reply('UNSUPPORTED', marketUnsupportedText(turn.reason, language)), MARKET_SUMMARY.UNSUPPORTED, undefined);
@@ -1435,6 +1443,28 @@ function marketTurn(state: CopilotConversation, text: string, env: CopilotEnviro
   // The surface reads (read-only) and answers this same message again; the open request, if any, is untouched.
   if (answer.read) return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: MARKET_READ_CODE, marketRead: answer.read }), next: state };
   return answered(reply('ANSWER', answer.text, { topic: 'MARKET_DATA' }), MARKET_SUMMARY[turn.kind], answer.context);
+}
+/** CG-008: what the transcript keeps of a monitoring turn: what FloFi did, never the token's name, mint or figures (they never reach a model). */
+const MONITOR_SUMMARY = { PROPOSED: 'Flofi proposed a market monitoring automation for a Solana token from CoinGecko market data.',
+  ASKED: 'Flofi asked how to monitor a Solana token from CoinGecko market data.', AMBIGUOUS: 'Flofi asked which listed token the user meant.',
+  FAILED: 'Flofi said why it could not propose that market monitoring.', UNSUPPORTED: 'Flofi said which market monitoring it can propose.' } as const;
+/**
+ * CG-008: a market monitoring request (`domain/market-monitoring-chat.ts`): FloFi's question, or a proposal of the existing Automations domain that
+ * the owner creates through the existing proposal card. Nothing is created, authorized, quoted or signed here.
+ */
+function monitorTurn(state: CopilotConversation, env: CopilotEnvironment, language: CopilotLanguage, turn: MarketMonitorTurn, pending: MonitorPending | null,
+  answered: (value: CopilotReply, summary: string, market: MarketContext | null | undefined, extra?: Partial<CopilotConversation>) => TurnStart): TurnStart {
+  if (turn.kind === 'UNSUPPORTED') return answered(reply('UNSUPPORTED', marketMonitorUnsupportedText(turn.reason, language)), MONITOR_SUMMARY.UNSUPPORTED, undefined);
+  if (turn.kind === 'AMBIGUOUS') return answered(reply('ANSWER', marketMonitorAmbiguous(turn, language), { topic: 'MARKET_DATA' }), MONITOR_SUMMARY.AMBIGUOUS, undefined);
+  // A new monitoring question supersedes an earlier proposal the owner has not created ("às 9h" then answers this question, never re-times that one).
+  if (turn.kind === 'ASK') return answered(reply('ANSWER', marketMonitorAskText(turn, language), { topic: 'MARKET_DATA' }), MONITOR_SUMMARY.ASKED, undefined,
+    { marketMonitor: turn.pending ?? { token: turn.token, frequency: null, weekday: null, time: null }, ...state.automation?.created === false ? { automation: null } : {} });
+  const answer = marketMonitorAnswer(turn, env.marketFacts, env.marketFacts !== undefined, env.timezone ?? 'UTC', env.now ?? Date.now(), language);
+  // The surface reads (read-only) and answers this same message again, with FloFi's open question still open.
+  if (answer.read) return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: MARKET_READ_CODE, marketRead: answer.read }), next: pending ? { ...state, marketMonitor: pending } : state };
+  if (!answer.automation) return answered(reply('ANSWER', answer.text, { topic: 'MARKET_DATA' }), MONITOR_SUMMARY.FAILED, undefined);
+  return answered(reply('AUTOMATION_PROPOSAL', answer.text, { automation: answer.automation }), MONITOR_SUMMARY.PROPOSED, undefined,
+    { automation: { input: answer.automation, created: false } });
 }
 /** CG-006: what the transcript keeps of a portfolio answer: what FloFi did, never the holdings or figures (they never reach a model). */
 const PORTFOLIO_SUMMARY = { ANALYZE: 'Flofi showed an analysis of the connected Solana wallet\'s portfolio from on-chain balances and CoinGecko reference data.',
@@ -1494,7 +1524,7 @@ function marketExecutionTurn(state: CopilotConversation, text: string, env: Copi
     : { version: '2', language, kind: 'COMPOSITION', actions };
   return local(resolveIntent(intent, next, env, null, { market: { carried, tokens, kept } }));
 }
-function assistTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, language: CopilotLanguage): TurnStart | null {
+function assistTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, language: CopilotLanguage, monitoring = false): TurnStart | null {
   const a = ASSIST_COPY[language], draft = state.draft;
   // "Ok, vamos continuar": FloFi's own open question again, with its buttons. It answers nothing and is not counted as a new question.
   if (draft?.question && resumeRequest(text) && !contextChange(draft.snapshot, snapshotOf(env)))
@@ -1512,6 +1542,8 @@ function assistTurn(state: CopilotConversation, text: string, env: CopilotEnviro
       next: aside(state, text, a.explained(term.toLowerCase(), 'STANDARD'), { concept: defined.concept ? { id: defined.concept, level: 'STANDARD', protocol: null } : null }) };
   }
   if (!followUp && !asked) {
+    // CG-008: a request to monitor a token of this conversation is the market monitoring path's (never an automation FAQ or a platform answer).
+    if (monitoring) return null;
     const automated = automationTurn(state, text, env, language);
     if (automated) return automated;
     // "Como conecto minha Phantom?", "onde vejo minhas automações?": FloFi's own guide to its screens, never a change.
@@ -1594,6 +1626,9 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   // CG-005: the last market order serves the next message only ("use 25 USDC instead"); any other turn ends it (its own question still open keeps it).
   const marketOrder = state.marketOrder ?? null;
   if (marketOrder && !state.draft?.extras?.market) state = { ...state, marketOrder: null };
+  // CG-008: FloFi's last question about a market monitoring serves the next message only.
+  const monitorPending = state.marketMonitor ?? null;
+  if (monitorPending) state = { ...state, marketMonitor: null };
   // CG-006: a list of portfolio holdings belongs to the wallet it was read for; another connected wallet (or none) drops it, so one wallet's holdings
   // are never referred to, or shown, under another.
   if (state.market?.portfolio && state.market.portfolio.owner !== copilotLendingOwner(env.verified)) state = { ...state, market: null };
@@ -1642,8 +1677,12 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   const answered = yesOrNo(state, text, env, m);
   if (answered && !('pick' in answered)) return answered;
   // BUILD-FLOFI-UNIFIED-COPILOT-001: going back to the open request, a DeFi concept and its follow-ups are answered locally (no model, no change).
+  // CG-008: a request to monitor a Solana token of this conversation (by its exact mint), read once (on the checked message) on a surface that
+  // reads market data.
+  const monitoring = !answered && env.marketReads ? marketMonitorTurn(text, state.market || monitorPending
+    ? { list: [], ask: null, focus: [], ...state.market ?? {}, monitor: monitorPending } : null) : null;
   if (!answered) {
-    const assisted = assistTurn(state, text, env, assistLanguage);
+    const assisted = assistTurn(state, text, env, assistLanguage, monitoring !== null);
     // The conversation continues in the language FloFi just answered in ("mais detalhes" after a Portuguese explanation stays Portuguese).
     if (assisted) return assisted.kind === 'LOCAL' && !state.languageSet ? { ...assisted, next: { ...assisted.next, language: assistLanguage } } : assisted;
     if (state.concept) state = { ...state, concept: null };
@@ -1653,7 +1692,7 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   if (!answered) {
     const lending = lendingTurn(state, text, env, assistLanguage);
     if (lending) return lending;
-    const market = marketTurn(state, text, env, assistLanguage);
+    const market = marketTurn(state, text, env, assistLanguage, monitoring, monitorPending);
     if (market) return market;
     // CG-005: "swap 10 USDC into the second token", "compre 5 USDC de cada um dos três primeiros tokens": the exact mints, then the existing authoring.
     const executed = marketExecutionTurn(state, text, env, assistLanguage, marketOrder);

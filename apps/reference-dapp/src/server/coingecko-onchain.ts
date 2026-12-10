@@ -115,6 +115,8 @@ export type OnchainRead<T> =
     readonly kind: 'OK'; readonly data: T; readonly source: OnchainSource;
     /** When CoinGecko produced the answer (its `Date`, never later than receipt), and its age at this read. */
     readonly retrievedAt: string; readonly ageMs: number;
+    /** CG-008: whether `retrievedAt` is CoinGecko's own `Date` (false: the time FloFi received the answer, CoinGecko stated none). */
+    readonly dated?: boolean;
     /** True when a refresh failed and this is the last valid answer; `staleReason` says why. */
     readonly stale: boolean; readonly staleReason: OnchainUnavailableReason | null;
   }
@@ -129,10 +131,10 @@ export type OnchainRead<T> =
 export type OnchainFailureEvent = { readonly endpoint: OnchainEndpoint; readonly network: string; readonly reason: OnchainUnavailableReason;
   readonly status: number | null };
 
-type Good = { readonly value: unknown; readonly retrievedAt: number; readonly freshUntil: number; readonly staleUntil: number };
+type Good = { readonly value: unknown; readonly retrievedAt: number; readonly dated: boolean; readonly freshUntil: number; readonly staleUntil: number };
 type Failure = { readonly reason: OnchainUnavailableReason; readonly status: number | null; readonly until: number };
 type Entry = { good?: Good; notFoundUntil?: number; failure?: Failure };
-type Fetched = { readonly ok: true; readonly body: unknown; readonly retrievedAt: number } | { readonly ok: false; readonly notFound: true }
+type Fetched = { readonly ok: true; readonly body: unknown; readonly retrievedAt: number; readonly dated: boolean } | { readonly ok: false; readonly notFound: true }
   | { readonly ok: false; readonly notFound?: false; readonly reason: OnchainUnavailableReason; readonly status: number | null;
     readonly pause: number; readonly keyWide: boolean };
 
@@ -208,7 +210,7 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
     try {
       const body: unknown = await response.json();
       const stated = Date.parse(response.headers.get('date') ?? ''), received = now();
-      return { ok: true, body, retrievedAt: Number.isFinite(stated) ? Math.min(stated, received) : received };
+      return { ok: true, body, retrievedAt: Number.isFinite(stated) ? Math.min(stated, received) : received, dated: Number.isFinite(stated) };
     } catch (error) {
       return { ok: false, reason: timedOut(error) ? 'TIMEOUT' : 'INVALID_RESPONSE', status: response.status, pause: MARKET_RETRY_MS, keyWide: false };
     }
@@ -223,7 +225,7 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
 
   function served<T>(good: Good, source: OnchainSource, staleReason: OnchainUnavailableReason | null): OnchainRead<T> {
     return { kind: 'OK', data: good.value as T, source, retrievedAt: new Date(good.retrievedAt).toISOString(), ageMs: Math.max(0, now() - good.retrievedAt),
-      stale: staleReason !== null, staleReason };
+      dated: good.dated, stale: staleReason !== null, staleReason };
   }
   /** The last valid answer, marked stale, while it is within its limit; else the failure. */
   function fallback<T>(kept: Entry, failure: Failure, source: OnchainSource): OnchainRead<T> {
@@ -257,7 +259,7 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
       return { kind: 'NOT_FOUND', source };
     }
     if (value === null) return fail('INVALID_RESPONSE', 200, MARKET_RETRY_MS, false);
-    const good: Good = { value, retrievedAt: fetched.retrievedAt, freshUntil: now() + policy.freshMs, staleUntil: fetched.retrievedAt + policy.maxStaleMs };
+    const good: Good = { value, retrievedAt: fetched.retrievedAt, dated: fetched.dated, freshUntil: now() + policy.freshMs, staleUntil: fetched.retrievedAt + policy.maxStaleMs };
     kept.good = good; delete kept.failure; delete kept.notFoundUntil;
     return served(good, source, null);
   }

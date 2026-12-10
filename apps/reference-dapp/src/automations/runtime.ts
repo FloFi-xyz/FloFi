@@ -24,6 +24,7 @@ import type { AutomationLogger } from './log.ts';
 import { notifyOccurrence, type ChannelNotifier } from './notify.ts';
 import { createPgAutomationStore } from './pg-store.ts';
 import type { PriceSource } from './price-source.ts';
+import { tokenSourceOf, type TokenPriceSource } from './market-source.ts';
 import type { AutomationStore } from './store.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -43,7 +44,9 @@ export async function automationHost(env: Env, config: AutomationConfig, host?: 
 }
 
 export type AutomationSeams = { readonly runtime?: EngineRuntime; readonly price?: PriceSource; readonly channelSeams?: ProviderSeams; readonly channelLog?: ChannelLogSink | null;
-  readonly fetch?: typeof fetch };
+  readonly fetch?: typeof fetch;
+  /** CG-008: the tests' token source (default: CoinGecko where `COINGECKO_API_KEY` is configured on this process, else none). */
+  readonly tokens?: TokenPriceSource | null };
 /** The Telegram notifier of this deployment (same tenant), or null when Telegram does not run here. */
 export function channelNotifier(env: Env, host: AutomationHost, now: () => Date, seams: AutomationSeams = {}): ChannelNotifier | null {
   const result = readChannelDeployment(env);
@@ -61,7 +64,9 @@ export function channelNotifier(env: Env, host: AutomationHost, now: () => Date,
  */
 export type AutomationWorkRuntime = { readonly origin: string; readonly host: AutomationHost; readonly store: AutomationStore; readonly handoffs: HandoffStore;
   readonly authorizeBeta?: (owner: Owner) => Promise<string | null>;
-  readonly price: PriceSource; readonly notifier: ChannelNotifier | null; readonly log: AutomationLogger; readonly now: () => Date };
+  readonly price: PriceSource; readonly notifier: ChannelNotifier | null; readonly log: AutomationLogger; readonly now: () => Date;
+  /** CG-008: CoinGecko observations of Solana tokens by exact mint, or null where this process has no CoinGecko configuration. */
+  readonly tokens: TokenPriceSource | null };
 /** The web deployment's runtime: the work runtime plus what the owner's operations need (configuration, abuse limiter, engine gates). */
 export type AutomationRuntime = AutomationWorkRuntime & { readonly config: AutomationConfig; readonly allow: WindowLimit; readonly engine: EngineRuntime };
 export function automationWorkRuntime(env: Env, settings: Pick<AutomationConfig, 'origin' | 'price'>, host: AutomationHost, log: AutomationLogger, now: () => Date,
@@ -76,7 +81,8 @@ export function automationWorkRuntime(env: Env, settings: Pick<AutomationConfig,
       const result = await createBetaAccessStore(host, calendar, env).requireWallet(owner, now().getTime());
       return result.ok ? null : result.code;
     },
-    price: seams.price ?? priceSourceOf(settings.price, seams.fetch), notifier: channelNotifier(env, host, now, seams), log, now };
+    price: seams.price ?? priceSourceOf(settings.price, seams.fetch), notifier: channelNotifier(env, host, now, seams), log, now,
+    tokens: seams.tokens !== undefined ? seams.tokens : tokenSourceOf(env, seams.fetch) };
 }
 export function automationRuntime(env: Env, config: AutomationConfig, host: AutomationHost, log: AutomationLogger, now: () => Date, seams: AutomationSeams = {}): AutomationRuntime {
   return { ...automationWorkRuntime(env, config, host, log, now, seams), config, allow: fixedWindow(host.db, host.tenantId).allow,
@@ -86,7 +92,7 @@ export function automationRuntime(env: Env, config: AutomationConfig, host: Auto
 export const newAutomationId = (prefix: 'aut' | 'occ') => typedId(prefix);
 /** The work handlers of automations (the same in the scheduler endpoint's drain and in the Railway worker). */
 export function automationHandlers(rt: AutomationWorkRuntime): Record<(typeof AUTOMATION_WORK_KINDS)[number], WorkHandler> {
-  const evaluator: EvaluatorDeps = { store: rt.store, price: rt.price, log: rt.log, now: rt.now, newId: newAutomationId };
+  const evaluator: EvaluatorDeps = { store: rt.store, price: rt.price, log: rt.log, now: rt.now, newId: newAutomationId, tokens: rt.tokens };
   return {
     'automation.evaluate': async (item, settle) => {
       const ruleId = item.payload.ruleId;

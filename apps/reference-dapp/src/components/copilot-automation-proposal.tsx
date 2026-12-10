@@ -69,10 +69,15 @@ export function CopilotAutomationProposal({ input, owner, proof, dismiss, onCrea
   // Only a draft that executes a route can run automatically; a watch or a notify-only trigger has nothing to delegate.
   const canDelegate = delegationReady && action?.kind === 'ROUTE';
   const condition = input.kind === 'PRICE_TRIGGER' ? input.condition : null;
+  // CG-008: a Solana token by exact mint reads as its display symbol and its full mint (never by symbol alone).
+  const tokenText = (token: { readonly mint: string; readonly symbol: string | null }) => `${token.symbol ?? t('Token')} · ${token.mint}`;
+  const asset = input.kind === 'DAILY_WATCH' ? [...input.watch.assets, ...'tokens' in input.watch ? input.watch.tokens.map(tokenText) : []].join(', ')
+    : action?.kind === 'ROUTE' ? action.asset === 'TOKEN' ? tokenText(action.token) : action.asset : condition ? condition.asset === 'TOKEN' ? tokenText(condition.token) : condition.asset : '';
+  const market = condition?.asset === 'TOKEN' || (input.kind === 'DAILY_WATCH' && 'tokens' in input.watch);
   return <section className="automation-card copilot-automation-proposal" aria-label={t('Automation proposal')}>
     <h3>{t(kind)}</h3>
     <dl className="simulation-summary-values">
-      <div><dt>{t('Asset')}</dt><dd>{input.kind === 'DAILY_WATCH' ? input.watch.assets.join(', ') : action?.kind === 'ROUTE' ? action.asset : input.kind === 'PRICE_TRIGGER' ? input.condition.asset : ''}</dd></div>
+      <div><dt>{t('Asset')}</dt><dd>{asset}</dd></div>
       {'schedule' in input && <div><dt>{t('Schedule')}</dt><dd>{input.schedule.frequency === 'WEEKLY'
         ? t('Every {0} at {1} ({2})', t(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][(input.schedule.weekday ?? 1) - 1]!), input.schedule.time, input.schedule.timezone)
         : t('Every day at {0} ({1})', input.schedule.time, input.schedule.timezone)}</dd></div>}
@@ -80,8 +85,8 @@ export function CopilotAutomationProposal({ input, owner, proof, dismiss, onCrea
         ? t(condition.type === 'PERCENT_DROP' ? 'Price falls {0}% from ${1}' : 'Price rises {0}% from ${1}', condition.percent, condition.reference)
         : <>{t(input.condition.type === 'PRICE_BELOW' ? 'Price falls below' : 'Price rises above')} ${'threshold' in input.condition ? input.condition.threshold : ''}</>}</dd></div>
         <div><dt>{t('Check every')}</dt><dd>{t('{0} minutes', input.condition.checkEveryMinutes)} · {input.timezone}</dd></div></>}
-      {action?.kind === 'ROUTE' && <><div><dt>{t('Action')}</dt><dd>{t(action.side === 'BUY' ? 'Buy' : 'Sell')} · {action.amount} {action.side === 'BUY' ? route?.quote ?? (action.network === 'solana-devnet' ? 'devUSDC' : 'USDC') : action.asset === 'ETH' ? 'WETH' : action.asset}</dd></div>
-        <div><dt>{t('Network')}</dt><dd>{t(route?.networkLabel ?? action.network)}</dd></div>
+      {action?.kind === 'ROUTE' && <><div><dt>{t('Action')}</dt><dd>{t(action.side === 'BUY' ? 'Buy' : 'Sell')} · {action.amount} {action.side === 'BUY' ? route?.quote ?? (action.network === 'solana-devnet' ? 'devUSDC' : 'USDC') : action.asset === 'ETH' ? 'WETH' : action.asset === 'TOKEN' ? action.token.symbol ?? t('Token') : action.asset}</dd></div>
+        <div><dt>{t('Network')}</dt><dd>{t(route?.networkLabel ?? (action.asset === 'TOKEN' ? capabilities?.tokenRoute?.networkLabel : null) ?? action.network)}</dd></div>
         <div><dt>{t('Max price difference')}</dt><dd>{priceDifferenceLabel(action.slippageBps)}</dd></div>
         <div><dt>{t('Max per execution')}</dt><dd>{input.kind !== 'DAILY_WATCH' ? input.limits.maxAmountPerExecution ?? '—' : ''}</dd></div></>}
       {input.kind !== 'DAILY_WATCH' && <>
@@ -93,6 +98,7 @@ export function CopilotAutomationProposal({ input, owner, proof, dismiss, onCrea
       {input.expiresAt && <div><dt>{t('Expires on')}</dt><dd><time dateTime={input.expiresAt}>{input.expiresAt}</time></dd></div>}
     </dl>
     {action?.kind === 'ROUTE' && action.asset === 'ETH' && <p>{t('ETH trades use WETH on this route.')}</p>}
+    {market && <p>{t('CoinGecko reference price, read at each check (not real-time)')}</p>}
     {route?.fundsClass === 'REAL_FUNDS' && <p role="alert">{t('REAL FUNDS')}</p>}
     {canDelegate && !created && !activated && <div className="delegation-mode" role="radiogroup" aria-label={t('Execution')}>
       <label><input type="radio" name={modeGroup} checked={mode === 'CONFIRM'} disabled={delegated.busy} onChange={() => setMode('CONFIRM')}/> {t('Ask every time')}</label>

@@ -30,11 +30,15 @@ export function delegatedSourceFromAutomation(automation: unknown, terms: Delega
   const input = automation as AutomationInput;
   if (input.kind === 'DAILY_WATCH' || !input.action) return { ok: false, code: 'DELEGATION_NOT_APPLICABLE' };
   if (input.action.kind !== 'ROUTE') return { ok: false, code: 'DELEGATED_SAVED_WORKFLOW_NOT_IMPLEMENTED' };
-  if (input.action.slippageBps > DELEGATED_MAX_STEP_SLIPPAGE_BPS) return { ok: false, code: 'DELEGATED_STEP_SLIPPAGE_TOO_HIGH' };
-  const { asset, side, network, amount, slippageBps } = input.action;
+  // CG-008: a token by mint is never delegated (owner-confirmed occurrences only).
+  const action = input.action, condition = input.kind === 'PRICE_TRIGGER' ? input.condition : null;
+  if (action.asset === 'TOKEN' || condition?.asset === 'TOKEN') return { ok: false, code: 'DELEGATION_NOT_APPLICABLE' };
+  if (action.slippageBps > DELEGATED_MAX_STEP_SLIPPAGE_BPS) return { ok: false, code: 'DELEGATED_STEP_SLIPPAGE_TOO_HIGH' };
+  const { asset, side, network, amount, slippageBps } = action;
   const value: DelegatedAutomationInput = {
     version: 1, name: input.name,
-    trigger: input.kind === 'SCHEDULED_DCA' ? { kind: 'SCHEDULE', schedule: { ...input.schedule } } : { kind: 'PRICE', timezone: input.timezone, condition: { ...input.condition } },
+    trigger: input.kind === 'SCHEDULED_DCA' ? { kind: 'SCHEDULE', schedule: { ...input.schedule } }
+      : { kind: 'PRICE', timezone: input.timezone, condition: { ...condition! } as Extract<DelegatedAutomationInput['trigger'], { kind: 'PRICE' }>['condition'] },
     steps: [{ asset, side, network, amount, slippageBps }],
     limits: terms.limits, expiresAt: terms.expiresAt,
   };

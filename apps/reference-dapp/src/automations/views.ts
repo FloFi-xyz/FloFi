@@ -6,15 +6,20 @@
 export type ObservedAssetView = 'ETH' | 'BTC' | 'SOL';
 export type ActionView = { readonly network: string; readonly networkLabel: string; readonly inputAsset: string; readonly outputAsset: string; readonly amount: string;
   readonly slippageBps: number | null; readonly side: 'BUY' | 'SELL' | null; readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS' } | null;
+/** CG-008: a Solana token by exact mint (display symbol only). */
+export type MarketTokenView = { readonly network: 'solana'; readonly mint: string; readonly decimals: number; readonly symbol: string | null };
 export type ObservationView = { readonly asset: string; readonly priceUsd: string; readonly observedAt: string; readonly source: string; readonly evidence: string;
-  readonly previousPriceUsd?: string | null; readonly previousObservedAt?: string | null } | { readonly asset: string; readonly code: string };
+  readonly previousPriceUsd?: string | null; readonly previousObservedAt?: string | null;
+  /** CG-008: the token observed by mint, and CoinGecko's attribution (provider, its answer time is `observedAt`, the token's last trade). */
+  readonly token?: MarketTokenView; readonly provider?: string; readonly lastTradeAt?: string | null }
+  | { readonly asset: string; readonly code: string; readonly token?: MarketTokenView };
 export type RuleView = {
   readonly ruleId: string; readonly name: string; readonly kind: 'SCHEDULED_DCA' | 'PRICE_TRIGGER' | 'DAILY_WATCH'; readonly state: 'ACTIVE' | 'PAUSED' | 'EXPIRED' | 'ARCHIVED';
   readonly executionMode: 'CONFIRM_EACH_TIME' | 'DELEGATED_WITH_LIMITS'; readonly authorizationId: string | null; readonly version: number; readonly timezone: string;
   readonly schedule: { readonly frequency: 'DAILY' | 'WEEKLY'; readonly weekday: number | null; readonly time: string } | null;
   readonly condition: { readonly type: string; readonly asset: string; readonly threshold: string | null; readonly reference: string | null; readonly percent: string | null;
-    readonly effectiveThreshold: string; readonly checkEveryMinutes: number } | null;
-  readonly watch: { readonly assets: readonly string[] } | null;
+    readonly effectiveThreshold: string; readonly checkEveryMinutes: number; readonly token?: MarketTokenView } | null;
+  readonly watch: { readonly assets: readonly string[]; readonly tokens?: readonly MarketTokenView[] } | null;
   readonly limits: { readonly maxAmountPerExecution: string | null; readonly maxAmountPerPeriod: { readonly amount: string; readonly period: string } | null;
     readonly maxOccurrencesPerPeriod: { readonly count: number; readonly period: string } | null; readonly cooldownMinutes: number; readonly maxSlippageBps: number | null };
   readonly action: ActionView; readonly source: { readonly workflowId: string; readonly version: number } | null;
@@ -48,6 +53,11 @@ export type RouteCapability = { readonly asset: ObservedAssetView; readonly netw
 export type CapabilityView = {
   readonly priceSource: 'off' | 'chainlink' | 'fixture'; readonly priceEvidence: 'PUBLIC_READ_ONLY' | 'MOCKED' | null; readonly observable: readonly ObservedAssetView[];
   readonly routes: readonly RouteCapability[]; readonly unavailable: readonly { readonly asset: ObservedAssetView; readonly code: string }[];
+  /** CG-008: whether Solana tokens by exact mint can be observed here (CoinGecko), how stale a price may be, and how often a rule may check. */
+  readonly tokenPrices?: { readonly source: 'coingecko' | 'fixture'; readonly maxAgeSeconds: number; readonly minCheckEveryMinutes: number } | null;
+  /** CG-008: the route a token swap uses (the Solana mainnet Jupiter swap) and whether this deployment hands it to its owner. */
+  readonly tokenRoute?: { readonly network: string; readonly networkLabel: string; readonly executable: boolean; readonly reason: string | null;
+    readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS' } | null;
 };
 export type TelegramView = { readonly available: boolean; readonly linked: { readonly expiresAt: string } | null };
 export type OverviewView = { readonly rules: readonly RuleView[]; readonly pending: readonly OccurrenceView[]; readonly recent: readonly OccurrenceView[];

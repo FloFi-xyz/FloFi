@@ -12,10 +12,11 @@ import { automationKeys, type AutomationConfig } from './config.ts';
 import { automationLogger } from './log.ts';
 import { createPgAutomationStore } from './pg-store.ts';
 import type { PriceResult, PriceSource } from './price-source.ts';
+import type { TokenPriceResult, TokenPriceSource } from './market-source.ts';
 import { automationRuntime, newAutomationId, type AutomationRuntime } from './runtime.ts';
 import { createAutomationService } from './service.ts';
 import type { Owner } from './store.ts';
-import { OBSERVED_ASSETS, type ObservedAsset } from './trigger.ts';
+import { OBSERVED_ASSETS, type MarketToken, type ObservedAsset } from './trigger.ts';
 
 export const OWNER_A: Owner = { namespace: 'eip155', address: '0x' + 'a1'.repeat(20) };
 export const OWNER_B: Owner = { namespace: 'eip155', address: '0x' + 'b2'.repeat(20) };
@@ -39,22 +40,45 @@ export function scriptedPrices(maxAgeMs = 3_600_000) {
     fail(asset: ObservedAsset, code: string) { values.set(asset, { ok: false, code }); } };
 }
 
+/**
+ * CG-008: a token source the test drives, standing in for CoinGecko (evidence MOCKED): `set(mint, price, observedAt)`, `fail(mint, code)`.
+ * `calls` records every batch asked (its mints), so a test sees one request per evaluation, never one per rule.
+ */
+export function scriptedTokens(maxAgeMs = 5 * 60_000) {
+  const values = new Map<string, TokenPriceResult>(), calls: string[][] = [];
+  const source: TokenPriceSource = { id: 'fixture', maxAgeMs, observe: async (tokens: readonly MarketToken[]) => {
+    calls.push(tokens.map(token => token.mint));
+    return new Map(tokens.map(token => [token.mint, values.get(token.mint) ?? { ok: false, code: 'PRICE_NOT_STATED' }] as const));
+  } };
+  return { source, calls,
+    set(token: MarketToken, priceUsd: string, observedAt: Date) {
+      values.set(token.mint, { ok: true, observation: { asset: 'TOKEN', token, priceUsd, observedAt: observedAt.toISOString(), receivedAt: observedAt.toISOString(), source: 'FIXTURE',
+        evidence: 'MOCKED', provenance: { provider: 'coingecko', api: 'onchain', network: 'solana', mint: token.mint, lastTradeAt: null } } });
+    },
+    fail(token: MarketToken, code: string) { values.set(token.mint, { ok: false, code }); } };
+}
+
 export type Harness = ReturnType<typeof automationHarness>;
-export function automationHarness(db: Database, options: { readonly tenantId?: string; readonly start?: Date; readonly logLines?: string[] } = {}) {
+/**
+ * `tokens` (CG-008): a token source (default none, as on a deployment without CoinGecko); `mainnetNetworks`: the networks whose handoffs the policy
+ * allows (default none).
+ */
+export function automationHarness(db: Database, options: { readonly tenantId?: string; readonly start?: Date; readonly logLines?: string[];
+  readonly tokens?: TokenPriceSource | null; readonly mainnetNetworks?: readonly string[] } = {}) {
   const tenantId = options.tenantId ?? 'default';
   let clock = options.start ?? new Date('2026-10-08T10:00:00Z');
   const now = () => new Date(clock.getTime());
   const config: AutomationConfig = Object.freeze<AutomationConfig>({ enabled: true, tenantId, origin: ORIGIN, keys: automationKeys(randomBytes(32).toString('hex')),
-    policy: { ok: true as const, testFunds: true, mainnetNetworks: [] }, dispatchTokenDigest: null, price: { kind: 'fixture', path: '/tmp/none', maxAgeMs: 3_600_000 },
+    policy: { ok: true as const, testFunds: true, mainnetNetworks: [...options.mainnetNetworks ?? []] as AutomationConfig['policy'] extends { mainnetNetworks: infer N } ? N : never }, dispatchTokenDigest: null, price: { kind: 'fixture', path: '/tmp/none', maxAgeMs: 3_600_000 },
     testClock: true, hosted: false });
   const prices = scriptedPrices();
   const lines = options.logLines ?? [];
   const sink = { info: (event: string, fields?: object) => lines.push(JSON.stringify({ event, ...fields })), warn: (event: string, fields?: object) => lines.push(JSON.stringify({ event, ...fields })) };
   const log = automationLogger(sink);
-  const rt = (database: Database = db): AutomationRuntime => automationRuntime({}, config, { db: database, tenantId }, log, now, { runtime: enabledRuntime, price: prices.source });
+  const rt = (database: Database = db): AutomationRuntime => automationRuntime({}, config, { db: database, tenantId }, log, now, { runtime: enabledRuntime, price: prices.source, tokens: options.tokens ?? null });
   const store = createPgAutomationStore(db, tenantId), handoffs = createPgHandoffStore(db, tenantId);
   const service = (database: Database = db) => createAutomationService({ config, db: database, store: createPgAutomationStore(database, tenantId),
-    handoffs: createPgHandoffStore(database, tenantId), allow: fixedWindow(database, tenantId).allow, runtime: enabledRuntime, price: prices.source, log, now,
+    handoffs: createPgHandoffStore(database, tenantId), allow: fixedWindow(database, tenantId).allow, runtime: enabledRuntime, price: prices.source, tokens: options.tokens ?? null, log, now,
     newId: newAutomationId, telegramAvailable: false });
   const surface = () => assembleApprovalSurface([{ scheme: automationApprovalScheme(config.keys), profiles: { AUTOMATION_RULE: { policy: config.policy,
     claimPolicy: automationClaimPolicy(store, now) } } }], handoffs, enabledRuntime);

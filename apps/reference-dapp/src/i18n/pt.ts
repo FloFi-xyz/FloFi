@@ -8,6 +8,7 @@ import { portugueseSolanaLendingChat } from './pt-solana-lending-chat';
 import { portugueseMarketIntelligenceChat } from './pt-market-intelligence-chat';
 import { portugueseMarketExecution } from './pt-market-execution';
 import { portuguesePortfolioIntelligenceChat } from './pt-portfolio-intelligence-chat';
+import { portugueseMarketMonitoringChat } from './pt-market-monitoring-chat';
 import { portugueseSolanaLendingSurfaces } from './pt-solana-lending-surfaces';
 import { portugueseSolanaLendingDashboard } from './pt-solana-lending-dashboard';
 import { portugueseCrossChain } from './pt-cross-chain';
@@ -95,6 +96,7 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseMarketIntelligenceChat,
   ...portugueseMarketExecution,
   ...portuguesePortfolioIntelligenceChat,
+  ...portugueseMarketMonitoringChat,
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend / Jupiter Lend (new keys only), first so every existing translation of a shared word still wins.
   ...portugueseSolanaLendingExec,
   ...portugueseJupiterPerps,

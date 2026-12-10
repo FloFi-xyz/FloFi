@@ -25,6 +25,18 @@ export const divCeil = (a: bigint, b: bigint) => (a + b - 1n) / b;
 
 /** USD prices and thresholds carry 8 decimals (the scale of Chainlink USD feeds). */
 export const PRICE_SCALE = 8;
+/**
+ * CG-008: USD prices and thresholds of a Solana token named by its exact mint carry 18 decimals, so a low-priced token's price is never rounded to
+ * zero. ETH, BTC and SOL conditions keep PRICE_SCALE: an existing rule means exactly what it meant.
+ */
+export const TOKEN_PRICE_SCALE = 18;
+/** A plain non-negative decimal string cut to `scale` fractional digits (never rounded up), or null when it is not one. */
+export function truncateDecimal(value: string, scale: number): string | null {
+  const match = /^(0|[1-9][0-9]{0,29})(?:\.([0-9]{1,80}))?$/.exec(value);
+  if (!match) return null;
+  const fraction = (match[2] ?? '').slice(0, scale).replace(/0+$/, '');
+  return fraction ? `${match[1]}.${fraction}` : match[1]!;
+}
 /** Token amounts carry up to 18 decimals (the StrategySpec decimal grammar). */
 export const AMOUNT_SCALE = 18;
 /** Percentages carry 2 decimals ("5", "2.5", "12.75"). */

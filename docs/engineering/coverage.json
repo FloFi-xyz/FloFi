@@ -2905,6 +2905,18 @@
     "app.components.review-summary-panel-perps": {
       "path": "apps/reference-dapp/src/components/review-summary-panel-perps.test.tsx",
       "stage": "unit"
+    },
+    "app.automations.market-monitoring": {
+      "path": "apps/reference-dapp/src/automations/market-monitoring.test.ts",
+      "stage": "unit"
+    },
+    "app.automations.market-monitoring.pg": {
+      "path": "apps/reference-dapp/src/automations/market-monitoring.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.domain.market-monitoring-chat": {
+      "path": "apps/reference-dapp/src/domain/market-monitoring-chat.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -4545,7 +4557,8 @@
         "apps/reference-dapp/src/automations/subscriptions.ts",
         "apps/reference-dapp/src/automations/trigger.ts",
         "apps/reference-dapp/src/automations/views.ts",
-        "apps/reference-dapp/src/automations/worker.ts"
+        "apps/reference-dapp/src/automations/worker.ts",
+        "apps/reference-dapp/src/automations/market-source.ts"
       ],
       "suites": [
         "app.automations.boundaries",
@@ -4558,7 +4571,9 @@
         "app.automations.scheduler.pg",
         "app.backend.automation-production.pg",
         "app.components.copilot-automation-manager",
-        "app.mcp.automation-status"
+        "app.mcp.automation-status",
+        "app.automations.market-monitoring",
+        "app.automations.market-monitoring.pg"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -10986,7 +11001,9 @@
         "apps/reference-dapp/src/domain/portfolio-intelligence-chat.ts",
         "apps/reference-dapp/src/domain/onchain-portfolio.ts",
         "apps/reference-dapp/src/app/portfolio-intelligence-action.ts",
-        "apps/reference-dapp/src/i18n/pt-portfolio-intelligence-chat.ts"
+        "apps/reference-dapp/src/i18n/pt-portfolio-intelligence-chat.ts",
+        "apps/reference-dapp/src/domain/market-monitoring-chat.ts",
+        "apps/reference-dapp/src/i18n/pt-market-monitoring-chat.ts"
       ],
       "suites": [
         "app.server.market-overview",
@@ -11003,7 +11020,8 @@
         "app.app.api.market.overview.route",
         "app.app.api.market.asset.route",
         "app.server.provider-boundary",
-        "app.mcp.market-intelligence"
+        "app.mcp.market-intelligence",
+        "app.domain.market-monitoring-chat"
       ],
       "gaps": [
         "Informational CoinGecko market data (V2 home cards and the token selector preview): unit suites use recorded response shapes; live reads with the configured Pro key were verified only on loopback (2026-12-07), no CI job calls the provider, and Staging needs COINGECKO_API_PLAN=pro. Nothing in quotes, simulation or execution reads it.",
@@ -11011,7 +11029,8 @@
         "CG-002 Market Discovery (trending, new pools, search, screen): unit suite through the onchain provider with documented response shapes only; the megafilter path (Analyst plan and above) and every live read are unverified, and no route or MCP tool calls it yet (the V2 chat reads it from CG-004).",
         "CG-003 Token Intelligence (market, metadata, top pools, holders, OHLCV, trades): unit suite through the onchain provider with documented response shapes only; the Analyst-plan endpoints (token OHLCV, token trades, top holders) and every live read are unverified, and no route or MCP tool calls it yet (the V2 chat reads it from CG-004).",
         "CG-004 Market Intelligence in the V2 web chat (discovery with filters, research by exact mint, comparisons, follow-ups; EN/PT): unit suites with mocked CoinGecko HTTP through the real CG-001/002/003 services and the real conversation engine, plus the eval corpus replayed with market reads on; no browser test and no live read is verified, and the Telegram/WhatsApp channels do not offer it (marketReads is web only).",
-        "CG-005 Intelligence to Execution (swap, buy, sell or bridge a token named from the chat's market context by position, research, comparison, symbol within the context or pasted mint; EN/PT): unit suite with mocked CoinGecko HTTP and the real conversation engine, authoring, commands and editor; proposals use the existing universal bridge (any other network to or from a Solana mint as mint@decimals) and the existing Jupiter swap (SOL/USDC/USDT only, so a same-network Solana swap into a discovered token is refused as unsupported). No route, quote, Simulate, Review or signing was exercised against a live provider, and no browser test covers it."
+        "CG-005 Intelligence to Execution (swap, buy, sell or bridge a token named from the chat's market context by position, research, comparison, symbol within the context or pasted mint; EN/PT): unit suite with mocked CoinGecko HTTP and the real conversation engine, authoring, commands and editor; proposals use the existing universal bridge (any other network to or from a Solana mint as mint@decimals) and the existing Jupiter swap (SOL/USDC/USDT only, so a same-network Solana swap into a discovered token is refused as unsupported). No route, quote, Simulate, Review or signing was exercised against a live provider, and no browser test covers it.",
+        "CG-008 Market Monitoring (CoinGecko token prices in automation conditions and watches, chat authoring): unit and loopback PostgreSQL suites use recorded CoinGecko response shapes and a scripted token source only; no live CoinGecko read from the web deployment or the Railway worker has been verified from this build, and the worker reads token prices only where COINGECKO_API_KEY (and COINGECKO_API_PLAN) are set on it."
       ]
     },
     {

@@ -14,7 +14,7 @@
  */
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { composeWorkflowBound } from '../engine/strategy-engine.ts';
-import { EXECUTION_ROUTES, routeStrategy, type RouteAction, type Side } from './assets.ts';
+import { EXECUTION_ROUTES, routeStrategy, type AssetRouteAction as RouteAction, type Side } from './assets.ts';
 import { nodeSemantics } from './binding.ts';
 
 type Node = SemanticWorkflow['nodes'][number];

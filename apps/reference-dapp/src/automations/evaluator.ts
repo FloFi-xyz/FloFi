@@ -13,6 +13,9 @@
  * and does nothing. A paused, archived, expired or rebound rule is re-checked under the lock, so a queued evaluation cannot act on it.
  *
  * This module holds no key and has no way to sign, submit or approve anything: it writes proposals for the owner, nothing else.
+ *
+ * CG-008: a condition or a watch on a Solana token by exact mint observes CoinGecko through `deps.tokens` (a watch's tokens in one batched read),
+ * fresh within that source's own maximum age; the trigger step, its crossing, cooldown and deduplication are the same as for every price rule.
  */
 import { routeStrategyLabel } from './labels.ts';
 import { spendOf } from './assets.ts';
@@ -20,18 +23,27 @@ import { singleStrategy, sourceDrift, verifyBinding } from './binding.ts';
 import { limitPeriods, occurrenceViolation } from './limits.ts';
 import type { AutomationLogger } from './log.ts';
 import { observationFresh, type PriceObservation, type PriceResult, type PriceSource } from './price-source.ts';
+import { tokenObservationFresh, type TokenObservation, type TokenPriceResult, type TokenPriceSource } from './market-source.ts';
 import { dueAt, latestSlotAtOrBefore, nextPriceCheck, periodStart, type Schedule } from './schedule.ts';
 import type { Attention, AutomationStore, EvaluationCommit, EvaluationReads, EvaluationResult, NewEvaluation, NewOccurrence, RuleRecord } from './store.ts';
-import { stepTrigger, validTriggerState, INITIAL_TRIGGER_STATE, type ObservedAsset, type TriggerState } from './trigger.ts';
+import { stepTrigger, validTriggerState, INITIAL_TRIGGER_STATE, type TriggerState } from './trigger.ts';
 
 export type EvaluatorDeps = { readonly store: AutomationStore; readonly price: PriceSource; readonly log: AutomationLogger; readonly now: () => Date;
-  readonly newId: (prefix: 'occ') => string };
+  readonly newId: (prefix: 'occ') => string;
+  /** CG-008: CoinGecko observations of Solana tokens by exact mint (absent or null: a token rule observes nothing, PRICE_SOURCE_OFF). */
+  readonly tokens?: TokenPriceSource | null };
+type Observed = PriceResult | TokenPriceResult;
+/** CG-008: the key of a watched token in a watch's observations (an asset of the price source keeps its symbol). */
+const tokenKey = (mint: string) => `token:${mint}`;
 /** How long an occurrence waits for its owner. */
 export const OCCURRENCE_TTL = Object.freeze({ scheduleMaxMs: 24 * 3_600_000, priceMs: 6 * 3_600_000 });
 
-/** The public part of an observation that history and notifications may keep. */
-export const observationView = (o: PriceObservation) => ({ asset: o.asset, priceUsd: o.priceUsd, observedAt: o.observedAt, source: o.source, evidence: o.evidence,
-  ...o.provenance.feed ? { feed: o.provenance.feed, roundId: o.provenance.roundId ?? null, chainId: o.provenance.chainId ?? null } : {} });
+/** The public part of an observation that history and notifications may keep (CG-008: a token's mint, CoinGecko's attribution and its last trade). */
+export const observationView = (o: PriceObservation | TokenObservation) => o.asset === 'TOKEN'
+  ? { asset: o.asset, token: { ...o.token }, priceUsd: o.priceUsd, observedAt: o.observedAt, source: o.source, evidence: o.evidence, provider: o.provenance.provider,
+    lastTradeAt: o.provenance.lastTradeAt }
+  : { asset: o.asset, priceUsd: o.priceUsd, observedAt: o.observedAt, source: o.source, evidence: o.evidence,
+    ...o.provenance.feed ? { feed: o.provenance.feed, roundId: o.provenance.roundId ?? null, chainId: o.provenance.chainId ?? null } : {} };
 
 /** Binding and source checks; null when the rule may propose. */
 async function attentionOf(rule: RuleRecord, reads: EvaluationReads): Promise<Attention | null> {
@@ -58,7 +70,7 @@ function occurrenceOf(deps: EvaluatorDeps, rule: RuleRecord, kind: NewOccurrence
 }
 
 /** Scheduled DCA and daily watch: the missed-run policy, then (when due) one proposal or report for the latest slot. */
-async function scheduled(deps: EvaluatorDeps, rule: RuleRecord, reads: EvaluationReads, now: Date, watch: ReadonlyMap<ObservedAsset, PriceResult>): Promise<EvaluationCommit> {
+async function scheduled(deps: EvaluatorDeps, rule: RuleRecord, reads: EvaluationReads, now: Date, watch: ReadonlyMap<string, Observed>): Promise<EvaluationCommit> {
   const schedule = rule.definition.schedule as Schedule, since = (rule.scheduleCursor ?? rule.createdAt).getTime();
   const decision = dueAt(schedule, since, now.getTime());
   if (decision.kind === 'NOT_DUE') return { nextEvaluationAt: new Date(decision.next.at), lastOutcome: 'NOT_DUE', evaluations: [] };
@@ -74,11 +86,19 @@ async function scheduled(deps: EvaluatorDeps, rule: RuleRecord, reads: Evaluatio
     const assets: Record<string, unknown>[] = [], current: Record<string, { priceUsd: string; observedAt: string }> = {};
     for (const asset of rule.definition.watch?.assets ?? []) {
       const result = watch.get(asset);
-      if (result?.ok && observationFresh(result.observation, now, deps.price.maxAgeMs)) {
+      if (result?.ok && result.observation.asset !== 'TOKEN' && observationFresh(result.observation, now, deps.price.maxAgeMs)) {
         const prior = previous[asset];
         assets.push({ ...observationView(result.observation), previousPriceUsd: prior?.priceUsd ?? null, previousObservedAt: prior?.observedAt ?? null });
         current[asset] = { priceUsd: result.observation.priceUsd, observedAt: result.observation.observedAt };
       } else assets.push({ asset, code: result && !result.ok ? result.code : 'PRICE_STALE' });
+    }
+    for (const token of rule.definition.watch?.tokens ?? []) {
+      const key = tokenKey(token.mint), result = watch.get(key);
+      if (result?.ok && tokenObservationFresh(result.observation, now, deps.tokens?.maxAgeMs ?? 0)) {
+        const prior = previous[key];
+        assets.push({ ...observationView(result.observation), previousPriceUsd: prior?.priceUsd ?? null, previousObservedAt: prior?.observedAt ?? null });
+        current[key] = { priceUsd: result.observation.priceUsd, observedAt: result.observation.observedAt };
+      } else assets.push({ asset: 'TOKEN', token: { ...token }, code: result && !result.ok ? result.code : 'PRICE_STALE' });
     }
     const occurrence = occurrenceOf(deps, rule, 'WATCH', `watch:${slot.key}`, slot.at, expires, { assets });
     evaluations.push({ at: now, outcome: 'WATCH_REPORTED', triggerKey: occurrence.triggerKey, occurrenceId: occurrence.occurrenceId, observation: { assets }, detail: null });
@@ -100,10 +120,12 @@ async function scheduled(deps: EvaluatorDeps, rule: RuleRecord, reads: Evaluatio
 }
 
 /** A price rule: one trigger step on a fresh observation, then (on a crossing) one proposal unless a binding check or limit consumes it. */
-async function priced(deps: EvaluatorDeps, rule: RuleRecord, reads: EvaluationReads, now: Date, result: PriceResult | null): Promise<EvaluationCommit> {
+async function priced(deps: EvaluatorDeps, rule: RuleRecord, reads: EvaluationReads, now: Date, result: Observed | null): Promise<EvaluationCommit> {
   const condition = rule.definition.condition!, next = new Date(nextPriceCheck(now.getTime(), condition.checkEveryMinutes));
   const prior: TriggerState = validTriggerState(rule.triggerState) ? rule.triggerState : INITIAL_TRIGGER_STATE;
-  const fresh = !!result?.ok && observationFresh(result.observation, now, deps.price.maxAgeMs);
+  // Each source's own maximum age (a token: CoinGecko's answer time; ETH, BTC, SOL: the feed's own timestamp, as before).
+  const fresh = !!result?.ok && (result.observation.asset === 'TOKEN' ? tokenObservationFresh(result.observation, now, deps.tokens?.maxAgeMs ?? 0)
+    : observationFresh(result.observation, now, deps.price.maxAgeMs));
   const step = stepTrigger(condition, prior, result?.ok ? result.observation : null, fresh, now.getTime(), rule.definition.limits.cooldownMinutes * 60_000);
   const view = result?.ok ? observationView(result.observation) : null;
   const failure = !result ? 'PRICE_SOURCE_OFF' : !result.ok ? result.code : !fresh ? 'PRICE_STALE' : null;
@@ -139,11 +161,17 @@ export async function evaluateRule(deps: EvaluatorDeps, ruleId: string): Promise
   if (!rule) return { kind: 'SKIPPED', reason: 'NOT_FOUND' };
   if (rule.state !== 'ACTIVE' || !rule.nextEvaluationAt || rule.nextEvaluationAt > now) return { kind: 'SKIPPED', reason: rule.state !== 'ACTIVE' ? 'NOT_ACTIVE' : 'NOT_DUE' };
   // Phase 1: read-only observations, outside any transaction (never holding a lock across the network).
-  let price: PriceResult | null = null;
-  const watch = new Map<ObservedAsset, PriceResult>();
-  if (rule.kind === 'PRICE_TRIGGER' && rule.definition.condition) price = deps.price.id === 'off' ? null : await deps.price.observe(rule.definition.condition.asset, now);
-  if (rule.kind === 'DAILY_WATCH' && rule.definition.schedule && dueAt(rule.definition.schedule, (rule.scheduleCursor ?? rule.createdAt).getTime(), now.getTime()).kind === 'DUE')
+  let price: Observed | null = null;
+  const watch = new Map<string, Observed>(), condition = rule.definition.condition;
+  if (rule.kind === 'PRICE_TRIGGER' && condition) price = condition.asset === 'TOKEN'
+    ? deps.tokens ? (await deps.tokens.observe([condition.token], now)).get(condition.token.mint) ?? null : null
+    : deps.price.id === 'off' ? null : await deps.price.observe(condition.asset, now);
+  if (rule.kind === 'DAILY_WATCH' && rule.definition.schedule && dueAt(rule.definition.schedule, (rule.scheduleCursor ?? rule.createdAt).getTime(), now.getTime()).kind === 'DUE') {
     for (const asset of rule.definition.watch?.assets ?? []) watch.set(asset, await deps.price.observe(asset, now));
+    // A watch's tokens are read in one batched CoinGecko request.
+    const tokens = rule.definition.watch?.tokens ?? [], read = tokens.length && deps.tokens ? await deps.tokens.observe(tokens, now) : null;
+    for (const token of tokens) watch.set(tokenKey(token.mint), read?.get(token.mint) ?? { ok: false, code: 'PRICE_SOURCE_OFF' });
+  }
   // Phase 2: the locked decision and its atomic commit.
   const result = await deps.store.evaluate(ruleId, now, async (locked, reads) => locked.kind === 'PRICE_TRIGGER' ? priced(deps, locked, reads, now, price)
     : scheduled(deps, locked, reads, now, watch));

@@ -70,7 +70,18 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
 // ── Shared text pieces (the workspace renders the same keys) ─────────────────────────────────────────────────────────────────────────
 const say = (language: Language, en: string, pt: string) => language === 'PT' ? pt : en;
 const labelOf = (language: Language, table: Readonly<Record<string, string>>, code: string) => table[code] ? translate(language, table[code]!) : code;
-export const usd = (value: string) => { const [whole, fraction = ''] = value.split('.'); return `$${whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${fraction ? `.${fraction.slice(0, 2).padEnd(2, '0')}` : ''}`; };
+export const usd = (value: string) => {
+  const [whole, fraction = ''] = value.split('.');
+  // CG-008: a positive price below a cent (a low-priced token) shows its first six significant digits, cut, never "$0.00".
+  const lead = fraction.length - fraction.replace(/^0+/, '').length;
+  if (whole === '0' && lead >= 2 && lead < fraction.length) return `$0.${fraction.slice(0, lead + 6).replace(/0+$/, '')}`;
+  return `$${whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${fraction ? `.${fraction.slice(0, 2).padEnd(2, '0')}` : ''}`;
+};
+/** CG-008: a Solana token by exact mint, as a person reads it: its display symbol and its mint, shortened (the full mint is in the rule). */
+export const tokenLabel = (token: { readonly mint: string; readonly symbol: string | null }) => `${token.symbol ?? 'Token'} (${token.mint.slice(0, 4)}…${token.mint.slice(-4)})`;
+/** What a condition or an observation watches: an asset symbol, or a token by mint. */
+const subjectOf = (value: { readonly asset: string; readonly token?: { readonly mint: string; readonly symbol: string | null } }) =>
+  value.asset === 'TOKEN' && value.token ? tokenLabel(value.token) : value.asset;
 /** An instant on the rule's own clock (the workspace's `When` format), with the zone named; the raw value if it cannot be formatted. */
 export function formatWhen(iso: string, timezone: string, language: Language): string {
   try {
@@ -81,28 +92,30 @@ export function formatWhen(iso: string, timezone: string, language: Language): s
 export const scheduleText = (rule: Pick<RuleView, 'schedule' | 'timezone'>, language: Language): string => !rule.schedule ? ''
   : rule.schedule.frequency === 'DAILY' ? translate(language, 'Every day at {0} ({1})', rule.schedule.time, rule.timezone)
     : translate(language, 'Every {0} at {1} ({2})', translate(language, WEEKDAYS[(rule.schedule.weekday ?? 1) - 1]!), rule.schedule.time, rule.timezone);
-export const conditionText = (c: NonNullable<RuleView['condition']>, language: Language): string => c.type === 'PRICE_BELOW' ? translate(language, 'If {0} falls below {1}', c.asset, usd(c.threshold!))
-  : c.type === 'PRICE_ABOVE' ? translate(language, 'If {0} rises above {1}', c.asset, usd(c.threshold!))
-    : c.type === 'PERCENT_DROP' ? translate(language, 'If {0} falls {1}% from {2} (at or below {3})', c.asset, c.percent!, usd(c.reference!), usd(c.effectiveThreshold))
-      : translate(language, 'If {0} rises {1}% from {2} (at or above {3})', c.asset, c.percent!, usd(c.reference!), usd(c.effectiveThreshold));
+export const conditionText = (c: NonNullable<RuleView['condition']>, language: Language): string => c.type === 'PRICE_BELOW' ? translate(language, 'If {0} falls below {1}', subjectOf(c), usd(c.threshold!))
+  : c.type === 'PRICE_ABOVE' ? translate(language, 'If {0} rises above {1}', subjectOf(c), usd(c.threshold!))
+    : c.type === 'PERCENT_DROP' ? translate(language, 'If {0} falls {1}% from {2} (at or below {3})', subjectOf(c), c.percent!, usd(c.reference!), usd(c.effectiveThreshold))
+      : translate(language, 'If {0} rises {1}% from {2} (at or above {3})', subjectOf(c), c.percent!, usd(c.reference!), usd(c.effectiveThreshold));
 export const actionText = (a: RuleView['action'], language: Language): string => a
   ? translate(language, 'Prepare {0} {1} → {2} on {3}', a.amount, a.inputAsset, a.outputAsset, translate(language, a.networkLabel)) : translate(language, 'Notify me only');
 
 /** One FloFi-authored line: kind and name, then what it prepares, when, its state and its execution mode. */
 export function ruleSummary(rule: RuleView, language: Language): string {
-  const what = rule.kind === 'DAILY_WATCH' ? `${(rule.watch?.assets ?? []).join(' / ')} · ${translate(language, 'Notify me')}`
+  const what = rule.kind === 'DAILY_WATCH' ? `${[...rule.watch?.assets ?? [], ...(rule.watch?.tokens ?? []).map(tokenLabel)].join(' / ')} · ${translate(language, 'Notify me')}`
     : rule.executionMode === 'DELEGATED_WITH_LIMITS' && !rule.action ? translate(language, 'Multi-step workflow (see Automatic within limits)') : actionText(rule.action, language);
   const when = rule.schedule ? scheduleText(rule, language)
     : rule.condition ? `${conditionText(rule.condition, language)} · ${translate(language, 'checked every {0} min', String(rule.condition.checkEveryMinutes))}` : '';
+  // CG-008: a token's price is CoinGecko's reference price read at each check, never a stream.
+  const market = rule.condition?.asset === 'TOKEN' || rule.watch?.tokens?.length ? translate(language, 'CoinGecko reference price, read at each check (not real-time)') : '';
   // Delegated execution is retired (EXECUTOR_FUNDED_GAS_RETIRED): an existing delegated rule is never presented as an available mode.
   const mode = translate(language, rule.executionMode === 'DELEGATED_WITH_LIMITS' ? 'Automatic within limits (retired on this deployment)' : 'Ask me before every execution');
-  return `${translate(language, KIND_LABEL[rule.kind])} “${rule.name}”: ${[what, when, labelOf(language, STATE_LABEL, rule.state), mode].filter(Boolean).join(' · ')}`;
+  return `${translate(language, KIND_LABEL[rule.kind])} “${rule.name}”: ${[what, when, market, labelOf(language, STATE_LABEL, rule.state), mode].filter(Boolean).join(' · ')}`;
 }
 
 // ── Why it ran, did not run, or runs next ────────────────────────────────────────────────────────────────────────────────────────────
 export type AutomationExplanation = { readonly lines: readonly string[]; readonly text: string };
 /** Price observations FloFi could not use (`evaluator.ts` priced(): the source's closed code, or PRICE_STALE / PRICE_SOURCE_OFF). */
-const PRICE_FAILURE = /^PRICE_(?:STALE|SOURCE_[A-Z_]+|FEED_MISMATCH|ASSET_UNSUPPORTED)$/;
+const PRICE_FAILURE = /^PRICE_(?:STALE|SOURCE_[A-Z_]+|FEED_MISMATCH|ASSET_UNSUPPORTED|NOT_STATED|BELOW_PRECISION|OBSERVATION_TIME_UNAVAILABLE)$/;
 /** Owner and lifecycle events in a rule's history: not evaluations. */
 const MANAGEMENT = new Set(['AUTOMATION_CREATED', 'AUTOMATION_PAUSED', 'AUTOMATION_RESUMED', 'AUTOMATION_ARCHIVED', 'AUTOMATION_EXPIRED', 'AUTOMATION_REBOUND',
   'AUTOMATION_REPLACED', 'AUTOMATION_REPLACEMENT', 'APPROVAL_REQUESTED', 'APPROVAL_APPLIED', 'OWNER_DISMISSED', 'OWNER_PREPARED_BUY', 'OWNER_PREPARED_SELL']);
@@ -120,7 +133,7 @@ const LIMIT_REASON: Readonly<Record<string, readonly [string, string]>> = {
   LIMIT_PERIOD_AMOUNT: ['it would exceed your maximum amount for the period', 'excederia o seu valor máximo no período'],
   LIMIT_PERIOD_ASSET_MISMATCH: ['the period’s recorded amounts are in another asset, so FloFi could not add them up', 'os valores registrados no período estão em outro ativo, então o FloFi não pôde somá-los'],
 };
-const observedPrice = (o: ObservationView | null | undefined) => o && 'priceUsd' in o ? `${o.asset} ${usd(o.priceUsd)}` : null;
+const observedPrice = (o: ObservationView | null | undefined) => o && 'priceUsd' in o ? `${subjectOf(o)} ${usd(o.priceUsd)}` : null;
 
 /** One recorded outcome as a sentence (without its time). Unknown codes are named as recorded, never interpreted. */
 function outcomeSentence(language: Language, outcome: string, detail: Readonly<Record<string, unknown>> | null, observation: ObservationView | null): string {

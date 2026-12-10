@@ -153,4 +153,6 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   "Automations could not be loaded. Try again.": "Não foi possível carregar as automações. Tente novamente.",
   'Should this automation repeat daily or on which weekday?': 'Esta automação deve se repetir diariamente ou em qual dia da semana?',
   'At what time should FloFi check this routine?': 'A que horas o FloFi deve verificar esta rotina?',
+  // CG-008
+  'CoinGecko reference price, read at each check (not real-time)': 'Preço de referência da CoinGecko, lido a cada verificação (não é tempo real)',
 };

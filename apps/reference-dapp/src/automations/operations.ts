@@ -40,7 +40,7 @@ export function ownerAutomationService(env: Env, config: AutomationConfig, host:
   seams: AutomationSeams = {}): AutomationService {
   const rt = automationRuntime(env, config, host, log, now, seams), channels = readChannelDeployment(env);
   return createAutomationService({ config, db: host.db, store: rt.store, handoffs: rt.handoffs, allow: rt.allow, runtime: rt.engine,
-    price: rt.price, log, now, newId: newAutomationId,
+    price: rt.price, tokens: rt.tokens, log, now, newId: newAutomationId,
     telegramAvailable: channels.ok && channels.deployment.telegram !== null && channels.deployment.core.tenantId === host.tenantId,
     // BUILD-AUTOMATION-002: a delegated rule resumes only while its authorization is ACTIVE (a read; no delegation capability is needed here).
     delegatedResumeGuard: async rule => {
