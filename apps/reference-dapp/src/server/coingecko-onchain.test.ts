@@ -20,7 +20,7 @@ const poolResource = (address: string, base: string, quote: string, extra: Recor
   id: `solana_${address}`, type: 'pool',
   attributes: { address, name: 'WOJAK / SOL', base_token_price_usd: '0.002108', quote_token_price_usd: '119.10', reserve_in_usd: '378242.8559',
     fdv_usd: '2107721.35', market_cap_usd: '2107721.35', pool_created_at: '2025-11-03T20:41:29Z', price_change_percentage: changes,
-    volume_usd: volumes, ...extra },
+    volume_usd: volumes, transactions: { h24: { buys: 1200, sells: 800, buyers: 600, sellers: 410 }, h1: { buys: '7', sells: -1 } }, ...extra },
   relationships: { base_token: { data: { id: `solana_${base}`, type: 'token' } }, quote_token: { data: { id: `solana_${quote}`, type: 'token' } },
     dex: { data: { id: 'pumpswap', type: 'dex' } } },
 });
@@ -43,7 +43,10 @@ const INFO = {
     attributes: { address: WOJAK, name: 'Wojak', symbol: 'WOJAK', decimals: 6, coingecko_coin_id: 'wojak-4',
       image_url: 'https://coin-images.coingecko.com/coins/images/70552/large/wojak.png', websites: ['https://wojakmeme.fun', 'javascript:alert(1)', 'http://x.y'],
       discord_url: null, telegram_handle: null, twitter_handle: 'wojakonx', description: 'Wojak aka Feels Guy\nthe biggest meme', gt_score: 72.75,
-      gt_verified: true, categories: ['Pump Fun', 'Wojak'], holders: { count: 19901 }, mint_authority: 'no', freeze_authority: 'no' } },
+      gt_verified: true, categories: ['Pump Fun', 'Wojak'], mint_authority: 'no', freeze_authority: 'no',
+      holders: { count: 19901, distribution_percentage: { top_10: '38.2', '11_20': 6.1, '21_40': '120', rest: '50.1', 'bad key': 1 }, last_updated: '2026-12-09T10:00:00Z' },
+      is_honeypot: 'no', developer_address: WSOL, developer_holding_percentage: '1.5',
+      gt_score_details: { pool: 60, transaction: '55.5', creation: 101, info: 80, holders: 40 }, launchpad_details: { graduation_percentage: 100, completed: true } } },
 };
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -79,7 +82,11 @@ describe('onchain identity and contracts', () => {
       quoteToken: { chain: SOLANA_MAINNET_CHAIN, network: 'solana', address: WSOL, name: 'Wrapped SOL', symbol: 'SOL', decimals: 9, coinGeckoCoinId: null },
       baseTokenPriceUsd: 0.002108, quoteTokenPriceUsd: 119.10, liquidityUsd: 378242.8559, fdvUsd: 2107721.35, marketCapUsd: 2107721.35,
       priceChangePercentage: { m5: 0, m15: 0.21, m30: 0.36, h1: 0.29, h6: -4.34, h24: -18.37 },
-      volumeUsd: { m5: 95.70, m15: 101.65, m30: 412.92, h1: 418.51, h6: 21670.23, h24: 196594.91 }, createdAt: '2025-11-03T20:41:29.000Z' });
+      volumeUsd: { m5: 95.70, m15: 101.65, m30: 412.92, h1: 418.51, h6: 21670.23, h24: 196594.91 },
+      // Counts are whole numbers as sent; anything else is unstated (null), not zero.
+      transactions: { m5: null, m15: null, m30: null, h1: { buys: null, sells: null, buyers: null, sellers: null }, h6: null,
+        h24: { buys: 1200, sells: 800, buyers: 600, sellers: 410 } },
+      createdAt: '2025-11-03T20:41:29.000Z' });
   });
   it('keeps two tokens with the same symbol apart by address', () => {
     const [, real, fake] = trendingPoolsFrom(TRENDING, SOLANA, '24h', 1)!.pools;
@@ -121,9 +128,15 @@ describe('onchain identity and contracts', () => {
       token: { chain: SOLANA_MAINNET_CHAIN, network: 'solana', address: WOJAK, name: 'Wojak', symbol: 'WOJAK', decimals: 6, coinGeckoCoinId: 'wojak-4' },
       imageUrl: 'https://coin-images.coingecko.com/coins/images/70552/large/wojak.png', websites: ['https://wojakmeme.fun'],
       description: 'Wojak aka Feels Guy\nthe biggest meme', twitterHandle: 'wojakonx', telegramHandle: null, discordUrl: null, categories: ['Pump Fun', 'Wojak'],
-      gtScore: 72.75, verified: true, mintAuthority: false, freezeAuthority: false, holdersCount: 19901 });
+      gtScore: 72.75, verified: true, mintAuthority: false, freezeAuthority: false, holdersCount: 19901,
+      // Out-of-range shares are unstated; unknown bucket names are dropped.
+      holderDistribution: [{ bucket: 'top_10', percentage: 38.2 }, { bucket: '11_20', percentage: 6.1 }, { bucket: '21_40', percentage: null },
+        { bucket: 'rest', percentage: 50.1 }],
+      holdersUpdatedAt: '2026-12-09T10:00:00.000Z', honeypot: 'no', developerAddress: WSOL, developerHoldingPercentage: 1.5,
+      gtScoreDetails: { pool: 60, transaction: 55.5, creation: null, info: 80, holders: 40 }, launchpad: { graduationPercentage: 100, completed: true } });
     const bare = tokenMetadataFrom({ data: { id: `solana_${WOJAK}`, type: 'token', attributes: { address: WOJAK } } }, onchainTokenIdentity(SOLANA_MAINNET_CHAIN, WOJAK)!);
-    expect(bare).toMatchObject({ token: { name: null, symbol: null, decimals: null }, imageUrl: null, websites: [], verified: null, mintAuthority: null, holdersCount: null });
+    expect(bare).toMatchObject({ token: { name: null, symbol: null, decimals: null }, imageUrl: null, websites: [], verified: null, mintAuthority: null, holdersCount: null,
+      holderDistribution: null, honeypot: null, developerAddress: null, gtScoreDetails: null, launchpad: null });
     const control = tokenMetadataFrom({ data: { ...INFO.data, attributes: { ...INFO.data.attributes, name: 'Wo\u0000jak', symbol: 'WO\nJAK', description: 'a\u0007b' } } },
       onchainTokenIdentity(SOLANA_MAINNET_CHAIN, WOJAK)!);
     expect(control).toMatchObject({ token: { name: null, symbol: null }, description: null });

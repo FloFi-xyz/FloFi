@@ -10,9 +10,15 @@
  * - `token_info`: `/onchain/networks/{network}/tokens/{address}/info` (token metadata).
  * - CG-002 `new_pools`: `/onchain/networks/{network}/new_pools` (pools created in the past 48 hours; pages 1 to 10).
  * - CG-002 `search_pools`: `/onchain/search/pools?query=…&network=…` (by pool address, token name, symbol or address; pages 1 to 10).
+ * - CG-003 `token_pools`: `/onchain/networks/{network}/tokens/{address}/pools` (a token's top pools by liquidity and 24h volume).
+ * - CG-003 `pool_ohlcv`: `/onchain/networks/{network}/pools/{pool}/ohlcv/{timeframe}` (one pool's chart, for the token asked).
+ * - CG-003 `pool_trades`: `/onchain/networks/{network}/pools/{pool}/trades` (a pool's last 300 trades of the past 24 hours).
  * Analyst plan and above only (CoinGecko's Analyst, Lite, Pro, Enterprise; never asked on the Demo plan, and a paid plan below Analyst
  * answers "paid plan required"):
  * - CG-002 `megafilter`: `/onchain/pools/megafilter?networks=…` (CoinGecko's own filtering and sorting of a network's pools).
+ * - CG-003 `token_ohlcv`: `/onchain/networks/{network}/tokens/{address}/ohlcv/{timeframe}` (the token's chart, from its most liquid pool).
+ * - CG-003 `token_trades`: `/onchain/networks/{network}/tokens/{address}/trades` (the token's trades across its pools, past 24 hours).
+ * - CG-003 `top_holders`: `/onchain/networks/{network}/tokens/{address}/top_holders` (beta; at most 40 holders on Solana).
  *
  * Reliability, per answer kind (`ONCHAIN_CACHE_POLICIES`): each read goes through Next's shared Data Cache for the endpoint's window, an
  * instance holds the answer as long and shares one request between concurrent callers. A timeout, network failure or 5xx is retried once
@@ -23,16 +29,20 @@
  * Outcomes carry reason codes and HTTP statuses only: never the key, a request header or CoinGecko's error text.
  */
 import {
-  ONCHAIN_NETWORKS, TRENDING_DURATIONS, TRENDING_MAX_PAGE, onchainNetwork, onchainTokenIdentity, poolPageFrom, tokenMarketFrom, tokenMetadataFrom,
+  ONCHAIN_NETWORKS, TRENDING_DURATIONS, TRENDING_MAX_PAGE, onchainAddress, onchainNetwork, onchainTokenIdentity, poolPageFrom, tokenMarketFrom, tokenMetadataFrom,
   trendingPoolsFrom, type OnchainPoolList, type OnchainPoolPage, type OnchainTokenIdentity, type OnchainTokenMarket, type OnchainTokenMetadata,
   type TrendingDuration,
 } from '../domain/onchain-market';
+import { ohlcvFrom, ohlcvRequest, topHoldersFrom, tradesFrom, type OhlcvRequest, type OhlcvSeries, type TopHolders, type TradeList } from '../domain/onchain-activity';
 import { coinGeckoConfig, MARKET_RETRY_MS, refusalPause, type CoinGeckoConfig } from './market-overview';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
-export type OnchainEndpoint = 'trending_pools' | 'token' | 'token_info' | 'new_pools' | 'search_pools' | 'megafilter';
+export type OnchainEndpoint = 'trending_pools' | 'token' | 'token_info' | 'new_pools' | 'search_pools' | 'megafilter'
+  | 'token_pools' | 'pool_ohlcv' | 'token_ohlcv' | 'pool_trades' | 'token_trades' | 'top_holders';
+/** Endpoints CoinGecko serves only to its Analyst plan and above: never requested on the Demo plan. */
+export const ANALYST_ENDPOINTS: readonly OnchainEndpoint[] = ['megafilter', 'token_ohlcv', 'token_trades', 'top_holders'];
 export type OnchainCachePolicy = {
   /** How long an answer is served as fresh (and Next's shared cache keeps it, in seconds). */
   readonly freshMs: number; readonly sharedRevalidateS: number;
@@ -50,7 +60,16 @@ export const ONCHAIN_CACHE_POLICIES: Readonly<Record<OnchainEndpoint, OnchainCac
   new_pools: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 10 * 60_000, notFoundMs: 10 * 60_000 },
   search_pools: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 10 * 60_000, notFoundMs: 10 * 60_000 },
   megafilter: { freshMs: 30_000, sharedRevalidateS: 30, maxStaleMs: 5 * 60_000, notFoundMs: 10 * 60_000 },
+  // CG-003: charts and top pools a minute, trades 30 s, top holders (beta, slow-moving) 10 minutes.
+  token_pools: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 10 * 60_000, notFoundMs: 10 * 60_000 },
+  pool_ohlcv: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 10 * 60_000, notFoundMs: 10 * 60_000 },
+  token_ohlcv: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 10 * 60_000, notFoundMs: 10 * 60_000 },
+  pool_trades: { freshMs: 30_000, sharedRevalidateS: 30, maxStaleMs: 5 * 60_000, notFoundMs: 10 * 60_000 },
+  token_trades: { freshMs: 30_000, sharedRevalidateS: 30, maxStaleMs: 5 * 60_000, notFoundMs: 10 * 60_000 },
+  top_holders: { freshMs: 10 * 60_000, sharedRevalidateS: 600, maxStaleMs: 60 * 60_000, notFoundMs: 60 * 60_000 },
 });
+/** CoinGecko returns at most 40 top holders on Solana (50 elsewhere). */
+export const TOP_HOLDERS_MAX = 40;
 /** CoinGecko's megafilter sort orders (docs.coingecko.com, read 2026-12-10). */
 export const MEGAFILTER_SORTS = ['m5_trending', 'h1_trending', 'h6_trending', 'h24_trending', 'h24_tx_count_desc', 'h24_tx_count_asc',
   'h24_volume_usd_desc', 'h24_volume_usd_asc', 'm5_price_change_percentage_asc', 'h1_price_change_percentage_asc', 'h6_price_change_percentage_asc',
@@ -235,6 +254,7 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
     const source: OnchainSource = { provider: 'coingecko', api: 'onchain', endpoint, network };
     const config = coinGeckoConfig(env);
     if (!config) return { kind: 'UNAVAILABLE', reason: configurationProblem(env), status: null, retryAfterMs: null, source };
+    if (ANALYST_ENDPOINTS.includes(endpoint) && plan() === 'demo') return { kind: 'UNAVAILABLE', reason: 'PLAN_REQUIRED', status: null, retryAfterMs: null, source };
     const key = `${endpoint}|${path}`, kept = entries.get(key), at = now();
     if (kept?.good && at < kept.good.freshUntil) return served(kept.good, source, null);
     if (kept?.notFoundUntil && at < kept.notFoundUntil) return { kind: 'NOT_FOUND', source };
@@ -316,12 +336,59 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
         || (query.priceChangeDuration !== undefined && !TRENDING_DURATIONS.includes(query.priceChangeDuration))
         || ranges.some(([name, value]) => !MEGAFILTER_RANGES.includes(name as MegafilterRange) || typeof value !== 'number' || !Number.isFinite(value)))
         return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_PARAMETER' });
-      const source: OnchainSource = { provider: 'coingecko', api: 'onchain', endpoint: 'megafilter', network: network.network };
-      if (plan() === 'demo') return Promise.resolve({ kind: 'UNAVAILABLE', reason: 'PLAN_REQUIRED', status: null, retryAfterMs: null, source });
       const parameters = [`networks=${network.network}`, 'include=base_token,quote_token,dex', `page=${page}`,
         ...query.sort ? [`sort=${query.sort}`] : [], ...ranges.map(([name, value]) => `${name}=${value}`),
         ...query.priceChangeDuration ? [`price_change_percentage_duration=${query.priceChangeDuration}`] : []];
       return read('megafilter', network.network, `/onchain/pools/megafilter?${parameters.join('&')}`, body => poolPageFrom(body, network, page));
+    },
+    /** CG-003: a token's top pools (by liquidity and 24h volume, 20 per page). Pools that do not hold the token are left out (counted). */
+    tokenPools({ chain, address, page = 1 }: { chain: string; address: string; page?: number }): Promise<OnchainRead<OnchainPoolPage>> {
+      const identity = onchainTokenIdentity(chain, address), network = onchainNetwork(chain);
+      if (!network) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
+      if (!identity) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_ADDRESS' });
+      if (!validPage(page)) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_PARAMETER' });
+      return read('token_pools', network.network, `/onchain/networks/${network.network}/tokens/${identity.address}/pools?include=base_token,quote_token,dex&page=${page}`,
+        body => {
+          const list = poolPageFrom(body, network, page);
+          if (!list) return null;
+          const holding = list.pools.filter(pool => pool.baseToken?.address === identity.address || pool.quoteToken?.address === identity.address);
+          return { ...list, pools: holding, omitted: list.omitted + list.pools.length - holding.length };
+        });
+    },
+    /** CG-003: one pool's OHLCV for the token asked (USD), or the token's own chart from its most liquid pool (`pool` omitted; Analyst+). */
+    ohlcv({ chain, address, pool, request }: { chain: string; address: string; pool?: string; request?: Partial<OhlcvRequest> }): Promise<OnchainRead<OhlcvSeries>> {
+      const identity = onchainTokenIdentity(chain, address), network = onchainNetwork(chain);
+      if (!network) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
+      const poolAddress = pool === undefined ? null : onchainAddress(network, pool);
+      if (!identity || (pool !== undefined && !poolAddress)) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_ADDRESS' });
+      const asked = ohlcvRequest(request);
+      if (!asked) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_PARAMETER' });
+      const query = `aggregate=${asked.aggregate}&limit=${asked.limit}&currency=usd`;
+      return poolAddress
+        ? read('pool_ohlcv', network.network, `/onchain/networks/${network.network}/pools/${poolAddress}/ohlcv/${asked.timeframe}?${query}&token=${identity.address}`,
+          body => ohlcvFrom(body, identity, asked))
+        : read('token_ohlcv', network.network, `/onchain/networks/${network.network}/tokens/${identity.address}/ohlcv/${asked.timeframe}?${query}`,
+          body => ohlcvFrom(body, identity, asked));
+    },
+    /** CG-003: one pool's last trades (up to 300, past 24 hours), or the token's trades across its pools (`pool` omitted; Analyst+). */
+    trades({ chain, address, pool }: { chain: string; address: string; pool?: string }): Promise<OnchainRead<TradeList>> {
+      const identity = onchainTokenIdentity(chain, address), network = onchainNetwork(chain);
+      if (!network) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
+      const poolAddress = pool === undefined ? null : onchainAddress(network, pool);
+      if (!identity || (pool !== undefined && !poolAddress)) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_ADDRESS' });
+      return poolAddress
+        ? read('pool_trades', network.network, `/onchain/networks/${network.network}/pools/${poolAddress}/trades?token=${identity.address}`,
+          body => tradesFrom(body, identity, poolAddress))
+        : read('token_trades', network.network, `/onchain/networks/${network.network}/tokens/${identity.address}/trades`, body => tradesFrom(body, identity));
+    },
+    /** CG-003: the token's top holders (beta; Analyst+), at most 40 on Solana. */
+    topHolders({ chain, address, holders = TOP_HOLDERS_MAX }: { chain: string; address: string; holders?: number }): Promise<OnchainRead<TopHolders>> {
+      const identity = onchainTokenIdentity(chain, address), network = onchainNetwork(chain);
+      if (!network) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
+      if (!identity) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_ADDRESS' });
+      if (!Number.isInteger(holders) || holders < 1 || holders > TOP_HOLDERS_MAX) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_PARAMETER' });
+      return read('top_holders', network.network, `/onchain/networks/${network.network}/tokens/${identity.address}/top_holders?holders=${holders}`,
+        body => topHoldersFrom(body, identity));
     },
     /** The configured plan (`demo` or `pro`, every paid plan), or null when no usable configuration exists. */
     plan,

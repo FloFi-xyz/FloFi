@@ -37,6 +37,8 @@ export const TRENDING_MAX_PAGE = 10;
 export const ONCHAIN_WINDOWS = ['m5', 'm15', 'm30', 'h1', 'h6', 'h24'] as const;
 export type OnchainWindow = (typeof ONCHAIN_WINDOWS)[number];
 export type Windowed = Readonly<Record<OnchainWindow, number | null>>;
+/** CG-003: a pool's transaction counts over one window (CoinGecko's `transactions`); null where not stated. */
+export type TransactionCounts = { readonly buys: number | null; readonly sells: number | null; readonly buyers: number | null; readonly sellers: number | null };
 
 export type OnchainTokenIdentity = { readonly chain: string; readonly network: string; readonly address: string };
 export type OnchainToken = OnchainTokenIdentity & {
@@ -58,6 +60,8 @@ export type OnchainPool = {
   /** Null when CoinGecko has not verified the token's market cap (it does not substitute FDV). */
   readonly marketCapUsd: number | null;
   readonly priceChangePercentage: Windowed; readonly volumeUsd: Windowed;
+  /** CG-003: transaction counts per window, null for a window CoinGecko did not state. */
+  readonly transactions: Readonly<Record<OnchainWindow, TransactionCounts | null>>;
   readonly createdAt: string | null;
 };
 /** One page of a pool list (trending, new, search, megafilter). */
@@ -89,6 +93,19 @@ export type OnchainTokenMetadata = {
   /** Solana: whether the mint still has a mint or freeze authority (CoinGecko's `yes`/`no`); null when not stated. */
   readonly mintAuthority: boolean | null; readonly freezeAuthority: boolean | null;
   readonly holdersCount: number | null;
+  /**
+   * CG-003: CoinGecko's share of total supply per holder-rank bucket (Solana: `top_10`, `11_20`, `21_40`, `rest`; other networks
+   * `top_10`, `11_30`, `31_50`, `rest`), all wallet types included (exchanges, pools, treasuries); null when not stated. Beta data.
+   */
+  readonly holderDistribution: readonly { readonly bucket: string; readonly percentage: number | null }[] | null;
+  readonly holdersUpdatedAt: string | null;
+  /** CG-003: CoinGecko's honeypot flag (`yes`, `no`, `unknown`), as stated; not supported on every network. */
+  readonly honeypot: 'yes' | 'no' | 'unknown' | null;
+  readonly developerAddress: string | null; readonly developerHoldingPercentage: number | null;
+  /** CG-003: GT Score components as CoinGecko states them (0 to 100). */
+  readonly gtScoreDetails: Readonly<Record<'pool' | 'transaction' | 'creation' | 'info' | 'holders', number | null>> | null;
+  /** CG-003: launchpad (bonding curve) status, present for launchpad tokens. */
+  readonly launchpad: { readonly graduationPercentage: number | null; readonly completed: boolean | null } | null;
 };
 
 const record = (value: unknown): Record<string, unknown> | null =>
@@ -120,6 +137,15 @@ const windowed = (value: unknown, parse: (value: unknown) => number | null): Win
   return Object.fromEntries(ONCHAIN_WINDOWS.map(window => [window, parse(source?.[window])])) as Windowed;
 };
 const yesNo = (value: unknown): boolean | null => value === 'yes' ? true : value === 'no' ? false : null;
+const count = (value: unknown): number | null => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+const percentage = (value: unknown): number | null => { const parsed = decimal(value); return parsed !== null && parsed >= 0 && parsed <= 100 ? parsed : null; };
+function transactionsOf(value: unknown): Record<OnchainWindow, TransactionCounts | null> {
+  const source = record(value);
+  return Object.fromEntries(ONCHAIN_WINDOWS.map(window => {
+    const counts = record(source?.[window]);
+    return [window, counts ? { buys: count(counts.buys), sells: count(counts.sells), buyers: count(counts.buyers), sellers: count(counts.sellers) } : null];
+  })) as Record<OnchainWindow, TransactionCounts | null>;
+}
 
 export const onchainNetwork = (chain: unknown): OnchainNetwork | null =>
   typeof chain === 'string' && Object.hasOwn(ONCHAIN_NETWORKS, chain) ? ONCHAIN_NETWORKS[chain]! : null;
@@ -165,7 +191,7 @@ function poolFrom(network: OnchainNetwork, resource: unknown, tokens: ReadonlyMa
     baseTokenPriceUsd: usd(attributes.base_token_price_usd), quoteTokenPriceUsd: usd(attributes.quote_token_price_usd),
     liquidityUsd: usd(attributes.reserve_in_usd), fdvUsd: usd(attributes.fdv_usd), marketCapUsd: usd(attributes.market_cap_usd),
     priceChangePercentage: windowed(attributes.price_change_percentage, decimal), volumeUsd: windowed(attributes.volume_usd, usd),
-    createdAt: isoDate(attributes.pool_created_at) };
+    createdAt: isoDate(attributes.pool_created_at), transactions: transactionsOf(attributes.transactions) };
 }
 function includedOf(network: OnchainNetwork, included: unknown) {
   const tokens = new Map<string, OnchainToken>(), dexes = new Map<string, string | null>(), pools: unknown[] = [];
@@ -234,5 +260,25 @@ export function tokenMetadataFrom(body: unknown, identity: OnchainTokenIdentity)
     categories: list(attributes.categories, item => text(item, 100), 20), gtScore: score !== null && score >= 0 && score <= 100 ? score : null,
     verified: typeof attributes.gt_verified === 'boolean' ? attributes.gt_verified : null,
     mintAuthority: yesNo(attributes.mint_authority), freezeAuthority: yesNo(attributes.freeze_authority),
-    holdersCount: typeof holders === 'number' && Number.isSafeInteger(holders) && holders >= 0 ? holders : null };
+    holdersCount: count(holders), ...holderDetails(record(attributes.holders)), honeypot: honeypotOf(attributes.is_honeypot),
+    developerAddress: onchainAddress(asked.network, attributes.developer_address), developerHoldingPercentage: percentage(attributes.developer_holding_percentage),
+    gtScoreDetails: scoreDetails(record(attributes.gt_score_details)), launchpad: launchpadOf(record(attributes.launchpad_details)) };
 }
+const BUCKET = /^(?:top_\d{1,3}|\d{1,3}_\d{1,3}|rest)$/;
+function holderDetails(holders: Record<string, unknown> | null) {
+  const distribution = record(holders?.distribution_percentage);
+  const buckets = distribution ? Object.entries(distribution).filter(([bucket]) => BUCKET.test(bucket)).slice(0, 8)
+    .map(([bucket, value]) => ({ bucket, percentage: percentage(value) })) : [];
+  return { holderDistribution: buckets.length ? buckets : null, holdersUpdatedAt: isoDate(holders?.last_updated) };
+}
+const honeypotOf = (value: unknown) => value === 'yes' || value === 'no' || value === 'unknown' ? value : null;
+function scoreDetails(details: Record<string, unknown> | null) {
+  if (!details) return null;
+  const part = (name: string) => { const parsed = decimal(details[name]); return parsed !== null && parsed >= 0 && parsed <= 100 ? parsed : null; };
+  return { pool: part('pool'), transaction: part('transaction'), creation: part('creation'), info: part('info'), holders: part('holders') };
+}
+const launchpadOf = (details: Record<string, unknown> | null) => details
+  ? { graduationPercentage: percentage(details.graduation_percentage), completed: typeof details.completed === 'boolean' ? details.completed : null } : null;
+
+/** CG-003: the value readers above, for the other onchain answers' parsers (`domain/onchain-activity.ts`). */
+export const onchainValues = Object.freeze({ record, decimal, usd, text, isoDate, resourceAddress });
