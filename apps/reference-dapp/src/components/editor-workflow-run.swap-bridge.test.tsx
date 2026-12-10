@@ -56,7 +56,9 @@ const render = (s: EditorWorkflowRunState, language: Language = 'EN') =>
 
 describe('P0 hotfix E1: the Editor panel for Swap → Bridge', () => {
   it('the Review: ONE wallet confirmation on Arbitrum One, 4 batched calls, the bridge spends the swap\'s minimum and arrives on Base; the run waits for it', () => {
-    const html = render(state({ review: review(), phase: 'reviewed', started: false, canReview: true }));
+    // V2 UX cleanup 001: the Review before a run has no Technical details; its mechanism facts are stated once the request is under way.
+    expect(render(state({ review: review(), phase: 'reviewed', started: false, canReview: true }))).not.toContain('Technical details');
+    const html = render(state({ review: review(), phase: 'reviewed', started: true, canReview: true }));
     expect(html).toContain('data-mode="ONE_WALLET_CONFIRMATION"');
     expect(html).toContain('All 2 steps run as ONE wallet confirmation on Arbitrum One');
     expect(html).toContain('Then FloFi waits for the bridge delivery on Base and completes the workflow once it has verified it');
@@ -74,7 +76,7 @@ describe('P0 hotfix E1: the Editor panel for Swap → Bridge', () => {
     expect(wallet).toContain('Swap on Uniswap (step 1)');
     expect(wallet).toContain('Bridge deposit on Across (step 2)');
     expect(render(state({ review: review(), phase: 'wallet', started: true }), 'PT')).toContain('Depósito da ponte na Across (passo 2)');
-    const pt = render(state({ review: review(), phase: 'reviewed', started: false, canReview: true }), 'PT');
+    const pt = render(state({ review: review(), phase: 'reviewed', started: true, canReview: true }), 'PT');
     expect(pt).toContain('Chega na Base');
     expect(pt).toContain('Depois, a FloFi aguarda a entrega da ponte na Base');
   });
@@ -83,13 +85,15 @@ describe('P0 hotfix E1: the Editor panel for Swap → Bridge', () => {
     const plain = review({ mode: 'STEP_BY_STEP', reasons: ['WALLET_ATOMIC_BATCH_UNSUPPORTED'],
       groups: [{ ...review().groups[0]!, strategy: 'EVM_OWNER_STEP', calls: null, approvals: null, interactions: 2, downgrades: ['WALLET_ATOMIC_BATCH_UNSUPPORTED'] }],
       counts: { walletPrompts: 2, atLeast: true, signatures: 2, transactions: 2, batchedCalls: 0, networkSwitches: 0, oneTimeSetup: [] } });
-    const html = render(state({ review: plain, phase: 'reviewed', started: false, canReview: true, stepByStep: true }));
-    expect(html).toContain('This workflow needs a confirmation in your wallet for each step on its own.');
+    const fresh = render(state({ review: plain, phase: 'reviewed', started: false, canReview: true, stepByStep: true }));
+    expect(fresh).toContain('This workflow needs a confirmation in your wallet for each step on its own.');
+    expect(fresh).not.toContain('Technical details');
+    const html = render(state({ review: plain, phase: 'reviewed', started: true, canReview: true, stepByStep: true }));
     expect(html).toContain('Your wallet does not offer atomic batching on this network, so each step is confirmed in your wallet.');
     expect(html).toContain('The bridge then runs through its own review: its token approval and its deposit may each ask your wallet once more.');
     expect(html).toContain('at least 2 wallet confirmations');
     expect(html).not.toContain('Then FloFi waits for the bridge delivery');
-    const pt = render(state({ review: plain, phase: 'reviewed', started: false, canReview: true, stepByStep: true }), 'PT');
+    const pt = render(state({ review: plain, phase: 'reviewed', started: true, canReview: true, stepByStep: true }), 'PT');
     expect(pt).toContain('A ponte então passa pela própria revisão');
   });
 

@@ -511,11 +511,8 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
             ? tr('Network fees paid: {0} from your wallet to Pimlico', units(g.gasPaid.paidInToken.amount, 'token', 'up', g.gasPaid.paidInToken))
             : tr('Network fee paid: {0}', units(g.gasPaid.paidInToken.amount, 'token', 'up', g.gasPaid.paidInToken))
           : tr('Network fees paid: {0}', units(g.gasPaid.amount, g.gasPaid.unit))}</span>}
-        {/* ADR-0010: Circle's protocol facts stay behind the collapsed technical details. */}
-        {g.gasPayment && <details className="review-panel-technical"><summary>{tr('Technical details')}</summary>
-          <p className="muted">{tr('Circle paymaster {0} · EntryPoint {1} · USDC permit cap {2}', g.gasPayment.paymaster, g.gasPayment.entryPoint,
-            units(g.gasPayment.permitCap, 'token', 'up', g.gasPayment))}</p>
-          <p className="muted">{tr('What is left of the permit cap stays approved to Circle\'s paymaster until your next USDC permit replaces it.')}</p></details>}
+        {/* V2 UX cleanup 001 (review: security): with no Technical details, the permit's lasting allowance is said beside the group before signing. */}
+        {g.gasPayment && <span className="muted">{tr('What is left of the permit cap stays approved to Circle\'s paymaster until your next USDC permit replaces it.')}</span>}
         {g.submissions.map(tx => tx.explorerUrl ? <a key={tx.hash} href={tx.explorerUrl} target="_blank" rel="noreferrer"><code>{short(tx.hash)}</code></a> : <code key={tx.hash}>{short(tx.hash)}</code>)}
       </li>)}
     </ol>}

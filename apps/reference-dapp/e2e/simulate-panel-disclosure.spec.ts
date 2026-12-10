@@ -2,8 +2,9 @@
 /**
  * BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 — regression for the post-merge red on main 0ea35d5 (CircleCI certification-browser-3, swap-read-acceptance):
  * while a runtime's availability was still being checked, the Simulate panel showed its BLOCKER layout ("not available"); when the answer arrived
- * it switched to its normal layout, and the "Technical details" the owner had opened were re-created closed. The real panel component is driven
- * through those states with its props replaced in place (no server, wallet or chain; nothing is simulated or signed).
+ * it switched to its normal layout. The real panel component is driven through those states with its props replaced in place (no server, wallet
+ * or chain; nothing is simulated or signed). V2 UX cleanup 001 (owner-authorized): the panel no longer has a "Technical details" section, so the
+ * open/closed memory it once needed is gone; every layout is checked to carry none.
  */
 import { test, expect } from './fixtures';
 import { build } from 'vite';
@@ -57,10 +58,8 @@ test('native ETH result keeps the pool floor indicative and displays only availa
     await expect(panel.locator('.review-decision-rows dd')).toHaveText(['1 USDC', pt ? '≈ 0,0005 ETH' : '≈ 0.0005 ETH', pt ? '0,0004975 ETH' : '0.0004975 ETH']);
     const missingFee = pt ? 'A taxa de rede ainda não está disponível. Será necessário verificá-la antes de autorizar.' : 'The network fee is not yet available. Check it before authorizing.';
     await expect(panel).toContainText(missingFee);
-    await panel.locator('details > summary').click();
-    await expect(panel.getByRole('status')).toContainText(pt ? 'Cotação da pool' : 'Pool quote');
+    await expect(panel.locator('details')).toHaveCount(0);
     await expect(panel).not.toContainText(/WETH9|unwrap/);
-    await panel.locator('details > summary').click();
     await show(page, 'native-priced-quote');
     await expect(panel.getByRole('heading', { name: pt ? 'Cotação da pool' : 'Pool quote' })).toBeVisible();
     await expect(panel.locator('.review-fee-value')).toHaveText(pt ? '0,000012 ETH' : '0.000012 ETH');
@@ -72,33 +71,30 @@ test('native ETH result keeps the pool floor indicative and displays only availa
   }
 });
 
-test('availability still being checked is never shown as a blocker, and opened Technical details survive every panel layout', async ({ page }) => {
+test('availability still being checked is never shown as a blocker, and no panel layout has Technical details', async ({ page }) => {
   const panel = page.locator('.canvas-review-dock > section');
   // Checking: the waiting layout (never the blocker), with the closed control's reason; nothing claims the simulation is unavailable.
   await expect(panel).toHaveAttribute('data-review-state', 'pending');
   await expect(page.locator('.review-panel-blocked')).toHaveCount(0);
   await expect(panel.getByRole('status')).toHaveText('Checking whether simulation is available on this network…');
   await expect(panel).not.toContainText('not available');
-  const technical = panel.locator('details.review-panel-technical');
-  await expect(technical).not.toHaveAttribute('open', '');
-  await technical.locator('summary').click();
-  await expect(technical).toHaveAttribute('open', '');
-  // A refused simulation uses the blocker layout; the owner's open choice stays.
+  const noTechnical = async () => {
+    await expect(page.locator('.canvas-review-dock details.review-panel-technical')).toHaveCount(0);
+    await expect(page.locator('.canvas-review-dock')).not.toContainText('Technical details');
+  };
+  await noTechnical();
+  // A refused simulation uses the blocker layout (with no "Technical details, for support" either).
   await show(page, 'blocked');
   await expect(page.locator('.review-panel-blocked')).toBeVisible();
-  await expect(page.locator('.review-panel-blocked details.review-panel-technical')).toHaveAttribute('open', '');
-  // Back to the waiting layout, then a valid result: still open, and its content is visible.
+  await noTechnical();
+  // Back to the waiting layout (never the blocker), then a valid result.
   await show(page, 'pending');
   await expect(panel).toHaveAttribute('data-review-state', 'pending');
-  await expect(panel.locator('details.review-panel-technical')).toHaveAttribute('open', '');
+  await expect(page.locator('.review-panel-blocked')).toHaveCount(0);
+  await noTechnical();
   await show(page, 'ready');
   await expect(panel).toHaveAttribute('data-review-state', 'ready');
-  await expect(panel.locator('details.review-panel-technical')).toHaveAttribute('open', '');
-  await expect(page.getByRole('complementary', { name: 'Simulation Summary', exact: true }).getByRole('region', { name: 'Expected result' })).toHaveText('Fixture result');
-  // Closing it is remembered the same way.
-  await panel.locator('details.review-panel-technical > summary').click();
-  await show(page, 'pending');
-  await expect(panel.locator('details.review-panel-technical')).not.toHaveAttribute('open', '');
+  await noTechnical();
 });
 
 // BUILD-FLOFI-EDITOR-VISUAL-FIDELITY-002 (post-merge red on main dc09621, certification-browser-2, brand-ux-001 at 320 px): the phone's "Review" shortcut

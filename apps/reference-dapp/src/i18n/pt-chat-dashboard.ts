@@ -70,7 +70,7 @@ export const portugueseChatDashboard: Readonly<Record<string, string>> = {
     'As posições DeFi são separadas dos saldos líquidos da carteira. Ativos fornecidos, liquidez e dívidas são exibidos individualmente.',
   'Wallet to scan': 'Carteira para consultar',
   'Select a wallet': 'Selecione uma carteira',
-  'Position scan coverage': 'Cobertura da consulta de posições',
+  'Position coverage': 'Cobertura de posições',
   'Aave V3 on Ethereum, Base and Arbitrum One covers registered reserves and variable debt.':
     'Aave V3 na Ethereum, Base e Arbitrum One cobre reservas registradas e dívidas de taxa variável.',
   'Uniswap V3 covers up to 20 directly held position NFTs per network on Ethereum, Base, Arbitrum One and Robinhood Chain.':

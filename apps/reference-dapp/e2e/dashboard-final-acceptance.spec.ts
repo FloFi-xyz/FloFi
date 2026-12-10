@@ -143,11 +143,12 @@ test('saved detail responses cannot leak amounts, evidence or owner identifiers 
   await page.evaluate(() => window.flofiWorkspaceAcceptance.respond(0, 'owned'));
   await detail.getByRole('link', { name: 'Open record: Swap', exact: true }).click(); await reads(page, 2);
   await page.evaluate(() => window.flofiWorkspaceAcceptance.respond(1, 'owned'));
-  await expect(detail.locator('.execution-plan')).toContainText('0.0243 WETH');
+  // V2 UX cleanup 001: the record page is its receipt; the amount is read there, and must not survive a change of wallet.
+  await expect(detail.locator('.execution-receipt')).toContainText('0.0243 WETH');
   await expect(detail.getByRole('button', { name: /^(Retry|Authorize in wallet|Open current execution)$/ })).toHaveCount(0);
   await page.evaluate(value => window.flofiWorkspaceAcceptance.wallet(value), other); await reads(page, 3);
   await expect(detail.getByRole('heading', { name: 'Loading execution…', exact: true })).toBeVisible();
-  await expect(detail.locator('.execution-plan')).toHaveCount(0);
+  await expect(detail.locator('.execution-receipt')).toHaveCount(0);
   await page.evaluate(() => window.flofiWorkspaceAcceptance.respond(2, 'unrelated'));
   await expect(detail.getByRole('heading', { name: 'Execution details temporarily unavailable', exact: true })).toBeVisible();
   expect(await detail.innerText()).not.toMatch(/0\.0243|fixture-evidence-bundle|11111111/);
@@ -165,9 +166,11 @@ test('current-run navigation remains a read-only path to Execute and survives un
   await page.evaluate(() => { window.flofiWorkspaceAcceptance.respond(0, 'unavailable'); window.flofiWorkspaceAcceptance.current(); });
   await expect(index.locator('.dashboard-current')).toContainText('In progress');
   await index.locator('.dashboard-current').getByRole('link').click();
-  // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001: the record opens on its receipt; that it is the current execution is stated in its Technical details.
+  // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001: the record opens on its receipt. V2 UX cleanup 001: no Technical details; the receipt's own
+  // "Open current execution" says it is the current one.
   await expect(index.locator('.execution-receipt')).toBeVisible();
-  await expect(index.locator('.execution-receipt-record-context')).toContainText('Current execution');
+  await expect(index.locator('details.execution-receipt-technical')).toHaveCount(0);
+  await expect(index.locator('.execution-receipt').getByRole('button', { name: 'Open current execution', exact: true })).toBeVisible();
   await index.getByRole('button', { name: 'Open current execution', exact: true }).click();
   expect(await page.evaluate(() => window.flofiWorkspaceAcceptance.navigation())).toEqual(['/app/dashboard/runs/fixture-detail-run', 'Execute']);
   await index.getByRole('button', { name: 'Back to Dashboard' }).click(); await reads(page, 2);
@@ -181,13 +184,13 @@ test('current-run navigation remains a read-only path to Execute and survives un
   expect(await page.evaluate(() => window.flofiWorkspaceAcceptance.navigation())).toEqual(['/app/dashboard/runs/fixture-detail-run', 'Execute', '/app/dashboard']);
 });
 
-for (const value of ['light', 'dark'] as const) test(`${value} long recorded amounts, costs, provider references, orders and technical details fit acceptance widths`, async ({ page }) => {
+for (const value of ['light', 'dark'] as const) test(`${value} long recorded amounts and costs fit acceptance widths, with no Technical details`, async ({ page }) => {
   await mount(page, true); await theme(page, value);
   const detail = workspace(page);
   for (const mode of ['completed', 'bridge-completed', 'cow-pending'] as const) {
     await page.evaluate(value => { window.flofiRunDetailAcceptance.show(value); window.flofiRunDetailAcceptance.longTitle(); window.flofiRunDetailAcceptance.longValues(); }, mode);
-    // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001: a one-step receipt is titled by its operation; the long workflow name stays in the record's timeline.
-    await expect(detail.locator('.execution-plan h2')).toContainText('OwnerDefinedWorkflowName');
+    // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001: a one-step receipt is titled by its operation. V2 UX cleanup 001: the record's timeline is not shown.
+    await expect(detail.locator('details.execution-receipt-technical')).toHaveCount(0); await expect(detail).not.toContainText('Technical details');
     // R06/R07 (intentional): a long recorded amount reads at six significant digits; its exact recorded value is one tap away (named and titled).
     const short = detail.locator('.token-amount-short').filter({ visible: true }).first();
     await expect(short).toBeVisible();
@@ -197,19 +200,9 @@ for (const value of ['light', 'dark'] as const) test(`${value} long recorded amo
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await expect(detail.getByRole('button', { name: 'Back to Dashboard' })).toBeVisible();
     }
-    const disclosure = detail.locator('.execution-receipt-technical > summary');
-    await disclosure.focus();
-    if (await detail.locator('details').getAttribute('open') !== null) await page.keyboard.press('Enter');
-    await page.keyboard.press('Enter');
-    await expect(detail.locator('details')).toHaveAttribute('open', '');
     await page.setViewportSize({ width: 320, height: 1000 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await expect(detail.getByRole('button', { name: /^(Authorize in wallet|Retry|Continue execution)$/ })).toHaveCount(0);
-    if (mode === 'bridge-completed') {
-      await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (value: string) => { Object.assign(window, { finalAcceptanceCopy: value }); } } }));
-      await detail.locator('.execution-plan').getByRole('button', { name: /^Copy Provider reference/ }).first().click();
-      expect(await page.evaluate(() => (window as unknown as { finalAcceptanceCopy: string }).finalAcceptanceCopy)).toBe('fixture-provider-deposit'.repeat(32));
-    }
     await page.screenshot({ style: 'nextjs-portal{display:none}', path: `.tmp/ux006e-long-${mode}-${value}-320.png`, fullPage: true });
   }
 });

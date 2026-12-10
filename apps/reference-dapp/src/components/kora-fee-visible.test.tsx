@@ -32,7 +32,7 @@ const jupiter = (symbol: 'USDC' | 'USDT' | null): SimulationSource => snapshot('
     quote: { otherAmountThreshold: '95000000', outAmount: '100000000', priceImpactPct: '0', routePlan: [] }, estimatedFeeLamports: '10000',
     simulationResult: { inputSpent: '10000000', outputReceived: '100000000', accountCreationLamports: '0', feeLamports: '10000' }, ...symbol ? { gas: gas(symbol) } : {} } } });
 const panel = (source: SimulationSource, language: Language = 'EN') => renderToStaticMarkup(<LocaleProvider initialLanguage={language}>
-  <ReviewSummaryPanel workflow={workflow} context={context} source={source} authorization={authorization} wallet={wallet} technical={<p>SUMMARY</p>}/></LocaleProvider>);
+  <ReviewSummaryPanel workflow={workflow} context={context} source={source} authorization={authorization} wallet={wallet}/></LocaleProvider>);
 const visible = (html: string) => html.slice(0, html.indexOf('<details'));
 
 describe('review UX6: the Canvas Review row names Pimlico and the token', () => {

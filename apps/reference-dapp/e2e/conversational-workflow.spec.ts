@@ -107,14 +107,14 @@ test('Build 0 request → card at once → Review in chat → workflow confirmat
   await chatReview(page);
   // The chat's Review shows the simulation's own values, the same the Simulate stage presents; nothing is invented.
   const review = flofi(page).getByRole('region', { name: 'Workflow review', exact: true });
-  await expect(review).toContainText('1 USDC'); await expect(review).toContainText('Quoted output'); await expect(review).toContainText('Minimum receipt');
-  await expect(review).toContainText('Max slippage'); await expect(review).toContainText('Estimates from this simulation, not executed results.');
-  await expect(review.locator('[data-unknown] dd').first()).toHaveText('Not provided by this simulation');
-  // BUILD-FLOFI-BRIDGE-LIVE-FIX-003: the compact Review names it "Expected receipt" (the quote kind is the small note under the value).
-  const quoted = (await review.locator('dt', { hasText: 'Expected receipt' }).first().locator('xpath=following-sibling::dd').evaluate(dd => dd.firstChild?.textContent ?? '')).trim();
-  expect(quoted).toMatch(/^\d+(\.\d+)? WETH$/);
+  // V2 UX cleanup 001: the card has no Technical details; its short figures are the simulation's own, and a value it does not provide says so.
+  await expect(review).toContainText('1 USDC'); await expect(review).toContainText('Minimum');
+  await expect(review.locator('dt', { hasText: /^Network fee$/ }).first().locator('xpath=following-sibling::dd')).toHaveText('Not provided by this simulation');
+  await expect(review).not.toContainText('Technical details');
+  const received = (await review.locator('dt', { hasText: /^Receives$/ }).first().locator('xpath=following-sibling::dd').innerText()).replace(/^≈\s*/, '').trim();
+  expect(received).toMatch(/^\d+(\.\d+)? WETH$/);
   await openEditorSection(page, 'Simulate');
-  await expect(page.locator('.simulation-summary')).toContainText(quoted.split(' ')[0]!);
+  await expect(page.locator('.simulation-workflow-canvas .canvas-review-dock')).toContainText(received.split(' ')[0]!);
   // The conversation survives stage navigation, with its open question.
   const messages = await chat(page).locator('.message').count();
   await openEditorSection(page, 'Execute'); await openEditorSection(page, 'Build');
@@ -266,7 +266,8 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
   await say(page, 'Revisar workflow');
   await expect(flofi(page)).toContainText('Você confirma este fluxo?', { timeout: 30_000 });
   await expect(flofi(page).locator('.conversation-review')).toHaveAttribute('aria-label', 'Revisão do fluxo');
-  await expect(flofi(page).locator('.conversation-review')).toContainText('Estimativas desta simulação');
+  await expect(flofi(page).locator('.conversation-review')).toContainText('Mínimo');
+  await expect(flofi(page).locator('.conversation-review')).not.toContainText('Detalhes técnicos');
   await pick(page, 'Sim, confirmo');
   await expect(flofi(page)).toContainText('Quer executar este fluxo agora?');
   await pick(page, 'Agora não');

@@ -174,7 +174,8 @@ for (const theme of ['light', 'dark'] as const) test(`${theme} Dashboard cards, 
   await page.locator('.dashboard-current').getByRole('link').click();
   await expect(page.locator('.execution-receipt')).toContainText('Unresolved');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.locator('.execution-receipt-technical > summary').click();
+  // V2 UX cleanup 001 (owner-authorized): the receipt has no Technical details to open.
+  await expect(page.locator('details.execution-receipt-technical')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: `.tmp/ux006b-run-detail-${theme}-320.png`, fullPage: true });
 });

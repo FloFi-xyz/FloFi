@@ -155,9 +155,9 @@ test('insufficient allowance: one Authorize asks the wallet for ONE wallet_sendC
   const { owner, log, manual } = await begin(page);
   expect(await control<string>('MOCK_allowance', [WETH, owner, ROUTER])).toBe('0');
   await simulateAndReview(page, log);
-  await panel(page).getByText('Technical details', { exact: true }).click();
-  await expect(panel(page)).toContainText('2 calls in the batch (1 token approvals)');
-  await expect(panel(page)).toContainText('one wallet confirmation · 1 on-chain transaction · 2 calls batched');
+  // V2 UX cleanup 001 (owner-authorized): the Review has no Technical details; the batch's calls are checked exactly on the wallet request below.
+  await expect(panel(page)).not.toContainText('Technical details');
+  await expect(panel(page).locator('.review-block-rows')).toContainText('Expected wallet confirmations1');
 
   // The Authorize window: ONE click, then nothing but the wallet's batch and its status reads until the run completed.
   const authorizeFrom = log.mark();

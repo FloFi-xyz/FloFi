@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
  * V2-UX-TRANSFERS-002: the V2 Execution History lists the History wallet's received and sent token movements beside its records
- * (All · Workflows · Received · Sent), only when it has a wallet, and never twice: the transactions the records carry are handed to the activity,
+ * (one row: All · Workflows · Needs attention · Executed · Received · Sent), only when it has a wallet, and never twice: the transactions the records carry are handed to the activity,
  * which leaves them to their record in All and marks them "FloFi workflow" in Received and Sent. The records list itself is unchanged.
  */
 import { describe, expect, it, vi } from 'vitest';
@@ -57,10 +57,14 @@ describe('V2 Execution History: wallet activity beside the records', () => {
     expect(nodes(tree).some(e => e === RECORDS)).toBe(true);
   });
 
-  it('All · Workflows · Received · Sent: All lists records and activity; Received and Sent the activity only; Workflows the records only', () => {
+  it('ONE row — All · Workflows · Needs attention · Executed · Received · Sent: All lists records and activity; Received and Sent the activity only; Workflows the records only', () => {
     const { render } = mount({ activityAccount: wallet });
     let tree = render();
-    expect(nodes(tree).find(e => e.props['aria-label'] === 'History view')!.props.children).toHaveLength(4);
+    // V2 UX cleanup 001 (intentional change): the records' own filters sit in this one row; the records list draws no second row.
+    expect(nodes(tree).find(e => e.props['aria-label'] === 'History view')!.props.children).toHaveLength(6);
+    expect(nodes(tree).filter(e => e.props.role === 'group')).toHaveLength(1);
+    expect((nodes(tree).find(e => e.props['aria-label'] === 'History view')!.props.children as Element[]).map(chip => textOf(chip.props.children)))
+      .toEqual(['All', 'Workflows', 'Needs attention', 'Executed', 'Received', 'Sent']);
     expect(activity(tree)!.props).toMatchObject({ account: wallet, filter: 'ALL' });
     expect(recordsWrapper(tree).props.hidden).toBe(false); expect(activityWrapper(tree)!.props.hidden).toBe(false);
     press(tree, 'Received'); tree = render();
@@ -70,6 +74,25 @@ describe('V2 Execution History: wallet activity beside the records', () => {
     press(tree, 'Workflows'); tree = render();
     // The activity stays mounted (what it loaded is kept) but hidden; the records are listed.
     expect(activityWrapper(tree)!.props.hidden).toBe(true); expect(recordsWrapper(tree).props.hidden).toBe(false);
+  });
+
+  it('the records\' filters in the one row: Needs attention and Executed choose the records list\'s filter and show its counts', () => {
+    const { render } = mount({ activityAccount: wallet });
+    let tree = render();
+    const hosted = () => (nodes(tree).find(e => e.type === WorkflowLibraryContext.Provider)!.props.value as { filter: { value: string; report: (c: Record<string, string | null>) => void } }).filter;
+    expect(hosted().value).toBe('ALL');
+    press(tree, 'Needs attention'); tree = render();
+    expect(hosted().value).toBe('ATTENTION');
+    expect(recordsWrapper(tree).props.hidden).toBe(false); expect(activityWrapper(tree)!.props.hidden).toBe(true);
+    press(tree, 'Executed'); tree = render();
+    expect(hosted().value).toBe('EXECUTED');
+    press(tree, 'Workflows'); tree = render();
+    expect(hosted().value).toBe('ALL');
+    // The list reports its counts as its chips wrote them; the row shows them beside the same labels (none on All, Received or Sent).
+    hosted().report({ ALL: '3', ATTENTION: '1', SAVED: '0', EXECUTED: '20+' }); tree = render();
+    const chips = nodes(tree).find(e => e.props['aria-label'] === 'History view')!.props.children as Element[];
+    expect(chips.map(chip => textOf(chip.props.children))).toEqual(['All', 'Workflows3', 'Needs attention1', 'Executed20+', 'Received', 'Sent']);
+    expect(chips[2]!.props['data-tone']).toBe('attention'); expect(chips[3]!.props['data-tone']).toBeUndefined();
   });
 
   it('a transfer a FloFi record carries is handed to the activity and listed once, as that record', () => {

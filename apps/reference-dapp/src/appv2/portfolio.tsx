@@ -256,17 +256,8 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
                   : scanState === 'incomplete' ? 'No positions found. Some scans could not be completed.' : 'No positions found in this scan.')}</p>}
               {groups.length > 0 && scanState !== 'complete' && <p className={styles.note} role="status">{tr('Some scans could not be completed.')}</p>}
             </>}
-          <div className={styles.legacy}><details className="ux-details">
-            <summary>{tr('Position scan coverage')}</summary>
-            <ul>
-              <li>{tr('Aave V3 on Ethereum, Base and Arbitrum One covers registered reserves and variable debt.')}</li>
-              <li>{tr('Uniswap V3 covers up to 20 directly held position NFTs per network on Ethereum, Base, Arbitrum One and Robinhood Chain.')}</li>
-              <li>{tr('Orca covers standalone positions on the registered SOL/USDC Whirlpool on Solana, with up to 40 candidate tokens checked. Bundles and other pools are outside this scan.')}</li>
-              <li>{tr('Kamino Lend covers the wallet’s obligations on the Kamino Main Market, including ones opened outside FloFi. Obligations in an elevation group, Multiply or leverage obligations and other markets are shown read-only or reported, never managed.')}</li>
-              <li>{tr('Jupiter Lend covers Earn deposits (jlTokens) for SOL, USDC and USDT and Borrow vault positions in the SOL/USDC and SOL/USDT vaults held by the wallet. Other vaults are outside this scan.')}</li>
-              <li>{tr('Recorded unclaimed amounts can include withdrawn principal. Newly accrued fees and rewards are outside this scan.')}</li>
-            </ul>
-          </details></div>
+          {/* V2 UX cleanup 001: the coverage is named, not explained (the scan itself is unchanged). */}
+          <p className={styles.note}>{tr('Position coverage')}</p>
         </section>
 
         {wallet.bitcoin && <div className={styles.legacy}>{wallet.bitcoin}</div>}

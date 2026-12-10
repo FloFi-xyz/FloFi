@@ -28,7 +28,7 @@ type Bound = { workflow: Workflow; source: SimulationSource; key: string; owner:
 function render(bound: Bound, stage: 'simulate' | 'execute', language: 'EN' | 'PT' = 'EN', at?: number) {
   if (at !== undefined) { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(at); }
   const panel: ReactElement = createElement(ReviewSummaryPanel, { stage, workflow: bound.workflow, canvasWorkflow: bound.workflow, context, source: bound.source,
-    authorization: positionAuthorization(bound.key, bound.owner, bound.chain), wallet: positionWallet(bound.owner, bound.chain), technical: createElement('p', null, 'TECHNICAL') });
+    authorization: positionAuthorization(bound.key, bound.owner, bound.chain), wallet: positionWallet(bound.owner, bound.chain) });
   return renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: language, children: panel }));
 }
 /** The visible text of a rendered panel (tags removed), and its definition rows as label → value. */

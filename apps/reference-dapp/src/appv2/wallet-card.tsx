@@ -72,7 +72,7 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
     if (!open || !card.current) return;
     const box = card.current.getBoundingClientRect();
     // Review (frontend-ux): the menu grows upward from its bottom edge, so its height is bounded by the room above that edge (it scrolls there),
-    // never by the window alone: its first items (wallet and network choices) always stay on screen.
+    // never by the window alone: its first items (the wallet choices) always stay on screen.
     const bottom = rail ? Math.max(12, window.innerHeight - box.bottom) : window.innerHeight - box.top + 8;
     setPlace({ left: rail ? box.right + 12 : box.left, bottom, width: rail ? 248 : Math.max(box.width, 232), maxHeight: Math.max(160, window.innerHeight - bottom - 12) });
   }, [open, rail]);
@@ -86,7 +86,7 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', key); window.removeEventListener('resize', away); };
   }, [open]);
   // Opened from the keyboard or the pointer alike: focus enters the menu, and the arrow keys move through its items.
-  // Review (frontend-ux): the first item that can take focus (a network choice is disabled while the wallet is busy).
+  // Review (frontend-ux): the first item that can take focus.
   useEffect(() => { if (open && place) menu.current?.querySelector<HTMLElement>('[role^="menuitem"]:not(:disabled)')?.focus({ preventScroll: true }); }, [open, place]);
   function onMenuKey(event: ReactKeyboardEvent<HTMLDivElement>) {
     // APPV2 (FRONTEND-UX-13): the menu is drawn at the end of the V2 root, so Tab past its last item (or back past its first) would leave the
@@ -157,8 +157,8 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
       {!active && canConnect && (rail || wallet.state === 'failed') && <button type="button" role="menuitem" className={styles.item} disabled={wallet.connectBusy} onClick={choose(wallet.connect)}>{tr('Connect Wallet')}</button>}
       {rail && active && <button type="button" role="menuitem" className={styles.item} onClick={() => void copyAddress()}>{tr(copy === 'copied' ? 'Copied' : 'Copy full address')}</button>}
       {(rail || (!active && wallet.state === 'failed')) && <div className={styles.divider} role="separator"/>}
-      {/* KAN-40: the connected wallets to choose between (an explicit choice; it connects and signs nothing) and the shown EVM wallet's supported
-          networks (the existing explicit switch: the wallet asks the person, and a refusal changes nothing). */}
+      {/* KAN-40: the connected wallets to choose between (an explicit choice; it connects and signs nothing). V2 UX cleanup 001: the menu lists
+          no networks; the wallet's network follows the workflow through the existing switch (the attention line below). */}
       {active && wallet.wallets && wallet.wallets.length > 1 && <div role="group" aria-label={tr('Wallet')} className={styles.group}>
         <p className={styles.groupTitle} aria-hidden="true">{tr('Wallet')}</p>
         {wallet.wallets.map(item => <button key={item.ecosystem} type="button" role="menuitemradio" aria-checked={item.selected} className={styles.item}
@@ -166,13 +166,7 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
           <span className={styles.itemText}>{tr(item.ecosystem === 'solana' ? 'Solana wallet' : 'EVM wallet')} <span className={styles.network}>{shortAddress(item.address)}</span></span>
           {item.selected && <Icon size={16} stroke={2}>{paths.check}</Icon>}</button>)}
       </div>}
-      {active && wallet.networks && wallet.networks.options.length > 0 && <div role="group" aria-label={tr('Network')} className={styles.group}>
-        <p className={styles.groupTitle} aria-hidden="true">{tr('Network')}</p>
-        {wallet.networks.options.map(option => <button key={option.chain} type="button" role="menuitemradio" aria-checked={option.current} className={styles.item}
-          disabled={wallet.networks!.busy} onClick={choose(() => { if (!option.current) wallet.networks!.switchNetwork(option.chain); }, true)}>
-          <span className={styles.itemText}>{tr(option.label)}</span>{option.current && <Icon size={16} stroke={2}>{paths.check}</Icon>}</button>)}
-      </div>}
-      {active && ((wallet.wallets?.length ?? 0) > 1 || (wallet.networks?.options.length ?? 0) > 0) && <div className={styles.divider} role="separator"/>}
+      {active && (wallet.wallets?.length ?? 0) > 1 && <div className={styles.divider} role="separator"/>}
       <div className={styles.row}><span id={`${menuId}-language`}>{tr('Language')}</span>
         <span className={styles.segmented} role="group" aria-labelledby={`${menuId}-language`}>
           {(['PT', 'EN'] as const).map(value => <button key={value} type="button" role="menuitemradio" aria-checked={settings.language === value} lang={value === 'PT' ? 'pt-BR' : 'en'}
