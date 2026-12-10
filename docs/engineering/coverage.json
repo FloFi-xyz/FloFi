@@ -2026,6 +2026,10 @@
       "path": "apps/reference-dapp/src/mcp/account-tools.test.ts",
       "stage": "unit"
     },
+    "app.mcp.market-intelligence": {
+      "path": "apps/reference-dapp/src/mcp/market-intelligence.test.ts",
+      "stage": "unit"
+    },
     "app.platform.conversation-state": {
       "path": "apps/reference-dapp/src/platform/conversation-state.test.ts",
       "stage": "unit"
@@ -7018,7 +7022,8 @@
         "apps/reference-dapp/src/mcp/simulation.ts",
         "apps/reference-dapp/src/mcp/tools.ts",
         "apps/reference-dapp/src/platform/output-guard.ts",
-        "apps/reference-dapp/src/mcp/financial-display.ts"
+        "apps/reference-dapp/src/mcp/financial-display.ts",
+        "apps/reference-dapp/src/mcp/market.ts"
       ],
       "suites": [
         "app.mcp.tool-schemas",
@@ -7051,7 +7056,8 @@
         "app.mcp.oauth.portfolio-consent.pg",
         "app.mcp.batch-payment-approval.pg",
         "app.server.solana-lending-flow",
-        "app.platform.solana-lending-surfaces"
+        "app.platform.solana-lending-surfaces",
+        "app.mcp.market-intelligence"
       ],
       "gaps": [
         "External ChatGPT/Claude OAuth and approval acceptance remains manual; local gateway tests do not certify hosted clients."
@@ -10996,7 +11002,8 @@
         "app.app.portfolio-intelligence-action",
         "app.app.api.market.overview.route",
         "app.app.api.market.asset.route",
-        "app.server.provider-boundary"
+        "app.server.provider-boundary",
+        "app.mcp.market-intelligence"
       ],
       "gaps": [
         "Informational CoinGecko market data (V2 home cards and the token selector preview): unit suites use recorded response shapes; live reads with the configured Pro key were verified only on loopback (2026-12-07), no CI job calls the provider, and Staging needs COINGECKO_API_PLAN=pro. Nothing in quotes, simulation or execution reads it.",
