@@ -9,7 +9,7 @@ import { createTokenIntelligence } from '../server/token-intelligence';
 import { COPILOT_EVAL_CASES } from './copilot-eval.corpus';
 import { CopilotSession } from './copilot-session.test-harness';
 import { TEST_WALLET } from './copilot-test-fixtures';
-import { discoveryView, marketAskKey, marketCriteriaWritten, marketLocalTurn, marketSortWritten, researchView, shownText, type CopilotMarketFacts,
+import { discoveryView, marketAnswer, marketAskKey, marketCriteriaWritten, marketLocalTurn, marketSortWritten, researchView, shownText, type CopilotMarketFacts,
   type CopilotMarketRead, type MarketContext, type MarketDiscoveryView, type MarketResearchView } from './market-intelligence-chat';
 import { marketReader } from '../state/copilot-market-reads';
 
@@ -334,5 +334,19 @@ describe('existing financial intent routing is unchanged', () => {
     plain.say(first!.user, first!.model);
     const expected = plain.say(second!.user)!, after = s.say(second!.user)!;
     expect({ kind: after.kind, text: after.text, command: after.command }).toEqual({ kind: expected.kind, text: expected.text, command: expected.command });
+  });
+});
+
+describe('CG-009: a carried list stays the list of the wallet it was read for', () => {
+  it('researching or comparing a holding keeps the holdings\' owner tag, so another wallet (or none) still drops the list', () => {
+    const view = RESEARCH[WOJAK]!;
+    if (!('view' in view)) throw new Error('fixture research unavailable');
+    const holdings: MarketContext = { list: [{ address: WOJAK, symbol: 'WOJAK', name: 'Wojak', decimals: 6 }], ask: null, focus: [],
+      portfolio: { owner: 'OwnerWallet1111111111111111111111111111111', ask: 'OVERVIEW', days: 1 } };
+    const researched = marketAnswer({ kind: 'RESEARCH', token: holdings.list[0]! }, { research: [{ address: WOJAK, view: view.view }] }, holdings, 'EN');
+    expect(researched.context).toMatchObject({ list: holdings.list, focus: [{ address: WOJAK }], portfolio: holdings.portfolio });
+    // A list that never was a portfolio answer carries no owner.
+    const plain = marketAnswer({ kind: 'RESEARCH', token: holdings.list[0]! }, { research: [{ address: WOJAK, view: view.view }] }, { ...holdings, portfolio: null }, 'EN');
+    expect(plain.context?.portfolio ?? null).toBeNull();
   });
 });

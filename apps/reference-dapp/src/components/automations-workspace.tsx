@@ -27,7 +27,7 @@ import { DEFAULT_SLIPPAGE, DEFAULT_SLIPPAGE_BPS, bpsToPercent, percentToBps } fr
 export { bpsToPercent, percentToBps } from '../domain/slippage-policy';
 import { StatusTag } from './dashboard/dashboard-status';
 // The label maps and the schedule / condition / action text are shared with the Copilot, Telegram and MCP (`automations/explain.ts`).
-import { actionText, conditionText, ERROR_TEXT, KIND_LABEL, OCCURRENCE_LABEL, OUTCOME_LABEL, scheduleText, STATE_LABEL, usd, WEEKDAYS } from '../automations/explain';
+import { actionText, conditionText, ERROR_TEXT, KIND_LABEL, OCCURRENCE_LABEL, OUTCOME_LABEL, scheduleText, STATE_LABEL, tokenLabel, usd, WEEKDAYS } from '../automations/explain';
 
 export type AutomationNavigation = { readonly owner: WorkflowOwner | null; readonly proof: ReturnType<typeof useWalletProof>; readonly onPropose: (command: Command) => void;
   /** BUILD-AUTOMATION-002: "Automate this workflow" — the exact Canvas workflow, when the owner came from the Canvas. */
@@ -59,9 +59,12 @@ function When({ iso, zone }: { iso: string | null; zone: string }) {
 }
 function Observation({ o }: { o: ObservationView }) {
   const { t } = useLocale();
-  if (!('priceUsd' in o)) return <span className="automation-observation">{o.asset} · {t('not observed')} ({o.code})</span>;
+  // CG-009: a Solana token by exact mint is named by its symbol and mint (never the internal "TOKEN"), and its price by its real source.
+  const subject = o.asset === 'TOKEN' && o.token ? tokenLabel(o.token) : o.asset;
+  if (!('priceUsd' in o)) return <span className="automation-observation">{subject} · {t('not observed')} ({o.code})</span>;
   const change = changeOf(o);
-  return <span className="automation-observation"><strong>{o.asset}</strong> {usd(o.priceUsd)}{change && <> · {t('{0} since the last round', change)}</>} · {o.source === 'CHAINLINK' ? 'Chainlink' : t('fixture')}{o.evidence === 'MOCKED' ? ' · MOCKED' : ''}</span>;
+  const source = o.source === 'CHAINLINK' ? 'Chainlink' : o.source === 'COINGECKO' ? t('CoinGecko reference price') : t('fixture');
+  return <span className="automation-observation"><strong>{subject}</strong> {usd(o.priceUsd)}{change && <> · {t('{0} since the last round', change)}</>} · {source}{o.evidence === 'MOCKED' ? ' · MOCKED' : ''}</span>;
 }
 
 function useAutomationText() {

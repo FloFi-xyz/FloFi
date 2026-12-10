@@ -65,6 +65,15 @@ const definitions = [
     TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
   // PR B: context-aware Solana Devnet authoring (swap → position, "these tokens", yes/no, chat position management) on replay answers and the MOCKED Devnet loopback.
   ['copilot-solana', ['copilot-solana.spec.ts'], { FLOFI_COPILOT: 'replay', GRYLOO_SOLANA_DEVNET_E2E: 'MOCKED_LOOPBACK_ONLY' }],
+  // CG-009: CoinGecko Market Intelligence in the chat on the MOCKED CoinGecko loopback (e2e/coingecko-harness.mjs): discovery with filters, search,
+  // research and comparison by exact mint (EN/PT), then a discovered token swapped through the existing Jupiter journey on the MOCKED Solana
+  // loopback (simulate, Review, one wallet signature, reconciliation), and the connected wallet's portfolio. No live provider is read.
+  ['market-intelligence', ['market-intelligence.spec.ts'], { FLOFI_COPILOT: 'replay', FLOFI_MARKET_E2E: 'MOCKED_LOOPBACK_ONLY', GRYLOO_JUPITER_E2E: 'MOCKED_LOOPBACK_ONLY' }],
+  // CG-009: Market Monitoring on the Automations harness with the MOCKED CoinGecko loopback as the token price source: a discovered token is
+  // monitored by its exact mint through the existing proposal card, the scheduler arms and creates one occurrence on the crossing, and the
+  // existing workspace pauses and resumes the rule. Nothing is signed or sent.
+  ['market-monitoring', ['market-monitoring.spec.ts'], { FLOFI_COPILOT: 'replay', FLOFI_MARKET_E2E: 'MOCKED_LOOPBACK_ONLY', GRYLOO_CLOUD_RUNTIME_E2E: 'EMBEDDED_LOOPBACK_ONLY',
+    FLOFI_SWAP_READ_E2E: 'MOCKED_LOOPBACK_ONLY', GRYLOO_AUTOMATION_E2E: 'FIXTURE_LOOPBACK_ONLY', TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
   // BUILD-P1 pool conversational reliability: a liquidity range answered in separate messages in the public Mainnet-only product, on committed replay
   // answers and the MOCKED loopback copy of the mainnet Orca pool (its price is read by FloFi itself).
   ['copilot-pool-dialogue', ['copilot-pool-dialogue.spec.ts'], { FLOFI_COPILOT: 'replay', GRYLOO_SOLANA_DEVNET_E2E: 'MOCKED_LOOPBACK_ONLY', FLOFI_E2E_NETWORK_SCOPE: 'PUBLIC_MAINNET' }],
@@ -323,6 +332,8 @@ for (const [index, name] of selection.entries()) {
     'GRYLOO_ORCA_MAINNET_JOURNAL',
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Solana lending harness switch and its two journals never leak into another profile.
     'FLOFI_SOLANA_LENDING_E2E', 'GRYLOO_KAMINO_LENDING_JOURNAL', 'GRYLOO_JUPITER_LEND_JOURNAL',
+    // CG-009: the MOCKED CoinGecko loopback switch never leaks into another profile.
+    'FLOFI_MARKET_E2E',
     // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001: local visual-evidence switches never reach a certifying profile.
     'FLOFI_UX_EVIDENCE_DIR', 'FLOFI_UX_EVIDENCE_LANG', 'FLOFI_UX_EVIDENCE_PREFIX']) delete env[key];
   Object.assign(env, settings);

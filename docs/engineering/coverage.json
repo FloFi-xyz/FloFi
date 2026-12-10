@@ -2917,6 +2917,14 @@
     "app.domain.market-monitoring-chat": {
       "path": "apps/reference-dapp/src/domain/market-monitoring-chat.test.ts",
       "stage": "unit"
+    },
+    "app.domain.market-language-variations": {
+      "path": "apps/reference-dapp/src/domain/market-language-variations.test.ts",
+      "stage": "unit"
+    },
+    "app.mcp.market-approval.pg": {
+      "path": "apps/reference-dapp/src/mcp/market-approval.pg.test.ts",
+      "stage": "postgres"
     }
   },
   "requiredUnitSuites": [
@@ -11021,7 +11029,9 @@
         "app.app.api.market.asset.route",
         "app.server.provider-boundary",
         "app.mcp.market-intelligence",
-        "app.domain.market-monitoring-chat"
+        "app.domain.market-monitoring-chat",
+        "app.domain.market-language-variations",
+        "app.mcp.market-approval.pg"
       ],
       "gaps": [
         "Informational CoinGecko market data (V2 home cards and the token selector preview): unit suites use recorded response shapes; live reads with the configured Pro key were verified only on loopback (2026-12-07), no CI job calls the provider, and Staging needs COINGECKO_API_PLAN=pro. Nothing in quotes, simulation or execution reads it.",
@@ -11030,7 +11040,8 @@
         "CG-003 Token Intelligence (market, metadata, top pools, holders, OHLCV, trades): unit suite through the onchain provider with documented response shapes only; the Analyst-plan endpoints (token OHLCV, token trades, top holders) and every live read are unverified, and no route or MCP tool calls it yet (the V2 chat reads it from CG-004).",
         "CG-004 Market Intelligence in the V2 web chat (discovery with filters, research by exact mint, comparisons, follow-ups; EN/PT): unit suites with mocked CoinGecko HTTP through the real CG-001/002/003 services and the real conversation engine, plus the eval corpus replayed with market reads on; no browser test and no live read is verified, and the Telegram/WhatsApp channels do not offer it (marketReads is web only).",
         "CG-005 Intelligence to Execution (swap, buy, sell or bridge a token named from the chat's market context by position, research, comparison, symbol within the context or pasted mint; EN/PT): unit suite with mocked CoinGecko HTTP and the real conversation engine, authoring, commands and editor; proposals use the existing universal bridge (any other network to or from a Solana mint as mint@decimals) and the existing Jupiter swap (SOL/USDC/USDT only, so a same-network Solana swap into a discovered token is refused as unsupported). No route, quote, Simulate, Review or signing was exercised against a live provider, and no browser test covers it.",
-        "CG-008 Market Monitoring (CoinGecko token prices in automation conditions and watches, chat authoring): unit and loopback PostgreSQL suites use recorded CoinGecko response shapes and a scripted token source only; no live CoinGecko read from the web deployment or the Railway worker has been verified from this build, and the worker reads token prices only where COINGECKO_API_KEY (and COINGECKO_API_PLAN) are set on it."
+        "CG-008 Market Monitoring (CoinGecko token prices in automation conditions and watches, chat authoring): unit and loopback PostgreSQL suites use recorded CoinGecko response shapes and a scripted token source only; no live CoinGecko read from the web deployment or the Railway worker has been verified from this build, and the worker reads token prices only where COINGECKO_API_KEY (and COINGECKO_API_PLAN) are set on it.",
+        "CG-009 certification: the browser profiles market-intelligence and market-monitoring run on MOCKED loopback harnesses (CoinGecko fixtures, mocked Solana chain) under the suite's presentation; the V2 presentation has no browser profile. Live CoinGecko answers were not verified from this build (the provider refuses onchain endpoints without a key); live Jupiter /build and Solana RPC reads were verified read-only for tokens named by exact mint; an owner-signed mainnet swap, the staged product and the real ChatGPT and Claude MCP clients remain owner validation (docs/deploy/RELEASE-COINGECKO-MARKET-INTELLIGENCE.md)."
       ]
     },
     {

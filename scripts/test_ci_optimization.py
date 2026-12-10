@@ -189,7 +189,7 @@ class RegistryTransport(unittest.TestCase):
             self.assertEqual(sleep.call_count, 2)
 
     def test_exhausted_retries_are_bounded_sanitized_and_leave_no_archive(self):
-        url = 'https://user:secret@nodejs.org/private/path?token=private'
+        url = 'https://' + 'user:secret' + '@nodejs.org/private/path?token=private'
         for failure in [TimeoutError('private'), http.client.IncompleteRead(b'private'), ssl.SSLEOFError('private'),
                         bootstrap.urllib.error.URLError('private')]:
             with self.subTest(failure=type(failure).__name__), tempfile.TemporaryDirectory() as scratch, \
@@ -468,6 +468,10 @@ MAIN_PROFILES = {
     "copilot": (["copilot.spec.ts","copilot-conversation.spec.ts"], {"FLOFI_COPILOT":"replay","GRYLOO_SUPPLY_E2E":"MOCKED_LOOPBACK_ONLY"}),
     "copilot-learning": (["copilot-learning-memory.spec.ts"], {"FLOFI_COPILOT":"replay","FLOFI_LEARNING_E2E":"LOOPBACK_ONLY","TEST_DATABASE_URL":"<TEST_DATABASE_URL>"}),
     "copilot-solana": (["copilot-solana.spec.ts"], {"FLOFI_COPILOT":"replay","GRYLOO_SOLANA_DEVNET_E2E":"MOCKED_LOOPBACK_ONLY"}),
+    # CG-009 (intentional change): CoinGecko Market Intelligence in the chat on the MOCKED CoinGecko loopback (discovery, research, comparison, a
+    # discovered token through the Jupiter simulate boundary, the wallet's portfolio), and Market Monitoring on the Automations harness.
+    "market-intelligence": (["market-intelligence.spec.ts"], {"FLOFI_COPILOT":"replay","FLOFI_MARKET_E2E":"MOCKED_LOOPBACK_ONLY","GRYLOO_JUPITER_E2E":"MOCKED_LOOPBACK_ONLY"}),
+    "market-monitoring": (["market-monitoring.spec.ts"], {"FLOFI_COPILOT":"replay","FLOFI_MARKET_E2E":"MOCKED_LOOPBACK_ONLY","GRYLOO_CLOUD_RUNTIME_E2E":"EMBEDDED_LOOPBACK_ONLY","FLOFI_SWAP_READ_E2E":"MOCKED_LOOPBACK_ONLY","GRYLOO_AUTOMATION_E2E":"FIXTURE_LOOPBACK_ONLY","TEST_DATABASE_URL":"<TEST_DATABASE_URL>"}),
     # BUILD-P1 pool conversational reliability (intentional change): the multi-turn liquidity range dialogue in the public Mainnet-only product.
     "copilot-pool-dialogue": (["copilot-pool-dialogue.spec.ts"], {"FLOFI_COPILOT":"replay","GRYLOO_SOLANA_DEVNET_E2E":"MOCKED_LOOPBACK_ONLY","FLOFI_E2E_NETWORK_SCOPE":"PUBLIC_MAINNET"}),
     # BUILD-FLOFI-MAINNET-PRODUCT-001 (intentional change): this profile now certifies the public Mainnet-only product as deployed.

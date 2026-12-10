@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * CG-009: Market Monitoring (CG-008) in a real browser, on the Automations harness (embedded PostgreSQL runtime, bearer-only scheduler endpoint) and
+ * the MOCKED CoinGecko loopback (e2e/coingecko-harness.mjs): a token discovered in the chat is monitored by its exact mint through the existing
+ * proposal card; the scheduler observes CoinGecko's reference price (MOCKED here), arms, and creates ONE occurrence on the crossing; the owner sees
+ * it in the existing Automations workspace and uses the existing lifecycle controls. No price provider, chat channel or chain is contacted; the
+ * wallet signs only the sign-in message, and no funds move because a condition is met.
+ */
+import type { Page } from '@playwright/test';
+import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet.ts';
+import { assertAutomationHarness, dispatch, occurrencesOf, query, ruleOf } from './automation-fixtures';
+import { test, expect, proveConnectedEvmWallet } from './fixtures';
+import { installJourneyWallet, walletRequests } from './journey-fixtures';
+import { openBuilder } from './build-entry-navigation';
+
+if (process.env.FLOFI_MARKET_E2E !== 'MOCKED_LOOPBACK_ONLY') throw new Error('market-monitoring.spec.ts requires FLOFI_MARKET_E2E=MOCKED_LOOPBACK_ONLY');
+const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+const SIGNING = ['eth_sendTransaction', 'eth_sendRawTransaction', 'eth_signTypedData_v4', 'eth_signTransaction'];
+const replies = (page: Page) => page.getByRole('log', { name: 'Conversation' }).locator('.message.ai');
+async function ask(page: Page, text: string): Promise<string> {
+  const before = await replies(page).count();
+  await page.locator('#mock-prompt').fill(text);
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect(replies(page)).toHaveCount(before + 1, { timeout: 30_000 });
+  await expect(replies(page).last()).not.toContainText(/Interpreting your message|Interpretando/, { timeout: 30_000 });
+  return (await replies(page).last().innerText()).trim();
+}
+const marketControl = async (body: Record<string, unknown>): Promise<unknown> =>
+  (await (await fetch('http://127.0.0.1:8572/control', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json() as { result: unknown }).result;
+const outcomesOf = async (ruleId: string) => (await query<{ outcome: string }>('SELECT outcome FROM automation_evaluations WHERE rule_id = $1 ORDER BY evaluation_id', [ruleId])).map(row => row.outcome);
+/** One scheduler pass with the rule due now. CoinGecko observations are dated by real time, so the rule's next check is moved instead of the clock. */
+async function evaluate(ruleId: string) {
+  await query('UPDATE automation_rules SET next_evaluation_at = now() - interval \'1 second\' WHERE rule_id = $1', [ruleId]);
+  expect((await dispatch()).status).toBe(200);
+}
+
+test.describe('CG-009 Market Monitoring (MOCKED CoinGecko prices, loopback; no transaction)', () => {
+  test.beforeAll(() => assertAutomationHarness());
+
+  test('a discovered token is monitored by its exact mint: proposal card → rule → armed → one occurrence on the crossing → pause and resume; nothing signed', async ({ page, networkGuard }) => {
+    test.setTimeout(300_000);
+    await marketControl({ action: 'reset' });
+    const owner = createTestWallet();
+    await installJourneyWallet(page, [owner], { chain: '0x14a34' });
+    await page.goto('/app/automations');
+    await proveConnectedEvmWallet(page, page.locator('body'), owner.address);
+    await expect(page.getByRole('region', { name: 'Automations', exact: true })).toContainText('Wallet session verified');
+    await openBuilder(page);
+    const beforeAuthoring = (await walletRequests(page)).length;
+
+    // Discover, then ask for a notification in other words than the build's own examples.
+    expect(await ask(page, 'What is trending on Solana right now?')).toContain(`mint ${BONK}`);
+    const proposed = await ask(page, 'Let me know when Bonk goes above $0.00002');
+    expect(proposed).toContain(`mint ${BONK} (Solana)`);
+    expect(proposed).toContain('every 15 minutes');
+    expect(proposed).toContain('Checked periodically, not in real time');
+    expect(proposed).toContain('never a quote');
+    const card = page.locator('.copilot-automation-proposal');
+    await expect(card).toBeVisible();
+    await expect(card).toContainText(`Bonk · ${BONK}`);
+    await expect(card).toContainText('CoinGecko reference price, read at each check (not real-time)');
+    const rows = () => query<{ rule_id: string; execution_mode: string; state: string; definition: { condition: Record<string, unknown> }; binding: unknown }>(
+      'SELECT rule_id, execution_mode, state, definition, action_strategy AS binding FROM automation_rules WHERE owner_account = $1', [owner.address.toLowerCase()]);
+    expect(await rows()).toEqual([]);
+    await card.getByRole('button', { name: 'Create automation', exact: true }).click();
+    await expect(card.getByRole('status')).toContainText('Automation created');
+    const [rule] = await rows();
+    expect(rule).toMatchObject({ execution_mode: 'CONFIRM_EACH_TIME', state: 'ACTIVE', binding: null,
+      definition: { condition: { type: 'PRICE_ABOVE', asset: 'TOKEN', threshold: '0.00002', checkEveryMinutes: 15, token: { network: 'solana', mint: BONK, decimals: 5, symbol: 'Bonk' } } } });
+
+    // A conditional swap is proposed with its exact token and terms; this deployment hands no Solana mainnet swap to this (EVM) owner, and says so
+    // instead of creating it (the swap rule's own lifecycle runs on PostgreSQL with a Solana owner: automations/market-monitoring.pg.test.ts).
+    const swap = await ask(page, 'When the second token reaches $0.05, prepare a swap of 10 USDC into it');
+    expect(swap).toContain('FloFi prepares a Jupiter swap of 10 USDC into Bonk on Solana');
+    expect(swap).toContain('Nothing is authorized, spent or sent');
+    await expect(card.last()).toContainText('This action is not enabled on this deployment.');
+    await expect(card.last().getByRole('button', { name: 'Create automation', exact: true })).toBeDisabled();
+    expect(await rows()).toHaveLength(1);
+
+    // The scheduler observes CoinGecko's reference price (MOCKED): below the threshold it arms and creates nothing.
+    await evaluate(rule!.rule_id);
+    expect(await occurrencesOf(rule!.rule_id)).toEqual([]);
+    expect(await outcomesOf(rule!.rule_id)).toEqual(['AUTOMATION_CREATED', 'ARMED']);
+    // The price crosses. FloFi's shared CoinGecko cache holds a price for a minute, so the next checks see the new price only after that
+    // (periodic reads, never real-time); the crossing then creates exactly ONE occurrence, and later checks at the same price none.
+    await marketControl({ action: 'price', mint: BONK, price: '0.00003' });
+    await expect.poll(async () => { await evaluate(rule!.rule_id); return (await occurrencesOf(rule!.rule_id)).length; }, { timeout: 200_000, intervals: [20_000, 10_000] }).toBe(1);
+    await evaluate(rule!.rule_id);
+    await evaluate(rule!.rule_id);
+    const occurrences = await query<{ trigger_key: string; state: string; kind: string; spend_amount: string | null; handoff_id: string | null; observation: Record<string, unknown> }>(
+      'SELECT trigger_key, state, kind, spend_amount::text, handoff_id, observation FROM automation_occurrences WHERE rule_id = $1', [rule!.rule_id]);
+    expect(occurrences).toHaveLength(1);
+    expect(occurrences[0]).toMatchObject({ trigger_key: 'price:1', state: 'PENDING_OWNER', kind: 'PRICE', spend_amount: null, handoff_id: null,
+      observation: { asset: 'TOKEN', priceUsd: '0.00003', source: 'COINGECKO', evidence: 'MOCKED', provider: 'coingecko', token: { mint: BONK } } });
+    expect(await outcomesOf(rule!.rule_id)).toEqual(expect.arrayContaining(['ARMED', 'TRIGGERED', 'CONDITION_STILL_MET']));
+    // A met condition moved nothing: no run, no approval handoff, no wallet request beyond the sign-in.
+    expect(await query('SELECT 1 FROM execution_runs WHERE owner_account = $1', [owner.address.toLowerCase()])).toEqual([]);
+    expect((await walletRequests(page)).slice(beforeAuthoring).filter(method => /sign|send/i.test(method))).toEqual([]);
+
+    // The existing workspace shows the rule and its occurrence, and the existing lifecycle controls manage it.
+    await page.goto('/app/automations');
+    const workspace = page.getByRole('region', { name: 'Automations', exact: true });
+    const automation = workspace.getByRole('article', { name: 'Automation Bonk price alert', exact: true });
+    await automation.getByText('Details and management', { exact: true }).click();
+    await expect(automation).toContainText('If Bonk (DezX…B263) rises above $0.00002 · checked every 15 min');
+    // The last observation names the token and its real source (the MOCKED CoinGecko loopback here), never an internal label.
+    await expect(automation).toContainText('Bonk (DezX…B263) $0.00003 · CoinGecko reference price · MOCKED');
+    const pending = workspace.getByRole('article', { name: 'Proposal from Bonk price alert', exact: true });
+    await expect(pending).toContainText('Bonk (DezX…B263) $0.00003');
+    await expect(pending).toContainText('MOCKED');
+    await automation.getByRole('button', { name: 'Pause', exact: true }).click();
+    await expect.poll(async () => (await ruleOf(owner.address, 'Bonk price alert')).state).toBe('PAUSED');
+    await automation.getByRole('button', { name: 'Resume', exact: true }).click();
+    await expect.poll(async () => (await ruleOf(owner.address, 'Bonk price alert')).state).toBe('ACTIVE');
+    expect((await walletRequests(page)).filter(method => SIGNING.includes(method))).toEqual([]);
+    networkGuard.assertClean();
+  });
+});

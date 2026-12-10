@@ -19,6 +19,7 @@
  */
 import { MARKET_ASSETS, fearGreedFromGlobal, marketCapHistoryFrom, marketFromGlobal, pricesFromSimplePrice, type MarketOverview }
   from '../domain/market-overview';
+import { isHostedDeployment } from './deployment';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -36,12 +37,21 @@ const MARKET_LIMITED_MAX_MS = 60 * 60_000;
 const TIMEOUT_MS = 5_000;
 const PRICES_PATH = `/simple/price?ids=${MARKET_ASSETS.map(asset => asset.id).join(',')}&vs_currencies=usd&include_24hr_change=true`;
 
+/**
+ * CG-009: the loopback fixture server of the browser tests (`e2e/coingecko-harness.mjs`, `FLOFI_COINGECKO_HARNESS=MOCKED_LOOPBACK_ONLY`): MOCKED data
+ * on a fixed loopback port, refused on every hosted deployment, and never evidence of live market data.
+ */
+export const COINGECKO_HARNESS_BASE = 'http://127.0.0.1:8572/api/v3';
 export type CoinGeckoConfig = { readonly base: string; readonly header: string; readonly key: string };
 
 /** The configured key and plan, or null (not configured, or unusable: never another plan or endpoint guessed). */
 export function coinGeckoConfig(env: Env): CoinGeckoConfig | null {
   const key = env.COINGECKO_API_KEY ?? '', plan = env.COINGECKO_API_PLAN ?? 'demo';
-  if (!/^[\x21-\x7e]{8,256}$/.test(key) || (plan !== 'demo' && plan !== 'pro')) return null;
+  if (plan !== 'demo' && plan !== 'pro') return null;
+  // CG-009: the browser tests' fixture server stands in for CoinGecko on loopback; a hosted deployment never uses it (then: not configured).
+  if (env.FLOFI_COINGECKO_HARNESS === 'MOCKED_LOOPBACK_ONLY')
+    return isHostedDeployment(env) ? null : { base: COINGECKO_HARNESS_BASE, header: PLANS[plan].header, key: 'mocked-loopback-harness' };
+  if (!/^[\x21-\x7e]{8,256}$/.test(key)) return null;
   return { ...PLANS[plan], key };
 }
 
@@ -50,8 +60,10 @@ export const completeOverview = (overview: MarketOverview) =>
   Boolean(overview.marketCap && overview.fearGreed && overview.prices?.length === MARKET_ASSETS.length);
 
 /** A source's refusal: how long to leave it alone (rate limit, quota, key or plan: 15 minutes or its longer `Retry-After`, at most 1 hour). */
+// Erasable syntax only (no parameter property): the Railway API and worker load this module on plain Node type stripping (CG-008).
 class SourceRefused extends Error {
-  constructor(readonly pause: number) { super('MARKET_SOURCE_FAILED'); }
+  readonly pause: number;
+  constructor(pause: number) { super('MARKET_SOURCE_FAILED'); this.pause = pause; }
 }
 export function refusalPause(response: Pick<Response, 'status' | 'headers'>): number {
   if (![400, 401, 403, 429].includes(response.status)) return MARKET_RETRY_MS;

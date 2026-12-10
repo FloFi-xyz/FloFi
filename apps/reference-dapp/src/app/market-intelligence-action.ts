@@ -1,21 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use server';
+import { headers } from 'next/headers';
 import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
 import { discoveryCriteria, discoverySort } from '../domain/market-discovery';
 import { discoveryView, MARKET_ROWS, researchView, type MarketDiscoveryAsk, type MarketDiscoveryView, type MarketResearchView } from '../domain/market-intelligence-chat';
 import { onchainTokenIdentity } from '../domain/onchain-market';
 import { marketDiscovery, type DiscoveryRead } from '../server/market-discovery';
 import { tokenIntelligence } from '../server/token-intelligence';
+import { platformStateHost } from '../server/platform-state-host';
+import { publicRequestAllowed, WEB_MARKET_LIMIT } from '../server/public-request-limit';
 
 /**
  * CG-004: the chat's read-only path to CoinGecko onchain market data on Solana (Market Discovery, CG-002; Token Intelligence, CG-003).
  * Public market data, the same for everyone, as `/api/market/*`: no session, wallet or owner is read, and nothing is written or signed.
  * The browser gets the chat's view of a read or a closed code (`MARKET_DATA_<reason>`, `MARKET_TOKEN_NOT_FOUND`, `MARKET_REQUEST_INVALID`); never
  * the API key, the upstream answer or an error text. Nothing is estimated in place of a failed read.
+ * CG-009: a well-formed read is admitted per client address (`WEB_MARKET_LIMIT`, the existing public request limiter) before CoinGecko is asked, so
+ * one caller cannot spend the deployment's shared quota; a refused read answers `MARKET_REQUEST_LIMITED` and asks nothing upstream.
  */
 export type MarketActionResult<T> = { ok: true; value: T } | { ok: false; code: string };
 const MODES = new Set(['trending', 'new', 'search', 'screen']);
 const SEARCH_MAX = 60;
+const admitted = () => publicRequestAllowed(headers, WEB_MARKET_LIMIT, process.env, { host: () => platformStateHost(process.env) });
+const LIMITED = { ok: false as const, code: 'MARKET_REQUEST_LIMITED' };
 
 /** The asked discovery when well formed (known mode, valid criteria and order, a bounded search text), else null. */
 function askOf(value: unknown): MarketDiscoveryAsk | null {
@@ -33,6 +40,7 @@ const failed = (read: Extract<DiscoveryRead, { kind: 'UNSUPPORTED' | 'UNAVAILABL
 export async function discoverMarketAction(value: unknown): Promise<MarketActionResult<MarketDiscoveryView>> {
   const ask = askOf(value);
   if (!ask) return { ok: false, code: 'MARKET_REQUEST_INVALID' };
+  if (!await admitted()) return LIMITED;
   // Two pages per list for a filtered sample (about 80 pools), one otherwise; twice the rows asked, as several pools can share a token.
   const request = { chain: SOLANA_MAINNET_CHAIN, ...ask.criteria ? { criteria: ask.criteria } : {}, ...ask.sort ? { sort: ask.sort } : {},
     pages: ask.criteria || ask.sort ? 2 : 1, limit: MARKET_ROWS * 2 };
@@ -49,6 +57,7 @@ export async function discoverMarketAction(value: unknown): Promise<MarketAction
 export async function researchTokenAction(address: unknown): Promise<MarketActionResult<MarketResearchView>> {
   const identity = onchainTokenIdentity(SOLANA_MAINNET_CHAIN, address);
   if (!identity) return { ok: false, code: 'MARKET_REQUEST_INVALID' };
+  if (!await admitted()) return LIMITED;
   try {
     const outcome = await tokenIntelligence.research({ chain: SOLANA_MAINNET_CHAIN, address: identity.address });
     if (outcome.kind === 'NOT_FOUND') return { ok: false, code: 'MARKET_TOKEN_NOT_FOUND' };

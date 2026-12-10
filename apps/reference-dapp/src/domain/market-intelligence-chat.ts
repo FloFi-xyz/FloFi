@@ -101,14 +101,15 @@ const SUBJECT = word(SUBJECTS);
 const TRENDING = word(String.raw`trending|em\s+alta|em\s+tend[êe]ncia|bombando|hot\s+${SUBJECTS}|${SUBJECTS}\s+(?:mais\s+negociad[oa]s|populares)`);
 // "New" only next to what is new ("new pools", "tokens novos", "pools created in the last 24 hours"): "I got new tokens" is not a market question.
 const NEW = word(String.raw`(?:new(?:est)?|newly\s+(?:created|launched|listed)|recently\s+(?:created|launched|listed)|just\s+launched|latest)\s+${SUBJECTS}|${SUBJECTS}\s+(?:nov[oa]s?|rec[ée]m[\s-]+(?:criad|lan[çc]ad)[oa]s?|(?:created|launched|listed)\s+(?:recently|today|in\s+the\s+(?:last|past))|criad[oa]s\s+(?:hoje|recentemente|n[ao]s?\s+[úu]ltim[oa]s))|nov[oa]s\s+${SUBJECTS}|lan[çc]amentos\s+(?:na|da)\s+solana`);
-const SEARCH = word(String.raw`search(?:\s+for)?|find|look\s+(?:for|up)|busc(?:a|ar|que)|procur(?:a|ar|e)|encontr(?:a|ar|e)|pesquis(?:a|ar|e)\s+(?:por\s+)?(?:pools|tokens|pares)`);
+const SEARCH = word(String.raw`search(?:\s+for)?|find|look\s+(?:for|up)|busc(?:a|ar)|busque|procur(?:a|ar|e)|encontr(?:a|ar|e)|pesquis(?:a|ar|e)\s+(?:por\s+)?(?:pools|tokens|pares)`);
 // Research words. A name alone is looked up only after a strong one ("research WOJAK"); "tell me about X" may be a concept question.
 const STRONG = word(String.raw`research|analy[sz]e|analysis|deep\s*dive|look\s+into|investigate|pesquis(?:a|ar|e)|analis(?:a|ar|e)|an[áa]lise|investig(?:a|ar|ue)`);
-const RESEARCH = word(String.raw`${STRONG.source}|tell\s+me\s+(?:more\s+)?about|more\s+about|details?\s+(?:on|about|of|for)|info(?:rmation)?\s+(?:on|about)|detalhes\s+(?:d[oae]|sobre)|fal(?:a|e)\s+(?:mais\s+)?(?:d[oae]|sobre)|me\s+conte\s+sobre|mais\s+sobre`);
+const RESEARCH = word(String.raw`${STRONG.source}|price\s+of|pre[çc]o\s+d[oae]|quanto\s+(?:custa|vale|est[áa])|tell\s+me\s+(?:more\s+)?about|more\s+about|details?\s+(?:on|about|of|for)|info(?:rmation)?\s+(?:on|about)|detalhes\s+(?:d[oae]|sobre)|fal(?:a|e)\s+(?:mais\s+)?(?:d[oae]|sobre)|me\s+conte\s+sobre|mais\s+sobre`);
 const COMPARE = word(String.raw`compare|comparison|versus|vs\.?|compar(?:a|ar|e)|compara[çc][ãa]o`);
 // A request to act on funds stays with FloFi's financial routing (unchanged): never read as market research here.
 const EXECUTION = word(String.raw`swap|buy|sell|trade|bridge|send|transfer|supply|borrow|lend|stake|deposit|withdraw|repay|ape(?:\s+into)?|compr(?:a|ar|e)|vend(?:a|er|e)|troc(?:a|ar|que)|envi(?:a|ar|e)|transfer(?:ir|e)|deposit(?:a|ar|e)|sac(?:a|ar|ar)|aplic(?:a|ar|que)|invist(?:a|o)|investir|empr[ée]st\w*`);
 const OTHER_NETWORK = word(String.raw`ethereum|arbitrum|optimism|polygon|bsc|bnb\s+chain|avalanche|robinhood|bitcoin\s+network|(?:on|in|na|no|em)\s+(?:the\s+)?base`);
+const ON_SOLANA = word(String.raw`(?:on|in|na|no|em|da)\s+solana`);
 const REFINE = word(String.raw`only|just|filter|those|these|só|somente|apenas|filtr(?:a|ar|e)|desses|destes|dessas|destas|deles|delas`);
 const THEM = word(String.raw`them|these|those|all\s+of\s+them|the\s+list|eles|elas|esses|essas|estes|estas|todos|todas|a\s+lista`);
 const IT = word(String.raw`it|this\s+(?:one|token)|that\s+(?:one|token)|ele|ela|esse\s+token|este\s+token|esse|este|essa|esta`);
@@ -193,7 +194,7 @@ const SORT_FIELDS: readonly (readonly [DiscoverySortField, RegExp])[] = [['liqui
   ['poolCreatedAt', /newest|age|created|mais\s+nov|idade|cria[çc][ãa]o/i]];
 /** The order the person asked for ("sorted by volume", "ordenados por liquidez", "highest market cap first", "mais líquidos"), or undefined. */
 export function marketSortWritten(text: string): DiscoverySort | undefined {
-  const phrase = /(?:sort(?:ed)?|order(?:ed)?|rank(?:ed)?)\s+by\s+(.{0,40})|ordenad[oa]s?\s+(?:pel[oa]|por)\s+(.{0,40})|classificad[oa]s?\s+por\s+(.{0,40})|(highest|lowest|largest|smallest|biggest|most|least)\s+(.{0,30})|(?:com\s+)?(maior(?:es)?|menor(?:es)?)\s+(.{0,30})|mais\s+(l[íi]quid[oa]s)/iu.exec(text);
+  const phrase = /(?:sort(?:ed)?|order(?:ed)?|rank(?:ed)?)\s+by\s+(.{0,40})|ordenad[oa]s?\s+(?:pel[oa]|por)\s+(.{0,40})|classificad[oa]s?\s+por\s+(.{0,40})|(?<!at\s{1,3})(highest|lowest|largest|smallest|biggest|most|least)\s+(.{0,30})|(?:com\s+)?(maior(?:es)?|menor(?:es)?)\s+(.{0,30})|mais\s+(l[íi]quid[oa]s)/iu.exec(text);
   if (!phrase) return undefined;
   const subjectText = phrase.slice(1).filter(Boolean).join(' ');
   const field = SORT_FIELDS.find(([, pattern]) => pattern.test(subjectText))?.[0];
@@ -204,14 +205,15 @@ export function marketSortWritten(text: string): DiscoverySort | undefined {
 }
 const STOP = new Set(['the', 'a', 'an', 'o', 'a', 'os', 'as', 'um', 'uma', 'token', 'tokens', 'coin', 'moeda', 'on', 'in', 'na', 'no', 'em', 'solana', 'sol', 'about', 'sobre',
   'me', 'tell', 'more', 'mais', 'research', 'analyze', 'analyse', 'pesquise', 'pesquisa', 'pesquisar', 'analise', 'analisa', 'analisar', 'do', 'da', 'de', 'please', 'por', 'favor',
-  'for', 'pools', 'pool', 'named', 'called', 'chamado', 'chamada', 'search', 'find', 'busque', 'procure', 'it', 'this', 'that', 'is', 'what', 'qual', 'quem', 'and', 'e', 'pairs', 'pares']);
+  'for', 'pools', 'pool', 'named', 'called', 'chamado', 'chamada', 'search', 'find', 'busque', 'procure', 'it', 'this', 'that', 'is', 'what', 'qual', 'quem', 'and', 'e', 'pairs', 'pares',
+  'my', 'our', 'your', 'all', 'any', 'some', 'meu', 'meus', 'minha', 'minhas', 'todos', 'todas']);
 /** A token named by its symbol or name ("$WOJAK", "WOJAK", "token bonk", "pools for wojak"), or null. Never resolved to a mint here. */
 function nameWritten(text: string): string | null {
   const dollar = /(?<![\p{L}\p{N}])\$([A-Za-z][A-Za-z0-9]{0,14})(?![\p{L}\p{N}])/u.exec(text);
   if (dollar) return dollar[1]!;
   const quoted = /["“'‘]([^"”'’]{1,40})["”'’]/u.exec(text);
   if (quoted) return quoted[1]!.trim();
-  const after = /(?:token|coin|moeda|for|named|called|chamad[oa]s?|about|sobre|research|analy[sz]e|pesquis(?:a|ar|e)|analis(?:a|ar|e)|de|do|da)\s+([\p{L}\p{N}][\p{L}\p{N}._-]{0,29})/giu;
+  const after = /(?:search(?:\s+for)?|find|look\s+up|busc(?:a|ar)(?:\s+por)?|busque(?:\s+por)?|procur(?:a|ar|e)(?:\s+por)?|encontr(?:a|ar|e)|token|coin|moeda|for|named|called|chamad[oa]s?|about|sobre|research|analy[sz]e|pesquis(?:a|ar|e)|analis(?:a|ar|e)|de|do|da)\s+([\p{L}\p{N}][\p{L}\p{N}._-]{0,29})/giu;
   for (const match of text.matchAll(after)) if (!STOP.has(match[1]!.toLowerCase()) && !/^\d+$/.test(match[1]!)) return match[1]!;
   const caps = [...text.matchAll(/(?<![\p{L}\p{N}])([A-Z][A-Z0-9]{1,11})(?![\p{L}\p{N}])/gu)].map(match => match[1]!).filter(value => !STOP.has(value.toLowerCase()) && !/^(?:FDV|TVL|USD|APY|APR|PT|EN)$/.test(value));
   return caps[0] ?? null;
@@ -227,6 +229,19 @@ const bare = (address: string): MarketTokenRef => ({ address, symbol: null, name
 const fromContext = (context: MarketContext | null, address: string): MarketTokenRef =>
   context?.list.find(token => token.address === address) ?? context?.focus.find(token => token.address === address) ?? bare(address);
 /** The listed tokens a name matches exactly (symbol, or name), each with its position. */
+/** The listed symbols a message names as whole words, in the order written, each with the listed tokens that carry it. */
+function listedSymbols(text: string, list: readonly MarketTokenRef[]) {
+  const found: { at: number; symbol: string; candidates: { position: number; token: MarketTokenRef }[] }[] = [];
+  for (const [position, token] of list.entries()) {
+    const symbol = shownText(token.symbol, 20);
+    if (!symbol || !/^[\p{L}\p{N}]{2,20}$/u.test(symbol) || STOP.has(symbol.toLowerCase())) continue;
+    const existing = found.find(item => item.symbol.toLowerCase() === symbol.toLowerCase());
+    if (existing) { existing.candidates.push({ position, token }); continue; }
+    const match = word(symbol).exec(text);
+    if (match) found.push({ at: match.index, symbol, candidates: [{ position, token }] });
+  }
+  return found.sort((a, b) => a.at - b.at);
+}
 const named = (context: MarketContext | null, name: string) => (context?.list ?? []).map((token, position) => ({ position, token }))
   .filter(({ token }) => token.symbol?.toLowerCase() === name.toLowerCase() || token.name?.toLowerCase() === name.toLowerCase());
 
@@ -237,11 +252,14 @@ const named = (context: MarketContext | null, name: string) => (context?.list ??
 export function marketLocalTurn(text: string, context: MarketContext | null, draftOpen = false): MarketLocalTurn | null {
   // News is not market data FloFi reads (its own answer stays); a request to act on funds keeps its routing.
   if (EXECUTION.test(text) || /(?<![\p{L}])(?:news|not[íi]cias?|headlines?|manchetes?)(?![\p{L}])/iu.test(text)) return null;
-  const mints = mintsIn(text), research = RESEARCH.test(text), compare = COMPARE.test(text), search = SEARCH.test(text) && SUBJECT.test(text);
+  const mints = mintsIn(text), research = RESEARCH.test(text), compare = COMPARE.test(text);
+  // CG-009: "search for wojak on Solana" names the network instead of saying "token" or "pool": the same search.
+  const search = SEARCH.test(text) && (SUBJECT.test(text) || ON_SOLANA.test(text));
   const asking = ASKING.test(text) || text.trim().endsWith('?');
-  const trending = TRENDING.test(text) && SUBJECT.test(text), fresh = NEW.test(text) && SUBJECT.test(text) && asking;
+  const trending = TRENDING.test(text) && (SUBJECT.test(text) || ON_SOLANA.test(text)), fresh = NEW.test(text) && SUBJECT.test(text) && asking;
   const criteria = marketCriteriaWritten(text), sort = marketSortWritten(text), filtered = activeCriteria(criteria).length > 0 || sort !== undefined;
-  const marketTalk = mints.length > 0 || research || compare || search || trending || fresh || (filtered && ((SUBJECT.test(text) && asking) || REFINE.test(text)));
+  const screened = SUBJECT.test(text) && (asking || activeCriteria(criteria).length > 0);
+  const marketTalk = mints.length > 0 || research || compare || search || trending || fresh || (filtered && (screened || REFINE.test(text)));
   if (!marketTalk) return null;
   if (OTHER_NETWORK.test(text) && (trending || fresh || search || filtered || research)) return { kind: 'UNSUPPORTED', reason: 'NETWORK' };
   const extra = { ...activeCriteria(criteria).length ? { criteria } : {}, ...sort ? { sort } : {} };
@@ -255,6 +273,12 @@ export function marketLocalTurn(text: string, context: MarketContext | null, dra
     if (!tokens.length && THEM.test(text)) tokens = list.slice(0, MAX_COMPARED);
     if (mints.length === 1) tokens = [...context?.focus.slice(0, 1) ?? [], fromContext(context, mints[0]!)];
     if (!tokens.length && IT.test(text) && context?.focus.length) tokens = [...context.focus];
+    if (!tokens.length) {
+      const symbols = listedSymbols(text, list);
+      const shared = symbols.find(item => item.candidates.length > 1);
+      if (shared && symbols.length >= 2) return { kind: 'AMBIGUOUS', name: shared.symbol, candidates: shared.candidates };
+      if (symbols.length >= 2) tokens = symbols.map(item => item.candidates[0]!.token);
+    }
     tokens = tokens.filter((token, index, all) => all.findIndex(other => other.address === token.address) === index).slice(0, MAX_COMPARED);
     if (tokens.length >= 2) return { kind: 'COMPARE', tokens };
     if (tokens.length === 1 || THEM.test(text) || at.length) return { kind: 'UNSUPPORTED', reason: context?.list.length ? 'TOO_FEW' : 'NO_LIST' };
@@ -295,7 +319,7 @@ export function marketLocalTurn(text: string, context: MarketContext | null, dra
       const previous = context.ask, merged = { ...previous.criteria, ...criteria };
       return { kind: 'DISCOVER', ask: { ...previous, ...activeCriteria(merged).length ? { criteria: merged } : {}, ...sort ? { sort } : {} } };
     }
-    if (SUBJECT.test(text) && asking) return { kind: 'DISCOVER', ask: { mode: 'screen', ...extra } };
+    if (screened) return { kind: 'DISCOVER', ask: { mode: 'screen', ...extra } };
   }
   return null;
 }
@@ -520,6 +544,7 @@ const UNAVAILABLE: Readonly<Record<string, string>> = {
   MARKET_TOKEN_NOT_FOUND: 'CoinGecko has no data for this mint on Solana.',
   MARKET_DATA_INVALID_RESPONSE: 'CoinGecko\'s answer could not be read.',
   MARKET_REQUEST_INVALID: 'FloFi could not read that request.',
+  MARKET_REQUEST_LIMITED: 'Too many market data requests from this connection right now. Try again in a minute.',
 };
 /** Why a read gave nothing (its closed code kept): nothing is shown in its place. */
 export const unavailableText = (code: string, language: Language): string => UNAVAILABLE[code] ? translate(language, UNAVAILABLE[code]!)
@@ -542,6 +567,11 @@ export function ambiguousAnswer(turn: Extract<MarketLocalTurn, { kind: 'AMBIGUOU
  * The answer to a market turn from the facts read this message, or the read FloFi needs first. `context` is what the next message may refer to.
  * When the surface already read this message (`facts` present) and still lacks the answer, FloFi says what it could not read (no second read).
  */
+/**
+ * CG-009: a list that is carried over stays the list of the wallet it was read for (a portfolio answer's holdings), so another connected wallet, or
+ * none, still drops it after a research or a comparison of one of those holdings.
+ */
+const ownerOf = (previous: MarketContext | null): Pick<MarketContext, 'portfolio'> => previous?.portfolio ? { portfolio: previous.portfolio } : {};
 export function marketAnswer(turn: Exclude<MarketLocalTurn, { kind: 'UNSUPPORTED' | 'AMBIGUOUS' }>, facts: CopilotMarketFacts | undefined, previous: MarketContext | null,
   language: Language): { readonly text: string; readonly read?: CopilotMarketRead; readonly context?: MarketContext } {
   if (turn.kind === 'DISCOVER') {
@@ -551,13 +581,13 @@ export function marketAnswer(turn: Exclude<MarketLocalTurn, { kind: 'UNSUPPORTED
     if (!found.view) return { text: unavailableText(found.unavailable ?? 'MARKET_DATA_UNAVAILABLE', language), ...previous ? {} : { context: { list: [], ask: turn.ask, focus: [] } } };
     const list = found.view.rows.map(row => row.token);
     return { text: discoveryAnswer(found.view, turn.ask, language, turn.pick === true),
-      context: list.length ? { list, ask: turn.ask, focus: [] } : { list: previous?.list ?? [], ask: previous?.ask ?? null, focus: previous?.focus ?? [] } };
+      context: list.length ? { list, ask: turn.ask, focus: [] } : { list: previous?.list ?? [], ask: previous?.ask ?? null, focus: previous?.focus ?? [], ...ownerOf(previous) } };
   }
   const tokens = turn.kind === 'RESEARCH' ? [turn.token] : turn.tokens;
   const found = tokens.map(token => facts?.research?.find(item => item.address === token.address));
   if (found.some(item => !item)) return facts ? { text: unavailableText('MARKET_DATA_UNAVAILABLE', language) } : { text: '', read: { kind: 'RESEARCH', addresses: tokens.map(token => token.address) } };
   const focus = tokens.map((token, index) => { const read = found[index]?.view?.research.token; return read ? refOf(read) : token; });
-  const context: MarketContext = { list: previous?.list ?? [], ask: previous?.ask ?? null, focus };
+  const context: MarketContext = { list: previous?.list ?? [], ask: previous?.ask ?? null, focus, ...ownerOf(previous) };
   if (turn.kind === 'RESEARCH') {
     const read = found[0]!;
     return { text: read.view ? researchAnswer(read.view, language) : unavailableText(read.unavailable ?? 'MARKET_DATA_UNAVAILABLE', language), context };

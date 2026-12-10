@@ -7,13 +7,18 @@ const discovery = { trending: vi.fn(), newPools: vi.fn(), search: vi.fn(), scree
 const research = vi.fn();
 vi.mock('../server/market-discovery', () => ({ marketDiscovery: discovery }));
 vi.mock('../server/token-intelligence', () => ({ tokenIntelligence: { research } }));
+// CG-009: the existing public request limiter (its own PostgreSQL suite covers the counter); here: whether a read is admitted.
+const admission = vi.fn(async (...args: unknown[]) => { void args; return true; });
+vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
+vi.mock('../server/platform-state-host', () => ({ platformStateHost: async () => { throw new Error('not used'); } }));
+vi.mock('../server/public-request-limit', () => ({ publicRequestAllowed: admission, WEB_MARKET_LIMIT: { scope: 'market', perMinute: 30 } }));
 const { discoverMarketAction, researchTokenAction } = await import('./market-intelligence-action');
 
 const MINT = '8J69rbLTzWWgUJziFY8jeu5tDwEPBwUz4pKBMr5rpump';
 const RESULT = { mode: 'trending', chain: SOLANA_MAINNET_CHAIN, network: 'solana', pools: [], tokens: [], sources: [], retrievedAt: '2026-12-10T12:00:00.000Z', stale: false,
   degraded: false, counts: { scanned: 0, matched: 0, returned: 0, excludedByCriteria: 0, excludedForUnstated: 0 },
   coverage: { kind: 'UNFILTERED_LIST', comprehensive: false, appliedLocally: [], providerFiltering: 'NOT_APPLICABLE', morePages: false } };
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => { vi.clearAllMocks(); admission.mockResolvedValue(true); });
 
 describe('discoverMarketAction', () => {
   it('refuses a malformed ask before any read', async () => {
@@ -50,5 +55,24 @@ describe('researchTokenAction', () => {
     expect(research).toHaveBeenCalledWith({ chain: SOLANA_MAINNET_CHAIN, address: MINT });
     research.mockResolvedValueOnce({ kind: 'UNAVAILABLE', identity: {}, plan: null, sections: [{ section: 'market', outcome: 'UNAVAILABLE', reason: 'NOT_CONFIGURED' }] });
     expect(await researchTokenAction(MINT)).toEqual({ ok: false, code: 'MARKET_DATA_NOT_CONFIGURED' });
+  });
+});
+
+describe('CG-009 admission: one caller cannot spend the shared CoinGecko quota', () => {
+  it('admits each well-formed read through the public request limiter (market scope) before CoinGecko is asked', async () => {
+    discovery.trending.mockResolvedValue({ kind: 'OK', result: RESULT });
+    await discoverMarketAction({ mode: 'trending' });
+    expect(admission).toHaveBeenCalledTimes(1);
+    expect(admission.mock.calls[0]![1]).toEqual({ scope: 'market', perMinute: 30 });
+  });
+  it('a refused read answers MARKET_REQUEST_LIMITED and asks nothing upstream; a malformed request is refused before it is counted', async () => {
+    admission.mockResolvedValue(false);
+    expect(await discoverMarketAction({ mode: 'search', query: 'wojak' })).toEqual({ ok: false, code: 'MARKET_REQUEST_LIMITED' });
+    expect(await researchTokenAction(MINT)).toEqual({ ok: false, code: 'MARKET_REQUEST_LIMITED' });
+    expect(Object.values(discovery).every(fn => fn.mock.calls.length === 0) && research.mock.calls.length === 0).toBe(true);
+    admission.mockClear();
+    expect(await discoverMarketAction({ mode: 'all' })).toEqual({ ok: false, code: 'MARKET_REQUEST_INVALID' });
+    expect(await researchTokenAction('not-a-mint')).toEqual({ ok: false, code: 'MARKET_REQUEST_INVALID' });
+    expect(admission).not.toHaveBeenCalled();
   });
 });

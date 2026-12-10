@@ -5,11 +5,14 @@ import { rateLimitClient } from '../flight/rate-limit-client';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type RequestHeaders = Pick<Headers, 'get'>;
-export type PublicLimit = { readonly scope: 'copilot' | 'card'; readonly perMinute: number };
+export type PublicLimit = { readonly scope: 'copilot' | 'card' | 'market'; readonly perMinute: number };
 
 // Short burst checks across Vercel instances. The counts allow for several people sharing an address.
 export const WEB_COPILOT_LIMIT: PublicLimit = Object.freeze({ scope: 'copilot', perMinute: 120 });
 export const CARD_SAVE_LIMIT: PublicLimit = Object.freeze({ scope: 'card', perMinute: 60 });
+// CG-009: the web chat's public CoinGecko market reads (a discovery, or research on one mint: several upstream requests for a mint not yet cached).
+// One address cannot spend the deployment's shared CoinGecko quota; a chat message makes at most four of these reads. Market data only.
+export const WEB_MARKET_LIMIT: PublicLimit = Object.freeze({ scope: 'market', perMinute: 30 });
 const DEADLINE_MS = 75;
 
 export type PublicLimitDeps = {

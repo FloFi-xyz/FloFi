@@ -42,6 +42,7 @@ export type MarketMonitorTurn =
 const word = (source: string) => new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${source})(?![\p{L}\p{N}])`, 'iu');
 const MONITOR = word(String.raw`notify|alert|tell\s+me|let\s+me\s+know|ping\s+me|monitor|watch|track|keep\s+an\s+eye|avis(?:e|a|ar)(?:-?me)?|me\s+avis(?:e|a)|alert(?:e|a|ar)|notifi(?:que|ca|car)|monitor(?:e|a|ar)|acompanh(?:e|a|ar)|vigi(?:e|a|ar)|observ(?:e|a|ar)|me\s+(?:diga|fale|conte)`);
 const WHEN = word(String.raw`when|once|as\s+soon\s+as|quando|assim\s+que`);
+const IF = word(String.raw`if|in\s+case|se|caso`);
 const DAILY = word(String.raw`daily|every\s+day|each\s+day|diariamente|todo\s+dia|todos\s+os\s+dias`);
 const WEEKLY = word(String.raw`weekly|every\s+week|semanalmente|toda\s+semana`);
 const WEEKDAYS: readonly RegExp[] = ['monday|segunda(?:-feira)?', 'tuesday|terça(?:-feira)?|terca(?:-feira)?', 'wednesday|quarta(?:-feira)?', 'thursday|quinta(?:-feira)?',
@@ -59,7 +60,7 @@ const LISTED = word(String.raw`SOL|ETH|BTC|USDC|USDT|WETH|WBTC|solana|ethereum|b
 // An uppercase SOL, ETH or BTC beside "it" / "this token": the request is about that asset (the existing automation path).
 const LISTED_SYMBOL = /(?<![\p{L}\p{N}$])\$?(?:SOL|ETH|BTC|WETH|WBTC|USDT)(?![\p{L}\p{N}])/u;
 // Portuguese weekdays that are also ordinals ("segunda", "quinta", "sexta"): read as a schedule, never as a position, when written as one.
-const PT_WEEKDAY_SCHEDULE = /(?:(?:tod[ao]s?\s+(?:as\s+)?|cada\s+|na\s+|nas\s+|às\s+)?(?:segunda|terça|terca|quarta|quinta|sexta)-feiras?)|(?:(?:tod[ao]s?\s+(?:as\s+)?|cada|na|nas)\s+(?:segunda|terça|terca|quarta|quinta|sexta)s?(?![\p{L}\p{N}]))/giu;
+const PT_WEEKDAY_SCHEDULE = /(?:(?:tod[ao]s?\s+(?:as\s+)?|cada\s+|na\s+|nas\s+|às\s+)?(?:segunda|terça|terca|quarta|quinta|sexta)-feiras?)|(?:(?:tod[ao]s?(?:\s+as)?|cada|na|nas)\s+(?:segunda|terça|terca|quarta|quinta|sexta)s?(?![\p{L}\p{N}]))/giu;
 const FOCUS = word(String.raw`this\s+token|that\s+token|this\s+one|that\s+one|it|the\s+token\s+(?:we|i|you)\s+(?:just\s+)?(?:researched|analy[sz]ed|looked\s+at|discussed)|` +
   String.raw`esse\s+token|este\s+token|essa\s+moeda|esta\s+moeda|ele|o\s+token\s+que\s+(?:acabamos\s+de\s+|acabei\s+de\s+)?(?:pesquis\w*|analis\w*)`);
 const MINT = /(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/;
@@ -96,10 +97,13 @@ function timeWritten(text: string): string | null {
   const bare = /(?<![\p{L}\p{N}])(?:at|às|as)\s+(\d{1,2})(?![\p{L}\p{N}:.,%])/iu.exec(text);
   return bare ? at(Number(bare[1]), 0) : null;
 }
+/** The position written first in the message ("the third token ... the second time" is the third), or null. */
 const positionOf = (text: string): number | null => {
-  for (const [pattern, index] of ORDINAL_WORDS) if (word(pattern).test(text)) return index;
+  const found: { at: number; index: number }[] = [];
+  for (const [pattern, index] of ORDINAL_WORDS) { const match = word(pattern).exec(text); if (match) found.push({ at: match.index, index }); }
   const numbered = /(?:#|n[ºo°.]\s*|number\s+|n[úu]mero\s+|token\s+)(\d{1,2})(?![\p{N}])/iu.exec(text);
-  return numbered ? Number(numbered[1]) - 1 : null;
+  if (numbered) found.push({ at: numbered.index, index: Number(numbered[1]) - 1 });
+  return found.length ? found.sort((a, b) => a.at - b.at)[0]!.index : null;
 };
 const fromContext = (context: MarketContext | null, mint: string): MarketTokenRef =>
   context?.list.find(token => token.address === mint) ?? context?.focus.find(token => token.address === mint) ?? { address: mint, symbol: null, name: null };
@@ -117,11 +121,19 @@ function subjectOf(text: string, context: MarketContext | null): { readonly toke
     return token ? { token, focus: false } : { kind: 'UNSUPPORTED', reason: 'POSITION' };
   }
   if (FOCUS.test(text) && context?.focus.length) return { token: context.focus[0]!, focus: true };
-  const named = /\$([A-Za-z][A-Za-z0-9]{1,11})\b|(?<![\p{L}\p{N}])([A-Z][A-Z0-9]{2,11})(?![\p{L}\p{N}])/u.exec(text.replace(/\d+(?:[.,]\d+)?\s*USDC/giu, ' ')), name = named?.[1] ?? named?.[2];
-  if (!name || LISTED.test(name)) return null;
-  const candidates = (context?.list ?? []).map((token, position) => ({ position, token })).filter(({ token }) => token.symbol?.toLowerCase() === name.toLowerCase());
-  return candidates.length === 1 ? { token: candidates[0]!.token, focus: true } : candidates.length > 1 ? { kind: 'AMBIGUOUS', name, candidates } : null;
+  const plain = text.replace(/\d+(?:[.,]\d+)?\s*USDC/giu, ' ');
+  const named = /\$([A-Za-z][A-Za-z0-9]{1,11})\b|(?<![\p{L}\p{N}])([A-Z][A-Z0-9]{2,11})(?![\p{L}\p{N}])/u.exec(plain), name = named?.[1] ?? named?.[2];
+  if (name && LISTED.test(name)) return null;
+  const listed = (context?.list ?? []).map((token, position) => ({ position, token }));
+  // "$WOJAK" or "WOJAK" as written; else a listed symbol written in any case ("Bonk", "bonk"), never one that is a word of the request itself.
+  const symbol = name ?? [...new Set(listed.map(({ token }) => shownText(token.symbol, 20)).filter((value): value is string => value !== null && /^[\p{L}\p{N}]{3,20}$/u.test(value)
+    && !REQUEST_WORDS.test(value) && !LISTED.test(value) && word(value).test(plain)))].find(Boolean) ?? null;
+  if (!symbol) return null;
+  const candidates = listed.filter(({ token }) => token.symbol?.toLowerCase() === symbol.toLowerCase());
+  return candidates.length === 1 ? { token: candidates[0]!.token, focus: true } : candidates.length > 1 ? { kind: 'AMBIGUOUS', name: symbol, candidates } : null;
 }
+// Words of a monitoring request: a listed token whose symbol is one of them is named by its position or mint, never by that word.
+const REQUEST_WORDS = /^(?:when|once|if|alert|alerts|notify|watch|track|monitor|price|prices|drop|drops|rise|rises|reach|reaches|hit|hits|above|below|over|under|daily|weekly|every|day|week|token|tokens|coin|swap|buy|sell|prepare|from|into|this|that|the|and|for|its|current|quando|caso|alerta|avise|preço|preco|cair|subir|atingir|acima|abaixo|todo|toda|dia|semana|moeda|esse|este|ele|compre|venda|para|por|com|uma|dele|atual)$/iu;
 /** SOL, USDC or USDT by their own mint keep the existing automation path. */
 const listedMint = (mint: string) => Object.values(SOLANA_MAINNET_TOKENS).some(token => token.mint === mint);
 const frequencyOf = (text: string): 'DAILY' | 'WEEKLY' | null => DAILY.test(text) ? 'DAILY' : WEEKLY.test(text) || WEEKDAYS.some(day => day.test(text)) ? 'WEEKLY' : null;
@@ -143,7 +155,8 @@ export function marketMonitorTurn(text: string, context: (MarketContext & { read
     if (time === pending.time && frequency === pending.frequency) return null;
     return complete(pending.token, frequency, frequency === 'WEEKLY' ? weekdayOf(plain) ?? pending.weekday : null, time);
   }
-  const conditional = WHEN.test(plain) && priced;
+  // "When it reaches $0.05 ..." is a condition; so is "if it reaches $0.05, buy 25 USDC of it" (an "if" only with the swap it would prepare).
+  const conditional = priced && (WHEN.test(plain) || (IF.test(plain) && ACTION.test(plain)));
   if (!monitor && (!conditional || /\?\s*$/.test(text))) return null;
   const found = subjectOf(text, context) ?? (pending ? { token: pending.token, focus: false } : null);
   if (!found) return null;

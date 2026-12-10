@@ -51,7 +51,7 @@ const ASKS: readonly (readonly [PortfolioAsk, RegExp])[] = [
   ['ALLOCATION', word(String.raw`allocat\w*|represent\w*|most\s+of|majority|largest|biggest|concentrat\w*|breakdown|distribut\w*|composition|weights?|`
     + String.raw`aloca\w*|representa\w*|maior(?:es)?\s+(?:parte|fatia|posi[çc][ãa]o|ativos?)|maiores|concentra\w*|distribui\w*|composi[çc][ãa]o|divis[ãa]o|peso`)],
   ['VALUE', word(String.raw`worth|valu(?:e|ed|ation)|total|how\s+much|balance|quanto\s+(?:vale|valem|tenho|d[áa])|valor|vale|saldo`)],
-  ['OVERVIEW', word(String.raw`analy[sz](?:e|is)|overview|summary|summari[sz]e|review|look\s+at|check|show|analis(?:e|a|ar)|an[áa]lise|resumo|resum(?:a|ir)|vis[ãa]o\s+geral|mostr(?:e|a|ar)|veja|como\s+est[áa]`)],
+  ['OVERVIEW', word(String.raw`analy[sz](?:e|is)|overview|summary|summari[sz]e|review|look\s+at|check|show|analis(?:e|a|ar)|an[áa]lise|resumo|resum(?:a|ir)|vis[ãa]o\s+geral|mostr(?:e|a|ar)|veja|como\s+est[áa]|how\s+(?:is|are|'s)|doing|what\s+(?:do\s+)?i\s+(?:hold|own)`)],
 ];
 // Requests to act on funds keep their routing (CG-005 and FloFi's authoring), as in Market Intelligence.
 const EXECUTION = word(String.raw`swap|buy|sell|trade|bridge|send|transfer|supply|borrow|lend|stake|deposit|withdraw|repay|rebalance|compr(?:a|ar|e)|vend(?:a|er|e)|troc(?:a|ar|que)|`

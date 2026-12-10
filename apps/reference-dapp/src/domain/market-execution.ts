@@ -60,8 +60,11 @@ const EACH = word(String.raw`each|every|both|cada|ambos|ambas`);
 const AND = word(String.raw`and|e|&`);
 const BRIDGE = word(String.raw`bridge|cross[\s-]?chain|ponte`);
 // "Instead" / "em vez disso": a change of the last market request; what it does not restate is kept.
+const CONDITIONAL = word(String.raw`when|once|if|in\s+case|as\s+soon\s+as|whenever|quando|se|caso|assim\s+que|sempre\s+que`);
+const PRICED = /(?:US\$|\$)\s*\d|\d\s*%|\d\s*(?:usd|dollars?|d[óo]lares?)(?![\p{L}])/iu;
 const INSTEAD = word(String.raw`instead|rather|em\s+vez(?:\s+disso)?|ao\s+inv[ée]s(?:\s+disso)?|no\s+lugar(?:\s+dele|\s+dela)?`);
-const NOUN = String.raw`(?:tokens?|coins?|moedas?|ones?|items?|results?|resultados?|pools?)`;
+// CG-009: a portfolio answer lists holdings ("the first holding", "o segundo ativo").
+const NOUN = String.raw`(?:tokens?|coins?|moedas?|ones?|items?|results?|resultados?|pools?|holdings?|assets?|ativos?)`;
 const COUNT: Readonly<Record<string, number>> = { two: 2, three: 3, four: 4, five: 5, dois: 2, duas: 2, 'três': 3, tres: 3, quatro: 4, cinco: 5 };
 const COUNT_WORDS = String.raw`\d{1,2}|two|three|four|five|dois|duas|tr[êe]s|quatro|cinco`;
 // "the first three tokens", "top 3", "os três primeiros", "cada um dos 3 primeiros tokens".
@@ -93,6 +96,16 @@ function amountWritten(digits: string): string | null {
   if (/^\d+$/.test(digits)) return digits;
   if (/^\d{1,3}[.,]\d{3}$/.test(digits) || !/^\d+[.,]\d+$/.test(digits)) return null;
   return digits.replace(',', '.');
+}
+/**
+ * CG-009: "swap 1000 of the third token into SOL", "troque 1000 do terceiro token por USDC", "swap 1000 Bonk to USDC": the amount written is the
+ * market token's own, so the token is what is spent (a sale), whatever the verb. Never with a buying word ("buy 1000 of ..." keeps its reading).
+ */
+function spendsToken(text: string, tokens: readonly MarketTokenRef[]): boolean {
+  if (BUY.test(text)) return false;
+  if (/(?<![\p{L}\p{N}.,$#])\d+(?:[.,]\d+)*\s+(?:of|do|da|de|dos|das|desse|deste|dessa|desta)\s/iu.test(text)) return true;
+  const symbols = new Set(tokens.flatMap(token => token.symbol ? [token.symbol.toLowerCase()] : []));
+  return [...text.matchAll(/(?<![\p{L}\p{N}.,$#])\d+(?:[.,]\d+)*\s*([A-Za-z][A-Za-z0-9]{0,19})(?![\p{L}\p{N}])/gu)].some(match => symbols.has(match[1]!.toLowerCase()));
 }
 /** The amount and the asset the person wrote ("10 USDC", "$20", "1,5 SOL"), the asset alone ("swap USDC into …"), or nothing. */
 const USD_AMOUNT = /(?:us\$|\$)\s*(\d+(?:[.,]\d+)*)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}.,])(\d+(?:[.,]\d+)*)\s*(?:dollars?|d[óo]lares?|usd)(?![\p{L}\p{N}])/iu;
@@ -219,6 +232,8 @@ function pairOf(text: string, tokens: readonly MarketTokenRef[]): readonly Marke
 export function marketExecutionRead(text: string, context: MarketContext | null, previous: MarketOrderMemory | null = null): MarketExecutionRead | null {
   const instead = previous !== null && INSTEAD.test(text), verb = VERB.test(text);
   if (!verb && !instead) return null;
+  // CG-009: "if it reaches $0.05, buy 25 USDC of it" asks for a condition (Market Monitoring proposes it): never an order to prepare now.
+  if (CONDITIONAL.test(text) && PRICED.test(text)) return null;
   // "Use 25 USDC instead": the same token(s). A new request with its own verb and no market token ("swap 1 ETH to USDC instead") keeps its routing.
   const found = references(text, context) ?? (instead && !verb ? { tokens: previous!.tokens } : null);
   if (!found) return null;
@@ -231,7 +246,7 @@ export function marketExecutionRead(text: string, context: MarketContext | null,
   const replaced = instead && previous!.direction === 'PAIR' && found.tokens.length === 1 && found.tokens[0]!.address !== previous!.tokens[0]!.address
     ? [previous!.tokens[0]!, found.tokens[0]!] : null;
   const pair = network === null ? replaced ?? pairOf(text, found.tokens) ?? (instead && !verb && previous!.direction === 'PAIR' && found.tokens.length === 2 ? found.tokens : null) : null;
-  const direction = pair ? 'PAIR' : SELL.test(text) ? 'SELL' : instead && !verb && previous!.direction !== 'PAIR' ? previous!.direction : 'BUY';
+  const direction = pair ? 'PAIR' : SELL.test(text) || spendsToken(text, found.tokens) ? 'SELL' : instead && !verb && previous!.direction !== 'PAIR' ? previous!.direction : 'BUY';
   const tokens = pair ?? found.tokens;
   const written = amountAndAsset(text, tokens, direction === 'BUY' ? 'BUY' : 'SELL');
   // A swap between two tokens spends an amount of the first token: a dollar figure is not one, so it is asked for, never converted.

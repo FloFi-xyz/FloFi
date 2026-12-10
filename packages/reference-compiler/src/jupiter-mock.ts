@@ -150,6 +150,8 @@ export function createMockedSolanaJupiter(options: MockedJupiterOptions = {}) {
     const token = s.tokens.get(k);
     if (token) {
       const data = new Uint8Array(165); data.set(publicKeyBytes(token.mint), 0); data.set(publicKeyBytes(token.owner), 32); new DataView(data.buffer).setBigUint64(64, token.amount, true);
+      // An initialized SPL Token account (state 1), as a node returns it: a wallet's balance read skips an uninitialized one.
+      data[108] = 1;
       return { lamports: Number(lamportsAt(s, k)), owner: P.token, data: [toBase64(data), 'base64'], executable: false, rentEpoch: 0, space: 165 };
     }
     const lamports = s.lamports.get(k);
@@ -189,6 +191,10 @@ export function createMockedSolanaJupiter(options: MockedJupiterOptions = {}) {
     switch (method) {
       case 'getGenesisHash': return options.cluster ?? profile.genesisHash;
       case 'getMultipleAccounts': return value((params[0] as string[]).map(k => accountValue(snapshot(), k)));
+      // CG-009: an owner's classic SPL Token accounts (a wallet's balance read, by program or by mint), as a node lists them.
+      case 'getTokenAccountsByOwner': { const filter = (params[1] ?? {}) as { programId?: string; mint?: string }, s = snapshot();
+        return value([...s.tokens].filter(([, token]) => token.owner === params[0] && (filter.mint ? token.mint === filter.mint : filter.programId === P.token))
+          .map(([pubkey]) => ({ pubkey, account: accountValue(s, pubkey) }))); }
       case 'getLatestBlockhash': { const hash = blockhash(state.blockHeight); issued.set(hash, state.blockHeight + 150); return value({ blockhash: hash, lastValidBlockHeight: state.blockHeight + 150 }); }
       case 'getBlockHeight': return state.blockHeight;
       case 'getBlock': {

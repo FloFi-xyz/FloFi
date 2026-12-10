@@ -109,4 +109,6 @@ export const portugueseMarketIntelligenceChat: Readonly<Record<string, string>> 
   'Which one? Say "research the 2nd" or paste the mint address.': 'Qual deles? Diga "pesquise o 2º" ou cole o endereço mint.',
   'Research #{0}': 'Pesquisar nº {0}',
   'FloFi could not read that request.': 'A FloFi não conseguiu ler esse pedido.',
+  'Too many market data requests from this connection right now. Try again in a minute.':
+    'Muitos pedidos de dados de mercado desta conexão agora. Tente de novo em um minuto.',
 });

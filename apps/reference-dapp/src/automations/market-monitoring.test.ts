@@ -90,6 +90,14 @@ describe('CoinGecko observations of Solana tokens by exact mint', () => {
     expect(tokenSourceOf({})).toBeNull();
     expect(tokenSourceOf({ COINGECKO_API_KEY: KEY })?.id).toBe('coingecko');
   });
+  it('CG-009: an observation read from the browser tests\' loopback fixture server is labelled MOCKED, and a hosted deployment never has that source', async () => {
+    const fetcher = vi.fn(async (url: string | URL | Request) => { void url; return new Response(JSON.stringify(priceBody({ [BONK]: '0.00002' })),
+      { status: 200, headers: { 'content-type': 'application/json', date: new Date().toUTCString() } }); });
+    const source = tokenSourceOf({ FLOFI_COINGECKO_HARNESS: 'MOCKED_LOOPBACK_ONLY' }, fetcher as unknown as typeof fetch);
+    expect((await source!.observe([BONK_TOKEN], new Date())).get(BONK)).toMatchObject({ ok: true, observation: { evidence: 'MOCKED', priceUsd: '0.00002' } });
+    expect(String(fetcher.mock.calls[0]![0])).toMatch(/^http:\/\/127\.0\.0\.1:8572\/api\/v3\/onchain\/simple\/networks\/solana\/token_price\//);
+    expect(tokenSourceOf({ FLOFI_COINGECKO_HARNESS: 'MOCKED_LOOPBACK_ONLY', RAILWAY_PROJECT_ID: 'p' })).toBeNull();
+  });
 });
 
 describe('token conditions at 18 decimals: the existing edge semantics', () => {

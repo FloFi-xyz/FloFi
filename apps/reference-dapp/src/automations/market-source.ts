@@ -5,7 +5,7 @@
  * changes no automation state (`trigger.ts` OBSERVATION_STALE).
  *
  * It reads CoinGecko's onchain `token_price` through the CG-001 provider (`server/coingecko-onchain.ts`): the same server-side key and plan
- * (`COINGECKO_API_KEY`, `COINGECKO_API_PLAN`), cache, request sharing, retries and rate-limit pauses. Every mint of one evaluation is asked in one
+ * (`coinGeckoConfig`, `server/market-overview.ts`), cache, request sharing, retries and rate-limit pauses. Every mint of one evaluation is asked in one
  * batched request (up to TOKEN_PRICE_BATCH), and the same mints asked again within CoinGecko's refresh window are served from the provider's cache:
  * several rules watching one token cost one request.
  *
@@ -44,7 +44,7 @@ export const tokenObservationFresh = (o: Pick<TokenObservation, 'observedAt'>, n
   return Number.isFinite(at) && now.getTime() - at <= maxAgeMs && at - now.getTime() <= 60_000;
 };
 const CODE = /^[A-Z][A-Z0-9_]{1,60}$/;
-function resultOf(read: OnchainRead<OnchainTokenPrices> | null, token: MarketToken, now: Date, maxAgeMs: number): TokenPriceResult {
+function resultOf(read: OnchainRead<OnchainTokenPrices> | null, token: MarketToken, now: Date, maxAgeMs: number, evidence: TokenObservation['evidence']): TokenPriceResult {
   if (!read) return fail('PRICE_SOURCE_ERROR');
   if (read.kind === 'UNSUPPORTED') return fail('PRICE_ASSET_UNSUPPORTED');
   if (read.kind === 'UNAVAILABLE') return fail(CODE.test(read.reason) ? `PRICE_SOURCE_${read.reason}` : 'PRICE_SOURCE_ERROR');
@@ -58,26 +58,28 @@ function resultOf(read: OnchainRead<OnchainTokenPrices> | null, token: MarketTok
   if (priceUsd === null || units === null) return fail('PRICE_SOURCE_RESPONSE_INVALID');
   if (units <= 0n) return fail('PRICE_BELOW_PRECISION');
   const observation: TokenObservation = { asset: 'TOKEN', token, priceUsd, observedAt: read.retrievedAt, receivedAt: now.toISOString(), source: 'COINGECKO',
-    evidence: 'PUBLIC_READ_ONLY', provenance: { provider: 'coingecko', api: 'onchain', network: 'solana', mint: token.mint, lastTradeAt: entry.lastTradeAt } };
+    evidence, provenance: { provider: 'coingecko', api: 'onchain', network: 'solana', mint: token.mint, lastTradeAt: entry.lastTradeAt } };
   return tokenObservationFresh(observation, now, maxAgeMs) ? { ok: true, observation } : fail('PRICE_STALE');
 }
 /** CoinGecko's onchain token prices through the CG-001 provider (its cache, pauses and plan), batched per evaluation. */
-export function coinGeckoTokenSource(provider: Pick<CoinGeckoOnchainProvider, 'tokenPrices'>, maxAgeMs = TOKEN_PRICE_MAX_AGE_MS): TokenPriceSource {
+export function coinGeckoTokenSource(provider: Pick<CoinGeckoOnchainProvider, 'tokenPrices'>, maxAgeMs = TOKEN_PRICE_MAX_AGE_MS,
+  evidence: TokenObservation['evidence'] = 'PUBLIC_READ_ONLY'): TokenPriceSource {
   return Object.freeze({ id: 'coingecko' as const, maxAgeMs, async observe(tokens: readonly MarketToken[], now: Date) {
     const results = new Map<string, TokenPriceResult>(), byMint = new Map(tokens.map(token => [token.mint, token] as const)), mints = [...byMint.keys()];
     for (let start = 0; start < mints.length; start += TOKEN_PRICE_BATCH) {
       const batch = mints.slice(start, start + TOKEN_PRICE_BATCH);
       const read = await provider.tokenPrices({ chain: SOLANA_MAINNET_CHAIN, addresses: batch }).catch(() => null);
-      for (const mint of batch) results.set(mint, resultOf(read, byMint.get(mint)!, now, maxAgeMs));
+      for (const mint of batch) results.set(mint, resultOf(read, byMint.get(mint)!, now, maxAgeMs, evidence));
     }
     return results;
   } });
 }
 /**
  * The deployment's token source: CoinGecko, wherever the server-side CoinGecko configuration is usable (the web deployment and the Railway worker
- * read the same `COINGECKO_API_KEY` / `COINGECKO_API_PLAN`); otherwise none, and a token rule cannot be created (PRICE_ASSET_NOT_OBSERVABLE).
+ * read the same CoinGecko key and plan variables, docs/deploy/ENVIRONMENT.md); otherwise none, and a token rule cannot be created (PRICE_ASSET_NOT_OBSERVABLE).
  */
 export function tokenSourceOf(env: Env, fetchImpl?: typeof fetch): TokenPriceSource | null {
   const provider = createCoinGeckoOnchainProvider({ env, ...fetchImpl ? { fetcher: fetchImpl } : {} });
-  return provider.plan() ? coinGeckoTokenSource(provider) : null;
+  // CG-009: an observation read from the browser tests' loopback fixture server is MOCKED evidence, never a public read.
+  return provider.plan() ? coinGeckoTokenSource(provider, TOKEN_PRICE_MAX_AGE_MS, env.FLOFI_COINGECKO_HARNESS === 'MOCKED_LOOPBACK_ONLY' ? 'MOCKED' : 'PUBLIC_READ_ONLY') : null;
 }

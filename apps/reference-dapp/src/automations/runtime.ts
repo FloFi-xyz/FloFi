@@ -45,7 +45,7 @@ export async function automationHost(env: Env, config: AutomationConfig, host?: 
 
 export type AutomationSeams = { readonly runtime?: EngineRuntime; readonly price?: PriceSource; readonly channelSeams?: ProviderSeams; readonly channelLog?: ChannelLogSink | null;
   readonly fetch?: typeof fetch;
-  /** CG-008: the tests' token source (default: CoinGecko where `COINGECKO_API_KEY` is configured on this process, else none). */
+  /** CG-008: the tests' token source (default: CoinGecko where its server-side key is configured on this process, else none). */
   readonly tokens?: TokenPriceSource | null };
 /** The Telegram notifier of this deployment (same tenant), or null when Telegram does not run here. */
 export function channelNotifier(env: Env, host: AutomationHost, now: () => Date, seams: AutomationSeams = {}): ChannelNotifier | null {
