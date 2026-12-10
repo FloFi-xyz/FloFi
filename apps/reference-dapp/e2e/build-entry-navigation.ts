@@ -164,16 +164,11 @@ export async function expectProductSection(page: Page, section: ProductSection):
 }
 
 /**
- * P0 approved UX (board 06): in the public chat-first workspace the Simulate section's former "Simulation details" disclosure (the Simulation
- * Summary and the Review) is the Review panel's collapsed "Technical details". P0 hotfix (Simulate layout): the panel (eyebrow REVIEW, "You are
- * authorizing") is an `aside` named "Review" docked INSIDE the Canvas frame at every width (beside the graph on a wide frame, under it otherwise);
- * it is never a column of its own and has no authorize control.
+ * P0 hotfix (Simulate layout): the Review panel is an `aside` named "Review" docked INSIDE the Canvas frame at every width (beside the graph on a
+ * wide frame, under it otherwise); it is never a column of its own and has no authorize control. V2 UX cleanup 001 (owner-authorized): the public
+ * panel has no "Technical details" (the Simulation Summary and the Review & Authorization summary stay on the engineering workspace only).
  */
 export const simulationReviewPanel = (page: Page) => page.locator('section.simulate-workspace .simulation-workflow-canvas > .simulate-canvas-body > aside.canvas-review-dock');
-async function expandDetails(details: Locator): Promise<void> {
-  if (!(await details.evaluate(element => (element as HTMLDetailsElement).open))) await details.locator('summary').first().click();
-  await expect(details).toHaveAttribute('open', '');
-}
 /** Shows the Review panel (docked in the Canvas frame); nothing is simulated, accepted or signed. */
 export async function openSimulationReviewPanel(page: Page): Promise<Locator> {
   await expect(page.locator('section.simulate-workspace')).toHaveAttribute('data-review-panel', 'open');
@@ -182,12 +177,16 @@ export async function openSimulationReviewPanel(page: Page): Promise<Locator> {
   await expect(panel).toBeVisible();
   return panel;
 }
-/** The former "Simulation details": the Review panel's Technical details (the Simulation Summary and the Review & Authorization surface). */
-export async function openReviewTechnicalDetails(page: Page): Promise<Locator> {
+/**
+ * V2 UX cleanup 001: the public Review panel (shown, nothing simulated, accepted or signed) carries no "Technical details" section nor its expand
+ * control, and none of the engineering surfaces it used to hold (the Simulation Summary, the Review & Authorization summary).
+ */
+export async function openPublicReviewPanel(page: Page): Promise<Locator> {
   const panel = await openSimulationReviewPanel(page);
-  const technical = panel.locator('details.review-panel-technical').first();
-  await expandDetails(technical);
-  return technical;
+  await expect(panel.locator('details.review-panel-technical')).toHaveCount(0);
+  await expect(panel).not.toContainText('Technical details');
+  await expect(page.locator('main .review-authorization-details, main .simulation-technical, main .review-workspace')).toHaveCount(0);
+  return panel;
 }
 
 /**

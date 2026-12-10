@@ -197,17 +197,13 @@ for (const value of ['light', 'dark'] as const) {
       await theme(page, value);
     }
     await page.evaluate(() => window.flofiRunDetailAcceptance.show('completed'));
-    await expect(detail.locator('.execution-plan')).toContainText('Actual received');
-    await expect(detail.locator('.execution-plan')).toContainText('0.0243 WETH');
-    await expect(detail.locator('.dashboard-run-evidence')).toContainText('Archive integrity verified');
-    const disclosure = detail.locator('.execution-receipt-technical > summary');
-    await disclosure.focus(); await disclosure.press('Enter');
-    await expect(detail.locator('details')).toHaveAttribute('open', '');
+    // V2 UX cleanup 001 (owner-authorized): the record page is its receipt (no Technical details); a theme change keeps it as it is and does nothing.
+    await expect(detail.locator('.execution-receipt')).toContainText('0.0243 WETH');
+    await expect(detail.locator('details.execution-receipt-technical')).toHaveCount(0); await expect(detail).not.toContainText('Technical details');
     await theme(page, value === 'light' ? 'dark' : 'light');
-    await expect(detail.locator('details')).toHaveAttribute('open', '');
-    await expect(detail.locator('.execution-plan')).toContainText('0.0243 WETH');
+    await expect(detail.locator('.execution-receipt')).toContainText('0.0243 WETH');
     expect(await page.evaluate(() => window.flofiRunDetailAcceptance.counts())).toEqual({ back: 0, reloaded: 0, executeNavigation: 0, built: 0 });
-    await theme(page, value); await disclosure.click();
+    await theme(page, value);
     await page.screenshot({ style: 'nextjs-portal{display:none}', path: `.tmp/ux006d-run-completed-${value}.png`, fullPage: true });
     await page.evaluate(() => window.flofiRunDetailAcceptance.show('partial'));
     await page.screenshot({ style: 'nextjs-portal{display:none}', path: `.tmp/ux006d-run-partial-${value}.png`, fullPage: true });
@@ -219,12 +215,10 @@ for (const value of ['light', 'dark'] as const) {
     await expect(detail.getByRole('heading', { name: 'Execution details temporarily unavailable', exact: true })).toBeVisible();
     await expect(detail.getByRole('heading', { name: 'Run not found', exact: true })).toHaveCount(0);
     await page.evaluate(() => window.flofiRunDetailAcceptance.show('legacy'));
-    await expect(detail).toContainText('Original workflow details are unavailable');
-    // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001: a legacy record's requests are under its collapsed Technical details, one click away.
-    const technical = detail.locator('details.execution-receipt-technical');
-    if (await technical.getAttribute('open') === null) await technical.locator('> summary').click();
-    await expect(detail.locator('.dashboard-recorded-requests')).toBeVisible();
-    await expect(detail.locator('.execution-timeline')).toHaveCount(0);
+    // A legacy record is never given a reconstructed timeline; its recorded requests stay in the record (V2 UX cleanup 001: no Technical details).
+    await expect(detail.locator('.execution-receipt')).toBeVisible();
+    await expect(detail.locator('details.execution-receipt-technical')).toHaveCount(0); await expect(detail).not.toContainText('Technical details');
+    await expect(detail.locator('.execution-timeline, .dashboard-recorded-requests')).toHaveCount(0);
   });
 
   test(`${value} common widths preserve cards, attention, long values and evidence without overflow`, async ({ page }) => {
@@ -248,7 +242,7 @@ for (const value of ['light', 'dark'] as const) {
       for (const width of [1440, 1024, 768, 375, 320]) { await page.setViewportSize({ width, height: 1000 }); await noOverflow(page); }
     }
     await page.evaluate(() => { window.flofiRunDetailAcceptance.show('partial'); window.flofiRunDetailAcceptance.longTitle(); });
-    await workspace(page).locator('.execution-receipt-technical > summary').click(); await noOverflow(page);
+    await expect(workspace(page).locator('details.execution-receipt-technical')).toHaveCount(0); await noOverflow(page);
     await page.screenshot({ style: 'nextjs-portal{display:none}', path: `.tmp/ux006d-run-partial-${value}-320.png`, fullPage: true });
   });
 }

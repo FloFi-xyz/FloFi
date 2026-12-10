@@ -306,8 +306,8 @@ for (const width of [1920, 1440, 1280, 1024, 390, 375]) test(`chat-first layout 
     await openEditorSection(page, name);
     await expect(page.locator(grid)).toBeVisible();
     // One column: the canvas (or timeline) frame — never a column of its own beside the chat. P0 hotfix (Simulate layout): on Simulate the
-    // Review panel (no authorize control) is docked INSIDE the Canvas frame at every width; the Simulation Summary sits in its collapsed
-    // Technical details.
+    // Review panel (no authorize control) is docked INSIDE the Canvas frame at every width. V2 UX cleanup 001 (owner-authorized): the panel has
+    // no Technical details, and the Simulation Summary is not part of the public workspace.
     expect((await page.locator(grid).evaluate(element => getComputedStyle(element).gridTemplateColumns)).trim().split(/\s+/)).toHaveLength(1);
     if (name === 'Simulate') {
       // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (B2): Simulate's panel states the simulation result (the Review is authorized on Execute).
@@ -316,7 +316,7 @@ for (const width of [1920, 1440, 1280, 1024, 390, 375]) test(`chat-first layout 
       await expect(page.locator('.simulation-workflow-canvas .canvas-review-dock')).toHaveCount(1);
     }
     // BUILD0-UX-001: Execute shows its short status panel instead of collapsed details (and no technical disclosure).
-    if (details) { await expect(page.locator(summary)).toBeHidden(); await openSimulationReviewPanel(page); await expect(page.locator(`${details} > summary`)).toBeVisible(); }
+    if (details) { await expect(page.locator(summary)).toHaveCount(0); await openSimulationReviewPanel(page); await expect(page.locator(details)).toHaveCount(0); }
     else { await expect(page.locator(summary)).toBeVisible(); await expect(page.locator('.execution-details, .execute-technical')).toHaveCount(0); }
     // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (E11, P2-04, A10, intentional): up to 800 px the chat is the Conversation pane of the Plan /
     // Conversation switch (never stacked below the stage); the stage is the Plan pane.

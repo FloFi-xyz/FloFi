@@ -4,7 +4,7 @@ import { build } from 'vite';
 import { transferMessagesUnavailable } from './transfer-messages-unavailable';
 import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
-import { detailHash, detailOrderId, detailDestinationHash } from '../src/test-utils/run-detail-fixture';
+import { detailHash, detailDestinationHash } from '../src/test-utils/run-detail-fixture';
 
 // Isolated browser presentation fixtures reuse the production components and UX-005 projectors.
 let bundle: string;
@@ -35,17 +35,20 @@ test.beforeEach(async ({ page }) => {
   await page.evaluate(() => (window as unknown as { FloFiRunDetailAcceptance: { mount(element: HTMLElement): void } }).FloFiRunDetailAcceptance.mount(document.getElementById('acceptance-root')!));
   await expect(page.locator('.execution-receipt')).toBeVisible();
 });
-/** BUILD-FLOFI-UX-REFINEMENT-HISTORY-001: everything but the receipt is under one collapsed "Technical details"; opens it (idempotent). */
-async function openTechnical(page: Page) {
-  const technical = page.locator('details.execution-receipt-technical');
-  if (await technical.getAttribute('open') === null) await technical.locator('> summary').click();
-  await expect(technical).toHaveAttribute('open', '');
+/**
+ * V2 UX cleanup 001 (owner-authorized): the public record page is its receipt; the "Technical details" it once held (timeline, evidence, archive
+ * integrity, identifiers) is not shown, while the record itself is unchanged.
+ */
+async function expectReceiptOnly(page: Page) {
+  await expect(page.locator('details.execution-receipt-technical')).toHaveCount(0);
+  await expect(page.locator('.dashboard-run-detail')).not.toContainText('Technical details');
+  await expect(page.locator('.execution-plan, .execution-evidence-details, .dashboard-run-evidence, .dashboard-recorded-requests')).toHaveCount(0);
 }
 test.afterEach(({ page }) => { expect(errors.get(page)).toEqual([]); });
 
-// BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (intentional change, workstream B): the record opens on its receipt; the timeline, planned and actual
-// values, evidence, archive integrity and identifiers are kept, under one collapsed "Technical details".
-test('saved run receipt first, actual values, archive evidence and technical details one click away, all read-only', async ({ page }) => {
+// BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (workstream B): the record opens on its receipt. V2 UX cleanup 001 (owner-authorized): it has no
+// "Technical details" section any more.
+test('saved run receipt: actual values, cost, steps and the transaction link, read-only, with no Technical details', async ({ page }) => {
   const receipt = page.locator('.execution-receipt');
   await expect(receipt.getByRole('heading', { level: 1 })).toHaveText('Swap — Completed');
   await expect(receipt).toContainText('You sent'); await expect(receipt).toContainText('100 USDC');
@@ -53,15 +56,9 @@ test('saved run receipt first, actual values, archive evidence and technical det
   await expect(receipt).toContainText('Network fee'); await expect(receipt).toContainText('0.0003 ETH');
   await expect(receipt).toContainText('Steps completed'); await expect(receipt).toContainText('1 of 1');
   await expect(receipt.getByRole('link', { name: /^View transaction/ })).toHaveAttribute('href', `https://sepolia.basescan.org/tx/${detailHash}`);
-  await expect(page.locator('details')).toHaveCount(1); await expect(page.locator('details')).not.toHaveAttribute('open', '');
-  await expect(page.getByRole('list', { name: 'Workflow step progression' })).toBeHidden();
-  const technical = page.locator('details.execution-receipt-technical > summary');
-  await technical.focus(); await technical.press('Enter');
-  await expect(page.getByRole('list', { name: 'Workflow step progression' })).toContainText('0.0243 WETH');
-  await expect(page.getByRole('group', { name: 'Planned and actual values' })).toContainText('0.025 WETH');
-  await expect(page.getByRole('region', { name: 'Evidence', exact: true })).toContainText('Archive integrity verified');
-  await expect(page.locator('.dashboard-final-result')).toHaveText('Execution completed');
-  await expect(page.locator('.execution-evidence-details')).toContainText('Saved execution record');
+  await expect(page.locator('details')).toHaveCount(0);
+  await expect(page.getByRole('list', { name: 'Workflow step progression' })).toHaveCount(0);
+  await expectReceiptOnly(page);
   await expect(page.getByRole('button', { name: 'Authorize in wallet', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Back to the Canvas', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Back to Dashboard' }).click();
@@ -73,15 +70,17 @@ test('partial, failed, declined, unresolved, and recovered records retain their 
   for (const [mode, label, status] of [['partial', 'Execution partially completed', 'Partially completed'], ['failed', 'Execution failed', 'Failed'], ['declined', 'Transaction not submitted', 'Transaction not submitted'], ['unresolved', 'Execution status unresolved', 'Unresolved'], ['recovered', 'Execution completed', 'Completed']] as const) {
     await page.evaluate(value => window.flofiRunDetailAcceptance.show(value), mode);
     await expect(page.locator('.execution-receipt-status')).toHaveText(`— ${status}`);
-    await expect(page.locator('.dashboard-final-result')).toHaveText(label);
+    // The recorded result's own words were in the removed record section; the receipt's status keeps each meaning.
+    void label;
+    await expectReceiptOnly(page);
     // Completed-result language only for an observed effect.
     if (mode !== 'recovered') await expect(page.locator('.execution-receipt')).not.toContainText('You received');
     await expect(page.getByRole('button', { name: /^(Retry|Authorize in wallet|Open current execution|Continue execution)$/ })).toHaveCount(0);
   }
-  await expect(page.locator('.dashboard-recovery-summary')).toContainText('Recovered');
+  // Restoration alone is never stated as recovery on the public page (the recovery and reconciliation notes stay in the record).
   await page.evaluate(() => window.flofiRunDetailAcceptance.show('restored'));
-  await expect(page.locator('.dashboard-recovery-summary')).toContainText('Saved result restored');
-  await expect(page.locator('.dashboard-recovery-tags')).not.toContainText('Recovered');
+  await expect(page.locator('.execution-receipt')).not.toContainText('Recovered');
+  await expectReceiptOnly(page);
 });
 
 test('a refunded Bitcoin purchase has two transaction references and a readable mobile network row', async ({ page, networkGuard }) => {
@@ -112,43 +111,32 @@ test('a refunded Bitcoin purchase has two transaction references and a readable 
 test('bridge settlement and CoW order IDs keep correct labels, amounts, networks and limitations', async ({ page }) => {
   await page.evaluate(() => window.flofiRunDetailAcceptance.show('bridge-pending'));
   await expect(page.locator('.execution-receipt')).toContainText('In progress');
-  await expect(page.locator('.execution-receipt')).not.toContainText('You received');
-  await openTechnical(page);
-  await expect(page.locator('.execution-plan')).toContainText('Source transaction');
-  await expect(page.locator('.execution-plan')).toContainText('Destination transaction');
-  await expect(page.locator('.execution-plan')).not.toContainText('4.89 USDC');
-  await expect(page.locator('.execution-plan').locator(`a[href="https://sepolia.arbiscan.io/tx/${detailDestinationHash}"]`)).toBeVisible();
+  await expect(page.locator('.execution-receipt')).not.toContainText('4.89 USDC');
+  await expect(page.locator('.execution-receipt').locator(`a[href$="${detailHash}"]`).first()).toBeVisible();
+  await expectReceiptOnly(page);
   await page.evaluate(() => window.flofiRunDetailAcceptance.show('bridge-completed'));
   await expect(page.locator('.execution-receipt')).toContainText('Base Sepolia');
   await expect(page.locator('.execution-receipt')).toContainText('Arbitrum Sepolia');
   await expect(page.locator('.execution-receipt')).toContainText('4.89 USDC');
-  await expect(page.locator('.execution-plan')).toContainText('4.89 USDC');
-  await expect(page.locator('.execution-plan')).toContainText('4.9 USDC');
+  // A CoW order is never given a transaction it does not have; the order's identifiers and scripted limitations stay in the record.
   await page.evaluate(() => window.flofiRunDetailAcceptance.show('cow-pending'));
-  await expect(page.locator('.execution-plan')).toContainText('Order ID');
-  await expect(page.locator('.execution-plan')).toContainText('Orderbook reports bought');
-  await expect(page.locator('.execution-plan')).not.toContainText('Action transaction');
-  await expect(page.locator('.dashboard-evidence-limitations')).toContainText('CoW orderbook and settlement are scripted');
+  await expect(page.locator('.execution-receipt')).toContainText('CoW Protocol');
+  await expect(page.locator('.execution-receipt')).not.toContainText('Action transaction');
   await expect(page.getByRole('link', { name: 'View transaction', exact: true })).toHaveCount(0);
-  await page.evaluate(() => window.flofiRunDetailAcceptance.show('cow-cancelled'));
-  await expect(page.locator('.execution-plan')).toContainText('Cancellation requested');
+  await expectReceiptOnly(page);
 });
 
-test('copy keeps full transaction and order identifiers and handles unavailable clipboard', async ({ page }) => {
+test('copy keeps the full value and handles an unavailable clipboard', async ({ page }) => {
   await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (value: string) => { Object.assign(window, { runDetailCopied: value }); } } }));
   // The receipt's wallet: shortened on screen, copied whole.
   await page.locator('.execution-receipt').getByRole('button', { name: 'Copy Wallet', exact: true }).click();
   expect(await page.evaluate(() => (window as unknown as { runDetailCopied: string }).runDetailCopied)).toMatch(/^0x1{40}$/);
-  await openTechnical(page);
-  const transaction = page.getByRole('button', { name: `Copy transaction ${detailHash}`, exact: true }).first();
-  await transaction.click(); await expect(transaction).toHaveText('Copied');
-  expect(await page.evaluate(() => (window as unknown as { runDetailCopied: string }).runDetailCopied)).toBe(detailHash);
-  await page.evaluate(() => window.flofiRunDetailAcceptance.show('cow-pending'));
-  await openTechnical(page);
-  const order = page.getByRole('button', { name: `Copy order ${detailOrderId}`, exact: true }).first();
-  await order.click(); expect(await page.evaluate(() => (window as unknown as { runDetailCopied: string }).runDetailCopied)).toBe(detailOrderId);
+  await expect(page.locator('.execution-receipt').getByRole('button', { name: 'Copy Wallet', exact: true })).toHaveText('Copied');
+  // A denied clipboard shows the whole value to copy by hand, never a silent failure.
   await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('Fixture clipboard denied'); } } }));
-  await order.click(); await expect(page.locator('.execution-plan')).toContainText(`Copy unavailable. Order ID: ${detailOrderId}`);
+  await page.evaluate(() => window.flofiRunDetailAcceptance.show('completed'));
+  await page.locator('.execution-receipt').getByRole('button', { name: 'Copy Wallet', exact: true }).click();
+  await expect(page.locator('.execution-receipt .execution-receipt-copy-failed')).toContainText(/Copy unavailable\. 0x1{40}/);
   await page.setViewportSize({ width: 320, height: 1000 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
@@ -162,22 +150,22 @@ test('not-found, unavailable history and missing legacy detail remain distinct w
   await page.getByRole('button', { name: 'Reload details', exact: true }).click();
   expect(await page.evaluate(() => window.flofiRunDetailAcceptance.counts().reloaded)).toBe(1);
   await page.evaluate(() => window.flofiRunDetailAcceptance.show('legacy'));
-  await openTechnical(page);
-  await expect(page.getByRole('region', { name: 'Recorded requests', exact: true })).toContainText('Original workflow details are unavailable');
+  await expectReceiptOnly(page);
   await expect(page.getByRole('list', { name: 'Workflow step progression' })).toHaveCount(0);
   await expect(page.locator('.execution-receipt')).not.toContainText('Steps completed');
   await expect(page.locator('.dashboard-run-detail')).not.toContainText('Actual received');
+  // The receipt keeps the real result when archived evidence cannot be loaded.
   await page.evaluate(() => window.flofiRunDetailAcceptance.show('archive-unavailable'));
-  await expect(page.locator('.dashboard-run-evidence')).toContainText('Archived evidence could not be loaded');
-  await expect(page.locator('.execution-plan')).toContainText('0.0243 WETH');
+  await expect(page.locator('.execution-receipt')).toContainText('0.0243 WETH');
+  await expectReceiptOnly(page);
 });
 
 for (const theme of ['light', 'dark'] as const) test(`${theme} Run Details preserves tokens, branding and overflow at desktop and narrow widths`, async ({ page }) => {
   await page.evaluate(value => document.documentElement.dataset.theme = value, theme);
   await page.evaluate(() => document.fonts.ready);
   expect(await page.locator('body').evaluate(element => getComputedStyle(element).fontFamily)).toMatch(/^Outfit/);
-  expect(await page.locator('.execution-transaction>span:first-child').first().evaluate(element => getComputedStyle(element).fontFamily)).toContain('IBM Plex Mono');
-  expect(await page.locator('.execution-actual-values dd').first().evaluate(element => getComputedStyle(element).fontFamily)).toContain('IBM Plex Mono');
+  // Identifiers keep the monospace face (the receipt's own copyable values; the record section's identifiers are no longer on the page).
+  expect(await page.locator('.execution-receipt-copy>span:first-child').first().evaluate(element => getComputedStyle(element).fontFamily)).toContain('IBM Plex Mono');
   expect(await page.locator('.execution-receipt').evaluate(element => {
     const sample = document.createElement('div'); sample.style.backgroundColor = 'var(--paper)'; document.body.append(sample);
     const same = getComputedStyle(sample).backgroundColor === getComputedStyle(element).backgroundColor; sample.remove(); return same;
@@ -199,7 +187,7 @@ for (const theme of ['light', 'dark'] as const) test(`${theme} Run Details prese
   // A long workflow name is clamped to two lines (whole in its tooltip); the outcome beside it stays visible.
   expect(await page.locator('.execution-receipt-title').evaluate(element => element.getAttribute('title') === element.textContent && element.getBoundingClientRect().height <= parseFloat(getComputedStyle(element).lineHeight) * 2 + 1)).toBe(true);
   await expect(page.locator('.execution-receipt-status')).toBeVisible();
-  await openTechnical(page);
+  await expectReceiptOnly(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: `.tmp/ux006c-run-partial-${theme}-320.png`, fullPage: true });
 });

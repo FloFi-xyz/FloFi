@@ -4,7 +4,7 @@ import { test, expect } from './fixtures';
 import { installJourneyWallet, walletRequests, setWalletChain } from './journey-fixtures';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { hashArtifactBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { expectEditorSection, openBuilder, openEditorSection, openReviewTechnicalDetails } from './build-entry-navigation';
+import { expectEditorSection, openBuilder, openEditorSection, openPublicReviewPanel } from './build-entry-navigation';
 
 for (const [network, chain] of [['Base Sepolia', '0x14a34'], ['Ethereum Sepolia', '0xaa36a7']] as const) {
   test(`${network}: Canvas → real read client estimate → Simulate → Review; locale preserves authority and wallet changes invalidate it`, async ({ page, request, networkGuard }) => {
@@ -32,15 +32,12 @@ for (const [network, chain] of [['Base Sepolia', '0x14a34'], ['Ethereum Sepolia'
     const workflow = workflows.at(-1)!, revision = await page.locator('.summary-bar').getAttribute('data-workflow-revision');
     const hash = hashArtifactBytes('semantic-workflow', new TextEncoder().encode(JSON.stringify(workflow)));
     await openEditorSection(page, 'Simulate');
-    // BUILD-FLOFI-CHAT-E2E-FIX-002 / P0 approved UX (board 06): the chat-first Simulation Summary (and its embedded Review) is the Review
-    // panel's collapsed Technical details (the panel is beside the canvas from 1200 px).
-    await openReviewTechnicalDetails(page);
-    const summary = page.getByRole('complementary', { name: 'Simulation Summary', exact: true });
-    const review = page.locator('.review-authorization-details');
+    // V2 UX cleanup 001 (owner-authorized): the public Review panel has no Technical details; the simulated result is read on the panel itself.
+    const panel = await openPublicReviewPanel(page);
     const primary = page.locator('.canvas-primary-action');
     await page.getByRole('button', { name: 'Simulate workflow', exact: true }).click();
-    await expect(summary.getByRole('region', { name: 'Expected result' })).toContainText('0.0005 WETH');
-    await expect(summary).not.toContainText('The workflow has changed.');
+    await expect(panel).toContainText('0.0005 WETH');
+    await expect(panel).not.toContainText('The workflow has changed.');
     // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (Caio, B2) / UX-05: Simulate states the result with no authorization; its panel's "Continue to authorization" opens
     // Execute (C1), where the one owner action, "Execute workflow" (Review acceptance, then the wallet request), is offered. This read-only
     // acceptance never clicks it: nothing is accepted or requested, and locale and wallet changes act on the fresh Review's authority.
@@ -48,10 +45,10 @@ for (const [network, chain] of [['Base Sepolia', '0x14a34'], ['Ethereum Sepolia'
     const reviewOperation = page.locator('.simulation-panel-action').getByRole('button', { name: 'Continue to authorization', exact: true });
     await expect(reviewOperation).toBeEnabled();
     await expect(page.locator('footer.summary-bar button[data-lifecycle-action]')).toHaveCount(0);
-    await review.locator('> summary').click();
-    for (const limit of ['Wallet', 'Network', 'Permissions', 'Max spend', 'Max slippage', 'Minimum received', 'Valid until']) await expect(review).toContainText(limit);
-    await expect(review.getByRole('button')).toHaveCount(0);
-    await expect(page.locator('main pre, .simulation-technical, .review-workspace')).toHaveCount(0);
+    // The decision row the panel states for a swap (its minimum); the manifest's limits are no longer shown publicly, and no engineering surface is.
+    await expect(panel).toContainText(/Minimum you receive|Estimated minimum/);
+    await expect(panel.getByRole('button', { name: /^Authorize/ })).toHaveCount(0);
+    await expect(page.locator('main pre, .simulation-technical, .review-workspace, .review-authorization-details')).toHaveCount(0);
     // Quote arrival does not edit the IR or semantic revision.
     await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', revision!);
     expect(hashArtifactBytes('semantic-workflow', new TextEncoder().encode(JSON.stringify(workflows.at(-1))))).toBe(hash);

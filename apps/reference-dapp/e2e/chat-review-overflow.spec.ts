@@ -53,8 +53,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 800
     await page.evaluate(() => (window as unknown as { FloFiChatReviewAcceptance: { mount(element: HTMLElement): void } }).FloFiChatReviewAcceptance.mount(document.getElementById('acceptance-root')!));
     const panel = page.getByRole('complementary', { name: 'FloFi Assistant' }), card = panel.getByRole('region', { name: 'Workflow review' });
     await expect(card).toBeVisible();
-    await card.locator('summary', { hasText: 'Technical details' }).click();
-    await expect(card.getByRole('term').filter({ hasText: /^Quote binding$/ })).toBeVisible();
+    // V2 UX cleanup 001 (owner-authorized): the card has no Technical details section (nor its expand control).
+    await expect(card.locator('details')).toHaveCount(0);
+    await expect(card).not.toContainText('Technical details');
     const layout = await panel.evaluate(element => {
       const log = element.querySelector('.chat-messages')!, review = log.querySelector('.conversation-review')!, bubble = review.closest('.message')!;
       const right = (node: Element) => node.getBoundingClientRect().right, edge = right(log);

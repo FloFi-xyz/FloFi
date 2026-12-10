@@ -83,16 +83,14 @@ test('Swap → Supply → Borrow on Base: the Editor asks the wallet for ONE wal
   await page.locator('.simulation-panel-action').getByRole('button', { name: 'Continue to authorization', exact: true }).click();
   // No action in the Review panel (the footer hosts Authorize); only disclosures (an exact value, a hint, a recipient) may be buttons here.
   await expect(panel(page).locator('button:not([aria-expanded]):visible')).toHaveCount(0);
-  // Board 06: what is being authorized in plain words; the group breakdown and the rest wait under the collapsed "Technical details".
+  // Board 06: what is being authorized in plain words. V2 UX cleanup 001 (owner-authorized): no Technical details; the Aave health factor after the
+  // batch and its floor are a visible row before signing, and the batch's calls are checked exactly on the wallet request below.
   await expect(panel(page).getByRole('heading', { name: 'Check your operation', exact: true })).toBeVisible({ timeout: 60_000 });
   await expect(panel(page).getByRole('list', { name: 'Steps', exact: true }).first()).toContainText(/Swap\s*3 USDC → (≈ )?[\d.,]+ WETH/, { timeout: 60_000 });
   await expect(panel(page).locator('.review-block-rows')).toContainText('Expected wallet confirmations1');
-  await expect(panel(page).locator('.editor-run-mechanism')).toBeHidden();
-  await panel(page).getByText('Technical details', { exact: true }).click();
-  await expect(panel(page).locator('.editor-run-mechanism')).toBeVisible({ timeout: 60_000 });
-  await expect(panel(page).locator('.editor-run-mechanism')).toHaveAttribute('data-mode', 'ONE_WALLET_CONFIRMATION', { timeout: 60_000 });
-  await expect(panel(page)).toContainText('5 calls in the batch (2 token approvals)');
-  await expect(panel(page)).toContainText('(FloFi requires at least 2.00)');
+  await expect(panel(page).locator('.editor-run-mechanism')).toHaveCount(0);
+  await expect(panel(page)).not.toContainText('Technical details');
+  await expect(panel(page).locator('.review-block-rows')).toContainText('(FloFi requires at least 2.00)');
   expect(log.methods).toContain('wallet_getCapabilities');
   expect(log.sent).toEqual([]);
 

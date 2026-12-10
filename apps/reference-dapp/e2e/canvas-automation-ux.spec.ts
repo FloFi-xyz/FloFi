@@ -2,7 +2,7 @@
 import { test, expect, readWorkflowIr, applyPendingProposal } from './fixtures';
 import { installSupplyWallet, supplySendCount, SUPPLY_OWNER } from './supply-fixtures';
 import { configureCanvasAction, configureCanvasPool } from './composer-authoring-fixtures';
-import { openBuilder, openEditorSection, openReviewTechnicalDetails, simulationReviewPanel } from './build-entry-navigation';
+import { openBuilder, openEditorSection, openPublicReviewPanel, simulationReviewPanel } from './build-entry-navigation';
 import { chooseLanguage } from './app-origin';
 
 for (const action of ['swap', 'bridge', 'supply', 'borrow', 'repay', 'withdraw', 'pool', 'lending', 'transfer']) test(`Canvas parity without Advanced action setup: ${action}`, async ({ page }) => {
@@ -42,16 +42,13 @@ test('normal Simulate has concise safety details and no engineering or duplicate
   await installSupplyWallet(page); await openBuilder(page);
   await page.getByRole('button', { name: 'Add swap', exact: true }).click(); await configureCanvasAction(page, '1');
   await openEditorSection(page, 'Simulate');
-  // BUILD-FLOFI-CHAT-E2E-FIX-002 / P0 approved UX (board 06): the chat-first Simulation Summary (and its embedded Review) is the Review
-  // panel's collapsed Technical details (the panel is beside the canvas from 1200 px).
-  await openReviewTechnicalDetails(page);
-  const details = page.locator('.review-authorization-details');
-  await details.locator('summary').click();
-  for (const text of ['Wallet', 'Network', 'Permissions']) await expect(details).toContainText(text);
+  // V2 UX cleanup 001 (owner-authorized): the public Review panel has no Technical details; it lists the operations as configured.
+  const panel = await openPublicReviewPanel(page);
+  await expect(panel.locator('.operation-summary').first()).toBeVisible();
   for (const selector of ['.review-workspace', '.simulation-technical', '.review-technical', '[data-workflow-ir]', '.observation-panel']) await expect(page.locator(selector)).toHaveCount(0);
   for (const text of ['Advanced action setup', 'Generate mocked artifacts', 'ARTIFACTS: EMPTY', 'ARTIFACTS: CURRENT', 'Base read-only observation', 'NOT EVIDENCE · NOT AN AUTHORIZATION INPUT']) await expect(page.getByText(text, { exact: true })).toHaveCount(0);
   await expect(page.locator('main pre')).toHaveCount(0);
-  await expect(details.locator('button.primary')).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: /^Authorize/ })).toHaveCount(0);
   for (const width of [1440, 768, 390]) {
     await page.setViewportSize({ width, height: 900 });
     // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (Caio, B2) / UX-05: Simulate's ONE primary action (Simulate workflow) is in its contextual panel; the
