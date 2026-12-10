@@ -67,7 +67,9 @@ describe('board 06: what the owner is authorizing, in plain words', () => {
 describe('KAN-20: the Review block of a Solana Batch Payment', () => {
   const SOLANA = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', OWNER = '7Np41oeYqPefeNQEHSv1UDhYrehxin3NStELsSKCT4K2';
   const recipients = ['CtV2foUoy5uJaK5Wybz8Nf1xmC6TgDv93itdja7n9yvH', '92yJ8DJi8fbWhAjeK39QZWR1skhE39MzE4etRiWMzntw'];
-  const usdc = (units: string) => ({ asset: `${SOLANA}/token:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`, units, decimals: 6, symbol: 'USDC', text: `${Number(units) / 1e6} USDC` });
+  // Solana's public USDC mint (a CAIP-19 token reference, never a credential).
+  const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const usdc = (units: string) => ({ asset: `${SOLANA}/token:${USDC_MINT}`, units, decimals: 6, symbol: 'USDC', text: `${Number(units) / 1e6} USDC` });
   const batch = (maximumAccountCreationLamports: string) => ({ atomic: true as const, asset: { symbol: 'USDC', decimals: 6 }, total: '3000000', estimatedFeeLamports: '5000',
     accountCreationLamports: '0', maximumAccountCreationLamports, maximumNetworkCostLamports: String(5000n + BigInt(maximumAccountCreationLamports)),
     requiredLamports: '6000000', transactionBytes: 530 });

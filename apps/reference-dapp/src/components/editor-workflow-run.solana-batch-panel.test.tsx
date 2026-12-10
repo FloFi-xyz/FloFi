@@ -28,7 +28,9 @@ import type { Language } from '../i18n/locale';
 
 const SOLANA = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', OWNER = '2CERLkG39Jq8zc8FaVkmHjkpsptwQVFMwzvWQgdtmCzb', FUTURE = '2999-01-01T00:00:00.000Z';
 const RECIPIENTS = ['C4o8DvwfiPWCQPPH4AfDLBtG7vbCixVKYdwj1S4pDrty', '8WcnkMD1aZFGDppfnerV37Fob9W1ij3yHkCL3LWgVKiG', 'CtV2foUoy5uJaK5Wybz8Nf1xmC6TgDv93itdja7n9yvH'];
-const usdc = (units: string) => ({ asset: `${SOLANA}/token:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`, units, decimals: 6, symbol: 'USDC', text: `${Number(units) / 1e6} USDC` });
+// Solana's public USDC mint (a CAIP-19 token reference, never a credential).
+const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+const usdc = (units: string) => ({ asset: `${SOLANA}/token:${USDC_MINT}`, units, decimals: 6, symbol: 'USDC', text: `${Number(units) / 1e6} USDC` });
 const batch = { atomic: true as const, asset: { symbol: 'USDC', decimals: 6 }, total: '6000000', estimatedFeeLamports: '5000', accountCreationLamports: '2039280',
   maximumAccountCreationLamports: '6117840', maximumNetworkCostLamports: '6122840', requiredLamports: '7013720', transactionBytes: 621 };
 const review = (patch: Partial<EditorExecutionReview> = {}): EditorExecutionReview => ({ workflowHash: '0x' + '2'.repeat(64), stepCount: 3, owner: OWNER,
