@@ -6,6 +6,16 @@ export const portugueseReview: Readonly<Record<string, string>> = {
   'Simulate again to refresh network fees and token permissions before review.': 'Simule novamente para atualizar as taxas de rede e as permissões de tokens antes da revisão.',
   'Aggregator': 'Agregador', 'Route segment': 'Trecho da rota', 'Estimate from {0}': 'Estimativa de {0}',
   'Jupiter did not answer in time. Simulate again in a moment.': 'A Jupiter não respondeu a tempo. Aguarde um momento e simule novamente.',
+  'Jupiter has no route for this token pair and amount right now, so nothing was simulated or sent. Try another amount, or try again later.':
+    'A Jupiter não tem rota para este par de tokens e este valor agora, então nada foi simulado nem enviado. Tente outro valor ou tente novamente mais tarde.',
+  'This token uses the Token-2022 program. FloFi\'s Jupiter swap verifies classic SPL tokens only, so nothing was simulated or sent.':
+    'Este token usa o programa Token-2022. O swap da FloFi pela Jupiter verifica apenas tokens SPL clássicos, então nada foi simulado nem enviado.',
+  'No token exists on Solana at this mint address, so nothing was simulated or sent. Check the mint.':
+    'Não existe token na Solana neste endereço de mint, então nada foi simulado nem enviado. Confira o mint.',
+  'This address is not a token mint FloFi can verify on Solana, so nothing was simulated or sent.':
+    'Este endereço não é um mint de token que a FloFi consiga verificar na Solana, então nada foi simulado nem enviado.',
+  'This token\'s decimals on Solana differ from the ones in this workflow, so nothing was simulated or sent. Prepare the swap again.':
+    'As casas decimais deste token na Solana são diferentes das deste fluxo, então nada foi simulado nem enviado. Prepare o swap novamente.',
   'Jupiter is limiting requests. Wait a moment and simulate again.': 'A Jupiter está limitando as solicitações. Aguarde um momento e simule novamente.',
   'Check your workflow': 'Verifique o seu fluxo', 'Add an action to your workflow': 'Adicione uma ação ao seu fluxo',
   'Complete its configuration on the Canvas before executing.': 'Conclua a configuração no Canvas antes de executar.', 'Complete its configuration on the Canvas before simulating.': 'Conclua a configuração no Canvas antes de simular.',

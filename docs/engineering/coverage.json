@@ -1214,6 +1214,10 @@
       "path": "packages/reference-compiler/test/jupiter.test.ts",
       "stage": "unit"
     },
+    "reference-compiler.jupiter-unlisted-mints": {
+      "path": "packages/reference-compiler/test/jupiter-unlisted-mints.test.ts",
+      "stage": "unit"
+    },
     "reference-compiler.liquidity": {
       "path": "packages/reference-compiler/test/liquidity.test.ts",
       "stage": "unit"
@@ -3604,6 +3608,7 @@
         "app.server.base-swap",
         "reference-compiler.compile.fork",
         "reference-compiler.jupiter",
+        "reference-compiler.jupiter-unlisted-mints",
         "reference-compiler.native-eth",
         "reference-compiler.orca-mainnet-liquidity"
       ],
@@ -6297,6 +6302,7 @@
         "app.e2e.workflow-ux-authoring",
         "reference-compiler.compile.fork",
         "reference-compiler.jupiter",
+        "reference-compiler.jupiter-unlisted-mints",
         "reference-compiler.native-eth",
         "reference-compiler.orca-mainnet-liquidity",
         "app.domain.slippage-range-message"
@@ -7886,6 +7892,7 @@
         "app.server.base-swap",
         "reference-compiler.compile.fork",
         "reference-compiler.jupiter",
+        "reference-compiler.jupiter-unlisted-mints",
         "reference-compiler.native-eth",
         "reference-compiler.orca-mainnet-liquidity",
         "reference-compiler.kora",
@@ -8433,6 +8440,7 @@
         "app.server.base-swap",
         "reference-compiler.compile.fork",
         "reference-compiler.jupiter",
+        "reference-compiler.jupiter-unlisted-mints",
         "reference-compiler.native-eth",
         "reference-compiler.orca-mainnet-liquidity"
       ],
@@ -9241,6 +9249,7 @@
         "app.server.base-swap",
         "reference-compiler.compile.fork",
         "reference-compiler.jupiter",
+        "reference-compiler.jupiter-unlisted-mints",
         "reference-compiler.native-eth",
         "reference-compiler.orca-mainnet-liquidity",
         "app.server.jupiter-http"

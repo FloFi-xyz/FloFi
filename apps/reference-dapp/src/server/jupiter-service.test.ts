@@ -50,6 +50,22 @@ describe('Jupiter service lifecycle (MOCKED loopback, no public submission)', ()
     expect(observed.evidence?.bundle.environment).toBe('MOCKED');
     expect(observed.journal.entries.filter(e => e.level === 'attempt').map(e => e.toState)).toEqual(['PREPARED', 'SUBMITTING', 'PENDING', 'CONFIRMED']);
   });
+  it('swaps USDC into a discovered token named by exact mint: the same mint and decimals from Review through signature, one broadcast and reconciliation (CG-005)', async () => {
+    const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+    const s = await setup({ mints: [{ mint: BONK, decimals: 5, priceMicroUsd: 20n }] });
+    const wf: SemanticWorkflow = { schemaVersion: '1.0.0', workflowId: 'workflow-local', revision: 1, resourceEdges: [],
+      nodes: [createSolanaSwapNode('node-002', { network: 'Solana', from: 'USDC', to: `${BONK}@5`, amount: '10', slippage: '50' })] };
+    const simulated = await s.service.simulate(wf, s.wallet.owner);
+    expect(simulated.review).toMatchObject({ input: { symbol: 'USDC', decimals: 6 }, output: { mint: BONK, decimals: 5 } });
+    const record = await s.service.review(simulated.id, simulated.review.commitment, wf);
+    const begin = await s.service.begin(record.id, s.wallet.owner, wf);
+    expect(s.env.state.sent).toEqual([]);
+    await s.service.submit(record.id, s.wallet.sign(begin.unsignedTransaction));
+    expect(s.env.state.sent).toHaveLength(1);
+    const observed = await s.service.observe(record.id);
+    expect(observed).toMatchObject({ verdict: 'RECONCILED', evidenceClass: 'MOCKED', attempt: { state: 'CONFIRMED', reconciled: true } });
+    expect(observed.observations.at(-1)).toMatchObject({ inputSpent: '10000000', outputReceived: simulated.review.quote.outAmount });
+  });
   it('keeps public runs PUBLIC_READ_ONLY and refuses mainnet execution unless the owner enabled it', async () => {
     const s = await setup({}, { provenance: 'PUBLIC_MAINNET', executionEnabled: false });
     const record = await reviewed(s);

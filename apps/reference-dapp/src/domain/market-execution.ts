@@ -25,11 +25,12 @@ type Language = 'EN' | 'PT';
 export type MarketFundsNetwork = 'BASE' | 'ARBITRUM' | 'ETHEREUM' | 'ROBINHOOD';
 const FUNDS_NETWORKS: readonly MarketFundsNetwork[] = ['BASE', 'ARBITRUM', 'ETHEREUM', 'ROBINHOOD'];
 /**
- * What the person asked to do with the token(s): BUY spends `asset` to receive each token, SELL spends the token to receive `asset`. `amount` and
- * `asset` exactly as written (null when not written; "$20" is an amount without an asset). `network`: the other network named, if any.
+ * What the person asked to do with the token(s): BUY spends `asset` to receive each token, SELL spends the token to receive `asset`, PAIR spends
+ * the first of two tokens to receive the second on Solana. `amount` and `asset` exactly as written (null when not written; "$20" is an amount
+ * without an asset). `network`: the other network named, if any.
  */
 export type MarketOrder = {
-  readonly direction: 'BUY' | 'SELL'; readonly crossChain: boolean; readonly amount: string | null; readonly asset: string | null;
+  readonly direction: 'BUY' | 'SELL' | 'PAIR'; readonly crossChain: boolean; readonly amount: string | null; readonly asset: string | null;
   readonly network: MarketFundsNetwork | null;
 };
 /**
@@ -49,6 +50,14 @@ const word = (source: string) => new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${sou
 // Only the operations that move into or out of a token; sends, lending and staking keep their routing.
 const VERB = word(String.raw`swap|buy|sell|trade|bridge|convert|exchange|ape(?:\s+into)?|compr(?:a|ar|e|o)|vend(?:a|er|e|o)|troc(?:a|ar|o)|troqu(?:e|em)|convert(?:a|er|e)|fa[çc]a\s+(?:uma\s+)?ponte|ponte`);
 const SELL = word(String.raw`sell|vend(?:a|er|e|o)`);
+const BUY = word(String.raw`buy|ape(?:\s+into)?|compr(?:a|ar|e|o)`);
+/** Two tokens and these words: one swap from the first named into the second ("swap 1000 BONK for WIF", "troque 1000 do primeiro pelo segundo"). */
+const INTO = word(String.raw`into|to|for|pelo|pela|por|para|em`);
+/** A purchase names what it receives first and what it pays with after: "buy the second token with the first". */
+const PAY_WITH = word(String.raw`with|using|paying|com|usando|pagando`);
+const EACH = word(String.raw`each|every|both|cada|ambos|ambas`);
+/** "into the second and third tokens" is two purchases, never a swap between them. */
+const AND = word(String.raw`and|e|&`);
 const BRIDGE = word(String.raw`bridge|cross[\s-]?chain|ponte`);
 // "Instead" / "em vez disso": a change of the last market request; what it does not restate is kept.
 const INSTEAD = word(String.raw`instead|rather|em\s+vez(?:\s+disso)?|ao\s+inv[ée]s(?:\s+disso)?|no\s+lugar(?:\s+dele|\s+dela)?`);
@@ -86,7 +95,8 @@ function amountWritten(digits: string): string | null {
   return digits.replace(',', '.');
 }
 /** The amount and the asset the person wrote ("10 USDC", "$20", "1,5 SOL"), the asset alone ("swap USDC into …"), or nothing. */
-function amountAndAsset(text: string, tokens: readonly MarketTokenRef[], direction: 'BUY' | 'SELL'): { readonly amount: string | null; readonly asset: string | null } {
+const USD_AMOUNT = /(?:us\$|\$)\s*(\d+(?:[.,]\d+)*)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}.,])(\d+(?:[.,]\d+)*)\s*(?:dollars?|d[óo]lares?|usd)(?![\p{L}\p{N}])/iu;
+function amountAndAsset(text: string, tokens: readonly MarketTokenRef[], direction: 'BUY' | 'SELL'): { amount: string | null; asset: string | null } {
   const tokenSymbols = new Set(tokens.flatMap(token => token.symbol ? [token.symbol.toLowerCase()] : []));
   let amount: string | null = null, asset: string | null = null;
   for (const match of text.matchAll(/(?<![\p{L}\p{N}.,$#])(\d+(?:[.,]\d+)*)\s*([A-Za-z][A-Za-z0-9]{0,9})(?![\p{L}\p{N}])/gu)) {
@@ -98,7 +108,7 @@ function amountAndAsset(text: string, tokens: readonly MarketTokenRef[], directi
     break;
   }
   if (amount === null) {
-    const usd = /(?:us\$|\$)\s*(\d+(?:[.,]\d+)*)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}.,])(\d+(?:[.,]\d+)*)\s*(?:dollars?|d[óo]lares?|usd)(?![\p{L}\p{N}])/iu.exec(text);
+    const usd = USD_AMOUNT.exec(text);
     if (usd) amount = amountWritten((usd[1] ?? usd[2])!);
     // "Sell 1000 of the second token": a bare number is the token's amount; a position ("token 2", "the first 3") never is.
     else if (direction === 'SELL') for (const bare of text.matchAll(/(?<![\p{L}\p{N}.,$#])(\d+(?:[.,]\d+)*)(?![\p{L}\p{N}%]|[.,]\d)/gu)) {
@@ -187,7 +197,18 @@ function references(text: string, context: MarketContext | null): Found {
     const same = matches.filter(token => token.symbol!.toLowerCase() === symbol);
     if (same.length > 1) return { kind: 'AMBIGUOUS', candidates: same };
   }
-  return { tokens: matches };
+  // In the order the words name them (a swap between two of them reads its direction from that order).
+  const mentioned = (token: MarketTokenRef) => text.search(new RegExp(String.raw`(?<![\p{L}\p{N}])\$?${token.symbol!.trim().replace(/[.]/g, '\\.')}(?![\p{L}\p{N}])`, 'iu'));
+  return { tokens: [...matches].sort((a, b) => mentioned(a) - mentioned(b)) };
+}
+/**
+ * Two tokens of this conversation and no other asset, on Solana alone: one swap between them, from the token named first into the one named
+ * second, or, for a purchase "with" the other, the reverse. Lists ("the first three", "each", "both") stay one purchase per token.
+ */
+function pairOf(text: string, tokens: readonly MarketTokenRef[]): readonly MarketTokenRef[] | null {
+  if (tokens.length !== 2 || FIRST_N.test(text) || FOCUS_ALL.test(text) || EACH.test(text) || KNOWN_ASSET.test(text) || BRIDGE.test(text)) return null;
+  if (BUY.test(text)) return PAY_WITH.test(text) ? [tokens[1]!, tokens[0]!] : null;
+  return INTO.test(text) && !AND.test(text) ? tokens : null;
 }
 
 /**
@@ -206,8 +227,15 @@ export function marketExecutionRead(text: string, context: MarketContext | null,
   const network = otherNetwork(text);
   // A test network, or several networks with no "from", is not this reading's to decide: the request keeps its routing.
   if (network === 'TEST' || network === 'SEVERAL') return null;
-  const direction = SELL.test(text) ? 'SELL' : instead && !verb ? previous!.direction : 'BUY';
-  const written = amountAndAsset(text, found.tokens, direction);
+  // "Make it the third token instead" after a swap between two tokens: the same token spent, the newly named one received.
+  const replaced = instead && previous!.direction === 'PAIR' && found.tokens.length === 1 && found.tokens[0]!.address !== previous!.tokens[0]!.address
+    ? [previous!.tokens[0]!, found.tokens[0]!] : null;
+  const pair = network === null ? replaced ?? pairOf(text, found.tokens) ?? (instead && !verb && previous!.direction === 'PAIR' && found.tokens.length === 2 ? found.tokens : null) : null;
+  const direction = pair ? 'PAIR' : SELL.test(text) ? 'SELL' : instead && !verb && previous!.direction !== 'PAIR' ? previous!.direction : 'BUY';
+  const tokens = pair ?? found.tokens;
+  const written = amountAndAsset(text, tokens, direction === 'BUY' ? 'BUY' : 'SELL');
+  // A swap between two tokens spends an amount of the first token: a dollar figure is not one, so it is asked for, never converted.
+  if (direction === 'PAIR' && USD_AMOUNT.test(text)) written.amount = null;
   const kept: ('amount' | 'asset' | 'network')[] = [];
   const keep = <T>(value: T | null, field: 'amount' | 'asset' | 'network', before: T | null): T | null => {
     if (value !== null || !instead || before === null || previous!.direction !== direction) return value;
@@ -216,7 +244,7 @@ export function marketExecutionRead(text: string, context: MarketContext | null,
   const amount = keep(written.amount, 'amount', previous?.amount ?? null), asset = keep(written.asset, 'asset', previous?.asset ?? null);
   const other = keep(network, 'network', previous?.network ?? null);
   const crossChain = other !== null || BRIDGE.test(text);
-  return { kind: 'ORDER', order: { direction, crossChain, amount, asset, network: other }, tokens: found.tokens, kept };
+  return { kind: 'ORDER', order: { direction, crossChain, amount, asset, network: other }, tokens, kept };
 }
 
 // ---------------------------------------------------------------------------------------------------------------- copy
@@ -234,13 +262,6 @@ export function marketExecutionAmbiguous(candidates: readonly MarketTokenRef[], 
     ...candidates.map((token, index) => `${index + 1}. ${mintLine(token, language)}`),
     translate(language, 'Which one? Say the request again with its mint address, or with its position in the list. Nothing was prepared.')];
   return { text: lines.join('\n'), options: [] };
-}
-/** FloFi's Solana swaps (Jupiter) take SOL, USDC and USDT only: a same-network swap into or out of any other token is not something it can prepare. */
-export function marketSolanaSwapText(tokens: readonly MarketTokenRef[], networks: readonly string[], sell: boolean, language: Language): string {
-  return [translate(language, 'FloFi cannot prepare this swap: its Solana swaps (Jupiter) support SOL, USDC and USDT only. Not among them:'),
-    ...tokens.map(token => `· ${mintLine(token, language)}`),
-    sell ? marketSellText(language) : translate(language, 'Nothing was prepared, and no other token was used in its place. FloFi can deliver a Solana token through its cross-chain route from {0}: say where the funds come from in the same request, for example "{1}". Whether a route exists is checked at Simulate.',
-      networks.join(', '), translate(language, 'swap 10 USDC from Base into the second token'))].join('\n');
 }
 export const marketSellText = (language: Language): string => translate(language,
   'To sell a Solana token for an asset on another network, say which network receives it (for example "sell 1000 of the second token for USDC on Base"). Nothing was prepared.');

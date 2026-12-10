@@ -321,6 +321,12 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   if (error === 'UNIVERSAL_SIMULATION_TIMEOUT') return 'The bridge provider did not answer in time, so this step was not simulated and nothing was signed or sent. Try again in a moment.';
   if (error === 'JUPITER_QUOTE_TIMEOUT') return 'Jupiter did not answer in time. Simulate again in a moment.';
   if (error === 'JUPITER_RATE_LIMITED') return 'Jupiter is limiting requests. Wait a moment and simulate again.';
+  // CG-005: a token named by its exact mint is read from the chain before any route is used; each refusal says what the chain or Jupiter said.
+  if (error === 'JUPITER_NO_ROUTE') return 'Jupiter has no route for this token pair and amount right now, so nothing was simulated or sent. Try another amount, or try again later.';
+  if (error === 'SOLANA_TOKEN_PROGRAM_UNSUPPORTED') return 'This token uses the Token-2022 program. FloFi\'s Jupiter swap verifies classic SPL tokens only, so nothing was simulated or sent.';
+  if (error === 'SOLANA_MINT_NOT_FOUND') return 'No token exists on Solana at this mint address, so nothing was simulated or sent. Check the mint.';
+  if (error === 'SOLANA_MINT_INVALID') return 'This address is not a token mint FloFi can verify on Solana, so nothing was simulated or sent.';
+  if (error === 'SOLANA_MINT_DECIMALS_MISMATCH') return 'This token\'s decimals on Solana differ from the ones in this workflow, so nothing was simulated or sent. Prepare the swap again.';
   if (/^(?:JUPITER|DEVNET_SWAP)_SWAP_FAILED$/.test(error)) return 'The swap failed on chain. Only the network fee was charged.';
   if (error === 'JUPITER_WRAPPED_SOL_ACCOUNT_PRESENT') return 'Your wallet holds a wrapped SOL account. Unwrap it in your wallet before swapping SOL.';
   if (/^JUPITER_(?:SLIPPAGE_MISMATCH|MINIMUM_OUTPUT_INVALID)$/.test(error)) return 'The provider response could not be verified. Try another route or try again later.';

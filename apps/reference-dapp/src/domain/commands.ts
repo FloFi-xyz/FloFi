@@ -440,7 +440,8 @@ const plainFields = (fields: unknown, keys: readonly string[], max: number) => !
   Object.getPrototypeOf(fields) === Object.prototype && Reflect.ownKeys(fields).sort().join() === [...keys].sort().join() &&
   Object.values(fields).every(v => typeof v === 'string' && v.length <= max);
 function solanaSwapInputValid(fields: unknown): boolean {
-  if (!plainFields(fields, ['network', 'from', 'to', 'amount', 'slippage'], 40)) return false;
+  // 48: an exact `mint@decimals` side (CG-005: a token from market data) is at most 44 + 1 + 3 characters.
+  if (!plainFields(fields, ['network', 'from', 'to', 'amount', 'slippage'], 48)) return false;
   try { createSolanaSwapNode('node-preview', fields as SolanaSwapInput); return true; } catch { return false; }
 }
 function solanaLiquidityInputValid(fields: unknown): boolean {

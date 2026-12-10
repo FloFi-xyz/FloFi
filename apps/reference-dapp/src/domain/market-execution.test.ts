@@ -77,6 +77,9 @@ function session(down: string | null = null) {
 const listed = () => { const s = session(); s.say('Show me trending tokens on Solana'); return s; };
 type Universal = { source: string; destination: string; inputAsset: string; outputAsset: string; amount: string; recipient: string };
 const universal = (reply: CopilotReply | null) => (reply?.command as unknown as { type: string; input: Universal }).input;
+type SolanaSwap = { network: string; from: string; to: string; amount: string; slippage: string };
+/** A native Solana swap proposal (Jupiter): the existing ADD_SOLANA_SWAP command, each side a listed symbol or an exact mint@decimals. */
+const jupiter = (reply: CopilotReply | null) => { expect(reply?.command?.type).toBe('ADD_SOLANA_SWAP'); return (reply?.command as unknown as { input: SolanaSwap }).input; };
 const noProposal = (s: CopilotSession, reply: CopilotReply | null) => { expect(reply?.command).toBeUndefined(); expect(s.pending).toBeNull(); };
 
 describe('discovery, research and comparison followed by a financial request', () => {
@@ -186,37 +189,86 @@ describe('identity: exact mints, duplicate symbols and ambiguity', () => {
   });
 });
 
-describe('what FloFi execution can serve, and changes to a request', () => {
-  it('says that a same-network Solana swap into a discovered token is not supported, and uses no other token in its place (EN/PT)', () => {
-    const s = listed();
+describe('native Solana swaps (Jupiter) of discovered tokens, by exact mint', () => {
+  it('swaps USDC or SOL into a discovered token on Solana itself, by its exact mint, and uses no other token in its place (EN/PT)', () => {
+    const s = listed(), workflow = s.workflow;
     const reply = s.say('Swap 10 USDC into the second token')!;
-    expect(reply.kind).toBe('UNSUPPORTED');
-    expect(reply.text).toContain('support SOL, USDC and USDT only');
-    expect(reply.text).toContain(`BONK · mint ${BONK}`);
-    expect(reply.text).toContain('no other token was used in its place');
-    expect(reply.text).toContain('Whether a route exists is checked at Simulate');
-    noProposal(s, reply);
-    const pt = listed().say('Compre 5 USDC de cada um dos três primeiros tokens')!;
-    expect(pt.kind).toBe('UNSUPPORTED');
-    expect(pt.text).toContain('aceitam apenas SOL, USDC e USDT');
-    for (const mint of [WOJAK, BONK, WIF]) expect(pt.text).toContain(mint);
-    expect(listed().say('Troque 10 USDC pelo segundo token')!.text).toContain('troque 10 USDC da Base pelo segundo token');
+    expect(reply.kind).toBe('PROPOSAL');
+    expect(jupiter(reply)).toEqual({ network: 'Solana', from: 'USDC', to: `${BONK}@5`, amount: '10', slippage: '100' });
+    expect(reply.notes.join(' ')).toContain(`BONK · mint ${BONK}`);
+    expect(reply.notes.join(' ')).toContain('5 decimals as CoinGecko states them, checked on chain at Simulate');
+    expect(s.turns.at(-1)).toMatchObject({ local: 'ENGINE', request: null });
+    expect(s.workflow).toBe(workflow);
     // CoinGecko's names are shown, never kept in the transcript a model reads.
-    expect(JSON.stringify(s.state.transcript)).not.toMatch(/BONK|Bonk/);
+    expect(JSON.stringify(s.state.transcript)).not.toMatch(/Bonk/);
+    const researched = listed();
+    researched.say(`Research ${WIF}`);
+    expect(jupiter(researched.say('Swap 2 SOL into the token we just analyzed'))).toMatchObject({ from: 'SOL', to: `${WIF}@6`, amount: '2' });
+    const pt = listed().say('Troque 10 USDC pelo segundo token')!;
+    expect(jupiter(pt)).toMatchObject({ from: 'USDC', to: `${BONK}@5`, amount: '10' });
+    expect(pt.notes.join(' ')).toContain('dados de referência, não uma cotação');
   });
 
-  it('sells a listed token for an asset on another network through the same route, and says what a same-network sale needs', () => {
+  it('composes several discovered tokens as one existing sequence of Solana swaps (EN/PT)', () => {
+    for (const text of ['Compre 5 USDC de cada um dos três primeiros tokens', 'Swap 5 USDC into each of the first three tokens']) {
+      const s = listed(), reply = s.say(text)!;
+      expect(reply.command?.type).toBe('ADD_SEQUENCE');
+      const steps = (reply.command as unknown as { steps: { type: string; input: SolanaSwap }[] }).steps;
+      expect(steps.map(step => step.type)).toEqual(['ADD_SOLANA_SWAP', 'ADD_SOLANA_SWAP', 'ADD_SOLANA_SWAP']);
+      expect(steps.map(step => step.input.to)).toEqual([`${WOJAK}@6`, `${BONK}@5`, `${WIF}@6`]);
+      expect(steps.every(step => step.input.from === 'USDC' && step.input.amount === '5' && step.input.network === 'Solana')).toBe(true);
+      // Applied through the existing editor: three independent swap steps, each simulated, reviewed and signed on its own.
+      const before = s.workflow.nodes.length;
+      s.apply();
+      expect(s.workflow.nodes.length - before).toBe(3);
+    }
+    // "into the second token and the third token" is two purchases, never a swap between them.
+    const two = listed().say('Swap 5 USDC into the second token and the third token')!;
+    expect((two.command as unknown as { steps: { input: SolanaSwap }[] }).steps.map(step => step.input.to)).toEqual([`${BONK}@5`, `${WIF}@6`]);
+  });
+
+  it('sells a discovered token for USDC on Solana, and swaps between two discovered tokens in the direction written', () => {
+    expect(jupiter(listed().say('Sell 1000 of the second token for USDC'))).toMatchObject({ from: `${BONK}@5`, to: 'USDC', amount: '1000' });
+    expect(jupiter(listed().say('Swap 1000 of the second token into the third token'))).toMatchObject({ from: `${BONK}@5`, to: `${WIF}@6`, amount: '1000' });
+    expect(jupiter(listed().say('Buy the third token with 1000 of the second token'))).toMatchObject({ from: `${BONK}@5`, to: `${WIF}@6`, amount: '1000' });
+    expect(jupiter(listed().say('Swap 1000 BONK for WIF'))).toMatchObject({ from: `${BONK}@5`, to: `${WIF}@6`, amount: '1000' });
+    expect(jupiter(listed().say('Swap 250 WIF for BONK'))).toMatchObject({ from: `${WIF}@6`, to: `${BONK}@5`, amount: '250' });
+    expect(jupiter(listed().say('Troque 1000 do segundo token pelo terceiro token'))).toMatchObject({ from: `${BONK}@5`, to: `${WIF}@6`, amount: '1000' });
+    // A dollar figure is not an amount of the token spent: asked, never converted with market prices.
+    const s = listed(), asked = s.say('Swap $20 of the second token into the third token')!;
+    expect(asked.kind).toBe('CLARIFICATION');
+    noProposal(s, asked);
+    // After it, "make it the first token instead" keeps the token spent and the amount, and receives the newly named one.
+    const pair = listed();
+    pair.say('Swap 1000 of the second token into the third token');
+    expect(jupiter(pair.say('Make it the first token instead'))).toMatchObject({ from: `${BONK}@5`, to: `${WOJAK}@6`, amount: '1000' });
+  });
+
+  it('applies as an ordinary Jupiter swap step: the exact mints and decimals in the canonical swap, its route and quote only at Simulate', () => {
+    const s = listed(), before = s.workflow;
+    s.say('Swap 1000 of the second token into the third token');
+    expect(s.workflow).toBe(before);
+    s.apply();
+    const swap = s.workflow.nodes.at(-1)!;
+    expect(swap.chainId).toBe(SOLANA_MAINNET_CHAIN);
+    expect(JSON.stringify(swap)).toContain(`{"asset":{"chainId":"${SOLANA_MAINNET_CHAIN}","address":"${BONK}","decimals":5},"amount":"100000000"}`);
+    expect(JSON.stringify(swap)).toContain(`"value":{"chainId":"${SOLANA_MAINNET_CHAIN}","address":"${WIF}","decimals":6}`);
+    expect(JSON.stringify(swap)).toContain('"jupiter"');
+    expect(JSON.stringify(s.workflow)).not.toMatch(/signature|txHash|executed/i);
+  });
+});
+
+describe('cross-chain routes and changes to a request', () => {
+  it('sells a listed token for an asset on another network through the existing cross-chain route', () => {
     const s = listed();
     expect(universal(s.say('Sell 1000 of the second token for USDC on Base'))).toMatchObject({ source: 'solana', destination: 'base', inputAsset: `${BONK}@5`,
       outputAsset: 'USDC', amount: '1000' });
-    const same = listed().say('Sell 1000 of the second token for USDC')!;
-    expect(same.kind).toBe('UNSUPPORTED'); expect(same.text).toContain('support SOL, USDC and USDT only');
-    expect(same.text).toContain('say which network receives it');
+    expect(listed().say('Sell 1000 of the second token by bridge')!.text).toContain('say which network receives it');
   });
 
   it('keeps what an "instead" does not restate, and a model edit of the proposal keeps the exact mint', () => {
     const s = listed();
-    expect(s.say('Swap 10 USDC into the second token')!.kind).toBe('UNSUPPORTED');
+    expect(jupiter(s.say('Swap 10 USDC into the second token'))).toMatchObject({ to: `${BONK}@5` });
     // Right after: "from Base instead" keeps the token, the amount and the asset.
     const from = s.say('Do it from Base instead')!;
     expect(universal(from)).toMatchObject({ source: 'base', outputAsset: `${BONK}@5`, amount: '10', inputAsset: 'USDC' });

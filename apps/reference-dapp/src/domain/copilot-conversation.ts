@@ -45,7 +45,7 @@ import { copilotLendingOwner, lendingChatPositionsText, lendingComparisonAnswer,
   type OpenLendingQuestion } from './solana-lending-copilot';
 import { ambiguousAnswer, marketAnswer, marketLocalTurn, marketUnsupportedText, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
 import { marketDecimalsText, marketExecutionAmbiguous, marketExecutionNotes, marketExecutionRead, marketExecutionUnsupportedText, marketRequestLanguage, marketSellText,
-  marketSolanaSwapText, solanaKnownSymbol, type MarketOrderMemory } from './market-execution';
+  solanaKnownSymbol, type MarketOrderMemory } from './market-execution';
 import { solanaDisplayAsset } from './solana-asset-catalog';
 import type { SolanaLendingAction } from './solana-lending-authoring';
 import { lexiconAssets, lexiconNetworks, lexiconSuggestions, LEXICON_LIMITS, mergeLexicon, parseLexicon, parseMemoryStatement, statedSource, type LexiconEntry,
@@ -1423,8 +1423,7 @@ function marketTurn(state: CopilotConversation, text: string, env: CopilotEnviro
   return answered(reply('ANSWER', answer.text, { topic: 'MARKET_DATA' }), MARKET_SUMMARY[turn.kind], answer.context);
 }
 const MARKET_EXECUTION_SUMMARY = { AMBIGUOUS: 'Flofi asked which token from the market data the user meant.',
-  DECIMALS: 'Flofi said the market data did not state the decimals an exact token reference needs.',
-  SOLANA_SWAP: 'Flofi said its Solana swap supports SOL, USDC and USDT only, so it prepared nothing for that token.' } as const;
+  DECIMALS: 'Flofi said the market data did not state the decimals an exact token reference needs.' } as const;
 /**
  * CG-005: a request to swap, buy, sell or bridge that names a token of this conversation's market data, resolved by FloFi to its exact mint(s)
  * (`market-execution.ts`) and handed to the existing authoring (`resolveIntent`): grounding, planning, the proposal, Review, wallet signing and
@@ -1454,11 +1453,12 @@ function marketExecutionTurn(state: CopilotConversation, text: string, env: Copi
   const keptFields = (asset: CarriedField, network: CarriedField): CarriedField[] =>
     kept.map(field => field === 'amount' ? 'amount' : field === 'asset' ? asset : network);
   let actions: CopilotAction[], carried: CarriedField[];
-  if (!order.crossChain) {
-    // FloFi's Solana swap (Jupiter) takes SOL, USDC and USDT only: any other token is said, never swapped for another.
-    const others = tokens.filter(token => !solanaKnownSymbol(token.address));
-    if (others.length) return said(refused(next, m, marketSolanaSwapText(others, (['BASE', 'ARBITRUM', 'ETHEREUM', 'ROBINHOOD'] as const).map(id => networkOfCopilot(id).name), !buy,
-      language)), MARKET_EXECUTION_SUMMARY.SOLANA_SWAP);
+  if (order.direction === 'PAIR') {
+    // One Solana swap (Jupiter) from the first token into the second, each by its exact mint; the mints are verified on chain at Simulate.
+    actions = [{ type: 'SWAP', network: 'SOLANA', inputAsset: references[0]!, outputAsset: references[1]!, amount: order.amount, slippageBps: null }];
+    carried = ['network', 'inputAsset', 'outputAsset', ...keptFields('inputAsset', 'network')];
+  } else if (!order.crossChain) {
+    // On Solana itself: FloFi's Solana swap (Jupiter), each token by its listed symbol or its exact mint (verified on chain at Simulate), never another.
     actions = references.map(reference => ({ type: 'SWAP', network: 'SOLANA', inputAsset: buy ? order.asset : reference, outputAsset: buy ? reference : order.asset,
       amount: order.amount, slippageBps: null }));
     carried = ['network', buy ? 'outputAsset' : 'inputAsset', ...keptFields(buy ? 'inputAsset' : 'outputAsset', 'network')];

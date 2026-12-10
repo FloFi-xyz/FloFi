@@ -13,11 +13,6 @@ export const portugueseMarketExecution: Readonly<Record<string, string>> = Objec
     'Mais de um token desta conversa corresponde a essas palavras, e a FloFi nunca escolhe um pelo nome, símbolo ou posição:',
   'Which one? Say the request again with its mint address, or with its position in the list. Nothing was prepared.':
     'Qual deles? Repita o pedido com o endereço do mint ou com a posição dele na lista. Nada foi preparado.',
-  'FloFi cannot prepare this swap: its Solana swaps (Jupiter) support SOL, USDC and USDT only. Not among them:':
-    'A FloFi não consegue preparar este swap: os swaps dela na Solana (Jupiter) aceitam apenas SOL, USDC e USDT. Fora dessa lista:',
-  'Nothing was prepared, and no other token was used in its place. FloFi can deliver a Solana token through its cross-chain route from {0}: say where the funds come from in the same request, for example "{1}". Whether a route exists is checked at Simulate.':
-    'Nada foi preparado, e nenhum outro token foi usado no lugar. A FloFi pode entregar um token da Solana pela rota cross-chain a partir de {0}: diga de onde vêm os fundos no mesmo pedido, por exemplo "{1}". Se existe uma rota, isso é verificado na Simulação.',
-  'swap 10 USDC from Base into the second token': 'troque 10 USDC da Base pelo segundo token',
   'To sell a Solana token for an asset on another network, say which network receives it (for example "sell 1000 of the second token for USDC on Base"). Nothing was prepared.':
     'Para vender um token da Solana por um ativo em outra rede, diga qual rede recebe (por exemplo "venda 1000 do segundo token por USDC na Base"). Nada foi preparado.',
   'CoinGecko did not state the decimals of {0}, so FloFi cannot write an exact reference for it. Research it again, or write it as mint@decimals. Nothing was prepared.':

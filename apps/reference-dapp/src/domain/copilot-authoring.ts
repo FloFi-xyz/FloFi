@@ -6,7 +6,7 @@ import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { parseLocalCommand, type Command } from './commands';
 import type { Workflow } from './initial-workflow';
 import { ROUTER_DEFAULT_SLIPPAGE, ROUTER_NETWORK_OPTIONS } from './router-authoring';
-import { formatTokenAmount } from './jupiter-authoring';
+import { formatTokenAmount, isSolanaTokenReference } from './jupiter-authoring';
 import { displayTokenAmount } from './token-amount-display';
 import { DEFAULT_SLIPPAGE } from './slippage-policy';
 import { UNISWAP_LIQUIDITY_DEFAULT_SLIPPAGE } from './uniswap-liquidity-authoring';
@@ -612,7 +612,9 @@ function planSwap(a: CopilotSwapAction, g: Grounding): Plan {
       expect: network === 'BASE_SEPOLIA' ? 'ADD_TESTNET_SWAP' : network === 'ETHEREUM_SEPOLIA' ? 'ADD_ETHEREUM_SEPOLIA_SWAP' : 'ADD_SWAP', notes };
   }
   const devnet = network === 'SOLANA_DEVNET';
-  const solana = (written: string) => { const asset = legacyAsset(written) ?? written.toUpperCase();
+  // CG-005: an exact `mint@decimals` (a token from market data, carried by FloFi) stays exactly as written on mainnet; Simulate verifies the mint.
+  const solana = (written: string) => { if (!devnet && isSolanaTokenReference(written)) return written;
+    const asset = legacyAsset(written) ?? written.toUpperCase();
     return asset === 'SOL' ? 'SOL' : devnet ? (asset === 'DEVUSDC' || asset === 'USDC' ? 'devUSDC' : refuse(m.devnetSwapTokens))
       : asset === 'USDC' || asset === 'USDT' ? asset : refuse(m.solanaSwapTokens); };
   const from = solana(input), to = solana(output);

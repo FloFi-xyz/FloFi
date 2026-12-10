@@ -22,11 +22,20 @@ describe('Solana canonical swap validation', () => {
     expect(lintWorkflow(workflow([node()]), context).findings.map(f => f.code)).toEqual(['SOLANA_SWAP_QUOTE_REQUIRED']);
   });
   it.each([
-    ['unsupported mint', { input: { chainId: chain, address: '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU', decimals: 6 } }, 'SOLANA_MINT_UNSUPPORTED'],
     ['wrong decimals', { output: { chainId: chain, address: 'So11111111111111111111111111111111111111112', decimals: 6 } }, 'SOLANA_MINT_UNSUPPORTED'],
     ['unsupported provider', { protocols: ['uniswap'] }, 'SOLANA_SWAP_PROVIDER_UNSUPPORTED'],
     ['excessive slippage', { slippageBps: 501 }, 'SOLANA_SLIPPAGE_OUT_OF_RANGE'],
   ])('rejects %s', (_n, patch, code) => expect(() => validateAuthoringWorkflow(workflow([node(patch)]), context)).toThrow(code));
+  // CG-005 (owner-approved contract change): an exact unlisted mint is no longer refused here on mainnet-beta. Simulate reads it from the chain
+  // (classic SPL Token mint, initialized, these decimals) before any route is used. Devnet keeps its test tokens only.
+  it('accepts an exact unlisted mainnet mint and refuses it on Devnet, with impossible decimals or on both sides', () => {
+    const unlisted = { chainId: chain, address: '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU', decimals: 6 };
+    expect(validateAuthoringWorkflow(workflow([node({ output: unlisted })]), context).nodes[0]!.chainId).toBe(chain);
+    expect(validateAuthoringWorkflow(workflow([node({ input: unlisted, maximumAmount: '18446744073709551615' })]), context).nodes[0]!.chainId).toBe(chain);
+    expect(() => validateAuthoringWorkflow(workflow([node({ output: { ...unlisted, decimals: 256 } })]), context)).toThrow('INVALID_SEMANTIC_WORKFLOW');
+    expect(() => validateAuthoringWorkflow(workflow([node({ input: unlisted, output: unlisted })]), context)).toThrow('SWAP_FIELDS_INVALID');
+    expect(() => validateAuthoringWorkflow(workflow([devnetNode({ output: { ...unlisted, chainId: devnetChain } })]), context)).toThrow('SOLANA_MINT_UNSUPPORTED');
+  });
   it('rejects wrong-cluster assets, a wrong provider, unknown clusters and composition', () => {
     const devnet = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1', testnet = 'solana:4uhcVJyU9pJkvQyS88uRDiswHXSCkY3z';
     // Mainnet USDC on Devnet is not the Devnet test asset: identity is cluster + mint + decimals.
