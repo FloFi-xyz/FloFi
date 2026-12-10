@@ -25,8 +25,11 @@ import type { ResearchSection, TokenResearch } from './token-intelligence';
 type Language = 'EN' | 'PT';
 
 // ---------------------------------------------------------------------------------------------------------------- contracts
-/** A token by its exact mint, with the name and symbol CoinGecko stated for that mint (display only). */
-export type MarketTokenRef = { readonly address: string; readonly symbol: string | null; readonly name: string | null };
+/**
+ * A token by its exact mint, with the name and symbol CoinGecko stated for that mint (display only). CG-005: and the decimals CoinGecko stated
+ * (absent or null when not stated); a workflow step may carry them as `mint@decimals`, which Simulate verifies on chain.
+ */
+export type MarketTokenRef = { readonly address: string; readonly symbol: string | null; readonly name: string | null; readonly decimals?: number | null };
 export type MarketDiscoveryAsk = { readonly mode: DiscoveryMode; readonly query?: string; readonly criteria?: DiscoveryCriteria; readonly sort?: DiscoverySort };
 /** A read FloFi asks the surface to make (read-only) before it answers the same message again. */
 export type CopilotMarketRead = { readonly kind: 'DISCOVER'; readonly ask: MarketDiscoveryAsk } | { readonly kind: 'RESEARCH'; readonly addresses: readonly string[] };
@@ -54,7 +57,7 @@ export const marketAskKey = (ask: MarketDiscoveryAsk): string => JSON.stringify(
 
 // ---------------------------------------------------------------------------------------------------------------- views (server side)
 const QUOTES = new Set(['So11111111111111111111111111111111111111112', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB']);
-const refOf = (token: OnchainToken): MarketTokenRef => ({ address: token.address, symbol: token.symbol, name: token.name });
+const refOf = (token: OnchainToken): MarketTokenRef => ({ address: token.address, symbol: token.symbol, name: token.name, decimals: token.decimals });
 /** The token a pool row is about: its base token, unless that is SOL, USDC or USDT and the quote is not. */
 function subject(pool: OnchainPool): OnchainToken | null {
   const { baseToken: base, quoteToken: quote } = pool;
@@ -103,7 +106,7 @@ const MINT = /(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g;
 // Asking to see something: "show", "list", "find", "what are", "quais", "mostre", a question mark. "I received new tokens" is not a question.
 const ASKING = word(String.raw`show|list|find|give\s+me|get\s+me|what(?:'s|\s+are|\s+is)?|which|any|top|looking\s+for|me\s+(?:mostr[ae]|d[êe]|passe?|traga|lista)|mostr(?:a|e|ar)|list(?:a|e|ar)|quais|quero|ver|veja|traga|busc\w*|procur\w*|tem\s+algu\w*|h[áa]\s+algu\w*|existe\w*|on\s+solana|na\s+solana|da\s+solana`);
 
-const ORDINAL_WORDS: readonly (readonly [string, number])[] = [['first|1st|primeir[oa]', 0], ['second|2nd|segund[oa]', 1], ['third|3rd|terceir[oa]', 2],
+export const ORDINAL_WORDS: readonly (readonly [string, number])[] = [['first|1st|primeir[oa]', 0], ['second|2nd|segund[oa]', 1], ['third|3rd|terceir[oa]', 2],
   ['fourth|4th|quart[oa]', 3], ['fifth|5th|quint[oa]', 4], ['sixth|6th|sext[oa]', 5], ['seventh|7th|s[ée]tim[oa]', 6], ['eighth|8th|oitav[oa]', 7],
   ['ninth|9th|non[oa]', 8], ['tenth|10th|d[ée]cim[oa]', 9]];
 const LAST = word(String.raw`last|[úu]ltim[oa]`);
@@ -123,7 +126,7 @@ function positions(text: string, length: number): number[] {
   for (const item of found.sort((a, b) => a.at - b.at)) if (item.index >= 0 && !out.includes(item.index)) out.push(item.index);
   return out;
 }
-const mintsIn = (text: string): string[] => [...new Set([...text.matchAll(MINT)].map(match => match[0]).filter(value => onchainTokenIdentity(SOLANA, value) !== null))];
+export const mintsIn = (text: string): string[] => [...new Set([...text.matchAll(MINT)].map(match => match[0]).filter(value => onchainTokenIdentity(SOLANA, value) !== null))];
 
 // Amounts as people write them: "$100k", "100 mil", "1,5 mi", "2.5M", "1,000,000", "20%".
 const AMOUNT = String.raw`(?:us\$|\$)?\s*(\d+(?:[.,]\d+)*)\s*(k|m|b|mil|mi|milh(?:ão|ao|ões|oes)|bi|bilh(?:ão|ao|ões|oes)|thousand|million|billion|%)?(?![\p{L}])`;
@@ -533,7 +536,8 @@ export function marketAnswer(turn: Exclude<MarketLocalTurn, { kind: 'UNSUPPORTED
   if (turn.kind === 'DISCOVER') {
     const key = marketAskKey(turn.ask), found = facts?.discoveries?.find(item => item.key === key);
     if (!found) return facts ? { text: unavailableText('MARKET_DATA_UNAVAILABLE', language) } : { text: '', read: { kind: 'DISCOVER', ask: turn.ask } };
-    if (!found.view) return { text: unavailableText(found.unavailable ?? 'MARKET_DATA_UNAVAILABLE', language) };
+    // CG-005: a list that could not be read leaves an empty one to refer to (unless an earlier list stands), so "the second token" is said to have none.
+    if (!found.view) return { text: unavailableText(found.unavailable ?? 'MARKET_DATA_UNAVAILABLE', language), ...previous ? {} : { context: { list: [], ask: turn.ask, focus: [] } } };
     const list = found.view.rows.map(row => row.token);
     return { text: discoveryAnswer(found.view, turn.ask, language, turn.pick === true),
       context: list.length ? { list, ask: turn.ask, focus: [] } : { list: previous?.list ?? [], ask: previous?.ask ?? null, focus: previous?.focus ?? [] } };

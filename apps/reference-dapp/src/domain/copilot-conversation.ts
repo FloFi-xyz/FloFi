@@ -43,7 +43,10 @@ import type { PendingAgentCapability } from './agent-rollout';
 import { copilotLendingOwner, lendingChatPositionsText, lendingComparisonAnswer, lendingCopy, lendingLocalTurn, lendingOwnerRequiredText, lendingReadFailedText, lendingPositionsAnswer, lendingProtocolsWritten, lendingQueryKey, lendingReadUnavailableText,
   lendingUnsupportedText, positionsFor, solanaLendingTalk, withoutLendingPromises, type CopilotLendingFacts, type CopilotLendingRead, type LendingLocalTurn,
   type OpenLendingQuestion } from './solana-lending-copilot';
-import { ambiguousAnswer, marketAnswer, marketLocalTurn, marketUnsupportedText, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext } from './market-intelligence-chat';
+import { ambiguousAnswer, marketAnswer, marketLocalTurn, marketUnsupportedText, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
+import { marketDecimalsText, marketExecutionAmbiguous, marketExecutionNotes, marketExecutionRead, marketExecutionUnsupportedText, marketRequestLanguage, marketSellText,
+  marketSolanaSwapText, solanaKnownSymbol, type MarketOrderMemory } from './market-execution';
+import { solanaDisplayAsset } from './solana-asset-catalog';
 import type { SolanaLendingAction } from './solana-lending-authoring';
 import { lexiconAssets, lexiconNetworks, lexiconSuggestions, LEXICON_LIMITS, mergeLexicon, parseLexicon, parseMemoryStatement, statedSource, type LexiconEntry,
   type LexiconTarget, type MemoryStatement } from './copilot-lexicon';
@@ -151,7 +154,13 @@ type Extras = { readonly carried?: readonly CarriedField[]; readonly swap?: Swap
    * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: what the person settled with FloFi's buttons for a Solana lending step (protocol, market, position), by
    * the 0-based step of the request; and the step FloFi's latest lending question was about. Only FloFi sets them.
    */
-  readonly lending?: Readonly<Record<number, LendingChoice>>; readonly lendingStep?: number };
+  readonly lending?: Readonly<Record<number, LendingChoice>>; readonly lendingStep?: number;
+  /**
+   * CG-005: the token(s) FloFi resolved from this conversation's market data (exact mints) and the fields it set from them (the Solana side and its
+   * asset, and what an "instead" kept from the last market request). Only FloFi sets it; those fields are never read again from the words.
+   */
+  readonly market?: MarketExtras };
+type MarketExtras = { readonly carried: readonly CarriedField[]; readonly tokens: readonly MarketTokenRef[]; readonly kept: readonly string[] };
 export type CopilotConversation = {
   readonly transcript: readonly TranscriptEntry[]; readonly segment: readonly string[]; readonly clarifications: number;
   readonly draft: Draft | null; readonly referents: readonly CopilotReferent[]; readonly language: CopilotLanguage;
@@ -176,6 +185,8 @@ export type CopilotConversation = {
   readonly concept?: ConceptState | null;
   /** CG-004: the Solana tokens FloFi listed last (by exact mint) and the one(s) it researched last, so "research the 2nd" or "compare them" has a subject. */
   readonly market?: MarketContext | null;
+  /** CG-005: the last request to act on a market token (amount, asset, other network, direction): "into the third token instead" keeps the rest. */
+  readonly marketOrder?: MarketOrderMemory | null;
   /** FloFi's open, optional offer to save a typed public address in Credentials (never required; anything else drops it). */
   readonly recipientOffer?: RecipientOffer | null;
   /** Addresses whose save offer the user declined in this conversation: never offered again. */
@@ -1411,6 +1422,61 @@ function marketTurn(state: CopilotConversation, text: string, env: CopilotEnviro
   if (answer.read) return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: MARKET_READ_CODE, marketRead: answer.read }), next: state };
   return answered(reply('ANSWER', answer.text, { topic: 'MARKET_DATA' }), MARKET_SUMMARY[turn.kind], answer.context);
 }
+const MARKET_EXECUTION_SUMMARY = { AMBIGUOUS: 'Flofi asked which token from the market data the user meant.',
+  DECIMALS: 'Flofi said the market data did not state the decimals an exact token reference needs.',
+  SOLANA_SWAP: 'Flofi said its Solana swap supports SOL, USDC and USDT only, so it prepared nothing for that token.' } as const;
+/**
+ * CG-005: a request to swap, buy, sell or bridge that names a token of this conversation's market data, resolved by FloFi to its exact mint(s)
+ * (`market-execution.ts`) and handed to the existing authoring (`resolveIntent`): grounding, planning, the proposal, Review, wallet signing and
+ * execution are unchanged, and nothing is applied, simulated or signed here. What FloFi's execution cannot serve is said as it is (no other token
+ * in its place); a request that names no market token keeps its routing. Only on a surface that reads market data.
+ */
+function marketExecutionTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, language: CopilotLanguage, previous: MarketOrderMemory | null): TurnStart | null {
+  if (!env.marketReads) return null;
+  const read = marketExecutionRead(text, state.market ?? null, previous);
+  if (!read) return null;
+  // The chat's reading of the message's language, then these requests' own Portuguese words ("Troque 10 USDC pelo segundo token").
+  if (!preferredLanguage(state, env) && !messageLanguage(text)) language = marketRequestLanguage(text) ?? language;
+  const m = copilotCopy(language), local = (result: Result): TurnStart => ({ kind: 'LOCAL', ...tallied(result, env) });
+  const start: CopilotConversation = { ...withUser(closeSegment(state), text), ...state.languageSet ? {} : { language } };
+  // What the transcript keeps of an answer naming market tokens: what FloFi did, never CoinGecko's names (they never reach a model).
+  const said = (result: Result, summary: string): TurnStart => local({ ...result, next: { ...result.next, transcript: bounded([...start.transcript, { role: 'assistant', text: summary }]) } });
+  if (read.kind === 'UNSUPPORTED') return local(refused(start, m, marketExecutionUnsupportedText(read.reason, language)));
+  if (read.kind === 'AMBIGUOUS') return said(question(start, m, marketExecutionAmbiguous(read.candidates, language).text, [], null), MARKET_EXECUTION_SUMMARY.AMBIGUOUS);
+  const { order, tokens, kept } = read, next: CopilotConversation = { ...start, marketOrder: { ...order, tokens } }, buy = order.direction === 'BUY';
+  // A Solana token in a workflow step: FloFi's own symbol for SOL, USDC and USDT; otherwise its exact mint with the decimals CoinGecko stated.
+  const references: string[] = [];
+  for (const token of tokens) {
+    const known = solanaKnownSymbol(token.address), decimals = typeof token.decimals === 'number' ? token.decimals : solanaDisplayAsset(token.address)?.decimals;
+    if (!known && decimals === undefined) return said(refused(next, m, marketDecimalsText(token, language)), MARKET_EXECUTION_SUMMARY.DECIMALS);
+    references.push(known ?? `${token.address}@${decimals}`);
+  }
+  const keptFields = (asset: CarriedField, network: CarriedField): CarriedField[] =>
+    kept.map(field => field === 'amount' ? 'amount' : field === 'asset' ? asset : network);
+  let actions: CopilotAction[], carried: CarriedField[];
+  if (!order.crossChain) {
+    // FloFi's Solana swap (Jupiter) takes SOL, USDC and USDT only: any other token is said, never swapped for another.
+    const others = tokens.filter(token => !solanaKnownSymbol(token.address));
+    if (others.length) return said(refused(next, m, marketSolanaSwapText(others, (['BASE', 'ARBITRUM', 'ETHEREUM', 'ROBINHOOD'] as const).map(id => networkOfCopilot(id).name), !buy,
+      language)), MARKET_EXECUTION_SUMMARY.SOLANA_SWAP);
+    actions = references.map(reference => ({ type: 'SWAP', network: 'SOLANA', inputAsset: buy ? order.asset : reference, outputAsset: buy ? reference : order.asset,
+      amount: order.amount, slippageBps: null }));
+    carried = ['network', buy ? 'outputAsset' : 'inputAsset', ...keptFields(buy ? 'inputAsset' : 'outputAsset', 'network')];
+  } else if (buy) {
+    // From another network: FloFi's cross-chain route delivers the token itself on Solana (the existing universal bridge, its route chosen at Simulate).
+    actions = references.map(reference => ({ type: 'BRIDGE', sourceNetwork: order.network, destinationNetwork: 'SOLANA', asset: order.asset, outputAsset: reference,
+      amount: order.amount, slippageBps: null, routing: null, recipient: null }));
+    carried = ['destinationNetwork', 'outputAsset', ...keptFields('asset', 'sourceNetwork')];
+  } else {
+    if (!order.network) return local(refused(next, m, marketSellText(language)));
+    actions = references.map(reference => ({ type: 'BRIDGE', sourceNetwork: 'SOLANA', destinationNetwork: order.network, asset: reference, outputAsset: order.asset,
+      amount: order.amount, slippageBps: null, routing: null, recipient: null }));
+    carried = ['sourceNetwork', 'asset', ...keptFields('outputAsset', 'destinationNetwork')];
+  }
+  const intent: CopilotIntentV2 = actions.length === 1 ? { version: '2', language, kind: 'ACTION', action: actions[0]!, reuse: null }
+    : { version: '2', language, kind: 'COMPOSITION', actions };
+  return local(resolveIntent(intent, next, env, null, { market: { carried, tokens, kept } }));
+}
 function assistTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, language: CopilotLanguage): TurnStart | null {
   const a = ASSIST_COPY[language], draft = state.draft;
   // "Ok, vamos continuar": FloFi's own open question again, with its buttons. It answers nothing and is not counted as a new question.
@@ -1508,6 +1574,9 @@ function simulationAnswer(topic: CopilotQuestionTopic, latest: string, env: Copi
 /** Starts a user turn: a local answer (input refused, secret, or a reply to Flofi's own question) or a request for the model. */
 export function startTurn(current: CopilotConversation, raw: string, env: CopilotEnvironment): TurnStart {
   let state = current;
+  // CG-005: the last market order serves the next message only ("use 25 USDC instead"); any other turn ends it (its own question still open keeps it).
+  const marketOrder = state.marketOrder ?? null;
+  if (marketOrder && !state.draft?.extras?.market) state = { ...state, marketOrder: null };
   // BUILD-CHAT-LEARNING-002: a new conversation starts in the language this identity usually writes in (a starting point; its own words decide after).
   const hint = env.learning?.languageHint;
   if (hint && !state.transcript.length && !state.languageSet && state.language !== hint) state = { ...state, language: hint };
@@ -1566,6 +1635,9 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
     if (lending) return lending;
     const market = marketTurn(state, text, env, assistLanguage);
     if (market) return market;
+    // CG-005: "swap 10 USDC into the second token", "compre 5 USDC de cada um dos três primeiros tokens": the exact mints, then the existing authoring.
+    const executed = marketExecutionTurn(state, text, env, assistLanguage, marketOrder);
+    if (executed) return executed;
   }
   const draft = state.draft, picked = answered ? answered.pick : text;
   if (draft) {
@@ -2368,7 +2440,7 @@ function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind:
   const saved = named ? { actions: sequenceActions, addresses: named, notes: [] as readonly string[], id: null }
     : savedRecipientFor(sequenceActions, state, env, language, intent, extras, segmentText(state), new Set(), masked(segmentText(state)));
   if ('result' in saved) return saved.result;
-  const actions = saved.actions, notes = [...notesIn, ...saved.notes];
+  const actions = saved.actions, notes = [...notesIn, ...saved.notes, ...extras.market ? marketExecutionNotes(extras.market.tokens, extras.market.kept, language) : []];
   const final = [...actions].reverse().find(action => action.type === 'TRANSFER' || action.type === 'BRIDGE');
   if (saved.id && final && final.recipient === null)
     return refused(state, m, ASSIST_COPY[language].recipientNotUsed(recipients.find(recipient => recipient.id === saved.id)?.label ?? ''));
@@ -2391,6 +2463,8 @@ function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind:
     if (binding?.lendingFunded) borrowFunded.add(index);
     // A funded step's cap is the user's own amount (or the cap they stated): FloFi's provenance, grounded in the same words.
     const carried: CarriedField[] = plan && plan.steps[index]!.fundedBy !== null || binding?.copiedCap ? ['amount'] : [];
+    // CG-005: each step's market token (exact mint) and Solana side are FloFi's own provenance.
+    if (extras.market) carried.push(...extras.market.carried);
     if (binding?.inherited) carried.push(action.type === 'BRIDGE' ? 'sourceNetwork' : 'network');
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a planned Kamino Lend / Jupiter Lend supply is on Solana because the protocol the person named is (FloFi's
     // provenance), and so is the move there that funds it.
@@ -2409,7 +2483,8 @@ function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind:
         options: [], amountFill: true, snapshot: snapshotOf(env), extras: { ...extras, capStep: index } });
     }
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the lending choices the person already made stay with the request; a new lending question names its step.
-    const lendingKept: Extras = { ...extras.lending ? { lending: extras.lending } : {}, ...planned.kind === 'CLARIFICATION' && planned.lendingChoices ? { lendingStep: index } : {} };
+    const lendingKept: Extras = { ...extras.lending ? { lending: extras.lending } : {}, ...planned.kind === 'CLARIFICATION' && planned.lendingChoices ? { lendingStep: index } : {},
+      ...extras.market ? { market: extras.market } : {} };
     if (planned.kind !== 'PLAN') return stopped(planned, intent, state, env, m, lendingKept);
     const outcome = proposalFromPlan(planned.plan, { workflow, context: env.context, wallet: env.wallet }, language);
     if (outcome.kind !== 'PROPOSAL') return stopped(outcome, intent, state, env, m, lendingKept);
@@ -3075,6 +3150,11 @@ function author(intent: CopilotIntentV2, actions: readonly CopilotAction[], comp
   env: CopilotEnvironment, notes: readonly string[], describe: (sentence: string) => string, label: string, editNodeId: string | null = null,
   swap: SwapSource | null = null, extras: Extras = {}): Result {
   const language = intent.language, m = copilotCopy(language), a = ASSIST_COPY[language];
+  // CG-005: the fields FloFi set from its market data (exact mints, the Solana side) are its own provenance, and the proposal says which token it uses.
+  if (extras.market) {
+    carriedIn = new Set([...carriedIn, ...extras.market.carried]);
+    notes = [...notes, ...marketExecutionNotes(extras.market.tokens, extras.market.kept, language)];
+  }
   // BUILD-BASE-001: the conversation (CopilotIntentV2) authors on the catalog networks too. PR B: with the verified Orca price and the funding swap.
   // BUILD-CHAT-LEARNING-001: learned vocabulary may only widen which networks/tokens the user named (see `Grounding.lexicon`).
   const lexicon = lexiconOf(state, env);
@@ -3108,14 +3188,14 @@ function author(intent: CopilotIntentV2, actions: readonly CopilotAction[], comp
   actions = saved.actions;
   const grounding: Grounding = { text: corrected.text, carried, policy: { language, networkDefaults: false, catalog: true, ...env.agentRollout ? { agentRollout: env.agentRollout } : {} },
     latest: fix(masked(latestText)),
-    solana: { price: env.verified?.orcaPrice?.price ?? null, swap }, ...lexicon.length ? { lexicon } : {}, ...extras.planned ? { explicitAssets: false } : {},
+    solana: { price: env.verified?.orcaPrice?.price ?? null, swap }, ...lexicon.length ? { lexicon } : {}, ...extras.planned || extras.market ? { explicitAssets: false } : {},
     // BUILD-P1: the mainnet pool reads the surface made for this turn, whether it can read one on request, and the time they are judged fresh against.
     ...env.verified?.pools?.length ? { pools: env.verified.pools } : {}, ...env.poolReads ? { poolReads: true } : {}, now: env.now ?? Date.now(),
     // BUILD-FLOFI-UX-FIX-003: only a new single action reads "to 1 USDC" as an amount to receive; an edit's "to 4 USDC" is its new amount.
     ...intent.kind === 'ACTION' && !composition ? { receiving: true } : {}, ...saved.addresses.length ? { saved: saved.addresses } : {},
     ...extras.answeredPercent ? { answeredPercent: extras.answeredPercent } : {}, ...extras.rangeAsked ? { rangeAsked: true } : {},
     ...lendingGrounding(env, actions, lendingChoiceOf(extras, 0, state.segment.at(-1) ?? '')) };
-  if (!composition && !extras.planned) actions = actions.map(a => groundExplicitAssets(a, grounding.latest ?? grounding.text, lexicon, grounding.receiving === true));
+  if (!composition && !extras.planned && !extras.market) actions = actions.map(a => groundExplicitAssets(a, grounding.latest ?? grounding.text, lexicon, grounding.receiving === true));
   // The stored draft never holds a saved address: it keeps the recipient's id, so the next turn resolves (and re-checks) it again.
   const open = (list: readonly CopilotAction[]) => saved.id ? list.map(action => (action.type === 'TRANSFER' || action.type === 'BRIDGE') && action.recipient !== null
     && saved.addresses.includes(action.recipient) ? { ...action, recipient: null } as CopilotAction : action) : list;

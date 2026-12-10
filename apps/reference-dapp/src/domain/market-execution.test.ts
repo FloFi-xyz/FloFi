@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// CG-005: Intelligence to Execution. CoinGecko answers are mocked HTTP fixtures (tests only), read through the real CG-001 provider, CG-002 Market
+// Discovery and CG-003 Token Intelligence; the chat engine, FloFi's workflow authoring, its commands and the editor are the real ones. No
+// transaction is simulated, signed or sent here: a proposal is a command the person applies, then Simulate, Review and the wallet decide.
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
+import { createCoinGeckoOnchainProvider } from '../server/coingecko-onchain';
+import { createMarketDiscovery, type DiscoveryRead } from '../server/market-discovery';
+import { createTokenIntelligence } from '../server/token-intelligence';
+import { CopilotSession, act, intent } from './copilot-session.test-harness';
+import { discoveryView, marketAskKey, researchView, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext, type MarketDiscoveryView,
+  type MarketResearchView } from './market-intelligence-chat';
+import { marketExecutionRead } from './market-execution';
+import type { CopilotReply } from './copilot-conversation';
+
+const KEY = 'CG-exec-example-key-0123456789';
+const WSOL = 'So11111111111111111111111111111111111111112', USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+const WOJAK = '8J69rbLTzWWgUJziFY8jeu5tDwEPBwUz4pKBMr5rpump', WOJAK2 = 'Wojak2222222222222222222222222222222222pump';
+const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', WIF = 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm';
+const NODEC = 'NoDec1111111111111111111111111111111111pump';
+const P = ['FDrY5i5kuadZ1ik8gPS26qjj9Rw9mpufXMegGC2HNSP7', '8sLbNZoA1cfnvMJLPfp98ZLAnFSYCFApfJKMbiXNLwxj', 'Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE',
+  '58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2', 'BxKjNPzTXg2Sc1Uq1H5QgZHfp3PHo6Prtw4uwPBWdEJr'];
+
+// Shaped as CoinGecko's documented answers. The second WOJAK is another mint with the same symbol; NODEC's decimals are not stated.
+const tokenResource = (address: string, name: string, symbol: string, decimals: number | null = 6) =>
+  ({ id: `solana_${address}`, type: 'token', attributes: { address, name, symbol, decimals } });
+const INCLUDED = [tokenResource(WOJAK, 'Wojak', 'WOJAK'), tokenResource(WOJAK2, 'Wojak Two', 'WOJAK'), tokenResource(BONK, 'Bonk', 'BONK', 5),
+  tokenResource(WIF, 'dogwifhat', 'WIF'), tokenResource(NODEC, 'No Decimals', 'NODEC', null), tokenResource(WSOL, 'Wrapped SOL', 'SOL', 9),
+  tokenResource(USDC, 'USDC', 'USDC'), { id: 'raydium', type: 'dex', attributes: { name: 'Raydium' } }];
+const pool = (address: string, base: string, quote: string) => ({
+  id: `solana_${address}`, type: 'pool',
+  attributes: { address, name: 'pool', base_token_price_usd: '0.00217', quote_token_price_usd: '119.5', reserve_in_usd: '300000', fdv_usd: '2100000', market_cap_usd: null,
+    pool_created_at: new Date(Date.now() - 36_000_000).toISOString(), price_change_percentage: { h24: '-12.5' }, volume_usd: { h24: '900000' },
+    transactions: { h24: { buys: 10, sells: 5, buyers: 8, sellers: 4 } } },
+  relationships: { base_token: { data: { id: `solana_${base}`, type: 'token' } }, quote_token: { data: { id: `solana_${quote}`, type: 'token' } },
+    dex: { data: { id: 'raydium', type: 'dex' } } },
+});
+const POOLS = { data: [pool(P[0]!, WOJAK, WSOL), pool(P[1]!, USDC, BONK), pool(P[2]!, WIF, WSOL), pool(P[3]!, WOJAK2, WSOL), pool(P[4]!, NODEC, WSOL)], included: INCLUDED };
+const NEW_POOLS = { data: [pool(P[2]!, WIF, WSOL), pool(P[0]!, WOJAK, WSOL)], included: INCLUDED };
+const SYMBOLS: Record<string, string> = { [WOJAK]: 'WOJAK', [WOJAK2]: 'WOJAK', [BONK]: 'BONK', [WIF]: 'WIF' };
+const tokenAnswer = (address: string) => ({
+  data: { id: `solana_${address}`, type: 'token', attributes: { address, name: SYMBOLS[address], symbol: SYMBOLS[address], decimals: address === BONK ? 5 : 6,
+    price_usd: '0.00217', fdv_usd: '2100000', total_reserve_in_usd: '210000', volume_usd: { h24: '0' }, market_cap_usd: null }, relationships: { top_pools: { data: [] } } } });
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+function route(url: string): Response {
+  if (/new_pools/.test(url)) return json(NEW_POOLS);
+  if (/trending_pools|search\/pools/.test(url)) return json(POOLS);
+  const mint = [WOJAK, WOJAK2, BONK, WIF].find(address => url.includes(`/tokens/${address}`));
+  if (!mint) return json({ errors: [{ status: '404' }] }, 404);
+  if (url.endsWith('/info')) return json({}, 503);
+  if (url.includes('/pools?')) return json({ data: POOLS.data.filter(item => JSON.stringify(item).includes(mint)), included: INCLUDED });
+  if (url.includes('/ohlcv/') || url.includes('/trades')) return json({ data: [] });
+  return json(tokenAnswer(mint));
+}
+const VIEWS: Partial<Record<string, MarketDiscoveryView>> = {};
+const RESEARCH: Record<string, { view: MarketResearchView }> = {};
+beforeAll(async () => {
+  const provider = createCoinGeckoOnchainProvider({ env: { COINGECKO_API_KEY: KEY }, fetcher: vi.fn(async (url: string) => route(url)), sleep: async () => {} });
+  const discovery = createMarketDiscovery({ provider }), intelligence = createTokenIntelligence({ provider });
+  const ok = (read: DiscoveryRead) => { if (read.kind !== 'OK' && read.kind !== 'EMPTY') throw new Error(read.kind); return discoveryView(read.result, read.kind); };
+  VIEWS.trending = ok(await discovery.trending({ chain: SOLANA_MAINNET_CHAIN, limit: 20 }));
+  VIEWS.new = ok(await discovery.newPools({ chain: SOLANA_MAINNET_CHAIN, limit: 20 }));
+  for (const mint of [WOJAK, WOJAK2, BONK, WIF]) {
+    const outcome = await intelligence.research({ chain: SOLANA_MAINNET_CHAIN, address: mint });
+    if (outcome.kind !== 'OK' && outcome.kind !== 'PARTIAL') throw new Error(outcome.kind);
+    RESEARCH[mint] = { view: researchView(outcome.kind, outcome.research) };
+  }
+});
+/** The web chat's market read path, closed (reads answered from the views above); `down` makes every read fail. */
+function session(down: string | null = null) {
+  const s = new CopilotSession([], null);
+  s.marketReader = (read: CopilotMarketRead): CopilotMarketFacts => read.kind === 'DISCOVER'
+    ? { discoveries: [down ? { key: marketAskKey(read.ask), unavailable: down } : { key: marketAskKey(read.ask), view: VIEWS[read.ask.mode] ?? VIEWS.trending! }] }
+    : { research: read.addresses.map(address => down ? { address, unavailable: down } : { address, ...RESEARCH[address] }) };
+  return s;
+}
+const listed = () => { const s = session(); s.say('Show me trending tokens on Solana'); return s; };
+type Universal = { source: string; destination: string; inputAsset: string; outputAsset: string; amount: string; recipient: string };
+const universal = (reply: CopilotReply | null) => (reply?.command as unknown as { type: string; input: Universal }).input;
+const noProposal = (s: CopilotSession, reply: CopilotReply | null) => { expect(reply?.command).toBeUndefined(); expect(s.pending).toBeNull(); };
+
+describe('discovery, research and comparison followed by a financial request', () => {
+  it('reads the list FloFi showed: "swap 10 USDC from Base into the second token" is the exact BONK mint, through the existing universal bridge', () => {
+    const s = listed();
+    expect(s.state.market?.list.map(token => token.address)).toEqual([WOJAK, BONK, WIF, WOJAK2, NODEC]);
+    const workflow = s.workflow;
+    const reply = s.say('Swap 10 USDC from Base into the second token')!;
+    expect(reply.kind).toBe('PROPOSAL');
+    expect(reply.command?.type).toBe('ADD_UNIVERSAL_BRIDGE');
+    // Exact network and mint, with the decimals CoinGecko stated for that mint (5), checked again on chain at Simulate.
+    expect(universal(reply)).toMatchObject({ source: 'base', destination: 'solana', inputAsset: 'USDC', outputAsset: `${BONK}@5`, amount: '10', recipient: '' });
+    expect(reply.notes.join(' ')).toContain(`BONK · mint ${BONK}`);
+    expect(reply.notes.join(' ')).toContain('5 decimals as CoinGecko states them, checked on chain at Simulate');
+    // Answered by FloFi itself (no model), and nothing changes until the person applies it.
+    expect(s.turns.at(-1)).toMatchObject({ local: 'ENGINE', request: null });
+    expect(s.workflow).toBe(workflow);
+  });
+
+  it('reads the token researched last: "bridge 20 USDC from Base to Solana and swap it into the token we just analyzed"', () => {
+    const s = listed();
+    s.say(`Research ${WIF}`);
+    expect(s.state.market?.focus.map(token => token.address)).toEqual([WIF]);
+    const reply = s.say('Bridge 20 USDC from Base to Solana and swap it into the token we just analyzed')!;
+    expect(universal(reply)).toMatchObject({ source: 'base', destination: 'solana', inputAsset: 'USDC', outputAsset: `${WIF}@6`, amount: '20' });
+    // The listed tokens stay for the next question: research and requests continue without losing the token identity.
+    expect(s.state.market?.list.map(token => token.address)).toContain(WIF);
+    expect(s.say('Research the third token')).toMatchObject({ kind: 'ANSWER', topic: 'MARKET_DATA' });
+  });
+
+  it('selects a token after a comparison by its symbol or as "the second one we compared", and asks when "the second one" fits two tokens', () => {
+    const s = listed();
+    s.say('compare 1 and 3');
+    expect(s.state.market?.focus.map(token => token.address)).toEqual([WOJAK, WIF]);
+    const ambiguous = s.say('Swap 10 USDC from Base into the second one')!;
+    expect(ambiguous.kind).toBe('CLARIFICATION');
+    expect(ambiguous.text).toContain(`mint ${BONK}`); expect(ambiguous.text).toContain(`mint ${WIF}`);
+    noProposal(s, ambiguous);
+    expect(universal(s.say('Swap 10 USDC from Base into the second one we compared'))).toMatchObject({ outputAsset: `${WIF}@6` });
+    s.dismiss();
+    expect(universal(s.say('Buy 15 USDC worth of WIF from Base'))).toMatchObject({ outputAsset: `${WIF}@6`, amount: '15' });
+  });
+
+  it('prepares several listed tokens as one existing sequence workflow, in Portuguese', () => {
+    const s = listed();
+    const reply = s.say('Compre 5 USDC na Base de cada um dos três primeiros tokens')!;
+    expect(reply.kind).toBe('PROPOSAL');
+    expect(reply.command?.type).toBe('ADD_SEQUENCE');
+    const steps = (reply.command as unknown as { steps: { type: string; input: Universal }[] }).steps;
+    expect(steps.map(step => step.type)).toEqual(['ADD_UNIVERSAL_BRIDGE', 'ADD_UNIVERSAL_BRIDGE', 'ADD_UNIVERSAL_BRIDGE']);
+    expect(steps.map(step => step.input.outputAsset)).toEqual([`${WOJAK}@6`, `${BONK}@5`, `${WIF}@6`]);
+    expect(steps.every(step => step.input.amount === '5' && step.input.inputAsset === 'USDC' && step.input.source === 'base')).toBe(true);
+    expect(reply.notes.join(' ')).toContain('dados de referência, não uma cotação');
+  });
+
+  it('refers to the latest list when several discoveries happened in the conversation', () => {
+    const s = listed();
+    s.say('Show me new pools on Solana');
+    expect(s.state.market?.list.map(token => token.address)).toEqual([WIF, WOJAK]);
+    expect(universal(s.say('Swap 10 USDC from Base into the second token'))).toMatchObject({ outputAsset: `${WOJAK}@6` });
+  });
+});
+
+describe('identity: exact mints, duplicate symbols and ambiguity', () => {
+  it('never picks a token by a symbol two listed mints share, and takes the one the person pastes', () => {
+    const s = listed();
+    const asked = s.say('Swap 10 USDC from Base into WOJAK')!;
+    expect(asked.kind).toBe('CLARIFICATION');
+    expect(asked.text).toContain(`mint ${WOJAK}`); expect(asked.text).toContain(`mint ${WOJAK2}`);
+    noProposal(s, asked);
+    expect(JSON.stringify(s.state.transcript)).not.toMatch(/Wojak Two/);
+    expect(universal(s.say(`Swap 10 USDC from Base into ${WOJAK2}`))).toMatchObject({ outputAsset: `${WOJAK2}@6` });
+  });
+
+  it('keeps an explicit mint@decimals, an unknown mint and a request with no market reference on their existing routing', () => {
+    const s = listed();
+    const context = s.state.market as MarketContext;
+    expect(marketExecutionRead(`bridge 1 USDC from Base to Solana receiving ${WOJAK}@6`, context)).toBeNull();
+    expect(marketExecutionRead('swap 10 USDC from Base into GsWtMd3S5133XPhnfeR1CvPLcLxBSknhVhmaW7fHevBq', context)).toBeNull();
+    expect(marketExecutionRead('swap 10 USDC to ETH on Base', context)).toBeNull();
+    expect(marketExecutionRead('send 5 USDC to my second wallet', context)).toBeNull();
+    // No market answer in the conversation: nothing here refers to one.
+    expect(marketExecutionRead('Swap 10 USDC into the second token', null)).toBeNull();
+    // The model still interprets an ordinary request in a conversation that listed tokens (same routing as before).
+    const reply = s.say('please swap 10 USDC to ETH on Base', intent.action(act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH', amount: '10' })))!;
+    expect(s.turns.at(-1)?.request).not.toBeNull();
+    expect(reply.kind).toBe('PROPOSAL');
+  });
+
+  it('says when a position is not in the list, when no list could be read, and when no token was researched', () => {
+    const s = listed();
+    expect(s.say('Swap 10 USDC from Base into the ninth token')!.text).toContain('That position is not in the list');
+    expect(s.say('Bridge 20 USDC from Base and swap it into the token we just analyzed')!.text).toContain('No token has been researched');
+    const down = session('MARKET_DATA_RATE_LIMITED');
+    expect(down.say('Show me trending tokens on Solana')!.text).toContain('limiting requests');
+    const none = down.say('Swap 10 USDC from Base into the second token')!;
+    expect(none.text).toContain('There is no token list in this conversation');
+    noProposal(down, none);
+  });
+
+  it('says when CoinGecko did not state the decimals an exact reference needs (nothing guessed)', () => {
+    const s = listed();
+    const reply = s.say('Swap 10 USDC from Base into the fifth token')!;
+    expect(reply.kind).toBe('UNSUPPORTED');
+    expect(reply.text).toContain(`mint ${NODEC}`); expect(reply.text).toContain('did not state the decimals');
+    noProposal(s, reply);
+  });
+});
+
+describe('what FloFi execution can serve, and changes to a request', () => {
+  it('says that a same-network Solana swap into a discovered token is not supported, and uses no other token in its place (EN/PT)', () => {
+    const s = listed();
+    const reply = s.say('Swap 10 USDC into the second token')!;
+    expect(reply.kind).toBe('UNSUPPORTED');
+    expect(reply.text).toContain('support SOL, USDC and USDT only');
+    expect(reply.text).toContain(`BONK · mint ${BONK}`);
+    expect(reply.text).toContain('no other token was used in its place');
+    expect(reply.text).toContain('Whether a route exists is checked at Simulate');
+    noProposal(s, reply);
+    const pt = listed().say('Compre 5 USDC de cada um dos três primeiros tokens')!;
+    expect(pt.kind).toBe('UNSUPPORTED');
+    expect(pt.text).toContain('aceitam apenas SOL, USDC e USDT');
+    for (const mint of [WOJAK, BONK, WIF]) expect(pt.text).toContain(mint);
+    expect(listed().say('Troque 10 USDC pelo segundo token')!.text).toContain('troque 10 USDC da Base pelo segundo token');
+    // CoinGecko's names are shown, never kept in the transcript a model reads.
+    expect(JSON.stringify(s.state.transcript)).not.toMatch(/BONK|Bonk/);
+  });
+
+  it('sells a listed token for an asset on another network through the same route, and says what a same-network sale needs', () => {
+    const s = listed();
+    expect(universal(s.say('Sell 1000 of the second token for USDC on Base'))).toMatchObject({ source: 'solana', destination: 'base', inputAsset: `${BONK}@5`,
+      outputAsset: 'USDC', amount: '1000' });
+    const same = listed().say('Sell 1000 of the second token for USDC')!;
+    expect(same.kind).toBe('UNSUPPORTED'); expect(same.text).toContain('support SOL, USDC and USDT only');
+    expect(same.text).toContain('say which network receives it');
+  });
+
+  it('keeps what an "instead" does not restate, and a model edit of the proposal keeps the exact mint', () => {
+    const s = listed();
+    expect(s.say('Swap 10 USDC into the second token')!.kind).toBe('UNSUPPORTED');
+    // Right after: "from Base instead" keeps the token, the amount and the asset.
+    const from = s.say('Do it from Base instead')!;
+    expect(universal(from)).toMatchObject({ source: 'base', outputAsset: `${BONK}@5`, amount: '10', inputAsset: 'USDC' });
+    expect(from.notes.join(' ')).toContain('Kept from your previous request: the amount, the asset.');
+    const more = s.say('Use 25 USDC instead')!;
+    expect(universal(more)).toMatchObject({ source: 'base', outputAsset: `${BONK}@5`, amount: '25' });
+    const third = s.say('Make it the third token instead')!;
+    expect(universal(third)).toMatchObject({ source: 'base', outputAsset: `${WIF}@6`, amount: '25', inputAsset: 'USDC' });
+    // An amount change the model reads as an edit of the visible proposal: the existing edit path, the exact mint carried.
+    const edited = s.say('change the amount to 30', intent.edit({ amount: '30' }))!;
+    expect(universal(edited)).toMatchObject({ outputAsset: `${WIF}@6`, amount: '30' });
+    // Any other turn ends the "instead" memory: a later "instead" with its own verb and no market token keeps its routing.
+    expect(marketExecutionRead('swap 1 ETH to USDC on Base instead', s.state.market ?? null, s.state.marketOrder ?? null)).toBeNull();
+  });
+
+  it('asks for what is missing through the existing clarification, keeping the exact mint', () => {
+    const s = listed();
+    s.say(`Research ${WOJAK}`);
+    const asked = s.say('Buy $20 of the token we just analyzed, bridged from Base')!;
+    expect(asked.kind).toBe('CLARIFICATION');
+    noProposal(s, asked);
+    const done = s.say('USDC')!;
+    expect(universal(done)).toMatchObject({ source: 'base', inputAsset: 'USDC', outputAsset: `${WOJAK}@6`, amount: '20' });
+  });
+});
+
+describe('market data stays separate from execution, and informational requests never initiate anything', () => {
+  it('puts no CoinGecko price in a proposal and says its figures are not a quote', () => {
+    const s = listed();
+    const listedText = s.turns.at(-1)!.reply!.text;
+    expect(listedText).toContain('Information only');
+    const reply = s.say('Swap 10 USDC from Base into the second token')!;
+    const shown = JSON.stringify({ text: reply.text, notes: reply.notes, command: reply.command });
+    expect(shown).not.toMatch(/0\.00217|119\.5|300,000|\$300K|2\.1M/);
+    expect(reply.notes.join(' ')).toContain('are reference data, not a quote: what this route delivers is set by its quote at Simulate and confirmed only by the executed result');
+    // CoinGecko's names never reach the transcript a model reads; the proposal names the exact mint only.
+    expect(JSON.stringify(s.state.transcript)).not.toMatch(/Bonk|Wojak|dogwifhat/);
+  });
+
+  it('keeps Review, signing and execution where they are: a proposal changes nothing until applied, and applying only adds the step', () => {
+    const s = listed();
+    const before = s.workflow;
+    const reply = s.say('Swap 10 USDC from Base into the second token')!;
+    expect(reply).not.toHaveProperty('execute'); expect(reply).not.toHaveProperty('sign');
+    expect(s.workflow).toBe(before);
+    s.apply();
+    expect(s.workflow).not.toBe(before);
+    // The step holds the exact Solana mint and decimals; its route, quote and minimum output are only set at Simulate and Review.
+    expect(JSON.stringify(s.workflow)).toContain(`"name":"asset-out","kind":"ASSET","value":{"chainId":"solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp","address":"${BONK}","decimals":5}`);
+    expect(JSON.stringify(s.workflow)).toContain('"minimumAmount":"0"');
+    expect(JSON.stringify(s.workflow)).not.toMatch(/signature|txHash|executed/i);
+  });
+
+  it('answers discovery, research and comparison without any command or proposal', () => {
+    const s = session();
+    for (const text of ['Show me trending tokens on Solana', 'research the second token', 'compare 1 and 3', 'tell me more about the first token']) {
+      const reply = s.say(text)!;
+      expect(reply.kind).toBe('ANSWER');
+      noProposal(s, reply);
+    }
+  });
+});

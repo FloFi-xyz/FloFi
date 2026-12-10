@@ -251,7 +251,8 @@ describe('partial or unavailable CoinGecko data', () => {
       expect(reply.kind).toBe('ANSWER');
       expect(reply.text).toContain(text);
       expect(reply.text).not.toMatch(/mint|\$\d/);
-      expect(s.state.market ?? null).toBeNull();
+      // CG-005: nothing is listed in its place; the empty list stays so a later "swap into the second token" is told there is no list.
+      expect(s.state.market?.list).toEqual([]);
     }
     expect(session('MARKET_TOKEN_NOT_FOUND').say(`research ${WIF}`)!.text).toBe('CoinGecko has no data for this mint on Solana.');
   });
