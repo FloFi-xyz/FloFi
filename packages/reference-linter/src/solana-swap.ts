@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readExactInputSwap, EXACT_INPUT_SWAP_ACTION, createExactInputSwapNode, type SemanticWorkflow, type ExactInputSwapFields } from '@defi-workflow-engine/workflow-contracts';
-import { solanaSwapRuntime, solanaTokenOn } from '@defi-workflow-engine/action-registry';
+import { solanaSwapRuntime, solanaSwapTokenOn } from '@defi-workflow-engine/action-registry';
 
 export const isSolanaSwapNode = (node: { actionType: string; chainId: string }) =>
   node.actionType === EXACT_INPUT_SWAP_ACTION && node.chainId.startsWith('solana:');
 
 /**
  * The canonical swap on a verified Solana runtime (mainnet-beta via Jupiter, Devnet via Orca Whirlpools):
- * one isolated node, the runtime's allowlisted mints and its single provider.
+ * one isolated node, the runtime's listed mints (or, on mainnet-beta, an exact unlisted mint that Simulate verifies on chain) and its single provider.
  */
 export function validateSolanaSwapWorkflow(workflow: SemanticWorkflow): ExactInputSwapFields {
   const nodes = workflow.nodes.filter(isSolanaSwapNode);
@@ -19,9 +19,8 @@ export function validateSolanaSwapWorkflow(workflow: SemanticWorkflow): ExactInp
   const fields = readExactInputSwap(node);
   const runtime = solanaSwapRuntime(fields.chain);
   if (!runtime) throw new Error('SOLANA_CLUSTER_UNSUPPORTED');
-  const input = solanaTokenOn(fields.chain, fields.input.address), output = solanaTokenOn(fields.chain, fields.output.address);
-  if (!input || !output || input === output || input.decimals !== fields.input.decimals || output.decimals !== fields.output.decimals)
-    throw new Error('SOLANA_MINT_UNSUPPORTED');
+  const input = solanaSwapTokenOn(fields.chain, fields.input.address, fields.input.decimals), output = solanaSwapTokenOn(fields.chain, fields.output.address, fields.output.decimals);
+  if (!input || !output || input.mint === output.mint) throw new Error('SOLANA_MINT_UNSUPPORTED');
   if (fields.protocols.length !== 1 || fields.protocols[0] !== runtime.protocol) throw new Error('SOLANA_SWAP_PROVIDER_UNSUPPORTED');
   if (fields.slippageBps < 1 || fields.slippageBps > runtime.maximumSlippageBps) throw new Error('SOLANA_SLIPPAGE_OUT_OF_RANGE');
   if (BigInt(fields.amount) > BigInt(input.maximumAmount) || (runtime.realFunds ? BigInt(fields.maximumAmount) > BigInt(input.maximumAmount) || BigInt(fields.amount) > BigInt(fields.maximumAmount) : fields.maximumAmount !== input.maximumAmount)) throw new Error('AMOUNT_OUT_OF_RANGE');

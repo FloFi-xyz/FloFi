@@ -29,7 +29,7 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   'Cooldown {0} min': 'Intervalo de espera {0} min', 'Max slippage {0} bps': 'Desvio máx. {0} bps',
   // Cards
   'Proposal from {0}': 'Proposta de {0}', 'Scheduled for': 'Agendada para', 'met': 'atingida', 'not observed': 'sem observação', '{0} since the last round': '{0} desde a última ronda',
-  'fixture': 'dados de teste', 'Buy': 'Comprar', 'Sell': 'Vender', 'No BTC swap route in FloFi yet': 'O FloFi ainda não tem rota de troca para BTC',
+  'fixture': 'dados de teste', 'CoinGecko reference price': 'preço de referência da CoinGecko', 'Buy': 'Comprar', 'Sell': 'Vender', 'No BTC swap route in FloFi yet': 'O FloFi ainda não tem rota de troca para BTC',
   'Not executable on this deployment': 'Não executável neste ambiente', 'REAL FUNDS': 'FUNDOS REAIS', 'Amount ({0})': 'Valor ({0})', 'Prepare in the Editor': 'Preparar no Editor',
   'This is your own new trade, not part of this automation: it goes to your Editor draft as an ordinary proposal, exactly as if you had composed it there. The automation adds no authority and no limits to it. Nothing is signed: apply it, simulate and review the Strategy Manifest first.':
     'Esta é uma nova operação sua, que não faz parte desta automação: vai para o seu rascunho no Editor como uma proposta normal, tal como se a tivesse composto lá. A automação não lhe acrescenta autoridade nem limites. Nada é assinado: aplique-a, simule e revise primeiro o Strategy Manifest.',
@@ -153,4 +153,6 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   "Automations could not be loaded. Try again.": "Não foi possível carregar as automações. Tente novamente.",
   'Should this automation repeat daily or on which weekday?': 'Esta automação deve se repetir diariamente ou em qual dia da semana?',
   'At what time should FloFi check this routine?': 'A que horas o FloFi deve verificar esta rotina?',
+  // CG-008
+  'CoinGecko reference price, read at each check (not real-time)': 'Preço de referência da CoinGecko, lido a cada verificação (não é tempo real)',
 };

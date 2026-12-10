@@ -1214,6 +1214,10 @@
       "path": "packages/reference-compiler/test/jupiter.test.ts",
       "stage": "unit"
     },
+    "reference-compiler.jupiter-unlisted-mints": {
+      "path": "packages/reference-compiler/test/jupiter-unlisted-mints.test.ts",
+      "stage": "unit"
+    },
     "reference-compiler.liquidity": {
       "path": "packages/reference-compiler/test/liquidity.test.ts",
       "stage": "unit"
@@ -2022,6 +2026,10 @@
       "path": "apps/reference-dapp/src/mcp/account-tools.test.ts",
       "stage": "unit"
     },
+    "app.mcp.market-intelligence": {
+      "path": "apps/reference-dapp/src/mcp/market-intelligence.test.ts",
+      "stage": "unit"
+    },
     "app.platform.conversation-state": {
       "path": "apps/reference-dapp/src/platform/conversation-state.test.ts",
       "stage": "unit"
@@ -2762,6 +2770,42 @@
       "path": "apps/reference-dapp/src/server/market-asset.test.ts",
       "stage": "unit"
     },
+    "app.server.coingecko-onchain": {
+      "path": "apps/reference-dapp/src/server/coingecko-onchain.test.ts",
+      "stage": "unit"
+    },
+    "app.server.market-discovery": {
+      "path": "apps/reference-dapp/src/server/market-discovery.test.ts",
+      "stage": "unit"
+    },
+    "app.server.token-intelligence": {
+      "path": "apps/reference-dapp/src/server/token-intelligence.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.market-intelligence-chat": {
+      "path": "apps/reference-dapp/src/domain/market-intelligence-chat.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.market-execution": {
+      "path": "apps/reference-dapp/src/domain/market-execution.test.ts",
+      "stage": "unit"
+    },
+    "app.app.market-intelligence-action": {
+      "path": "apps/reference-dapp/src/app/market-intelligence-action.test.ts",
+      "stage": "unit"
+    },
+    "app.server.portfolio-intelligence": {
+      "path": "apps/reference-dapp/src/server/portfolio-intelligence.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.portfolio-intelligence-chat": {
+      "path": "apps/reference-dapp/src/domain/portfolio-intelligence-chat.test.ts",
+      "stage": "unit"
+    },
+    "app.app.portfolio-intelligence-action": {
+      "path": "apps/reference-dapp/src/app/portfolio-intelligence-action.test.ts",
+      "stage": "unit"
+    },
     "app.app.api.market.overview.route": {
       "path": "apps/reference-dapp/src/app/api/market/overview/route.test.ts",
       "stage": "unit"
@@ -2861,6 +2905,26 @@
     "app.components.review-summary-panel-perps": {
       "path": "apps/reference-dapp/src/components/review-summary-panel-perps.test.tsx",
       "stage": "unit"
+    },
+    "app.automations.market-monitoring": {
+      "path": "apps/reference-dapp/src/automations/market-monitoring.test.ts",
+      "stage": "unit"
+    },
+    "app.automations.market-monitoring.pg": {
+      "path": "apps/reference-dapp/src/automations/market-monitoring.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.domain.market-monitoring-chat": {
+      "path": "apps/reference-dapp/src/domain/market-monitoring-chat.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.market-language-variations": {
+      "path": "apps/reference-dapp/src/domain/market-language-variations.test.ts",
+      "stage": "unit"
+    },
+    "app.mcp.market-approval.pg": {
+      "path": "apps/reference-dapp/src/mcp/market-approval.pg.test.ts",
+      "stage": "postgres"
     }
   },
   "requiredUnitSuites": [
@@ -3580,6 +3644,7 @@
         "app.server.base-swap",
         "reference-compiler.compile.fork",
         "reference-compiler.jupiter",
+        "reference-compiler.jupiter-unlisted-mints",
         "reference-compiler.native-eth",
         "reference-compiler.orca-mainnet-liquidity"
       ],
@@ -4500,7 +4565,8 @@
         "apps/reference-dapp/src/automations/subscriptions.ts",
         "apps/reference-dapp/src/automations/trigger.ts",
         "apps/reference-dapp/src/automations/views.ts",
-        "apps/reference-dapp/src/automations/worker.ts"
+        "apps/reference-dapp/src/automations/worker.ts",
+        "apps/reference-dapp/src/automations/market-source.ts"
       ],
       "suites": [
         "app.automations.boundaries",
@@ -4513,7 +4579,9 @@
         "app.automations.scheduler.pg",
         "app.backend.automation-production.pg",
         "app.components.copilot-automation-manager",
-        "app.mcp.automation-status"
+        "app.mcp.automation-status",
+        "app.automations.market-monitoring",
+        "app.automations.market-monitoring.pg"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -6273,6 +6341,7 @@
         "app.e2e.workflow-ux-authoring",
         "reference-compiler.compile.fork",
         "reference-compiler.jupiter",
+        "reference-compiler.jupiter-unlisted-mints",
         "reference-compiler.native-eth",
         "reference-compiler.orca-mainnet-liquidity",
         "app.domain.slippage-range-message"
@@ -6976,7 +7045,8 @@
         "apps/reference-dapp/src/mcp/simulation.ts",
         "apps/reference-dapp/src/mcp/tools.ts",
         "apps/reference-dapp/src/platform/output-guard.ts",
-        "apps/reference-dapp/src/mcp/financial-display.ts"
+        "apps/reference-dapp/src/mcp/financial-display.ts",
+        "apps/reference-dapp/src/mcp/market.ts"
       ],
       "suites": [
         "app.mcp.tool-schemas",
@@ -7009,7 +7079,8 @@
         "app.mcp.oauth.portfolio-consent.pg",
         "app.mcp.batch-payment-approval.pg",
         "app.server.solana-lending-flow",
-        "app.platform.solana-lending-surfaces"
+        "app.platform.solana-lending-surfaces",
+        "app.mcp.market-intelligence"
       ],
       "gaps": [
         "External ChatGPT/Claude OAuth and approval acceptance remains manual; local gateway tests do not certify hosted clients."
@@ -7862,6 +7933,7 @@
         "app.server.base-swap",
         "reference-compiler.compile.fork",
         "reference-compiler.jupiter",
+        "reference-compiler.jupiter-unlisted-mints",
         "reference-compiler.native-eth",
         "reference-compiler.orca-mainnet-liquidity",
         "reference-compiler.kora",
@@ -8409,6 +8481,7 @@
         "app.server.base-swap",
         "reference-compiler.compile.fork",
         "reference-compiler.jupiter",
+        "reference-compiler.jupiter-unlisted-mints",
         "reference-compiler.native-eth",
         "reference-compiler.orca-mainnet-liquidity"
       ],
@@ -9131,7 +9204,8 @@
         "apps/reference-dapp/src/server/defi-positions.ts",
         "apps/reference-dapp/src/server/defi-positions-cache.ts",
         "apps/reference-dapp/src/server/admission-limiter.ts",
-        "apps/reference-dapp/src/server/ordered-reads.ts"
+        "apps/reference-dapp/src/server/ordered-reads.ts",
+        "apps/reference-dapp/src/server/portfolio-admission.ts"
       ],
       "suites": [
         "action-registry.asset-registry",
@@ -9150,7 +9224,8 @@
         "app.server.catalog-quote-rpc",
         "app.server.solana-rpc",
         "app.server.defi-positions-solana-lending",
-        "app.server.ordered-reads"
+        "app.server.ordered-reads",
+        "app.app.portfolio-intelligence-action"
       ],
       "gaps": [
         "Catalog/discovery and offline provider responses do not certify provider uptime or real execution.",
@@ -9217,6 +9292,7 @@
         "app.server.base-swap",
         "reference-compiler.compile.fork",
         "reference-compiler.jupiter",
+        "reference-compiler.jupiter-unlisted-mints",
         "reference-compiler.native-eth",
         "reference-compiler.orca-mainnet-liquidity",
         "app.server.jupiter-http"
@@ -10903,6 +10979,7 @@
       "id": "market-data--protocol-integrations",
       "primary": "flofi-protocol-integrations",
       "dependencies": [
+        "flofi-chat",
         "flofi-frontend-ux",
         "flofi-security"
       ],
@@ -10912,18 +10989,59 @@
         "apps/reference-dapp/src/domain/market-asset.ts",
         "apps/reference-dapp/src/server/market-overview.ts",
         "apps/reference-dapp/src/server/market-asset.ts",
+        "apps/reference-dapp/src/domain/onchain-market.ts",
+        "apps/reference-dapp/src/server/coingecko-onchain.ts",
+        "apps/reference-dapp/src/domain/market-discovery.ts",
+        "apps/reference-dapp/src/server/market-discovery.ts",
+        "apps/reference-dapp/src/domain/onchain-activity.ts",
+        "apps/reference-dapp/src/domain/token-intelligence.ts",
+        "apps/reference-dapp/src/server/token-intelligence.ts",
+        "apps/reference-dapp/src/domain/market-intelligence-chat.ts",
+        "apps/reference-dapp/src/app/market-intelligence-action.ts",
+        "apps/reference-dapp/src/state/copilot-market-reads.ts",
+        "apps/reference-dapp/src/i18n/pt-market-intelligence-chat.ts",
+        "apps/reference-dapp/src/domain/market-execution.ts",
+        "apps/reference-dapp/src/i18n/pt-market-execution.ts",
         "apps/reference-dapp/src/app/api/market/overview/route.ts",
-        "apps/reference-dapp/src/app/api/market/asset/route.ts"
+        "apps/reference-dapp/src/app/api/market/asset/route.ts",
+        "apps/reference-dapp/src/server/portfolio-intelligence.ts",
+        "apps/reference-dapp/src/domain/portfolio-intelligence.ts",
+        "apps/reference-dapp/src/domain/portfolio-intelligence-chat.ts",
+        "apps/reference-dapp/src/domain/onchain-portfolio.ts",
+        "apps/reference-dapp/src/app/portfolio-intelligence-action.ts",
+        "apps/reference-dapp/src/i18n/pt-portfolio-intelligence-chat.ts",
+        "apps/reference-dapp/src/domain/market-monitoring-chat.ts",
+        "apps/reference-dapp/src/i18n/pt-market-monitoring-chat.ts"
       ],
       "suites": [
         "app.server.market-overview",
         "app.server.market-asset",
+        "app.server.coingecko-onchain",
+        "app.server.market-discovery",
+        "app.server.token-intelligence",
+        "app.domain.market-intelligence-chat",
+        "app.domain.market-execution",
+        "app.app.market-intelligence-action",
+        "app.server.portfolio-intelligence",
+        "app.domain.portfolio-intelligence-chat",
+        "app.app.portfolio-intelligence-action",
         "app.app.api.market.overview.route",
         "app.app.api.market.asset.route",
-        "app.server.provider-boundary"
+        "app.server.provider-boundary",
+        "app.mcp.market-intelligence",
+        "app.domain.market-monitoring-chat",
+        "app.domain.market-language-variations",
+        "app.mcp.market-approval.pg"
       ],
       "gaps": [
-        "Informational CoinGecko market data (V2 home cards and the token selector preview): unit suites use recorded response shapes; live reads with the configured Pro key were verified only on loopback (2026-12-07), no CI job calls the provider, and Staging needs COINGECKO_API_PLAN=pro. Nothing in quotes, simulation or execution reads it."
+        "Informational CoinGecko market data (V2 home cards and the token selector preview): unit suites use recorded response shapes; live reads with the configured Pro key were verified only on loopback (2026-12-07), no CI job calls the provider, and Staging needs COINGECKO_API_PLAN=pro. Nothing in quotes, simulation or execution reads it.",
+        "CG-001 CoinGecko onchain provider (Solana trending pools, token market data, token metadata): unit suite with documented response shapes only; no route or product surface reads it yet, and no live read has been verified from this build.",
+        "CG-002 Market Discovery (trending, new pools, search, screen): unit suite through the onchain provider with documented response shapes only; the megafilter path (Analyst plan and above) and every live read are unverified, and no route or MCP tool calls it yet (the V2 chat reads it from CG-004).",
+        "CG-003 Token Intelligence (market, metadata, top pools, holders, OHLCV, trades): unit suite through the onchain provider with documented response shapes only; the Analyst-plan endpoints (token OHLCV, token trades, top holders) and every live read are unverified, and no route or MCP tool calls it yet (the V2 chat reads it from CG-004).",
+        "CG-004 Market Intelligence in the V2 web chat (discovery with filters, research by exact mint, comparisons, follow-ups; EN/PT): unit suites with mocked CoinGecko HTTP through the real CG-001/002/003 services and the real conversation engine, plus the eval corpus replayed with market reads on; no browser test and no live read is verified, and the Telegram/WhatsApp channels do not offer it (marketReads is web only).",
+        "CG-005 Intelligence to Execution (swap, buy, sell or bridge a token named from the chat's market context by position, research, comparison, symbol within the context or pasted mint; EN/PT): unit suite with mocked CoinGecko HTTP and the real conversation engine, authoring, commands and editor; proposals use the existing universal bridge (any other network to or from a Solana mint as mint@decimals) and the existing Jupiter swap (SOL/USDC/USDT only, so a same-network Solana swap into a discovered token is refused as unsupported). No route, quote, Simulate, Review or signing was exercised against a live provider, and no browser test covers it.",
+        "CG-008 Market Monitoring (CoinGecko token prices in automation conditions and watches, chat authoring): unit and loopback PostgreSQL suites use recorded CoinGecko response shapes and a scripted token source only; no live CoinGecko read from the web deployment or the Railway worker has been verified from this build, and the worker reads token prices only where COINGECKO_API_KEY (and COINGECKO_API_PLAN) are set on it.",
+        "CG-009 certification: the browser profiles market-intelligence and market-monitoring run on MOCKED loopback harnesses (CoinGecko fixtures, mocked Solana chain) under the suite's presentation; the V2 presentation has no browser profile. Live CoinGecko answers were not verified from this build (the provider refuses onchain endpoints without a key); live Jupiter /build and Solana RPC reads were verified read-only for tokens named by exact mint; an owner-signed mainnet swap, the staged product and the real ChatGPT and Claude MCP clients remain owner validation (docs/deploy/RELEASE-COINGECKO-MARKET-INTELLIGENCE.md)."
       ]
     },
     {

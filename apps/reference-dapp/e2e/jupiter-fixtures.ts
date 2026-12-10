@@ -7,7 +7,7 @@ import type { Locator, Page } from '@playwright/test';
 import { appendMockedWalletGuards, applyMockedPhantomLighthouseGuards, applyMockedPhantomPriorityFee, createMockedSolanaWallet } from '@defi-workflow-engine/reference-compiler';
 
 /** MOCKED Wallet Standard wallet. Its disposable key lives only in this test process's memory. */
-export async function resetJupiterHarness(options: Record<string, unknown> = {}, funding: { lamports?: string; usdc?: string } = {}) {
+export async function resetJupiterHarness(options: Record<string, unknown> = {}, funding: { lamports?: string; usdc?: string; tokens?: Record<string, string> } = {}) {
   if (process.env.GRYLOO_JUPITER_E2E !== 'MOCKED_LOOPBACK_ONLY' || !process.env.GRYLOO_JUPITER_JOURNAL?.startsWith(join(tmpdir(), 'gryloo-build014-'))) throw new Error('MOCK_RESET_DENIED');
   await rm(process.env.GRYLOO_JUPITER_JOURNAL, { recursive: true, force: true });
   const wallet = createMockedSolanaWallet();

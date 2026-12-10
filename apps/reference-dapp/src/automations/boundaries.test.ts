@@ -65,10 +65,12 @@ describe('BUILD-AUTOMATION-001 authority boundary', () => {
     for (const file of reached) expect(code(file), file).not.toMatch(KEY_HOLDING);
     expect([...reached].filter(f => /^src\/(?:state|components)\/|-action\.ts$|owner-submission/.test(f))).toEqual([]);
     // Scheduler code itself reaches into `src/server` only for deployment facts and the runtime host (saved workflows are read by its own query);
-    // BUILD-FLOFI-MAINNET-PRODUCT-001: the network scope is a deployment fact too (an environment read, no I/O).
+    // BUILD-FLOFI-MAINNET-PRODUCT-001: the network scope is a deployment fact too (an environment read, no I/O). CG-008: the CG-001 CoinGecko
+    // provider, a read-only HTTP client of public market data (its key stays server-side), for token observations; everything it reaches is held
+    // to the same no-signing, no-key checks above.
     const servers = own.flatMap(file => importsOf(join(app, file)).filter(s => s.startsWith('.')).map(s => rel(resolve(dirname(join(app, file)), s)).replace(/\.ts$/, '') + '.ts'))
       .filter(f => f.startsWith('src/server/'));
-    expect([...new Set(servers)].sort()).toEqual(['src/server/deployment.ts', 'src/server/flow-runtime.ts', 'src/server/network-scope.ts']);
+    expect([...new Set(servers)].sort()).toEqual(['src/server/coingecko-onchain.ts', 'src/server/deployment.ts', 'src/server/flow-runtime.ts', 'src/server/network-scope.ts']);
   });
 
   it('gives the Railway worker’s automation entry the same zero authority, and no approval key or engine runtime', () => {

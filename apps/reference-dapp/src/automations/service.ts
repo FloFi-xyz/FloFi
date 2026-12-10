@@ -29,11 +29,13 @@ import { evaluateWorkflowGates, requestApproval, sharedRunsRead, type EngineRunt
 import { createSavedWorkflowStore } from '../server/saved-workflow-store.ts';
 import { networkScope } from '../server/network-scope.ts';
 import { automationApprovalScheme, automationRequester, AUTOMATION_HANDOFF_RULES, ruleScope, sameOwner } from './approval.ts';
-import { EXECUTION_ROUTES, observedAssetOf, routeStrategy, sideOf, type Side, type SwapNetwork } from './assets.ts';
+import { EXECUTION_ROUTES, observedAssetOf, routeStrategy, sideOf, tradedMintOf, type Side, type SwapNetwork } from './assets.ts';
+import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import type { TokenPriceSource } from './market-source.ts';
 import { bindStrategy, singleStrategy, sourceDrift, strategyOfSavedWorkflow, verifyBinding, type Binding } from './binding.ts';
 import type { AutomationConfig } from './config.ts';
 import { validateAutomationInput, type ActionRequest } from './definition.ts';
-import { formatScaled, PRICE_SCALE } from './decimal.ts';
+import { formatScaled } from './decimal.ts';
 import { limitViolation } from './evaluator.ts';
 import { bindingViolation } from './limits.ts';
 import type { AutomationLogger } from './log.ts';
@@ -41,7 +43,7 @@ import type { PriceSource } from './price-source.ts';
 import { nextSlotAfter, type Schedule } from './schedule.ts';
 import { MAX_RULES_PER_OWNER, OPEN_OCCURRENCE, type AutomationStore, type EvaluationRecord, type OccurrenceRecord, type Owner, type RuleRecord } from './store.ts';
 import { createLinkCode, ownerBucket, targetsOf, unlinkOwner } from './subscriptions.ts';
-import { conditionThreshold, OBSERVED_ASSETS, type ObservedAsset } from './trigger.ts';
+import { conditionScale, conditionThreshold, OBSERVED_ASSETS, type MarketToken, type ObservedAsset } from './trigger.ts';
 import { onceEachRun, recordedRunFacts } from './run-facts.ts';
 import type { ActionView, CapabilityView, HistoryEntryView, LinkCodeView, ObservationView, OccurrenceView, OpenedView, OverviewView, ReplacedView, RuleHistoryView, RuleView,
   RouteCapability, SchedulePatchView } from './views.ts';
@@ -49,6 +51,8 @@ import type { ActionView, CapabilityView, HistoryEntryView, LinkCodeView, Observ
 export type ServiceDeps = {
   readonly config: AutomationConfig; readonly db: Database; readonly store: AutomationStore; readonly handoffs: HandoffStore; readonly allow: WindowLimit;
   readonly runtime: EngineRuntime; readonly price: PriceSource; readonly log: AutomationLogger; readonly now: () => Date; readonly newId: (prefix: 'aut' | 'occ') => string;
+  /** CG-008: CoinGecko observations of Solana tokens by exact mint (null or absent: token conditions and watches cannot be created here). */
+  readonly tokens?: TokenPriceSource | null;
   /** Whether a channel that can carry automation notifications (Telegram) is enabled on this deployment. */
   readonly telegramAvailable: boolean;
   /**
@@ -76,8 +80,10 @@ export function ruleView(rule: RuleRecord, pending = 0): RuleView {
     version: rule.version, timezone: rule.timezone,
     schedule: d.schedule ? { frequency: d.schedule.frequency, weekday: d.schedule.weekday, time: d.schedule.time } : null,
     condition: c ? { type: c.type, asset: c.asset, threshold: 'threshold' in c ? c.threshold : null, reference: 'reference' in c ? c.reference : null,
-      percent: 'percent' in c ? c.percent : null, effectiveThreshold: formatScaled(conditionThreshold(c), PRICE_SCALE), checkEveryMinutes: c.checkEveryMinutes } : null,
-    watch: d.watch ? { assets: [...d.watch.assets] } : null, limits: d.limits, action: actionView(singleStrategy(rule.binding?.strategy ?? null)),
+      percent: 'percent' in c ? c.percent : null, effectiveThreshold: formatScaled(conditionThreshold(c), conditionScale(c)), checkEveryMinutes: c.checkEveryMinutes,
+      ...c.asset === 'TOKEN' ? { token: { ...c.token } } : {} } : null,
+    watch: d.watch ? { assets: [...d.watch.assets], ...d.watch.tokens ? { tokens: d.watch.tokens.map(token => ({ ...token })) } : {} } : null, limits: d.limits,
+    action: actionView(singleStrategy(rule.binding?.strategy ?? null)),
     source: rule.binding?.source ? { workflowId: rule.binding.source.workflowId, version: rule.binding.source.version } : null,
     nextEvaluationAt: rule.state === 'ACTIVE' ? rule.nextEvaluationAt?.toISOString() ?? null : null, lastEvaluationAt: rule.lastEvaluationAt?.toISOString() ?? null,
     lastOutcome: rule.lastOutcome, lastObservation: rule.kind === 'PRICE_TRIGGER' ? observations(rule.lastObservation)[0] ?? null : null,
@@ -89,6 +95,13 @@ const historyView = (e: EvaluationRecord): HistoryEntryView => ({ at: e.at.toISO
 /** Key-order-independent JSON, to compare a stored definition (jsonb) with a freshly validated one. */
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, v: unknown) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v as object).sort().map(k => [k, (v as Record<string, unknown>)[k]])) : v);
+/** CG-008: whether a swap trades exactly this token: its `mint@decimals`, or the listed symbol of that mint at its decimals (SOL, USDC, USDT). */
+function tradesToken(strategy: StrategySpec, token: MarketToken): boolean {
+  if (strategy.action !== 'swap') return false;
+  if (tradedMintOf(strategy) === token.mint) return [strategy.inputAsset, strategy.outputAsset].includes(`${token.mint}@${token.decimals}`);
+  const listed = Object.values(SOLANA_MAINNET_TOKENS).find(item => item.mint === token.mint && item.decimals === token.decimals);
+  return strategy.network === 'solana' && !!listed && [strategy.inputAsset, strategy.outputAsset].includes(listed.symbol);
+}
 /** The bound action of a rule as the owner's input names it: its saved workflow, or the route its single swap is. */
 function actionRequestOf(binding: Binding): ActionRequest {
   if (binding.source) return { kind: 'SAVED_WORKFLOW', workflowId: binding.source.workflowId };
@@ -101,7 +114,8 @@ function actionRequestOf(binding: Binding): ActionRequest {
 function replacementInput(rule: RuleRecord, schedule: Schedule): unknown {
   const base = { version: 1, name: rule.name, expiresAt: rule.expiresAt?.toISOString() ?? null,
     schedule: { frequency: schedule.frequency, weekday: schedule.weekday, time: schedule.time, timezone: schedule.timezone } };
-  if (rule.kind === 'DAILY_WATCH') return { ...base, kind: 'DAILY_WATCH', watch: { assets: [...rule.definition.watch?.assets ?? []] } };
+  if (rule.kind === 'DAILY_WATCH') return { ...base, kind: 'DAILY_WATCH', watch: { assets: [...rule.definition.watch?.assets ?? []],
+    ...rule.definition.watch?.tokens ? { tokens: rule.definition.watch.tokens.map(token => ({ ...token })) } : {} } };
   if (rule.kind !== 'SCHEDULED_DCA' || !rule.binding) return refuse('AUTOMATION_REPLACE_UNSUPPORTED');
   const l = rule.definition.limits;
   return { ...base, kind: 'SCHEDULED_DCA', action: actionRequestOf(rule.binding), limits: { maxAmountPerExecution: l.maxAmountPerExecution,
@@ -158,9 +172,13 @@ export function createAutomationService(deps: ServiceDeps) {
           reason: gates.reason, fundsClass: NETWORKS[route.network].class === 'MAINNET' ? 'REAL_FUNDS' : 'TEST_FUNDS' });
       }
     }
+    // CG-008: Solana tokens by exact mint, observed through CoinGecko; a swap of one goes through the Solana mainnet Jupiter route and its gates.
+    const solana = routes.find(route => route.asset === 'SOL' && route.network === 'solana');
     return { priceSource: deps.price.id, priceEvidence: deps.price.id === 'chainlink' ? 'PUBLIC_READ_ONLY' : deps.price.id === 'fixture' ? 'MOCKED' : null,
       // A stablecoin feed configured for the Dashboard portfolio is never an automation trigger asset.
-      observable: deps.price.assets.filter((asset): asset is ObservedAsset => (OBSERVED_ASSETS as readonly string[]).includes(asset)), routes, unavailable };
+      observable: deps.price.assets.filter((asset): asset is ObservedAsset => (OBSERVED_ASSETS as readonly string[]).includes(asset)), routes, unavailable,
+      tokenPrices: deps.tokens ? { source: deps.tokens.id, maxAgeSeconds: Math.round(deps.tokens.maxAgeMs / 1000), minCheckEveryMinutes: 5 } : null,
+      tokenRoute: solana ? { network: 'solana', networkLabel: solana.networkLabel, executable: solana.executable, reason: solana.reason, fundsClass: solana.fundsClass } : null };
   }
 
   /** The owner's view of one occurrence: its approval state and, once applied, the runs of the owner's own wallet that reviewed exactly it. */
@@ -236,10 +254,14 @@ export function createAutomationService(deps: ServiceDeps) {
       if (binding) await bindingAllowed({ definition: v.definition }, binding);
       const condition = v.definition.condition;
       if (condition && binding) {
-        // An action must trade the observed asset (an ETH condition never proposes a SOL swap, whatever the saved workflow holds).
-        if (observedAssetOf(single!) !== condition.asset) refuse('AUTOMATION_ACTION_ASSET_MISMATCH');
+        // An action must trade the observed asset (an ETH condition never proposes a SOL swap, whatever the saved workflow holds); CG-008: a token
+        // condition only a swap of that exact mint.
+        if (condition.asset === 'TOKEN' ? !tradesToken(single!, condition.token) : observedAssetOf(single!) !== condition.asset) refuse('AUTOMATION_ACTION_ASSET_MISMATCH');
       }
-      for (const asset of condition ? [condition.asset] : v.definition.watch?.assets ?? []) if (!deps.price.assets.includes(asset)) refuse('PRICE_ASSET_NOT_OBSERVABLE');
+      for (const asset of condition ? condition.asset === 'TOKEN' ? [] : [condition.asset] : v.definition.watch?.assets ?? [])
+        if (!deps.price.assets.includes(asset)) refuse('PRICE_ASSET_NOT_OBSERVABLE');
+      // CG-008: a token is observable only where this deployment reads CoinGecko.
+      if ((condition?.asset === 'TOKEN' || v.definition.watch?.tokens?.length) && !deps.tokens) refuse('PRICE_ASSET_NOT_OBSERVABLE');
       const schedule = v.definition.schedule;
       // Slots before creation never count as missed; a price rule observes at once (arming on its first fresh observation).
       const nextEvaluationAt = schedule ? new Date(nextSlotAfter(schedule, now.getTime()).at) : now;
@@ -316,6 +338,7 @@ export function createAutomationService(deps: ServiceDeps) {
         await bindingAllowed({ definition: v.definition }, binding);
       }
       for (const asset of v.definition.watch?.assets ?? []) if (!deps.price.assets.includes(asset)) refuse('PRICE_ASSET_NOT_OBSERVABLE');
+      if (v.definition.watch?.tokens?.length && !deps.tokens) refuse('PRICE_ASSET_NOT_OBSERVABLE');
       // One transaction: the new rule is inserted (the owner's creation lock held, one extra live rule admitted because the old one leaves),
       // then the old one is archived and the live count re-checked against the cap — any refusal rolls both back.
       const done: { archived?: RuleRecord } = {};

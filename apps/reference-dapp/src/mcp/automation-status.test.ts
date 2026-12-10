@@ -226,3 +226,30 @@ describe('the deployment port: the Automations BFF read path, as a verified owne
     expect(fetch).not.toHaveBeenCalled();
   });
 });
+
+describe('CG-008 market monitoring rules in the MCP status (read only, unchanged boundaries)', () => {
+  const BONK = { network: 'solana' as const, mint: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', decimals: 5, symbol: 'BONK' };
+  const token = rule({ ruleId: id('t'), name: 'BONK price alert', kind: 'PRICE_TRIGGER', schedule: null, action: null, pending: 0,
+    condition: { type: 'PRICE_ABOVE', asset: 'TOKEN', token: BONK, threshold: '0.00002', reference: null, percent: null, effectiveThreshold: '0.00002', checkEveryMinutes: 15 },
+    lastObservation: { asset: 'TOKEN', token: BONK, priceUsd: '0.0000123456789', observedAt: '2026-11-09T09:00:00.000Z', source: 'COINGECKO', evidence: 'PUBLIC_READ_ONLY',
+      provider: 'coingecko', lastTradeAt: null } } as Partial<RuleView>);
+  it('states each token\'s canonical identity, its CoinGecko reference price source and its check interval; a rule of assets keeps its shape', async () => {
+    const { port } = store({ [`eip155:${A}`]: [rule(), token] });
+    const result = await session({ env, token: alice.token, automations: port }).callTool('get_automation_status', {});
+    expect(result.isError, result.text.slice(0, 300)).toBe(false);
+    const [assets, market] = result.output.rules as Record<string, unknown>[];
+    expect(assets).not.toHaveProperty('market');
+    expect(market).toMatchObject({ ruleId: id('t'), kind: 'PRICE_TRIGGER', summary: ruleSummary(token, 'EN'), market: {
+      tokens: [{ network: 'solana', mint: BONK.mint, decimals: 5, symbol: 'BONK', strategyAsset: `${BONK.mint}@5` }],
+      priceSource: { provider: 'coingecko', api: 'onchain', referencePrice: true, realTime: false, maxAgeSeconds: 300 }, checkEveryMinutes: 15,
+      lastObservation: { asset: 'TOKEN', priceUsd: '0.0000123456789', source: 'COINGECKO' } } });
+    expect(market!.summary).toContain('CoinGecko reference price, read at each check (not real-time)');
+    expect(result.output).toMatchObject({ readOnly: true, authority: expect.stringMatching(/^NONE/), management: expect.stringMatching(/only by its owner in the FloFi app/) });
+  });
+  it('list_automation_types says how tokens are monitored: periodic CoinGecko reference reads, never real-time and never an authorization', async () => {
+    const { port } = store({});
+    const types = (await session({ env, token: alice.token, automations: port }).callTool('list_automation_types', {})).output;
+    expect(types).toMatchObject({ marketMonitoring: { priceSource: { provider: 'coingecko', referencePrice: true, realTime: false, maxAgeSeconds: 300 },
+      frequency: expect.stringMatching(/not real-time/), action: expect.stringMatching(/never authorizes/) } });
+  });
+});

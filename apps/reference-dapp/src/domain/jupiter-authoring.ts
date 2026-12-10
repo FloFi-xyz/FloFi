@@ -2,8 +2,9 @@
 import { ownDeclaration } from './node-declaration';
 import { createExactInputSwapNode, readExactInputSwap, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { DEFAULT_SLIPPAGE } from './slippage-policy';
-import { JUPITER_SOLANA_MAINNET, ORCA_WHIRLPOOLS_DEVNET, SOLANA_MAINNET_TOKENS, solanaSwapRuntime, solanaTokenOn, type SolanaDevnetTokenSymbol,
-  type SolanaSwapRuntime, type SolanaTokenSymbol } from '@defi-workflow-engine/action-registry';
+import { JUPITER_SOLANA_MAINNET, ORCA_WHIRLPOOLS_DEVNET, SOLANA_MAINNET_TOKENS, solanaMintLabel, solanaSwapRuntime, solanaSwapTokenOn, solanaTokenOn, type SolanaDevnetTokenSymbol,
+  type SolanaSwapRuntime, type SolanaSwapToken, type SolanaTokenSymbol } from '@defi-workflow-engine/action-registry';
+import { solanaDisplayAsset } from './solana-asset-catalog';
 
 /**
  * Chat and canvas both author the canonical swap. The network selects the runtime below the IR:
@@ -11,13 +12,37 @@ import { JUPITER_SOLANA_MAINNET, ORCA_WHIRLPOOLS_DEVNET, SOLANA_MAINNET_TOKENS, 
  */
 export type SolanaNetwork = 'Solana' | 'Solana Devnet';
 export type SolanaSwapSymbol = SolanaTokenSymbol | SolanaDevnetTokenSymbol;
-export type SolanaSwapInput = { network: SolanaNetwork; from: SolanaSwapSymbol; to: SolanaSwapSymbol; amount: string; slippage: string };
+/**
+ * CG-005: a Solana mainnet token named by its exact mint and decimals (`mint@decimals`, as the universal bridge writes it), for a token from market
+ * data that is not one of the listed symbols. It is never resolved by symbol, and Simulate verifies the mint on chain before any route is used.
+ */
+export type SolanaTokenReference = `${string}@${number}`;
+export type SolanaSwapInput = { network: SolanaNetwork; from: SolanaSwapSymbol | SolanaTokenReference; to: SolanaSwapSymbol | SolanaTokenReference; amount: string; slippage: string };
+const TOKEN_REFERENCE = /^([1-9A-HJ-NP-Za-km-z]{32,44})@(0|[1-9][0-9]{0,2})$/;
+export const isSolanaTokenReference = (value: string): value is SolanaTokenReference => TOKEN_REFERENCE.test(value);
+/** A swap side: a listed symbol of the network, or (mainnet only) an exact `mint@decimals` reference; a listed mint keeps its own decimals. */
+function swapToken(runtime: SolanaSwapRuntime, value: string): SolanaSwapToken | undefined {
+  if (Object.hasOwn(runtime.tokens, value)) return runtime.tokens[value];
+  const reference = TOKEN_REFERENCE.exec(value);
+  return reference ? solanaSwapTokenOn(runtime.chain, reference[1]!, Number(reference[2])) ?? undefined : undefined;
+}
+/** How a swap side reads back from a node: the listed symbol, or the exact `mint@decimals` of an unlisted mint. */
+const sideOf = (chain: string, token: SolanaSwapToken): SolanaSwapSymbol | SolanaTokenReference =>
+  solanaTokenOn(chain, token.mint) ? token.symbol as SolanaSwapSymbol : `${token.mint}@${token.decimals}`;
 export const solanaTokens = Object.keys(SOLANA_MAINNET_TOKENS) as SolanaTokenSymbol[];
 const runtimeFor = (network: SolanaNetwork): SolanaSwapRuntime | null =>
   solanaSwapRuntime(network === 'Solana' ? JUPITER_SOLANA_MAINNET.chain : network === 'Solana Devnet' ? ORCA_WHIRLPOOLS_DEVNET.chain : '');
 export function solanaTokensFor(network: SolanaNetwork): SolanaSwapSymbol[] { return Object.keys(runtimeFor(network)?.tokens ?? {}) as SolanaSwapSymbol[]; }
-export function solanaTokenLabel(network: SolanaNetwork, symbol: string): string { return runtimeFor(network)?.tokens[symbol]?.label ?? symbol; }
-export function solanaTokenMint(network: SolanaNetwork, symbol: string): string { return runtimeFor(network)?.tokens[symbol]?.mint ?? 'unsupported'; }
+/** A swap side as shown: the listed label, or an unlisted mint's catalog symbol (else its short mint), always with its short mint. */
+export function solanaTokenLabel(network: SolanaNetwork, symbol: string): string {
+  const reference = TOKEN_REFERENCE.exec(symbol);
+  if (reference) return `${solanaDisplayAsset(reference[1]!)?.symbol ?? 'Token'} (${solanaMintLabel(reference[1]!)})`;
+  return runtimeFor(network)?.tokens[symbol]?.label ?? symbol;
+}
+export function solanaTokenMint(network: SolanaNetwork, symbol: string): string {
+  const runtime = runtimeFor(network);
+  return runtime ? swapToken(runtime, symbol)?.mint ?? 'unsupported' : 'unsupported';
+}
 /** Honest, user-facing labels: Devnet never says Jupiter, mainnet always says real funds. */
 export function solanaSwapLabels(network: SolanaNetwork): { network: string; provider: string; kind: string; testTokens: boolean } {
   return network === 'Solana Devnet' ? { network: 'Solana Devnet', provider: ORCA_WHIRLPOOLS_DEVNET.providerLabel, kind: 'SOLANA DEVNET · ORCA', testTokens: true }
@@ -41,9 +66,9 @@ export function formatTokenAmount(units: string, decimals: number): string {
 export function createSolanaSwapNode(nodeId: string, input: SolanaSwapInput): SemanticWorkflow['nodes'][number] {
   const runtime = runtimeFor(input.network);
   if (!runtime) throw new Error('SOLANA_CLUSTER_UNSUPPORTED');
-  const from = Object.hasOwn(runtime.tokens, input.from) ? runtime.tokens[input.from] : undefined, to = Object.hasOwn(runtime.tokens, input.to) ? runtime.tokens[input.to] : undefined;
+  const from = swapToken(runtime, input.from), to = swapToken(runtime, input.to);
   if (!from || !to) throw new Error('SOLANA_MINT_UNSUPPORTED');
-  if (from === to) throw new Error('INVALID_ASSET_PAIR');
+  if (from.mint === to.mint) throw new Error('INVALID_ASSET_PAIR');
   if (!/^[1-9][0-9]{0,3}$/.test(input.slippage) || Number(input.slippage) > runtime.maximumSlippageBps) throw new Error('SOLANA_SLIPPAGE_OUT_OF_RANGE');
   const amount = parseTokenAmount(input.amount, from.decimals);
   if (BigInt(amount) > BigInt(from.maximumAmount)) throw new Error('AMOUNT_OUT_OF_RANGE');
@@ -57,18 +82,23 @@ export function solanaSwapDetails(node: SemanticWorkflow['nodes'][number] | { re
   if (node.actionType !== 'asset.swap.exact-input' || !node.chainId.startsWith('solana:')) return null;
   try {
     const fields = readExactInputSwap(node as SemanticWorkflow['nodes'][number]);
-    const runtime = solanaSwapRuntime(fields.chain), from = solanaTokenOn(fields.chain, fields.input.address), to = solanaTokenOn(fields.chain, fields.output.address);
+    const runtime = solanaSwapRuntime(fields.chain), from = solanaSwapTokenOn(fields.chain, fields.input.address, fields.input.decimals),
+      to = solanaSwapTokenOn(fields.chain, fields.output.address, fields.output.decimals);
     if (!runtime || !from || !to) return null;
-    return { network: runtime.network, from: from.symbol as SolanaSwapSymbol, to: to.symbol as SolanaSwapSymbol, amount: formatTokenAmount(fields.amount, from.decimals), slippage: String(fields.slippageBps) };
+    return { network: runtime.network, from: sideOf(fields.chain, from), to: sideOf(fields.chain, to), amount: formatTokenAmount(fields.amount, from.decimals), slippage: String(fields.slippageBps) };
   } catch { return null; }
 }
-export const SOLANA_SWAP_PATTERN = /^swap ([0-9]+(?:\.[0-9]+)?) (test )?(SOL|USDC|USDT|devUSDC) (?:to|for) (test )?(SOL|USDC|USDT|devUSDC) on Solana( Devnet)?(?: (?:with )?slippage ([0-9]+) bps)?$/i;
-/** "test"/devUSDC tokens exist only on Devnet; on mainnet they resolve to an unsupported token rather than to a real asset. */
+export const SOLANA_SWAP_PATTERN = /^swap ([0-9]+(?:\.[0-9]+)?) (test )?(SOL|USDC|USDT|devUSDC|[1-9A-HJ-NP-Za-km-z]{32,44}@[0-9]{1,3}) (?:to|for) (test )?(SOL|USDC|USDT|devUSDC|[1-9A-HJ-NP-Za-km-z]{32,44}@[0-9]{1,3}) on Solana( Devnet)?(?: (?:with )?slippage ([0-9]+) bps)?$/i;
+/**
+ * "test"/devUSDC tokens exist only on Devnet; on mainnet they resolve to an unsupported token rather than to a real asset. An exact `mint@decimals`
+ * stays exactly as written (base58 is case-sensitive); Devnet refuses it.
+ */
 export function parseSolanaSwapChat(text: string): SolanaSwapInput | null {
   const match = SOLANA_SWAP_PATTERN.exec(text.trim());
   if (!match) return null;
   const devnet = Boolean(match[6]);
-  const token = (test: string | undefined, symbol: string): SolanaSwapSymbol => {
+  const token = (test: string | undefined, symbol: string): SolanaSwapSymbol | SolanaTokenReference => {
+    if (symbol.includes('@')) return test ? 'devUSDC' : symbol as SolanaTokenReference;
     const upper = symbol.toUpperCase();
     if (devnet) return upper === 'USDC' || upper === 'DEVUSDC' ? 'devUSDC' : upper as SolanaSwapSymbol;
     return test || upper === 'DEVUSDC' ? 'devUSDC' : upper as SolanaSwapSymbol;

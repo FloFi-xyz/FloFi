@@ -14,7 +14,7 @@ export { JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS, so
 export type { SolanaToken, SolanaTokenSymbol } from "./jupiter-solana.js";
 export { ORCA_WHIRLPOOLS_DEVNET, SOLANA_DEVNET_CHAIN, SOLANA_DEVNET_TOKENS, solanaDevnetTokenByMint } from "./solana-devnet.js";
 export type { SolanaDevnetToken, SolanaDevnetTokenSymbol } from "./solana-devnet.js";
-export { SOLANA_SWAP_RUNTIMES, solanaSwapRuntime, solanaTokenOn } from "./solana-swap-runtimes.js";
+export { SOLANA_SWAP_RUNTIMES, SOLANA_TOKEN_MAXIMUM_AMOUNT, solanaMintLabel, solanaSwapRuntime, solanaSwapTokenOn, solanaTokenOn } from "./solana-swap-runtimes.js";
 export type { SolanaSwapRuntime, SolanaSwapToken } from "./solana-swap-runtimes.js";
 export { SAFE_ACCOUNT_EXTENSIONS, SAFE_MINT_EXTENSIONS, SOLANA_DEVNET_TRANSFER, SOLANA_MAINNET_TRANSFER, SOLANA_TRANSFER_PROFILES, TOKEN_2022_EXTENSIONS,
   solanaTransferAsset, solanaTransferProfile } from "./solana-transfer.js";

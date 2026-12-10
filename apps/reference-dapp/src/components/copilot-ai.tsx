@@ -31,6 +31,10 @@ import { POOL_READ_TIMEOUT_MS, poolReader } from '../state/copilot-pool-reads';
 import { LENDING_READS_PER_TURN, lendingReader } from '../state/copilot-lending-reads';
 import { compareSolanaLendingAction, readSolanaLendingPositionsAction } from '../app/solana-lending-action';
 import type { CopilotLendingFacts } from '../domain/solana-lending-copilot';
+import { MARKET_READS_PER_TURN, marketReader } from '../state/copilot-market-reads';
+import { discoverMarketAction, researchTokenAction } from '../app/market-intelligence-action';
+import { analyzePortfolioAction } from '../app/portfolio-intelligence-action';
+import type { CopilotMarketFacts } from '../domain/market-intelligence-chat';
 import { activeNetworkScope } from '../domain/network-scope';
 import { reconciledRemaining } from '../domain/copilot-reconciled-context';
 import { liquidityRemovalNamed, mergeLiquidityFacts, positionOwnersKey, positionScanFacts, POSITION_FACT_LIMITS, type CopilotLiquidityFacts,
@@ -226,7 +230,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     const view = learningView.current;
     const interfaceLanguage = interfaceLanguageRef.current, replyLanguage = replyLanguageRef.current;
     return { ...interfaceLanguage ? { interfaceLanguage } : {}, ...replyLanguage ? { replyLanguage } : {}, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, workflow: current, context: store.context, wallet: now.wallet.account, walletChainId: now.wallet.chainId, pending: store.pending, facts,
-      verified, ...view?.enabled ? { learning: view.learning } : {}, surface: 'WEB', poolReads: true, lendingReads: true };
+      verified, ...view?.enabled ? { learning: view.learning } : {}, surface: 'WEB', poolReads: true, lendingReads: true, marketReads: true };
   }, []);
   const environmentNow = useCallback((): CopilotEnvironment => ({ ...contextNow(), ...recipientsNow() }), [contextNow, recipientsNow]);
   /** BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: reads the current owners' verified positions (bounded); fresh facts are reused, a stale or foreign read is dropped. */
@@ -470,6 +474,14 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         if (ended()) return dropped;
         start = startTurn(before, text, withLendingReads(withPoolReads({ ...contextNow(), ...recipientsNow() }, reads), lending));
       }
+      // CG-004: FloFi needs CoinGecko market data (a Solana discovery, research on exact mints) for this answer: read it (read-only, this message only)
+      // and answer the same message again with it. A market answer is FloFi's own (never interpreted), so only the local answer reads.
+      let market: CopilotMarketFacts | undefined;
+      for (let marketReads = 0; start.kind === 'LOCAL' && start.reply.marketRead && marketReads < MARKET_READS_PER_TURN; marketReads++) {
+        market = await readMarket(start.reply.marketRead, market);
+        if (ended()) return dropped;
+        start = startTurn(before, text, { ...withLendingReads(withPoolReads({ ...contextNow(), ...recipientsNow() }, reads), lending), marketFacts: market });
+      }
       // BUILD-FLOFI-INTELLIGENCE-001: one content-free turn record (counters and codes only), best effort and never awaited by the chat.
       const measure = (reply: CopilotReply, next: CopilotConversation, interpreted: string | null) =>
         void copilotTurnReport(turnMetrics(before, reply, next, interpreted, 'WEB')).catch(() => undefined);
@@ -555,6 +567,8 @@ async function readWalletPositions(wallet: Pick<CopilotPositionWallet, 'namespac
 const readPool = poolReader({ orca: solanaMainnetLiquidityPrice, catalog: catalogLiquidityPrice });
 /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the web chat's lending reads, through the existing read-only server actions. */
 const readLending = lendingReader({ positions: readSolanaLendingPositionsAction, compare: compareSolanaLendingAction });
+/** CG-004: the web chat's CoinGecko market reads, through the read-only server actions; CG-006: and the connected Solana wallet's Portfolio Intelligence. */
+const readMarket = marketReader({ discover: discoverMarketAction, research: researchTokenAction, portfolio: analyzePortfolioAction });
 const withLendingReads = (env: CopilotEnvironment, lending: CopilotLendingFacts | undefined): CopilotEnvironment => !lending ? env
   : ({ ...env, verified: { orcaPrice: null, solanaOwner: null, orcaPositions: null, remaining: [], ...env.verified, lending } });
 const withPoolReads = (env: CopilotEnvironment, reads: readonly PoolPriceRead[]): CopilotEnvironment =>

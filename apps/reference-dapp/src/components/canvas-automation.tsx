@@ -11,7 +11,7 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { canvasAutomationSteps } from '../app/automation-action';
-import { EXECUTION_ROUTES, type RouteAction } from '../automations/assets';
+import { EXECUTION_ROUTES, type AssetRouteAction as RouteAction } from '../automations/assets';
 import type { AutomationStep, AutomationSteps } from '../automations/automation-steps';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { useLocale } from '../i18n/locale';

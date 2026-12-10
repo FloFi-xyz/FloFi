@@ -6,7 +6,7 @@ import { formatDisplayTokenAmount, type DisplayLanguage, type DisplayRounding } 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS, hashArtifactBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { jupiterSuggestSlippage } from '../app/jupiter-action';
-import { createSolanaSwapNode, solanaSwapDetails, solanaSwapLabels, solanaTokenLabel, solanaTokensFor, type SolanaNetwork, type SolanaSwapInput,
+import { createSolanaSwapNode, isSolanaTokenReference, solanaSwapDetails, solanaSwapLabels, solanaTokenLabel, solanaTokensFor, type SolanaNetwork, type SolanaSwapInput,
   type SolanaSwapSymbol } from '../domain/jupiter-authoring';
 import { useWorkflow } from '../state/workflow-store';
 import { useJupiter } from '../state/jupiter-store';
@@ -59,7 +59,8 @@ export function SolanaSwapForm({ nodeId, onDone, direct = false, network: initia
     : { network: 'Solana', from: 'USDC', to: 'SOL', amount: '', slippage: DEFAULT_SLIPPAGE }));
   const [error, setError] = useState('');
   const set = (patch: Partial<SolanaSwapInput>) => setInput(value => ({ ...value, ...patch }));
-  const tokens = solanaTokensFor(input.network), label = devnet ? 'Solana Devnet' : 'Solana';
+  // CG-005: a swap of an exact unlisted mint (from market data) keeps that token as an option, so the form never shows another token in its place.
+  const tokens = [...new Set<string>([...solanaTokensFor(input.network), ...[input.from, input.to].filter(isSolanaTokenReference)])], label = devnet ? 'Solana Devnet' : 'Solana';
   // An existing swap's Auto recommendation is for the APPLIED swap it is applied to (never an unapplied draft of its tokens or amount).
   const { autoError, ...auto } = useJupiterSlippageChoices(nodeId && existing ? existing : input, `${nodeId ?? 'new'}:${state.workflow.revision}`);
   function submit(event: FormEvent) {
@@ -173,7 +174,7 @@ export function JupiterPanel({ view }: { view: 'simulate' | 'execute' }) {
   const observation = record?.observations.at(-1), info = jupiter.error ?? record?.error;
   const pending = Boolean(attempt && record?.verdict === 'PENDING' && ['SUBMITTING', 'SUBMISSION_RESULT_UNKNOWN', 'PENDING'].includes(attempt.state));
   const notEnabled = devnet ? 'DEVNET_SWAP_EXECUTION_NOT_ENABLED' : 'JUPITER_MAINNET_EXECUTION_NOT_ENABLED';
-  const fromLabel = fields ? devnet ? solanaTokenLabel('Solana Devnet', fields.from) : fields.from : null, toLabel = fields ? devnet ? solanaTokenLabel('Solana Devnet', fields.to) : fields.to : null;
+  const fromLabel = fields ? solanaTokenLabel(fields.network, fields.from) : null, toLabel = fields ? solanaTokenLabel(fields.network, fields.to) : null;
   return <section className="panel" aria-label={tr(devnet ? 'Solana Devnet swap' : 'Jupiter swap')}><h2>{tr(view === 'simulate' ? 'Simulate swap' : 'Review swap')}</h2>
     <p>{tr("Swap ")}{tr(fields ? `${fields.amount} ${fromLabel}` : amount(review?.amount, 'input'))}{tr(" to ")}{tr(toLabel ?? symbol('output'))}{tr(" on ")}{tr(labels.network)}{tr(" via ")}{tr(labels.provider)}.</p>
     {devnet && <p role="note">{tr("Solana Devnet test tokens only. They have no value, and no real funds are used.")}</p>}

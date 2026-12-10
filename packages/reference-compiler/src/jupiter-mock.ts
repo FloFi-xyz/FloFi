@@ -19,8 +19,14 @@ export type MockedTokenAccount = { mint: string; owner: string; amount: bigint }
 export type MockedTransaction = { signature: string; slot: number; bytes: string; err: unknown; fee: bigint; keys: string[]; loaded: { writable: string[]; readonly: string[] };
   pre: bigint[]; post: bigint[]; preTokens: unknown[]; postTokens: unknown[]; inner: unknown[]; finalizedAt: number;
   /** The block height it landed at (`getBlock`). */ height?: number };
+/**
+ * CG-005: an unlisted mint the mocked chain holds: its mint account (owned by `program`, `decimals` at byte 44, initialized unless `initialized`
+ * is false) and its micro-USD price for mocked routes. `program: 'token-2022'` mocks a Token-2022 mint.
+ */
+export type MockedMint = { mint: string; decimals: number; priceMicroUsd: bigint; program?: 'spl-token' | 'token-2022'; initialized?: boolean };
 export type MockedJupiterOptions = { actualOutput?: (quoted: bigint) => bigint; failSwap?: boolean; extraInputDebit?: bigint;
-  send?: 'OK' | 'RPC_ERROR_AFTER_LANDING' | 'RPC_ERROR_DROPPED' | 'DROPPED'; confirmationDelay?: number; cluster?: string; tamperBuild?: (build: Record<string, unknown>) => void };
+  send?: 'OK' | 'RPC_ERROR_AFTER_LANDING' | 'RPC_ERROR_DROPPED' | 'DROPPED'; confirmationDelay?: number; cluster?: string; tamperBuild?: (build: Record<string, unknown>) => void;
+  mints?: readonly MockedMint[] };
 export function createMockedSolanaJupiter(options: MockedJupiterOptions = {}) {
   const state = { slot: 300_000_000, blockHeight: 280_000_000, lamports: new Map<string, bigint>(), tokens: new Map<string, MockedTokenAccount>(),
     lamportsOf: new Map<string, bigint>(), transactions: new Map<string, MockedTransaction>(), sent: [] as string[], builds: 0, queries: [] as Record<string, string>[] };
@@ -29,21 +35,26 @@ export function createMockedSolanaJupiter(options: MockedJupiterOptions = {}) {
   const ata = (owner: string, mint: string) => associatedTokenAddress(owner, mint, P.token, P.associatedToken);
   const blockhash = (height: number) => base58Encode(sha256(new TextEncoder().encode('blockhash:' + height)));
   const issued = new Map<string, number>();
-  function fund(owner: string, lamports: bigint, tokens: Partial<Record<'USDC' | 'USDT', bigint>> = {}) {
+  const mints = new Map((options.mints ?? []).map(m => [m.mint, m]));
+  /** A listed token, or a mocked unlisted mint (its symbol is its mint; a Token-2022 mint has no mocked route). */
+  const tokenOf = (mint: string) => solanaTokenByMint(mint) ?? (mints.get(mint) ? { symbol: mint, mint, decimals: mints.get(mint)!.decimals, native: false } : null);
+  const priceOf = (token: { symbol: string; mint: string }) => PRICE[token.symbol] ?? mints.get(token.mint)!.priceMicroUsd;
+  /** `tokens`: USDC/USDT by symbol, or a mocked unlisted mint by its address. */
+  function fund(owner: string, lamports: bigint, tokens: Partial<Record<string, bigint>> = {}) {
     state.lamports.set(owner, lamports);
-    for (const [symbol, amount] of Object.entries(tokens)) {
-      const token = SOLANA_MAINNET_TOKENS[symbol as 'USDC' | 'USDT'];
-      state.tokens.set(ata(owner, token.mint), { mint: token.mint, owner, amount: amount as bigint }); state.lamportsOf.set(ata(owner, token.mint), RENT);
+    for (const [name, amount] of Object.entries(tokens)) {
+      const mint = (SOLANA_MAINNET_TOKENS as Readonly<Record<string, { mint: string }>>)[name]?.mint ?? name;
+      state.tokens.set(ata(owner, mint), { mint, owner, amount: amount as bigint }); state.lamportsOf.set(ata(owner, mint), RENT);
     }
   }
   const ix = (programId: string, accounts: [string, boolean, boolean][], data: number[]) => ({ programId, data: toBase64(Uint8Array.from(data)),
     accounts: accounts.map(([pubkey, isSigner, isWritable]) => ({ pubkey, isSigner, isWritable })) });
   function build(query: Record<string, string>): unknown {
     state.builds++; state.queries.push({ ...query });
-    const input = solanaTokenByMint(query.inputMint ?? ''), output = solanaTokenByMint(query.outputMint ?? ''), owner = query.taker ?? '';
+    const input = tokenOf(query.inputMint ?? ''), output = tokenOf(query.outputMint ?? ''), owner = query.taker ?? '';
     if (!input || !output) return { error: 'No routes found' };
     const amount = BigInt(query.amount ?? '0'), slippage = query.slippageBps === 'rtse' ? 125 : Number(query.slippageBps ?? '50');
-    const out = amount * PRICE[input.symbol]! * 10n ** BigInt(output.decimals) / (PRICE[output.symbol]! * 10n ** BigInt(input.decimals));
+    const out = amount * priceOf(input) * 10n ** BigInt(output.decimals) / (priceOf(output) * 10n ** BigInt(input.decimals));
     const min = out * BigInt(10_000 - slippage) / 10_000n;
     const inAccount = ata(owner, input.mint), outAccount = ata(owner, output.mint);
     const setup = [ix(P.associatedToken, [[owner, true, true], [outAccount, false, true], [owner, false, false], [output.mint, false, false], [P.system, false, false], [P.token, false, false]], [1])];
@@ -93,7 +104,7 @@ export function createMockedSolanaJupiter(options: MockedJupiterOptions = {}) {
           // TransferChecked (ADR-0010 Kora repayment): mint, decimals, owner authority and balance are checked like the token program does.
           const source = s.tokens.get(a(0)), target = s.tokens.get(a(2)), amount = readU64(i.data, 1);
           if (!source || !target || source.mint !== a(1) || target.mint !== a(1)) throw Object.assign(new Error('mint'), { custom: { InstructionError: [index, { Custom: 3 }] } });
-          if (i.data[9] !== solanaTokenByMint(a(1))?.decimals) throw Object.assign(new Error('decimals'), { custom: { InstructionError: [index, { Custom: 18 }] } });
+          if (i.data[9] !== tokenOf(a(1))?.decimals) throw Object.assign(new Error('decimals'), { custom: { InstructionError: [index, { Custom: 18 }] } });
           if (source.owner !== a(3) || !i.accounts[3]!.isSigner) throw Object.assign(new Error('owner'), { custom: { InstructionError: [index, { Custom: 4 }] } });
           if (source.amount < amount) throw Object.assign(new Error('funds'), { custom: { InstructionError: [index, { Custom: 1 }] } });
           source.amount -= amount; target.amount += amount; return;
@@ -130,9 +141,17 @@ export function createMockedSolanaJupiter(options: MockedJupiterOptions = {}) {
       table.forEach((address, i) => data.set(publicKeyBytes(address), 56 + 32 * i));
       return { lamports: 1_000_000, owner: LOOKUP, data: [toBase64(data), 'base64'], executable: false, rentEpoch: 0, space: data.length };
     }
+    const minted = mints.get(k);
+    if (minted) {
+      const data = new Uint8Array(82); data[44] = minted.decimals; data[45] = minted.initialized === false ? 0 : 1;
+      return { lamports: 1_461_600, owner: minted.program === 'token-2022' ? 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb' : P.token, data: [toBase64(data), 'base64'],
+        executable: false, rentEpoch: 0, space: 82 };
+    }
     const token = s.tokens.get(k);
     if (token) {
       const data = new Uint8Array(165); data.set(publicKeyBytes(token.mint), 0); data.set(publicKeyBytes(token.owner), 32); new DataView(data.buffer).setBigUint64(64, token.amount, true);
+      // An initialized SPL Token account (state 1), as a node returns it: a wallet's balance read skips an uninitialized one.
+      data[108] = 1;
       return { lamports: Number(lamportsAt(s, k)), owner: P.token, data: [toBase64(data), 'base64'], executable: false, rentEpoch: 0, space: 165 };
     }
     const lamports = s.lamports.get(k);
@@ -144,7 +163,7 @@ export function createMockedSolanaJupiter(options: MockedJupiterOptions = {}) {
   }
   function balances(s: Snapshot, keys: string[]) {
     return { lamports: keys.map(k => lamportsAt(s, k)), tokens: keys.flatMap((k, accountIndex) => { const t = s.tokens.get(k);
-      return t ? [{ accountIndex, mint: t.mint, owner: t.owner, programId: P.token, uiTokenAmount: { amount: t.amount.toString(), decimals: solanaTokenByMint(t.mint)?.decimals ?? 0 } }] : []; }) };
+      return t ? [{ accountIndex, mint: t.mint, owner: t.owner, programId: P.token, uiTokenAmount: { amount: t.amount.toString(), decimals: tokenOf(t.mint)?.decimals ?? 0 } }] : []; }) };
   }
   function land(txBase64: string): string {
     const d = decode(txBase64), signature = base58Encode(d.signatures[0]!);
@@ -172,6 +191,10 @@ export function createMockedSolanaJupiter(options: MockedJupiterOptions = {}) {
     switch (method) {
       case 'getGenesisHash': return options.cluster ?? profile.genesisHash;
       case 'getMultipleAccounts': return value((params[0] as string[]).map(k => accountValue(snapshot(), k)));
+      // CG-009: an owner's classic SPL Token accounts (a wallet's balance read, by program or by mint), as a node lists them.
+      case 'getTokenAccountsByOwner': { const filter = (params[1] ?? {}) as { programId?: string; mint?: string }, s = snapshot();
+        return value([...s.tokens].filter(([, token]) => token.owner === params[0] && (filter.mint ? token.mint === filter.mint : filter.programId === P.token))
+          .map(([pubkey]) => ({ pubkey, account: accountValue(s, pubkey) }))); }
       case 'getLatestBlockhash': { const hash = blockhash(state.blockHeight); issued.set(hash, state.blockHeight + 150); return value({ blockhash: hash, lastValidBlockHeight: state.blockHeight + 150 }); }
       case 'getBlockHeight': return state.blockHeight;
       case 'getBlock': {

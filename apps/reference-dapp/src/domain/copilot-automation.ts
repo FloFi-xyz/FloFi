@@ -138,9 +138,14 @@ export function groundAutomationDraft(raw: AutomationDraft, text: string, timezo
 }
 /** Same deployment capabilities shown in the Automations workspace; the server rechecks on create. */
 export function automationCapabilityIssue(input: AutomationInput, capabilities: CapabilityView): string | null {
-  const assets = input.kind === 'DAILY_WATCH' ? input.watch.assets : input.kind === 'PRICE_TRIGGER' ? [input.condition.asset] : [];
+  const condition = input.kind === 'PRICE_TRIGGER' ? input.condition : null;
+  const assets = input.kind === 'DAILY_WATCH' ? input.watch.assets : condition && condition.asset !== 'TOKEN' ? [condition.asset] : [];
   if (assets.some(a => !capabilities.observable.includes(a))) return 'FloFi cannot observe this asset’s price on this deployment.';
+  // CG-008: a Solana token by exact mint is observable only where this deployment reads CoinGecko.
+  const tokens = condition?.asset === 'TOKEN' || (input.kind === 'DAILY_WATCH' && 'tokens' in input.watch);
+  if (tokens && !capabilities.tokenPrices) return 'FloFi cannot observe this asset’s price on this deployment.';
   const action = 'action' in input ? input.action : null;
+  if (action?.kind === 'ROUTE' && action.asset === 'TOKEN') return capabilities.tokenRoute?.executable ? null : 'This action is not enabled on this deployment.';
   if (action?.kind === 'ROUTE' && !capabilities.routes.some(r => r.asset === action.asset && r.network === action.network && r.executable)) return 'This action is not enabled on this deployment.';
   return null;
 }
@@ -150,6 +155,8 @@ export function automationCapabilityIssue(input: AutomationInput, capabilities: 
  * the automations domain directly (the purity invariant in copilot-eval.test.ts). FAQ copy is FloFi's own (`automations/explain.ts`).
  */
 export { automationFaq, matchAutomationFaq } from '../automations/explain';
+/** CG-008: the Automations definition's own validation, for the chat's market monitoring proposals (`market-monitoring-chat.ts`). */
+export { validateAutomationInput };
 /** A proposal the owner has not created yet, with the schedule the user just asked for, or null when the text is no schedule change or the result is invalid. */
 const NEW_REQUEST = /\b(?:buy|sell|swap|send|transfer|bridge|supply|deposit|borrow|withdraw|watch|alert|compr\w*|vend\w*|envi\w*|mand\w*|transfer\w*|deposit\w*|empresta\w*|sac\w*|fornec\w*|monitor\w*|eth|weth|usdc|usdt|btc|wbtc|sol|arb|dai|ethereum|bitcoin|solana)\b/i;
 export function rescheduleDraft(current: AutomationInput, text: string, now = Date.now()): AutomationInput | null {

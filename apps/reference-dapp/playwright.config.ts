@@ -90,6 +90,13 @@ for (const key of ['GRYLOO_KAMINO_LENDING', 'GRYLOO_JUPITER_LEND']) if (process.
 for (const key of ['GRYLOO_KAMINO_OWNER_EXECUTION', 'GRYLOO_JUPITER_LEND_OWNER_EXECUTION', 'GRYLOO_SOLANA_RPC_URL', 'JUPITER_API_KEY'])
   if (process.env[key]) throw new Error(`Browser E2E refuses an inherited ${key}`);
 
+// CG-009: Market Intelligence browser tests read CoinGecko only from the MOCKED loopback fixture server (e2e/coingecko-harness.mjs, 127.0.0.1:8572),
+// on the paid-plan paths (filters, holders, wallet PnL). An inherited CoinGecko key is refused, whichever profile runs: no browser test reads the
+// live provider or spends its quota.
+const marketHarness = process.env.FLOFI_MARKET_E2E === 'MOCKED_LOOPBACK_ONLY';
+if (process.env.FLOFI_MARKET_E2E && !marketHarness) throw new Error('Market Intelligence E2E permits only the MOCKED loopback harness');
+if (process.env.COINGECKO_API_KEY) throw new Error('Browser E2E refuses an inherited COINGECKO_API_KEY');
+
 // RH-DEMO-001: Robinhood Testnet self-transfer browser tests use only the MOCKED loopback chain; never the public network or a broadcast.
 const robinhoodHarness = process.env.GRYLOO_ROBINHOOD_E2E === 'MOCKED_LOOPBACK_ONLY';
 if (process.env.GRYLOO_ROBINHOOD_E2E && !robinhoodHarness) throw new Error('Robinhood E2E permits only the MOCKED loopback harness');
@@ -337,6 +344,7 @@ export default defineConfig({
     ...(supplyHarness ? [{ command: 'node e2e/supply-harness.mjs --serve', url: 'http://127.0.0.1:8549', reuseExistingServer: false, timeout: 30_000 }] : []),
     ...(lendingHarness || mcpHarness ? [{ command: 'node e2e/lending-harness.mjs --serve', url: 'http://127.0.0.1:8554', reuseExistingServer: false, timeout: 30_000 }] : []),
     ...(jupiterHarness ? [{ command: 'node e2e/jupiter-harness.mjs --serve', url: 'http://127.0.0.1:8551', reuseExistingServer: false, timeout: 30_000 }] : []),
+    ...(marketHarness ? [{ command: 'node e2e/coingecko-harness.mjs --serve', url: 'http://127.0.0.1:8572', reuseExistingServer: false, timeout: 30_000 }] : []),
     ...(devnetHarness || mcpHarness ? [{ command: 'node e2e/solana-devnet-harness.mjs --serve', url: 'http://127.0.0.1:8552', reuseExistingServer: false, timeout: 30_000 }] : []),
     ...(robinhoodHarness || cloudRuntime ? [{ command: 'node e2e/robinhood-transfer-harness.mjs --serve', url: 'http://127.0.0.1:8553', reuseExistingServer: false, timeout: 30_000 }] : []),
     ...(uniswapHarness ? [{ command: 'node e2e/uniswap-liquidity-serve.ts', url: 'http://127.0.0.1:8556', reuseExistingServer: false, timeout: 30_000 }] : []),
@@ -365,6 +373,7 @@ export default defineConfig({
       ...(supplyHarness ? { GRYLOO_SUPPLY_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_SUPPLY_JOURNAL: supplyJournal } : {}),
       ...(lendingHarness ? { GRYLOO_LENDING_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_SUPPLY_JOURNAL: lendingJournal } : {}),
       ...(jupiterHarness ? { GRYLOO_JUPITER_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_JUPITER_JOURNAL: jupiterJournal } : {}),
+      ...(marketHarness ? { FLOFI_COINGECKO_HARNESS: 'MOCKED_LOOPBACK_ONLY', COINGECKO_API_PLAN: 'pro' } : {}),
       ...(devnetHarness ? { GRYLOO_SOLANA_DEVNET_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_SOLANA_DEVNET_JOURNAL: devnetJournal,
         GRYLOO_ORCA_MAINNET_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_ORCA_MAINNET_JOURNAL: orcaMainnetJournal } : {}),
       ...(solanaLendingHarness ? { GRYLOO_KAMINO_LENDING_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_KAMINO_LENDING_JOURNAL: kaminoLendingJournal,

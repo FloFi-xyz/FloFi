@@ -21,8 +21,13 @@ if (process.argv.includes('--serve')) {
       if (url.pathname === '/control') {
         let result = true;
         if (value.action === 'reset') {
-          options = { ...value.options ?? {} }; env = createMockedSolanaJupiter(options);
-          env.fund(value.owner, BigInt(value.lamports ?? '3000000000'), { USDC: BigInt(value.usdc ?? '100000000') });
+          options = { ...value.options ?? {} };
+          // CG-009: mocked unlisted mints (a token named only by its exact mint) arrive as JSON: their price becomes the bigint the mock expects,
+          // and `tokens` funds the owner's balance of such a mint.
+          if (Array.isArray(options.mints)) options.mints = options.mints.map(mint => ({ ...mint, priceMicroUsd: BigInt(mint.priceMicroUsd) }));
+          env = createMockedSolanaJupiter(options);
+          env.fund(value.owner, BigInt(value.lamports ?? '3000000000'), { USDC: BigInt(value.usdc ?? '100000000'),
+            ...Object.fromEntries(Object.entries(value.tokens ?? {}).map(([mint, amount]) => [mint, BigInt(amount)])) });
         } else if (value.action === 'advance') env.advance(Number(value.blocks));
         else if (value.action === 'set') Object.assign(options, value.options ?? {});
         else if (value.action === 'sent') result = env.state.sent.length;

@@ -11,6 +11,7 @@ import type { PendingAgentCapability } from './agent-rollout';
 import type { SavedRecipient } from './saved-recipients';
 import { POOL_READS_PER_TURN, type PoolPriceRead, type PoolRef } from './pool-range';
 import type { CopilotLendingFacts, CopilotLendingRead } from './solana-lending-copilot';
+import type { CopilotMarketFacts, CopilotMarketRead } from './market-intelligence-chat';
 
 /**
  * Test-only: drives the real conversation engine the way the Copilot panel does — "explain" and the exact grammar
@@ -51,6 +52,13 @@ export class CopilotSession {
   lendingReader: ((read: CopilotLendingRead) => CopilotLendingFacts) | undefined = undefined;
   lending: CopilotLendingFacts | undefined = undefined;
   readonly lendingRequests: CopilotLendingRead[] = [];
+  /**
+   * CG-004: as the web chat, when FloFi asks for a market read (a discovery, research on mints), this scripted read-only reader answers (merged into
+   * the facts of this message) and the same message is answered again with it. `marketRequests` records what FloFi asked for.
+   */
+  marketReader: ((read: CopilotMarketRead) => CopilotMarketFacts) | undefined = undefined;
+  market: CopilotMarketFacts | undefined = undefined;
+  readonly marketRequests: CopilotMarketRead[] = [];
   /** The time pool reads are judged fresh against (absent: now). */
   now: number | undefined = undefined;
   readonly turns: TurnRecord[] = [];
@@ -64,12 +72,14 @@ export class CopilotSession {
     return { workflow: this.workflow, context: this.context, wallet: this.wallet, walletChainId: this.walletChainId, pending: this.pending, facts: this.currentFacts(),
       ...this.verified ? { verified: this.verified } : {}, ...this.learning ? { learning: this.learning } : {}, ...this.agentRollout ? { agentRollout: this.agentRollout } : {}, ...this.interfaceLanguage ? { interfaceLanguage: this.interfaceLanguage } : {},
       ...this.recipients ? { recipients: this.recipients } : {}, ...this.recipientWrites ? { recipientWrites: true } : {},
-      ...this.poolReader ? { poolReads: true } : {}, ...this.lendingReader ? { lendingReads: true } : {}, ...this.now !== undefined ? { now: this.now } : {},
+      ...this.poolReader ? { poolReads: true } : {}, ...this.lendingReader ? { lendingReads: true } : {},
+      ...this.marketReader ? { marketReads: true } : {}, ...this.market ? { marketFacts: this.market } : {}, ...this.now !== undefined ? { now: this.now } : {},
       ...this.pools.length || this.lending ? { verified: { orcaPrice: null, solanaOwner: null, orcaPositions: null, remaining: [], ...this.verified,
         ...this.pools.length ? { pools: [...this.pools] } : {}, ...this.lending ? { lending: this.lending } : {} } } : {} };
   }
   /** One read of the pool FloFi asked for, as the web chat makes it; null when this session has no reader. */
   private read(reply: CopilotReply): boolean {
+    if (reply.marketRead && this.marketReader) { this.marketRequests.push(reply.marketRead); this.market = this.marketReader(reply.marketRead); return true; }
     if (reply.lendingRead && this.lendingReader) { this.lendingRequests.push(reply.lendingRead); this.lending = this.lendingReader(reply.lendingRead); return true; }
     if (!reply.pool || !this.poolReader) return false;
     this.poolRequests.push(reply.pool); this.pools.push(this.poolReader(reply.pool));
@@ -112,6 +122,7 @@ export class CopilotSession {
     // As the web chat: a pool read serves the turn that asked for it only.
     if (this.poolReader) this.pools = [];
     if (this.lendingReader) this.lending = undefined;
+    if (this.marketReader) this.market = undefined;
     return reply;
   }
   apply(): ReplyLearning | null {

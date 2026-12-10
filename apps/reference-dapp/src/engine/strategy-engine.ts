@@ -19,7 +19,7 @@ import { capabilityBlockMessage } from '../domain/capability-view';
 import { summarize, type Command } from '../domain/commands';
 import { editorReducer, initialEditor, type EditorState } from '../domain/editor';
 import type { Workflow } from '../domain/initial-workflow';
-import { createSolanaSwapNode } from '../domain/jupiter-authoring';
+import { createSolanaSwapNode, isSolanaTokenReference } from '../domain/jupiter-authoring';
 import { createAuthoredLending } from '../domain/lending-authoring';
 import { describeProposal } from '../domain/proposal';
 import { createRouterNode, routerNetworkOfInput, ROUTER_NETWORK_OPTIONS, type RouterBridgeInput, type RouterDestination, type RouterSource } from '../domain/router-authoring';
@@ -32,7 +32,7 @@ import { createAuthoredTransfer, type RobinhoodTransferInput } from '../domain/r
 import { BATCH_PAYMENT_SOLANA_NETWORK, batchRecipientValid, createAuthoredBatchPayment, type BatchPaymentInput } from '../domain/batch-payment-authoring';
 import { RECIPIENT_FORMATS } from '../domain/recipient-address';
 import { solanaTransferProfileFor } from '../domain/solana-transfer-authoring';
-import { solanaTransferAsset } from '@defi-workflow-engine/action-registry';
+import { SOLANA_MAINNET_TOKENS, solanaTransferAsset } from '@defi-workflow-engine/action-registry';
 import { ROBINHOOD_LIQUIDITY_DEFAULT_FEE, ROBINHOOD_LIQUIDITY_DEFAULT_SLIPPAGE } from '../domain/robinhood-liquidity-authoring';
 import { createSolanaLiquidityNode, SOLANA_LIQUIDITY_DEFAULT_SLIPPAGE } from '../domain/solana-liquidity-authoring';
 import { createAuthoredBorrow, createAuthoredRepay, createAuthoredSupply, createAuthoredWithdraw, lendingProfileFor } from '../domain/supply-authoring';
@@ -205,6 +205,13 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
       // BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001 (MCP review F1/F2): ChatGPT/Claude pass the user's words. On Solana mainnet "Solana"/"sol" is the coin SOL
       // and "usdc"/"usdt" are USDC/USDT, canonical in the published strategy itself (one meaning, one strategy, one hash). Devnet is unchanged.
       const canonical = (written: string) => { if (spec.network !== 'solana') return symbol(spec.network, written);
+        // CG-007: an exact SPL mint with its decimals (`mint@decimals`, the `strategyAsset` FloFi's market tools return) is never matched by symbol: SOL,
+        // USDC and USDT at their own mint and decimals read as themselves (one meaning, one hash); any other is kept exactly as written, and Simulate
+        // verifies the mint, its token program and its decimals on chain (CG-005).
+        if (isSolanaTokenReference(written)) {
+          const [mint, decimals] = written.split('@') as [string, string];
+          return Object.values(SOLANA_MAINNET_TOKENS).find(token => token.mint === mint && token.decimals === Number(decimals))?.symbol ?? written;
+        }
         const upper = written.toUpperCase(); return upper === 'SOLANA' ? 'SOL' : ['SOL', 'USDC', 'USDT'].includes(upper) ? upper : symbol(spec.network, written); };
       return { notes, strategy: { version: 1, action: 'swap', network: spec.network, inputAsset: canonical(spec.inputAsset), outputAsset: canonical(spec.outputAsset), amount: spec.amount, slippageBps: slippage! } };
     }

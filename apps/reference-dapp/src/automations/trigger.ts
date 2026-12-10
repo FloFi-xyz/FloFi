@@ -20,13 +20,23 @@
  *
  * The caller may also consume a crossing without a proposal for its own reasons (a limit), exactly like COOLDOWN.
  */
-import { divCeil, divFloor, parseScaled, PERCENT_SCALE, PRICE_SCALE } from './decimal.ts';
+import { divCeil, divFloor, parseScaled, PERCENT_SCALE, PRICE_SCALE, TOKEN_PRICE_SCALE } from './decimal.ts';
 
 export const OBSERVED_ASSETS = ['ETH', 'BTC', 'SOL'] as const;
 export type ObservedAsset = (typeof OBSERVED_ASSETS)[number];
 export type ConditionType = 'PRICE_BELOW' | 'PRICE_ABOVE' | 'PERCENT_DROP' | 'PERCENT_RISE';
-export type AbsoluteCondition = { readonly type: 'PRICE_BELOW' | 'PRICE_ABOVE'; readonly asset: ObservedAsset; readonly threshold: string };
-export type PercentCondition = { readonly type: 'PERCENT_DROP' | 'PERCENT_RISE'; readonly asset: ObservedAsset; readonly reference: string; readonly percent: string };
+/**
+ * CG-008: a Solana token named by its exact mint (Market Intelligence: discovery, research, a portfolio holding), observed through CoinGecko's
+ * onchain reference price. `symbol` is display only (CoinGecko's or the token list's); identity is the network and the mint, and `decimals` the
+ * mint's own (verified on chain at Simulate when a swap of it is prepared).
+ */
+export type MarketToken = { readonly network: 'solana'; readonly mint: string; readonly decimals: number; readonly symbol: string | null };
+/** What a condition observes: an asset of the deployment's price source, or a Solana token by exact mint (`asset` 'TOKEN'). */
+export type ConditionSubject = { readonly asset: ObservedAsset; readonly token?: never } | { readonly asset: 'TOKEN'; readonly token: MarketToken };
+export type AbsoluteCondition = ConditionSubject & { readonly type: 'PRICE_BELOW' | 'PRICE_ABOVE'; readonly threshold: string };
+export type PercentCondition = ConditionSubject & { readonly type: 'PERCENT_DROP' | 'PERCENT_RISE'; readonly reference: string; readonly percent: string };
+/** The scale a condition's prices are compared at: 18 decimals for a token by mint, PRICE_SCALE (8) for ETH, BTC and SOL, as before. */
+export const conditionScale = (condition: ConditionSubject): number => condition.asset === 'TOKEN' ? TOKEN_PRICE_SCALE : PRICE_SCALE;
 export type PriceCondition = AbsoluteCondition | PercentCondition;
 export const isPercentCondition = (c: PriceCondition): c is PercentCondition => c.type === 'PERCENT_DROP' || c.type === 'PERCENT_RISE';
 export type TriggerState = { readonly armed: boolean | null; readonly epoch: number; readonly cooldownUntil: string | null; readonly lastTriggeredAt: string | null };
@@ -37,24 +47,29 @@ export type PricePoint = { readonly priceUsd: string; readonly observedAt: strin
 export type TriggerOutcome = 'ARMED' | 'CONDITION_ALREADY_MET' | 'TRIGGERED' | 'CONDITION_NOT_MET' | 'REARMED' | 'CONDITION_STILL_MET' | 'COOLDOWN' | 'OBSERVATION_STALE';
 export type TriggerStep = { readonly outcome: TriggerOutcome; readonly state: TriggerState; readonly triggerKey: string | null; readonly met: boolean | null };
 
-/** The effective threshold at PRICE_SCALE, or `AUTOMATION_CONDITION_INVALID`. */
+/** The effective threshold at the condition's scale (`conditionScale`), or `AUTOMATION_CONDITION_INVALID`. */
 export function conditionThreshold(condition: PriceCondition): bigint {
+  const scale = conditionScale(condition);
   if (!isPercentCondition(condition)) {
-    const threshold = parseScaled(condition.threshold, PRICE_SCALE);
+    const threshold = parseScaled(condition.threshold, scale);
     if (threshold === null || threshold <= 0n) throw new Error('AUTOMATION_CONDITION_INVALID');
     return threshold;
   }
-  const reference = parseScaled(condition.reference, PRICE_SCALE), percent = parseScaled(condition.percent, PERCENT_SCALE);
+  const reference = parseScaled(condition.reference, scale), percent = parseScaled(condition.percent, PERCENT_SCALE);
   if (reference === null || reference <= 0n || percent === null || percent <= 0n) throw new Error('AUTOMATION_CONDITION_INVALID');
   // 100 % = 10_000 at PERCENT_SCALE. A drop must leave a positive threshold; a rise is bounded at +1000 %.
   if (condition.type === 'PERCENT_DROP') {
     if (percent >= 10_000n) throw new Error('AUTOMATION_CONDITION_INVALID');
-    return divFloor(reference * (10_000n - percent), 10_000n);
+    const threshold = divFloor(reference * (10_000n - percent), 10_000n);
+    // CG-008: a token drop whose threshold rounds to zero at its scale would never be met: refused, never silently changed (ETH, BTC and SOL
+    // conditions keep their existing behaviour).
+    if (threshold <= 0n && condition.asset === 'TOKEN') throw new Error('AUTOMATION_CONDITION_INVALID');
+    return threshold;
   }
   if (percent > 100_000n) throw new Error('AUTOMATION_CONDITION_INVALID');
   return divCeil(reference * (10_000n + percent), 10_000n);
 }
-/** Whether the condition holds for `price` (PRICE_SCALE). */
+/** Whether the condition holds for `price` (at the condition's scale, `conditionScale`). */
 export function conditionMet(condition: PriceCondition, price: bigint): boolean {
   const threshold = conditionThreshold(condition);
   switch (condition.type) {
@@ -70,7 +85,7 @@ export function conditionMet(condition: PriceCondition, price: bigint): boolean 
  * changes. `cooldownMs` starts at each trigger.
  */
 export function stepTrigger(condition: PriceCondition, state: TriggerState, point: PricePoint | null, fresh: boolean, now: number, cooldownMs: number): TriggerStep {
-  const price = point ? parseScaled(point.priceUsd, PRICE_SCALE) : null;
+  const price = point ? parseScaled(point.priceUsd, conditionScale(condition)) : null;
   if (!point || !fresh || price === null || price <= 0n) return { outcome: 'OBSERVATION_STALE', state, triggerKey: null, met: null };
   const met = conditionMet(condition, price);
   if (state.armed === null) return { outcome: met ? 'CONDITION_ALREADY_MET' : 'ARMED', met, triggerKey: null,

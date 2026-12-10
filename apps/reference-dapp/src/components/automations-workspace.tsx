@@ -27,7 +27,7 @@ import { DEFAULT_SLIPPAGE, DEFAULT_SLIPPAGE_BPS, bpsToPercent, percentToBps } fr
 export { bpsToPercent, percentToBps } from '../domain/slippage-policy';
 import { StatusTag } from './dashboard/dashboard-status';
 // The label maps and the schedule / condition / action text are shared with the Copilot, Telegram and MCP (`automations/explain.ts`).
-import { actionText, conditionText, ERROR_TEXT, KIND_LABEL, OCCURRENCE_LABEL, OUTCOME_LABEL, scheduleText, STATE_LABEL, usd, WEEKDAYS } from '../automations/explain';
+import { actionText, conditionText, ERROR_TEXT, KIND_LABEL, OCCURRENCE_LABEL, OUTCOME_LABEL, scheduleText, STATE_LABEL, tokenLabel, usd, WEEKDAYS } from '../automations/explain';
 
 export type AutomationNavigation = { readonly owner: WorkflowOwner | null; readonly proof: ReturnType<typeof useWalletProof>; readonly onPropose: (command: Command) => void;
   /** BUILD-AUTOMATION-002: "Automate this workflow" — the exact Canvas workflow, when the owner came from the Canvas. */
@@ -57,11 +57,16 @@ function When({ iso, zone }: { iso: string | null; zone: string }) {
   catch { text = iso; }
   return <time dateTime={iso}>{text}</time>;
 }
+/** What a watch reports: its verified assets and, by symbol and mint, its Solana tokens. */
+const watched = (watch: NonNullable<RuleView['watch']>) => [...watch.assets, ...(watch.tokens ?? []).map(tokenLabel)].join(' / ');
 function Observation({ o }: { o: ObservationView }) {
   const { t } = useLocale();
-  if (!('priceUsd' in o)) return <span className="automation-observation">{o.asset} · {t('not observed')} ({o.code})</span>;
+  // CG-009: a Solana token by exact mint is named by its symbol and mint (never the internal "TOKEN"), and its price by its real source.
+  const subject = o.asset === 'TOKEN' && o.token ? tokenLabel(o.token) : o.asset;
+  if (!('priceUsd' in o)) return <span className="automation-observation">{subject} · {t('not observed')} ({o.code})</span>;
   const change = changeOf(o);
-  return <span className="automation-observation"><strong>{o.asset}</strong> {usd(o.priceUsd)}{change && <> · {t('{0} since the last round', change)}</>} · {o.source === 'CHAINLINK' ? 'Chainlink' : t('fixture')}{o.evidence === 'MOCKED' ? ' · MOCKED' : ''}</span>;
+  const source = o.source === 'CHAINLINK' ? 'Chainlink' : o.source === 'COINGECKO' ? t('CoinGecko reference price') : t('fixture');
+  return <span className="automation-observation"><strong>{subject}</strong> {usd(o.priceUsd)}{change && <> · {t('{0} since the last round', change)}</>} · {source}{o.evidence === 'MOCKED' ? ' · MOCKED' : ''}</span>;
 }
 
 function useAutomationText() {
@@ -111,7 +116,7 @@ function PendingCard({ o, rule, highlighted, capabilities, busy, run, onPropose,
       <span className="automation-badge" data-state={o.state}>{t(OCCURRENCE_LABEL[o.state] ?? o.state)}</span></header>
     {o.kind === 'SCHEDULE' && <p>{t('Scheduled for')} <When iso={o.dueAt} zone={zone}/></p>}
     {o.observations.length > 0 && o.kind === 'PRICE' && rule?.condition && <p>{text.condition(rule.condition)} — {t('met')}: <Observation o={o.observations[0]!}/></p>}
-    {o.kind === 'WATCH' ? <ul className="automation-watch">{o.observations.map(obs => <li key={obs.asset}><Observation o={obs}/>
+    {o.kind === 'WATCH' ? <ul className="automation-watch">{o.observations.map(obs => <li key={obs.asset === 'TOKEN' && obs.token ? obs.token.mint : obs.asset}><Observation o={obs}/>
       {'priceUsd' in obs && routes(obs.asset).length > 0 ? <span className="automation-row-actions">
         <button type="button" className="workspace-action" disabled={busy} onClick={() => setTrade({ asset: obs.asset as Asset, side: 'BUY', network: routes(obs.asset)[0]!.network, amount: '' })}>{t('Buy')}</button>
         <button type="button" className="workspace-action" disabled={busy} onClick={() => setTrade({ asset: obs.asset as Asset, side: 'SELL', network: routes(obs.asset)[0]!.network, amount: '' })}>{t('Sell')}</button></span>
@@ -144,12 +149,12 @@ function RuleCard({ rule, busy, run, owner, onHistory }: { rule: RuleView; busy:
   return <article className="automation-card automation-record" aria-label={t('Automation {0}', rule.name)}>
     <header className="automation-card-head"><div><h3>{rule.name}</h3><p>{t(KIND_LABEL[rule.kind])} · {t(rule.executionMode === 'DELEGATED_WITH_LIMITS' ? 'Automatic within limits' : 'Ask me before every execution')}</p></div>
       <span className="automation-badge" data-state={rule.state}>{t(STATE_LABEL[rule.state] ?? rule.state)}</span></header>
-    <div className="automation-record-summary"><p>{rule.action ? text.action(rule.action) : rule.watch ? rule.watch.assets.join(' / ') : t('Notify me only')}</p><span>{t('Next evaluation')}: <When iso={rule.nextEvaluationAt} zone={rule.timezone}/></span>{rule.pending > 0 && <span className="automation-badge">{t('{0} pending proposal(s)', String(rule.pending))}</span>}</div>
+    <div className="automation-record-summary"><p>{rule.action ? text.action(rule.action) : rule.watch ? watched(rule.watch) : t('Notify me only')}</p><span>{t('Next evaluation')}: <When iso={rule.nextEvaluationAt} zone={rule.timezone}/></span>{rule.pending > 0 && <span className="automation-badge">{t('{0} pending proposal(s)', String(rule.pending))}</span>}</div>
     <details className="automation-record-details"><summary>{t('Details and management')}</summary>
     <dl className="automation-facts">
       {rule.schedule && <div><dt>{t('When')}</dt><dd>{text.schedule(rule)}</dd></div>}
       {rule.condition && <div><dt>{t('Condition')}</dt><dd>{text.condition(rule.condition)} · {t('checked every {0} min', String(rule.condition.checkEveryMinutes))}</dd></div>}
-      {rule.watch && <div><dt>{t('Assets')}</dt><dd>{rule.watch.assets.join(' / ')} · {t('Notify me')}</dd></div>}
+      {rule.watch && <div><dt>{t('Assets')}</dt><dd>{watched(rule.watch)} · {t('Notify me')}</dd></div>}
       {rule.kind !== 'DAILY_WATCH' && <div><dt>{t('Action')}</dt><dd>{rule.executionMode === 'DELEGATED_WITH_LIMITS' && !rule.action ? t('Multi-step workflow (see Automatic within limits)') : text.action(rule.action)}{rule.source && <> · {t('from saved workflow (version {0})', String(rule.source.version))}</>}</dd></div>}
       {rule.kind !== 'DAILY_WATCH' && text.limits(rule.limits).length > 0 && <div><dt>{t('Limits')}</dt><dd>{text.limits(rule.limits).join(' · ')}</dd></div>}
       <div><dt>{t('Next evaluation')}</dt><dd><When iso={rule.nextEvaluationAt} zone={rule.timezone}/></dd></div>

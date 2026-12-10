@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fearGreedFromGlobal, marketCapHistoryFrom, marketFromGlobal, marketOverviewFrom, pricesFromSimplePrice } from '../domain/market-overview';
 import { MARKET_LIMITED_MS, MARKET_RETRY_MS, MARKET_WINDOW_MS, coinGeckoConfig, createMarketOverviewReader, refusalPause } from './market-overview';
 
-const KEY = 'CG-test-key-0123456789';
+const KEY = 'CG-example-key-0123456789';
 // Shaped as CoinGecko answered on 2026-12-07 (values shortened).
 const GLOBAL = { data: { total_market_cap: { btc: 37030389.6, usd: 1754007085563.54 }, total_volume: { usd: 102636480418.92 },
   market_cap_percentage: { btc: 54.306, eth: 9.9 }, market_cap_change_percentage_24h_usd: -0.9751491863459664, fear_and_greed_index: { value: 15, sentiment: 'extreme_fear' } } };
@@ -36,6 +36,15 @@ describe('CoinGecko configuration', () => {
 });
 
 describe('source answers', () => {
+  it('CG-009: the browser tests\' loopback harness stands in only off a hosted deployment, on its fixed loopback port', () => {
+    expect(coinGeckoConfig({ FLOFI_COINGECKO_HARNESS: 'MOCKED_LOOPBACK_ONLY' })).toEqual({ base: 'http://127.0.0.1:8572/api/v3', header: 'x-cg-demo-api-key', key: 'mocked-loopback-harness' });
+    expect(coinGeckoConfig({ FLOFI_COINGECKO_HARNESS: 'MOCKED_LOOPBACK_ONLY', COINGECKO_API_PLAN: 'pro' })?.header).toBe('x-cg-pro-api-key');
+    // Hosted (Vercel, Railway): never the harness, whatever else is configured; any other value of the switch changes nothing.
+    for (const hosted of [{ VERCEL: '1' }, { RAILWAY_PROJECT_ID: 'p' }, { RAILWAY_ENVIRONMENT_ID: 'e' }, { FLOFI_DEPLOYMENT: 'hosted' }])
+      expect(coinGeckoConfig({ ...hosted, FLOFI_COINGECKO_HARNESS: 'MOCKED_LOOPBACK_ONLY', COINGECKO_API_KEY: KEY })).toBeNull();
+    expect(coinGeckoConfig({ FLOFI_COINGECKO_HARNESS: 'enabled', COINGECKO_API_KEY: KEY })?.base).toBe('https://api.coingecko.com/api/v3');
+    expect(coinGeckoConfig({ FLOFI_COINGECKO_HARNESS: 'enabled' })).toBeNull();
+  });
   it('reads the market cap, its 24h change, the 24h volume and BTC dominance from /global', () => {
     expect(marketFromGlobal(GLOBAL)).toEqual({ usd: 1754007085563.54, change24h: -0.9751491863459664, volume24hUsd: 102636480418.92, btcDominance: 54.306 });
     expect(marketFromGlobal({ data: { total_market_cap: { usd: 1e12 }, market_cap_change_percentage_24h_usd: 'n/a', total_volume: { usd: -1 },

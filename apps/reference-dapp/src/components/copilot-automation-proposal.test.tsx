@@ -83,3 +83,38 @@ describe('Chat automation uses the real owner-scoped management boundary', () =>
     expect(textOf(tree)).toContain('FloFi cannot observe this asset’s price on this deployment.'); expect(f.create).not.toHaveBeenCalled();
   });
 });
+
+describe('CG-008 a market monitoring proposal from the chat', () => {
+  const BONK = { network: 'solana' as const, mint: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', decimals: 5, symbol: 'BONK' };
+  const solana: WorkflowOwner = { namespace: 'solana', address: '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM' };
+  const alert: AutomationInput = { version: 1, kind: 'PRICE_TRIGGER', name: 'BONK price alert', timezone: 'UTC',
+    condition: { type: 'PRICE_ABOVE', asset: 'TOKEN', token: BONK, threshold: '0.05', checkEveryMinutes: 15 },
+    action: { kind: 'ROUTE', asset: 'TOKEN', token: BONK, side: 'BUY', network: 'solana', amount: '10', slippageBps: 50 },
+    limits: { maxAmountPerExecution: '10', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, expiresAt: null };
+  const tokenCapabilities: CapabilityView = { ...capabilities, tokenPrices: { source: 'coingecko', maxAgeSeconds: 300, minCheckEveryMinutes: 5 },
+    tokenRoute: { network: 'solana', networkLabel: 'Solana', executable: true, reason: null, fundsClass: 'REAL_FUNDS' } };
+  const render = (input: AutomationInput) => host.render(() => CopilotAutomationProposal({ input, owner: solana, dismiss: vi.fn() }));
+  it('shows the token by symbol and exact mint, says the price is a periodic reference read, and submits the unchanged input', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { capabilities: tokenCapabilities } });
+    render(alert); await flush();
+    const tree = render(alert), text = textOf(tree);
+    expect(text).toContain(`BONK · ${BONK.mint}`);
+    expect(text).toContain('Solana');
+    expect(text).toContain('CoinGecko reference price, read at each check (not real-time)');
+    expect(button(tree).props.disabled).toBe(false);
+    await button(tree).props.onClick?.(); await flush();
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(solana, alert);
+  });
+  it('cannot be created where the deployment reads no token prices, or where the Solana swap is not handed off', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { capabilities } });
+    render(alert); await flush();
+    expect(button(render(alert)).props.disabled).toBe(true);
+    f.overview.mockResolvedValue({ ok: true, value: { capabilities: { ...tokenCapabilities, tokenRoute: { ...tokenCapabilities.tokenRoute!, executable: false, reason: 'MAINNET_HANDOFF_DISABLED_BY_POLICY' } } } });
+    host.unmount(); host = new HookHarness();
+    render(alert); await flush();
+    const tree = render(alert);
+    expect(button(tree).props.disabled).toBe(true);
+    expect(textOf(tree)).toContain('This action is not enabled on this deployment.');
+    expect(f.create).not.toHaveBeenCalled();
+  });
+});

@@ -361,6 +361,12 @@ const FAMILIES: readonly (readonly [RegExp, Plain])[] = [
       + 'it for review and never sends it again; check each transaction before doing anything else.',
     PT: 'Sua carteira enviou este lote como várias transações e só algumas deram certo, então parte dele foi executada. O FloFi registra isso para revisão e nunca o '
       + 'envia de novo; confira cada transação antes de fazer qualquer outra coisa.' }],
+  // CG-007: CoinGecko market data (discover_solana_tokens, research_solana_token, compare_solana_tokens, analyze_solana_portfolio), before the generic families.
+  [/^MARKET_DATA_PLAN_REQUIRED$/, { EN: 'This market data needs a paid CoinGecko plan (Analyst or above) on this FloFi deployment. Nothing was estimated in its place.',
+    PT: 'Estes dados de mercado exigem um plano pago da CoinGecko (Analyst ou superior) nesta implantação do FloFi. Nada foi estimado no lugar.' }],
+  [/^MARKET_TOKEN_NOT_FOUND$/, { EN: 'CoinGecko has no market data for this Solana mint.', PT: 'A CoinGecko não tem dados de mercado para este mint da Solana.' }],
+  [/^MARKET_DATA_/, { EN: 'CoinGecko market data is not available right now. Nothing was estimated in its place; try again in a few minutes.',
+    PT: 'Os dados de mercado da CoinGecko não estão disponíveis agora. Nada foi estimado no lugar; tente de novo em alguns minutos.' }],
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (P0): balance reads that this FloFi deployment has not turned on (an operator setting), before the
   // generic portfolio family: re-linking the wallet cannot change it, and it is never a zero balance.
   [/^PORTFOLIO_READS_NOT_ENABLED$/, { EN: 'This FloFi deployment does not read wallet balances through this connection yet. Linking your wallet again does not change ' +

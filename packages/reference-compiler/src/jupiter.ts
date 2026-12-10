@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { JUPITER_SOLANA_MAINNET as profile, solanaTokenByMint, type SolanaToken } from '@defi-workflow-engine/action-registry';
+import { JUPITER_SOLANA_MAINNET as profile, solanaSwapTokenOn, solanaTokenOn, type SolanaSwapToken } from '@defi-workflow-engine/action-registry';
 import { readExactInputSwap, EXACT_INPUT_SWAP_ACTION, isUniversalQuoteSubject, type SemanticWorkflow,
   type ArtifactSet, type SimulationBundle, type AuthorizationPolicy, type StrategyManifest, type ExecutionPlan } from '@defi-workflow-engine/workflow-contracts';
 import { associatedTokenAddress, findProgramAddress, compileMessageV0, decodeLookupTable, decodeTokenAccount, fromBase64, parseMessageV0,
@@ -18,7 +18,7 @@ export { assertMessageRoundTrip, estimateFee, readSolanaAccounts, setComputeUnit
 export type { SolanaBalances, SolanaRpc } from './solana-swap.js';
 
 export type JupiterHttp = (query: Record<string, string>, signal?: AbortSignal) => Promise<unknown>;
-export type JupiterIntent = { owner: string; input: SolanaToken; output: SolanaToken; amount: string; slippageBps: number };
+export type JupiterIntent = { owner: string; input: SolanaSwapToken; output: SolanaSwapToken; amount: string; slippageBps: number };
 export type JupiterRouteStep = SolanaRouteStep;
 export type JupiterQuote = SolanaSwapQuote;
 export type JupiterSwapArgs = { instruction: 'route-v2' | 'shared-accounts-route-v2'; programAuthorityId: number | null; inAmount: string; quotedOutAmount: string; slippageBps: number; platformFeeBps: number; positiveSlippageBps: number };
@@ -56,13 +56,35 @@ export function jupiterIntent(workflow: SemanticWorkflow, owner: string): Jupite
   const nodes = workflow.nodes.filter(n => n.actionType === EXACT_INPUT_SWAP_ACTION && n.chainId.startsWith('solana:'));
   if (nodes.length !== 1 || workflow.nodes.some(n => n !== nodes[0] && !n.actionType.startsWith('mock-'))) fail('SOLANA_SWAP_ISOLATED_ONLY');
   const fields = readExactInputSwap(nodes[0]!);
-  const input = solanaTokenByMint(fields.input.address), output = solanaTokenByMint(fields.output.address);
   if (fields.chain !== profile.chain) fail('SOLANA_CLUSTER_UNSUPPORTED');
-  if (!input || !output || input === output || input.decimals !== fields.input.decimals || output.decimals !== fields.output.decimals) fail('SOLANA_MINT_UNSUPPORTED');
+  // A listed token, or an exact unlisted mint (CG-005) that `verifyUnlistedMints` reads from the chain before any route is used.
+  const input = solanaSwapTokenOn(profile.chain, fields.input.address, fields.input.decimals), output = solanaSwapTokenOn(profile.chain, fields.output.address, fields.output.decimals);
+  if (!input || !output || input.mint === output.mint) fail('SOLANA_MINT_UNSUPPORTED');
   if (fields.protocols.join() !== profile.protocol) fail('SOLANA_SWAP_PROVIDER_UNSUPPORTED');
   if (!Number.isSafeInteger(fields.slippageBps) || fields.slippageBps < 1 || fields.slippageBps > profile.maximumSlippageBps) fail('SOLANA_SLIPPAGE_OUT_OF_RANGE');
   return { nodeId: nodes[0]!.nodeId, owner: solanaAddress(owner), input: input!, output: output!, amount: fields.amount, slippageBps: fields.slippageBps };
 }
+const TOKEN_2022_PROGRAM = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
+/**
+ * CG-005: a mint named only by its address (not a listed token) is authority for nothing until the chain says so. Read before any route is used:
+ * it must exist as an initialized mint of the classic SPL Token program (the only token program whose accounts and instructions this swap
+ * verifies; a Token-2022 mint is refused by name) with exactly the decimals the workflow states. Listed tokens were read from mainnet-beta once.
+ */
+export async function verifyUnlistedMints(rpc: SolanaRpc, intent: Pick<JupiterIntent, 'input' | 'output'>): Promise<void> {
+  const unlisted = [intent.input, intent.output].filter(token => !solanaTokenOn(profile.chain, token.mint));
+  if (!unlisted.length) return;
+  const { accounts } = await readSolanaAccounts(rpc, unlisted.map(token => token.mint));
+  unlisted.forEach((token, i) => {
+    const mint = accounts[i];
+    if (!mint) return fail('SOLANA_MINT_NOT_FOUND');
+    if (mint.owner !== P.token) fail(mint.owner === TOKEN_2022_PROGRAM ? 'SOLANA_TOKEN_PROGRAM_UNSUPPORTED' : 'SOLANA_MINT_INVALID');
+    // Mint layout: mint authority (36), supply (8), decimals (u8 at 44), is_initialized (at 45), freeze authority (36) = 82 bytes.
+    if (mint.data.length !== 82 || mint.data[45] !== 1) fail('SOLANA_MINT_INVALID');
+    if (mint.data[44] !== token.decimals) fail('SOLANA_MINT_DECIMALS_MISMATCH');
+  });
+}
+/** The balance code for a short input: the listed symbol, or TOKEN for an unlisted mint (its short label is not a code). */
+const insufficient = (token: SolanaSwapToken) => `JUPITER_INSUFFICIENT_${solanaTokenOn(profile.chain, token.mint) ? token.symbol : 'TOKEN'}`;
 export function jupiterBuildQuery(intent: JupiterIntent): Record<string, string> {
   return { inputMint: intent.input.mint, outputMint: intent.output.mint, amount: intent.amount, taker: intent.owner,
     slippageBps: String(intent.slippageBps), wrapAndUnwrapSol: 'true', maxAccounts: '64' };
@@ -244,8 +266,9 @@ export async function simulateJupiterSwap(workflow: SemanticWorkflow, ownerInput
   // together; the cluster verdict is still decided first, and nothing from /build is used unless the cluster is mainnet-beta.
   // The fee leg adds the treasury key (and, for a token, its account): a smaller route account budget keeps the message within the size limit.
   const query = platform ? { ...jupiterBuildQuery(swapIntent), maxAccounts: '56' } : jupiterBuildQuery(swapIntent);
-  const [cluster, build] = await Promise.allSettled([verifySolanaCluster(rpc, profile.genesisHash), http(query)]);
+  const [cluster, build, mints] = await Promise.allSettled([verifySolanaCluster(rpc, profile.genesisHash), http(query), verifyUnlistedMints(rpc, intent)]);
   settledValue(cluster);
+  settledValue(mints);
   const parsed = parseJupiterBuild(settledValue(build), swapIntent, fetchedAt);
   const inspection = inspectJupiterInstructions(parsed, swapIntent);
   // The verified lookup tables, the owner's balances and the latest blockhash are independent reads: asked together, judged in the original order.
@@ -267,7 +290,7 @@ export async function simulateJupiterSwap(workflow: SemanticWorkflow, ownerInput
   const legInstructions = leg ? solanaPlatformFeeInstructions(leg, intent.owner, inspection.ownerInputAccount, P) : [];
   const allInstructions = (units: number) => [...jupiterInstructions(parsed, units), ...legInstructions];
   if (inspection.wrappedSolAccount && (intent.input.native ? pre.input : pre.output) !== null) fail('JUPITER_WRAPPED_SOL_ACCOUNT_PRESENT');
-  if (!intent.input.native && BigInt(pre.input ?? '0') < BigInt(intent.amount)) fail(`JUPITER_INSUFFICIENT_${intent.input.symbol}`);
+  if (!intent.input.native && BigInt(pre.input ?? '0') < BigInt(intent.amount)) fail(insufficient(intent.input));
   const latest = rpcContextValue(settledValue(latestRead));
   const blockhash = solanaAddress(latest.blockhash), lastValidBlockHeight = latest.lastValidBlockHeight;
   if (!Number.isSafeInteger(lastValidBlockHeight)) fail('SOLANA_RPC_INVALID');
@@ -340,9 +363,10 @@ export async function simulateKoraJupiterSwap(workflow: SemanticWorkflow, ownerI
   if (isUniversalQuoteSubject(ownerInput)) fail('JUPITER_OWNER_INVALID');
   const intent = jupiterIntent(workflow, ownerInput), owner = intent.owner;
   const fetchedAt = new Date(now).toISOString();
-  const [cluster, build, tokensRead] = await Promise.allSettled([verifySolanaCluster(rpc, profile.genesisHash),
-    http({ ...jupiterBuildQuery(intent), maxAccounts: KORA_JUPITER_MAX_ACCOUNTS }), kora.tokens()]);
+  const [cluster, build, tokensRead, mints] = await Promise.allSettled([verifySolanaCluster(rpc, profile.genesisHash),
+    http({ ...jupiterBuildQuery(intent), maxAccounts: KORA_JUPITER_MAX_ACCOUNTS }), kora.tokens(), verifyUnlistedMints(rpc, intent)]);
   settledValue(cluster);
+  settledValue(mints);
   const parsed = parseJupiterBuild(settledValue(build), intent, fetchedAt);
   const inspection = inspectJupiterInstructions(parsed, intent);
   const tokens = koraFeeTokenOrder(settledValue(tokensRead), intent.input.mint);
@@ -353,7 +377,7 @@ export async function simulateKoraJupiterSwap(workflow: SemanticWorkflow, ownerI
     rpc('getMinimumBalanceForRentExemption', [165, { commitment: 'confirmed' }])]);
   const tables = settledValue(tablesRead), pre = settledValue(balancesRead);
   if (inspection.wrappedSolAccount && (intent.input.native ? pre.input : pre.output) !== null) fail('JUPITER_WRAPPED_SOL_ACCOUNT_PRESENT');
-  if (!intent.input.native && BigInt(pre.input ?? '0') < BigInt(intent.amount)) fail(`JUPITER_INSUFFICIENT_${intent.input.symbol}`);
+  if (!intent.input.native && BigInt(pre.input ?? '0') < BigInt(intent.amount)) fail(insufficient(intent.input));
   const latest = rpcContextValue(settledValue(latestRead)), feeAccounts = settledValue(feeRead).accounts, rentValue = settledValue(rentRead);
   const blockhash = solanaAddress(latest.blockhash), lastValidBlockHeight = latest.lastValidBlockHeight;
   if (!Number.isSafeInteger(lastValidBlockHeight) || !Number.isSafeInteger(rentValue) || (rentValue as number) <= 0) fail('SOLANA_RPC_INVALID');
