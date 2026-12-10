@@ -43,6 +43,7 @@ import type { PendingAgentCapability } from './agent-rollout';
 import { copilotLendingOwner, lendingChatPositionsText, lendingComparisonAnswer, lendingCopy, lendingLocalTurn, lendingOwnerRequiredText, lendingReadFailedText, lendingPositionsAnswer, lendingProtocolsWritten, lendingQueryKey, lendingReadUnavailableText,
   lendingUnsupportedText, positionsFor, solanaLendingTalk, withoutLendingPromises, type CopilotLendingFacts, type CopilotLendingRead, type LendingLocalTurn,
   type OpenLendingQuestion } from './solana-lending-copilot';
+import { ambiguousAnswer, marketAnswer, marketLocalTurn, marketUnsupportedText, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext } from './market-intelligence-chat';
 import type { SolanaLendingAction } from './solana-lending-authoring';
 import { lexiconAssets, lexiconNetworks, lexiconSuggestions, LEXICON_LIMITS, mergeLexicon, parseLexicon, parseMemoryStatement, statedSource, type LexiconEntry,
   type LexiconTarget, type MemoryStatement } from './copilot-lexicon';
@@ -173,6 +174,8 @@ export type CopilotConversation = {
   readonly ledger?: ConversationLedger;
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: the DeFi concept FloFi last explained, so "não entendi" or "e na Aave?" has a grounded subject. */
   readonly concept?: ConceptState | null;
+  /** CG-004: the Solana tokens FloFi listed last (by exact mint) and the one(s) it researched last, so "research the 2nd" or "compare them" has a subject. */
+  readonly market?: MarketContext | null;
   /** FloFi's open, optional offer to save a typed public address in Credentials (never required; anything else drops it). */
   readonly recipientOffer?: RecipientOffer | null;
   /** Addresses whose save offer the user declined in this conversation: never offered again. */
@@ -255,6 +258,11 @@ export type CopilotEnvironment = {
    * A reply whose `lendingRead` is set asks it to read (read-only) and answer the same message again with the read in `verified.lending`.
    */
   readonly lendingReads?: boolean;
+  /**
+   * CG-004: the surface reads CoinGecko market data on request (Market Discovery, Token Intelligence). A reply whose `marketRead` is set asks it to
+   * read (read-only) and answer the same message again with the read in `marketFacts`. A surface without it never gets a market answer from here.
+   */
+  readonly marketReads?: boolean; readonly marketFacts?: CopilotMarketFacts;
   /** Tests only: the time pool reads are judged fresh against (default: now). */
   readonly now?: number;
 };
@@ -305,6 +313,8 @@ export type CopilotReply = {
   readonly pool?: PoolRef;
   /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the lending read FloFi needs before it can answer (read-only; see `CopilotEnvironment.lendingReads`). */
   readonly lendingRead?: CopilotLendingRead;
+  /** CG-004: the market read FloFi needs before it can answer (read-only; see `CopilotEnvironment.marketReads`). */
+  readonly marketRead?: CopilotMarketRead;
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: the options are the user's own saved names, shown and sent exactly as saved (never translated). */ readonly verbatimOptions?: true;
   /** BUILD-CHAT-LEARNING-001: a memory change for the caller to perform (only after the user's own click or explicit statement). */
   readonly memory?: MemoryAction;
@@ -1370,6 +1380,37 @@ function lendingTurn(state: CopilotConversation, text: string, env: CopilotEnvir
   const value = withDraftReminder(reply('ANSWER', answer.text, { topic: 'MARKET_DATA' }), state, language);
   return { kind: 'LOCAL', reply: value, next: state.draft ? aside(state, text, summary) : { ...closeSegment(state), transcript: bounded([...state.transcript, { role: 'user', text }, { role: 'assistant', text: summary }]) } };
 }
+// ── CG-004: Market Intelligence (CoinGecko onchain data, Solana) ─────────────────────────────────────────────────────────────────
+const MARKET_READ_CODE = 'COPILOT_MARKET_READ_REQUIRED';
+/** What the transcript keeps of a market answer: what FloFi did, never CoinGecko's names or figures (they never reach a model). */
+const MARKET_SUMMARY = { DISCOVER: 'Flofi listed Solana tokens from CoinGecko market data.', RESEARCH: 'Flofi showed CoinGecko market data for one Solana token.',
+  COMPARE: 'Flofi compared Solana tokens side by side from CoinGecko market data.', AMBIGUOUS: 'Flofi asked which listed token the user meant.',
+  UNSUPPORTED: 'Flofi said which market question it can answer.' } as const;
+/**
+ * A Solana market question (discovery with filters, research on a mint, a comparison, a follow-up about the tokens listed) answered by FloFi itself
+ * from reads the surface makes on request; never by a model. Only on a surface that reads market data; a request to act on funds is never read here.
+ */
+function marketTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, language: CopilotLanguage): TurnStart | null {
+  if (!env.marketReads) return null;
+  const context = state.market ?? null, turn = marketLocalTurn(text, context, Boolean(state.draft));
+  if (!turn) return null;
+  const answered = (value: CopilotReply, summary: string, market: MarketContext | null | undefined): TurnStart => {
+    // The conversation continues in the language FloFi just answered in ("pesquise o segundo" after a Portuguese list stays Portuguese).
+    const patch = { ...market === undefined ? {} : { market }, ...state.languageSet ? {} : { language } };
+    const next: CopilotConversation = state.draft ? aside(state, text, summary, patch)
+      : { ...closeSegment(state), ...patch, transcript: bounded([...state.transcript, { role: 'user', text }, { role: 'assistant', text: summary }]) };
+    return { kind: 'LOCAL', reply: withDraftReminder(value, state, language), next };
+  };
+  if (turn.kind === 'UNSUPPORTED') return answered(reply('UNSUPPORTED', marketUnsupportedText(turn.reason, language)), MARKET_SUMMARY.UNSUPPORTED, undefined);
+  if (turn.kind === 'AMBIGUOUS') {
+    const asked = ambiguousAnswer(turn, language);
+    return answered(reply('ANSWER', asked.text, { options: asked.options, topic: 'MARKET_DATA' }), MARKET_SUMMARY.AMBIGUOUS, undefined);
+  }
+  const answer = marketAnswer(turn, env.marketFacts, context, language);
+  // The surface reads (read-only) and answers this same message again; the open request, if any, is untouched.
+  if (answer.read) return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: MARKET_READ_CODE, marketRead: answer.read }), next: state };
+  return answered(reply('ANSWER', answer.text, { topic: 'MARKET_DATA' }), MARKET_SUMMARY[turn.kind], answer.context);
+}
 function assistTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, language: CopilotLanguage): TurnStart | null {
   const a = ASSIST_COPY[language], draft = state.draft;
   // "Ok, vamos continuar": FloFi's own open question again, with its buttons. It answers nothing and is not counted as a new question.
@@ -1523,6 +1564,8 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   if (!answered) {
     const lending = lendingTurn(state, text, env, assistLanguage);
     if (lending) return lending;
+    const market = marketTurn(state, text, env, assistLanguage);
+    if (market) return market;
   }
   const draft = state.draft, picked = answered ? answered.pick : text;
   if (draft) {

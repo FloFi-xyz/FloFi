@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+'use server';
+import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
+import { discoveryCriteria, discoverySort } from '../domain/market-discovery';
+import { discoveryView, MARKET_ROWS, researchView, type MarketDiscoveryAsk, type MarketDiscoveryView, type MarketResearchView } from '../domain/market-intelligence-chat';
+import { onchainTokenIdentity } from '../domain/onchain-market';
+import { marketDiscovery, type DiscoveryRead } from '../server/market-discovery';
+import { tokenIntelligence } from '../server/token-intelligence';
+
+/**
+ * CG-004: the chat's read-only path to CoinGecko onchain market data on Solana (Market Discovery, CG-002; Token Intelligence, CG-003).
+ * Public market data, the same for everyone, as `/api/market/*`: no session, wallet or owner is read, and nothing is written or signed.
+ * The browser gets the chat's view of a read or a closed code (`MARKET_DATA_<reason>`, `MARKET_TOKEN_NOT_FOUND`, `MARKET_REQUEST_INVALID`); never
+ * the API key, the upstream answer or an error text. Nothing is estimated in place of a failed read.
+ */
+export type MarketActionResult<T> = { ok: true; value: T } | { ok: false; code: string };
+const MODES = new Set(['trending', 'new', 'search', 'screen']);
+const SEARCH_MAX = 60;
+
+/** The asked discovery when well formed (known mode, valid criteria and order, a bounded search text), else null. */
+function askOf(value: unknown): MarketDiscoveryAsk | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const ask = value as Record<string, unknown>;
+  if (Object.keys(ask).some(key => !['mode', 'query', 'criteria', 'sort'].includes(key)) || !MODES.has(ask.mode as string)) return null;
+  const criteria = discoveryCriteria(ask.criteria), sort = discoverySort(ask.sort);
+  if (!criteria || sort === null) return null;
+  const query = typeof ask.query === 'string' ? ask.query.trim() : undefined;
+  if (ask.mode === 'search' ? !query || query.length > SEARCH_MAX : ask.query !== undefined) return null;
+  return { mode: ask.mode as MarketDiscoveryAsk['mode'], ...query ? { query } : {}, ...ask.criteria !== undefined ? { criteria } : {}, ...sort ? { sort } : {} };
+}
+const failed = (read: Extract<DiscoveryRead, { kind: 'UNSUPPORTED' | 'UNAVAILABLE' }>) => read.kind === 'UNSUPPORTED' ? 'MARKET_REQUEST_INVALID' : `MARKET_DATA_${read.reason}`;
+
+export async function discoverMarketAction(value: unknown): Promise<MarketActionResult<MarketDiscoveryView>> {
+  const ask = askOf(value);
+  if (!ask) return { ok: false, code: 'MARKET_REQUEST_INVALID' };
+  // Two pages per list for a filtered sample (about 80 pools), one otherwise; twice the rows asked, as several pools can share a token.
+  const request = { chain: SOLANA_MAINNET_CHAIN, ...ask.criteria ? { criteria: ask.criteria } : {}, ...ask.sort ? { sort: ask.sort } : {},
+    pages: ask.criteria || ask.sort ? 2 : 1, limit: MARKET_ROWS * 2 };
+  try {
+    const read = ask.mode === 'trending' ? await marketDiscovery.trending(request) : ask.mode === 'new' ? await marketDiscovery.newPools(request)
+      : ask.mode === 'search' ? await marketDiscovery.search({ ...request, query: ask.query! }) : await marketDiscovery.screen(request);
+    if (read.kind === 'UNSUPPORTED' || read.kind === 'UNAVAILABLE') return { ok: false, code: failed(read) };
+    return { ok: true, value: discoveryView(read.result, read.kind) };
+  } catch {
+    return { ok: false, code: 'MARKET_DATA_UNAVAILABLE' };
+  }
+}
+
+export async function researchTokenAction(address: unknown): Promise<MarketActionResult<MarketResearchView>> {
+  const identity = onchainTokenIdentity(SOLANA_MAINNET_CHAIN, address);
+  if (!identity) return { ok: false, code: 'MARKET_REQUEST_INVALID' };
+  try {
+    const outcome = await tokenIntelligence.research({ chain: SOLANA_MAINNET_CHAIN, address: identity.address });
+    if (outcome.kind === 'NOT_FOUND') return { ok: false, code: 'MARKET_TOKEN_NOT_FOUND' };
+    if (outcome.kind === 'UNSUPPORTED') return { ok: false, code: 'MARKET_REQUEST_INVALID' };
+    if (outcome.kind !== 'UNAVAILABLE') return { ok: true, value: researchView(outcome.kind, outcome.research) };
+    const reason = outcome.sections.find(section => section.outcome === 'UNAVAILABLE' && section.reason)?.reason;
+    return { ok: false, code: reason && /^[A-Z_]{2,40}$/.test(reason) ? `MARKET_DATA_${reason}` : 'MARKET_DATA_UNAVAILABLE' };
+  } catch {
+    return { ok: false, code: 'MARKET_DATA_UNAVAILABLE' };
+  }
+}

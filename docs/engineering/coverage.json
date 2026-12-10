@@ -2774,6 +2774,14 @@
       "path": "apps/reference-dapp/src/server/token-intelligence.test.ts",
       "stage": "unit"
     },
+    "app.domain.market-intelligence-chat": {
+      "path": "apps/reference-dapp/src/domain/market-intelligence-chat.test.ts",
+      "stage": "unit"
+    },
+    "app.app.market-intelligence-action": {
+      "path": "apps/reference-dapp/src/app/market-intelligence-action.test.ts",
+      "stage": "unit"
+    },
     "app.app.api.market.overview.route": {
       "path": "apps/reference-dapp/src/app/api/market/overview/route.test.ts",
       "stage": "unit"
@@ -10915,6 +10923,7 @@
       "id": "market-data--protocol-integrations",
       "primary": "flofi-protocol-integrations",
       "dependencies": [
+        "flofi-chat",
         "flofi-frontend-ux",
         "flofi-security"
       ],
@@ -10931,6 +10940,10 @@
         "apps/reference-dapp/src/domain/onchain-activity.ts",
         "apps/reference-dapp/src/domain/token-intelligence.ts",
         "apps/reference-dapp/src/server/token-intelligence.ts",
+        "apps/reference-dapp/src/domain/market-intelligence-chat.ts",
+        "apps/reference-dapp/src/app/market-intelligence-action.ts",
+        "apps/reference-dapp/src/state/copilot-market-reads.ts",
+        "apps/reference-dapp/src/i18n/pt-market-intelligence-chat.ts",
         "apps/reference-dapp/src/app/api/market/overview/route.ts",
         "apps/reference-dapp/src/app/api/market/asset/route.ts"
       ],
@@ -10940,6 +10953,8 @@
         "app.server.coingecko-onchain",
         "app.server.market-discovery",
         "app.server.token-intelligence",
+        "app.domain.market-intelligence-chat",
+        "app.app.market-intelligence-action",
         "app.app.api.market.overview.route",
         "app.app.api.market.asset.route",
         "app.server.provider-boundary"
@@ -10947,8 +10962,9 @@
       "gaps": [
         "Informational CoinGecko market data (V2 home cards and the token selector preview): unit suites use recorded response shapes; live reads with the configured Pro key were verified only on loopback (2026-12-07), no CI job calls the provider, and Staging needs COINGECKO_API_PLAN=pro. Nothing in quotes, simulation or execution reads it.",
         "CG-001 CoinGecko onchain provider (Solana trending pools, token market data, token metadata): unit suite with documented response shapes only; no route or product surface reads it yet, and no live read has been verified from this build.",
-        "CG-002 Market Discovery (trending, new pools, search, screen): unit suite through the onchain provider with documented response shapes only; the megafilter path (Analyst plan and above) and every live read are unverified, and no route, chat or MCP tool calls it yet.",
-        "CG-003 Token Intelligence (market, metadata, top pools, holders, OHLCV, trades): unit suite through the onchain provider with documented response shapes only; the Analyst-plan endpoints (token OHLCV, token trades, top holders) and every live read are unverified, and no route, chat or MCP tool calls it yet."
+        "CG-002 Market Discovery (trending, new pools, search, screen): unit suite through the onchain provider with documented response shapes only; the megafilter path (Analyst plan and above) and every live read are unverified, and no route or MCP tool calls it yet (the V2 chat reads it from CG-004).",
+        "CG-003 Token Intelligence (market, metadata, top pools, holders, OHLCV, trades): unit suite through the onchain provider with documented response shapes only; the Analyst-plan endpoints (token OHLCV, token trades, top holders) and every live read are unverified, and no route or MCP tool calls it yet (the V2 chat reads it from CG-004).",
+        "CG-004 Market Intelligence in the V2 web chat (discovery with filters, research by exact mint, comparisons, follow-ups; EN/PT): unit suites with mocked CoinGecko HTTP through the real CG-001/002/003 services and the real conversation engine, plus the eval corpus replayed with market reads on; no browser test and no live read is verified, and the Telegram/WhatsApp channels do not offer it (marketReads is web only)."
       ]
     },
     {
