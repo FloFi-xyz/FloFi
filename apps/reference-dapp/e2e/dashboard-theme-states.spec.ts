@@ -190,7 +190,8 @@ for (const value of ['light', 'dark'] as const) {
       await page.evaluate(value => window.flofiRunDetailAcceptance.show(value), mode);
       await expect(detail.locator('.execution-receipt-networks')).toContainText(mode === 'bridge-completed' ? 'Arbitrum Sepolia' : 'Base Sepolia');
       const before = await detail.locator('img.brand-icon').evaluateAll(images => images.map(image => ({ src: (image as HTMLImageElement).src, filter: getComputedStyle(image).filter, opacity: getComputedStyle(image).opacity, blend: getComputedStyle(image).mixBlendMode })));
-      expect(before.length).toBeGreaterThan(2);
+      // V2 UX cleanup 001: the receipt's own network marks (the record section's extra icons are no longer on the page).
+      expect(before.length).toBeGreaterThan(0);
       expect(before.every(image => image.filter === 'none' && image.opacity === '1' && image.blend === 'normal')).toBe(true);
       await theme(page, value === 'light' ? 'dark' : 'light');
       expect(await detail.locator('img.brand-icon').evaluateAll(images => images.map(image => ({ src: (image as HTMLImageElement).src, filter: getComputedStyle(image).filter, opacity: getComputedStyle(image).opacity, blend: getComputedStyle(image).mixBlendMode })))).toEqual(before);

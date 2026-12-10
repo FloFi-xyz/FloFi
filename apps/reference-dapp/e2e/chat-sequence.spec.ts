@@ -333,13 +333,6 @@ for (const width of [1920, 1440, 1280, 1024, 390, 375]) test(`chat-first layout 
     expect(await overflow()).toBeLessThanOrEqual(0);
     await page.screenshot({ path: testInfo.outputPath(`${name.toLowerCase()}-${width}.png`), fullPage: true });
     await showMobilePane(page, 'plan');
-    // The details stay one click away, and opening them never adds a column or overflows.
-    if (details) {
-      await page.locator(`${details} > summary`).click();
-      await expect(page.locator(summary)).toBeVisible();
-      expect(await overflow()).toBeLessThanOrEqual(0);
-      await page.locator(`${details} > summary`).click();
-    }
   }
   expect(owner.requested()).toBe(0); networkGuard.assertClean();
 });

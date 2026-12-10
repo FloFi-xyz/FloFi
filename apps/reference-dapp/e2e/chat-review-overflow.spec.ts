@@ -3,7 +3,7 @@
  * HOTFIX-P1-UI-OVERFLOW-AND-ATTRIBUTION-001 (production report 2026-11-16): a workflow Review in the FloFi Assistant overflowed the chat panel
  * (long addresses and descriptions past its edge, the card clipped, a horizontal scrollbar in the chat). The real `CopilotPanel` and Review card
  * are mounted with the product's own stylesheets, in the Simulate/Execute stage's side panel, with long Solana and EVM addresses, a long
- * route, nested steps and open Technical details, at desktop, tablet and phone widths. Display fixture only: nothing is simulated, quoted,
+ * route and nested steps (V2 UX cleanup 001: no Technical details), at desktop, tablet and phone widths. Display fixture only: nothing is simulated, quoted,
  * signed or sent; server actions are not part of this bundle (they would refuse), and no value comes from a network.
  */
 import { test, expect } from './fixtures';

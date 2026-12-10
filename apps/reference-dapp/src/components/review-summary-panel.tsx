@@ -14,8 +14,9 @@ import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { ELEVATED_SLIPPAGE_WARNING_BPS } from '@defi-workflow-engine/workflow-contracts';
 import { useLocale } from '../i18n/locale';
 import { TokenAmountText } from './token-amount-text';
+import { CopyValue } from './copy-value';
 import type { Workflow } from '../domain/initial-workflow';
-import { projectSimulation, REVIEW_COST_AND_RISK_DETAILS, simulationStatusPresentation, type SimulationSource } from '../domain/simulation-presentation';
+import { projectSimulation, REVIEW_COST_AND_RISK_DETAILS, REVIEW_NEW_POSITION_FACTS, REVIEW_STEP_FACTS, simulationStatusPresentation, type SimulationSource } from '../domain/simulation-presentation';
 import { projectReview, type ReviewAuthorization, type ReviewWallet } from '../domain/review-presentation';
 import { flightRefusal, FLIGHT_REFUSAL_HREF } from '../domain/flight-refusal';
 import { feeShortfallView } from '../domain/approved-ux';
@@ -140,6 +141,13 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
     {/* V2 UX cleanup 001: what leaves the wallet (amount and FloFi fee), a spend ceiling and the risk after the step, when the simulation states them. */}
     {step?.details.filter(line => REVIEW_COST_AND_RISK_DETAILS.includes(line.label)).map(line =>
       <div key={line.label} data-review-detail={line.label}><dt>{t(line.label)}</dt><dd className="numeric">{line.amount ? <TokenAmountText value={line.value} rounding={line.amount}/> : t(line.value)}</dd></div>)}
+    {/* V2 UX cleanup 001 (review: wallet-execution): the step's own material facts the chat Review keeps visible too, when the simulation states them —
+        the token's mint in full (a token FloFi does not list is otherwise only a shortened symbol), a step already completed, how a step is funded. */}
+    {/* Every simulated step's own facts (an earlier step already completed is said on that step), named by step when there are several. */}
+    {sim.steps.flatMap((simulated, index) => simulated.details.filter(line => REVIEW_STEP_FACTS.includes(line.label) || !position && REVIEW_NEW_POSITION_FACTS.includes(line.label))
+      .map(line => ({ index, line }))).map(({ index, line }) =>
+      <div key={`${index}:${line.label}`} data-review-detail={line.label}><dt>{sim.steps.length > 1 ? `${t('Step {0}', String(index + 1))} · ${t(line.label)}` : t(line.label)}</dt><dd>{line.label === 'Token mint'
+        ? <CopyValue value={line.value} shown={line.value} label="Token mint"/> : line.amount ? <TokenAmountText className="numeric" value={line.value} rounding={line.amount}/> : t(line.value)}</dd></div>)}
     {sim.fees.filter(line => line.treatment === 'CEILING' || line.treatment === 'ADDITIONAL').map(line => {
       // ADR-0010 §4 review UX6: a fee paid in a token to Pimlico says so beside its amount (who is paid, in which token).
       const paidTo = paidToPimlicoNote(line);

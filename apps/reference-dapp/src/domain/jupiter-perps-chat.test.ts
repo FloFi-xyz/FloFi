@@ -720,6 +720,21 @@ describe('Build 002 Perps intent disambiguation', () => {
     for (const message of ['remove the profit from my SOL long', 'tira o lucro do meu long de SOL', 'remove USDC from my SOL long', 'close my SOL long halfway'])
       refusedWith(decidePerpsTurn(message, null), /Only a full close is available here/);
     expect(kind(decidePerpsTurn('remove my SOL long', null))).toBe('CLOSE');
+    // Review (chat): a full close's own proceeds are not taken out of the position — still the supported full close.
+    for (const message of ['close my SOL long and take the profit', 'fecha meu long de SOL e tira o lucro', 'close my SOL long to take my profits'])
+      expect(decidePerpsTurn(message, null), message).toEqual({ kind: 'CLOSE', request: { market: 'SOL', side: 'long', slippage: '200' } });
+    expect(decidePerpsTurn('close it and take the money', null, null, READ_FOCUS)).toEqual({ kind: 'CLOSE', request: { market: null, side: null, slippage: '200' } });
+    refusedWith(decidePerpsTurn('close my SOL long and take the leverage off', null), /collateral on an open position is not available/);
+    expect(kind(decidePerpsTurn('close my SOL long and take the profit to my wallet', null))).toBe('CLOSE');
+    expect(kind(decidePerpsTurn('close my SOL long and take the profit now', null))).toBe('CLOSE');
+    expect(kind(decidePerpsTurn('can you close my SOL long and take the profit?', null))).toBe('CLOSE');
+    // Only when the message is that close: a close in a purpose or time clause, another position or a destination keeps the refusal.
+    for (const message of ['remove the profit from my SOL long to close my loan', 'take the profit from my SOL long before I close it', 'tira o lucro do meu long de SOL antes de fechar',
+      'tira o lucro do meu long de SOL pra fechar o mês no positivo', 'close my SOL long and take the profit to Kamino', 'close my SOL long and take the money to my other wallet',
+      'close my SOL long and take the profit out to Bob', 'fecha meu long de SOL, tira o lucro e manda pro João', 'close my SOL long, take the profit to my wallet and the rest to Bob',
+      'close my SOL long and take the profit as SOL', 'close my SOL long, take the profit and go long again', 'close my SOL long, remove the size and take the money',
+      'close my SOL long, remove the USDC and take the profit'])
+      expect(decidePerpsTurn(message, null, null, READ_FOCUS).kind, message).toBe('REFUSED');
     for (const message of ['close my SOL long on Friday', 'close my SOL long soon', 'close my SOL long in a while', 'close my SOL long in 2h', 'close my SOL long at 15:00',
       'fecha meu long de SOL na sexta', 'fecha meu long de SOL em breve', 'fecha minha posição de SOL em 30min', 'fecha meu long de SOL no fim de semana', 'open a SOL long with 20 USDC and 2x on Friday'])
       refusedWith(decidePerpsTurn(message, null, null, READ_FOCUS), /run now/);

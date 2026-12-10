@@ -143,11 +143,12 @@ test('saved detail responses cannot leak amounts, evidence or owner identifiers 
   await page.evaluate(() => window.flofiWorkspaceAcceptance.respond(0, 'owned'));
   await detail.getByRole('link', { name: 'Open record: Swap', exact: true }).click(); await reads(page, 2);
   await page.evaluate(() => window.flofiWorkspaceAcceptance.respond(1, 'owned'));
-  await expect(detail.locator('.execution-plan')).toContainText('0.0243 WETH');
+  // V2 UX cleanup 001: the record page is its receipt; the amount is read there, and must not survive a change of wallet.
+  await expect(detail.locator('.execution-receipt')).toContainText('0.0243 WETH');
   await expect(detail.getByRole('button', { name: /^(Retry|Authorize in wallet|Open current execution)$/ })).toHaveCount(0);
   await page.evaluate(value => window.flofiWorkspaceAcceptance.wallet(value), other); await reads(page, 3);
   await expect(detail.getByRole('heading', { name: 'Loading execution…', exact: true })).toBeVisible();
-  await expect(detail.locator('.execution-plan')).toHaveCount(0);
+  await expect(detail.locator('.execution-receipt')).toHaveCount(0);
   await page.evaluate(() => window.flofiWorkspaceAcceptance.respond(2, 'unrelated'));
   await expect(detail.getByRole('heading', { name: 'Execution details temporarily unavailable', exact: true })).toBeVisible();
   expect(await detail.innerText()).not.toMatch(/0\.0243|fixture-evidence-bundle|11111111/);

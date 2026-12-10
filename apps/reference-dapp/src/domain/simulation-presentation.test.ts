@@ -224,6 +224,12 @@ describe('router and liquidity records', () => {
     expect(result.steps[0]?.details).toContainEqual({ label: 'Price range', value: '2000–4000 USDC per WETH' });
     expect(result.warnings.some(w => w.message.includes('outside the active price range'))).toBe(true);
     expect(JSON.stringify(result)).not.toContain('999');
+    // V2 UX cleanup 001 (review: liquidity): the range reads in the pool's own order (token0 per token1) — WETH is token0 on Base and Arbitrum One.
+    const wethFirst = (review: object) => ({ ...review, token0: { symbol: 'WETH', decimals: 18 }, token1: { symbol: 'USDC', decimals: 6 },
+      simulation: { mint: { amount0: '12500000000000000', amount1: '75000000' } }, range: { lowerPrice: '0.00025', upperPrice: '0.0005', state: 'IN_RANGE' } });
+    const record = (source.state as unknown as { record: { review: object } }).record;
+    const mainnetOrder = snapshot('uniswap-pool', { record: { ...record, review: wethFirst(record.review) } });
+    expect(project(mainnetOrder, now, workflow).steps[0]?.details).toContainEqual({ label: 'Price range', value: '0.00025–0.0005 WETH per USDC' });
   });
 });
 

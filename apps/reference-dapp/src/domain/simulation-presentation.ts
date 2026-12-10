@@ -82,6 +82,10 @@ export type FeeTreatment = 'ADDITIONAL' | 'CEILING' | 'INCLUDED' | 'COMPONENT' |
  */
 export const REVIEW_COST_AND_RISK_DETAILS: readonly string[] = Object.freeze(['Budget', 'Total from your wallet', 'Spends at most', 'Health factor after',
   'LTV after', 'Liquidation LTV', 'Debt ratio after', 'Liquidation threshold', 'FloFi limit (half of the liquidation limit)']);
+/** V2 UX cleanup 001 (review: wallet-execution): a step's own material facts (the chat Review's `MATERIAL_STEP_DETAILS` shows them too). */
+export const REVIEW_STEP_FACTS: readonly string[] = Object.freeze(['Token mint', 'Step status', 'Funded by', 'Bound amount']);
+/** V2 UX cleanup 001 (owner decision): a new position's price range as the Review binds it (after tick rounding); never on a position-management Review. */
+export const REVIEW_NEW_POSITION_FACTS: readonly string[] = Object.freeze(['Price range']);
 /**
  * `amount`: BUILD-FLOFI-LIQUIDITY-RELIABILITY-GLOBAL-PRECISION-001 — the value is a token amount field (exact, as recorded) that surfaces show at six
  * significant digits with this rounding (`down` for what is guaranteed, `up` for what may be spent, `nearest` for an estimate). Absent: shown as is.
@@ -826,7 +830,8 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       const amounts = [simulationAmount(q.simulation.mint.amount0, q.token0.decimals, q.token0.symbol), simulationAmount(q.simulation.mint.amount1, q.token1.decimals, q.token1.symbol)];
       result(s, null, amounts.every(Boolean) ? amounts.join(' + ') : null, 'Uniswap V3', null, q.intent.slippageBps);
       if (s) s.resultLabel = 'Expected pool contribution';
-      range(s, q.range, 'USDC per WETH'); networkFees(q.fees); approvals(q.approvals.some(a => a.required));
+      // The range is token0 per token1 (the pool's own order; WETH is token0 on Base and Arbitrum One), never a fixed "USDC per WETH".
+      range(s, q.range, `${q.token0.symbol} per ${q.token1.symbol}`); networkFees(q.fees); approvals(q.approvals.some(a => a.required));
       break;
     }
     case 'solana-pool': {

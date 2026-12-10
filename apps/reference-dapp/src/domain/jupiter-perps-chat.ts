@@ -189,6 +189,24 @@ const notNow = (input: string, open: PerpsQuestion | null = null): PerpsTurn | n
 const REMOVAL = /\b(?:remove|take(?=.*\b(?:off|out|away|from)\b)|pull(?=.*\b(?:out|from)\b)|tir(?:e|ar|a|o)|remov\w*|retir\w*)\b/;
 /** Build 002: what "remove/tira…" takes out when it is not the position: leverage, profit or funds ("remove the profit from my SOL long"). */
 const REMOVED_OBJECT = /\b(?:remov\w*|tir(?:e|ar|a|o)|retir\w*|take|pull)\s+(?:(?:the|my|o|a|os|as|meu|minha|meus|minhas|some|all|todo|toda)\s+)*(?:leverage|alavancagem|profits?|gains?|lucros?|ganhos?|usdc|usdt|funds|fundos|dinheiro|money|size|tamanho)\b/;
+/**
+ * Build 002 (review: chat, wallet-execution): a full close's own proceeds ("close my SOL long and take the profit", "fecha… e tira o lucro") are not
+ * taken out of it — only when the message is that close (it starts with the close), names no other position, request or time, and sends the
+ * proceeds nowhere but the owner's wallet. "Remove the profit … to close my loan", "tira o lucro … antes de fechar" or "…and take the profit to
+ * Kamino" stay refused.
+ */
+const CLOSE_FIRST = /^(?:(?:please|pls|por favor|pode|can you|could you|quero|i want to|vou)\s+)?(?:close|exit|fech(?:e|ar|a|o)|encerr(?:e|ar|a|o)|zer(?:e|ar|a|o)|sair|saia)\b/;
+// What may follow the proceeds: nothing, the owner's own wallet, "now" or "please". Anything else (another destination, another instruction) is
+// not part of that close, so the message keeps its refusal.
+const PROCEEDS_TAIL = /^\s*(?:(?:back\s+)?(?:to|into|para|pra|na|no|em)\s+(?:(?:my|the|a|o|minha|meu)\s+)?(?:own\s+)?(?:wallet|carteira))?\s*(?:,?\s*(?:now|agora|please|pls|por favor))?\s*[.!?]?\s*$/;
+const closeProceeds = (input: string) => {
+  const match = PROCEEDS_OF_CLOSE.exec(input);
+  return Boolean(match) && CLOSE_FIRST.test(input) && !LEVERAGE_WORD.test(input) && !OTHER_POSITION.test(input) && !anotherRequest(input) && !OPEN.test(input)
+    && !/\b(?:before|antes|after|depois)\b/.test(input) && PROCEEDS_TAIL.test(input.slice(match!.index + match![0].length))
+    // The proceeds are the only thing taken: "…remove the size and take the money" keeps its refusal.
+    && !REMOVED_OBJECT.test(`${input.slice(0, match!.index)} ${input.slice(match!.index + match![0].length)}`);
+};
+const PROCEEDS_OF_CLOSE = /\b(?:remov\w*|tir(?:e|ar|a|o)|retir\w*|take|pull)\s+(?:(?:the|my|o|a|os|as|meu|minha|meus|minhas|all|todo|toda)\s+)*(?:profits?|gains?|lucros?|ganhos?|funds|fundos|dinheiro|money)\b/;
 /** Build 002: "the SOL short I opened this morning", "a posição que abri à tarde": when the position was opened names it, never when to close it. */
 const OPENED_WHEN = /\b(?:opened|abri|abriu|abrimos|aberta|aberto)\b.*$/;
 const SCALE = /\b(?:double|twice|triple|half|dobro|dobre|dobrar|triplo|triplique|metade)\b/;
@@ -703,7 +721,8 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
     // Build 002 (review: security): a margin change is never a close, whatever else the message says ("…minha posição alavancada"); taking leverage,
     // profit or funds out of a position is a change of that position (not available), never a full close of it.
     if (MARGIN.test(input)) return { kind: 'REFUSED', text: COPY.margin, open: null };
-    if (REMOVED_OBJECT.test(input)) return { kind: 'REFUSED', text: LEVERAGE_WORD.test(input) ? COPY.margin : COPY.partial, open: null };
+    if (REMOVED_OBJECT.test(input) && !closeProceeds(input))
+      return { kind: 'REFUSED', text: LEVERAGE_WORD.test(input) ? COPY.margin : COPY.partial, open: null };
     const refusal = unsupported(input, true);
     if (refusal) return { kind: 'REFUSED', text: refusal, open: null };
     const reading = read(input, null);

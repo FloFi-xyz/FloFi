@@ -95,7 +95,6 @@ test('availability still being checked is never shown as a blocker, and no panel
   await show(page, 'ready');
   await expect(panel).toHaveAttribute('data-review-state', 'ready');
   await noTechnical();
-  await expect(page.getByRole('complementary', { name: 'Simulation Summary', exact: true })).toHaveCount(0);
 });
 
 // BUILD-FLOFI-EDITOR-VISUAL-FIDELITY-002 (post-merge red on main dc09621, certification-browser-2, brand-ux-001 at 320 px): the phone's "Review" shortcut

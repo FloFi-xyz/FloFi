@@ -67,11 +67,11 @@ test('saved run receipt: actual values, cost, steps and the transaction link, re
 });
 
 test('partial, failed, declined, unresolved, and recovered records retain their individual meanings', async ({ page }) => {
-  for (const [mode, label, status] of [['partial', 'Execution partially completed', 'Partially completed'], ['failed', 'Execution failed', 'Failed'], ['declined', 'Transaction not submitted', 'Transaction not submitted'], ['unresolved', 'Execution status unresolved', 'Unresolved'], ['recovered', 'Execution completed', 'Completed']] as const) {
+  for (const [mode, status] of [['partial', 'Partially completed'], ['failed', 'Failed'], ['declined', 'Transaction not submitted'], ['unresolved', 'Unresolved'], ['recovered', 'Completed']] as const) {
     await page.evaluate(value => window.flofiRunDetailAcceptance.show(value), mode);
     await expect(page.locator('.execution-receipt-status')).toHaveText(`— ${status}`);
-    // The recorded result's own words were in the removed record section; the receipt's status keeps each meaning.
-    void label;
+    // The receipt's status keeps each meaning (the recorded result's own words were in the removed record section); a non-success says why.
+    if (mode !== 'recovered') await expect(page.locator('.execution-receipt-notice')).toBeVisible();
     await expectReceiptOnly(page);
     // Completed-result language only for an observed effect.
     if (mode !== 'recovered') await expect(page.locator('.execution-receipt')).not.toContainText('You received');

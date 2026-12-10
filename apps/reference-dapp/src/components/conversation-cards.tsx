@@ -169,7 +169,7 @@ export function ConversationReviewCard({ review, language }: { review: Conversat
       {sharedFee && <div data-shared-fee="true"><dt>{t('Network fee')}</dt><dd>{sharedFee}</dd></div>}
       {onTop.map(line => <div key={`${line.label}:${line.value}`}><dt>{t(line.label)}</dt><dd title={line.value}>{line.treatment === 'CEILING' ? t('at most {0}', shortAmount(line.value, 'up')) : t('≈ {0}', shortAmount(line.value, 'up'))}</dd></div>)}
       {/* Review round 2: FloFi's own fee, when this route records it, is a visible line. */}
-      {/* The FloFi fee is a visible cost line when it is charged; while collection is off it stays one line of the cost summary below. */}
+      {/* The FloFi fee is a visible cost line when it is charged; while collection is off nothing is charged and the card shows no fee line. */}
       {review.flofiFee.recorded && review.flofiFee.charged && <div data-flofi-fee="charged"><dt>{t('FloFi fee ({0})', feePercent)}</dt>
         <dd title={review.flofiFee.value}>{t(shortAmount(review.flofiFee.value, 'up'))}</dd></div>}
       {/* A token permission is material: always visible, exact amount and spender. Its value already names the token ("Exactly 2 USDC"); the symbol
