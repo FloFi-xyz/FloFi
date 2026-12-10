@@ -19,6 +19,9 @@
  * - CG-003 `token_ohlcv`: `/onchain/networks/{network}/tokens/{address}/ohlcv/{timeframe}` (the token's chart, from its most liquid pool).
  * - CG-003 `token_trades`: `/onchain/networks/{network}/tokens/{address}/trades` (the token's trades across its pools, past 24 hours).
  * - CG-003 `top_holders`: `/onchain/networks/{network}/tokens/{address}/top_holders` (beta; at most 40 holders on Solana).
+ * - CG-006 `wallet_pnl`: `/onchain/wallets/{address}/pnl?networks=…` (a wallet's realized and unrealized PnL, all-time, per token).
+ * CG-006, every plan: `token_price`: `/onchain/simple/networks/{network}/token_price/{addresses}` (reference prices of up to
+ * TOKEN_PRICE_BATCH tokens at once, with their 24h change).
  *
  * Reliability, per answer kind (`ONCHAIN_CACHE_POLICIES`): each read goes through Next's shared Data Cache for the endpoint's window, an
  * instance holds the answer as long and shares one request between concurrent callers. A timeout, network failure or 5xx is retried once
@@ -34,15 +37,16 @@ import {
   type TrendingDuration,
 } from '../domain/onchain-market';
 import { ohlcvFrom, ohlcvRequest, topHoldersFrom, tradesFrom, type OhlcvRequest, type OhlcvSeries, type TopHolders, type TradeList } from '../domain/onchain-activity';
+import { tokenPricesFrom, walletPnlFrom, type OnchainTokenPrices, type OnchainWalletPnl } from '../domain/onchain-portfolio';
 import { coinGeckoConfig, MARKET_RETRY_MS, refusalPause, type CoinGeckoConfig } from './market-overview';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 export type OnchainEndpoint = 'trending_pools' | 'token' | 'token_info' | 'new_pools' | 'search_pools' | 'megafilter'
-  | 'token_pools' | 'pool_ohlcv' | 'token_ohlcv' | 'pool_trades' | 'token_trades' | 'top_holders';
+  | 'token_pools' | 'pool_ohlcv' | 'token_ohlcv' | 'pool_trades' | 'token_trades' | 'top_holders' | 'token_price' | 'wallet_pnl';
 /** Endpoints CoinGecko serves only to its Analyst plan and above: never requested on the Demo plan. */
-export const ANALYST_ENDPOINTS: readonly OnchainEndpoint[] = ['megafilter', 'token_ohlcv', 'token_trades', 'top_holders'];
+export const ANALYST_ENDPOINTS: readonly OnchainEndpoint[] = ['megafilter', 'token_ohlcv', 'token_trades', 'top_holders', 'wallet_pnl'];
 export type OnchainCachePolicy = {
   /** How long an answer is served as fresh (and Next's shared cache keeps it, in seconds). */
   readonly freshMs: number; readonly sharedRevalidateS: number;
@@ -67,6 +71,9 @@ export const ONCHAIN_CACHE_POLICIES: Readonly<Record<OnchainEndpoint, OnchainCac
   pool_trades: { freshMs: 30_000, sharedRevalidateS: 30, maxStaleMs: 5 * 60_000, notFoundMs: 10 * 60_000 },
   token_trades: { freshMs: 30_000, sharedRevalidateS: 30, maxStaleMs: 5 * 60_000, notFoundMs: 10 * 60_000 },
   top_holders: { freshMs: 10 * 60_000, sharedRevalidateS: 600, maxStaleMs: 60 * 60_000, notFoundMs: 60 * 60_000 },
+  // CG-006: token prices refresh every 60 s on Demo (real time on paid plans); wallet PnL every 60 s.
+  token_price: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 5 * 60_000, notFoundMs: 10 * 60_000 },
+  wallet_pnl: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 10 * 60_000, notFoundMs: 10 * 60_000 },
 });
 /** CoinGecko returns at most 40 top holders on Solana (50 elsewhere). */
 export const TOP_HOLDERS_MAX = 40;
@@ -86,6 +93,13 @@ export type MegafilterQuery = {
   readonly priceChangeDuration?: TrendingDuration;
 };
 export const SEARCH_QUERY_MAX = 100;
+/**
+ * CG-006: tokens per `token_price` request. CoinGecko documents up to 100 addresses on its Analyst plan and above and states no figure for the
+ * others here, so FloFi asks for 30 at a time on every plan.
+ */
+export const TOKEN_PRICE_BATCH = 30;
+/** CG-006: token entries read from one `wallet_pnl` page (CoinGecko's largest page). */
+export const WALLET_PNL_PER_PAGE = 300;
 export const ONCHAIN_TIMEOUT_MS = 5_000;
 export const ONCHAIN_ATTEMPTS = 2;
 export const ONCHAIN_RETRY_BACKOFF_MS = 300;
@@ -389,6 +403,32 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
       if (!Number.isInteger(holders) || holders < 1 || holders > TOP_HOLDERS_MAX) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_PARAMETER' });
       return read('top_holders', network.network, `/onchain/networks/${network.network}/tokens/${identity.address}/top_holders?holders=${holders}`,
         body => topHoldersFrom(body, identity));
+    },
+    /**
+     * CG-006: reference USD prices of 1 to TOKEN_PRICE_BATCH tokens by exact address, with their 24h change, market cap, volume and reserve.
+     * Addresses CoinGecko does not know have no entry. The addresses are asked in a stable order, so the same set shares one cache entry.
+     */
+    tokenPrices({ chain, addresses }: { chain: string; addresses: readonly string[] }): Promise<OnchainRead<OnchainTokenPrices>> {
+      const network = onchainNetwork(chain);
+      if (!network) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
+      const canonical = Array.isArray(addresses) ? addresses.map(address => onchainAddress(network, address)) : [];
+      if (!canonical.length || canonical.some(address => address === null)) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_ADDRESS' });
+      const asked = [...new Set(canonical as string[])].sort();
+      if (asked.length > TOKEN_PRICE_BATCH) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_PARAMETER' });
+      return read('token_price', network.network, `/onchain/simple/networks/${network.network}/token_price/${asked.join(',')}?include_market_cap=true`
+        + '&include_24hr_vol=true&include_24hr_price_change=true&include_total_reserve_in_usd=true', body => tokenPricesFrom(body, network, asked));
+    },
+    /**
+     * CG-006: CoinGecko's realized and unrealized PnL of one wallet on this network (all-time, with per-token statistics; the first
+     * WALLET_PNL_PER_PAGE tokens). Analyst plan and above: on the Demo plan nothing is asked and the answer is `PLAN_REQUIRED`.
+     */
+    walletPnl({ chain, address }: { chain: string; address: string }): Promise<OnchainRead<OnchainWalletPnl>> {
+      const network = onchainNetwork(chain);
+      if (!network) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
+      const wallet = onchainAddress(network, address);
+      if (!wallet) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_ADDRESS' });
+      return read('wallet_pnl', network.network, `/onchain/wallets/${wallet}/pnl?networks=${network.network}&per_page=${WALLET_PNL_PER_PAGE}&page=1`,
+        body => walletPnlFrom(body, network, wallet, WALLET_PNL_PER_PAGE));
     },
     /** The configured plan (`demo` or `pro`, every paid plan), or null when no usable configuration exists. */
     plan,

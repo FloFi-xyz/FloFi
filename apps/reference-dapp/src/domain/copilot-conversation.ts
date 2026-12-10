@@ -44,6 +44,7 @@ import { copilotLendingOwner, lendingChatPositionsText, lendingComparisonAnswer,
   lendingUnsupportedText, positionsFor, solanaLendingTalk, withoutLendingPromises, type CopilotLendingFacts, type CopilotLendingRead, type LendingLocalTurn,
   type OpenLendingQuestion } from './solana-lending-copilot';
 import { ambiguousAnswer, marketAnswer, marketLocalTurn, marketUnsupportedText, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
+import { portfolioAnswer, portfolioLocalTurn, portfolioRequestLanguage, portfolioUnsupportedText, portfolioWalletRequiredText } from './portfolio-intelligence-chat';
 import { marketDecimalsText, marketExecutionAmbiguous, marketExecutionNotes, marketExecutionRead, marketExecutionUnsupportedText, marketRequestLanguage, marketSellText,
   solanaKnownSymbol, type MarketOrderMemory } from './market-execution';
 import { solanaDisplayAsset } from './solana-asset-catalog';
@@ -1401,10 +1402,11 @@ const MARKET_SUMMARY = { DISCOVER: 'Flofi listed Solana tokens from CoinGecko ma
  * A Solana market question (discovery with filters, research on a mint, a comparison, a follow-up about the tokens listed) answered by FloFi itself
  * from reads the surface makes on request; never by a model. Only on a surface that reads market data; a request to act on funds is never read here.
  */
-function marketTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, language: CopilotLanguage): TurnStart | null {
+function marketTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, asked: CopilotLanguage): TurnStart | null {
   if (!env.marketReads) return null;
-  const context = state.market ?? null, turn = marketLocalTurn(text, context, Boolean(state.draft));
-  if (!turn) return null;
+  const context = state.market ?? null, portfolio = portfolioLocalTurn(text, context);
+  // CG-006: "Analise minha carteira Solana" is Portuguese even where the chat's own language reading finds too few listed words.
+  const language = portfolio && !preferredLanguage(state, env) && !messageLanguage(text) ? portfolioRequestLanguage(text) ?? asked : asked;
   const answered = (value: CopilotReply, summary: string, market: MarketContext | null | undefined): TurnStart => {
     // The conversation continues in the language FloFi just answered in ("pesquise o segundo" after a Portuguese list stays Portuguese).
     const patch = { ...market === undefined ? {} : { market }, ...state.languageSet ? {} : { language } };
@@ -1412,6 +1414,18 @@ function marketTurn(state: CopilotConversation, text: string, env: CopilotEnviro
       : { ...closeSegment(state), ...patch, transcript: bounded([...state.transcript, { role: 'user', text }, { role: 'assistant', text: summary }]) };
     return { kind: 'LOCAL', reply: withDraftReminder(value, state, language), next };
   };
+  // CG-006: a question about the connected Solana wallet's own portfolio, answered from its on-chain balances and CoinGecko's reference data. Read
+  // only: it never proposes, prepares or signs anything; a later request to act on a listed holding goes through CG-005 and FloFi's authoring.
+  if (portfolio) {
+    if (portfolio.kind === 'UNSUPPORTED') return answered(reply('UNSUPPORTED', portfolioUnsupportedText(portfolio.reason, language)), PORTFOLIO_SUMMARY.UNSUPPORTED, undefined);
+    const owner = lendingOwner(env);
+    if (!owner) return answered(reply('ANSWER', portfolioWalletRequiredText(language), { topic: 'MARKET_DATA' }), PORTFOLIO_SUMMARY.WALLET, undefined);
+    const answer = portfolioAnswer(portfolio, owner, env.marketFacts?.portfolio, env.marketFacts !== undefined, language);
+    if (answer.read) return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: MARKET_READ_CODE, marketRead: answer.read }), next: state };
+    return answered(reply('ANSWER', answer.text, { topic: 'MARKET_DATA' }), PORTFOLIO_SUMMARY.ANALYZE, answer.context);
+  }
+  const turn = marketLocalTurn(text, context, Boolean(state.draft));
+  if (!turn) return null;
   if (turn.kind === 'UNSUPPORTED') return answered(reply('UNSUPPORTED', marketUnsupportedText(turn.reason, language)), MARKET_SUMMARY.UNSUPPORTED, undefined);
   if (turn.kind === 'AMBIGUOUS') {
     const asked = ambiguousAnswer(turn, language);
@@ -1422,6 +1436,9 @@ function marketTurn(state: CopilotConversation, text: string, env: CopilotEnviro
   if (answer.read) return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: MARKET_READ_CODE, marketRead: answer.read }), next: state };
   return answered(reply('ANSWER', answer.text, { topic: 'MARKET_DATA' }), MARKET_SUMMARY[turn.kind], answer.context);
 }
+/** CG-006: what the transcript keeps of a portfolio answer: what FloFi did, never the holdings or figures (they never reach a model). */
+const PORTFOLIO_SUMMARY = { ANALYZE: 'Flofi showed an analysis of the connected Solana wallet\'s portfolio from on-chain balances and CoinGecko reference data.',
+  WALLET: 'Flofi asked the user to connect a Solana wallet for a portfolio analysis.', UNSUPPORTED: 'Flofi said which portfolio question it can answer.' } as const;
 const MARKET_EXECUTION_SUMMARY = { AMBIGUOUS: 'Flofi asked which token from the market data the user meant.',
   DECIMALS: 'Flofi said the market data did not state the decimals an exact token reference needs.' } as const;
 /**
@@ -1577,6 +1594,9 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   // CG-005: the last market order serves the next message only ("use 25 USDC instead"); any other turn ends it (its own question still open keeps it).
   const marketOrder = state.marketOrder ?? null;
   if (marketOrder && !state.draft?.extras?.market) state = { ...state, marketOrder: null };
+  // CG-006: a list of portfolio holdings belongs to the wallet it was read for; another connected wallet (or none) drops it, so one wallet's holdings
+  // are never referred to, or shown, under another.
+  if (state.market?.portfolio && state.market.portfolio.owner !== copilotLendingOwner(env.verified)) state = { ...state, market: null };
   // BUILD-CHAT-LEARNING-002: a new conversation starts in the language this identity usually writes in (a starting point; its own words decide after).
   const hint = env.learning?.languageHint;
   if (hint && !state.transcript.length && !state.languageSet && state.language !== hint) state = { ...state, language: hint };

@@ -3,7 +3,7 @@
 import { withFlightAccess } from '../server/flight-access';
 import { cachedWalletPortfolio, readWalletPortfolio } from '../server/wallet-portfolio';
 import type { WalletPortfolioResult } from '../domain/wallet-portfolio';
-import { createCopilotLimiter, type CopilotLimiter } from '../server/copilot-service';
+import { portfolioLimiter } from '../server/portfolio-admission';
 
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 /**
@@ -25,9 +25,4 @@ export async function walletPortfolio(input: { readonly evm: string | null; read
   } finally { release(); }
 
   });
-}
-function portfolioLimiter(): CopilotLimiter {
-  const key = Symbol.for('flofi.portfolio.limiter'), holder = globalThis as unknown as Record<symbol, CopilotLimiter | undefined>;
-  holder[key] ??= createCopilotLimiter({ windowMs: 60_000, maxConcurrent: 2, maxPerWindow: 60 });
-  return holder[key];
 }

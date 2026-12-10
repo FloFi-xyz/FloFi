@@ -44,7 +44,7 @@ describe('provider credentials never reach the browser', () => {
     expect(source.filter(file => /COINGECKO_API_KEY|x-cg-(?:demo|pro)-api-key|api\.coingecko\.com/.test(file.text)).map(file => file.path)).toEqual(['server/market-overview.ts']);
 
     const imports = browser.flatMap(file => [...file.text.matchAll(/^import\s+(?!type\b)[^;]*?from\s+['"]([^'"]+)['"]/gm)]
-      .filter(match => /server\/(?:market-(?:overview|asset|discovery)|coingecko-onchain|token-intelligence)/.test(match[1]!)).map(match => `${file.path}: ${match[0]}`));
+      .filter(match => /server\/(?:market-(?:overview|asset|discovery)|coingecko-onchain|token-intelligence|portfolio-intelligence)/.test(match[1]!)).map(match => `${file.path}: ${match[0]}`));
     expect(imports).toEqual([]);
     // CG-001: the onchain provider takes the key from `coinGeckoConfig` and builds its URLs from the configured base alone.
     expect(source.filter(file => file.path === 'server/coingecko-onchain.ts' && /coinGeckoConfig\(env\)/.test(file.text)).length).toBe(1);

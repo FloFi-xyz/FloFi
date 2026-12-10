@@ -80,7 +80,7 @@ function session(down: string | null = null) {
   const s = new CopilotSession([], null);
   s.marketReader = (read: CopilotMarketRead): CopilotMarketFacts => read.kind === 'DISCOVER'
     ? { discoveries: [down ? { key: marketAskKey(read.ask), unavailable: down } : { key: marketAskKey(read.ask), view: VIEWS[read.ask.mode] ?? VIEWS.screen! }] }
-    : { research: read.addresses.map(address => down ? { address, unavailable: down } : { address, ...RESEARCH[address] }) };
+    : read.kind === 'RESEARCH' ? { research: read.addresses.map(address => down ? { address, unavailable: down } : { address, ...RESEARCH[address] }) } : {};
   return s;
 }
 const lastRead = (s: CopilotSession) => s.marketRequests.at(-1);

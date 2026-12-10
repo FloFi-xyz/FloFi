@@ -2790,6 +2790,18 @@
       "path": "apps/reference-dapp/src/app/market-intelligence-action.test.ts",
       "stage": "unit"
     },
+    "app.server.portfolio-intelligence": {
+      "path": "apps/reference-dapp/src/server/portfolio-intelligence.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.portfolio-intelligence-chat": {
+      "path": "apps/reference-dapp/src/domain/portfolio-intelligence-chat.test.ts",
+      "stage": "unit"
+    },
+    "app.app.portfolio-intelligence-action": {
+      "path": "apps/reference-dapp/src/app/portfolio-intelligence-action.test.ts",
+      "stage": "unit"
+    },
     "app.app.api.market.overview.route": {
       "path": "apps/reference-dapp/src/app/api/market/overview/route.test.ts",
       "stage": "unit"
@@ -9163,7 +9175,8 @@
         "apps/reference-dapp/src/server/defi-positions.ts",
         "apps/reference-dapp/src/server/defi-positions-cache.ts",
         "apps/reference-dapp/src/server/admission-limiter.ts",
-        "apps/reference-dapp/src/server/ordered-reads.ts"
+        "apps/reference-dapp/src/server/ordered-reads.ts",
+        "apps/reference-dapp/src/server/portfolio-admission.ts"
       ],
       "suites": [
         "action-registry.asset-registry",
@@ -9182,7 +9195,8 @@
         "app.server.catalog-quote-rpc",
         "app.server.solana-rpc",
         "app.server.defi-positions-solana-lending",
-        "app.server.ordered-reads"
+        "app.server.ordered-reads",
+        "app.app.portfolio-intelligence-action"
       ],
       "gaps": [
         "Catalog/discovery and offline provider responses do not certify provider uptime or real execution.",
@@ -10960,7 +10974,13 @@
         "apps/reference-dapp/src/domain/market-execution.ts",
         "apps/reference-dapp/src/i18n/pt-market-execution.ts",
         "apps/reference-dapp/src/app/api/market/overview/route.ts",
-        "apps/reference-dapp/src/app/api/market/asset/route.ts"
+        "apps/reference-dapp/src/app/api/market/asset/route.ts",
+        "apps/reference-dapp/src/server/portfolio-intelligence.ts",
+        "apps/reference-dapp/src/domain/portfolio-intelligence.ts",
+        "apps/reference-dapp/src/domain/portfolio-intelligence-chat.ts",
+        "apps/reference-dapp/src/domain/onchain-portfolio.ts",
+        "apps/reference-dapp/src/app/portfolio-intelligence-action.ts",
+        "apps/reference-dapp/src/i18n/pt-portfolio-intelligence-chat.ts"
       ],
       "suites": [
         "app.server.market-overview",
@@ -10971,6 +10991,9 @@
         "app.domain.market-intelligence-chat",
         "app.domain.market-execution",
         "app.app.market-intelligence-action",
+        "app.server.portfolio-intelligence",
+        "app.domain.portfolio-intelligence-chat",
+        "app.app.portfolio-intelligence-action",
         "app.app.api.market.overview.route",
         "app.app.api.market.asset.route",
         "app.server.provider-boundary"

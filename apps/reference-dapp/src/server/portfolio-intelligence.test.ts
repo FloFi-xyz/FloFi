@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// CG-006: Portfolio Intelligence. The wallet read is FloFi's own (`readWalletPortfolio`, the Dashboard's) over a closed in-process Solana RPC fake and a
+// fixture token list; CoinGecko answers are mocked HTTP fixtures read through the real CG-001 provider. Nothing here reaches a public network.
+import { describe, expect, it } from 'vitest';
+import type { WalletPortfolio } from '../domain/wallet-portfolio';
+import { decimalText, perMilleShares, valueCents } from '../domain/portfolio-intelligence';
+import { BONK, chainlink, HOLDINGS, intelligence, NO_PRICE, OTHER, OTHER_USDC, OWNER, poolOf, provider, USDC, walletReader, WIF, WSOL } from '../test-utils/portfolio-fixtures';
+import { createPortfolioIntelligence } from './portfolio-intelligence';
+
+const KEY = 'CG-portfolio-test-key-0123456789', DEMO = { COINGECKO_API_KEY: KEY }, PRO = { COINGECKO_API_KEY: KEY, COINGECKO_API_PLAN: 'pro' };
+
+describe('Portfolio Intelligence: the wallet read, valued by exact mint', () => {
+  it('values the real wallet read at CoinGecko reference prices: allocation, concentration, duplicate symbols, a missing price and partial coverage', async () => {
+    const { service, fetcher } = intelligence({ env: DEMO }), outcome = await service.analyze({ owner: OWNER });
+    expect(outcome.kind).toBe('PARTIAL');
+    if (!('analysis' in outcome)) throw new Error(outcome.code);
+    const { analysis } = outcome;
+    // One price request for every held mint (native SOL at the wrapped SOL mint); the mint outside the token list is never asked about.
+    const priceCalls = fetcher.mock.calls.map(([url]) => url).filter(url => url.includes('/token_price/'));
+    expect(priceCalls).toHaveLength(1);
+    expect(priceCalls[0]).toContain(`/token_price/${[WSOL, USDC, BONK, WIF, OTHER_USDC, NO_PRICE].sort().join(',')}?`);
+    expect(analysis.assets.map(asset => [asset.position, asset.symbol, asset.mint, asset.valueUsd, asset.valueSource, asset.unvalued])).toEqual([
+      [1, 'USDC', USDC, '499.95', 'COINGECKO', null], [2, 'SOL', null, '301.00', 'COINGECKO', null], [3, 'WIF', WIF, '250.00', 'COINGECKO', null],
+      // 10,000,000 BONK at $0.00002134567891 (more digits than a cent rule would keep).
+      [4, 'Bonk', BONK, '213.46', 'COINGECKO', null],
+      // The same symbol, another mint: its own price, never the canonical USDC's.
+      [5, 'USDC', OTHER_USDC, '25.00', 'COINGECKO', null], [6, 'NOPE', NO_PRICE, null, null, 'NO_PRICE']]);
+    expect(analysis.assets[1]).toMatchObject({ native: true, priceMint: WSOL, amount: '2000000000', change24h: 5 });
+    expect(analysis.valuation).toEqual({ totalUsd: '1289.41', valued: 5, unvalued: 1, complete: false });
+    expect(analysis.assets.reduce((sum, asset) => sum + (asset.perMille ?? 0), 0)).toBe(1000);
+    expect(analysis.concentration).toEqual({ largestPerMille: analysis.assets[0]!.perMille, valued: 5,
+      top3PerMille: analysis.assets[0]!.perMille! + analysis.assets[1]!.perMille! + analysis.assets[2]!.perMille! });
+    expect(analysis.assets[0]!.perMille).toBe(388);
+    expect(analysis.coverage).toEqual({ tokens: 'ALL', unlisted: 1, unchecked: 0, code: null });
+    expect(analysis).toMatchObject({ owner: OWNER, slot: 400_000_001, provenance: 'PUBLIC_MAINNET', mocked: false, prices: { stale: false, unavailable: null } });
+    // Demo plan: CoinGecko's wallet PnL is an Analyst capability, so it is not asked and says why.
+    expect(analysis.pnl).toEqual({ status: 'UNAVAILABLE', reason: 'PLAN_REQUIRED' });
+    expect(fetcher.mock.calls.some(([url]) => url.includes('/wallets/'))).toBe(false);
+  });
+
+  it('measures 24h moves from CoinGecko\'s change, and 7 days from daily charts (pool charts on Demo; no Analyst endpoint asked), as a price effect on current balances', async () => {
+    const day = await intelligence({ env: DEMO }).service.analyze({ owner: OWNER, days: 1 });
+    if (!('analysis' in day)) throw new Error(day.code);
+    const sol = day.analysis.assets.find(asset => asset.native)!;
+    // 2 SOL at $150.50 after +5%: the start price is 150.5 / 1.05; the effect is on the current balance only.
+    expect(sol.period).toMatchObject({ days: 1, source: 'token_price', changePercentage: 5, estimatedChangeUsd: '14.33', unavailable: null });
+    expect(day.analysis.assets.find(asset => asset.mint === OTHER_USDC)!.period).toMatchObject({ unavailable: 'NO_CHANGE_STATED', estimatedChangeUsd: null });
+    expect(day.analysis.performance).toMatchObject({ days: 1, measured: 4, asked: 5 });
+
+    const { service, fetcher } = intelligence({ env: DEMO }), week = await service.analyze({ owner: OWNER, days: 7 });
+    if (!('analysis' in week)) throw new Error(week.code);
+    const urls = fetcher.mock.calls.map(([url]) => url);
+    expect(urls.filter(url => /\/tokens\/[^/]+\/ohlcv\//.test(url))).toEqual([]);
+    expect(urls.filter(url => /\/pools\/[^/]+\/ohlcv\/day\?aggregate=1&limit=10&currency=usd&token=/.test(url))).toHaveLength(5);
+    const moves = Object.fromEntries(week.analysis.assets.map(asset => [asset.mint ?? 'SOL', asset.period && [asset.period.changePercentage, asset.period.estimatedChangeUsd, asset.period.source]]));
+    expect(moves).toEqual({ SOL: [7.5, '21.00', 'pool_ohlcv'], [USDC]: [-0.01, '-0.05', 'pool_ohlcv'], [WIF]: [0, '0.00', 'pool_ohlcv'],
+      [BONK]: [6.73, '13.46', 'pool_ohlcv'], [OTHER_USDC]: [0, '0.00', 'pool_ohlcv'], [NO_PRICE]: null });
+    expect(week.analysis.assets.find(asset => asset.native)!.period).toMatchObject({ startPriceUsd: 140, startAt: '2026-12-03T00:00:00.000Z', pool: poolOf(WSOL) });
+    expect(week.analysis.performance).toEqual({ days: 7, estimatedChangeUsd: '34.41', coveredValueUsd: '1289.41', measured: 5, asked: 5 });
+  });
+
+  it('never reads a deposit as profit: one more SOL changes the value, while the estimate stays a price effect on what is held now', async () => {
+    const before = await intelligence({ env: DEMO }).service.analyze({ owner: OWNER, days: 1 });
+    const after = await intelligence({ env: DEMO, wallet: walletReader(3_000_000_000n) }).service.analyze({ owner: OWNER, days: 1 });
+    if (!('analysis' in before) || !('analysis' in after)) throw new Error('unread');
+    const sol = (outcome: typeof before) => 'analysis' in outcome ? outcome.analysis.assets.find(asset => asset.native)! : null;
+    expect([sol(before)!.valueUsd, sol(after)!.valueUsd]).toEqual(['301.00', '451.50']);
+    // The $150.50 deposit appears nowhere as a change: the estimate is 3 SOL × the 24h price move, the PnL is CoinGecko's own (not computed here).
+    expect(sol(after)!.period!.estimatedChangeUsd).toBe('21.50');
+    expect(after.analysis.performance.estimatedChangeUsd).toBe(centsPlus(before.analysis.performance.estimatedChangeUsd!, '7.17'));
+    expect(JSON.stringify(after.analysis)).not.toMatch(/previous|deposit|profit/i);
+  });
+
+  it('Analyst plan: the token\'s own charts and CoinGecko\'s PnL of this wallet only, each held mint given its statistics once', async () => {
+    const { service, fetcher } = intelligence({ env: PRO }), outcome = await service.analyze({ owner: OWNER, days: 7 });
+    if (!('analysis' in outcome)) throw new Error(outcome.code);
+    const urls = fetcher.mock.calls.map(([url]) => url);
+    expect(urls).toContain(`https://pro-api.coingecko.com/api/v3/onchain/wallets/${OWNER}/pnl?networks=solana&per_page=300&page=1`);
+    expect(urls.filter(url => url.includes('/pools?'))).toEqual([]);
+    expect(outcome.analysis.assets.find(asset => asset.native)!.period).toMatchObject({ source: 'token_ohlcv', pool: null, changePercentage: 7.5 });
+    expect(outcome.analysis.pnl).toMatchObject({ status: 'OK', realizedUsd: 120.5, unrealizedUsd: -30.25, tokensTraded: 3, heldMatched: 2, morePages: false, stale: false });
+    expect(outcome.analysis.assets.filter(asset => asset.pnl).map(asset => [asset.mint, asset.pnl])).toEqual([
+      [null, { realizedUsd: 20.5, unrealizedUsd: -43.65, buys: 2, sells: 1 }], [BONK, { realizedUsd: 100, unrealizedUsd: 13.4, buys: 2, sells: 1 }]]);
+    // Another network's entry for a held mint (WIF on eth) is not this wallet's Solana PnL.
+    expect(outcome.analysis.assets.find(asset => asset.mint === WIF)!.pnl).toBeNull();
+
+    // An answer about another wallet is refused, never shown as this one's.
+    const foreign = await intelligence({ env: PRO, fixture: { pnlWallet: OTHER } }).service.analyze({ owner: OWNER });
+    expect('analysis' in foreign && foreign.analysis.pnl).toEqual({ status: 'UNAVAILABLE', reason: 'INVALID_RESPONSE' });
+    // A paid plan below Analyst: CoinGecko answers "paid plan required"; nothing is estimated in its place.
+    const lower = await intelligence({ env: PRO, fixture: { pnlStatus: 400 } }).service.analyze({ owner: OWNER });
+    expect('analysis' in lower && lower.analysis.pnl).toEqual({ status: 'UNAVAILABLE', reason: 'PLAN_REQUIRED' });
+  });
+
+  it('without CoinGecko, SOL and the canonical USDC keep the verified feed\'s value and the rest say why; nothing is analyzed without the wallet\'s own balances', async () => {
+    const feed = chainlink({ SOL: '150', USDC: '1' });
+    const down = await intelligence({ env: {}, wallet: walletReader(2_000_000_000n, HOLDINGS, feed) }).service.analyze({ owner: OWNER });
+    if (!('analysis' in down)) throw new Error(down.code);
+    expect(down.analysis.assets.map(asset => [asset.symbol, asset.mint, asset.valueUsd, asset.valueSource, asset.unvalued, asset.unvaluedCode])).toEqual([
+      ['USDC', USDC, '500.00', 'CHAINLINK', null, null], ['SOL', null, '300.00', 'CHAINLINK', null, null],
+      ['Bonk', BONK, null, null, 'PRICES_UNAVAILABLE', 'NOT_CONFIGURED'], ['WIF', WIF, null, null, 'PRICES_UNAVAILABLE', 'NOT_CONFIGURED'],
+      // The other "USDC" never takes the canonical USDC's feed.
+      ['USDC', OTHER_USDC, null, null, 'PRICES_UNAVAILABLE', 'NOT_CONFIGURED'], ['NOPE', NO_PRICE, null, null, 'PRICES_UNAVAILABLE', 'NOT_CONFIGURED']]);
+    expect(down.analysis.prices).toEqual({ retrievedAt: null, stale: false, unavailable: 'NOT_CONFIGURED' });
+    expect(down.analysis.pnl).toEqual({ status: 'UNAVAILABLE', reason: 'NOT_CONFIGURED' });
+
+    const unreadable = createPortfolioIntelligence({ wallet: async () => { throw new Error('PORTFOLIO_SOLANA_ADDRESS_INVALID'); }, provider: provider(DEMO).provider });
+    expect(await unreadable.analyze({ owner: 'nope' })).toEqual({ kind: 'INVALID', code: 'PORTFOLIO_SOLANA_ADDRESS_INVALID' });
+    expect(await intelligence({ env: DEMO }).service.analyze({ owner: OWNER, days: 31 })).toEqual({ kind: 'INVALID', code: 'PORTFOLIO_REQUEST_INVALID' });
+    const offline = createPortfolioIntelligence({ provider: provider(DEMO).provider, wallet: async input => ({ ...(await walletReader()(input)),
+      networks: [{ ...(await walletReader()(input)).networks[0]!, status: 'UNAVAILABLE', code: 'SOLANA_RPC_UNAVAILABLE' }] }) });
+    expect(await offline.analyze({ owner: OWNER })).toEqual({ kind: 'UNAVAILABLE', code: 'PORTFOLIO_BALANCES_UNAVAILABLE' });
+    // A read that is not this wallet's is never analyzed as if it were.
+    const foreign = createPortfolioIntelligence({ provider: provider(DEMO).provider, wallet: async () => walletReader()({ evm: null, solana: OTHER }) as Promise<WalletPortfolio> });
+    expect(await foreign.analyze({ owner: OWNER })).toEqual({ kind: 'UNAVAILABLE', code: 'PORTFOLIO_WALLET_MISMATCH' });
+  });
+});
+
+describe('Portfolio Intelligence: exact arithmetic', () => {
+  it('values long decimal prices exactly (half-up to the cent), keeps shares at 1000 per mille and writes derived prices as plain decimals', () => {
+    expect(valueCents('1000000000000', 5, '0.00002134567891')).toBe(21346n);
+    expect(valueCents('1', 0, '0.004')).toBe(0n);
+    expect(valueCents('1', 0, '0.005')).toBe(1n);
+    expect(valueCents('1', 0, '1e-7')).toBeNull();
+    expect(perMilleShares([1n, 1n, 1n])).toEqual([334, 333, 333]);
+    expect(perMilleShares([0n, 0n])).toEqual([0, 0]);
+    expect(decimalText(150.5 / 1.05)).toMatch(/^143\.33333333333/);
+    expect(decimalText(0.0000000123)).toBe('0.0000000123');
+    expect(decimalText(-1)).toBeNull();
+  });
+});
+
+function centsPlus(a: string, b: string): string {
+  const cents = Math.round(Number(a) * 100) + Math.round(Number(b) * 100);
+  return `${cents < 0 ? '-' : ''}${Math.floor(Math.abs(cents) / 100)}.${String(Math.abs(cents) % 100).padStart(2, '0')}`;
+}

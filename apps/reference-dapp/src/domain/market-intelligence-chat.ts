@@ -21,6 +21,7 @@ import { activeCriteria, discoveryCriteria, discoverySort, type DiscoveryCriteri
   type DiscoveryResult, type DiscoverySort, type DiscoverySortField } from './market-discovery';
 import { onchainTokenIdentity, type OnchainPool, type OnchainToken, type OnchainWindow } from './onchain-market';
 import type { ResearchSection, TokenResearch } from './token-intelligence';
+import type { PortfolioContext, PortfolioFact } from './portfolio-intelligence-chat';
 
 type Language = 'EN' | 'PT';
 
@@ -31,10 +32,18 @@ type Language = 'EN' | 'PT';
  */
 export type MarketTokenRef = { readonly address: string; readonly symbol: string | null; readonly name: string | null; readonly decimals?: number | null };
 export type MarketDiscoveryAsk = { readonly mode: DiscoveryMode; readonly query?: string; readonly criteria?: DiscoveryCriteria; readonly sort?: DiscoverySort };
-/** A read FloFi asks the surface to make (read-only) before it answers the same message again. */
-export type CopilotMarketRead = { readonly kind: 'DISCOVER'; readonly ask: MarketDiscoveryAsk } | { readonly kind: 'RESEARCH'; readonly addresses: readonly string[] };
-/** The tokens FloFi listed last (what ordinals refer to), the discovery that listed them, and the token(s) it researched or compared last. */
-export type MarketContext = { readonly list: readonly MarketTokenRef[]; readonly ask: MarketDiscoveryAsk | null; readonly focus: readonly MarketTokenRef[] };
+/**
+ * A read FloFi asks the surface to make (read-only) before it answers the same message again. CG-006: `PORTFOLIO`, the connected Solana wallet's
+ * Portfolio Intelligence over a period of `days` (`domain/portfolio-intelligence-chat.ts`).
+ */
+export type CopilotMarketRead = { readonly kind: 'DISCOVER'; readonly ask: MarketDiscoveryAsk } | { readonly kind: 'RESEARCH'; readonly addresses: readonly string[] }
+  | { readonly kind: 'PORTFOLIO'; readonly owner: string; readonly days: number };
+/**
+ * The tokens FloFi listed last (what ordinals refer to), the discovery that listed them, and the token(s) it researched or compared last. CG-006:
+ * `portfolio` when the list is the holdings of a portfolio answer (for that owner only).
+ */
+export type MarketContext = { readonly list: readonly MarketTokenRef[]; readonly ask: MarketDiscoveryAsk | null; readonly focus: readonly MarketTokenRef[];
+  readonly portfolio?: PortfolioContext | null };
 export type MarketPoolRow = {
   readonly token: MarketTokenRef; readonly pool: { readonly address: string; readonly name: string | null; readonly dex: string | null };
   readonly liquidityUsd: number | null; readonly volume24hUsd: number | null; readonly priceChange24h: number | null;
@@ -50,6 +59,8 @@ export type MarketResearchView = { readonly kind: 'OK' | 'PARTIAL'; readonly res
 export type CopilotMarketFacts = {
   readonly discoveries?: readonly { readonly key: string; readonly view?: MarketDiscoveryView; readonly unavailable?: string }[];
   readonly research?: readonly { readonly address: string; readonly view?: MarketResearchView; readonly unavailable?: string }[];
+  /** CG-006: portfolio reads of this message, each for one owner and period. */
+  readonly portfolio?: readonly PortfolioFact[];
 };
 export const MARKET_ROWS = 10;
 export const MAX_COMPARED = 4;

@@ -33,6 +33,7 @@ import { compareSolanaLendingAction, readSolanaLendingPositionsAction } from '..
 import type { CopilotLendingFacts } from '../domain/solana-lending-copilot';
 import { MARKET_READS_PER_TURN, marketReader } from '../state/copilot-market-reads';
 import { discoverMarketAction, researchTokenAction } from '../app/market-intelligence-action';
+import { analyzePortfolioAction } from '../app/portfolio-intelligence-action';
 import type { CopilotMarketFacts } from '../domain/market-intelligence-chat';
 import { activeNetworkScope } from '../domain/network-scope';
 import { reconciledRemaining } from '../domain/copilot-reconciled-context';
@@ -566,8 +567,8 @@ async function readWalletPositions(wallet: Pick<CopilotPositionWallet, 'namespac
 const readPool = poolReader({ orca: solanaMainnetLiquidityPrice, catalog: catalogLiquidityPrice });
 /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the web chat's lending reads, through the existing read-only server actions. */
 const readLending = lendingReader({ positions: readSolanaLendingPositionsAction, compare: compareSolanaLendingAction });
-/** CG-004: the web chat's CoinGecko market reads, through the read-only server actions. */
-const readMarket = marketReader({ discover: discoverMarketAction, research: researchTokenAction });
+/** CG-004: the web chat's CoinGecko market reads, through the read-only server actions; CG-006: and the connected Solana wallet's Portfolio Intelligence. */
+const readMarket = marketReader({ discover: discoverMarketAction, research: researchTokenAction, portfolio: analyzePortfolioAction });
 const withLendingReads = (env: CopilotEnvironment, lending: CopilotLendingFacts | undefined): CopilotEnvironment => !lending ? env
   : ({ ...env, verified: { orcaPrice: null, solanaOwner: null, orcaPositions: null, remaining: [], ...env.verified, lending } });
 const withPoolReads = (env: CopilotEnvironment, reads: readonly PoolPriceRead[]): CopilotEnvironment =>
