@@ -11,7 +11,8 @@ vi.mock('../server/token-intelligence', () => ({ tokenIntelligence: { research }
 const admission = vi.fn(async (...args: unknown[]) => { void args; return true; });
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
 vi.mock('../server/platform-state-host', () => ({ platformStateHost: async () => { throw new Error('not used'); } }));
-vi.mock('../server/public-request-limit', () => ({ publicRequestAllowed: admission, WEB_MARKET_LIMIT: { scope: 'market', perMinute: 30 } }));
+vi.mock('../server/public-request-limit', () => ({ publicRequestAllowed: admission, WEB_MARKET_LIMIT: { scope: 'market', perMinute: 96 },
+  webMarketDeploymentLimit: () => ({ scope: 'market-all', perMinute: 24, shared: true }) }));
 const { discoverMarketAction, researchTokenAction } = await import('./market-intelligence-action');
 
 const MINT = '8J69rbLTzWWgUJziFY8jeu5tDwEPBwUz4pKBMr5rpump';
@@ -58,12 +59,36 @@ describe('researchTokenAction', () => {
   });
 });
 
-describe('CG-009 admission: one caller cannot spend the shared CoinGecko quota', () => {
-  it('admits each well-formed read through the public request limiter (market scope) before CoinGecko is asked', async () => {
+describe('CG-009 admission: neither one caller nor many together spend the shared CoinGecko allowance', () => {
+  const admissions = () => admission.mock.calls.map(call => [(call[1] as { scope: string }).scope, call[4]]);
+  it('admits each well-formed read per address and then for the deployment, at the cost of its upstream requests, before CoinGecko is asked', async () => {
     discovery.trending.mockResolvedValue({ kind: 'OK', result: RESULT });
+    discovery.screen.mockResolvedValue({ kind: 'OK', result: RESULT });
+    research.mockResolvedValue({ kind: 'NOT_FOUND', identity: {}, sections: [] });
     await discoverMarketAction({ mode: 'trending' });
-    expect(admission).toHaveBeenCalledTimes(1);
-    expect(admission.mock.calls[0]![1]).toEqual({ scope: 'market', perMinute: 30 });
+    expect(admissions()).toEqual([['market', 1], ['market-all', 1]]);
+    admission.mockClear();
+    await discoverMarketAction({ mode: 'trending', sort: { by: 'volumeUsd' } });
+    await discoverMarketAction({ mode: 'screen', criteria: { liquidityUsd: { min: 1000 } } });
+    await researchTokenAction(MINT);
+    expect(admissions()).toEqual([['market', 2], ['market-all', 2], ['market', 4], ['market-all', 4], ['market', 5], ['market-all', 5]]);
+    // A paid plan also reads holders, the token's own chart and trades, and the filter across all pools.
+    admission.mockClear();
+    vi.stubEnv('COINGECKO_API_PLAN', 'pro');
+    try {
+      await discoverMarketAction({ mode: 'screen', criteria: { liquidityUsd: { min: 1000 } } });
+      await researchTokenAction(MINT);
+      expect(admissions()).toEqual([['market', 6], ['market-all', 6], ['market', 8], ['market-all', 8]]);
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it('a caller over their own budget takes nothing from the deployment budget', async () => {
+    admission.mockResolvedValueOnce(false);
+    expect(await researchTokenAction(MINT)).toEqual({ ok: false, code: 'MARKET_REQUEST_LIMITED' });
+    expect(admissions()).toEqual([['market', 5]]);
+    admission.mockClear();
+    admission.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    expect(await discoverMarketAction({ mode: 'new' })).toEqual({ ok: false, code: 'MARKET_REQUEST_LIMITED' });
+    expect(discovery.newPools).not.toHaveBeenCalled();
   });
   it('a refused read answers MARKET_REQUEST_LIMITED and asks nothing upstream; a malformed request is refused before it is counted', async () => {
     admission.mockResolvedValue(false);

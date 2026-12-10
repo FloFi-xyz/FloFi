@@ -104,12 +104,22 @@ const NEW = word(String.raw`(?:new(?:est)?|newly\s+(?:created|launched|listed)|r
 const SEARCH = word(String.raw`search(?:\s+for)?|find|look\s+(?:for|up)|busc(?:a|ar)|busque|procur(?:a|ar|e)|encontr(?:a|ar|e)|pesquis(?:a|ar|e)\s+(?:por\s+)?(?:pools|tokens|pares)`);
 // Research words. A name alone is looked up only after a strong one ("research WOJAK"); "tell me about X" may be a concept question.
 const STRONG = word(String.raw`research|analy[sz]e|analysis|deep\s*dive|look\s+into|investigate|pesquis(?:a|ar|e)|analis(?:a|ar|e)|an[áa]lise|investig(?:a|ar|ue)`);
-const RESEARCH = word(String.raw`${STRONG.source}|price\s+of|pre[çc]o\s+d[oae]|quanto\s+(?:custa|vale|est[áa])|tell\s+me\s+(?:more\s+)?about|more\s+about|details?\s+(?:on|about|of|for)|info(?:rmation)?\s+(?:on|about)|detalhes\s+(?:d[oae]|sobre)|fal(?:a|e)\s+(?:mais\s+)?(?:d[oae]|sobre)|me\s+conte\s+sobre|mais\s+sobre`);
+// CG-009: a price question is research only about a token of this conversation ("the price of the second token", "quanto vale esse token?"):
+// "the price of gas on Base", "o preço do Ethereum" and "quanto custa essa transação?" keep their routing.
+const PRICE_ASK = word(String.raw`price\s+of|pre[çc]o\s+d(?:[oae]s?|ess[ea]|est[ea]|el[ea])|quanto\s+(?:custa|vale|est[áa])`);
+const IT_NAMED = word(String.raw`it|this\s+(?:one|token|coin)|that\s+(?:one|token|coin)|ele|ela|dele|dela|ess[ea]\s+(?:token|moeda)|est[ea]\s+(?:token|moeda)`);
+const IT_LAST = /(?<![\p{L}\p{N}])(?:esse|este|essa|esta)\s*[?.!]*\s*$/iu;
+const CONDITION_WORD = word(String.raw`when|once|if|quando|se|caso|notify|alert\w*|avis\w*|notifi\w*`);
+const RESEARCH = word(String.raw`${STRONG.source}|tell\s+me\s+(?:more\s+)?about|more\s+about|details?\s+(?:on|about|of|for)|info(?:rmation)?\s+(?:on|about)|detalhes\s+(?:d[oae]|sobre)|fal(?:a|e)\s+(?:mais\s+)?(?:d[oae]|sobre)|me\s+conte\s+sobre|mais\s+sobre`);
 const COMPARE = word(String.raw`compare|comparison|versus|vs\.?|compar(?:a|ar|e)|compara[çc][ãa]o`);
 // A request to act on funds stays with FloFi's financial routing (unchanged): never read as market research here.
 const EXECUTION = word(String.raw`swap|buy|sell|trade|bridge|send|transfer|supply|borrow|lend|stake|deposit|withdraw|repay|ape(?:\s+into)?|compr(?:a|ar|e)|vend(?:a|er|e)|troc(?:a|ar|que)|envi(?:a|ar|e)|transfer(?:ir|e)|deposit(?:a|ar|e)|sac(?:a|ar|ar)|aplic(?:a|ar|que)|invist(?:a|o)|investir|empr[ée]st\w*`);
 const OTHER_NETWORK = word(String.raw`ethereum|arbitrum|optimism|polygon|bsc|bnb\s+chain|avalanche|robinhood|bitcoin\s+network|(?:on|in|na|no|em)\s+(?:the\s+)?base`);
 const ON_SOLANA = word(String.raw`(?:on|in|na|no|em|da)\s+solana`);
+// Providing or removing liquidity is a request to act on funds ("add liquidity between 150 and 200 ..."), never a screen of pools.
+const PROVISION = word(String.raw`(?:add|provide|open|remove|close|put|increase|decrease|adicion\w*|forne[çc]\w*|remov\w*|retir\w*|coloc\w*|abr(?:a|ir)|fech(?:e|ar)|aument\w*|reduz\w*)\s+(?:\S+\s+)?(?:liquidity|liquidez|position|posi[çc][ãa]o|lp)`);
+// What a person looks for in their own activity or in routing, never a token's name.
+const HISTORY = word(String.raw`history|transactions?|transfers?|swaps|activity|routes?|hist[óo]rico|transa[çc](?:[ãa]o|[õo]es)|transfer[êe]ncias?|atividade|rotas?`);
 const REFINE = word(String.raw`only|just|filter|those|these|só|somente|apenas|filtr(?:a|ar|e)|desses|destes|dessas|destas|deles|delas`);
 const THEM = word(String.raw`them|these|those|all\s+of\s+them|the\s+list|eles|elas|esses|essas|estes|estas|todos|todas|a\s+lista`);
 const IT = word(String.raw`it|this\s+(?:one|token)|that\s+(?:one|token)|ele|ela|esse\s+token|este\s+token|esse|este|essa|esta`);
@@ -194,7 +204,7 @@ const SORT_FIELDS: readonly (readonly [DiscoverySortField, RegExp])[] = [['liqui
   ['poolCreatedAt', /newest|age|created|mais\s+nov|idade|cria[çc][ãa]o/i]];
 /** The order the person asked for ("sorted by volume", "ordenados por liquidez", "highest market cap first", "mais líquidos"), or undefined. */
 export function marketSortWritten(text: string): DiscoverySort | undefined {
-  const phrase = /(?:sort(?:ed)?|order(?:ed)?|rank(?:ed)?)\s+by\s+(.{0,40})|ordenad[oa]s?\s+(?:pel[oa]|por)\s+(.{0,40})|classificad[oa]s?\s+por\s+(.{0,40})|(?<!at\s{1,3})(highest|lowest|largest|smallest|biggest|most|least)\s+(.{0,30})|(?:com\s+)?(maior(?:es)?|menor(?:es)?)\s+(.{0,30})|mais\s+(l[íi]quid[oa]s)/iu.exec(text);
+  const phrase = /(?:sort(?:ed)?|order(?:ed)?|rank(?:ed)?)\s+by\s+(.{0,40})|ordenad[oa]s?\s+(?:pel[oa]|por)\s+(.{0,40})|classificad[oa]s?\s+por\s+(.{0,40})|(?<!at\s{1,3})(?<![\p{L}])(highest|lowest|largest|smallest|biggest|most|least)\s+(.{0,30})|(?:com\s+)?(?<![\p{L}])(maior(?:es)?|menor(?:es)?)(?!\s+(?:que|do\s+que))\s+(.{0,30})|mais\s+(l[íi]quid[oa]s)/iu.exec(text);
   if (!phrase) return undefined;
   const subjectText = phrase.slice(1).filter(Boolean).join(' ');
   const field = SORT_FIELDS.find(([, pattern]) => pattern.test(subjectText))?.[0];
@@ -207,13 +217,22 @@ const STOP = new Set(['the', 'a', 'an', 'o', 'a', 'os', 'as', 'um', 'uma', 'toke
   'me', 'tell', 'more', 'mais', 'research', 'analyze', 'analyse', 'pesquise', 'pesquisa', 'pesquisar', 'analise', 'analisa', 'analisar', 'do', 'da', 'de', 'please', 'por', 'favor',
   'for', 'pools', 'pool', 'named', 'called', 'chamado', 'chamada', 'search', 'find', 'busque', 'procure', 'it', 'this', 'that', 'is', 'what', 'qual', 'quem', 'and', 'e', 'pairs', 'pares',
   'my', 'our', 'your', 'all', 'any', 'some', 'meu', 'meus', 'minha', 'minhas', 'todos', 'todas']);
+// Words after a search word that describe what is searched ("find new tokens", "find memecoins with ..."), never its name.
+const DESCRIBES = new Set(['new', 'newest', 'latest', 'trending', 'hot', 'top', 'best', 'novo', 'novos', 'nova', 'novas', 'with', 'com', 'coins', 'moedas', 'memecoin', 'memecoins',
+  'cripto', 'criptos', 'crypto', 'cryptos', 'criptomoedas', 'pair', 'something', 'anything', 'algo', 'out', 'where', 'how', 'why', 'onde', 'como', 'if', 'se', 'when', 'quando']);
+const SEARCHED = /(?<![\p{L}\p{N}])(?:search(?:\s+for)?|find|look\s+(?:for|up)|busc(?:a|ar)(?:\s+por)?|busque(?:\s+por)?|procur(?:a|ar|e)(?:\s+por)?|encontr(?:a|ar|e))\s+(?:(?:the|o|a|os|as|um|uma)\s+)?\$?([\p{L}\p{N}][\p{L}\p{N}._-]{0,29})/iu;
+/** CG-009: the name written directly after a search word ("search for wojak", "busque o wojak"), or null ("find new tokens", "find my transfers"). */
+function searchedName(text: string): string | null {
+  const name = SEARCHED.exec(text)?.[1] ?? null;
+  return name && !STOP.has(name.toLowerCase()) && !DESCRIBES.has(name.toLowerCase()) && !/^\d+$/.test(name) ? name : null;
+}
 /** A token named by its symbol or name ("$WOJAK", "WOJAK", "token bonk", "pools for wojak"), or null. Never resolved to a mint here. */
 function nameWritten(text: string): string | null {
   const dollar = /(?<![\p{L}\p{N}])\$([A-Za-z][A-Za-z0-9]{0,14})(?![\p{L}\p{N}])/u.exec(text);
   if (dollar) return dollar[1]!;
   const quoted = /["“'‘]([^"”'’]{1,40})["”'’]/u.exec(text);
   if (quoted) return quoted[1]!.trim();
-  const after = /(?:search(?:\s+for)?|find|look\s+up|busc(?:a|ar)(?:\s+por)?|busque(?:\s+por)?|procur(?:a|ar|e)(?:\s+por)?|encontr(?:a|ar|e)|token|coin|moeda|for|named|called|chamad[oa]s?|about|sobre|research|analy[sz]e|pesquis(?:a|ar|e)|analis(?:a|ar|e)|de|do|da)\s+([\p{L}\p{N}][\p{L}\p{N}._-]{0,29})/giu;
+  const after = /(?:token|coin|moeda|for|named|called|chamad[oa]s?|about|sobre|research|analy[sz]e|pesquis(?:a|ar|e)|analis(?:a|ar|e)|de|do|da)\s+([\p{L}\p{N}][\p{L}\p{N}._-]{0,29})/giu;
   for (const match of text.matchAll(after)) if (!STOP.has(match[1]!.toLowerCase()) && !/^\d+$/.test(match[1]!)) return match[1]!;
   const caps = [...text.matchAll(/(?<![\p{L}\p{N}])([A-Z][A-Z0-9]{1,11})(?![\p{L}\p{N}])/gu)].map(match => match[1]!).filter(value => !STOP.has(value.toLowerCase()) && !/^(?:FDV|TVL|USD|APY|APR|PT|EN)$/.test(value));
   return caps[0] ?? null;
@@ -251,10 +270,16 @@ const named = (context: MarketContext | null, name: string) => (context?.list ??
  */
 export function marketLocalTurn(text: string, context: MarketContext | null, draftOpen = false): MarketLocalTurn | null {
   // News is not market data FloFi reads (its own answer stays); a request to act on funds keeps its routing.
-  if (EXECUTION.test(text) || /(?<![\p{L}])(?:news|not[íi]cias?|headlines?|manchetes?)(?![\p{L}])/iu.test(text)) return null;
-  const mints = mintsIn(text), research = RESEARCH.test(text), compare = COMPARE.test(text);
-  // CG-009: "search for wojak on Solana" names the network instead of saying "token" or "pool": the same search.
-  const search = SEARCH.test(text) && (SUBJECT.test(text) || ON_SOLANA.test(text));
+  if (EXECUTION.test(text) || PROVISION.test(text) || /(?<![\p{L}])(?:news|not[íi]cias?|headlines?|manchetes?)(?![\p{L}])/iu.test(text)) return null;
+  const mints = mintsIn(text), compare = COMPARE.test(text);
+  // CG-009: a price question about a token of this conversation (a position, or the token researched last), never about another asset or a cost.
+  const priced = PRICE_ASK.test(text) && !OTHER_NETWORK.test(text) && !CONDITION_WORD.test(text) && (positions(text, context?.list.length ?? 0).length > 0
+    || ((IT_NAMED.test(text) || IT_LAST.test(text)) && (context?.focus.length ?? 0) > 0));
+  const research = RESEARCH.test(text) || priced;
+  // CG-009: "search for wojak on Solana" names the network instead of saying "token" or "pool": the same search, when a name follows the search word
+  // (never "find my USDC transfers on Solana").
+  const searched = searchedName(text);
+  const search = SEARCH.test(text) && (SUBJECT.test(text) || (ON_SOLANA.test(text) && searched !== null && !HISTORY.test(text)));
   const asking = ASKING.test(text) || text.trim().endsWith('?');
   const trending = TRENDING.test(text) && (SUBJECT.test(text) || ON_SOLANA.test(text)), fresh = NEW.test(text) && SUBJECT.test(text) && asking;
   const criteria = marketCriteriaWritten(text), sort = marketSortWritten(text), filtered = activeCriteria(criteria).length > 0 || sort !== undefined;
@@ -290,7 +315,7 @@ export function marketLocalTurn(text: string, context: MarketContext | null, dra
     return null;
   }
   if (search) {
-    const name = nameWritten(text);
+    const name = searched ?? (SUBJECT.test(text) ? nameWritten(text) : null);
     if (name) return { kind: 'DISCOVER', ask: { mode: 'search', query: name, ...extra } };
   }
   if (trending || fresh) return { kind: 'DISCOVER', ask: { mode: trending ? 'trending' : 'new', ...extra } };

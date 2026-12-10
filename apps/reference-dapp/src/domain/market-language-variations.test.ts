@@ -16,6 +16,8 @@ const DUPLICATES: MarketContext = { ...LIST, list: [...LIST.list, { address: WOJ
 const discovery = (text: string, context: MarketContext | null = LIST) => { const turn = marketLocalTurn(text, context); return turn?.kind === 'DISCOVER' ? turn.ask : turn; };
 const mints = (turn: MarketLocalTurn | null) => turn?.kind === 'RESEARCH' ? [turn.token.address] : turn?.kind === 'COMPARE' ? turn.tokens.map(token => token.address) : turn;
 const proposal = (turn: MarketMonitorTurn | null) => turn?.kind === 'PROPOSE' ? { mint: turn.token.address, ...turn.plan } : turn;
+const order = (text: string, context: MarketContext = LIST) => { const read = marketExecutionRead(text, context);
+  return read?.kind === 'ORDER' ? { ...read.order, mints: read.tokens.map(token => token.address) } : read; };
 
 describe('discovery, search and filters', () => {
   it('reads trending and new-token questions however they name the subject', () => {
@@ -111,8 +113,6 @@ describe('orders on a market token: what is spent and what is received', () => {
   // A portfolio answer's holdings (USDC, SOL, Bonk), as CG-006 lists them.
   const HOLDINGS: MarketContext = { list: [{ address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', symbol: 'USDC', name: 'USD Coin', decimals: 6 },
     { address: 'So11111111111111111111111111111111111111112', symbol: 'SOL', name: 'Solana', decimals: 9 }, { address: BONK, symbol: 'Bonk', name: 'Bonk', decimals: 5 }], ask: null, focus: [] };
-  const order = (text: string, context: MarketContext = LIST) => { const read = marketExecutionRead(text, context);
-    return read?.kind === 'ORDER' ? { ...read.order, mints: read.tokens.map(token => token.address) } : read; };
   it('an amount of the token itself is a sale, whatever the verb; an amount of another asset buys the token', () => {
     for (const text of ['Swap 1000 of the second token to USDC', 'Convert 1000 of the second token to USDC', 'Troque 1000 do segundo token por USDC', 'Swap 1000 Bonk to USDC', 'Sell 1000 Bonk for USDC'])
       expect(order(text), text).toMatchObject({ direction: 'SELL', amount: '1000', asset: 'USDC', mints: [BONK] });
@@ -141,5 +141,57 @@ describe('portfolio questions', () => {
     expect(portfolioLocalTurn('Quanto vale meu portfólio?', null)).toEqual({ kind: 'ANALYZE', ask: 'VALUE', days: 1 });
     // Lending positions and requests to act keep their routing.
     for (const text of ['show my Kamino positions', 'Sell half of my holdings']) expect(portfolioLocalTurn(text, null), text).toBeNull();
+  });
+});
+
+// Sentences an independent review found misread by the first CG-009 wording changes: each keeps the reading it had before (or a safer one).
+describe('what the broader wording must not capture', () => {
+  // The chat's order for one message: monitoring, portfolio, market questions, then orders.
+  const route = (text: string) => marketMonitorTurn(text, LIST) ?? portfolioLocalTurn(text, LIST) ?? marketLocalTurn(text, LIST) ?? marketExecutionRead(text, LIST);
+  it('spending another asset is a purchase, never a sale of the token', () => {
+    for (const text of ['Swap 50 of my USDC into the second token', 'Troque 50 do meu USDC pelo segundo token', 'Convert 10 of my USDC to the third token'])
+      expect(order(text), text).toMatchObject({ direction: 'BUY', asset: 'USDC' });
+    expect(order('Trade 2 SOL for 1000 Bonk')).toMatchObject({ direction: 'BUY', amount: '2', asset: 'SOL', mints: [BONK] });
+  });
+  it('a price or cost question about another asset, a network or a transaction is not research on a token', () => {
+    for (const text of ['Notify me when the price of Ethereum drops below $3000', 'Me avise quando o preço do Ethereum cair abaixo de $3000',
+      'Alert me when the price of ETH on Arbitrum goes above $4000', 'Quanto custa a ponte para a Arbitrum?', 'Quanto custa o gás na Base?', 'What is the price of gas on Base?',
+      'Quanto custa essa transação?', 'What is the price of SOL?']) expect(route(text), text).toBeNull();
+    expect(mints(marketLocalTurn('Quanto vale esse token?', LIST))).toEqual([BONK]);
+    expect(mints(marketLocalTurn('What is the price of it?', LIST))).toEqual([BONK]);
+  });
+  it('a search word followed by what is searched keeps its list; activity, routes and liquidity requests are not market questions', () => {
+    expect(discovery('Find new tokens on Solana')).toEqual({ mode: 'new' });
+    expect(discovery('Find trending memecoins on Solana')).toEqual({ mode: 'trending' });
+    expect(discovery('Encontre moedas em alta')).toEqual({ mode: 'trending' });
+    expect(discovery('Find coins named wojak')).toEqual({ mode: 'search', query: 'wojak' });
+    expect(discovery('Find memecoins with liquidity above 100k')).toEqual({ mode: 'screen', criteria: { liquidityUsd: { min: 100_000 } } });
+    expect(discovery('Tokens com liquidez maior que 1 milhão e volume acima de 500 mil')).toEqual({ mode: 'screen', criteria: { liquidityUsd: { min: 1_000_000 }, volumeUsd: { min: 500_000 } } });
+    for (const text of ['Find my USDC transfers on Solana', 'Busque minhas transações de USDC na Solana', 'Find the best route for USDC on Solana', 'Busque novos tokens',
+      'Provide liquidity between 150 and 200 in the SOL/USDC pool', 'Adicione liquidez entre 150 e 200 no pool SOL/USDC', 'Remove liquidity from the SOL/USDC pool when TVL is below $1M'])
+      expect(route(text), text).toBeNull();
+  });
+  it('a condition is never prepared as an order for now, and one written on SOL is never moved to the token named', () => {
+    for (const text of ['If SOL drops below $100, buy 25 USDC of the second token', 'When SOL drops below $100, buy 25 USDC of the second token',
+      'When Bonk hits 0.00003, buy 25 USDC of it', 'Buy 25 USDC of the second token when it dips']) expect(route(text), text).toBeNull();
+    // An order for now that only mentions a percentage or "if possible" stays an order.
+    expect(order('Swap 10 USDC into the 1st token with 1% slippage if possible')).toMatchObject({ direction: 'BUY', amount: '10', asset: 'USDC', mints: [WOJAK] });
+    expect(marketMonitorTurn('Swap 10 USDC into it with 1% slippage if possible', LIST)).toBeNull();
+    expect(order('Troque 20 dólares pelo token que se chama Bonk')).toMatchObject({ direction: 'BUY', amount: '20', mints: [BONK] });
+  });
+  it('asks instead of guessing an amount, a direction or a thousands separator in a condition', () => {
+    for (const text of ['When it reaches $0.05, sell 25% of it', 'When it reaches $0.05, buy 1,000 USDC of it'])
+      expect(marketMonitorTurn(text, LIST), text).toMatchObject({ kind: 'ASK', reason: 'AMOUNT' });
+    expect(marketMonitorTurn('Notify me when it goes above $0.05, it is under that now', LIST)).toMatchObject({ kind: 'ASK', reason: 'THRESHOLD' });
+    expect(proposal(marketMonitorTurn('Let me know when Bonk goes above 0.00002 USD', LIST))).toMatchObject({ mint: BONK, direction: 'ABOVE', threshold: '0.00002' });
+  });
+  it('reads a Portuguese ordinal as a position and a weekday as the schedule', () => {
+    expect(proposal(marketMonitorTurn('Monitore a segunda moeda toda sexta às 9h', LIST))).toMatchObject({ mint: BONK, type: 'WATCH', frequency: 'WEEKLY', weekday: 5, time: '09:00' });
+    expect(marketMonitorTurn('Monitore a segunda moeda às 9h', LIST)).toMatchObject({ kind: 'ASK', reason: 'SCHEDULE', token: { address: BONK } });
+    expect(proposal(marketMonitorTurn('Monitore a moeda na segunda posição diariamente às 9h', LIST))).toMatchObject({ mint: BONK, type: 'WATCH', frequency: 'DAILY' });
+    expect(proposal(marketMonitorTurn('Monitore esse token semanalmente, sexta às 9h', LIST))).toMatchObject({ mint: BONK, type: 'WATCH', frequency: 'WEEKLY', weekday: 5 });
+  });
+  it('a question about the wallet itself or a lending protocol is not a portfolio analysis', () => {
+    for (const text of ['What is FloFi doing with my wallet?', 'How is my wallet secured?', 'What do I hold on Aave?']) expect(portfolioLocalTurn(text, null), text).toBeNull();
   });
 });

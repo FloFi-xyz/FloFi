@@ -54,6 +54,8 @@ export function coinGeckoConfig(env: Env): CoinGeckoConfig | null {
   if (!/^[\x21-\x7e]{8,256}$/.test(key)) return null;
   return { ...PLANS[plan], key };
 }
+/** Whether this process reads the browser tests' fixture server in place of CoinGecko: what it then reads is MOCKED evidence, never a public read. */
+export const coinGeckoHarness = (env: Env) => coinGeckoConfig(env)?.base === COINGECKO_HARNESS_BASE;
 
 /** Whether every card has its value (the market-cap history is optional: plans without CoinGecko's chart never have it). */
 export const completeOverview = (overview: MarketOverview) =>

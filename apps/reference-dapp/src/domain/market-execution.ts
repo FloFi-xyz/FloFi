@@ -60,7 +60,11 @@ const EACH = word(String.raw`each|every|both|cada|ambos|ambas`);
 const AND = word(String.raw`and|e|&`);
 const BRIDGE = word(String.raw`bridge|cross[\s-]?chain|ponte`);
 // "Instead" / "em vez disso": a change of the last market request; what it does not restate is kept.
-const CONDITIONAL = word(String.raw`when|once|if|in\s+case|as\s+soon\s+as|whenever|quando|se|caso|assim\s+que|sempre\s+que`);
+// A condition: "when ..." with a price, or "when / if ..." with a movement of the price ("with 1% slippage if possible" is neither).
+const WHENEVER = word(String.raw`when|once|as\s+soon\s+as|whenever|quando|assim\s+que|sempre\s+que`);
+const IF = word(String.raw`if|in\s+case|se|caso`);
+const MOVES = word(String.raw`above|over|below|under|exceeds?|reach(?:es)?|hits?|gets\s+to|touch(?:es)?|is\s+at|drops?|falls?|declines?|rises?|climbs?|gains?|jumps?|goes\s+(?:up|down)|` +
+  String.raw`acima\s+de|abaixo\s+de|passar?\s+de|ultrapass\w*|superar|ating\w*|cheg\w+\s+a|bater|bate|alcan[çc]\w*|cai|cair|caiu|desce|descer|sobe|subir|subiu|valoriz\w*|desvaloriz\w*|recua\w*|dips?`);
 const PRICED = /(?:US\$|\$)\s*\d|\d\s*%|\d\s*(?:usd|dollars?|d[óo]lares?)(?![\p{L}])/iu;
 const INSTEAD = word(String.raw`instead|rather|em\s+vez(?:\s+disso)?|ao\s+inv[ée]s(?:\s+disso)?|no\s+lugar(?:\s+dele|\s+dela)?`);
 // CG-009: a portfolio answer lists holdings ("the first holding", "o segundo ativo").
@@ -103,9 +107,18 @@ function amountWritten(digits: string): string | null {
  */
 function spendsToken(text: string, tokens: readonly MarketTokenRef[]): boolean {
   if (BUY.test(text)) return false;
-  if (/(?<![\p{L}\p{N}.,$#])\d+(?:[.,]\d+)*\s+(?:of|do|da|de|dos|das|desse|deste|dessa|desta)\s/iu.test(text)) return true;
+  const known = (value: string) => new RegExp(`^(?:${KNOWN_ASSET.source})$`, 'iu').test(value);
+  // "50 of my USDC into the second token" spends USDC (a purchase): only an amount of the market token itself is a sale.
+  const of = /(?<![\p{L}\p{N}.,$#])\d+(?:[.,]\d+)*\s+(?:of|do|da|de|dos|das|desse|deste|dessa|desta)\s+(?:(?:my|the|meu|minha|meus|minhas|o|a|os|as)\s+)?([\p{L}\p{N}$]+)/iu.exec(text);
+  if (of && !known(of[1]!)) return true;
+  // The first amount written with an asset says what is spent: "2 SOL for 1000 Bonk" spends SOL, "1000 Bonk to USDC" spends Bonk. A verified
+  // asset's symbol is that asset, whatever a listed token calls itself.
   const symbols = new Set(tokens.flatMap(token => token.symbol ? [token.symbol.toLowerCase()] : []));
-  return [...text.matchAll(/(?<![\p{L}\p{N}.,$#])\d+(?:[.,]\d+)*\s*([A-Za-z][A-Za-z0-9]{0,19})(?![\p{L}\p{N}])/gu)].some(match => symbols.has(match[1]!.toLowerCase()));
+  for (const match of text.matchAll(/(?<![\p{L}\p{N}.,$#])\d+(?:[.,]\d+)*\s*([A-Za-z][A-Za-z0-9]{0,19})(?![\p{L}\p{N}])/gu)) {
+    if (known(match[1]!)) return false;
+    if (symbols.has(match[1]!.toLowerCase())) return true;
+  }
+  return false;
 }
 /** The amount and the asset the person wrote ("10 USDC", "$20", "1,5 SOL"), the asset alone ("swap USDC into …"), or nothing. */
 const USD_AMOUNT = /(?:us\$|\$)\s*(\d+(?:[.,]\d+)*)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}.,])(\d+(?:[.,]\d+)*)\s*(?:dollars?|d[óo]lares?|usd)(?![\p{L}\p{N}])/iu;
@@ -233,7 +246,7 @@ export function marketExecutionRead(text: string, context: MarketContext | null,
   const instead = previous !== null && INSTEAD.test(text), verb = VERB.test(text);
   if (!verb && !instead) return null;
   // CG-009: "if it reaches $0.05, buy 25 USDC of it" asks for a condition (Market Monitoring proposes it): never an order to prepare now.
-  if (CONDITIONAL.test(text) && PRICED.test(text)) return null;
+  if ((WHENEVER.test(text) && PRICED.test(text)) || ((WHENEVER.test(text) || IF.test(text)) && MOVES.test(text))) return null;
   // "Use 25 USDC instead": the same token(s). A new request with its own verb and no market token ("swap 1 ETH to USDC instead") keeps its routing.
   const found = references(text, context) ?? (instead && !verb ? { tokens: previous!.tokens } : null);
   if (!found) return null;

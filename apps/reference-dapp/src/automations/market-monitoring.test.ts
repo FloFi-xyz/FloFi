@@ -34,7 +34,7 @@ function coinGecko(answers: Answer[] = [], fallback: Answer = { body: priceBody(
     return new Response(JSON.stringify(answer.body ?? {}), { status: answer.status ?? 200, headers });
   });
   const provider = createCoinGeckoOnchainProvider({ env: { COINGECKO_API_KEY: KEY }, fetcher, now: () => clock, sleep: async () => {} });
-  return { fetcher, source: coinGeckoTokenSource(provider), at: () => new Date(clock), advance(ms: number) { clock += ms; } };
+  return { fetcher, source: coinGeckoTokenSource(provider, 'PUBLIC_READ_ONLY'), at: () => new Date(clock), advance(ms: number) { clock += ms; } };
 }
 const priceUrls = (fetcher: ReturnType<typeof coinGecko>['fetcher']) => fetcher.mock.calls.map(([url]) => url).filter(url => url.includes('/token_price/'));
 
@@ -91,11 +91,13 @@ describe('CoinGecko observations of Solana tokens by exact mint', () => {
     expect(tokenSourceOf({ COINGECKO_API_KEY: KEY })?.id).toBe('coingecko');
   });
   it('CG-009: an observation read from the browser tests\' loopback fixture server is labelled MOCKED, and a hosted deployment never has that source', async () => {
-    const fetcher = vi.fn(async (url: string | URL | Request) => { void url; return new Response(JSON.stringify(priceBody({ [BONK]: '0.00002' })),
+    const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => { void url; void init; return new Response(JSON.stringify(priceBody({ [BONK]: '0.00002' })),
       { status: 200, headers: { 'content-type': 'application/json', date: new Date().toUTCString() } }); });
     const source = tokenSourceOf({ FLOFI_COINGECKO_HARNESS: 'MOCKED_LOOPBACK_ONLY' }, fetcher as unknown as typeof fetch);
     expect((await source!.observe([BONK_TOKEN], new Date())).get(BONK)).toMatchObject({ ok: true, observation: { evidence: 'MOCKED', priceUsd: '0.00002' } });
     expect(String(fetcher.mock.calls[0]![0])).toMatch(/^http:\/\/127\.0\.0\.1:8572\/api\/v3\/onchain\/simple\/networks\/solana\/token_price\//);
+    // A rule's check is never handed the copy an earlier check left in a shared cache.
+    expect(fetcher.mock.calls[0]![1]).toMatchObject({ cache: 'no-store' });
     expect(tokenSourceOf({ FLOFI_COINGECKO_HARNESS: 'MOCKED_LOOPBACK_ONLY', RAILWAY_PROJECT_ID: 'p' })).toBeNull();
   });
 });

@@ -62,8 +62,8 @@ function resultOf(read: OnchainRead<OnchainTokenPrices> | null, token: MarketTok
   return tokenObservationFresh(observation, now, maxAgeMs) ? { ok: true, observation } : fail('PRICE_STALE');
 }
 /** CoinGecko's onchain token prices through the CG-001 provider (its cache, pauses and plan), batched per evaluation. */
-export function coinGeckoTokenSource(provider: Pick<CoinGeckoOnchainProvider, 'tokenPrices'>, maxAgeMs = TOKEN_PRICE_MAX_AGE_MS,
-  evidence: TokenObservation['evidence'] = 'PUBLIC_READ_ONLY'): TokenPriceSource {
+export function coinGeckoTokenSource(provider: Pick<CoinGeckoOnchainProvider, 'tokenPrices'>, evidence: TokenObservation['evidence'],
+  maxAgeMs = TOKEN_PRICE_MAX_AGE_MS): TokenPriceSource {
   return Object.freeze({ id: 'coingecko' as const, maxAgeMs, async observe(tokens: readonly MarketToken[], now: Date) {
     const results = new Map<string, TokenPriceResult>(), byMint = new Map(tokens.map(token => [token.mint, token] as const)), mints = [...byMint.keys()];
     for (let start = 0; start < mints.length; start += TOKEN_PRICE_BATCH) {
@@ -79,7 +79,9 @@ export function coinGeckoTokenSource(provider: Pick<CoinGeckoOnchainProvider, 't
  * read the same CoinGecko key and plan variables, docs/deploy/ENVIRONMENT.md); otherwise none, and a token rule cannot be created (PRICE_ASSET_NOT_OBSERVABLE).
  */
 export function tokenSourceOf(env: Env, fetchImpl?: typeof fetch): TokenPriceSource | null {
-  const provider = createCoinGeckoOnchainProvider({ env, ...fetchImpl ? { fetcher: fetchImpl } : {} });
+  // CG-009: a check needs the price as of now, so it does not read through Next's shared Data Cache (which answers with the previous check's
+  // response while it refreshes); the provider's own one-minute cache still shares a request among the rules of one sweep.
+  const provider = createCoinGeckoOnchainProvider({ env, sharedCache: false, ...fetchImpl ? { fetcher: fetchImpl } : {} });
   // CG-009: an observation read from the browser tests' loopback fixture server is MOCKED evidence, never a public read.
-  return provider.plan() ? coinGeckoTokenSource(provider, TOKEN_PRICE_MAX_AGE_MS, env.FLOFI_COINGECKO_HARNESS === 'MOCKED_LOOPBACK_ONLY' ? 'MOCKED' : 'PUBLIC_READ_ONLY') : null;
+  return provider.plan() ? coinGeckoTokenSource(provider, provider.mocked() ? 'MOCKED' : 'PUBLIC_READ_ONLY') : null;
 }

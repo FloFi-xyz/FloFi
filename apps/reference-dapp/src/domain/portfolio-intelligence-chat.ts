@@ -51,7 +51,7 @@ const ASKS: readonly (readonly [PortfolioAsk, RegExp])[] = [
   ['ALLOCATION', word(String.raw`allocat\w*|represent\w*|most\s+of|majority|largest|biggest|concentrat\w*|breakdown|distribut\w*|composition|weights?|`
     + String.raw`aloca\w*|representa\w*|maior(?:es)?\s+(?:parte|fatia|posi[çc][ãa]o|ativos?)|maiores|concentra\w*|distribui\w*|composi[çc][ãa]o|divis[ãa]o|peso`)],
   ['VALUE', word(String.raw`worth|valu(?:e|ed|ation)|total|how\s+much|balance|quanto\s+(?:vale|valem|tenho|d[áa])|valor|vale|saldo`)],
-  ['OVERVIEW', word(String.raw`analy[sz](?:e|is)|overview|summary|summari[sz]e|review|look\s+at|check|show|analis(?:e|a|ar)|an[áa]lise|resumo|resum(?:a|ir)|vis[ãa]o\s+geral|mostr(?:e|a|ar)|veja|como\s+est[áa]|how\s+(?:is|are|'s)|doing|what\s+(?:do\s+)?i\s+(?:hold|own)`)],
+  ['OVERVIEW', word(String.raw`analy[sz](?:e|is)|overview|summary|summari[sz]e|review|look\s+at|check|show|analis(?:e|a|ar)|an[áa]lise|resumo|resum(?:a|ir)|vis[ãa]o\s+geral|mostr(?:e|a|ar)|veja|como\s+est[áa]|how(?:\s+is|\s+are|['’]s)\s+[^?.!]{0,40}?(?:doing|going|looking|performing)|what\s+(?:do\s+)?i\s+(?:hold|own)`)],
 ];
 // Requests to act on funds keep their routing (CG-005 and FloFi's authoring), as in Market Intelligence.
 const EXECUTION = word(String.raw`swap|buy|sell|trade|bridge|send|transfer|supply|borrow|lend|stake|deposit|withdraw|repay|rebalance|compr(?:a|ar|e)|vend(?:a|er|e)|troc(?:a|ar|que)|`
@@ -94,7 +94,8 @@ export function periodWritten(text: string): number | 'TOO_LONG' | null {
  * the message keeps its current routing). `context`: the conversation's last market context, whose `portfolio` makes "and over 30 days?" a follow-up.
  */
 export function portfolioLocalTurn(text: string, context: (MarketContext & { readonly portfolio?: PortfolioContext | null }) | null): PortfolioTurn | null {
-  if (EXECUTION.test(text) || WALLET_ITSELF.test(text)) return null;
+  // A lending protocol's positions keep their own answer ("what do I hold on Aave?").
+  if (EXECUTION.test(text) || WALLET_ITSELF.test(text) || /(?<![\p{L}])(?:aave|kamino|jup(?:iter)?\s+lend)(?![\p{L}])/iu.test(text)) return null;
   const mine = MINE.test(text), previous = context?.portfolio ?? null, period = periodWritten(text);
   const ask = ASKS.find(([, pattern]) => pattern.test(text))?.[0] ?? null;
   const followUp = !mine && previous !== null && !POSITIONAL.test(text) && !MINT.test(text) && (ask !== null || period !== null) && FOLLOW.test(text);

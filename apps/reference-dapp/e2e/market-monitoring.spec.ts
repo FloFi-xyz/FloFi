@@ -81,10 +81,11 @@ test.describe('CG-009 Market Monitoring (MOCKED CoinGecko prices, loopback; no t
     await evaluate(rule!.rule_id);
     expect(await occurrencesOf(rule!.rule_id)).toEqual([]);
     expect(await outcomesOf(rule!.rule_id)).toEqual(['AUTOMATION_CREATED', 'ARMED']);
-    // The price crosses. FloFi's shared CoinGecko cache holds a price for a minute, so the next checks see the new price only after that
-    // (periodic reads, never real-time); the crossing then creates exactly ONE occurrence, and later checks at the same price none.
+    // The price crosses. A rule's check reads CoinGecko itself, never a copy an earlier check left in a shared cache, so the very next check
+    // sees the new price; the crossing creates exactly ONE occurrence, and later checks at the same price none.
     await marketControl({ action: 'price', mint: BONK, price: '0.00003' });
-    await expect.poll(async () => { await evaluate(rule!.rule_id); return (await occurrencesOf(rule!.rule_id)).length; }, { timeout: 200_000, intervals: [20_000, 10_000] }).toBe(1);
+    await evaluate(rule!.rule_id);
+    expect(await occurrencesOf(rule!.rule_id)).toHaveLength(1);
     await evaluate(rule!.rule_id);
     await evaluate(rule!.rule_id);
     const occurrences = await query<{ trigger_key: string; state: string; kind: string; spend_amount: string | null; handoff_id: string | null; observation: Record<string, unknown> }>(

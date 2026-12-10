@@ -38,7 +38,7 @@ import {
 } from '../domain/onchain-market';
 import { ohlcvFrom, ohlcvRequest, topHoldersFrom, tradesFrom, type OhlcvRequest, type OhlcvSeries, type TopHolders, type TradeList } from '../domain/onchain-activity';
 import { tokenPricesFrom, walletPnlFrom, type OnchainTokenPrices, type OnchainWalletPnl } from '../domain/onchain-portfolio';
-import { coinGeckoConfig, MARKET_RETRY_MS, refusalPause, type CoinGeckoConfig } from './market-overview';
+import { coinGeckoConfig, coinGeckoHarness, MARKET_RETRY_MS, refusalPause, type CoinGeckoConfig } from './market-overview';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -173,8 +173,14 @@ function configurationProblem(env: Env): OnchainUnavailableReason {
 }
 
 export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Date.now, sleep = (ms: number) => new Promise<void>(done => setTimeout(done, ms)),
-  timeoutMs = ONCHAIN_TIMEOUT_MS, report = () => {} }: {
+  timeoutMs = ONCHAIN_TIMEOUT_MS, report = () => {}, sharedCache = true }: {
   env: Env; fetcher?: Fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; timeoutMs?: number; report?: (event: OnchainFailureEvent) => void;
+  /**
+   * False for a reader that needs the price as of now (an automation's check): Next's shared Data Cache answers with the stored response while it
+   * refreshes in the background, so a check every few minutes would always be handed the previous check's price. This provider's own cache, shared
+   * requests and pauses still apply.
+   */
+  sharedCache?: boolean;
 }) {
   const entries = new Map<string, Entry>();
   const pending = new Map<string, Promise<OnchainRead<unknown>>>();
@@ -194,7 +200,8 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
     let response: Response;
     try {
       response = await fetcher(`${config.base}${path}`, {
-        headers: { accept: 'application/json', [config.header]: config.key }, cache: 'force-cache', next: { revalidate: policy.sharedRevalidateS },
+        headers: { accept: 'application/json', [config.header]: config.key },
+        ...sharedCache ? { cache: 'force-cache' as const, next: { revalidate: policy.sharedRevalidateS } } : { cache: 'no-store' as const },
         redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
@@ -434,6 +441,8 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
     },
     /** The configured plan (`demo` or `pro`, every paid plan), or null when no usable configuration exists. */
     plan,
+    /** Whether this provider reads the browser tests' loopback fixture server: what it reads is then MOCKED evidence, never a public read. */
+    mocked: () => coinGeckoHarness(env),
     /** The networks this provider reads, by FloFi chain id. */
     networks: () => Object.keys(ONCHAIN_NETWORKS),
   };

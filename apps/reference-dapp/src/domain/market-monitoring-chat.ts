@@ -60,7 +60,9 @@ const LISTED = word(String.raw`SOL|ETH|BTC|USDC|USDT|WETH|WBTC|solana|ethereum|b
 // An uppercase SOL, ETH or BTC beside "it" / "this token": the request is about that asset (the existing automation path).
 const LISTED_SYMBOL = /(?<![\p{L}\p{N}$])\$?(?:SOL|ETH|BTC|WETH|WBTC|USDT)(?![\p{L}\p{N}])/u;
 // Portuguese weekdays that are also ordinals ("segunda", "quinta", "sexta"): read as a schedule, never as a position, when written as one.
-const PT_WEEKDAY_SCHEDULE = /(?:(?:tod[ao]s?\s+(?:as\s+)?|cada\s+|na\s+|nas\s+|às\s+)?(?:segunda|terça|terca|quarta|quinta|sexta)-feiras?)|(?:(?:tod[ao]s?(?:\s+as)?|cada|na|nas)\s+(?:segunda|terça|terca|quarta|quinta|sexta)s?(?![\p{L}\p{N}]))/giu;
+const PT_WEEKDAY_SCHEDULE = /(?:(?:tod[ao]s?\s+(?:as\s+)?|cada\s+|na\s+|nas\s+|às\s+)?(?:segunda|terça|terca|quarta|quinta|sexta)-feiras?)|(?:(?<![\p{L}\p{N}])(?:tod[ao]s?(?:\s+as)?|cada|na|nas)\s+(?:segunda|terça|terca|quarta|quinta|sexta)s?(?![\p{L}\p{N}])(?!\s+(?:moeda|op[çc][ãa]o|posi[çc][ãa]o|coloca[çc][ãa]o|da\s+lista|do\s+ranking)))/giu;
+const PT_ORDINAL_USE = /(?<![\p{L}\p{N}])(?:segunda|quarta|quinta|sexta)\s+(?:moeda|op[çc][ãa]o|posi[çc][ãa]o|coloca[çc][ãa]o|cripto\w*|da\s+lista|do\s+ranking)/giu;
+const PT_BARE_WEEKDAY = /(?<![\p{L}\p{N}])(?:segunda|terça|terca|quarta|quinta|sexta)(?![\p{L}\p{N}-])(?!\s+(?:moeda|op[çc][ãa]o|posi[çc][ãa]o|da\s+lista|do\s+ranking))/giu;
 const FOCUS = word(String.raw`this\s+token|that\s+token|this\s+one|that\s+one|it|the\s+token\s+(?:we|i|you)\s+(?:just\s+)?(?:researched|analy[sz]ed|looked\s+at|discussed)|` +
   String.raw`esse\s+token|este\s+token|essa\s+moeda|esta\s+moeda|ele|o\s+token\s+que\s+(?:acabamos\s+de\s+|acabei\s+de\s+)?(?:pesquis\w*|analis\w*)`);
 const MINT = /(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/;
@@ -74,9 +76,9 @@ const PT_CUES = word(String.raw`avis(?:e|a|ar)(?:-?me)?|me\s+avis(?:e|a)|notifi(
 const EN_CUES = word(String.raw`notify|alert\s+me|tell\s+me|let\s+me\s+know|monitor|watch|when|once|daily|weekly|reach(?:es)?|drops?|rises?|this\s+token|the\s+token`);
 /** The language of a monitoring request when its wording says it (Portuguese cues and no English ones), else null. */
 export const monitorRequestLanguage = (text: string): Language | null => PT_CUES.test(text) && !EN_CUES.test(text) ? 'PT' : null;
-/** A decimal as written ("0.05", "0,05"): one separator only, never a guess between thousands and decimals. */
+/** A decimal as written ("0.05", "0,05"): one separator only, never a guess between thousands and decimals ("1,000" is not read). */
 function decimalWritten(digits: string): string | null {
-  const plain = /^\d+$/.test(digits) ? digits : /^\d+[.,]\d+$/.test(digits) ? digits.replace(',', '.') : null;
+  const plain = /^\d+$/.test(digits) ? digits : /^[1-9]\d{0,2},\d{3}$/.test(digits) ? null : /^\d+[.,]\d+$/.test(digits) ? digits.replace(',', '.') : null;
   if (!plain) return null;
   const [whole = '0', fraction = ''] = plain.split('.');
   const normalized = `${String(BigInt(whole))}${fraction ? `.${fraction}` : ''}`;
@@ -114,7 +116,8 @@ const fromContext = (context: MarketContext | null, mint: string): MarketTokenRe
 function subjectOf(text: string, context: MarketContext | null): { readonly token: MarketTokenRef; readonly focus: boolean } | Extract<MarketMonitorTurn, { kind: 'AMBIGUOUS' | 'UNSUPPORTED' }> | null {
   const mint = MINT.exec(text)?.[0];
   if (mint) return { token: fromContext(context, mint), focus: false };
-  const position = positionOf(text.replace(PT_WEEKDAY_SCHEDULE, ' '));
+  // With a weekly schedule, a bare "segunda" / "sexta" is its day ("semanalmente, sexta às 9h"), unless it is written as a position of the list.
+  const position = positionOf((WEEKLY.test(text) ? text.replace(PT_BARE_WEEKDAY, ' ') : text).replace(PT_WEEKDAY_SCHEDULE, ' '));
   if (position !== null) {
     if (!context?.list.length) return { kind: 'UNSUPPORTED', reason: 'NO_LIST' };
     const token = context.list[position];
@@ -122,14 +125,18 @@ function subjectOf(text: string, context: MarketContext | null): { readonly toke
   }
   if (FOCUS.test(text) && context?.focus.length) return { token: context.focus[0]!, focus: true };
   const plain = text.replace(/\d+(?:[.,]\d+)?\s*USDC/giu, ' ');
-  const named = /\$([A-Za-z][A-Za-z0-9]{1,11})\b|(?<![\p{L}\p{N}])([A-Z][A-Z0-9]{2,11})(?![\p{L}\p{N}])/u.exec(plain), name = named?.[1] ?? named?.[2];
-  if (name && LISTED.test(name)) return null;
   const listed = (context?.list ?? []).map((token, position) => ({ position, token }));
+  // "$WOJAK" as written; else the first word in capitals that is a listed token's symbol or a verified asset ("0.05 USD" names no token).
+  const capitals = [...plain.matchAll(/(?<![\p{L}\p{N}$])([A-Z][A-Z0-9]{2,11})(?![\p{L}\p{N}])/gu)].map(match => match[1]!);
+  const name = /\$([A-Za-z][A-Za-z0-9]{1,11})\b/u.exec(plain)?.[1]
+    ?? capitals.find(value => LISTED.test(value) || listed.some(({ token }) => shownText(token.symbol, 20)?.toLowerCase() === value.toLowerCase()));
+  if (name && LISTED.test(name)) return null;
   // "$WOJAK" or "WOJAK" as written; else a listed symbol written in any case ("Bonk", "bonk"), never one that is a word of the request itself.
   const symbol = name ?? [...new Set(listed.map(({ token }) => shownText(token.symbol, 20)).filter((value): value is string => value !== null && /^[\p{L}\p{N}]{3,20}$/u.test(value)
-    && !REQUEST_WORDS.test(value) && !LISTED.test(value) && word(value).test(plain)))].find(Boolean) ?? null;
+    && !REQUEST_WORDS.test(value) && !LISTED.test(value) && word(value).test(plain)))]
+    .sort((a, b) => word(a).exec(plain)!.index - word(b).exec(plain)!.index)[0] ?? null;
   if (!symbol) return null;
-  const candidates = listed.filter(({ token }) => token.symbol?.toLowerCase() === symbol.toLowerCase());
+  const candidates = listed.filter(({ token }) => shownText(token.symbol, 20)?.toLowerCase() === symbol.toLowerCase());
   return candidates.length === 1 ? { token: candidates[0]!.token, focus: true } : candidates.length > 1 ? { kind: 'AMBIGUOUS', name: symbol, candidates } : null;
 }
 // Words of a monitoring request: a listed token whose symbol is one of them is named by its position or mint, never by that word.
@@ -149,26 +156,32 @@ export function marketMonitorTurn(text: string, context: (MarketContext & { read
   // A mint is never read as a price, a percentage, a time or an amount.
   const plain = text.replace(MINTS, ' ');
   const monitor = MONITOR.test(plain), priced = PRICE.test(plain) || PERCENT.test(plain);
+  // "A segunda moeda", "a quinta posição": a position of the list, never a weekday of the schedule.
+  const said = plain.replace(PT_ORDINAL_USE, ' ');
   // FloFi asked how to monitor a token: a schedule and a time complete it.
   if (pending && !monitor && !priced) {
-    const time = timeWritten(plain) ?? pending.time, frequency = frequencyOf(plain) ?? pending.frequency;
+    const time = timeWritten(plain) ?? pending.time, frequency = frequencyOf(said) ?? pending.frequency;
     if (time === pending.time && frequency === pending.frequency) return null;
-    return complete(pending.token, frequency, frequency === 'WEEKLY' ? weekdayOf(plain) ?? pending.weekday : null, time);
+    return complete(pending.token, frequency, frequency === 'WEEKLY' ? weekdayOf(said) ?? pending.weekday : null, time);
   }
-  // "When it reaches $0.05 ..." is a condition; so is "if it reaches $0.05, buy 25 USDC of it" (an "if" only with the swap it would prepare).
-  const conditional = priced && (WHEN.test(plain) || (IF.test(plain) && ACTION.test(plain)));
+  // "When it reaches $0.05 ..." is a condition; so is "if it reaches $0.05, buy 25 USDC of it": an "if" only with the swap it would prepare and a
+  // movement of the price ("swap 10 USDC into it with 1% slippage if possible" is an order for now, never a condition).
+  const moves = [ABOVE, BELOW, REACH, DROP, RISE].some(pattern => pattern.test(plain));
+  const conditional = priced && (WHEN.test(plain) || (IF.test(plain) && ACTION.test(plain) && moves));
   if (!monitor && (!conditional || /\?\s*$/.test(text))) return null;
   const found = subjectOf(text, context) ?? (pending ? { token: pending.token, focus: false } : null);
   if (!found) return null;
   if ('kind' in found) return found;
   const subject = found.token;
-  if (listedMint(subject.address) || (found.focus && LISTED_SYMBOL.test(plain))) return null;
+  // A condition written on SOL, ETH or BTC ("if SOL drops below $100, buy ... of the second token") is never read as one on the token named.
+  if (listedMint(subject.address) || LISTED_SYMBOL.test(plain)) return null;
   const action = ACTION.test(plain) ? actionOf(plain) : null;
   const percent = PERCENT.exec(plain), price = PRICE.exec(plain);
   const ask = (reason: Extract<MarketMonitorTurn, { kind: 'ASK' }>['reason']): MarketMonitorTurn => ({ kind: 'ASK', reason, token: subject, pending: null });
   if (percent && (DROP.test(plain) || RISE.test(plain))) {
     const amount = decimalWritten(percent[1]!);
-    if (!amount) return ask('THRESHOLD');
+    // Both directions written ("drops ... or rises ..."): the direction is asked, never chosen.
+    if (!amount || (DROP.test(plain) && RISE.test(plain))) return ask('THRESHOLD');
     // The reference is the price the person states, or the current reference price when they say so ("from its current price"); never assumed.
     const stated = price ? decimalWritten(price[1] ?? price[2]!) : null, reference = stated ?? (CURRENT.test(plain) ? 'CURRENT' : null);
     if (!reference) return ask('REFERENCE');
@@ -178,7 +191,8 @@ export function marketMonitorTurn(text: string, context: (MarketContext & { read
   if (price) {
     const threshold = decimalWritten(price[1] ?? price[2]!);
     if (!threshold) return ask('THRESHOLD');
-    const direction = BELOW.test(plain) ? 'BELOW' : ABOVE.test(plain) ? 'ABOVE' : REACH.test(plain) || monitor ? 'REACH' : null;
+    const below = BELOW.test(plain), above = ABOVE.test(plain);
+    const direction = below && above ? null : below ? 'BELOW' : above ? 'ABOVE' : REACH.test(plain) || monitor ? 'REACH' : null;
     if (!direction) return ask('THRESHOLD');
     if (action === 'INVALID') return ask('AMOUNT');
     return { kind: 'PROPOSE', token: subject, plan: { type: 'PRICE', direction, threshold, action } };
@@ -187,8 +201,8 @@ export function marketMonitorTurn(text: string, context: (MarketContext & { read
   if (!monitor) return null;
   // A watch reports what FloFi observed; it never prepares a trade.
   if (action) return { kind: 'UNSUPPORTED', reason: 'WATCH_ACTION' };
-  const frequency = frequencyOf(plain);
-  return complete(subject, frequency, frequency === 'WEEKLY' ? weekdayOf(plain) : null, timeWritten(plain));
+  const frequency = frequencyOf(said);
+  return complete(subject, frequency, frequency === 'WEEKLY' ? weekdayOf(said) : null, timeWritten(plain));
 }
 function complete(token: MarketTokenRef, frequency: 'DAILY' | 'WEEKLY' | null, weekday: number | null, time: string | null): MarketMonitorTurn {
   const pending: MonitorPending = { token, frequency, weekday, time };
@@ -199,7 +213,8 @@ function complete(token: MarketTokenRef, frequency: 'DAILY' | 'WEEKLY' | null, w
 /** The swap the person asked for: USDC into the token (BUY), or the token into USDC (SELL), with its amount; 'INVALID' when the amount is unclear. */
 function actionOf(text: string): Action | 'INVALID' | null {
   if (SELL.test(text)) {
-    const amount = /(?:sell|vend\w*)\s+(\d+(?:[.,]\d+)?)/iu.exec(text);
+    // "sell 25% of it" states no amount of the token: the amount is asked, never read as 25 tokens.
+    const amount = /(?:sell|vend\w*)\s+(\d+(?:[.,]\d+)?)(?![\d.,]*\s*%)/iu.exec(text);
     const value = amount ? decimalWritten(amount[1]!) : null;
     return value ? { side: 'SELL', amount: value } : 'INVALID';
   }

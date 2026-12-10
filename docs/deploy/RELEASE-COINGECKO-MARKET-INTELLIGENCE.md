@@ -35,8 +35,11 @@ logs, then merge and let Vercel deploy. Decide `FLOFI_AUTOMATION_HANDOFF_MAINNET
   then nothing until the pause ends) and Next's shared Data Cache on Vercel. On the Railway worker the same provider runs on plain Node (no Data
   Cache): its own cache shares one request among the rules watching one mint within CoinGecko's 60-second window, and a watch reads its tokens
   in one batched request.
-- Web chat: each public market read is admitted per client address (30 a minute) by the existing public request limiter before CoinGecko is
-  asked. Portfolio analysis keeps the Dashboard's access gate and admission window.
+- Web chat: each public market read is admitted by the existing public request limiter before CoinGecko is asked, counted in the upstream
+  requests it can make (token research 8 on a paid plan, 5 on Demo; a list 1 to 6). Two budgets a minute: 96 per client address, and one for the
+  whole web deployment (300 on a paid plan, 24 on Demo) so many addresses together leave room for the worker and MCP on the same key. A read over
+  either answers "too many market data requests" and asks nothing upstream. Portfolio analysis keeps the Dashboard's access gate and admission
+  window. A minute budget does not cap the plan's monthly credits: watch them in CoinGecko's dashboard.
 - MCP: market tools need an authenticated account and keep its hourly budget (120 reads); portfolio keeps its own.
 - Not limited here: financial amounts, trades or anything else a person does with their funds.
 
