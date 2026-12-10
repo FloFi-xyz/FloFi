@@ -181,8 +181,10 @@ test('Save → Your workflows → exact Canvas restoration; grouped executions, 
   await expandRecordedWorkflows(library);
   await expect(library.getByRole('button', { name: `Open workflow: ${name}`, exact: true })).toHaveCount(2);
   await page.locator(`a[href="/app/dashboard/runs/${run1}#from-workflows"]`).click();
-  await expect(page.locator('main')).toContainText(run1);
-  await expect(page.locator('main')).toContainText('Evidence');
+  // V2 UX cleanup 001: the record opens on its receipt (the run identifier and evidence stay in the record); its provenance is stated.
+  await expect(page).toHaveURL(new RegExp(`/app/dashboard/runs/${run1}`));
+  await expect(page.locator('main .execution-receipt')).toContainText('Bridge — Completed');
+  await expect(page.locator('main .execution-receipt')).toContainText('Local execution · no public-chain transactions');
   expect(run1).not.toBe(run2);
   await reloadBuilder(page);
   library = await libraryWorkspace(page);
@@ -256,8 +258,8 @@ test('an owned execution record opens while every Server Action of the page is s
   page.on('response', response => { const url = new URL(response.url()); if (url.pathname === '/api/dashboard/history') reads.push(url.searchParams.get('view') ?? ''); });
   const started = Date.now();
   await page.goto(`/app/dashboard/runs/${runId}`);
-  await expect(page.locator('main')).toContainText(runId, { timeout: 8_000 });
-  await expect(page.locator('main')).toContainText('Evidence', { timeout: 8_000 });
+  await expect(page.locator('main .execution-receipt')).toContainText('Bridge — Completed', { timeout: 8_000 });
+  await expect(page.locator('main .execution-receipt')).toContainText('Local execution · no public-chain transactions', { timeout: 8_000 });
   const elapsed = Date.now() - started;
   test.info().annotations.push({ type: 'perf-01', description: `record visible after ${elapsed} ms with ${held.length} Server Actions held for 10 s; record reads: ${reads.join(',')}` });
   expect(elapsed).toBeLessThan(8_000);

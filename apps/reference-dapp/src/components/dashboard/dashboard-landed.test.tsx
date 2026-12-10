@@ -21,11 +21,12 @@ describe('Issue #149: landed-attempt indicator in the Dashboard', () => {
     expect(html).not.toContain('Not started');
     expect(html).not.toContain('nothing was sent');
   });
-  it('the saved run summary names what landed onchain', () => {
+  // V2 UX cleanup 001: the record page is its receipt (no "Landed onchain" row of the removed record section); its notice says what landed.
+  it('the saved run receipt says what landed onchain', () => {
     const html = renderToStaticMarkup(<RunDetailView view={projectDashboardRun(run)} detail={null} connection="CONNECTED" loading={false} back={noop} build={noop} execute={noop}/>);
-    expect(html).toContain('Landed onchain');
-    expect(html).toContain('Approval confirmed · main action not sent');
+    expect(html).toContain('Only the token approval is confirmed onchain. An approval moves no funds by itself, and the main action has not completed.');
+    expect(html).toContain('— Partially completed');
     expect(renderToStaticMarkup(<RunDetailView view={projectDashboardRun({ ...run, status: 'SIMULATED', attempts: [] })} detail={null} connection="CONNECTED" loading={false}
-      back={noop} build={noop} execute={noop}/>)).not.toContain('Landed onchain');
+      back={noop} build={noop} execute={noop}/>)).not.toContain('confirmed onchain');
   });
 });
