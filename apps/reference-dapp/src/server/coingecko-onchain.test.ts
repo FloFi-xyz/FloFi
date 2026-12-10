@@ -191,6 +191,24 @@ describe('CoinGecko onchain provider', () => {
     expect((await onchain.tokenMarket(token)).kind).toBe('OK');
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
+  it('CG-002: reads new pools and search on any plan, never asks for the megafilter on Demo, and pauses the whole endpoint on "paid plan required"', async () => {
+    const demo = upstream(() => json({ data: [] }));
+    const { onchain } = provider(demo.fetcher, { env: { COINGECKO_API_KEY: KEY } });
+    expect((await onchain.newPools({ chain: SOLANA_MAINNET_CHAIN, page: 2 })).kind).toBe('OK');
+    expect((await onchain.searchPools({ chain: SOLANA_MAINNET_CHAIN, query: WOJAK })).kind).toBe('OK');
+    expect(await onchain.megafilterPools({ chain: SOLANA_MAINNET_CHAIN })).toMatchObject({ kind: 'UNAVAILABLE', reason: 'PLAN_REQUIRED', status: null });
+    expect(demo.calls.map(call => call.url)).toEqual([
+      'https://api.coingecko.com/api/v3/onchain/networks/solana/new_pools?include=base_token,quote_token,dex&page=2',
+      `https://api.coingecko.com/api/v3/onchain/search/pools?query=${WOJAK}&network=solana&include=base_token,quote_token,dex&page=1`]);
+    expect(onchain.plan()).toBe('demo');
+    const basic = upstream(() => json({ status: { error_code: 10005 } }, 401)), paid = provider(basic.fetcher).onchain;
+    expect(paid.plan()).toBe('pro');
+    expect(await paid.megafilterPools({ chain: SOLANA_MAINNET_CHAIN, query: { sort: 'fdv_usd_desc' } })).toMatchObject({ reason: 'PLAN_REQUIRED', status: 401 });
+    expect(await paid.megafilterPools({ chain: SOLANA_MAINNET_CHAIN, query: { ranges: { reserve_in_usd_min: 1 } } })).toMatchObject({ reason: 'PLAN_REQUIRED' });
+    expect(basic.fetcher).toHaveBeenCalledTimes(1);
+    for (const query of [{ sort: 'symbol_asc' }, { ranges: { holder_count_min: 1 } }, { ranges: { fdv_usd_min: Number.NaN } }, { priceChangeDuration: '7d' }])
+      expect(await paid.megafilterPools({ chain: SOLANA_MAINNET_CHAIN, query: query as never })).toEqual({ kind: 'UNSUPPORTED', reason: 'INVALID_PARAMETER' });
+  });
   it.each([[401, 'UNAUTHORIZED'], [403, 'FORBIDDEN'], [429, 'RATE_LIMITED']] as const)('pauses every onchain read after HTTP %i (%s)', async (status, reason) => {
     let now = 0;
     const { fetcher } = upstream(() => json({ error: 'refused' }, status)), { onchain } = provider(fetcher, { now: () => now });

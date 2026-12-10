@@ -60,12 +60,16 @@ export type OnchainPool = {
   readonly priceChangePercentage: Windowed; readonly volumeUsd: Windowed;
   readonly createdAt: string | null;
 };
-export type OnchainPoolList = {
-  readonly chain: string; readonly network: string; readonly duration: TrendingDuration; readonly page: number;
+/** One page of a pool list (trending, new, search, megafilter). */
+export type OnchainPoolPage = {
+  readonly chain: string; readonly network: string; readonly page: number;
   readonly pools: readonly OnchainPool[];
   /** Entries CoinGecko sent that failed validation and were left out. */
   readonly omitted: number;
 };
+export type OnchainPoolList = OnchainPoolPage & { readonly duration: TrendingDuration };
+/** CoinGecko returns up to this many pools per page of a pool list. */
+export const POOLS_PER_PAGE = 20;
 /** Token-level figures, plus the token's most liquid pools with their own pool-level figures. */
 export type OnchainTokenMarket = {
   readonly token: OnchainToken;
@@ -174,14 +178,22 @@ function includedOf(network: OnchainNetwork, included: unknown) {
   return { tokens, dexes, pools };
 }
 
-/** `/onchain/networks/{network}/trending_pools?include=base_token,quote_token,dex`, or null when the answer is not that shape. */
-export function trendingPoolsFrom(body: unknown, network: OnchainNetwork, duration: TrendingDuration, page: number): OnchainPoolList | null {
+/**
+ * A page of pools with `include=base_token,quote_token,dex` (trending, new, search and megafilter answers share this shape), or null when
+ * the answer is not that shape. Pools of another network are left out (counted in `omitted`).
+ */
+export function poolPageFrom(body: unknown, network: OnchainNetwork, page: number): OnchainPoolPage | null {
   const answer = record(body);
   if (!answer || !Array.isArray(answer.data)) return null;
   const { tokens, dexes } = includedOf(network, answer.included), seen = new Set<string>();
   const pools = answer.data.map(entry => poolFrom(network, entry, tokens, dexes))
     .filter((pool): pool is OnchainPool => pool !== null && !seen.has(pool.address) && Boolean(seen.add(pool.address)));
-  return { chain: network.chain, network: network.network, duration, page, pools, omitted: answer.data.length - pools.length };
+  return { chain: network.chain, network: network.network, page, pools, omitted: answer.data.length - pools.length };
+}
+/** `/onchain/networks/{network}/trending_pools?include=base_token,quote_token,dex`, or null when the answer is not that shape. */
+export function trendingPoolsFrom(body: unknown, network: OnchainNetwork, duration: TrendingDuration, page: number): OnchainPoolList | null {
+  const list = poolPageFrom(body, network, page);
+  return list && { ...list, duration };
 }
 
 /** The `data` resource of a token answer when it is exactly the token asked, or null (never another token's data). */

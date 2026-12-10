@@ -4,29 +4,35 @@
  * (`coinGeckoConfig` in `server/market-overview.ts`, where the key alone is named). Informational only: no quote, simulation, review,
  * signature or execution reads it, and its reference prices never replace an executable protocol quote. No route serves it yet.
  *
- * Endpoints (Demo and paid plans alike; each answer's contract is in `domain/onchain-market.ts`):
+ * Endpoints (each answer's contract is in `domain/onchain-market.ts`). Demo and paid plans:
  * - `trending_pools`: `/onchain/networks/{network}/trending_pools` (pages 1 to 10; later pages need CoinGecko's Analyst plan).
  * - `token`: `/onchain/networks/{network}/tokens/{address}?include=top_pools` (token market data and its most liquid pools).
  * - `token_info`: `/onchain/networks/{network}/tokens/{address}/info` (token metadata).
+ * - CG-002 `new_pools`: `/onchain/networks/{network}/new_pools` (pools created in the past 48 hours; pages 1 to 10).
+ * - CG-002 `search_pools`: `/onchain/search/pools?query=…&network=…` (by pool address, token name, symbol or address; pages 1 to 10).
+ * Analyst plan and above only (CoinGecko's Analyst, Lite, Pro, Enterprise; never asked on the Demo plan, and a paid plan below Analyst
+ * answers "paid plan required"):
+ * - CG-002 `megafilter`: `/onchain/pools/megafilter?networks=…` (CoinGecko's own filtering and sorting of a network's pools).
  *
  * Reliability, per answer kind (`ONCHAIN_CACHE_POLICIES`): each read goes through Next's shared Data Cache for the endpoint's window, an
  * instance holds the answer as long and shares one request between concurrent callers. A timeout, network failure or 5xx is retried once
  * after a short wait; any failure is then held 2 minutes. A key-level refusal (401, 403, 429, or CoinGecko's 400 for a key on the other
  * plan's host) pauses every onchain read for 15 minutes or its longer `Retry-After` (at most 1 hour, `refusalPause`); CoinGecko's "paid plan
- * required" answer pauses only that request. While a read cannot be refreshed, its last valid answer is served marked stale up to the
+ * required" answer pauses only that endpoint. While a read cannot be refreshed, its last valid answer is served marked stale up to the
  * endpoint's limit, then the read is unavailable; nothing is ever synthesized. Each answer states when CoinGecko produced it.
  * Outcomes carry reason codes and HTTP statuses only: never the key, a request header or CoinGecko's error text.
  */
 import {
-  ONCHAIN_NETWORKS, TRENDING_DURATIONS, TRENDING_MAX_PAGE, onchainNetwork, onchainTokenIdentity, tokenMarketFrom, tokenMetadataFrom,
-  trendingPoolsFrom, type OnchainPoolList, type OnchainTokenIdentity, type OnchainTokenMarket, type OnchainTokenMetadata, type TrendingDuration,
+  ONCHAIN_NETWORKS, TRENDING_DURATIONS, TRENDING_MAX_PAGE, onchainNetwork, onchainTokenIdentity, poolPageFrom, tokenMarketFrom, tokenMetadataFrom,
+  trendingPoolsFrom, type OnchainPoolList, type OnchainPoolPage, type OnchainTokenIdentity, type OnchainTokenMarket, type OnchainTokenMetadata,
+  type TrendingDuration,
 } from '../domain/onchain-market';
 import { coinGeckoConfig, MARKET_RETRY_MS, refusalPause, type CoinGeckoConfig } from './market-overview';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
-export type OnchainEndpoint = 'trending_pools' | 'token' | 'token_info';
+export type OnchainEndpoint = 'trending_pools' | 'token' | 'token_info' | 'new_pools' | 'search_pools' | 'megafilter';
 export type OnchainCachePolicy = {
   /** How long an answer is served as fresh (and Next's shared cache keeps it, in seconds). */
   readonly freshMs: number; readonly sharedRevalidateS: number;
@@ -40,7 +46,27 @@ export const ONCHAIN_CACHE_POLICIES: Readonly<Record<OnchainEndpoint, OnchainCac
   trending_pools: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 10 * 60_000, notFoundMs: 10 * 60_000 },
   token: { freshMs: 30_000, sharedRevalidateS: 30, maxStaleMs: 5 * 60_000, notFoundMs: 10 * 60_000 },
   token_info: { freshMs: 60 * 60_000, sharedRevalidateS: 60 * 60, maxStaleMs: 24 * 60 * 60_000, notFoundMs: 60 * 60_000 },
+  // CG-002: new pools and search refresh every 60 s on Demo (30 s paid); megafilter every 30 s.
+  new_pools: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 10 * 60_000, notFoundMs: 10 * 60_000 },
+  search_pools: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 10 * 60_000, notFoundMs: 10 * 60_000 },
+  megafilter: { freshMs: 30_000, sharedRevalidateS: 30, maxStaleMs: 5 * 60_000, notFoundMs: 10 * 60_000 },
 });
+/** CoinGecko's megafilter sort orders (docs.coingecko.com, read 2026-12-10). */
+export const MEGAFILTER_SORTS = ['m5_trending', 'h1_trending', 'h6_trending', 'h24_trending', 'h24_tx_count_desc', 'h24_tx_count_asc',
+  'h24_volume_usd_desc', 'h24_volume_usd_asc', 'm5_price_change_percentage_asc', 'h1_price_change_percentage_asc', 'h6_price_change_percentage_asc',
+  'h24_price_change_percentage_asc', 'm5_price_change_percentage_desc', 'h1_price_change_percentage_desc', 'h6_price_change_percentage_desc',
+  'h24_price_change_percentage_desc', 'fdv_usd_asc', 'fdv_usd_desc', 'reserve_in_usd_asc', 'reserve_in_usd_desc', 'price_asc', 'price_desc',
+  'pool_created_at_desc'] as const;
+export type MegafilterSort = (typeof MEGAFILTER_SORTS)[number];
+/** The megafilter range parameters this provider sends (others, such as taxes or holders, are not used). */
+export const MEGAFILTER_RANGES = ['fdv_usd_min', 'fdv_usd_max', 'reserve_in_usd_min', 'reserve_in_usd_max', 'h24_volume_usd_min', 'h24_volume_usd_max',
+  'pool_created_hour_min', 'pool_created_hour_max', 'price_change_percentage_min', 'price_change_percentage_max'] as const;
+export type MegafilterRange = (typeof MEGAFILTER_RANGES)[number];
+export type MegafilterQuery = {
+  readonly sort?: MegafilterSort; readonly ranges?: Partial<Record<MegafilterRange, number>>;
+  readonly priceChangeDuration?: TrendingDuration;
+};
+export const SEARCH_QUERY_MAX = 100;
 export const ONCHAIN_TIMEOUT_MS = 5_000;
 export const ONCHAIN_ATTEMPTS = 2;
 export const ONCHAIN_RETRY_BACKOFF_MS = 300;
@@ -118,6 +144,8 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
   const entries = new Map<string, Entry>();
   const pending = new Map<string, Promise<OnchainRead<unknown>>>();
   let paused: Failure | null = null;
+  /** Endpoints CoinGecko answered "paid plan required" for, until when. */
+  const endpointPaused = new Map<OnchainEndpoint, Failure>();
 
   const entry = (key: string): Entry => {
     const kept = entries.get(key) ?? {};
@@ -178,6 +206,7 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
     const fail = (reason: OnchainUnavailableReason, status: number | null, pause: number, keyWide: boolean) => {
       const failure: Failure = { reason, status, until: now() + pause };
       if (keyWide) paused = paused && paused.until > failure.until ? paused : failure;
+      else if (reason === 'PLAN_REQUIRED') endpointPaused.set(source.endpoint, failure);
       else kept.failure = failure;
       report({ endpoint: source.endpoint, network: source.network, reason, status });
       return fallback<T>(kept, failure, source);
@@ -209,7 +238,9 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
     const key = `${endpoint}|${path}`, kept = entries.get(key), at = now();
     if (kept?.good && at < kept.good.freshUntil) return served(kept.good, source, null);
     if (kept?.notFoundUntil && at < kept.notFoundUntil) return { kind: 'NOT_FOUND', source };
-    const blocked = paused && at < paused.until ? paused : kept?.failure && at < kept.failure.until ? kept.failure : null;
+    const planRefused = endpointPaused.get(endpoint);
+    const blocked = paused && at < paused.until ? paused : planRefused && at < planRefused.until ? planRefused
+      : kept?.failure && at < kept.failure.until ? kept.failure : null;
     if (blocked) return fallback(kept ?? {}, blocked, source);
     let request = pending.get(key) as Promise<OnchainRead<T>> | undefined;
     if (!request) {
@@ -217,6 +248,11 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
       pending.set(key, request);
     }
     return request;
+  }
+
+  const validPage = (page: number) => Number.isInteger(page) && page >= 1 && page <= TRENDING_MAX_PAGE;
+  function plan(): 'demo' | 'pro' | null {
+    return coinGeckoConfig(env) ? env.COINGECKO_API_PLAN === 'pro' ? 'pro' : 'demo' : null;
   }
 
   /** `data: null` is CoinGecko's way of not knowing an address; any other shape goes to the parser. */
@@ -237,7 +273,7 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
     trendingPools({ chain, duration = '24h', page = 1 }: { chain: string; duration?: TrendingDuration; page?: number }): Promise<OnchainRead<OnchainPoolList>> {
       const network = onchainNetwork(chain);
       if (!network) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
-      if (!TRENDING_DURATIONS.includes(duration) || !Number.isInteger(page) || page < 1 || page > TRENDING_MAX_PAGE)
+      if (!TRENDING_DURATIONS.includes(duration) || !validPage(page))
         return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_PARAMETER' });
       return read('trending_pools', network.network,
         `/onchain/networks/${network.network}/trending_pools?include=base_token,quote_token,dex&duration=${duration}&page=${page}`,
@@ -249,6 +285,46 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
     /** One token's metadata, by network and address. */
     tokenMetadata: ({ chain, address }: { chain: string; address: string }): Promise<OnchainRead<OnchainTokenMetadata>> =>
       tokenRequest(chain, address, 'token_info', tokenMetadataFrom),
+    /** CG-002: pools created on a network in the past 48 hours, newest first (20 per page). */
+    newPools({ chain, page = 1 }: { chain: string; page?: number }): Promise<OnchainRead<OnchainPoolPage>> {
+      const network = onchainNetwork(chain);
+      if (!network) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
+      if (!validPage(page)) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_PARAMETER' });
+      return read('new_pools', network.network, `/onchain/networks/${network.network}/new_pools?include=base_token,quote_token,dex&page=${page}`,
+        body => poolPageFrom(body, network, page));
+    },
+    /** CG-002: pools on a network matching a pool address, token name, symbol or address (20 per page). A symbol can match several tokens. */
+    searchPools({ chain, query, page = 1 }: { chain: string; query: string; page?: number }): Promise<OnchainRead<OnchainPoolPage>> {
+      const network = onchainNetwork(chain);
+      if (!network) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
+      const text = typeof query === 'string' ? query.trim() : '';
+      if (!validPage(page) || !text || text.length > SEARCH_QUERY_MAX || [...text].some(char => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f))
+        return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_PARAMETER' });
+      return read('search_pools', network.network,
+        `/onchain/search/pools?query=${encodeURIComponent(text)}&network=${network.network}&include=base_token,quote_token,dex&page=${page}`,
+        body => poolPageFrom(body, network, page));
+    },
+    /**
+     * CG-002: CoinGecko's own filtering and sorting of a network's pools (20 per page). Analyst plan and above: on the Demo plan nothing is
+     * asked and the answer is `PLAN_REQUIRED`; a paid plan below Analyst gets the same answer from CoinGecko.
+     */
+    megafilterPools({ chain, page = 1, query = {} }: { chain: string; page?: number; query?: MegafilterQuery }): Promise<OnchainRead<OnchainPoolPage>> {
+      const network = onchainNetwork(chain);
+      if (!network) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
+      const ranges = Object.entries(query.ranges ?? {}).sort(([a], [b]) => a.localeCompare(b));
+      if (!validPage(page) || (query.sort !== undefined && !MEGAFILTER_SORTS.includes(query.sort))
+        || (query.priceChangeDuration !== undefined && !TRENDING_DURATIONS.includes(query.priceChangeDuration))
+        || ranges.some(([name, value]) => !MEGAFILTER_RANGES.includes(name as MegafilterRange) || typeof value !== 'number' || !Number.isFinite(value)))
+        return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_PARAMETER' });
+      const source: OnchainSource = { provider: 'coingecko', api: 'onchain', endpoint: 'megafilter', network: network.network };
+      if (plan() === 'demo') return Promise.resolve({ kind: 'UNAVAILABLE', reason: 'PLAN_REQUIRED', status: null, retryAfterMs: null, source });
+      const parameters = [`networks=${network.network}`, 'include=base_token,quote_token,dex', `page=${page}`,
+        ...query.sort ? [`sort=${query.sort}`] : [], ...ranges.map(([name, value]) => `${name}=${value}`),
+        ...query.priceChangeDuration ? [`price_change_percentage_duration=${query.priceChangeDuration}`] : []];
+      return read('megafilter', network.network, `/onchain/pools/megafilter?${parameters.join('&')}`, body => poolPageFrom(body, network, page));
+    },
+    /** The configured plan (`demo` or `pro`, every paid plan), or null when no usable configuration exists. */
+    plan,
     /** The networks this provider reads, by FloFi chain id. */
     networks: () => Object.keys(ONCHAIN_NETWORKS),
   };

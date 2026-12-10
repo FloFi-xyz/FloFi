@@ -2766,6 +2766,10 @@
       "path": "apps/reference-dapp/src/server/coingecko-onchain.test.ts",
       "stage": "unit"
     },
+    "app.server.market-discovery": {
+      "path": "apps/reference-dapp/src/server/market-discovery.test.ts",
+      "stage": "unit"
+    },
     "app.app.api.market.overview.route": {
       "path": "apps/reference-dapp/src/app/api/market/overview/route.test.ts",
       "stage": "unit"
@@ -10918,6 +10922,8 @@
         "apps/reference-dapp/src/server/market-asset.ts",
         "apps/reference-dapp/src/domain/onchain-market.ts",
         "apps/reference-dapp/src/server/coingecko-onchain.ts",
+        "apps/reference-dapp/src/domain/market-discovery.ts",
+        "apps/reference-dapp/src/server/market-discovery.ts",
         "apps/reference-dapp/src/app/api/market/overview/route.ts",
         "apps/reference-dapp/src/app/api/market/asset/route.ts"
       ],
@@ -10925,13 +10931,15 @@
         "app.server.market-overview",
         "app.server.market-asset",
         "app.server.coingecko-onchain",
+        "app.server.market-discovery",
         "app.app.api.market.overview.route",
         "app.app.api.market.asset.route",
         "app.server.provider-boundary"
       ],
       "gaps": [
         "Informational CoinGecko market data (V2 home cards and the token selector preview): unit suites use recorded response shapes; live reads with the configured Pro key were verified only on loopback (2026-12-07), no CI job calls the provider, and Staging needs COINGECKO_API_PLAN=pro. Nothing in quotes, simulation or execution reads it.",
-        "CG-001 CoinGecko onchain provider (Solana trending pools, token market data, token metadata): unit suite with documented response shapes only; no route or product surface reads it yet, and no live read has been verified from this build."
+        "CG-001 CoinGecko onchain provider (Solana trending pools, token market data, token metadata): unit suite with documented response shapes only; no route or product surface reads it yet, and no live read has been verified from this build.",
+        "CG-002 Market Discovery (trending, new pools, search, screen): unit suite through the onchain provider with documented response shapes only; the megafilter path (Analyst plan and above) and every live read are unverified, and no route, chat or MCP tool calls it yet."
       ]
     },
     {
