@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * CG-001 — CoinGecko's onchain (GeckoTerminal) market data, read by the server with the owner's CoinGecko key and plan
+ * (`coinGeckoConfig` in `server/market-overview.ts`, where the key alone is named). Informational only: no quote, simulation, review,
+ * signature or execution reads it, and its reference prices never replace an executable protocol quote. No route serves it yet.
+ *
+ * Endpoints (Demo and paid plans alike; each answer's contract is in `domain/onchain-market.ts`):
+ * - `trending_pools`: `/onchain/networks/{network}/trending_pools` (pages 1 to 10; later pages need CoinGecko's Analyst plan).
+ * - `token`: `/onchain/networks/{network}/tokens/{address}?include=top_pools` (token market data and its most liquid pools).
+ * - `token_info`: `/onchain/networks/{network}/tokens/{address}/info` (token metadata).
+ *
+ * Reliability, per answer kind (`ONCHAIN_CACHE_POLICIES`): each read goes through Next's shared Data Cache for the endpoint's window, an
+ * instance holds the answer as long and shares one request between concurrent callers. A timeout, network failure or 5xx is retried once
+ * after a short wait; any failure is then held 2 minutes. A key-level refusal (401, 403, 429, or CoinGecko's 400 for a key on the other
+ * plan's host) pauses every onchain read for 15 minutes or its longer `Retry-After` (at most 1 hour, `refusalPause`); CoinGecko's "paid plan
+ * required" answer pauses only that request. While a read cannot be refreshed, its last valid answer is served marked stale up to the
+ * endpoint's limit, then the read is unavailable; nothing is ever synthesized. Each answer states when CoinGecko produced it.
+ * Outcomes carry reason codes and HTTP statuses only: never the key, a request header or CoinGecko's error text.
+ */
+import {
+  ONCHAIN_NETWORKS, TRENDING_DURATIONS, TRENDING_MAX_PAGE, onchainNetwork, onchainTokenIdentity, tokenMarketFrom, tokenMetadataFrom,
+  trendingPoolsFrom, type OnchainPoolList, type OnchainTokenIdentity, type OnchainTokenMarket, type OnchainTokenMetadata, type TrendingDuration,
+} from '../domain/onchain-market';
+import { coinGeckoConfig, MARKET_RETRY_MS, refusalPause, type CoinGeckoConfig } from './market-overview';
+
+type Env = Readonly<Record<string, string | undefined>>;
+type Fetch = (url: string, init: RequestInit) => Promise<Response>;
+
+export type OnchainEndpoint = 'trending_pools' | 'token' | 'token_info';
+export type OnchainCachePolicy = {
+  /** How long an answer is served as fresh (and Next's shared cache keeps it, in seconds). */
+  readonly freshMs: number; readonly sharedRevalidateS: number;
+  /** How long after CoinGecko produced it a valid answer may still be served, marked stale, while refreshes fail. */
+  readonly maxStaleMs: number;
+  /** How long "not listed" is held. */
+  readonly notFoundMs: number;
+};
+/** CoinGecko refreshes trending pools every 60 s on Demo (30 s paid), token data every 60 s (10 s paid), token info every 60 s. */
+export const ONCHAIN_CACHE_POLICIES: Readonly<Record<OnchainEndpoint, OnchainCachePolicy>> = Object.freeze({
+  trending_pools: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 10 * 60_000, notFoundMs: 10 * 60_000 },
+  token: { freshMs: 30_000, sharedRevalidateS: 30, maxStaleMs: 5 * 60_000, notFoundMs: 10 * 60_000 },
+  token_info: { freshMs: 60 * 60_000, sharedRevalidateS: 60 * 60, maxStaleMs: 24 * 60 * 60_000, notFoundMs: 60 * 60_000 },
+});
+export const ONCHAIN_TIMEOUT_MS = 5_000;
+export const ONCHAIN_ATTEMPTS = 2;
+export const ONCHAIN_RETRY_BACKOFF_MS = 300;
+const ONCHAIN_ENTRIES = 500;
+
+export type OnchainUnavailableReason =
+  | 'NOT_CONFIGURED' | 'UNSUPPORTED_PLAN' | 'PLAN_MISMATCH' | 'PLAN_REQUIRED' | 'UNAUTHORIZED' | 'FORBIDDEN' | 'RATE_LIMITED'
+  | 'UPSTREAM_ERROR' | 'REJECTED' | 'TIMEOUT' | 'NETWORK_ERROR' | 'INVALID_RESPONSE';
+export type OnchainUnsupportedReason = 'UNSUPPORTED_NETWORK' | 'INVALID_ADDRESS' | 'INVALID_PARAMETER';
+export type OnchainSource = { readonly provider: 'coingecko'; readonly api: 'onchain'; readonly endpoint: OnchainEndpoint; readonly network: string };
+export type OnchainRead<T> =
+  | {
+    readonly kind: 'OK'; readonly data: T; readonly source: OnchainSource;
+    /** When CoinGecko produced the answer (its `Date`, never later than receipt), and its age at this read. */
+    readonly retrievedAt: string; readonly ageMs: number;
+    /** True when a refresh failed and this is the last valid answer; `staleReason` says why. */
+    readonly stale: boolean; readonly staleReason: OnchainUnavailableReason | null;
+  }
+  | { readonly kind: 'NOT_FOUND'; readonly source: OnchainSource }
+  | { readonly kind: 'UNSUPPORTED'; readonly reason: OnchainUnsupportedReason }
+  | {
+    readonly kind: 'UNAVAILABLE'; readonly reason: OnchainUnavailableReason; readonly status: number | null;
+    /** When a new request may be made, when known. */
+    readonly retryAfterMs: number | null; readonly source: OnchainSource | null;
+  };
+/** A sanitized failure event: reason code and HTTP status only. */
+export type OnchainFailureEvent = { readonly endpoint: OnchainEndpoint; readonly network: string; readonly reason: OnchainUnavailableReason;
+  readonly status: number | null };
+
+type Good = { readonly value: unknown; readonly retrievedAt: number; readonly freshUntil: number; readonly staleUntil: number };
+type Failure = { readonly reason: OnchainUnavailableReason; readonly status: number | null; readonly until: number };
+type Entry = { good?: Good; notFoundUntil?: number; failure?: Failure };
+type Fetched = { readonly ok: true; readonly body: unknown; readonly retrievedAt: number } | { readonly ok: false; readonly notFound: true }
+  | { readonly ok: false; readonly notFound?: false; readonly reason: OnchainUnavailableReason; readonly status: number | null;
+    readonly pause: number; readonly keyWide: boolean };
+
+const KEY_WIDE: readonly OnchainUnavailableReason[] = ['PLAN_MISMATCH', 'UNAUTHORIZED', 'FORBIDDEN', 'RATE_LIMITED'];
+const RETRYABLE: readonly OnchainUnavailableReason[] = ['TIMEOUT', 'NETWORK_ERROR', 'UPSTREAM_ERROR'];
+const NOT_FOUND = Symbol('NOT_FOUND');
+
+/** CoinGecko's numeric error code from a refusal body (read bounded; nothing else of the body is kept). */
+async function errorCode(response: Response): Promise<number | null> {
+  try {
+    const parsed: unknown = JSON.parse((await response.text()).slice(0, 4096));
+    const body = parsed !== null && typeof parsed === 'object' ? parsed as Record<string, unknown> : {};
+    const status = body.status !== null && typeof body.status === 'object' ? body.status as Record<string, unknown> : {};
+    const code = status.error_code ?? body.error_code;
+    return typeof code === 'number' && Number.isInteger(code) ? code : null;
+  } catch { return null; }
+}
+/** The reason of a non-2xx answer other than 404. CoinGecko: 10010/10011 key on the other plan's host, 10005 paid plan required. */
+function refusalReason(status: number, code: number | null): OnchainUnavailableReason {
+  if (code === 10010 || code === 10011) return 'PLAN_MISMATCH';
+  if (code === 10005) return 'PLAN_REQUIRED';
+  if (status === 401) return 'UNAUTHORIZED';
+  if (status === 403) return 'FORBIDDEN';
+  if (status === 429) return 'RATE_LIMITED';
+  return status >= 500 ? 'UPSTREAM_ERROR' : 'REJECTED';
+}
+const timedOut = (error: unknown) => {
+  const name = (error as { name?: unknown } | null)?.name;
+  return name === 'TimeoutError' || name === 'AbortError';
+};
+
+/** Why no configuration is usable: a plan other than `demo`/`pro` is unsupported; otherwise the key is missing or malformed. */
+function configurationProblem(env: Env): OnchainUnavailableReason {
+  const plan = env.COINGECKO_API_PLAN ?? 'demo';
+  return plan === 'demo' || plan === 'pro' ? 'NOT_CONFIGURED' : 'UNSUPPORTED_PLAN';
+}
+
+export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Date.now, sleep = (ms: number) => new Promise<void>(done => setTimeout(done, ms)),
+  timeoutMs = ONCHAIN_TIMEOUT_MS, report = () => {} }: {
+  env: Env; fetcher?: Fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; timeoutMs?: number; report?: (event: OnchainFailureEvent) => void;
+}) {
+  const entries = new Map<string, Entry>();
+  const pending = new Map<string, Promise<OnchainRead<unknown>>>();
+  let paused: Failure | null = null;
+
+  const entry = (key: string): Entry => {
+    const kept = entries.get(key) ?? {};
+    entries.delete(key);
+    entries.set(key, kept);
+    while (entries.size > ONCHAIN_ENTRIES) entries.delete(entries.keys().next().value!);
+    return kept;
+  };
+
+  async function fetchOnce(config: CoinGeckoConfig, path: string, policy: OnchainCachePolicy): Promise<Fetched> {
+    let response: Response;
+    try {
+      response = await fetcher(`${config.base}${path}`, {
+        headers: { accept: 'application/json', [config.header]: config.key }, cache: 'force-cache', next: { revalidate: policy.sharedRevalidateS },
+        redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (error) {
+      return { ok: false, reason: timedOut(error) ? 'TIMEOUT' : 'NETWORK_ERROR', status: null, pause: MARKET_RETRY_MS, keyWide: false };
+    }
+    if (response.status === 404) return { ok: false, notFound: true };
+    if (!response.ok) {
+      const reason = refusalReason(response.status, await errorCode(response));
+      const keyWide = KEY_WIDE.includes(reason);
+      return { ok: false, reason, status: response.status, keyWide,
+        pause: keyWide || reason === 'PLAN_REQUIRED' ? Math.max(refusalPause(response), MARKET_RETRY_MS) : MARKET_RETRY_MS };
+    }
+    try {
+      const body: unknown = await response.json();
+      const stated = Date.parse(response.headers.get('date') ?? ''), received = now();
+      return { ok: true, body, retrievedAt: Number.isFinite(stated) ? Math.min(stated, received) : received };
+    } catch (error) {
+      return { ok: false, reason: timedOut(error) ? 'TIMEOUT' : 'INVALID_RESPONSE', status: response.status, pause: MARKET_RETRY_MS, keyWide: false };
+    }
+  }
+  async function fetchBounded(config: CoinGeckoConfig, path: string, policy: OnchainCachePolicy): Promise<Fetched> {
+    for (let attempt = 1; ; attempt += 1) {
+      const fetched = await fetchOnce(config, path, policy);
+      if (fetched.ok || fetched.notFound || !RETRYABLE.includes(fetched.reason) || attempt >= ONCHAIN_ATTEMPTS) return fetched;
+      await sleep(ONCHAIN_RETRY_BACKOFF_MS * attempt);
+    }
+  }
+
+  function served<T>(good: Good, source: OnchainSource, staleReason: OnchainUnavailableReason | null): OnchainRead<T> {
+    return { kind: 'OK', data: good.value as T, source, retrievedAt: new Date(good.retrievedAt).toISOString(), ageMs: Math.max(0, now() - good.retrievedAt),
+      stale: staleReason !== null, staleReason };
+  }
+  /** The last valid answer, marked stale, while it is within its limit; else the failure. */
+  function fallback<T>(kept: Entry, failure: Failure, source: OnchainSource): OnchainRead<T> {
+    if (kept.good && now() < kept.good.staleUntil) return served(kept.good, source, failure.reason);
+    return { kind: 'UNAVAILABLE', reason: failure.reason, status: failure.status, retryAfterMs: Math.max(0, failure.until - now()), source };
+  }
+
+  async function refresh<T>(config: CoinGeckoConfig, key: string, path: string, source: OnchainSource,
+    parse: (body: unknown) => T | null | typeof NOT_FOUND): Promise<OnchainRead<T>> {
+    const policy = ONCHAIN_CACHE_POLICIES[source.endpoint];
+    const fetched = await fetchBounded(config, path, policy);
+    const kept = entry(key);
+    const fail = (reason: OnchainUnavailableReason, status: number | null, pause: number, keyWide: boolean) => {
+      const failure: Failure = { reason, status, until: now() + pause };
+      if (keyWide) paused = paused && paused.until > failure.until ? paused : failure;
+      else kept.failure = failure;
+      report({ endpoint: source.endpoint, network: source.network, reason, status });
+      return fallback<T>(kept, failure, source);
+    };
+    if (!fetched.ok && fetched.notFound) {
+      delete kept.good; delete kept.failure;
+      kept.notFoundUntil = now() + policy.notFoundMs;
+      return { kind: 'NOT_FOUND', source };
+    }
+    if (!fetched.ok) return fail(fetched.reason, fetched.status, fetched.pause, fetched.keyWide);
+    const value = parse(fetched.body);
+    if (value === NOT_FOUND) {
+      delete kept.good; delete kept.failure;
+      kept.notFoundUntil = now() + policy.notFoundMs;
+      return { kind: 'NOT_FOUND', source };
+    }
+    if (value === null) return fail('INVALID_RESPONSE', 200, MARKET_RETRY_MS, false);
+    const good: Good = { value, retrievedAt: fetched.retrievedAt, freshUntil: now() + policy.freshMs, staleUntil: fetched.retrievedAt + policy.maxStaleMs };
+    kept.good = good; delete kept.failure; delete kept.notFoundUntil;
+    return served(good, source, null);
+  }
+
+  /** The held answer while fresh, else one shared request (unless paused or recently failed: then the stale answer or the failure). */
+  async function read<T>(endpoint: OnchainEndpoint, network: string, path: string, parse: (body: unknown) => T | null | typeof NOT_FOUND):
+    Promise<OnchainRead<T>> {
+    const source: OnchainSource = { provider: 'coingecko', api: 'onchain', endpoint, network };
+    const config = coinGeckoConfig(env);
+    if (!config) return { kind: 'UNAVAILABLE', reason: configurationProblem(env), status: null, retryAfterMs: null, source };
+    const key = `${endpoint}|${path}`, kept = entries.get(key), at = now();
+    if (kept?.good && at < kept.good.freshUntil) return served(kept.good, source, null);
+    if (kept?.notFoundUntil && at < kept.notFoundUntil) return { kind: 'NOT_FOUND', source };
+    const blocked = paused && at < paused.until ? paused : kept?.failure && at < kept.failure.until ? kept.failure : null;
+    if (blocked) return fallback(kept ?? {}, blocked, source);
+    let request = pending.get(key) as Promise<OnchainRead<T>> | undefined;
+    if (!request) {
+      request = refresh(config, key, path, source, parse).finally(() => pending.delete(key));
+      pending.set(key, request);
+    }
+    return request;
+  }
+
+  /** `data: null` is CoinGecko's way of not knowing an address; any other shape goes to the parser. */
+  const tokenParse = <T>(parse: (body: unknown, identity: OnchainTokenIdentity) => T | null, identity: OnchainTokenIdentity) =>
+    (body: unknown): T | null | typeof NOT_FOUND => body !== null && typeof body === 'object' && 'data' in body && body.data === null
+      ? NOT_FOUND : parse(body, identity);
+  const tokenRequest = <T>(chain: string, address: string, endpoint: 'token' | 'token_info',
+    parse: (body: unknown, identity: OnchainTokenIdentity) => T | null): Promise<OnchainRead<T>> => {
+    if (!onchainNetwork(chain)) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
+    const identity = onchainTokenIdentity(chain, address);
+    if (!identity) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_ADDRESS' });
+    const path = `/onchain/networks/${identity.network}/tokens/${identity.address}${endpoint === 'token' ? '?include=top_pools' : '/info'}`;
+    return read(endpoint, identity.network, path, tokenParse(parse, identity));
+  };
+
+  return {
+    /** Trending pools of a network (20 per page), with their tokens and DEX. */
+    trendingPools({ chain, duration = '24h', page = 1 }: { chain: string; duration?: TrendingDuration; page?: number }): Promise<OnchainRead<OnchainPoolList>> {
+      const network = onchainNetwork(chain);
+      if (!network) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
+      if (!TRENDING_DURATIONS.includes(duration) || !Number.isInteger(page) || page < 1 || page > TRENDING_MAX_PAGE)
+        return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_PARAMETER' });
+      return read('trending_pools', network.network,
+        `/onchain/networks/${network.network}/trending_pools?include=base_token,quote_token,dex&duration=${duration}&page=${page}`,
+        body => trendingPoolsFrom(body, network, duration, page));
+    },
+    /** One token's market data (token-level figures and its top pools' pool-level figures), by network and address. */
+    tokenMarket: ({ chain, address }: { chain: string; address: string }): Promise<OnchainRead<OnchainTokenMarket>> =>
+      tokenRequest(chain, address, 'token', tokenMarketFrom),
+    /** One token's metadata, by network and address. */
+    tokenMetadata: ({ chain, address }: { chain: string; address: string }): Promise<OnchainRead<OnchainTokenMetadata>> =>
+      tokenRequest(chain, address, 'token_info', tokenMetadataFrom),
+    /** The networks this provider reads, by FloFi chain id. */
+    networks: () => Object.keys(ONCHAIN_NETWORKS),
+  };
+}
+
+export type CoinGeckoOnchainProvider = ReturnType<typeof createCoinGeckoOnchainProvider>;
+export const coinGeckoOnchain = createCoinGeckoOnchainProvider({ env: process.env });
