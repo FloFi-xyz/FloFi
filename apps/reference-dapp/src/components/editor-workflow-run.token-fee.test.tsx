@@ -57,10 +57,8 @@ const state = (patch: Partial<EditorWorkflowRunState>): EditorWorkflowRunState =
   end: vi.fn(), dismiss: vi.fn(), endAndReview: vi.fn(), ...patch });
 const render = (s: EditorWorkflowRunState, language: Language = 'EN') =>
   renderToStaticMarkup(<LocaleProvider initialLanguage={language}><EditorWorkflowRunPanel state={s} actionsOutside/></LocaleProvider>);
-// V2 UX cleanup 001: the Review before a run has no Technical details (everything it renders is visible); the group's mechanism facts it held are
-// stated once the request is under way (`started`), which is where these tests read them.
-const visible = (html: string) => html.includes('<details') ? html.slice(0, html.indexOf('<details')) : html;
-const technicalOf = (html: string) => html;
+const visible = (html: string) => html.slice(0, html.indexOf('<details'));
+const technicalOf = (html: string) => html.slice(html.indexOf('<details'));
 
 describe('review UX3: a Circle-paid request\'s USDC permit is a visible token permission', () => {
   it('names Circle\'s paymaster, the cap and what stays approved (EN/PT); never "No new token permission"', () => {
@@ -74,25 +72,24 @@ describe('review UX3: a Circle-paid request\'s USDC permit is a visible token pe
   });
 });
 
-describe('review UX7: the facts of a Circle-paid group say two signatures and one operation', () => {
+describe('review UX7: Technical details of a Circle-paid group say two signatures and one operation', () => {
   it('never "One wallet confirmation", "calls in the batch" or "one per group" for it (EN/PT)', () => {
-    expect(render(state({}))).not.toContain('Technical details');
-    const technical = technicalOf(render(state({ started: true })));
+    const technical = technicalOf(render(state({})));
     expect(technical).toContain('All 2 steps run as ONE operation on Base from your own account: two signatures in your wallet');
     // BUILD-FLOFI-EDITOR-VISUAL-FIDELITY-002: how the group runs and its calls are separate labelled rows of "Fees and permissions".
     expect(technical).toContain('<dd>Two signatures: a USDC permit for the fee, then the operation</dd></div><div><dt>Calls</dt><dd>4 calls in the operation (2 token approvals)</dd>');
     expect(technical).toContain('Network fee, at most 0.21 USDC — paid from your USDC through Circle');
     for (const wrong of ['One wallet confirmation: one atomic transaction', 'one per group', 'calls in the batch', 'ONE wallet confirmation'])
       expect(technical, wrong).not.toContain(wrong);
-    expect(technicalOf(render(state({ started: true }), 'PT'))).toContain('As 2 etapas rodam como UMA operação em Base da sua própria conta');
+    expect(technicalOf(render(state({}), 'PT'))).toContain('As 2 etapas rodam como UMA operação em Base da sua própria conta');
     // A grouped workflow with a Circle-paid group: wallet requests, never "one per group".
     const grouped = technicalOf(render(state({ review: circleReview({ groups: [circleReview().groups[0]!, { ...swapBridgeReview().groups[0]!, index: 1, steps: [1, 1],
-      calls: null, fee: null, signing: 'WHEN_DUE' }], counts: { ...circleReview().counts, walletPrompts: 3 } }), started: true })));
+      calls: null, fee: null, signing: 'WHEN_DUE' }], counts: { ...circleReview().counts, walletPrompts: 3 } }) })));
     expect(grouped).toContain('All 2 steps run in 3 wallet requests: a group whose network fee is paid from your USDC through Circle asks for two signatures');
     expect(grouped).not.toContain('one per group');
   });
   it('a native group keeps its own words', () => {
-    const technical = technicalOf(render(state({ review: swapBridgeReview(), started: true })));
+    const technical = technicalOf(render(state({ review: swapBridgeReview() })));
     expect(technical).toContain('<dd>One wallet confirmation: one atomic transaction</dd></div><div><dt>Calls</dt><dd>4 calls in the batch (2 token approvals)</dd>');
     expect(technical).not.toContain('Circle');
   });
@@ -241,12 +238,12 @@ describe('R06: the native network fee of a group at six significant digits', () 
     return swapBridgeReview({ groups: [{ ...base.groups[0]!, fee: { ...base.groups[0]!.fee!, estimatedWei, maxWei } }] });
   };
   it('rounds up the estimate and the ceiling at six significant digits', () => {
-    const html = render(state({ review: review('57923834925903535', '115847669851807070'), started: true }));
+    const html = render(state({ review: review('57923834925903535', '115847669851807070') }));
     expect(html).toContain('about 0.0579239 ETH in network fees (up to 0.115848 ETH at today&#x27;s prices; your wallet sets the final fee)');
     expect(html).not.toContain('0.057924 ETH');
   });
   it('a fee below a millionth of an ETH keeps its significant digits instead of "< 0.000001 ETH"', () => {
-    const html = render(state({ review: review('123456789', '987654321987'), started: true }));
+    const html = render(state({ review: review('123456789', '987654321987') }));
     expect(html).toContain('about 0.000000000123457 ETH in network fees (up to 0.000000987655 ETH');
     expect(html).not.toContain('&lt; 0.000001 ETH');
   });

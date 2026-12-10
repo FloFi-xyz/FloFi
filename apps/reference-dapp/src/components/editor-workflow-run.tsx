@@ -1126,7 +1126,7 @@ function StepAmounts({ step }: { step: ReviewStepItem }) {
 }
 /**
  * UX-01 (Simulate, icons) and UX-03 (Execute, numbered): the whole-workflow Review's steps in the shared step card — the same values as the Review's
- * own lines (`reviewBlockView`), the recipient shortened with its full address one click away .
+ * own lines (`reviewBlockView`), the recipient shortened with its full address one click away (and in full under "Technical details").
  */
 function ReviewStepsCard({ review, variant }: { review: EditorExecutionReview; variant: 'icons' | 'numbered' }) {
   const items = reviewStepItems(review).map(step => ({ key: String(step.index), action: step.action, title: STEP_TITLE[step.action] ?? step.action,
@@ -1185,7 +1185,7 @@ export function EditorWorkflowSimulateAction({ state, disabled = false, reason =
   </div>;
 }
 
-export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 'execute', summary = null, next = null }: { state: EditorWorkflowRunState;
+export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 'execute', summary = null, facts = null, next = null }: { state: EditorWorkflowRunState;
   /** UX-05: on Simulate, the panel's one next action once the result is valid (Continue to authorization: navigation to Execute only). */
   next?: ReactNode;
   /** The chat-first Editor hosts the Review's primary action in its footer (`EditorWorkflowRunPrimaryAction`); the panel shows none before a run. */
@@ -1198,7 +1198,12 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
    */
   stage?: 'simulate' | 'execute';
   /** C2: the workflow's operations as configured on the Canvas (`OperationSummary`), shown in place of the expired Review's figures. */
-  summary?: ReactNode }) {
+  summary?: ReactNode;
+  /**
+   * BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (approved reference, expired review): the configured workflow's secondary facts (`WorkflowTechnicalFacts`)
+   * under C2's collapsed "Technical details" — never the expired Review's figures.
+   */
+  facts?: ReactNode }) {
   const { t: tr, language } = useLocale();
   const { review, run, phase, error } = state;
   const [now, setNow] = useState(() => Date.now());
@@ -1293,7 +1298,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
     : g.state === 'FAILED' && g.code === 'BRIDGE_REFUNDED' ? tr('Refunded') : tr(stateText(GROUP_STATE, g));
   const bridgeTo = review?.steps.find(step => step.action === 'bridge')?.destination ?? null;
   // Board 06: before any run exists (nothing authorized yet), the Review reads as what the owner is authorizing, in plain words; everything else it
-  // said before stays in its records (V2 UX cleanup 001: no Technical details). A run, or one that cannot be loaded, keeps its own view.
+  // said before stays one click away under "Technical details". A run, or one that cannot be loaded, keeps its own view.
   const fresh = !run && !state.started && !state.unloaded && (Boolean(review) || state.canReview);
   // The chat-first Editor hosts this Review's ONE primary action (Review / Authorize) in its footer (`EditorWorkflowRunPrimaryAction`).
   const footerActions = fresh && actionsOutside;
@@ -1352,22 +1357,6 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
       <dd className="numeric">{floor ? tr('{0} (FloFi requires at least 2.00)', healthFactor(hf)) : healthFactor(hf)}</dd></div>;
   }).filter(Boolean) : [];
   const batchDeadline = review?.groups.some(g => g.strategy === 'EVM_WALLET_BATCH');
-  // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the FloFi fee a group's batch carries (one line). Before Authorize: the legs this Review prepared
-  // (charged in the batch you confirm); afterwards: the run's own group. V2 UX cleanup 001: also a visible row of the Review before signing.
-  const platformFeeRow = (g: NonNullable<typeof review>['groups'][number], live: NonNullable<typeof run>['groups'][number] | undefined) => {
-    if (!(live ? live.platformFee : g.platformFee)) return null;
-    const legs = live ? live.platformFee!.legs : g.platformFee!.legs, collected = live?.platformFee?.collected === true;
-    const disclosure = platformFeeDisclosure({ status: 'FEEABLE', lines: legs.map(l => ({ chainId: g.chain,
-      address: l.token ?? '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', decimals: l.decimals, principal: '0', fee: l.amount })) }, language === 'PT' ? 'PT' : 'EN', true);
-    return disclosure ? <div key={`platform-fee-${g.index}`} data-platform-fee={collected ? 'collected' : 'charged'}><dt>{disclosure.label}</dt>
-      <dd>{disclosure.value}{collected ? ` · ${tr('Collected')}` : ''}</dd></div> : null;
-  };
-  // Every wallet batch expires on chain at its preparation's validity: through each swap's own deadline, else a deadline guard as its first call (a
-  // transfer-only batch too). A batch FloFi cannot give one is refused (USER_FUNDED_DEADLINE_UNAVAILABLE), never sent without it.
-  const deadlineNote = review && batchDeadline ? <p className="muted">{tr(review.steps.some(step => step.action === 'swap'
-    && review.groups.some(g => g.strategy === 'EVM_WALLET_BATCH' && g.steps[0] <= step.index && step.index <= g.steps[1]))
-    ? 'Confirm the wallet request promptly: about 10 minutes after FloFi prepares it, an on-chain deadline refuses the whole batch (your wallet would still pay the network fee). Each swap\'s minimum is fixed when FloFi prepares the request.'
-    : 'Confirm the wallet request promptly: about 10 minutes after FloFi prepares it, an on-chain deadline refuses the whole batch (your wallet would still pay the network fee).')}</p> : null;
   const technical = review && <>
     <TechnicalGroup title="Operations">
         {/* Review round 2 (ADR-0009): who pays the one confirmation's network fee follows its sponsorship — FloFi offers to pay a REQUIRED one (the
@@ -1418,7 +1407,14 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
           {g.calls && <div><dt>{tr('Calls')}</dt><dd>{tr(g.gasPayment ? '{0} calls in the operation ({1} token approvals)' : '{0} calls in the batch ({1} token approvals)', String(g.calls.length), String(g.approvals ?? 0))}</dd></div>}
           {fee && <div><dt>{tr('Network fee')}</dt><dd>{fee}</dd></div>}
           {/* BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the FloFi fee this batch carries (one line), in the same batch the wallet confirms. */}
-          {platformFeeRow(g, live)}
+          {(live ? live.platformFee : g.platformFee) && (() => {
+            // Before Authorize: the legs this Review prepared (charged in the batch you confirm); afterwards: the run's own group.
+            const legs = live ? live.platformFee!.legs : g.platformFee!.legs, collected = live?.platformFee?.collected === true;
+            const disclosure = platformFeeDisclosure({ status: 'FEEABLE', lines: legs.map(l => ({ chainId: g.chain,
+              address: l.token ?? '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', decimals: l.decimals, principal: '0', fee: l.amount })) }, language === 'PT' ? 'PT' : 'EN', true);
+            return disclosure ? <div data-platform-fee={collected ? 'collected' : 'charged'}><dt>{disclosure.label}</dt>
+              <dd>{disclosure.value}{collected ? ` · ${tr('Collected')}` : ''}</dd></div> : null;
+          })()}
           {g.fee?.sponsorship === 'OFFERED' && <div><dt>{tr('Sponsorship')}</dt><dd>{tr('Sponsored network fee: FloFi offers to pay it when your wallet supports it; otherwise your wallet pays the estimate above')}</dd></div>}
           {circle && <div><dt>Circle</dt><dd>{circle}</dd></div>}
           {live && <div><dt>{tr('Status')}</dt><dd>{groupWords(live)}</dd></div>}
@@ -1436,7 +1432,12 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
         {' · '}{tr(counts.signatures === 1 ? '1 signature' : '{0} signatures', String(counts.signatures))}{counts.networkSwitches ? ` · ${tr('{0} network switches', String(counts.networkSwitches))}` : ''}
         {counts.oneTimeSetup.includes('EVM_SMART_ACCOUNT_UPGRADE') ? ` · ${tr('your wallet may upgrade this account to its smart account inside the same confirmation (one time)')}` : ''}</dd></div></dl>}
       {counts && <p className="muted">{tr('Before it, your wallet may ask to switch to {0} if it is on another network and, once per session, to sign FloFi\'s sign-in message (no transaction).', review.groups[0]?.network ?? '')}</p>}
-      {deadlineNote}
+      {/* Every wallet batch expires on chain at its preparation's validity: through each swap's own deadline, else a deadline guard as its first
+          call (a transfer-only batch too). A batch FloFi cannot give one is refused (USER_FUNDED_DEADLINE_UNAVAILABLE), never sent without it. */}
+      {batchDeadline && <p className="muted">{tr(review.steps.some(step => step.action === 'swap'
+        && review.groups.some(g => g.strategy === 'EVM_WALLET_BATCH' && g.steps[0] <= step.index && step.index <= g.steps[1]))
+        ? 'Confirm the wallet request promptly: about 10 minutes after FloFi prepares it, an on-chain deadline refuses the whole batch (your wallet would still pay the network fee). Each swap\'s minimum is fixed when FloFi prepares the request.'
+        : 'Confirm the wallet request promptly: about 10 minutes after FloFi prepares it, an on-chain deadline refuses the whole batch (your wallet would still pay the network fee).')}</p>}
     </TechnicalGroup>}
     {review.validUntil && !run && <TechnicalGroup title="Identifiers and evidence">
       <dl className="technical-rows"><div><dt>{tr('Prices')}</dt><dd>{expired ? tr('Expired at {0}: review again to refresh them before authorizing.', fmtTime(review.validUntil, language))
@@ -1480,9 +1481,9 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
         : tr('FloFi offers to pay the network fee; your wallet pays it only if it does not support sponsored fees.')),
     ...sponsoredGroups.length < review.groups.length ? [tr('Your wallet pays every other network fee.')] : [], tr('FloFi never signs or sends for you.')].join(' ');
   // "Review again" stays reachable before a run, never as a second primary: the footer's when it offers it (expired, or not groupable), else a quiet
-  // control beside the amber line (a refusal may ask for a fresh quote) or, where the panel keeps its own actions, below the Review.
+  // control beside the amber line (a refusal may ask for a fresh quote) or under "Technical details".
   const footerReviews = footerActions && (!state.grouped || expired);
-  const quietReview = !fresh || !review || !state.canReview || footerReviews ? null : alert ? 'alert' : 'below';
+  const quietReview = !fresh || !review || !state.canReview || footerReviews ? null : alert ? 'alert' : 'details';
   const reviewAgain = <button type="button" className="quiet review-block-again" disabled={busy} aria-busy={phase === 'reviewing' || undefined}
     onClick={() => void state.startReview()}>{tr(phase === 'reviewing' ? 'Reviewing the whole workflow…' : 'Review again')}</button>;
   // BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: Workflow progress, by default, says what the owner needs — the workflow's status; each step's operation,
@@ -1561,6 +1562,9 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
           <div><dt>{tr('Token permission')}</dt><dd><RefreshBadge text="Depends on the updated review" hint="The token permission is confirmed again by the refreshed review."/></dd></div>
           {block && <div><dt>{tr('Wallet requests')}</dt><dd><span>{rich(tr, block.walletRequests)}</span></dd></div>}
         </dl>
+        <details className="review-panel-technical review-block-technical"><summary>{tr('Technical details')}</summary><TechnicalBody>
+          {review.validUntil && <p className="workflow-technical-expired">{tr('The previous review expired at {0}; its values are no longer current and are not shown.', fmtTime(review.validUntil, language))}</p>}
+          {facts}</TechnicalBody></details>
       </div>
     </>}
     {fresh && !feeBlocked && stage === 'simulate' && review && block && !expired && <>
@@ -1571,12 +1575,11 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
       <dl className="review-panel-rows review-block-rows review-decision-rows">
         {block.minimum && <div><dt>{tr('Minimum you receive')}</dt><dd title={block.minimum.full ?? undefined}><span>{rich(tr, block.minimum)}</span></dd></div>}
         {block.fee && <MaximumFeeRow value={feeValue(block)} walletPays={walletPays} priced={priced} valueTitle={block.fee.full ?? undefined}/>}
-        {/* V2 UX cleanup 001: the FloFi fee each batch carries and the Aave health factor after it, when they apply. */}
-        {review.groups.map(g => platformFeeRow(g, undefined))}{healthRows}
       </dl>
       {nativeLater}
       {/* UX-05: the ONE next action of a valid result, in the panel where the owner reads it (navigation to Execute; nothing is signed here). */}
       {next && <div className="simulation-panel-action">{next}</div>}
+      <details className="review-panel-technical review-block-technical"><summary>{tr('Technical details')}</summary><TechnicalBody>{technical}</TechnicalBody></details>
     </>}
     {fresh && !feeBlocked && stage === 'execute' && !(expired && review && state.grouped) && <>
       {alert && <p className="review-block-alert" role="alert">{alert}{quietReview === 'alert' && <> {reviewAgain}</>}</p>}
@@ -1599,8 +1602,6 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
         <dl className="review-panel-rows review-block-rows review-decision-rows">
           {block.minimum && <div><dt>{tr('Minimum you receive')}</dt><dd title={block.minimum.full ?? undefined}><span>{rich(tr, block.minimum)}</span></dd></div>}
           {block.fee && <MaximumFeeRow value={feeValue(block)} walletPays={walletPays} priced={priced} valueTitle={block.fee.full ?? undefined}/>}
-          {/* V2 UX cleanup 001: the FloFi fee each batch carries and the Aave health factor after it, when they apply. */}
-          {review!.groups.map(g => platformFeeRow(g, undefined))}{healthRows}
           {/* UX-03: each token approval as "Access to <token>": its limit and who may spend it, before anything is signed (same approvals as before). */}
           {(block.access ?? []).map(line => <div key={`${line.step}:${line.symbol}`} className="review-access-row" data-review-access={line.symbol}><dt>{tr('Access to {0}', line.symbol)}</dt>
             <dd><span className="numeric" title={line.full ?? undefined}>{tr('Up to {0}', line.limit)}</span><small className="review-block-qualifier">{tr('{0} can use it', line.spender)}</small></dd></div>)}
@@ -1612,11 +1613,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
         {nativeLater}
         {/* UX-03: "your wallet pays" is said beside the fee; only a fee FloFi sponsors or Circle takes in USDC keeps its own sentence here. */}
         {!walletPays && <p className="review-panel-note">{feeNote}</p>}
-        {/* V2 UX cleanup 001: a wallet batch's on-chain deadline, before it is signed. */}
-        {deadlineNote}
-        {/* V2 UX cleanup 001: the quiet control that sat under Technical details. The chat-first Editor's footer hosts the ONE action (and "Refresh
-            review" once a Review expires or cannot be grouped), so it is drawn only where the panel keeps its own actions. */}
-        {quietReview === 'below' && !footerActions && <p className="review-block-again-row">{reviewAgain}</p>}
+        <details className="review-panel-technical review-block-technical"><summary>{tr('Technical details')}</summary><TechnicalBody>{quietReview === 'details' && <p>{reviewAgain}</p>}{technical}</TechnicalBody></details>
       </>}
     </>}
     {!fresh && <h3>{tr(run ? 'Workflow progress' : 'Review the whole workflow')}</h3>}
@@ -1675,7 +1672,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
     {refusal && !fresh && <p className="error-banner" role="alert">{refusal}</p>}
     {/* Board 07: a native-fee shortfall found while preparing this Review shows the server's own numbers (no run exists yet: nothing was sent). */}
     {feeBlocked && <BlockerPanel simulation={stage === 'simulate'} title={refusal ?? ''} message={refusal ?? ''} error={review!.refusal!.code} owner={review!.owner}
-      feeShortfall={review!.refusal!.evidence!}/>}
+      feeShortfall={review!.refusal!.evidence!} technical={fresh ? <details className="review-panel-technical"><summary>{tr('Technical details, for support')}</summary><TechnicalBody label="Technical details, for support">{technical}</TechnicalBody></details> : null}/>}
     {state.updated.length > 0 && <div className="editor-run-update" role="alert">
       <p>{tr(!state.updated.every(u => u.reviewed) ? 'Confirm what your wallet will be asked:' : state.updated.some(u => u.kind === 'fee')
         ? 'Prices moved since your review. Confirm what your wallet will be asked:' : 'Prices moved since your review. Your wallet would be asked with these minimums:')}</p>

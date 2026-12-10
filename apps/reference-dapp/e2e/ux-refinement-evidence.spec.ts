@@ -89,13 +89,11 @@ const footer = (page: Page) => page.locator('footer.summary-bar');
 
 
 const VIEW = { width: Number(process.env.CAP_W ?? 1815), height: Number(process.env.CAP_H ?? 866) };
-/**
- * BUILD-FLOFI-EDITOR-VISUAL-FIDELITY-002: the Review as the owner sees it (viewport and whole page). V2 UX cleanup 001 (owner-authorized): the public
- * Review has no Technical details to open, so the capture asserts there is none.
- */
+/** BUILD-FLOFI-EDITOR-VISUAL-FIDELITY-002: the visible Technical details opened (viewport and whole page, so a page that grows shows it), then closed. */
 async function snapDetails(page: Page, name: string) {
-  await expect(page.locator('main details.review-panel-technical:visible')).toHaveCount(0);
-  await expect(page.locator('main')).not.toContainText('Technical details');
+  const details = page.locator('main details.review-panel-technical:visible').first();
+  await details.locator('> summary').click();
+  await expect(details).toHaveAttribute('open', '');
   await page.waitForTimeout(500);
   const dir = process.env.FLOFI_UX_EVIDENCE_DIR!; mkdirSync(dir, { recursive: true });
   await page.waitForTimeout(400);
@@ -104,6 +102,8 @@ async function snapDetails(page: Page, name: string) {
   await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(400);
   await page.screenshot({ path: `${dir}/${name}-mobile.png`, fullPage: true });
   await page.setViewportSize(VIEW); await page.waitForTimeout(300);
+  await details.locator('> summary').click();
+  await expect(details).not.toHaveAttribute('open', '');
   await page.evaluate(() => window.scrollTo(0, 0));
 }
 async function snap(page: Page, name: string) {

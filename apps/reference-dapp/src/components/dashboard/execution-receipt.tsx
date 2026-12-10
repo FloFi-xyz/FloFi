@@ -3,7 +3,7 @@
 /**
  * BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (workstream B): a historical execution opens on a simple financial receipt — the operation and its outcome,
  * when, what was sent and received, network, protocol, known network cost, wallet, steps and where to verify the transaction. Read-only and
- * presentation only (`projectExecutionReceipt`); the run view shows no other section (V2 UX cleanup 001: no Technical details in the public UI). It starts
+ * presentation only (`projectExecutionReceipt`); every engineering detail stays one click away under "Technical details" in the run view. It starts
  * nothing: the only action besides the explorer link is the existing "Open current execution" of a run that is still the current one.
  */
 import { TokenAmountText } from '../token-amount-text';
@@ -24,7 +24,7 @@ export function Amount({ row }: { row: ReceiptValue }) {
   const { t } = useLocale();
   // The amount the owner configured stays exactly as set; recorded amounts read at six significant digits with the exact value one tap away.
   if (row.label === 'Configured amount') return <span className="execution-receipt-amount">{t(row.value)}</span>;
-  // BUILD-FLOFI-LIQUIDITY-RELIABILITY-GLOBAL-PRECISION-001: six significant digits; the exact recorded amount one tap away.
+  // BUILD-FLOFI-LIQUIDITY-RELIABILITY-GLOBAL-PRECISION-001: six significant digits; the exact recorded amount one tap away (and in Technical details).
   return <TokenAmountText className="execution-receipt-amount" value={t(row.value)}/>;
 }
 

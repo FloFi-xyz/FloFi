@@ -186,8 +186,6 @@ describe('router and liquidity records', () => {
     expect(result.fees.map(f => [f.label, f.value])).toEqual([['Maximum network fee', '0.00042 ETH'], ['Provider fee', '0.1 USDC'], ['Bridge relayer fee', '0.5 USDC'], ['Route fee total', '0.6 USDC']]);
     expect(result.fees.some(f => f.label === 'Estimated total')).toBe(false);
     expect(result.warnings.some(w => w.message.includes('delivery and refunds are not simulated'))).toBe(true);
-    // V2 UX cleanup 001 (owner decision): the cross-chain delivery caveat is a visible warning, never an explanatory (hidden) one.
-    expect(result.warnings.find(w => w.message.includes('delivery and refunds are not simulated'))?.technical).toBeUndefined();
     expect(result.expiresAt).toBe(now + 60_000); expect(result.status).toBe('attention');
   });
   it('BUILD-FLOFI-MAINNET-EXEC-002 (review round 2): a run re-quoted in place is authorizable — its fresh Review shows, with the reason visible, never blocked', () => {
@@ -224,12 +222,6 @@ describe('router and liquidity records', () => {
     expect(result.steps[0]?.details).toContainEqual({ label: 'Price range', value: '2000–4000 USDC per WETH' });
     expect(result.warnings.some(w => w.message.includes('outside the active price range'))).toBe(true);
     expect(JSON.stringify(result)).not.toContain('999');
-    // V2 UX cleanup 001 (review: liquidity): the range reads in the pool's own order (token0 per token1) — WETH is token0 on Base and Arbitrum One.
-    const wethFirst = (review: object) => ({ ...review, token0: { symbol: 'WETH', decimals: 18 }, token1: { symbol: 'USDC', decimals: 6 },
-      simulation: { mint: { amount0: '12500000000000000', amount1: '75000000' } }, range: { lowerPrice: '0.00025', upperPrice: '0.0005', state: 'IN_RANGE' } });
-    const record = (source.state as unknown as { record: { review: object } }).record;
-    const mainnetOrder = snapshot('uniswap-pool', { record: { ...record, review: wethFirst(record.review) } });
-    expect(project(mainnetOrder, now, workflow).steps[0]?.details).toContainEqual({ label: 'Price range', value: '0.00025–0.0005 WETH per USDC' });
   });
 });
 

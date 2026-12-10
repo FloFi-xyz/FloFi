@@ -81,7 +81,7 @@ import { canvasRunOrder, loneCardRunVerdict } from '../domain/batch-run-record';
 import { batchPaymentDraftTotal } from '../domain/batch-payment-authoring';
 import { EditorChromeProvider, EditorStageHead } from './editor-chrome';
 import { GroupedSimulationPanel } from './simulation-context-panel';
-import { OperationSummary } from './operation-summary';
+import { OperationSummary, WorkflowTechnicalFacts } from './operation-summary';
 import type { FooterStatus } from '../domain/approved-ux';
 import type { CanvasAction } from '../domain/canvas-lifecycle';
 import { ownerBoundSwapReview, swapProfile } from '../domain/public-testnet-swap';
@@ -105,6 +105,7 @@ import { SummaryBar } from './summary-bar';
 import type { SimulationSource } from '../domain/simulation-presentation';
 import { SimulateWorkspace } from './simulate-workspace';
 import { ReviewSummaryPanel } from './review-summary-panel';
+import { SimulationSummary } from './simulation-summary';
 import { networkQuestionPending, flightRefusalPlacement, flightSignerFor, recordNeedsAttention } from '../domain/approved-ux';
 import { projectSimulation, simulationAmount, simulationError, simulationStatusPresentation } from '../domain/simulation-presentation';
 import { SigningSurface, type SigningCardRequest } from './signing-surface';
@@ -1475,7 +1476,10 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const executeReview = chatFirst && !groupedPrimary && authorization.key && !executeContinuationShown
     && (!liveExecution || canvasAction.kind === 'approve' || canvasAction.kind === 'execute')
     ? <ReviewSummaryPanel stage="execute" canvasWorkflow={state.workflow} workflow={runtimeWorkflow} context={context} source={simulationSource} authorization={authorization} wallet={reviewBinding.wallet}
-      invalidWorkflow={Boolean(reviewError)} unavailableReason={simulationReason} sequenceNote={sequenceNote}/> : null;
+      invalidWorkflow={Boolean(reviewError)} unavailableReason={simulationReason} sequenceNote={sequenceNote}
+      technical={lifecycleControls.view.authorizationLabel === 'Expired' ? undefined
+        : <>{presented && sequenceNote && <p className="simulation-sequence-note" role="note">{sequenceNote}</p>}
+          <SimulationSummary workflow={runtimeWorkflow} context={context} source={simulationSource} invalidWorkflow={Boolean(reviewError)} unavailableReason={simulationReason}/></>}/> : null;
   // The Execute footer's status: the live execution's own state (never a timer), else the Review's validity, else the simulation's status.
   const liveTone = (state: string): FooterStatus['tone'] => state === 'complete' ? 'ready' : state === 'active' ? 'neutral' : state === 'uncertain' || state === 'attention' ? 'attention' : 'blocked';
   const executeStatus: FooterStatus | null = liveExecution ? { tone: liveTone(liveExecution.state), text: liveExecution.label }
@@ -1505,17 +1509,18 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         primaryAction={groupedPrimary ? <button type="button" className="simulation-back" onClick={() => setTab('Build')}>{tr('Back to the Canvas')}</button> : executeAction}
         actionInFooter={chatFirst && !groupedPrimary && placement === 'footer'} review={executeReview}
         workflowProgress={workflowProgress} continuation={executeContinuationShown} workflowName={workflowName} workflow={runtimeWorkflow} context={context} source={simulationSource} authorization={authorization} wallet={reviewBinding.wallet} execution={executionStart} progress={executionProgress} recovery={executionProgress.recovery} invalidWorkflow={Boolean(reviewError || authoringIncomplete)} backToBuild={() => setTab('Build')} backToSimulate={() => setTab('Simulate')} startNewWorkflow={startNewWorkflow} openDashboard={() => setTab('Dashboard')}
-        workflowRun={groupedShown ? <EditorWorkflowRunPanel state={workflowRunHere} actionsOutside={reviewBlock && groupedPrimary} summary={<OperationSummary workflow={state.workflow} context={context}/>}/>
+        workflowRun={groupedShown ? <EditorWorkflowRunPanel state={workflowRunHere} actionsOutside={reviewBlock && groupedPrimary} summary={<OperationSummary workflow={state.workflow} context={context}/>}
+          facts={<WorkflowTechnicalFacts workflow={state.workflow} context={context}/>}/>
           : editorRun.offered ? <EditorRunAction workflow={state.workflow} readiness={editorRun} steps={sequence?.steps.length ?? 0} pageWide={surface === 'workspace' && Boolean(presentation)}/> : undefined}
         technicalDetails={engineering && (executionStart.started || executionProgress.started || recoveryPath || localCowIntent) ? stageContent : undefined}/> : tab === 'Simulate' ?
         <SimulateWorkspace detailsOnly={chatFirst} sequenceNote={sequenceNote} workflowName={workflowName} returnToBuild={chatFirst ? undefined : () => setTab('Build')} simulationSource={simulationSource} simulationReason={simulationReason} review={embeddedReview}
           simulateAction={chatFirst ? undefined : simulateAction}
           panelLabel={groupedPrimary ? runReviewed && !groupedReviewExpired && !runReviewed.refusal ? 'Simulation result' : 'Workflow simulation'
             : footerSimulation.subject === 'quote' ? 'Pool quote' : canvasAction.kind === 'approve' || canvasAction.kind === 'execute' ? 'Simulation result' : 'Workflow simulation'}
-          renderPanel={chatFirst ? () => groupedPrimary
+          renderPanel={chatFirst ? technical => groupedPrimary
             ? <GroupedSimulationPanel state={workflowRunHere} canvasWorkflow={state.workflow} context={context} action={actionsInFooter ? undefined : simulatePanelAction} next={actionsInFooter ? null : continueToAuthorization}/>
             : <ReviewSummaryPanel stage="simulate" action={actionsInFooter ? undefined : simulatePanelAction} next={actionsInFooter ? undefined : continueToAuthorization} canvasWorkflow={state.workflow} workflow={runtimeWorkflow} context={context} source={simulationSource} authorization={authorization} wallet={reviewBinding.wallet}
-            invalidWorkflow={Boolean(reviewError)} unavailableReason={simulationReason} sequenceNote={sequenceNote}/> : undefined}>
+            invalidWorkflow={Boolean(reviewError)} unavailableReason={simulationReason} sequenceNote={sequenceNote} technical={technical}/> : undefined}>
           {engineering && <details className="shell-details technical-workspace simulation-technical"><summary>{tr('View technical details')}</summary><ReviewTechnicalDetails authorization={authorization}/>{stageContent}</details>}
         </SimulateWorkspace> : stageContent}
       <MobileBuildNavigation stage={tab === 'Build' ? 'Build' : tab === 'Simulate' ? 'Simulate' : 'Execute'} pane={mobile.pane} onPane={mobile.show} unread={mobile.unread}/>

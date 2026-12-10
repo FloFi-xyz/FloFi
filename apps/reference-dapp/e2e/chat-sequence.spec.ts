@@ -95,9 +95,8 @@ test('Swap → Swap funded by the first: each step simulated, confirmed, signed 
   await expect(review.locator('[data-sequence-state]')).toHaveCount(2);
   await expect(review.locator('[data-sequence-state="CURRENT"]')).toContainText('1. Swap');
   await expect(review.locator('[data-sequence-state="NEXT"]')).toContainText('Funded by step 1: spends the smaller of 0.001 WETH and what step 1 actually delivers');
-  // V2 UX cleanup 001: the card has no Technical details (its exact figures, cost summary and exclusions); the current step's short figures stay.
-  await expect(review.locator('[data-sequence-state="CURRENT"]')).toContainText('Minimum'); await expect(review).toContainText('Network fee');
-  await expect(review).not.toContainText('Technical details');
+  await expect(review).toContainText('Quoted output'); await expect(review).toContainText('Minimum receipt'); await expect(review).toContainText('Total additional payable costs');
+  await expect(review).toContainText('Excludes:'); await expect(review).toContainText('Step 2 (simulated after the steps before it)');
   await expect(review).toContainText('This workflow runs as 2 separate wallet transactions');
   await expectEditorSection(page, 'Build');
   // The Canvas action names the step it serves: a step's result never reads as the whole workflow's.
@@ -307,8 +306,8 @@ for (const width of [1920, 1440, 1280, 1024, 390, 375]) test(`chat-first layout 
     await openEditorSection(page, name);
     await expect(page.locator(grid)).toBeVisible();
     // One column: the canvas (or timeline) frame — never a column of its own beside the chat. P0 hotfix (Simulate layout): on Simulate the
-    // Review panel (no authorize control) is docked INSIDE the Canvas frame at every width. V2 UX cleanup 001 (owner-authorized): the panel has
-    // no Technical details, and the Simulation Summary is not part of the public workspace.
+    // Review panel (no authorize control) is docked INSIDE the Canvas frame at every width; the Simulation Summary sits in its collapsed
+    // Technical details.
     expect((await page.locator(grid).evaluate(element => getComputedStyle(element).gridTemplateColumns)).trim().split(/\s+/)).toHaveLength(1);
     if (name === 'Simulate') {
       // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (B2): Simulate's panel states the simulation result (the Review is authorized on Execute).
@@ -317,7 +316,7 @@ for (const width of [1920, 1440, 1280, 1024, 390, 375]) test(`chat-first layout 
       await expect(page.locator('.simulation-workflow-canvas .canvas-review-dock')).toHaveCount(1);
     }
     // BUILD0-UX-001: Execute shows its short status panel instead of collapsed details (and no technical disclosure).
-    if (details) { await expect(page.locator(summary)).toHaveCount(0); await openSimulationReviewPanel(page); await expect(page.locator(details)).toHaveCount(0); }
+    if (details) { await expect(page.locator(summary)).toBeHidden(); await openSimulationReviewPanel(page); await expect(page.locator(`${details} > summary`)).toBeVisible(); }
     else { await expect(page.locator(summary)).toBeVisible(); await expect(page.locator('.execution-details, .execute-technical')).toHaveCount(0); }
     // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (E11, P2-04, A10, intentional): up to 800 px the chat is the Conversation pane of the Plan /
     // Conversation switch (never stacked below the stage); the stage is the Plan pane.
@@ -334,6 +333,13 @@ for (const width of [1920, 1440, 1280, 1024, 390, 375]) test(`chat-first layout 
     expect(await overflow()).toBeLessThanOrEqual(0);
     await page.screenshot({ path: testInfo.outputPath(`${name.toLowerCase()}-${width}.png`), fullPage: true });
     await showMobilePane(page, 'plan');
+    // The details stay one click away, and opening them never adds a column or overflows.
+    if (details) {
+      await page.locator(`${details} > summary`).click();
+      await expect(page.locator(summary)).toBeVisible();
+      expect(await overflow()).toBeLessThanOrEqual(0);
+      await page.locator(`${details} > summary`).click();
+    }
   }
   expect(owner.requested()).toBe(0); networkGuard.assertClean();
 });

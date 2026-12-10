@@ -19,7 +19,7 @@ export const portugueseWorkflowExecution: Readonly<Record<string, string>> = {
   'Review valid for {0}': 'Revisão válida por {0}', 'Review expired, review again': 'Revisão expirada, revise de novo',
   'includes a one-time smart-account upgrade of this account': 'inclui uma atualização única desta conta para conta inteligente',
   'No new token permission': 'Nenhuma permissão nova',
-  'A token approval is in this request': 'Este pedido inclui uma aprovação de token',
+  'A token approval is in this request (see Technical details)': 'Este pedido inclui uma aprovação de token (veja os Detalhes técnicos)',
   '{0} + {1} network switch(es)': '{0} + {1} troca(s) de rede', 'at least {0} + {1} network switch(es)': 'pelo menos {0} + {1} troca(s) de rede',
   'at today\'s prices; your wallet sets the final fee': 'nos preços de agora; sua carteira define a taxa final',
   'Your wallet pays the network fees. FloFi never signs or sends for you.': 'Sua carteira paga as taxas de rede. A FloFi nunca assina nem envia por você.',

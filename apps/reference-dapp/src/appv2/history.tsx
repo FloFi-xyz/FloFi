@@ -5,7 +5,7 @@ import { useLocale } from '../i18n/locale';
 import { LibraryRow, type WorkflowNavigation } from '../components/saved-workflows';
 import { HistoryActions } from '../components/history-actions';
 import { WalletActivity } from '../components/wallet-activity';
-import { WorkflowLibraryContext, type WorkflowCategory, type WorkflowCounts, type WorkflowEntry, type WorkflowLibrary } from '../components/dashboard/dashboard-view';
+import { WorkflowLibraryContext, type WorkflowEntry, type WorkflowLibrary } from '../components/dashboard/dashboard-view';
 import { transactionKey } from '../domain/wallet-activity';
 import page from './page.module.css';
 
@@ -19,19 +19,11 @@ import page from './page.module.css';
  *
  * V2-UX-TRANSFERS-002: beside the records, the wallet's own token movements (`WalletActivity`, BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001):
  * what it received — transfers made outside FloFi included — and what it sent, read from public chain data for a wallet this browser proved or
- * the signed-in account holds. A transaction a FloFi record carries is shown once, as that record, in All;
+ * the signed-in account holds. All · Workflows · Received · Sent. A transaction a FloFi record carries is shown once, as that record, in All;
  * Received and Sent list it marked "FloFi workflow". The records list, its filters, pagination and actions are unchanged.
  */
-/*
- * V2 UX cleanup 001: ONE filter row. The records' own filters (Needs attention, Executed) sit in this row beside the views, instead of a second
- * row of chips under it; the records list keeps its filtering, counts and rows (`WorkflowLibrary.filter`). Workflows is every record (the
- * records' "All"); All adds the wallet's own movements, as before.
- */
-const VIEWS = [['ALL', 'All'], ['WORKFLOWS', 'Workflows'], ['ATTENTION', 'Needs attention'], ['EXECUTED', 'Executed'], ['IN', 'Received'], ['OUT', 'Sent']] as const;
+const VIEWS = [['ALL', 'All'], ['WORKFLOWS', 'Workflows'], ['IN', 'Received'], ['OUT', 'Sent']] as const;
 type View = (typeof VIEWS)[number][0];
-/** The records' filter each view shows, and the records' count each view's chip carries. */
-const RECORDS: Readonly<Record<View, WorkflowCategory | null>> = { ALL: 'ALL', WORKFLOWS: 'ALL', ATTENTION: 'ATTENTION', EXECUTED: 'EXECUTED', IN: null, OUT: null };
-const COUNTED: ReadonlySet<View> = new Set(['WORKFLOWS', 'ATTENTION', 'EXECUTED']);
 export function ExecutionHistory({ nav }: { nav: Partial<WorkflowNavigation> }) {
   const { t: tr } = useLocale();
   const { list = null, busy = false, loading = false, error = null, connected = true, restoring = false, verification, records, open, refresh, changeHistory,
@@ -41,9 +33,7 @@ export function ExecutionHistory({ nav }: { nav: Partial<WorkflowNavigation> }) 
   // The records stay mounted (and loaded) behind Received and Sent; the activity loads once a view that shows it is opened, and is kept.
   const [view, setView] = useState<View>('ALL');
   const [activityOpened, setActivityOpened] = useState(false);
-  const activityShown = view === 'ALL' || view === 'IN' || view === 'OUT';
-  if (activityShown && activityAccount && !activityOpened) setActivityOpened(true);
-  const [counts, setCounts] = useState<WorkflowCounts | null>(null);
+  if (view !== 'WORKFLOWS' && activityAccount && !activityOpened) setActivityOpened(true);
   // The transactions the loaded records carry, kept by value so an unchanged list never re-renders the activity.
   const [recorded, setRecorded] = useState<ReadonlySet<string>>(() => new Set());
   const reportTransactions = useCallback((transactions: readonly string[]) => setRecorded(current => {
@@ -56,22 +46,17 @@ export function ExecutionHistory({ nav }: { nav: Partial<WorkflowNavigation> }) 
     const actions = changeHistory ? <HistoryActions kind="workflow" change={action => changeHistory(item.workflowId, action)} changed={() => refresh?.()}/> : undefined;
     return { key: `workflow:${item.workflowId}`, workflowId: item.workflowId, actions, node: <LibraryRow item={item} executed busy={busy} open={open} actions={actions}/> };
   }) : [];
-  // With the wallet's activity on the page, this page draws the one filter row; otherwise the records list draws its own (the only row).
-  const filter = activityAccount ? { value: RECORDS[view] ?? 'ALL', report: setCounts } : undefined;
-  const library: WorkflowLibrary = { saved: [], executed, known, hasMore: list?.hasMore === true, savedEmpty: <p>{tr('No workflows executed yet')}</p>, refreshRecords, reportTransactions,
-    ...filter ? { filter } : {} };
+  const library: WorkflowLibrary = { saved: [], executed, known, hasMore: list?.hasMore === true, savedEmpty: <p>{tr('No workflows executed yet')}</p>, refreshRecords, reportTransactions };
   if (restoring) return <p className={page.state} role="status">{tr('Restoring wallet…')}</p>;
   if (!connected || !records) return <p className={page.state}>{tr('Connect a wallet to see its execution history.')}</p>;
+  const activityShown = view !== 'WORKFLOWS';
   return <div className={`${page.section} ${page.legacy} ${page.history}`}>
     <div className={page.sectionHead}>
       <p className={page.note}>{tr('Every execution of this wallet: its status, details, evidence and what needs you.')}</p>
       <button type="button" className={page.outline} disabled={busy || loading} onClick={() => { refresh?.(); refreshRecords.current?.(); refreshActivity.current?.(); }}>{tr(loading ? 'Refreshing…' : 'Refresh')}</button>
     </div>
-    {activityAccount && <div className={`ux-chips ${page.historyViews}`} role="group" aria-label={tr('History view')}>{VIEWS.map(([id, label]) => {
-      const n = COUNTED.has(id) ? counts?.[RECORDS[id]!] ?? null : null;
-      return <button key={id} type="button" className="ux-chip" aria-pressed={view === id} data-tone={id === 'ATTENTION' && n && !/^0\+?$/.test(n) ? 'attention' : undefined}
-        onClick={() => setView(id)}>{tr(label)}{n !== null && <span className="ux-chip-count">{n}</span>}</button>;
-    })}</div>}
+    {activityAccount && <div className={`ux-chips ${page.historyViews}`} role="group" aria-label={tr('History view')}>{VIEWS.map(([id, label]) =>
+      <button key={id} type="button" className="ux-chip" aria-pressed={view === id} onClick={() => setView(id)}>{tr(label)}</button>)}</div>}
     {error === 'WALLET_SESSION_REQUIRED' && verification}
     <div hidden={view === 'IN' || view === 'OUT'}><WorkflowLibraryContext.Provider value={library}>{records}</WorkflowLibraryContext.Provider></div>
     {activityAccount && activityOpened && <div className={page.activity} hidden={!activityShown}>

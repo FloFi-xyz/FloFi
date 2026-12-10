@@ -13,17 +13,17 @@ import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type Rea
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { ELEVATED_SLIPPAGE_WARNING_BPS } from '@defi-workflow-engine/workflow-contracts';
 import { useLocale } from '../i18n/locale';
+import { TechnicalBody } from './technical-body';
 import { TokenAmountText } from './token-amount-text';
-import { CopyValue } from './copy-value';
 import type { Workflow } from '../domain/initial-workflow';
-import { projectSimulation, REVIEW_COST_AND_RISK_DETAILS, REVIEW_NEW_POSITION_FACTS, REVIEW_STEP_FACTS, simulationStatusPresentation, type SimulationSource } from '../domain/simulation-presentation';
+import { projectSimulation, simulationStatusPresentation, type SimulationSource } from '../domain/simulation-presentation';
 import { projectReview, type ReviewAuthorization, type ReviewWallet } from '../domain/review-presentation';
 import { flightRefusal, FLIGHT_REFUSAL_HREF } from '../domain/flight-refusal';
 import { feeShortfallView } from '../domain/approved-ux';
 import { circleUnavailableReason } from '../domain/token-fee';
 import { isIncludedNetworkFee, paidToPimlicoNote, SIGNATURES_LABEL } from '../domain/gas-payment';
 import type { NativeFeeShortfall } from '../user-funded/groups';
-import { OperationSummary, StepSummaryCard } from './operation-summary';
+import { OperationSummary, StepSummaryCard, WorkflowTechnicalFacts } from './operation-summary';
 import { liquidityPositionResultRows, positionWorkflowOf } from '../domain/liquidity-position-summary';
 import { JUPITER_PERPS_MATERIAL_DETAILS } from '../domain/jupiter-perps-presentation';
 
@@ -34,6 +34,8 @@ export type ReviewSummaryPanelProps = {
   walletRequests?: number | null;
   /** The server's numbers for a native-fee shortfall (board 07), when it returned them. */
   feeShortfall?: NativeFeeShortfall | null;
+  /** Everything else (the Simulation Summary, Strategy Manifest, spenders, raw values): collapsed under "Technical details". */
+  technical?: ReactNode;
   sequenceNote?: string | null;
   /** The Canvas stays whole when the runtime simulates only its current step. */
   canvasWorkflow?: Workflow;
@@ -93,11 +95,19 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
   const busy = Boolean(source.state.busy);
   const expired = !busy && review.status === 'expired';
   const blocked = !busy && sim.status === 'blocked';
+  // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (post-merge red on main 0ea35d5): the owner's open/closed choice belongs to the panel, not to whichever
+  // layout is on screen. The panel switches between its blocker, waiting, result and expired layouts as the simulation changes; an uncontrolled
+  // <details> was re-created closed on every switch, hiding what the owner had just opened.
+  const [technicalOpen, setTechnicalOpen] = useState(false);
+  const disclosure = (content: ReactNode, label = 'Technical details') => <details className="review-panel-technical" open={technicalOpen} onToggle={event => setTechnicalOpen(event.currentTarget.open)}>
+    <summary>{t(label)}</summary><TechnicalBody label={label}>{content}</TechnicalBody></details>;
+  const technical = props.technical ? disclosure(<>{blocked && source.state.error && <p className="review-panel-code"><code>{source.state.error}</code></p>}{props.technical}</>,
+    blocked ? 'Technical details, for support' : 'Technical details') : null;
   const action = props.action ? <div className="simulation-panel-action">{props.action}</div> : null;
   // A run already underway keeps its way to Execute beside the blocker's own action (secondary: the blocker's action stays the primary one).
   const next = stage === 'simulate' && props.next ? <div className="simulation-panel-action" data-secondary="">{props.next}</div> : null;
   if (blocked && !expired) return <BlockerPanel message={props.unavailableReason ?? status.message} title={status.label} error={source.state.error ?? null}
-    owner={wallet.account} feeShortfall={props.feeShortfall ?? null} simulation={stage === 'simulate'} action={<>{action}{next}</>} root={root}/>;
+    owner={wallet.account} feeShortfall={props.feeShortfall ?? null} technical={technical} simulation={stage === 'simulate'} action={<>{action}{next}</>} root={root}/>;
   const ready = !busy && sim.status !== 'blocked' && (review.status === 'ready' || review.status === 'approved');
   const step = sim.steps[sim.steps.length - 1];
   const quote = source.kind === 'public' ? source.state.run?.quote : null;
@@ -117,7 +127,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
   const walletPays = !sim.fees.some(isIncludedNetworkFee);
   const walletFeeRow = sim.fees.some(line => line.treatment === 'CEILING' && !paidToPimlicoNote(line));
   // UX-01 / UX-03: each simulated step in the shared step card — its action, the amount the owner configured exactly as set (never reformatted)
-  // and its simulated result, its network in a pill and a shortened recipient (full address one click away).
+  // and its simulated result, its network in a pill and a shortened recipient (full address one click away and under Technical details).
   const stepCard = (variant: 'icons' | 'numbered') => <StepSummaryCard variant={variant} items={sim.steps.map(s => ({ key: s.id, action: s.action, title: s.action,
     amount: s === nativeSwap ? null : <>{t(s.input)}{s.result ? <>{' → '}<TokenAmountText className="numeric" value={s.result}/></> : null}</>,
     network: s.networks.length ? s.networks.join(' → ') : null,
@@ -135,19 +145,9 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
       {step?.minimum && <div><dt>{t(poolQuote ? 'Estimated minimum' : 'Minimum you receive')}</dt><dd className="numeric"><TokenAmountText value={step.minimum} rounding="down"/></dd></div>}
     </>}
     {/* Jupiter Perps: the position terms the owner authorizes (market and side, size, leverage, entry and liquidation price, slippage, the
-        protocol's fees) are the Review's own rows; the labels exist only on a perps step. */}
+        protocol's fees) are the Review's own rows; the labels exist only on a perps step, and every other detail stays under Technical details. */}
     {step?.details.filter(line => JUPITER_PERPS_MATERIAL_DETAILS.includes(line.label)).map(line =>
       <div key={line.label} data-perps-row={line.label}><dt>{t(line.label)}</dt><dd className="numeric">{t(line.value)}</dd></div>)}
-    {/* V2 UX cleanup 001: what leaves the wallet (amount and FloFi fee), a spend ceiling and the risk after the step, when the simulation states them. */}
-    {step?.details.filter(line => REVIEW_COST_AND_RISK_DETAILS.includes(line.label)).map(line =>
-      <div key={line.label} data-review-detail={line.label}><dt>{t(line.label)}</dt><dd className="numeric">{line.amount ? <TokenAmountText value={line.value} rounding={line.amount}/> : t(line.value)}</dd></div>)}
-    {/* V2 UX cleanup 001 (review: wallet-execution): the step's own material facts the chat Review keeps visible too, when the simulation states them —
-        the token's mint in full (a token FloFi does not list is otherwise only a shortened symbol), a step already completed, how a step is funded. */}
-    {/* Every simulated step's own facts (an earlier step already completed is said on that step), named by step when there are several. */}
-    {sim.steps.flatMap((simulated, index) => simulated.details.filter(line => REVIEW_STEP_FACTS.includes(line.label) || !position && REVIEW_NEW_POSITION_FACTS.includes(line.label))
-      .map(line => ({ index, line }))).map(({ index, line }) =>
-      <div key={`${index}:${line.label}`} data-review-detail={line.label}><dt>{sim.steps.length > 1 ? `${t('Step {0}', String(index + 1))} · ${t(line.label)}` : t(line.label)}</dt><dd>{line.label === 'Token mint'
-        ? <CopyValue value={line.value} shown={line.value} label="Token mint"/> : line.amount ? <TokenAmountText className="numeric" value={line.value} rounding={line.amount}/> : t(line.value)}</dd></div>)}
     {sim.fees.filter(line => line.treatment === 'CEILING' || line.treatment === 'ADDITIONAL').map(line => {
       // ADR-0010 §4 review UX6: a fee paid in a token to Pimlico says so beside its amount (who is paid, in which token).
       const paidTo = paidToPimlicoNote(line);
@@ -175,7 +175,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
       {props.sequenceNote && <p className="review-panel-sequence" role="note">{props.sequenceNote}</p>}
       <ExpiredReviewAlert/>
       {/* BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (approved reference, expired review): one white card — the operations as configured, the fee and
-          permission marked for the refreshed Review, and the wallet requests only when counted. */}
+          permission marked for the refreshed Review, the wallet requests only when counted, and the collapsed technical details. */}
       <div className="review-expired-card">
         <OperationSummary workflow={canvas} context={context}/>
         <dl className="review-panel-rows">
@@ -186,6 +186,9 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
           {position ? <div><dt>{t('Wallet requests')}</dt><dd>1</dd></div>
             : typeof props.walletRequests === 'number' && <div><dt>{t('Wallet requests')}</dt><dd>{props.walletRequests}</dd></div>}
         </dl>
+        {/* Only the configured workflow's facts: never the expired Review's manifest, limits or approvals (flofi-workflow review). */}
+        {disclosure(<WorkflowTechnicalFacts workflow={canvas} context={context}
+          expiredAt={review.expiresAt !== null ? new Date(review.expiresAt).toLocaleTimeString(language === 'PT' ? 'pt-BR' : 'en-US', { hour: '2-digit', minute: '2-digit' }) : null}/>)}
       </div>
     </section>;
     if (!ready) return <section {...root} className="review-panel-approved review-panel-execute" aria-label={t('Simulation')} data-review-state={busy ? 'busy' : 'pending'} data-position-operation={position?.management.operation}>
@@ -193,6 +196,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
       <h2>{t('Workflow simulation')}</h2>
       <p className="review-panel-status" role="status">{t(busy ? 'Simulating workflow…' : props.unavailableReason ?? 'Simulation checks expected outcomes and costs before anything is signed or sent.')}</p>
       <OperationSummary workflow={canvas} context={context}/>
+      {technical}
     </section>;
     // C1: the valid Review — what the owner authorizes, its costs and permissions, before any wallet request. The ONE action is the footer's.
     return <section {...root} className="review-panel-approved review-panel-execute" aria-label={t('Review')} data-review-state="ready" data-position-operation={position?.management.operation}>
@@ -219,6 +223,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
       {walletPays && !walletFeeRow && <p className="review-panel-note">{t('Your wallet pays the network fee. FloFi never signs or sends for you.')}</p>}
       {elevatedSlippage && <p className="review-panel-note review-panel-warning">{t('Above 3%, the price can move substantially against you before the operation stops.')}</p>}
       {warnings}
+      {technical}
     </section>;
   }
   // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (B2): the Simulate contextual panel. Before the simulation it lists the operations, says what a simulation does
@@ -245,6 +250,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
     {!ready && (busy || props.unavailableReason && !props.action) && <p className="review-panel-status" role="status">{t(busy ? 'Simulating workflow…' : props.unavailableReason!)}</p>}
     {awaiting && <SimulationExplainer/>}
     {!ready && action}
+    {technical}
   </section>;
 }
 
@@ -304,8 +310,8 @@ export function RefreshBadge({ text, hint = null }: { text: string; hint?: strin
 }
 
 /** Board 07: what blocks the simulation, the server's own numbers when it has them, and the one next action (the footer keeps "Simulate again"). */
-export function BlockerPanel({ title, message, error, owner, feeShortfall, simulation = false, action = null, root }: { title: string; message: string; error: string | null; owner: string | null;
-  feeShortfall: NativeFeeShortfall | null; simulation?: boolean;
+export function BlockerPanel({ title, message, error, owner, feeShortfall, technical, simulation = false, action = null, root }: { title: string; message: string; error: string | null; owner: string | null;
+  feeShortfall: NativeFeeShortfall | null; technical: ReactNode; simulation?: boolean;
   /** BUILD-FLOFI-UX-EDITOR-FINOPS-001 (B2): on Simulate, the panel holds the one primary action (Simulate again) after the blocker's own actions. */
   action?: ReactNode;
   /** The owning panel's root props (focus kept across layouts), when the blocker is one of its layouts. */
@@ -343,5 +349,6 @@ export function BlockerPanel({ title, message, error, owner, feeShortfall, simul
       <span role="status" className={copied ? undefined : 'sr-only'}>{copied ? t(copied === 'copied' ? 'Address copied.' : 'Address could not be copied.') : ''}</span>
     </div>
     {action}
+    {technical}
   </section>;
 }

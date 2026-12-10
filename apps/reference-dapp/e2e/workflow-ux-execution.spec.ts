@@ -8,13 +8,17 @@ import { test, expect, AUTHORIZE_REVIEW, SIMULATE_AGAIN, expectSimulationValid, 
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
-import { editorSectionAction, editorSectionWorkspace, expectEditorSection, openBuilder, openEditorSection, openPublicReviewPanel, reloadBuilder } from './build-entry-navigation';
+import { editorSectionAction, expectEditorSection, openBuilder, openEditorSection, openReviewTechnicalDetails, reloadBuilder } from './build-entry-navigation';
 
 test.skip(process.env.FLOFI_SWAP_EXECUTION_E2E !== 'MOCKED_LOOPBACK_ONLY', 'Requires the opt-in loopback swap execution harness');
 test.setTimeout(90_000);
 const summary = (page: Page) => page.locator('.execution-summary');
 /** BUILD0-UX-001: the chat-first Execute status panel (always visible) offers Create new workflow beside Return to Build. */
 const createNew = (page: Page) => page.locator('.execution-status-panel').getByRole('button', { name: 'Create new workflow', exact: true });
+/** P0 approved UX (board 06): the former "Simulation details" is the Review panel's collapsed Technical details (beside the canvas from 1200 px). */
+async function openDetails(page: Page) {
+  await openReviewTechnicalDetails(page);
+}
 // BUILD-FLOFI-UX-EDITOR-FINOPS-001: the stage's one lifecycle action (the footer, an execution's timeline, or the Simulate panel before a result).
 const cta = (page: Page) => lifecycleAction(page);
 const processing = (page: Page) => cta(page).locator('[data-lifecycle-action="processing"]');
@@ -316,14 +320,6 @@ test('BUILD-FIX-UX-001: a declined request restored after reload offers Simulate
 type SwapIr = { revision: number; nodes: { actionType: string; inputs: { name: string; value: { amount?: string } }[]; userConstraints: { kind: string; maximumBps?: number }[] }[] };
 const swapIr = async (page: Page) => (JSON.parse(await readWorkflowIr(page)) as SwapIr).nodes.find(node => node.actionType === 'asset.swap.exact-input')!;
 const slippageOf = async (page: Page) => (await swapIr(page)).userConstraints.find(c => c.kind === 'MAXIMUM_SLIPPAGE_BPS')!.maximumBps;
-/**
- * V2 UX cleanup 001 (owner-authorized): the public panels have no Technical details, so the applied limit is read from what they state: the
- * expected receipt and the minimum the slippage limit guarantees (minimum = expected × (1 − limit), each shown at six significant digits).
- */
-function appliedLimit(text: string): string | null {
-  const expected = /(?:→|Estimated receipt)\s*≈?\s*([0-9][0-9.]*)/.exec(text)?.[1], minimum = /(?:Minimum you receive|Estimated minimum)\s*([0-9][0-9.]*)/.exec(text)?.[1];
-  return expected && minimum ? `${((1 - Number(minimum) / Number(expected)) * 100).toFixed(2)}%` : null;
-}
 /** The applied limit everywhere the owner reads it: the card's action settings, the simulation, and the Review that authorizes it. */
 async function simulateAndReadLimits(page: Page) {
   await openEditorSection(page, 'Simulate');
@@ -331,13 +327,13 @@ async function simulateAndReadLimits(page: Page) {
   await expect(simulate).toBeEnabled({ timeout: 30_000 }); await simulate.click();
   // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (B2): the valid result is read on Simulate; "Continue to authorization" (UX-05) (to Execute) is offered, nothing is accepted.
   await expectSimulationValid(page, { timeout: 30_000 });
-  const text = await (await openPublicReviewPanel(page)).innerText();
-  // The Review the owner authorizes (Execute, C1) states the same minimum for the same limit; nothing is accepted or requested by opening it.
-  await openReview(page, { timeout: 30_000 });
-  const review = editorSectionWorkspace(page, 'Execute').locator('.review-panel-execute, .editor-review-block').first();
-  await expect(review).toBeVisible();
-  await expect(review).not.toContainText('Technical details');
-  return { slippage: appliedLimit(text), maximum: appliedLimit(await review.innerText()), text };
+  await openDetails(page);
+  const text = await page.locator('main').innerText();
+  // The Review & Authorization disclosure lists the Strategy Manifest's execution limits.
+  const review = page.locator('details#simulation-review');
+  if (!await review.evaluate(element => (element as HTMLDetailsElement).open)) await review.locator(':scope > summary').click();
+  const limits = await review.innerText();
+  return { slippage: /Slippage\s+([0-9.]+%)/.exec(text)?.[1], maximum: /Max slippage\s*([0-9.]+%)/.exec(limits)?.[1] ?? null, text };
 }
 
 test('BUILD-FIX-UX-001: a new swap starts at 100 bps; slippage and amount apply directly and each fresh simulation and Review uses them', async ({ page, request, networkGuard }) => {

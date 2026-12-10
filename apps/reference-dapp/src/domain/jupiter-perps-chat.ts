@@ -97,8 +97,8 @@ const CANCEL = /^(?:cancel|cancelar|cancela|never ?mind|forget it|deixa|deixa pr
 const LEVERAGE_WORD = /\b(?:leverage|alavancagem|alavancad[oa])\b/;
 const UNSUPPORTED_ORDER = /\b(?:limit|limite|stop|stop ?loss|take ?profit|tp|sl|trigger|gatilho|trailing)\b/;
 // V2 Build 001: spelled-out shares ("fifty percent", "vinte por cento"), "partly", "a fraction", "uma parte" are partial too, never a full close.
-const PARTIAL = /\bmei[ao]\s+(?:a\s+)?(?:posicao|position|long|short|trade|operacao|dela|dele)\b|\b(?:half|halfway|partway|metade|partial(?:ly)?|partly|parcial(?:mente)?|part of|parte d[aeo]|uma parte|parte|some|most|portion|fraction|fracao|bit|little|piece|pouco|porcao|pedaco|maior parte|alguma parte|percent|percentage|por ?cento|porcentagem|pct)\b|[0-9]\s*%/;
-const MARGIN = /\b(?:add|remove|deposit|withdraw|increase|decrease|take(?=.*\b(?:off|out|away|from)\b)|pull(?=.*\b(?:out|from)\b)|tir(?:e|ar|a|o)|adicion\w*|remov\w*|deposit\w*|sac\w*|retir\w*|aument\w*|reduz\w*|diminu\w*)\b.*\b(?:collateral|margin|colateral|margem|garantia)\b/;
+const PARTIAL = /\b(?:half|metade|partial(?:ly)?|partly|parcial(?:mente)?|part of|parte d[aeo]|uma parte|parte|some|most|portion|fraction|fracao|bit|little|piece|pouco|porcao|pedaco|maior parte|alguma parte|percent|percentage|por ?cento|porcentagem|pct)\b|[0-9]\s*%/;
+const MARGIN = /\b(?:add|remove|deposit|withdraw|increase|decrease|adicion\w*|remov\w*|deposit\w*|sac\w*|retir\w*|aument\w*|reduz\w*|diminu\w*)\b.*\b(?:collateral|margin|colateral|margem|garantia)\b/;
 /**
  * Build 006: a change to the prepared (unexecuted) plan: "Alterar para 1 USDC", "mude a alavancagem para 3x", "change the market to BTC", "switch to
  * short". Never "open"/"abra" (that is a new open, which replaces the plan as before) and never another kind of request.
@@ -138,18 +138,6 @@ const MINUS = /\b(?:remove|decrease|reduce|subtract|retir\w*|remov\w*|tir(?:e|ar
 const HEDGED = /\b\w+n't\b|\b(?:n|nah|nope|cannot|dont|cant|wont|didnt|doesnt|isnt|arent|wasnt|werent|wouldnt|shouldnt|couldnt|havent|hasnt|never|not|do not|nao|nunca|jamais|nem|evit\w*|than|at most|no more|up to|no maximo|mais (?:do )?que|menos (?:do )?que)\b|\bmax(?:imum|imo)?\s+(?:of\s+|de\s+)?[0-9]|[0-9]\s*x?\s+max(?:imum|imo)?\b/;
 const HYPOTHETICAL = /^(?:if|what if|suppose|imagine|e se|se|caso)\b|\b(?:if i|if we|se eu|e se)\b/;
 /**
- * Build 002 (Perps intent): a hypothetical about a close, an open or the positions ("suppose I close my SOL long", "hypothetically, close it",
- * "imagine I open a SOL long…", "e se eu fechasse…", "if I closed my SOL long") is a question for the other readers: never an operation. A
- * conditional instruction ("close my SOL long if it drops", "if SOL drops, close my long") stays one, refused as not available (`CONDITIONAL`).
- */
-const WHAT_IF = /^(?:what if|suppose|supposing|imagine|imagina|hypothetically|theoretically|e se|supondo|suponha|hipoteticamente|teoricamente)\b|\b(?:hypothetical(?:ly)?|hipotetic\w*|theoretical(?:ly)?|in theory|em tese|teoricamente|what if|e se|let'?s say (?:that|i|we)|say (?:that )?(?:i|we)|assum(?:e|ing) (?:that )?(?:i|we)|pretend|fing(?:e|ir|indo)|digamos que|vamos supor|supor que|supoe|suponhamos|supondo que|suponha que|suppose|supposing|imagine|imagina|if (?:i|we) (?:closed|opened|exited|were to|had)|se eu (?:fechasse|abrisse|encerrasse|saisse|tivesse))\b|\b(?:fechasse|abrisse|encerrasse|saisse)\b/;
-/**
- * Build 002: a question about the positions under a condition ("what would my PnL be if SOL dropped 10%?", "se o SOL cair 10%, fui liquidado?"):
- * not the current values. "Would you tell me my PnL?" and "qual seria meu PnL?" (polite) are still questions about now. ("Check if I was liquidated" was already left to the
- * other readers by `HYPOTHETICAL`'s "if I"; unchanged here.)
- */
-const CONDITIONED = /\b(?:if|unless|caso|se)\b.*\b(?:drops?|dropped|falls?|fell|rises?|rose|goes|went|moves?|moved|reach(?:es|ed)?|hits?|crash\w*|pumps?|dumps?|cair|caisse|cai|subir|subisse|chegar|chegasse|bater|batesse|atingir|atingisse|despencar)\b/;
-/**
  * Build 006 (final review: chat): a close or an open the owner says not to do ("don't close my SOL long", "não feche…", "never open…") is refused, and
  * a request for advice ("should I close my SOL long?", "how do I close a long?", "devo fechar…") is left to the other readers: neither prepares a step.
  * A polite request ("can you close my SOL long?") stays a request. A change of mind with a negation in the same message ("…I don't want the long
@@ -173,42 +161,15 @@ const ADVICE = /\b(?:should|shall|ought|better|worth|wise|advis\w*|advice|recomm
  * "feche quando o SOL cair") is never turned into an operation now: FloFi prepares only an operation to run now, after Review and a signature.
  * Conditional or scheduled trading, stop loss and take profit are not available for Jupiter Perps here.
  */
-// Build 002 (Perps intent): a relative time said in words ("in an hour", "in half an hour", "within a few minutes", "after lunch", "this evening",
-// "em uma hora", "dentro de meia hora", "depois do almoço", "à meia-noite") is a time too, never "now" (and never a share of the position).
-const SPOKEN_TIME = /\b(?:in|within|after)\s+(?:about\s+)?(?:an?|one|two|three|four|five|ten|twenty|thirty|a few|few|several|a couple of|half an?|[0-9]+)\s*(?:s|secs?|seconds?|m|min(?:ute)?s?|h|h(?:ou)?rs?|hours?|days?|weeks?|months?)\b|\bin a (?:while|moment|bit|sec(?:ond)?|minute)\b|\b(?:soon|shortly|overnight|em breve|logo mais|daqui a pouco)\b|\b(?:on|next|this|by|before) (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|the weekend)\b|\b(?:at|by|before) (?:the )?end of (?:the )?(?:day|week|month)\b|\bat [0-9]{1,2}:[0-9]{2}\b|\b(?:na|nesta|na proxima|ate a|antes da) (?:segunda|terca|quarta|quinta|sexta)(?:-feira)?\b(?! (?:posicao|opcao|etapa|operacao))|\b(?:no|neste|no proximo|ate o|antes do) (?:sabado|domingo|fim de semana)\b|\b(?:fim|final) (?:da semana|do mes)\b|\bas [0-9]{1,2}(?::|h)[0-9]{2}\b|\bafter (?:lunch|dinner|breakfast|work|the (?:open|close|weekend))\b|\bthis (?:morning|afternoon|evening|weekend)\b|\b(?:at|by) (?:noon|midnight|the end of the day|end of day)\b|\b(?:em|dentro de)\s+(?:cerca de\s+)?(?:uma?|dois|duas|tres|cinco|dez|vinte|trinta|alguns|algumas|poucos|poucas|meia|[0-9]+)\s*(?:s|seg(?:undo)?s?|min(?:uto)?s?|horas?|h|dias?|semanas?|mes(?:es)?)\b|\b(?:a|ao) (?:meia[ -]noite|meio[ -]dia)\b|\b(?:hoje )?(?:a tarde|de tarde|a noite|de noite|de manha)\b|\bfim do dia\b/;
 const CONDITIONAL = /\b(?:if|when|whenever|(?<!at )once|unless|until|tomorrow|tonight|later|next (?:week|month|day|hour|time)|in [0-9]+ (?:minutes?|hours?|days?|weeks?)|reach(?:es|ed)?|hits?|drops?|falls?|rises?|goes (?:up|down)|gets to|se|quando|caso|assim que|amanha|hoje a noite|mais tarde|depois|semana que vem|mes que vem|daqui a|atingir|atinja|chegar (?:a|em)|chegue (?:a|em)|cair|caia|subir|suba ate|bater)\b|\bat [0-9]{1,2}(?::[0-9]{2})? ?(?:am|pm)\b|\bas [0-9]{1,2}(?::[0-9]{2})? ?h\b/;
 /** V2 Build 001: a cancellation inside a request ("cancel the SOL long with 20 USDC and 2x", "forget that operation") is never that request. */
 const CANCEL_WORD = /\b(?:cancel\w*|forget|esquec\w*|esquece|desist\w*|skip|scrap|scratch that|hold off|never ?mind|deixa (?:pra|para) la|abort\w*)\b/;
 const notARequest = (input: string, open: PerpsQuestion | null = null): PerpsTurn | null =>
-  WHAT_IF.test(input) ? NONE : NEGATION.test(input) ? { kind: 'REFUSED', text: COPY.negatedAction, open } : CANCEL_WORD.test(input) ? { kind: 'REFUSED', text: COPY.cancelledRequest, open: null }
+  NEGATION.test(input) ? { kind: 'REFUSED', text: COPY.negatedAction, open } : CANCEL_WORD.test(input) ? { kind: 'REFUSED', text: COPY.cancelledRequest, open: null }
     : ADVICE.test(input) || (ASKING.test(input) && !POLITE.test(input)) ? NONE : null;
 /** V2 Build 001: the same gate for a close or an open, then a condition or a time is said as unsupported (never dropped). */
 const notNow = (input: string, open: PerpsQuestion | null = null): PerpsTurn | null =>
-  notARequest(input, open) ?? (CONDITIONAL.test(input) || SPOKEN_TIME.test(input.replace(OPENED_WHEN, ' ')) ? { kind: 'REFUSED', text: COPY.conditional, open: null } : null);
-/** Build 002: taking collateral out of a position ("remove collateral from my SOL", "tira a garantia do meu SOL"); adding or withdrawing stays with its readers. */
-const REMOVAL = /\b(?:remove|take(?=.*\b(?:off|out|away|from)\b)|pull(?=.*\b(?:out|from)\b)|tir(?:e|ar|a|o)|remov\w*|retir\w*)\b/;
-/** Build 002: what "remove/tira…" takes out when it is not the position: leverage, profit or funds ("remove the profit from my SOL long"). */
-const REMOVED_OBJECT = /\b(?:remov\w*|tir(?:e|ar|a|o)|retir\w*|take|pull)\s+(?:(?:the|my|o|a|os|as|meu|minha|meus|minhas|some|all|todo|toda)\s+)*(?:leverage|alavancagem|profits?|gains?|lucros?|ganhos?|usdc|usdt|funds|fundos|dinheiro|money|size|tamanho)\b/;
-/**
- * Build 002 (review: chat, wallet-execution): a full close's own proceeds ("close my SOL long and take the profit", "fecha… e tira o lucro") are not
- * taken out of it — only when the message is that close (it starts with the close), names no other position, request or time, and sends the
- * proceeds nowhere but the owner's wallet. "Remove the profit … to close my loan", "tira o lucro … antes de fechar" or "…and take the profit to
- * Kamino" stay refused.
- */
-const CLOSE_FIRST = /^(?:(?:please|pls|por favor|pode|can you|could you|quero|i want to|vou)\s+)?(?:close|exit|fech(?:e|ar|a|o)|encerr(?:e|ar|a|o)|zer(?:e|ar|a|o)|sair|saia)\b/;
-// What may follow the proceeds: nothing, the owner's own wallet, "now" or "please". Anything else (another destination, another instruction) is
-// not part of that close, so the message keeps its refusal.
-const PROCEEDS_TAIL = /^\s*(?:(?:back\s+)?(?:to|into|para|pra|na|no|em)\s+(?:(?:my|the|a|o|minha|meu)\s+)?(?:own\s+)?(?:wallet|carteira))?\s*(?:,?\s*(?:now|agora|please|pls|por favor))?\s*[.!?]?\s*$/;
-const closeProceeds = (input: string) => {
-  const match = PROCEEDS_OF_CLOSE.exec(input);
-  return Boolean(match) && CLOSE_FIRST.test(input) && !LEVERAGE_WORD.test(input) && !OTHER_POSITION.test(input) && !anotherRequest(input) && !OPEN.test(input)
-    && !/\b(?:before|antes|after|depois)\b/.test(input) && PROCEEDS_TAIL.test(input.slice(match!.index + match![0].length))
-    // The proceeds are the only thing taken: "…remove the size and take the money" keeps its refusal.
-    && !REMOVED_OBJECT.test(`${input.slice(0, match!.index)} ${input.slice(match!.index + match![0].length)}`);
-};
-const PROCEEDS_OF_CLOSE = /\b(?:remov\w*|tir(?:e|ar|a|o)|retir\w*|take|pull)\s+(?:(?:the|my|o|a|os|as|meu|minha|meus|minhas|all|todo|toda)\s+)*(?:profits?|gains?|lucros?|ganhos?|funds|fundos|dinheiro|money)\b/;
-/** Build 002: "the SOL short I opened this morning", "a posição que abri à tarde": when the position was opened names it, never when to close it. */
-const OPENED_WHEN = /\b(?:opened|abri|abriu|abrimos|aberta|aberto)\b.*$/;
+  notARequest(input, open) ?? (CONDITIONAL.test(input) ? { kind: 'REFUSED', text: COPY.conditional, open: null } : null);
 const SCALE = /\b(?:double|twice|triple|half|dobro|dobre|dobrar|triplo|triplique|metade)\b/;
 /** An absolute target after a relative verb ("reduce the leverage to 3x", "aumente o colateral para 30"): an edit to that value. */
 const TARGET = /\b(?:to|para|pra|ate|until|till)\s+(?:the\s+|o\s+|a\s+)?[0-9]/;
@@ -586,7 +547,7 @@ const INFO_FORM = /\?|^(?:what|whats|how|is|are|am i|was|were|did|do i|have i|ha
 /** "my", "minha", "eu", "tenho": the owner's own value, not a concept ("what is leverage?" is a concept question for the other readers). */
 const OWN_VALUE = /\b(?:my|mine|i|me|minh[ao]s?|meus?|eu|tenho|have|current|atual|estou|to|fui)\b/;
 function infoRequest(input: string, active: boolean): PerpsInfoRequest | null {
-  if (!INFO_FORM.test(input) || HYPOTHETICAL.test(input) || WHAT_IF.test(input) || CONDITIONED.test(input) || OTHER_POSITION.test(input) || UNSUPPORTED_ORDER.test(input) || anotherRequest(input)) return null;
+  if (!INFO_FORM.test(input) || HYPOTHETICAL.test(input) || OTHER_POSITION.test(input) || UNSUPPORTED_ORDER.test(input) || anotherRequest(input)) return null;
   // A question about doing something ("can I add 5 USDC to the collateral?", "should I raise the leverage?") is not a question about a value.
   if (CHANGE_VERB.test(input) || OPEN.test(input.replace(/\bstill open\b|\bopen(?=\s*(?:\?|$|positions?\b))/g, ' ')) || /[0-9]\s*(?:x|usdc)\b/.test(input)) return null;
   const topic = INFO_TOPICS.find(([, pattern]) => pattern.test(input))?.[0];
@@ -668,11 +629,11 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
     !anotherRequest(input) && !(POSITION.test(input) && READ.test(input));
   const absoluteEdit = editRequest(input) && !asksQuestion(input) && !networkTalk(input) && !OPEN.test(input) && !CLOSE.test(input) && !anotherRequest(input);
   if (plan && (answersEdit || relativeRequest(input) || absoluteEdit)) {
-    if (HYPOTHETICAL.test(input) || WHAT_IF.test(input)) return NONE;
+    if (HYPOTHETICAL.test(input)) return NONE;
     // V2 Build 001: advice ("would it be better to set the leverage to 3x") is never an edit; a time or condition is never dropped from one.
     if (ADVICE.test(input)) return NONE;
     if (CANCEL_WORD.test(input)) return { kind: 'REFUSED', text: COPY.cancelledRequest, open: null };
-    if (/\b(?:when|whenever|(?<!at )once|unless|tomorrow|tonight|later|next (?:week|month|day|hour|time)|quando|assim que|amanha|mais tarde|semana que vem|daqui a|caso)\b/.test(input) || SPOKEN_TIME.test(input.replace(OPENED_WHEN, ' ')))
+    if (/\b(?:when|whenever|(?<!at )once|unless|tomorrow|tonight|later|next (?:week|month|day|hour|time)|quando|assim que|amanha|mais tarde|semana que vem|daqui a|caso)\b/.test(input))
       return { kind: 'REFUSED', text: COPY.conditional, open: null };
     // A max slippage ("slippage máximo de 1%") is a value, not a limit on the plan.
     if (HEDGED.test(withoutSlippage(input))) return { kind: 'REFUSED', text: COPY.hedged, open: null };
@@ -695,10 +656,7 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
   // "Show my open perpetual positions" (the owner's own positions: "what is a long position?" is a question for the other readers).
   if ((perp || side || contextual) && POSITION.test(input) && READ.test(input) && OWN.test(input) && !CLOSE_ANY.test(input)) return { kind: 'POSITIONS' };
   // Collateral changes on an open position are not part of this integration; they are said as such, never read as an open or a close.
-  // Build 002 (Perps intent): in a Perps conversation "remove collateral from my SOL" is about a Perps position too (its market named, or nothing
-  // of another kind): the margin change is said as not available, never read as a full close of that position.
-  if (MARGIN.test(input) && (perp || side || contextual || (perpsContext && REFERENCE.test(input)) || (perpsContext && marketsNamed(input, false).length > 0
-    && REMOVAL.test(input) && !OTHER_POSITION.test(input) && !OTHER_PROTOCOL.test(input) && !anotherRequest(input))) && !leveraged) return { kind: 'REFUSED', text: COPY.margin, open: null };
+  if (MARGIN.test(input) && (perp || side || contextual || (perpsContext && REFERENCE.test(input))) && !leveraged) return { kind: 'REFUSED', text: COPY.margin, open: null };
   // Build 005: "add 5 USDC to my SOL long position" is a margin change of an open position (not available), never a new open or a plan edit.
   if (POSITION.test(input) && !OTHER_POSITION.test(input) && (PLUS.test(input) || MINUS.test(input)) && /[0-9]\s*usdc\b/.test(input) && !CLOSE.test(input) && !OPEN.test(input))
     return { kind: 'REFUSED', text: COPY.margin, open: null };
@@ -718,11 +676,6 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
   if (closing) {
     const not = notNow(input);
     if (not) return not;
-    // Build 002 (review: security): a margin change is never a close, whatever else the message says ("…minha posição alavancada"); taking leverage,
-    // profit or funds out of a position is a change of that position (not available), never a full close of it.
-    if (MARGIN.test(input)) return { kind: 'REFUSED', text: COPY.margin, open: null };
-    if (REMOVED_OBJECT.test(input) && !closeProceeds(input))
-      return { kind: 'REFUSED', text: LEVERAGE_WORD.test(input) ? COPY.margin : COPY.partial, open: null };
     const refusal = unsupported(input, true);
     if (refusal) return { kind: 'REFUSED', text: refusal, open: null };
     const reading = read(input, null);
@@ -737,8 +690,7 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
   }
   // V2 Build 001: "remove minha posição" / "close my position" with nothing yet about its kind: asked, with Perps among the options, and the owner's
   // own words kept for the answer (never replaced by a positions listing). Where Perps is not offered, the other readers keep it as before.
-  if (generic && scope.offered && !perpsContext && TRADE.test(input) && !open && !WHAT_IF.test(input) && !(HYPOTHETICAL.test(input) && ASKING.test(input))
-    && !/^(?:what|whats|how|why|which|o que|oque|como|por que|porque|quanto|quantos|qual)\b/.test(input)) return { kind: 'ASK', open: { kind: 'TARGET', request: input, jupiter: false }, text: COPY.target, options: targetOptions };
+  if (generic && scope.offered && !perpsContext && TRADE.test(input) && !open) return { kind: 'ASK', open: { kind: 'TARGET', request: input, jupiter: false }, text: COPY.target, options: targetOptions };
   // V2 Build 001: "quero abrir uma posição no ETH" in a Perps conversation is an open (its direction, collateral and leverage are asked).
   const marketOpen = OPEN.test(input) && perpsContext && POSITION.test(input) && marketsNamed(input, false).length === 1 && !OTHER_POSITION.test(input) && !anotherRequest(input);
   const fresh = (OPEN.test(input) && (side || perp || leveraged)) || (side && !OTHER_REQUEST.test(input) && (leveraged || /[0-9]\s*usdc\b/.test(input))) || /^(?:long|short)\s+\S/.test(input) || marketOpen;
@@ -769,10 +721,6 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
     if (ordinal) { const chosen = open.candidates[Number(ordinal[1]) - 1]; return chosen ? selected(chosen, open.slippage) : again(open); }
     const exact = open.candidates.find(c => plain(candidateLabel(c)) === input);
     if (exact) return selected(exact, open.slippage);
-    // Build 002 (review: security): "half of the SOL one", "o de SOL amanhã", "SOL long in an hour" answer which position but ask for another operation.
-    if (CONDITIONAL.test(input) || SPOKEN_TIME.test(input.replace(OPENED_WHEN, ' '))) return { kind: 'REFUSED', text: COPY.conditional, open };
-    if (MARGIN.test(input)) return { kind: 'REFUSED', text: COPY.margin, open };
-    if (PARTIAL.test(withoutSlippage(input)) || FRACTION.test(input) || /[0-9]\s*%/.test(input)) return { kind: 'REFUSED', text: COPY.partial, open };
     const markets = marketsNamed(input, true), long = LONG.test(input), short = SHORT.test(input);
     if (!markets.length && !long && !short) return NONE;
     const left = open.candidates.filter(c => (!markets.length || markets.includes(c.market)) && (long === short || c.side === (long ? 'long' : 'short')));
@@ -786,8 +734,6 @@ export function decidePerpsTurn(message: string, open: PerpsQuestion | null, pla
   // Build 006 (final review: chat): "I don't want 5x" or "not 10x" answering "What leverage?" is not that leverage; the question stays open.
   const not = notARequest(input, open);
   if (not) return not;
-  // Build 002 (review: security): "20 USDC tomorrow", "2x if SOL drops" answer the question for later: said as not available, the question kept.
-  if (CONDITIONAL.test(input) || SPOKEN_TIME.test(input)) return { kind: 'REFUSED', text: COPY.conditional, open };
   // A limit instead of a value ("max 3x", "more than 20 USDC", "até 3x", "up to 3x") answers nothing: the same question is asked again.
   if (HEDGED.test(withoutSlippage(input)) || limitedFields(input).length) return ask(open.field, open.draft);
   const reading = read(input, open.field);

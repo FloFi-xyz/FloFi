@@ -151,16 +151,14 @@ describe('review fix U1: every wallet batch expires on chain', () => {
   const transferOnly = review({ steps: [0, 1].map(i => ({ index: i, action: 'transfer', network: 'Base', chain: 'eip155:8453', provider: null, spend: null,
     basis: 'EXACT' as const, boundTo: null, expected: null, minimum: null, recipient: OWNER })) });
   it('a transfer-only batch is told its on-chain deadline too (a deadline guard carries it), never "does not expire on chain"', () => {
-    // V2 UX cleanup 001: the Review before a run has no Technical details; the deadline is stated once the request is under way.
-    expect(render(state({ run: null, started: false, review: transferOnly }))).not.toContain('Technical details');
-    const html = render(state({ run: null, started: true, review: transferOnly }));
+    const html = render(state({ run: null, started: false, review: transferOnly }));
     expect(html).toContain('Confirm the wallet request promptly: about 10 minutes after FloFi prepares it, an on-chain deadline refuses the whole batch');
     expect(html).not.toContain('does not expire on chain');
     expect(html).not.toContain('Each swap');
-    expect(render(state({ run: null, started: true, review: transferOnly }), 'PT')).toContain('um prazo on-chain recusa o lote inteiro');
+    expect(render(state({ run: null, started: false, review: transferOnly }), 'PT')).toContain('um prazo on-chain recusa o lote inteiro');
   });
   it('a batched swap adds that its minimum is fixed when FloFi prepares the request', () => {
-    expect(render(state({ run: null, started: true, review: review() }))).toContain('Each swap&#x27;s minimum is fixed when FloFi prepares the request.');
+    expect(render(state({ run: null, started: false, review: review() }))).toContain('Each swap&#x27;s minimum is fixed when FloFi prepares the request.');
   });
 });
 
@@ -480,7 +478,7 @@ describe('round 5 C6: copy for the new codes (EN/PT)', () => {
     expect(render(state({ run: stopped, error: 'WALLET_BATCH_ANSWERED_AFTER_STOP' }), 'PT')).toContain('a FloFi não conseguiu registrá-lo');
   });
   it('SOLANA_GROUP_STEP_DEPENDENT: why a Solana step is signed once the output it spends has landed', () => {
-    const s = state({ run: null, started: true, review: review({ mode: 'STEP_BY_STEP', reasons: ['SOLANA_GROUP_STEP_DEPENDENT:1'] }) });
+    const s = state({ run: null, started: false, review: review({ mode: 'STEP_BY_STEP', reasons: ['SOLANA_GROUP_STEP_DEPENDENT:1'] }) });
     const html = render(s);
     expect(html).toContain('A Solana step that spends what an earlier step of the same batch delivers is signed once that output has landed (one more wallet prompt).');
     expect(html).not.toContain('Not available for this step');

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { configureCanvasAction } from './composer-authoring-fixtures';
 import type { Page } from '@playwright/test';
 import { reviewNow } from '../src/test-utils/review-fixture';
-import { editorSectionAction, editorSteps, expectEditorSection, openBuilder, openEditorSection, openPublicReviewPanel, reloadBuilder } from './build-entry-navigation';
+import { editorSectionAction, editorSteps, expectEditorSection, openBuilder, openEditorSection, openReviewTechnicalDetails, reloadBuilder } from './build-entry-navigation';
 
 // Mount Execute with a real read-only canvas to verify native clicks, expiry and wallet updates.
 // These normalized fixtures do not claim to exercise RPC or wallet signatures.
@@ -249,10 +249,11 @@ test('the real shell preserves Build and embedded Review while Execute stays rea
   // This idle-shell check has no RPC fixture. Navigation exposes the read-only
   // summary; financial simulation is covered by the dedicated swap acceptance.
   await openEditorSection(page, 'Simulate');
-  // V2 UX cleanup 001 (owner-authorized): the chat-first Review panel has no Technical details, so the Review & Authorization summary
-  // (#simulation-review) is not part of the public workspace at all.
-  await openPublicReviewPanel(page);
-  await expect(page.locator('#simulation-review')).toHaveCount(0);
+  // BUILD-FLOFI-CHAT-E2E-FIX-002: in the chat-first workspace the summaries are an optional, collapsed details surface under the canvas.
+  // P0 approved UX (board 06): they are the Review panel's collapsed Technical details (beside the canvas from 1200 px).
+  await expect(page.locator('#simulation-review')).toBeHidden();
+  await openReviewTechnicalDetails(page);
+  await expect(page.locator('#simulation-review')).toBeVisible();
   await expect(editorSteps(page).getByRole('button', { name: 'Review', exact: true })).toHaveCount(0);
   // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (Caio, section 03, intentional change): with nothing simulated Execute is not yet eligible; its step stays
   // in the Editor header, closed, saying why — so no idle execution surface is reachable and nothing can be authorized. The read-only idle
@@ -283,7 +284,7 @@ test('the real shell preserves Build and embedded Review while Execute stays rea
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   expect(await page.evaluate(() => (window as unknown as { executeWorkspaceRequests: string[] }).executeWorkspaceRequests.filter(method => /send|sign/i.test(method)))).toEqual([]);
-  await openPublicReviewPanel(page); await expect(page.locator('#simulation-review')).toHaveCount(0);
+  await openReviewTechnicalDetails(page); await expect(page.locator('#simulation-review')).toBeVisible();
   await page.setViewportSize({ width: 320, height: 900 }); await expectStageNavigationFits(page);
   // P0 approved UX (board 06): the chat-first Simulate section has no "Back to the Canvas" of its own; the stepper's Create returns to it.
   await openEditorSection(page, 'Build');

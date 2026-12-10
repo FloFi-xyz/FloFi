@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { useLocale } from '../i18n/locale';
 import type { Workflow } from '../domain/initial-workflow';
 import { EditorWorkflowRunPanel, workflowRunErrorText, type EditorWorkflowRunState } from './editor-workflow-run';
-import { OperationSummary } from './operation-summary';
+import { OperationSummary, WorkflowTechnicalFacts } from './operation-summary';
+import { TechnicalBody } from './technical-body';
 import { SimulationExplainer, SimulationPanelHead, usePanelFocus } from './review-summary-panel';
 
 /**
@@ -20,6 +21,8 @@ export function GroupedSimulationPanel({ state, canvasWorkflow, context, action,
   /** UX-05: the panel's next action once the result is valid, or once the workflow started (navigation to Execute only; never an authorization). */
   next?: ReactNode }) {
   const { t, language } = useLocale();
+  // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001: the collapsed "Technical details" keep the owner's open/closed choice across this panel's views.
+  const [technicalOpen, setTechnicalOpen] = useState(false);
   // Focus the owner gave the panel (its Simulate button) returns to the panel when the result replaces that button (UX-05, keyboard users).
   const root = usePanelFocus();
   const review = state.review;
@@ -45,5 +48,8 @@ export function GroupedSimulationPanel({ state, canvasWorkflow, context, action,
     {view !== 'ready' && view !== 'started' && <div className="simulation-panel-action">{action}</div>}
     {/* UX-05: a run already started (or a result the panel cannot state as ready) keeps its way to Execute here, never in a second place. */}
     {next && view !== 'ready' && view !== 'busy' && <div className="simulation-panel-action">{next}</div>}
+    {/* Before a result (and once it expired or was refused) the configured workflow's secondary facts, collapsed; a valid result carries its own. */}
+    {(view === 'pending' || view === 'busy' || view === 'expired') && <details className="review-panel-technical" open={technicalOpen} onToggle={event => setTechnicalOpen(event.currentTarget.open)}>
+      <summary>{t('Technical details')}</summary><TechnicalBody><WorkflowTechnicalFacts workflow={canvasWorkflow} context={context}/></TechnicalBody></details>}
   </section>;
 }

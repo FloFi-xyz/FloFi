@@ -13,7 +13,7 @@
  *
  * Local evidence only: FLOFI_UX_EVIDENCE_DIR saves screenshots of each state and FLOFI_UX_EVIDENCE_LANG=PT runs it in Portuguese. Neither is set in CI.
  */
-import { request as apiRequest, type APIRequestContext, type Page } from '@playwright/test';
+import { request as apiRequest, type APIRequestContext, type Page, type Request } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
@@ -176,12 +176,15 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await expect(page.getByRole('button', { name: W.review, exact: true })).toHaveCount(0);
   await expect(footer(page).locator('button[data-lifecycle-action]')).toHaveCount(0);
   await expect(page.locator('main')).not.toContainText(W.authorizing);
-  // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (approved reference "Simular"): networks read as names (no chain number), and Simulate has no creation
-  // tools. V2 UX cleanup 001 (owner-authorized): no Technical details section, so no chain identifier is shown at all.
+  // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (approved reference "Simular"): networks read as names (no chain number), the technical details are one
+  // collapsed row (the chain identifiers live there), and Simulate has no creation tools.
   for (const chip of await simulation.locator('.operation-summary-chip').allInnerTexts()) expect(chip).not.toMatch(/\(\d+\)/);
-  await expect(simulation.locator('details.review-panel-technical')).toHaveCount(0);
-  await expect(simulation).not.toContainText('eip155:8453');
+  const simulateTechnical = simulation.locator('details.review-panel-technical');
+  await expect(simulateTechnical).toHaveCount(1); await expect(simulateTechnical).not.toHaveAttribute('open', '');
   await expect(page.getByRole('toolbar', { name: /^(Canvas tools|Ferramentas do Canvas)$/ })).toHaveCount(0);
+  await simulateTechnical.locator('> summary').click();
+  await expect(simulateTechnical).toContainText('eip155:8453');
+  await simulateTechnical.locator('> summary').click();
   await evidence(page, 'simulate-awaiting');
   await editorStep(page, 'Build').click();
   await expectEditorSection(page, 'Build');
@@ -214,19 +217,37 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await expect(footer(page)).toContainText(W.validFor);
   await evidence(page, 'execute-valid');
 
-  // V2 UX cleanup 001 (owner-authorized): the Review has no "Technical details" section (it replaced TEC-01/TEC-02's collapsed groups).
-  await expect(runPanel(page).locator('details.review-panel-technical')).toHaveCount(0);
-  await expect(runPanel(page)).not.toContainText(PT ? 'Detalhes técnicos' : 'Technical details');
-  // Before signing, the material rows are on screen — a three-step Review at 1440 × 900 (flofi-security / flofi-frontend-ux review).
+  // BUILD-FLOFI-EDITOR-VISUAL-FIDELITY-002 (TEC-01, TEC-02): "Technical details" is collapsed by default; opened, it is a few labelled groups in a
+  // bounded area inside the panel — the one primary action stays on screen, and opening or closing it requests nothing
+  // (no server action, no wallet request). The material rows stay visible above it.
+  const validTechnical = runPanel(page).locator('details.review-panel-technical');
+  await expect(validTechnical).toHaveCount(1); await expect(validTechnical).not.toHaveAttribute('open', '');
+  // Before signing, the material rows are on screen — a three-step Review at 1440 × 900 with Technical details closed (flofi-security /
+  // flofi-frontend-ux review).
   // UX-03: the fee ceiling, every token access (limit and spender) and the expected wallet confirmations.
   for (const row of PT ? ['Taxa de rede máxima', 'Confirmações previstas na carteira'] : ['Max network fee', 'Expected wallet confirmations'])
     await expect(runPanel(page).locator('.review-block-rows > div').filter({ has: page.getByText(row, { exact: true }) })).toBeInViewport();
   const access = runPanel(page).locator('.review-block-rows > .review-access-row');
   expect(await access.count()).toBeGreaterThan(0);
   for (const row of await access.all()) await expect(row).toBeInViewport();
-  // The one primary action stays on screen, and it is the only one.
+  const actions: string[] = [];
+  const recordAction = (request: Request) => { if (request.method() === 'POST' && request.headers()['next-action']) actions.push(request.url()); };
+  page.on('request', recordAction);
+  await validTechnical.locator('> summary').click();
+  await expect(validTechnical).toHaveAttribute('open', '');
+  const technicalBody = validTechnical.locator('> .technical-body');
+  for (const group of PT ? ['Operações', 'Valores e limites', 'Taxas e permissões', 'Solicitações à carteira', 'Identificadores e evidências']
+    : ['Operations', 'Amounts and limits', 'Fees and permissions', 'Requests to your wallet', 'Identifiers and evidence'])
+    await expect(technicalBody.getByRole('group', { name: group, exact: true })).toHaveCount(1);
+  // Its content scrolls inside its own bounded area: opening it adds at most that bound to the page (never the whole list of facts).
+  expect(await technicalBody.evaluate(element => element.clientHeight)).toBeLessThanOrEqual(400);
   await expect(footer(page).getByRole('button', { name: W.authorize, exact: true })).toBeInViewport();
   await expect(page.locator('main, .summary-bar').getByRole('button', { name: W.authorize, exact: true })).toHaveCount(1);
+  await validTechnical.locator('> summary').click();
+  await expect(validTechnical).not.toHaveAttribute('open', '');
+  await page.waitForTimeout(300);
+  page.off('request', recordAction);
+  expect(actions).toEqual([]);
 
   // C2: the Review's validity passes (client clock only). The client clock is never rewound (the footer never reads an expired Review as valid
   // again), so real time first passes since the server dated this Review; the clock then moves just past its validity (the footer's countdown).
@@ -244,14 +265,18 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await expect(page.locator('.copilot-stage-note')).toContainText(W.assistant);
   await expect(page.locator('.simulation-workflow-canvas .composer-card')).toHaveCount(3);
   // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (approved reference "Executar — revisão expirada"): the notice, then ONE card with the numbered summary as
-  // configured and the fee and permission marked for the refreshed Review (each with why). V2 UX cleanup 001: no Technical details; no stale figure.
+  // configured, the fee and permission marked for the refreshed Review (each with why), and collapsed technical details that state no stale figure.
   const expiredCard = runPanel(page).locator('.review-expired-card');
   await expect(expiredCard.locator('.operation-summary[data-variant="numbered"] li')).toHaveCount(3);
   await expect(expiredCard.locator('.operation-summary-sentence').first()).toContainText(PT ? 'na rede Base' : 'on Base');
   await expect(expiredCard.locator('.review-refresh-badge')).toHaveCount(2);
   for (const badge of await expiredCard.locator('.review-refresh-badge').all()) await expect(badge).toHaveAttribute('title', /./);
-  await expect(expiredCard.locator('details.review-panel-technical')).toHaveCount(0);
-  await expect(expiredCard).not.toContainText('eip155:8453');
+  const expiredTechnical = expiredCard.locator('details.review-panel-technical');
+  await expect(expiredTechnical).not.toHaveAttribute('open', '');
+  await expiredTechnical.locator('> summary').click();
+  await expect(expiredTechnical).toContainText('eip155:8453');
+  await expect(expiredTechnical).toContainText(PT ? 'não estão mais atualizados' : 'no longer current');
+  await expiredTechnical.locator('> summary').click();
   // "Refresh review" is the one primary action on screen.
   await expect(page.locator('main, .summary-bar').locator('button.primary:visible')).toHaveCount(1);
   await evidence(page, 'execute-expired');

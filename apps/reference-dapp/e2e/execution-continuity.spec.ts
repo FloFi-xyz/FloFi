@@ -111,8 +111,7 @@ test('production regression: same MetaMask/account/Base Sepolia → approval CON
   // A settled approval has no unresolved status check. Navigation/rerenders
   // must never repeat it or submit the still-unattempted swap.
   await expect(page.locator('.canvas-primary-action').getByRole('button', { name: 'Check status', exact: true })).toHaveCount(0);
-  // V2 UX cleanup 001: the public Simulate panel has no Review & Authorization summary; no false wallet change is said anywhere on the page.
-  await stage(page, 'Simulate'); await expect(page.locator('main')).not.toContainText(falseWalletChange);
+  await stage(page, 'Simulate'); await expect(page.locator('.review-authorization-details')).not.toContainText(falseWalletChange);
   await stage(page, 'Execute'); await expect(next).toBeEnabled();
   expect(await pointer(page)).toBe(id); expect(await owner.sends()).toBe(1); expect(owner.requested()).toBe(1);
   // Two clicks in one browser turn exercise the existing request lock.

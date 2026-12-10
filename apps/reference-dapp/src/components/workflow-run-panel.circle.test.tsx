@@ -81,10 +81,6 @@ describe('owner requirement: a FloFi Wallet group whose fee Circle pays on /appr
     expect(render(first)).toContain('Authorize Steps 1–2 now');
     expect(render(running(signedOperation({ state: 'PREPARED', signed: false, gasPayment: { ...circle, stage: 'PERMIT' } }))))
       .toContain('Two signatures: a USDC permit for the fee, then the operation');
-    // V2 UX cleanup 001 (review: security): the permit's lasting allowance is said before signing (no Technical details to hold it).
-    expect(render(first)).toContain('What is left of the permit cap stays approved to Circle&#x27;s paymaster until your next USDC permit replaces it.');
-    expect(render(first)).not.toContain('Technical details');
-    expect(render(first, 'PT')).not.toContain('What is left of the permit cap');
   });
   it('an owner-step group not loaded yet offers "Continue to step 1" (FloFi asks the server before it loads); no card is shown by rendering', () => {
     const html = render(running(signedOperation({ strategy: 'EVM_OWNER_STEP', state: 'PLANNED', signed: false }), { nextAction: 'OWNER_SIGNS_STEP',

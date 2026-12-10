@@ -96,8 +96,17 @@ function PositionsContent({ evm, solana }: { evm: string | null; solana: string 
       </select>
     </label>
     {selected && <WalletPositions key={key} wallet={selected}/>}
-    {/* V2 UX cleanup 001: the coverage is named, not explained (the scan itself is unchanged). */}
-    <p className="ux-panel-text">{t('Position coverage')}</p>
+    <details className="ux-details">
+      <summary>{t('Position scan coverage')}</summary>
+      <ul>
+        <li>{t('Aave V3 on Ethereum, Base and Arbitrum One covers registered reserves and variable debt.')}</li>
+        <li>{t('Uniswap V3 covers up to 20 directly held position NFTs per network on Ethereum, Base, Arbitrum One and Robinhood Chain.')}</li>
+        <li>{t('Orca covers standalone positions on the registered SOL/USDC Whirlpool on Solana, with up to 40 candidate tokens checked. Bundles and other pools are outside this scan.')}</li>
+        <li>{t('Kamino Lend covers the wallet’s obligations on the Kamino Main Market, including ones opened outside FloFi. Obligations in an elevation group, Multiply or leverage obligations and other markets are shown read-only or reported, never managed.')}</li>
+        <li>{t('Jupiter Lend covers Earn deposits (jlTokens) for SOL, USDC and USDT and Borrow vault positions in the SOL/USDC and SOL/USDT vaults held by the wallet. Other vaults are outside this scan.')}</li>
+        <li>{t('Recorded unclaimed amounts can include withdrawn principal. Newly accrued fees and rewards are outside this scan.')}</li>
+      </ul>
+    </details>
   </div>;
 }
 

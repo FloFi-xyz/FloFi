@@ -14,8 +14,8 @@ import { SimulateWorkflowCanvas } from './simulate-workflow-canvas';
  * details surface under the canvas: no third column beside the chat, the same summary one click away.
  */
 /**
- * P0 approved UX (board 06): in the public chat-first workspace `renderPanel` builds the Review / blocker panel (`ReviewSummaryPanel`). V2 UX
- * cleanup 001: the panel no longer carries the Simulation Summary under Technical details. The lifecycle button lives in the footer, so the canvas carries no action.
+ * P0 approved UX (board 06): in the public chat-first workspace `renderPanel` builds the Review / blocker panel (`ReviewSummaryPanel`) around the
+ * Simulation Summary, which moves into its collapsed Technical details. The lifecycle button lives in the footer, so the canvas carries no action.
  *
  * P0 hotfix (Simulate layout): the Review is docked INSIDE the Canvas frame (`SimulateWorkflowCanvas` `dock`): beside the graph when the frame is
  * wide enough for both, under the graph otherwise (a container query on the frame, so the first paint is already final). It is never a third
@@ -26,7 +26,7 @@ export function SimulateWorkspace({ workflowName, returnToBuild, reviewActionHos
   detailsOnly?: boolean;
   /** BUILD-FLOFI-CHAT-E2E-FIX-002: the sequence step this summary describes (it never stands for the whole workflow). */
   sequenceNote?: string | null;
-  renderPanel?: (() => ReactNode) | undefined;
+  renderPanel?: ((technical: ReactNode) => ReactNode) | undefined;
   panelLabel?: string;
 }) {
   const { t: tr } = useLocale();
@@ -46,7 +46,7 @@ export function SimulateWorkspace({ workflowName, returnToBuild, reviewActionHos
     {returnToBuild && <button type="button" className="simulation-back" onClick={returnToBuild}>{tr("Back to the Canvas")}</button>}
     {tr(simulateAction)}
   </div> : undefined;
-  const panel = detailsOnly && renderPanel ? renderPanel() : null;
+  const panel = detailsOnly && renderPanel ? renderPanel(summary) : null;
   // The engineering workspace docks its Simulation Summary the same way (one frame, no side column).
   const dock = panel ?? (detailsOnly ? null : summary);
   return <section className="simulate-workspace" aria-label={tr("Workflow simulation workspace")} data-review-panel={panel ? 'open' : undefined}>
