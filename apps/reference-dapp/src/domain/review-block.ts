@@ -175,7 +175,7 @@ export function reviewBlockView(review: EditorExecutionReview): ReviewBlockView 
   });
   const laterGroups = prepared.length < review.groups.length;
   // An approval this view cannot word (no planned spend) is never hidden behind "no new permission" (fails closed).
-  const unworded = approving.length > permissions.length ? [text('A token approval is in this request (see Technical details)')] : [];
+  const unworded = approving.length > permissions.length ? [text('A token approval is in this request')] : [];
   // Review UX3 (ADR-0010 §3): a Circle-paid request's USDC permit is a token permission the owner signs (a signature, not a call of the batch):
   // Circle's paymaster may take up to the cap, and what is left stays approved until the owner's next USDC permit — said visibly, never "none".
   const circlePermits = circle.map(g => text('Circle\'s paymaster may take up to {0} for the network fee; what is left stays approved until your next USDC permit',

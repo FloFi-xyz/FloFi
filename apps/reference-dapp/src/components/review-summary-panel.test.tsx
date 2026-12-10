@@ -17,19 +17,18 @@ const authorization: ReviewAuthorization = { key: null, manifest: null, owner: n
 const wallet: ReviewWallet = { account: '0x90f5' + 'a'.repeat(32) + 'd303', chain: 'eip155:8453', environment: 'mainnet', changed: false };
 const blocked = (error: string): SimulationSource => ({ kind: 'unavailable', state: { error, busy: false } });
 const render = (source: SimulationSource, feeShortfall: NativeFeeShortfall | null = null) => renderToStaticMarkup(createElement(ReviewSummaryPanel, {
-  workflow, context, source, authorization, wallet, feeShortfall, technical: createElement('p', null, 'SUMMARY') }));
+  workflow, context, source, authorization, wallet, feeShortfall }));
 
 describe('blocker panel (board 07)', () => {
-  it('states the server numbers for a native-fee shortfall, the address to copy, and keeps the raw code in technical details only', () => {
+  it('states the server numbers for a native-fee shortfall and the address to copy; the raw code is never shown', () => {
     const html = render(blocked('USER_FUNDED_INSUFFICIENT_NATIVE_BALANCE'), { kind: 'NATIVE_FEE_SHORTFALL', chainId: 'eip155:8453', owner: wallet.account!, unit: 'wei',
       balance: '120000000000000', maxFee: '300000000000001', nativeSpend: '0', required: '300000000000001', shortfall: '180000000000001' });
     expect(html).toContain('Not enough ETH on Base for the network fee');
     // Six significant digits: the requirement and the shortfall rounded up (never understated), the balance down.
     expect(html).toContain('0.00012 ETH'); expect(html).toContain('0.000300001 ETH'); expect(html).toContain('0.000180001 ETH');
     expect(html).toContain('Copy address'); expect(html).toContain('0x90f5…d303');
-    const visible = html.replace(/<details[\s\S]*<\/details>/, '');
-    expect(visible).not.toMatch(/USER_FUNDED_|BETA_|bps|eip155:/);
-    expect(html).toMatch(/<details class="review-panel-technical"><summary>Technical details, for support<\/summary><div class="technical-body" role="region" aria-label="Technical details, for support" tabindex="0"><p class="review-panel-code"><code>USER_FUNDED_INSUFFICIENT_NATIVE_BALANCE<\/code>/);
+    // V2 UX cleanup 001 (intentional change): no "Technical details, for support" disclosure; the raw code stays in the records only.
+    expect(html).not.toMatch(/USER_FUNDED_|BETA_|bps|eip155:|Technical details/);
     expect(html).not.toMatch(/Authorize in wallet|Approve &amp; Continue|data-lifecycle-action/);
   });
   it('names a Flight refusal and links to where it is fixed, never a failed simulation', () => {
@@ -54,7 +53,8 @@ describe('Review panel (board 06)', () => {
     expect(html).toContain('<section class="operation-summary" data-variant="icons" aria-label="Workflow actions">');
     expect(html).toContain('<strong>Swap</strong>');
     expect(html).toContain('What does the simulation do?');
-    expect(html).toContain('<details class="review-panel-technical"><summary>Technical details</summary><div class="technical-body" role="region" aria-label="Technical details" tabindex="0"><p>SUMMARY</p>');
+    // V2 UX cleanup 001 (intentional change): no Technical details section in the public panel.
+    expect(html).not.toContain('Technical details');
     expect(html).not.toMatch(/Review before authorizing|You are authorizing|<button[^>]*class="primary"|Authorize in wallet|Authorize workflow|Execute workflow/);
     const hosted = renderToStaticMarkup(createElement(ReviewSummaryPanel, { workflow, context, source: { kind: 'unavailable', state: { error: null, busy: false } }, authorization, wallet,
       action: createElement('button', { type: 'button', className: 'primary' }, 'Simulate workflow') }));

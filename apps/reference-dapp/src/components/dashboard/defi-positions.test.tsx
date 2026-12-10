@@ -298,10 +298,11 @@ describe('Dashboard Solana lending positions', () => {
     expect(renderToStaticMarkup(<PositionResults scans={lendingScan('Kamino Lend', [kamino()])} prepareLending={prepareLending}/>)).not.toContain('aria-controls');
   });
 
-  it('the coverage note names both protocols\' scope, and the only health factor the component reads is the Aave scan\'s own', () => {
+  it('the coverage is one short title (V2 UX cleanup 001: no explanatory list), and the only health factor the component reads is the Aave scan\'s own', () => {
     const source = readFileSync(new URL('./defi-positions.tsx', import.meta.url), 'utf8');
-    expect(source).toContain('Kamino Lend covers the wallet’s obligations on the Kamino Main Market');
-    expect(source).toContain('Jupiter Lend covers Earn deposits (jlTokens)');
+    expect(source).toContain("{t('Position coverage')}");
+    expect(source).not.toContain('Position scan coverage');
+    expect(source).not.toContain('Kamino Lend covers the wallet’s obligations');
     expect(source.match(/healthFactor/g)).toEqual(['healthFactor']);
     expect(source).toContain('scan.risk.healthFactor');
   });

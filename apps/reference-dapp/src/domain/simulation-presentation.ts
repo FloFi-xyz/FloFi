@@ -77,12 +77,18 @@ export type SimulationSource =
  */
 export type FeeTreatment = 'ADDITIONAL' | 'CEILING' | 'INCLUDED' | 'COMPONENT' | 'OBLIGATION';
 /**
+ * V2 UX cleanup 001 (owner decision): the step detail lines that state what leaves the wallet or the risk after the step. With no Technical details in
+ * the public UI, a Review shows each one as a plain row when the simulation provides it (labels and values unchanged; display only).
+ */
+export const REVIEW_COST_AND_RISK_DETAILS: readonly string[] = Object.freeze(['Budget', 'Total from your wallet', 'Spends at most', 'Health factor after',
+  'LTV after', 'Liquidation LTV', 'Debt ratio after', 'Liquidation threshold', 'FloFi limit (half of the liquidation limit)']);
+/**
  * `amount`: BUILD-FLOFI-LIQUIDITY-RELIABILITY-GLOBAL-PRECISION-001 — the value is a token amount field (exact, as recorded) that surfaces show at six
  * significant digits with this rounding (`down` for what is guaranteed, `up` for what may be spent, `nearest` for an estimate). Absent: shown as is.
  */
 export type SimulationLine = { label: string; value: string; note?: string; treatment?: FeeTreatment; amount?: DisplayRounding };
-/** BUILD-FLOFI-MAINNET-EXEC-002: `technical` marks an evidence-limit caveat (what a simulation cannot prove) shown under Technical details in the
- * compact chat Review; permission, recipient, cost and risk warnings never carry it and stay visible. */
+/** BUILD-FLOFI-MAINNET-EXEC-002: `technical` marks an explanatory caveat the compact Reviews do not show (V2 UX cleanup 001: the public UI has no
+ * Technical details); permission, recipient, cost, risk and cross-chain delivery warnings never carry it and stay visible. */
 export type SimulationWarning = { severity: 'info' | 'attention' | 'blocking'; message: string; technical?: true };
 export type SimulationStep = {
   id: string; number: number; action: string; input: string; networks: string[]; pair: string | null;
@@ -651,7 +657,7 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       }
       fee('Route fee total', q.quote.feeTotal, route.inputToken.decimals, route.inputToken.symbol, 'Included in the quoted output; network fees are separate.', 'INCLUDED'); approvals(q.approvals.some(a => a.required));
       if (s) s.destination = q.recipient;
-      warn('attention', 'Destination delivery is quoted. The simulation checks the source transactions; delivery and refunds are not simulated.', true);
+      warn('attention', 'Destination delivery is quoted. The simulation checks the source transactions; delivery and refunds are not simulated.');
       break;
     }
     case 'universal': {
@@ -703,7 +709,7 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
         s.destination = q.recipient; s.destinationOwned = boundRecipientOwned(q.recipientKind, q.recipient, own);
       }
       if (bitcoin) warn('info', 'Relay checks whether it can fill the order after deposit and does not publish a separate fill minimum. The simulation checks the source transaction. FloFi verifies any Bitcoin delivery or refund on chain.');
-      else warn('attention', 'Destination delivery is guaranteed by the provider order and proven on chain after it lands. The simulation checks the source transaction; delivery and refunds are not simulated.', true);
+      else warn('attention', 'Destination delivery is guaranteed by the provider order and proven on chain after it lands. The simulation checks the source transaction; delivery and refunds are not simulated.');
       break;
     }
     case 'public': {

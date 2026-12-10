@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { DashboardView, workflowListView } from './dashboard-view';
+import { DashboardView, WorkflowLibraryContext, WorkflowList, workflowListView, type WorkflowLibrary } from './dashboard-view';
 import { RunDetailView } from './run-detail-view';
 import { projectDashboardRun } from '../../lib/dashboard/run-mapping';
 import { dashboardRoute } from '../../lib/dashboard/routes';
@@ -154,8 +154,8 @@ describe('Dashboard foundation inside the canonical shell', () => {
     const html = renderToStaticMarkup(<RunDetailView view={view} detail={null} connection="CONNECTED" loading={false} back={noop} build={noop} execute={noop}/>);
     expect(html).toContain(status === 'UNKNOWN' ? 'Unresolved' : 'Partially completed');
     expect(html).not.toContain('Execution completed'); expect(html).not.toContain('Retry');
-    // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001: the record's one secondary disclosure is "Technical details" (B5), closed by default.
-    expect(html).toContain('<details'); expect(html).toContain('<summary>Technical details</summary>'); expect(html).not.toMatch(/<details[^>]* open/);
+    // V2 UX cleanup 001 (intentional change): the record's "Technical details" disclosure is gone from the public page.
+    expect(html).not.toContain('<details'); expect(html).not.toContain('Technical details');
     expect(html).not.toContain('Build another workflow');
   });
   it('resolves canonical paths including encoded IDs and handles malformed encoding without throwing', () => {
@@ -165,7 +165,7 @@ describe('Dashboard foundation inside the canonical shell', () => {
     expect(dashboardRoute('/app/dashboard/runs/%ZZ')).toEqual({ runId: '%ZZ' });
     expect(dashboardRoute('/')).toBeNull(); expect(dashboardRoute('/app/dashboard/runs/one/two')).toBeNull();
   });
-  it('projects saved evidence through the existing timeline without calling the historical run current', () => {
+  it('projects saved evidence onto the receipt without calling the historical run current', () => {
     const fixture = reviewFixture(), base = 'run' in fixture.source.state ? fixture.source.state.run : null;
     const saved = { ...row, flow: 'base-sepolia-swap', ownerAccount: fixture.wallet.account!, hasEvidence: true };
     const hash = '0x' + 'a'.repeat(64);
@@ -174,9 +174,10 @@ describe('Dashboard foundation inside the canonical shell', () => {
     const progress = projectDashboardRecord(detail, fixture.context);
     expect(progress).not.toBeNull();
     const html = renderToStaticMarkup(<RunDetailView view={projectDashboardRun(saved, progress)} detail={detail} connection="CONNECTED" loading={false} back={noop} build={noop} execute={noop}/>);
-    expect(html).toContain('Execution completed'); expect(html).toContain('SAVED RUN RESULT'); expect(html).toContain('Saved run');
+    // V2 UX cleanup 001: the timeline is no longer on the public page; the receipt states the outcome and keeps its transaction link.
+    expect(html).toContain('— Completed</span>'); expect(html).not.toContain('Technical details');
     expect(html).not.toContain('Current run'); expect(html).not.toContain('Open current execution');
-    expect(html).toContain('Action transaction'); expect(html).toContain(hash);
+    expect(html).toContain(hash);
     expect(html).not.toContain('Actual received'); expect(html).not.toContain('0 ETH'); expect(html).not.toContain('Retry');
   });
 });
@@ -210,5 +211,29 @@ describe('single-card attempts in History', () => {
   it('a current run keeps its own in-app view whatever its id', () => {
     const current = projectDashboardRun(attempt('RUNNING'), null, 'Current workflow', true);
     expect(index({ runs: [current] })).toContain(`href="/app/dashboard/runs/${wfr}"`);
+  });
+});
+
+// V2 UX cleanup 001: a host that draws ONE filter row (the V2 Execution history) chooses the list's filter; the list then draws no row of its own.
+describe('WorkflowList with a hosted filter', () => {
+  const entry = (key: string) => ({ key, node: <span>{key}</span> });
+  const empty = { ALL: <p>none</p>, ATTENTION: <p>none</p>, SAVED: <p>none</p>, EXECUTED: <p>none</p> };
+  const known = { ATTENTION: true, SAVED: true, EXECUTED: true };
+  const list = (library: WorkflowLibrary | null) => renderToStaticMarkup(<WorkflowLibraryContext.Provider value={library}>
+    <WorkflowList attention={[entry('needs-1')]} saved={[]} executed={[entry('done-1'), entry('done-2')]} known={known} empty={empty}/></WorkflowLibraryContext.Provider>);
+  const library = (value: 'ALL' | 'ATTENTION' | 'EXECUTED'): WorkflowLibrary => ({ saved: [], executed: [], known: true, hasMore: false, savedEmpty: null,
+    refreshRecords: { current: null }, filter: { value, report: () => undefined } });
+  it('without a host the list keeps its own chips, counts and rows, as before', () => {
+    const html = list(null);
+    expect(html).toContain('aria-label="Filter workflows"'); expect(html).toContain('<span class="ux-chip-count">1</span>');
+    for (const key of ['needs-1', 'done-1', 'done-2']) expect(html).toContain(key);
+  });
+  it('a hosted filter draws no second row and lists exactly what that filter lists', () => {
+    const attention = list(library('ATTENTION'));
+    expect(attention).not.toContain('Filter workflows'); expect(attention).not.toContain('ux-chip');
+    expect(attention).toContain('needs-1'); expect(attention).not.toContain('done-1');
+    const executed = list(library('EXECUTED'));
+    expect(executed).toContain('done-1'); expect(executed).toContain('done-2'); expect(executed).not.toContain('needs-1');
+    for (const key of ['needs-1', 'done-1', 'done-2']) expect(list(library('ALL'))).toContain(key);
   });
 });

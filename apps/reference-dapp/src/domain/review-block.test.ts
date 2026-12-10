@@ -35,7 +35,7 @@ describe('board 06: what the owner is authorizing, in plain words', () => {
     expect(reviewBlockView(swapBridgeReview({ counts: { ...base.counts, networkSwitches: 1 } })).walletRequests).toEqual({ key: '{0} + {1} network switch(es)', parameters: ['1', '1'], full: null });
     // An approval it cannot word is never reported as "no new permission".
     expect(reviewBlockView(swapBridgeReview({ steps: base.steps.map(s => ({ ...s, spend: null })) })).permissions.map(p => p.key))
-      .toEqual(['A token approval is in this request (see Technical details)']);
+      .toEqual(['A token approval is in this request']);
     const unprepared = reviewBlockView(swapBridgeReview({ groups: base.groups.map(g => ({ ...g, calls: null, approvals: null, fee: null })),
       steps: base.steps.map(s => ({ ...s, minimum: null, expected: null })) }));
     expect(unprepared.fee?.key).toBe('Quoted when each request is due');

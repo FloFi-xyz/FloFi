@@ -49,8 +49,11 @@ const render = (s: EditorWorkflowRunState, language: Language = 'EN', stage: 'si
 describe('KAN-20: the Editor panel of a lone Solana Batch Payment', () => {
   it('the Review: one atomic Solana transaction, the fee and the deposits at most in SOL, every recipient in full; no token permission', () => {
     const html = render(state({}));
-    expect(html).toContain('One Solana signing request for one atomic transaction');
-    expect(html).toContain('about 0.000005 SOL in network fees, plus up to 0.00611784 SOL in deposits for recipients who need a token account; your wallet pays both in SOL');
+    // V2 UX cleanup 001: the Review before a run has no Technical details; the request's mechanism lines are stated once it is under way.
+    expect(html).not.toContain('Technical details');
+    const started = render(state({ started: true }));
+    expect(started).toContain('One Solana signing request for one atomic transaction');
+    expect(started).toContain('about 0.000005 SOL in network fees, plus up to 0.00611784 SOL in deposits for recipients who need a token account; your wallet pays both in SOL');
     // The Review block's fee ceiling (fee + deposits at most), with its deposits note beside it.
     expect(html).toContain('0.00612284 SOL');
     expect(html).toContain('Includes up to <span class="numeric">0.00611784 SOL</span> in deposits for recipients who need a token account.');
@@ -64,7 +67,7 @@ describe('KAN-20: the Editor panel of a lone Solana Batch Payment', () => {
   it('no recipient needs a token account: the network fee alone; a recipient that is the owner is marked as such (exact base58 match only)', () => {
     const noDeposits = { ...batch, accountCreationLamports: '0', maximumAccountCreationLamports: '0', maximumNetworkCostLamports: '5000' };
     const own = review({ groups: [{ ...review().groups[0]!, solanaBatch: noDeposits }], steps: review().steps.map((s, i) => i === 0 ? { ...s, recipient: OWNER } : s) });
-    const html = render(state({ review: own }));
+    const html = render(state({ review: own, started: true }));
     expect(html).toContain('about 0.000005 SOL in network fees; your wallet pays it in SOL');
     expect(html).not.toContain('in deposits for recipients');
     expect(html).toContain(`${OWNER} (your wallet)`);
@@ -95,6 +98,6 @@ describe('KAN-20: the Editor panel of a lone Solana Batch Payment', () => {
     const live = render(state({ review: review(), error: 'SOLANA_BATCH_PAYMENT_EARLIER_REQUEST_LIVE' }), 'PT');
     expect(live).toContain('Nada foi enviado. O pedido que a FloFi preparou antes para este pagamento em lote ainda pode ser executado na Solana por pouco tempo');
     expect(render(state({ review: review(), error: 'SOLANA_WALLET_PROOF_REQUIRED' }), 'PT')).toContain('Entre com sua carteira Solana para acompanhar este fluxo.');
-    expect(render(state({ review: review() }), 'PT')).toContain('Um pedido de assinatura Solana para uma única transação atômica');
+    expect(render(state({ review: review(), started: true }), 'PT')).toContain('Um pedido de assinatura Solana para uma única transação atômica');
   });
 });

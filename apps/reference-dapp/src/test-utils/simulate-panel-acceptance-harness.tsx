@@ -8,7 +8,6 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ReviewSummaryPanel } from '../components/review-summary-panel';
-import { SimulationSummary } from '../components/simulation-summary';
 import { LocaleProvider, useLocale } from '../i18n/locale';
 import { SIMULATION_AVAILABILITY_CHECKING } from '../domain/simulation-presentation';
 import type { SimulationSource } from '../domain/simulation-presentation';
@@ -46,9 +45,7 @@ function Harness() {
     <ReviewSummaryPanel stage="simulate" workflow={fixture.workflow} context={fixture.context} source={source}
       authorization={state === 'ready' || native ? fixture.authorization : { ...fixture.authorization, key: null, ready: false }}
       wallet={fixture.wallet} unavailableReason={state === 'checking' ? SIMULATION_AVAILABILITY_CHECKING : null}
-      next={native && <button type="button" className="primary">{t('Continue to authorization')}</button>}
-      technical={native ? <SimulationSummary workflow={fixture.workflow} context={fixture.context} source={source}/>
-        : <aside className="simulation-summary panel" aria-label="Simulation Summary"><div role="region" aria-label="Expected result">{state === 'ready' ? 'Fixture result' : 'Fixture pending'}</div></aside>}/>
+      next={native && <button type="button" className="primary">{t('Continue to authorization')}</button>}/>
   </aside>;
 }
 export function mount(element: HTMLElement) {

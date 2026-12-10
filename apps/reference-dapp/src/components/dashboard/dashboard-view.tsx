@@ -134,7 +134,13 @@ export type WorkflowLibrary = { readonly saved: readonly WorkflowEntry[]; readon
    * V2-UX-TRANSFERS-002 (restored from BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001): the transaction identifiers the loaded execution records carry,
    * so the History's wallet activity never lists a FloFi execution's transfer a second time.
    */
-  readonly reportTransactions?: (transactions: readonly string[]) => void };
+  readonly reportTransactions?: (transactions: readonly string[]) => void;
+  /**
+   * V2 UX cleanup 001: a host that draws ONE filter row of its own (the V2 Execution history) chooses the list's filter here and receives each
+   * chip's count ("3", "20+"; null until its source was read); the list then draws no second row. The filters, counts and rows are unchanged.
+   */
+  readonly filter?: { readonly value: WorkflowCategory; readonly report: (counts: WorkflowCounts) => void } };
+export type WorkflowCounts = Readonly<Record<WorkflowCategory, string | null>>;
 export const WorkflowLibraryContext = createContext<WorkflowLibrary | null>(null);
 
 const CATEGORIES: readonly (readonly [WorkflowCategory, string])[] = [['ALL', 'All'], ['ATTENTION', 'Needs attention'], ['SAVED', 'Saved'], ['EXECUTED', 'Executed']];
@@ -158,16 +164,28 @@ export function workflowListView<T>(groups: { readonly attention: readonly T[]; 
 export function WorkflowList({ attention, saved, executed, known, more = false, libraryMore = false, empty }: { attention: readonly WorkflowEntry[]; saved: readonly WorkflowEntry[];
   executed: readonly WorkflowEntry[]; known: Known; more?: boolean; libraryMore?: boolean; empty: Readonly<Record<WorkflowCategory, ReactNode>> }) {
   const { t } = useLocale();
-  const [filter, setFilter] = useState<WorkflowCategory>('ALL');
+  const [own, setFilter] = useState<WorkflowCategory>('ALL');
+  const hosted = useContext(WorkflowLibraryContext)?.filter;
+  const filter = hosted?.value ?? own;
   const { counts, shown } = workflowListView({ attention, saved, executed }, known, filter);
   const title = CATEGORIES.find(([id]) => id === filter)![1];
   const incomplete = { ALL: more || libraryMore, ATTENTION: more, SAVED: libraryMore, EXECUTED: more || libraryMore };
+  // The counts as the chips write them, reported to a host that draws the row (by value, so an unchanged count never re-renders it).
+  const written = CATEGORIES.map(([id]) => counts[id] === null ? '' : `${counts[id]}${incomplete[id] ? '+' : ''}`).join('|');
+  const report = hosted?.report;
+  useEffect(() => {
+    if (!report) return;
+    const parts = written.split('|');
+    report(Object.fromEntries(CATEGORIES.map(([id], index) => [id, parts[index] || null])) as Record<WorkflowCategory, string | null>);
+    // A list that goes away leaves no count behind it (another wallet's, or a state that lists nothing).
+    return () => report({ ALL: null, ATTENTION: null, SAVED: null, EXECUTED: null });
+  }, [written, report]);
   return <div className="ux-workflow-list">
-    <div className="ux-chips" role="group" aria-label={t('Filter workflows')}>{CATEGORIES.map(([id, label]) => {
+    {!hosted && <div className="ux-chips" role="group" aria-label={t('Filter workflows')}>{CATEGORIES.map(([id, label]) => {
       const n = counts[id];
       return <button key={id} type="button" className="ux-chip" aria-pressed={filter === id} data-tone={id === 'ATTENTION' && n ? 'attention' : undefined} onClick={() => setFilter(id)}>
         {t(label)}{n !== null && <span className="ux-chip-count">{n}{incomplete[id] ? '+' : ''}</span>}</button>;
-    })}</div>
+    })}</div>}
     {shown.length ? <ul className="ux-panel ux-list ux-workflow-rows" aria-label={t(title)}>{shown.map(entry => <li key={entry.key}>{entry.node}</li>)}</ul>
       : <div className="ux-panel ux-list-empty">{incomplete[filter] && counts[filter] !== null ? <p>{t('No matching workflows in the records loaded so far.')}</p> : empty[filter]}</div>}
   </div>;
