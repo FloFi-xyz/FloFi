@@ -105,6 +105,21 @@ export const LEASE_SECONDS = 300;
 export const LIMITS = Object.freeze({ inbound: [20, 600] as const, model: [30, 3_600] as const, modelDaily: [100, 86_400] as const, preview: [10, 3_600] as const });
 const MAX_EVENT_ATTEMPTS = 3;
 type Payload = { readonly content: TurnContent; readonly sendTo: ChannelAddress };
+/** BUILD-FLOFI-AGENTIC-PERFORMANCE-001: Telegram's typing action fades after about five seconds; it is refreshed just before. */
+export const WORKING_REFRESH_MS = 4_500;
+/** The signal never outlives a turn's own longest bound (review: a stalled turn on a long-running server keeps no endless typing). */
+export const WORKING_MAX_MS = 120_000;
+/** Starts the provider's "working" signal for `to` and returns how to stop it. Best effort: a failure is ignored and changes nothing. */
+export function showWorking(adapter: ChannelAdapter, to: ChannelAddress | null | undefined, maxMs = WORKING_MAX_MS): () => void {
+  const working = adapter.working;
+  if (!working || !to) return () => undefined;
+  const started = Date.now();
+  // Best effort, whatever the provider does (review): a synchronous throw is ignored like a rejection.
+  const signal = () => { try { void Promise.resolve(working(to)).catch(() => undefined); } catch { /* ignored */ } };
+  signal();
+  const timer = setInterval(() => { if (Date.now() - started >= maxMs) clearInterval(timer); else signal(); }, WORKING_REFRESH_MS);
+  return () => clearInterval(timer);
+}
 const text = (value: string): ChannelReply => ({ text: shorten(value), choices: [], link: null });
 /**
  * BUILD-FLOFI-UNIVERSAL-CHANNELS-001: the one-tap actions under an approval message (only for providers that show buttons beside the link). Each
@@ -269,10 +284,17 @@ export function createChannelService(ctx: ChannelContext) {
     // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the agent turn under the same allowances as the interpreter: one buys three provider rounds, as one
     // interpretation could make, and a longer turn spends another for every further three (the agent asks before each block). The same learning
     // glossary and the same content-free learning record.
+    // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: while the model answers, the provider's own typing signal (refreshed before it fades), best effort.
+    const sendTo = payload.sendTo;
     const converse = ctx.interpreter?.agent, agent: ChannelAgent | null = converse && core.copilot ? async (request, hints) => {
       const glossary = session ? ctx.learning!.glossary(session, request.messages, hints?.aliases ?? [], hints?.adapted ?? []) : null;
-      const result = await converse(request, { ...glossary?.glossary ? { glossary: glossary.glossary } : {}, allow: () => modelAllowed(conversationId, now),
-        ...hints?.deadlineMs !== undefined ? { deadlineMs: hints.deadlineMs } : {}, ...hints?.language ? { language: hints.language } : {} });
+      const stopWorking = showWorking(adapter, sendTo);
+      let result: Awaited<ReturnType<typeof converse>>;
+      // try/finally (review): a converse that throws before returning its promise still stops the signal.
+      try {
+        result = await converse(request, { ...glossary?.glossary ? { glossary: glossary.glossary } : {}, allow: () => modelAllowed(conversationId, now),
+          ...hints?.deadlineMs !== undefined ? { deadlineMs: hints.deadlineMs } : {}, ...hints?.language ? { language: hints.language } : {} });
+      } finally { stopWorking(); }
       const intent = result.ok ? result.intent : null;
       if (session && glossary) await ctx.learning!.record([{ kind: 'INTERPRETED', outcome: result.ok ? 'OK' : result.code, language: intent ? languageOf(intent) : null,
         privateEntries: glossary.privateEntries, globalEntries: glossary.globalEntries, knowledgeVersion: session.learning.globalVersion }], session.subjectId);

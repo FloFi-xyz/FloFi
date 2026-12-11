@@ -13,6 +13,8 @@ export const OBSERVATION_DELAYS_MS: readonly number[] = Object.freeze([
   ...Array<number>(15).fill(2_000), ...Array<number>(15).fill(4_000), ...Array<number>(18).fill(10_000),
 ]);
 
+/** Internal: the follow ended (unmounted, replaced run) while it waited; never thrown to a caller. */
+const OBSERVATION_INACTIVE = 'OBSERVATION_INACTIVE';
 export type ObservationOutcome<T> = { readonly value: T | null; readonly settled: boolean; readonly observations: number };
 
 /**
@@ -38,10 +40,24 @@ export async function observeUntilSettled<T>(observe: () => Promise<T>, settled:
   readonly transient?: (cause: unknown) => boolean } = {}): Promise<ObservationOutcome<T>> {
   const delays = options.delays ?? OBSERVATION_DELAYS_MS, active = options.active ?? (() => true);
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: an observation past its bound is still running (a server action is never cancelled, and a tab runs its
+  // server actions one at a time). The next observation waits for it instead of queueing behind it, so a slow network never piles observations
+  // up in front of the person's own actions (Simulate, Review) in the same tab. The wait is inside the same bound: one that is never answered
+  // still ends in OBSERVATION_TIMEOUT, and no observation starts after its bound passed or after the follow became inactive.
+  let running: Promise<unknown> | null = null;
   const bounded = (): Promise<T> => {
-    if (options.timeoutMs === undefined) return observe();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    return Promise.race([observe(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('OBSERVATION_TIMEOUT')), options.timeoutMs); })])
+    let expired = false, timer: ReturnType<typeof setTimeout> | undefined;
+    const attempt = (async (): Promise<T> => {
+      if (running) await running;
+      if (expired) throw new Error('OBSERVATION_TIMEOUT');
+      if (!active()) throw new Error(OBSERVATION_INACTIVE);
+      const call = observe(), done: Promise<unknown> = call.then(() => undefined, () => undefined);
+      running = done;
+      void done.then(() => { if (running === done) running = null; });
+      return call;
+    })();
+    if (options.timeoutMs === undefined) return attempt;
+    return Promise.race([attempt, new Promise<never>((_, reject) => { timer = setTimeout(() => { expired = true; reject(new Error('OBSERVATION_TIMEOUT')); }, options.timeoutMs); })])
       .finally(() => clearTimeout(timer));
   };
   let value: T | null = null, observations = 0;
@@ -49,6 +65,8 @@ export async function observeUntilSettled<T>(observe: () => Promise<T>, settled:
     if (!active()) return { value, settled: false, observations };
     try { value = await bounded(); }
     catch (cause) {
+      // The follow became inactive while it waited for the previous observation: it ends quietly, as before any observation.
+      if (cause instanceof Error && cause.message === OBSERVATION_INACTIVE) return { value, settled: false, observations };
       observations++;
       if (!options.transient?.(cause) || i === delays.length) throw cause;
       await sleep(delays[i]!);

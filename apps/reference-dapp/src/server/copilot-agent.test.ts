@@ -6,7 +6,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { COPILOT_AGENT_BUDGET, agentBudget, agentToolDefinitions, buildAgentRequest, copilotAgentEnabled, copilotAgentInstructions, readAgentRound, referenceLookup,
-  runCopilotAgent, schemaIssue, workflowCall } from './copilot-agent';
+  runCopilotAgent, schemaIssue, workflowCall, workflowInProgress } from './copilot-agent';
 import type { CopilotHttpResponse, CopilotTelemetry, CopilotTransport } from './copilot-service';
 import { COPILOT_TOOL_DEFINITIONS, copilotToolkitOf, type RouteDiscovery } from '../platform/copilot-tools';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from '../domain/intelligence/intelligence.test-harness';
@@ -34,6 +34,7 @@ const discovery: RouteDiscovery = { observedAt: '2026-10-30T04:00:00.000Z', stat
     reason: null, fees: [{ label: 'Relay fee', amount: '120000', symbol: 'USDC', decimals: 6, included: true }] }] };
 const swap = { type: 'SWAP', network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH', amount: '10', slippageBps: null };
 const names = (body: Record<string, unknown>) => (body.tools as { name: string }[]).map(tool => tool.name);
+const opens = calls({ name: 'open_workflow_capabilities', args: {}, id: 'call_open' });
 const WORKFLOW_NAMES = ['propose_workflow_steps', 'change_workflow_step', 'remove_workflow_step', 'plan_workflow_for_goal', 'manage_liquidity_position', 'propose_automation', 'manage_automation'];
 
 describe('the agent request', () => {
@@ -121,7 +122,8 @@ describe('one agent turn', () => {
     const result = await runCopilotAgent(request('how much SOL for 25 USDC from Base?'), { transport, settings, toolkit: copilotToolkitOf('PUBLIC_MAINNET', { discover }),
       telemetry: record => records.push(record) });
     expect(discover).toHaveBeenCalledTimes(1);
-    expect(names(bodies[0]!)).toEqual([...COPILOT_TOOL_DEFINITIONS.map(tool => tool.name), 'flofi_reference', ...WORKFLOW_NAMES, 'workflow_lifecycle']);
+    // No workflow work in progress: the workflow capabilities' schemas wait until the model opens them (BUILD-FLOFI-AGENTIC-PERFORMANCE-001).
+    expect(names(bodies[0]!)).toEqual([...COPILOT_TOOL_DEFINITIONS.map(tool => tool.name), 'flofi_reference', 'open_workflow_capabilities', 'workflow_lifecycle']);
     const continued = bodies[1]!.input as { type?: string; call_id?: string; output?: string }[];
     expect(continued.filter(item => item.type === 'function_call')).toHaveLength(2);
     const outputs = continued.filter(item => item.type === 'function_call_output');
@@ -133,20 +135,39 @@ describe('one agent turn', () => {
     expect(records[0]).toMatchObject({ toolCalls: 2, toolRounds: 1, toolCategories: expect.arrayContaining(['REFERENCE']) });
   });
   it('hands a valid workflow capability to the caller as an untrusted intent and ends the model\'s part of the turn', async () => {
-    const { transport, bodies } = scripted([calls({ name: 'propose_workflow_steps', args: { language: 'EN', actions: [swap] } })]);
+    const { transport, bodies } = scripted([opens, calls({ name: 'propose_workflow_steps', args: { language: 'EN', actions: [swap] } })]);
     const result = await runCopilotAgent(request('swap 10 usdc to eth on base', { contextKey: 'c0000000000000000' }), { transport, settings });
-    expect(bodies).toHaveLength(1);
+    expect(bodies).toHaveLength(2);
+    expect(names(bodies[1]!)).toEqual(expect.arrayContaining(WORKFLOW_NAMES));
     expect(result).toMatchObject({ ok: true, text: '', lifecycle: null, contextKey: 'c0000000000000000', intent: { kind: 'ACTION', action: { type: 'SWAP', amount: '10' } } });
   });
   it('lets the model correct arguments FloFi refused, in the same turn', async () => {
     const { transport, bodies } = scripted([
+      opens,
       calls({ name: 'propose_workflow_steps', args: { language: 'EN', actions: [{ ...swap, amount: 'ten' }] } }),
       calls({ name: 'propose_workflow_steps', args: { language: 'EN', actions: [swap] } }),
     ]);
     const result = await runCopilotAgent(request('swap ten usdc to eth on base'), { transport, settings });
-    const refused = (bodies[1]!.input as { type?: string; output?: string }[]).find(item => item.type === 'function_call_output')!;
+    const refused = (bodies[2]!.input as { type?: string; output?: string }[]).filter(item => item.type === 'function_call_output').at(-1)!;
     expect(JSON.parse(refused.output!)).toMatchObject({ ok: false, code: 'ARGUMENTS_INVALID' });
     expect(result).toMatchObject({ ok: true, intent: { kind: 'ACTION', action: { amount: '10' } } });
+  });
+  it('starts lean without workflow work in progress, adds the capabilities when the model opens them, and never runs one it was not offered', async () => {
+    // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the model decides; nothing is inferred from the user's words.
+    const lean = scripted([say('Hi! How can I help?')]);
+    await runCopilotAgent(request('hi'), { ...lean, settings });
+    expect(names(lean.bodies[0]!)).toEqual(['flofi_reference', 'open_workflow_capabilities', 'workflow_lifecycle']);
+    expect(JSON.stringify(lean.bodies[0]!.tools).length).toBeLessThan(JSON.stringify(agentToolDefinitions({ surface: 'WEB', workflow: true })).length / 5);
+    const direct = scripted([calls({ name: 'propose_workflow_steps', args: { language: 'EN', actions: [swap] } }), say('Let me set that up.')]);
+    const refused = await runCopilotAgent(request('swap 10 usdc to eth on base'), { ...direct, settings });
+    expect(refused).toMatchObject({ ok: true, intent: null });
+    expect(JSON.parse((direct.bodies[1]!.input as { type?: string; output?: string }[]).find(item => item.type === 'function_call_output')!.output!))
+      .toEqual({ ok: false, code: 'CAPABILITY_NOT_OPEN' });
+    // FloFi's own state shows work in progress (steps on the canvas): the capabilities are there from the start.
+    expect(workflowInProgress({ steps: [{ index: 0, kind: 'SWAP', network: 'BASE', summary: 'Swap' }], pending: null, request: { open: false } })).toBe(true);
+    expect(workflowInProgress({ steps: [], pending: null, request: { open: false } })).toBe(false);
+    expect(workflowInProgress({ steps: [], pending: { summary: 'Swap 10 USDC' }, request: { open: false } })).toBe(true);
+    expect(workflowInProgress(null)).toBe(false);
   });
   it('returns the journey step on the web and never offers it to a chat channel', async () => {
     const web = await runCopilotAgent(request('ok, run it'), { ...scripted([calls({ name: 'workflow_lifecycle', args: { step: 'REVIEW' } })]), settings });
@@ -158,7 +179,7 @@ describe('one agent turn', () => {
   });
   it('carries an engine result back to the model; on the final round it can only phrase it', async () => {
     // The engine's feedback carries the intent the capability parser itself produced: anything else from a client is refused.
-    const first = await runCopilotAgent(request('swap 10 usdc to eth'), { ...scripted([calls({ name: 'propose_workflow_steps', args: { language: 'EN', actions: [{ ...swap, network: null }] } })]), settings });
+    const first = await runCopilotAgent(request('swap 10 usdc to eth'), { ...scripted([opens, calls({ name: 'propose_workflow_steps', args: { language: 'EN', actions: [{ ...swap, network: null }] } })]), settings });
     if (!first.ok || first.intent === null) throw new Error('expected a capability call');
     const feedback = { intent: first.intent, outcome: 'CLARIFICATION' as const, text: 'Which network?', options: ['Base', 'Arbitrum'] };
     const forged = scripted([say('ok')]);

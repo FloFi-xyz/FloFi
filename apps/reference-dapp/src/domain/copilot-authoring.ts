@@ -334,6 +334,32 @@ function wordAmounts(text: string): Reading[] {
   return WORD_AMOUNTS.flatMap(([pattern, value]) => [...text.matchAll(pattern)].filter(match => unitWord(match.at(-1)!))
     .map(match => ({ value: value(match), negative: false, percent: false })));
 }
+/**
+ * Words after a number that make it something other than an amount of a token (review): ordinals, multipliers, basis points, gas units, large-
+ * number shorthands and units of time ("in 5 minutes", "30 bps", "2x", "10 mil", "2nd").
+ */
+const NOT_AN_AMOUNT = new Set(['x', 'st', 'nd', 'rd', 'th', 'bps', 'bp', 'basis', 'gwei', 'wei', 'k', 'm', 'mil', 'thousand', 'million', 'milhao', 'milhoes',
+  's', 'sec', 'secs', 'second', 'seconds', 'segundo', 'segundos', 'min', 'mins', 'minute', 'minutes', 'minuto', 'minutos', 'h', 'hr', 'hrs', 'hour', 'hours', 'hora',
+  'horas', 'day', 'days', 'dia', 'dias', 'week', 'weeks', 'semana', 'semanas', 'month', 'months', 'mes', 'meses', 'year', 'years', 'ano', 'anos', 'am', 'pm', 'block',
+  'blocks', 'bloco', 'blocos', 'times', 'vez', 'vezes', 'step', 'steps', 'passo', 'passos', 'etapa', 'etapas']);
+/** Words before a number that make it a label, not an amount ("option 2", "the step 3", "nº 2", "#2"). */
+const LABEL_BEFORE = /(?:\b(?:option|opcao|step|passo|etapa|number|numero|item|choice|escolha|route|rota|card)|\bn[o\u00ba\u00b0]|#)\s*$/;
+/**
+ * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the amounts a request itself states. Every number counts ("bridge 10 to Arbitrum", "make it 20", "USDC 10"),
+ * except digits inside EVM and Solana addresses, a time ("10:30"), a percentage, a number followed by a unit that is not a token
+ * (NOT_AN_AMOUNT) and a number labelled as something else (LABEL_BEFORE). Number words the engine reads ("ten USDC") count too.
+ */
+function writtenAmounts(text: string): string[] {
+  const clean = text.replace(/0x[0-9a-f]*/gi, ' ').replace(/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g, ' ').replace(/\b\d{1,2}:\d{2}\b/g, ' ');
+  const folded = clean.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+  const out = new Set<string>(wordAmounts(clean).map(reading => reading.value));
+  for (const match of folded.matchAll(/(?<![\p{L}\d_.,-])(\d(?:[\d.,]*\d)?)(?!\s*(?:%|por\s*cento|percent))(?:\s*(\p{L}[\p{L}\d]*))?/gu)) {
+    if (match[2] && NOT_AN_AMOUNT.has(match[2])) continue;
+    if (LABEL_BEFORE.test(folded.slice(Math.max(0, match.index - 12), match.index))) continue;
+    for (const value of amountReadings(match[1]!)) out.add(value);
+  }
+  return [...out];
+}
 function numbersIn(text: string): Reading[] {
   // Digits inside addresses and other hex strings are not amounts.
   const clean = text.replace(/0x[0-9a-f]*/gi, ' ');
@@ -349,6 +375,37 @@ export function percentOnlyAmount(text: string, value: string): boolean {
   // "100 percent of my USDC" and "25 por cento do meu USDC" are the same share as "100%" (review: chat), as `relativeAmountIn` reads them.
   const wanted = canonicalDecimal(value), readings = numbersIn(text.replace(/(\d)\s*(?:por\s*cento|percent)\b/gi, '$1%')).filter(reading => reading.value === wanted);
   return readings.length > 0 && readings.every(reading => reading.percent);
+}
+/**
+ * The simple changes a person makes to an amount they already gave, each with the words that ask for it (EN/PT): double or triple it, half,
+ * a third, a quarter or three quarters of it. Review (security): a change counts only when the person's own words ask for it, so a model that
+ * doubles a written 10 to 20 is asked about, never proposed.
+ */
+const AMOUNT_CHANGES: readonly { readonly factor: number; readonly asked: RegExp }[] = [
+  { factor: 2, asked: /\b(?:double|doubled|twice|dobro|dobra|dobrar|duplica\w*|2x|x2)\b(?!-)/ },
+  { factor: 3, asked: /\b(?:triple|tripled|triplo|tripla|triplica\w*|3x|x3)\b/ },
+  { factor: 1 / 2, asked: /\b(?:half|halve|metade)\b|(?<!\bpor )\bmeio\b/ },
+  { factor: 1 / 3, asked: /\b(?:third|terco|um terco)\b/ },
+  { factor: 1 / 4, asked: /\b(?:quarter|um quarto)\b/ },
+  { factor: 3 / 4, asked: /\b(?:three quarters|tres quartos)\b/ },
+];
+/** "30% of", "30 por cento do": a share the person wrote of an amount (never a slippage, which is not followed by "of"). */
+const SHARE_OF = /(?<![\w.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:%|por\s*cento|percent)\s+(?:of|de|do|da|dos|das)\s+(?!(?:slippage|deslizamento|desvio|price|preco|impacto|taxa|fee)\b)/g;
+/**
+ * `value` follows from a number in `base` by a change the person asked for in `asked` ("double it", "half of 3", "30% of 200"), compared to nine
+ * significant digits. Never a share of a balance (that is `relativeAmountIn`'s, answered by FloFi's balance read).
+ */
+export function derivedAmount(base: string, value: string, asked: string = base): boolean {
+  const wanted = Number(canonicalDecimal(value));
+  if (!Number.isFinite(wanted) || wanted <= 0) return false;
+  const words = asked.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+  const factors = [...AMOUNT_CHANGES.filter(change => change.asked.test(words)).map(change => change.factor),
+    ...[...words.matchAll(SHARE_OF)].map(match => Number(match[1]!.replace(',', '.')) / 100).filter(share => share > 0 && share <= 1)];
+  if (!factors.length) return false;
+  return numbersIn(base).some(reading => !reading.percent && !reading.negative && factors.some(factor => {
+    const changed = Number(reading.value) * factor;
+    return Math.abs(changed - wanted) <= Math.abs(changed) * 1e-9;
+  }));
 }
 export function groundedAmount(text: string, value: string): boolean {
   const wanted = canonicalDecimal(value);
@@ -414,6 +471,13 @@ export function writtenPayments(text: string): WrittenPayment[] {
 export function groundedAddress(text: string, address: string): boolean {
   if (!address.startsWith('0x')) return [...text.matchAll(/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g)].some(match => match[0] === address);
   return [...text.matchAll(/(?<![0-9a-fA-Fx])0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g)].some(match => match[0].toLowerCase() === address.toLowerCase());
+}
+/** The distinct addresses of one kind (EVM, or Solana) written in `text`, as first written (EVM compared case-insensitively). */
+function addressesWritten(text: string, evm: boolean): string[] {
+  const found = evm ? [...text.matchAll(/(?<![0-9a-fA-Fx])0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g)] : [...text.matchAll(/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g)];
+  const seen = new Map<string, string>();
+  for (const match of found) { const key = evm ? match[0].toLowerCase() : match[0]; if (!seen.has(key)) seen.set(key, match[0]); }
+  return [...seen.values()];
 }
 /** UX-001: a grounded address exactly as the user typed it (its EIP-55 case is validated); the interpreted value when it was carried. */
 function typedAddress(text: string, address: string): string {
@@ -511,6 +575,16 @@ function amountOf(value: string | null, g: Grounding, subject: Subject, field: C
   // Agent turn: "half of my USDC" is a share of a balance only FloFi's fresh read can turn into a number. A number the model typed for it is treated
   // as unstated, so the amount question (and its balance shortcut) runs.
   if (value !== null && g.settled && !g.settled.has(field) && !groundedAmount(g.text, value) && relativeAmountIn(g.text)) value = null;
+  // BUILD-FLOFI-AGENTIC-PERFORMANCE-001 (PR #284 gap: "bridge 10 USDC" read as 100 still became a proposal, with a note): an amount the user wrote
+  // in this request is theirs. A model number that is neither one of them nor plain arithmetic on one ("half of 3", "30% of 200") is asked about, the
+  // written amounts as the answers (a misread 10 as 100 is never arithmetic). With no amount in this request, the model's number must be one the
+  // user wrote earlier in the conversation or a simple change of one ("double it", "use half"): anything else is a number nobody wrote, never a
+  // proposal. A proposal whose amount is not written in the request still says it is FloFi's reading.
+  if (value !== null && g.settled && !g.settled.has(field) && !groundedAmount(g.text, value)) {
+    const written = writtenAmounts(g.text);
+    if (written.length && !derivedAmount(g.text, value)) return ask(['amount'], m.amountDiffers(written, value), [...written, value]);
+    if (!groundedAmount(userWords(g), value) && !derivedAmount(userWords(g), value, g.text)) return ask(['amount'], m.amountNotFound(value));
+  }
   if (value === null) return ask(['amount'], stillNeeds(m, ['amount'], subject));
   if (!g.carried.has(field) && !groundedAmount(g.text, value)) return ask(['amount'], m.amountNotFound(value));
   const ambiguous = (g.settled ?? g.carried).has(field) || g.policy.catalog !== true ? null : ambiguousAmount(g.text, value);
@@ -569,6 +643,13 @@ function addressOf(value: string | null, g: Grounding, field: 'beneficiary' | 'r
     if (assetAddresses.includes(value.toLowerCase()) && mentions.length === 1) return ask([field], copyOf(g).addressIsAsset);
   }
   if (value !== null && !g.carried.has(field) && !groundedAddress(g.addressText ?? g.text, value)) return ask([field], notFound);
+  // BUILD-FLOFI-AGENTIC-PERFORMANCE-001 (PR #284 gap): an address from an earlier message is taken without asking only when it is the one address of
+  // its kind the user wrote in this conversation ("send it there"). When they wrote several, the earlier one the model chose is asked about, every
+  // address they wrote as the answers: an unrelated address from the history is never selected silently.
+  if (value !== null && !g.carried.has(field) && g.settled && g.addressText && !groundedAddress(g.text, value)) {
+    const written = addressesWritten(g.addressText, value.startsWith('0x'));
+    if (written.length > 1) return ask([field], copyOf(g).addressWhich, written);
+  }
   return value;
 }
 function needAsset(value: CopilotAsset | null, g: Grounding, subject: Subject, field: CarriedField): Exclude<CopilotAsset, 'OTHER'> {

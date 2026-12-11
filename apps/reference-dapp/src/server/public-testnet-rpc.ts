@@ -315,6 +315,9 @@ export function baseSepoliaRpcUrl(override: string | undefined): string {
 export function readNotAnswered(cause: unknown): boolean {
   return cause instanceof Error && (cause.message === 'PUBLIC_RPC_HISTORY_UNAVAILABLE' || cause.message === 'PUBLIC_RPC_UNAVAILABLE');
 }
+/** The transport's retries, or fewer when the caller handles an unanswered read itself (`RpcContext.retries`). */
+const allowedRetries = (retries: number, context: RpcContext | undefined): number =>
+  context?.retries === undefined || !Number.isFinite(context.retries) ? retries : Math.max(0, Math.min(retries, Math.floor(context.retries)));
 /**
  * Public endpoints rate-limit bursts (public Base answered HTTP 429 "over rate limit" to the router's parallel Review reads
  * during the BUILD-ROUTER-001 preflight). Every router RPC is a read, so calls are paced through one queue per transport and
@@ -339,7 +342,7 @@ export function pacedReadRpc(rpc: Rpc, options: { minIntervalMs?: number; retrie
         last = Date.now();
         try { return await rpc(method, params, context); }
         catch (cause) {
-          if (!(cause instanceof Error && cause.message === 'PUBLIC_RPC_UNAVAILABLE') || attempt >= retries || abandoned(context)) throw cause;
+          if (!(cause instanceof Error && cause.message === 'PUBLIC_RPC_UNAVAILABLE') || attempt >= allowedRetries(retries, context) || abandoned(context)) throw cause;
           await backoff(sleep, 500 * 2 ** attempt, context);
         }
       }
@@ -379,8 +382,11 @@ function concurrentPacedRpc(rpc: Rpc, minIntervalMs: number, retries: number, sl
       if (abandoned(context)) { release(); throw new Error(READ_ABANDONED); }
       try { return await rpc(method, params, context); }
       catch (cause) {
-        if (!(cause instanceof Error && cause.message === 'PUBLIC_RPC_UNAVAILABLE') || attempt >= retries || abandoned(context)) throw cause;
-        pausedUntil = Math.max(pausedUntil, Date.now() + 500 * 2 ** attempt);
+        const unanswered = cause instanceof Error && cause.message === 'PUBLIC_RPC_UNAVAILABLE';
+        // An unanswered read pauses the later starts for its backoff even when it is not retried itself (a one-attempt client, review: the
+        // pause was skipped with `retries: 0`, so a rate-limited endpoint kept receiving six reads at once).
+        if (unanswered) pausedUntil = Math.max(pausedUntil, Date.now() + 500 * 2 ** attempt);
+        if (!unanswered || attempt >= allowedRetries(retries, context) || abandoned(context)) throw cause;
       } finally { release(); }
     }
   };

@@ -26,7 +26,8 @@ describe('the agent turn on Anthropic', () => {
     expect(request).not.toHaveProperty('output_config');
     expect(request.tools.map(tool => tool.name)).toEqual(tools.map(tool => tool.name));
     expect(request.tool_choice).toEqual({ type: 'auto' });
-    expect(request.system[0]!.cache_control).toEqual({ type: 'ephemeral' });
+    // The fixed prefix is shared by every conversation and kept for an hour (BUILD-FLOFI-AGENTIC-PERFORMANCE-001); the conversation keeps five minutes.
+    expect(request.system[0]!.cache_control).toEqual({ type: 'ephemeral', ttl: '1h' });
     const last = request.messages.at(-1)!;
     expect(last.role).toBe('user');
     expect(last.content.at(-1)!.cache_control).toEqual({ type: 'ephemeral' });

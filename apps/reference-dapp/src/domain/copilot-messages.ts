@@ -240,6 +240,9 @@ const EN = {
   testWordingWhichNetwork: (network: string) => `FloFi has no test networks: every network uses real funds. Did you mean ${network}? Pick the network below.`,
   ethereumWhichNetwork: (subject: string, options: readonly string[]) => `${subject} is available on ${options.join(', ')}. Which network do you mean?`,
   amountNotFound: (value: string) => `Flofi could not find the amount ${value} in your message. How much exactly? Write it in digits.`,
+  // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the model read an amount the user did not write in the same request.
+  amountDiffers: (written: readonly string[], read: string) => `You wrote ${written.join(' or ')}, but I read ${read}. Which amount do you mean? Reply with the number.`,
+  addressWhich: 'You wrote more than one address in this conversation. Which one should FloFi use?',
   defaultSlippageNote: (bps: string) => `Slippage ${formatSlippage(bps)} (Flofi default). Say, for example, "slippage 50 bps" to change it.`,
   slippageNotFound: (bps: string) => `Flofi could not find the slippage ${bps} bps in your message. What maximum slippage should it use?`,
   slippageAtMost: (bps: number) => `Slippage must be at most ${bps} bps for this action.`,
@@ -539,6 +542,8 @@ const PT: CopilotCopy = {
   testWordingWhichNetwork: network => `O FloFi não tem redes de teste: todas as redes usam fundos reais. Você quis dizer ${network}? Escolha a rede abaixo.`,
   ethereumWhichNetwork: (subject, options) => `${capitalize(subject)} está disponível em ${options.join(', ')}. Qual rede você quer usar?`,
   amountNotFound: value => `O Flofi não encontrou o valor ${value} na sua mensagem. Quanto exatamente? Escreva em algarismos.`,
+  amountDiffers: (written, read) => `Você escreveu ${written.join(' ou ')}, mas eu entendi ${read}. Qual valor você quer? Responda com o número.`,
+  addressWhich: 'Você escreveu mais de um endereço nesta conversa. Qual deles o FloFi deve usar?',
   defaultSlippageNote: bps => `Slippage de ${formatSlippage(bps)} (padrão do Flofi). Diga, por exemplo, "slippage 50 bps" para mudar.`,
   slippageNotFound: bps => `O Flofi não encontrou o slippage de ${bps} bps na sua mensagem. Qual slippage máximo usar?`,
   slippageAtMost: bps => `O slippage deve ser no máximo ${bps} bps nesta ação.`,

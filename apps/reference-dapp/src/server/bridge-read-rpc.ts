@@ -143,13 +143,21 @@ export function bridgeReadRpc(chainId: number, primary: string, methods: readonl
   return failoverReadRpc(clients, chainId);
 }
 
-/** User-Funded read methods share the bridge's pacing and one-attempt-per-provider policy. */
+/**
+ * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: User-Funded endpoints are always the operator's own (`FLOFI_USER_FUNDED_RPC_*`, their configured fallbacks and
+ * the keyed provider), which were read without any pacing until the read failover (2026-12-04) put them on the public one-at-a-time 250 ms queue.
+ * Every Review read (20 to 30 for a swap and a transfer) and every concurrent Review of the process then waited in one line. They keep a bound,
+ * the dedicated profile's (`readPacingFor`): starts 25 ms apart, at most six in flight, an unanswered read pausing the later starts.
+ */
+export const USER_FUNDED_READ_PACING = Object.freeze({ minIntervalMs: 25, maxInFlight: 6 });
+/** User-Funded read methods share the bridge's one-attempt-per-provider policy. */
 const configuredClients = new WeakMap<typeof fetch, Map<string, Rpc>>();
+const configuredPools = new WeakMap<typeof fetch, Map<string, ReturnType<typeof readRpcPool>>>();
 export function configuredEvmReadRpc(chainId: number, urls: readonly string[], methods: readonly string[], env: Env, fetchImpl: typeof fetch) {
   // Calls to the same endpoint in one process share its pacing queue, including concurrent browser requests.
   const cache = configuredClients.get(fetchImpl) ?? new Map<string, Rpc>();
   configuredClients.set(fetchImpl, cache);
-  const pacing = readPacingFor(env, true);
+  const pacing = USER_FUNDED_READ_PACING;
   const clients = urls.map(url => {
     const key = JSON.stringify([url, methods, pacing]);
     const existing = cache.get(key);
@@ -161,7 +169,16 @@ export function configuredEvmReadRpc(chainId: number, urls: readonly string[], m
     cache.set(key, client);
     return client;
   });
-  const pool = readRpcPool(clients, chainId, true);
+  // One pool per endpoint list: its chain binding and its read preference (kept for USER_FUNDED_PREFERRED_MS) outlive one request, so a request no
+  // longer re-binds every provider with its own `eth_chainId`.
+  const pools = configuredPools.get(fetchImpl) ?? new Map<string, ReturnType<typeof readRpcPool>>();
+  configuredPools.set(fetchImpl, pools);
+  const poolKey = JSON.stringify([chainId, urls, methods, pacing]);
+  const pool = pools.get(poolKey) ?? readRpcPool(clients, chainId, true);
+  if (!pools.has(poolKey)) {
+    if (pools.size >= 64) pools.delete(pools.keys().next().value!);
+    pools.set(poolKey, pool);
+  }
   function bounded<T>(run: (ctx: RpcContext) => Promise<T>, context?: RpcContext): Promise<T> {
     const deadline = AbortSignal.timeout(USER_FUNDED_READ_BUDGET_MS);
     const signal = context?.signal ? AbortSignal.any([context.signal, deadline]) : deadline;

@@ -10,6 +10,7 @@ import { CONTEXT_CARD_LIMITS, type CopilotContextCard } from '../domain/intellig
 import { factNumbers, groundedProse } from '../domain/intelligence/grounding';
 import type { TurnMetrics } from '../domain/intelligence/turn-metrics';
 import type { CopilotToolkit } from '../platform/copilot-tools.ts';
+import { openAiStreamCollector, readServerSentEvents, STREAM_BYTES_FACTOR } from './copilot-stream.ts';
 import type { CopilotProvider } from './copilot-settings.ts';
 import { compactSchema } from './schema-compact.ts';
 export type { CopilotToolkit };
@@ -30,8 +31,12 @@ export type CopilotConfig = { readonly mode: 'off' | 'replay' | 'unavailable' }
   | { readonly mode: 'live'; readonly apiKey: string; readonly model: string; readonly temperature: number | null };
 type Env = Readonly<Record<string, string | undefined>>;
 export type CopilotHttpResponse = { readonly status: number; readonly body: string; readonly retryAfter?: string | null };
-/** Receives the exact request body; returns the HTTP status and body, or throws `CopilotServiceError`. */
-export type CopilotTransport = (request: { readonly body: string }) => Promise<CopilotHttpResponse>;
+/**
+ * Receives the exact request body; returns the HTTP status and body, or throws `CopilotServiceError`. With `onText` (a natural-language agent round,
+ * BUILD-FLOFI-AGENTIC-PERFORMANCE-001) a live transport streams the provider's answer, forwards its visible text as it arrives and still returns the
+ * same complete body. `signal` cancels the request (the person stopped the answer).
+ */
+export type CopilotTransport = (request: { readonly body: string; readonly onText?: (delta: string) => void; readonly signal?: AbortSignal }) => Promise<CopilotHttpResponse>;
 export class CopilotServiceError extends Error {}
 const fail = (code: string): never => { throw new CopilotServiceError(code); };
 
@@ -151,18 +156,34 @@ export async function readCapped(response: Response, maxBytes: number): Promise<
   }
   try { return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)); } catch { return fail('COPILOT_RESPONSE_INVALID'); }
 }
+/** The hard timeout, and the caller's cancellation when there is one. */
+export function requestSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal {
+  return signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal]) : AbortSignal.timeout(timeoutMs);
+}
+/** A failed request as a closed code: cancelled by the caller, timed out, or unreachable. */
+export function transportFailure(cause: unknown, signal?: AbortSignal): string {
+  if (signal?.aborted) return 'COPILOT_CANCELLED';
+  const name = cause instanceof Error ? cause.name : '';
+  return name === 'TimeoutError' || name === 'AbortError' ? 'COPILOT_TIMEOUT' : 'COPILOT_UPSTREAM_UNAVAILABLE';
+}
 /** The live transport: one fixed HTTPS endpoint, no redirects, a hard timeout and a byte cap. Errors carry codes only. */
 export function createOpenAITransport(apiKey: string, fetchImpl: typeof fetch = fetch,
   limits: { readonly timeoutMs: number; readonly maxResponseBytes: number } = COPILOT_SERVER_LIMITS): CopilotTransport {
-  return async ({ body }) => {
+  return async ({ body, onText, signal }) => {
     try {
-      const response = await fetchImpl(OPENAI_RESPONSES_URL, { method: 'POST', body, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(limits.timeoutMs),
+      const streamed = onText ? JSON.stringify({ ...JSON.parse(body) as Record<string, unknown>, stream: true }) : body;
+      const response = await fetchImpl(OPENAI_RESPONSES_URL, { method: 'POST', body: streamed, cache: 'no-store', redirect: 'error', signal: requestSignal(limits.timeoutMs, signal),
         headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' } });
-      return { status: response.status, body: await readCapped(response, limits.maxResponseBytes), retryAfter: response.headers.get('retry-after') };
+      const retryAfter = response.headers.get('retry-after');
+      if (!onText || response.status < 200 || response.status >= 300) return { status: response.status, body: await readCapped(response, limits.maxResponseBytes), retryAfter };
+      const collector = openAiStreamCollector(onText);
+      await readServerSentEvents(response, limits.maxResponseBytes * STREAM_BYTES_FACTOR, data => collector.event(data));
+      const final = collector.body();
+      if (Buffer.byteLength(final, 'utf8') > limits.maxResponseBytes) return fail('COPILOT_RESPONSE_TOO_LARGE');
+      return { status: response.status, body: final, retryAfter };
     } catch (cause) {
       if (cause instanceof CopilotServiceError) throw cause;
-      const name = cause instanceof Error ? cause.name : '';
-      return fail(name === 'TimeoutError' || name === 'AbortError' ? 'COPILOT_TIMEOUT' : 'COPILOT_UPSTREAM_UNAVAILABLE');
+      return fail(transportFailure(cause, signal));
     }
   };
 }
@@ -485,7 +506,11 @@ export type CopilotTelemetry = { readonly event: 'flofi.copilot.interpret'; read
   /** Which surface asked (FloFi's chat or Channel Core), when the caller says. */ readonly surface?: 'WEB' | 'CHANNEL';
   readonly billingRequests?: readonly BillingRequest[];
   /** BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: present on an agent turn (`copilot-agent.ts`); `intentKind` is then the capability's kind, TEXT or LIFECYCLE. */
-  readonly engine?: 'AGENT' };
+  readonly engine?: 'AGENT';
+  /** BUILD-FLOFI-AGENTIC-PERFORMANCE-001 (agent turns): ms until the first visible text, and the provider's and FloFi's tools' total time. */
+  readonly firstTextMs?: number; readonly modelMs?: number; readonly toolMs?: number;
+  /** Input tokens read from, and written to, the provider's prompt cache across the turn's requests (present when the provider reports them). */
+  readonly cachedInputTokens?: number; readonly cacheWriteTokens?: number };
 /** Provider-specific outcomes and the existing public code each is shown as. */
 export const PUBLIC_CODES: Readonly<Record<string, string>> = Object.freeze({ COPILOT_UPSTREAM_BILLING: 'COPILOT_UPSTREAM_UNAVAILABLE',
   COPILOT_UPSTREAM_MODEL_UNAVAILABLE: 'COPILOT_UPSTREAM_UNAVAILABLE', COPILOT_REQUEST_INVALID: 'COPILOT_UPSTREAM_REJECTED', COPILOT_PARAMETER_UNSUPPORTED: 'COPILOT_UPSTREAM_REJECTED' });

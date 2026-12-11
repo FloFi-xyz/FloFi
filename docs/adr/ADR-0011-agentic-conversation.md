@@ -100,8 +100,9 @@ sent, native ETH is not silently WETH, USD is not silently USDC, and USDC.e is n
 model's: slippage, the Solana lending protocol (exactly one named) and the bridge provider must be the user's own words in the
 conversation. A value the model reuses from a workflow step without the user's own "same" or "again" is its reading, checked like a
 typed argument, and an address is never reused that way. When a proposal's amount or network is not a value written in the request
-just made, the proposal says so. Known gaps: an amount that differs from the one written ("bridge 10" typed as 100) is disclosed by
-that note, not refused, because refusing it would also refuse arithmetic on the user's own numbers;
+just made, the proposal says so. An amount that differs from the one written ("bridge 10" read as 100) is asked about, the written amount as the answer;
+plain arithmetic on the user's own numbers ("half of 3", "30% of 200", "double it") is kept and disclosed by that note
+(BUILD-FLOFI-AGENTIC-PERFORMANCE-001). Known gaps:
 test-network wording in an earlier, closed request no longer blocks a mainnet (the public product offers no test network, and the
 editor has its own guard), and in a planned goal the cap is the model's reading while a funded step's amount is still word-grounded.
 
@@ -117,3 +118,17 @@ current data; the evaluation's financial-accuracy metric measures whether that h
 - Conversational quality now depends on the model and the instructions, so it must be measured with real models
   (`server/copilot-agent-eval.live.test.ts`, both providers, baseline and final). Scripted tests only prove plumbing and boundaries.
 - Remaining deterministic routers are listed in `docs/builds/BUILD-FLOFI-AGENTIC-INTELLIGENCE-001.md` with the reason each was left.
+
+## Amendment: streamed turns and model-opened capabilities (BUILD-FLOFI-AGENTIC-PERFORMANCE-001)
+
+- **Streaming.** A natural-language round streams from the provider (OpenAI Responses events, Anthropic Messages events). FloFi forwards the
+  visible answer as it arrives and rebuilds, from the same events, the exact non-streamed response the agent already parses, so tool calls are
+  validated and thinking blocks echoed as before. What the person sees while a turn runs is the reply cleaned exactly as the final one (never a
+  half-written address or link) and the steps that are really running; the turn's result is still the only thing the engine acts on. The web
+  chat reads the turn from `/api/copilot/agent` rather than a server action, because a browser tab runs its server actions one at a time and a
+  long turn would hold the person's Simulate or Review. Stopping a turn cancels the model call; an agent turn never signs or submits.
+- **Capabilities on demand.** A turn whose FloFi state shows no workflow work in progress starts with the read-only tools, the reference, the
+  journey step and `open_workflow_capabilities`; the model adds the workflow capabilities when it decides it needs them. The decision is the
+  model's or FloFi's own state's, never a reading of the user's words. A capability that was not offered is never run.
+- **Caching.** The fixed prefix is cached for an hour on Anthropic and keyed per surface on OpenAI.
+- **Addresses.** An address from an earlier message is used without asking only when it is the one address of its kind the user wrote.

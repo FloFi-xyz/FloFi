@@ -2945,6 +2945,22 @@
     "app.channels.core.conversation-agent": {
       "path": "apps/reference-dapp/src/channels/core/conversation-agent.test.ts",
       "stage": "unit"
+    },
+    "app.server.copilot-stream": {
+      "path": "apps/reference-dapp/src/server/copilot-stream.test.ts",
+      "stage": "unit"
+    },
+    "app.server.agentic-performance": {
+      "path": "apps/reference-dapp/src/server/agentic-performance.test.ts",
+      "stage": "unit"
+    },
+    "app.channels.core.working": {
+      "path": "apps/reference-dapp/src/channels/core/working.test.ts",
+      "stage": "unit"
+    },
+    "app.api.copilot-agent-route": {
+      "path": "apps/reference-dapp/src/app/api/copilot/agent/route.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -3249,7 +3265,11 @@
     "app.server.copilot-agent",
     "app.server.copilot-agent-providers",
     "app.server.copilot-agent-eval",
-    "app.channels.core.conversation-agent"
+    "app.channels.core.conversation-agent",
+    "app.server.copilot-stream",
+    "app.server.agentic-performance",
+    "app.channels.core.working",
+    "app.api.copilot-agent-route"
   ],
   "modules": [
     {
@@ -4075,7 +4095,8 @@
       "sharedFinancialCore": false,
       "sources": [
         "apps/reference-dapp/src/app/copilot-action.ts",
-        "apps/reference-dapp/src/app/chat-initiation-action.ts"
+        "apps/reference-dapp/src/app/chat-initiation-action.ts",
+        "apps/reference-dapp/src/app/api/copilot/agent/route.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -4085,7 +4106,9 @@
         "app.state.flofi-conversation",
         "app.server.chat-initiation",
         "app.state.chat-initiation",
-        "app.copilot-action"
+        "app.copilot-action",
+        "app.server.copilot-stream",
+        "app.api.copilot-agent-route"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity."
@@ -4888,7 +4911,8 @@
         "app.channels.core.conversation-lending",
         "app.accounts.conversation-store.pg",
         "app.accounts.conversation-seal",
-        "app.accounts.conversation-store-page.pg"
+        "app.accounts.conversation-store-page.pg",
+        "app.channels.core.working"
       ],
       "gaps": [
         "WhatsApp is fixture-only; Telegram provider delivery needs configured acceptance; no cross-provider live guarantee."
@@ -6576,7 +6600,8 @@
         "app.domain.canvas-execution-batch",
         "app.domain.solana-lending-cards",
         "app.domain.solana-lending-sequence",
-        "app.domain.solana-lending-presentation"
+        "app.domain.solana-lending-presentation",
+        "app.server.agentic-performance"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -8970,7 +8995,8 @@
         "app.server.universal-router.incident-replay",
         "app.platform.settlement-regression-matrix",
         "app.server.universal-router.bitcoin-service",
-        "app.workflow-runs.bridge-batch-run.pg"
+        "app.workflow-runs.bridge-batch-run.pg",
+        "app.server.agentic-performance"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -9019,7 +9045,9 @@
         "apps/reference-dapp/src/server/copilot-runtime.ts",
         "apps/reference-dapp/src/server/copilot-service.ts",
         "apps/reference-dapp/src/server/copilot-toolkit.ts",
-        "apps/reference-dapp/src/server/schema-compact.ts"
+        "apps/reference-dapp/src/server/schema-compact.ts",
+        "apps/reference-dapp/src/server/copilot-stream.ts",
+        "apps/reference-dapp/src/server/copilot-web.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -9034,7 +9062,8 @@
         "app.server.copilot-agent",
         "app.server.copilot-agent-providers",
         "app.server.copilot-agent-eval",
-        "app.domain.copilot-agent"
+        "app.domain.copilot-agent",
+        "app.server.copilot-stream"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",
@@ -9262,7 +9291,8 @@
         "app.server.solana-rpc",
         "app.server.defi-positions-solana-lending",
         "app.server.ordered-reads",
-        "app.app.portfolio-intelligence-action"
+        "app.app.portfolio-intelligence-action",
+        "app.server.agentic-performance"
       ],
       "gaps": [
         "Catalog/discovery and offline provider responses do not certify provider uptime or real execution.",
@@ -9760,7 +9790,8 @@
         "apps/reference-dapp/src/state/copilot-catalogs.ts",
         "apps/reference-dapp/src/state/flofi-conversation.ts",
         "apps/reference-dapp/src/state/chat-initiation.ts",
-        "apps/reference-dapp/src/state/conversation-binding.ts"
+        "apps/reference-dapp/src/state/conversation-binding.ts",
+        "apps/reference-dapp/src/state/copilot-agent-stream.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -9773,7 +9804,8 @@
         "app.state.flofi-conversation-history",
         "app.state.flofi-conversation-perps",
         "app.domain.copilot-restore",
-        "app.appv2.conversation-sync"
+        "app.appv2.conversation-sync",
+        "app.server.copilot-stream"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity."

@@ -37,7 +37,11 @@ export { BASE_MAINNET_SWAP, BASE_SEPOLIA, ETHEREUM_SEPOLIA_SWAP, NATIVE_ETH, ROB
  * whose browser, BFF or API caller stopped waiting). A paced transport drops a read whose caller is gone before it starts and stops retrying
  * it, so abandoned work never holds the shared queue that live quotes, Reviews and executions wait on. Reads only; never a submission port.
  */
-export type RpcContext = { readonly signal?: AbortSignal; readonly historicalTransaction?: boolean; readonly primaryOnly?: boolean };
+/**
+ * `retries` (BUILD-FLOFI-AGENTIC-PERFORMANCE-001): at most this many retries of a read the node left unanswered, for a caller that already handles an
+ * unanswered read itself (it stays pending and is read again later), so the paced transport never spends its backoff on it.
+ */
+export type RpcContext = { readonly signal?: AbortSignal; readonly historicalTransaction?: boolean; readonly primaryOnly?: boolean; readonly retries?: number };
 export type Rpc = (method: string, params: readonly unknown[], context?: RpcContext) => Promise<unknown>;
 type Step = 'approval' | 'swap';
 /** BUILD-FLOFI-BRIDGE-LIVE-FIX-003: `value` is the exact native ETH the reviewed call carries — the amount in of a native-ETH swap or wrap, else 0. */
@@ -585,13 +589,18 @@ function logRangeRefused(cause: unknown): boolean {
  * unread), and its next observation reads again. Before this, the refusal escaped as an error: an already confirmed transfer of a Smart Account
  * owner stayed "in progress", the page's follow stopped with "The last request could not complete", and every "Check status" failed the same way.
  */
+/** Retries of an unanswered relay-scan read before the scan reports itself incomplete (see `relayedExecutions`). */
+export const RELAY_SCAN_READ_RETRIES = 1;
 export async function relayedExecutions(rpc: Rpc, P: { readonly chainId: number; readonly l1DataFee: boolean }, attempt: { readonly account: string; readonly tx: Pick<Tx, 'to' | 'data' | 'value'> }, fromBlock: number,
   claimedElsewhere: (txHash: string) => Promise<boolean>, maxRequests = RELAY_SCAN_REQUESTS):
   Promise<{ readonly verified: readonly string[]; readonly unclassified: readonly string[]; readonly waiting: boolean; readonly complete: boolean;
     /** BUILD-V2-002: the provider did not answer a read the scan needs (never a verdict: the scan is incomplete). */ readonly unavailable?: true }> {
   const incomplete = { verified: [], unclassified: [], waiting: false, complete: false, unavailable: true } as const;
+  // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: a refused scan read already leaves the scan incomplete (the attempt stays pending and is observed again),
+  // so it gets one quick retry, never the paced transport's full backoff (31.5 s on the shared queue, measured as 35 s observations on Base).
+  const scanRead: RpcContext = { retries: RELAY_SCAN_READ_RETRIES };
   let headValue: unknown;
-  try { headValue = await rpc('eth_blockNumber', []); } catch (cause) { if (scanReadRefused(cause)) return incomplete; throw cause; }
+  try { headValue = await rpc('eth_blockNumber', [], scanRead); } catch (cause) { if (scanReadRefused(cause)) return incomplete; throw cause; }
   const head = Number(quantity(headValue));
   if (!Number.isSafeInteger(head) || head < fromBlock) fail('RPC_RESPONSE_INVALID');
   const ownerTopic = '0x' + addrWord(attempt.account), candidates = new Set<string>();
@@ -600,7 +609,7 @@ export async function relayedExecutions(rpc: Rpc, P: { readonly chainId: number;
     const to = Math.min(head, from + span - 1);
     let logs: unknown;
     try {
-      logs = await rpc('eth_getLogs', [{ address: DELEGATION_MANAGER, topics: [REDEEMED_TOPIC, ownerTopic], fromBlock: blockHex(from), toBlock: blockHex(to) }]);
+      logs = await rpc('eth_getLogs', [{ address: DELEGATION_MANAGER, topics: [REDEEMED_TOPIC, ownerTopic], fromBlock: blockHex(from), toBlock: blockHex(to) }], scanRead);
     } catch (cause) {
       if (!scanReadRefused(cause)) throw cause;
       // The same blocks again, narrower; a refusal no narrower window can avoid leaves the scan incomplete (the attempt stays pending).

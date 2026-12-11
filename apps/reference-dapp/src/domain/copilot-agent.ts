@@ -40,12 +40,26 @@ export type CopilotAgentFeedback = {
   /** True on the last allowed round: the model may only phrase the outcome, never call a workflow capability again. */ readonly final: boolean;
 };
 export type CopilotAgentRequest = { readonly version: typeof COPILOT_AGENT_VERSION; readonly messages: readonly CopilotThreadMessage[];
-  readonly context?: CopilotContextCard; readonly contextKey?: string; readonly replyLanguage?: 'EN' | 'PT'; readonly engine?: CopilotAgentFeedback };
+  readonly context?: CopilotContextCard; readonly contextKey?: string; readonly replyLanguage?: 'EN' | 'PT'; readonly engine?: CopilotAgentFeedback;
+  /**
+   * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: FloFi's conversation, before this message, held a request it was still completing (its question, or earlier
+   * words of the same request). Read only to offer the workflow capabilities from the first round; it grants nothing.
+   */
+  readonly awaiting?: true };
 export type CopilotAgentResult =
   | { readonly ok: true; readonly text: string; readonly intent: unknown | null; readonly lifecycle: CopilotAgentLifecycle | null;
     /** The reply was cut at the output limit; what was written is shown and said to be partial. */ readonly truncated?: boolean;
     readonly contextKey?: string }
   | { readonly ok: false; readonly code: string; readonly retryAfterSeconds?: number };
+/**
+ * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: what a streamed agent turn shows before its result. `text` is the current provider round's answer so far,
+ * already cleaned as the final reply is (it replaces the previous one); `progress` names a step that is really running: FloFi's read-only tools
+ * (by tool name) or the engine taking over a capability call. Display only: nothing here is a proposal or an action; the result decides.
+ */
+export type CopilotAgentStreamEvent =
+  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'progress'; readonly step: 'TOOLS'; readonly tools: readonly string[] }
+  | { readonly type: 'progress'; readonly step: 'WORKFLOW' };
 
 class AgentRequestError extends Error {}
 const refuse = (): never => { throw new AgentRequestError('COPILOT_INPUT_INVALID'); };
@@ -61,8 +75,9 @@ const prose = (value: unknown, max: number): string => {
  */
 export function agentMessagesOf(input: unknown): CopilotThreadMessage[] {
   const record = input as Record<string, unknown> | null;
-  const extra = record && typeof record === 'object' ? ['context', 'contextKey', 'replyLanguage', 'engine'].filter(key => Object.hasOwn(record, key)) : [];
+  const extra = record && typeof record === 'object' ? ['context', 'contextKey', 'replyLanguage', 'engine', 'awaiting'].filter(key => Object.hasOwn(record, key)) : [];
   if (!plain(input, ['version', 'messages', ...extra]) || input.version !== COPILOT_AGENT_VERSION) return refuse();
+  if (Object.hasOwn(input, 'awaiting') && input.awaiting !== true) return refuse();
   const messages = input.messages;
   if (!Array.isArray(messages) || messages.length < 1 || messages.length > COPILOT_AGENT_LIMITS.maxTranscriptMessages) return refuse();
   const out = messages.map((message: unknown, index) => {

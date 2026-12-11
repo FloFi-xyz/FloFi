@@ -29,7 +29,9 @@ export function createTelegramAdapter(botId: string, api: TelegramApi): ChannelA
         if (!photoRejected(photo)) return photo;
       }
       return classifySend(await api('sendMessage', renderSendMessage(to, reply)), to.value);
-    } };
+    },
+    // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the native typing indicator while FloFi's model answers; best effort, short timeout, nothing sent.
+    working: async to => { await api('sendChatAction', { chat_id: to.value, action: 'typing' }, 3_000); } };
   return Object.freeze(adapter);
 }
 
