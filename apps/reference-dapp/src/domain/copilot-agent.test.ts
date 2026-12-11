@@ -227,9 +227,21 @@ describe('the engine in agent mode', () => {
     expect(written.kind).toBe('PROPOSAL');
     expect(written.notes.join(' ')).not.toMatch(/reading of the conversation/);
     expect(reply('swap 10 USDC to ETH', swap10).notes.join(' ')).toContain('The network is FloFi\'s reading of the conversation');
+    // BUILD-FLOFI-AGENTIC-PERFORMANCE-001 (PR #284 gap): an amount the user wrote in the request is never replaced by the model's reading; FloFi asks,
+    // the written amount as the answer. Before, this became a proposal for 100 USDC with a note.
     const other = reply('bridge 10 USDC from Arbitrum to Base', act.bridge({ sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE', asset: 'USDC', amount: '100' }));
-    expect(other).toMatchObject({ kind: 'PROPOSAL', sentence: 'bridge 100 USDC from Arbitrum to Base via auto slippage 100 bps' });
-    expect(other.notes.join(' ')).toContain('The amount is FloFi\'s reading of the conversation');
+    expect(other).toMatchObject({ kind: 'CLARIFICATION', options: ['10'] });
+    expect(other.text).toContain('You wrote 10, but I read 100');
+    // A number nobody wrote is never a proposal either; one the user gave earlier, or a simple change of it, is (said as FloFi's reading).
+    const s = session();
+    agentSay(s, 'I want to bridge 10 USDC from Arbitrum to Base', said('Sure, shall I prepare it?'));
+    const doubled = agentSay(s, 'actually, double it', called(intent.action(act.bridge({ sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE', asset: 'USDC', amount: '20' })))).reply;
+    expect(doubled).toMatchObject({ kind: 'PROPOSAL', sentence: 'bridge 20 USDC from Arbitrum to Base via auto slippage 100 bps' });
+    expect(doubled.notes.join(' ')).toContain('The amount is FloFi\'s reading of the conversation');
+    const invented = agentSay(session(), 'bridge some USDC from Arbitrum to Base', called(intent.action(act.bridge({ sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE',
+      asset: 'USDC', amount: '37' })))).reply;
+    expect(invented).toMatchObject({ kind: 'CLARIFICATION' });
+    expect(invented.text).toContain('could not find the amount 37');
   });
   it('never picks the Solana lending protocol for the user, and remembers the one they named earlier', () => {
     const kamino = intent.action(act.lending('SUPPLY', { protocol: 'KAMINO_LEND', network: 'SOLANA', asset: 'USDC', amount: '10' }));
@@ -278,6 +290,18 @@ describe('the engine in agent mode', () => {
     const direct = session();
     const now = agentSay(direct, `send 5 USDC on Base to ${OTHER_ADDRESS}`, called(intent.action(act.transfer({ network: 'BASE', asset: 'USDC', amount: '5', recipient: OTHER_ADDRESS }))));
     expect(now.reply.notes.join(' ')).not.toContain('earlier message');
+  });
+  it('asks which earlier address when the user wrote several, every one of them as the answers (BUILD-FLOFI-AGENTIC-PERFORMANCE-001)', () => {
+    const second = '0x' + '7'.repeat(40);
+    const two = session();
+    agentSay(two, `my friend's address is ${OTHER_ADDRESS}`, said('Got it.'));
+    agentSay(two, `and my brother's is ${second}`, said('Noted.'));
+    const asked = agentSay(two, 'send 5 USDC on Base there', called(intent.action(act.transfer({ network: 'BASE', asset: 'USDC', amount: '5', recipient: OTHER_ADDRESS })))).reply;
+    expect(asked).toMatchObject({ kind: 'CLARIFICATION', options: [OTHER_ADDRESS, second] });
+    expect(asked.text).toContain('more than one address');
+    // Written in the request itself: no question, whatever the history holds.
+    const named = agentSay(two, `send 5 USDC on Base to ${second}`, called(intent.action(act.transfer({ network: 'BASE', asset: 'USDC', amount: '5', recipient: second })))).reply;
+    expect(named.kind).toBe('PROPOSAL');
   });
   it('returns a journey step for the surface to start and proposes nothing', () => {
     const s = session();

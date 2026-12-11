@@ -350,6 +350,17 @@ export function percentOnlyAmount(text: string, value: string): boolean {
   const wanted = canonicalDecimal(value), readings = numbersIn(text.replace(/(\d)\s*(?:por\s*cento|percent)\b/gi, '$1%')).filter(reading => reading.value === wanted);
   return readings.length > 0 && readings.every(reading => reading.percent);
 }
+/** The simple changes a person makes to an amount they already gave: double or triple it, half, a third, a quarter or three quarters of it. */
+const AMOUNT_CHANGES: readonly number[] = [2, 3, 1 / 2, 1 / 3, 1 / 4, 3 / 4];
+/** `value` follows from a number in `text` by one of AMOUNT_CHANGES (compared to nine significant digits). Never a share of a balance. */
+export function derivedAmount(text: string, value: string): boolean {
+  const wanted = Number(canonicalDecimal(value));
+  if (!Number.isFinite(wanted) || wanted <= 0) return false;
+  return numbersIn(text).some(reading => !reading.percent && !reading.negative && AMOUNT_CHANGES.some(change => {
+    const changed = Number(reading.value) * change;
+    return Math.abs(changed - wanted) <= Math.abs(changed) * 1e-9;
+  }));
+}
 export function groundedAmount(text: string, value: string): boolean {
   const wanted = canonicalDecimal(value);
   return numbersIn(text).some(reading => reading.value === wanted);
@@ -414,6 +425,13 @@ export function writtenPayments(text: string): WrittenPayment[] {
 export function groundedAddress(text: string, address: string): boolean {
   if (!address.startsWith('0x')) return [...text.matchAll(/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g)].some(match => match[0] === address);
   return [...text.matchAll(/(?<![0-9a-fA-Fx])0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g)].some(match => match[0].toLowerCase() === address.toLowerCase());
+}
+/** The distinct addresses of one kind (EVM, or Solana) written in `text`, as first written (EVM compared case-insensitively). */
+function addressesWritten(text: string, evm: boolean): string[] {
+  const found = evm ? [...text.matchAll(/(?<![0-9a-fA-Fx])0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g)] : [...text.matchAll(/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g)];
+  const seen = new Map<string, string>();
+  for (const match of found) { const key = evm ? match[0].toLowerCase() : match[0]; if (!seen.has(key)) seen.set(key, match[0]); }
+  return [...seen.values()];
 }
 /** UX-001: a grounded address exactly as the user typed it (its EIP-55 case is validated); the interpreted value when it was carried. */
 function typedAddress(text: string, address: string): string {
@@ -511,6 +529,15 @@ function amountOf(value: string | null, g: Grounding, subject: Subject, field: C
   // Agent turn: "half of my USDC" is a share of a balance only FloFi's fresh read can turn into a number. A number the model typed for it is treated
   // as unstated, so the amount question (and its balance shortcut) runs.
   if (value !== null && g.settled && !g.settled.has(field) && !groundedAmount(g.text, value) && relativeAmountIn(g.text)) value = null;
+  // BUILD-FLOFI-AGENTIC-PERFORMANCE-001 (PR #284 gap: "bridge 10 USDC" read as 100 still became a proposal, with a note): an amount the user wrote
+  // in this request is theirs. A model number that is not one of them is asked about, the written amounts as the answers. With no amount in this
+  // request, the model's number must be one the user wrote earlier in the conversation or a simple change of one ("double it", "use half"):
+  // anything else is a number nobody wrote, never a proposal.
+  if (value !== null && g.settled && !g.settled.has(field) && !groundedAmount(g.text, value)) {
+    const written = [...new Set(numbersIn(g.text).filter(reading => !reading.percent && !reading.negative).map(reading => reading.value))];
+    if (written.length) return ask(['amount'], m.amountDiffers(written, value), written);
+    if (!groundedAmount(userWords(g), value) && !derivedAmount(userWords(g), value)) return ask(['amount'], m.amountNotFound(value));
+  }
   if (value === null) return ask(['amount'], stillNeeds(m, ['amount'], subject));
   if (!g.carried.has(field) && !groundedAmount(g.text, value)) return ask(['amount'], m.amountNotFound(value));
   const ambiguous = (g.settled ?? g.carried).has(field) || g.policy.catalog !== true ? null : ambiguousAmount(g.text, value);
@@ -569,6 +596,13 @@ function addressOf(value: string | null, g: Grounding, field: 'beneficiary' | 'r
     if (assetAddresses.includes(value.toLowerCase()) && mentions.length === 1) return ask([field], copyOf(g).addressIsAsset);
   }
   if (value !== null && !g.carried.has(field) && !groundedAddress(g.addressText ?? g.text, value)) return ask([field], notFound);
+  // BUILD-FLOFI-AGENTIC-PERFORMANCE-001 (PR #284 gap): an address from an earlier message is taken without asking only when it is the one address of
+  // its kind the user wrote in this conversation ("send it there"). When they wrote several, the earlier one the model chose is asked about, every
+  // address they wrote as the answers: an unrelated address from the history is never selected silently.
+  if (value !== null && !g.carried.has(field) && g.settled && g.addressText && !groundedAddress(g.text, value)) {
+    const written = addressesWritten(g.addressText, value.startsWith('0x'));
+    if (written.length > 1) return ask([field], copyOf(g).addressWhich, written);
+  }
   return value;
 }
 function needAsset(value: CopilotAsset | null, g: Grounding, subject: Subject, field: CarriedField): Exclude<CopilotAsset, 'OTHER'> {
