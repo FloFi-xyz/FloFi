@@ -132,4 +132,3 @@ current data; the evaluation's financial-accuracy metric measures whether that h
   model's or FloFi's own state's, never a reading of the user's words. A capability that was not offered is never run.
 - **Caching.** The fixed prefix is cached for an hour on Anthropic and keyed per surface on OpenAI.
 - **Addresses.** An address from an earlier message is used without asking only when it is the one address of its kind the user wrote.
-
