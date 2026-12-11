@@ -40,6 +40,8 @@ export async function withReadScope<T>(run: (bind: (rpc: Rpc) => Rpc) => Promise
     if (!signal) { signal = AbortSignal.any([caller, scope.signal]); joined.set(caller, signal); }
     return signal;
   };
-  try { return await run(rpc => (method, params, context) => rpc(method, params, { signal: signalFor(context?.signal) })); }
+  // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: a caller's retry cap travels with the read (review), as its signal does.
+  try { return await run(rpc => (method, params, context) => rpc(method, params, { signal: signalFor(context?.signal),
+    ...context?.retries === undefined ? {} : { retries: context.retries } })); }
   finally { scope.abort(); }
 }

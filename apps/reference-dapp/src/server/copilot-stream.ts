@@ -91,7 +91,8 @@ export function anthropicStreamCollector(onText: (delta: string) => void) {
           message = { ...event.message, content: [] };
           return;
         case 'content_block_start': {
-          if (!message || typeof event.index !== 'number' || !record(event.content_block)) return fail('COPILOT_RESPONSE_INVALID');
+          // The next block, in order (review: an index past the blocks so far is never allocated).
+          if (!message || event.index !== blocks.length || !record(event.content_block)) return fail('COPILOT_RESPONSE_INVALID');
           const block = { ...event.content_block };
           // A tool call's input arrives as JSON fragments; it is assembled whole at the block's end and only then read.
           if (block.type === 'tool_use') { partialJson.set(event.index, ''); }

@@ -80,4 +80,19 @@ describe('follow: an observation past its bound is waited for, never queued behi
     expect(result.settled).toBe(true);
     expect(peak).toBe(1);
   });
+  it('an observation that is never answered still ends the follow with OBSERVATION_TIMEOUT, and starts nothing after it (review)', async () => {
+    let calls = 0;
+    const lost = () => { calls++; return new Promise<number>(() => undefined); };
+    await expect(observeUntilSettled(lost, () => false, { delays: [1, 1, 1], timeoutMs: 15, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+      transient: cause => cause instanceof Error && cause.message === 'OBSERVATION_TIMEOUT' })).rejects.toThrow('OBSERVATION_TIMEOUT');
+    expect(calls).toBe(1);
+    let active = true;
+    const slow = () => { calls++; return new Promise<number>(resolve => setTimeout(() => resolve(1), 40)); };
+    calls = 0;
+    const ended = observeUntilSettled(slow, () => false, { delays: [1, 1], timeoutMs: 10, active: () => active, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+      transient: cause => cause instanceof Error && cause.message === 'OBSERVATION_TIMEOUT' });
+    setTimeout(() => { active = false; }, 20);
+    expect(await ended).toMatchObject({ settled: false });
+    expect(calls).toBe(1);
+  });
 });

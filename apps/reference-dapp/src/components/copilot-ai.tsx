@@ -127,6 +127,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the streamed answer so far (display only) and how to stop the model's answer.
   const [streamed, setStreamed] = useState<CopilotStreamView | null>(null);
   const stopper = useRef<AbortController | null>(null);
+  const [stoppable, setStoppable] = useState(false);
   const stop = useCallback(() => { stopper.current?.abort(); }, []);
   const conversation = useRef<CopilotConversation>(emptyConversation());
   const proposals = useRef(new WeakMap<Command, string>());
@@ -509,13 +510,13 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       // and the tab's server actions stay free for Simulate and Review); the server action answers only when the endpoint could not be used.
       const ask = async (request: CopilotAgentRequest): Promise<CopilotAgentResult> => {
         const controller = new AbortController();
-        stopper.current = controller; setStreamed(null);
+        stopper.current = controller; setStreamed(null); setStoppable(true);
         try {
           const streamedResult = await streamCopilotAgent(request, options, { signal: controller.signal,
             onEvent: event => { if (!ended()) setStreamed(view => nextStreamView(view, event)); } });
           return streamedResult ?? await copilotAgent(request, options) as CopilotAgentResult;
         } catch { return { ok: false, code: 'COPILOT_UNAVAILABLE' }; }
-        finally { if (stopper.current === controller) stopper.current = null; }
+        finally { if (stopper.current === controller) { stopper.current = null; setStoppable(false); } }
       };
       let answer: CopilotAgentResult | null = agentRequest ? await ask(agentRequest) : null;
       // The person stopped the answer: nothing is said or done, exactly as for a conversation that ended meanwhile.
@@ -565,7 +566,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       measure(finished.reply, finished.next, kind || null);
       // The step of the execution journey the user asked for in their own words: the chat starts FloFi's own journey (never the model).
       return show(await settle(finished.lifecycle ? { ...finished.reply, journey: finished.lifecycle } : finished.reply));
-    } finally { setBusy(false); setStreamed(null); stopper.current = null; }
+    } finally { setBusy(false); setStreamed(null); setStoppable(false); stopper.current = null; }
   }, [contextNow, recipientsNow, environmentNow, show, settle, loadVerified, loadPositions]);
   /** The Copilot's reply, or null when it is not enabled on this server (the caller shows its exact-grammar guidance). */
   const respond = useCallback(async (written: string, language?: 'EN' | 'PT'): Promise<CopilotReply | null> => {
@@ -582,7 +583,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     return null;
   }, [interpret]);
   const proposalSentence = useCallback((command: Command | undefined) => command ? proposals.current.get(command) ?? null : null, []);
-  return { mode, enabled: mode === 'live' || mode === 'replay', mayInterpret: mode === 'loading' || mode === 'live' || mode === 'replay', busy, respond, streamed, stop,
+  return { mode, enabled: mode === 'live' || mode === 'replay', mayInterpret: mode === 'loading' || mode === 'live' || mode === 'replay', busy, respond, streamed, stop, stoppable,
     reset, proposalSentence, learning, refreshLearning, committed, clear, language, drafting, explaining, automationCreated: automationCreatedNow,
     awaitingAmount: awaitingAmountNow, restorable, restore,
     // BTC-NATIVE-001: the Solana owner the balance shortcuts read (the same one the Copilot's own amount question uses).

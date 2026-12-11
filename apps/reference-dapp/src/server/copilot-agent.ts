@@ -214,11 +214,14 @@ export function agentToolDefinitions(options: { readonly surface: CopilotAgentSu
   if (!options.workflow) return [REFERENCE_TOOL];
   return [REFERENCE_TOOL, ...options.open === false ? [OPEN_WORKFLOW_TOOL] : WORKFLOW_TOOLS, ...options.surface === 'WEB' ? [LIFECYCLE_TOOL] : []];
 }
-/** FloFi's own state shows workflow work in progress: steps on the canvas, an open proposal, or a request FloFi is still completing. */
-export function workflowInProgress(card: unknown): boolean {
+/**
+ * FloFi's own state shows workflow work in progress: steps on the canvas or an open proposal (the card), or a request FloFi was still completing
+ * before this message (`awaiting`). The card's own `request.open` is not used: the message being answered is always in its segment (review).
+ */
+export function workflowInProgress(card: unknown, awaiting = false): boolean {
+  if (awaiting) return true;
   if (!record(card)) return false;
-  const request = record(card.request) ? card.request : null;
-  return (Array.isArray(card.steps) && card.steps.length > 0) || Boolean(card.pending) || request?.open === true;
+  return (Array.isArray(card.steps) && card.steps.length > 0) || Boolean(card.pending);
 }
 
 /**
@@ -519,7 +522,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   if (!release) { report('COPILOT_BUSY'); return { ok: false, code: 'COPILOT_BUSY' }; }
   const toolkit = deps.toolkit ?? null, budget = { ...COPILOT_AGENT_BUDGET, ...deps.budget }, language = forced ?? deps.toolLanguage ?? 'EN';
   // An engine result, or FloFi state showing workflow work in progress, offers the workflow capabilities at once; otherwise the model opens them.
-  let opened = Boolean(feedback) || workflowInProgress(context.card);
+  let opened = Boolean(feedback) || workflowInProgress(context.card, (input as { awaiting?: unknown }).awaiting === true);
   const toolsFor = (open: boolean) => [...toolkit?.definitions ?? [], ...agentToolDefinitions({ surface, workflow: !feedback?.final, open })];
   let tools = toolsFor(opened);
   const ownNames = new Set([...agentToolDefinitions({ surface, workflow: !feedback?.final }), ...agentToolDefinitions({ surface, workflow: !feedback?.final, open: false })]
@@ -577,7 +580,8 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         else { trace.failures += 1; outputs.set(call.call_id, JSON.stringify(checked.output)); }
         trace.categories.add('WORKFLOW');
       }
-      if (terminal) { deps.onEvent?.({ type: 'progress', step: 'WORKFLOW' }); return done(read.text, terminal, false); }
+      // A capability call hands over to the engine ("Preparing the proposal…"); a journey step is started by the chat itself, with its own words.
+      if (terminal) { if (terminal.kind === 'INTENT') deps.onEvent?.({ type: 'progress', step: 'WORKFLOW' }); return done(read.text, terminal, false); }
       if (opening && !opened) { opened = true; tools = toolsFor(true); }
       const reads = read.calls.filter(call => !outputs.has(call.call_id));
       const admitted = reads.slice(0, Math.max(0, Math.min(budget.maxCallsPerRound, budget.maxToolCalls - trace.calls)));

@@ -56,8 +56,12 @@ describe('Anthropic: the message rebuilt from its events', () => {
     for (const event of anthropicEvents.slice(0, 8)) cut.event(JSON.stringify(event));
     expect(() => cut.body()).toThrow('COPILOT_TIMEOUT');
     const unknown = anthropicStreamCollector(() => undefined);
-    unknown.event(JSON.stringify(anthropicEvents[0])); unknown.event(JSON.stringify(anthropicEvents[5]));
-    expect(() => unknown.event(JSON.stringify({ type: 'content_block_delta', index: 1, delta: { type: 'future_delta', x: 1 } }))).toThrow('COPILOT_RESPONSE_INVALID');
+    unknown.event(JSON.stringify(anthropicEvents[0])); unknown.event(JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }));
+    expect(() => unknown.event(JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'future_delta', x: 1 } }))).toThrow('COPILOT_RESPONSE_INVALID');
+    // Blocks arrive in order: an index past the next one is refused, never allocated.
+    const skipped = anthropicStreamCollector(() => undefined);
+    skipped.event(JSON.stringify(anthropicEvents[0]));
+    expect(() => skipped.event(JSON.stringify({ type: 'content_block_start', index: 1_000_000, content_block: { type: 'text', text: '' } }))).toThrow('COPILOT_RESPONSE_INVALID');
     expect(() => anthropicStreamCollector(() => undefined).event(JSON.stringify({ type: 'error', error: { type: 'overloaded_error' } }))).toThrow('COPILOT_UPSTREAM_UNAVAILABLE');
     const broken = anthropicStreamCollector(() => undefined);
     for (const event of anthropicEvents.slice(0, 10)) broken.event(JSON.stringify(event));

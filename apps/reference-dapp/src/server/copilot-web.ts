@@ -73,6 +73,8 @@ export async function learningFor(input: unknown, options: unknown) {
   } catch { return null; }
 }
 
+const boundedBudget = (budget: ReturnType<typeof agentBudget>, deadlineMs: number | undefined) =>
+  deadlineMs === undefined ? budget : { ...budget, deadlineMs: Math.min(budget.deadlineMs, deadlineMs) };
 /**
  * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: one LLM-first agent turn (`server/copilot-agent.ts`). The browser sends its bounded conversation (saved
  * recipients masked, FloFi's sanitized context card) and receives the model's reply in natural language and, when the model asked for one, the
@@ -84,7 +86,7 @@ export async function learningFor(input: unknown, options: unknown) {
  * identical with or without it.
  */
 export async function webAgentTurn(raw: unknown, options?: unknown, stream?: { readonly onEvent?: (event: CopilotAgentStreamEvent) => void;
-  readonly signal?: AbortSignal }): Promise<CopilotAgentResult> {
+  readonly signal?: AbortSignal; /** A caller's own bound on the turn (lowers the operator's deadline, never raises it). */ readonly deadlineMs?: number }): Promise<CopilotAgentResult> {
   const input = await inInterfaceLanguage(raw);
   if (copilotConfig(process.env).mode === 'off') return { ok: false, code: 'COPILOT_OFF' };
   if (process.env.FLOFI_COPILOT !== 'live' || !copilotAgentEnabled(process.env)) return { ok: false, code: 'COPILOT_NOT_CONFIGURED' };
@@ -96,7 +98,7 @@ export async function webAgentTurn(raw: unknown, options?: unknown, stream?: { r
     transport: createProviderTransport(provider, apiKey, fetch, { timeoutMs: settings.timeoutMs, maxResponseBytes: COPILOT_SERVER_LIMITS.maxResponseBytes }),
     settings: { model: settings.model, temperature: settings.temperature, maxOutputTokens: settings.maxOutputTokens, reasoningEffort: settings.reasoningEffort },
     limiter: limiter(), telemetry: sink || metrics ? record => { sink?.(record); if (metrics) records.push(record); } : undefined, glossary: learning?.glossary ?? null,
-    toolkit: copilotToolsEnabled(process.env) ? turnToolkit(copilotToolkit(process.env)) : null, budget: agentBudget(process.env), surface: 'WEB',
+    toolkit: copilotToolsEnabled(process.env) ? turnToolkit(copilotToolkit(process.env)) : null, budget: boundedBudget(agentBudget(process.env), stream?.deadlineMs), surface: 'WEB',
     billing: { provider, surface: 'WEB' }, allowRequest: allowLiveRequest,
     ...stream?.onEvent ? { onEvent: stream.onEvent } : {}, ...stream?.signal ? { signal: stream.signal } : {} });
   if (records.length) {

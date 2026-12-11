@@ -147,7 +147,7 @@ export function bridgeReadRpc(chainId: number, primary: string, methods: readonl
  * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: User-Funded endpoints are always the operator's own (`FLOFI_USER_FUNDED_RPC_*`, their configured fallbacks and
  * the keyed provider), which were read without any pacing until the read failover (2026-12-04) put them on the public one-at-a-time 250 ms queue.
  * Every Review read (20 to 30 for a swap and a transfer) and every concurrent Review of the process then waited in one line. They keep a bound,
- * now the dedicated profile's: starts 25 ms apart, at most six in flight, a refusal pausing the later starts.
+ * the dedicated profile's (`readPacingFor`): starts 25 ms apart, at most six in flight, an unanswered read pausing the later starts.
  */
 export const USER_FUNDED_READ_PACING = Object.freeze({ minIntervalMs: 25, maxInFlight: 6 });
 /** User-Funded read methods share the bridge's one-attempt-per-provider policy. */
@@ -157,7 +157,7 @@ export function configuredEvmReadRpc(chainId: number, urls: readonly string[], m
   // Calls to the same endpoint in one process share its pacing queue, including concurrent browser requests.
   const cache = configuredClients.get(fetchImpl) ?? new Map<string, Rpc>();
   configuredClients.set(fetchImpl, cache);
-  const pacing = env.GRYLOO_RPC_READ_PROFILE === 'dedicated' ? readPacingFor(env, true) : USER_FUNDED_READ_PACING;
+  const pacing = USER_FUNDED_READ_PACING;
   const clients = urls.map(url => {
     const key = JSON.stringify([url, methods, pacing]);
     const existing = cache.get(key);

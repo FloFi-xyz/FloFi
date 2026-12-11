@@ -1844,8 +1844,11 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   const request: CopilotRequestV2 = { version: '2', messages: masked(env.agent ? bounded(plainEntries(next.transcript)) : next.transcript), context: card, contextKey: key,
     ...forced ? { replyLanguage: forced } : {} };
   if (!env.agent) return { kind: 'REMOTE', request, turn };
+  // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: whether FloFi was completing a request before this message (the card cannot say: this message is already
+  // in its segment). Only which capabilities the model starts with depends on it.
+  const awaiting = Boolean(state.draft) || state.segment.length > 0;
   return { kind: 'REMOTE', request, turn, agentRequest: { version: COPILOT_AGENT_VERSION, messages: masked(next.transcript), context: card, contextKey: key,
-    ...forced ? { replyLanguage: forced } : {} } };
+    ...forced ? { replyLanguage: forced } : {}, ...awaiting ? { awaiting: true as const } : {} } };
 }
 /** Finishes a model turn against the current state. A changed workflow, proposal or wallet discards the answer. */
 export function finishTurn(turn: PendingTurn, result: CopilotResultV2, env: CopilotEnvironment): Result {

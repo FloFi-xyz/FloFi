@@ -116,9 +116,9 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
         there is text, and shows a spinner while FloFi is answering. Submitting is unchanged. */}
     <form className="chat-form" onSubmit={submit}><label htmlFor="mock-prompt" className="sr-only">{tr("Describe your flow")}</label><div className="chat-input"><input id="mock-prompt" disabled={!interactive} value={input} onChange={event => setInput(event.target.value)} placeholder={tr(placeholder)} maxLength={1024} autoComplete="off" enterKeyHint="send"/>
       {/* BUILD-FLOFI-AGENTIC-PERFORMANCE-001: while the model is answering, the same button stops its answer (nothing it does is a transaction). */}
-      <button type={busy && copilot.streamed ? 'button' : 'submit'} className="chat-send" aria-label={tr(busy && copilot.streamed ? 'Stop answering' : 'Send message')}
-        title={tr(busy && copilot.streamed ? 'Stop answering' : 'Send message')} data-ready={Boolean(input.trim()) && !busy || undefined} aria-busy={busy || undefined}
-        disabled={busy && copilot.streamed ? false : !interactive || busy || !input.trim()} onClick={busy && copilot.streamed ? () => copilot.stop() : undefined}>
+      <button type={busy && copilot.stoppable ? 'button' : 'submit'} className="chat-send" aria-label={tr(busy && copilot.stoppable ? 'Stop answering' : 'Send message')}
+        title={tr(busy && copilot.stoppable ? 'Stop answering' : 'Send message')} data-ready={Boolean(input.trim()) && !busy || undefined} aria-busy={busy || undefined}
+        disabled={busy && copilot.stoppable ? false : !interactive || busy || !input.trim()} onClick={busy && copilot.stoppable ? () => copilot.stop() : undefined}>
         {busy ? <span className="chat-send-spinner" aria-hidden="true"/> : <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>}
       </button></div></form>
   </aside>;

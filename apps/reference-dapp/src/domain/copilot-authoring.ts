@@ -334,6 +334,32 @@ function wordAmounts(text: string): Reading[] {
   return WORD_AMOUNTS.flatMap(([pattern, value]) => [...text.matchAll(pattern)].filter(match => unitWord(match.at(-1)!))
     .map(match => ({ value: value(match), negative: false, percent: false })));
 }
+/**
+ * Words after a number that make it something other than an amount of a token (review): ordinals, multipliers, basis points, gas units, units of
+ * time and the small words of a sentence ("option 2 for me", "in 5 minutes", "30 bps", "2x", "10 mil").
+ */
+const NOT_AN_AMOUNT = new Set(['x', 'st', 'nd', 'rd', 'th', 'o', 'a', 'bps', 'bp', 'basis', 'gwei', 'wei', 'k', 'm', 'mil', 'thousand', 'million', 'milhao', 'milhoes',
+  's', 'sec', 'secs', 'second', 'seconds', 'segundo', 'segundos', 'min', 'mins', 'minute', 'minutes', 'minuto', 'minutos', 'h', 'hr', 'hrs', 'hour', 'hours', 'hora',
+  'horas', 'day', 'days', 'dia', 'dias', 'week', 'weeks', 'semana', 'semanas', 'month', 'months', 'mes', 'meses', 'year', 'years', 'ano', 'anos', 'am', 'pm', 'block',
+  'blocks', 'bloco', 'blocos', 'times', 'vez', 'vezes', 'step', 'steps', 'passo', 'passos', 'etapa', 'etapas', 'percent', 'por', 'to', 'for', 'on', 'in', 'at', 'of',
+  'and', 'or', 'from', 'the', 'with', 'via', 'by', 'is', 'it', 'please', 'pls', 'now', 'then', 'more', 'less', 'each', 'de', 'do', 'da', 'dos', 'das', 'para',
+  'pra', 'em', 'na', 'no', 'nas', 'nos', 'e', 'ou', 'com', 'agora', 'depois', 'mais', 'menos', 'cada', 'favor', 'an', 'as', 'os']);
+/**
+ * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the amounts a request itself states: a number written beside a token or currency ("10 USDC", "10 usdc",
+ * "$10", "dez reais", "ten USDC"), or the whole message when it is just a number (an answer). Digits inside EVM and Solana addresses, percentages
+ * and numbers that name something else (NOT_AN_AMOUNT) are not amounts.
+ */
+function writtenAmounts(text: string): string[] {
+  const clean = text.replace(/0x[0-9a-f]*/gi, ' ').replace(/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g, ' ');
+  const bare = /^\s*\$?\s*(\d(?:[\d.,]*\d)?)\s*$/.exec(clean);
+  if (bare) return [...new Set(amountReadings(bare[1]!))];
+  const out = new Set<string>(wordAmounts(clean).map(reading => reading.value));
+  for (const match of clean.matchAll(/(\$\s*)?(?<![\p{L}\d_.,-])(\d(?:[\d.,]*\d)?)(?!\s*%)(?:\s*(\p{L}[\p{L}\d]*))?/gu)) {
+    const unit = match[3]?.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+    if (match[1] || (unit && !NOT_AN_AMOUNT.has(unit))) for (const value of amountReadings(match[2]!)) out.add(value);
+  }
+  return [...out];
+}
 function numbersIn(text: string): Reading[] {
   // Digits inside addresses and other hex strings are not amounts.
   const clean = text.replace(/0x[0-9a-f]*/gi, ' ');
@@ -350,19 +376,34 @@ export function percentOnlyAmount(text: string, value: string): boolean {
   const wanted = canonicalDecimal(value), readings = numbersIn(text.replace(/(\d)\s*(?:por\s*cento|percent)\b/gi, '$1%')).filter(reading => reading.value === wanted);
   return readings.length > 0 && readings.every(reading => reading.percent);
 }
-/** The simple changes a person makes to an amount they already gave: double or triple it, half, a third, a quarter or three quarters of it. */
-const AMOUNT_CHANGES: readonly number[] = [2, 3, 1 / 2, 1 / 3, 1 / 4, 3 / 4];
 /**
- * `value` follows from a number in `text` by one of AMOUNT_CHANGES, or by a percentage written in `text` ("30% of 200"), compared to nine
+ * The simple changes a person makes to an amount they already gave, each with the words that ask for it (EN/PT): double or triple it, half,
+ * a third, a quarter or three quarters of it. Review (security): a change counts only when the person's own words ask for it, so a model that
+ * doubles a written 10 to 20 is asked about, never proposed.
+ */
+const AMOUNT_CHANGES: readonly { readonly factor: number; readonly asked: RegExp }[] = [
+  { factor: 2, asked: /\b(?:double|doubled|twice|dobro|dobra|dobrar|duplica\w*|2x|x2)\b/ },
+  { factor: 3, asked: /\b(?:triple|tripled|triplo|tripla|triplica\w*|3x|x3)\b/ },
+  { factor: 1 / 2, asked: /\b(?:half|halve|metade|meio)\b/ },
+  { factor: 1 / 3, asked: /\b(?:third|terco|um terco)\b/ },
+  { factor: 1 / 4, asked: /\b(?:quarter|um quarto)\b/ },
+  { factor: 3 / 4, asked: /\b(?:three quarters|tres quartos)\b/ },
+];
+/** "30% of", "30 por cento do": a share the person wrote of an amount (never a slippage, which is not followed by "of"). */
+const SHARE_OF = /(?<![\w.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:%|por\s*cento|percent)\s+(?:of|de|do|da|dos|das)\b/g;
+/**
+ * `value` follows from a number in `base` by a change the person asked for in `asked` ("double it", "half of 3", "30% of 200"), compared to nine
  * significant digits. Never a share of a balance (that is `relativeAmountIn`'s, answered by FloFi's balance read).
  */
-export function derivedAmount(text: string, value: string): boolean {
+export function derivedAmount(base: string, value: string, asked: string = base): boolean {
   const wanted = Number(canonicalDecimal(value));
   if (!Number.isFinite(wanted) || wanted <= 0) return false;
-  const readings = numbersIn(text), percents = readings.filter(reading => reading.percent).map(reading => Number(reading.value) / 100);
-  const changes = [...AMOUNT_CHANGES, ...percents.filter(share => share > 0 && share <= 1)];
-  return readings.some(reading => !reading.percent && !reading.negative && changes.some(change => {
-    const changed = Number(reading.value) * change;
+  const words = asked.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+  const factors = [...AMOUNT_CHANGES.filter(change => change.asked.test(words)).map(change => change.factor),
+    ...[...words.matchAll(SHARE_OF)].map(match => Number(match[1]!.replace(',', '.')) / 100).filter(share => share > 0 && share <= 1)];
+  if (!factors.length) return false;
+  return numbersIn(base).some(reading => !reading.percent && !reading.negative && factors.some(factor => {
+    const changed = Number(reading.value) * factor;
     return Math.abs(changed - wanted) <= Math.abs(changed) * 1e-9;
   }));
 }
@@ -540,9 +581,9 @@ function amountOf(value: string | null, g: Grounding, subject: Subject, field: C
   // user wrote earlier in the conversation or a simple change of one ("double it", "use half"): anything else is a number nobody wrote, never a
   // proposal. A proposal whose amount is not written in the request still says it is FloFi's reading.
   if (value !== null && g.settled && !g.settled.has(field) && !groundedAmount(g.text, value)) {
-    const written = [...new Set(numbersIn(g.text).filter(reading => !reading.percent && !reading.negative).map(reading => reading.value))];
-    if (written.length && !derivedAmount(g.text, value)) return ask(['amount'], m.amountDiffers(written, value), written);
-    if (!groundedAmount(userWords(g), value) && !derivedAmount(userWords(g), value)) return ask(['amount'], m.amountNotFound(value));
+    const written = writtenAmounts(g.text);
+    if (written.length && !derivedAmount(g.text, value)) return ask(['amount'], m.amountDiffers(written, value), [...written, value]);
+    if (!groundedAmount(userWords(g), value) && !derivedAmount(userWords(g), value, g.text)) return ask(['amount'], m.amountNotFound(value));
   }
   if (value === null) return ask(['amount'], stillNeeds(m, ['amount'], subject));
   if (!g.carried.has(field) && !groundedAmount(g.text, value)) return ask(['amount'], m.amountNotFound(value));

@@ -2,8 +2,8 @@
 /**
  * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the browser side of a streamed agent turn (`app/api/copilot/agent`). Reads the endpoint's lines, hands
  * each display event to the chat, and returns the turn's one result: the same `CopilotAgentResult` the `copilotAgent` server action returns, which
- * the chat's deterministic engine still validates. Returns null only when the endpoint could not be used at all (no turn ran), so the caller may
- * ask the server action instead; a turn that started and was cut never runs a second time (it may have been billed).
+ * the chat's deterministic engine still validates. Returns null only when the endpoint answered that it cannot serve the turn (no turn ran), so
+ * the caller may ask the server action instead; a turn that may have started and was cut never runs a second time (it may have been billed).
  */
 import type { CopilotAgentResult, CopilotAgentStreamEvent } from '../domain/copilot-agent';
 
@@ -33,8 +33,10 @@ export async function streamCopilotAgent(request: unknown, options: unknown, han
     response = await (handlers.fetchImpl ?? fetch)(COPILOT_AGENT_STREAM_PATH, { method: 'POST', cache: 'no-store', credentials: 'same-origin', signal: handlers.signal,
       headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' }, body: JSON.stringify({ request, ...options === undefined ? {} : { options } }) });
   } catch {
-    return handlers.signal.aborted ? { ok: false, code: 'COPILOT_CANCELLED' } : null;
+    // The request may have reached FloFi before the connection failed: never asked a second time (review: a second, billed turn).
+    return { ok: false, code: handlers.signal.aborted ? 'COPILOT_CANCELLED' : 'COPILOT_UNAVAILABLE' };
   }
+  // The endpoint answered but cannot serve this turn (absent, refused, not a stream): the server action may answer it instead.
   if (!response.ok || !response.body) return null;
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let buffered = '';
