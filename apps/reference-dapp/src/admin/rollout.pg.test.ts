@@ -15,6 +15,7 @@
  *   next     a later migration is applied while this build serves    → this build refuses platform state, but its web Copilot keeps the
  *            administrator's settings (never the environment model, never unavailable); a tampered history still fails closed.
  */
+import { randomBytes } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { assertSchemaCompatible, assertSchemaCurrent, loadMigrations, migrate, SHIPPED_MIGRATIONS, type Database, type Migration } from '@defi-workflow-engine/cloud-runtime';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
@@ -26,7 +27,7 @@ import { adminHost } from './host.ts';
 
 const ADMIN = SHIPPED_MIGRATIONS.findIndex(m => m.name === SETTINGS_MIGRATION); // the migrations before the console: the previous build
 const PREVIOUS = SHIPPED_MIGRATIONS.slice(0, ADMIN);
-const copilot = { FLOFI_COPILOT: 'live', OPENAI_API_KEY: 'sk-test-not-a-real-key', OPENAI_COPILOT_MODEL: 'gpt-4.1-mini' };
+const copilot = { FLOFI_COPILOT: 'live', OPENAI_API_KEY: randomBytes(32).toString('hex'), OPENAI_COPILOT_MODEL: 'gpt-4.1-mini' };
 const settings = { schema: COPILOT_SETTINGS_SCHEMA, overrides: {},
   default: { model: 'gpt-5-mini', temperature: null, reasoningEffort: 'low', maxOutputTokens: 6000, timeoutMs: 30_000, acknowledgedUnverified: false } };
 
@@ -68,7 +69,7 @@ describe('BUILD-ADMIN-001 rolling deployment of 0012 (PostgreSQL)', () => {
       expect(await adminHost(env(t))).toEqual({ code: 'ADMIN_SCHEMA_NOT_CURRENT' });
       // No administrator can have chosen settings before the table exists: the Copilot is exactly what it was before the console.
       expect(await web(t)).toMatchObject({ ok: true, source: 'ENVIRONMENT', version: null, settings: { model: 'gpt-4.1-mini' } });
-      expect(await chatStatus(t)).toEqual({ mode: 'live' });
+      expect(await chatStatus(t)).toEqual({ mode: 'live', agent: true });
     } finally { await t.drop(); }
   });
 
@@ -145,13 +146,13 @@ describe('BUILD-ADMIN-001 rolling deployment of 0012 (PostgreSQL)', () => {
       await expect(platformStateHost(env(t))).rejects.toThrow('MIGRATION_HISTORY_MISMATCH');
       expect(await adminHost(env(t))).toEqual({ code: 'ADMIN_SCHEMA_NOT_CURRENT' });
       expect(await web(t)).toMatchObject({ ok: true, source: 'RUNTIME', version: 1, settings: { model: 'gpt-5-mini', reasoningEffort: 'low' } });
-      expect(await chatStatus(t)).toEqual({ mode: 'live' });
+      expect(await chatStatus(t)).toEqual({ mode: 'live', agent: true });
 
       // A history this build does not recognize up to the settings migration is never trusted.
       await coldInstance();
       await t.db.query(`UPDATE schema_migrations SET sha256 = $2 WHERE version = $1`, [ADMIN + 1, 'f'.repeat(64)]);
       expect(await web(t)).toEqual({ ok: false, code: 'COPILOT_CONFIG_UNAVAILABLE' });
-      expect(await chatStatus(t)).toEqual({ mode: 'unavailable' });
+      expect(await chatStatus(t)).toEqual({ mode: 'unavailable', agent: false });
       // The break-glass still ignores the database entirely.
       expect(await resolveCopilotLive({ ...env(t), FLOFI_COPILOT_RUNTIME_CONFIG: 'disabled' }, 'WEB', webCopilotSettingsReader(env(t))))
         .toMatchObject({ ok: true, source: 'ENVIRONMENT', settings: { model: 'gpt-4.1-mini' } });

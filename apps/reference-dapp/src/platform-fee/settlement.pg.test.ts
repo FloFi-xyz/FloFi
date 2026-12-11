@@ -205,7 +205,7 @@ describe('integrated collection (v3): recorded only from the execution\'s own re
     // A collected row never moves again.
     expect((await settleIntegratedFees(db, 'default')).collected).toBe(0);
     await expect(db.query(`UPDATE platform_fee_ledger SET state = 'DUE', version = version + 1 WHERE run_id = $1`, [runId])).rejects.toThrow();
-    const totals = await loadFeeTotals(db, 'default', { from: ago(30), to: new Date(NOW.getTime() + DAY) }, 'MAINNET');
+    const totals = await loadFeeTotals(db, 'default', { from: ago(30), to: new Date(Math.max(NOW.getTime(), Date.now()) + DAY) }, 'MAINNET');
     // Collected revenue is what the COLLECTED rows' proofs moved (0.804 USDC), never an accrued estimate; what moved in the two unauthorized rows
     // is reported apart, under its own cause.
     expect(totals.collectedByAsset.find(c => c.address === USDC.address)?.fee).toBe('804000');
@@ -287,7 +287,7 @@ describe('integrated collection (v3): recorded only from the execution\'s own re
     // Settled once: further passes never move it (no second charge, no automatic refund); Admin counts what verifiably moved, under attention.
     await settleIntegratedFees(db, 'default');
     expect((await runRow(id))?.state).toBe('COLLECTION_FAILED');
-    const totals = await loadFeeTotals(db, 'default', { from: ago(30), to: new Date(NOW.getTime() + DAY) }, 'MAINNET');
+    const totals = await loadFeeTotals(db, 'default', { from: ago(30), to: new Date(Math.max(NOW.getTime(), Date.now()) + DAY) }, 'MAINNET');
     expect(BigInt(totals.attentionByAsset.find(c => c.address === USDC.address)?.fee ?? '0')).toBeGreaterThanOrEqual(848_000n);
     expect(totals.attentionByCode.PLATFORM_FEE_COLLECTED_ON_INCOMPLETE_WORKFLOW).toBeGreaterThanOrEqual(1);
   });

@@ -150,6 +150,16 @@ One test allowlist was extended: `channels/boundaries.test.ts` now permits Chann
 `server/copilot-agent.ts` (the same model boundary). The same file gained a test that pins the agent module's import closure away
 from wallet-session, handoff, channel, app and component code, and lists it as a model file for the approval-side closure check.
 
+Three PostgreSQL test files changed after the first certification run failed on them:
+
+- `admin/rollout.pg.test.ts` and `admin/settings.pg.test.ts` compared `copilotStatus()` with the exact object `{ mode }`. The status now
+  also reports `agent`, so they expect `{ mode: 'live', agent: true }` and `{ mode: 'unavailable', agent: false }`.
+- `platform-fee/settlement.pg.test.ts` read totals over a window ending one day after a fixed date (2026-12-11T12:00Z) while the rows it
+  settles are stamped by the real clock, so it fails for every revision from that moment on, this build or not. The window's end now
+  follows the real clock when it is later. No assertion was removed or weakened.
+- `admin/rollout.pg.test.ts` held a literal dummy provider key from an earlier build. The credential scan reads every changed file whole,
+  so touching the file surfaced it. The fixture is now a random value per run, as in `admin/settings.pg.test.ts`; nothing asserted on it.
+
 ## 5a. Specialist reviews and what they changed
 
 Nine read-only reviewers ran (chat, security, channels; MCP, workflow, infrastructure; lending, bridge, swap). They reported 69
