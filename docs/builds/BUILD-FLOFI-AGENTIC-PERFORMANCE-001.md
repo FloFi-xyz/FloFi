@@ -179,4 +179,16 @@ server-action exposure of the new route; streamed text is plain React text clean
 
 ## 8. Results
 
-Pending.
+Local gates (this container; CircleCI remains the certification authority):
+- `pnpm check` on `53d5b1e`'s tree: typecheck, lint, build and the 11 schema exports passed; unit tests 13,125 passed, 2 skipped, **1 failed**
+  (`coingecko-onchain.test.ts`, a 1 ms real-clock race unrelated to this build, also present on main). Fixed in `6471dc6`, which also
+  passes on its own (25/25).
+- After the gate: focused suites for every file changed since (domain, state, channels, app, copilot server, CoinGecko, P0 tests):
+  4,626 passed.
+- `governance_lite.py` passed; `agent_guard.py check` PASS (19 domains, 202 modules); staged secret scan passed on every commit.
+- Not run here: PostgreSQL suites, fork suite, Playwright browser journeys (CI runs them), real-model evaluation, staging.
+
+`agent_guard.py review --base origin/main` is advisory and hook-based. In this session it also counts PR #284's reviews, because both
+builds ran in the same session. For this build: six specialists ran, listed in section 7; seven selected reviewers did not run, listed
+under limitations. `agent_evolution.py --base origin/main` reports `review-required` for the changed domains. Its ownership and suite links
+for the new modules and suites were added to `coverage.json`, and the role guidance needs no change for these behaviours.
