@@ -2,6 +2,10 @@
 
 Date: 2026-10-30. Status: proposed under the owner's BUILD-FLOFI-INTELLIGENCE-001 request (PR review pending).
 
+> 2026-12-11: ADR-0011 supersedes this ADR's conversational stance (one strict intent per turn, the model as interpreter). With a live
+> provider the conversation is an agent turn; this path remains for replay mode and `FLOFI_COPILOT_AGENT=off`. The tool contracts, the
+> operational state, the Capability API and the goal planner below stay in force.
+
 ## Context
 
 The Copilot was a constrained interpreter: one structured OpenAI Responses request per turn, no tools, a static capability

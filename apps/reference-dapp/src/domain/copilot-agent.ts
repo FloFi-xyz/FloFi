@@ -1,0 +1,114 @@
+/**
+ * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the contract of one agent turn, shared by the server (which runs the model) and the surfaces (which hold
+ * the conversation and FloFi's deterministic engine).
+ *
+ * "Intelligence must be agentic. Financial execution must remain deterministic." The model owns the conversation: it answers in natural language
+ * and decides which of FloFi's capabilities to use. A turn therefore ends in one of three ways, and only the first is free text:
+ *
+ *   text       the model's own reply. Nothing was proposed; FloFi's engine is not involved.
+ *   intent     the typed arguments of a workflow capability the model called (a CopilotIntentV2, validated again by the engine). The engine alone
+ *              turns it into a proposal, a question or a refusal; the model never authors a command, calldata, a quote or a signature.
+ *   lifecycle  a step of the existing execution journey the user asked for in conversation (simulate and review, refresh, status, undo). The
+ *              surface starts the same deterministic journey its buttons start; the final confirmation and the wallet signature stay the user's.
+ *
+ * Pure and deterministic: no I/O, no clock, no secrets.
+ */
+import { COPILOT_LIMITS, hasUnsafeCharacters, type CopilotThreadMessage } from './copilot-intent';
+import type { CopilotContextCard } from './intelligence/operational-state';
+
+export const COPILOT_AGENT_VERSION = '3';
+/**
+ * The conversation an agent turn may carry. Larger than the interpreter's (16 messages, 12,000 characters, 600 per reply): the model sees what it
+ * actually said, so "that one", "the cheapest" and "why?" have something to refer to. Still bounded, and below Channel Core's sealed-state bound.
+ */
+export const COPILOT_AGENT_LIMITS = Object.freeze({
+  maxTranscriptMessages: 40, maxUserTurns: 20, maxRequestCharacters: 20_000,
+  /** What the user is shown of one reply, and what the transcript keeps of it for later turns. */ maxReplyLength: 4_000, maxTranscriptReplyLength: 2_000,
+  /** How many times one turn may hand an engine result back to the model (to rephrase it, or to correct its own arguments). */ maxFeedbackRounds: 2,
+  maxFeedbackLength: 1_200, maxFeedbackOptions: 6,
+});
+/** The steps of the execution journey a conversation may start. Each is the journey's own entry point; none of them signs or submits. */
+export const COPILOT_AGENT_LIFECYCLE = ['REVIEW', 'REFRESH', 'ROUTE', 'STATUS', 'UNDO'] as const;
+export type CopilotAgentLifecycle = (typeof COPILOT_AGENT_LIFECYCLE)[number];
+
+/** What FloFi's engine answered to the capability the model called, handed back so the model can say it naturally or correct its arguments. */
+export type CopilotAgentFeedback = {
+  /** The intent the engine resolved, exactly as the server returned it. */ readonly intent: unknown;
+  readonly outcome: 'CLARIFICATION' | 'UNSUPPORTED' | 'FAILED';
+  /** FloFi's own words for the outcome (saved names masked, addresses redacted). */ readonly text: string;
+  readonly options: readonly string[];
+  /** True on the last allowed round: the model may only phrase the outcome, never call a workflow capability again. */ readonly final: boolean;
+};
+export type CopilotAgentRequest = { readonly version: typeof COPILOT_AGENT_VERSION; readonly messages: readonly CopilotThreadMessage[];
+  readonly context?: CopilotContextCard; readonly contextKey?: string; readonly replyLanguage?: 'EN' | 'PT'; readonly engine?: CopilotAgentFeedback };
+export type CopilotAgentResult =
+  | { readonly ok: true; readonly text: string; readonly intent: unknown | null; readonly lifecycle: CopilotAgentLifecycle | null;
+    /** The reply was cut at the output limit; what was written is shown and said to be partial. */ readonly truncated?: boolean;
+    readonly contextKey?: string }
+  | { readonly ok: false; readonly code: string; readonly retryAfterSeconds?: number };
+
+class AgentRequestError extends Error {}
+const refuse = (): never => { throw new AgentRequestError('COPILOT_INPUT_INVALID'); };
+const plain = (value: unknown, keys: readonly string[]): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
+  && Object.getPrototypeOf(value) === Object.prototype && Reflect.ownKeys(value).sort().join() === [...keys].sort().join();
+const prose = (value: unknown, max: number): string => {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return !text || text.length > max || hasUnsafeCharacters(text) ? refuse() : text;
+};
+/**
+ * The bounded conversation of an agent request: it starts and ends with the user. The context card, its key and the reply language are validated by
+ * the server's existing readers; `engine` by `agentFeedbackOf`. Throws `COPILOT_INPUT_INVALID` (as an Error) on anything else.
+ */
+export function agentMessagesOf(input: unknown): CopilotThreadMessage[] {
+  const record = input as Record<string, unknown> | null;
+  const extra = record && typeof record === 'object' ? ['context', 'contextKey', 'replyLanguage', 'engine'].filter(key => Object.hasOwn(record, key)) : [];
+  if (!plain(input, ['version', 'messages', ...extra]) || input.version !== COPILOT_AGENT_VERSION) return refuse();
+  const messages = input.messages;
+  if (!Array.isArray(messages) || messages.length < 1 || messages.length > COPILOT_AGENT_LIMITS.maxTranscriptMessages) return refuse();
+  const out = messages.map((message: unknown, index) => {
+    if (!plain(message, ['role', 'text']) || (message.role !== 'user' && message.role !== 'assistant')) return refuse();
+    const text = prose(message.text, message.role === 'user' ? COPILOT_LIMITS.maxUserMessageLength : COPILOT_AGENT_LIMITS.maxTranscriptReplyLength);
+    if ((index === 0 || index === messages.length - 1) && message.role !== 'user') return refuse();
+    return { role: message.role, text } as CopilotThreadMessage;
+  });
+  if (out.filter(message => message.role === 'user').length > COPILOT_AGENT_LIMITS.maxUserTurns
+    || out.reduce((total, message) => total + message.text.length, 0) > COPILOT_AGENT_LIMITS.maxRequestCharacters) return refuse();
+  return out;
+}
+/** The engine feedback of a request, or null. Untrusted client data: bounded text only; the intent is bounded here and validated by the caller. */
+export function agentFeedbackOf(input: unknown): CopilotAgentFeedback | null {
+  const value = (input as { engine?: unknown } | null)?.engine;
+  if (value === undefined) return null;
+  if (!plain(value, ['intent', 'outcome', 'text', 'options', 'final']) || typeof value.final !== 'boolean'
+    || (value.outcome !== 'CLARIFICATION' && value.outcome !== 'UNSUPPORTED' && value.outcome !== 'FAILED')) return refuse();
+  if (!Array.isArray(value.options) || value.options.length > COPILOT_AGENT_LIMITS.maxFeedbackOptions) return refuse();
+  let size: number;
+  try { size = JSON.stringify(value.intent).length; } catch { return refuse(); }
+  if (!value.intent || typeof value.intent !== 'object' || size > 8_192) return refuse();
+  return { intent: value.intent, outcome: value.outcome, text: prose(value.text, COPILOT_AGENT_LIMITS.maxFeedbackLength),
+    options: value.options.map(option => prose(option, COPILOT_LIMITS.maxOptionLength)), final: value.final };
+}
+export const isAgentRequestError = (cause: unknown): boolean => cause instanceof AgentRequestError;
+
+const EVM_ADDRESS = /0x[0-9a-fA-F]{40}/g, SOLANA_ADDRESS = /(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g;
+/**
+ * A reply never shows an address the model made up. An address in the model's text stays only when it is one the conversation or FloFi's own facts
+ * already contain (the user typed it, or a tool returned it); any other is replaced, so nobody copies an invented destination. EVM addresses compare
+ * case-insensitively; Solana addresses are case-sensitive.
+ */
+export function withoutInventedAddresses(text: string, facts: readonly string[]): string {
+  const known = facts.join('\n'), lower = known.toLowerCase();
+  return text.replace(EVM_ADDRESS, match => lower.includes(match.toLowerCase()) ? match : '[address]')
+    .replace(SOLANA_ADDRESS, match => known.includes(match) ? match : '[address]');
+}
+/** The model's reply as FloFi shows it: no control characters, bounded, no invented address. Empty when nothing usable was written. */
+export function agentReplyText(raw: unknown, facts: readonly string[]): { readonly text: string; readonly cut: boolean } {
+  if (typeof raw !== 'string') return { text: '', cut: false };
+  // Markdown and line breaks are the model's own formatting and stay; other control characters, bidi overrides and zero-width characters go.
+  // eslint-disable-next-line no-control-regex
+  const clean = raw.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
+    .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  const cut = clean.length > COPILOT_AGENT_LIMITS.maxReplyLength;
+  const bounded = cut ? `${clean.slice(0, COPILOT_AGENT_LIMITS.maxReplyLength - 1).trimEnd()}…` : clean;
+  return { text: withoutInventedAddresses(bounded, facts), cut };
+}

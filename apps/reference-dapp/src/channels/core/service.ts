@@ -35,7 +35,7 @@ import { nativeSigningEligible, PlatformRefusal, previewPlan, simulatePreview, s
 import { channelRequester, conversationScope, createChannelApproval, endChannelApproval, inSigningFlow, revokeChannelApproval, channelApprovalProgress, type ChannelPlatform } from './approval.ts';
 import { nativeStartLinks } from './native-start.ts';
 import type { ChannelCoreConfig, ChannelLanguage } from './config.ts';
-import { decideTurn, parseState, type ChannelInterpreter, type ChannelLendingReads, type ChannelState, type TurnContent, type TurnDecision, type TurnInterpreter } from './conversation.ts';
+import { decideTurn, parseState, type ChannelAgent, type ChannelInterpreter, type ChannelLendingReads, type ChannelState, type TurnContent, type TurnDecision, type TurnInterpreter } from './conversation.ts';
 import { learningCopy } from '../../domain/copilot-learning-copy.ts';
 import type { ChannelLearning, ChannelLearningPrincipal, ChannelLearningSession } from './learning.ts';
 import { channelLearningCopy } from './learning-copy.ts';
@@ -264,6 +264,17 @@ export function createChannelService(ctx: ChannelContext) {
         privateEntries: glossary.privateEntries, globalEntries: glossary.globalEntries, knowledgeVersion: session.learning.globalVersion }], session.subjectId);
       return result;
     } : null;
+    // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the agent turn under the same allowances as the interpreter (each model call spends one), with the same
+    // learning glossary and the same content-free learning record.
+    const converse = ctx.interpreter?.agent, agent: ChannelAgent | null = converse && core.copilot ? async (request, hints) => {
+      if (!await modelAllowed(conversationId, now)) return { ok: false, code: 'COPILOT_BUSY' };
+      const glossary = session ? ctx.learning!.glossary(session, request.messages, hints?.aliases ?? [], hints?.adapted ?? []) : null;
+      const result = await converse(request, glossary?.glossary ? { glossary: glossary.glossary } : undefined);
+      const intent = result.ok ? result.intent : null;
+      if (session && glossary) await ctx.learning!.record([{ kind: 'INTERPRETED', outcome: result.ok ? 'OK' : result.code, language: intent ? languageOf(intent) : null,
+        privateEntries: glossary.privateEntries, globalEntries: glossary.globalEntries, knowledgeVersion: session.learning.globalVersion }], session.subjectId);
+      return result;
+    } : null;
     // BUILD-CHAT-LEARNING-002: a new conversation starts in the language this sender usually writes in (learned only where permitted).
     const hint = session?.learning.languageHint;
     if (hint && !state.greeted && state.copilot === null && state.language !== hint) state = { ...state, language: hint };
@@ -274,7 +285,7 @@ export function createChannelService(ctx: ChannelContext) {
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: lending reads only for a private turn the deployment admits (as the model and the catalogs).
     const lendingPort = privateAccess.ok ? ctx.lending ?? null : null;
     const lending = lendingPort ? { read: lendingPort.read } : null;
-    let decision = await decideTurn({ content: payload.content, state, optedOut: !active, interpret: interpretForTurn, support: core.supportContact, privacy: core.privacyUrl,
+    let decision = await decideTurn({ content: payload.content, state, optedOut: !active, interpret: interpretForTurn, agent: privateAccess.ok ? agent : null, support: core.supportContact, privacy: core.privacyUrl,
       catalogs: privateAccess.ok ? ctx.catalogs ?? null : null, surface: ctx.adapter.channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM', ...lending ? { lending } : {},
       ...session && privateAccess.ok && session.learning.memory !== 'UNAVAILABLE' ? { learning: session.learning } : {} });
     if (session && privateAccess.ok) decision = await learn(decision, principal!, session, conversationId);

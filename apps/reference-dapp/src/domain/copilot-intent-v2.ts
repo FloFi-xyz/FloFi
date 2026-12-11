@@ -45,7 +45,8 @@ export const COPILOT_V2_LIMITS = Object.freeze({ ...COPILOT_LIMITS, maxDeposits:
   maxAnswerLength: 900 });
 
 /** Prefixes of the transcript entries Flofi writes; a replayed answer is keyed by the user turns after the last non-question entry. */
-export const COPILOT_TRANSCRIPT = Object.freeze({ proposed: 'Flofi proposed: ', asked: 'Flofi asked: ', declined: 'Flofi declined: ' });
+export const COPILOT_TRANSCRIPT = Object.freeze({ proposed: 'Flofi proposed: ', asked: 'Flofi asked: ', declined: 'Flofi declined: ',
+  /** BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: a journey step the agent started at the user's request (the surface ran it). */ started: 'Flofi started: ' });
 
 export type CopilotStepKind = (typeof COPILOT_STEP_KINDS)[number];
 export type CopilotOrdinal = (typeof COPILOT_ORDINALS)[number];

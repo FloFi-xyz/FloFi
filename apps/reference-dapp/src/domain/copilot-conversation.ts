@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { relativeAmountIn, type RelativeAmount } from './relative-amount';
+import { COPILOT_AGENT_LIMITS, COPILOT_AGENT_VERSION, type CopilotAgentFeedback, type CopilotAgentLifecycle, type CopilotAgentRequest, type CopilotAgentResult } from './copilot-agent';
 import { activeNetworkScope, introducedTestNetworks, mentionsTestNetwork, publicText, testNetworkMessage } from './network-scope';
 import { automationFaq, groundAutomationDraft, matchAutomationFaq, rescheduleDraft } from './copilot-automation';
 import type { AutomationInput } from './copilot-automation';
@@ -92,7 +93,9 @@ import { actionDiff, ADAPTATION_LIMITS, clarifiedAdaptation, confirmedAdaptation
  * the visible pending proposal; the model never names a node. Every outcome is a reply plus, at most, one Command that
  * the caller hands to the existing `propose`; the workflow changes only when the user clicks Apply.
  */
-export type TranscriptEntry = { readonly role: 'user' | 'assistant'; readonly text: string };
+export type TranscriptEntry = { readonly role: 'user' | 'assistant'; readonly text: string;
+  /** BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: written in an agent conversation, which keeps a longer history and the model's own replies (`bounded`). */
+  readonly agent?: true };
 /** A proposal Flofi showed, as Flofi recorded it from the Command and its editor preview (never as the model described it). */
 export type CopilotReferent = { readonly command: Command; readonly sentence: string; readonly step: WorkflowStep;
   /** BUILD-CHAT-LEARNING-002 (Copilot proposals only): how FloFi read each field, the request's own words (bounded), and whether the user applied it
@@ -281,6 +284,15 @@ export type CopilotEnvironment = {
   readonly marketReads?: boolean; readonly marketFacts?: CopilotMarketFacts;
   /** Tests only: the time pool reads are judged fresh against (default: now). */
   readonly now?: number;
+  /**
+   * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the surface's live model is the LLM-first agent (`server/copilot-agent.ts`). The model then owns the
+   * conversation: it answers ordinary questions itself (FloFi's canned concept, platform and automation answers are not routed before it), its
+   * replies stay in the conversation's history, and a workflow capability it calls carries typed values the engine validates WITHOUT requiring
+   * each one to be a literal word of the latest message (the model may resolve "the same", "make it 20", "half of that" from the conversation).
+   * Unchanged: every value is still validated against FloFi's catalogs and grammar, an address must still be one the user typed or saved, and the
+   * outcome is still only a proposal the user applies, reviews and signs. Absent or false: the interpreter's rules, exactly as before.
+   */
+  readonly agent?: boolean;
 };
 /** Engineering scope only: one FloFi-registered Orca position of the connected Solana Devnet wallet, as the position registry and the chain report it. */
 export type CopilotPosition = { readonly positionMint: string; readonly status: string; readonly tickLower: number | null; readonly tickUpper: number | null;
@@ -313,6 +325,11 @@ export type CopilotVerified = {
 export type CopilotReply = {
   readonly code?: string; readonly kind: 'PROPOSAL' | 'AUTOMATION_PROPOSAL' | 'AUTOMATION_MANAGE' | 'ANSWER' | 'CLARIFICATION' | 'UNSUPPORTED' | 'FAILED' | 'MEMORY';
   readonly text: string; readonly notes: readonly string[];
+  /**
+   * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the step of the execution journey the user asked for in conversation (the agent's reading). The surface starts
+   * FloFi's own journey for it; the step itself authorizes nothing, and executing still takes the user's explicit answers after a current Review.
+   */
+  readonly journey?: CopilotAgentLifecycle;
   /**
    * BUILD-FLOFI-UNIFIED-COPILOT-001: a public address the user explicitly asked to save under a name; the caller performs the save on the verified
    * account and reports the result. It authorizes nothing and is independent of any transaction.
@@ -352,7 +369,9 @@ export type CopilotResultV2 = { readonly ok: true; readonly intent: unknown; rea
   readonly groundingNumbers?: readonly string[] } | { readonly ok: false; readonly code: string; readonly retryAfterSeconds?: number };
 export type PendingTurn = { readonly before: CopilotConversation; readonly state: CopilotConversation; readonly snapshot: ContextSnapshot; readonly contextKey?: string };
 export type TurnStart = { readonly kind: 'LOCAL'; readonly reply: CopilotReply; readonly next: CopilotConversation }
-  | { readonly kind: 'REMOTE'; readonly request: CopilotRequestV2; readonly turn: PendingTurn };
+  | { readonly kind: 'REMOTE'; readonly request: CopilotRequestV2; readonly turn: PendingTurn;
+    /** The same turn as an agent request (`CopilotEnvironment.agent`): the surface sends this one and finishes with `finishAgentTurn`. */
+    readonly agentRequest?: CopilotAgentRequest };
 type Result = { readonly reply: CopilotReply; readonly next: CopilotConversation };
 
 /** Every Command the Copilot may hand to `propose`: new authoring, typed edits of existing steps, and removal. */
@@ -499,20 +518,29 @@ const segmentText = (state: CopilotConversation) => state.segment.join('\n');
  * Flofi's own transcript entries never carry an address (a carried beneficiary, a connected wallet, EVM or Solana): the model needs none. Nor a
  * position id (`redactPositionIds`): it singles out the owner on chain.
  */
-const redact = (text: string) => redactPositionIds(text.replace(/0x[0-9a-fA-F]{40}/g, '[address]').replace(/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g, '[address]'))
-  .slice(0, COPILOT_LIMITS.maxAssistantMessageLength);
+const redact = (text: string, max: number = COPILOT_LIMITS.maxAssistantMessageLength) =>
+  redactPositionIds(text.replace(/0x[0-9a-fA-F]{40}/g, '[address]').replace(/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g, '[address]')).slice(0, max);
+/**
+ * The transcript within its bounds. BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: an agent conversation (any entry written in one) keeps the longer history
+ * of `COPILOT_AGENT_LIMITS`, and the model's own replies at their transcript length; FloFi's summaries and every other conversation are unchanged.
+ */
 function bounded(entries: readonly TranscriptEntry[]): TranscriptEntry[] {
-  let out = entries.map(entry => entry.role === 'assistant' ? { role: entry.role, text: redact(entry.text) } : entry)
-    .slice(-COPILOT_V2_LIMITS.maxTranscriptMessages);
+  const limits = entries.some(entry => entry.agent) ? COPILOT_AGENT_LIMITS : COPILOT_V2_LIMITS;
+  let out = entries.map((entry): TranscriptEntry => entry.role !== 'assistant' ? entry
+    : entry.agent ? { role: entry.role, text: redact(entry.text, COPILOT_AGENT_LIMITS.maxTranscriptReplyLength), agent: true } : { role: entry.role, text: redact(entry.text) })
+    .slice(-limits.maxTranscriptMessages);
   const size = (list: readonly TranscriptEntry[]) => list.reduce((total, entry) => total + entry.text.length, 0);
-  while (out.filter(entry => entry.role === 'user').length > COPILOT_V2_LIMITS.maxUserTurns || size(out) > COPILOT_V2_LIMITS.maxRequestCharacters) out = out.slice(1);
+  while (out.filter(entry => entry.role === 'user').length > limits.maxUserTurns || size(out) > limits.maxRequestCharacters) out = out.slice(1);
   while (out.length && out[0]!.role !== 'user') out = out.slice(1);
   return out;
 }
-const withUser = (state: CopilotConversation, text: string): CopilotConversation => ({ ...state, draft: null,
+/** A conversation that left agent mode (the operator's break-glass) goes back to the interpreter's bounds: no entry keeps the agent mark. */
+const plainEntries = (entries: readonly TranscriptEntry[]): TranscriptEntry[] => entries.some(entry => entry.agent) ? entries.map(({ role, text }) => ({ role, text })) : [...entries];
+const withUser = (state: CopilotConversation, text: string, agent = false): CopilotConversation => ({ ...state, draft: null,
   ledger: { ...state.ledger ?? EMPTY_LEDGER, turns: (state.ledger?.turns ?? 0) + 1 },
   segment: state.draft?.grounding ? [state.draft.grounding.slice(-(COPILOT_V2_LIMITS.maxRequestCharacters - text.length - 1)), text]
-    : [...state.segment, text].slice(-COPILOT_V2_LIMITS.maxSegmentUserTurns), transcript: bounded([...state.transcript, { role: 'user', text }]) });
+    : [...state.segment, text].slice(-COPILOT_V2_LIMITS.maxSegmentUserTurns),
+  transcript: bounded(agent ? [...state.transcript, { role: 'user', text, agent: true }] : [...plainEntries(state.transcript), { role: 'user', text }]) });
 export const closeSegment = (state: CopilotConversation): CopilotConversation => {
   const { askedAt: _asked, ledger: _ledger, slots: _slots, ...rest } = state;
   void _asked; void _ledger; void _slots;
@@ -1199,6 +1227,8 @@ function yesOrNo(state: CopilotConversation, text: string, env: CopilotEnvironme
   }
   // The model asked its own question: it reads the answer in context.
   if (state.clarifications > 0) return null;
+  // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: with no question or proposal of FloFi's open, a bare yes or no answers what the agent last said.
+  if (env.agent && !env.pending) return null;
   return local(reply('ANSWER', yes ? env.pending ? m.yesPending : m.yesNothingOpen : env.pending ? m.noPending : m.noDropped), closeSegment(state));
 }
 function patchIntent(intent: CopilotIntentV2, patch: Readonly<Record<string, unknown>>, expected: readonly string[] = []): CopilotIntentV2 {
@@ -1619,6 +1649,18 @@ function simulationAnswer(topic: CopilotQuestionTopic, latest: string, env: Copi
   return { text: answered.text, notes: [...answered.notes, language === 'PT' ? 'Somente leitura: nada foi proposto, alterado, assinado ou executado.' : 'Read only: nothing was proposed, changed, signed or executed.'] };
 }
 
+/**
+ * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the fields of an agent's capability call. The interpreter's rule was that a value becomes part of a proposal
+ * only when it is a literal word of the open request, unless FloFi carried it from a step it resolved itself. That rule made "make it 20", "the
+ * same amount", "half of that" and every value the user stated two turns earlier fail. With the agent, a typed value is the model's reading of the
+ * whole conversation, validated like any other (catalog, network, grammar, limits) and shown in a proposal the user must apply, review and sign.
+ * So every field counts as settled EXCEPT an address: a recipient or beneficiary is "carried" only when FloFi really carried it from a step, and is
+ * otherwise still required to be in the user's own words (`Grounding.addressText`) or among their saved recipients.
+ */
+class TrustedFields extends Set<CarriedField> {
+  override has(field: CarriedField): boolean { return (field !== 'recipient' && field !== 'beneficiary') || super.has(field); }
+}
+
 // ── Turns ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** Starts a user turn: a local answer (input refused, secret, or a reply to Flofi's own question) or a request for the model. */
 export function startTurn(current: CopilotConversation, raw: string, env: CopilotEnvironment): TurnStart {
@@ -1681,7 +1723,9 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   // reads market data.
   const monitoring = !answered && env.marketReads ? marketMonitorTurn(text, state.market || monitorPending
     ? { list: [], ask: null, focus: [], ...state.market ?? {}, monitor: monitorPending } : null) : null;
-  if (!answered) {
+  // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: with the agent, a concept, platform or automation question is the model's to answer (it has FloFi's
+  // reference as a tool); FloFi's canned answers are not routed in front of it.
+  if (!answered && !env.agent) {
     const assisted = assistTurn(state, text, env, assistLanguage, monitoring !== null);
     // The conversation continues in the language FloFi just answered in ("mais detalhes" after a Portuguese explanation stays Portuguese).
     if (assisted) return assisted.kind === 'LOCAL' && !state.languageSet ? { ...assisted, next: { ...assisted.next, language: assistLanguage } } : assisted;
@@ -1771,10 +1815,11 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
     if (followed) return followed;
     // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (A03): "Altere a segunda etapa para 0,2", "Mude o supply para 0,2", "change the last card to 5" are read
     // by FloFi itself — the step by kind and ordinal, the amount exactly as written — and resolved like any edit, never by a model.
-    const edit = readStepEdit(text);
+    // With the agent, an edit is read by the model in context and resolved by the engine like any other (never by this phrase reader).
+    const edit = env.agent ? null : readStepEdit(text);
     if (edit) { const local = stepEditTurn(state, text, edit, env); if (local) return local; }
   }
-  let next = withUser(state, text);
+  let next = withUser(state, text, env.agent === true);
   // BUILD-FLOFI-INTELLIGENCE-001: FloFi's sanitized context card travels with the request; the model reads it only through a read-only tool.
   const card = contextCard(operationalState(next, env)), key = contextKey(card);
   // BUILD-FLOFI-UNIFIED-COPILOT-001: a saved recipient's name and address never leave for a model provider, in the user's words or in FloFi's own
@@ -1783,11 +1828,15 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   const masks = [...state.recipientMasks ?? [], ...live.filter(recipient => !(state.recipientMasks ?? []).some(other => other.id === recipient.id)
     && maskSavedRecipients(all, [recipient]) !== all)].slice(-SAVED_RECIPIENT_LIMITS.maxPerAccount);
   const maskWith = [...live, ...masks.filter(mask => !live.some(recipient => recipient.id === mask.id))];
-  const messages = maskWith.length ? next.transcript.map(entry => ({ ...entry, text: maskSavedRecipients(entry.text, maskWith) })) : next.transcript;
+  const masked = (entries: readonly TranscriptEntry[]) => entries.map(entry => ({ role: entry.role, text: maskWith.length ? maskSavedRecipients(entry.text, maskWith) : entry.text }));
   if (masks.length) next = { ...next, recipientMasks: masks };
-  const forced = forcedLanguage(state, env);
-  return { kind: 'REMOTE', request: { version: '2', messages, context: card, contextKey: key, ...forced ? { replyLanguage: forced } : {} },
-    turn: { before: state, state: next, snapshot: snapshotOf(env), contextKey: key } };
+  const forced = forcedLanguage(state, env), turn = { before: state, state: next, snapshot: snapshotOf(env), contextKey: key };
+  // The interpreter's request keeps the interpreter's bounds whatever the conversation holds (an agent conversation is longer).
+  const request: CopilotRequestV2 = { version: '2', messages: masked(env.agent ? bounded(plainEntries(next.transcript)) : next.transcript), context: card, contextKey: key,
+    ...forced ? { replyLanguage: forced } : {} };
+  if (!env.agent) return { kind: 'REMOTE', request, turn };
+  return { kind: 'REMOTE', request, turn, agentRequest: { version: COPILOT_AGENT_VERSION, messages: masked(next.transcript), context: card, contextKey: key,
+    ...forced ? { replyLanguage: forced } : {} } };
 }
 /** Finishes a model turn against the current state. A changed workflow, proposal or wallet discards the answer. */
 export function finishTurn(turn: PendingTurn, result: CopilotResultV2, env: CopilotEnvironment): Result {
@@ -1837,6 +1886,75 @@ export function finishTurn(turn: PendingTurn, result: CopilotResultV2, env: Copi
   const resolved = tallied(answered, env);
   if (!said || said !== read) return resolved;
   return withAdaptation({ ...resolved, next: { ...resolved.next, languageObserved: true } }, env, { ...NO_ADAPTATION, observations: [{ kind: 'LANGUAGE', language: said }] });
+}
+
+/** What an agent turn leaves the surface to do beyond showing the reply. */
+export type AgentTurnResult = Result & {
+  /** FloFi's engine stopped the capability the model called: the surface may hand this back to the model once (`phraseAgentOutcome`). */
+  readonly feedback?: Omit<CopilotAgentFeedback, 'final'>;
+  /** The step of the execution journey the user asked for; the surface starts its own deterministic journey (never the model). */
+  readonly lifecycle?: CopilotAgentLifecycle;
+};
+const agentEntry = (text: string): TranscriptEntry => ({ role: 'assistant', text, agent: true });
+/**
+ * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: finishes an agent turn against the current state.
+ *
+ *  - a reply in natural language is shown as the model wrote it (bounded, no invented address) and kept in the history; nothing is proposed;
+ *  - a workflow capability goes through the SAME deterministic resolution as every intent (`finishTurn`): validated again, references resolved
+ *    against FloFi's state, authored through the exact grammar, shown as a proposal the user applies. When the engine stops it (something is
+ *    missing, or FloFi cannot do it), `feedback` carries FloFi's own words so the model can say them naturally or correct its arguments;
+ *  - a journey step is returned for the surface to start.
+ * A changed workflow, proposal or wallet discards the answer, exactly as for the interpreter.
+ */
+export function finishAgentTurn(turn: PendingTurn, result: CopilotAgentResult, env: CopilotEnvironment): AgentTurnResult {
+  const agentEnv: CopilotEnvironment = env.agent ? env : { ...env, agent: true };
+  if (!result.ok) return finishTurn(turn, result, agentEnv);
+  if (result.intent !== null) {
+    const resolved = finishTurn(turn, { ok: true, intent: result.intent as CopilotIntentV2, ...result.contextKey ? { contextKey: result.contextKey } : {} }, agentEnv);
+    const feedback = agentFeedbackFor(resolved.reply, result.intent, agentEnv);
+    return feedback ? { ...resolved, feedback } : resolved;
+  }
+  const language = preferredLanguage(turn.state, env) ?? turn.state.language, m = copilotCopy(language);
+  const change = contextChange(turn.snapshot, snapshotOf(env));
+  if (change) return { reply: reply('FAILED', change === 'WORKFLOW' ? m.workflowChanged : change === 'PROPOSAL' ? m.proposalChanged : m.walletChanged), next: closeSegment(turn.before) };
+  if (turn.contextKey && result.contextKey !== undefined && result.contextKey !== turn.contextKey) return { reply: reply('FAILED', m.workflowChanged), next: closeSegment(turn.before) };
+  const text = result.text.trim();
+  if (!text && !result.lifecycle) return finishTurn(turn, { ok: false, code: 'COPILOT_RESPONSE_INVALID' }, agentEnv);
+  const said = result.truncated && text ? `${text}\n\n${m.agentTruncated}` : text;
+  // FloFi's open question (a draft) survives a side conversation: the model answered something else, and the request is still there to complete.
+  const draft = turn.before.draft, state = turn.state;
+  const next: CopilotConversation = { ...state, draft, ...draft ? { segment: state.segment.slice(0, -1) } : {},
+    transcript: bounded([...state.transcript, agentEntry(text || `${COPILOT_TRANSCRIPT.started}${result.lifecycle}`)]) };
+  return tallied({ reply: reply('ANSWER', said), next, ...result.lifecycle ? { lifecycle: result.lifecycle } : {} } as AgentTurnResult, agentEnv) as AgentTurnResult;
+}
+/**
+ * The engine outcomes a model may put into its own words: a question, a refusal or a failure to prepare that is only FloFi's sentence (and its
+ * answer buttons). Never one that carries a saved name or an address (those never leave for a model provider), a read FloFi still has to make, an
+ * offer, an automation, or a transport failure; those are shown as FloFi wrote them.
+ */
+function agentFeedbackFor(value: CopilotReply, intent: unknown, env: CopilotEnvironment): Omit<CopilotAgentFeedback, 'final'> | null {
+  if (value.kind !== 'CLARIFICATION' && value.kind !== 'UNSUPPORTED' && !(value.kind === 'FAILED' && value.code === undefined)) return null;
+  if (value.code || value.offer || value.automation || value.manage || value.memory || value.recipientSave || value.pool || value.lendingRead || value.marketRead
+    || value.verbatimOptions || value.link) return null;
+  const text = [value.text, ...value.notes].join(' ').trim(), options = value.options;
+  if (!text || text.length > COPILOT_AGENT_LIMITS.maxFeedbackLength || options.length > COPILOT_AGENT_LIMITS.maxFeedbackOptions
+    || options.some(option => option.length > COPILOT_LIMITS.maxOptionLength)) return null;
+  const all = [text, ...options].join('\n'), recipients = env.recipients ?? [];
+  if (redact(all, all.length) !== all || (recipients.length > 0 && maskSavedRecipients(all, recipients) !== all)) return null;
+  return { intent, outcome: value.kind, text, options: [...options] };
+}
+/**
+ * The model's own words for an engine outcome (`AgentTurnResult.feedback`): the reply keeps FloFi's answer buttons, its state and its metadata;
+ * only the sentence changes, and the history keeps what the user was actually told. An empty or unusable text leaves FloFi's own sentence.
+ */
+export function phraseAgentOutcome(outcome: AgentTurnResult, phrased: CopilotAgentResult): AgentTurnResult {
+  const { feedback: _feedback, ...kept } = outcome;
+  void _feedback;
+  const text = phrased.ok && phrased.intent === null && !phrased.lifecycle ? phrased.text.trim() : '';
+  if (!text) return kept;
+  const transcript = kept.next.transcript, last = transcript.at(-1);
+  return { reply: { ...kept.reply, text, notes: [] },
+    next: { ...kept.next, transcript: bounded([...last?.role === 'assistant' ? transcript.slice(0, -1) : transcript, agentEntry(text)]) } };
 }
 
 /** "Para mim" / "to my wallet", or a saved name, in the user's latest words: a new destination that replaces a carried one. */
@@ -1993,7 +2111,8 @@ function resolveIntentCore(intent: CopilotIntentV2, state: CopilotConversation, 
       // whatever the interpreter read; a request that names Aave ("sacar meu USDC da Aave") stays an Aave Withdraw.
       // A withdrawal of a token amount the user wrote ("sacar 10 USDC do pool") is an Aave Withdraw as before: a position removal is a share, never a
       // token amount (flofi-chat review P3).
-      if (intent.kind === 'ACTION' && intent.action.type === 'WITHDRAW' && liquidityRemovalNamed(segmentText(state)) && !tokenAmountWithdrawal(intent.action, segmentText(state)))
+      // With the agent the model chose between a lending withdrawal and a position removal itself (it has both capabilities); its reading stands.
+      if (!env.agent && intent.kind === 'ACTION' && intent.action.type === 'WITHDRAW' && liquidityRemovalNamed(segmentText(state)) && !tokenAmountWithdrawal(intent.action, segmentText(state)))
         return resolvePosition(positionIntentOf(intent, segmentText(state)), state, env, extras);
       let actions = intent.kind === 'ACTION' ? [intent.action] : intent.actions;
       // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (R09–R12): sends the person wrote with saved names ("20 USDC para Caio e 30 USDC para Dayane",
@@ -2021,7 +2140,7 @@ function resolveIntentCore(intent: CopilotIntentV2, state: CopilotConversation, 
         return authorSequence(intent, null, actions, state, env, [], extras);
       const carried = new Set<CarriedField>(extras.carried ?? []);
       let notes: string[] = [];
-      if (intent.kind === 'ACTION' && intent.reuse && REUSE_CUE.test(segmentText(state))) {
+      if (intent.kind === 'ACTION' && intent.reuse && (env.agent || REUSE_CUE.test(segmentText(state)))) {
         const resolution = target(intent.reuse.from, 'REUSE');
         if (!resolution.ok) return resolution.result;
         const from = stepAction(resolution.resolved.step);
@@ -2062,7 +2181,8 @@ function resolveIntentCore(intent: CopilotIntentV2, state: CopilotConversation, 
       return intent.kind === 'ACTION' ? correctedBy(authored, open, state, env, true) : authored;
     }
     case 'EDIT': case 'REPEAT': {
-      if (intent.kind === 'REPEAT' && !REPEAT_CUE.test(segmentText(state))) return refused(state, m, m.repeatNeedsCue);
+      // The cue words are the interpreter's guard against a model inventing a repeat; the agent reads "do that again on Base" in context.
+      if (intent.kind === 'REPEAT' && !env.agent && !REPEAT_CUE.test(segmentText(state))) return refused(state, m, m.repeatNeedsCue);
       const resolution = target(intent.target, intent.kind === 'EDIT' ? 'EDIT' : 'REPEAT');
       if (!resolution.ok) return resolution.result;
       const resolved = resolution.resolved, label = resolved.source === 'PENDING' ? m.sourcePending : stepLabel(m, resolved.step, language);
@@ -2222,7 +2342,10 @@ function goalNotes(plan: Extract<GoalPlan, { kind: 'PLAN' }>, language: CopilotL
 function resolveGoal(intent: Extract<CopilotIntentV2, { kind: 'GOAL' }>, state: CopilotConversation, env: CopilotEnvironment, extras: Extras): Result {
   const language = intent.language, m = copilotCopy(language), c = intelligenceCopy(language), text = segmentText(state);
   const carried = new Set<string>((extras.carried ?? []).map(String));
-  const goal = groundedGoal(intent.goal, text, carried), grounded: Extract<CopilotIntentV2, { kind: 'GOAL' }> = { ...intent, goal };
+  // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the agent's goal is its reading of the whole conversation; only a typed address must still be the user's own.
+  const conversationText = state.transcript.filter(entry => entry.role === 'user').map(entry => entry.text).join('\n');
+  const goal = env.agent ? { ...intent.goal, recipient: intent.goal.recipient && groundedAddress(conversationText, intent.goal.recipient) ? intent.goal.recipient : null }
+    : groundedGoal(intent.goal, text, carried), grounded: Extract<CopilotIntentV2, { kind: 'GOAL' }> = { ...intent, goal };
   const prose = intent.answer ? lendingProse(state, intent.answer) : null, explained = prose ? [c.explanation(prose)] : [];
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 §9: a supply goal naming Kamino Lend or Jupiter Lend is that protocol's step (see `solanaLendingGoal`).
   // BUILD AAVE-V3-EXPANSION-001: a reserve to supply that the model named but the user's words do not ground (for example a full token name)
@@ -3229,7 +3352,9 @@ function author(intent: CopilotIntentV2, actions: readonly CopilotAction[], comp
   const fix = (text: string) => unknown.reduce((out, item) => out.replace(new RegExp(`(?<![\\p{L}])${item.written}(?![\\p{L}])`, 'giu'), item.corrected), text);
   const corrected = unknown.length === raw.corrections.length ? raw : { text: fix(masked(unmasked)), corrections: unknown };
   const shown = new Set(extras.typos ?? []);
-  const unshown = corrected.corrections.filter(item => !shown.has(item.written));
+  // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the agent read the misspelling itself and its typed value is what the proposal shows, so there is no
+  // separate "is this how you meant it?" turn (the proposal is that confirmation).
+  const unshown = env.agent ? [] : corrected.corrections.filter(item => !shown.has(item.written));
   const typos = [...shown, ...unshown.map(item => item.written)];
   // BUILD-FLOFI-UNIFIED-COPILOT-001: a saved recipient named in the user's latest words replaces a carried destination ("manda o mesmo para Minha
   // Carteira" repeats the step to that saved address, never to the old one); a typed new address is a change the model reports itself.
@@ -3239,6 +3364,8 @@ function author(intent: CopilotIntentV2, actions: readonly CopilotAction[], comp
     actions = actions.map(action => (action.type === 'TRANSFER' || action.type === 'BRIDGE') && action.recipient ? { ...action, recipient: null } as CopilotAction : action);
     carried = new Set([...carried].filter(field => field !== 'recipient'));
   }
+  // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the agent's typed values are not re-read from the user's literal words (see `TrustedFields`).
+  if (env.agent) carried = new TrustedFields(carried);
   // BUILD-FLOFI-UNIFIED-COPILOT-001: a saved recipient named exactly ("para Minha Solana") fills an empty destination with its public address. It is
   // re-resolved on every turn of the request (the draft keeps its id, never the address), so its ecosystem is re-checked once the network is known.
   const scope = !state.draft || operationsOf(state.draft.intent) === operationsOf(intent) ? unmasked : latestText;
@@ -3247,14 +3374,16 @@ function author(intent: CopilotIntentV2, actions: readonly CopilotAction[], comp
   actions = saved.actions;
   const grounding: Grounding = { text: corrected.text, carried, policy: { language, networkDefaults: false, catalog: true, ...env.agentRollout ? { agentRollout: env.agentRollout } : {} },
     latest: fix(masked(latestText)),
-    solana: { price: env.verified?.orcaPrice?.price ?? null, swap }, ...lexicon.length ? { lexicon } : {}, ...extras.planned || extras.market ? { explicitAssets: false } : {},
+    solana: { price: env.verified?.orcaPrice?.price ?? null, swap }, ...lexicon.length ? { lexicon } : {}, ...extras.planned || extras.market || env.agent ? { explicitAssets: false } : {},
+    // An address is the one value the agent may never supply on its own: it must be in the user's own words somewhere in this conversation.
+    ...env.agent ? { addressText: state.transcript.filter(entry => entry.role === 'user').map(entry => masked(entry.text)).join('\n') } : {},
     // BUILD-P1: the mainnet pool reads the surface made for this turn, whether it can read one on request, and the time they are judged fresh against.
     ...env.verified?.pools?.length ? { pools: env.verified.pools } : {}, ...env.poolReads ? { poolReads: true } : {}, now: env.now ?? Date.now(),
     // BUILD-FLOFI-UX-FIX-003: only a new single action reads "to 1 USDC" as an amount to receive; an edit's "to 4 USDC" is its new amount.
     ...intent.kind === 'ACTION' && !composition ? { receiving: true } : {}, ...saved.addresses.length ? { saved: saved.addresses } : {},
     ...extras.answeredPercent ? { answeredPercent: extras.answeredPercent } : {}, ...extras.rangeAsked ? { rangeAsked: true } : {},
     ...lendingGrounding(env, actions, lendingChoiceOf(extras, 0, state.segment.at(-1) ?? '')) };
-  if (!composition && !extras.planned && !extras.market) actions = actions.map(a => groundExplicitAssets(a, grounding.latest ?? grounding.text, lexicon, grounding.receiving === true));
+  if (!composition && !extras.planned && !extras.market && !env.agent) actions = actions.map(a => groundExplicitAssets(a, grounding.latest ?? grounding.text, lexicon, grounding.receiving === true));
   // The stored draft never holds a saved address: it keeps the recipient's id, so the next turn resolves (and re-checks) it again.
   const open = (list: readonly CopilotAction[]) => saved.id ? list.map(action => (action.type === 'TRANSFER' || action.type === 'BRIDGE') && action.recipient !== null
     && saved.addresses.includes(action.recipient) ? { ...action, recipient: null } as CopilotAction : action) : list;

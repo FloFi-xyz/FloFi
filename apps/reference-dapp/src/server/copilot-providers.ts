@@ -131,7 +131,8 @@ export function schemaComplexity(schemas: readonly unknown[], strictTools = 0): 
 }
 const withinLimits = (complexity: SchemaComplexity) => complexity.unionParameters <= ANTHROPIC_SCHEMA_LIMITS.unionParameters
   && complexity.optionalParameters <= ANTHROPIC_SCHEMA_LIMITS.optionalParameters && complexity.strictTools <= ANTHROPIC_SCHEMA_LIMITS.strictTools;
-export type AnthropicStructure = { readonly output: 'CONSTRAINED' | 'PROMPTED'; readonly strictTools: boolean; readonly complexity: SchemaComplexity;
+/** `TEXT` (BUILD-FLOFI-AGENTIC-INTELLIGENCE-001): the request names no output schema, so the model answers in natural language (the agent turn). */
+export type AnthropicStructure = { readonly output: 'CONSTRAINED' | 'PROMPTED' | 'TEXT'; readonly strictTools: boolean; readonly complexity: SchemaComplexity;
   readonly limits: typeof ANTHROPIC_SCHEMA_LIMITS };
 /** How a request with this (already translated) output schema and these strict tool schemas is sent. Deterministic; no network. */
 export function planAnthropicStructure(outputSchema: unknown, strictToolSchemas: readonly unknown[]): AnthropicStructure {
@@ -223,14 +224,30 @@ export function anthropicRequestPlan(body: Record<string, unknown>): { readonly 
     return fail('COPILOT_REQUEST_INVALID');
   }
   const format = record(body.text) && record(body.text.format) ? body.text.format : null;
-  if (!format || format.type !== 'json_schema' || !record(format.schema)) return fail('COPILOT_REQUEST_INVALID');
+  // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: a request without `text` asks for natural language (the agent turn). Anything else still names its schema.
+  const plain = body.text === undefined;
+  if (!plain && (!format || format.type !== 'json_schema' || !record(format.schema))) return fail('COPILOT_REQUEST_INVALID');
   const effort = record(body.reasoning) && typeof body.reasoning.effort === 'string' ? body.reasoning.effort : null;
   const translated = Array.isArray(body.tools) ? (body.tools as unknown[]).map(tool => {
     if (!record(tool) || tool.type !== 'function' || typeof tool.name !== 'string' || typeof tool.description !== 'string' || !record(tool.parameters)) return fail('COPILOT_REQUEST_INVALID');
     return { name: tool.name, description: tool.description, input_schema: anthropicSchema(tool.parameters), strict: tool.strict === true };
   }) : null;
-  const schema = anthropicSchema(format.schema);
-  const structure = planAnthropicStructure(schema, (translated ?? []).filter(tool => tool.strict).map(tool => tool.input_schema));
+  const strictSchemas = (translated ?? []).filter(tool => tool.strict).map(tool => tool.input_schema);
+  if (plain) {
+    const complexity = schemaComplexity(strictSchemas, strictSchemas.length);
+    const structure: AnthropicStructure = { output: 'TEXT', strictTools: withinLimits(complexity), complexity, limits: ANTHROPIC_SCHEMA_LIMITS };
+    const tools = translated?.map(({ strict, ...tool }) => strict && structure.strictTools ? { ...tool, strict: true } : tool) ?? null;
+    // Prompt caching: the fixed prefix (tools, then the instructions) is one cache entry shared by every turn; the conversation so far is a
+    // second one, so each tool round of a turn re-reads the rounds before it instead of paying for them again.
+    system[0] = { ...system[0]!, cache_control: { type: 'ephemeral' } };
+    const last = messages.at(-1);
+    if (last && last.role === 'user' && !echoes.has(last) && last.content.length)
+      last.content[last.content.length - 1] = { ...last.content.at(-1)!, cache_control: { type: 'ephemeral' } };
+    return { request: { model: body.model, max_tokens: body.max_output_tokens, system, messages,
+      ...tools ? { tools, tool_choice: { type: body.tool_choice === 'none' ? 'none' : 'auto' } } : {}, ...effort ? { output_config: { effort } } : {} }, structure };
+  }
+  const schema = anthropicSchema(format!.schema);
+  const structure = planAnthropicStructure(schema, strictSchemas);
   const tools = translated?.map(({ strict, ...tool }) => strict && structure.strictTools ? { ...tool, strict: true } : tool) ?? null;
   // PROMPTED: the output contract follows the fixed instructions, before any per-request block, so the two stay one cacheable prefix.
   if (structure.output === 'PROMPTED') system.splice(1, 0, { type: 'text', text: promptedOutputContract(schema), cache_control: { type: 'ephemeral' } });
@@ -249,7 +266,7 @@ const count = (value: unknown): number | null => typeof value === 'number' && Nu
  * incomplete, tool calls become function calls (with the whole assistant turn kept for the echo), and any block FloFi did not ask for
  * (server tools, unknown types) stays an unknown item that the shared reader refuses.
  */
-export function responsesBodyFromAnthropic(text: string, options: { readonly prompted?: boolean } = {}): string {
+export function responsesBodyFromAnthropic(text: string, options: { readonly prompted?: boolean; /** A natural-language turn: text cut at the token limit is kept. */ readonly plain?: boolean } = {}): string {
   let message: Record<string, unknown>;
   try { const parsed: unknown = JSON.parse(text); if (!record(parsed)) return fail('COPILOT_RESPONSE_INVALID'); message = parsed; } catch { return fail('COPILOT_RESPONSE_INVALID'); }
   if (message.type !== 'message' || message.role !== 'assistant' || !Array.isArray(message.content)) return fail('COPILOT_RESPONSE_INVALID');
@@ -260,8 +277,13 @@ export function responsesBodyFromAnthropic(text: string, options: { readonly pro
     usage: { input_tokens: input[0] === null ? null : input.reduce<number>((total, value) => total + (value ?? 0), 0), output_tokens: count(usage.output_tokens),
       input_tokens_details: { cached_tokens: input[2], cache_write_tokens: input[1] } } };
   if (stop === 'refusal') return JSON.stringify({ ...shared, status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'refusal', refusal: '' }] }] });
-  if (stop === 'max_tokens' || stop === 'model_context_window_exceeded' || stop === 'pause_turn')
-    return JSON.stringify({ ...shared, status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [] });
+  if (stop === 'max_tokens' || stop === 'model_context_window_exceeded' || stop === 'pause_turn') {
+    // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: a natural-language answer cut at the limit keeps what was written (a partial answer, said as partial by
+    // the agent turn); a structured answer cut short is still nothing.
+    const partial = options.plain ? content.flatMap(block => record(block) && block.type === 'text' && typeof block.text === 'string' ? [block.text] : []).join('') : '';
+    return JSON.stringify({ ...shared, status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' },
+      output: partial ? [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: partial, annotations: [] }] }] : [] });
+  }
   if (stop !== 'end_turn' && stop !== 'tool_use' && stop !== 'stop_sequence') return JSON.stringify({ ...shared, status: 'failed', output: [] });
   const output: Record<string, unknown>[] = [], texts: string[] = [];
   const calls = content.filter((block): block is Block => record(block) && block.type === 'tool_use');
@@ -353,7 +375,7 @@ export function createAnthropicTransport(apiKey: string, fetchImpl: typeof fetch
       const rejected = anthropicRejection(response.status, text);
       throw new CopilotProviderError(rejected.code, rejected.upstream);
     }
-    const translated = responsesBodyFromAnthropic(text, { prompted: plan.structure.output === 'PROMPTED' });
+    const translated = responsesBodyFromAnthropic(text, { prompted: plan.structure.output === 'PROMPTED', plain: plan.structure.output === 'TEXT' });
     if (translated.length > limits.maxResponseBytes) return fail('COPILOT_RESPONSE_TOO_LARGE');
     return { status: response.status, body: translated, retryAfter } satisfies CopilotHttpResponse;
   };

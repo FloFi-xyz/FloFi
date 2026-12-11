@@ -400,6 +400,8 @@ const EN = {
   insertUnsupported: 'Flofi cannot insert a step into this workflow. Aave actions, Solana actions and Uniswap liquidity each stay in their own workflow, and the only ' +
     'combined workflow is Supply USDC → Borrow USDC → Swap the borrowed USDC to WETH on Base Sepolia. Describe that whole sequence to author it.',
   workflowChanged: 'The workflow changed while Flofi Copilot was interpreting, so nothing was proposed. Send your message again.',
+  /** BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: appended when the model's reply was cut at the output limit. */
+  agentTruncated: 'This answer was cut short. Ask me to continue and I will pick up from here.',
   proposalChanged: 'The pending proposal changed while Flofi Copilot was interpreting, so nothing was proposed. Send your message again.',
   walletChanged: 'Your wallet or its network changed while Flofi Copilot was interpreting, so nothing was proposed. Send your message again.',
   draftStale: 'The workflow, proposal or wallet changed after Flofi asked. Send your request again.',
@@ -679,6 +681,7 @@ const PT: CopilotCopy = {
   insertUnsupported: 'O Flofi não consegue inserir um passo neste fluxo. Ações da Aave, ações na Solana e liquidez Uniswap ficam cada uma no seu próprio fluxo, e o único ' +
     'fluxo combinado é Supply de USDC → Borrow de USDC → Swap do USDC emprestado para WETH na Base Sepolia. Descreva essa sequência completa para criá-la.',
   workflowChanged: 'O fluxo mudou enquanto o Flofi Copilot interpretava, então nada foi proposto. Envie sua mensagem de novo.',
+  agentTruncated: 'Esta resposta foi cortada. Peça para eu continuar e eu sigo daqui.',
   proposalChanged: 'A proposta pendente mudou enquanto o Flofi Copilot interpretava, então nada foi proposto. Envie sua mensagem de novo.',
   walletChanged: 'Sua carteira ou a rede dela mudou enquanto o Flofi Copilot interpretava, então nada foi proposto. Envie sua mensagem de novo.',
   draftStale: 'O fluxo, a proposta ou a carteira mudou depois da pergunta do Flofi. Envie seu pedido de novo.',

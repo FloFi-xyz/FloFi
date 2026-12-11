@@ -2925,6 +2925,26 @@
     "app.mcp.market-approval.pg": {
       "path": "apps/reference-dapp/src/mcp/market-approval.pg.test.ts",
       "stage": "postgres"
+    },
+    "app.domain.copilot-agent": {
+      "path": "apps/reference-dapp/src/domain/copilot-agent.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-agent": {
+      "path": "apps/reference-dapp/src/server/copilot-agent.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-agent-providers": {
+      "path": "apps/reference-dapp/src/server/copilot-agent-providers.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-agent-eval": {
+      "path": "apps/reference-dapp/src/server/copilot-agent-eval.test.ts",
+      "stage": "unit"
+    },
+    "app.channels.core.conversation-agent": {
+      "path": "apps/reference-dapp/src/channels/core/conversation-agent.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -3224,7 +3244,12 @@
     "app.domain.jupiter-perps-presentation",
     "app.state.flofi-conversation-perps",
     "app.state.jupiter-perps-store",
-    "app.components.review-summary-panel-perps"
+    "app.components.review-summary-panel-perps",
+    "app.domain.copilot-agent",
+    "app.server.copilot-agent",
+    "app.server.copilot-agent-providers",
+    "app.server.copilot-agent-eval",
+    "app.channels.core.conversation-agent"
   ],
   "modules": [
     {
@@ -6035,67 +6060,68 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
-        "apps/reference-dapp/src/domain/assistant-welcome.ts",
-        "apps/reference-dapp/src/domain/build-entry.ts",
-        "apps/reference-dapp/src/domain/build-entry-fields.ts",
+        "apps/reference-dapp/src/components/amount-shortcuts.tsx",
+        "apps/reference-dapp/src/domain/adaptive-amount-display.ts",
+        "apps/reference-dapp/src/domain/amount-shortcuts.ts",
+        "apps/reference-dapp/src/domain/approval-notice.ts",
         "apps/reference-dapp/src/domain/approved-ux.ts",
-        "apps/reference-dapp/src/domain/copilot-assist.ts",
-        "apps/reference-dapp/src/domain/intelligence/concepts.ts",
-        "apps/reference-dapp/src/domain/intelligence/platform-guide.ts",
-        "apps/reference-dapp/src/domain/review-block.ts",
-        "apps/reference-dapp/src/domain/review-block-test-harness.ts",
+        "apps/reference-dapp/src/domain/assistant-answers.ts",
+        "apps/reference-dapp/src/domain/assistant-facts.ts",
+        "apps/reference-dapp/src/domain/assistant-welcome.ts",
+        "apps/reference-dapp/src/domain/batch-payment-chat.ts",
+        "apps/reference-dapp/src/domain/build-entry-fields.ts",
+        "apps/reference-dapp/src/domain/build-entry.ts",
+        "apps/reference-dapp/src/domain/chat-action-variant.ts",
+        "apps/reference-dapp/src/domain/chat-initiation.ts",
+        "apps/reference-dapp/src/domain/chat-message.ts",
         "apps/reference-dapp/src/domain/commands.ts",
         "apps/reference-dapp/src/domain/conversation-copy.ts",
+        "apps/reference-dapp/src/domain/conversation-history.ts",
+        "apps/reference-dapp/src/domain/conversation-language.ts",
         "apps/reference-dapp/src/domain/conversation-lifecycle.ts",
-        "apps/reference-dapp/src/domain/run-confirmation.ts",
+        "apps/reference-dapp/src/domain/conversation-persistence.ts",
         "apps/reference-dapp/src/domain/copilot-adaptation.ts",
+        "apps/reference-dapp/src/domain/copilot-agent.ts",
         "apps/reference-dapp/src/domain/copilot-answers.ts",
         "apps/reference-dapp/src/domain/copilot-asset-intent.ts",
+        "apps/reference-dapp/src/domain/copilot-assist.ts",
         "apps/reference-dapp/src/domain/copilot-authoring.ts",
         "apps/reference-dapp/src/domain/copilot-conversation.ts",
         "apps/reference-dapp/src/domain/copilot-draft.ts",
-        "apps/reference-dapp/src/domain/copilot-range-dialogue.ts",
         "apps/reference-dapp/src/domain/copilot-eval.corpus.ts",
         "apps/reference-dapp/src/domain/copilot-intent-v2.ts",
         "apps/reference-dapp/src/domain/copilot-intent.ts",
         "apps/reference-dapp/src/domain/copilot-learning-copy.ts",
         "apps/reference-dapp/src/domain/copilot-lexicon.ts",
         "apps/reference-dapp/src/domain/copilot-messages.ts",
-        "apps/reference-dapp/src/domain/copilot-positions.ts",
         "apps/reference-dapp/src/domain/copilot-mode.ts",
+        "apps/reference-dapp/src/domain/copilot-positions.ts",
+        "apps/reference-dapp/src/domain/copilot-range-dialogue.ts",
         "apps/reference-dapp/src/domain/copilot-reconciled-context.ts",
         "apps/reference-dapp/src/domain/copilot-test-fixtures.ts",
         "apps/reference-dapp/src/domain/intelligence/asset-resolution.ts",
         "apps/reference-dapp/src/domain/intelligence/capability-api.ts",
+        "apps/reference-dapp/src/domain/intelligence/concepts.ts",
         "apps/reference-dapp/src/domain/intelligence/copy.ts",
         "apps/reference-dapp/src/domain/intelligence/goal-planner.ts",
         "apps/reference-dapp/src/domain/intelligence/goal-strategy.ts",
         "apps/reference-dapp/src/domain/intelligence/goal-vocabulary.ts",
         "apps/reference-dapp/src/domain/intelligence/grounding.ts",
         "apps/reference-dapp/src/domain/intelligence/operational-state.ts",
+        "apps/reference-dapp/src/domain/intelligence/platform-guide.ts",
         "apps/reference-dapp/src/domain/intelligence/turn-metrics.ts",
-        "apps/reference-dapp/src/domain/proposal.ts",
-        "apps/reference-dapp/src/domain/privacy-notice.ts",
-        "apps/reference-dapp/src/domain/chat-message.ts",
-        "apps/reference-dapp/src/domain/token-fee.ts",
-        "apps/reference-dapp/src/domain/written-number.ts",
-        "apps/reference-dapp/src/domain/token-amount-display.ts",
-        "apps/reference-dapp/src/domain/adaptive-amount-display.ts",
-        "apps/reference-dapp/src/domain/chat-action-variant.ts",
-        "apps/reference-dapp/src/domain/conversation-persistence.ts",
-        "apps/reference-dapp/src/domain/amount-shortcuts.ts",
-        "apps/reference-dapp/src/components/amount-shortcuts.tsx",
-        "apps/reference-dapp/src/domain/relative-amount.ts",
-        "apps/reference-dapp/src/domain/approval-notice.ts",
-        "apps/reference-dapp/src/domain/run-outcome-amounts.ts",
-        "apps/reference-dapp/src/domain/chat-initiation.ts",
-        "apps/reference-dapp/src/domain/assistant-answers.ts",
-        "apps/reference-dapp/src/domain/assistant-facts.ts",
-        "apps/reference-dapp/src/domain/conversation-language.ts",
         "apps/reference-dapp/src/domain/operation-terms.ts",
+        "apps/reference-dapp/src/domain/privacy-notice.ts",
+        "apps/reference-dapp/src/domain/proposal.ts",
+        "apps/reference-dapp/src/domain/relative-amount.ts",
+        "apps/reference-dapp/src/domain/review-block-test-harness.ts",
+        "apps/reference-dapp/src/domain/review-block.ts",
+        "apps/reference-dapp/src/domain/run-confirmation.ts",
+        "apps/reference-dapp/src/domain/run-outcome-amounts.ts",
         "apps/reference-dapp/src/domain/step-reference.ts",
-        "apps/reference-dapp/src/domain/batch-payment-chat.ts",
-        "apps/reference-dapp/src/domain/conversation-history.ts"
+        "apps/reference-dapp/src/domain/token-amount-display.ts",
+        "apps/reference-dapp/src/domain/token-fee.ts",
+        "apps/reference-dapp/src/domain/written-number.ts"
       ],
       "suites": [
         "app.domain.copilot-assist",
@@ -6150,12 +6176,15 @@
         "app.state.flofi-conversation-history",
         "app.state.flofi-conversation-perps",
         "app.domain.jupiter-perps-chat",
-        "app.domain.run-confirmation"
+        "app.domain.run-confirmation",
+        "app.domain.copilot-agent",
+        "app.channels.core.conversation-agent"
       ],
       "gaps": [
         "Goal plans compose certified sequence steps including funded liquidity after a conversion when the position and range are stated; Channel Core uses the public-quote discovery adapter.",
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",
-        "Turn analytics are content-free log records; no durable Admin dashboard or cost estimate is derived from them."
+        "Turn analytics are content-free log records; no durable Admin dashboard or cost estimate is derived from them.",
+        "The conversational agent turn (BUILD-FLOFI-AGENTIC-INTELLIGENCE-001) has scripted plumbing coverage only; what real models understand is measured by copilot-agent-eval.live.test.ts, which needs provider keys and had not been run when this entry was written."
       ]
     },
     {
@@ -8979,14 +9008,17 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
+        "apps/reference-dapp/src/server/chat-initiation.ts",
+        "apps/reference-dapp/src/server/conversation-scope.ts",
+        "apps/reference-dapp/src/server/copilot-agent-eval.corpus.ts",
+        "apps/reference-dapp/src/server/copilot-agent-eval.ts",
+        "apps/reference-dapp/src/server/copilot-agent.ts",
         "apps/reference-dapp/src/server/copilot-capabilities.ts",
         "apps/reference-dapp/src/server/copilot-glossary.ts",
         "apps/reference-dapp/src/server/copilot-providers.ts",
         "apps/reference-dapp/src/server/copilot-runtime.ts",
         "apps/reference-dapp/src/server/copilot-service.ts",
         "apps/reference-dapp/src/server/copilot-toolkit.ts",
-        "apps/reference-dapp/src/server/conversation-scope.ts",
-        "apps/reference-dapp/src/server/chat-initiation.ts",
         "apps/reference-dapp/src/server/schema-compact.ts"
       ],
       "suites": [
@@ -8998,11 +9030,16 @@
         "app.server.copilot-prompt-scope",
         "app.state.flofi-conversation",
         "app.server.conversation-scope",
-        "app.server.chat-initiation"
+        "app.server.chat-initiation",
+        "app.server.copilot-agent",
+        "app.server.copilot-agent-providers",
+        "app.server.copilot-agent-eval",
+        "app.domain.copilot-agent"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",
-        "The Responses API tool loop has deterministic regression coverage and mandatory assertions in the live engineering acceptance suite; configured-model acceptance remains unverified until that suite runs with the existing authorized secret binding."
+        "The Responses API tool loop has deterministic regression coverage and mandatory assertions in the live engineering acceptance suite; configured-model acceptance remains unverified until that suite runs with the existing authorized secret binding.",
+        "The conversational agent turn (BUILD-FLOFI-AGENTIC-INTELLIGENCE-001) has scripted plumbing coverage only; what real models understand is measured by copilot-agent-eval.live.test.ts, which needs provider keys and had not been run when this entry was written."
       ]
     },
     {

@@ -1567,6 +1567,14 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
           if (reply.offer) append(scope, { role: 'ai', text: reply.offer.text, options: reply.offer.options });
           return;
         }
+        // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the user asked, in their own words, for a step of the execution journey (review it, refresh the
+        // quote, another route, where it stands, undo). The agent only names the step; FloFi starts its own journey for it, exactly as for the
+        // phrases it already recognizes. Executing is never one of these steps: it still takes the user's explicit answers after a current Review.
+        if (reply.journey) {
+          if (reply.text.trim()) append(scope, { role: 'ai', text: reply.text, notes: reply.notes, options: reply.options });
+          lifecycle(scope, reply.journey, language);
+          return;
+        }
         // UX-02: FloFi's structured question for an amount is marked on its message (the panel may offer balance shortcuts under it).
         const awaiting = reply.kind === 'CLARIFICATION' ? copilot.awaitingAmount?.()?.request ?? null : null, before = ids.current;
         append(scope, { role: 'ai', text: reply.text, notes: reply.notes, options: reply.options, ...reply.link ? { link: reply.link } : {}, ...reply.verbatimOptions ? { verbatim: true } : {},

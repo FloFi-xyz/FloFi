@@ -130,6 +130,11 @@ export type Grounding = { readonly text: string; readonly carried: ReadonlySet<C
    */
   readonly explicitAssets?: boolean;
   /**
+   * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the user's own words of the whole conversation, where an agent turn's address must appear (the open
+   * request alone may be a short answer such as "yes, send it there"). Absent: `text`, as before.
+   */
+  readonly addressText?: string;
+  /**
    * BUILD-FLOFI-UX-FIX-003: the request is a new action (not an edit or repeat of a step), so an amount written after "to"/"receive" ("bridge ETH to
    * 1 USDC") is what the user wants to receive. Absent: no destination-amount reading (edits, V1, goal steps).
    */
@@ -512,7 +517,7 @@ function addressOf(value: string | null, g: Grounding, field: 'beneficiary' | 'r
     const mentions = [...g.text.matchAll(/0x[0-9a-fA-F]{40}/g)].filter(match => match[0].toLowerCase() === value.toLowerCase());
     if (assetAddresses.includes(value.toLowerCase()) && mentions.length === 1) return ask([field], copyOf(g).addressIsAsset);
   }
-  if (value !== null && !g.carried.has(field) && !groundedAddress(g.text, value)) return ask([field], notFound);
+  if (value !== null && !g.carried.has(field) && !groundedAddress(g.addressText ?? g.text, value)) return ask([field], notFound);
   return value;
 }
 function needAsset(value: CopilotAsset | null, g: Grounding, subject: Subject, field: CarriedField): Exclude<CopilotAsset, 'OTHER'> {
