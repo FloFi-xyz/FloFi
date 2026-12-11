@@ -234,7 +234,7 @@ describe('CoinGecko onchain provider', () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
   it('honours a longer Retry-After on 429, at most 1 hour', async () => {
-    const at = (seconds: string) => provider(upstream(() => json({}, 429, { 'retry-after': seconds })).fetcher).onchain.tokenMarket(token);
+    const at = (seconds: string) => provider(upstream(() => json({}, 429, { 'retry-after': seconds })).fetcher, { now: () => 1_000 }).onchain.tokenMarket(token);
     expect(await at('1800')).toMatchObject({ reason: 'RATE_LIMITED', retryAfterMs: 30 * 60_000 });
     expect(await at('86400')).toMatchObject({ retryAfterMs: 60 * 60_000 });
     expect(await at('5')).toMatchObject({ retryAfterMs: MARKET_LIMITED_MS });
