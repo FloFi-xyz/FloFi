@@ -16,7 +16,7 @@ import { parseInterpretOptions, requestGlossary } from '../learning/web-actions'
 import { webLearningService, pickPrincipal } from './learning-web';
 import { memoryPrincipals } from './history-principals';
 import { copilotToolkit } from './copilot-toolkit';
-import { agentBudget, copilotAgentEnabled, runCopilotAgent } from './copilot-agent';
+import { agentBudget, agentLeanStart, copilotAgentEnabled, runCopilotAgent } from './copilot-agent';
 import { COPILOT_AGENT_VERSION, type CopilotAgentResult, type CopilotAgentStreamEvent } from '../domain/copilot-agent';
 import { copilotToolsEnabled, turnToolkit } from '../platform/copilot-tools';
 import { copilotMetricsEnabled, persistCopilotBilling, persistCopilotInterpretation, recordCopilotMetrics } from './copilot-metrics-store';
@@ -99,7 +99,7 @@ export async function webAgentTurn(raw: unknown, options?: unknown, stream?: { r
     settings: { model: settings.model, temperature: settings.temperature, maxOutputTokens: settings.maxOutputTokens, reasoningEffort: settings.reasoningEffort },
     limiter: limiter(), telemetry: sink || metrics ? record => { sink?.(record); if (metrics) records.push(record); } : undefined, glossary: learning?.glossary ?? null,
     toolkit: copilotToolsEnabled(process.env) ? turnToolkit(copilotToolkit(process.env)) : null, budget: boundedBudget(agentBudget(process.env), stream?.deadlineMs), surface: 'WEB',
-    billing: { provider, surface: 'WEB' }, allowRequest: allowLiveRequest,
+    billing: { provider, surface: 'WEB' }, allowRequest: allowLiveRequest, leanStart: agentLeanStart(provider),
     ...stream?.onEvent ? { onEvent: stream.onEvent } : {}, ...stream?.signal ? { signal: stream.signal } : {} });
   if (records.length) {
     const at = new Date();

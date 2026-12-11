@@ -461,7 +461,19 @@ export type CopilotAgentDeps = { readonly transport: CopilotTransport; readonly 
    */
   readonly onEvent?: (event: CopilotAgentStreamEvent) => void;
   /** Cancels the turn (the person stopped the answer). Nothing the agent does is a transaction; a cancelled turn changes nothing. */
-  readonly signal?: AbortSignal };
+  readonly signal?: AbortSignal;
+  /**
+   * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: start without the workflow capabilities' schemas when no workflow work is in progress, the model adding
+   * them with `open_workflow_capabilities`. That changes the tool list within the turn, so only for a provider that accepts it (`agentLeanStart`).
+   * Absent or false: every capability from the first round, one tool list for the whole turn.
+   */
+  readonly leanStart?: boolean };
+/**
+ * Whether a provider accepts a tool list that changes between the rounds of one turn. Anthropic does not: Claude binds its thinking blocks to the
+ * request prefix, which starts with the tools, and the real-model evaluation of 2026-12-11 measured 21 of 102 turns refused
+ * (COPILOT_UPSTREAM_REJECTED) when the lean start added the capabilities mid-turn. OpenAI accepted it in the same evaluation.
+ */
+export const agentLeanStart = (provider: string): boolean => provider === 'OPENAI';
 /** How often a progressive answer is re-sent at most while it streams. */
 export const COPILOT_AGENT_STREAM_INTERVAL_MS = 60;
 /**
@@ -522,7 +534,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   if (!release) { report('COPILOT_BUSY'); return { ok: false, code: 'COPILOT_BUSY' }; }
   const toolkit = deps.toolkit ?? null, budget = { ...COPILOT_AGENT_BUDGET, ...deps.budget }, language = forced ?? deps.toolLanguage ?? 'EN';
   // An engine result, or FloFi state showing workflow work in progress, offers the workflow capabilities at once; otherwise the model opens them.
-  let opened = Boolean(feedback) || workflowInProgress(context.card, (input as { awaiting?: unknown }).awaiting === true);
+  let opened = deps.leanStart !== true || Boolean(feedback) || workflowInProgress(context.card, (input as { awaiting?: unknown }).awaiting === true);
   const toolsFor = (open: boolean) => [...toolkit?.definitions ?? [], ...agentToolDefinitions({ surface, workflow: !feedback?.final, open })];
   let tools = toolsFor(opened);
   const ownNames = new Set([...agentToolDefinitions({ surface, workflow: !feedback?.final }), ...agentToolDefinitions({ surface, workflow: !feedback?.final, open: false })]

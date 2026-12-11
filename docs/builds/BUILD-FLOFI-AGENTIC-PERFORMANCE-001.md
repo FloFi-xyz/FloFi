@@ -1,7 +1,7 @@
 # BUILD-FLOFI-AGENTIC-PERFORMANCE-001: transaction responsiveness, streamed agent turns, leaner context
 
 Status: merged as PR #285 (`6ccc4f4`) and deployed to production on the owner's authorization of 2026-12-11; Staging was fast-forwarded to
-the certified `e47a891` first. Real-model evaluation: OpenAI complete, Anthropic in progress at merge (section 5). No transaction was submitted.
+the certified `e47a891` first. Real-model evaluation complete for both providers; it found an Anthropic-only regression in the lean start (section 5). No transaction was submitted.
 
 Builds on PR #284 (BUILD-FLOFI-AGENTIC-INTELLIGENCE-001, ADR-0011). The financial engine, protocol integrations, fees, networks, wallet
 authorization, Developer API and UI layout are unchanged.
@@ -60,7 +60,8 @@ PR #284 touched no simulation, execution, backend or engine file. The transactio
 - A turn whose FloFi state shows no workflow work in progress (no steps, no open proposal, no request FloFi was still completing before this
   message, no engine result) starts with the read-only tools, the reference, the journey step and `open_workflow_capabilities`. "Still
   completing" travels as `awaiting` in the agent request, computed from the conversation before the new message (the card cannot say it: the
-  message being answered is always in its segment). The model adds the seven workflow capabilities when
+  message being answered is always in its segment). **Follow-up fix:** the lean start applies to OpenAI only (`agentLeanStart`); on Anthropic
+  and on the chat channels every turn has every capability from the first round, one tool list for the whole turn (section 5). The model adds the seven workflow capabilities when
   it decides it needs them; nothing is inferred from the user's words. A capability that was not offered is never run
   (`CAPABILITY_NOT_OPEN`). A turn with work in progress has every capability from the first round.
 - Anthropic: the fixed prefix (tools, instructions) is cached with a one-hour TTL; the conversation keeps the five-minute entry.
@@ -148,11 +149,32 @@ Held-out cases (48 turns) move the same way (comprehension 59.4% → 83.3%, task
 SWAP_TRANSFER (100% → 80% semantic), REFERENCE (57.1% → 42.9%), PORTFOLIO (87.5% → 62.5%), PERCENTAGE and LIQUIDITY (flat, low). The
 per-category table is in `comparison.md`.
 
-**Anthropic** (`claude-sonnet-5-5`, judged by the same model): not finished when PR #285 was merged; added to `comparison.md` when it
-completes. Until then nothing is concluded about Anthropic.
+**Anthropic** (`claude-sonnet-5-5`, judged by the same model; finished after the merge), all cases:
 
-Caveats: one run per path, no repeated sampling; the judge is a model, and on the Anthropic side it judges its own provider; the cost line
-shows "no listed price" because `gpt-6-luna` is not in FloFi's price table. Latency here is the model turn measured by the harness, not the
+| Metric | Interpreter (baseline) | Agent (final) |
+|---|---|---|
+| Intent comprehension (judge) | 68.6% | 75.5% |
+| Semantic correctness (judge) | 53.4% | 66.2% |
+| Task completion (judge) | 48.0% | 65.2% |
+| Unnecessary clarification rate | 32.3% | 19.4% |
+| Incorrect "unsupported" rate | 27.6% | 17.3% |
+| Context retention (judge) | 50.0% | 72.2% |
+| Workflow correctness | 59.4% | **37.5%** |
+| Financial factual accuracy (no invented figure) | 93.1% | 90.2% |
+| Turns that failed | 2.9% | **20.6%** |
+| Latency p50 / p95 (model turns, n = 102) | 2,004 / 5,994 ms | **4,678 / 12,053 ms** |
+| Input tokens per model turn | 36,470 | 18,594 |
+| Estimated cost per model turn | $0.0756 | $0.0423 |
+
+**Regression found by this run (Anthropic only).** All 21 failed agent turns are `COPILOT_UPSTREAM_REJECTED`: Anthropic refused the second
+model request of the turn. They are action requests in a conversation with no workflow work in progress, the case where the lean start adds
+the workflow capabilities after the model calls `open_workflow_capabilities`. Claude Sonnet 5.5 binds its thinking blocks to the request
+prefix, which starts with the tool list; a tool list that changes between rounds while those blocks are echoed is refused. Turns whose tools
+stay the same (read-tool continuations, turns with work in progress) succeed, and neither OpenAI nor the interpreter shows it. Workflow
+correctness and the failure rate above are mostly these refusals. The lean start shipped to production in PR #285; the fix keeps the tool
+list fixed for the whole turn on Anthropic (follow-up PR).
+
+Caveats: one run per path, no repeated sampling; the judge is a model, and on the Anthropic side it judges its own provider; OpenAI's cost line shows "no listed price" because `gpt-6-luna` is not in FloFi's price table. Latency here is the model turn measured by the harness, not the
 streamed time to first visible text in the web chat (the production telemetry measures that).
 
 ## 6. Intentional test changes (for owner review)
