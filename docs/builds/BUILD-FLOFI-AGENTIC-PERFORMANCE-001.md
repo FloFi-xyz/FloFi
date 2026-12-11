@@ -148,7 +148,9 @@ investigation), six ran, chosen by what the diff actually touches; the rest are 
 | 1 | flofi-security | 5 (medium: a derived amount accepted without the user asking for the change; low: Stop after the result, unbounded body read without Content-Length, route `maxDuration` under the operator's longest deadline, text shown before a provider refusal) | all fixed except the last (display only; the result replaces it) |
 | 1 | flofi-wallet-execution | 4 (medium: a follow waiting on a never-answered observation forever; low: no pause after a one-attempt refusal, retry cap dropped by context-rebuilding wrappers, non-finite cap) | all fixed; `backend/app.ts` `untilAborted` left as is (its transport type carries only a signal, and previews never run the relay scan) |
 | 1 | flofi-chat | 6 (high: lean start never triggered on engine-built requests; medium: numbers that are not amounts treated as written amounts, number words failing closed; low: address rule edge cases, streamed vs final text, Stop) | high and both mediums' first part fixed; number words outside the engine's word list and "double it" on a step the user never typed now ask instead of proposing (fail closed, listed below) |
-| 2 | flofi-protocol-integrations, flofi-channels, flofi-chat (re-review) | see section 8 | |
+| 2 | flofi-protocol-integrations | 4 low (a capped read sharing a coalesced envelope, not reachable today; `withReadScope` still drops `historicalTransaction`/`primaryOnly` (pre-existing); Infura's -32005 rate limit now halves the scan window after one retry; a 500 ms pause after a refused bridge read) | none changed; listed below |
+| 2 | flofi-channels | 4 low (a synchronous throw could leak the typing interval; a synchronous provider throw; no upper bound on the signal; kept channel steps not visible to the opener check) | first three fixed; the fourth listed below |
+| 2 | flofi-chat (re-review of the fixes) | 3 (medium: written-amount detection missed "bridge 10 to Arbitrum", "make it 20", "USDC 10"; low: a slippage percentage and "double-check" read as amount changes; low: `awaiting` misses the model's own text question) | the medium and the first low fixed; the second low listed below |
 
 Confirmed safe by the reviews: the relay scan's retry cap cannot produce a false "complete" or "no duplicate"; lease fencing, idempotency,
 recovery and finality code is unchanged; the capabilities timeout only affects the reported `atomic` map; CSRF, identity scoping and
@@ -164,6 +166,11 @@ server-action exposure of the new route; streamed text is plain React text clean
   recipient with a note (as in PR #284); with several, it is one of the offered answers.
 - Text written by the model before tool calls is shown, then replaced by the final reply; text streamed before a provider refusal is shown
   briefly.
+- After the model asks a question in plain text ("Which network?"), the answer starts lean and costs one extra round to open the
+  capabilities; the same after a step was kept on Telegram (the channel card does not show it). Time only.
+- Infura's -32005 is both a rate limit and a range limit; with one retry, a short throttle now halves the relay scan window, so a scan is
+  more often incomplete (it stays pending and is read again: fail closed).
+- A dated or labelled number in a request ("on 12 December") still counts as a written amount and makes FloFi ask (never propose).
 - Workflow listing (2.4 s) and Arbitrum swap preview (2.1 s) were not investigated.
 - `wallet_getCapabilities` at Execute time (`sendWalletBatch`) still has no timeout (pre-existing; it decides sponsorship).
 - Reviewers not run: flofi-admin-analytics, flofi-automations, flofi-bridge, flofi-liquidity, flofi-swap, flofi-transfer-payments,
