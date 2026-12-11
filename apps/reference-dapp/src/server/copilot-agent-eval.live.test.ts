@@ -32,7 +32,7 @@ import { CopilotSession } from '../domain/copilot-session.test-harness';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from '../domain/intelligence/intelligence.test-harness';
 import { setActiveNetworkScope } from '../domain/network-scope';
 import { copilotToolkitOf, turnToolkit, type CopilotToolkit } from '../platform/copilot-tools';
-import { agentBudget, runCopilotAgent } from './copilot-agent';
+import { agentBudget, agentLeanStart, runCopilotAgent } from './copilot-agent';
 import { EVAL_CORPUS, type EvalCase, type EvalOutcome } from './copilot-agent-eval.corpus';
 import { renderComparison, summarizeRun, type EvalRun, type EvalSummary, type EvalTurnRecord, type EvalVerdict } from './copilot-agent-eval';
 import { createProviderTransport, estimatedCostUsd, extractAnswerJson } from './copilot-providers';
@@ -72,7 +72,7 @@ const outcomeOf = (reply: CopilotReply, journey: boolean): EvalOutcome => journe
 type Played = Pick<EvalTurnRecord, 'outcome' | 'reply' | 'command' | 'answeredBy' | 'tools' | 'modelCalls' | 'feedbackRounds' | 'failure' | 'latencyMs' | 'inputTokens' | 'outputTokens'>;
 
 /** One user message through FloFi, as the web chat handles it: the exact grammar and the journey phrases first, then the engine, then the model. */
-async function play(s: CopilotSession, message: string, item: EvalCase, path: 'interpreter' | 'agent', transport: CopilotTransport, model: string): Promise<Played> {
+async function play(s: CopilotSession, message: string, item: EvalCase, path: 'interpreter' | 'agent', transport: CopilotTransport, model: string, leanStart: boolean): Promise<Played> {
   const started = performance.now(), called: string[] = [], records: CopilotTelemetry[] = [];
   const done = (reply: CopilotReply, answeredBy: Played['answeredBy'], extra: Partial<Played> = {}): Played => {
     if (reply.command) s.propose(reply.command);
@@ -103,7 +103,8 @@ async function play(s: CopilotSession, message: string, item: EvalCase, path: 'i
   }
   const request = start.agentRequest!;
   const ask = async (sent: typeof request): Promise<CopilotAgentResult> => {
-    try { return await runCopilotAgent(sent, { transport, settings, toolkit, telemetry, surface: 'WEB', budget: agentBudget(env) }); } catch { return { ok: false, code: 'COPILOT_UNAVAILABLE' }; }
+    // The web chat's own setting per provider (`server/copilot-web.ts`): the lean start only where the tool list may change within a turn.
+    try { return await runCopilotAgent(sent, { transport, settings, toolkit, telemetry, surface: 'WEB', budget: agentBudget(env), leanStart }); } catch { return { ok: false, code: 'COPILOT_UNAVAILABLE' }; }
   };
   let answer = await ask(request), out: AgentTurnResult = finishAgentTurn(start.turn, answer, now()), rounds = 0;
   for (let round = 1; out.feedback && round <= COPILOT_AGENT_LIMITS.maxFeedbackRounds; round++) {
@@ -157,12 +158,12 @@ async function judge(transport: CopilotTransport, history: readonly { user: stri
   return null;
 }
 
-async function runCase(item: EvalCase, path: 'interpreter' | 'agent', transport: CopilotTransport, model: string, judgeTransport: CopilotTransport): Promise<EvalTurnRecord[]> {
+async function runCase(item: EvalCase, path: 'interpreter' | 'agent', transport: CopilotTransport, model: string, judgeTransport: CopilotTransport, leanStart: boolean): Promise<EvalTurnRecord[]> {
   const s = new CopilotSession(item.setup ?? []); s.walletChainId = 'eip155:8453';
   const history: { user: string; flofi: string }[] = [], out: EvalTurnRecord[] = [];
   for (const [index, turn] of item.turns.entries()) {
     if (turn.applyFirst && s.pending) s.apply();
-    const played = await play(s, turn.user, item, path, transport, model);
+    const played = await play(s, turn.user, item, path, transport, model, leanStart);
     const verdict = await judge(judgeTransport, history, item, index, played);
     out.push({ caseId: item.id, category: item.category, language: item.language, heldOut: item.heldOut, turn: index, user: turn.user, expect: turn.expect, ...played, verdict });
     history.push({ user: turn.user, flofi: `[${played.outcome}] ${played.reply}${played.command ? `\n[proposed: ${played.command}]` : ''}` });
@@ -176,7 +177,7 @@ describe.skipIf(text('FLOFI_COPILOT_EVAL') !== '1' || !PROVIDERS.length || !JUDG
       const transport = createProviderTransport(provider.id, provider.key), judgeTransport = createProviderTransport(JUDGE!.id, JUDGE!.key);
       const queue = [...CASES], turns: EvalTurnRecord[] = [], startedAt = new Date().toISOString();
       await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
-        for (let item = queue.shift(); item; item = queue.shift()) turns.push(...await runCase(item, path, transport, provider.model, judgeTransport));
+        for (let item = queue.shift(); item; item = queue.shift()) turns.push(...await runCase(item, path, transport, provider.model, judgeTransport, agentLeanStart(provider.id)));
       }));
       turns.sort((a, b) => a.caseId.localeCompare(b.caseId) || a.turn - b.turn);
       const run: EvalRun = { path, provider: provider.id, model: provider.model, judge: `${JUDGE!.id} ${judgeModel}`, startedAt, commit, turns };

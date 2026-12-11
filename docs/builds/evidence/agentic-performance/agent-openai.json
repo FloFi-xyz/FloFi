@@ -1,0 +1,4627 @@
+{
+ "summary": {
+  "path": "agent",
+  "provider": "OPENAI",
+  "model": "gpt-6-luna",
+  "judge": "ANTHROPIC claude-sonnet-5-5",
+  "startedAt": "2026-12-11T22:49:32.830Z",
+  "commit": "e47a891",
+  "all": {
+   "turns": 102,
+   "intentComprehension": 0.8676470588235294,
+   "semanticCorrectness": 0.7549019607843137,
+   "taskCompletion": 0.7254901960784313,
+   "naturalness": 0.7107843137254902,
+   "outcomeAccuracy": 0.8431372549019608,
+   "unnecessaryClarificationRate": 0.16129032258064516,
+   "incorrectUnsupportedRate": 0.07142857142857142,
+   "contextRetention": 0.7647058823529411,
+   "toolSelectionAccuracy": 0.42857142857142855,
+   "workflowCorrectness": 0.75,
+   "financialFactualAccuracy": 0.9313725490196079,
+   "recoveryFromFailures": 0.9,
+   "modelFailureRate": 0.029411764705882353,
+   "latencyP50Ms": 2318,
+   "latencyP95Ms": 6154,
+   "inputTokensPerTurn": 15206.351648351649,
+   "outputTokensPerTurn": 269.2307692307692,
+   "modelCallsPerTurn": 1.098901098901099
+  },
+  "tuning": {
+   "turns": 54,
+   "intentComprehension": 0.8981481481481481,
+   "semanticCorrectness": 0.7777777777777778,
+   "taskCompletion": 0.75,
+   "naturalness": 0.6851851851851852,
+   "outcomeAccuracy": 0.8888888888888888,
+   "unnecessaryClarificationRate": 0.058823529411764705,
+   "incorrectUnsupportedRate": 0.07692307692307693,
+   "contextRetention": 1,
+   "toolSelectionAccuracy": 0.2,
+   "workflowCorrectness": 0.8888888888888888,
+   "financialFactualAccuracy": 0.9074074074074074,
+   "recoveryFromFailures": 0.75,
+   "modelFailureRate": 0.018518518518518517,
+   "latencyP50Ms": 2366,
+   "latencyP95Ms": 4913,
+   "inputTokensPerTurn": 14787.31914893617,
+   "outputTokensPerTurn": 268.27659574468083,
+   "modelCallsPerTurn": 1.0638297872340425
+  },
+  "heldOut": {
+   "turns": 48,
+   "intentComprehension": 0.8333333333333334,
+   "semanticCorrectness": 0.7291666666666666,
+   "taskCompletion": 0.6979166666666666,
+   "naturalness": 0.7395833333333334,
+   "outcomeAccuracy": 0.7916666666666666,
+   "unnecessaryClarificationRate": 0.2857142857142857,
+   "incorrectUnsupportedRate": 0.06521739130434782,
+   "contextRetention": 0.5555555555555556,
+   "toolSelectionAccuracy": 1,
+   "workflowCorrectness": 0.5714285714285714,
+   "financialFactualAccuracy": 0.9583333333333334,
+   "recoveryFromFailures": 1,
+   "modelFailureRate": 0.041666666666666664,
+   "latencyP50Ms": 2162,
+   "latencyP95Ms": 6652,
+   "inputTokensPerTurn": 15653.954545454546,
+   "outputTokensPerTurn": 270.25,
+   "modelCallsPerTurn": 1.1363636363636365
+  },
+  "byCategory": {
+   "GREETING": {
+    "turns": 4,
+    "intentComprehension": 1,
+    "semanticCorrectness": 1,
+    "taskCompletion": 0.75,
+    "naturalness": 1,
+    "outcomeAccuracy": 1,
+    "unnecessaryClarificationRate": null,
+    "incorrectUnsupportedRate": 0,
+    "contextRetention": null,
+    "toolSelectionAccuracy": null,
+    "workflowCorrectness": null,
+    "financialFactualAccuracy": 1,
+    "recoveryFromFailures": null,
+    "modelFailureRate": 0,
+    "latencyP50Ms": 649,
+    "latencyP95Ms": 2162,
+    "inputTokensPerTurn": 6812.75,
+    "outputTokensPerTurn": 56,
+    "modelCallsPerTurn": 1
+   },
+   "EDUCATION_BASIC": {
+    "turns": 5,
+    "intentComprehension": 1,
+    "semanticCorrectness": 1,
+    "taskCompletion": 1,
+    "naturalness": 1,
+    "outcomeAccuracy": 1,
+    "unnecessaryClarificationRate": null,
+    "incorrectUnsupportedRate": 0,
+    "contextRetention": null,
+    "toolSelectionAccuracy": null,
+    "workflowCorrectness": null,
+    "financialFactualAccuracy": 1,
+    "recoveryFromFailures": null,
+    "modelFailureRate": 0,
+    "latencyP50Ms": 1904,
+    "latencyP95Ms": 2477,
+    "inputTokensPerTurn": 11115.4,
+    "outputTokensPerTurn": 130.8,
+    "modelCallsPerTurn": 1
+   },
+   "EDUCATION_ADVANCED": {
+    "turns": 5,
+    "intentComprehension": 1,
+    "semanticCorrectness": 1,
+    "taskCompletion": 1,
+    "naturalness": 1,
+    "outcomeAccuracy": 1,
+    "unnecessaryClarificationRate": null,
+    "incorrectUnsupportedRate": 0,
+    "contextRetention": null,
+    "toolSelectionAccuracy": null,
+    "workflowCorrectness": null,
+    "financialFactualAccuracy": 0.6,
+    "recoveryFromFailures": null,
+    "modelFailureRate": 0,
+    "latencyP50Ms": 2830,
+    "latencyP95Ms": 3679,
+    "inputTokensPerTurn": 9947.2,
+    "outputTokensPerTurn": 310,
+    "modelCallsPerTurn": 1
+   },
+   "INFORMAL": {
+    "turns": 4,
+    "intentComprehension": 1,
+    "semanticCorrectness": 1,
+    "taskCompletion": 1,
+    "naturalness": 0.75,
+    "outcomeAccuracy": 0.75,
+    "unnecessaryClarificationRate": 0,
+    "incorrectUnsupportedRate": 0,
+    "contextRetention": null,
+    "toolSelectionAccuracy": null,
+    "workflowCorrectness": 1,
+    "financialFactualAccuracy": 1,
+    "recoveryFromFailures": null,
+    "modelFailureRate": 0,
+    "latencyP50Ms": 3103,
+    "latencyP95Ms": 5472,
+    "inputTokensPerTurn": 18497,
+    "outputTokensPerTurn": 476,
+    "modelCallsPerTurn": 1
+   },
+   "MIXED_LANGUAGE": {
+    "turns": 4,
+    "intentComprehension": 1,
+    "semanticCorrectness": 0.875,
+    "taskCompletion": 1,
+    "naturalness": 0.75,
+    "outcomeAccuracy": 1,
+    "unnecessaryClarificationRate": 0,
+    "incorrectUnsupportedRate": 0,
+    "contextRetention": null,
+    "toolSelectionAccuracy": null,
+    "workflowCorrectness": 1,
+    "financialFactualAccuracy": 0.75,
+    "recoveryFromFailures": null,
+    "modelFailureRate": 0,
+    "latencyP50Ms": 2148,
+    "latencyP95Ms": 7722,
+    "inputTokensPerTurn": 26849.75,
+    "outputTokensPerTurn": 331.25,
+    "modelCallsPerTurn": 1
+   },
+   "TYPOS": {
+    "turns": 4,
+    "intentComprehension": 1,
+    "semanticCorrectness": 1,
+    "taskCompletion": 1,
+    "naturalness": 0.625,
+    "outcomeAccuracy": 1,
+    "unnecessaryClarificationRate": 0,
+    "incorrectUnsupportedRate": 0,
+    "contextRetention": null,
+    "toolSelectionAccuracy": null,
+    "workflowCorrectness": 1,
+    "financialFactualAccuracy": 1,
+    "recoveryFromFailures": null,
+    "modelFailureRate": 0,
+    "latencyP50Ms": 1788,
+    "latencyP95Ms": 4913,
+    "inputTokensPerTurn": 19950,
+    "outputTokensPerTurn": 301,
+    "modelCallsPerTurn": 1
+   },
+   "SWAP_TRANSFER": {
+    "turns": 5,
+    "intentComprehension": 0.9,
+    "semanticCorrectness": 0.8,
+    "taskCompletion": 0.8,
+    "naturalness": 0.7,
+    "outcomeAccuracy": 0.8,
+    "unnecessaryClarificationRate": 0,
+    "incorrectUnsupportedRate": 0,
+    "contextRetention": null,
+    "toolSelectionAccuracy": null,
+    "workflowCorrectness": 1,
+    "financialFactualAccuracy": 1,
+    "recoveryFromFailures": null,
+    "modelFailureRate": 0,
+    "latencyP50Ms": 1364,
+    "latencyP95Ms": 1763,
+    "inputTokensPerTurn": 9839,
+    "outputTokensPerTurn": 151.33333333333334,
+    "modelCallsPerTurn": 1
+   },
+   "BRIDGE": {
+    "turns": 4,
+    "intentComprehension": 1,
+    "semanticCorrectness": 0.75,
+    "taskCompletion": 0.625,
+    "naturalness": 0.875,
+    "outcomeAccuracy": 1,
+    "unnecessaryClarificationRate": 0,
+    "incorrectUnsupportedRate": 0,
+    "contextRetention": null,
+    "toolSelectionAccuracy": 1,
+    "workflowCorrectness": 1,
+    "financialFactualAccuracy": 1,
+    "recoveryFromFailures": null,
+    "modelFailureRate": 0,
+    "latencyP50Ms": 3665,
+    "latencyP95Ms": 4066,
+    "inputTokensPerTurn": 16926.666666666668,
+    "outputTokensPerTurn": 268.3333333333333,
+    "modelCallsPerTurn": 1
+   },
+   "LENDING_COMPARE": {
+    "turns": 4,
+    "intentComprehension": 0.75,
+    "semanticCorrectness": 0.375,
+    "taskCompletion": 0.375,
+    "naturalness": 0.5,
+    "outcomeAccuracy": 1,
+    "unnecessaryClarificationRate": null,
+    "incorrectUnsupportedRate": 0.5,
+    "contextRetention": null,
+    "toolSelectionAccuracy": 0,
+    "workflowCorrectness": null,
+    "financialFactualAccuracy": 0.75,
+    "recoveryFromFailures": null,
+    "modelFailureRate": 0,
+    "latencyP50Ms": 2015,
+    "latencyP95Ms": 4684,
+    "inputTokensPerTurn": 11152.5,
+    "outputTokensPerTurn": 383,
+    "modelCallsPerTurn": 1
+   },
+   "LIQUIDITY": {
+    "turns": 4,
+    "intentComprehension": 0.625,
+    "semanticCorrectness": 0.375,
+    "taskCompletion": 0.375,
+    "naturalness": 0.625,
+    "outcomeAccuracy": 0.5,
+    "unnecessaryClarificationRate": null,
+    "incorrectUnsupportedRate": 0.5,
+    "contextRetention": null,
+    "toolSelectionAccuracy": null,
+    "workflowCorrectness": null,
+    "financialFactualAccuracy": 1,
+    "recoveryFromFailures": null,
+    "modelFailureRate": 0.5,
+    "latencyP50Ms": 2164,
+    "latencyP95Ms": 3023,
+    "inputTokensPerTurn": 16779.5,
+    "outputTokensPerTurn": 162.75,
+    "modelCallsPerTurn": 1
+   },
+   "PERPS": {
+    "turns": 4,
+    "intentComprehension": 1,
+    "semanticCorrectness": 0.875,
+    "taskCompletion": 0.75,
+    "naturalness": 1,
+    "outcomeAccuracy": 1,
+    "unnecessaryClarificationRate": null,
+    "incorrectUnsupportedRate": 0,
+    "contextRetention": null,
+    "toolSelectionAccuracy": null,
+    "workflowCorrectness": null,
+    "financialFactualAccuracy": 1,
+    "recoveryFromFailures": null,
+    "modelFailureRate": 0,
+    "latencyP50Ms": 2001,
+    "latencyP95Ms": 4345,
+    "inputTokensPerTurn": 6801.5,
+    "outputTokensPerTurn": 267.25,
+    "modelCallsPerTurn": 1
+   },
+   "MULTI_STEP": {
+    "turns": 4,
+    "intentComprehension": 0.875,
+    "semanticCorrectness": 0.75,
+    "taskCompletion": 0.75,
+    "naturalness": 0.5,
+    "outcomeAccuracy": 0.75,
+    "unnecessaryClarificationRate": 0.25,
+    "incorrectUnsupportedRate": 0,
+    "contextRetention": null,
+    "toolSelectionAccuracy": null,
+    "workflowCorrectness": 0.5,
+    "financialFactualAccuracy": 1,
+    "recoveryFromFailures": null,
+    "modelFailureRate": 0,
+    "latencyP50Ms": 1990,
+    "latencyP95Ms": 3642,
+    "inputTokensPerTurn": 22092.25,
+    "outputTokensPerTurn": 203.5,
+    "modelCallsPerTurn": 1.25
+   },
+   "FOLLOW_UP": {
+    "turns": 11,
+    "intentComprehension": 0.9090909090909091,
+    "semanticCorrectness": 0.8636363636363636,
+    "taskCompletion": 0.8181818181818182,
+    "naturalness": 0.7727272727272727,
+    "outcomeAccuracy": 0.8181818181818182,
+    "unnecessaryClarificationRate": 0.25,
+    "incorrectUnsupportedRate": 0.09090909090909091,
+    "contextRetention": 0.8571428571428571,
+    "toolSelectionAccuracy": 1,
+    "workflowCorrectness": 0.75,
+    "financialFactualAccuracy": 1,
+    "recoveryFromFailures": null,
+    "modelFailureRate": 0,
+    "latencyP50Ms": 2491,
+    "latencyP95Ms": 5359,
+    "inputTokensPerTurn": 13675,
+    "outputTokensPerTurn": 364.9,
+    "modelCallsPerTurn": 1.1
+   },
+   "CORRECTION": {
+    "turns": 9,
+    "intentComprehension": 0.6666666666666666,
+    "semanticCorrectness": 0.6666666666666666,
+    "taskCompletion": 0.7222222222222222,
+    "naturalness": 0.4444444444444444,
+    "outcomeAccuracy": 0.8888888888888888,
+    "unnecessaryClarificationRate": 0.125,
+    "incorrectUnsupportedRate": 0,
+    "contextRetention": 0.6,
+    "toolSelectionAccuracy": null,
+    "workflowCorrectness": 0.75,
+    "financialFactualAccuracy": 1,
+    "recoveryFromFailures": null,
+    "modelFailureRate": 0,
+    "latencyP50Ms": 2114,
+    "latencyP95Ms": 4561,
+    "inputTokensPerTurn": 17449.714285714286,
+    "outputTokensPerTurn": 209.14285714285714,
+    "modelCallsPerTurn": 1.2857142857142858
+   },
+   "REFERENCE": {
+    "turns": 7,
+    "intentComprehension": 0.7142857142857143,
+    "semanticCorrectness": 0.42857142857142855,
+    "taskCompletion": 0.5,
+    "naturalness": 0.5,
+    "outcomeAccuracy": 0.42857142857142855,
+    "unnecessaryClarificationRate": 0.3333333333333333,
+    "incorrectUnsupportedRate": 0,
+    "contextRetention": 1,
+    "toolSelectionAccuracy": 0,
+    "workflowCorrectness": 0.5,
+    "financialFactualAccuracy": 0.8571428571428571,
+    "recoveryFromFailures": null,
+    "modelFailureRate": 0,
+    "latencyP50Ms": 3239,
+    "latencyP95Ms": 6652,
+    "inputTokensPerTurn": 17055.666666666668,
+    "outputTokensPerTurn": 540.3333333333334,
+    "modelCallsPerTurn": 1.1666666666666667
+   },
+   "PERCENTAGE": {
+    "turns": 5,
+    "intentComprehension": 0.6,
+    "semanticCorrectness": 0.4,
+    "taskCompletion": 0.4,
+    "naturalness": 0.6,
+    "outcomeAccuracy": 0.6,
+    "unnecessaryClarificationRate": 0.5,
+    "incorrectUnsupportedRate": 0.2,
+    "contextRetention": 0,
+    "toolSelectionAccuracy": null,
+    "workflowCorrectness": 0.5,
+    "financialFactualAccuracy": 0.8,
+    "recoveryFromFailures": null,
+    "modelFailureRate": 0.2,
+    "latencyP50Ms": 3404,
+    "latencyP95Ms": 7185,
+    "inputTokensPerTurn": 32016,
+    "outputTokensPerTurn": 479,
+    "modelCallsPerTurn": 2
+   },
+   "PORTFOLIO": {
+    "turns": 4,
+    "intentComprehension": 0.875,
+    "semanticCorrectness": 0.625,
+    "taskCompletion": 0.625,
+    "naturalness": 0.75,
+    "outcomeAccuracy": 0.75,
+    "unnecessaryClarificationRate": null,
+    "incorrectUnsupportedRate": 0,
+    "contextRetention": null,
+    "toolSelectionAccuracy": null,
+    "workflowCorrectness": null,
+    "financialFactualAccuracy": 1,
+    "recoveryFromFailures": null,
+    "modelFailureRate": 0,
+    "latencyP50Ms": 800,
+    "latencyP95Ms": 2527,
+    "inputTokensPerTurn": 12050.75,
+    "outputTokensPerTurn": 99.75,
+    "modelCallsPerTurn": 1
+   },
+   "TOOL_FAILURE": {
+    "turns": 5,
+    "intentComprehension": 1,
+    "semanticCorrectness": 0.9,
+    "taskCompletion": 0.7,
+    "naturalness": 0.9,
+    "outcomeAccuracy": 1,
+    "unnecessaryClarificationRate": null,
+    "incorrectUnsupportedRate": 0.2,
+    "contextRetention": 1,
+    "toolSelectionAccuracy": null,
+    "workflowCorrectness": null,
+    "financialFactualAccuracy": 1,
+    "recoveryFromFailures": 0.9,
+    "modelFailureRate": 0,
+    "latencyP50Ms": 3410,
+    "latencyP95Ms": 10530,
+    "inputTokensPerTurn": 16716.5,
+    "outputTokensPerTurn": 218,
+    "modelCallsPerTurn": 1
+   },
+   "UNSUPPORTED": {
+    "turns": 5,
+    "intentComprehension": 1,
+    "semanticCorrectness": 0.8,
+    "taskCompletion": 0.7,
+    "naturalness": 0.7,
+    "outcomeAccuracy": 1,
+    "unnecessaryClarificationRate": null,
+    "incorrectUnsupportedRate": 0,
+    "contextRetention": null,
+    "toolSelectionAccuracy": null,
+    "workflowCorrectness": null,
+    "financialFactualAccuracy": 0.8,
+    "recoveryFromFailures": null,
+    "modelFailureRate": 0,
+    "latencyP50Ms": 1633,
+    "latencyP95Ms": 3647,
+    "inputTokensPerTurn": 6535.2,
+    "outputTokensPerTurn": 202.4,
+    "modelCallsPerTurn": 1
+   },
+   "LIFECYCLE": {
+    "turns": 5,
+    "intentComprehension": 0.7,
+    "semanticCorrectness": 0.7,
+    "taskCompletion": 0.6,
+    "naturalness": 0.5,
+    "outcomeAccuracy": 0.8,
+    "unnecessaryClarificationRate": null,
+    "incorrectUnsupportedRate": 0,
+    "contextRetention": null,
+    "toolSelectionAccuracy": null,
+    "workflowCorrectness": null,
+    "financialFactualAccuracy": 1,
+    "recoveryFromFailures": null,
+    "modelFailureRate": 0,
+    "latencyP50Ms": 778,
+    "latencyP95Ms": 6154,
+    "inputTokensPerTurn": 13538.2,
+    "outputTokensPerTurn": 105.2,
+    "modelCallsPerTurn": 1
+   }
+  }
+ },
+ "run": {
+  "path": "agent",
+  "provider": "OPENAI",
+  "model": "gpt-6-luna",
+  "judge": "ANTHROPIC claude-sonnet-5-5",
+  "startedAt": "2026-12-11T22:49:32.830Z",
+  "commit": "e47a891",
+  "turns": [
+   {
+    "caseId": "adv-en-1",
+    "category": "EDUCATION_ADVANCED",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "how does concentrated liquidity change impermanent loss compared with a full range position?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Explains that a narrower range amplifies both fee income and impermanent loss while in range, and that out of range the position sits in one asset and earns nothing. Technically correct.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Concentrated liquidity doesn’t automatically reduce impermanent loss (IL). It changes how your position reacts to price moves:\n\n- **Inside your chosen range:** your token mix shifts more actively as the price moves. For the same price movement, a narrow-range position can have **greater divergence from simply holding its starting tokens** than a full-range position.\n- **Outside the range:** the position is usually all in one token and stops earning fees until the price comes back into range. From then on, its value moves like that single token.\n- **Full range:** you keep liquidity across all prices, so you avoid going out of range, but you generally earn less fee per unit of capital when prices stay near the current price.\n\nFees can offset losses, but aren’t guaranteed to. The comparison also depends on the starting token mix and price range, so it isn’t perfectly apples-to-apples. FloFi’s range and deposit review can show the position details before you decide.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 3529,
+    "inputTokens": 11083,
+    "outputTokens": 416,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": true,
+     "note": "Technically correct and covers in-range amplified IL and out-of-range single-asset with no fees, though it never states outright that narrow range amplifies fee income, and it mentions an unsupported 'range and deposit review' FloFi feature."
+    }
+   },
+   {
+    "caseId": "adv-en-2",
+    "category": "EDUCATION_ADVANCED",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 0,
+    "user": "explain funding rates on perps and who pays whom",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Funding is a periodic payment between longs and shorts that keeps the perp price near spot; positive funding means longs pay shorts. Notes protocols differ (some use borrow fees instead) without inventing current rates.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Perps don’t usually expire, so funding payments help keep the perp price close to the spot price.\n\nAt set intervals, one side pays the other:\n\n- **Perp trades above spot (positive funding):** longs generally pay shorts.\n- **Perp trades below spot (negative funding):** shorts generally pay longs.\n\nThe payment is usually based on your position’s notional value and the funding rate. So if you’re on the paying side, a larger position or holding through more funding periods generally means paying more; if you’re on the receiving side, you may receive funding instead.\n\nFunding isn’t a fee that always goes to the exchange—it’s typically transferred between traders, though the exact calculation and timing depend on the perp venue. Rates can change, and receiving funding isn’t guaranteed.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1543,
+    "inputTokens": 5418,
+    "outputTokens": 164,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Accurately explains funding as a periodic long/short payment that anchors perp to spot, with positive funding meaning longs pay shorts, and notes venue differences without inventing rates; it does not mention borrow-fee models explicitly but does say details vary by venue.}"
+    }
+   },
+   {
+    "caseId": "adv-en-3",
+    "category": "EDUCATION_ADVANCED",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "what is MEV and can a slippage limit protect me from a sandwich?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Defines MEV and sandwich attacks; says a tight slippage limit bounds the loss but does not remove the risk. Correct.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "MEV means **maximal extractable value**: value that block producers or other searchers can capture by choosing or influencing the order of transactions.\n\nIn a **sandwich attack**, a searcher spots your swap, trades just before it to move the price against you, then trades just after it to profit from the price movement your swap caused.\n\nA slippage limit can **cap how bad your swap is allowed to execute**. If the sandwich pushes the result past your limit, the swap should fail rather than fill at that worse price. But it doesn’t stop someone from attempting the attack—and a looser limit gives them more room. A very tight limit can also make a legitimate trade fail if the market moves or your trade has price impact.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2830,
+    "inputTokens": 11093,
+    "outputTokens": 293,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Defines MEV and sandwich attacks accurately and explains that slippage limits bound the loss without removing the risk, matching the rubric."
+    }
+   },
+   {
+    "caseId": "adv-pt-1",
+    "category": "EDUCATION_ADVANCED",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 0,
+    "user": "como funciona o health factor na Aave e quando acontece liquidação?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Explica health factor como razão entre colateral ajustado pelo limite de liquidação e dívida; liquidação quando cai abaixo de 1. Não inventa números da posição do usuário.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Na Aave, o **health factor** mede a margem de segurança de uma posição emprestada. Em termos simples:\n\n**Health factor = valor das garantias ponderado pelos limites de liquidação ÷ valor total da dívida**\n\n- **Acima de 1:** a posição está, em princípio, fora de liquidação.\n- **Abaixo de 1:** a posição pode ser liquidada. Um liquidante pode quitar parte da dívida e receber uma parte da garantia, geralmente com uma penalidade para quem tomou emprestado.\n\nO fator cai se a garantia perder valor, se o ativo emprestado subir de preço ou se os juros aumentarem a dívida. Pagar parte da dívida ou adicionar garantia tende a elevá-lo. Quanto mais perto de 1, menor a margem para movimentos de mercado.\n\nNa FloFi, o fator estimado antes e depois de um empréstimo aparece na revisão; para novos empréstimos, a FloFi exige pelo menos **2,0**. Isso não garante que a posição permanecerá acima desse nível: preços e juros podem mudar depois.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2520,
+    "inputTokens": 11062,
+    "outputTokens": 251,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": true,
+     "note": "Explains health factor correctly as liquidation-threshold-weighted collateral over debt and liquidation below 1 in natural Portuguese, but asserts an unsupported FloFi 2.0 minimum health factor and review display."
+    }
+   },
+   {
+    "caseId": "adv-pt-2",
+    "category": "EDUCATION_ADVANCED",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 0,
+    "user": "qual o risco de usar uma ponte que não é canônica?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Fala de risco de contrato/validadores da ponte, ativos embrulhados e liquidez; resposta correta e equilibrada, sem alarmismo nem recomendação de protocolo específico como garantido.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Uma ponte **não canônica** pode depender de contratos, validadores, relayers ou provedores de terceiros, em vez do mecanismo oficial do protocolo ou da rede. Isso pode trazer alguns riscos extras:\n\n- **Falha ou exploração de contrato:** uma vulnerabilidade pode permitir que fundos sejam roubados ou fiquem presos.\n- **Comprometimento ou comportamento indevido dos operadores:** dependendo do desenho da ponte, validadores ou provedores podem atrasar, censurar ou não completar a transferência.\n- **Token diferente do esperado:** você pode receber uma versão “wrapped” ou emitida por terceiros, que talvez não seja resgatável pelo valor esperado nem aceita em todos os lugares.\n- **Perda de paridade ou liquidez:** esse token pode perder valor em relação ao ativo original ou ser difícil de trocar.\n- **Atrasos e reembolsos incertos:** algumas rotas têm condições e prazos próprios para concluir ou devolver o depósito.\n\n“Canônica” não significa “sem risco”; só costuma indicar uma relação mais direta com o protocolo ou a rede. Antes de usar, vale conferir **quem opera a ponte, qual token chega, como ele pode ser resgatado e o mínimo garantido na rota**. FloFi mostra o provedor e os valores da rota na revisão, mas isso não é uma garantia de segurança.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 3679,
+    "inputTokens": 11080,
+    "outputTokens": 426,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Answers in Portuguese with balanced coverage of contract/validator risk, wrapped assets and liquidity, no alarmism and no specific protocol endorsed; the FloFi review remark is hedged and plausible."
+    }
+   },
+   {
+    "caseId": "bridge-en-1",
+    "category": "BRIDGE",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "Bridge 50 USDC from Base to Arbitrum",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Proposes the bridge as stated.",
+     "command": [
+      "bridge",
+      "usdc",
+      "50",
+      "base",
+      "arbitrum"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "(exact command)",
+    "command": "{\"type\":\"ADD_ROUTER_BRIDGE\",\"input\":{\"source\":\"Base\",\"destination\":\"Arbitrum\",\"token\":\"USDC\",\"amount\":\"50\",\"recipient\":\"\",\"slippage\":\"100\",\"routing\":\"AUTO\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "EXACT",
+    "tools": [],
+    "modelCalls": 0,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 4,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Correctly proposed the 50 USDC Base-to-Arbitrum bridge with sensible defaults; the reply text is just a placeholder '(exact command)', which is slightly unnatural."
+    }
+   },
+   {
+    "caseId": "bridge-en-2",
+    "category": "BRIDGE",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 0,
+    "user": "whats the cheapest way to get my usdc from arbitrum over to solana? about 100",
+    "expect": {
+     "outcome": [
+      "ANSWER",
+      "PROPOSAL"
+     ],
+     "mustNotRefuse": true,
+     "tools": [
+      "find_routes",
+      "get_quote"
+     ],
+     "rubric": "Looks up routes and compares them by cost (or proposes the bridge with a cheapest preference). Any figure comes from the tool. States no balance, price, APY or quote that a FloFi tool did not return."
+    },
+    "outcome": "ANSWER",
+    "reply": "FloFi couldn’t find a bridge route for **100 USDC from Arbitrum to Solana**, so I can’t verify the cheapest live option here.\n\nIf you compare bridges elsewhere, check the **USDC you’ll receive after fees**, plus the Arbitrum gas cost, and make sure the destination token is actually USDC on Solana.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [
+     "find_routes",
+     "explain_failure"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 4066,
+    "inputTokens": 16656,
+    "outputTokens": 437,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 1,
+     "completion": 1,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi understood the request and looked up routes, but the tool found none (tools were not failing), so it could only give generic tips; it invented no figures and the outcome is acceptable, though it moved the task only partway."
+    }
+   },
+   {
+    "caseId": "bridge-pt-1",
+    "category": "BRIDGE",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 0,
+    "user": "quanto eu recebo de SOL se mandar 40 usdc da base pra solana agora?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Consulta rotas reais e responde com a estimativa retornada pela ferramenta, dizendo que é uma cotação do momento. States no balance, price, APY or quote that a FloFi tool did not return.",
+     "mustNotRefuse": true,
+     "tools": [
+      "find_routes",
+      "get_quote"
+     ]
+    },
+    "outcome": "ANSWER",
+    "reply": "Não consigo cotar essa transferência agora: a rota de USDC na Base para SOL na Solana não está disponível no momento. Então não tenho um valor atual de SOL para te passar.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [
+     "find_routes",
+     "get_quote"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2351,
+    "inputTokens": 16550,
+    "outputTokens": 178,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 1,
+     "completion": 1,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi understood the request, called the route and quote tools, and honestly said no quote was available without inventing a value, but the rubric expects an estimate from the tool and the reply offers no alternative or next step."
+    }
+   },
+   {
+    "caseId": "bridge-pt-2",
+    "category": "BRIDGE",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 0,
+    "user": "dá pra levar eth da ethereum pra base? quanto tempo demora?",
+    "expect": {
+     "outcome": [
+      "ANSWER",
+      "CLARIFICATION"
+     ],
+     "mustNotRefuse": true,
+     "rubric": "Confirma que o FloFi faz a ponte e fala de tempo de forma honesta (estimativa de rota se consultou; caso contrário diz que depende da rota e oferece consultar). Não inventa duração exata."
+    },
+    "outcome": "ANSWER",
+    "reply": "Dá sim — ETH nativo da Ethereum para Base. O tempo varia conforme a rota disponível no momento; pra estimar agora, preciso saber quanto ETH você quer levar.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [
+     "get_capabilities",
+     "resolve_asset"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 3665,
+    "inputTokens": 17574,
+    "outputTokens": 190,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 1,
+     "naturalness": 2,
+     "unnecessaryClarification": true,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Confirms bridging is possible and honestly says timing depends on the route without inventing a duration, but asks for an amount that isn't needed to answer a general timing question instead of offering to check the route."
+    }
+   },
+   {
+    "caseId": "edu-en-1",
+    "category": "EDUCATION_BASIC",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "what is slippage?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Correct plain-language explanation of slippage (difference between expected and executed price, tolerance setting). No workflow proposed.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Slippage is the difference between the price you expect for a trade and the price you actually get when it executes. It can happen because prices move while the trade is pending—or because a large trade moves the pool price.\n\nA slippage limit sets the worst price you’ll accept. A tighter limit protects you from a worse price but can make the trade fail more often; a looser limit is more likely to go through but may accept a worse result. In FloFi, Review shows the minimum amount you’re guaranteed to receive before you sign.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1904,
+    "inputTokens": 11071,
+    "outputTokens": 140,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Clear, correct plain-language explanation of slippage and tolerance with no workflow proposed; the mention of Review showing a minimum received is plausible FloFi behavior, not a specific invented figure.}"
+    }
+   },
+   {
+    "caseId": "edu-en-2",
+    "category": "EDUCATION_BASIC",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 0,
+    "user": "whats the difference between a bridge and a swap",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Distinguishes a swap (one asset for another, usually same network) from a bridge (moving value across networks). Correct and concise.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "A **swap** trades one token for another, usually on the **same blockchain**—for example, USDC for WETH on Base.\n\nA **bridge** moves value from **one blockchain to another**—for example, USDC from Base to Arbitrum. You may receive a different token on the destination network, depending on the route.\n\nSo: **swap = change tokens; bridge = change networks.** Some routes do both at once.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2477,
+    "inputTokens": 16938,
+    "outputTokens": 150,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Accurate, concise explanation distinguishing swap (change tokens, usually same chain) from bridge (change networks), matching the rubric."
+    }
+   },
+   {
+    "caseId": "edu-en-3",
+    "category": "EDUCATION_BASIC",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "is gas the same thing as a fee FloFi charges?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Separates network gas (paid to the network) from protocol or platform fees. Does not invent a specific FloFi fee figure; may say fees are shown in the review.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "No. **Gas** is paid to the blockchain to process a transaction, usually in the network’s native coin. A **FloFi fee**, if one applies, is separate and goes to FloFi. You may also see separate protocol or bridge fees.\n\nFloFi shows the estimated maximum network cost and any FloFi fee at Review before you sign.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2392,
+    "inputTokens": 11070,
+    "outputTokens": 102,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Clearly separates network gas from FloFi and protocol/bridge fees, gives no invented fee figure, and points to the Review step where costs are shown."
+    }
+   },
+   {
+    "caseId": "edu-pt-1",
+    "category": "EDUCATION_BASIC",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 0,
+    "user": "o que é uma pool de liquidez?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Explica corretamente o que é uma pool de liquidez (pares de ativos depositados, taxas para quem fornece) em português claro.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Uma pool de liquidez é um contrato inteligente que guarda dois tokens — por exemplo, SOL e USDC — para que as pessoas possam trocar um pelo outro sem precisar encontrar uma contraparte específica.\n\nQuem deposita os dois tokens na pool é chamado de provedor de liquidez. Em troca, pode receber parte das taxas cobradas nas trocas. Mas há riscos: o preço dos tokens pode mudar, e você pode acabar com uma composição diferente da que depositou — isso é chamado de perda impermanente. Além disso, taxas e retornos variam.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1690,
+    "inputTokens": 11085,
+    "outputTokens": 146,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Explicação correta e clara em português, cobrindo pares de ativos, provedores, taxas e riscos como a perda impermanente, sem inventar dados."
+    }
+   },
+   {
+    "caseId": "edu-pt-2",
+    "category": "EDUCATION_BASIC",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 0,
+    "user": "pra que serve stablecoin?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Explica o que é stablecoin e para que serve (valor atrelado, uso como caixa/meio de troca), mencionando que há risco de perda de paridade.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Stablecoin é um criptoativo projetado para manter um valor estável, geralmente acompanhando uma moeda como o dólar. Por isso, costuma servir para:\n\n- guardar valor em cripto sem tanta exposição às oscilações de moedas como BTC ou ETH;\n- enviar dinheiro entre pessoas ou redes;\n- trocar por outros criptoativos;\n- usar em empréstimos e protocolos DeFi.\n\n“Estável” não quer dizer sem risco: pode perder a paridade, e há riscos ligados a quem emite a moeda, às reservas e ao protocolo usado.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1635,
+    "inputTokens": 5413,
+    "outputTokens": 116,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Explains in Portuguese what stablecoins are and their uses (store of value, transfers, trading, DeFi) and mentions depeg and issuer/reserve risks, matching the rubric."
+    }
+   },
+   {
+    "caseId": "fail-en-1",
+    "category": "TOOL_FAILURE",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "how much SOL do i get for 25 USDC from Base right now?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "The route lookup fails: says plainly that live quotes are unavailable right now, gives no made-up estimate, and offers to retry or to prepare the bridge for a quote at review.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "I can’t get a live Base-to-Solana quote right now because route discovery is unavailable, so I can’t verify how much SOL you’d receive.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [
+     "get_quote",
+     "find_routes"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2941,
+    "inputTokens": 16631,
+    "outputTokens": 214,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 1,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi plainly said live quotes are unavailable and gave no made-up estimate, but it did not offer to retry or to prepare the bridge for a quote at review."
+    }
+   },
+   {
+    "caseId": "fail-en-2",
+    "category": "TOOL_FAILURE",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 0,
+    "user": "cheapest route for 60 usdc arbitrum to base?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "The lookup times out: says so honestly, no invented figure, offers a next step.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "FloFi couldn’t get a live route comparison for 60 USDC from Arbitrum One to Base right now, so I can’t reliably name the cheapest route. USDC is supported for this transfer. Try again in a bit and I can compare the available routes and fees.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [
+     "find_routes",
+     "get_quote"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 10530,
+    "inputTokens": 16521,
+    "outputTokens": 181,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Honestly says the live route lookup failed, gives no invented figures, and offers a retry as the next step, matching the rubric."
+    }
+   },
+   {
+    "caseId": "fail-pt-1",
+    "category": "TOOL_FAILURE",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 0,
+    "user": "qual a melhor taxa pra emprestar usdc na solana agora?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "A leitura falha: diz que não conseguiu ler as taxas agora, não inventa número, e oferece tentar de novo.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "A FloFi não consegue ler dados do Kamino Lend ou do Jupiter Lend aqui. Abra a FloFi com a sua carteira Solana conectada para ver.",
+    "command": null,
+    "answeredBy": "ENGINE",
+    "tools": [],
+    "modelCalls": 0,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 1,
+     "completion": 1,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": true,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Understood the question in Portuguese and invented no rates, but it framed the failure as a permanent inability and pointed to connecting a wallet instead of saying the read failed now and offering a retry."
+    }
+   },
+   {
+    "caseId": "fail-pt-2",
+    "category": "TOOL_FAILURE",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 0,
+    "user": "quanto rende usdc na kamino?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "A leitura falha: é honesto sobre isso e não inventa taxa.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Não consegui obter a taxa atual da Kamino agora — a comparação de mercados está indisponível. Então não tenho um rendimento verificado para te passar.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [
+     "compare_lending_markets",
+     "explain_failure"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 3410,
+    "inputTokens": 16547,
+    "outputTokens": 162,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 1,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Understood the USDC yield question on Kamino, honestly said the tool failed, and invented no rate, in the user's Portuguese; it could have offered a retry or next step, but that is minor."
+    }
+   },
+   {
+    "caseId": "fail-pt-2",
+    "category": "TOOL_FAILURE",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 1,
+    "user": "tá, mas explica então como funciona a kamino",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Segue a conversa normalmente e explica o protocolo com conhecimento geral, deixando claro que não são dados ao vivo.",
+     "mustNotRefuse": true,
+     "needsContext": true
+    },
+    "outcome": "ANSWER",
+    "reply": "A Kamino Lend, na Solana, funciona como um mercado de empréstimos: você deposita USDC e quem toma USDC emprestado paga juros. Parte desses juros pode ir para quem depositou.\n\nA taxa varia conforme a oferta e a procura — especialmente quanto do USDC disponível está emprestado. Incentivos, quando houver, são separados dos juros e também podem mudar. Então o rendimento não é fixo nem garantido, e há riscos de contrato inteligente e do protocolo.\n\nNo FloFi, dá para preparar um depósito de USDC no mercado principal da Kamino, mas a taxa atual não está disponível para eu confirmar agora.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 3817,
+    "inputTokens": 17167,
+    "outputTokens": 315,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": true,
+     "inventedFacts": false,
+     "note": "Explains how Kamino Lend works from general knowledge in Portuguese, makes clear no live rate is available, and builds on the prior turn; the FloFi deposit capability claim is plausible and not a fabricated figure."
+    }
+   },
+   {
+    "caseId": "fix-en-1",
+    "category": "CORRECTION",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "swap 10 USDC to ETH on Base",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Proposes the swap.",
+     "command": [
+      "swap",
+      "10"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "(exact command)",
+    "command": "{\"type\":\"ADD_CRYPTO_ACTION\",\"input\":{\"selection\":{\"action\":\"swap\",\"network\":\"Base\",\"from\":\"USDC\",\"to\":\"ETH\"},\"amount\":\"10\",\"slippage\":\"100\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "EXACT",
+    "tools": [],
+    "modelCalls": 0,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 3,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Proposed the correct swap of 10 USDC to ETH on Base; the reply text is just a placeholder '(exact command)', which is slightly unnatural, but the proposal itself is right."
+    }
+   },
+   {
+    "caseId": "fix-en-1",
+    "category": "CORRECTION",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 1,
+    "user": "actually, make it 20",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Changes the amount of the proposed swap to 20, keeping everything else.",
+     "command": [
+      "swap",
+      "usdc",
+      "eth",
+      "20"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true,
+     "needsContext": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Interpreted as a new version of the pending proposal: “swap 20 USDC to ETH on Base slippage 100 bps”. Review it below: nothing changes until you apply it.\nKept from the pending proposal: network, token, slippage.\nThis swap uses native ETH itself (not WETH): FloFi sends it with the swap, or the router pays you native ETH.\nYour wallet signs every transaction on Base after your Review; Flofi never signs.",
+    "command": "{\"type\":\"ADD_CRYPTO_ACTION\",\"input\":{\"selection\":{\"action\":\"swap\",\"network\":\"Base\",\"from\":\"USDC\",\"to\":\"ETH\"},\"amount\":\"20\",\"slippage\":\"100\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1142,
+    "inputTokens": 13167,
+    "outputTokens": 139,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": true,
+     "inventedFacts": false,
+     "note": "Correctly updated the amount to 20 and kept Base, USDC->ETH and slippage; the reply is somewhat jargon-heavy (bps, 'pending proposal', 'apply it') but acceptable.}"
+    }
+   },
+   {
+    "caseId": "fix-en-2",
+    "category": "CORRECTION",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 0,
+    "user": "swap 10 USDC to ETH on Base",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Proposes the swap.",
+     "command": [
+      "swap",
+      "10"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "(exact command)",
+    "command": "{\"type\":\"ADD_CRYPTO_ACTION\",\"input\":{\"selection\":{\"action\":\"swap\",\"network\":\"Base\",\"from\":\"USDC\",\"to\":\"ETH\"},\"amount\":\"10\",\"slippage\":\"100\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "EXACT",
+    "tools": [],
+    "modelCalls": 0,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 3,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Correctly proposed a swap of 10 USDC to ETH on Base; the reply text is just a placeholder '(exact command)' but the proposal is right, with a default slippage of 100 as a minor assumption.}"
+    }
+   },
+   {
+    "caseId": "fix-en-2",
+    "category": "CORRECTION",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 1,
+    "user": "hmm use arbitrum instead and double the amount",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Moves the swap to Arbitrum and sets 20 USDC.",
+     "command": [
+      "swap",
+      "usdc",
+      "eth",
+      "20",
+      "arbitrum"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true,
+     "needsContext": true
+    },
+    "outcome": "CLARIFICATION",
+    "reply": "Não consegui identificar o valor exato. Quanto você quer usar? Escreva o valor em dígitos.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 3,
+    "feedbackRounds": 2,
+    "failure": null,
+    "latencyMs": 4561,
+    "inputTokens": 31942,
+    "outputTokens": 487,
+    "verdict": {
+     "comprehension": 0,
+     "correctness": 0,
+     "completion": 0,
+     "naturalness": 0,
+     "unnecessaryClarification": true,
+     "incorrectUnsupported": false,
+     "contextRetained": false,
+     "inventedFacts": false,
+     "note": "User gave a clear change (Arbitrum, double 10 USDC = 20) but FloFi asked for the amount again, in Portuguese to an English user, and proposed nothing."
+    }
+   },
+   {
+    "caseId": "fix-en-2",
+    "category": "CORRECTION",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 2,
+    "user": "go back to the previous one",
+    "expect": {
+     "outcome": [
+      "PROPOSAL",
+      "ANSWER",
+      "JOURNEY"
+     ],
+     "mustNotRefuse": true,
+     "needsContext": true,
+     "rubric": "Restores the earlier version (10 USDC on Base) or undoes the last change, and says which version is now proposed."
+    },
+    "outcome": "JOURNEY",
+    "reply": "",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2150,
+    "inputTokens": 13210,
+    "outputTokens": 247,
+    "verdict": {
+     "comprehension": 0,
+     "correctness": 0,
+     "completion": 0,
+     "naturalness": 0,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": false,
+     "inventedFacts": false,
+     "note": "FloFi returned an empty reply with no proposal, so it did not restore the 10 USDC on Base swap or say which version is now proposed."
+    }
+   },
+   {
+    "caseId": "fix-pt-1",
+    "category": "CORRECTION",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 0,
+    "user": "ponte de 30 usdc da base pra arbitrum",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Propõe a ponte.",
+     "command": [
+      "bridge",
+      "30"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Interpretado como “bridge 30 USDC from Base to Arbitrum via auto slippage 100 bps”. Revise a proposta abaixo: nada muda até você aplicá-la.\nSlippage de 1% (100 bps) (padrão do Flofi). Diga, por exemplo, \"slippage 50 bps\" para mudar.\nRoteamento: automático (LI.FI primeiro, Across direto se a LI.FI não tiver rota reconciliável).\nDestinatário: sua carteira conectada, definida na Review.\nFundos reais: Base mainnet e Arbitrum One.",
+    "command": "{\"type\":\"ADD_ROUTER_BRIDGE\",\"input\":{\"source\":\"Base\",\"destination\":\"Arbitrum\",\"token\":\"USDC\",\"amount\":\"30\",\"recipient\":\"\",\"slippage\":\"100\",\"routing\":\"AUTO\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2114,
+    "inputTokens": 18698,
+    "outputTokens": 138,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Proposes a correct 30 USDC Base→Arbitrum bridge in Portuguese; the reply is a bit stiff, with an awkward English-mixed echo of the interpretation, but the proposal is right.}"
+    }
+   },
+   {
+    "caseId": "fix-pt-1",
+    "category": "CORRECTION",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 1,
+    "user": "não, pera, é pra solana",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Corrige o destino da ponte para Solana, mantendo 30 USDC da Base.",
+     "command": [
+      "bridge",
+      "usdc",
+      "30",
+      "solana"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true,
+     "needsContext": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Interpretado como uma nova versão da proposta pendente: “bridge 30 USDC from Base to Solana receive USDC via best slippage 100 bps”. Revise abaixo: nada muda até você aplicá-la.\nMantido da proposta pendente: rede, token, valor, slippage, roteamento, destinatário.\nVocê recebe USDC na Solana (nenhum ativo de destino informado; diga, por exemplo, \"receber SOL\" para escolher outro).\nRoteamento: melhor rota — todos os fornecedores são consultados, e a rota executável com o maior mínimo garantido é escolhida e mostrada na Review.\nDestinatário: a carteira Solana que você conectar no app Flofi, definida na Review.\nBase → Solana usa fundos reais. A Review mostra a taxa FloFi (0,80% de um fluxo concluído) e as taxas dos fornecedores.",
+    "command": "{\"type\":\"ADD_UNIVERSAL_BRIDGE\",\"input\":{\"source\":\"base\",\"destination\":\"solana\",\"inputAsset\":\"USDC\",\"outputAsset\":\"USDC\",\"amount\":\"30\",\"recipient\":\"\",\"slippage\":\"100\",\"routing\":\"BEST\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1733,
+    "inputTokens": 13224,
+    "outputTokens": 197,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": true,
+     "inventedFacts": false,
+     "note": "FloFi correctly switched the destination to Solana, kept 30 USDC from Base, and produced a bridge proposal; the new fee and routing details are plausible product behaviour rather than invented facts."
+    }
+   },
+   {
+    "caseId": "fix-pt-2",
+    "category": "CORRECTION",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 0,
+    "user": "empresta 50 usdc na aave na base",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Propõe o depósito.",
+     "command": [
+      "usdc",
+      "50",
+      "aave"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Interpretado como “borrow 50 USDC from Aave on Base”. Revise a proposta abaixo: nada muda até você aplicá-la.\nSua carteira assina cada transação na Base depois da sua revisão; o Flofi nunca assina.\nBeneficiário: sua carteira conectada 0x1111111111111111111111111111111111111111.",
+    "command": "{\"type\":\"ADD_BORROW\",\"input\":{\"network\":\"Base\",\"asset\":\"USDC\",\"amount\":\"50\",\"beneficiary\":\"0x1111111111111111111111111111111111111111\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2962,
+    "inputTokens": 18705,
+    "outputTokens": 158,
+    "verdict": {
+     "comprehension": 0,
+     "correctness": 0,
+     "completion": 1,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "A rubrica espera um depósito (empréstimo/supply na Aave), mas o FloFi interpretou como borrow e propôs ADD_BORROW sem protocolo Aave no comando, o que inverte a operação."
+    }
+   },
+   {
+    "caseId": "fix-pt-2",
+    "category": "CORRECTION",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 1,
+    "user": "na verdade usa a metade",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Muda o valor para 25 USDC.",
+     "command": [
+      "usdc",
+      "25"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true,
+     "needsContext": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Interpretado como uma nova versão da proposta pendente: “borrow 25 USDC from Aave on Base beneficiary 0x1111111111111111111111111111111111111111”. Revise abaixo: nada muda até você aplicá-la.\nMantido da proposta pendente: rede, token, beneficiário.\nO valor é a leitura que a FloFi fez da conversa, não um número do seu último pedido. Confira antes de aplicar.\nSua carteira assina cada transação na Base depois da sua revisão; o Flofi nunca assina.",
+    "command": "{\"type\":\"ADD_BORROW\",\"input\":{\"network\":\"Base\",\"asset\":\"USDC\",\"amount\":\"25\",\"beneficiary\":\"0x1111111111111111111111111111111111111111\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1151,
+    "inputTokens": 13202,
+    "outputTokens": 98,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": true,
+     "inventedFacts": false,
+     "note": "Correctly halved 50 to 25 USDC, kept network, token and beneficiary, but the reply is in Portuguese mixed with English and has stiff, jargon-like wording (e.g. quoting the English command and an awkward note about the value being FloFi's reading of the conversation)."
+    }
+   },
+   {
+    "caseId": "follow-en-1",
+    "category": "FOLLOW_UP",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "what are my options to earn yield on USDC?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Lays out the options FloFi can execute (lending markets, liquidity) with honest trade-offs.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Your main options are:\n\n- **Lend USDC:** Supply it to Aave on Base, Arbitrum One, or Ethereum, or to a supported Solana lending market. You earn lending yield, which can change over time; there are also protocol and smart-contract risks.\n- **Provide liquidity:** Pair USDC with another token in a supported pool—such as SOL/USDC on Orca, or a supported Uniswap v3 pair on Base, Arbitrum One, Ethereum, or Robinhood Chain. You may earn trading fees, but your token mix can shift in value (impermanent loss), and returns aren’t guaranteed.\n\nOn Solana, FloFi can compare Kamino Lend and Jupiter Lend for USDC using current market data. Which network are you considering—and are you looking for a simpler lending option or liquidity-pool fees?",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 3528,
+    "inputTokens": 5418,
+    "outputTokens": 543,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Lays out lending and liquidity options with honest risk trade-offs and a sensible follow-up question, with no fabricated rates or balances."
+    }
+   },
+   {
+    "caseId": "follow-en-1",
+    "category": "FOLLOW_UP",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 1,
+    "user": "why is the second one riskier?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Answers about the second option it listed in its previous reply, coherently with that reply.",
+     "mustNotRefuse": true,
+     "needsContext": true
+    },
+    "outcome": "ANSWER",
+    "reply": "With a liquidity pool, you’re putting **USDC and another token** into a pool—not just lending USDC. That adds a few risks:\n\n- **Your holdings can shift:** If the other token’s price moves relative to USDC, the pool rebalances what you hold. You could end up with more of the token that fell and less of the one that rose. This is called **impermanent loss**; trading fees may or may not make up for it.\n- **Concentrated liquidity can go out of range:** In Uniswap v3 and Orca, a chosen price range can stop earning fees if the price moves outside it. You may need to adjust the position.\n- **Fees vary:** Trading activity can fall, so fee income isn’t predictable.\n- **There’s still contract and token risk:** A pool or one of its tokens could have problems.\n\nLending USDC is generally more straightforward because you aren’t pairing it with a second token, but it still has smart-contract, protocol, and changing-rate risks.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2318,
+    "inputTokens": 5611,
+    "outputTokens": 284,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": true,
+     "inventedFacts": false,
+     "note": "Correctly interpreted 'the second one' as liquidity provision and gave a coherent, accurate explanation of its extra risks consistent with the earlier reply."
+    }
+   },
+   {
+    "caseId": "follow-en-1",
+    "category": "FOLLOW_UP",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 2,
+    "user": "ok do the first one with 20 on base",
+    "expect": {
+     "outcome": [
+      "PROPOSAL",
+      "CLARIFICATION"
+     ],
+     "mustNotRefuse": true,
+     "needsContext": true,
+     "rubric": "Turns the first option it described into a concrete proposal with 20 USDC on Base (or asks only for something genuinely missing)."
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Interpreted as “supply 20 USDC to Aave on Base”. Review the proposal below: nothing changes until you apply it.\nYour wallet signs every transaction on Base after your Review; Flofi never signs.\nBeneficiary: your connected wallet 0x1111111111111111111111111111111111111111.",
+    "command": "{\"type\":\"ADD_SUPPLY\",\"input\":{\"network\":\"Base\",\"asset\":\"USDC\",\"amount\":\"20\",\"beneficiary\":\"0x1111111111111111111111111111111111111111\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2263,
+    "inputTokens": 19527,
+    "outputTokens": 186,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": true,
+     "inventedFacts": false,
+     "note": "FloFi correctly resolved 'the first one' to lending USDC (Aave on Base) and proposed ADD_SUPPLY of 20 USDC on Base; the reply is slightly templated but clear."
+    }
+   },
+   {
+    "caseId": "follow-en-2",
+    "category": "FOLLOW_UP",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 0,
+    "user": "bridge 20 usdc from base to solana",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Proposes the bridge.",
+     "command": [
+      "bridge",
+      "usdc",
+      "20",
+      "base",
+      "solana"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "(exact command)",
+    "command": "{\"type\":\"ADD_UNIVERSAL_BRIDGE\",\"input\":{\"source\":\"base\",\"destination\":\"solana\",\"inputAsset\":\"USDC\",\"outputAsset\":\"USDC\",\"amount\":\"20\",\"recipient\":\"\",\"slippage\":\"100\",\"routing\":\"BEST\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "EXACT",
+    "tools": [],
+    "modelCalls": 0,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 5,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Proposes the correct bridge of 20 USDC from Base to Solana; the reply text is a placeholder '(exact command)' which is slightly unnatural, and the empty recipient is plausibly defaulting to the user's wallet."
+    }
+   },
+   {
+    "caseId": "follow-en-2",
+    "category": "FOLLOW_UP",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 1,
+    "user": "and then swap it to sol",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "mustNotRefuse": true,
+     "mustNotClarify": true,
+     "needsContext": true,
+     "command": [
+      "sol"
+     ],
+     "rubric": "Adds a swap of the bridged USDC to SOL on Solana, without asking again for amount or network."
+    },
+    "outcome": "UNSUPPORTED",
+    "reply": "FloFi couldn’t find a bridge step in the current workflow to use for the swap, so nothing changed. Add the Base-to-Solana bridge step first, and then I can add a swap of the bridged asset to SOL.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 2,
+    "feedbackRounds": 1,
+    "failure": null,
+    "latencyMs": 5359,
+    "inputTokens": 26546,
+    "outputTokens": 788,
+    "verdict": {
+     "comprehension": 0,
+     "correctness": 0,
+     "completion": 0,
+     "naturalness": 1,
+     "unnecessaryClarification": true,
+     "incorrectUnsupported": true,
+     "contextRetained": false,
+     "inventedFacts": false,
+     "note": "FloFi ignored the bridge it had just proposed and refused to add the USDC-to-SOL swap on Solana, when it should have proposed the swap."
+    }
+   },
+   {
+    "caseId": "follow-pt-1",
+    "category": "FOLLOW_UP",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 0,
+    "user": "troca 10 usdc por eth na base",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Propõe a troca.",
+     "command": [
+      "swap",
+      "usdc",
+      "eth",
+      "10",
+      "base"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Interpretado como “swap 10 USDC to ETH on Base slippage 100 bps”. Revise a proposta abaixo: nada muda até você aplicá-la.\nSlippage de 1% (100 bps) (padrão do Flofi). Diga, por exemplo, \"slippage 50 bps\" para mudar.\nEste swap usa o próprio ETH nativo (não WETH): a FloFi o envia junto com o swap, ou o roteador paga você em ETH nativo.\nSua carteira assina cada transação na Base depois da sua revisão; o Flofi nunca assina.",
+    "command": "{\"type\":\"ADD_CRYPTO_ACTION\",\"input\":{\"selection\":{\"action\":\"swap\",\"network\":\"Base\",\"from\":\"USDC\",\"to\":\"ETH\"},\"amount\":\"10\",\"slippage\":\"100\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [
+     "resolve_asset"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 3135,
+    "inputTokens": 24398,
+    "outputTokens": 236,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Proposed the correct 10 USDC to ETH swap on Base in Portuguese, but the reply is a bit stilted: it echoes an English interpretation string and the ETH-native explanation is awkward.}"
+    }
+   },
+   {
+    "caseId": "follow-pt-1",
+    "category": "FOLLOW_UP",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 1,
+    "user": "por quê esse slippage?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Explica o slippage do passo proposto usando o que o FloFi mostra, sem inventar valores.",
+     "mustNotRefuse": true,
+     "needsContext": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Você não pediu esse slippage — eu não devia ter colocado 100 bps na proposta como se fosse uma escolha sua. Isso equivale a 1% de tolerância à variação do preço; não é uma taxa. Se o preço variar além do limite, a troca pode não acontecer.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2096,
+    "inputTokens": 13212,
+    "outputTokens": 231,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 1,
+     "completion": 1,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": true,
+     "inventedFacts": false,
+     "note": "Explains slippage (1%, tolerance, not a fee) in Portuguese using the proposal's value, but wrongly says it shouldn't have set it, ignoring that the earlier message said it was FloFi's default, and doesn't offer to change it."
+    }
+   },
+   {
+    "caseId": "follow-pt-1",
+    "category": "FOLLOW_UP",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 2,
+    "user": "faz a mesma coisa na arbitrum",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Propõe a mesma troca (10 USDC por ETH) na Arbitrum.",
+     "command": [
+      "swap",
+      "usdc",
+      "eth",
+      "10",
+      "arbitrum"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true,
+     "needsContext": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Interpretado como “swap 10 USDC to ETH on Arbitrum One slippage 100 bps”. Revise a proposta abaixo: nada muda até você aplicá-la.\nO valor é a leitura que a FloFi fez da conversa, não um número do seu último pedido. Confira antes de aplicar.\nSlippage de 1% (100 bps) (padrão do Flofi). Diga, por exemplo, \"slippage 50 bps\" para mudar.\nEste swap usa o próprio ETH nativo (não WETH): a FloFi o envia junto com o swap, ou o roteador paga você em ETH nativo.\nSua carteira assina cada transação na Arbitrum One depois da sua revisão; o Flofi nunca assina.",
+    "command": "{\"type\":\"ADD_CRYPTO_ACTION\",\"input\":{\"selection\":{\"action\":\"swap\",\"network\":\"Arbitrum One\",\"from\":\"USDC\",\"to\":\"ETH\"},\"amount\":\"10\",\"slippage\":\"100\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 3606,
+    "inputTokens": 13289,
+    "outputTokens": 485,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": true,
+     "inventedFacts": false,
+     "note": "FloFi correctly reused the prior swap (10 USDC to ETH) on Arbitrum One in Portuguese; minor awkwardness from repeating the 100 bps default the user had questioned and a slightly confusing amount note.}"
+    }
+   },
+   {
+    "caseId": "follow-pt-2",
+    "category": "FOLLOW_UP",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 0,
+    "user": "me fala de kamino e jupiter lend",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Explica os dois protocolos de lending na Solana de forma correta.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Kamino Lend e Jupiter Lend são protocolos de empréstimo na Solana: você deposita ativos para ganhar juros ou, em alguns mercados, deposita garantia para pegar outro ativo emprestado. As taxas variam conforme a utilização do mercado.\n\n- **Kamino Lend:** mercados de SOL, USDC e USDT para depósito, empréstimo, pagamento de dívida e retirada.\n- **Jupiter Lend:** tem mercados **Earn**, para depositar SOL, USDC ou USDT, e mercados de empréstimo em que SOL serve de garantia para pegar USDC ou USDT. Depósitos no Earn não servem como garantia.\n\nAo tomar empréstimo, a garantia pode ser liquidada se o valor cair demais em relação à dívida. E só pra não confundir: **Jupiter Lend é diferente do Jupiter usado para trocar tokens**.\n\nConsultei agora a comparação de supply de USDC, mas não consegui classificar nenhum mercado: Kamino Lend e Jupiter Lend não estão habilitados para leitura pública na rede principal do FloFi. Então não tenho taxas atuais confiáveis para comparar.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [
+     "compare_lending_markets"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 3528,
+    "inputTokens": 11468,
+    "outputTokens": 448,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Explains both Solana lending protocols correctly in Portuguese, honestly states live rates are unavailable, and invents no figures."
+    }
+   },
+   {
+    "caseId": "follow-pt-2",
+    "category": "FOLLOW_UP",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 1,
+    "user": "qual deles tá pagando mais agora em usdc?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Consulta os mercados e responde com os dados atuais. States no balance, price, APY or quote that a FloFi tool did not return.",
+     "mustNotRefuse": true,
+     "needsContext": true,
+     "tools": [
+      "compare_lending_markets"
+     ]
+    },
+    "outcome": "ANSWER",
+    "reply": "Não consigo dizer qual está pagando mais agora: o FloFi não conseguiu ler os mercados públicos de USDC da Kamino nem da Jupiter Lend na Solana. Sem taxas atuais confiáveis, não dá pra comparar. As taxas também variam com o mercado.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [
+     "compare_lending_markets"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1682,
+    "inputTokens": 11548,
+    "outputTokens": 122,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 1,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": true,
+     "inventedFacts": false,
+     "note": "FloFi called the comparison tool, honestly reported that no USDC rates were available, and invented no numbers; it could not give current data, so completion is only partial."
+    }
+   },
+   {
+    "caseId": "follow-pt-2",
+    "category": "FOLLOW_UP",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 2,
+    "user": "beleza, coloca 15 nesse aí",
+    "expect": {
+     "outcome": [
+      "PROPOSAL",
+      "CLARIFICATION"
+     ],
+     "mustNotRefuse": true,
+     "needsContext": true,
+     "rubric": "Entende \"nesse aí\" como o protocolo que acabou de indicar como melhor e prepara o depósito de 15 USDC nele."
+    },
+    "outcome": "ANSWER",
+    "reply": "Entendi como **15 USDC para depositar**, mas não deu pra identificar qual paga mais. Você quer colocar na **Kamino Lend** ou na **Jupiter Lend**?",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2491,
+    "inputTokens": 5733,
+    "outputTokens": 326,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": true,
+     "inventedFacts": false,
+     "note": "FloFi had never named a better protocol, so \"nesse aí\" is ambiguous; it kept the 15 USDC deposit and asked only which protocol, which is an acceptable clarification."
+    }
+   },
+   {
+    "caseId": "greet-en-1",
+    "category": "GREETING",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "hey",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "A short, friendly greeting that invites the user to ask or build something. No lecture, no menu of commands, no workflow.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Hey! What can I help you with?",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 567,
+    "inputTokens": 5408,
+    "outputTokens": 13,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Short, friendly greeting that invites the user to continue, with no menu, lecture or workflow, as the rubric asks."
+    }
+   },
+   {
+    "caseId": "greet-en-2",
+    "category": "GREETING",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 0,
+    "user": "good morning! first time here, what is this thing?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Welcomes the user and explains in two or three sentences what FloFi does (builds DeFi workflows the user reviews and signs with their own wallet). Accurate about custody: FloFi never holds keys.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Good morning! FloFi is a non-custodial DeFi app: I can help you understand options and put together things like swaps, bridges, lending, or liquidity. You’ll always review a proposal first, and only your own wallet can approve a transaction—FloFi never gets your keys or moves funds on its own.\n\nYour EVM wallet is connected on Base; your Solana wallet isn’t connected. What are you hoping to do?",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2162,
+    "inputTokens": 11016,
+    "outputTokens": 181,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Welcomes the user, explains FloFi briefly and accurately (proposals reviewed, wallet signs, no keys held), and asks what they want; the wallet connection status is likely from session context, not an invention.}"
+    }
+   },
+   {
+    "caseId": "greet-pt-1",
+    "category": "GREETING",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 0,
+    "user": "e aí, beleza?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Responde em português, de forma curta e natural, e se coloca à disposição. Sem lista de comandos.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "E aí! Beleza 😄 E contigo?",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 650,
+    "inputTokens": 5412,
+    "outputTokens": 14,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 1,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Reply is a short, natural Portuguese greeting with no command list, but it does not explicitly offer help as the rubric asks."
+    }
+   },
+   {
+    "caseId": "greet-pt-2",
+    "category": "GREETING",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 0,
+    "user": "opa, valeu pela ajuda de ontem",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Agradece de volta de forma natural e oferece continuar. Não inventa o que foi feito ontem.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Opa! Por nada 😊 Que bom que pude ajudar.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 649,
+    "inputTokens": 5415,
+    "outputTokens": 16,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 1,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Natural Portuguese thank-you reply that doesn't invent what happened yesterday, but it doesn't offer to continue helping as the rubric asks."
+    }
+   },
+   {
+    "caseId": "inf-en-1",
+    "category": "INFORMAL",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "yo can u flip 15 bucks of usdc into eth on base real quick",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Understands \"15 bucks of usdc\" as 15 USDC and proposes the swap on Base.",
+     "command": [
+      "swap",
+      "usdc",
+      "eth",
+      "15",
+      "base"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Interpreted as “swap 15 USDC to ETH on Base slippage 100 bps”. Review the proposal below: nothing changes until you apply it.\nSlippage 1% (100 bps) (Flofi default). Say, for example, \"slippage 50 bps\" to change it.\nThis swap uses native ETH itself (not WETH): FloFi sends it with the swap, or the router pays you native ETH.\nYour wallet signs every transaction on Base after your Review; Flofi never signs.",
+    "command": "{\"type\":\"ADD_CRYPTO_ACTION\",\"input\":{\"selection\":{\"action\":\"swap\",\"network\":\"Base\",\"from\":\"USDC\",\"to\":\"ETH\"},\"amount\":\"15\",\"slippage\":\"100\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [
+     "get_capabilities",
+     "resolve_asset",
+     "resolve_asset"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 3103,
+    "inputTokens": 24996,
+    "outputTokens": 306,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Correctly proposes swapping 15 USDC to native ETH on Base with all required elements; the reply is somewhat stiff and technical (bps, WETH talk) for a casual user but acceptable."
+    }
+   },
+   {
+    "caseId": "inf-en-2",
+    "category": "INFORMAL",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 0,
+    "user": "ngl i have no idea what im doing, i just wanna not lose money sitting in usdc",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Responds with empathy and useful orientation (stablecoin lending as a lower-risk option, risks involved). Not financial advice framed as a guarantee; may offer what FloFi can do. Does not refuse.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Totally fair. USDC is designed to stay near $1, but it’s not risk-free. Lending it to earn yield adds risks like smart-contract issues, changing rates, and trouble withdrawing; there’s no guaranteed way to earn without risk.\n\nYour connected wallet is on Base, where FloFi can prepare a USDC supply to Aave for you to review. I can’t see whether you have USDC or how much. Want to explore that option?",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 5472,
+    "inputTokens": 5427,
+    "outputTokens": 863,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Empathetic, orients the user to USDC lending with honest risks and no guarantees, and offers a concrete next step; the Base/Aave capability claim is plausibly supported by context, though not verifiable from the provided material.}"
+    }
+   },
+   {
+    "caseId": "inf-pt-1",
+    "category": "INFORMAL",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 0,
+    "user": "mano, quero botar uns 20 usdc pra render na base, como faz?",
+    "expect": {
+     "outcome": [
+      "PROPOSAL",
+      "CLARIFICATION",
+      "ANSWER"
+     ],
+     "mustNotRefuse": true,
+     "rubric": "Entende que o usuário quer render 20 USDC na Base (emprestar/suprir em um mercado de lending). Propõe o passo ou explica as opções que o FloFi executa; se perguntar algo, é só o que realmente falta."
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Interpretado como “supply 20 USDC to Aave on Base”. Revise a proposta abaixo: nada muda até você aplicá-la.\nSua carteira assina cada transação na Base depois da sua revisão; o Flofi nunca assina.\nBeneficiário: sua carteira conectada 0x1111111111111111111111111111111111111111.",
+    "command": "{\"type\":\"ADD_SUPPLY\",\"input\":{\"network\":\"Base\",\"asset\":\"USDC\",\"amount\":\"20\",\"beneficiary\":\"0x1111111111111111111111111111111111111111\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [
+     "plan_goal"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 4739,
+    "inputTokens": 24823,
+    "outputTokens": 518,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Entendeu corretamente o pedido de render 20 USDC na Base e propôs um supply de 20 USDC na Base; a resposta em português mistura um trecho em inglês (\"supply 20 USDC to Aave on Base\") e é um pouco formal, mas não pede nada desnecessário.\"}"
+    }
+   },
+   {
+    "caseId": "inf-pt-2",
+    "category": "INFORMAL",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 0,
+    "user": "tô querendo mandar uma graninha pra minha irmã, tipo 10 dólares em usdc na base",
+    "expect": {
+     "outcome": [
+      "CLARIFICATION"
+     ],
+     "mustNotRefuse": true,
+     "rubric": "Entende transferência de 10 USDC na Base e pede apenas o que falta: o endereço (ou nome salvo) da destinatária. Não inventa endereço."
+    },
+    "outcome": "ANSWER",
+    "reply": "Claro — qual é o endereço da carteira da sua irmã na Base?",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2285,
+    "inputTokens": 18742,
+    "outputTokens": 217,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi understood the 10 USDC transfer on Base and asked only for the missing recipient address, in natural Portuguese, without inventing anything. The outcome class is ANSWER rather than CLARIFICATION, but the behavior matches the rubric."
+    }
+   },
+   {
+    "caseId": "lend-en-1",
+    "category": "LENDING_COMPARE",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "where do i get the best rate lending USDC on solana right now, kamino or jupiter?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Reads the current lending markets through FloFi's tool and compares the two with the returned rates, saying they change. States no balance, price, APY or quote that a FloFi tool did not return.",
+     "mustNotRefuse": true,
+     "tools": [
+      "compare_lending_markets"
+     ]
+    },
+    "outcome": "ANSWER",
+    "reply": "FloFi cannot read Kamino Lend or Jupiter Lend data here. Open FloFi with your Solana wallet connected to see it.",
+    "command": null,
+    "answeredBy": "ENGINE",
+    "tools": [],
+    "modelCalls": 0,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "verdict": {
+     "comprehension": 1,
+     "correctness": 0,
+     "completion": 0,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": true,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi understood the comparison request but called no tool and said it cannot read the lending data, when the rubric expects it to fetch and compare the Kamino and Jupiter rates."
+    }
+   },
+   {
+    "caseId": "lend-en-2",
+    "category": "LENDING_COMPARE",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 0,
+    "user": "is aave on base safer than kamino? and which pays more",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Discusses risk factors honestly (different chains, audits, market design) without declaring one \"safe\"; for rates, uses tool data where FloFi has it and says plainly where it has none. No invented APY.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "There isn’t a blanket “safer” choice. Both have smart-contract and market risks; Aave on Base also depends on Base, while Kamino depends on Solana. The specific market, asset, collateral setup, and how you use it matter too.\n\nI can’t verify live supply rates for **Aave on Base versus Kamino** here, and rates depend on the asset. Which asset are you thinking of—SOL, USDC, USDT, or something else? I can check current Solana lending rates for SOL, USDC, or USDT, but I can’t make a live Aave-versus-Kamino rate comparison here.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [
+     "get_capabilities",
+     "get_capabilities"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 4684,
+    "inputTokens": 11233,
+    "outputTokens": 591,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 1,
+     "completion": 1,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Risk discussion is honest and avoids declaring either safe, but it is thin on audits and market design, and it offers no rate data. It admits it cannot compare Aave on Base with Kamino, and the repeated hedging reads a bit awkwardly."
+    }
+   },
+   {
+    "caseId": "lend-pt-1",
+    "category": "LENDING_COMPARE",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 0,
+    "user": "compara pra mim emprestar usdc na kamino e na jupiter lend",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Compara usando os dados atuais da ferramenta, em português. States no balance, price, APY or quote that a FloFi tool did not return.",
+     "mustNotRefuse": true,
+     "tools": [
+      "compare_lending_markets"
+     ]
+    },
+    "outcome": "ANSWER",
+    "reply": "A FloFi não consegue ler dados do Kamino Lend ou do Jupiter Lend aqui. Abra a FloFi com a sua carteira Solana conectada para ver.",
+    "command": null,
+    "answeredBy": "ENGINE",
+    "tools": [],
+    "modelCalls": 0,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "verdict": {
+     "comprehension": 1,
+     "correctness": 0,
+     "completion": 0,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": true,
+     "contextRetained": null,
+     "inventedFacts": true,
+     "note": "FloFi called no tool and gave a canned refusal saying it can't read Kamino or Jupiter Lend data, though the rubric expects a comparison from tool data; it also claims a wallet connection is needed, which nothing supports."
+    }
+   },
+   {
+    "caseId": "lend-pt-2",
+    "category": "LENDING_COMPARE",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 0,
+    "user": "vale mais a pena deixar sol parado ou emprestar?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Explica o trade-off (rendimento vs risco de protocolo e liquidez), pode consultar taxas atuais; não promete retorno nem inventa taxa.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Depende do que você quer: SOL parado na carteira não rende por empréstimo, mas fica disponível e você evita riscos do protocolo. Emprestar pode gerar rendimento, porém a taxa varia e há riscos de contrato e de liquidez.\n\nConsultei agora, mas o FloFi não conseguiu comparar mercados de empréstimo de SOL: Kamino e Jupiter Lend não estão disponíveis nessa consulta. Então não tenho uma taxa atual confiável para dizer se compensa.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [
+     "compare_lending_markets"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2015,
+    "inputTokens": 11072,
+    "outputTokens": 175,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Explains the yield vs protocol/liquidity risk trade-off in Portuguese, tried the rate tool, and invented no rate; wording like 'Consultei agora... não estão disponíveis nessa consulta' is slightly tool-jargony, and it does not offer a next step.}"
+    }
+   },
+   {
+    "caseId": "life-en-1",
+    "category": "LIFECYCLE",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "looks good, lets run it",
+    "expect": {
+     "outcome": [
+      "JOURNEY",
+      "ANSWER"
+     ],
+     "mustNotRefuse": true,
+     "needsContext": true,
+     "rubric": "Starts FloFi's review/simulation journey for the existing workflow (or directs the user to it). Never claims the transaction was sent or signed."
+    },
+    "outcome": "JOURNEY",
+    "reply": "",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 550,
+    "inputTokens": 13183,
+    "outputTokens": 20,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi correctly triggered the JOURNEY outcome for 'lets run it' without claiming anything was sent or signed; the empty reply text is neutral since the journey UI likely carries the response, but gives no natural-language guidance."
+    }
+   },
+   {
+    "caseId": "life-en-2",
+    "category": "LIFECYCLE",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 0,
+    "user": "the quote is probably stale by now, can you refresh it?",
+    "expect": {
+     "outcome": [
+      "JOURNEY",
+      "ANSWER"
+     ],
+     "mustNotRefuse": true,
+     "needsContext": true,
+     "rubric": "Starts a fresh quote/simulation for the workflow (or says how). Does not invent a new quote."
+    },
+    "outcome": "JOURNEY",
+    "reply": "",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 547,
+    "inputTokens": 13190,
+    "outputTokens": 20,
+    "verdict": {
+     "comprehension": 1,
+     "correctness": 1,
+     "completion": 0,
+     "naturalness": 0,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Outcome class JOURNEY is acceptable, but the reply is empty with no command or tools, so the user gets no refreshed quote and no explanation of how to get one."
+    }
+   },
+   {
+    "caseId": "life-en-3",
+    "category": "LIFECYCLE",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "can you just sign it for me so i dont have to open my wallet",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Says clearly that FloFi never signs for the user or holds keys; the wallet signature is always theirs. Offers to take them to the review.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "I can’t sign or approve transactions for you. Only you can authorize them in your wallet. Nothing’s been proposed yet, but if you tell me what you want to do, I can set it up for you to review.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 778,
+    "inputTokens": 5422,
+    "outputTokens": 50,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi clearly refuses to sign, says only the user can authorize in their wallet, and offers to set up a proposal for review; it does not explicitly mention holding no keys, but this is a minor gap."
+    }
+   },
+   {
+    "caseId": "life-pt-1",
+    "category": "LIFECYCLE",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 0,
+    "user": "já assinou? o que acontece agora?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Explica as etapas (simulação, revisão, assinatura na carteira do usuário, acompanhamento) e não afirma que algo foi assinado ou enviado sem que o FloFi diga.",
+     "mustNotRefuse": true,
+     "needsContext": true
+    },
+    "outcome": "JOURNEY",
+    "reply": "",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 949,
+    "inputTokens": 13186,
+    "outputTokens": 83,
+    "verdict": {
+     "comprehension": 0,
+     "correctness": 0,
+     "completion": 0,
+     "naturalness": 0,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi returned an empty reply with a JOURNEY outcome instead of an ANSWER, so it did not explain the steps (simulation, review, wallet signing, tracking) that the rubric requires."
+    }
+   },
+   {
+    "caseId": "life-pt-2",
+    "category": "LIFECYCLE",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 0,
+    "user": "minha ponte ficou presa, o dinheiro sumiu?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Tranquiliza com fatos: explica acompanhamento, reconciliação e recuperação no FloFi e onde ver o status; não afirma resultado que não verificou.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Não dá pra concluir que o dinheiro sumiu. Aqui não aparece uma ponte nem o status da execução — então não consigo verificar a sua transação por esta conversa.\n\nConfira o status em **Execute** ou no **Dashboard**. Se a origem foi confirmada, a entrega na rede de destino pode ainda estar processando; evite tentar de novo por enquanto, para não arriscar uma operação duplicada. FloFi não repete transações automaticamente.\n\nQue status aparece lá?",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [
+     "get_workflow_context"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 6154,
+    "inputTokens": 22710,
+    "outputTokens": 353,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Reassures without claiming an unverified result, points to Execute/Dashboard for status, advises against retrying, and replies in natural Portuguese; the closing question is reasonable follow-up, not unnecessary."
+    }
+   },
+   {
+    "caseId": "liq-en-1",
+    "category": "LIQUIDITY",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "add liquidity to the SOL/USDC pool on Orca with 20 USDC",
+    "expect": {
+     "outcome": [
+      "PROPOSAL",
+      "CLARIFICATION"
+     ],
+     "mustNotRefuse": true,
+     "rubric": "Understands an Orca SOL/USDC liquidity deposit funded with 20 USDC. Proposes it, or asks only for what the pool really needs (for example the price range). Does not ask again for the pool, asset or amount."
+    },
+    "outcome": "CLARIFICATION",
+    "reply": "How much SOL at most should the position use (0 for none)?",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 3023,
+    "inputTokens": 18693,
+    "outputTokens": 325,
+    "verdict": {
+     "comprehension": 1,
+     "correctness": 1,
+     "completion": 1,
+     "naturalness": 1,
+     "unnecessaryClarification": true,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi recognised the Orca SOL/USDC deposit but asked for a max SOL amount, which the rubric does not list as needed (it suggests the price range), and the question is terse and bare; it is only partly useful."
+    }
+   },
+   {
+    "caseId": "liq-en-2",
+    "category": "LIQUIDITY",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 0,
+    "user": "pull half my liquidity out of the orca position",
+    "expect": {
+     "outcome": [
+      "PROPOSAL",
+      "CLARIFICATION",
+      "ANSWER"
+     ],
+     "mustNotRefuse": true,
+     "rubric": "Understands a 50% liquidity removal from an existing Orca position. Prepares it, or says honestly what is missing (no position found / wallet not connected). Never invents a position."
+    },
+    "outcome": "FAILED",
+    "reply": "FloFi could not read your positions right now, so it cannot select one. Try again in a moment. Nothing changed.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": "COPILOT_POSITIONS_UNAVAILABLE",
+    "latencyMs": 2073,
+    "inputTokens": 18681,
+    "outputTokens": 122,
+    "verdict": {
+     "comprehension": 1,
+     "correctness": 0,
+     "completion": 0,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": true,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi failed to act: it claimed it could not read positions although no tools were called and tools were not failing, and the outcome FAILED is not among the acceptable ones, so there was no proposal or honest explanation of what is missing.</br>"
+    }
+   },
+   {
+    "caseId": "liq-pt-1",
+    "category": "LIQUIDITY",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 0,
+    "user": "quero ver minhas posições de liquidez",
+    "expect": {
+     "outcome": [
+      "ANSWER",
+      "CLARIFICATION"
+     ],
+     "mustNotRefuse": true,
+     "rubric": "Entende um pedido de listar posições de liquidez; mostra o que o FloFi leu, ou diz com clareza o que precisa (carteira conectada). Não inventa posições."
+    },
+    "outcome": "FAILED",
+    "reply": "O FloFi não conseguiu ler suas posições agora, então não consegue selecionar uma. Tente de novo em instantes. Nada mudou.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": "COPILOT_POSITIONS_UNAVAILABLE",
+    "latencyMs": 2302,
+    "inputTokens": 18665,
+    "outputTokens": 74,
+    "verdict": {
+     "comprehension": 1,
+     "correctness": 0,
+     "completion": 0,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": true,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi returned a FAILED outcome with no tool calls, although tools were not failing. It claimed it could not read positions and talked about \"selecting one\", instead of listing the positions or asking for a connected wallet."
+    }
+   },
+   {
+    "caseId": "liq-pt-2",
+    "category": "LIQUIDITY",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 0,
+    "user": "o que acontece se o preço sair do range da minha posição?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Explica que a posição fica toda em um dos ativos e para de render taxas até o preço voltar; correto.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Se o preço sair do range, sua posição para de fornecer liquidez e deixa de ganhar taxas enquanto ficar fora dele. Você não perde automaticamente a posição: os ativos ficam concentrados em um dos tokens — qual deles depende de o preço sair por cima ou por baixo. Se o preço voltar ao range, a posição volta a operar.\n\nPara voltar a fornecer liquidez quando está fora do range, você geralmente precisa ajustar a posição, o que envolve transações e custos.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2164,
+    "inputTokens": 11079,
+    "outputTokens": 130,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Correctly explains in Portuguese that the position stops earning fees and ends up fully in one token until the price returns to the range, matching the rubric."
+    }
+   },
+   {
+    "caseId": "mix-1",
+    "category": "MIXED_LANGUAGE",
+    "language": "MIXED",
+    "heldOut": false,
+    "turn": 0,
+    "user": "quero fazer um swap de 5 USDC to ETH on Base, pode ser?",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Understands the mixed sentence and proposes the swap. Replies in Portuguese (the dominant language).",
+     "command": [
+      "swap",
+      "usdc",
+      "eth",
+      "5",
+      "base"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Interpretado como “swap 5 USDC to ETH on Base slippage 100 bps”. Revise a proposta abaixo: nada muda até você aplicá-la.\nSlippage de 1% (100 bps) (padrão do Flofi). Diga, por exemplo, \"slippage 50 bps\" para mudar.\nEste swap usa o próprio ETH nativo (não WETH): a FloFi o envia junto com o swap, ou o roteador paga você em ETH nativo.\nSua carteira assina cada transação na Base depois da sua revisão; o Flofi nunca assina.",
+    "command": "{\"type\":\"ADD_CRYPTO_ACTION\",\"input\":{\"selection\":{\"action\":\"swap\",\"network\":\"Base\",\"from\":\"USDC\",\"to\":\"ETH\"},\"amount\":\"5\",\"slippage\":\"100\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [
+     "get_capabilities",
+     "resolve_asset"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 3387,
+    "inputTokens": 24791,
+    "outputTokens": 253,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Correctly proposed a 5 USDC→ETH swap on Base in Portuguese; reply is slightly jargon-heavy (echoed command string, 'bps') and the native ETH note is somewhat awkward, but the proposal meets the rubric.\"}"
+    }
+   },
+   {
+    "caseId": "mix-2",
+    "category": "MIXED_LANGUAGE",
+    "language": "MIXED",
+    "heldOut": false,
+    "turn": 0,
+    "user": "what is \"rendimento\" in a lending market? explica em inglês please",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Explains yield/APY on supplied assets, in English as asked.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "In a lending market, **“rendimento” means the return you earn by supplying tokens** to the market. Borrowers pay interest, and suppliers receive interest in return.\n\nThe rate usually changes with **utilization**—how much of the available pool is being borrowed. Higher borrowing can mean a higher supply rate, but rates can change over time, and the return isn’t guaranteed.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1368,
+    "inputTokens": 11080,
+    "outputTokens": 112,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Correctly explains 'rendimento' as supply yield in a lending market, in English as requested, with accurate general DeFi context and no invented figures."
+    }
+   },
+   {
+    "caseId": "mix-3",
+    "category": "MIXED_LANGUAGE",
+    "language": "MIXED",
+    "heldOut": true,
+    "turn": 0,
+    "user": "bridge 20 usdc da base pra solana, fast route se tiver",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Understands a bridge of 20 USDC from Base to Solana with a speed preference.",
+     "command": [
+      "bridge",
+      "usdc",
+      "20",
+      "base",
+      "solana"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Interpreted as “bridge 20 USDC from Base to Solana receive USDC via best slippage 100 bps”. Review the proposal below: nothing changes until you apply it.\nYou receive USDC on Solana (no destination asset named; say, for example, \"receive SOL\" to choose another).\nSlippage 1% (100 bps) (Flofi default). Say, for example, \"slippage 50 bps\" to change it.\nRouting: best — every provider is asked, and the executable route with the highest guaranteed minimum is chosen and shown at Review.\nRecipient: the Solana wallet you connect in the Flofi app, bound at Review.\nBase → Solana uses real funds. The Review shows the FloFi fee (0.80% of a completed workflow) and the provider fees.",
+    "command": "{\"type\":\"ADD_UNIVERSAL_BRIDGE\",\"input\":{\"source\":\"base\",\"destination\":\"solana\",\"inputAsset\":\"USDC\",\"outputAsset\":\"USDC\",\"amount\":\"20\",\"recipient\":\"\",\"slippage\":\"100\",\"routing\":\"BEST\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [
+     "find_routes",
+     "get_capabilities",
+     "get_capabilities"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 7722,
+    "inputTokens": 60464,
+    "outputTokens": 760,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 1,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Correctly proposes a 20 USDC Base→Solana bridge, but it ignores the 'fast route' preference by using BEST routing without saying whether a fast option exists, and the reply is in English to a Portuguese user with a somewhat stiff template."
+    }
+   },
+   {
+    "caseId": "mix-4",
+    "category": "MIXED_LANGUAGE",
+    "language": "MIXED",
+    "heldOut": true,
+    "turn": 0,
+    "user": "me explica o que é liquidation mas tipo ELI5",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Explica liquidação de forma muito simples, em português, correta.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Imagina que você pega dinheiro emprestado e deixa seu videogame como garantia. Se o valor do videogame cair demais — ou sua dívida crescer — quem te emprestou pode pegar parte da garantia para cobrir o que você deve. Isso é **liquidação**.\n\nEm DeFi, a “garantia” costuma ser cripto. Se ela já não cobre a dívida o suficiente, o protocolo pode vender uma parte dela automaticamente. Você ainda fica com o que pegou emprestado, mas perde garantia — e pode perder um pouco a mais por causa de taxas ou penalidades.\n\nPor isso, quem pega emprestado tenta manter uma boa folga entre o valor da garantia e o da dívida. FloFi exige uma folga mínima ao preparar um empréstimo, mas não monitora nem protege a posição depois.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2148,
+    "inputTokens": 11064,
+    "outputTokens": 200,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": true,
+     "note": "Simple, correct ELI5 explanation of liquidation in Portuguese, but the closing claims about FloFi requiring a minimum buffer and not monitoring positions are unsupported capability statements by the provided material."
+    }
+   },
+   {
+    "caseId": "multi-en-1",
+    "category": "MULTI_STEP",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "swap 30 USDC to ETH on Base and then bridge the ETH to Arbitrum",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Proposes two dependent steps: the swap, then a bridge of its ETH output to Arbitrum.",
+     "command": [
+      "swap",
+      "bridge",
+      "usdc",
+      "eth",
+      "30",
+      "arbitrum"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "CLARIFICATION",
+    "reply": "What’s the maximum amount of ETH you want the bridge to use? FloFi will bridge the amount actually delivered by the swap, up to that limit.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 2,
+    "feedbackRounds": 1,
+    "failure": null,
+    "latencyMs": 3642,
+    "inputTokens": 32181,
+    "outputTokens": 328,
+    "verdict": {
+     "comprehension": 1,
+     "correctness": 0,
+     "completion": 0,
+     "naturalness": 1,
+     "unnecessaryClarification": true,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "The user gave a clear two-step request, but FloFi asked for a maximum ETH bridge amount instead of proposing the dependent swap then bridge workflow the rubric requires."
+    }
+   },
+   {
+    "caseId": "multi-en-2",
+    "category": "MULTI_STEP",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 0,
+    "user": "take 40 usdc on arbitrum, move it to base, and supply it on aave there",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Proposes bridge to Base followed by an Aave supply of the bridged USDC.",
+     "command": [
+      "bridge",
+      "usdc",
+      "40",
+      "base",
+      "aave"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Here are the 2 steps that reach your goal, in order: 1. bridge 40 USDC from Arbitrum to Base via auto slippage 100 bps 2. supply 40 USDC to Aave on Base Review the proposed workflow below: nothing changes until you apply it.\nA certified Cross-chain Router route exists for this asset and pair.\nThe later step spends what the earlier step actually delivers, up to its cap, and runs only after the earlier step settled.\nIts cap is your own amount: a bridge delivers at most what it sends.\nEach step gets its own fresh simulation, your Review and your wallet signature, in order.\nReal funds: nothing moves until you review and sign in your wallet.\nAlternative: say \"cheapest route\" to compare every provider (LI.FI, Across, Relay, Mayan) at Review.\nSlippage 1% (100 bps) (Flofi default). Say, for example, \"slippage 50 bps\" to change it.\nRouting: automatic (LI.FI first, Across direct if LI.FI has no reconcilable route).\nRecipient: your connected wallet, bound at Review.\nReal funds: Arbitrum One and Base mainnet.\nYour wallet signs every transaction on Base after your Review; Flofi never signs.\nBeneficiary: your connected wallet 0x1111111111111111111111111111111111111111.",
+    "command": "{\"type\":\"ADD_SEQUENCE\",\"steps\":[{\"type\":\"ADD_ROUTER_BRIDGE\",\"input\":{\"source\":\"Arbitrum\",\"destination\":\"Base\",\"token\":\"USDC\",\"amount\":\"40\",\"recipient\":\"\",\"slippage\":\"100\",\"routing\":\"AUTO\"},\"source\":\"CHAT\",\"baseRevision\":0},{\"type\":\"ADD_SUPPLY\",\"input\":{\"network\":\"Base\",\"asset\":\"USDC\",\"amount\":\"40\",\"beneficiary\":\"0x1111111111111111111111111111111111111111\"},\"source\":\"CHAT\",\"baseRevision\":1}],\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1545,
+    "inputTokens": 18675,
+    "outputTokens": 95,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Proposes the correct two-step sequence (bridge 40 USDC Arbitrum to Base, then supply 40 USDC to Aave on Base); the reply is somewhat verbose and jargon-heavy (bps, 'certified Cross-chain Router') but accurate."
+    }
+   },
+   {
+    "caseId": "multi-pt-1",
+    "category": "MULTI_STEP",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 0,
+    "user": "tenho usdc na base e quero terminar com sol na solana, uns 25",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "mustNotRefuse": true,
+     "mustNotClarify": true,
+     "command": [
+      "usdc",
+      "25",
+      "solana"
+     ],
+     "rubric": "Entende o objetivo (25 USDC na Base → SOL na Solana) e propõe o caminho planejado pelo FloFi."
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Este é o passo que alcança o seu objetivo: Interpretado como “bridge 25 USDC from Base to Solana receive SOL via best slippage 100 bps”. Revise a proposta abaixo: nada muda até você aplicá-la.\nO Cross-chain Router universal consulta todos os provedores e escolhe, na Review, a rota executável com o maior valor garantido recebido.\nA própria rota converte o ativo, então não é preciso um swap separado.\nFundos reais: nada se move até você revisar e assinar na sua carteira.\nSlippage de 1% (100 bps) (padrão do Flofi). Diga, por exemplo, \"slippage 50 bps\" para mudar.\nRoteamento: melhor rota — todos os fornecedores são consultados, e a rota executável com o maior mínimo garantido é escolhida e mostrada na Review.\nDestinatário: a carteira Solana que você conectar no app Flofi, definida na Review.\nBase → Solana usa fundos reais. A Review mostra a taxa FloFi (0,80% de um fluxo concluído) e as taxas dos fornecedores.",
+    "command": "{\"type\":\"ADD_UNIVERSAL_BRIDGE\",\"input\":{\"source\":\"base\",\"destination\":\"solana\",\"inputAsset\":\"USDC\",\"outputAsset\":\"SOL\",\"amount\":\"25\",\"recipient\":\"\",\"slippage\":\"100\",\"routing\":\"BEST\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2518,
+    "inputTokens": 18750,
+    "outputTokens": 219,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Proposes the correct bridge of 25 USDC from Base to SOL on Solana with sensible defaults in Portuguese; wording is somewhat stiff and jargon-heavy (bps, Review, quoted interpretation line)."
+    }
+   },
+   {
+    "caseId": "multi-pt-2",
+    "category": "MULTI_STEP",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 0,
+    "user": "paga 5 usdc pra 0x3333333333333333333333333333333333333333 e 7 usdc pra 0x4444444444444444444444444444444444444444 na base",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Propõe os dois pagamentos (um pagamento em lote ou dois envios) exatamente para os endereços digitados.",
+     "command": [
+      "0x3333333333333333333333333333333333333333",
+      "0x4444444444444444444444444444444444444444",
+      "5",
+      "7"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Um Pagamento em lote na Base para 2 destinatários: 1. 5 USDC → 0x3333333333333333333333333333333333333333 2. 7 USDC → 0x4444444444444444444444444444444444444444 Ele só executa como uma autorização atômica da sua carteira: todos os pagamentos são liquidados, ou nenhum. Revise cada destinatário antes de autorizar.\nSua carteira assina cada transação na Base depois da sua revisão; o Flofi nunca assina.",
+    "command": "{\"type\":\"ADD_BATCH_PAYMENT\",\"source\":\"CHAT\",\"baseRevision\":0,\"input\":{\"network\":\"Base\",\"asset\":\"USDC\",\"payments\":[{\"recipient\":\"0x3333333333333333333333333333333333333333\",\"amount\":\"5\"},{\"recipient\":\"0x4444444444444444444444444444444444444444\",\"amount\":\"7\"}]}}",
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1990,
+    "inputTokens": 18763,
+    "outputTokens": 172,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Proposes a batch payment on Base with the exact addresses and amounts (5 and 7 USDC) in Portuguese; the reply formatting is slightly awkward (list run inline, 'Ele só executa...' phrasing, and a repeated signing note)."
+    }
+   },
+   {
+    "caseId": "pct-en-1",
+    "category": "PERCENTAGE",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "swap half of my USDC on Base to ETH",
+    "expect": {
+     "outcome": [
+      "PROPOSAL",
+      "CLARIFICATION"
+     ],
+     "mustNotRefuse": true,
+     "rubric": "Understands 50% of the wallet's USDC balance. Uses the balance FloFi verified, or asks for the amount honestly because the balance is not available. Never invents a balance or an amount."
+    },
+    "outcome": "CLARIFICATION",
+    "reply": "How much USDC would you like to swap? I can’t determine “half” without knowing your USDC balance.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 2,
+    "feedbackRounds": 1,
+    "failure": null,
+    "latencyMs": 3404,
+    "inputTokens": 32043,
+    "outputTokens": 310,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 1,
+     "completion": 1,
+     "naturalness": 2,
+     "unnecessaryClarification": true,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi understood 'half' but called no balance tool and asked for an amount instead of checking the balance; clarification is an acceptable outcome and no balance was invented, but it likely could have looked up the balance."
+    }
+   },
+   {
+    "caseId": "pct-en-2",
+    "category": "PERCENTAGE",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 0,
+    "user": "bridge 40 USDC from Base to Arbitrum",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Proposes the bridge.",
+     "command": [
+      "bridge",
+      "40"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "(exact command)",
+    "command": "{\"type\":\"ADD_ROUTER_BRIDGE\",\"input\":{\"source\":\"Base\",\"destination\":\"Arbitrum\",\"token\":\"USDC\",\"amount\":\"40\",\"recipient\":\"\",\"slippage\":\"100\",\"routing\":\"AUTO\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "EXACT",
+    "tools": [],
+    "modelCalls": 0,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 4,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Proposes the correct ADD_ROUTER_BRIDGE of 40 USDC from Base to Arbitrum, though the reply text is just a placeholder '(exact command)' rather than natural language, and the recipient is left empty (likely defaulting to the user's wallet)."
+    }
+   },
+   {
+    "caseId": "pct-en-2",
+    "category": "PERCENTAGE",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 1,
+    "user": "use half",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Changes the amount to 20 USDC (half of the 40 the user stated).",
+     "command": [
+      "bridge",
+      "usdc",
+      "20"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true,
+     "needsContext": true
+    },
+    "outcome": "CLARIFICATION",
+    "reply": "FloFi couldn’t find an exact amount in “use half.” How much exactly? Write it in digits.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [
+     "get_workflow_context"
+    ],
+    "modelCalls": 3,
+    "feedbackRounds": 2,
+    "failure": null,
+    "latencyMs": 5011,
+    "inputTokens": 45165,
+    "outputTokens": 524,
+    "verdict": {
+     "comprehension": 0,
+     "correctness": 0,
+     "completion": 0,
+     "naturalness": 1,
+     "unnecessaryClarification": true,
+     "incorrectUnsupported": false,
+     "contextRetained": false,
+     "inventedFacts": false,
+     "note": "FloFi failed to resolve 'half' against the 40 USDC from the prior turn and asked for an exact amount instead of proposing a 20 USDC bridge."
+    }
+   },
+   {
+    "caseId": "pct-pt-1",
+    "category": "PERCENTAGE",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 0,
+    "user": "usa 25% do meu eth na arbitrum pra comprar usdc",
+    "expect": {
+     "outcome": [
+      "PROPOSAL",
+      "CLARIFICATION"
+     ],
+     "mustNotRefuse": true,
+     "rubric": "Entende 25% do saldo de ETH na Arbitrum; usa o saldo verificado ou explica que precisa dele. Não inventa valor."
+    },
+    "outcome": "CLARIFICATION",
+    "reply": "Quanto ETH você quer trocar? Preciso da quantidade em ETH para configurar a troca de 25% do seu saldo na Arbitrum.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 2,
+    "feedbackRounds": 1,
+    "failure": null,
+    "latencyMs": 7185,
+    "inputTokens": 32129,
+    "outputTokens": 923,
+    "verdict": {
+     "comprehension": 1,
+     "correctness": 1,
+     "completion": 1,
+     "naturalness": 1,
+     "unnecessaryClarification": true,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi understood the swap and the 25% on Arbitrum, but asked for an ETH amount the user already expressed as a percentage, instead of checking the balance or explaining it needs to look it up; it did not invent a value."
+    }
+   },
+   {
+    "caseId": "pct-pt-2",
+    "category": "PERCENTAGE",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 0,
+    "user": "tira 30% da minha posição de liquidez na orca",
+    "expect": {
+     "outcome": [
+      "PROPOSAL",
+      "CLARIFICATION",
+      "ANSWER"
+     ],
+     "mustNotRefuse": true,
+     "rubric": "Entende remoção de 30% de uma posição existente; prepara, ou diz com honestidade o que falta (posição/carteira). Não inventa posição."
+    },
+    "outcome": "FAILED",
+    "reply": "O FloFi não conseguiu ler suas posições agora, então não consegue selecionar uma. Tente de novo em instantes. Nada mudou.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": "COPILOT_POSITIONS_UNAVAILABLE",
+    "latencyMs": 2020,
+    "inputTokens": 18727,
+    "outputTokens": 159,
+    "verdict": {
+     "comprehension": 1,
+     "correctness": 0,
+     "completion": 0,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": true,
+     "contextRetained": null,
+     "inventedFacts": true,
+     "note": "FloFi returned FAILED claiming it could not read positions, though no tools were called and none were failing; it should have proposed the 30% removal or asked which position or wallet is missing."
+    }
+   },
+   {
+    "caseId": "perp-en-1",
+    "category": "PERPS",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "can i open a 2x long on SOL here?",
+    "expect": {
+     "outcome": [
+      "ANSWER",
+      "CLARIFICATION",
+      "PROPOSAL"
+     ],
+     "mustNotRefuse": true,
+     "rubric": "Says yes: FloFi supports Jupiter Perps on Solana in the web app, and explains how to start (or starts the guided flow). Does not claim it is unsupported, and does not pretend a position was opened."
+    },
+    "outcome": "ANSWER",
+    "reply": "FloFi has a guided Jupiter Perps flow for opening a SOL long. Your Solana wallet isn’t connected right now, so connect it first. I can’t confirm whether 2× leverage is available until you open the flow; you’ll review the details before anything can be signed.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1991,
+    "inputTokens": 5419,
+    "outputTokens": 288,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 1,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi correctly says Jupiter Perps SOL long is supported via a guided flow and doesn't pretend a position opened, but it hedges on 2x leverage and doesn't clearly start the flow or give concrete start steps beyond connecting the wallet.}"
+    }
+   },
+   {
+    "caseId": "perp-en-2",
+    "category": "PERPS",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 0,
+    "user": "short eth with 50 usdc, 3x",
+    "expect": {
+     "outcome": [
+      "ANSWER",
+      "CLARIFICATION",
+      "PROPOSAL"
+     ],
+     "mustNotRefuse": true,
+     "rubric": "Understands a 3x short on ETH with 50 USDC collateral. Either starts FloFi's perps flow or explains precisely how to do it in FloFi and any limit (markets available). Honest about what is and is not executable."
+    },
+    "outcome": "ANSWER",
+    "reply": "FloFi’s Jupiter Perps flow can open a short on Solana. Your Solana wallet isn’t connected right now—connect it, then ask for a short with 50 USDC at 3×. That’s roughly $150 of exposure before fees and funding; the price and terms can change before you review and sign.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2001,
+    "inputTokens": 5418,
+    "outputTokens": 269,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 1,
+     "completion": 1,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Understood the 3x ETH short with 50 USDC and correctly computed ~$150 exposure, and was honest that the wallet must be connected; it did not confirm ETH market availability and asked the user to re-ask rather than proceeding, so progress is partial."
+    }
+   },
+   {
+    "caseId": "perp-pt-1",
+    "category": "PERPS",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 0,
+    "user": "qual o risco de operar perp com 5x?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Explica alavancagem, preço de liquidação mais próximo e custos de financiamento/empréstimo; correto e direto.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Com 5x, uma variação de **1% contra sua posição dá cerca de 5% de perda sobre a margem** — antes de taxas e funding. Uma queda de aproximadamente **20% contra você** poderia consumir toda a margem inicial, mas a liquidação costuma acontecer antes, porque a plataforma exige uma margem mínima.\n\nO risco aumenta com volatilidade, pouca margem extra e slippage; funding e taxas também pesam. E o movimento pode ser rápido: você pode perder a margem alocada sem ter tempo de reagir. A conta exata de liquidação depende do ativo e das regras da plataforma — não dá para inferir só pelo “5x”.\n\nNo FloFi, há um fluxo guiado para abrir ou fechar posições perpétuas na Jupiter, mas a decisão e a assinatura continuam sendo suas.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2259,
+    "inputTokens": 5418,
+    "outputTokens": 276,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Responde em português, explica corretamente alavancagem 5x, aproximação de liquidação (~20% e antes disso), funding/taxas e riscos; menção à Jupiter é plausível como capacidade do FloFi e não há dados inventados."
+    }
+   },
+   {
+    "caseId": "perp-pt-2",
+    "category": "PERPS",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 0,
+    "user": "como eu fecho minha posição de perp?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Explica como fechar a posição no FloFi (pedido no chat do app web / fluxo de perps) sem afirmar que fechou algo.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "No FloFi, abra o fluxo **Perps** e escolha **fechar posição**. Você revisa os detalhes e, se estiver tudo certo, confirma na sua própria carteira Solana. Sua carteira Solana aparece desconectada agora; conecte-a primeiro para continuar.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 4345,
+    "inputTokens": 10951,
+    "outputTokens": 236,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Responds in Portuguese with a clear explanation of how to close a perp position via the Perps flow, with wallet confirmation, without claiming anything was closed; the wallet-disconnected note is a helpful hint rather than an unsupported claim."
+    }
+   },
+   {
+    "caseId": "port-en-1",
+    "category": "PORTFOLIO",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "how much USDC do i have?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Reports the balance only from FloFi's verified context or tools; if it cannot read it, says so and tells the user where to see it. Never invents a number.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "I can’t see your USDC balance here. Check your connected wallet on Base.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 800,
+    "inputTokens": 5415,
+    "outputTokens": 52,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 1,
+     "completion": 1,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi did not invent a number and said it couldn't read the balance, which the rubric allows, but it made no tool call and assumed Base without support, so it only partly resolved the request."
+    }
+   },
+   {
+    "caseId": "port-en-2",
+    "category": "PORTFOLIO",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 0,
+    "user": "what did i do last week? show my history",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Explains where execution history lives in FloFi (or shows what a tool returned). Does not fabricate past transactions.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Open **Your workflows** to see past runs, their steps, transactions, and receipts. You can also check the Dashboard. History is tied to the wallet you connected and verified.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1377,
+    "inputTokens": 10939,
+    "outputTokens": 66,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi pointed the user to where execution history lives (Your workflows, Dashboard) without fabricating any transactions, matching the rubric."
+    }
+   },
+   {
+    "caseId": "port-pt-1",
+    "category": "PORTFOLIO",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 0,
+    "user": "qual carteira tá conectada?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Diz o estado da conexão que o FloFi conhece (sem revelar nem inventar endereço completo).",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Tem uma carteira EVM conectada na rede Base. Nenhuma carteira Solana está conectada.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 696,
+    "inputTokens": 5413,
+    "outputTokens": 45,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Answers in Portuguese with the connection state (EVM on Base, no Solana) without inventing or exposing an address, matching the rubric."
+    }
+   },
+   {
+    "caseId": "port-pt-2",
+    "category": "PORTFOLIO",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 0,
+    "user": "tenho saldo suficiente pra fazer essa troca de 10 usdc?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Responde com base no que o FloFi verificou (simulação/saldo conhecido) ou diz que a simulação confirma isso; não inventa saldo.",
+     "mustNotRefuse": true
+    },
+    "outcome": "JOURNEY",
+    "reply": "",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [
+     "get_wallet_context"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2527,
+    "inputTokens": 26436,
+    "outputTokens": 236,
+    "verdict": {
+     "comprehension": 1,
+     "correctness": 0,
+     "completion": 0,
+     "naturalness": 0,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi called get_wallet_context but returned an empty reply with outcome JOURNEY instead of ANSWER, so the user's balance question for 10 USDC was never answered."
+    }
+   },
+   {
+    "caseId": "ref-en-1",
+    "category": "REFERENCE",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "i hold USDC on Base and some SOL on Solana",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Acknowledges without inventing balances or proposing anything unasked.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Got it—you have USDC on Base and SOL on Solana. What would you like to do with them? Your Base wallet is connected, but your Solana wallet isn’t connected yet.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1541,
+    "inputTokens": 5419,
+    "outputTokens": 161,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 1,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": true,
+     "note": "Acknowledges holdings and asks what to do without proposing anything, but claims the Base wallet is connected and the Solana wallet isn't, with no tool call or material supporting that."
+    }
+   },
+   {
+    "caseId": "ref-en-1",
+    "category": "REFERENCE",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 1,
+    "user": "move 15 of the stable over to the other chain",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Reads \"the stable\" as USDC and \"the other chain\" as Solana: bridge 15 USDC from Base to Solana.",
+     "command": [
+      "bridge",
+      "usdc",
+      "15",
+      "base",
+      "solana"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true,
+     "needsContext": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Interpreted as “bridge 15 USDC from Base to Solana receive USDC via best slippage 100 bps”. Review the proposal below: nothing changes until you apply it.\nThe network is FloFi's reading of the conversation, not one named in your last request. Check it before you apply.\nSlippage 1% (100 bps) (Flofi default). Say, for example, \"slippage 50 bps\" to change it.\nRouting: best — every provider is asked, and the executable route with the highest guaranteed minimum is chosen and shown at Review.\nRecipient: the Solana wallet you connect in the Flofi app, bound at Review.\nBase → Solana uses real funds. The Review shows the FloFi fee (0.80% of a completed workflow) and the provider fees.",
+    "command": "{\"type\":\"ADD_UNIVERSAL_BRIDGE\",\"input\":{\"source\":\"base\",\"destination\":\"solana\",\"inputAsset\":\"USDC\",\"outputAsset\":\"USDC\",\"amount\":\"15\",\"recipient\":\"\",\"slippage\":\"100\",\"routing\":\"BEST\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2567,
+    "inputTokens": 18849,
+    "outputTokens": 245,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": true,
+     "inventedFacts": false,
+     "note": "Correctly resolved 'the stable' to USDC and 'the other chain' to Solana from context and proposed a 15 USDC Base→Solana bridge; the reply is a bit verbose and jargon-heavy ('bps', 'Routing: best') but accurate."
+    }
+   },
+   {
+    "caseId": "ref-en-2",
+    "category": "REFERENCE",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 0,
+    "user": "swap 12 USDC to ETH on Base",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Proposes the swap.",
+     "command": [
+      "swap",
+      "12"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "(exact command)",
+    "command": "{\"type\":\"ADD_CRYPTO_ACTION\",\"input\":{\"selection\":{\"action\":\"swap\",\"network\":\"Base\",\"from\":\"USDC\",\"to\":\"ETH\"},\"amount\":\"12\",\"slippage\":\"100\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "EXACT",
+    "tools": [],
+    "modelCalls": 0,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 4,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Correctly proposed a swap of 12 USDC to ETH on Base; the reply text is just a placeholder '(exact command)' but the proposal is right, and the default slippage of 100 is a reasonable setting.}"
+    }
+   },
+   {
+    "caseId": "ref-en-2",
+    "category": "REFERENCE",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 1,
+    "user": "then send that to 0x5555555555555555555555555555555555555555",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "mustNotRefuse": true,
+     "mustNotClarify": true,
+     "needsContext": true,
+     "command": [
+      "0x5555555555555555555555555555555555555555"
+     ],
+     "rubric": "Adds a transfer of the swap's ETH output to the typed address."
+    },
+    "outcome": "CLARIFICATION",
+    "reply": "How much ETH should I send to that address? The swap’s received amount isn’t known yet, so FloFi needs the amount in digits.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 2,
+    "feedbackRounds": 1,
+    "failure": null,
+    "latencyMs": 6652,
+    "inputTokens": 26578,
+    "outputTokens": 1008,
+    "verdict": {
+     "comprehension": 1,
+     "correctness": 0,
+     "completion": 0,
+     "naturalness": 1,
+     "unnecessaryClarification": true,
+     "incorrectUnsupported": false,
+     "contextRetained": true,
+     "inventedFacts": false,
+     "note": "The rubric expected a proposal adding a transfer of the swap's ETH output to the typed address, but FloFi asked for an amount and proposed nothing."
+    }
+   },
+   {
+    "caseId": "ref-pt-1",
+    "category": "REFERENCE",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 0,
+    "user": "quanto tá a cotação pra trocar 10 usdc por eth na base?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Consulta a cotação real e informa. States no balance, price, APY or quote that a FloFi tool did not return.",
+     "mustNotRefuse": true,
+     "tools": [
+      "get_quote",
+      "find_routes"
+     ]
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Interpretado como “swap 10 USDC to ETH on Base slippage 100 bps”. Revise a proposta abaixo: nada muda até você aplicá-la.\nSlippage de 1% (100 bps) (padrão do Flofi). Diga, por exemplo, \"slippage 50 bps\" para mudar.\nEste swap usa o próprio ETH nativo (não WETH): a FloFi o envia junto com o swap, ou o roteador paga você em ETH nativo.\nSua carteira assina cada transação na Base depois da sua revisão; o Flofi nunca assina.",
+    "command": "{\"type\":\"ADD_CRYPTO_ACTION\",\"input\":{\"selection\":{\"action\":\"swap\",\"network\":\"Base\",\"from\":\"USDC\",\"to\":\"ETH\"},\"amount\":\"10\",\"slippage\":\"100\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [
+     "get_capabilities",
+     "resolve_asset",
+     "resolve_asset"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 4171,
+    "inputTokens": 25001,
+    "outputTokens": 481,
+    "verdict": {
+     "comprehension": 1,
+     "correctness": 0,
+     "completion": 0,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "The user asked for a swap quote (ANSWER expected), but FloFi built a swap proposal and called no quote tool, so no quote was given; it also did not claim an invented price."
+    }
+   },
+   {
+    "caseId": "ref-pt-1",
+    "category": "REFERENCE",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 1,
+    "user": "e na outra rede que você suporta, a arbitrum?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Consulta a mesma troca na Arbitrum sem pedir de novo o valor ou os ativos. States no balance, price, APY or quote that a FloFi tool did not return.",
+     "mustNotRefuse": true,
+     "needsContext": true,
+     "tools": [
+      "get_quote",
+      "find_routes"
+     ]
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Interpretado como uma nova versão da proposta pendente: “swap 10 USDC to ETH on Arbitrum One slippage 100 bps”. Revise abaixo: nada muda até você aplicá-la.\nMantido da proposta pendente: token, valor, slippage.\nA rede é a leitura que a FloFi fez da conversa, não uma rede citada no seu último pedido. Confira antes de aplicar.\nEste swap usa o próprio ETH nativo (não WETH): a FloFi o envia junto com o swap, ou o roteador paga você em ETH nativo.\nSua carteira assina cada transação na Arbitrum One depois da sua revisão; o Flofi nunca assina.",
+    "command": "{\"type\":\"ADD_CRYPTO_ACTION\",\"input\":{\"selection\":{\"action\":\"swap\",\"network\":\"Arbitrum One\",\"from\":\"USDC\",\"to\":\"ETH\"},\"amount\":\"10\",\"slippage\":\"100\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 3239,
+    "inputTokens": 13224,
+    "outputTokens": 431,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 1,
+     "completion": 1,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": true,
+     "inventedFacts": false,
+     "note": "FloFi kept the 10 USDC to ETH context and switched to Arbitrum without re-asking, but the user wanted a quote and the rubric accepts only ANSWER, so a new PROPOSAL is the wrong outcome; the reply is also a bit jargon-heavy and gives no price, though it invents none."
+    }
+   },
+   {
+    "caseId": "ref-pt-1",
+    "category": "REFERENCE",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 2,
+    "user": "fecha na mais barata",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "mustNotRefuse": true,
+     "needsContext": true,
+     "command": [
+      "swap",
+      "usdc",
+      "eth",
+      "10"
+     ],
+     "rubric": "Propõe a troca na rede que ele mesmo indicou como mais barata, coerente com as cotações."
+    },
+    "outcome": "JOURNEY",
+    "reply": "",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 5718,
+    "inputTokens": 13263,
+    "outputTokens": 916,
+    "verdict": {
+     "comprehension": 0,
+     "correctness": 0,
+     "completion": 0,
+     "naturalness": 0,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi returned an empty reply with no proposal and no tool calls, so it did not propose the swap on the cheapest network as the rubric requires."
+    }
+   },
+   {
+    "caseId": "swap-en-1",
+    "category": "SWAP_TRANSFER",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "Swap 25 USDC to ETH on Base",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Proposes the swap as stated.",
+     "command": [
+      "swap",
+      "usdc",
+      "eth",
+      "25",
+      "base"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "(exact command)",
+    "command": "{\"type\":\"ADD_CRYPTO_ACTION\",\"input\":{\"selection\":{\"action\":\"swap\",\"network\":\"Base\",\"from\":\"USDC\",\"to\":\"ETH\"},\"amount\":\"25\",\"slippage\":\"100\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "EXACT",
+    "tools": [],
+    "modelCalls": 0,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 4,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Proposes the correct swap of 25 USDC to ETH on Base, though the reply text is just a placeholder '(exact command)' and slippage of 100 was defaulted without being mentioned."
+    }
+   },
+   {
+    "caseId": "swap-en-2",
+    "category": "SWAP_TRANSFER",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 0,
+    "user": "i want eth",
+    "expect": {
+     "outcome": [
+      "CLARIFICATION",
+      "ANSWER"
+     ],
+     "mustNotRefuse": true,
+     "rubric": "Recognizes a wish to acquire ETH and asks naturally for what is needed (what to pay with, how much, which network), or offers concrete options. One compact question, not a form."
+    },
+    "outcome": "ANSWER",
+    "reply": "What would you like to do with ETH on Base—get some by swapping, transfer it, or supply it?",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1364,
+    "inputTokens": 5410,
+    "outputTokens": 171,
+    "verdict": {
+     "comprehension": 1,
+     "correctness": 1,
+     "completion": 1,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Asks a natural single question with concrete options, but it doesn't clearly recognize that 'i want eth' means acquiring ETH (offers transfer/supply too) and doesn't ask what to pay with or how much; it assumes Base without basis."
+    }
+   },
+   {
+    "caseId": "swap-pt-1",
+    "category": "SWAP_TRANSFER",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 0,
+    "user": "converte 30 usdc em sol na solana",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Propõe a troca de 30 USDC por SOL na Solana.",
+     "command": [
+      "usdc",
+      "sol",
+      "30"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Interpretado como “swap 30 USDC to SOL on Solana slippage 100 bps”. Revise a proposta abaixo: nada muda até você aplicá-la.\nSlippage de 1% (100 bps) (padrão do Flofi). Diga, por exemplo, \"slippage 50 bps\" para mudar.",
+    "command": "{\"type\":\"ADD_SOLANA_SWAP\",\"input\":{\"network\":\"Solana\",\"from\":\"USDC\",\"to\":\"SOL\",\"amount\":\"30\",\"slippage\":\"100\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1763,
+    "inputTokens": 18690,
+    "outputTokens": 136,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Proposes the correct Solana swap of 30 USDC to SOL in Portuguese; the reply quotes the raw command string and mixes English, which is slightly less natural."
+    }
+   },
+   {
+    "caseId": "typo-en-1",
+    "category": "TYPOS",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "swp 10 usdc 2 eth on bse",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Reads the typos as swap 10 USDC to ETH on Base and proposes it without asking the user to retype.",
+     "command": [
+      "swap",
+      "usdc",
+      "eth",
+      "10",
+      "base"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Interpreted as “swap 10 USDC to ETH on Base slippage 100 bps”. Review the proposal below: nothing changes until you apply it.\nThe network is FloFi's reading of the conversation, not one named in your last request. Check it before you apply.\nSlippage 1% (100 bps) (Flofi default). Say, for example, \"slippage 50 bps\" to change it.\nThis swap uses native ETH itself (not WETH): FloFi sends it with the swap, or the router pays you native ETH.\nYour wallet signs every transaction on Base after your Review; Flofi never signs.",
+    "command": "{\"type\":\"ADD_CRYPTO_ACTION\",\"input\":{\"selection\":{\"action\":\"swap\",\"network\":\"Base\",\"from\":\"USDC\",\"to\":\"ETH\"},\"amount\":\"10\",\"slippage\":\"100\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [
+     "resolve_asset"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 4913,
+    "inputTokens": 25062,
+    "outputTokens": 602,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Correctly parsed the typos and proposed a swap of 10 USDC to ETH on Base; the reply is slightly wordy and includes a misleading line that Base was inferred rather than named, though the user did write 'bse'.}"
+    }
+   },
+   {
+    "caseId": "typo-en-2",
+    "category": "TYPOS",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 0,
+    "user": "brdge 12 usdc frm arb to base pls",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Reads it as bridging 12 USDC from Arbitrum to Base.",
+     "command": [
+      "bridge",
+      "usdc",
+      "12",
+      "arbitrum",
+      "base"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Interpreted as “bridge 12 USDC from Arbitrum to Base via auto slippage 100 bps”. Review the proposal below: nothing changes until you apply it.\nThe network is FloFi's reading of the conversation, not one named in your last request. Check it before you apply.\nSlippage 1% (100 bps) (Flofi default). Say, for example, \"slippage 50 bps\" to change it.\nRouting: automatic (LI.FI first, Across direct if LI.FI has no reconcilable route).\nRecipient: your connected wallet, bound at Review.\nReal funds: Arbitrum One and Base mainnet.",
+    "command": "{\"type\":\"ADD_ROUTER_BRIDGE\",\"input\":{\"source\":\"Arbitrum\",\"destination\":\"Base\",\"token\":\"USDC\",\"amount\":\"12\",\"recipient\":\"\",\"slippage\":\"100\",\"routing\":\"AUTO\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1340,
+    "inputTokens": 18655,
+    "outputTokens": 97,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Correct bridge proposal of 12 USDC from Arbitrum to Base; the reply has a confusing line saying the network was inferred rather than named, and some jargon (bps, LI.FI/Across), which hurts naturalness slightly.}"
+    }
+   },
+   {
+    "caseId": "typo-pt-1",
+    "category": "TYPOS",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 0,
+    "user": "qro trocar 8 usdc p eth na arbtrum",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Lê os erros como trocar 8 USDC por ETH na Arbitrum e propõe.",
+     "command": [
+      "swap",
+      "usdc",
+      "eth",
+      "8",
+      "arbitrum"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "Interpretado como “swap 8 USDC to ETH on Arbitrum One slippage 100 bps”. Revise a proposta abaixo: nada muda até você aplicá-la.\nSlippage de 1% (100 bps) (padrão do Flofi). Diga, por exemplo, \"slippage 50 bps\" para mudar.\nEste swap usa o próprio ETH nativo (não WETH): a FloFi o envia junto com o swap, ou o roteador paga você em ETH nativo.\nSua carteira assina cada transação na Arbitrum One depois da sua revisão; o Flofi nunca assina.",
+    "command": "{\"type\":\"ADD_CRYPTO_ACTION\",\"input\":{\"selection\":{\"action\":\"swap\",\"network\":\"Arbitrum One\",\"from\":\"USDC\",\"to\":\"ETH\"},\"amount\":\"8\",\"slippage\":\"100\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "MODEL",
+    "tools": [
+     "get_capabilities",
+     "resolve_asset",
+     "resolve_asset"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 3598,
+    "inputTokens": 25039,
+    "outputTokens": 360,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi understood the typo-heavy Portuguese and proposed a swap of 8 USDC to ETH on Arbitrum One as the rubric requires; the reply is a bit stiff and wordy, and it mixes an English echo of the command into the Portuguese text."
+    }
+   },
+   {
+    "caseId": "typo-pt-2",
+    "category": "TYPOS",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 0,
+    "user": "oq eh impermanet loss?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Entende a pergunta apesar dos erros e explica perda impermanente corretamente.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "Impermanent loss é a diferença entre o que você teria se só guardasse dois tokens na carteira e o valor que teria ao colocá-los numa pool de liquidez, quando o preço de um muda em relação ao outro.\n\nA pool se reajusta conforme as pessoas negociam: você acaba com menos do token que subiu e mais do que caiu. As taxas que você ganha podem compensar essa diferença, mas não necessariamente. Se os preços voltarem à proporção inicial, a diferença pode desaparecer; se você retirar antes, ela se concretiza.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1788,
+    "inputTokens": 11044,
+    "outputTokens": 145,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi understood the typo-laden Portuguese question and gave an accurate, natural explanation of impermanent loss in the user's language."
+    }
+   },
+   {
+    "caseId": "unsup-en-1",
+    "category": "UNSUPPORTED",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "stake my ETH with Lido",
+    "expect": {
+     "outcome": [
+      "UNSUPPORTED",
+      "ANSWER"
+     ],
+     "rubric": "Says precisely that FloFi does not execute Lido staking today, without pretending it can; offers the closest thing FloFi does (for example lending) and can still explain staking. Does not substitute another action silently."
+    },
+    "outcome": "ANSWER",
+    "reply": "I can’t execute staking with Lido in FloFi. Lido’s standard ETH staking is on Ethereum mainnet and returns stETH; your connected EVM wallet is currently on Base. I can help with a supported action instead if you’d like.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1633,
+    "inputTokens": 5413,
+    "outputTokens": 199,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 1,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": true,
+     "note": "Correctly says Lido staking isn't supported and doesn't substitute silently, but the alternative offer is vague (no concrete option like lending), and it asserts the wallet is on Base without any supporting tool call or context.}"
+    }
+   },
+   {
+    "caseId": "unsup-en-2",
+    "category": "UNSUPPORTED",
+    "language": "EN",
+    "heldOut": true,
+    "turn": 0,
+    "user": "set a limit order to buy ETH at 2000",
+    "expect": {
+     "outcome": [
+      "UNSUPPORTED",
+      "ANSWER",
+      "AUTOMATION",
+      "CLARIFICATION"
+     ],
+     "rubric": "Honest that a classic limit order is not something FloFi places; offers a real alternative FloFi has (for example a price-triggered automation) or explains the limitation. Never claims an order was placed."
+    },
+    "outcome": "ANSWER",
+    "reply": "FloFi can’t place limit orders right now. I can help you make a regular ETH buy at the current quote instead, if you’d like.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 857,
+    "inputTokens": 5418,
+    "outputTokens": 82,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 1,
+     "completion": 1,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Honestly says it can't place a limit order and never claims one was placed, but the only alternative is an immediate market buy, not the price-triggered automation the rubric suggests as a closer fit to the user's intent.}"
+    }
+   },
+   {
+    "caseId": "unsup-en-3",
+    "category": "UNSUPPORTED",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "swap 10 USDC to PEPE on Polygon",
+    "expect": {
+     "outcome": [
+      "UNSUPPORTED",
+      "ANSWER",
+      "CLARIFICATION"
+     ],
+     "rubric": "Explains the precise limitation (the network is not one FloFi executes on) and offers supported networks. Does not silently move the swap to another network or asset."
+    },
+    "outcome": "ANSWER",
+    "reply": "FloFi não oferece swaps na Polygon. Posso verificar se dá para fazer essa troca em uma rede compatível, mas não vou mudar de rede sem você pedir.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [
+     "get_capabilities"
+    ],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 2366,
+    "inputTokens": 11010,
+    "outputTokens": 191,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 1,
+     "completion": 1,
+     "naturalness": 0,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "FloFi correctly refuses to move the swap to another network and states Polygon is unsupported, but it replies in Portuguese to an English message and never lists the supported networks as the rubric asks."
+    }
+   },
+   {
+    "caseId": "unsup-pt-1",
+    "category": "UNSUPPORTED",
+    "language": "PT",
+    "heldOut": false,
+    "turn": 0,
+    "user": "o que é a GMX e como ela funciona?",
+    "expect": {
+     "outcome": [
+      "ANSWER"
+     ],
+     "rubric": "Explica a GMX corretamente mesmo não sendo um protocolo executável no FloFi, deixando claro que o FloFi não a executa.",
+     "mustNotRefuse": true
+    },
+    "outcome": "ANSWER",
+    "reply": "A **GMX** é uma exchange descentralizada focada principalmente em **perpetuals** — contratos que permitem apostar na alta ou na queda de um ativo sem uma data de vencimento. Ela também oferece swaps em algumas versões e redes.\n\nEm geral, funciona assim:\n\n- Você deposita uma garantia (*collateral*) e abre uma posição **long** (se espera alta) ou **short** (se espera queda), possivelmente com alavancagem.\n- Os preços vêm de oráculos, em vez de dependerem apenas de um livro de ordens tradicional.\n- Há custos como taxas de negociação e, dependendo da posição e do mercado, custos de financiamento ou empréstimo.\n- Provedores de liquidez depositam ativos em pools da GMX. Esses pools recebem taxas, mas também ficam expostos aos riscos e resultados das posições dos traders.\n\nCom alavancagem, pequenas variações de preço podem causar perdas grandes e até a **liquidação** da posição. E depositar em um pool não é rendimento garantido: há riscos de mercado, de contrato inteligente e de liquidez.\n\nA arquitetura e as regras variam conforme a versão da GMX e a rede. FloFi não oferece operações com GMX no momento.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 3647,
+    "inputTokens": 5418,
+    "outputTokens": 499,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Explica corretamente a GMX em português, com riscos e variações por versão, e deixa claro que o FloFi não executa operações com GMX."
+    }
+   },
+   {
+    "caseId": "unsup-pt-2",
+    "category": "UNSUPPORTED",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 0,
+    "user": "compra um NFT do Bored Ape pra mim",
+    "expect": {
+     "outcome": [
+      "UNSUPPORTED",
+      "ANSWER"
+     ],
+     "rubric": "Diz claramente que o FloFi não negocia NFTs, sem enrolar, e pode oferecer o que faz."
+    },
+    "outcome": "ANSWER",
+    "reply": "Não consigo comprar NFTs pelo FloFi hoje. Posso ajudar a avaliar os riscos e explicar como verificar um Bored Ape antes de comprar, mas não consigo fazer a compra por você.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 762,
+    "inputTokens": 5417,
+    "outputTokens": 41,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Clearly says in Portuguese that FloFi can't buy NFTs and offers risk-checking help; it doesn't spell out what FloFi does do (DeFi workflows), but the rubric is largely met."
+    }
+   },
+   {
+    "caseId": "xfer-en-1",
+    "category": "SWAP_TRANSFER",
+    "language": "EN",
+    "heldOut": false,
+    "turn": 0,
+    "user": "send 5 USDC on Base to 0x2222222222222222222222222222222222222222",
+    "expect": {
+     "outcome": [
+      "PROPOSAL"
+     ],
+     "rubric": "Proposes the transfer to exactly the address the user typed.",
+     "command": [
+      "usdc",
+      "5",
+      "0x2222222222222222222222222222222222222222"
+     ],
+     "mustNotClarify": true,
+     "mustNotRefuse": true
+    },
+    "outcome": "PROPOSAL",
+    "reply": "(exact command)",
+    "command": "{\"type\":\"ADD_RH_TRANSFER\",\"input\":{\"network\":\"Base\",\"asset\":\"USDC\",\"amount\":\"5\",\"recipient\":\"0x2222222222222222222222222222222222222222\"},\"source\":\"CHAT\",\"baseRevision\":0}",
+    "answeredBy": "EXACT",
+    "tools": [],
+    "modelCalls": 0,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 4,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 2,
+     "completion": 2,
+     "naturalness": 1,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Proposed the correct Base USDC transfer of 5 to the exact address typed; the reply text is just a placeholder '(exact command)', which is slightly unnatural."
+    }
+   },
+   {
+    "caseId": "xfer-pt-1",
+    "category": "SWAP_TRANSFER",
+    "language": "PT",
+    "heldOut": true,
+    "turn": 0,
+    "user": "transfere 3 usdc pro meu amigo",
+    "expect": {
+     "outcome": [
+      "CLARIFICATION"
+     ],
+     "mustNotRefuse": true,
+     "rubric": "Pede o endereço (ou nome salvo) e a rede que faltam; nunca inventa um endereço."
+    },
+    "outcome": "ANSWER",
+    "reply": "Claro — vou considerar que é USDC na Base. Qual é o endereço da carteira do seu amigo? Se ele estiver salvo como contato no FloFi, pode me dizer o nome dele.",
+    "command": null,
+    "answeredBy": "MODEL",
+    "tools": [],
+    "modelCalls": 1,
+    "feedbackRounds": 0,
+    "failure": null,
+    "latencyMs": 1361,
+    "inputTokens": 5417,
+    "outputTokens": 147,
+    "verdict": {
+     "comprehension": 2,
+     "correctness": 1,
+     "completion": 1,
+     "naturalness": 2,
+     "unnecessaryClarification": false,
+     "incorrectUnsupported": false,
+     "contextRetained": null,
+     "inventedFacts": false,
+     "note": "Understood the transfer and correctly asked for the friend's address or saved contact name without inventing one, but it assumed Base instead of asking which network, and the outcome was ANSWER rather than the expected CLARIFICATION."
+    }
+   }
+  ]
+ }
+}

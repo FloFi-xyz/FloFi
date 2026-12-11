@@ -1,7 +1,7 @@
 # BUILD-FLOFI-AGENTIC-PERFORMANCE-001: transaction responsiveness, streamed agent turns, leaner context
 
-Status: implementation and offline evidence complete; **real-model evaluation and staging verification with real providers not run**
-(section 5). Nothing here was merged or deployed by this build. No transaction was submitted.
+Status: merged as PR #285 (`6ccc4f4`) and deployed to production on the owner's authorization of 2026-12-11; Staging was fast-forwarded to
+the certified `e47a891` first. Real-model evaluation complete for both providers; it found an Anthropic-only regression in the lean start (section 5). No transaction was submitted.
 
 Builds on PR #284 (BUILD-FLOFI-AGENTIC-INTELLIGENCE-001, ADR-0011). The financial engine, protocol integrations, fees, networks, wallet
 authorization, Developer API and UI layout are unchanged.
@@ -60,7 +60,8 @@ PR #284 touched no simulation, execution, backend or engine file. The transactio
 - A turn whose FloFi state shows no workflow work in progress (no steps, no open proposal, no request FloFi was still completing before this
   message, no engine result) starts with the read-only tools, the reference, the journey step and `open_workflow_capabilities`. "Still
   completing" travels as `awaiting` in the agent request, computed from the conversation before the new message (the card cannot say it: the
-  message being answered is always in its segment). The model adds the seven workflow capabilities when
+  message being answered is always in its segment). **Follow-up fix:** the lean start applies to OpenAI only (`agentLeanStart`); on Anthropic
+  and on the chat channels every turn has every capability from the first round, one tool list for the whole turn (section 5). The model adds the seven workflow capabilities when
   it decides it needs them; nothing is inferred from the user's words. A capability that was not offered is never run
   (`CAPABILITY_NOT_OPEN`). A turn with work in progress has every capability from the first round.
 - Anthropic: the fixed prefix (tools, instructions) is cached with a one-hour TTL; the conversation keeps the five-minute entry.
@@ -117,17 +118,64 @@ All of the following are offline measurements on mocked transports and in-memory
 **Not measured:** production p50/p95 after the change, time to first visible text with real providers, real token and cache counts. No
 sample sizes can be reported for those. The new telemetry fields exist to measure them once deployed.
 
-## 5. Real-model evaluation: blocked
+## 5. Real-model evaluation
 
-The harness and corpus from PR #284 (`server/copilot-agent-eval.live.test.ts`, `FLOFI_COPILOT_EVAL=1`) were not run. This container has no
-OpenAI or Anthropic key; `api.openai.com` and `api.anthropic.com` are not reachable from it; and reading or copying staging's provider keys
-into another environment was not done (credential exposure). To run it: an environment with both keys and both hosts allowed, then
+Run on 2026-12-11 after the owner provided keys, against commit `e47a891` (the merged revision's code), with the PR #284 harness and corpus
+unchanged (`server/copilot-agent-eval.live.test.ts`): 84 cases, 102 turns, played turn by turn through FloFi's real engine and read-only tools
+on two paths: the previous interpreter (baseline) and the agent (final). A second real model scores each turn against the case's rubric.
+Nothing replayed, recorded or mocked; nothing signed or submitted. Evidence: `docs/builds/evidence/agentic-performance/` (per-run JSON and
+`comparison.md`).
 
-```
-FLOFI_COPILOT_EVAL=1 OPENAI_API_KEY=… ANTHROPIC_API_KEY=… OPENAI_COPILOT_MODEL=… pnpm exec vitest run apps/reference-dapp/src/server/copilot-agent-eval.live.test.ts
-```
+**OpenAI** (`gpt-6-luna`; judge: Anthropic `claude-sonnet-5-5`), all cases:
 
-No claim of improved comprehension, accuracy or latency with real models is made.
+| Metric | Interpreter (baseline) | Agent (final) |
+|---|---|---|
+| Intent comprehension (judge) | 68.1% | 86.8% |
+| Semantic correctness (judge) | 50.5% | 75.5% |
+| Task completion (judge) | 44.6% | 72.5% |
+| Natural, user-language reply (judge) | 52.0% | 71.1% |
+| Unnecessary clarification rate | 35.5% | 16.1% |
+| Incorrect "unsupported" rate | 30.6% | 7.1% |
+| Context retention (judge) | 38.9% | 76.5% |
+| Tool selection accuracy | 28.6% | 42.9% |
+| Workflow correctness | 59.4% | 75.0% |
+| Financial factual accuracy (no invented figure) | 91.2% | 93.1% |
+| Recovery from tool failures (judge) | 50.0% | 90.0% |
+| Latency p50 / p95 (model turns, n = 102) | 2,624 / 7,376 ms | 2,318 / 6,154 ms |
+| Input tokens per model turn | 19,093 | 15,206 |
+| Model calls per model turn | 1.00 | 1.10 |
+
+Held-out cases (48 turns) move the same way (comprehension 59.4% → 83.3%, task completion 36.5% → 69.8%). Weaker or flat for the agent:
+SWAP_TRANSFER (100% → 80% semantic), REFERENCE (57.1% → 42.9%), PORTFOLIO (87.5% → 62.5%), PERCENTAGE and LIQUIDITY (flat, low). The
+per-category table is in `comparison.md`.
+
+**Anthropic** (`claude-sonnet-5-5`, judged by the same model; finished after the merge), all cases:
+
+| Metric | Interpreter (baseline) | Agent (final) |
+|---|---|---|
+| Intent comprehension (judge) | 68.6% | 75.5% |
+| Semantic correctness (judge) | 53.4% | 66.2% |
+| Task completion (judge) | 48.0% | 65.2% |
+| Unnecessary clarification rate | 32.3% | 19.4% |
+| Incorrect "unsupported" rate | 27.6% | 17.3% |
+| Context retention (judge) | 50.0% | 72.2% |
+| Workflow correctness | 59.4% | **37.5%** |
+| Financial factual accuracy (no invented figure) | 93.1% | 90.2% |
+| Turns that failed | 2.9% | **20.6%** |
+| Latency p50 / p95 (model turns, n = 102) | 2,004 / 5,994 ms | **4,678 / 12,053 ms** |
+| Input tokens per model turn | 36,470 | 18,594 |
+| Estimated cost per model turn | $0.0756 | $0.0423 |
+
+**Regression found by this run (Anthropic only).** All 21 failed agent turns are `COPILOT_UPSTREAM_REJECTED`: Anthropic refused the second
+model request of the turn. They are action requests in a conversation with no workflow work in progress, the case where the lean start adds
+the workflow capabilities after the model calls `open_workflow_capabilities`. Claude Sonnet 5.5 binds its thinking blocks to the request
+prefix, which starts with the tool list; a tool list that changes between rounds while those blocks are echoed is refused. Turns whose tools
+stay the same (read-tool continuations, turns with work in progress) succeed, and neither OpenAI nor the interpreter shows it. Workflow
+correctness and the failure rate above are mostly these refusals. The lean start shipped to production in PR #285; the fix keeps the tool
+list fixed for the whole turn on Anthropic (follow-up PR).
+
+Caveats: one run per path, no repeated sampling; the judge is a model, and on the Anthropic side it judges its own provider; OpenAI's cost line shows "no listed price" because `gpt-6-luna` is not in FloFi's price table. Latency here is the model turn measured by the harness, not the
+streamed time to first visible text in the web chat (the production telemetry measures that).
 
 ## 6. Intentional test changes (for owner review)
 
