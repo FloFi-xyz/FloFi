@@ -198,7 +198,7 @@ describe('CoinGecko onchain provider', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it('reports an endpoint that needs a paid plan, pausing only that request', async () => {
-    const { fetcher } = upstream(url => url.endsWith('/info') ? json({ status: { error_code: 10005 } }, 401) : json(TOKEN)), { onchain } = provider(fetcher);
+    const { fetcher } = upstream(url => url.endsWith('/info') ? json({ status: { error_code: 10005 } }, 401) : json(TOKEN)), { onchain } = provider(fetcher, { now: () => 1_000 });
     expect(await onchain.tokenMetadata(token)).toMatchObject({ kind: 'UNAVAILABLE', reason: 'PLAN_REQUIRED', status: 401, retryAfterMs: MARKET_LIMITED_MS });
     expect(await onchain.tokenMetadata(token)).toMatchObject({ reason: 'PLAN_REQUIRED' });
     expect((await onchain.tokenMarket(token)).kind).toBe('OK');
