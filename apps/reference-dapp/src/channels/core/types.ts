@@ -116,6 +116,11 @@ export interface ChannelAdapter {
    */
   readonly linkWithChoices?: boolean;
   readonly send: (to: ChannelAddress, reply: ChannelReply, correlationId: string, context: SendContext) => Promise<SendResult>;
+  /**
+   * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the provider's own "working on it" signal while the model answers (Telegram's typing action, which shows
+   * for about five seconds or until the next message). Best effort: nothing depends on it, and a provider without one shows nothing.
+   */
+  readonly working?: (to: ChannelAddress) => Promise<void>;
 }
 
 /** An authentic provider payload, normalized. */
