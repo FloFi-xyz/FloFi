@@ -145,6 +145,8 @@ async function imageOf(ctx: DeliveryContext, conversationId: string, reply: Chan
   return image;
 }
 
+/** A text the delivery guard below would let through (the same patterns), for a reply that can still be replaced before it is stored. */
+export const textSafe = (value: string): boolean => !UNSAFE.some(pattern => pattern.test(value));
 /** The last line before the provider: no calldata-sized hex, no serialized blobs, no credentials, no approval secret outside the one link. */
 export function outputSafe(reply: ChannelReply, origin: string): boolean {
   const texts = [reply.text, ...reply.choices.map(c => c.label), reply.link?.label ?? '', ...(reply.walletLinks ?? []).map(l => l.label)];

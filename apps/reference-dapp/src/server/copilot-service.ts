@@ -315,7 +315,7 @@ function readToolRound(response: CopilotHttpResponse): { readonly calls: readonl
   return { calls: valid, echo, usage: { inputTokens: count(usage.input_tokens), outputTokens: count(usage.output_tokens), reasoningTokens: count(usage.output_tokens_details?.reasoning_tokens) },
     responseModel: typeof parsed.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/.test(parsed.model) ? parsed.model : null };
 }
-const addUsage = (a: CopilotUsage, b: CopilotUsage): CopilotUsage => ({ inputTokens: a.inputTokens === null && b.inputTokens === null ? null : (a.inputTokens ?? 0) + (b.inputTokens ?? 0),
+export const addUsage = (a: CopilotUsage, b: CopilotUsage): CopilotUsage => ({ inputTokens: a.inputTokens === null && b.inputTokens === null ? null : (a.inputTokens ?? 0) + (b.inputTokens ?? 0),
   outputTokens: a.outputTokens === null && b.outputTokens === null ? null : (a.outputTokens ?? 0) + (b.outputTokens ?? 0),
   reasoningTokens: a.reasoningTokens === null && b.reasoningTokens === null ? null : (a.reasoningTokens ?? 0) + (b.reasoningTokens ?? 0) });
 /** A model explanation is kept only when grounded in this turn's facts (tool outputs, the user's words, FloFi's context card). */
@@ -423,7 +423,7 @@ export type BillingRequest = CopilotUsage & { readonly provider: CopilotProvider
   readonly succeeded: boolean; readonly durationMs: number };
 
 /** A transport attempt may be billable even if its answer fails intent validation. Read usage only from the bounded provider response. */
-function billingRequest(response: CopilotHttpResponse | null, dimensions: Pick<BillingRequest, 'provider' | 'surface'>, durationMs: number): BillingRequest {
+export function billingRequest(response: CopilotHttpResponse | null, dimensions: Pick<BillingRequest, 'provider' | 'surface'>, durationMs: number): BillingRequest {
   const empty = { ...dimensions, durationMs, succeeded: false, model: null, inputTokens: null, outputTokens: null,
     cachedInputTokens: null, cacheWriteTokens: null, reasoningTokens: null };
   if (!response || response.status < 200 || response.status >= 300 || response.body.length > COPILOT_SERVER_LIMITS.maxResponseBytes) return empty;
@@ -483,7 +483,9 @@ export type CopilotTelemetry = { readonly event: 'flofi.copilot.interpret'; read
   /** Whether the request carried FloFi's context card, and the engine's own content-free counters for the open request. */
   readonly contextCard?: boolean;
   /** Which surface asked (FloFi's chat or Channel Core), when the caller says. */ readonly surface?: 'WEB' | 'CHANNEL';
-  readonly billingRequests?: readonly BillingRequest[] };
+  readonly billingRequests?: readonly BillingRequest[];
+  /** BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: present on an agent turn (`copilot-agent.ts`); `intentKind` is then the capability's kind, TEXT or LIFECYCLE. */
+  readonly engine?: 'AGENT' };
 /** Provider-specific outcomes and the existing public code each is shown as. */
 export const PUBLIC_CODES: Readonly<Record<string, string>> = Object.freeze({ COPILOT_UPSTREAM_BILLING: 'COPILOT_UPSTREAM_UNAVAILABLE',
   COPILOT_UPSTREAM_MODEL_UNAVAILABLE: 'COPILOT_UPSTREAM_UNAVAILABLE', COPILOT_REQUEST_INVALID: 'COPILOT_UPSTREAM_REJECTED', COPILOT_PARAMETER_UNSUPPORTED: 'COPILOT_UPSTREAM_REJECTED' });

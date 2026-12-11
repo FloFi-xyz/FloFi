@@ -63,7 +63,7 @@ describe('BUILD-MCP-002: no FloFi LLM cost', () => {
     expect(names).toEqual(expect.arrayContaining(['src/domain/intelligence/concepts.ts', 'src/domain/intelligence/platform-guide.ts', 'src/automations/explain.ts',
       'src/server/automation-operation.ts', 'src/platform/explain.ts']));
     expect(names.length).toBeGreaterThan(200);
-    expect(names.filter(name => /copilot-(?:service|action|providers)|^src\/learning\//.test(name))).toEqual([]);
+    expect(names.filter(name => /copilot-(?:service|action|providers)|^src\/server\/copilot-agent|^src\/learning\//.test(name))).toEqual([]);
     for (const file of reached) expect(code(file), rel(file)).not.toMatch(MODEL);
   });
 });

@@ -15,6 +15,9 @@ import { parseInterpretOptions, requestGlossary } from '../learning/web-actions'
 import { webLearningService, pickPrincipal } from '../server/learning-web';
 import { memoryPrincipals } from '../server/history-principals';
 import { copilotToolkit } from '../server/copilot-toolkit';
+import { agentBudget, copilotAgentEnabled, runCopilotAgent } from '../server/copilot-agent';
+import { COPILOT_AGENT_VERSION, type CopilotAgentResult } from '../domain/copilot-agent';
+import { copilotToolsEnabled } from '../platform/copilot-tools';
 // BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: one interpretation is one model turn, and its tools read identical route discoveries once.
 import { turnToolkit } from '../platform/copilot-tools';
 import { logCopilotTurn } from '../server/copilot-service';
@@ -65,13 +68,16 @@ async function mode(): Promise<CopilotMode> {
   if (config.mode === 'off' || config.mode === 'replay' || process.env.FLOFI_COPILOT !== 'live') return config.mode;
   return (await live()).ok ? 'live' : 'unavailable';
 }
-export async function copilotStatus(): Promise<{ mode: CopilotMode }> {
+/** `agent`: live turns are served by the LLM-first agent (`copilotAgent`); false in replay, when off, and under the operator's `FLOFI_COPILOT_AGENT=off`. */
+export async function copilotStatus(): Promise<{ mode: CopilotMode; agent: boolean }> {
   return withFlightAccess(async () => {
-  return { mode: await mode() };
+  const current = await mode();
+  return { mode: current, agent: current === 'live' && copilotAgentEnabled(process.env) };
 
   });
 }
 const isV2 = (input: unknown) => !!input && typeof input === 'object' && (input as { version?: unknown }).version === '2';
+const isAgent = (input: unknown) => !!input && typeof input === 'object' && (input as { version?: unknown }).version === COPILOT_AGENT_VERSION;
 /**
  * BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (A09, replaces the P0 locale-contract rule for this field): the reply language of a V2 turn is the
  * person's conversational language, which the chat reads from their own words (or an explicit "reply in English") and sends; the server keeps it.
@@ -79,7 +85,7 @@ const isV2 = (input: unknown) => !!input && typeof input === 'object' && (input 
  * left for the request validation to refuse, as before. Presentation only: it never changes what is interpreted.
  */
 async function inInterfaceLanguage(input: unknown): Promise<unknown> {
-  if (!isV2(input) || Array.isArray(input) || Object.getPrototypeOf(input) !== Object.prototype) return input;
+  if ((!isV2(input) && !isAgent(input)) || Array.isArray(input) || Object.getPrototypeOf(input) !== Object.prototype) return input;
   const sent = (input as { replyLanguage?: unknown }).replyLanguage;
   if (sent !== undefined) return input;
   return { ...(input as Record<string, unknown>), replyLanguage: await actionLanguage(null) };
@@ -158,6 +164,43 @@ export async function copilotInterpret(raw: unknown, options?: unknown): Promise
     const replay = parseCopilotReplay(JSON.parse(await readFile(REPLAY_FILE, 'utf8')));
     return interpretCopilot(input, { transport: createReplayTransport(replay), model: 'replay', temperature: 0, limiter: limiter() });
   } catch { return { ok: false, code: 'COPILOT_REPLAY_INVALID' }; }
+
+  });
+}
+
+/**
+ * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: one LLM-first agent turn (`server/copilot-agent.ts`). The browser sends its bounded conversation (saved
+ * recipients masked, FloFi's sanitized context card) and receives the model's reply in natural language and, when the model asked for one, the
+ * typed arguments of a workflow capability or a journey step. Those are untrusted data: the browser's deterministic engine validates and resolves
+ * them (`finishAgentTurn`), and the workflow changes only on the user's Apply. Live only: closed replay keeps the interpreter (`copilotInterpret`),
+ * because a recorded answer proves nothing about a model. The same key handling, admission limits, billing records and closed codes.
+ */
+export async function copilotAgent(raw: unknown, options?: unknown): Promise<CopilotAgentResult> {
+  return withFlightAccess(async () => {
+  const input = await inInterfaceLanguage(raw);
+  if (copilotConfig(process.env).mode === 'off') return { ok: false, code: 'COPILOT_OFF' };
+  if (process.env.FLOFI_COPILOT !== 'live' || !copilotAgentEnabled(process.env)) return { ok: false, code: 'COPILOT_NOT_CONFIGURED' };
+  const resolved = await live();
+  if (!resolved.ok) return { ok: false, code: publicCopilotCode(resolved.code) };
+  const { provider, apiKey, settings } = resolved, learning = await learningFor(input, options);
+  const records: CopilotTelemetry[] = [], sink = copilotTelemetrySink(process.env, 'live'), metrics = copilotMetricsEnabled(process.env, 'live');
+  const result = await runCopilotAgent(input, {
+    transport: createProviderTransport(provider, apiKey, fetch, { timeoutMs: settings.timeoutMs, maxResponseBytes: COPILOT_SERVER_LIMITS.maxResponseBytes }),
+    settings: { model: settings.model, temperature: settings.temperature, maxOutputTokens: settings.maxOutputTokens, reasoningEffort: settings.reasoningEffort },
+    limiter: limiter(), telemetry: sink || metrics ? record => { sink?.(record); if (metrics) records.push(record); } : undefined, glossary: learning?.glossary ?? null,
+    toolkit: copilotToolsEnabled(process.env) ? turnToolkit(copilotToolkit(process.env)) : null, budget: agentBudget(process.env), surface: 'WEB',
+    billing: { provider, surface: 'WEB' }, allowRequest: allowLiveRequest });
+  if (records.length) {
+    const at = new Date();
+    const persist = () => recordCopilotMetrics(async () => {
+      const host = await platformStateHost(process.env);
+      for (const record of records) { await persistCopilotBilling(host, record, at); await persistCopilotInterpretation(host, record); }
+    });
+    try { after(persist); } catch { await persist(); }
+  }
+  const language = result.ok && result.intent && typeof result.intent === 'object' ? (result.intent as { language?: unknown }).language : null;
+  await learning?.record(result.ok ? { ok: true, intent: { language: language === 'PT' ? 'PT' : 'EN' } } as CopilotResultV2 : result);
+  return result;
 
   });
 }

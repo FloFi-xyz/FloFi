@@ -10,13 +10,19 @@
  *
  * BUILD-ADMIN-001: the wiring may pass `live`, which resolves the model settings for each turn (an administrator's versioned settings for the
  * channel's scope, else the environment bootstrap — `server/copilot-runtime.ts`). Without it, the environment settings below apply unchanged.
+ *
+ * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: with a live provider the interpreter also carries `agent`, the conversational agent turn
+ * (`server/copilot-agent.ts`): natural-language replies and native tool calls over the same read-only tools, with the same limiter, billing and
+ * telemetry. It returns words and an untrusted intent; Channel Core resolves the intent through the same deterministic engine. Replay recordings
+ * keep the interpreter (a recording is never the agent), and `FLOFI_COPILOT_AGENT=off` switches the agent off.
  */
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { COPILOT_REPLAY_FORMAT_V2, COPILOT_SERVER_LIMITS, COPILOT_TUNING_DEFAULTS, copilotConfig, copilotTelemetrySink, copilotTuning, createCopilotLimiter,
   createOpenAITransport, createReplayTransport, interpretCopilotV2, parseCopilotReplay, type CopilotLimiter, type CopilotModelSettings,
   type AiBillingSurface, type CopilotTelemetry, type CopilotTransport } from '../../server/copilot-service.ts';
-import type { ChannelInterpreter } from './conversation.ts';
+import type { ChannelAgent, ChannelInterpreter } from './conversation.ts';
+import { COPILOT_AGENT_FINAL_GRACE_MS, agentBudget, copilotAgentEnabled, runCopilotAgent, type CopilotAgentDeps } from '../../server/copilot-agent.ts';
 import { createProviderTransport } from '../../server/copilot-providers.ts';
 type CopilotProvider = Parameters<typeof createProviderTransport>[0];
 import { copilotToolkitOf, copilotToolsEnabled, turnToolkit, type CopilotToolkit } from '../../platform/copilot-tools.ts';
@@ -57,6 +63,19 @@ export function channelInterpreter(env: Env, options: { readonly enabled: boolea
     for (const record of records) await options.metrics?.(record);
     return result;
   };
+  const surface = billingSurface === 'WHATSAPP' ? 'WHATSAPP' as const : 'TELEGRAM' as const;
+  /** The agent turn with this deployment's tools and budgets; each record is persisted as the interpreter's are. */
+  const converse = async (request: Parameters<ChannelAgent>[0], deps: CopilotAgentDeps, turn: Parameters<ChannelAgent>[1]) => {
+    const records: CopilotTelemetry[] = [], budget = agentBudget(env);
+    // The turn's remaining time is this call's hard stop: its deadline leaves room for the final answer, and never exceeds the operator's.
+    const deadlineMs = turn?.deadlineMs === undefined ? budget.deadlineMs : Math.max(1_000, Math.min(budget.deadlineMs, turn.deadlineMs - COPILOT_AGENT_FINAL_GRACE_MS));
+    const result = await runCopilotAgent(request, { ...deps, toolkit: toolkit ? turnToolkit(toolkit) : null, surface, budget: { ...budget, deadlineMs }, limiter: sharedLimiter(),
+      ...turn?.allow ? { allowRequest: turn.allow } : {}, ...turn?.language ? { toolLanguage: turn.language } : {},
+      telemetry: record => { deps.telemetry?.(record); records.push(record); } });
+    for (const record of records) await options.metrics?.(record);
+    return result;
+  };
+  const withAgent = (interpreter: ChannelInterpreter, agent: ChannelAgent): ChannelInterpreter => copilotAgentEnabled(env) ? Object.assign(interpreter, { agent }) : interpreter;
   if (options.transport) {
     const transport = options.transport;
     return (request, options) => interpret(request, { transport, mode: 'replay', limiter: sharedLimiter(), glossary: options?.glossary ?? null, toolkit, surface: 'CHANNEL',
@@ -65,7 +84,7 @@ export function channelInterpreter(env: Env, options: { readonly enabled: boolea
   const config = copilotConfig(env), tuning = copilotTuning(env), live = options.live;
   if (config.mode === 'off') return null;
   if (live && env.FLOFI_COPILOT === 'live') {
-    return async (request, options) => {
+    return withAgent(async (request, options) => {
       const resolved = await live();
       if (!resolved.ok) return { ok: false, code: resolved.code };
       // BUILD-ADMIN-AI-PROVIDERS-001: the channel scope's provider, with that provider's own key; never another provider.
@@ -74,15 +93,23 @@ export function channelInterpreter(env: Env, options: { readonly enabled: boolea
         mode: 'live', limiter: sharedLimiter(), telemetry: copilotTelemetrySink(env, 'live'), glossary: options?.glossary ?? null, toolkit, surface: 'CHANNEL',
         billing: { provider, surface: billingSurface },
         settings: { model: settings.model, temperature: settings.temperature, maxOutputTokens: settings.maxOutputTokens, reasoningEffort: settings.reasoningEffort } });
-    };
+    }, async (request, options) => {
+      const resolved = await live();
+      if (!resolved.ok) return { ok: false, code: resolved.code };
+      const { provider, apiKey, settings } = resolved;
+      return converse(request, { transport: createProviderTransport(provider, apiKey, fetch, { timeoutMs: settings.timeoutMs, maxResponseBytes: COPILOT_SERVER_LIMITS.maxResponseBytes }),
+        telemetry: copilotTelemetrySink(env, 'live'), glossary: options?.glossary ?? null, billing: { provider, surface: billingSurface },
+        settings: { model: settings.model, temperature: settings.temperature, maxOutputTokens: settings.maxOutputTokens, reasoningEffort: settings.reasoningEffort } }, options);
+    });
   }
   if (config.mode === 'unavailable' || (config.mode === 'live' && !tuning)) return async () => ({ ok: false, code: 'COPILOT_NOT_CONFIGURED' });
   if (config.mode === 'live' && tuning) {
     const transport = createOpenAITransport(config.apiKey, fetch, { timeoutMs: tuning.timeoutMs, maxResponseBytes: COPILOT_SERVER_LIMITS.maxResponseBytes });
-    return (request, options) => interpret(request, { transport, mode: 'live', limiter: sharedLimiter(), telemetry: copilotTelemetrySink(env, 'live'),
-      glossary: options?.glossary ?? null, toolkit, surface: 'CHANNEL',
-      billing: { provider: 'OPENAI', surface: billingSurface },
-      settings: { model: config.model, temperature: config.temperature, maxOutputTokens: tuning.maxOutputTokens, reasoningEffort: tuning.reasoningEffort } });
+    const settings = { model: config.model, temperature: config.temperature, maxOutputTokens: tuning.maxOutputTokens, reasoningEffort: tuning.reasoningEffort };
+    return withAgent((request, options) => interpret(request, { transport, mode: 'live', limiter: sharedLimiter(), telemetry: copilotTelemetrySink(env, 'live'),
+      glossary: options?.glossary ?? null, toolkit, surface: 'CHANNEL', billing: { provider: 'OPENAI', surface: billingSurface }, settings }),
+    (request, options) => converse(request, { transport, telemetry: copilotTelemetrySink(env, 'live'), glossary: options?.glossary ?? null,
+      billing: { provider: 'OPENAI', surface: billingSurface }, settings }, options));
   }
   return async (request, options) => {
     try {

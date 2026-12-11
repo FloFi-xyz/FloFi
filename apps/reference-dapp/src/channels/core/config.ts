@@ -18,6 +18,8 @@
  *                                           the digest of CRON_SECRET); without it the endpoint does not exist (404)
  *   FLOFI_CHANNEL_MODEL_BUDGET_HOURLY       BUILD-TELEGRAM-PUBLIC-001: interpreter (model) calls per hour across every conversation, channel and
  *   FLOFI_CHANNEL_MODEL_BUDGET_DAILY        instance (PostgreSQL windows; defaults 300 and 2000, 1–100000). Spent: exact commands only.
+ *                                           BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: one allowance covers three provider rounds of an agent
+ *                                           turn (what one interpretation could make); a longer turn spends one more per further three.
  *
  * None of this is financial authority. The channel's approval links carry none, and its policy only decides which proposals FloFi
  * will even hand to an owner for review.

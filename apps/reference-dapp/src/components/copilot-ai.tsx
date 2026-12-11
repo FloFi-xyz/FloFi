@@ -6,7 +6,7 @@ import { FLOFI_WELCOME, FLOFI_WELCOME_COMMANDS, FLOFI_WELCOME_REPLAY } from '../
 import { useLocale } from '../i18n/locale';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { copilotInterpret, copilotStatus, copilotTurnReport } from '../app/copilot-action';
+import { copilotAgent, copilotInterpret, copilotStatus, copilotTurnReport } from '../app/copilot-action';
 import { turnMetrics } from '../domain/intelligence/turn-metrics';
 import { learningApply, learningFeedback, learningObserve, learningStatus } from '../app/learning-action';
 import { learningCopy } from '../domain/copilot-learning-copy';
@@ -19,8 +19,9 @@ import { chainStatus } from '../domain/artifact-chain';
 import { buildCopilotFacts, simulationFlowOf, type CopilotFacts, type SimulationFlow } from '../domain/copilot-answers';
 import { assistantSimulation } from '../domain/assistant-facts';
 import type { LifecycleView } from '../domain/conversation-lifecycle';
-import { automationCreated, awaitingAmount as engineAwaitingAmount, closeSegment, contextChange, emptyConversation, finishTurn, observeWorkflow, proposalApplied, recordProposal, startTurn,
-  type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
+import { automationCreated, awaitingAmount as engineAwaitingAmount, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn,
+  type AgentTurnResult, type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
+import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult } from '../domain/copilot-agent';
 import { namesSavedRecipient, rebindCopilot, restorableCopilot, restoredCopilot, snapshotOf, UNBOUND_SNAPSHOT, type ContextSnapshot, type CopilotBinding,
   type RestorableCopilot } from '../domain/copilot-conversation';
 import { solanaLiquidityPositions, solanaLiquidityPrice } from '../app/solana-liquidity-action';
@@ -115,7 +116,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   // during hydration; the status read below still confirms it (a live mode whose settings fail becomes `unavailable`).
   const configured = useProductBootstrap().copilotMode;
   const [mode, setMode] = useState<CopilotMode | 'loading'>(configured ?? 'loading');
-  const status = useRef<Promise<CopilotMode> | null>(null);
+  const status = useRef<Promise<CopilotMode> | null>(null), agentic = useRef(false);
   /**
    * BUILD-FLOFI-CONVERSATION-HISTORY-001 (review CHAT-5): the mode as this page knows it now, and whether a kept question was reopened here. A
    * question can only be open on /app once the status said the Copilot interprets (every turn waits for it); a reopened one can come back before.
@@ -168,7 +169,8 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   const positionFacts = useRef<{ readonly key: string; readonly at: number; readonly facts: CopilotLiquidityFacts } | null>(null), positionEpoch = useRef(0);
   useEffect(() => {
     let stopped = false;
-    const pending = copilotStatus().then(result => result.mode, () => 'off' as const);
+    // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: whether this server answers with the conversational agent (live providers only; replay keeps the interpreter).
+    const pending = copilotStatus().then(result => { agentic.current = result.agent === true; return result.mode; }, () => 'off' as const);
     status.current = pending;
     void pending.then(next => {
       if (stopped) return;
@@ -230,7 +232,8 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     const view = learningView.current;
     const interfaceLanguage = interfaceLanguageRef.current, replyLanguage = replyLanguageRef.current;
     return { ...interfaceLanguage ? { interfaceLanguage } : {}, ...replyLanguage ? { replyLanguage } : {}, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, workflow: current, context: store.context, wallet: now.wallet.account, walletChainId: now.wallet.chainId, pending: store.pending, facts,
-      verified, ...view?.enabled ? { learning: view.learning } : {}, surface: 'WEB', poolReads: true, lendingReads: true, marketReads: true };
+      verified, ...view?.enabled ? { learning: view.learning } : {}, surface: 'WEB', poolReads: true, lendingReads: true, marketReads: true,
+      ...agentic.current ? { agent: true } : {} };
   }, []);
   const environmentNow = useCallback((): CopilotEnvironment => ({ ...contextNow(), ...recipientsNow() }), [contextNow, recipientsNow]);
   /** BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: reads the current owners' verified positions (bounded); fresh facts are reused, a stale or foreign read is dropped. */
@@ -491,30 +494,61 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         measure(start.reply, start.next, 'LOCAL');
         return show(await settle(start.reply));
       }
-      let result: CopilotResultV2;
       // BUILD-CHAT-LEARNING-001: which proven wallet's memory, and this conversation's own aliases (a glossary hint the server re-validates).
       const options = learningView.current?.enabled ? { identity: identity.current, aliases: start.turn.state.aliases ?? [], adapted: start.turn.state.adapted ?? [] } : undefined;
-      try { result = await copilotInterpret(start.request, options) as CopilotResultV2; } catch { result = { ok: false, code: 'COPILOT_UNAVAILABLE' }; }
-      // BUILD-BASE-001: catalog-network symbols resolve only in validated catalogs: load those this request or its intent names (where enabled).
-      if (result.ok) await Promise.all([ensureCopilotCatalogs(start.turn.state.segment.join('\n'), result.intent), loadVerified(result.intent, start.turn.state.segment.join('\n'))]);
-      let finished = finishTurn(start.turn, result, environmentNow());
+      const pending = start.turn, words = pending.state.segment.join('\n');
+      // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the conversational agent answers this turn (the model owns the reasoning and the words). The interpreter
+      // stays for replay mode and when the agent is switched off on this server.
+      const agentRequest = start.agentRequest;
+      const ask = async (request: CopilotAgentRequest): Promise<CopilotAgentResult> => {
+        try { return await copilotAgent(request, options) as CopilotAgentResult; } catch { return { ok: false, code: 'COPILOT_UNAVAILABLE' }; }
+      };
+      let answer: CopilotAgentResult | null = agentRequest ? await ask(agentRequest) : null;
+      // The operator switched the agent off while this page was open (the break-glass): this turn and the next ones use the interpreter.
+      if (answer && !answer.ok && answer.code === 'COPILOT_NOT_CONFIGURED') { agentic.current = false; answer = null; }
+      let result: CopilotResultV2 = { ok: false, code: 'COPILOT_UNAVAILABLE' };
+      if (!answer) { try { result = await copilotInterpret(start.request, options) as CopilotResultV2; } catch { /* unavailable */ } }
       const later: PoolPriceRead[] = [];
-      while (finished.reply.pool && later.length < POOL_READS_PER_TURN) {
-        later.push(await readPool(finished.reply.pool));
-        if (ended()) return dropped;
-        finished = finishTurn(start.turn, result, withPoolReads(environmentNow(), later));
-      }
       let lendingLater = lending;
-      if (lendingLater) finished = finishTurn(start.turn, result, withLendingReads(withPoolReads(environmentNow(), later), lendingLater));
-      for (; finished.reply.lendingRead && lendingReads < LENDING_READS_PER_TURN; lendingReads++) {
-        lendingLater = await readLending(finished.reply.lendingRead, contextNow().verified?.lendingOwner ?? null, lendingLater);
+      /**
+       * One answer through FloFi's deterministic engine, with the read-only facts it asks for (pool prices, lending reads) read and applied. The same
+       * engine resolves an interpreted intent and a capability the agent called: nothing the model writes is a proposal before this.
+       */
+      const resolve = async (): Promise<AgentTurnResult | null> => {
+        const intent = answer ? answer.ok ? answer.intent : null : result.ok ? result.intent : null;
+        // BUILD-BASE-001: catalog-network symbols resolve only in validated catalogs: load those this request or its intent names (where enabled).
+        if (intent !== null) await Promise.all([ensureCopilotCatalogs(words, intent), loadVerified(intent, words)]);
+        const finish = (env: CopilotEnvironment): AgentTurnResult => answer ? finishAgentTurn(pending, answer, env) : finishTurn(pending, result, env);
+        let finished = finish(withLendingReads(withPoolReads(environmentNow(), later), lendingLater));
+        while (finished.reply.pool && later.length < POOL_READS_PER_TURN) {
+          later.push(await readPool(finished.reply.pool));
+          if (ended()) return null;
+          finished = finish(withLendingReads(withPoolReads(environmentNow(), later), lendingLater));
+        }
+        for (; finished.reply.lendingRead && lendingReads < LENDING_READS_PER_TURN; lendingReads++) {
+          lendingLater = await readLending(finished.reply.lendingRead, contextNow().verified?.lendingOwner ?? null, lendingLater);
+          if (ended()) return null;
+          finished = finish(withLendingReads(withPoolReads(environmentNow(), later), lendingLater));
+        }
+        return finished;
+      };
+      let finished = await resolve();
+      // FloFi's engine stopped the capability the agent called (something is missing, or FloFi cannot do it): the model hears it once or twice, so it
+      // says it in its own words or corrects its arguments. FloFi's answer buttons, its open question and its state stay exactly as the engine left them.
+      for (let round = 1; finished?.feedback && agentRequest && round <= COPILOT_AGENT_LIMITS.maxFeedbackRounds; round++) {
+        const again = await ask({ ...agentRequest, engine: { ...finished.feedback, final: round === COPILOT_AGENT_LIMITS.maxFeedbackRounds } });
         if (ended()) return dropped;
-        finished = finishTurn(start.turn, result, withLendingReads(withPoolReads(environmentNow(), later), lendingLater));
+        if (!again.ok || again.intent === null) { finished = phraseAgentOutcome(finished, again); break; }
+        answer = again;
+        finished = await resolve();
       }
-      if (ended()) return dropped;
+      if (!finished || ended()) return dropped;
       conversation.current = finished.next;
-      measure(finished.reply, finished.next, result.ok ? String((result.intent as { kind?: unknown } | null)?.kind ?? '') || null : null);
-      return show(await settle(finished.reply));
+      const kind = answer ? answer.ok ? answer.intent !== null ? String((answer.intent as { kind?: unknown }).kind ?? '') : answer.lifecycle ? 'LIFECYCLE' : 'TEXT' : null
+        : result.ok ? String((result.intent as { kind?: unknown } | null)?.kind ?? '') || null : null;
+      measure(finished.reply, finished.next, kind || null);
+      // The step of the execution journey the user asked for in their own words: the chat starts FloFi's own journey (never the model).
+      return show(await settle(finished.lifecycle ? { ...finished.reply, journey: finished.lifecycle } : finished.reply));
     } finally { setBusy(false); }
   }, [contextNow, recipientsNow, environmentNow, show, settle, loadVerified, loadPositions]);
   /** The Copilot's reply, or null when it is not enabled on this server (the caller shows its exact-grammar guidance). */

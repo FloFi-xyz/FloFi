@@ -27,9 +27,11 @@ import { MAX_WORKFLOW_STEPS } from '../../engine/strategy-spec';
 import { buildCopilotFacts } from '../../domain/copilot-answers';
 import { COPILOT_AUTHORING_COMMANDS, copilotRejection } from '../../domain/copilot-authoring';
 import { turnMetrics, type TurnMetrics } from '../../domain/intelligence/turn-metrics';
-import { closeSegment, emptyConversation, failureText, finishTurn, recordProposal, startTurn, type CopilotConversation, type CopilotEnvironment,
+import { closeSegment, emptyConversation, failureText, finishAgentTurn, finishTurn, phraseAgentOutcome, recordProposal, startTurn, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment,
   type CopilotLearning, type CopilotReply, type CopilotRequestV2, type CopilotResultV2, type MemoryAction } from '../../domain/copilot-conversation';
 import { parseLexicon, type LexiconEntry } from '../../domain/copilot-lexicon';
+import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult } from '../../domain/copilot-agent';
+import { detectLanguage } from '../../domain/conversation-language';
 import { solanaLendingExactNotes, type CopilotLendingFacts, type CopilotLendingRead } from '../../domain/solana-lending-copilot';
 import { CONCEPT_IDS, CONCEPT_LEVELS, CONCEPT_PROTOCOLS } from '../../domain/intelligence/concepts';
 import { editorReducer, initialEditor } from '../../domain/editor';
@@ -46,9 +48,25 @@ import type { ChannelReply, InboundContent, ReplyChoice } from './types.ts';
  * a turn passes this conversation's own `aliases` (a hint the service re-validates); the service passes the interpreter the rendered `glossary`
  * data for the request (`server/copilot-glossary.ts`). Both are optional: without them the request is exactly as before.
  */
-export type ChannelInterpreter = (request: CopilotRequestV2, options?: { readonly glossary?: string | null; readonly aliases?: readonly LexiconEntry[];
+export type ChannelInterpreter = ((request: CopilotRequestV2, options?: { readonly glossary?: string | null; readonly aliases?: readonly LexiconEntry[];
   /** BUILD-CHAT-LEARNING-002: this conversation's adapted meanings (a hint the service re-validates). */ readonly adapted?: readonly LexiconEntry[] }) =>
-  Promise<CopilotResultV2>;
+  Promise<CopilotResultV2>) & { /** The agent turn of the same deployment, when it has a live provider. */ readonly agent?: ChannelAgent };
+/**
+ * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the conversational agent turn (`server/copilot-agent.ts`): the conversation in, the model's own words and,
+ * when it called a workflow capability, an untrusted intent out (or a closed failure code). The same hints as the interpreter. Present only with a
+ * live provider; what it returns is never authority (the engine resolves and validates the intent exactly as the interpreter's).
+ */
+export type ChannelAgent = (request: CopilotAgentRequest, options?: Parameters<ChannelInterpreter>[1] & {
+  /** The time this call may take in all (the turn's remaining model time): a hard stop, after which the turn answers with what it has. */ readonly deadlineMs?: number;
+  /** The conversation's language, for FloFi's own reference texts. */ readonly language?: 'EN' | 'PT';
+  /** The service's model allowance, spent per block of provider rounds (`COPILOT_AGENT_ROUNDS_PER_ALLOWANCE`). */ readonly allow?: () => Promise<boolean> }) => Promise<CopilotAgentResult>;
+/**
+ * The model time one inbound message may take in all, its feedback rounds included. With the preview that follows a proposal it stays inside the
+ * conversation lease and the webhook function; the dispatcher, a shorter function, passes a smaller one.
+ */
+export const CHANNEL_AGENT_TURN_MS = 100_000;
+/** A feedback round (the model rephrases or corrects) is only started with at least this much of the turn's time left. */
+const CHANNEL_AGENT_FEEDBACK_MIN_MS = 20_000;
 export type TurnInterpreter = ChannelInterpreter;
 /** Bounded, encrypted at rest, erased after 30 minutes of inactivity. */
 export type ChannelState = {
@@ -92,6 +110,12 @@ export type TurnDecision = { readonly action: TurnAction; readonly command: Comm
   readonly memory?: MemoryAction; readonly memoryCommand?: 'SHOW' | 'OFF' | 'ON'; readonly learning?: CopilotReply['learning'];
   /** BUILD-FLOFI-INTELLIGENCE-001: the content-free record of a Copilot engine turn (`intelligence/turn-metrics.ts`). */ readonly metrics?: TurnMetrics };
 export type TurnInput = { readonly content: TurnContent; readonly state: ChannelState; readonly optedOut: boolean; readonly interpret: TurnInterpreter | null;
+  /**
+   * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the agent turn for this conversation (admitted and budgeted by the service, one allowance per model call).
+   * With it, a message the engine does not answer itself goes to the agent instead of the interpreter. Absent: exactly as before.
+   */
+  readonly agent?: ChannelAgent | null;
+  /** The model time this turn may take in all; default `CHANNEL_AGENT_TURN_MS`. */ readonly agentTurnMs?: number;
   /** BTC-NATIVE-001: the clock an open Buy Bitcoin question lapses by (tests); default the system clock. */ readonly now?: () => number;
   readonly support: string; readonly privacy: string;
   /** BUILD-BASE-001: registers the validated catalogs of the catalog networks a text (and an untrusted intent) names; none = pinned assets only. */
@@ -192,7 +216,8 @@ function decodeCopilot(raw: unknown, env: CopilotEnvironment): CopilotConversati
   }
   return conversation;
 }
-function environment(pending: Command | null, learning: CopilotLearning | null = null, surface: 'TELEGRAM' | 'WHATSAPP' = 'TELEGRAM', lending: TurnLending | null = null): CopilotEnvironment {
+function environment(pending: Command | null, learning: CopilotLearning | null = null, surface: 'TELEGRAM' | 'WHATSAPP' = 'TELEGRAM', lending: TurnLending | null = null,
+  agent = false): CopilotEnvironment {
   const before = { workflow: BASE, error: null };
   const visible = pending ? { command: pending, diff: describeProposal(before, editorReducer(before, pending, CONTEXT), pending, CONTEXT) } : null;
   // BUILD-FLOFI-UNIFIED-COPILOT-001: no account data reaches a channel conversation (no saved recipients, no save offers): a chat identity is not
@@ -201,7 +226,7 @@ function environment(pending: Command | null, learning: CopilotLearning | null =
   // known here, so no position is ever read.
   const verified = lending?.facts ? { verified: { orcaPrice: null, solanaOwner: null, orcaPositions: null, remaining: [], lending: lending.facts } } : {};
   return { workflow: BASE, context: CONTEXT, wallet: null, walletChainId: null, pending: visible, facts: buildCopilotFacts({ workflow: BASE, context: CONTEXT, pending: visible }),
-    ...learning ? { learning } : {}, surface, ...lending ? { lendingReads: true, ...verified } : {} };
+    ...learning ? { learning } : {}, surface, ...lending ? { lendingReads: true, ...verified } : {}, ...agent ? { agent: true } : {} };
 }
 /** BUILD-FLOFI-UNIFIED-COPILOT-001: the FloFi pages a channel reply may link to (relative; delivery resolves them against its trusted origin). */
 const CHANNEL_PAGES = new Set(['/app/automations', '/app/credentials', '/app/workflows', '/app/dashboard', '/app/agents', '/app/passkeys', '/app/privacy', '/connections']);
@@ -216,7 +241,15 @@ const HANDOFF = {
 /** The state with the conversation encoded and bounded: past the size bound the transcript restarts, never the pending proposal. */
 function withCopilot(state: ChannelState, conversation: CopilotConversation, env: CopilotEnvironment, patch: Partial<ChannelState> = {}): ChannelState {
   const next: ChannelState = { ...state, ...patch, copilot: encodeCopilot(conversation, env), language: conversation.language };
-  return Buffer.byteLength(JSON.stringify(next), 'utf8') <= MAX_STATE_BYTES ? next : { ...next, copilot: null, choices: [] };
+  const fits = (candidate: ChannelState) => Buffer.byteLength(JSON.stringify(candidate), 'utf8') <= MAX_STATE_BYTES;
+  if (fits(next)) return next;
+  // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: an agent conversation keeps longer replies; past the bound its oldest half goes first (the open request, the
+  // question and the latest exchange stay), and only a state that still does not fit restarts.
+  for (let kept = env.agent ? Math.floor(conversation.transcript.length / 2) : 0; kept >= 2; kept = Math.floor(kept / 2)) {
+    const shorter: ChannelState = { ...next, copilot: encodeCopilot({ ...conversation, transcript: conversation.transcript.slice(-kept) }, env) };
+    if (fits(shorter)) return shorter;
+  }
+  return { ...next, copilot: null, choices: [] };
 }
 const choicesOf = (options: readonly string[]): ReplyChoice[] => options.slice(0, 4).map((label, i) => ({ id: `c${i + 1}`, label }));
 
@@ -285,7 +318,8 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   const learning = input.learning ?? null, surface = input.surface ?? 'TELEGRAM';
   let lending: TurnLending | null = input.lending ? {} : null;
   const pending = state.pending;
-  let env = environment(pending, learning, surface, lending);
+  const agentic = Boolean(input.agent && input.interpret);
+  let env = environment(pending, learning, surface, lending, agentic);
   const conversation = decodeCopilot(state.copilot, env);
   const openQuestion = conversation.draft !== null || state.choices.length > 0;
   if (!openQuestion && AUTHORIZATION.test(normalized)) return decision('REPLY', 'AUTHORIZATION_REFUSED', greet([text(m.authority)]), greeted);
@@ -344,7 +378,9 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     /* otherwise not an exact authoring command: the interpreter decides */
   }
   if (!input.interpret) return decision('REPLY', 'NOT_UNDERSTOOD', greet([text(m.grammarOnly)]), greeted);
-  const languageHint = PORTUGUESE.test(raw) ? 'PT' : state.language;
+  // An agent turn's reply may be the model's own words, with no intent to correct the hint, so FloFi's own copy follows the language detected in the
+  // message (the web chat's detector), never the keyword hint alone ("do" and "no" are English words too).
+  const languageHint = agentic ? detectLanguage(raw) ?? state.language : PORTUGUESE.test(raw) ? 'PT' : state.language;
   const before = conversation.language === languageHint ? conversation : { ...conversation, language: languageHint };
   // As the web chat: when FloFi needs a lending read for its answer, the read is made (read-only, this turn only) and the same message is answered again.
   // One message makes at most LENDING_READS_PER_TURN reads in all (its local answer and its interpreted one share the bound).
@@ -353,14 +389,38 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     if (!request || !lending || !input.lending || lendingReads >= LENDING_READS_PER_TURN) return false;
     lendingReads += 1;
     lending = { facts: await input.lending.read(request, lending.facts) };
-    env = environment(pending, learning, surface, lending);
+    env = environment(pending, learning, surface, lending, agentic);
     return true;
   };
   let start = startTurn(before, raw, env);
   while (start.kind === 'LOCAL' && await readLending(start.reply.lendingRead)) start = startTurn(before, raw, env);
   let reply, next: CopilotConversation, interpreted: string | null = 'LOCAL';
   if (start.kind === 'LOCAL') ({ reply, next } = start);
-  else {
+  else if (input.agent && start.agentRequest) {
+    // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the agent answers (its own words, or a workflow capability FloFi's engine resolves). When the engine
+    // stops the capability, the model hears FloFi's reason and says it naturally or corrects its arguments; the engine's state is what is kept.
+    const agent = input.agent, turn = start.turn, request = start.agentRequest, hints = { aliases: turn.state.aliases ?? [], adapted: turn.state.adapted ?? [] };
+    // One bound for the whole turn: every call gets what is left of it as its hard stop, so no number of rounds outlives the lease.
+    const clock = input.now ?? Date.now, startedAt = clock(), leftMs = () => (input.agentTurnMs ?? CHANNEL_AGENT_TURN_MS) - (clock() - startedAt);
+    const ask = async (sent: CopilotAgentRequest): Promise<CopilotAgentResult> => {
+      try { return await agent(sent, { ...hints, deadlineMs: Math.max(0, leftMs()), language: before.language === 'PT' ? 'PT' : 'EN' }); } catch { return { ok: false, code: 'COPILOT_UNAVAILABLE' }; } };
+    let answer = await ask(request);
+    const resolve = async (): Promise<AgentTurnResult> => {
+      if (answer.ok && answer.intent !== null) await input.catalogs?.([...conversation.segment, raw].join('\n'), answer.intent);
+      let out = finishAgentTurn(turn, answer, env);
+      while (await readLending(out.reply.lendingRead)) out = finishAgentTurn(turn, answer, env);
+      return out;
+    };
+    let out = await resolve();
+    for (let round = 1; out.feedback && round <= COPILOT_AGENT_LIMITS.maxFeedbackRounds && leftMs() >= CHANNEL_AGENT_FEEDBACK_MIN_MS; round++) {
+      const again = await ask({ ...request, engine: { ...out.feedback, final: round === COPILOT_AGENT_LIMITS.maxFeedbackRounds } });
+      if (!again.ok || again.intent === null) { out = phraseAgentOutcome(out, again); break; }
+      answer = again;
+      out = await resolve();
+    }
+    ({ reply, next } = out);
+    interpreted = answer.ok ? answer.intent !== null ? String((answer.intent as { kind?: unknown }).kind ?? '') || null : 'TEXT' : null;
+  } else {
     let result: CopilotResultV2;
     try { result = await input.interpret(start.request, { aliases: start.turn.state.aliases ?? [], adapted: start.turn.state.adapted ?? [] }); }
     catch { result = { ok: false, code: 'COPILOT_UNAVAILABLE' }; }

@@ -178,7 +178,7 @@ describe('BUILD-ADMIN-001 Copilot settings API (PostgreSQL)', () => {
     vi.stubEnv('FLOFI_RUNTIME', undefined); vi.stubEnv('FLOFI_COPILOT_RUNTIME_CONFIG', undefined);
     const { copilotInterpret, copilotStatus } = await import('../app/copilot-action.ts');
     sent.length = 0;
-    expect(await copilotStatus()).toEqual({ mode: 'live' });
+    expect(await copilotStatus()).toEqual({ mode: 'live', agent: true });
     expect(await copilotInterpret(request)).toMatchObject({ ok: true, intent: { kind: 'ACTION' } });
     expect(sent).toEqual([expect.objectContaining({ model: 'gpt-5-mini', reasoning: { effort: 'low' }, max_output_tokens: 6000 })]);
     expect(sent[0]!.temperature).toBeUndefined();

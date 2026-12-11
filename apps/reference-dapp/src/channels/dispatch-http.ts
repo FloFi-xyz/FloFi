@@ -74,7 +74,7 @@ export async function handleChannelDispatch(request: Request, options: ChannelOp
       const mode = env.FLOFI_COPILOT === 'live' ? 'live' : 'replay';
       if (copilotMetricsEnabled(env, mode)) await recordCopilotMetrics(() => persistCopilotTurn(host, mode, record, 'SERVER', now()));
     },
-    previewTimeoutMs: 30_000, subscriptions: channelSubscriptions(env, host), authorizePrivate: channelPrivateAuthorizer(env, host, adapter.channel),
+    previewTimeoutMs: 30_000, /* a 60 s function: the agent turn and the preview must both fit */ agentTurnMs: 20_000, subscriptions: channelSubscriptions(env, host), authorizePrivate: channelPrivateAuthorizer(env, host, adapter.channel),
     lending: channelLendingReads(env, adapter.channel),
     visuals: options.visuals !== undefined ? options.visuals : channelVisualRenderer,
     catalogs: authoringCatalogPreparer(env), learning: channelLearning(env, host, adapter.channel),

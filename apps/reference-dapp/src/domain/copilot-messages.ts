@@ -245,6 +245,10 @@ const EN = {
   slippageAtMost: (bps: number) => `Slippage must be at most ${bps} bps for this action.`,
   addressNotFound: (field: 'beneficiary' | 'recipient') => `Flofi could not find that ${field} address in your message. Type the full address, or leave it out to use your connected wallet.`,
   addressIsAsset: 'That address names the token in your request. Which wallet should receive it?',
+  tokenAddressNotWritten: 'Flofi only uses a token contract address that you wrote yourself. Name the token, or paste its address.',
+  addressFromEarlier: 'The destination address comes from an earlier message of yours in this conversation. Check it before you apply.',
+  amountFromConversation: 'The amount is FloFi\'s reading of the conversation, not a number in your last request. Check it before you apply.',
+  networkFromConversation: 'The network is FloFi\'s reading of the conversation, not one named in your last request. Check it before you apply.',
   tokenUnsupported: (subject: string) => `That token is not supported for ${subject}.`,
   tokenNotFound: (token: string) => `Flofi could not find the token ${token} in your message. Which token do you mean?`,
   evmSwapTokens: 'Flofi swaps USDC and WETH on Base, Base Sepolia and Ethereum Sepolia.',
@@ -400,6 +404,8 @@ const EN = {
   insertUnsupported: 'Flofi cannot insert a step into this workflow. Aave actions, Solana actions and Uniswap liquidity each stay in their own workflow, and the only ' +
     'combined workflow is Supply USDC → Borrow USDC → Swap the borrowed USDC to WETH on Base Sepolia. Describe that whole sequence to author it.',
   workflowChanged: 'The workflow changed while Flofi Copilot was interpreting, so nothing was proposed. Send your message again.',
+  /** BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: appended when the model's reply was cut at the output limit. */
+  agentTruncated: 'This answer was cut short. Ask me to continue and I will pick up from here.',
   proposalChanged: 'The pending proposal changed while Flofi Copilot was interpreting, so nothing was proposed. Send your message again.',
   walletChanged: 'Your wallet or its network changed while Flofi Copilot was interpreting, so nothing was proposed. Send your message again.',
   draftStale: 'The workflow, proposal or wallet changed after Flofi asked. Send your request again.',
@@ -511,6 +517,10 @@ export type CopilotCopy = typeof EN;
 
 const PT: CopilotCopy = {
   addressIsAsset: 'Esse endereço identifica o token no seu pedido. Qual carteira deve recebê-lo?',
+  tokenAddressNotWritten: 'O Flofi só usa um endereço de contrato de token que você mesmo escreveu. Diga o nome do token ou cole o endereço dele.',
+  addressFromEarlier: 'O endereço de destino vem de uma mensagem anterior sua nesta conversa. Confira antes de aplicar.',
+  amountFromConversation: 'O valor é a leitura que a FloFi fez da conversa, não um número do seu último pedido. Confira antes de aplicar.',
+  networkFromConversation: 'A rede é a leitura que a FloFi fez da conversa, não uma rede citada no seu último pedido. Confira antes de aplicar.',
   get capabilities() { return capabilityText('PT'); },
   get compositionUnsupported() { return PT_COMPOSITION(); },
   field: { amount: 'o valor', asset: 'o token', inputAsset: 'o token de origem', outputAsset: 'o token de destino', network: 'a rede', sourceNetwork: 'a rede de origem', destinationNetwork: 'a rede de destino',
@@ -679,6 +689,7 @@ const PT: CopilotCopy = {
   insertUnsupported: 'O Flofi não consegue inserir um passo neste fluxo. Ações da Aave, ações na Solana e liquidez Uniswap ficam cada uma no seu próprio fluxo, e o único ' +
     'fluxo combinado é Supply de USDC → Borrow de USDC → Swap do USDC emprestado para WETH na Base Sepolia. Descreva essa sequência completa para criá-la.',
   workflowChanged: 'O fluxo mudou enquanto o Flofi Copilot interpretava, então nada foi proposto. Envie sua mensagem de novo.',
+  agentTruncated: 'Esta resposta foi cortada. Peça para eu continuar e eu sigo daqui.',
   proposalChanged: 'A proposta pendente mudou enquanto o Flofi Copilot interpretava, então nada foi proposto. Envie sua mensagem de novo.',
   walletChanged: 'Sua carteira ou a rede dela mudou enquanto o Flofi Copilot interpretava, então nada foi proposto. Envie sua mensagem de novo.',
   draftStale: 'O fluxo, a proposta ou a carteira mudou depois da pergunta do Flofi. Envie seu pedido de novo.',
