@@ -59,6 +59,8 @@ export function evmWalletKind(): 'INJECTED' | 'FLOFI_WALLET' | null {
   const provider = chosenEvmProvider() ?? injected();
   return provider ? isFloFiWalletKey(evmWalletIdentity(provider)?.key) ? 'FLOFI_WALLET' : 'INJECTED' : null;
 }
+/** How long the Review waits for a wallet's EIP-5792 capabilities before treating them as unknown. */
+export const CAPABILITIES_TIMEOUT_MS = 5_000;
 export async function walletProfile(evmAddress: string | null, chains: readonly string[], withSolana: boolean): Promise<WalletProfile> {
   let eip155: WalletProfile['eip155'] | null = null, solana: WalletProfile['solana'] | null = null;
   if (evmAddress) {
@@ -69,10 +71,15 @@ export async function walletProfile(evmAddress: string | null, chains: readonly 
     if (provider && !flofi && evmChains.length) {
       // P0 universal execution: only what the wallet REPORTED counts. A chain it answers for without atomic support is 'unsupported'; a chain it
       // does not mention, or a failed request, stays unknown (absent) — the plan then says "not known", never "your wallet cannot batch".
+      // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: a wallet that never answers no longer holds the Review (and every guarded action) forever: after
+      // CAPABILITIES_TIMEOUT_MS its capabilities are unknown, exactly as for a failed request.
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const caps = await provider.request({ method: 'wallet_getCapabilities', params: [evmAddress, evmChains.map(c => '0x' + BigInt(c.slice(7)).toString(16))] });
+        const caps = await Promise.race([
+          provider.request({ method: 'wallet_getCapabilities', params: [evmAddress, evmChains.map(c => '0x' + BigInt(c.slice(7)).toString(16))] }),
+          new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('WALLET_CAPABILITIES_TIMEOUT')), CAPABILITIES_TIMEOUT_MS); })]);
         for (const c of evmChains) { const status = reportedAtomic(caps, Number(c.slice(7))); if (status) atomic[c] = status; }
-      } catch { /* unknown: nothing reported */ }
+      } catch { /* unknown: nothing reported */ } finally { clearTimeout(timer); }
     }
     eip155 = { wallet: flofi ? 'FLOFI_WALLET' : 'INJECTED', atomic, typedData: true };
   }

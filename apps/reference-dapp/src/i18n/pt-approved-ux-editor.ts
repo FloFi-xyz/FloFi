@@ -38,6 +38,10 @@ export const portugueseApprovedUxEditor: Readonly<Record<string, string>> = {
   // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (E11): the one-column Plan / Conversation switch marks a reply that arrived while the Plan was shown.
   'New reply': 'Nova resposta',
   'Ask or request a change': 'Pergunte ou peça uma mudança', 'Send message': 'Enviar mensagem', 'Interpreting your message…': 'Interpretando sua mensagem…',
+  // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the streamed chat turn (the running step, and the button that stops the model's answer).
+  'Stop answering': 'Parar a resposta', 'Preparing the proposal…': 'Preparando a proposta…', 'Checking routes and quotes…': 'Consultando rotas e cotações…',
+  'Comparing lending markets…': 'Comparando mercados de empréstimo…', 'Looking up the token…': 'Procurando o token…',
+  'Reading your workflow and wallets…': 'Lendo seu fluxo e suas carteiras…', 'Checking with FloFi…': 'Consultando o FloFi…',
   // Choosing the network in the chat (board 05).
   'Choose a network': 'Escolha uma rede', 'Your wallet': 'Sua carteira',
   // A card's settings set its slippage as "Max price difference" in percent (boards 04, 16).

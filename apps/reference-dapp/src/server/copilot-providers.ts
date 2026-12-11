@@ -21,7 +21,9 @@
  * invoices exist only in the provider's console.
  */
 import { createHash } from 'node:crypto';
-import { COPILOT_SERVER_LIMITS, CopilotServiceError, copilotConfig, createOpenAITransport, readCapped, type CopilotHttpResponse, type CopilotTransport } from './copilot-service.ts';
+import { COPILOT_SERVER_LIMITS, CopilotServiceError, copilotConfig, createOpenAITransport, readCapped, requestSignal, transportFailure, type CopilotHttpResponse,
+  type CopilotTransport } from './copilot-service.ts';
+import { anthropicStreamCollector, readServerSentEvents, STREAM_BYTES_FACTOR } from './copilot-stream.ts';
 import type { CopilotProvider } from './copilot-settings.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -354,20 +356,25 @@ export function anthropicRejection(status: number, body: string): { readonly cod
 /** The live Anthropic transport: one fixed HTTPS endpoint, no redirects, a hard timeout and a byte cap. Errors carry codes only. */
 export function createAnthropicTransport(apiKey: string, fetchImpl: typeof fetch = fetch,
   limits: { readonly timeoutMs: number; readonly maxResponseBytes: number } = COPILOT_SERVER_LIMITS): CopilotTransport {
-  return async ({ body }) => {
+  return async ({ body, onText, signal }) => {
     let parsed: unknown;
     try { parsed = JSON.parse(body); } catch { return fail('COPILOT_REQUEST_INVALID'); }
     if (!record(parsed)) return fail('COPILOT_REQUEST_INVALID');
-    const plan = anthropicRequestPlan(parsed), request = JSON.stringify(plan.request);
+    const plan = anthropicRequestPlan(parsed);
+    // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: only a natural-language turn streams; a structured answer is read whole, as before.
+    const streaming = Boolean(onText) && plan.structure.output === 'TEXT', request = JSON.stringify(streaming ? { ...plan.request, stream: true } : plan.request);
     let response: Response, text: string;
     try {
-      response = await fetchImpl(ANTHROPIC_MESSAGES_URL, { method: 'POST', body: request, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(limits.timeoutMs),
+      response = await fetchImpl(ANTHROPIC_MESSAGES_URL, { method: 'POST', body: request, cache: 'no-store', redirect: 'error', signal: requestSignal(limits.timeoutMs, signal),
         headers: { 'x-api-key': apiKey, 'anthropic-version': ANTHROPIC_VERSION, 'content-type': 'application/json' } });
-      text = await readCapped(response, limits.maxResponseBytes);
+      if (streaming && response.status >= 200 && response.status < 300) {
+        const collector = anthropicStreamCollector(onText!);
+        await readServerSentEvents(response, limits.maxResponseBytes * STREAM_BYTES_FACTOR, data => collector.event(data));
+        text = collector.body();
+      } else text = await readCapped(response, limits.maxResponseBytes);
     } catch (cause) {
       if (cause instanceof CopilotServiceError) throw cause;
-      const name = cause instanceof Error ? cause.name : '';
-      return fail(name === 'TimeoutError' || name === 'AbortError' ? 'COPILOT_TIMEOUT' : 'COPILOT_UPSTREAM_UNAVAILABLE');
+      return fail(transportFailure(cause, signal));
     }
     const retryAfter = response.headers.get('retry-after');
     if (response.status === 429) return { status: 429, body: '', retryAfter };

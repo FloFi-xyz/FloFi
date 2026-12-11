@@ -10,6 +10,7 @@ import type { FlofiConversation } from '../state/flofi-conversation';
 import { shownMessage } from '../domain/chat-message';
 import { ConversationReviewCard, NetworkChoices, networkChoiceOptions } from './conversation-cards';
 import { ChatActions, CopilotMessage, copilotIntro, copilotLabel, useFollowLatest } from './copilot-ai';
+import { streamProgressLabel } from '../state/copilot-agent-stream';
 import { CopilotAutomationManager } from './copilot-automation-manager';
 import { AmountShortcuts } from './amount-shortcuts';
 import type { AwaitingAmount } from '../domain/amount-shortcuts';
@@ -99,7 +100,11 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
     })}
       {/* BUILD0-UX-001: no execution report card in the chat. FloFi's own short messages announce each phase (wallet request, uncertainty, the
           result and what to do next); the Execute stage and the Dashboard keep the steps, transactions and evidence. */}
-      {busy && row(false, 'busy', <div className="message ai" role="status"><small className="sr-only">{tr(copilotLabel('ai', copilot.mode))}</small><p>{tr("Interpreting your message…")}</p></div>)}
+      {/* BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the same bubble shows the answer as it is written and the step really running (display only; the
+          finished reply replaces it). Busy for assistive technology until the reply is complete. */}
+      {busy && row(false, 'busy', <div className="message ai" role="status" aria-busy={copilot.streamed ? true : undefined}><small className="sr-only">{tr(copilotLabel('ai', copilot.mode))}</small>
+        {copilot.streamed?.text ? <p>{copilot.streamed.text}</p> : null}
+        {!copilot.streamed?.text || streamProgressLabel(copilot.streamed) ? <p>{tr(copilot.streamed ? streamProgressLabel(copilot.streamed) ?? "Interpreting your message…" : "Interpreting your message…")}</p> : null}</div>)}
       {conversation.automation && <CopilotAutomationProposal input={conversation.automation} owner={owner} {...(proof ? { proof } : {})} dismiss={conversation.dismissAutomation}
         onCreated={() => conversation.copilot.automationCreated?.()}/>}
       {conversation.manage && <CopilotAutomationManager operation={conversation.manage.operation} request={conversation.manage.request} owner={owner} {...(proof ? { proof } : {})}
@@ -110,7 +115,10 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
     {/* P0 approved UX (board 04): the label stays for assistive technology (visually hidden); Send is an icon inside the field, neutral until
         there is text, and shows a spinner while FloFi is answering. Submitting is unchanged. */}
     <form className="chat-form" onSubmit={submit}><label htmlFor="mock-prompt" className="sr-only">{tr("Describe your flow")}</label><div className="chat-input"><input id="mock-prompt" disabled={!interactive} value={input} onChange={event => setInput(event.target.value)} placeholder={tr(placeholder)} maxLength={1024} autoComplete="off" enterKeyHint="send"/>
-      <button type="submit" className="chat-send" aria-label={tr('Send message')} title={tr('Send message')} data-ready={Boolean(input.trim()) && !busy || undefined} aria-busy={busy || undefined} disabled={!interactive || busy || !input.trim()}>
+      {/* BUILD-FLOFI-AGENTIC-PERFORMANCE-001: while the model is answering, the same button stops its answer (nothing it does is a transaction). */}
+      <button type={busy && copilot.streamed ? 'button' : 'submit'} className="chat-send" aria-label={tr(busy && copilot.streamed ? 'Stop answering' : 'Send message')}
+        title={tr(busy && copilot.streamed ? 'Stop answering' : 'Send message')} data-ready={Boolean(input.trim()) && !busy || undefined} aria-busy={busy || undefined}
+        disabled={busy && copilot.streamed ? false : !interactive || busy || !input.trim()} onClick={busy && copilot.streamed ? () => copilot.stop() : undefined}>
         {busy ? <span className="chat-send-spinner" aria-hidden="true"/> : <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>}
       </button></div></form>
   </aside>;

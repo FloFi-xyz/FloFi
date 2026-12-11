@@ -7,6 +7,7 @@ import { useLocale } from '../i18n/locale';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { copilotAgent, copilotInterpret, copilotStatus, copilotTurnReport } from '../app/copilot-action';
+import { nextStreamView, streamCopilotAgent, type CopilotStreamView } from '../state/copilot-agent-stream';
 import { turnMetrics } from '../domain/intelligence/turn-metrics';
 import { learningApply, learningFeedback, learningObserve, learningStatus } from '../app/learning-action';
 import { learningCopy } from '../domain/copilot-learning-copy';
@@ -123,6 +124,10 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
    */
   const known = useRef<CopilotMode | 'loading'>(configured ?? 'loading'), reopened = useRef(false);
   const [busy, setBusy] = useState(false);
+  // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the streamed answer so far (display only) and how to stop the model's answer.
+  const [streamed, setStreamed] = useState<CopilotStreamView | null>(null);
+  const stopper = useRef<AbortController | null>(null);
+  const stop = useCallback(() => { stopper.current?.abort(); }, []);
   const conversation = useRef<CopilotConversation>(emptyConversation());
   const proposals = useRef(new WeakMap<Command, string>());
   const latest = useRef({ workflow, wallet, environment, capability, flows, jupiter, orca, composition });
@@ -500,10 +505,21 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the conversational agent answers this turn (the model owns the reasoning and the words). The interpreter
       // stays for replay mode and when the agent is switched off on this server.
       const agentRequest = start.agentRequest;
+      // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: streamed through FloFi's endpoint (the answer appears as it is written, the running steps are named,
+      // and the tab's server actions stay free for Simulate and Review); the server action answers only when the endpoint could not be used.
       const ask = async (request: CopilotAgentRequest): Promise<CopilotAgentResult> => {
-        try { return await copilotAgent(request, options) as CopilotAgentResult; } catch { return { ok: false, code: 'COPILOT_UNAVAILABLE' }; }
+        const controller = new AbortController();
+        stopper.current = controller; setStreamed(null);
+        try {
+          const streamedResult = await streamCopilotAgent(request, options, { signal: controller.signal,
+            onEvent: event => { if (!ended()) setStreamed(view => nextStreamView(view, event)); } });
+          return streamedResult ?? await copilotAgent(request, options) as CopilotAgentResult;
+        } catch { return { ok: false, code: 'COPILOT_UNAVAILABLE' }; }
+        finally { if (stopper.current === controller) stopper.current = null; }
       };
       let answer: CopilotAgentResult | null = agentRequest ? await ask(agentRequest) : null;
+      // The person stopped the answer: nothing is said or done, exactly as for a conversation that ended meanwhile.
+      if (answer && !answer.ok && answer.code === 'COPILOT_CANCELLED') return dropped;
       // The operator switched the agent off while this page was open (the break-glass): this turn and the next ones use the interpreter.
       if (answer && !answer.ok && answer.code === 'COPILOT_NOT_CONFIGURED') { agentic.current = false; answer = null; }
       let result: CopilotResultV2 = { ok: false, code: 'COPILOT_UNAVAILABLE' };
@@ -537,7 +553,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       // says it in its own words or corrects its arguments. FloFi's answer buttons, its open question and its state stay exactly as the engine left them.
       for (let round = 1; finished?.feedback && agentRequest && round <= COPILOT_AGENT_LIMITS.maxFeedbackRounds; round++) {
         const again = await ask({ ...agentRequest, engine: { ...finished.feedback, final: round === COPILOT_AGENT_LIMITS.maxFeedbackRounds } });
-        if (ended()) return dropped;
+        if (ended() || !again.ok && again.code === 'COPILOT_CANCELLED') return dropped;
         if (!again.ok || again.intent === null) { finished = phraseAgentOutcome(finished, again); break; }
         answer = again;
         finished = await resolve();
@@ -549,7 +565,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       measure(finished.reply, finished.next, kind || null);
       // The step of the execution journey the user asked for in their own words: the chat starts FloFi's own journey (never the model).
       return show(await settle(finished.lifecycle ? { ...finished.reply, journey: finished.lifecycle } : finished.reply));
-    } finally { setBusy(false); }
+    } finally { setBusy(false); setStreamed(null); stopper.current = null; }
   }, [contextNow, recipientsNow, environmentNow, show, settle, loadVerified, loadPositions]);
   /** The Copilot's reply, or null when it is not enabled on this server (the caller shows its exact-grammar guidance). */
   const respond = useCallback(async (written: string, language?: 'EN' | 'PT'): Promise<CopilotReply | null> => {
@@ -566,7 +582,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     return null;
   }, [interpret]);
   const proposalSentence = useCallback((command: Command | undefined) => command ? proposals.current.get(command) ?? null : null, []);
-  return { mode, enabled: mode === 'live' || mode === 'replay', mayInterpret: mode === 'loading' || mode === 'live' || mode === 'replay', busy, respond,
+  return { mode, enabled: mode === 'live' || mode === 'replay', mayInterpret: mode === 'loading' || mode === 'live' || mode === 'replay', busy, respond, streamed, stop,
     reset, proposalSentence, learning, refreshLearning, committed, clear, language, drafting, explaining, automationCreated: automationCreatedNow,
     awaitingAmount: awaitingAmountNow, restorable, restore,
     // BTC-NATIVE-001: the Solana owner the balance shortcuts read (the same one the Copilot's own amount question uses).

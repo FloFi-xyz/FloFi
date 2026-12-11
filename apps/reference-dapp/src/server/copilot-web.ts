@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * The web chat's Copilot plumbing shared by its server actions (`app/copilot-action.ts`) and the streaming agent endpoint (`app/api/copilot/agent`,
+ * BUILD-FLOFI-AGENTIC-PERFORMANCE-001): the per-process admission limiter, the per-request live settings, the learning glossary, the public request
+ * limit and the reply language. One agent turn (`webAgentTurn`) runs here for both, so the key handling, admission limits, billing records,
+ * learning record and closed codes cannot differ between them. Callers run inside the Flight access scope (`withFlightAccess`).
+ */
+import { after } from 'next/server';
+import { headers } from 'next/headers';
+import { COPILOT_SERVER_LIMITS, copilotConfig, copilotTelemetrySink, createCopilotLimiter, type CopilotLimiter, type CopilotResultV2,
+  type CopilotTelemetry } from './copilot-service';
+import { logCopilotSettingsFailure, publicCopilotCode, resolveCopilotLive, runtimeSettingsEnabled } from './copilot-runtime';
+import { createProviderTransport } from './copilot-providers';
+import { webCopilotSettingsReader } from './copilot-settings-source';
+import { parseInterpretOptions, requestGlossary } from '../learning/web-actions';
+import { webLearningService, pickPrincipal } from './learning-web';
+import { memoryPrincipals } from './history-principals';
+import { copilotToolkit } from './copilot-toolkit';
+import { agentBudget, copilotAgentEnabled, runCopilotAgent } from './copilot-agent';
+import { COPILOT_AGENT_VERSION, type CopilotAgentResult, type CopilotAgentStreamEvent } from '../domain/copilot-agent';
+import { copilotToolsEnabled, turnToolkit } from '../platform/copilot-tools';
+import { copilotMetricsEnabled, persistCopilotBilling, persistCopilotInterpretation, recordCopilotMetrics } from './copilot-metrics-store';
+import { platformStateHost } from './platform-state-host';
+import { actionLanguage } from './request-language';
+import { publicRequestAllowed, WEB_COPILOT_LIMIT } from './public-request-limit';
+
+export const allowLiveRequest = () => publicRequestAllowed(headers, WEB_COPILOT_LIMIT, process.env, { host: () => platformStateHost(process.env) });
+
+/** Held on globalThis so development module reloads cannot reset the per-process admission limits. */
+export function limiter(): CopilotLimiter {
+  const key = Symbol.for('flofi.copilot.limiter');
+  const holder = globalThis as unknown as Record<symbol, CopilotLimiter | undefined>;
+  holder[key] ??= createCopilotLimiter();
+  return holder[key];
+}
+/** Live settings for this request; invalid tuning or unreadable runtime settings make the Copilot unavailable, never silently different. */
+export async function live() {
+  // The platform-state pool opens only when a live request needs it (the same pool MCP, Developer and Channels use).
+  const reader = runtimeSettingsEnabled(process.env) ? webCopilotSettingsReader(process.env) : null;
+  const resolved = await resolveCopilotLive(process.env, 'WEB', reader);
+  if (!resolved.ok) logCopilotSettingsFailure(process.env, resolved.code, 'WEB');
+  return resolved;
+}
+export const isV2 = (input: unknown) => !!input && typeof input === 'object' && (input as { version?: unknown }).version === '2';
+export const isAgent = (input: unknown) => !!input && typeof input === 'object' && (input as { version?: unknown }).version === COPILOT_AGENT_VERSION;
+/**
+ * BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (A09, replaces the P0 locale-contract rule for this field): the reply language of a V2 turn is the
+ * person's conversational language, which the chat reads from their own words (or an explicit "reply in English") and sends; the server keeps it.
+ * Only a turn that names none gets the interface language, resolved like every page and action (`server/request-language.ts`). An invalid value is
+ * left for the request validation to refuse, as before. Presentation only: it never changes what is interpreted.
+ */
+export async function inInterfaceLanguage(input: unknown): Promise<unknown> {
+  if ((!isV2(input) && !isAgent(input)) || Array.isArray(input) || Object.getPrototypeOf(input) !== Object.prototype) return input;
+  const sent = (input as { replyLanguage?: unknown }).replyLanguage;
+  if (sent !== undefined) return input;
+  return { ...(input as Record<string, unknown>), replyLanguage: await actionLanguage(null) };
+}
+/** The learning part of a V2 request: its glossary and how to record its outcome; null when learning is off or unavailable (fail-soft). */
+export async function learningFor(input: unknown, options: unknown) {
+  const service = await webLearningService(process.env);
+  if (typeof service === 'string') return null;
+  try {
+    const parsed = parseInterpretOptions(options), principal = pickPrincipal(await memoryPrincipals().catch(() => []), parsed.identity);
+    const session = await service.session(principal);
+    const messages = (input as { messages?: unknown }).messages;
+    const { glossary, entries } = requestGlossary(session, Array.isArray(messages) ? messages.filter((m): m is { role: string; text: string } =>
+      !!m && typeof m === 'object' && typeof (m as { role?: unknown }).role === 'string' && typeof (m as { text?: unknown }).text === 'string') : [], parsed.aliases,
+      parsed.adapted);
+    const record = (result: CopilotResultV2) => service.record('WEB', [{ kind: 'INTERPRETED', outcome: result.ok ? 'OK' : result.code,
+      language: result.ok ? result.intent.language : null, privateEntries: entries.filter(e => e.source !== 'GLOBAL').length,
+      globalEntries: entries.filter(e => e.source === 'GLOBAL').length, knowledgeVersion: session.learning.globalVersion }], session.subject?.subjectId ?? null);
+    return { glossary, record };
+  } catch { return null; }
+}
+
+/**
+ * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: one LLM-first agent turn (`server/copilot-agent.ts`). The browser sends its bounded conversation (saved
+ * recipients masked, FloFi's sanitized context card) and receives the model's reply in natural language and, when the model asked for one, the
+ * typed arguments of a workflow capability or a journey step. Those are untrusted data: the browser's deterministic engine validates and resolves
+ * them (`finishAgentTurn`), and the workflow changes only on the user's Apply. Live only: closed replay keeps the interpreter (`copilotInterpret`),
+ * because a recorded answer proves nothing about a model. The same key handling, admission limits, billing records and closed codes.
+ *
+ * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: `stream` receives the progressive display (`CopilotAgentStreamEvent`) and may cancel the turn; the result is
+ * identical with or without it.
+ */
+export async function webAgentTurn(raw: unknown, options?: unknown, stream?: { readonly onEvent?: (event: CopilotAgentStreamEvent) => void;
+  readonly signal?: AbortSignal }): Promise<CopilotAgentResult> {
+  const input = await inInterfaceLanguage(raw);
+  if (copilotConfig(process.env).mode === 'off') return { ok: false, code: 'COPILOT_OFF' };
+  if (process.env.FLOFI_COPILOT !== 'live' || !copilotAgentEnabled(process.env)) return { ok: false, code: 'COPILOT_NOT_CONFIGURED' };
+  const resolved = await live();
+  if (!resolved.ok) return { ok: false, code: publicCopilotCode(resolved.code) };
+  const { provider, apiKey, settings } = resolved, learning = await learningFor(input, options);
+  const records: CopilotTelemetry[] = [], sink = copilotTelemetrySink(process.env, 'live'), metrics = copilotMetricsEnabled(process.env, 'live');
+  const result = await runCopilotAgent(input, {
+    transport: createProviderTransport(provider, apiKey, fetch, { timeoutMs: settings.timeoutMs, maxResponseBytes: COPILOT_SERVER_LIMITS.maxResponseBytes }),
+    settings: { model: settings.model, temperature: settings.temperature, maxOutputTokens: settings.maxOutputTokens, reasoningEffort: settings.reasoningEffort },
+    limiter: limiter(), telemetry: sink || metrics ? record => { sink?.(record); if (metrics) records.push(record); } : undefined, glossary: learning?.glossary ?? null,
+    toolkit: copilotToolsEnabled(process.env) ? turnToolkit(copilotToolkit(process.env)) : null, budget: agentBudget(process.env), surface: 'WEB',
+    billing: { provider, surface: 'WEB' }, allowRequest: allowLiveRequest,
+    ...stream?.onEvent ? { onEvent: stream.onEvent } : {}, ...stream?.signal ? { signal: stream.signal } : {} });
+  if (records.length) {
+    const at = new Date();
+    const persist = () => recordCopilotMetrics(async () => {
+      const host = await platformStateHost(process.env);
+      for (const record of records) { await persistCopilotBilling(host, record, at); await persistCopilotInterpretation(host, record); }
+    });
+    try { after(persist); } catch { await persist(); }
+  }
+  const language = result.ok && result.intent && typeof result.intent === 'object' ? (result.intent as { language?: unknown }).language : null;
+  await learning?.record(result.ok ? { ok: true, intent: { language: language === 'PT' ? 'PT' : 'EN' } } as CopilotResultV2 : result);
+  return result;
+}

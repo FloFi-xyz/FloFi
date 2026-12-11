@@ -46,6 +46,15 @@ export type CopilotAgentResult =
     /** The reply was cut at the output limit; what was written is shown and said to be partial. */ readonly truncated?: boolean;
     readonly contextKey?: string }
   | { readonly ok: false; readonly code: string; readonly retryAfterSeconds?: number };
+/**
+ * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: what a streamed agent turn shows before its result. `text` is the current provider round's answer so far,
+ * already cleaned as the final reply is (it replaces the previous one); `progress` names a step that is really running: FloFi's read-only tools
+ * (by tool name) or the engine taking over a capability call. Display only: nothing here is a proposal or an action; the result decides.
+ */
+export type CopilotAgentStreamEvent =
+  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'progress'; readonly step: 'TOOLS'; readonly tools: readonly string[] }
+  | { readonly type: 'progress'; readonly step: 'WORKFLOW' };
 
 class AgentRequestError extends Error {}
 const refuse = (): never => { throw new AgentRequestError('COPILOT_INPUT_INVALID'); };

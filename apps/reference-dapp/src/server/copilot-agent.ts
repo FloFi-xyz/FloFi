@@ -16,7 +16,7 @@
  * (`copilot-providers.ts`), with prompt caching on the fixed prefix and on the conversation so far.
  */
 import { COPILOT_AGENT_LIFECYCLE, COPILOT_AGENT_LIMITS, addressValuesIn, agentFeedbackOf, agentMessagesOf, agentReplyText, type CopilotAgentFeedback, type CopilotAgentLifecycle,
-  type CopilotAgentResult } from '../domain/copilot-agent';
+  type CopilotAgentResult, type CopilotAgentStreamEvent } from '../domain/copilot-agent';
 import { CopilotIntentError, type CopilotThreadMessage } from '../domain/copilot-intent';
 import { COPILOT_INTENT_V2_VERSION, COPILOT_OUTPUT_SCHEMA_V2, parseCopilotIntentV2, type CopilotIntentV2 } from '../domain/copilot-intent-v2';
 import { CONCEPT_IDS, answerConcept, type ConceptId } from '../domain/intelligence/concepts';
@@ -428,7 +428,34 @@ export type CopilotAgentDeps = { readonly transport: CopilotTransport; readonly 
   readonly toolkit?: CopilotToolkit | null; readonly budget?: Partial<CopilotAgentBudget>; readonly surface?: CopilotAgentSurface;
   readonly allowRequest?: () => Promise<boolean>;
   /** The language FloFi's own reference texts and tool results are read in when the request forces none (a channel conversation's language). */
-  readonly toolLanguage?: 'EN' | 'PT' };
+  readonly toolLanguage?: 'EN' | 'PT';
+  /**
+   * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: progressive display. Receives the answer as FloFi would show it so far (the same cleaning as the final
+   * reply, never a half-written address or link) and the steps that are really running. Display only: the turn's result stays the authority.
+   */
+  readonly onEvent?: (event: CopilotAgentStreamEvent) => void;
+  /** Cancels the turn (the person stopped the answer). Nothing the agent does is a transaction; a cancelled turn changes nothing. */
+  readonly signal?: AbortSignal };
+/** How often a progressive answer is re-sent at most while it streams. */
+export const COPILOT_AGENT_STREAM_INTERVAL_MS = 60;
+/**
+ * The answer of one provider round as it may be shown so far: everything up to the last whitespace (a trailing fragment could still become an
+ * address or a link), cleaned exactly as the final reply is.
+ */
+function streamedText(onEvent: (event: CopilotAgentStreamEvent) => void, facts: readonly string[], max: number, now: () => number) {
+  let raw = '', sent = '', last = Number.NEGATIVE_INFINITY;
+  const emit = (complete: boolean) => {
+    const stable = complete ? raw : raw.slice(0, Math.max(raw.search(/\s\S*$/), 0));
+    const text = agentReplyText(stable, facts, max).text;
+    if (text === sent) return;
+    sent = text; last = now();
+    onEvent({ type: 'text', text });
+  };
+  return {
+    delta(value: string) { raw += value; if (now() - last >= COPILOT_AGENT_STREAM_INTERVAL_MS) emit(false); },
+    end() { emit(true); },
+  };
+}
 /**
  * One agent turn. Returns the model's reply, and the workflow intent or journey step it asked for, or a closed failure code. The same admission
  * limiter, billing records and content-free telemetry as the interpreter; the same closed public codes.
@@ -436,12 +463,17 @@ export type CopilotAgentDeps = { readonly transport: CopilotTransport; readonly 
 export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): Promise<CopilotAgentResult> {
   const now = deps.now ?? (() => performance.now()), started = now(), surface = deps.surface ?? 'WEB', glossary = deps.glossary ?? null;
   const billing = deps.telemetry ? deps.billing : undefined, billingRequests: BillingRequest[] = [];
-  async function callProvider(body: string) {
-    if (!billing) return deps.transport({ body });
+  // Content-free timings: when the first visible text arrived, and how long the provider and FloFi's own tools took in all.
+  const timing = { firstTextMs: null as number | null, modelMs: 0, toolMs: 0 };
+  async function callProvider(body: string, onText?: (delta: string) => void) {
     const start = now();
+    const seen = onText ? (delta: string) => { timing.firstTextMs ??= Math.max(0, Math.round(now() - started)); onText(delta); } : undefined;
     let result: CopilotHttpResponse | null = null;
-    try { result = await deps.transport({ body }); return result; }
-    finally { billingRequests.push(billingRequest(result, billing, Math.max(0, Math.round(now() - start)))); }
+    try { result = await deps.transport({ body, ...seen ? { onText: seen } : {}, ...deps.signal ? { signal: deps.signal } : {} }); return result; }
+    finally {
+      timing.modelMs += Math.max(0, Math.round(now() - start));
+      if (billing) billingRequests.push(billingRequest(result, billing, Math.max(0, Math.round(now() - start))));
+    }
   }
   let messages: CopilotThreadMessage[] = [];
   const trace = { calls: 0, failures: 0, rounds: 0, categories: new Set<string>(), bytes: 0 };
@@ -450,6 +482,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
     model: deps.settings.model, outcome, intentKind, topic: null, durationMs: Math.max(0, Math.round(now() - started)), messages: messages.length,
     userTurns: messages.filter(message => message.role === 'user').length, ...usage, responseModel, toolCalls: trace.calls, toolCategories: [...trace.categories].sort(),
     toolFailures: trace.failures, toolRounds: trace.rounds, surface: surface === 'WEB' ? 'WEB' : 'CHANNEL', ...glossary ? { glossaryLines: glossary.split('\n').length - 1 } : {},
+    modelMs: timing.modelMs, toolMs: timing.toolMs, ...timing.firstTextMs === null ? {} : { firstTextMs: timing.firstTextMs },
     ...billingRequests.length ? { billingRequests } : {} });
   let context: ReturnType<typeof requestContext> = { card: null, key: null }, feedback: CopilotAgentFeedback | null, forced: 'EN' | 'PT' | null;
   try { messages = agentMessagesOf(input); context = requestContext(input); forced = replyLanguageOf(input); feedback = agentFeedbackOf(input);
@@ -484,7 +517,9 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       // Out of rounds, calls or time: the model is told, and answers with what it has.
       const exhausted = round >= budget.maxRounds || trace.calls >= budget.maxToolCalls || now() - started > budget.deadlineMs;
       const body = { ...base, input: exhausted ? [...items, { role: 'developer', content: EXHAUSTED_NOTE }] : items, ...tools.length ? { tool_choice: exhausted ? 'none' : 'auto' } : {} };
-      response = await within(callProvider(JSON.stringify(body)), left());
+      const shown = deps.onEvent ? streamedText(deps.onEvent, facts, surface === 'WEB' ? COPILOT_AGENT_LIMITS.maxReplyLength : COPILOT_AGENT_LIMITS.maxChannelReplyLength, now) : null;
+      response = await within(callProvider(JSON.stringify(body), shown ? delta => shown.delta(delta) : undefined), left());
+      shown?.end();
       const read = readAgentRound(response);
       usage = addUsage(usage, read.usage); responseModel = read.responseModel ?? responseModel;
       if (read.text) partial = read.text;
@@ -503,9 +538,11 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         else { trace.failures += 1; outputs.set(call.call_id, JSON.stringify(checked.output)); }
         trace.categories.add('WORKFLOW');
       }
-      if (terminal) return done(read.text, terminal, false);
+      if (terminal) { deps.onEvent?.({ type: 'progress', step: 'WORKFLOW' }); return done(read.text, terminal, false); }
       const reads = read.calls.filter(call => !outputs.has(call.call_id));
       const admitted = reads.slice(0, Math.max(0, Math.min(budget.maxCallsPerRound, budget.maxToolCalls - trace.calls)));
+      if (admitted.length) deps.onEvent?.({ type: 'progress', step: 'TOOLS', tools: [...new Set(admitted.map(call => call.name))] });
+      const toolsStarted = now();
       await within(Promise.all(admitted.map(async call => {
         let output: string;
         if (call.name === 'flofi_reference') {
@@ -521,6 +558,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         trace.bytes += Buffer.byteLength(output, 'utf8'); facts.push(...addressValuesIn(output));
         outputs.set(call.call_id, output);
       })), left());
+      timing.toolMs += Math.max(0, Math.round(now() - toolsStarted));
       // Every call the model made is answered, including those beyond this round's admission.
       items = [...items, ...read.echo, ...read.calls.map(call => ({ type: 'function_call', call_id: call.call_id, name: call.name, arguments: call.arguments })),
         ...read.calls.map(call => ({ type: 'function_call_output', call_id: call.call_id, output: outputs.get(call.call_id) ?? JSON.stringify({ ok: false, code: 'TOOL_CALL_LIMIT' }) }))];

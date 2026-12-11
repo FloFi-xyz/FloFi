@@ -38,10 +38,18 @@ export async function observeUntilSettled<T>(observe: () => Promise<T>, settled:
   readonly transient?: (cause: unknown) => boolean } = {}): Promise<ObservationOutcome<T>> {
   const delays = options.delays ?? OBSERVATION_DELAYS_MS, active = options.active ?? (() => true);
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
-  const bounded = (): Promise<T> => {
-    if (options.timeoutMs === undefined) return observe();
+  // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: an observation past its bound is still running (a server action is never cancelled, and a tab runs its
+  // server actions one at a time). The next observation waits for it instead of queueing behind it, so a slow network never piles observations
+  // up in front of the person's own actions (Simulate, Review) in the same tab.
+  let running: Promise<unknown> | null = null;
+  const bounded = async (): Promise<T> => {
+    if (running) await running;
+    const call = observe(), done: Promise<unknown> = call.then(() => undefined, () => undefined);
+    running = done;
+    void done.then(() => { if (running === done) running = null; });
+    if (options.timeoutMs === undefined) return call;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    return Promise.race([observe(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('OBSERVATION_TIMEOUT')), options.timeoutMs); })])
+    return Promise.race([call, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('OBSERVATION_TIMEOUT')), options.timeoutMs); })])
       .finally(() => clearTimeout(timer));
   };
   let value: T | null = null, observations = 0;
