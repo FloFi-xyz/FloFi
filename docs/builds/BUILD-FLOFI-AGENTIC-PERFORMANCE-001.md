@@ -57,8 +57,10 @@ PR #284 touched no simulation, execution, backend or engine file. The transactio
   whole, as before.
 
 ### Context and tokens
-- A turn whose FloFi state shows no workflow work in progress (no steps, no open proposal, no open request, no engine result) starts with
-  the read-only tools, the reference, the journey step and `open_workflow_capabilities`. The model adds the seven workflow capabilities when
+- A turn whose FloFi state shows no workflow work in progress (no steps, no open proposal, no request FloFi was still completing before this
+  message, no engine result) starts with the read-only tools, the reference, the journey step and `open_workflow_capabilities`. "Still
+  completing" travels as `awaiting` in the agent request, computed from the conversation before the new message (the card cannot say it: the
+  message being answered is always in its segment). The model adds the seven workflow capabilities when
   it decides it needs them; nothing is inferred from the user's words. A capability that was not offered is never run
   (`CAPABILITY_NOT_OPEN`). A turn with work in progress has every capability from the first round.
 - Anthropic: the fixed prefix (tools, instructions) is cached with a one-hour TTL; the conversation keeps the five-minute entry.
@@ -74,11 +76,12 @@ PR #284 touched no simulation, execution, backend or engine file. The transactio
   `low` or `medium`. Setting it in Admin is a product decision that the evaluation should inform.
 
 ### PR #284 gaps (agent turns, at the proposal boundary)
-- An amount written in the request is the user's. A model amount that is neither one of them nor plain arithmetic on one ("half of 3",
-  "30% of 200") is asked about, the written amounts as the answers. "Bridge 10 USDC" read as 100 was a proposal with a note; it is now
+- An amount written in the request is the user's: a number beside a token or currency ("10 USDC", "$10", "ten USDC"), or a reply that is
+  just a number; never digits inside an address, a percentage, an ordinal, bps or a time. A model amount that is neither one of them nor
+  arithmetic the user asked for ("half of 3", "30% of 200") is asked about, offering the written amounts and the model's. "Bridge 10 USDC" read as 100 was a proposal with a note; it is now
   that question. With no amount in the request, the model's amount must be one the user wrote earlier or a simple change of one (double,
-  triple, half, a third, a quarter, three quarters): "double it", "use half", "make it 20", "the same amount" work; a number nobody wrote
-  does not. Balance-relative amounts ("half of my USDC", "use the rest") keep FloFi's balance read.
+  triple, half, a third, a quarter, three quarters) that the request asks for in words: "double it", "use half", "make it 20", "the same
+  amount" work; a number nobody wrote, or a change nobody asked for (a written 10 turned into 20), does not. Balance-relative amounts ("half of my USDC", "use the rest") keep FloFi's balance read.
 - An address from an earlier message is used without asking only when it is the one address of its kind the user wrote; with several,
   FloFi asks which, listing each.
 - Factual claims: unchanged by design. Balances, quotes, fees, simulation results and execution status come only from tools and FloFi's own
@@ -135,9 +138,37 @@ No claim of improved comprehension, accuracy or latency with real models is made
 - `server/copilot-agent-providers.test.ts`: the fixed prefix's cache entry is now `{ type: 'ephemeral', ttl: '1h' }`.
 No test was deleted or skipped.
 
-## 7. Specialist reviews, gates and remaining limitations
+## 7. Specialist reviews
 
-Filled in at delivery (section 8).
+`agent_guard.py impact` selected twelve reviewers. Following CLAUDE.md (impact-based selection, at most three at once, no redundant
+investigation), six ran, chosen by what the diff actually touches; the rest are listed under limitations.
+
+| Batch | Reviewer | Findings | Outcome |
+|---|---|---|---|
+| 1 | flofi-security | 5 (medium: a derived amount accepted without the user asking for the change; low: Stop after the result, unbounded body read without Content-Length, route `maxDuration` under the operator's longest deadline, text shown before a provider refusal) | all fixed except the last (display only; the result replaces it) |
+| 1 | flofi-wallet-execution | 4 (medium: a follow waiting on a never-answered observation forever; low: no pause after a one-attempt refusal, retry cap dropped by context-rebuilding wrappers, non-finite cap) | all fixed; `backend/app.ts` `untilAborted` left as is (its transport type carries only a signal, and previews never run the relay scan) |
+| 1 | flofi-chat | 6 (high: lean start never triggered on engine-built requests; medium: numbers that are not amounts treated as written amounts, number words failing closed; low: address rule edge cases, streamed vs final text, Stop) | high and both mediums' first part fixed; number words outside the engine's word list and "double it" on a step the user never typed now ask instead of proposing (fail closed, listed below) |
+| 2 | flofi-protocol-integrations, flofi-channels, flofi-chat (re-review) | see section 8 | |
+
+Confirmed safe by the reviews: the relay scan's retry cap cannot produce a false "complete" or "no duplicate"; lease fencing, idempotency,
+recovery and finality code is unchanged; the capabilities timeout only affects the reported `atomic` map; CSRF, identity scoping and
+server-action exposure of the new route; streamed text is plain React text cleaned like the final reply.
+
+## Remaining limitations
+
+- Real-model evaluation and staging verification with real providers: not run (section 5).
+- Production p50/p95 after the change: unknown until deployed with the new telemetry.
+- Number words beyond the engine's list ("twenty", "cem", "a hundred") and "double it" on a step whose amount the user never typed now get
+  FloFi's amount question instead of a proposal with a note.
+- An address the user wrote earlier for another purpose (a token contract) still counts as a written address: with one, it may be used as a
+  recipient with a note (as in PR #284); with several, it is one of the offered answers.
+- Text written by the model before tool calls is shown, then replaced by the final reply; text streamed before a provider refusal is shown
+  briefly.
+- Workflow listing (2.4 s) and Arbitrum swap preview (2.1 s) were not investigated.
+- `wallet_getCapabilities` at Execute time (`sendWalletBatch`) still has no timeout (pre-existing; it decides sponsorship).
+- Reviewers not run: flofi-admin-analytics, flofi-automations, flofi-bridge, flofi-liquidity, flofi-swap, flofi-transfer-payments,
+  flofi-workflow. Two of them own changed files: `server/bridge-read-rpc.ts` (flofi-bridge) and `domain/observation-schedule.ts`
+  (flofi-workflow); those changes were reviewed by flofi-wallet-execution and flofi-protocol-integrations instead, not by their owners.
 
 ## 8. Results
 

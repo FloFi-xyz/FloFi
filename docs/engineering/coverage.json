@@ -2957,6 +2957,10 @@
     "app.channels.core.working": {
       "path": "apps/reference-dapp/src/channels/core/working.test.ts",
       "stage": "unit"
+    },
+    "app.api.copilot-agent-route": {
+      "path": "apps/reference-dapp/src/app/api/copilot/agent/route.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -3264,7 +3268,8 @@
     "app.channels.core.conversation-agent",
     "app.server.copilot-stream",
     "app.server.agentic-performance",
-    "app.channels.core.working"
+    "app.channels.core.working",
+    "app.api.copilot-agent-route"
   ],
   "modules": [
     {
@@ -4102,7 +4107,8 @@
         "app.server.chat-initiation",
         "app.state.chat-initiation",
         "app.copilot-action",
-        "app.server.copilot-stream"
+        "app.server.copilot-stream",
+        "app.api.copilot-agent-route"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity."
