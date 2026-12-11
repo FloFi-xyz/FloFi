@@ -69,8 +69,8 @@ the target architecture for FloFi's conversations.
 | | every destination address: only one the user typed in this conversation or saved |
 | | every token written as a contract address or mint: only one the user typed, or one FloFi carried itself |
 | | which reading a written number has ("1.000"), and that "50%" is never the amount 50 |
-| | anything the user wrote that the model's arguments contradict: a network, a fee tier, a price range, an Aave reserve, "half" versus an amount, an amount to receive |
-| | which Solana lending protocol and which bridge provider: the user's own choice, stated in this conversation |
+| | anything the user wrote that the model's arguments contradict: a network, a token, a fee tier, a price range, an Aave reserve, "half" versus an amount, a share of a balance, an amount to receive |
+| | slippage, the Solana lending protocol and the bridge provider: the user's own words in this conversation, never the model's choice |
 | | authorization and signatures (the owner's wallet only), execution, recovery, reconciliation |
 
 ## Safety properties kept, and one changed on purpose
@@ -82,7 +82,7 @@ neither the user wrote nor a FloFi tool returned as an address value, and never 
 must be an intent the capability parser accepts; channels keep their boundary tests (no signing, no execution, one model
 boundary), and the agent module's import closure is pinned away from wallet-session, handoff and channel code.
 
-Changed on purpose, for owner review: on the agent path an **amount, asset, network or slippage is taken from the model's typed
+Changed on purpose, for owner review: on the agent path an **amount, asset or network is taken from the model's typed
 arguments** without being re-found in the user's latest words. This is what makes "make it 20", "use half" and "do the same on
 Arbitrum" work without phrase lists. The value is still not authority: it appears in a proposal the user reads and applies, and in the
 simulation and Review before any signature. **Addresses are excluded from this**: a recipient or beneficiary must be in the user's own
@@ -91,11 +91,17 @@ A plain reply ends the request: the next message's deterministic checks read tha
 reading of the conversation.
 
 The rule behind it: the model may **fill what the user left unsaid, never override what the user wrote**. The typed arguments are
-trusted for an amount, asset, network, slippage, pool range, fee tier and the fields of a goal. Every check that compares the
+trusted for an amount, asset, network, pool range, fee tier and the fields of a goal. Every check that compares the
 arguments with the user's own written value stays on (`reallyCarried` in `domain/copilot-authoring.ts`): a network the open request
-names and the action leaves out is asked about, a written fee tier or range is not replaced, "half" is not replaced by a number,
-"to 1 USDC" is never the amount sent, native ETH is not silently WETH, and USDC.e is not silently USDC. Two choices are never the
-model's: the Solana lending protocol and the bridge provider must be the user's own words somewhere in the conversation. Known gaps:
+names and the action leaves out is asked about, a token written after its amount or in the receiving role is not replaced by another
+(the existing literal reader is used as evidence only, never to rewrite the model's reading), a written fee tier or range is not
+replaced, "half" is not replaced by a number, "half of my USDC" is never a number the model made up, "to 1 USDC" is never the amount
+sent, native ETH is not silently WETH, USD is not silently USDC, and USDC.e is not silently USDC. Three choices are never the
+model's: slippage, the Solana lending protocol (exactly one named) and the bridge provider must be the user's own words in the
+conversation. A value the model reuses from a workflow step without the user's own "same" or "again" is its reading, checked like a
+typed argument, and an address is never reused that way. When a proposal's amount or network is not a value written in the request
+just made, the proposal says so. Known gaps: an amount that differs from the one written ("bridge 10" typed as 100) is disclosed by
+that note, not refused, because refusing it would also refuse arithmetic on the user's own numbers;
 test-network wording in an earlier, closed request no longer blocks a mainnet (the public product offers no test network, and the
 editor has its own guard), and in a planned goal the cap is the model's reading while a funded step's amount is still word-grounded.
 

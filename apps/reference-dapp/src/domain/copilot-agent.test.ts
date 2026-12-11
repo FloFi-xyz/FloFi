@@ -131,6 +131,10 @@ describe('the engine in agent mode', () => {
     const typed = session();
     const own = agentSay(typed, `swap 1 usdc to ${mint} on solana`, called(intent.action(act.swap({ network: 'SOLANA', inputAsset: 'USDC', outputAsset: `${mint}@6`, amount: '1' }))));
     expect(own.reply.text).not.toContain('you wrote yourself');
+    // A bare address (no decimals) is an identity too.
+    const bare = agentSay(session(), 'bridge 5 usdc from base to arbitrum', called(intent.action(act.bridge({ sourceNetwork: 'BASE', destinationNetwork: 'ARBITRUM', asset: 'USDC',
+      outputAsset: OTHER_ADDRESS, amount: '5' }))));
+    expect(bare.reply).toMatchObject({ kind: 'UNSUPPORTED', text: expect.stringContaining('you wrote yourself') });
   });
   it('hands the engine\'s question back as feedback, and keeps FloFi\'s buttons and open question when the model rephrases it', () => {
     const s = session();
@@ -164,7 +168,7 @@ describe('the engine in agent mode', () => {
     expect(half.reply.kind).not.toBe('PROPOSAL');
   });
   it('lets the model fill what the user left unsaid, and never lets it override what the user wrote', () => {
-    const outcome = (text: string, value: unknown) => agentSay(session(), text, called(intent.action(value))).reply;
+    const outcome = (text: string, value: Record<string, unknown>) => agentSay(session(), text, called(intent.action(value))).reply;
     const swap = (network: string) => act.swap({ network, inputAsset: 'USDC', outputAsset: 'ETH', amount: '10' });
     // Network: unsaid is the model's reading; written "Arbitrum" typed as Base is a contradiction, asked about and never proposed.
     expect(outcome('swap 10 USDC to ETH', swap('BASE'))).toMatchObject({ kind: 'PROPOSAL', sentence: 'swap 10 USDC to ETH on Base slippage 100 bps' });
@@ -189,7 +193,43 @@ describe('the engine in agent mode', () => {
     // Aave reserves: native ETH is never silently WETH, and "USDC.e" is never silently USDC.
     expect(outcome('supply 0.01 ETH to Aave on Base', act.lending('SUPPLY', { network: 'BASE', asset: 'WETH', amount: '0.01' }))).toMatchObject({ kind: 'CLARIFICATION', options: ['WETH'] });
     expect(outcome('supply 10 USDC.e to Aave on Arbitrum', act.lending('SUPPLY', { network: 'ARBITRUM', asset: 'USDC', amount: '10' })))
-      .toMatchObject({ kind: 'CLARIFICATION', options: ['USDC', 'USDC.e'] });
+      .toMatchObject({ kind: 'CLARIFICATION', options: expect.arrayContaining(['USDC', 'USDC.e']) });
+  });
+  it('keeps the asset, the slippage and a share of a balance the user wrote (swap, bridge, lending)', () => {
+    const outcome = (text: string, value: Record<string, unknown>) => agentSay(session(), text, called(intent.action(value))).reply;
+    const swap = (fields: Record<string, unknown>) => act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH', amount: '10', ...fields });
+    // A token the user wrote is never replaced by another catalog token, and ETH is never WETH.
+    expect(outcome('swap 10 USDT to ETH on Base', swap({}))).toMatchObject({ kind: 'CLARIFICATION', options: expect.arrayContaining(['USDT', 'USDC']) });
+    expect(outcome('swap 10 USDC to WETH on Base', swap({}))).toMatchObject({ kind: 'CLARIFICATION', options: expect.arrayContaining(['WETH', 'ETH']) });
+    expect(outcome('bridge 10 USDT from Base to Arbitrum', act.bridge({ sourceNetwork: 'BASE', destinationNetwork: 'ARBITRUM', asset: 'USDC', amount: '10' })).kind).toBe('CLARIFICATION');
+    expect(outcome('supply 10 USDT to Aave on Base', act.lending('SUPPLY', { network: 'BASE', asset: 'USDC', amount: '10' })).kind).toBe('CLARIFICATION');
+    // A currency stays a currency: FloFi never turns USD into USDC by itself.
+    expect(outcome('swap 10 usd to ETH on Base', swap({})).kind).toBe('CLARIFICATION');
+    // Words the reader cannot resolve to a token leave the model's reading alone.
+    expect(outcome('swap 10 bucks of my stable to ETH on Base', swap({})).kind).toBe('PROPOSAL');
+    expect(outcome('I want ETH on Base, 10 USDC worth', swap({})).kind).toBe('PROPOSAL');
+    // Slippage is the user's own number, never the model's.
+    expect(outcome('swap 10 USDC to ETH on Base', swap({ slippageBps: '300' })).kind).toBe('CLARIFICATION');
+    expect(outcome('swap 10 USDC to ETH on Base slippage 0.1%', swap({ slippageBps: '300' })).kind).toBe('CLARIFICATION');
+    expect(outcome('swap 10 USDC to ETH on Base slippage 0.5%', swap({ slippageBps: '50' }))).toMatchObject({ kind: 'PROPOSAL', sentence: 'swap 10 USDC to ETH on Base slippage 50 bps' });
+    // "Half of my USDC" is a share of a balance only FloFi's read can turn into a number.
+    expect(outcome('supply half of my USDC to Aave on Base', act.lending('SUPPLY', { network: 'BASE', asset: 'USDC', amount: '500' })).kind).toBe('CLARIFICATION');
+    expect(outcome('swap half of my USDC to ETH on Base', swap({ amount: '500' })).kind).toBe('CLARIFICATION');
+    // The bridge provider named in this request wins over a word from earlier chat.
+    const s = session();
+    agentSay(s, 'can I move funds across chains cheaply?', said('Yes.'));
+    expect(agentSay(s, 'bridge 10 USDC from Arbitrum to Base via LI.FI', called(intent.action(act.bridge({ sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE', asset: 'USDC', amount: '10', routing: 'ACROSS' })))).reply.kind)
+      .toBe('CLARIFICATION');
+  });
+  it('says so on the proposal when the amount or the network is its reading of the conversation, not a value in the request', () => {
+    const reply = (text: string, value: Record<string, unknown>) => agentSay(session(), text, called(intent.action(value))).reply;
+    const written = reply('swap 10 USDC to ETH on Base', swap10);
+    expect(written.kind).toBe('PROPOSAL');
+    expect(written.notes.join(' ')).not.toMatch(/reading of the conversation/);
+    expect(reply('swap 10 USDC to ETH', swap10).notes.join(' ')).toContain('The network is FloFi\'s reading of the conversation');
+    const other = reply('bridge 10 USDC from Arbitrum to Base', act.bridge({ sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE', asset: 'USDC', amount: '100' }));
+    expect(other).toMatchObject({ kind: 'PROPOSAL', sentence: 'bridge 100 USDC from Arbitrum to Base via auto slippage 100 bps' });
+    expect(other.notes.join(' ')).toContain('The amount is FloFi\'s reading of the conversation');
   });
   it('never picks the Solana lending protocol for the user, and remembers the one they named earlier', () => {
     const kamino = intent.action(act.lending('SUPPLY', { protocol: 'KAMINO_LEND', network: 'SOLANA', asset: 'USDC', amount: '10' }));
@@ -197,7 +237,14 @@ describe('the engine in agent mode', () => {
     expect(agentSay(session(), 'supply 10 USDC on Kamino', called(kamino)).reply.kind).toBe('PROPOSAL');
     const s = session();
     agentSay(s, 'I only use Kamino for lending, ok?', said('Noted.'));
-    expect(agentSay(s, 'supply 10 USDC on Solana', called(kamino)).reply.kind).toBe('PROPOSAL');
+    const remembered = agentSay(s, 'supply 10 USDC on Solana', called(kamino)).reply;
+    expect(remembered.kind).toBe('PROPOSAL');
+    expect(remembered.notes.join(' ')).toContain('the protocol you named earlier');
+    // Two protocols named earlier is no choice, and an asset the user wrote is not replaced.
+    const both = session();
+    agentSay(both, 'I have heard of Kamino and Jupiter Lend, not sure which I prefer', said('Both lend USDC.'));
+    expect(agentSay(both, 'supply 10 USDC on Solana', called(kamino)).reply).toMatchObject({ kind: 'CLARIFICATION', options: ['Kamino Lend', 'Jupiter Lend'] });
+    expect(agentSay(session(), 'supply 10 USDT on Kamino', called(kamino)).reply).toMatchObject({ kind: 'CLARIFICATION', options: expect.arrayContaining(['USDT', 'USDC']) });
   });
   it('keeps FloFi\'s open question through a side reply and says it is still open; a button answer keeps the agent history', () => {
     const s = session();

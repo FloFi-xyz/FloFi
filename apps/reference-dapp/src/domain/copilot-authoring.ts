@@ -58,7 +58,7 @@ import { holdingAmount, holdingOption, lendingAmountForm, lendingAmountFormWritt
  *
  * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001 (ADR-0011): on an agent turn the text check above does not hold for every field. The model's typed
  * arguments fill what the user left unsaid (`carried` counts them), and never override what the user wrote (`reallyCarried`, `networkCarried`);
- * an address, a raw token identity, the Solana lending protocol and the bridge provider stay the user's own words. Everything after grounding
+ * an address, a raw token identity, slippage, the Solana lending protocol and the bridge provider stay the user's own words. Everything after grounding
  * (catalogs, the exact grammar, limits, the proposal the user applies) is the same on both paths.
  */
 export type CopilotAuthoringMissing = CopilotMissingField | 'inputAsset' | 'outputAsset';
@@ -291,6 +291,24 @@ function networkCarried(g: Grounding, field: CarriedField, value: CopilotNetwork
   const named = namedNetworks(g);
   return named.includes(value) || named.every(network => used.includes(network));
 }
+const PROVIDER_WORDS: Readonly<Record<string, RegExp>> = Object.freeze({ LIFI: /li\.?\s?fi/i, ACROSS: /\bacross\b/i, RELAY: /\brelay\b/i, MAYAN: /\bmayan\b/i });
+/** The bridge provider is the user's choice: named in the open request, or (agent turn) earlier in the conversation when the open request names none. */
+function providerSaid(g: Grounding, routing: string): boolean {
+  const own = PROVIDER_WORDS[routing];
+  if (!own) return false;
+  if (own.test(g.text)) return true;
+  if (!g.addressText || Object.values(PROVIDER_WORDS).some(other => other.test(g.text))) return false;
+  return own.test(g.addressText);
+}
+/**
+ * Agent turn: the one Solana lending protocol the user named in this conversation, when it is the model's. Two named protocols, or none, is no
+ * choice: FloFi asks.
+ */
+function protocolSaidEarlier(g: Grounding, reported: SolanaLendingProtocolId | null): boolean {
+  if (!g.settled || !g.addressText || reported === null) return false;
+  const named = lendingProtocolsWritten(g.addressText).protocols;
+  return named.length === 1 && named[0] === reported;
+}
 /** A pinned token the user named through their own (session or saved) term, e.g. "dólar digital" for USDC. */
 const lexiconNamesAsset = (g: Grounding, value: string): boolean =>
   !!g.lexicon?.length && lexiconAssets(g.text, g.lexicon).some(match => match.asset === value.toUpperCase());
@@ -490,6 +508,9 @@ function deferRelativeAmount(missing: string[], g: Grounding, alsoMissing = 0): 
 }
 function amountOf(value: string | null, g: Grounding, subject: Subject, field: CarriedField = 'amount'): string {
   const m = copyOf(g);
+  // Agent turn: "half of my USDC" is a share of a balance only FloFi's fresh read can turn into a number. A number the model typed for it is treated
+  // as unstated, so the amount question (and its balance shortcut) runs.
+  if (value !== null && g.settled && !g.settled.has(field) && !groundedAmount(g.text, value) && relativeAmountIn(g.text)) value = null;
   if (value === null) return ask(['amount'], stillNeeds(m, ['amount'], subject));
   if (!g.carried.has(field) && !groundedAmount(g.text, value)) return ask(['amount'], m.amountNotFound(value));
   const ambiguous = (g.settled ?? g.carried).has(field) || g.policy.catalog !== true ? null : ambiguousAmount(g.text, value);
@@ -530,7 +551,7 @@ function fiatGuard(action: CopilotAction, g: Grounding): void {
 function slippageOf(value: string | null, fallback: string, g: Grounding, notes: string[], maximum?: number, strict = false): string {
   const m = copyOf(g);
   if (value === null) { notes.push(m.defaultSlippageNote(fallback)); return fallback; }
-  if (!g.carried.has('slippage') && !groundedBps(g.text, value, strict)) return ask(['slippage'], m.slippageNotFound(value));
+  if (!reallyCarried(g, 'slippage') && !groundedBps(userWords(g), value, strict)) return ask(['slippage'], m.slippageNotFound(value));
   if (maximum !== undefined && Number(value) > maximum) return reject('COPILOT_SLIPPAGE_OUT_OF_RANGE', m.slippageAtMost(maximum));
   return value;
 }
@@ -670,7 +691,7 @@ const EXTENDED_ROUTES = routerNetworksOf('mainnet').filter(key => key !== 'mainn
 const extendedRoute = (a: CopilotBridgeAction, g: Grounding) => g.policy.catalog === true && (a.sourceNetwork === 'ROBINHOOD' || a.destinationNetwork === 'ROBINHOOD' ||
   a.sourceNetwork === 'ETHEREUM' || a.destinationNetwork === 'ETHEREUM' || a.sourceNetwork === 'ARBITRUM' || a.destinationNetwork === 'BASE' || /^usdg$/i.test(a.asset ?? '') || namedNetworks(g).includes('ROBINHOOD'));
 function planRoute(a: CopilotBridgeAction, g: Grounding): Plan {
-  const m = copyOf(g), notes: string[] = [], text = g.text;
+  const m = copyOf(g), notes: string[] = [];
   const named = [...namedNetworks(g), ...(['sourceNetwork', 'destinationNetwork'] as const).flatMap(field => {
     const value = a[field]; return value !== null && value !== 'OTHER' && networkCarried(g, field, value, [a.sourceNetwork, a.destinationNetwork]) ? [value] : []; })];
   // A side counts only when the user named that network (or it was carried): a mainnet is never inferred.
@@ -699,8 +720,7 @@ function planRoute(a: CopilotBridgeAction, g: Grounding): Plan {
   const amount = amountOf(a.amount, g, 'bridge');
   const slippage = slippageOf(a.slippageBps, ROUTER_DEFAULT_SLIPPAGE, g, notes, route.option.profile.maximumSlippageBps);
   const routingNamed = reallyCarried(g, 'routing');
-  if (a.routing === 'LIFI' && !routingNamed && !/li\.?\s?fi/i.test(userWords(g))) ask([], m.whichRouting, m.routingOptions);
-  if (a.routing === 'ACROSS' && !routingNamed && !/\bacross\b/i.test(userWords(g))) ask([], m.whichRouting, m.routingOptions);
+  if ((a.routing === 'LIFI' || a.routing === 'ACROSS') && !routingNamed && !providerSaid(g, a.routing)) ask([], m.whichRouting, m.routingOptions);
   const routing = a.routing === 'LIFI' ? 'LI.FI' : a.routing === 'ACROSS' ? 'Across' : 'auto';
   if (routing === 'auto') notes.push(m.autoRoutingNote);
   const recipient = addressOf(a.recipient, g, 'recipient');
@@ -779,11 +799,10 @@ function planUniversalBridge(a: CopilotBridgeAction, g: Grounding): Plan {
   }
   const amount = amountOf(a.amount, g, 'bridge');
   const slippage = slippageOf(a.slippageBps, DEFAULT_SLIPPAGE, g, notes, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS);
-  const routingNamed = reallyCarried(g, 'routing'), said = userWords(g);
-  if (a.routing && a.routing !== 'AUTO' && a.routing !== 'BEST' && !routingNamed &&
-    !(a.routing === 'LIFI' ? /li\.?\s?fi/i : new RegExp(`\\b${a.routing}\\b`, 'i')).test(said)) ask([], m.whichRouting, m.routingOptions);
+  const routingNamed = reallyCarried(g, 'routing');
+  if (a.routing && a.routing !== 'AUTO' && a.routing !== 'BEST' && !routingNamed && !providerSaid(g, a.routing)) ask([], m.whichRouting, m.routingOptions);
   const routing: UniversalBridgeRouting = a.routing === 'RELAY' || /\brelay\b/i.test(text) ? 'RELAY' : a.routing === 'MAYAN' || /\bmayan\b/i.test(text) ? 'MAYAN'
-    : a.routing === 'LIFI' && (routingNamed || /li\.?\s?fi/i.test(said)) ? 'LIFI' : a.routing === 'ACROSS' && (routingNamed || /\bacross\b/i.test(said)) ? 'ACROSS' : 'BEST';
+    : a.routing === 'LIFI' && (routingNamed || providerSaid(g, 'LIFI')) ? 'LIFI' : a.routing === 'ACROSS' && (routingNamed || providerSaid(g, 'ACROSS')) ? 'ACROSS' : 'BEST';
   if (routing === 'BEST') notes.push(m.universalBestRoutingNote);
   const destinationEcosystem = UNIVERSAL_NETWORKS[dst].ecosystem === 'SOLANA' ? 'Solana' : 'EVM';
   const solanaRecipient = () => {
@@ -811,7 +830,7 @@ function planBridge(a: CopilotBridgeAction, g: Grounding): Plan {
   }
   if (universalWanted(a, g)) return planUniversalBridge(a, g);
   if (extendedRoute(a, g)) return planRoute(a, g);
-  const m = copyOf(g), notes: string[] = [], text = g.text;
+  const m = copyOf(g), notes: string[] = [];
   const carriedSide = (value: CopilotNetwork | null, field: CarriedField): Network[] =>
     value !== null && value !== 'OTHER' && networkCarried(g, field, value, [a.sourceNetwork, a.destinationNetwork]) ? [value] : [];
   const named = [...namedNetworks(g), ...carriedSide(a.sourceNetwork, 'sourceNetwork'), ...carriedSide(a.destinationNetwork, 'destinationNetwork')];
@@ -857,8 +876,7 @@ function planBridge(a: CopilotBridgeAction, g: Grounding): Plan {
   const profile = ROUTER_NETWORK_OPTIONS[network].profile;
   const slippage = slippageOf(a.slippageBps, ROUTER_DEFAULT_SLIPPAGE, g, notes, profile.maximumSlippageBps);
   const routingNamed = reallyCarried(g, 'routing');
-  if (a.routing === 'LIFI' && !routingNamed && !/li\.?\s?fi/i.test(userWords(g))) ask([], m.whichRouting, m.routingOptions);
-  if (a.routing === 'ACROSS' && !routingNamed && !/\bacross\b/i.test(userWords(g))) ask([], m.whichRouting, m.routingOptions);
+  if ((a.routing === 'LIFI' || a.routing === 'ACROSS') && !routingNamed && !providerSaid(g, a.routing)) ask([], m.whichRouting, m.routingOptions);
   const routing = a.routing === 'LIFI' ? 'LI.FI' : a.routing === 'ACROSS' ? 'Across' : 'auto';
   if (routing === 'auto') notes.push(m.autoRoutingNote);
   const recipient = addressOf(a.recipient, g, 'recipient');
@@ -976,7 +994,7 @@ function solanaLendingRequest(a: CopilotLendingAction, g: Grounding): boolean {
   // bridge's funds end on its destination, so a bridge is "on Solana" only when it delivers there.
   const peerOnSolana = (g.peers ?? []).some(peer => peer !== a && (peer.type === 'BRIDGE' ? peer.destinationNetwork : peer.network) === 'SOLANA');
   return written.protocols.length > 0 || a.network === 'SOLANA' || (a.network === null && namedNetworks(g).includes('SOLANA')) || g.lendingChoice?.protocol !== undefined
-    || (a.protocol !== null && a.protocol !== 'AAVE_V3' && g.carried.has('protocol')) || (a.network === null && (peerOnSolana || SOL_COLLATERAL.test(g.text)));
+    || (a.protocol !== null && a.protocol !== 'AAVE_V3' && (reallyCarried(g, 'protocol') || protocolSaidEarlier(g, INTENT_PROTOCOL[a.protocol] ?? null))) || (a.network === null && (peerOnSolana || SOL_COLLATERAL.test(g.text)));
 }
 const SOL_COLLATERAL = /(?<![\p{L}])(?:against|contra|com|using|usando)\s+(?:my\s+|meu\s+|minha\s+|o\s+)?SOL(?:\s+(?:collateral|colateral|como\s+garantia))?(?![\p{L}\p{N}])/iu;
 const lendingText = (g: Grounding, en: string, ...values: readonly string[]) => lendingCopy(g.policy.language, en, ...values);
@@ -1040,7 +1058,9 @@ function planSolanaLending(written: CopilotLendingAction, g: Grounding): Plan {
   // The protocol: the person's own words (their latest words first), their button, or a protocol FloFi carried — never the model's guess.
   const reported = a.protocol ? INTENT_PROTOCOL[a.protocol] ?? null : null;
   let protocols: readonly SolanaLendingProtocolId[] = choice.protocol ? [choice.protocol] : words.protocols.length ? words.protocols
-    : reported && (reallyCarried(g, 'protocol') || (!!g.settled && lendingProtocolsWritten(g.addressText ?? '').protocols.includes(reported))) && approved.includes(reported) ? [reported] : [];
+    : reported && (reallyCarried(g, 'protocol') || protocolSaidEarlier(g, reported)) && approved.includes(reported) ? [reported] : [];
+  if (!choice.protocol && !words.protocols.length && reported && !reallyCarried(g, 'protocol') && protocols.length === 1)
+    notes.push(lendingText(g, '{0} is the protocol you named earlier in this conversation.', SOLANA_LENDING_PROTOCOL_LABELS[reported]));
   const marketWords = lendingMarketWords(`${g.text}
 ${latest}`);
   // "Repay half of my 100 USDC loan": "half" / "all" and a written amount are two answers; FloFi asks which one is meant (never picks one).
@@ -1062,8 +1082,14 @@ ${latest}`);
   // whose latest words name another lending asset ("make it USDT") plans that asset from the words, never the carried one.
   const chosenAsset = choice.marketId ? solanaLendingMarketOption(choice.marketId, action)?.asset.symbol ?? null : null;
   const latestAssets = lendingAssetsWritten(latest);
-  const carriedOther = !chosenAsset && g.carried.has('asset') && a.asset !== null && latestAssets.length > 0 && !latestAssets.includes(a.asset.toUpperCase() as never);
+  const carriedOther = !chosenAsset && reallyCarried(g, 'asset') && a.asset !== null && latestAssets.length > 0 && !latestAssets.includes(a.asset.toUpperCase() as never);
   if (carriedOther && latestAssets.length > 1) ask(['asset'], lendingText(g, 'Which asset should this {0} use: {1}?', action, latestAssets.join(', ')), latestAssets);
+  // Agent turn: an asset the model typed never replaces a lending asset the user wrote in this request; FloFi asks which one.
+  const requestAssets = lendingAssetsWritten(g.text);
+  if (!chosenAsset && g.settled && !reallyCarried(g, 'asset') && a.asset !== null && a.asset !== 'OTHER' && requestAssets.length > 0 && !requestAssets.includes(a.asset.toUpperCase() as never)) {
+    const options = [...new Set([...requestAssets, ...['SOL', 'USDC', 'USDT'].includes(a.asset.toUpperCase()) ? [a.asset.toUpperCase()] : []])];
+    ask(['asset'], lendingText(g, 'Which asset should this {0} use: {1}?', action, options.join(', ')), options);
+  }
   const assetWritten = chosenAsset ?? (carriedOther ? latestAssets[0]! : a.asset !== null && a.asset !== 'OTHER' && (g.carried.has('asset') || lendingAssetsWritten(g.text).includes(a.asset.toUpperCase() as never) || assetNamed(g.text, a.asset))
     ? a.asset.toUpperCase() : null);
   if (!chosenAsset && !carriedOther && a.asset !== null && a.asset !== 'OTHER' && !['SOL', 'USDC', 'USDT'].includes(a.asset.toUpperCase()) && (g.carried.has('asset') || assetNamed(g.text, a.asset) || symbolNamed(g.text, a.asset)))
@@ -1749,6 +1775,41 @@ function assetLabel(value: string, network: CopilotNetwork | null | undefined): 
   if (found?.kind === 'FOUND') return found.identity.symbol;
   return /^[a-z]{2,6}$/.test(value) ? value.toUpperCase() : value;
 }
+/**
+ * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001 (swap, bridge and lending reviews): on an agent turn the model's asset is its reading of the conversation, and
+ * the existing literal reader (`copilot-asset-intent.ts`: a token written after its amount, or in the receiving role) is evidence of what the user
+ * wrote. It never rewrites the model's reading. A written currency ("usd") stays a currency (the fiat question follows); a written token that
+ * resolves on the action's network to a different token than the model typed is asked about; one the model left out is filled in. Words the
+ * reader cannot resolve to a token are ignored: there the model's reading stands.
+ */
+function writtenAssetsKept(action: CopilotAction, g: Grounding): CopilotAction {
+  if (g.policy.catalog !== true || action.type === 'LIQUIDITY') return action;
+  const lending = action.type !== 'SWAP' && action.type !== 'BRIDGE' && action.type !== 'TRANSFER';
+  const text = g.latest ?? g.text, m = copyOf(g);
+  const input = explicitInputAsset(text, g.receiving === true, null);
+  const output = action.type === 'SWAP' || action.type === 'BRIDGE' ? explicitOutputAsset(text, g.receiving === true, null) : null;
+  const slots: [key: string, field: CarriedField, written: string | null, network: CopilotNetwork | null, missing: CopilotAuthoringMissing][] = action.type === 'SWAP'
+    ? [['inputAsset', 'inputAsset', input, action.network, 'inputAsset'], ['outputAsset', 'outputAsset', output, action.network, 'outputAsset']]
+    : action.type === 'BRIDGE' ? [['asset', 'asset', input, action.sourceNetwork, 'asset'], ['outputAsset', 'outputAsset', output, action.destinationNetwork, 'outputAsset']]
+      : [['asset', 'asset', input, action.network, 'asset']];
+  let out = action as unknown as Record<string, unknown>;
+  for (const [key, field, written, network, missing] of slots) {
+    const typed = out[key] as string | null | undefined;
+    if (!written || reallyCarried(g, field) || lexiconNamesAsset(g, written) || (typed && typed.toLowerCase() === written.toLowerCase())) continue;
+    // Native ETH on a lending step has its own question (Aave takes WETH, which the wallet must hold).
+    if (lending && typed && /^weth$/i.test(typed) && /^(?:eth|ether)$/i.test(written)) continue;
+    if (fiatReference(written)) { out = { ...out, [key]: written }; continue; }
+    if (network === null || network === 'OTHER') continue;
+    const identity = (value: string) => { const found = lookupAsset(networkOfCopilot(network).key, value); return found?.kind === 'FOUND' ? found.identity.symbol : null; };
+    const known = identity(written);
+    if (!known) continue;
+    if (!typed) { out = { ...out, [key]: written }; continue; }
+    const mine = typed === 'OTHER' ? null : identity(typed) ?? typed;
+    if (mine !== null && mine.toUpperCase() === known.toUpperCase()) continue;
+    ask([missing], m.tokenNotFound(typed), [...new Set([known, ...mine ? [mine] : []])]);
+  }
+  return out as unknown as CopilotAction;
+}
 /** BUILD-FLOFI-UX-FIX-003: the amount a single bridge or swap request says the user wants to receive, from the request's own words. */
 function receivedAmount(action: CopilotAction, g: Grounding): DestinationAmount | null {
   if (g.policy.catalog !== true || (g.explicitAssets === false && g.settled === undefined) || g.receiving !== true || (action.type !== 'BRIDGE' && action.type !== 'SWAP')) return null;
@@ -1789,6 +1850,7 @@ export function planCopilotActions(actions: readonly CopilotAction[], compositio
     for (const candidate of actions) { testNetworkGuard(candidate, g); fiatGuard(candidate, g); }
     if (composition) return { kind: 'PLAN', plan: planComposition(actions, g, wallet) };
     let action = g.policy.catalog && g.explicitAssets !== false ? groundExplicitAssets(actions[0]!, g.latest ?? g.text, g.lexicon, g.receiving === true) : actions[0]!;
+    if (g.settled) action = writtenAssetsKept(action, g);
     fiatGuard(action, g);
     if (g.policy.catalog && action.type === 'LIQUIDITY' && action.funding === 'SWAP_OUTPUT') return { kind: 'PLAN', plan: planSolanaComposition(null, action, g) };
     // BUILD-FLOFI-UX-FIX-003: "bridge ETH to 1 USDC" states what the user wants to receive. That number is never the amount sent (every provider

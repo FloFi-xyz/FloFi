@@ -188,6 +188,7 @@ export const portugueseSolanaLendingChat: Readonly<Record<string, string>> = Obj
   'Exact amount: {0}': 'Valor exato: {0}',
   'Its cap is the amount you borrow: a borrow delivers exactly that amount to your wallet.': 'O limite é o valor que você toma emprestado: um empréstimo entrega exatamente esse valor na sua carteira.',
   'Which asset should this {0} use: {1}?': 'Qual ativo este {0} deve usar: {1}?',
+  '{0} is the protocol you named earlier in this conversation.': '{0} é o protocolo que você indicou antes nesta conversa.',
   '{0} keeps its own protocol and market. Name the one you want (for example "on Jupiter Lend" or "the SOL/USDT vault"), or add a new step.':
     '{0} mantém o próprio protocolo e mercado. Diga qual você quer (por exemplo "no Jupiter Lend" ou "o cofre SOL/USDT"), ou adicione um novo passo.',
   'This ceiling is below what a repay all needs: FloFi read a debt of {0} {1}, which needs at least {2} {1} (the debt plus room for interest). Review refuses a lower ceiling; FloFi proposes {3} {1}.':

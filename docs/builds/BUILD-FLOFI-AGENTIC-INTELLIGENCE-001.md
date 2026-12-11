@@ -130,15 +130,19 @@ execution success. No amount cap, trading restriction, execution window or manda
 
 Changes to controls, stated for owner review:
 
-1. **Amounts, assets (by symbol or name), networks and slippage are no longer re-found in the user's latest words on the agent
-   path.** They come from the model's typed arguments and are visible in the proposal, the simulation and the Review. Not affected:
-   addresses, a token written as a contract address or mint (both must be the user's own words or FloFi-carried), the question about a
-   written number with two readings ("1.000"), and the rule that "50%" is never the amount 50.
+1. **Amounts, assets (by symbol or name) and networks are no longer re-found in the user's latest words on the agent path.** They
+   come from the model's typed arguments and are visible in the proposal, the simulation and the Review. The model fills what the
+   user left unsaid and never overrides what they wrote: a contradicted network, a different token than the one written, a written fee
+   tier or range, a share of a balance and an amount to receive are asked about. Not affected at all: addresses, a token written as a
+   contract address or mint, slippage, the Solana lending protocol and the bridge provider (all the user's own words or
+   FloFi-carried), the question about a written number with two readings ("1.000"), and the rule that "50%" is never the amount 50
+   on a transfer. A proposal whose amount or network is not written in the request says so.
 2. **The number-matching filter and the execution-word filter on model prose are not applied to agent replies.** A wrong figure or a
    false "it was sent" in prose is prevented by instructions and tool provenance, not by a filter. The evaluation's "financial factual
    accuracy" metric exists to measure this. Replies keep an address filter and lose every web link.
-3. **A reference such as "the same" or "again" no longer needs a cue word** for the engine to reuse a step FloFi itself resolved,
-   including that step's user-written recipient. The proposal names what was carried.
+3. **A reference such as "the same" or "again" no longer needs a cue word** for the model to reuse values of a step FloFi itself
+   resolved. Without the user's own cue word the reused values are checked like any typed argument, and an address is not reused.
+   With the cue word the behaviour is the interpreter's. The proposal names what was carried.
 4. **Addresses are grounded in the whole conversation's user messages**, not only the open request ("send it there"). A proposal that
    uses an address from an earlier message says so.
 
@@ -148,12 +152,14 @@ from wallet-session, handoff, channel, app and component code, and lists it as a
 
 ## 5a. Specialist reviews and what they changed
 
-Six read-only reviewers ran on the diff (chat, security, channels, then MCP, workflow and infrastructure). They reported 48 findings
-(32 + 16; highest severity high in the first batch, medium in the second); none reached signing, submission or automatic application
-of a proposal. The workflow reviewer confirmed that every agent proposal still passes the strict intent parser, the authoring engine,
+Nine read-only reviewers ran (chat, security, channels; MCP, workflow, infrastructure; lending, bridge, swap). They reported 69
+findings (32 + 16 + 21; highest severity high in the first batch, medium in the second and third); none reached signing, submission
+or automatic application of a proposal. The third batch read the source at the reviewed commit, not the diff: the review hook refused
+the prepared diff file, so their "no change on the interpreter path" answers are reasoning on the new helpers, not a hunk comparison. The workflow reviewer confirmed that every agent proposal still passes the strict intent parser, the authoring engine,
 the exact grammar and the editor, and that no engine, simulation, review-binding, recovery or reconciliation file changed. The other
-thirteen domains that `agent_guard.py impact` lists as dependency-only were not reviewed by their specialists; `agent_guard.py review`
-reports that gap. Fixed in this branch:
+domains that `agent_guard.py impact` lists as dependency-only (admin-analytics, automations, data-privacy, developers, frontend-ux,
+wallet-execution) were not reviewed by their specialists, and the fixes made after each batch were not re-reviewed; `agent_guard.py
+review` reports both gaps. Fixed in this branch:
 
 - A model-written token identity (`address@decimals`) was trusted like a symbol. It is now an address: the user's own words or a
   FloFi-carried field only.
@@ -175,6 +181,13 @@ reports that gap. Fixed in this branch:
   are back: a contradicted network, a written fee tier, a written or one-sided range, "half" versus an amount, an amount to receive,
   native ETH versus WETH and USDC versus USDC.e on Aave. The Solana lending protocol and the bridge provider are again the user's own
   choice (stated anywhere in the conversation), and a model-typed bridge token resolves through the catalog, so an ambiguous one is asked.
+- Third batch, swap, bridge and lending: the same class was still open for tokens, slippage and reuse. A token the user wrote
+  (after its amount, or as what they receive) is no longer replaced by another catalog token, ETH by WETH or USD by USDC: FloFi asks,
+  using the existing literal reader as evidence only. Slippage must be the user's own number. "Half of my USDC" typed as a number is
+  treated as unstated, so the balance question runs. A bare contract address or mint from the model, and a deposit's token, fall under
+  the token-identity rule. The Solana lending protocol counts from earlier chat only when exactly one was named, and the proposal says
+  so. A bridge provider named in the request wins over a word from earlier chat. A reuse the user did not ask for with their own words
+  is the model's reading and never carries an address. A proposal whose amount or network is not written in the request says so.
 - Second batch, MCP: the agent paragraph of the instructions listed the optional checks as a stage and left the approval handoff out.
   It now says the checks are optional, names `request_user_approval`, describes results as they really are, and says rates, prices,
   quotes and routes come only from tool results. The no-model test of the MCP route names the agent module.
@@ -223,6 +236,22 @@ inform changes.
   funded step's amount is still word-grounded, so the two provenances mix.
 - Test-network wording in an earlier, closed request no longer blocks a mainnet proposal. The public product has no test network and
   the editor keeps its own test-network guard; mainnet versus mainnet is covered by the contradicted-network check on the open request only.
+- An amount that differs from the one the user wrote ("bridge 10 USDC" typed as 100) is proposed with a note, not refused: FloFi cannot
+  tell it from arithmetic on the user's own numbers without parsing language again.
+- The written-token check sees a token only where the existing literal reader does (after its amount, or in the receiving role). A
+  token named another way is the model's reading. "Bridge ETH from Base to 1 USDC" with the model typing USDC as the asset sent still
+  sends 1 USDC; the interpreter path has the same gap.
+- A bridge that names one network ("bridge 10 USDC to Base") lets the model fill the other side, and the check does not know which
+  side the user meant; the network note covers the filled side.
+- A network FloFi does not know ("on Polygon") is not a contradiction it can see; the model is told to answer OTHER.
+- "50%" as an amount is refused for a transfer only; on a swap or bridge it is covered by the share-of-balance rule when written as
+  "50% of my USDC", and otherwise not.
+- An Aave beneficiary, like any address, may come from any earlier message of the user, including one where they only asked about it;
+  the proposal says the address is from an earlier message.
+- The engine keeps no memory that it asked: on a feedback round the model may call the capability again with one of the offered
+  options. The result is still a proposal the user must apply.
+- Not verified by any reviewer: the web handlers that start a journey step named by the model (review, refresh, route, status) against
+  a submission in an ambiguous state. They are the same handlers the typed phrases use.
 - The contradicted-network check can ask when it need not ("swap on Arbitrum, I moved it from Base" names Base too).
 - No test checks that tool names in the MCP instructions are registered tools.
 - No token streaming to the browser: the reply arrives whole.

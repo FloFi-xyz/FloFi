@@ -1660,8 +1660,12 @@ function simulationAnswer(topic: CopilotQuestionTopic, latest: string, env: Copi
  * So every field counts as settled EXCEPT an address: a recipient or beneficiary is "carried" only when FloFi really carried it from a step, and is
  * otherwise still required to be in the user's own words (`Grounding.addressText`) or among their saved recipients.
  */
-/** A token written as its on-chain identity (`0x…@18`, `mint@6`) instead of a catalog symbol. */
-const RAW_TOKEN_IDENTITY = /^(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})@[0-9]{1,2}$/;
+/** A token written as its on-chain identity (`0x…`, `0x…@18`, a mint, `mint@6`) instead of a catalog symbol or name. */
+const RAW_TOKEN_IDENTITY = /^(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})(?:@[0-9]{1,3})?$/;
+/** Every asset an action names, with the field FloFi may have carried it in: its own asset fields and each deposit of a position. */
+const assetValuesOf = (action: CopilotAction): readonly (readonly [field: string, value: unknown])[] => [
+  ...Object.entries(action).filter(([field]) => /asset$/i.test(field)),
+  ...'deposits' in action && Array.isArray(action.deposits) ? action.deposits.map(deposit => ['deposits', (deposit as { asset?: unknown }).asset] as const) : []];
 class TrustedFields extends Set<CarriedField> {
   override has(field: CarriedField): boolean { return (field !== 'recipient' && field !== 'beneficiary') || super.has(field); }
 }
@@ -2159,8 +2163,15 @@ function resolveIntentCore(intent: CopilotIntentV2, state: CopilotConversation, 
         const from = stepAction(resolution.resolved.step);
         if (from) {
           const reused = applyReuse(intent.action, from, intent.reuse.fields);
-          actions = [reused.action]; reused.carried.forEach(field => carried.add(field));
-          if (reused.carried.size) notes = [m.carried(sourceLabel(m, resolution.resolved, language), carriedLabels(m, reused.carried))];
+          // Agent turn without the user's own reuse wording ("same", "again"): the reused values are the model's reading, checked like its typed
+          // arguments, and an address is not reused at all (it must be the user's words or a saved recipient).
+          const asked = REUSE_CUE.test(segmentText(state));
+          const kept = asked ? reused.action : { ...reused.action, ...'recipient' in intent.action ? { recipient: intent.action.recipient } : {},
+            ...'beneficiary' in intent.action ? { beneficiary: intent.action.beneficiary } : {} } as CopilotAction;
+          actions = [kept];
+          if (asked) reused.carried.forEach(field => carried.add(field));
+          const shown = new Set([...reused.carried].filter(field => asked || (field !== 'recipient' && field !== 'beneficiary')));
+          if (shown.size) notes = [m.carried(sourceLabel(m, resolution.resolved, language), carriedLabels(m, shown))];
         }
       }
       const liquidity = intent.kind === 'ACTION' && intent.action.type === 'LIQUIDITY' ? intent.action : null;
@@ -3381,9 +3392,9 @@ function author(intent: CopilotIntentV2, actions: readonly CopilotAction[], comp
   // It stands only when FloFi carried that field itself (its market data, an existing step) or the user wrote that address in this conversation.
   if (env.agent) {
     const words = state.transcript.filter(entry => entry.role === 'user').map(entry => masked(entry.text)).join('\n');
-    for (const action of actions) for (const [field, value] of Object.entries(action)) {
+    for (const action of actions) for (const [field, value] of assetValuesOf(action)) {
       if (typeof value !== 'string' || !RAW_TOKEN_IDENTITY.test(value) || carried.has(field as CarriedField)) continue;
-      if (!groundedAddress(words, value.slice(0, value.lastIndexOf('@')))) return refused(state, m, m.tokenAddressNotWritten);
+      if (!groundedAddress(words, value.split('@')[0]!)) return refused(state, m, m.tokenAddressNotWritten);
     }
   }
   // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the agent's other typed values are not re-read from the user's literal words (see `TrustedFields`).
@@ -3412,6 +3423,18 @@ function author(intent: CopilotIntentV2, actions: readonly CopilotAction[], comp
     const value = (action as unknown as Record<string, unknown>)[field];
     return typeof value === 'string' && !settled.has(field) && !saved.addresses.includes(value) && !groundedAddress(grounding.text, value) && groundedAddress(grounding.addressText ?? '', value);
   }))) notes = [...notes, m.addressFromEarlier];
+  // The same disclosure for an amount or a network the model read from the conversation ("double it", "the usual chain"): it is allowed, and the
+  // proposal says that the value is not one written in the request just made.
+  if (env.agent && !composition) {
+    const fields = (action: CopilotAction) => action as unknown as Record<string, unknown>;
+    const named = mentionedNetworks(grounding.text) as readonly string[];
+    if (actions.some(action => { const value = fields(action).amount; return typeof value === 'string' && !settled.has('amount') && !groundedAmount(grounding.text, value); }))
+      notes = [...notes, m.amountFromConversation];
+    if (actions.some(action => (['network', 'sourceNetwork', 'destinationNetwork'] as const).some(field => {
+      const value = fields(action)[field];
+      return typeof value === 'string' && value !== 'OTHER' && !settled.has(field) && !named.includes(value);
+    }))) notes = [...notes, m.networkFromConversation];
+  }
   if (!composition && !extras.planned && !extras.market && !env.agent) actions = actions.map(a => groundExplicitAssets(a, grounding.latest ?? grounding.text, lexicon, grounding.receiving === true));
   // The stored draft never holds a saved address: it keeps the recipient's id, so the next turn resolves (and re-checks) it again.
   const open = (list: readonly CopilotAction[]) => saved.id ? list.map(action => (action.type === 'TRANSFER' || action.type === 'BRIDGE') && action.recipient !== null
