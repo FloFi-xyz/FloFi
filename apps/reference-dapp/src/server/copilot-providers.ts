@@ -241,7 +241,9 @@ export function anthropicRequestPlan(body: Record<string, unknown>): { readonly 
     const tools = translated?.map(({ strict, ...tool }) => strict && structure.strictTools ? { ...tool, strict: true } : tool) ?? null;
     // Prompt caching: the fixed prefix (tools, then the instructions) is one cache entry shared by every turn; the conversation so far is a
     // second one, so each tool round of a turn re-reads the rounds before it instead of paying for them again.
-    system[0] = { ...system[0]!, cache_control: { type: 'ephemeral' } };
+    // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the fixed prefix is the same for every conversation, so it is kept for an hour: a chat used every few
+    // minutes no longer pays it again whenever five minutes pass between turns. The conversation's own entry keeps the default five minutes.
+    system[0] = { ...system[0]!, cache_control: { type: 'ephemeral', ttl: '1h' } };
     const last = messages.at(-1);
     if (last && last.role === 'user' && !echoes.has(last) && last.content.length)
       last.content[last.content.length - 1] = { ...last.content.at(-1)!, cache_control: { type: 'ephemeral' } };
