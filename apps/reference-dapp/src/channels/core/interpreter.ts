@@ -22,7 +22,7 @@ import { COPILOT_REPLAY_FORMAT_V2, COPILOT_SERVER_LIMITS, COPILOT_TUNING_DEFAULT
   createOpenAITransport, createReplayTransport, interpretCopilotV2, parseCopilotReplay, type CopilotLimiter, type CopilotModelSettings,
   type AiBillingSurface, type CopilotTelemetry, type CopilotTransport } from '../../server/copilot-service.ts';
 import type { ChannelAgent, ChannelInterpreter } from './conversation.ts';
-import { agentBudget, copilotAgentEnabled, runCopilotAgent, type CopilotAgentDeps } from '../../server/copilot-agent.ts';
+import { COPILOT_AGENT_FINAL_GRACE_MS, agentBudget, copilotAgentEnabled, runCopilotAgent, type CopilotAgentDeps } from '../../server/copilot-agent.ts';
 import { createProviderTransport } from '../../server/copilot-providers.ts';
 type CopilotProvider = Parameters<typeof createProviderTransport>[0];
 import { copilotToolkitOf, copilotToolsEnabled, turnToolkit, type CopilotToolkit } from '../../platform/copilot-tools.ts';
@@ -65,9 +65,12 @@ export function channelInterpreter(env: Env, options: { readonly enabled: boolea
   };
   const surface = billingSurface === 'WHATSAPP' ? 'WHATSAPP' as const : 'TELEGRAM' as const;
   /** The agent turn with this deployment's tools and budgets; each record is persisted as the interpreter's are. */
-  const converse = async (request: Parameters<ChannelAgent>[0], deps: CopilotAgentDeps) => {
-    const records: CopilotTelemetry[] = [];
-    const result = await runCopilotAgent(request, { ...deps, toolkit: toolkit ? turnToolkit(toolkit) : null, surface, budget: agentBudget(env), limiter: sharedLimiter(),
+  const converse = async (request: Parameters<ChannelAgent>[0], deps: CopilotAgentDeps, turn: Parameters<ChannelAgent>[1]) => {
+    const records: CopilotTelemetry[] = [], budget = agentBudget(env);
+    // The turn's remaining time is this call's hard stop: its deadline leaves room for the final answer, and never exceeds the operator's.
+    const deadlineMs = turn?.deadlineMs === undefined ? budget.deadlineMs : Math.max(1_000, Math.min(budget.deadlineMs, turn.deadlineMs - COPILOT_AGENT_FINAL_GRACE_MS));
+    const result = await runCopilotAgent(request, { ...deps, toolkit: toolkit ? turnToolkit(toolkit) : null, surface, budget: { ...budget, deadlineMs }, limiter: sharedLimiter(),
+      ...turn?.allow ? { allowRequest: turn.allow } : {}, ...turn?.language ? { toolLanguage: turn.language } : {},
       telemetry: record => { deps.telemetry?.(record); records.push(record); } });
     for (const record of records) await options.metrics?.(record);
     return result;
@@ -96,7 +99,7 @@ export function channelInterpreter(env: Env, options: { readonly enabled: boolea
       const { provider, apiKey, settings } = resolved;
       return converse(request, { transport: createProviderTransport(provider, apiKey, fetch, { timeoutMs: settings.timeoutMs, maxResponseBytes: COPILOT_SERVER_LIMITS.maxResponseBytes }),
         telemetry: copilotTelemetrySink(env, 'live'), glossary: options?.glossary ?? null, billing: { provider, surface: billingSurface },
-        settings: { model: settings.model, temperature: settings.temperature, maxOutputTokens: settings.maxOutputTokens, reasoningEffort: settings.reasoningEffort } });
+        settings: { model: settings.model, temperature: settings.temperature, maxOutputTokens: settings.maxOutputTokens, reasoningEffort: settings.reasoningEffort } }, options);
     });
   }
   if (config.mode === 'unavailable' || (config.mode === 'live' && !tuning)) return async () => ({ ok: false, code: 'COPILOT_NOT_CONFIGURED' });
@@ -106,7 +109,7 @@ export function channelInterpreter(env: Env, options: { readonly enabled: boolea
     return withAgent((request, options) => interpret(request, { transport, mode: 'live', limiter: sharedLimiter(), telemetry: copilotTelemetrySink(env, 'live'),
       glossary: options?.glossary ?? null, toolkit, surface: 'CHANNEL', billing: { provider: 'OPENAI', surface: billingSurface }, settings }),
     (request, options) => converse(request, { transport, telemetry: copilotTelemetrySink(env, 'live'), glossary: options?.glossary ?? null,
-      billing: { provider: 'OPENAI', surface: billingSurface }, settings }));
+      billing: { provider: 'OPENAI', surface: billingSurface }, settings }, options));
   }
   return async (request, options) => {
     try {

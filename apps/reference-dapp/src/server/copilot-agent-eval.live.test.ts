@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the real-model conversational evaluation. It runs ONLY with `pnpm test:copilot-live` and real provider keys;
- * without a key (or a model name) a provider is SKIPPED, which is not a pass and proves nothing.
+ * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the real-model conversational evaluation. It runs ONLY when asked for by name (`FLOFI_COPILOT_EVAL=1`) with
+ * real provider keys: it makes several hundred paid model calls, so the presence of a key alone (the owner's smoke test has one) never starts it.
+ * Without the switch, a key or a model name it is SKIPPED, which is not a pass and proves nothing.
  *
  * Every case of `copilot-agent-eval.corpus.ts` is played, turn by turn, through FloFi's real engine and real read-only tools, twice:
  *   - `interpreter`: the previous architecture, exactly as it is kept for replay mode (`interpretCopilotV2` + `finishTurn`); this is the BASELINE;
@@ -10,6 +11,7 @@
  * submitted, and the only network traffic besides the model providers is FloFi's own read-only quote and market reads.
  *
  * Environment:
+ *   FLOFI_COPILOT_EVAL=1                            required: the explicit request to run it
  *   OPENAI_API_KEY + OPENAI_COPILOT_MODEL           evaluate OpenAI
  *   ANTHROPIC_API_KEY (+ FLOFI_ANTHROPIC_LIVE_MODEL) evaluate Anthropic (default model claude-sonnet-5-5)
  *   FLOFI_EVAL_PATHS=interpreter,agent              which paths to run (default both)
@@ -168,7 +170,7 @@ async function runCase(item: EvalCase, path: 'interpreter' | 'agent', transport:
   return out;
 }
 
-describe.skipIf(!PROVIDERS.length || !JUDGE)('real-model conversational evaluation (interpreter baseline versus agent)', () => {
+describe.skipIf(text('FLOFI_COPILOT_EVAL') !== '1' || !PROVIDERS.length || !JUDGE)('real-model conversational evaluation (interpreter baseline versus agent)', () => {
   for (const provider of PROVIDERS) for (const path of PATHS) {
     it(`${provider.id} ${provider.model}: ${path}`, async () => {
       const transport = createProviderTransport(provider.id, provider.key), judgeTransport = createProviderTransport(JUDGE!.id, JUDGE!.key);

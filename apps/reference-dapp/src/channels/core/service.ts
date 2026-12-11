@@ -17,7 +17,7 @@
  * the interpreter request, performs a memory action only after the sender's own statement or click, answers MEMORY commands, records
  * content-free feedback, and erases the sender's learning data on STOP. Learning problems never fail a turn.
  */
-import { looksSecret } from '../../domain/copilot-conversation';
+import { failureText, looksSecret } from '../../domain/copilot-conversation';
 import { stepSummary } from '../../domain/copilot-answers';
 import type { WorkflowStep } from '../../domain/workflow-steps';
 import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
@@ -41,7 +41,7 @@ import type { ChannelLearning, ChannelLearningPrincipal, ChannelLearningSession 
 import { channelLearningCopy } from './learning-copy.ts';
 import { channelCopy, readyText, shorten, type AuthorizationFacts, type MarketQuoteNote, type PreviewNote } from './copy.ts';
 import { channelRowId, keyedDigest, leaseToken, open, seal, sealContext } from './crypto.ts';
-import { addressContext, deliverConversation, newOutboxId, sealReply, type DeliveryContext } from './delivery.ts';
+import { addressContext, deliverConversation, newOutboxId, sealReply, textSafe, type DeliveryContext } from './delivery.ts';
 import type { ChannelLogger } from './log.ts';
 import { parseStateLanguage } from './state-language.ts';
 import { continuationUrl, OPEN_RUN, statusReplies } from './status.ts';
@@ -77,6 +77,8 @@ export function isPublicChannelTurn(decision: Pick<TurnDecision, 'action' | 'out
 
 export type ChannelContext = { readonly core: ChannelCoreConfig; readonly store: ChannelStore; readonly platform: ChannelPlatform; readonly adapter: ChannelAdapter;
   readonly interpreter: ChannelInterpreter | null; readonly log: ChannelLogger; readonly now: () => Date; readonly previewTimeoutMs?: number;
+  /** BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the model time one message's agent turn may take in all (`CHANNEL_AGENT_TURN_MS`; the dispatcher passes less). */
+  readonly agentTurnMs?: number;
   /** Test seams for delivery: the wait between inline approval retries, the jitter source. */
   readonly sleep?: (ms: number) => Promise<void>; readonly random?: () => number;
   /** BUILD-AUTOMATION-001: the subscription hook (linking a chat to an owner's automation notifications); none = not offered. */
@@ -264,12 +266,13 @@ export function createChannelService(ctx: ChannelContext) {
         privateEntries: glossary.privateEntries, globalEntries: glossary.globalEntries, knowledgeVersion: session.learning.globalVersion }], session.subjectId);
       return result;
     } : null;
-    // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the agent turn under the same allowances as the interpreter (each model call spends one), with the same
-    // learning glossary and the same content-free learning record.
+    // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the agent turn under the same allowances as the interpreter: one buys three provider rounds, as one
+    // interpretation could make, and a longer turn spends another for every further three (the agent asks before each block). The same learning
+    // glossary and the same content-free learning record.
     const converse = ctx.interpreter?.agent, agent: ChannelAgent | null = converse && core.copilot ? async (request, hints) => {
-      if (!await modelAllowed(conversationId, now)) return { ok: false, code: 'COPILOT_BUSY' };
       const glossary = session ? ctx.learning!.glossary(session, request.messages, hints?.aliases ?? [], hints?.adapted ?? []) : null;
-      const result = await converse(request, glossary?.glossary ? { glossary: glossary.glossary } : undefined);
+      const result = await converse(request, { ...glossary?.glossary ? { glossary: glossary.glossary } : {}, allow: () => modelAllowed(conversationId, now),
+        ...hints?.deadlineMs !== undefined ? { deadlineMs: hints.deadlineMs } : {}, ...hints?.language ? { language: hints.language } : {} });
       const intent = result.ok ? result.intent : null;
       if (session && glossary) await ctx.learning!.record([{ kind: 'INTERPRETED', outcome: result.ok ? 'OK' : result.code, language: intent ? languageOf(intent) : null,
         privateEntries: glossary.privateEntries, globalEntries: glossary.globalEntries, knowledgeVersion: session.learning.globalVersion }], session.subjectId);
@@ -285,9 +288,13 @@ export function createChannelService(ctx: ChannelContext) {
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: lending reads only for a private turn the deployment admits (as the model and the catalogs).
     const lendingPort = privateAccess.ok ? ctx.lending ?? null : null;
     const lending = lendingPort ? { read: lendingPort.read } : null;
-    let decision = await decideTurn({ content: payload.content, state, optedOut: !active, interpret: interpretForTurn, agent: privateAccess.ok ? agent : null, support: core.supportContact, privacy: core.privacyUrl,
+    let decision = await decideTurn({ content: payload.content, state, optedOut: !active, interpret: interpretForTurn, agent: privateAccess.ok ? agent : null, ...ctx.agentTurnMs !== undefined ? { agentTurnMs: ctx.agentTurnMs } : {}, support: core.supportContact, privacy: core.privacyUrl,
       catalogs: privateAccess.ok ? ctx.catalogs ?? null : null, surface: ctx.adapter.channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM', ...lending ? { lending } : {},
       ...session && privateAccess.ok && session.learning.memory !== 'UNAVAILABLE' ? { learning: session.learning } : {} });
+    // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: an agent's own words that the delivery guard would drop (a long opaque string, a credential-shaped
+    // phrase) are replaced here, so the user gets FloFi's failure text instead of silence.
+    if (decision.action === 'REPLY' && decision.outcome.startsWith('COPILOT_') && decision.replies.some(reply => !textSafe(reply.text)))
+      decision = { ...decision, replies: decision.replies.map(reply => textSafe(reply.text) ? reply : { ...reply, text: failureText('COPILOT_UNAVAILABLE', decision.state.language), choices: [] }) };
     if (session && privateAccess.ok) decision = await learn(decision, principal!, session, conversationId);
     // BUILD-FLOFI-INTELLIGENCE-001: the turn's content-free record, under the Copilot's own telemetry switch.
     if (decision.metrics) {

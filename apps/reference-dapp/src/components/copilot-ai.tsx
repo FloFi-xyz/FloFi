@@ -504,8 +504,10 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         try { return await copilotAgent(request, options) as CopilotAgentResult; } catch { return { ok: false, code: 'COPILOT_UNAVAILABLE' }; }
       };
       let answer: CopilotAgentResult | null = agentRequest ? await ask(agentRequest) : null;
+      // The operator switched the agent off while this page was open (the break-glass): this turn and the next ones use the interpreter.
+      if (answer && !answer.ok && answer.code === 'COPILOT_NOT_CONFIGURED') { agentic.current = false; answer = null; }
       let result: CopilotResultV2 = { ok: false, code: 'COPILOT_UNAVAILABLE' };
-      if (!agentRequest) { try { result = await copilotInterpret(start.request, options) as CopilotResultV2; } catch { /* unavailable */ } }
+      if (!answer) { try { result = await copilotInterpret(start.request, options) as CopilotResultV2; } catch { /* unavailable */ } }
       const later: PoolPriceRead[] = [];
       let lendingLater = lending;
       /**

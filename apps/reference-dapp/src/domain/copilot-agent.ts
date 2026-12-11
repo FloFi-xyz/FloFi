@@ -23,7 +23,7 @@ export const COPILOT_AGENT_VERSION = '3';
  */
 export const COPILOT_AGENT_LIMITS = Object.freeze({
   maxTranscriptMessages: 40, maxUserTurns: 20, maxRequestCharacters: 20_000,
-  /** What the user is shown of one reply, and what the transcript keeps of it for later turns. */ maxReplyLength: 4_000, maxTranscriptReplyLength: 2_000,
+  /** What the user is shown of one reply, and what the transcript keeps of it for later turns. */ maxReplyLength: 4_000, /** In a chat channel, whose messages hold FloFi's notes and numbered choices too. */ maxChannelReplyLength: 3_000, maxTranscriptReplyLength: 2_000,
   /** How many times one turn may hand an engine result back to the model (to rephrase it, or to correct its own arguments). */ maxFeedbackRounds: 2,
   maxFeedbackLength: 1_200, maxFeedbackOptions: 6,
 });
@@ -90,7 +90,29 @@ export function agentFeedbackOf(input: unknown): CopilotAgentFeedback | null {
 }
 export const isAgentRequestError = (cause: unknown): boolean => cause instanceof AgentRequestError;
 
-const EVM_ADDRESS = /0x[0-9a-fA-F]{40}/g, SOLANA_ADDRESS = /(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g;
+const EVM_ADDRESS = /(?<![0-9a-fA-Fx])0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g, SOLANA_ADDRESS = /(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g;
+/**
+ * The addresses a tool result states as values of their own (a whole string, or a token identity `address@decimals`). Free text inside a result
+ * (a third-party token name or description) is never a source of addresses, so an address planted there cannot reach a reply.
+ */
+export function addressValuesIn(json: string): string[] {
+  const out: string[] = [];
+  const walk = (value: unknown, depth: number): void => {
+    if (typeof value === 'string') { const found = /^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})(?:@[0-9]{1,2})?$/.exec(value); if (found) out.push(found[1]!); return; }
+    if (!value || typeof value !== 'object' || depth > 12) return;
+    for (const item of Array.isArray(value) ? value : Object.values(value)) walk(item, depth + 1);
+  };
+  try { walk(JSON.parse(json), 0); } catch { /* not JSON: no address values */ }
+  return out;
+}
+/**
+ * A reply carries no web link: the model has no way to know FloFi's origin, and a link in the official chat is a trust anchor it must not forge or
+ * repeat from third-party data. A Markdown link keeps its label; a bare URL is replaced. FloFi's own pages are named by the surface (its buttons).
+ */
+export function withoutLinks(text: string): string {
+  return text.replace(/\[([^\]\n]{1,200})\]\((?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^)\s]*\)/gi, '$1')
+    .replace(/(?:\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.)[^\s<>"')\]]+/gi, '[link]');
+}
 /**
  * A reply never shows an address the model made up. An address in the model's text stays only when it is one the conversation or FloFi's own facts
  * already contain (the user typed it, or a tool returned it); any other is replaced, so nobody copies an invented destination. EVM addresses compare
@@ -102,13 +124,13 @@ export function withoutInventedAddresses(text: string, facts: readonly string[])
     .replace(SOLANA_ADDRESS, match => known.includes(match) ? match : '[address]');
 }
 /** The model's reply as FloFi shows it: no control characters, bounded, no invented address. Empty when nothing usable was written. */
-export function agentReplyText(raw: unknown, facts: readonly string[]): { readonly text: string; readonly cut: boolean } {
+export function agentReplyText(raw: unknown, facts: readonly string[], max: number = COPILOT_AGENT_LIMITS.maxReplyLength): { readonly text: string; readonly cut: boolean } {
   if (typeof raw !== 'string') return { text: '', cut: false };
   // Markdown and line breaks are the model's own formatting and stay; other control characters, bidi overrides and zero-width characters go.
   // eslint-disable-next-line no-control-regex
   const clean = raw.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
     .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-  const cut = clean.length > COPILOT_AGENT_LIMITS.maxReplyLength;
-  const bounded = cut ? `${clean.slice(0, COPILOT_AGENT_LIMITS.maxReplyLength - 1).trimEnd()}…` : clean;
-  return { text: withoutInventedAddresses(bounded, facts), cut };
+  const cut = clean.length > max;
+  const bounded = cut ? `${clean.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}…` : clean;
+  return { text: withoutInventedAddresses(withoutLinks(bounded), facts), cut };
 }

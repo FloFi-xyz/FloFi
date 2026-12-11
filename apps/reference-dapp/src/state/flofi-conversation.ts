@@ -1027,6 +1027,17 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     say(scope, language, (_, c) => [c.executeNeedsReview, { options: [c.review] }]);
   }
 
+  /**
+   * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: a journey step the agent named. It is the model's reading, not the owner's exact answer, so it never
+   * reverts a change and never starts a simulation that may open a wallet request by itself (FIX-07): FloFi offers the button, which the owner
+   * chooses. Every other step runs FloFi's own journey, exactly as for the phrases it recognizes.
+   */
+  function journey(scope: number, step: 'REVIEW' | 'REFRESH' | 'ROUTE' | 'STATUS' | 'UNDO', language: ConversationLanguage) {
+    if (step === 'UNDO') { say(scope, language, (_, c) => lastCommit.current ? [c.undoOffer, { options: [c.undo] }] : c.undoUnavailable); return; }
+    if (step !== 'STATUS' && latest.current.bridge.manualSimulation) { say(scope, language, (_, c) => [c.resumeReadyReview, { options: [c.review] }]); return; }
+    lifecycle(scope, step, language);
+  }
+
   // A confirmation that no longer binds (workflow, Review, wallet, network or quote changed) is retired as soon as FloFi sees it.
   useEffect(() => {
     const open = questionRef.current;
@@ -1570,9 +1581,11 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the user asked, in their own words, for a step of the execution journey (review it, refresh the
         // quote, another route, where it stands, undo). The agent only names the step; FloFi starts its own journey for it, exactly as for the
         // phrases it already recognizes. Executing is never one of these steps: it still takes the user's explicit answers after a current Review.
+        // Only where the typed phrases reach the journey too: the direct surface, with no question of FloFi's still open.
         if (reply.journey) {
           if (reply.text.trim()) append(scope, { role: 'ai', text: reply.text, notes: reply.notes, options: reply.options });
-          lifecycle(scope, reply.journey, language);
+          if (direct && !copilot.drafting()) journey(scope, reply.journey, language);
+          else if (!reply.text.trim()) say(scope, language, (_, c) => c.journeyNotHere);
           return;
         }
         // UX-02: FloFi's structured question for an amount is marked on its message (the panel may offer balance shortcuts under it).

@@ -35,7 +35,9 @@ the target architecture for FloFi's conversations.
    model asks. Workflow capabilities (`propose_workflow_steps`, `change_workflow_step`, `remove_workflow_step`,
    `plan_workflow_for_goal`, `manage_liquidity_position`, `propose_automation`, `manage_automation`) take typed arguments derived from
    the existing intent schema. A valid call ends the model's part of the turn and is handed to the caller as an untrusted intent. On the
-   web, `workflow_lifecycle` names a step of the execution journey (review, refresh, another route, status, undo).
+   web, `workflow_lifecycle` names a step of the execution journey (review, refresh, another route, status, undo). A step the model
+   names is its reading, not the owner's exact answer: it never reverts a change and never starts a simulation that can open a wallet
+   request by itself. In those cases FloFi offers the button and the owner chooses it.
 3. **The engine is unchanged as the financial authority.** The caller (browser, Channel Core) resolves the intent through the same
    `finishTurn` path: strict parse, references resolved against FloFi's own state, asset and network identity from registries and
    catalogs, the exact grammar as the only author of a command, a proposal the user applies, then simulation, Review and the owner's
@@ -43,13 +45,18 @@ the target architecture for FloFi's conversations.
    corrects its arguments or says it naturally. The engine's answer buttons, open question and state are kept.
 4. **Budgets are proportionate and configurable.** Ten rounds, 24 tool calls, 8 per round, 96 KiB of tool output and a 90 s deadline by
    default (`FLOFI_COPILOT_AGENT_*`), inside hard bounds. An exhausted turn is told to answer with what it has; a reply cut at the
-   output limit is shown as partial. The admission limiter, per-conversation channel allowances, billing records and telemetry are
-   the interpreter's own.
+   output limit is shown as partial. The deadline is a hard stop: fifteen seconds after it nothing is awaited any more. One request
+   allowance (the web rate limit, a channel's hourly and daily model budgets) buys three provider rounds, as one interpretation
+   could make, and a longer turn spends another for every further three. A channel message has one bound for all of its model
+   calls (100 s; 20 s in the dispatcher), so a turn fits the conversation lease. The admission limiter, billing records and
+   telemetry are the interpreter's own.
 5. **Knowledge.** The model answers general DeFi questions from its own knowledge. Current conditions (quotes, routes, lending
    rates, the workflow, the wallet connection, capabilities) come only from tools. No retrieval system was added: FloFi's reviewed
    concept and platform texts are a deterministic lookup by id (`flofi_reference`), which is the simplest thing that works.
 6. **The interpreter stays as a fallback, not a target.** Replay mode (committed recordings, CI) and the break-glass
-   `FLOFI_COPILOT_AGENT=off` keep the ADR-0007 path byte for byte. A recording is never treated as an agent.
+   `FLOFI_COPILOT_AGENT=off` keep the ADR-0007 path and its behaviour. A recording is never treated as an agent. Three shared helpers
+   changed for both paths, none of them a financial control: a shown text is never cut in the middle of a character, a channel reply
+   the delivery guard would drop becomes FloFi's failure text instead of silence, and the web chat makes one engine pass where it made two.
 
 ## What the model may and may not decide
 
@@ -60,6 +67,10 @@ the target architecture for FloFi's conversations.
 | the words of every reply, in the user's language | the command (exact grammar), the proposal, dependencies and limits |
 | when to look something up | quotes, simulation, Review, bindings, fees |
 | | every destination address: only one the user typed in this conversation or saved |
+| | every token written as a contract address or mint: only one the user typed, or one FloFi carried itself |
+| | which reading a written number has ("1.000"), and that "50%" is never the amount 50 |
+| | anything the user wrote that the model's arguments contradict: a network, a fee tier, a price range, an Aave reserve, "half" versus an amount, an amount to receive |
+| | which Solana lending protocol and which bridge provider: the user's own choice, stated in this conversation |
 | | authorization and signatures (the owner's wallet only), execution, recovery, reconciliation |
 
 ## Safety properties kept, and one changed on purpose
@@ -67,13 +78,31 @@ the target architecture for FloFi's conversations.
 Kept: no key custody; no signing, submission or confirmation by a model or a tool; proposals are applied only by the user; a
 conversational "run it" only starts the Review journey, and executing still needs the user's explicit answers after a current Review;
 fail-closed codes; content-free telemetry; saved names and addresses never leave for a provider; a reply never shows an address that
-neither the user nor a FloFi tool produced; channels keep their boundary tests (no signing, no execution, one model boundary).
+neither the user wrote nor a FloFi tool returned as an address value, and never a web link; the engine feedback a client sends back
+must be an intent the capability parser accepts; channels keep their boundary tests (no signing, no execution, one model
+boundary), and the agent module's import closure is pinned away from wallet-session, handoff and channel code.
 
 Changed on purpose, for owner review: on the agent path an **amount, asset, network or slippage is taken from the model's typed
 arguments** without being re-found in the user's latest words. This is what makes "make it 20", "use half" and "do the same on
 Arbitrum" work without phrase lists. The value is still not authority: it appears in a proposal the user reads and applies, and in the
 simulation and Review before any signature. **Addresses are excluded from this**: a recipient or beneficiary must be in the user's own
-words in the conversation, or a saved recipient, exactly as before.
+words in the conversation, or a saved recipient, exactly as before. A proposal that uses an address from an earlier message says so.
+A plain reply ends the request: the next message's deterministic checks read that message only, and what carries over is the model's
+reading of the conversation.
+
+The rule behind it: the model may **fill what the user left unsaid, never override what the user wrote**. The typed arguments are
+trusted for an amount, asset, network, slippage, pool range, fee tier and the fields of a goal. Every check that compares the
+arguments with the user's own written value stays on (`reallyCarried` in `domain/copilot-authoring.ts`): a network the open request
+names and the action leaves out is asked about, a written fee tier or range is not replaced, "half" is not replaced by a number,
+"to 1 USDC" is never the amount sent, native ETH is not silently WETH, and USDC.e is not silently USDC. Two choices are never the
+model's: the Solana lending protocol and the bridge provider must be the user's own words somewhere in the conversation. Known gaps:
+test-network wording in an earlier, closed request no longer blocks a mainnet (the public product offers no test network, and the
+editor has its own guard), and in a planned goal the cap is the model's reading while a funded step's amount is still word-grounded.
+
+Also changed on purpose: the interpreter's filter that dropped a model explanation unless every number in it matched a tool output is
+not applied to agent replies, and its filter on words such as "signed" or "executed" is not applied either (an explanation of how
+signing works would be dropped). Wrong figures in prose are prevented by the instructions and by tools being the only source of
+current data; the evaluation's financial-accuracy metric measures whether that holds.
 
 ## Consequences
 

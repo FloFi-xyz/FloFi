@@ -23,7 +23,7 @@ export type ConversationCopy = {
   readonly modifyOnCanvas: string; readonly closedAfterExecution: string;
   /** A committed change after an execution: executed actions kept as completed steps, or an executed action the next Review covers again. */
   readonly executedKept: (executed: number) => string; readonly executedAgain: string;
-  readonly undone: string; readonly undoUnavailable: string; readonly emptyWorkflow: string; readonly reviewStarting: string; readonly reviewBlocked: (reason: string) => string;
+  readonly undone: string; readonly undoUnavailable: string; /** The agent read a wish to undo: the change is taken back only by the user's own answer. */ readonly undoOffer: string; /** The agent named a journey step where the chat cannot start one. */ readonly journeyNotHere: string; readonly emptyWorkflow: string; readonly reviewStarting: string; readonly reviewBlocked: (reason: string) => string;
   readonly reviewFailed: (reason: string) => string; readonly reviewReady: string; readonly reviewNotApprovable: (reason: string) => string; readonly confirmWorkflow: string;
   readonly confirmYes: string; readonly confirmNo: string; readonly workflowConfirmed: (revision: number, account: string) => string; readonly workflowConfirmedContinuing: (revision: number, account: string) => string; readonly executeQuestion: string;
   readonly executeYes: string; readonly executeNo: string; readonly walletRequests: (requests: string) => string; readonly walletRequestsUnknown: string;
@@ -115,6 +115,8 @@ const en: ConversationCopy = {
   executedAgain: 'This workflow still holds an action you already executed, and as it is now the next review covers it again: confirming would send it again. Undo this change if that is not what you want.',
   undo: 'Undo this change', undone: 'Undone. Your workflow is back to its previous version.',
   undoUnavailable: 'There is no chat change to undo: the workflow changed after it.',
+  undoOffer: 'I can take back the last change this chat made to your workflow. Choose Undo this change to confirm.',
+  journeyNotHere: 'I can’t start that step from here yet. Answer the open question first, or use the workflow’s own controls.',
   emptyWorkflow: 'Your workflow has no actions yet. Describe an action to add, for example “swap 10 USDC to WETH on Base”.',
   reviewStarting: 'Simulating your workflow with current provider data. Nothing is signed or sent.',
   reviewBlocked: reason => `I can’t start the review yet: ${reason}`,
@@ -251,6 +253,8 @@ const pt: ConversationCopy = {
   executedAgain: 'Este fluxo ainda contém uma ação que você já executou e, do jeito que está, a próxima revisão volta a incluí-la: confirmar faria com que fosse enviada de novo. Desfaça esta alteração se não for isso que você quer.',
   undo: 'Desfazer esta alteração', undone: 'Desfeito. O seu fluxo voltou à versão anterior.',
   undoUnavailable: 'Não há alteração do chat para desfazer: o fluxo mudou depois dela.',
+  undoOffer: 'Posso desfazer a última alteração que este chat fez no seu fluxo. Escolha Desfazer esta alteração para confirmar.',
+  journeyNotHere: 'Ainda não consigo iniciar essa etapa por aqui. Responda primeiro à pergunta em aberto ou use os controles do próprio fluxo.',
   emptyWorkflow: 'O seu fluxo ainda não tem ações. Descreva uma ação para adicionar, por exemplo “swap 10 USDC to WETH on Base”.',
   reviewStarting: 'Simulando o seu fluxo com dados atuais dos provedores. Nada é assinado nem enviado.',
   reviewBlocked: reason => `Ainda não consigo iniciar a revisão: ${reason}`,

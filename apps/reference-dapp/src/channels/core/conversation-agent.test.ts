@@ -46,6 +46,19 @@ describe('a channel conversation with the agent', () => {
     expect(c.interpreted).toHaveLength(0);
     expect(second.metrics).toMatchObject({ surface: 'CHANNEL', interpreted: 'TEXT', outcome: 'ANSWER' });
   });
+  it('writes FloFi\'s own copy in the language of the message, and gives every model call the turn\'s remaining time', async () => {
+    const seen: (number | undefined)[] = [];
+    let state: ChannelState = freshState('PT');
+    const agent: ChannelAgent = async (_request, options) => { seen.push(options?.deadlineMs); return said('I can explain DeFi or build a workflow with you.'); };
+    const interpret: ChannelInterpreter = async () => ({ ok: false, code: 'COPILOT_UNAVAILABLE' });
+    const decided = await decideTurn({ content: { kind: 'TEXT', text: 'what can you do?' }, state, optedOut: false, interpret, agent, agentTurnMs: 30_000, support: SUPPORT, privacy: PRIVACY });
+    state = parseState(JSON.stringify(decided.state), 'PT');
+    // "do" is an English word: the first-contact notice and the stored language follow the message, not a Portuguese keyword hint.
+    expect(state.language).toBe('EN');
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toBeGreaterThan(0);
+    expect(seen[0]).toBeLessThanOrEqual(30_000);
+  });
   it('turns a workflow capability into FloFi\'s own proposal: nothing is applied or executed from the chat', async () => {
     const c = chat([called(intent.action(act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH', amount: '10' })))]);
     const decided = await c.say('swap 10 usdc into eth on base pls');

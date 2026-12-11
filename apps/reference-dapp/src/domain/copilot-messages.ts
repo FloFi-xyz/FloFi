@@ -245,6 +245,8 @@ const EN = {
   slippageAtMost: (bps: number) => `Slippage must be at most ${bps} bps for this action.`,
   addressNotFound: (field: 'beneficiary' | 'recipient') => `Flofi could not find that ${field} address in your message. Type the full address, or leave it out to use your connected wallet.`,
   addressIsAsset: 'That address names the token in your request. Which wallet should receive it?',
+  tokenAddressNotWritten: 'Flofi only uses a token contract address that you wrote yourself. Name the token, or paste its address.',
+  addressFromEarlier: 'The destination address comes from an earlier message of yours in this conversation. Check it before you apply.',
   tokenUnsupported: (subject: string) => `That token is not supported for ${subject}.`,
   tokenNotFound: (token: string) => `Flofi could not find the token ${token} in your message. Which token do you mean?`,
   evmSwapTokens: 'Flofi swaps USDC and WETH on Base, Base Sepolia and Ethereum Sepolia.',
@@ -513,6 +515,8 @@ export type CopilotCopy = typeof EN;
 
 const PT: CopilotCopy = {
   addressIsAsset: 'Esse endereço identifica o token no seu pedido. Qual carteira deve recebê-lo?',
+  tokenAddressNotWritten: 'O Flofi só usa um endereço de contrato de token que você mesmo escreveu. Diga o nome do token ou cole o endereço dele.',
+  addressFromEarlier: 'O endereço de destino vem de uma mensagem anterior sua nesta conversa. Confira antes de aplicar.',
   get capabilities() { return capabilityText('PT'); },
   get compositionUnsupported() { return PT_COMPOSITION(); },
   field: { amount: 'o valor', asset: 'o token', inputAsset: 'o token de origem', outputAsset: 'o token de destino', network: 'a rede', sourceNetwork: 'a rede de origem', destinationNetwork: 'a rede de destino',

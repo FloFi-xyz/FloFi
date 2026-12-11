@@ -179,8 +179,15 @@ describe('BUILD-CHANNELS-001 channel boundaries', () => {
     }
   });
 
+  it('keeps the agent turn away from execution, wallet and approval code, transitively (BUILD-FLOFI-AGENTIC-INTELLIGENCE-001)', () => {
+    const reach = closure(join(app, 'src/server/copilot-agent.ts'));
+    expect(reach.files.length).toBeGreaterThan(3);
+    expect(reach.files.filter(f => /^src\/(?:backend|channels|app|components|state)\//.test(f) || /wallet-session|handoff|signer/.test(f))).toEqual([]);
+    for (const file of ['src/server/copilot-agent.ts', 'src/domain/copilot-agent.ts'])
+      expect(code(join(app, file)), file).not.toMatch(/eth_sendTransaction|eth_signTypedData|personal_sign|sendRawTransaction|signTransaction|signMessage|privateKey|createWalletClient/);
+  });
   it('keeps the approval-side paths model-free, transitively (contributor, status ping, its server action)', () => {
-    const MODEL = new Set(['src/server/copilot-service.ts', 'src/server/copilot-providers.ts', 'src/channels/core/interpreter.ts', 'src/channels/core/conversation.ts', 'src/app/copilot-action.ts']);
+    const MODEL = new Set(['src/server/copilot-service.ts', 'src/server/copilot-providers.ts', 'src/server/copilot-agent.ts', 'src/channels/core/interpreter.ts', 'src/channels/core/conversation.ts', 'src/app/copilot-action.ts']);
     for (const entry of ['src/channels/approval-profile.ts', 'src/channels/approval-ping.ts', 'src/app/channel-approve-action.ts', 'src/channels/core/notify.ts']) {
       const reach = closure(join(app, entry));
       expect(reach.files.length, entry).toBeGreaterThan(3);

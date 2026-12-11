@@ -89,6 +89,36 @@ beforeEach(() => {
 afterEach(() => { harness.unmount(); vi.useRealTimers(); setActiveNetworkScope(null); });
 
 describe('BUILD-FLOFI-CONVERSATIONAL-001 conversational workflow', () => {
+  it('BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: starts the Review for a journey step the agent named, but never reverts or opens a wallet request on its reading alone', async () => {
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
+    const journey = (step: string, text = '') => { f.respond = async () => ({ kind: 'ANSWER', text, notes: [], options: [], sentence: null, command: null, journey: step }); };
+    // The user's own words, read by the model: FloFi starts its own Review journey (a simulation; nothing is approved or requested).
+    journey('REVIEW', 'Sure, reviewing it now.');
+    let chat = await say('looks good to me, let us see how it would go');
+    expect(chat.messages.some(message => message.text === 'Sure, reviewing it now.')).toBe(true);
+    expect(simulate).toHaveBeenCalledTimes(1);
+    // A simulation that may open a wallet sign-in is never started on the model's reading: the owner chooses Review.
+    simulate.mockClear();
+    reviewedPatch = { manualSimulation: true }; lifecycle(reviewedPatch); render();
+    journey('REFRESH');
+    chat = await say('can you get me a fresher quote for that');
+    expect(simulate).not.toHaveBeenCalled();
+    expect(last(chat).options).toEqual(['Review workflow']);
+    // Undo is offered, never done, on the model's reading; the owner's own answer does it.
+    reviewedPatch = {}; lifecycle(reviewedPatch); render();
+    journey('UNDO');
+    const revision = editor.workflow.revision, nodes = editor.workflow.nodes.length;
+    chat = await say('hmm, I changed my mind about that last thing');
+    expect(editor.workflow.revision).toBe(revision);
+    expect(editor.workflow.nodes).toHaveLength(nodes);
+    expect(last(chat).options).toEqual(['Undo this change']);
+    f.respond = null;
+    // Only the owner's own answer reaches the store's undo (this harness's store declines every undo, and FloFi says so).
+    const UNAVAILABLE = 'There is no chat change to undo: the workflow changed after it.';
+    expect(chat.messages.some(message => message.text === UNAVAILABLE)).toBe(false);
+    chat = await say('Undo this change');
+    expect(last(chat).text).toBe(UNAVAILABLE);
+  });
   it('commits a valid chat request at once (no proposal), keeps earlier steps, reviews, and asks for workflow and execution confirmation separately', async () => {
     let chat = await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
     expect(f.propose).toEqual([]);

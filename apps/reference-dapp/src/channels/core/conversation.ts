@@ -31,6 +31,7 @@ import { closeSegment, emptyConversation, failureText, finishAgentTurn, finishTu
   type CopilotLearning, type CopilotReply, type CopilotRequestV2, type CopilotResultV2, type MemoryAction } from '../../domain/copilot-conversation';
 import { parseLexicon, type LexiconEntry } from '../../domain/copilot-lexicon';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult } from '../../domain/copilot-agent';
+import { detectLanguage } from '../../domain/conversation-language';
 import { solanaLendingExactNotes, type CopilotLendingFacts, type CopilotLendingRead } from '../../domain/solana-lending-copilot';
 import { CONCEPT_IDS, CONCEPT_LEVELS, CONCEPT_PROTOCOLS } from '../../domain/intelligence/concepts';
 import { editorReducer, initialEditor } from '../../domain/editor';
@@ -55,7 +56,17 @@ export type ChannelInterpreter = ((request: CopilotRequestV2, options?: { readon
  * when it called a workflow capability, an untrusted intent out (or a closed failure code). The same hints as the interpreter. Present only with a
  * live provider; what it returns is never authority (the engine resolves and validates the intent exactly as the interpreter's).
  */
-export type ChannelAgent = (request: CopilotAgentRequest, options?: Parameters<ChannelInterpreter>[1]) => Promise<CopilotAgentResult>;
+export type ChannelAgent = (request: CopilotAgentRequest, options?: Parameters<ChannelInterpreter>[1] & {
+  /** The time this call may take in all (the turn's remaining model time): a hard stop, after which the turn answers with what it has. */ readonly deadlineMs?: number;
+  /** The conversation's language, for FloFi's own reference texts. */ readonly language?: 'EN' | 'PT';
+  /** The service's model allowance, spent per block of provider rounds (`COPILOT_AGENT_ROUNDS_PER_ALLOWANCE`). */ readonly allow?: () => Promise<boolean> }) => Promise<CopilotAgentResult>;
+/**
+ * The model time one inbound message may take in all, its feedback rounds included. With the preview that follows a proposal it stays inside the
+ * conversation lease and the webhook function; the dispatcher, a shorter function, passes a smaller one.
+ */
+export const CHANNEL_AGENT_TURN_MS = 100_000;
+/** A feedback round (the model rephrases or corrects) is only started with at least this much of the turn's time left. */
+const CHANNEL_AGENT_FEEDBACK_MIN_MS = 20_000;
 export type TurnInterpreter = ChannelInterpreter;
 /** Bounded, encrypted at rest, erased after 30 minutes of inactivity. */
 export type ChannelState = {
@@ -104,6 +115,7 @@ export type TurnInput = { readonly content: TurnContent; readonly state: Channel
    * With it, a message the engine does not answer itself goes to the agent instead of the interpreter. Absent: exactly as before.
    */
   readonly agent?: ChannelAgent | null;
+  /** The model time this turn may take in all; default `CHANNEL_AGENT_TURN_MS`. */ readonly agentTurnMs?: number;
   /** BTC-NATIVE-001: the clock an open Buy Bitcoin question lapses by (tests); default the system clock. */ readonly now?: () => number;
   readonly support: string; readonly privacy: string;
   /** BUILD-BASE-001: registers the validated catalogs of the catalog networks a text (and an untrusted intent) names; none = pinned assets only. */
@@ -233,7 +245,7 @@ function withCopilot(state: ChannelState, conversation: CopilotConversation, env
   if (fits(next)) return next;
   // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: an agent conversation keeps longer replies; past the bound its oldest half goes first (the open request, the
   // question and the latest exchange stay), and only a state that still does not fit restarts.
-  for (let kept = Math.floor(conversation.transcript.length / 2); kept >= 2; kept = Math.floor(kept / 2)) {
+  for (let kept = env.agent ? Math.floor(conversation.transcript.length / 2) : 0; kept >= 2; kept = Math.floor(kept / 2)) {
     const shorter: ChannelState = { ...next, copilot: encodeCopilot({ ...conversation, transcript: conversation.transcript.slice(-kept) }, env) };
     if (fits(shorter)) return shorter;
   }
@@ -366,7 +378,9 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     /* otherwise not an exact authoring command: the interpreter decides */
   }
   if (!input.interpret) return decision('REPLY', 'NOT_UNDERSTOOD', greet([text(m.grammarOnly)]), greeted);
-  const languageHint = PORTUGUESE.test(raw) ? 'PT' : state.language;
+  // An agent turn's reply may be the model's own words, with no intent to correct the hint, so FloFi's own copy follows the language detected in the
+  // message (the web chat's detector), never the keyword hint alone ("do" and "no" are English words too).
+  const languageHint = agentic ? detectLanguage(raw) ?? state.language : PORTUGUESE.test(raw) ? 'PT' : state.language;
   const before = conversation.language === languageHint ? conversation : { ...conversation, language: languageHint };
   // As the web chat: when FloFi needs a lending read for its answer, the read is made (read-only, this turn only) and the same message is answered again.
   // One message makes at most LENDING_READS_PER_TURN reads in all (its local answer and its interpreted one share the bound).
@@ -386,7 +400,10 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the agent answers (its own words, or a workflow capability FloFi's engine resolves). When the engine
     // stops the capability, the model hears FloFi's reason and says it naturally or corrects its arguments; the engine's state is what is kept.
     const agent = input.agent, turn = start.turn, request = start.agentRequest, hints = { aliases: turn.state.aliases ?? [], adapted: turn.state.adapted ?? [] };
-    const ask = async (sent: CopilotAgentRequest): Promise<CopilotAgentResult> => { try { return await agent(sent, hints); } catch { return { ok: false, code: 'COPILOT_UNAVAILABLE' }; } };
+    // One bound for the whole turn: every call gets what is left of it as its hard stop, so no number of rounds outlives the lease.
+    const clock = input.now ?? Date.now, startedAt = clock(), leftMs = () => (input.agentTurnMs ?? CHANNEL_AGENT_TURN_MS) - (clock() - startedAt);
+    const ask = async (sent: CopilotAgentRequest): Promise<CopilotAgentResult> => {
+      try { return await agent(sent, { ...hints, deadlineMs: Math.max(0, leftMs()), language: before.language === 'PT' ? 'PT' : 'EN' }); } catch { return { ok: false, code: 'COPILOT_UNAVAILABLE' }; } };
     let answer = await ask(request);
     const resolve = async (): Promise<AgentTurnResult> => {
       if (answer.ok && answer.intent !== null) await input.catalogs?.([...conversation.segment, raw].join('\n'), answer.intent);
@@ -395,7 +412,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       return out;
     };
     let out = await resolve();
-    for (let round = 1; out.feedback && round <= COPILOT_AGENT_LIMITS.maxFeedbackRounds; round++) {
+    for (let round = 1; out.feedback && round <= COPILOT_AGENT_LIMITS.maxFeedbackRounds && leftMs() >= CHANNEL_AGENT_FEEDBACK_MIN_MS; round++) {
       const again = await ask({ ...request, engine: { ...out.feedback, final: round === COPILOT_AGENT_LIMITS.maxFeedbackRounds } });
       if (!again.ok || again.intent === null) { out = phraseAgentOutcome(out, again); break; }
       answer = again;
