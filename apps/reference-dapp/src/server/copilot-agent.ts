@@ -506,6 +506,9 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
     userTurns: messages.filter(message => message.role === 'user').length, ...usage, responseModel, toolCalls: trace.calls, toolCategories: [...trace.categories].sort(),
     toolFailures: trace.failures, toolRounds: trace.rounds, surface: surface === 'WEB' ? 'WEB' : 'CHANNEL', ...glossary ? { glossaryLines: glossary.split('\n').length - 1 } : {},
     modelMs: timing.modelMs, toolMs: timing.toolMs, ...timing.firstTextMs === null ? {} : { firstTextMs: timing.firstTextMs },
+    // Cache use across the turn's provider requests (counts only), so the log shows what the prefix cache saved.
+    ...billingRequests.some(request => request.cachedInputTokens !== null) ? { cachedInputTokens: billingRequests.reduce((sum, request) => sum + (request.cachedInputTokens ?? 0), 0) } : {},
+    ...billingRequests.some(request => request.cacheWriteTokens !== null) ? { cacheWriteTokens: billingRequests.reduce((sum, request) => sum + (request.cacheWriteTokens ?? 0), 0) } : {},
     ...billingRequests.length ? { billingRequests } : {} });
   let context: ReturnType<typeof requestContext> = { card: null, key: null }, feedback: CopilotAgentFeedback | null, forced: 'EN' | 'PT' | null;
   try { messages = agentMessagesOf(input); context = requestContext(input); forced = replyLanguageOf(input); feedback = agentFeedbackOf(input);

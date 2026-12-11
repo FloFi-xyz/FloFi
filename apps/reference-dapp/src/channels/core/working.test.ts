@@ -22,7 +22,8 @@ describe('the working signal', () => {
     expect(calls).toHaveLength(3);
     const failing = { ...adapter, working: async () => { throw new Error('PROVIDER_UNAVAILABLE'); } } as ChannelAdapter;
     expect(() => showWorking(failing, { kind: 'telegram', value: '42' })()).not.toThrow();
-    const silent = { ...adapter, working: undefined } as ChannelAdapter;
+    const { working: _working, ...silent } = adapter;
+    void _working;
     expect(() => showWorking(silent, { kind: 'telegram', value: '42' })()).not.toThrow();
   });
 });

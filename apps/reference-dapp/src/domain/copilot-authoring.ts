@@ -352,11 +352,16 @@ export function percentOnlyAmount(text: string, value: string): boolean {
 }
 /** The simple changes a person makes to an amount they already gave: double or triple it, half, a third, a quarter or three quarters of it. */
 const AMOUNT_CHANGES: readonly number[] = [2, 3, 1 / 2, 1 / 3, 1 / 4, 3 / 4];
-/** `value` follows from a number in `text` by one of AMOUNT_CHANGES (compared to nine significant digits). Never a share of a balance. */
+/**
+ * `value` follows from a number in `text` by one of AMOUNT_CHANGES, or by a percentage written in `text` ("30% of 200"), compared to nine
+ * significant digits. Never a share of a balance (that is `relativeAmountIn`'s, answered by FloFi's balance read).
+ */
 export function derivedAmount(text: string, value: string): boolean {
   const wanted = Number(canonicalDecimal(value));
   if (!Number.isFinite(wanted) || wanted <= 0) return false;
-  return numbersIn(text).some(reading => !reading.percent && !reading.negative && AMOUNT_CHANGES.some(change => {
+  const readings = numbersIn(text), percents = readings.filter(reading => reading.percent).map(reading => Number(reading.value) / 100);
+  const changes = [...AMOUNT_CHANGES, ...percents.filter(share => share > 0 && share <= 1)];
+  return readings.some(reading => !reading.percent && !reading.negative && changes.some(change => {
     const changed = Number(reading.value) * change;
     return Math.abs(changed - wanted) <= Math.abs(changed) * 1e-9;
   }));
@@ -530,12 +535,13 @@ function amountOf(value: string | null, g: Grounding, subject: Subject, field: C
   // as unstated, so the amount question (and its balance shortcut) runs.
   if (value !== null && g.settled && !g.settled.has(field) && !groundedAmount(g.text, value) && relativeAmountIn(g.text)) value = null;
   // BUILD-FLOFI-AGENTIC-PERFORMANCE-001 (PR #284 gap: "bridge 10 USDC" read as 100 still became a proposal, with a note): an amount the user wrote
-  // in this request is theirs. A model number that is not one of them is asked about, the written amounts as the answers. With no amount in this
-  // request, the model's number must be one the user wrote earlier in the conversation or a simple change of one ("double it", "use half"):
-  // anything else is a number nobody wrote, never a proposal.
+  // in this request is theirs. A model number that is neither one of them nor plain arithmetic on one ("half of 3", "30% of 200") is asked about, the
+  // written amounts as the answers (a misread 10 as 100 is never arithmetic). With no amount in this request, the model's number must be one the
+  // user wrote earlier in the conversation or a simple change of one ("double it", "use half"): anything else is a number nobody wrote, never a
+  // proposal. A proposal whose amount is not written in the request still says it is FloFi's reading.
   if (value !== null && g.settled && !g.settled.has(field) && !groundedAmount(g.text, value)) {
     const written = [...new Set(numbersIn(g.text).filter(reading => !reading.percent && !reading.negative).map(reading => reading.value))];
-    if (written.length) return ask(['amount'], m.amountDiffers(written, value), written);
+    if (written.length && !derivedAmount(g.text, value)) return ask(['amount'], m.amountDiffers(written, value), written);
     if (!groundedAmount(userWords(g), value) && !derivedAmount(userWords(g), value)) return ask(['amount'], m.amountNotFound(value));
   }
   if (value === null) return ask(['amount'], stillNeeds(m, ['amount'], subject));

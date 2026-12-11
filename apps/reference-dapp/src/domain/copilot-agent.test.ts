@@ -238,6 +238,13 @@ describe('the engine in agent mode', () => {
     const doubled = agentSay(s, 'actually, double it', called(intent.action(act.bridge({ sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE', asset: 'USDC', amount: '20' })))).reply;
     expect(doubled).toMatchObject({ kind: 'PROPOSAL', sentence: 'bridge 20 USDC from Arbitrum to Base via auto slippage 100 bps' });
     expect(doubled.notes.join(' ')).toContain('The amount is FloFi\'s reading of the conversation');
+    // Plain arithmetic on an amount written in the same request is the user's own number.
+    const half = agentSay(session(), 'bridge half of 3 USDC from Arbitrum to Base', called(intent.action(act.bridge({ sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE',
+      asset: 'USDC', amount: '1.5' })))).reply;
+    expect(half.kind).toBe('PROPOSAL');
+    const share = agentSay(session(), 'bridge 30% of 200 USDC from Arbitrum to Base', called(intent.action(act.bridge({ sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE',
+      asset: 'USDC', amount: '60' })))).reply;
+    expect(share.kind).toBe('PROPOSAL');
     const invented = agentSay(session(), 'bridge some USDC from Arbitrum to Base', called(intent.action(act.bridge({ sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE',
       asset: 'USDC', amount: '37' })))).reply;
     expect(invented).toMatchObject({ kind: 'CLARIFICATION' });

@@ -508,7 +508,9 @@ export type CopilotTelemetry = { readonly event: 'flofi.copilot.interpret'; read
   /** BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: present on an agent turn (`copilot-agent.ts`); `intentKind` is then the capability's kind, TEXT or LIFECYCLE. */
   readonly engine?: 'AGENT';
   /** BUILD-FLOFI-AGENTIC-PERFORMANCE-001 (agent turns): ms until the first visible text, and the provider's and FloFi's tools' total time. */
-  readonly firstTextMs?: number; readonly modelMs?: number; readonly toolMs?: number };
+  readonly firstTextMs?: number; readonly modelMs?: number; readonly toolMs?: number;
+  /** Input tokens read from, and written to, the provider's prompt cache across the turn's requests (present when the provider reports them). */
+  readonly cachedInputTokens?: number; readonly cacheWriteTokens?: number };
 /** Provider-specific outcomes and the existing public code each is shown as. */
 export const PUBLIC_CODES: Readonly<Record<string, string>> = Object.freeze({ COPILOT_UPSTREAM_BILLING: 'COPILOT_UPSTREAM_UNAVAILABLE',
   COPILOT_UPSTREAM_MODEL_UNAVAILABLE: 'COPILOT_UPSTREAM_UNAVAILABLE', COPILOT_REQUEST_INVALID: 'COPILOT_UPSTREAM_REJECTED', COPILOT_PARAMETER_UNSUPPORTED: 'COPILOT_UPSTREAM_REJECTED' });
