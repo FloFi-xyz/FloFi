@@ -43,3 +43,13 @@ export function TokenBrandIcon({ symbol, network, address }: { symbol: string; n
 export function NetworkBrandIcon({ network }: { network: string }) {
   return <BrandMark mark={networkMark(network)} fallback={networkFallback(network)}/>;
 }
+/**
+ * BUILD-FLOFI-COPILOT-PRESENTATION-001: a protocol named in an AI reply's visual block: its reviewed local mark where FloFi ships one (the landing's
+ * protocol marks, public/brand/site/source.md; Uniswap reuses the verified UNI mark), else a monogram generated from the name. Never a URL.
+ */
+const PROTOCOL_MARKS: readonly (readonly [RegExp, string])[] = [[/\baave\b/i, '/brand/site/protocol-aave.svg'], [/\bjupiter\b/i, '/brand/site/protocol-jupiter.svg'],
+  [/\borca\b/i, '/brand/site/protocol-orca.png'], [/\buniswap\b/i, '/brand/crypto/tokens/uni.svg']];
+export function ProtocolBrandIcon({ name }: { name: string }) {
+  const src = PROTOCOL_MARKS.find(([pattern]) => pattern.test(name))?.[1], fallback = networkFallback(name);
+  return src ? <LocalMark src={src} fallback={fallback}/> : <Monogram mark={fallback}/>;
+}

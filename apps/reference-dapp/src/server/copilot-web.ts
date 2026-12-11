@@ -22,9 +22,23 @@ import { copilotToolsEnabled, turnToolkit } from '../platform/copilot-tools';
 import { copilotMetricsEnabled, persistCopilotBilling, persistCopilotInterpretation, recordCopilotMetrics } from './copilot-metrics-store';
 import { platformStateHost } from './platform-state-host';
 import { actionLanguage } from './request-language';
-import { publicRequestAllowed, WEB_COPILOT_LIMIT } from './public-request-limit';
+import { marketDiscoveryCost, marketResearchCost, publicRequestAllowed, WEB_COPILOT_LIMIT, WEB_MARKET_LIMIT, webMarketDeploymentLimit } from './public-request-limit';
+import { copilotMarketTools } from './copilot-market-tools';
+import { deploymentMarketPort } from '../mcp/market';
 
 export const allowLiveRequest = () => publicRequestAllowed(headers, WEB_COPILOT_LIMIT, process.env, { host: () => platformStateHost(process.env) });
+/**
+ * BUILD-FLOFI-COPILOT-PRESENTATION-001: the agent's CoinGecko Market Intelligence tools over the deployment's existing services, each read admitted
+ * by the chat's own market limits (per client, then the deployment's shared budget) at the most CoinGecko requests it can make, exactly as the
+ * chat's market reads (CG-009). Read only.
+ */
+export function webMarketTools() {
+  const deps = { host: () => platformStateHost(process.env) };
+  return copilotMarketTools({ port: deploymentMarketPort(),
+    cost: { discover: (mode, pages) => marketDiscoveryCost(process.env, mode, pages), research: () => marketResearchCost(process.env) },
+    admit: async cost => await publicRequestAllowed(headers, WEB_MARKET_LIMIT, process.env, deps, cost)
+      && await publicRequestAllowed(headers, webMarketDeploymentLimit(process.env), process.env, deps, cost) });
+}
 
 /** Held on globalThis so development module reloads cannot reset the per-process admission limits. */
 export function limiter(): CopilotLimiter {
@@ -98,7 +112,8 @@ export async function webAgentTurn(raw: unknown, options?: unknown, stream?: { r
     transport: createProviderTransport(provider, apiKey, fetch, { timeoutMs: settings.timeoutMs, maxResponseBytes: COPILOT_SERVER_LIMITS.maxResponseBytes }),
     settings: { model: settings.model, temperature: settings.temperature, maxOutputTokens: settings.maxOutputTokens, reasoningEffort: settings.reasoningEffort },
     limiter: limiter(), telemetry: sink || metrics ? record => { sink?.(record); if (metrics) records.push(record); } : undefined, glossary: learning?.glossary ?? null,
-    toolkit: copilotToolsEnabled(process.env) ? turnToolkit(copilotToolkit(process.env)) : null, budget: boundedBudget(agentBudget(process.env), stream?.deadlineMs), surface: 'WEB',
+    toolkit: copilotToolsEnabled(process.env) ? turnToolkit(copilotToolkit(process.env, undefined, webMarketTools())) : null,
+    budget: boundedBudget(agentBudget(process.env), stream?.deadlineMs), surface: 'WEB',
     billing: { provider, surface: 'WEB' }, allowRequest: allowLiveRequest, leanStart: agentLeanStart(provider),
     ...stream?.onEvent ? { onEvent: stream.onEvent } : {}, ...stream?.signal ? { signal: stream.signal } : {} });
   if (records.length) {

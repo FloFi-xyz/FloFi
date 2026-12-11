@@ -55,4 +55,17 @@ export const portugueseApprovedUxEditor: Readonly<Record<string, string>> = {
   'This max price difference cannot be applied to this step.': 'Esta diferença máxima de preço não pode ser aplicada a este passo.',
   'Cross-chain max price difference (%)': 'Diferença máxima de preço entre redes (%)',
   'Universal bridge max price difference (%)': 'Diferença máxima de preço da ponte universal (%)',
+  // BUILD-FLOFI-COPILOT-PRESENTATION-001: an AI reply's visual blocks (components/copilot-rich-text.tsx) and the cookie notice (components/cookie-notice.tsx).
+  'not available': 'não disponível',
+  'Comparison': 'Comparação',
+  'Figure': 'Indicador',
+  'Low {0} · High {1}': 'Mínima {0} · Máxima {1}',
+  'Suggested actions': 'Ações sugeridas',
+  'Cookie preferences': 'Preferências de cookies',
+  'We use essential cookies to keep FloFi working. With your consent, we may also measure how it is used. We never use advertising cookies.':
+    'Usamos cookies essenciais para manter a FloFi funcionando. Com o seu consentimento, também podemos medir como ela é usada. Nunca usamos cookies de publicidade.',
+  'Privacy Policy': 'Política de Privacidade',
+  'Cookie Policy': 'Política de Cookies',
+  'Reject all': 'Rejeitar todos',
+  'Accept all': 'Aceitar todos',
 };

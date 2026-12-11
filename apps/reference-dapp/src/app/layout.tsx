@@ -9,6 +9,8 @@ import { documentLanguage, englishPinnedPath, languageMigrationScript } from '..
 import { requestLanguage } from '../server/request-language';
 import { defaultTheme, THEME_BOOTSTRAP } from '../accounts/account-theme';
 import { EDITOR_RESTORE_BOOTSTRAP } from '../domain/editor-persistence';
+import { CookieNotice } from '../components/cookie-notice';
+import { cookieChoiceFromCookies, cookieNoticeShownOn } from '../domain/cookie-choice';
 import './base.css';
 import './fonts.css';
 
@@ -28,6 +30,8 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   // Only without a cookie (and off the English-pinned surfaces): a legacy preference kept in storage alone is migrated once, before the first
   // paint (the script writes the cookie and reloads hidden only when storage holds the other language). The proxy's nonce allows it.
   const migrate = !chosen && !englishPinnedPath(pathname);
+  // BUILD-FLOFI-COPILOT-PRESENTATION-001: the compact cookie notice, until the visitor answers it (never on an embedded surface).
+  const showCookieNotice = cookieNoticeShownOn(pathname) && cookieChoiceFromCookies(request.get('cookie')) === null;
   return <html lang={documentLanguage(language)} className="flofi-fonts" data-theme={defaultTheme(pathname)} suppressHydrationWarning><head>
     {pathname !== '/card-entry' && <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP }}/>}
     {pathname === '/app' && <script nonce={nonce} dangerouslySetInnerHTML={{ __html: EDITOR_RESTORE_BOOTSTRAP }}/>}
@@ -35,5 +39,5 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     <link rel="preload" href="/fonts/outfit-92684e4acde79ef0.woff2" as="font" type="font/woff2" crossOrigin="anonymous"/>
     <link rel="preload" href="/fonts/ibm-plex-mono-c36f509c0a8f9f85.woff2" as="font" type="font/woff2" crossOrigin="anonymous"/>
     <link rel="preload" href="/fonts/ibm-plex-mono-a76f53ca6612e7b3.woff2" as="font" type="font/woff2" crossOrigin="anonymous"/>
-  </head><body><LocaleProvider initialLanguage={language}>{children}</LocaleProvider></body></html>;
+  </head><body><LocaleProvider initialLanguage={language}>{children}{showCookieNotice && <CookieNotice/>}</LocaleProvider></body></html>;
 }

@@ -4,6 +4,7 @@ import { chatTransferMessage } from '../domain/transfer-message';
 import { setPendingChatMessage } from '../state/transfer-message-draft';
 import { FLOFI_WELCOME, FLOFI_WELCOME_COMMANDS, FLOFI_WELCOME_REPLAY } from '../domain/assistant-welcome';
 import { useLocale } from '../i18n/locale';
+import { RichReply } from './copilot-rich-text';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { copilotAgent, copilotInterpret, copilotStatus, copilotTurnReport } from '../app/copilot-action';
@@ -645,18 +646,23 @@ export function useFollowLatest(enabled: boolean, messages: number, busy: boolea
   useEffect(() => { if (enabled && ref.current) ref.current.scrollTop = ref.current.scrollHeight; }, [enabled, messages, busy]);
   return ref;
 }
-/** A Copilot answer: plain text, deterministic notes, and clarification options that are sent as the next message. */
-export function CopilotMessage({ text, notes, options, link, explorer, verbatim, disabled, onPick }: { text: string; notes?: readonly string[] | undefined; options?: readonly string[] | undefined;
+/**
+ * A Copilot answer: its text, deterministic notes, and clarification options that are sent as the next message. BUILD-FLOFI-COPILOT-PRESENTATION-001:
+ * an AI reply (`rich`) is rendered as rich text with FloFi's checked visual blocks; its quick actions are sent exactly like an option.
+ */
+export function CopilotMessage({ text, notes, options, link, explorer, verbatim, rich, disabled, onPick }: { text: string; notes?: readonly string[] | undefined; options?: readonly string[] | undefined;
   /** BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: an execution confirmation's transaction pages (https only; written by FloFi from the run's record). */
   explorer?: readonly { readonly url: string; readonly label: string }[] | undefined;
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: options that are the user's own words (saved names): shown and sent exactly as saved, never translated. */
   verbatim?: boolean | undefined;
+  /** BUILD-FLOFI-COPILOT-PRESENTATION-001: the text is an AI reply in Markdown (never set on FloFi's own deterministic messages). */
+  rich?: boolean | undefined;
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: a FloFi page from the platform guide (a relative path; never a link the model wrote). */
   link?: { readonly path: string; readonly label: string } | undefined;
   disabled: boolean; onPick(option: string): void }) {
   const { t: tr } = useLocale();
   return <>
-    <p>{tr(text)}</p>
+    {rich ? <RichReply text={text} busy={disabled} onAction={onPick}/> : <p>{tr(text)}</p>}
     {notes && notes.length > 0 && <ul className="copilot-notes">{notes.map((note, index) => <li key={index}>{tr(note)}</li>)}</ul>}
     {link && /^\/(?:app|connections)(?:\/[a-z-]+)*$/.test(link.path) && <p className="copilot-link"><a href={link.path}>{tr(link.label)} →</a></p>}
     {explorer?.filter(item => /^https:\/\//.test(item.url)).map(item => <p key={item.url} className="copilot-link copilot-explorer-link">

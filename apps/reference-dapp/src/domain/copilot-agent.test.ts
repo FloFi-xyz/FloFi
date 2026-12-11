@@ -67,6 +67,8 @@ describe('the engine in agent mode', () => {
     const s = session();
     const first = agentSay(s, 'hey, what even is impermanent loss?', said('Impermanent loss is what you give up versus simply holding when pool prices move.'));
     expect(first.reply).toMatchObject({ kind: 'ANSWER', text: 'Impermanent loss is what you give up versus simply holding when pool prices move.', options: [] });
+    // BUILD-FLOFI-COPILOT-PRESENTATION-001: the model's own reply is marked for rich rendering (FloFi's deterministic replies never are).
+    expect(first.reply.agent).toBe(true);
     expect(first.reply.command).toBeUndefined();
     expect(s.pending).toBeNull();
     const second = agentSay(s, 'why?', said('Because the pool rebalances against the price move.'));

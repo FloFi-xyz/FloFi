@@ -23,7 +23,7 @@ export const COPILOT_AGENT_VERSION = '3';
  */
 export const COPILOT_AGENT_LIMITS = Object.freeze({
   maxTranscriptMessages: 40, maxUserTurns: 20, maxRequestCharacters: 20_000,
-  /** What the user is shown of one reply, and what the transcript keeps of it for later turns. */ maxReplyLength: 4_000, /** In a chat channel, whose messages hold FloFi's notes and numbered choices too. */ maxChannelReplyLength: 3_000, maxTranscriptReplyLength: 2_000,
+  /** What the user is shown of one reply (BUILD-FLOFI-COPILOT-PRESENTATION-001: room for its visual blocks), and what the transcript keeps of it for later turns. */ maxReplyLength: 6_000, /** In a chat channel, whose messages hold FloFi's notes and numbered choices too. */ maxChannelReplyLength: 3_000, maxTranscriptReplyLength: 2_000,
   /** How many times one turn may hand an engine result back to the model (to rephrase it, or to correct its own arguments). */ maxFeedbackRounds: 2,
   maxFeedbackLength: 1_200, maxFeedbackOptions: 6,
 });

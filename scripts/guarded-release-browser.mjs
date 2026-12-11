@@ -33,7 +33,9 @@ const definitions = [
     // BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 (UX-01): the owner's chat bubbles keep short messages on one line at every zoom, width and theme.
     'chat-message-wrapping.spec.ts',
     // BUILD-FLOFI-IDENTITY-RECOVERY-UX-001 (UX-02): 25% · 50% · 75% · Max under FloFi's amount question (real component, fixture balances).
-    'amount-shortcuts.spec.ts'], {}],
+    'amount-shortcuts.spec.ts',
+    // BUILD-FLOFI-COPILOT-PRESENTATION-001: the compact cookie notice (position, links, both answers kept, phone, Portuguese).
+    'cookie-notice.spec.ts'], {}],
   // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001: the Simulate panel's disclosure across its layouts (regression of the main 0ea35d5 post-merge red).
   ['review-execute-recovery-components', ['simulate-review-acceptance.spec.ts', 'execute-product-workspace.spec.ts', 'execute-workflow.spec.ts', 'chat-review-overflow.spec.ts',
     'simulate-panel-disclosure.spec.ts'], {}],

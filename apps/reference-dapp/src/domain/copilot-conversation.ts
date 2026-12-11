@@ -325,6 +325,8 @@ export type CopilotVerified = {
 export type CopilotReply = {
   readonly code?: string; readonly kind: 'PROPOSAL' | 'AUTOMATION_PROPOSAL' | 'AUTOMATION_MANAGE' | 'ANSWER' | 'CLARIFICATION' | 'UNSUPPORTED' | 'FAILED' | 'MEMORY';
   readonly text: string; readonly notes: readonly string[];
+  /** BUILD-FLOFI-COPILOT-PRESENTATION-001: `text` is the agent's own reply (Markdown with FloFi's checked visual blocks), rendered as rich text. */
+  readonly agent?: true;
   /**
    * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the step of the execution journey the user asked for in conversation (the agent's reading). The surface starts
    * FloFi's own journey for it; the step itself authorizes nothing, and executing still takes the user's explicit answers after a current Review.
@@ -1944,7 +1946,7 @@ export function finishAgentTurn(turn: PendingTurn, result: CopilotAgentResult, e
   const draft = turn.before.draft, state = turn.state, entry = agentEntry(text || `${COPILOT_TRANSCRIPT.started}${result.lifecycle}`);
   const next: CopilotConversation = draft ? { ...state, draft, segment: state.segment.slice(0, -1), transcript: bounded([...state.transcript, entry]) }
     : { ...closeSegment(state), transcript: bounded([...state.transcript, entry]) };
-  const answered = draft && !result.lifecycle ? withDraftReminder(reply('ANSWER', said), turn.before, language) : reply('ANSWER', said);
+  const answered = draft && !result.lifecycle ? withDraftReminder(reply('ANSWER', said, { agent: true }), turn.before, language) : reply('ANSWER', said, { agent: true });
   return tallied({ reply: answered, next, ...result.lifecycle ? { lifecycle: result.lifecycle } : {} } as AgentTurnResult, agentEnv) as AgentTurnResult;
 }
 /**
@@ -1973,7 +1975,7 @@ export function phraseAgentOutcome(outcome: AgentTurnResult, phrased: CopilotAge
   const text = phrased.ok && phrased.intent === null && !phrased.lifecycle ? phrased.text.trim() : '';
   if (!text) return kept;
   const transcript = kept.next.transcript, last = transcript.at(-1);
-  return { reply: { ...kept.reply, text, notes: [] },
+  return { reply: { ...kept.reply, text, notes: [], agent: true },
     next: { ...kept.next, transcript: bounded([...last?.role === 'assistant' ? transcript.slice(0, -1) : transcript, agentEntry(text)]) } };
 }
 
