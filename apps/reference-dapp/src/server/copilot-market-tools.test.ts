@@ -8,7 +8,7 @@ import { createCoinGeckoOnchainProvider } from './coingecko-onchain';
 import { createMarketDiscovery } from './market-discovery';
 import { createTokenIntelligence } from './token-intelligence';
 import { COPILOT_MARKET_LIMITS, COPILOT_MARKET_NOTES, COPILOT_MARKET_TOOL_DEFINITIONS, COPILOT_MARKET_TOOL_NAMES, copilotMarketTools, type CopilotMarketDeps } from './copilot-market-tools';
-import { MarketSchemas, type MarketReadPort } from '../mcp/market';
+import { MarketSchemas } from '../mcp/market';
 import { COPILOT_TOOL_DEFINITIONS, copilotToolkitOf } from '../platform/copilot-tools';
 import { marketDiscoveryCost, marketResearchCost } from './public-request-limit';
 
@@ -150,7 +150,7 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: CoinGecko Market Intelligence as
       included: INCLUDED };
     const fetcher = vi.fn(async () => json(many));
     const provider = createCoinGeckoOnchainProvider({ env: { COINGECKO_API_KEY: KEY }, fetcher, sleep: async () => {} }), discovery = createMarketDiscovery({ provider });
-    const set = copilotMarketTools({ port: { discover: (_mode, request) => discovery.trending(request), research: async () => { throw new Error('unused'); } } as MarketReadPort,
+    const set = copilotMarketTools({ port: { discover: (_mode, request) => discovery.trending(request), research: async () => { throw new Error('unused'); } } satisfies CopilotMarketDeps['port'],
       cost: { discover: () => 1, research: () => 1 }, admit: async () => true });
     const result = await set.run('discover_solana_tokens', JSON.stringify({ mode: 'trending', limit: 20 }), { language: 'EN' });
     expect(result.outcome).toBe('OK');
