@@ -107,13 +107,17 @@ const MAX_EVENT_ATTEMPTS = 3;
 type Payload = { readonly content: TurnContent; readonly sendTo: ChannelAddress };
 /** BUILD-FLOFI-AGENTIC-PERFORMANCE-001: Telegram's typing action fades after about five seconds; it is refreshed just before. */
 export const WORKING_REFRESH_MS = 4_500;
+/** The signal never outlives a turn's own longest bound (review: a stalled turn on a long-running server keeps no endless typing). */
+export const WORKING_MAX_MS = 120_000;
 /** Starts the provider's "working" signal for `to` and returns how to stop it. Best effort: a failure is ignored and changes nothing. */
-export function showWorking(adapter: ChannelAdapter, to: ChannelAddress | null | undefined): () => void {
+export function showWorking(adapter: ChannelAdapter, to: ChannelAddress | null | undefined, maxMs = WORKING_MAX_MS): () => void {
   const working = adapter.working;
   if (!working || !to) return () => undefined;
-  const signal = () => { void working(to).catch(() => undefined); };
+  const started = Date.now();
+  // Best effort, whatever the provider does (review): a synchronous throw is ignored like a rejection.
+  const signal = () => { try { void Promise.resolve(working(to)).catch(() => undefined); } catch { /* ignored */ } };
   signal();
-  const timer = setInterval(signal, WORKING_REFRESH_MS);
+  const timer = setInterval(() => { if (Date.now() - started >= maxMs) clearInterval(timer); else signal(); }, WORKING_REFRESH_MS);
   return () => clearInterval(timer);
 }
 const text = (value: string): ChannelReply => ({ text: shorten(value), choices: [], link: null });
@@ -285,9 +289,12 @@ export function createChannelService(ctx: ChannelContext) {
     const converse = ctx.interpreter?.agent, agent: ChannelAgent | null = converse && core.copilot ? async (request, hints) => {
       const glossary = session ? ctx.learning!.glossary(session, request.messages, hints?.aliases ?? [], hints?.adapted ?? []) : null;
       const stopWorking = showWorking(adapter, sendTo);
-      const result = await converse(request, { ...glossary?.glossary ? { glossary: glossary.glossary } : {}, allow: () => modelAllowed(conversationId, now),
-        ...hints?.deadlineMs !== undefined ? { deadlineMs: hints.deadlineMs } : {}, ...hints?.language ? { language: hints.language } : {} })
-        .finally(stopWorking);
+      let result: Awaited<ReturnType<typeof converse>>;
+      // try/finally (review): a converse that throws before returning its promise still stops the signal.
+      try {
+        result = await converse(request, { ...glossary?.glossary ? { glossary: glossary.glossary } : {}, allow: () => modelAllowed(conversationId, now),
+          ...hints?.deadlineMs !== undefined ? { deadlineMs: hints.deadlineMs } : {}, ...hints?.language ? { language: hints.language } : {} });
+      } finally { stopWorking(); }
       const intent = result.ok ? result.intent : null;
       if (session && glossary) await ctx.learning!.record([{ kind: 'INTERPRETED', outcome: result.ok ? 'OK' : result.code, language: intent ? languageOf(intent) : null,
         privateEntries: glossary.privateEntries, globalEntries: glossary.globalEntries, knowledgeVersion: session.learning.globalVersion }], session.subjectId);

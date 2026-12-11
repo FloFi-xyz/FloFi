@@ -265,6 +265,17 @@ describe('the engine in agent mode', () => {
     const option = agentSay(earlier, 'go with option 2 in 5 minutes', called(intent.action(act.bridge({ sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE', asset: 'USDC',
       amount: '100' })))).reply;
     expect(option.text).not.toContain('You wrote');
+    // Every number in the request counts as written unless it is a label, a unit or a time (re-review): a 100 from earlier never replaces it.
+    for (const text of ['bridge 10 to Base from Arbitrum', 'bridge USDC 10 from Arbitrum to Base', 'ok, bridge 10 now from Arbitrum to Base']) {
+      const history = session();
+      agentSay(history, 'last week I bridged 100 USDC from Arbitrum to Base', said('Nice.'));
+      const read = agentSay(history, text, called(intent.action(act.bridge({ sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE', asset: 'USDC', amount: '100' })))).reply;
+      expect(read, text).toMatchObject({ kind: 'CLARIFICATION', options: ['10', '100'] });
+    }
+    // A slippage percentage and "double-check" ask for no change of the amount.
+    const checked = agentSay(session(), 'please double-check and bridge 10 USDC from Arbitrum to Base with 2% de slippage', called(intent.action(act.bridge({
+      sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE', asset: 'USDC', amount: '20' })))).reply;
+    expect(checked.kind).toBe('CLARIFICATION');
     // Plain arithmetic on an amount written in the same request, asked for in the user's words, is the user's own number.
     const half = agentSay(session(), 'bridge half of 3 USDC from Arbitrum to Base', called(intent.action(act.bridge({ sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE',
       asset: 'USDC', amount: '1.5' })))).reply;

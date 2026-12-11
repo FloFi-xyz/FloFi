@@ -335,28 +335,28 @@ function wordAmounts(text: string): Reading[] {
     .map(match => ({ value: value(match), negative: false, percent: false })));
 }
 /**
- * Words after a number that make it something other than an amount of a token (review): ordinals, multipliers, basis points, gas units, units of
- * time and the small words of a sentence ("option 2 for me", "in 5 minutes", "30 bps", "2x", "10 mil").
+ * Words after a number that make it something other than an amount of a token (review): ordinals, multipliers, basis points, gas units, large-
+ * number shorthands and units of time ("in 5 minutes", "30 bps", "2x", "10 mil", "2nd").
  */
-const NOT_AN_AMOUNT = new Set(['x', 'st', 'nd', 'rd', 'th', 'o', 'a', 'bps', 'bp', 'basis', 'gwei', 'wei', 'k', 'm', 'mil', 'thousand', 'million', 'milhao', 'milhoes',
+const NOT_AN_AMOUNT = new Set(['x', 'st', 'nd', 'rd', 'th', 'bps', 'bp', 'basis', 'gwei', 'wei', 'k', 'm', 'mil', 'thousand', 'million', 'milhao', 'milhoes',
   's', 'sec', 'secs', 'second', 'seconds', 'segundo', 'segundos', 'min', 'mins', 'minute', 'minutes', 'minuto', 'minutos', 'h', 'hr', 'hrs', 'hour', 'hours', 'hora',
   'horas', 'day', 'days', 'dia', 'dias', 'week', 'weeks', 'semana', 'semanas', 'month', 'months', 'mes', 'meses', 'year', 'years', 'ano', 'anos', 'am', 'pm', 'block',
-  'blocks', 'bloco', 'blocos', 'times', 'vez', 'vezes', 'step', 'steps', 'passo', 'passos', 'etapa', 'etapas', 'percent', 'por', 'to', 'for', 'on', 'in', 'at', 'of',
-  'and', 'or', 'from', 'the', 'with', 'via', 'by', 'is', 'it', 'please', 'pls', 'now', 'then', 'more', 'less', 'each', 'de', 'do', 'da', 'dos', 'das', 'para',
-  'pra', 'em', 'na', 'no', 'nas', 'nos', 'e', 'ou', 'com', 'agora', 'depois', 'mais', 'menos', 'cada', 'favor', 'an', 'as', 'os']);
+  'blocks', 'bloco', 'blocos', 'times', 'vez', 'vezes', 'step', 'steps', 'passo', 'passos', 'etapa', 'etapas']);
+/** Words before a number that make it a label, not an amount ("option 2", "the step 3", "nº 2", "#2"). */
+const LABEL_BEFORE = /(?:\b(?:option|opcao|step|passo|etapa|number|numero|item|choice|escolha|route|rota|card)|\bn[o\u00ba\u00b0]|#)\s*$/;
 /**
- * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the amounts a request itself states: a number written beside a token or currency ("10 USDC", "10 usdc",
- * "$10", "dez reais", "ten USDC"), or the whole message when it is just a number (an answer). Digits inside EVM and Solana addresses, percentages
- * and numbers that name something else (NOT_AN_AMOUNT) are not amounts.
+ * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the amounts a request itself states. Every number counts ("bridge 10 to Arbitrum", "make it 20", "USDC 10"),
+ * except digits inside EVM and Solana addresses, a time ("10:30"), a percentage, a number followed by a unit that is not a token
+ * (NOT_AN_AMOUNT) and a number labelled as something else (LABEL_BEFORE). Number words the engine reads ("ten USDC") count too.
  */
 function writtenAmounts(text: string): string[] {
-  const clean = text.replace(/0x[0-9a-f]*/gi, ' ').replace(/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g, ' ');
-  const bare = /^\s*\$?\s*(\d(?:[\d.,]*\d)?)\s*$/.exec(clean);
-  if (bare) return [...new Set(amountReadings(bare[1]!))];
+  const clean = text.replace(/0x[0-9a-f]*/gi, ' ').replace(/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g, ' ').replace(/\b\d{1,2}:\d{2}\b/g, ' ');
+  const folded = clean.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
   const out = new Set<string>(wordAmounts(clean).map(reading => reading.value));
-  for (const match of clean.matchAll(/(\$\s*)?(?<![\p{L}\d_.,-])(\d(?:[\d.,]*\d)?)(?!\s*%)(?:\s*(\p{L}[\p{L}\d]*))?/gu)) {
-    const unit = match[3]?.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
-    if (match[1] || (unit && !NOT_AN_AMOUNT.has(unit))) for (const value of amountReadings(match[2]!)) out.add(value);
+  for (const match of folded.matchAll(/(?<![\p{L}\d_.,-])(\d(?:[\d.,]*\d)?)(?!\s*(?:%|por\s*cento|percent))(?:\s*(\p{L}[\p{L}\d]*))?/gu)) {
+    if (match[2] && NOT_AN_AMOUNT.has(match[2])) continue;
+    if (LABEL_BEFORE.test(folded.slice(Math.max(0, match.index - 12), match.index))) continue;
+    for (const value of amountReadings(match[1]!)) out.add(value);
   }
   return [...out];
 }
@@ -382,15 +382,15 @@ export function percentOnlyAmount(text: string, value: string): boolean {
  * doubles a written 10 to 20 is asked about, never proposed.
  */
 const AMOUNT_CHANGES: readonly { readonly factor: number; readonly asked: RegExp }[] = [
-  { factor: 2, asked: /\b(?:double|doubled|twice|dobro|dobra|dobrar|duplica\w*|2x|x2)\b/ },
+  { factor: 2, asked: /\b(?:double|doubled|twice|dobro|dobra|dobrar|duplica\w*|2x|x2)\b(?!-)/ },
   { factor: 3, asked: /\b(?:triple|tripled|triplo|tripla|triplica\w*|3x|x3)\b/ },
-  { factor: 1 / 2, asked: /\b(?:half|halve|metade|meio)\b/ },
+  { factor: 1 / 2, asked: /\b(?:half|halve|metade)\b|(?<!\bpor )\bmeio\b/ },
   { factor: 1 / 3, asked: /\b(?:third|terco|um terco)\b/ },
   { factor: 1 / 4, asked: /\b(?:quarter|um quarto)\b/ },
   { factor: 3 / 4, asked: /\b(?:three quarters|tres quartos)\b/ },
 ];
 /** "30% of", "30 por cento do": a share the person wrote of an amount (never a slippage, which is not followed by "of"). */
-const SHARE_OF = /(?<![\w.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:%|por\s*cento|percent)\s+(?:of|de|do|da|dos|das)\b/g;
+const SHARE_OF = /(?<![\w.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:%|por\s*cento|percent)\s+(?:of|de|do|da|dos|das)\s+(?!(?:slippage|deslizamento|desvio|price|preco|impacto|taxa|fee)\b)/g;
 /**
  * `value` follows from a number in `base` by a change the person asked for in `asked` ("double it", "half of 3", "30% of 200"), compared to nine
  * significant digits. Never a share of a balance (that is `relativeAmountIn`'s, answered by FloFi's balance read).
