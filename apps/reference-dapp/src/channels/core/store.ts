@@ -105,7 +105,7 @@ export interface ChannelStore {
   /** Inserts notifications for a conversation outside a turn (no lease needed: keys deduplicate them). */
   readonly enqueue: (conversationId: string, outbox: readonly NewOutbox[], now: Date) => Promise<readonly string[]>;
   /** Fixed-window abuse limit: true while `bucket` stays within `limit` per `windowSeconds`. */
-  readonly allow: (bucket: string, limit: number, windowSeconds: number, now: Date) => Promise<boolean>;
+  readonly allow: (bucket: string, limit: number, windowSeconds: number, now: Date, cost?: number) => Promise<boolean>;
   /** Retention: erases stranded payloads, unsent bodies, idle state and lapsed addresses; deletes old records and audit rows. */
   readonly purge: (now: Date) => Promise<void>;
 

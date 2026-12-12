@@ -58,7 +58,7 @@ function tools(options: { readonly admit?: (cost: number) => Promise<boolean>; r
 describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: CoinGecko Market Intelligence as agent tools', () => {
   it('offers the three tools with the MCP contracts (one integration), the agent limit and no MCP-only wording', () => {
     expect(COPILOT_MARKET_TOOL_DEFINITIONS.map(tool => tool.name)).toEqual([...COPILOT_MARKET_TOOL_NAMES]);
-    expect(COPILOT_MARKET_TOOL_NAMES).toEqual(['discover_solana_tokens', 'research_solana_token', 'compare_solana_tokens']);
+    expect(COPILOT_MARKET_TOOL_NAMES).toEqual(['discover_solana_tokens', 'research_solana_token', 'compare_solana_tokens', 'discover_tokens', 'research_token', 'compare_tokens']);
     const [discover, research, compare] = COPILOT_MARKET_TOOL_DEFINITIONS as { parameters: { properties: Record<string, { maximum?: number }> }; description: string }[];
     expect(Object.keys(discover!.parameters.properties)).toEqual(Object.keys(MarketSchemas.discover.properties));
     expect(discover!.parameters.properties.limit!.maximum).toBe(COPILOT_MARKET_LIMITS.maxPools);
@@ -70,6 +70,17 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: CoinGecko Market Intelligence as
     expect(discover!.description).toMatch(/not an order by volume/);
     expect(discover!.description).toMatch(/POOL's own/);
     expect(JSON.stringify(COPILOT_MARKET_TOOL_DEFINITIONS)).not.toMatch(/compose_strategy|request_user_approval/);
+  });
+
+  it('binds identical addresses to each requested mainnet and charges only valid calls', async () => {
+    const research = vi.fn(async () => { throw new Error('offline'); });
+    const { run, costs } = tools({ port: { discover: async () => { throw new Error('unused'); }, research } });
+    const address = '0x' + 'a'.repeat(40);
+    expect((await run('research_token', { network: 'solana', address })).outcome).toBe('TOOL_ARGUMENTS_INVALID');
+    await run('compare_tokens', { tokens: [{ address, network: 'base' }, { address, network: 'ethereum' }] });
+    expect(research).toHaveBeenNthCalledWith(1, expect.objectContaining({ chain: 'eip155:8453', address }));
+    expect(research).toHaveBeenNthCalledWith(2, expect.objectContaining({ chain: 'eip155:1', address }));
+    expect(costs).toEqual([10]);
   });
 
   it('discovers by the services, keeps coverage, pool-level figures and exact mints, sanitizes CoinGecko text and replaces the MCP notes', async () => {

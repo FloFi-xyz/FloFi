@@ -10,7 +10,8 @@ import { createTokenIntelligence } from '../server/token-intelligence';
 import { validateAutomationInput, type AutomationInput } from '../automations/definition';
 import { CopilotSession } from './copilot-session.test-harness';
 import { discoveryView, marketAskKey, researchView, type CopilotMarketFacts, type CopilotMarketRead, type MarketDiscoveryView, type MarketResearchView } from './market-intelligence-chat';
-import { marketMonitorTurn, priceDecimal } from './market-monitoring-chat';
+import { automationWalletKind } from './copilot-automation';
+import { marketMonitorAnswer, marketMonitorAskText, marketMonitorTurn, priceDecimal } from './market-monitoring-chat';
 import type { CopilotReply } from './copilot-conversation';
 
 const KEY = 'CG-monitor-test-key-0123456789';
@@ -237,5 +238,66 @@ describe('price precision', () => {
     expect(priceDecimal(1e-19)).toBeNull();
     expect(priceDecimal(0)).toBeNull();
     expect(priceDecimal(Number.NaN)).toBeNull();
+  });
+});
+
+describe('market monitoring of EVM references', () => {
+  const base = { chain: 'eip155:8453', address: '0x4200000000000000000000000000000000000006', name: null, symbol: 'WETH', decimals: 18 };
+  const rh = { ...base, chain: 'eip155:4663', symbol: 'TSLA' };
+  const context = { list: [base, rh], ask: null, focus: [base] };
+  const answer = (text: string, focus = base) => {
+    const turn = marketMonitorTurn(text, { ...context, focus: [focus] });
+    if (turn?.kind !== 'PROPOSE') throw new Error(JSON.stringify(turn));
+    return marketMonitorAnswer(turn, undefined, false, 'Europe/Lisbon', Date.now(), 'EN');
+  };
+  it('reads the price on the network shown, including for a pasted address, and rejects ambiguity', () => {
+    const read = { kind: 'RESEARCH', addresses: [base.address], chains: [base.chain] };
+    expect(answer('Notify me when this Base token reaches $0.50').read).toEqual(read);
+    expect(answer(`Alert me when ${base.address} on Base reaches $0.50`).read).toEqual(read);
+    for (const text of [`Alert me when ${base.address} reaches $0.50`, 'Monitor this Ethereum token daily', 'Monitor the first token on Robinhood daily'])
+      expect(marketMonitorTurn(text, context)).toMatchObject({ kind: 'UNSUPPORTED', reason: 'IDENTITY' });
+    expect(marketMonitorTurn('Alert me when ETH drops below $2,500', context)).toBeNull();
+    expect(marketMonitorTurn('Monitor WETH every day', context)).toBeNull();
+  });
+  it('rejects conflicting networks, symbols, ordinals and pending schedules before a proposal', () => {
+    const native = { ...base, address: 'native', symbol: 'ETH' };
+    const exact = { ...context, list: [base, native] };
+    for (const text of ['If this token on Polygon drops below $2000, sell 1 of it for USDC',
+      'Notify me if the first token on Sui reaches $5', 'Monitor this token on Base and Solana daily at 9am',
+      `Notify me when the second token on Base ${base.address} crosses above $100`])
+      expect(marketMonitorTurn(text, exact), text).toMatchObject({ kind: 'UNSUPPORTED', reason: 'IDENTITY' });
+    expect(marketMonitorTurn(`Notify me when the first token on Base ${base.address} crosses above $100`, exact))
+      .toMatchObject({ kind: 'PROPOSE', token: base });
+    for (const ticker of ['eth', 'EtH', 'btc', 'sol', 'weth'])
+      expect(marketMonitorTurn(`If ${ticker} drops below $100, buy 10 USDC of the first token`, exact)).toBeNull();
+    const wrong = { ...base, symbol: 'TSLA' };
+    expect(marketMonitorTurn('If TSLA drops below $100, buy 10 USDC of it', { ...context, list: [wrong], focus: [wrong] }))
+      .toMatchObject({ kind: 'UNSUPPORTED', reason: 'IDENTITY' });
+    expect(answer('When this token on Base rises above $2500, buy 10 USDC of it', wrong).automation)
+      .toMatchObject({ action: { token: { symbol: 'WETH', mint: base.address } } });
+    expect(marketMonitorTurn('If USDC falls below $1, buy 10 USDC of the first token', exact)).toMatchObject({ kind: 'UNSUPPORTED' });
+    expect(marketMonitorTurn(`Alert me when the first token on Base ${base.address}abcd crosses $2`, exact)).toMatchObject({ kind: 'UNSUPPORTED' });
+    const monitor = { token: base, frequency: 'DAILY' as const, weekday: null, time: null };
+    for (const text of ['at 9 am on Polygon', 'the second token at 9 am'])
+      expect(marketMonitorTurn(text, { ...exact, monitor })).toMatchObject({ kind: 'UNSUPPORTED', reason: 'IDENTITY' });
+  });
+  it('does not convert percentage or conflicting output amounts into an exact input', () => {
+    for (const sale of ['sell 50 percent of it', 'sell 10 of it for 20 USDC', 'sell 20 USDC of it'])
+      expect(marketMonitorTurn(`If this token on Base drops below $2000, ${sale}`, context)).toMatchObject({ kind: 'ASK', reason: 'AMOUNT' });
+    expect(answer('If this token on Base drops below $2000, sell 1 of it for USDC').automation)
+      .toMatchObject({ action: { side: 'SELL', network: 'base', token: { mint: base.address }, amount: '1' } });
+  });
+  it('prepares only catalog swaps and selects EVM wallets, with watch schedules stored on the correct network', () => {
+    const automation = answer('Buy 10 USDC of this token when it rises above $2500').automation;
+    expect(automation).toMatchObject({ condition: { asset: 'TOKEN', token: { network: 'base', mint: base.address } },
+      action: { side: 'BUY', network: 'base', amount: '10', token: { mint: base.address, network: 'base' } } });
+    expect(automationWalletKind(automation)).toBe('eip155');
+    expect(answer('Monitor this Robinhood stock token every day at 9am', rh).automation).toMatchObject({
+      kind: 'DAILY_WATCH', schedule: { timezone: 'Europe/Lisbon', time: '09:00' }, watch: { tokens: [{ network: 'robinhood', mint: rh.address }] } });
+    expect(answer('Buy 10 USDG of this token when it rises above $1', rh).automation).toBeUndefined();
+    const wrongQuote = marketMonitorTurn('When this token on Robinhood rises above $1, buy 10 USDC of it', { ...context, focus: [rh] });
+    if (wrongQuote?.kind !== 'ASK') throw new Error('Expected the Robinhood quote clarification');
+    for (const language of ['EN', 'PT'] as const) expect(marketMonitorAskText(wrongQuote, language)).toContain('10 USDG');
+    expect(marketMonitorTurn('Buy 10 USDC of this token when it reaches my target price', context)).toMatchObject({ kind: 'ASK', reason: 'THRESHOLD' });
   });
 });

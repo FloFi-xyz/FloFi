@@ -173,9 +173,9 @@ describe('CoinGecko onchain provider', () => {
   });
   it('requests nothing for an unsupported network, a malformed address or parameters outside the Demo/paid range', async () => {
     const { fetcher } = upstream(), { onchain } = provider(fetcher);
-    expect(await onchain.tokenMarket({ chain: 'eip155:1', address: WOJAK })).toEqual({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
+    expect(await onchain.tokenMarket({ chain: 'eip155:11155111', address: WOJAK })).toEqual({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
     expect(await onchain.tokenMetadata({ chain: SOLANA_MAINNET_CHAIN, address: 'USDC' })).toEqual({ kind: 'UNSUPPORTED', reason: 'INVALID_ADDRESS' });
-    expect(await onchain.trendingPools({ chain: 'eip155:8453' })).toEqual({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
+    expect(await onchain.trendingPools({ chain: 'eip155:84532' })).toEqual({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
     for (const request of [{ page: 11 }, { page: 0 }, { page: 1.5 }, { duration: '7d' }])
       expect(await onchain.trendingPools({ chain: SOLANA_MAINNET_CHAIN, ...request } as never)).toEqual({ kind: 'UNSUPPORTED', reason: 'INVALID_PARAMETER' });
     expect(fetcher).not.toHaveBeenCalled();

@@ -16,6 +16,7 @@
  * A saved workflow can be bound when it is exactly one EVM swap FloFi's engine reproduces node for node (`strategyOfSavedWorkflow`);
  * anything else is `AUTOMATION_WORKFLOW_NOT_REPRESENTABLE` and nothing nearby is substituted.
  */
+import { catalogAsset, ROBINHOOD_BASE_ASSETS, tokenListNetwork } from '@defi-workflow-engine/action-registry';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { reviewContextForChain } from '@defi-workflow-engine/reference-linter';
 import { savedWorkflowHash } from '../domain/saved-workflow.ts';
@@ -27,7 +28,27 @@ import { ENGINE_VERSION } from '../platform/index.ts';
 import { strategyTestNetworks } from '../platform/strategy.ts';
 import { TEST_NETWORK_NOT_AVAILABLE } from '../domain/network-scope';
 import { networkScope } from '../server/network-scope.ts';
+import { registerNetworkCatalog } from '../domain/asset-catalogs.ts';
+import { CATALOG_NETWORKS } from '../server/catalog-networks.ts';
+import type { MarketToken } from './trigger.ts';
 import { EXECUTION_ROUTES } from './assets.ts';
+
+/** An API instance or worker can start with only the pinned catalog. Prepare the same verified official
+ * catalog used at authoring before binding or reproducing an exact token swap. Never load for an alert or watch. */
+export async function prepareTokenCatalog(token: MarketToken): Promise<boolean> {
+  if (token.network === 'solana') return true;
+  const { chain, mode, catalogFor } = CATALOG_NETWORKS[token.network];
+  const pinned = token.network === 'robinhood' ? ROBINHOOD_BASE_ASSETS : tokenListNetwork(chain)?.pinned;
+  if (pinned && catalogAsset(pinned, { address: token.mint })) return true;
+  // Only the official loader can reuse an unexpired catalog. A prior registration alone may be stale.
+  const source = mode(process.env);
+  if (source === 'off') return false;
+  try {
+    const catalog = await catalogFor(source)(chain);
+    registerNetworkCatalog(catalog);
+    return true;
+  } catch { return false; }
+}
 
 export type WorkflowSource = { readonly workflowId: string; readonly workflowHash: string; readonly version: number };
 /** `strategy` is a v1 single action, or (delegated rules only, BUILD-AUTOMATION-002) a v2 step list. */

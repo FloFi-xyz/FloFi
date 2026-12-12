@@ -24,6 +24,8 @@
  * `mint@decimals`, SELL spends `mint@decimals` for USDC, on Solana mainnet only. The mint, its token program and its decimals are verified on chain
  * at Simulate, before the owner signs; nothing here is a quote.
  */
+import { exactCatalogSymbol } from '../domain/asset-catalogs.ts';
+import { networkIdentity } from '../domain/network-registry.ts';
 import type { NetworkId, StrategySpec } from '../engine/strategy-spec';
 import type { MarketToken, ObservedAsset } from './trigger.ts';
 
@@ -61,13 +63,23 @@ export function tradedMintOf(strategy: StrategySpec): string | null {
   return TOKEN_ASSET.exec(strategy.outputAsset)?.[1] ?? TOKEN_ASSET.exec(strategy.inputAsset)?.[1] ?? null;
 }
 
+/** Resolve the exact observed contract and decimals in the swap catalog. A symbol is safe for StrategySpec
+ * only when canonical authoring resolves it back to this same asset. Stored bindings also pin the workflow hash. */
+export function marketSwapAsset(token: MarketToken): string | null {
+  if (token.network === 'solana') return tokenStrategyAsset(token);
+  const chain = networkIdentity(token.network)?.chain;
+  return chain ? exactCatalogSymbol(chain, token.mint, token.decimals) : null;
+}
+
 /** The canonical swap a route action names, or a closed refusal code. A BUY spends the quote asset; a SELL spends the base asset. */
 export function routeStrategy(action: RouteAction): { readonly ok: true; readonly strategy: StrategySpec } | { readonly ok: false; readonly code: string } {
   if (action.asset === 'TOKEN') {
-    if (action.network !== 'solana') return { ok: false, code: 'AUTOMATION_ROUTE_NETWORK_UNSUPPORTED' };
+    if (action.network !== action.token.network) return { ok: false, code: 'AUTOMATION_ROUTE_NETWORK_UNSUPPORTED' };
     if (action.side !== 'BUY' && action.side !== 'SELL') return { ok: false, code: 'AUTOMATION_ACTION_INVALID' };
-    const token = tokenStrategyAsset(action.token), [inputAsset, outputAsset] = action.side === 'BUY' ? ['USDC', token] : [token, 'USDC'];
-    return { ok: true, strategy: { version: 1, action: 'swap', network: 'solana', inputAsset, outputAsset, amount: action.amount, slippageBps: action.slippageBps } };
+    const token = marketSwapAsset(action.token), quote = quoteOfNetwork(action.network);
+    if (!token || !quote || token === quote) return { ok: false, code: 'AUTOMATION_TOKEN_ROUTE_UNAVAILABLE' };
+    const [inputAsset, outputAsset] = action.side === 'BUY' ? [quote, token] : [token, quote];
+    return { ok: true, strategy: { version: 1, action: 'swap', network: action.token.network, inputAsset, outputAsset, amount: action.amount, slippageBps: action.slippageBps } };
   }
   const routes = EXECUTION_ROUTES[action.asset];
   if (!routes) return { ok: false, code: 'AUTOMATION_ASSET_UNSUPPORTED' };
@@ -99,7 +111,8 @@ export function observedAssetOf(strategy: StrategySpec): ObservedAsset | null {
 export function sideOf(strategy: StrategySpec): Side | null {
   const mint = tradedMintOf(strategy);
   if (mint && strategy.action === 'swap') return strategy.outputAsset.startsWith(`${mint}@`) ? 'BUY' : 'SELL';
-  const asset = tradedAssetOf(strategy);
-  if (!asset || strategy.action !== 'swap') return null;
-  return strategy.outputAsset === asset ? 'BUY' : 'SELL';
+  if (strategy.action !== 'swap') return null;
+  const quote = quoteOfNetwork(strategy.network);
+  if (!quote || strategy.inputAsset === strategy.outputAsset) return null;
+  return strategy.inputAsset === quote ? 'BUY' : strategy.outputAsset === quote ? 'SELL' : null;
 }

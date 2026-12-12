@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** CG-008: Portuguese for Market Monitoring in the chat (domain/market-monitoring-chat.ts), new keys only. */
 export const portugueseMarketMonitoringChat: Readonly<Record<string, string>> = Object.freeze({
+  'Name one token by its exact address and network so FloFi knows which price to monitor.':
+    'Informe o endereço exato e a rede de um único token para a FloFi saber qual preço monitorar.',
+  'FloFi cannot verify a swap for this exact contract and decimals in the {0} catalog. A price alert is still possible.':
+    'A FloFi não consegue verificar um swap desse contrato e casas decimais no catálogo de {0}. Ainda é possível criar um alerta de preço.',
   'this token': 'esse token',
   'How should FloFi monitor {0}? Name a price condition (for example "when it reaches $0.05" or "when it drops 10% from its current price"), or a schedule for a price report (for example "every day at 9:00" or "every Monday at 18:00").':
     'Como a FloFi deve monitorar {0}? Diga uma condição de preço (por exemplo "quando atingir $0,05" ou "quando cair 10% do preço atual") ou uma agenda para um relatório de preço (por exemplo "todo dia às 9h" ou "toda segunda às 18h").',

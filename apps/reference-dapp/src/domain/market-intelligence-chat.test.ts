@@ -286,9 +286,9 @@ describe('partial or unavailable CoinGecko data', () => {
     expect(await other({ kind: 'DISCOVER', ask: { mode: 'new' } })).toMatchObject({ discoveries: [{ unavailable: 'MARKET_DATA_INVALID_RESPONSE' }] });
   });
 
-  it('other networks are refused plainly (Solana only)', () => {
+  it('unsupported networks are refused before reading', () => {
     const s = session();
-    expect(s.say('trending tokens on ethereum')!).toMatchObject({ kind: 'UNSUPPORTED', text: expect.stringContaining('covers Solana only') });
+    expect(s.say('trending tokens on Polygon')!).toMatchObject({ kind: 'UNSUPPORTED', text: expect.stringContaining('matching mainnet') });
     expect(s.marketRequests).toHaveLength(0);
   });
 

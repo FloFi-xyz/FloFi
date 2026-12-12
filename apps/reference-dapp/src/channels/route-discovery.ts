@@ -18,6 +18,20 @@ import { copilotToolkitOf, copilotToolsEnabled, type CopilotToolkit, type Copilo
 import { scopeOfEnv } from '../domain/network-scope';
 import { authoringCatalogPreparer } from '../server/authoring-catalogs.ts';
 import { channelCopilotToolkit } from '../server/channel-copilot-toolkit.ts';
+import { marketReadActions } from '../server/market-intelligence-reads.ts';
+import { publicRequestAllowed, WEB_MARKET_LIMIT, webMarketDeploymentLimit } from '../server/public-request-limit.ts';
+import { marketReader } from '../state/copilot-market-reads.ts';
+import type { ChannelContext } from './core/service.ts';
+import type { ChannelHost } from './runtime.ts';
+
+/** Public facts only. Charge this conversation before drawing on the same deployment budget as web reads.
+ * The deployment bucket is shared, so neither the webhook IP nor a Telegram identifier is used as a client address. */
+export function channelMarketReads(env: Env, host: ChannelHost, store: Pick<ChannelContext['store'], 'allow'>, now: () => Date): NonNullable<ChannelContext['market']> | null {
+  if (!copilotToolsEnabled(env)) return null;
+  return conversationId => marketReader(marketReadActions(async cost =>
+    await store.allow(`channel:market:${conversationId}`, WEB_MARKET_LIMIT.perMinute, 60, now(), cost)
+    && await publicRequestAllowed(async () => new Headers(), webMarketDeploymentLimit(env), env, { host: async () => host, now }, cost)));
+}
 
 type Env = Readonly<Record<string, string | undefined>>;
 export type ChannelRouteDiscoveryMode = 'live' | 'harness' | 'off';

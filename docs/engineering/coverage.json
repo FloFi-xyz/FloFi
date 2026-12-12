@@ -11254,6 +11254,7 @@
         "apps/reference-dapp/src/server/token-intelligence.ts",
         "apps/reference-dapp/src/domain/market-intelligence-chat.ts",
         "apps/reference-dapp/src/app/market-intelligence-action.ts",
+        "apps/reference-dapp/src/server/market-intelligence-reads.ts",
         "apps/reference-dapp/src/state/copilot-market-reads.ts",
         "apps/reference-dapp/src/i18n/pt-market-intelligence-chat.ts",
         "apps/reference-dapp/src/i18n/pt-market-execution.ts",

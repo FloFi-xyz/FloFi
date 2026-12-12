@@ -98,6 +98,8 @@ export const portugueseMarketIntelligenceChat: Readonly<Record<string, string>> 
   'CoinGecko is limiting requests right now; try again in a few minutes.': 'A CoinGecko está limitando as requisições agora; tente de novo em alguns minutos.',
   'This needs a paid CoinGecko plan (Analyst or above).': 'Isso exige um plano pago da CoinGecko (Analyst ou superior).',
   'CoinGecko did not answer in time.': 'A CoinGecko não respondeu a tempo.',
+  'Specify the matching mainnet for each token (Solana, Base, Ethereum, Arbitrum One or Robinhood Chain).': 'Especifique a rede principal de cada token (Solana, Base, Ethereum, Arbitrum One ou Robinhood Chain).',
+  'CoinGecko has no data for this asset on the selected network.': 'A CoinGecko não tem dados deste ativo na rede selecionada.',
   'CoinGecko has no data for this mint on Solana.': 'A CoinGecko não tem dados deste mint na Solana.',
   'CoinGecko\'s answer could not be read.': 'A resposta da CoinGecko não pôde ser lida.',
   'CoinGecko market data is not available right now ({0}); FloFi shows nothing in its place.': 'Os dados de mercado da CoinGecko não estão disponíveis agora ({0}); a FloFi não mostra nada no lugar.',

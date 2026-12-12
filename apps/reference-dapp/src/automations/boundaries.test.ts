@@ -4,8 +4,8 @@
  *
  *   1. Nothing reachable from the scheduler (dispatch route, work handlers, evaluator, notifier) can sign, hold or derive a key,
  *      submit a transaction, run an execution flow, or claim/apply/share an approval (those are the owner's, on /approve).
- *   2. The scheduler reaches no execution service: from `src/server` it uses only deployment facts, the runtime host and the saved
- *      workflow store (read). The price transport is the only network access, and it is read-only by construction.
+ *   2. The scheduler reaches no execution service: from `src/server` it uses only deployment facts, official asset catalogs, the runtime host and the saved
+ *      workflow store (read). Price and catalog reads are read-only by construction.
  *   3. The automation approval contributor and the owner's server actions never execute anything either.
  *   4. No automation module writes the generic handoff table: approvals go through the platform's handoff store.
  *   5. No automation module grants an execution mode (BUILD-AUTOMATION-002's DELEGATED_WITH_LIMITS is created only by the delegation service,
@@ -70,7 +70,16 @@ describe('BUILD-AUTOMATION-001 authority boundary', () => {
     // to the same no-signing, no-key checks above.
     const servers = own.flatMap(file => importsOf(join(app, file)).filter(s => s.startsWith('.')).map(s => rel(resolve(dirname(join(app, file)), s)).replace(/\.ts$/, '') + '.ts'))
       .filter(f => f.startsWith('src/server/'));
-    expect([...new Set(servers)].sort()).toEqual(['src/server/coingecko-onchain.ts', 'src/server/deployment.ts', 'src/server/flow-runtime.ts', 'src/server/network-scope.ts']);
+    expect([...new Set(servers)].sort()).toEqual(['src/server/catalog-networks.ts', 'src/server/coingecko-onchain.ts', 'src/server/deployment.ts',
+      'src/server/flow-runtime.ts', 'src/server/network-scope.ts']);
+    // Reproducing a token swap on a cold worker requires its official asset catalog. The binding
+    // can use the gated read-only loader only, never the registry's RPC or swap runtime.
+    expect(own.filter(file => importsOf(join(app, file)).some(path => path.includes('catalog-networks')))).toEqual(['src/automations/binding.ts']);
+    expect(code('src/automations/binding.ts').split('\n').filter(line => line.includes('CATALOG_NETWORKS'))).toEqual([
+      "import { CATALOG_NETWORKS } from '../server/catalog-networks.ts';",
+      '  const { chain, mode, catalogFor } = CATALOG_NETWORKS[token.network];',
+    ]);
+    expect(code('src/server/network-catalog.ts')).toMatch(/method: 'GET', cache: 'no-store', redirect: 'error'/);
   });
 
   it('gives the Railway worker’s automation entry the same zero authority, and no approval key or engine runtime', () => {
@@ -106,7 +115,7 @@ describe('BUILD-AUTOMATION-001 authority boundary', () => {
     expect(code('src/automations/operations.ts')).toMatch(/AUTOMATION_OPERATIONS = Object\.freeze\(\['overview', 'create', 'setState', 'rebind', 'history', 'open', 'dismiss', 'prepareWatch', 'telegramLinkCode',\s+'telegramUnlink', 'replace'\]/);
   });
 
-  it('reaches the network only through the read-only price transport, which refuses every non-read method', () => {
+  it('keeps direct RPC calls confined to the read-only price transport, which refuses every non-read method', () => {
     for (const file of SOURCES.filter(f => !f.endsWith('price-source.ts'))) expect(code(file), file).not.toMatch(/\bfetch\(|node:https?|undici/);
     const transport = code('src/automations/price-source.ts');
     expect(transport).toMatch(/PRICE_RPC_METHODS: ReadonlySet<string> = new Set\(\['eth_chainId', 'eth_call'\]\)/);

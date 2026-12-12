@@ -1,25 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * CG-008: Market Monitoring in the V2 chat. A request to be told, or to have a swap prepared, when a Solana token the conversation identified (a
+ * CG-008: Market Monitoring in the V2 chat. A request to be told, or to have a swap prepared, when a token the conversation identified (a
  * discovered, researched or held token: `MarketContext`) meets a price condition, or to watch it on a schedule, becomes a proposal of the existing
  * Automations domain (`AUTOMATION_PROPOSAL`, the same card and creation path as every other automation). FloFi answers it itself; a model never
  * reads or writes it.
  *
- * - Identity: the token is its exact mint (from the list, the token researched last, or a pasted mint). A symbol is never resolved to a mint, and
+ * - Identity: the token is its network and exact address (from the list, the token researched last, or a pasted address).
  *   SOL, ETH, BTC, USDC and USDT keep the existing automation path (the deployment's verified feeds).
  * - The condition is the person's own: a price above or below a value, "reaches" a value (its direction from CoinGecko's current reference price,
  *   said so), or a percentage rise or drop from a stated price or from the current reference price (read, and stated in the proposal). Checked every
  *   15 minutes with CoinGecko's reference price: periodic reads, never real-time.
- * - An action is only the one the person asked for: a Jupiter swap of USDC into the token, or of the token into USDC, prepared when the condition
+ * - An action is only the one the person asked for: a swap against USDC (USDG on Robinhood Chain), prepared when the condition
  *   is met and signed by the owner after a fresh simulation and Review. A proposal authorizes nothing.
  *
  * Pure: no network, wallet or model. Copy is English with its Portuguese in `i18n/pt-market-monitoring-chat.ts` (`translate`).
  */
-import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { copilotNetworksMentioned, networkIdentity, networkOfCopilot } from './network-registry';
+import { exactCatalogSymbol } from './asset-catalogs';
+import { marketReferences } from './market-execution';
+import { onchainTokenIdentity } from './onchain-market';
 import { translate } from '../i18n/translate';
-import { validateAutomationInput, type AutomationInput } from './copilot-automation';
+import { monitorNetwork, monitorQuote, monitorSwap, validateAutomationInput, type AutomationInput } from './copilot-automation';
 import { DEFAULT_SLIPPAGE_BPS } from './slippage-policy';
-import { marketUnsupportedText, ORDINAL_WORDS, priceText, shownText, unavailableText, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
+import { marketUnsupportedText, mintsIn, ORDINAL_WORDS, UNSUPPORTED_MARKET_NETWORK, priceText, shownText, unavailableText, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
 
 type Language = 'EN' | 'PT';
 /** How often a token condition is checked (the existing chat default for price triggers). */
@@ -36,7 +40,7 @@ export type MarketMonitorTurn =
   | { readonly kind: 'PROPOSE'; readonly token: MarketTokenRef; readonly plan: MonitorPlan }
   | { readonly kind: 'ASK'; readonly reason: 'SCHEDULE' | 'TIME' | 'THRESHOLD' | 'REFERENCE' | 'AMOUNT'; readonly token: MarketTokenRef; readonly pending: MonitorPending | null }
   | { readonly kind: 'AMBIGUOUS'; readonly name: string; readonly candidates: readonly { readonly position: number; readonly token: MarketTokenRef }[] }
-  | { readonly kind: 'UNSUPPORTED'; readonly reason: 'NO_LIST' | 'POSITION' | 'WATCH_ACTION' };
+  | { readonly kind: 'UNSUPPORTED'; readonly reason: 'NO_LIST' | 'POSITION' | 'WATCH_ACTION' | 'IDENTITY' };
 
 // ---------------------------------------------------------------------------------------------------------------- words
 const word = (source: string) => new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${source})(?![\p{L}\p{N}])`, 'iu');
@@ -57,19 +61,18 @@ const ACTION = word(String.raw`prepare|buy|swap|sell|compr\w*|vend\w*|troc\w*|pr
 const SELL = word(String.raw`sell|vend\w*`);
 // Requests about SOL, ETH, BTC, USDC or USDT keep the existing automation path (the deployment's verified feeds).
 const LISTED = word(String.raw`SOL|ETH|BTC|USDC|USDT|WETH|WBTC|solana|ethereum|bitcoin`);
-// An uppercase SOL, ETH or BTC beside "it" / "this token": the request is about that asset (the existing automation path).
-const LISTED_SYMBOL = /(?<![\p{L}\p{N}$])\$?(?:SOL|ETH|BTC|WETH|WBTC|USDT)(?![\p{L}\p{N}])/u;
+// A fixed-feed asset beside a token reference never changes the subject of its price condition.
+const LISTED_SYMBOL = /(?<![\p{L}\p{N}$])\$?(?:SOL|ETH|BTC|WETH|WBTC|USDT)(?![\p{L}\p{N}])/iu;
 // Portuguese weekdays that are also ordinals ("segunda", "quinta", "sexta"): read as a schedule, never as a position, when written as one.
 const PT_WEEKDAY_SCHEDULE = /(?:(?:tod[ao]s?\s+(?:as\s+)?|cada\s+|na\s+|nas\s+|às\s+)?(?:segunda|terça|terca|quarta|quinta|sexta)-feiras?)|(?:(?<![\p{L}\p{N}])(?:tod[ao]s?(?:\s+as)?|cada|na|nas)\s+(?:segunda|terça|terca|quarta|quinta|sexta)s?(?![\p{L}\p{N}])(?!\s+(?:moeda|op[çc][ãa]o|posi[çc][ãa]o|coloca[çc][ãa]o|da\s+lista|do\s+ranking)))/giu;
 const PT_ORDINAL_USE = /(?<![\p{L}\p{N}])(?:segunda|quarta|quinta|sexta)\s+(?:moeda|op[çc][ãa]o|posi[çc][ãa]o|coloca[çc][ãa]o|cripto\w*|da\s+lista|do\s+ranking)/giu;
 const PT_BARE_WEEKDAY = /(?<![\p{L}\p{N}])(?:segunda|terça|terca|quarta|quinta|sexta)(?![\p{L}\p{N}-])(?!\s+(?:moeda|op[çc][ãa]o|posi[çc][ãa]o|da\s+lista|do\s+ranking))/giu;
-const FOCUS = word(String.raw`this\s+token|that\s+token|this\s+one|that\s+one|it|the\s+token\s+(?:we|i|you)\s+(?:just\s+)?(?:researched|analy[sz]ed|looked\s+at|discussed)|` +
+const FOCUS = word(String.raw`(?:this|that)\s+(?:(?:base|ethereum|arbitrum(?:\s+one)?|robinhood(?:\s+chain)?|solana)\s+)?(?:stock\s+)?token|this\s+one|that\s+one|it|the\s+token\s+(?:we|i|you)\s+(?:just\s+)?(?:researched|analy[sz]ed|looked\s+at|discussed)|` +
   String.raw`esse\s+token|este\s+token|essa\s+moeda|esta\s+moeda|ele|o\s+token\s+que\s+(?:acabamos\s+de\s+|acabei\s+de\s+)?(?:pesquis\w*|analis\w*)`);
-const MINT = /(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/;
-const MINTS = new RegExp(MINT.source, 'g');
+const MINTS = /(?<![A-Za-z0-9])(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})(?![A-Za-z0-9])/g;
 const PRICE = /(?:US\$|\$)\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s*(?:usd|dollars?|d[óo]lares?)(?![\p{L}])/iu;
 const PERCENT = /(\d+(?:[.,]\d+)?)\s*%/;
-const AMOUNT_USDC = /(\d+(?:[.,]\d+)?)\s*USDC(?![\p{L}])/iu;
+const AMOUNT_STABLE = /(?<![\p{L}\p{N}.,$])(\d+(?:[.,]\d+)?)\s*(USDC|USDG)(?![\p{L}])/iu;
 
 // Portuguese a monitoring request is written in ("avise-me quando", "monitore esse token diariamente"), where the chat's own reading finds too few words.
 const PT_CUES = word(String.raw`avis(?:e|a|ar)(?:-?me)?|me\s+avis(?:e|a)|notifi(?:que|ca|car)|monitor(?:e|a|ar)|acompanh(?:e|a|ar)|vigi(?:e|a|ar)|quando|assim\s+que|diariamente|semanalmente|atingir|chegar\s+a|cair|subir|esse\s+token|este\s+token|todo\s+dia|toda\s+semana`);
@@ -107,36 +110,64 @@ const positionOf = (text: string): number | null => {
   if (numbered) found.push({ at: numbered.index, index: Number(numbered[1]) - 1 });
   return found.length ? found.sort((a, b) => a.at - b.at)[0]!.index : null;
 };
-const fromContext = (context: MarketContext | null, mint: string): MarketTokenRef =>
-  context?.list.find(token => token.address === mint) ?? context?.focus.find(token => token.address === mint) ?? { address: mint, symbol: null, name: null };
+const chainOf = (token: MarketTokenRef) => token.chain ?? SOLANA_MAINNET_CHAIN;
+const conflict = { kind: 'UNSUPPORTED', reason: 'IDENTITY' } as const;
+const matchesNetwork = (text: string, token: MarketTokenRef) => !UNSUPPORTED_MARKET_NETWORK.test(text) && copilotNetworksMentioned(text).every(id => networkOfCopilot(id).chain === chainOf(token));
 /**
- * The token the words name: a pasted mint, a position in the list, or the token researched last ("this token"); a symbol only when exactly one
- * listed token has it. `focus`: named by "it" / "this token" (an uppercase SOL, ETH or BTC beside it keeps the existing path).
+ * The token the words name: a network-scoped address, a position in the list, or the token researched last ("this token"); a symbol only when exactly one
+ * listed token has it. `focus`: named by "it" / "this token" (SOL, ETH or BTC beside it keeps the existing path).
  */
 function subjectOf(text: string, context: MarketContext | null): { readonly token: MarketTokenRef; readonly focus: boolean } | Extract<MarketMonitorTurn, { kind: 'AMBIGUOUS' | 'UNSUPPORTED' }> | null {
-  const mint = MINT.exec(text)?.[0];
-  if (mint) return { token: fromContext(context, mint), focus: false };
+  const addresses = mintsIn(text);
+  // A malformed contract or a pool id alongside an ordinal cannot be ignored.
+  if (/\b0x[0-9a-z]+/i.test(text.replace(MINTS, ' '))) return conflict;
+  if (addresses.length > 1) return conflict;
+  const mint = addresses[0];
   // With a weekly schedule, a bare "segunda" / "sexta" is its day ("semanalmente, sexta às 9h"), unless it is written as a position of the list.
-  const position = positionOf((WEEKLY.test(text) ? text.replace(PT_BARE_WEEKDAY, ' ') : text).replace(PT_WEEKDAY_SCHEDULE, ' '));
+  const reference = (WEEKLY.test(text) ? text.replace(PT_BARE_WEEKDAY, ' ') : text).replace(PT_WEEKDAY_SCHEDULE, ' ').replace(MINTS, ' ');
+  const position = positionOf(reference);
   if (position !== null) {
     if (!context?.list.length) return { kind: 'UNSUPPORTED', reason: 'NO_LIST' };
-    const token = context.list[position];
+    const resolved = marketReferences(reference, context);
+    if (resolved && 'kind' in resolved && resolved.kind === 'UNSUPPORTED' && resolved.reason === 'POSITION') return { kind: 'UNSUPPORTED', reason: 'POSITION' };
+    if (resolved && ('kind' in resolved || resolved.tokens.length > 1)) return conflict;
+    const token = resolved?.tokens[0] ?? context.list[position];
+    if (mint && token?.address !== mint) return conflict;
     return token ? { token, focus: false } : { kind: 'UNSUPPORTED', reason: 'POSITION' };
   }
-  if (FOCUS.test(text) && context?.focus.length) return { token: context.focus[0]!, focus: true };
-  const plain = text.replace(/\d+(?:[.,]\d+)?\s*USDC/giu, ' ');
+  if (mint) {
+    const known = [...context?.list ?? [], ...context?.focus ?? []].filter(token => token.address === mint && matchesNetwork(text, token));
+    if (new Set(known.map(chainOf)).size > 1) return conflict;
+    const chain = known[0] ? chainOf(known[0]) : mint.startsWith('0x') ? copilotNetworksMentioned(text).map(networkOfCopilot)[0]?.chain : SOLANA_MAINNET_CHAIN;
+    if (!chain || !onchainTokenIdentity(chain, mint)) return conflict;
+    return { token: known[0] ?? { ...chain !== SOLANA_MAINNET_CHAIN ? { chain } : {}, address: mint, name: null, symbol: null }, focus: false };
+  }
+  const plain = text.replace(/(?:\d+(?:[.,]\d+)?\s*|(?:for|to|into|por|para)\s+)(?:USDC|USDG)\b/giu, ' ');
   const listed = (context?.list ?? []).map((token, position) => ({ position, token }));
   // "$WOJAK" as written; else the first word in capitals that is a listed token's symbol or a verified asset ("0.05 USD" names no token).
   const capitals = [...plain.matchAll(/(?<![\p{L}\p{N}$])([A-Z][A-Z0-9]{2,11})(?![\p{L}\p{N}])/gu)].map(match => match[1]!);
   const name = /\$([A-Za-z][A-Za-z0-9]{1,11})\b/u.exec(plain)?.[1]
     ?? capitals.find(value => LISTED.test(value) || listed.some(({ token }) => shownText(token.symbol, 20)?.toLowerCase() === value.toLowerCase()));
-  if (name && LISTED.test(name)) return null;
+  if (name && LISTED.test(name) && !FOCUS.test(text)) return null;
   // "$WOJAK" or "WOJAK" as written; else a listed symbol written in any case ("Bonk", "bonk"), never one that is a word of the request itself.
-  const symbol = name ?? [...new Set(listed.map(({ token }) => shownText(token.symbol, 20)).filter((value): value is string => value !== null && /^[\p{L}\p{N}]{3,20}$/u.test(value)
+  const symbol = (name && !LISTED.test(name) ? name : null) ?? [...new Set(listed.map(({ token }) => shownText(token.symbol, 20)).filter((value): value is string => value !== null && /^[\p{L}\p{N}]{3,20}$/u.test(value)
     && !REQUEST_WORDS.test(value) && !LISTED.test(value) && word(value).test(plain)))]
     .sort((a, b) => word(a).exec(plain)!.index - word(b).exec(plain)!.index)[0] ?? null;
-  if (!symbol) return null;
-  const candidates = listed.filter(({ token }) => shownText(token.symbol, 20)?.toLowerCase() === symbol.toLowerCase());
+  if (!symbol) {
+    if (!FOCUS.test(text) || !context?.focus.length) return null;
+    const focused = context.focus.filter(token => matchesNetwork(text, token));
+    return focused.length === 1 ? { token: focused[0]!, focus: true } : conflict;
+  }
+  const matches = listed.filter(({ token }) => shownText(token.symbol, 20)?.toLowerCase() === symbol.toLowerCase());
+  const candidates = matches.filter(({ token }) => matchesNetwork(text, token));
+  if (matches.length && !candidates.length) return conflict;
+  // The provider can label WETH as TSLA. Use the actual catalog match for a bare EVM symbol,
+  // otherwise ask for the exact contract. Ordinal and pasted-address reads need no catalog.
+  if (candidates.length === 1) {
+    const { token } = candidates[0]!;
+    if (chainOf(token) !== SOLANA_MAINNET_CHAIN &&
+      exactCatalogSymbol(chainOf(token), token.address, token.decimals ?? null)?.toLowerCase() !== symbol.toLowerCase()) return conflict;
+  }
   return candidates.length === 1 ? { token: candidates[0]!.token, focus: true } : candidates.length > 1 ? { kind: 'AMBIGUOUS', name: symbol, candidates } : null;
 }
 // Words of a monitoring request: a listed token whose symbol is one of them is named by its position or mint, never by that word.
@@ -162,20 +193,31 @@ export function marketMonitorTurn(text: string, context: (MarketContext & { read
   if (pending && !monitor && !priced) {
     const time = timeWritten(plain) ?? pending.time, frequency = frequencyOf(said) ?? pending.frequency;
     if (time === pending.time && frequency === pending.frequency) return null;
+    if (!matchesNetwork(text, pending.token)) return conflict;
+    const subject = subjectOf(text, context);
+    if (subject && ('kind' in subject || subject.token.address !== pending.token.address || chainOf(subject.token) !== chainOf(pending.token))) return conflict;
+    if (LISTED_SYMBOL.test(plain)) return conflict;
     return complete(pending.token, frequency, frequency === 'WEEKLY' ? weekdayOf(said) ?? pending.weekday : null, time);
   }
   // "When it reaches $0.05 ..." is a condition; so is "if it reaches $0.05, buy 25 USDC of it": an "if" only with the swap it would prepare and a
   // movement of the price ("swap 10 USDC into it with 1% slippage if possible" is an order for now, never a condition).
   const moves = [ABOVE, BELOW, REACH, DROP, RISE].some(pattern => pattern.test(plain));
-  const conditional = priced && (WHEN.test(plain) || (IF.test(plain) && ACTION.test(plain) && moves));
+  const target = word(String.raw`target\s+price|pre[çc]o[\s-]+alvo`).test(plain);
+  const conditional = (priced || (target && ACTION.test(plain) && moves)) && (WHEN.test(plain) || (IF.test(plain) && ACTION.test(plain) && moves));
   if (!monitor && (!conditional || /\?\s*$/.test(text))) return null;
+  if (UNSUPPORTED_MARKET_NETWORK.test(text)) return conflict;
   const found = subjectOf(text, context) ?? (pending ? { token: pending.token, focus: false } : null);
   if (!found) return null;
   if ('kind' in found) return found;
   const subject = found.token;
   // A condition written on SOL, ETH or BTC ("if SOL drops below $100, buy ... of the second token") is never read as one on the token named.
   if (listedMint(subject.address) || LISTED_SYMBOL.test(plain)) return null;
-  const action = ACTION.test(plain) ? actionOf(plain) : null;
+  if (/\b(?:USDC|USDG)\s+(?:drops?|rises?|falls?|hits?|reaches|cair|subir|atingir)\b/iu.test(plain)) return conflict;
+  if (!matchesNetwork(text, subject)) return conflict;
+  if (subject.address === 'native') return null; // Native price conditions use the existing Chainlink path.
+  const network = monitorNetwork(chainOf(subject));
+  if (!network) return conflict;
+  const action = ACTION.test(plain) ? actionOf(plain, monitorQuote(network)) : null;
   const percent = PERCENT.exec(plain), price = PRICE.exec(plain);
   const ask = (reason: Extract<MarketMonitorTurn, { kind: 'ASK' }>['reason']): MarketMonitorTurn => ({ kind: 'ASK', reason, token: subject, pending: null });
   if (percent && (DROP.test(plain) || RISE.test(plain))) {
@@ -189,6 +231,7 @@ export function marketMonitorTurn(text: string, context: (MarketContext & { read
     return { kind: 'PROPOSE', token: subject, plan: { type: 'PERCENT', direction: DROP.test(plain) ? 'DROP' : 'RISE', percent: amount, reference, action } };
   }
   if (price) {
+    if (plain.match(new RegExp(PRICE.source, 'giu'))!.length > 1) return ask('THRESHOLD');
     const threshold = decimalWritten(price[1] ?? price[2]!);
     if (!threshold) return ask('THRESHOLD');
     const below = BELOW.test(plain), above = ABOVE.test(plain);
@@ -197,7 +240,7 @@ export function marketMonitorTurn(text: string, context: (MarketContext & { read
     if (action === 'INVALID') return ask('AMOUNT');
     return { kind: 'PROPOSE', token: subject, plan: { type: 'PRICE', direction, threshold, action } };
   }
-  if (percent) return ask('THRESHOLD');
+  if (percent || conditional) return ask('THRESHOLD');
   if (!monitor) return null;
   // A watch reports what FloFi observed; it never prepares a trade.
   if (action) return { kind: 'UNSUPPORTED', reason: 'WATCH_ACTION' };
@@ -211,14 +254,17 @@ function complete(token: MarketTokenRef, frequency: 'DAILY' | 'WEEKLY' | null, w
   return { kind: 'PROPOSE', token, plan: { type: 'WATCH', frequency, weekday: frequency === 'WEEKLY' ? weekday : null, time } };
 }
 /** The swap the person asked for: USDC into the token (BUY), or the token into USDC (SELL), with its amount; 'INVALID' when the amount is unclear. */
-function actionOf(text: string): Action | 'INVALID' | null {
+function actionOf(text: string, quote: string): Action | 'INVALID' | null {
   if (SELL.test(text)) {
+    if (AMOUNT_STABLE.test(text) || word(String.raw`percent|por\s+cento`).test(text)) return 'INVALID';
+    if (/\b(?:USDC|USDG)\b/i.test(text) && !word(quote).test(text)) return 'INVALID';
     // "sell 25% of it" states no amount of the token: the amount is asked, never read as 25 tokens.
-    const amount = /(?:sell|vend\w*)\s+(\d+(?:[.,]\d+)?)(?![\d.,]*\s*%)/iu.exec(text);
+    const amount = /(?:sell|vend\w*)\s+(\d+(?:[.,]\d+)?)(?![\d.,]*\s*(?:%|usd|dollars?|d[óo]lares?))/iu.exec(text);
     const value = amount ? decimalWritten(amount[1]!) : null;
     return value ? { side: 'SELL', amount: value } : 'INVALID';
   }
-  const amount = AMOUNT_USDC.exec(text), value = amount ? decimalWritten(amount[1]!) : null;
+  if ((text.match(new RegExp(AMOUNT_STABLE.source, 'giu'))?.length ?? 0) !== 1) return 'INVALID';
+  const amount = AMOUNT_STABLE.exec(text), value = amount && amount[2]?.toUpperCase() === quote ? decimalWritten(amount[1]!) : null;
   return value ? { side: 'BUY', amount: value } : 'INVALID';
 }
 
@@ -250,13 +296,18 @@ const ASK_TEXT: Readonly<Record<Extract<MarketMonitorTurn, { kind: 'ASK' }>['rea
   REFERENCE: 'From which price should the percentage be measured: a USD price you state (for example "from $0.04"), or {0}\'s current reference price ("from its current price")?',
   AMOUNT: 'How much should the prepared swap use? Name the amount, for example "10 USDC" to buy {0}, or "sell 1000" to sell it.',
 };
-export const marketMonitorAskText = (turn: Extract<MarketMonitorTurn, { kind: 'ASK' }>, language: Language) => translate(language, ASK_TEXT[turn.reason], label(turn.token, language));
-export const marketMonitorUnsupportedText = (reason: Extract<MarketMonitorTurn, { kind: 'UNSUPPORTED' }>['reason'], language: Language) => reason === 'WATCH_ACTION'
+export function marketMonitorAskText(turn: Extract<MarketMonitorTurn, { kind: 'ASK' }>, language: Language): string {
+  const text = translate(language, ASK_TEXT[turn.reason], label(turn.token, language));
+  return turn.reason === 'AMOUNT' && monitorNetwork(chainOf(turn.token)) === 'robinhood' ? text.replace('10 USDC', '10 USDG') : text;
+}
+export const marketMonitorUnsupportedText = (reason: Extract<MarketMonitorTurn, { kind: 'UNSUPPORTED' }>['reason'], language: Language) => reason === 'IDENTITY'
+  ? translate(language, 'Name one token by its exact address and network so FloFi knows which price to monitor.')
+  : reason === 'WATCH_ACTION'
   ? translate(language, 'A scheduled price report only says what FloFi observed; it never prepares a trade. To prepare a swap, name a price condition instead (for example "when it reaches $0.05, prepare a swap of 10 USDC into it").')
   : marketUnsupportedText(reason, language);
 export function marketMonitorAmbiguous(turn: Extract<MarketMonitorTurn, { kind: 'AMBIGUOUS' }>, language: Language): string {
   return [translate(language, 'More than one listed token is called {0}, and FloFi never picks one by its symbol:', shownText(turn.name, 20) ?? ''),
-    ...turn.candidates.map(({ position, token }) => `${position + 1}. ${label(token, language)} · mint ${token.address}`),
+    ...turn.candidates.map(({ position, token }) => `${position + 1}. ${label(token, language)} · ${networkIdentity(chainOf(token))?.name} · ${token.address}`),
     translate(language, 'Which one should FloFi monitor? Say its position ("the 2nd") or paste its mint address.')].join('\n');
 }
 const utc = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
@@ -267,21 +318,28 @@ const utc = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
  */
 export function marketMonitorAnswer(turn: Extract<MarketMonitorTurn, { kind: 'PROPOSE' }>, facts: CopilotMarketFacts | undefined, read: boolean, timezone: string,
   now: number, language: Language): { readonly text: string; readonly read?: CopilotMarketRead; readonly automation?: AutomationInput } {
-  const { token, plan } = turn, mint = token.address;
+  const { token, plan } = turn, mint = token.address, chain = chainOf(token), network = monitorNetwork(chain);
+  if (!network || !onchainTokenIdentity(chain, mint)) return { text: marketMonitorUnsupportedText('IDENTITY', language) };
   const needsPrice = (plan.type === 'PRICE' && plan.direction === 'REACH') || (plan.type === 'PERCENT' && plan.reference === 'CURRENT');
   const known = typeof token.decimals === 'number' ? token.decimals : null;
-  const found = facts?.research?.find(item => item.address === mint);
-  if ((needsPrice || known === null) && !found) return read ? { text: unavailableText('MARKET_DATA_UNAVAILABLE', language) } : { text: '', read: { kind: 'RESEARCH', addresses: [mint] } };
+  const found = facts?.research?.find(item => item.address === mint && (item.chain ?? SOLANA_MAINNET_CHAIN) === chain);
+  if ((needsPrice || known === null) && !found) return read ? { text: unavailableText('MARKET_DATA_UNAVAILABLE', language) } : { text: '', read: { kind: 'RESEARCH', addresses: [mint], ...network === 'solana' ? {} : { chains: [chain] } } };
   const research = found?.view?.research ?? null;
+  if (research && (research.identity.chain !== chain || research.identity.address !== mint
+    || (research.token && (research.token.chain !== chain || research.token.address !== mint))
+    || (known !== null && research.token?.decimals != null && known !== research.token.decimals)))
+    return { text: marketMonitorUnsupportedText('IDENTITY', language) };
   const decimals = known ?? research?.token?.decimals ?? null;
   if (decimals === null) return { text: found?.unavailable ? unavailableText(found.unavailable, language)
     : translate(language, 'CoinGecko does not state the decimals of mint {0}, so FloFi cannot monitor it by its exact identity.', mint) };
-  const current = research?.market?.priceUsd ?? null, currentText = current === null ? null : priceDecimal(current);
+  const current = research?.stale ? null : research?.market?.priceUsd ?? null, currentText = current === null ? null : priceDecimal(current);
   if (needsPrice && !currentText) return { text: found?.unavailable ? unavailableText(found.unavailable, language)
     : translate(language, 'CoinGecko states no current price for {0}. Name the USD price to measure from, and FloFi will propose it.', label(token, language)) };
-  const tokenRef = { network: 'solana' as const, mint, decimals, symbol: symbolOf(token.symbol ?? research?.token?.symbol) };
+  const canonical = network === 'solana' ? null : exactCatalogSymbol(chain, mint, decimals);
+  const tokenRef = { network, mint, decimals, symbol: symbolOf(canonical ?? token.symbol ?? research?.token?.symbol) };
   const shown = label({ ...token, symbol: tokenRef.symbol }, language), short = tokenRef.symbol ?? `${mint.slice(0, 4)}…${mint.slice(-4)}`;
-  const lines = [translate(language, 'Token: {0} · mint {1} (Solana).', shown, mint)];
+  const networkName = networkIdentity(chain)!.name;
+  const lines = [network === 'solana' ? translate(language, 'Token: {0} · mint {1} (Solana).', shown, mint) : `${shown} · ${mint} (${networkName})`];
   let input: AutomationInput;
   if (plan.type === 'WATCH') {
     input = { version: 1, kind: 'DAILY_WATCH', name: translate(language, '{0} price report', short), schedule: { frequency: plan.frequency, weekday: plan.weekday, time: plan.time, timezone },
@@ -289,7 +347,7 @@ export function marketMonitorAnswer(turn: Extract<MarketMonitorTurn, { kind: 'PR
     lines.push(plan.frequency === 'DAILY' ? translate(language, 'FloFi will report {0}\'s CoinGecko reference price every day at {1} ({2}).', shown, plan.time, timezone)
       : translate(language, 'FloFi will report {0}\'s CoinGecko reference price every week on {1} at {2} ({3}).', shown, translate(language, WEEKDAY_NAMES[plan.weekday! - 1]!), plan.time, timezone));
   } else {
-    if (plan.type === 'PRICE' && plan.direction === 'REACH' && plan.threshold === currentText)
+    if (plan.type === 'PRICE' && plan.direction === 'REACH' && compareDecimals(plan.threshold, currentText!) === 0)
       return { text: translate(language, '{0} is at {1} now. Should FloFi notify you when it rises above or falls below that price?', shown, `$${currentText}`) };
     // "Reaches": above when the value is over the current reference price, below when it is under it (said in the proposal).
     const above = plan.type === 'PRICE' && (plan.direction === 'ABOVE' || (plan.direction === 'REACH' && compareDecimals(plan.threshold, currentText!) > 0));
@@ -298,7 +356,7 @@ export function marketMonitorAnswer(turn: Extract<MarketMonitorTurn, { kind: 'PR
       ? { type: plan.direction === 'DROP' ? 'PERCENT_DROP' as const : 'PERCENT_RISE' as const, asset: 'TOKEN' as const, token: tokenRef, reference: reference!, percent: plan.percent,
         checkEveryMinutes: MONITOR_CHECK_EVERY_MINUTES }
       : { type: above ? 'PRICE_ABOVE' as const : 'PRICE_BELOW' as const, asset: 'TOKEN' as const, token: tokenRef, threshold: plan.threshold, checkEveryMinutes: MONITOR_CHECK_EVERY_MINUTES };
-    const action = plan.action ? { kind: 'ROUTE' as const, asset: 'TOKEN' as const, token: tokenRef, side: plan.action.side, network: 'solana' as const, amount: plan.action.amount,
+    const action = plan.action ? { kind: 'ROUTE' as const, asset: 'TOKEN' as const, token: tokenRef, side: plan.action.side, network, amount: plan.action.amount,
       slippageBps: DEFAULT_SLIPPAGE_BPS } : null;
     input = { version: 1, kind: 'PRICE_TRIGGER', name: translate(language, '{0} price alert', short), timezone, condition, action,
       limits: { maxAmountPerExecution: plan.action?.amount ?? null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, expiresAt: null };
@@ -308,7 +366,11 @@ export function marketMonitorAnswer(turn: Extract<MarketMonitorTurn, { kind: 'PR
     lines.push(translate(language, 'FloFi will check {0}\'s CoinGecko reference price every {1} minutes and notify you {2}.', shown, String(MONITOR_CHECK_EVERY_MINUTES), what));
     if (current !== null && research) lines.push(translate(language, 'Now: {0} (CoinGecko reference price, retrieved {1}).', priceText(current, language), utc(research.retrievedAt)));
     if (plan.type === 'PRICE' && plan.direction === 'REACH') lines.push(translate(language, '"Reaches" is read from the current price: the alert fires when the price crosses that value.'));
-    if (plan.action) lines.push(plan.action.side === 'BUY'
+    if (action && network !== 'solana') {
+      const route = monitorSwap(action);
+      if (!route.ok || route.strategy.action !== 'swap') return { text: translate(language, 'FloFi cannot verify a swap for this exact contract and decimals in the {0} catalog. A price alert is still possible.', networkName) };
+      lines.push(translate(language, 'Prepare {0} {1} → {2} on {3}', action.amount, route.strategy.inputAsset, route.strategy.outputAsset, networkName));
+    } else if (plan.action) lines.push(plan.action.side === 'BUY'
       ? translate(language, 'When it is met, FloFi prepares a Jupiter swap of {0} USDC into {1} on Solana, with a fresh quote and simulation, for you to review and sign.', plan.action.amount, shown)
       : translate(language, 'When it is met, FloFi prepares a Jupiter swap of {0} {1} into USDC on Solana, with a fresh quote and simulation, for you to review and sign.', plan.action.amount, shown));
   }

@@ -1,6 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** CG-005: Portuguese for Intelligence to Execution in the chat (domain/market-execution.ts), new keys only. */
 export const portugueseMarketExecution: Readonly<Record<string, string>> = Object.freeze({
+  'The token and network references conflict. Name the token on its original network and specify any other funding or receiving network.':
+    'As referências ao token e à rede são incompatíveis. Indique o token na rede original e qualquer outra rede de origem ou destino.',
+  'FloFi cannot verify this contract in the official swap catalog right now. No swap was prepared.':
+    'A FloFi não consegue verificar este contrato no catálogo oficial de trocas agora. Nenhuma troca foi preparada.',
+  'This contract is outside the swap catalog for this network. FloFi cannot prepare that swap.':
+    'Este contrato não consta do catálogo de trocas desta rede. A FloFi não pode preparar essa troca.',
+  'The exact asset and decimals could not be verified for this network. No swap was prepared.':
+    'Não foi possível verificar o ativo exato e as casas decimais nesta rede. Nenhuma troca foi preparada.',
+  'How much should the swap spend? Please specify the quantity in token units. FloFi needs an exact input amount.':
+    'Quanto deseja gastar na troca? Indique a quantidade em unidades do token. A FloFi precisa do valor de entrada exato.',
+  'Exact market asset on {0}. The route and quote must be checked at Simulate.':
+    'Ativo exato em {0}. A rota e a cotação precisam ser verificadas na Simulação.',
   'There is no token list in this conversation to refer to yet. Ask for trending or new Solana tokens first, or paste the mint address. Nothing was prepared.':
     'Ainda não há uma lista de tokens nesta conversa. Peça primeiro os tokens em alta ou novos na Solana, ou cole o endereço do mint. Nada foi preparado.',
   'That position is not in the list FloFi showed. Use a number from the list, or paste the mint address. Nothing was prepared.':

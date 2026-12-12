@@ -32,7 +32,7 @@
  * Outcomes carry reason codes and HTTP statuses only: never the key, a request header or CoinGecko's error text.
  */
 import {
-  ONCHAIN_NETWORKS, TRENDING_DURATIONS, TRENDING_MAX_PAGE, onchainAddress, onchainNetwork, onchainTokenIdentity, poolPageFrom, tokenMarketFrom, tokenMetadataFrom,
+  ONCHAIN_NETWORKS, TRENDING_DURATIONS, TRENDING_MAX_PAGE, onchainPoolAddress, onchainAddress, onchainNetwork, onchainTokenIdentity, poolPageFrom, tokenMarketFrom, tokenMetadataFrom,
   trendingPoolsFrom, type OnchainPoolList, type OnchainPoolPage, type OnchainTokenIdentity, type OnchainTokenMarket, type OnchainTokenMetadata,
   type TrendingDuration,
 } from '../domain/onchain-market';
@@ -278,7 +278,7 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
     const config = coinGeckoConfig(env);
     if (!config) return { kind: 'UNAVAILABLE', reason: configurationProblem(env), status: null, retryAfterMs: null, source };
     if (ANALYST_ENDPOINTS.includes(endpoint) && plan() === 'demo') return { kind: 'UNAVAILABLE', reason: 'PLAN_REQUIRED', status: null, retryAfterMs: null, source };
-    const key = `${endpoint}|${path}`, kept = entries.get(key), at = now();
+    const key = `${network}|${endpoint}|${path}`, kept = entries.get(key), at = now();
     if (kept?.good && at < kept.good.freshUntil) return served(kept.good, source, null);
     if (kept?.notFoundUntil && at < kept.notFoundUntil) return { kind: 'NOT_FOUND', source };
     const planRefused = endpointPaused.get(endpoint);
@@ -382,7 +382,7 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
     ohlcv({ chain, address, pool, request }: { chain: string; address: string; pool?: string; request?: Partial<OhlcvRequest> }): Promise<OnchainRead<OhlcvSeries>> {
       const identity = onchainTokenIdentity(chain, address), network = onchainNetwork(chain);
       if (!network) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
-      const poolAddress = pool === undefined ? null : onchainAddress(network, pool);
+      const poolAddress = pool === undefined ? null : onchainPoolAddress(network, pool);
       if (!identity || (pool !== undefined && !poolAddress)) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_ADDRESS' });
       const asked = ohlcvRequest(request);
       if (!asked) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_PARAMETER' });
@@ -397,7 +397,7 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
     trades({ chain, address, pool }: { chain: string; address: string; pool?: string }): Promise<OnchainRead<TradeList>> {
       const identity = onchainTokenIdentity(chain, address), network = onchainNetwork(chain);
       if (!network) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
-      const poolAddress = pool === undefined ? null : onchainAddress(network, pool);
+      const poolAddress = pool === undefined ? null : onchainPoolAddress(network, pool);
       if (!identity || (pool !== undefined && !poolAddress)) return Promise.resolve({ kind: 'UNSUPPORTED', reason: 'INVALID_ADDRESS' });
       return poolAddress
         ? read('pool_trades', network.network, `/onchain/networks/${network.network}/pools/${poolAddress}/trades?token=${identity.address}`,

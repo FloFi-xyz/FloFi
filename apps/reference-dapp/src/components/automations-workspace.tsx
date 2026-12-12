@@ -132,7 +132,7 @@ function PendingCard({ o, rule, highlighted, capabilities, busy, run, onPropose,
       <span className="automation-badge" data-state={o.state}>{t(OCCURRENCE_LABEL[o.state] ?? o.state)}</span></header>
     {o.kind === 'SCHEDULE' && <p>{t('Scheduled for')} <When iso={o.dueAt} zone={zone}/></p>}
     {o.observations.length > 0 && o.kind === 'PRICE' && rule?.condition && <p>{text.condition(rule.condition)} — {t('met')}: <Observation o={o.observations[0]!}/></p>}
-    {o.kind === 'WATCH' ? <ul className="automation-watch">{o.observations.map(obs => <li key={obs.asset === 'TOKEN' && obs.token ? obs.token.mint : obs.asset}><Observation o={obs}/>
+    {o.kind === 'WATCH' ? <ul className="automation-watch">{o.observations.map(obs => <li key={obs.asset === 'TOKEN' && obs.token ? `${obs.token.network}:${obs.token.mint}` : obs.asset}><Observation o={obs}/>
       {'priceUsd' in obs && routes(obs.asset).length > 0 ? <span className="automation-row-actions">
         <button type="button" className="workspace-action" disabled={busy} onClick={() => setTrade({ asset: routes(obs.asset)[0]!.asset, side: 'BUY', network: routes(obs.asset)[0]!.network, amount: '' })}>{t('Buy')}</button>
         <button type="button" className="workspace-action" disabled={busy} onClick={() => setTrade({ asset: routes(obs.asset)[0]!.asset, side: 'SELL', network: routes(obs.asset)[0]!.network, amount: '' })}>{t('Sell')}</button></span>

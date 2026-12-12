@@ -198,3 +198,30 @@ describe('what a person reads', () => {
     expect(pt).toContain('preço de referência da CoinGecko');
   });
 });
+
+describe('mainnet token monitoring', () => {
+  const mint = '0x4200000000000000000000000000000000000006';
+  const base: MarketToken = { network: 'base', mint, symbol: 'ETH', decimals: 18 };
+  const eth: MarketToken = { ...base, network: 'ethereum' };
+  const condition = { type: 'PRICE_ABOVE', asset: 'TOKEN', token: base, threshold: '2000', checkEveryMinutes: 15 };
+  it('batches by chain and deduplicates within it, preserving identical addresses on two networks', async () => {
+    const other = { ...base, mint: '0x' + 'a'.repeat(40) };
+    const cg = coinGecko([{ body: priceBody({ [mint]: '1', [other.mint]: '2' }) }, { body: priceBody({ [mint]: '3' }) }]);
+    const data = await cg.source.observe([base, other, eth, base], cg.at());
+    expect(data.get(`base:${mint}`)).toMatchObject({ observation: { token: base, priceUsd: '1' } });
+    expect(data.get(`ethereum:${mint}`)).toMatchObject({ observation: { token: eth, priceUsd: '3', provenance: { network: 'ethereum' } } });
+    expect(priceUrls(cg.fetcher)).toEqual([expect.stringContaining(`/networks/base/token_price/${mint},${other.mint}`),
+      expect.stringContaining(`/networks/eth/token_price/${mint}`)]);
+    expect(validateAutomationInput(watch({ assets: [], tokens: [base, eth] }), START).ok).toBe(true);
+    expect(validateAutomationInput(watch({ assets: [], tokens: [other, { ...other, mint: '0x' + 'A'.repeat(40) }] }), START).ok).toBe(false);
+  });
+  it('rejects mismatched networks and decimals, and binds by catalog address despite a misleading symbol', () => {
+    for (const patch of [{ network: 'ethereum', token: base }, { network: 'base', token: eth }])
+      expect(validateAutomationInput(tokenAlert({ condition, action: tokenSwap(patch) }), START)).toEqual({ ok: false, code: 'AUTOMATION_ACTION_ASSET_MISMATCH' });
+    const buy = { network: 'base', asset: 'TOKEN', side: 'BUY', token: base, amount: '10', slippageBps: 50 } as const;
+    expect(routeStrategy(buy)).toMatchObject({ strategy: { network: 'base', inputAsset: 'USDC', outputAsset: 'WETH' } });
+    expect(routeStrategy({ ...buy, side: 'SELL' })).toMatchObject({ strategy: { network: 'base', inputAsset: 'WETH', outputAsset: 'USDC' } });
+    expect(routeStrategy({ ...buy, token: { ...base, decimals: 6 } })).toEqual({ ok: false, code: 'AUTOMATION_TOKEN_ROUTE_UNAVAILABLE' });
+    expect(routeStrategy({ ...buy, network: 'ethereum', token: eth })).toEqual({ ok: false, code: 'AUTOMATION_TOKEN_ROUTE_UNAVAILABLE' });
+  });
+});

@@ -26,7 +26,7 @@ import { createRouterNode, routerNetworkOfInput, ROUTER_NETWORK_OPTIONS, type Ro
 import { createUniversalBridgeFromInput, defaultUniversalOutput, resolveUniversalAsset, universalAssetReference, type UniversalBridgeInput, type UniversalBridgeRouting } from '../domain/universal-bridge-authoring';
 import { bitcoinAddressRefusal, isSolanaPublicKey, parseBitcoinAddress, UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { networkIdentity } from '../domain/network-registry';
-import { authoringAssetSymbol } from '../domain/asset-catalogs';
+import { authoringAssetSymbol, exactCatalogSymbol } from '../domain/asset-catalogs';
 import { createCryptoActionNode, type CryptoActionInput } from '../domain/crypto-action-picker';
 import { createAuthoredTransfer, type RobinhoodTransferInput } from '../domain/robinhood-transfer-authoring';
 import { BATCH_PAYMENT_SOLANA_NETWORK, batchRecipientValid, createAuthoredBatchPayment, type BatchPaymentInput } from '../domain/batch-payment-authoring';
@@ -204,7 +204,14 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
     case 'swap': {
       // BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001 (MCP review F1/F2): ChatGPT/Claude pass the user's words. On Solana mainnet "Solana"/"sol" is the coin SOL
       // and "usdc"/"usdt" are USDC/USDT, canonical in the published strategy itself (one meaning, one strategy, one hash). Devnet is unchanged.
-      const canonical = (written: string) => { if (spec.network !== 'solana') return symbol(spec.network, written);
+      const canonical = (written: string) => {
+        if (/^0x/i.test(written)) {
+          const identity = networkIdentity(spec.network);
+          const [address, decimals] = written.split('@');
+          if (!identity?.catalog || identity.environment !== 'MAINNET' || !address || !decimals
+            || !exactCatalogSymbol(identity.chain, address, Number(decimals))) return refuse('ASSET_UNKNOWN');
+        }
+        if (spec.network !== 'solana') return symbol(spec.network, written);
         // CG-007: an exact SPL mint with its decimals (`mint@decimals`, the `strategyAsset` FloFi's market tools return) is never matched by symbol: SOL,
         // USDC and USDT at their own mint and decimals read as themselves (one meaning, one hash); any other is kept exactly as written, and Simulate
         // verifies the mint, its token program and its decimals on chain (CG-005).

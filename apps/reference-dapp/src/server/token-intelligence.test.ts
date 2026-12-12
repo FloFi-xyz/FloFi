@@ -208,7 +208,7 @@ describe('token research', () => {
     expect(none.kind === 'UNAVAILABLE' && none.sections.every(section => section.reason === 'NOT_CONFIGURED')).toBe(true);
     expect(unconfigured.calls).toEqual([]);
     const { calls, intelligence } = research();
-    for (const [request, reason] of [[{ chain: 'eip155:1', address: MINT }, 'UNSUPPORTED_NETWORK'],
+    for (const [request, reason] of [[{ chain: 'eip155:11155111', address: MINT }, 'UNSUPPORTED_NETWORK'],
       [{ chain: SOLANA_MAINNET_CHAIN, address: MINT, history: { timeframe: 'day', aggregate: 4 } }, 'INVALID_PARAMETER'],
       [{ chain: SOLANA_MAINNET_CHAIN, address: MINT, poolPages: 4 }, 'INVALID_PARAMETER'],
       [{ chain: SOLANA_MAINNET_CHAIN, address: MINT, holders: 41 }, 'INVALID_PARAMETER']] as const)

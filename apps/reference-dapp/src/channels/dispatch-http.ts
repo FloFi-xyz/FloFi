@@ -26,7 +26,7 @@ import { channelHost, channelRuntime, type ChannelHost } from './runtime.ts';
 import { channelLearning } from './learning-runtime.ts';
 import { channelVisualRenderer } from './visuals.ts';
 import { authoringCatalogPreparer } from '../server/authoring-catalogs.ts';
-import { channelRouteToolkit } from './route-discovery.ts';
+import { channelMarketReads, channelRouteToolkit } from './route-discovery.ts';
 import { copilotMetricsEnabled, persistCopilotBilling, persistCopilotInterpretation, persistCopilotTurn, recordCopilotMetrics } from '../server/copilot-metrics-store.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -76,6 +76,7 @@ export async function handleChannelDispatch(request: Request, options: ChannelOp
     },
     previewTimeoutMs: 30_000, /* a 60 s function: the agent turn and the preview must both fit */ agentTurnMs: 20_000, subscriptions: channelSubscriptions(env, host), authorizePrivate: channelPrivateAuthorizer(env, host, adapter.channel),
     lending: channelLendingReads(env, adapter.channel),
+    market: adapter.channel === 'TELEGRAM' ? channelMarketReads(env, host, store, now) : null,
     visuals: options.visuals !== undefined ? options.visuals : channelVisualRenderer,
     catalogs: authoringCatalogPreparer(env), learning: channelLearning(env, host, adapter.channel),
     ...options.sleep ? { sleep: options.sleep } : {}, ...options.random ? { random: options.random } : {} })]));

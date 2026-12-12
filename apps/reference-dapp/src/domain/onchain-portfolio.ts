@@ -50,7 +50,7 @@ export function tokenPricesFrom(body: unknown, network: OnchainNetwork, asked: r
   let omitted = 0;
   for (const [key, value] of Object.entries(prices)) {
     const address = onchainAddress(network, key), priceUsd = priceTextOf(value);
-    if (!address || address !== key || !wanted.has(address) || !priceUsd || found.some(item => item.address === address)) { omitted += 1; continue; }
+    if (!address || !wanted.has(address) || !priceUsd || found.some(item => item.address === address)) { omitted += 1; continue; }
     const seconds = decimal(valueOf(maps.trade, key));
     found.push({ address, priceUsd, change24h: decimal(valueOf(maps.change, key)), marketCapUsd: usd(valueOf(maps.cap, key)),
       volume24hUsd: usd(valueOf(maps.volume, key)), totalReserveUsd: usd(valueOf(maps.reserve, key)),
@@ -83,20 +83,21 @@ export function walletPnlFrom(body: unknown, network: OnchainNetwork, wallet: st
   const attributes = record(record(record(body)?.data)?.attributes);
   if (!attributes || onchainAddress(network, attributes.wallet_address) !== wallet || !Array.isArray(attributes.token_stats)) return null;
   const networks = Array.isArray(attributes.networks) ? attributes.networks.map(record).filter(entry => entry?.network === network.network) : [];
-  if (networks.length > 1) return null;
+  if (networks.length > 1 || (Array.isArray(attributes.networks) && attributes.networks.length && !networks.length)) return null;
   const own = networks[0] ?? null, tokens: OnchainWalletTokenPnl[] = [];
   let omitted = 0;
   for (const entry of attributes.token_stats.map(record)) {
     const address = entry?.network === network.network ? onchainAddress(network, entry.address) : null;
-    if (!entry || !address || address !== entry.address || tokens.some(token => token.address === address)) { omitted += 1; continue; }
+    if (!entry || !address || tokens.some(token => token.address === address)) { omitted += 1; continue; }
     const decimals = count(entry.decimals);
     tokens.push({ address, symbol: text(entry.symbol, 40), name: text(entry.name, 80), decimals: decimals !== null && decimals <= 255 ? decimals : null,
       realizedPnlUsd: decimal(entry.realized_pnl_usd), unrealizedPnlUsd: decimal(entry.unrealized_pnl_usd),
       averageBuyPriceUsd: usd(entry.average_buy_price_usd), averageSellPriceUsd: usd(entry.average_sell_price_usd),
       buyCount: count(entry.total_buy_count), sellCount: count(entry.total_sell_count), totalBuyUsd: usd(entry.total_buy_usd), totalSellUsd: usd(entry.total_sell_usd) });
   }
-  // The totals are the requested networks' only; with one network asked, its own entry and the totals say the same.
+  // Never attribute a multi-network aggregate to one wallet on one network.
+  const totals = Array.isArray(attributes.networks) && attributes.networks.length > 1 || attributes.token_stats.some(item => record(item)?.network !== network.network) ? null : attributes;
   return { wallet, network: network.network,
-    realizedPnlUsd: decimal(own?.realized_pnl_usd ?? attributes.total_realized_pnl_usd), unrealizedPnlUsd: decimal(own?.unrealized_pnl_usd ?? attributes.total_unrealized_pnl_usd),
-    tokensTraded: count(own?.tokens ?? attributes.total_tokens), tokens, omitted, morePages: attributes.token_stats.length >= perPage };
+    realizedPnlUsd: decimal(own?.realized_pnl_usd ?? totals?.total_realized_pnl_usd), unrealizedPnlUsd: decimal(own?.unrealized_pnl_usd ?? totals?.total_unrealized_pnl_usd),
+    tokensTraded: count(own?.tokens ?? totals?.total_tokens), tokens, omitted, morePages: attributes.token_stats.length >= perPage };
 }

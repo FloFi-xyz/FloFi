@@ -87,12 +87,12 @@ const alice = { principal: 'dev-alice', token: credential() };
 const oauth = { FLOFI_MCP: 'enabled', ...oauthEnv(), FLOFI_MCP_PORTFOLIO_LINKS_FROM: '2026-11-24T05:00:00Z' }, config = readOAuthConfig(oauth) as OAuthConfig;
 const accounts = { X: 'mcpacct_' + 'x'.repeat(26), Z: 'mcpacct_' + 'z'.repeat(26) }, tokens = { X: newCredential('access'), Z: newCredential('access') };
 const links: Record<string, McpWalletOwner[]> = { [accounts.X]: [{ namespace: 'eip155', address: '0x' + 'a'.repeat(40) }, { namespace: 'solana', address: OWNER }], [accounts.Z]: [] };
-function oauthState() {
+function oauthState(allow: (key: string) => Promise<boolean> = async () => true) {
   return { oauth: { authenticate: async (digest: Buffer) => {
     const who = (Object.keys(tokens) as (keyof typeof tokens)[]).find(k => credentialDigest(config.keys.token, tokens[k]).equals(digest));
     return who ? { accountId: accounts[who], grantId: 'grt_' + who.toLowerCase().repeat(26), clientId: 'https://claude.ai/client', clientName: 'Claude',
       scopes: ['flofi.strategy', 'flofi.runs', 'flofi.approval'], resource: config.resource, familyId: 'fam_' + 'a'.repeat(26), expiresAt: new Date(NOW + 3_600_000) } : null;
-  }, allow: async () => true },
+  }, allow },
   links: { active: vi.fn(async (account: string) => (links[account] ?? []).map((l, i) => ({ linkId: `lnk_${i}`, ...l, createdAt: new Date(), expiresAt: new Date(NOW + 86_400_000) }))) },
   // A market read never writes an approval request: any handoff access fails the test.
   handoffs: new Proxy({}, { get: () => () => { throw new Error('HANDOFF_TOUCHED'); } }) } as unknown as McpState;
@@ -105,7 +105,8 @@ function walletPort(read: (owner: McpWalletOwner) => Promise<WalletPortfolio> = 
 const developer = (market = marketPort().port, runtime: McpRuntime = untouched()) => session({ env: gatewayEnv([alice]), token: alice.token, runtime, market });
 const account = (token: string, extra: { market?: MarketReadPort; portfolio?: PortfolioReadPort; runtime?: McpRuntime } = {}) =>
   session({ env: oauth, token, state: oauthState(), market: extra.market ?? marketPort().port, runtime: extra.runtime ?? untouched(), ...extra.portfolio ? { portfolio: extra.portfolio } : {} });
-const MARKET_TOOLS = ['discover_solana_tokens', 'research_solana_token', 'compare_solana_tokens', 'analyze_solana_portfolio'];
+const MARKET_TOOLS = ['discover_solana_tokens', 'research_solana_token', 'compare_solana_tokens', 'analyze_solana_portfolio',
+  'discover_tokens', 'research_token', 'compare_tokens', 'analyze_portfolio'];
 
 describe('CG-007 market tools on the public MCP server', () => {
   it('are listed to every connection (a developer credential and an ordinary FloFi account), read-only, with closed schemas and no wallet input', async () => {
@@ -119,7 +120,8 @@ describe('CG-007 market tools on the public MCP server', () => {
       }
     }
     // Public reads need the strategy scope every connection holds; the portfolio analysis, like get_portfolio, the account's runs scope.
-    expect(MARKET_TOOLS.map(name => TOOL_SCOPES[name as keyof typeof TOOL_SCOPES])).toEqual(['flofi.strategy', 'flofi.strategy', 'flofi.strategy', 'flofi.runs']);
+    const scopes = ['flofi.strategy', 'flofi.strategy', 'flofi.strategy', 'flofi.runs'];
+    expect(MARKET_TOOLS.map(name => TOOL_SCOPES[name as keyof typeof TOOL_SCOPES])).toEqual([...scopes, ...scopes]);
   });
 
   it('discovers trending Solana pools with exact identities, attribution, freshness and coverage; two tokens sharing a symbol stay two mints', async () => {
@@ -180,7 +182,7 @@ describe('CG-007 market tools on the public MCP server', () => {
 
     const missing = await developer().callTool('research_solana_token', { mint: P[2] });
     expect(missing.output).toMatchObject({ ok: false, code: 'MARKET_TOKEN_NOT_FOUND', mint: P[2] });
-    expect(missing.texts.join('\n')).toContain('CoinGecko has no market data for this Solana mint.');
+    expect(missing.texts.join('\n')).toContain('CoinGecko has no market data for this token on the selected network.');
   });
 
   it('compares 2 to 4 mints side by side from the same research, and says which one could not be read', async () => {
@@ -205,6 +207,103 @@ describe('CG-007 market tools on the public MCP server', () => {
     const refused = await developer(port).callTool('research_solana_token', { mint: WOJAK });
     expect(refused.output).toMatchObject({ ok: false, code: 'MARKET_DATA_RATE_LIMITED' });
     expect(refused.text).not.toContain(KEY);
+  });
+});
+
+describe('Multichain market reads through the MCP gateway', () => {
+  const weth = '0x4200000000000000000000000000000000000006', other = '0x' + 'b'.repeat(40);
+  const wrapped = { network: 'base', address: weth };
+  // Same contract bytes and intentionally misleading symbol on two networks.
+  function evmPort() {
+    const fetcher = vi.fn(async (url: string) => {
+      const network = /networks\/([^/]+)\//.exec(url)?.[1];
+      if (!network || network === 'solana') return route(url);
+      const response = (value: unknown) => json(JSON.parse(JSON.stringify(value).replaceAll('solana_', network + '_')));
+      if (url.includes('trending_pools')) return response({ data: [pool('0x' + 'd'.repeat(64), weth, other, '125000', '2')],
+        included: [tokenResource(weth, 'Wrapped', 'ETH', 18), tokenResource(other, 'Other', 'ETH', 18)] });
+      if (url.includes('/token_price/')) return json({ data: { attributes: { token_prices: { [weth]: '2' } } } });
+      if (url.includes('/pools?')) return json({ data: [] });
+      if (url.endsWith('/info')) return response(INFO(weth));
+      return response(tokenAnswer(weth, 'ETH', 18));
+    });
+    const provider = createCoinGeckoOnchainProvider({ env: { COINGECKO_API_KEY: KEY }, fetcher, sleep: async () => {} });
+    const port: MarketReadPort = {
+      discover: (_, request) => createMarketDiscovery({ provider }).trending(request),
+      research: request => createTokenIntelligence({ provider }).research(request),
+      portfolio: (wallet, request) => createPortfolioIntelligence({ wallet, provider, native: async () => ({ kind: 'FOUND',
+        asset: { id: 'ethereum', slug: 'ethereum', usd: 3, change24h: 2, volume24hUsd: null, marketCapUsd: null, history: null } }) }).analyze(request),
+    };
+    return { port, fetcher };
+  }
+  it('keeps network, contract, decimals and the catalog identity through compose, regardless of provider symbol', async () => {
+    const runtime = untouched(), client = developer(evmPort().port, runtime);
+    const result = await client.callTool('discover_tokens', { mode: 'trending', network: 'Base' });
+    expect(result.output).toMatchObject({ ok: true, network: 'base', chain: 'eip155:8453', pools: [{ baseToken: { ...wrapped, symbol: 'ETH',
+      strategyAsset: weth + '@18' }, quoteToken: { network: 'base', address: other, strategyAsset: null, bridgeAsset: other + '@18' } }] });
+    const researched = await client.callTool('research_token', wrapped);
+    expect(researched.output).toMatchObject({ ok: true, token: { ...wrapped, strategyAsset: weth + '@18' } });
+    const outputAsset = (researched.output as { token: { strategyAsset: string } }).token.strategyAsset;
+    const composed = await client.callTool('compose_strategy', { strategy: { action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset, amount: '10' },
+      expectedStepCount: 1 });
+    expect(composed.output, composed.text).toMatchObject({ ok: true, readiness: { ownerAuthorization: 'NONE', submission: 'NOT_SUBMITTED' } });
+    const { workflow } = composed.output as { workflow: { nodes: { inputs: { name: string; value: unknown }[] }[] } };
+    expect(workflow.nodes[0]!.inputs.find(input => input.name === 'asset-out')?.value).toMatchObject({ chainId: 'eip155:8453', address: weth, decimals: 18 });
+    expect(composed.output.strategy).toMatchObject({ amount: '10', network: 'base' });
+    for (const [network, token] of [['base', weth + '@6'], ['base', other + '@18'], ['ethereum', weth + '@18']]) {
+      const bad = await client.callTool('compose_strategy', { strategy: { action: 'swap', network, inputAsset: 'USDC', outputAsset: token, amount: '10' } });
+      expect(bad.output).toMatchObject({ ok: false });
+    }
+    expect(runtime.calls).toEqual([]);
+  });
+
+  it('shares hourly market and portfolio budgets with legacy calls across hosts and networks', async () => {
+    const { port, fetcher } = evmPort(), wallets = walletPort();
+    const allow = vi.fn(async (key: string) => !/^(?:market|portfolio):account:/.test(key));
+    const client = session({ env: oauth, token: tokens.X, state: oauthState(allow), market: port, runtime: untouched(), portfolio: wallets.port });
+    expect((await client.callTool('discover_tokens', { mode: 'trending', network: 'robinhood' })).output).toMatchObject({ code: 'MARKET_DATA_RATE_LIMITED' });
+    expect((await client.callTool('discover_solana_tokens', { mode: 'trending' })).output).toMatchObject({ code: 'MARKET_DATA_RATE_LIMITED' });
+    expect((await client.callTool('analyze_portfolio', { network: 'all' })).output).toMatchObject({ code: 'PORTFOLIO_RATE_LIMITED' });
+    expect(allow.mock.calls.map(([key]) => key)).toEqual(['market:account:' + accounts.X, 'market:account:' + accounts.X, 'portfolio:account:' + accounts.X]);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(wallets.asked).toEqual([]);
+  });
+
+  it('compares by network and exact identity, refusing testnets, duplicate bytes on the same chain, or mismatched address types before I/O', async () => {
+    const { port, fetcher } = evmPort(), client = developer(port);
+    for (const token of [{ network: 'base', address: BONK }, { network: 'solana', address: weth }, { network: 'base-sepolia', address: weth }])
+      expect((await client.callTool('research_token', token)).isError).toBe(true);
+    expect((await client.callTool('compare_tokens', { tokens: [{ ...wrapped, address: other }, { ...wrapped, address: '0x' + 'B'.repeat(40) }] })).isError).toBe(true);
+    expect(fetcher).not.toHaveBeenCalled();
+    const result = await client.callTool('compare_tokens', { tokens: [wrapped, { network: 'ethereum', address: weth }, { network: 'solana', address: WOJAK }] });
+    expect(result.output).toMatchObject({ ok: true, tokens: [{ token: { ...wrapped, strategyAsset: weth + '@18' } },
+      { token: { network: 'ethereum', address: weth, strategyAsset: null } }, { token: { network: 'solana', mint: WOJAK } }] });
+    expect(fetcher.mock.calls.some(([url]) => url.includes('/networks/eth/'))).toBe(true);
+  });
+
+  it('reads only consented owners, isolates EVM chains and preserves native ETH separately from WETH', async () => {
+    const owner = '0x' + 'a'.repeat(40), sol = await walletReader()({ evm: null, solana: OWNER });
+    const networks = ([['base', 'eip155:8453'], ['ethereum', 'eip155:1'], ['robinhood', 'eip155:4663'], ['arbitrum-one', 'eip155:42161']] as const)
+      .map(([id, chain]) => ({ ...sol.networks[0]!, id, name: id, chain, ecosystem: 'evm' as const, chainId: Number(chain.slice(7)), slot: null }));
+    const holding = { ...sol.holdings[0]!, networkId: 'base' as const, chain: 'eip155:8453', network: 'Base', native: false, symbol: 'WETH', name: 'Wrapped ETH',
+      address: weth, decimals: 18, displayUnits: '1000000000000000000', units: '1000000000000000000', displayBasis: 'RAW' as const };
+    const snapshot: WalletPortfolio = { ...sol, accounts: [{ ecosystem: 'evm', address: owner }], networks, unlisted: 0,
+      holdings: [holding, { ...holding, native: true, symbol: 'ETH', name: 'Ether', address: null }] };
+    const wallets = walletPort(wallet => wallet.namespace === 'solana' ? Promise.resolve(sol) : Promise.resolve(snapshot));
+    const market = evmPort().port, client = account(tokens.X, { portfolio: wallets.port, market });
+    expect((await client.callTool('analyze_portfolio', { network: 'base', wallet: other })).isError).toBe(true);
+    expect((await account(tokens.Z, { portfolio: wallets.port, market }).callTool('analyze_portfolio', { network: 'base' })).output)
+      .toMatchObject({ ok: false, code: 'MCP_WALLET_LINK_REQUIRED' });
+    expect(wallets.asked).toEqual([]);
+    const base = await client.callTool('analyze_portfolio', { network: 'base' });
+    expect(base.output).toMatchObject({ wallets: [{ wallet: { namespace: 'eip155', address: owner }, network: 'base', valuation: { totalUsd: '5.00' },
+      assets: [{ native: true, address: null, strategyAsset: 'ETH' }, { native: false, address: weth, strategyAsset: weth + '@18' }] }] });
+    expect(wallets.asked).toEqual([owner]);
+    const all = await client.callTool('analyze_portfolio', { network: 'all' });
+    expect(all.output).toMatchObject({ valuation: { complete: false }, wallets: [{ network: 'multichain', valuation: { totalUsd: '5.00' } }, { network: 'solana' }] });
+    expect(wallets.asked).toEqual([owner, owner, OWNER]);
+    const crossed = walletPort(async () => ({ ...snapshot, accounts: [{ ecosystem: 'evm', address: other }] }));
+    const refused = await account(tokens.X, { portfolio: crossed.port, market }).callTool('analyze_portfolio', { network: 'base' });
+    expect(refused.output).toMatchObject({ wallets: [{ read: false, code: 'PORTFOLIO_WALLET_MISMATCH' }] });
   });
 });
 

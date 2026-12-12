@@ -79,7 +79,7 @@ export const usd = (value: string) => {
   return `$${whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${fraction ? `.${fraction.slice(0, 2).padEnd(2, '0')}` : ''}`;
 };
 /** CG-008: a Solana token by exact mint, as a person reads it: its display symbol and its mint, shortened (the full mint is in the rule). */
-export const tokenLabel = (token: { readonly mint: string; readonly symbol: string | null }) => `${token.symbol ?? 'Token'} (${token.mint.slice(0, 4)}…${token.mint.slice(-4)})`;
+export const tokenLabel = (token: { readonly network?: string; readonly mint: string; readonly symbol: string | null }) => `${token.symbol ?? 'Token'} (${token.mint.slice(0, 4)}…${token.mint.slice(-4)})${token.network && token.network !== 'solana' ? ' · ' + token.network : ''}`;
 /** What a condition or an observation watches: an asset symbol, or a token by mint. */
 const subjectOf = (value: { readonly asset: string; readonly token?: { readonly mint: string; readonly symbol: string | null } }) =>
   value.asset === 'TOKEN' && value.token ? tokenLabel(value.token) : value.asset;

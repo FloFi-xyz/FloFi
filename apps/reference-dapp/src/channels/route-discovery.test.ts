@@ -6,13 +6,18 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from '../domain/intelligence/intelligence.test-harness';
+import { decideTurn, freshState, parseState } from './core/conversation.ts';
+import { strategyOfCommand } from './core/strategy.ts';
+import { marketReader } from '../state/copilot-market-reads.ts';
+import { setActiveNetworkScope } from '../domain/network-scope';
+import type { MarketDiscoveryView, MarketResearchView } from '../domain/market-intelligence-chat';
 import type { UniversalHttp } from '../server/universal-router/http.ts';
 import { universalRouterMode } from '../server/universal-router/runtime.ts';
 
 // The web path in local mode (no cloud runtime), and no catalog download on either path.
 vi.mock('../server/flow-runtime.ts', () => ({ cloudFlow: async () => null }));
 vi.mock('../server/authoring-catalogs.ts', () => ({ authoringCatalogPreparer: () => async () => undefined }));
-const { channelRouteDiscoveryMode, channelRouteToolkit } = await import('./route-discovery');
+const { channelMarketReads, channelRouteDiscoveryMode, channelRouteToolkit } = await import('./route-discovery');
 const { copilotToolkit } = await import('../server/copilot-toolkit');
 
 beforeAll(registerFixtureCatalogs);
@@ -82,5 +87,88 @@ describe('Issue #149: Channel Core route discovery gate', () => {
       expect(source, file).toMatch(/toolkit: channelRouteToolkit\(env(?:, [^)]*\{ lendingMarkets: channelLendingMarkets\(env\) \} : \{\})?\)/);
       expect(source, file).not.toMatch(/channelCopilotToolkit\(/);
     }
+  });
+});
+
+describe('Telegram public Market Intelligence', () => {
+  const chain = 'eip155:8453', address = '0x4200000000000000000000000000000000000006', retrievedAt = '2026-12-01T12:00:00Z';
+  const token = { chain, address, name: 'Wrapped Ether', symbol: 'WETH', decimals: 18 };
+  const discover = (chain: string): MarketDiscoveryView => ({
+    mode: 'trending', outcome: 'OK', retrievedAt, stale: false, degraded: false,
+    rows: Array.from({ length: 10 }, (_, i) => ({
+      token: chain === token.chain && i === 1 ? token : { ...token, chain, address: '0x' + (i + 1).toString(16).repeat(40) },
+      pool: { address: '0x' + 'a'.repeat(40), name: 'Example of a long pool name', dex: 'Example DEX' }, ageHours: 2,
+      liquidityUsd: 200_000, volume24hUsd: 100_000, priceChange24h: 2, fdvUsd: null, marketCapUsd: null,
+    })),
+    coverage: { kind: 'UNFILTERED_LIST', comprehensive: false, appliedLocally: [], providerFiltering: 'NOT_APPLICABLE', morePages: false },
+    counts: { scanned: 10, matched: 10, returned: 10, excludedByCriteria: 0, excludedForUnstated: 0 },
+  });
+  const research: MarketResearchView = { kind: 'PARTIAL', research: {
+    identity: { chain, network: 'base', address }, token: { ...token, network: 'base', coinGeckoCoinId: null },
+    metadata: null, market: { priceUsd: 1234, totalReserveUsd: null, fdvUsd: null, marketCapUsd: null, volume24hUsd: null },
+    holders: null, pools: null, history: null, trades: null, observations: [], limitations: [], notices: [], sections: [],
+    retrievedAt, stale: false, source: { provider: 'coingecko', api: 'onchain' },
+  } };
+
+  function telegram() {
+    const interpret = vi.fn(async () => ({ ok: false as const, code: 'COPILOT_UNAVAILABLE' as const }));
+    const read = vi.fn(marketReader({ discover: async ask => ({ ok: true, value: discover(ask.chain!) }), research: async () => ({ ok: true, value: research }) }));
+    let state = { ...freshState('EN'), greeted: true };
+    const say = async (text: string, surface: 'TELEGRAM' | 'WHATSAPP' = 'TELEGRAM') => {
+      const result = await decideTurn({ state, content: { kind: 'TEXT', text }, optedOut: false, interpret, agent: interpret, market: read, support: 's', privacy: 'p', surface });
+      state = parseState(JSON.stringify(result.state), 'EN');
+      return { ...result, body: result.replies.map(r => r.text).join('\n') };
+    };
+    return { say, read, interpret };
+  }
+  beforeAll(() => setActiveNetworkScope('PUBLIC_MAINNET'));
+  afterAll(() => setActiveNetworkScope(null));
+  it('retains the exact contract through discovery, JSON persistence, research and proposal without making a model call', async () => {
+    const c = telegram(), listed = await c.say('Show me the 10 trending tokens on Base');
+    expect(listed.body).toContain('Base');
+    expect(listed.command).toBeNull();
+    const found = await c.say('Research the second token');
+    expect(c.read.mock.calls[1]?.[0]).toMatchObject({ kind: 'RESEARCH', addresses: [address], chains: [chain] });
+    expect(found.body).toContain(address);
+    expect(found.body).toContain('CoinGecko');
+    const order = await c.say('Swap 10 USDC into this token on Base');
+    expect(order.action).toBe('PROPOSE');
+    expect(strategyOfCommand(order.command!)).toMatchObject({ action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'WETH', amount: '10' });
+    expect(order.notes.join(' ')).toContain(address);
+    expect(order.state.approvalId).toBeNull();
+    expect(c.interpret).not.toHaveBeenCalled();
+  });
+  it('delivers every referenced row of a cross-network answer in order and leaves WhatsApp unchanged', async () => {
+    const c = telegram(), listed = await c.say('Compare trending opportunities across Base and Ethereum');
+    expect(listed.replies.length).toBeGreaterThan(1);
+    expect(listed.replies.every(r => r.text.length <= 4096)).toBe(true);
+    expect(listed.body).toMatch(/Base[\s\S]*Ethereum[\s\S]*\| 20 \|/);
+    await c.say('What is trending on Arbitrum?', 'WHATSAPP');
+    expect(c.read).toHaveBeenCalledTimes(1);
+  });
+  it('never infers a portfolio owner from the chat or reads their wallet', async () => {
+    const c = telegram(), result = await c.say('Analyze my portfolio on Base');
+    expect(result.body).toMatch(/connect.*wallet/i);
+    expect(result.replies.at(-1)?.link?.url).toBe('/app/dashboard');
+    expect(c.read).not.toHaveBeenCalled();
+    expect(c.interpret).not.toHaveBeenCalled();
+  });
+  it('resolves a price alert for the researched contract, leaves creation in FloFi and clears references on cancel', async () => {
+    const c = telegram();
+    await c.say('Show me the 10 trending tokens on Base');
+    await c.say('Research the second token');
+    const alert = await c.say('Notify me when this Base token reaches $0.50');
+    expect(alert).toMatchObject({ command: null, action: 'REPLY', outcome: 'COPILOT_AUTOMATION_PROPOSAL' });
+    expect(alert.state.copilot).toMatchObject({ automation: { created: false, input: { condition: { token: { network: 'base', mint: address } } } } });
+    expect(alert.replies.at(-1)?.link?.url).toBe('/app/automations');
+    expect((await c.say('cancel')).state.copilot).toBeNull();
+    expect(c.interpret).not.toHaveBeenCalled();
+  });
+  it('charges the conversation before provider access and honors the operator switch', async () => {
+    const allow = vi.fn(async () => false), host = { tenantId: 'test', db: {} as never }, now = () => new Date(retrievedAt);
+    expect(channelMarketReads({ FLOFI_COPILOT_TOOLS: 'off' }, host, { allow }, now)).toBeNull();
+    const read = channelMarketReads({}, host, { allow }, now)!('test-sender');
+    expect(await read({ kind: 'RESEARCH', chains: [chain], addresses: [address] })).toMatchObject({ research: [{ address, chain, unavailable: 'MARKET_REQUEST_LIMITED' }] });
+    expect(allow).toHaveBeenCalledWith('channel:market:test-sender', 96, 60, now(), expect.any(Number));
   });
 });
