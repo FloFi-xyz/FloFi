@@ -32,6 +32,7 @@ import { composeWorkflow } from '../engine/strategy-engine';
 import { registerNetworkCatalog, resetNetworkCatalogs } from '../domain/asset-catalogs';
 import { officialCatalog } from '../server/robinhood-mainnet.test-harness';
 import { verifyHandoff } from '../platform/approvals';
+import { recomposeWithCatalogs } from '../platform/recompose';
 import type { HandoffRecord } from '../platform/handoff-store';
 import { readHandoffPolicy } from './execution';
 
@@ -463,5 +464,27 @@ describe('market tool inputs and provider text at the MCP boundary', () => {
   it('reads each compared token\'s network by name or chain id, as the other tools do', () => {
     expect(canonicalNetworkFields({ tokens: [{ network: 'Base', address: '0x1' }, { network: 'eip155:1', address: '0x2' }] }, ['base', 'ethereum']))
       .toEqual({ tokens: [{ network: 'base', address: '0x1' }, { network: 'ethereum', address: '0x2' }] });
+  });
+});
+
+describe('recomposeWithCatalogs', () => {
+  const pinned = { action: 'swap', network: 'robinhood', inputAsset: 'USDG', outputAsset: 'WETH', amount: '1' };
+  const listed = { action: 'swap', network: 'robinhood', inputAsset: 'USDG', outputAsset: 'ZZZQ', amount: '1' };
+  it('never reads a catalog for a strategy that recomposes as it stands (pinned assets)', async () => {
+    const prepare = vi.fn(() => new Promise<boolean>(() => {}));
+    const { composed, catalogUnavailable } = await recomposeWithCatalogs(pinned, undefined, prepare);
+    expect(composed.ok).toBe(true);
+    expect(catalogUnavailable).toBe(false);
+    expect(prepare).not.toHaveBeenCalled();
+  });
+  it('reads the catalogs once otherwise, and a catalog that could not be read is temporary, never a stale strategy', async () => {
+    const failed = vi.fn(async () => false);
+    expect(await recomposeWithCatalogs(listed, undefined, failed)).toMatchObject({ composed: { ok: false }, catalogUnavailable: true });
+    expect(failed).toHaveBeenCalledExactlyOnceWith(listed);
+    // Every catalog read and the symbol still unknown: a real refusal (the approval or run treats it as stale).
+    try {
+      expect(await recomposeWithCatalogs(listed, undefined, async () => { registerNetworkCatalog(officialCatalog()); return true; }))
+        .toMatchObject({ composed: { ok: false, code: 'ASSET_UNKNOWN' }, catalogUnavailable: false });
+    } finally { resetNetworkCatalogs(); }
   });
 });

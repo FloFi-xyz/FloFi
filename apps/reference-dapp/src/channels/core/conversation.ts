@@ -208,6 +208,9 @@ function decodeCopilot(raw: unknown, env: CopilotEnvironment): CopilotConversati
   if (concept !== undefined && concept !== null && !((CONCEPT_IDS as readonly unknown[]).includes(concept.id) && (CONCEPT_LEVELS as readonly unknown[]).includes(concept.level)
     && (concept.protocol === null || (CONCEPT_PROTOCOLS as readonly unknown[]).includes(concept.protocol)))) (conversation as { concept?: unknown }).concept = null;
   if (conversation.recipientOffer !== undefined) (conversation as { recipientOffer?: unknown }).recipientOffer = null;
+  // A chat channel knows no owner wallet: a market context never carries a portfolio (its holdings belong to a web wallet session).
+  const market = conversation.market as { portfolio?: unknown } | null | undefined;
+  if (market && typeof market === 'object' && 'portfolio' in market) (conversation as { market?: unknown }).market = { ...market, portfolio: undefined };
   const automation = conversation.automation as { input?: unknown; created?: unknown } | null | undefined;
   // The stored input is FloFi's own sealed proposal; the engine validates it again before re-proposing it.
   const input = automation?.input as { version?: unknown; kind?: unknown } | null | undefined;

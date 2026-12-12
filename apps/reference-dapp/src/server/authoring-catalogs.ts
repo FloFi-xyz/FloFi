@@ -19,9 +19,11 @@ export function authoringCatalogPreparer(env: Env): (text: string, intent?: unkn
 }
 /**
  * The official catalogs of the networks a stored strategy names (network, bridge source or destination), for a surface that recomposes a
- * proposal another instance made (`/approve`: the engine runtime's `prepareCatalogs`). Never throws; an unread catalog leaves its listed
- * symbols unresolvable, which the approval refuses as temporary.
+ * proposal or run another instance made (`/approve`, workflow runs: the engine runtime's `prepareCatalogs`, called only when the strategy does
+ * not recompose as it stands). Never throws; true when every named catalog loaded.
  */
-export function strategyCatalogPreparer(env: Env): (strategy: unknown) => Promise<void> {
-  return strategy => prepareNetworkCatalogs(strategy, loaders(env));
+export function strategyCatalogPreparer(env: Env): (strategy: unknown) => Promise<boolean> {
+  // A canonical Solana strategy carries SOL/USDC/USDT or `mint@decimals`: its hash never depends on the Solana display catalog, so it is not read.
+  const all = loaders(env), networks = { ethereum: all.ethereum, robinhood: all.robinhood, base: all.base, 'arbitrum-one': all['arbitrum-one'] };
+  return strategy => prepareNetworkCatalogs(strategy, networks);
 }

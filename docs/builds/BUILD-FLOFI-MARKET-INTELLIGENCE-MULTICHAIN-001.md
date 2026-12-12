@@ -98,11 +98,12 @@ Evidence levels, never mixed: everything below is local (fixtures, mocked HTTP, 
 routes and quotes, Simulate against public RPC, owner signatures and real Telegram, ChatGPT or Claude clients were not exercised from this build.
 
 - `pnpm --filter @defi-workflow-engine/reference-dapp typecheck` and ESLint on every changed file: pass.
-- reference-dapp unit suites (`vitest run apps/reference-dapp/src`, excluding fork, PostgreSQL, live and remote): 836 files, 11,131 tests passed, 2 skipped (pre-existing skips).
+- reference-dapp unit suites (`vitest run apps/reference-dapp/src`, excluding fork, PostgreSQL, live and remote): 836 files, 11,133 tests passed, 2 skipped (pre-existing skips).
 - Loopback PostgreSQL 18 (disposable, `TEST_DATABASE_URL` on 127.0.0.1): `automations/{market-monitoring,multichain,worker,telegram}.pg`,
   `channels/core/{store,dispatch}.pg`, `channels/telegram/{channel,public-access}.pg`, `mcp/{market-approval,gateway}.pg`, and for the
   approval path `automations/approval.pg`, `mcp/handoff/{handoff,journey}.pg`, `server/native-signing/native-signing.pg`,
-  `platform/approvals.pg`, `channels/telegram/workflow.pg`: 16 suites, 126 passed.
+  `platform/approvals.pg`, `channels/telegram/workflow.pg`, and the workflow runs `workflow-runs/{confirm-run,universal-runs,delegated-run,
+  cancel-run,batch-payment-run,bridge-batch-run}.pg`: 19 suites, 157 passed (with the earlier touched suites).
 - Suites added or extended: provider, discovery and token intelligence (`server/*`), chat (`domain/market-intelligence-chat`,
   `market-language-variations`, `market-execution`, `market-monitoring-chat`, `portfolio-intelligence-chat`), Copilot tools, MCP
   (`mcp/market-intelligence`, `gateway`), Telegram (`channels/route-discovery`, `boundaries`), automations (`market-monitoring`, `.pg`,
@@ -136,9 +137,11 @@ Findings fixed in this build (each with a regression test):
   empty message (security).
 - The automation explanation names a catalog that could not be loaded instead of showing a raw outcome code (swap).
 - The cross-network sale prompt no longer calls an EVM token a Solana token.
-- `/approve` recomposes a catalog token's proposal with the official catalogs it names before verifying it (the engine runtime's
-  `prepareCatalogs`, wired on the web approval surface and on the Railway automation API), and a catalog that cannot be read is a temporary
-  refusal (`ASSET_CATALOG_UNAVAILABLE`) that leaves the proposal as it is, never a terminal `HANDOFF_STALE` (automations).
+- A stored proposal or run recomposes with the official catalogs it names, loaded only when it does not recompose as it stands
+  (`platform/recompose.ts`, the engine runtime's `prepareCatalogs`: web approval surface, Railway automation API, workflow-run worker; kept by
+  the MCP budgeted runtime). A catalog that cannot be read now is temporary: `/approve` refuses with `ASSET_CATALOG_UNAVAILABLE` and leaves the
+  proposal as it is (never a terminal `HANDOFF_STALE`), a run step stays PENDING and is retried (never blocked or halted), and the run
+  service answers the same temporary code; a pinned-asset proposal reads no catalog at all (automations, wallet-execution, workflow).
 - A token rule's saved-workflow action must trade the token against the network's quote asset, like a route action (automations).
 - Copy for `AUTOMATION_TOKEN_ROUTE_UNAVAILABLE`, `AUTOMATION_ROUTE_NETWORK_UNSUPPORTED` and the catalog outcome label, EN/PT (automations).
 - MCP: provider text that the output guard refuses (credential-shaped words, hex runs longer than a hash, long base64 runs) is broken up,
@@ -166,6 +169,21 @@ Findings fixed in this build (each with a regression test):
 - Bridge: a sale to another network must name the asset that arrives (never defaulted by a symbol on the destination), the bridge's default
   output never looks up the placeholder of an unknown explicit reference, market bridge decimals stop at 36 (the IR and chain bound), and a
   proposal notes when a contract is outside FloFi's official swap catalog (any symbol shown at Review is unverified) (bridge).
+- After the model showed market data with its own tools (also on a turn that returns an intent), neither the stored list nor the token
+  researched earlier answers "the second token" or "the token we just analyzed"; a clone labelled with a well-known symbol ("USDT") asks
+  like any uncatalogued label; "instead" keeps an amount and asset only on the network where they were (workflow).
+- A wallet's PnL and a person's search text never enter the platform's shared Data Cache; quoted search text is used only when it looks like
+  a token name; a channel's stored market context never carries a portfolio (data-privacy).
+
+### Owner decisions
+
+- Disclosure: on a paid CoinGecko plan, Portfolio Intelligence sends the analyzed wallet address to CoinGecko's wallet PnL endpoint, now
+  for EVM wallets on Base, Ethereum, Arbitrum One and Robinhood Chain as it already did for Solana (MCP: under the same consent instant,
+  `FLOFI_MCP_PORTFOLIO_LINKS_FROM`). The privacy policy names "blockchain and routing data providers", not CoinGecko. Whether to name
+  CoinGecko, renew the /connections consent, or hold EVM wallet PnL until then is the owner's (and counsel's) decision; no legal text was
+  changed in this build.
+- The portfolio server action analyzes the public balances of any address it is given (documented design; the chat engine only passes the
+  connected wallet). Binding the PnL call to the session's proven wallets would be a new restriction, left to the owner.
 
 ### Pre-existing behavior recorded for the owner (unchanged here)
 
@@ -194,6 +212,11 @@ Findings fixed in this build (each with a regression test):
   `discover_tokens` has no stock-token filter.
 - A stock token's last trade time (thin markets) is not shown beside its reference price; harness-mode stock catalogs are not marked as such
   in the stock screen.
+- A user-funded run's delivery check (`preparedGroupDeliveryRefusal`) still recomposes without loading catalogs; a scheduled DCA bound to a
+  saved Ethereum workflow with a non-pinned catalog asset is checked on the worker without loading the catalog (`STRATEGY_STALE` until
+  rebound).
+- When a network's deployment gate is off, a catalog token's proposal is refused as temporarily unavailable rather than with the gate's
+  reason.
 
 
 ## Intentional test changes

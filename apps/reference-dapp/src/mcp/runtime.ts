@@ -30,7 +30,7 @@ export type McpRuntime = {
    * BUILD-FLOFI-MARKET-INTELLIGENCE-MULTICHAIN-001: registers the official catalogs a stored strategy names before it is recomposed
    * (`verifyHandoff`), so a catalog token's proposal made on another instance reproduces here. Absent: only what this process registered.
    */
-  readonly prepareCatalogs?: (strategy: unknown) => Promise<void>;
+  readonly prepareCatalogs?: (strategy: unknown) => Promise<boolean | void>;
   /** The flow's enablement on this deployment; `null` when it cannot be known here (local). */
   readonly mode: (flow: FlowName) => Promise<FlowRuntimeMode | null>;
   /**
@@ -169,7 +169,9 @@ export function boundedRuntime(runtime: McpRuntime, budget: RequestBudget): McpR
     if (isDeadlineError(error)) return timedOut(error);
     throw error;
   });
+  // The official catalog preparation keeps its own loader timeouts (and recomposition refuses as temporary when it does not finish).
   return {
+    ...runtime.prepareCatalogs ? { prepareCatalogs: runtime.prepareCatalogs } : {},
     kind: runtime.kind,
     mode: flow => withinBudget(budget, read, () => runtime.mode(flow)),
     ...runtime.info ? { info: (flow: FlowName) => withinBudget(budget, read, () => runtime.info!(flow)) } : {},

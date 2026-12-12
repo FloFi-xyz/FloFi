@@ -28,15 +28,17 @@ const networkPreparation = (load: () => Promise<AssetCatalog>): Preparation => (
  * order the sequential code registered them in, and a source that fails (or a catalog its registry refuses) leaves exactly what it left
  * before: nothing registered for that network (Solana: its catalog cleared), and no other network affected. Never throws.
  */
-async function prepare(preparations: readonly Preparation[]): Promise<void> {
+async function prepare(preparations: readonly Preparation[]): Promise<boolean> {
   const loaded = await mapBounded(preparations, SOURCE_FAN_OUT, async preparation => {
     try { return { ok: true as const, catalog: await preparation.load() }; } catch { return { ok: false as const }; }
   });
+  let all = true;
   preparations.forEach((preparation, index) => {
     const result = loaded[index]!;
     try { if (!result.ok) throw new Error('ASSET_CATALOG_UNAVAILABLE'); preparation.register(result.catalog as never); }
-    catch { preparation.unavailable?.(); /* unavailable source: composition refuses that network's listed symbols */ }
+    catch { all = false; preparation.unavailable?.(); /* unavailable source: composition refuses that network's listed symbols */ }
   });
+  return all;
 }
 /** Whether a v1 strategy or a v2 step list names a network anywhere (network, bridge source or destination). */
 export function strategyNamesNetwork(strategy: unknown, network: CatalogNetworkId | 'solana'): boolean {
@@ -45,8 +47,9 @@ export function strategyNamesNetwork(strategy: unknown, network: CatalogNetworkI
 }
 /** Whether a v1 strategy or a v2 step list names Robinhood Chain anywhere (network, bridge source or destination). */
 export const strategyNamesRobinhood = (strategy: unknown) => strategyNamesNetwork(strategy, 'robinhood');
-/** Registers the catalog of every named catalog network that has a loader. Never throws: a failure only leaves its listed symbols unresolvable. */
-export async function prepareNetworkCatalogs(strategy: unknown, loaders: CatalogLoaders): Promise<void> {
+/** Registers the catalog of every named catalog network that has a loader; true when each one loaded. Never throws: a failure only leaves its
+ * listed symbols unresolvable (or an older registration in place). */
+export async function prepareNetworkCatalogs(strategy: unknown, loaders: CatalogLoaders): Promise<boolean> {
   const preparations: Preparation[] = [];
   if (loaders.solana && strategyNamesNetwork(strategy, 'solana')) preparations.push(solanaPreparation(loaders.solana));
   for (const identity of CATALOG_NETWORK_IDENTITIES) {
@@ -54,7 +57,7 @@ export async function prepareNetworkCatalogs(strategy: unknown, loaders: Catalog
     const load = loaders[network];
     if (load && strategyNamesNetwork(strategy, network)) preparations.push(networkPreparation(load));
   }
-  await prepare(preparations);
+  return prepare(preparations);
 }
 /**
  * BUILD-BASE-001: registers the catalog of every catalog network a message names (channels: before the exact grammar and the Copilot plan
@@ -71,5 +74,5 @@ export async function prepareCatalogsForText(text: string, loaders: CatalogLoade
 }
 /** Registers the Robinhood Chain catalog `load` returns when `strategy` names Robinhood Chain. Never throws: a failure only leaves Stock Token symbols unresolvable. */
 export async function prepareStrategyCatalogs(strategy: unknown, load: () => Promise<AssetCatalog>): Promise<void> {
-  return prepareNetworkCatalogs(strategy, { robinhood: load });
+  await prepareNetworkCatalogs(strategy, { robinhood: load });
 }

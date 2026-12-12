@@ -2001,7 +2001,8 @@ export function finishAgentTurn(turn: PendingTurn, result: CopilotAgentResult, e
   const agentEnv: CopilotEnvironment = env.agent ? env : { ...env, agent: true };
   if (!result.ok) return finishTurn(turn, result, agentEnv);
   if (result.intent !== null) {
-    const resolved = finishTurn(turn, { ok: true, intent: result.intent as CopilotIntentV2, ...result.contextKey ? { contextKey: result.contextKey } : {} }, agentEnv);
+    const finished = finishTurn(turn, { ok: true, intent: result.intent as CopilotIntentV2, ...result.contextKey ? { contextKey: result.contextKey } : {} }, agentEnv);
+    const resolved = { ...finished, next: withoutAgentShownMarket(finished.next, result) };
     // A turn discarded for a changed workflow, proposal or wallet is over: nothing to correct, and its history holds no reply of this turn.
     const stale = contextChange(turn.snapshot, snapshotOf(agentEnv)) !== null || (Boolean(turn.contextKey) && result.contextKey !== undefined && result.contextKey !== turn.contextKey);
     const written = resolved.next.transcript.at(-1)?.role === 'assistant' && resolved.next.transcript.at(-2)?.role === 'user';
@@ -2028,13 +2029,19 @@ export function finishAgentTurn(turn: PendingTurn, result: CopilotAgentResult, e
     && (exactBatchNetwork(answer) || eachPayment(answer, contacts) || /^(?:os dois|as duas|ambos|ambas|both)[.!]?$/i.test(answer.trim()));
   const words = newestNamedBatch(state, contacts) ? state.segment : continued ? [...held.words, answer] : null;
   const batchQuestion = !draft && !result.lifecycle && contacts.length && words ? { words, snapshot: turn.snapshot } : null;
-  // The model showed market data with its own tools: the list FloFi stored earlier is no longer what "the 2nd" means (asked, never resolved).
-  const marketShown = result.tools?.some(name => /^(?:discover|research|compare)_(?:solana_)?tokens?$/.test(name)) && state.market;
-  const known = marketShown ? { ...state, market: { ...state.market!, list: [], ask: null } } : state;
+  const known = withoutAgentShownMarket(state, result);
   const next: CopilotConversation = draft ? { ...known, draft, segment: state.segment.slice(0, -1), transcript: bounded([...state.transcript, entry]) }
     : { ...closeSegment(known), ...batchQuestion ? { batchQuestion } : {}, transcript: bounded([...state.transcript, entry]) };
   const answered = draft && !result.lifecycle ? withDraftReminder(reply('ANSWER', said, { agent: true }), turn.before, language) : reply('ANSWER', said, { agent: true });
   return tallied({ reply: answered, next, ...result.lifecycle ? { lifecycle: result.lifecycle } : {} } as AgentTurnResult, agentEnv) as AgentTurnResult;
+}
+/**
+ * The model showed market data with its own tools: neither the list nor the token(s) FloFi researched earlier are what "the 2nd" or "the token
+ * we just analyzed" mean now (asked, never resolved to an older token).
+ */
+function withoutAgentShownMarket(state: CopilotConversation, result: Extract<CopilotAgentResult, { ok: true }>): CopilotConversation {
+  const shown = result.tools?.some(name => /^(?:discover|research|compare)_(?:solana_)?tokens?$/.test(name));
+  return shown && state.market ? { ...state, market: { ...state.market, list: [], focus: [], ask: null } } : state;
 }
 /**
  * The engine outcomes a model may put into its own words: a question, a refusal or a failure to prepare that is only FloFi's sentence (and its

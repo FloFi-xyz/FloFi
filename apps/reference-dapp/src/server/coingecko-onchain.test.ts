@@ -158,6 +158,12 @@ describe('CoinGecko onchain provider', () => {
       expect(call.init).toMatchObject({ cache: 'force-cache', redirect: 'error' });
     }
     expect(market).toMatchObject({ source: { provider: 'coingecko', api: 'onchain', endpoint: 'token', network: 'solana' }, stale: false, staleReason: null });
+    // A person's search text and a wallet's PnL are never kept in the platform's shared Data Cache (outside FloFi's retention).
+    const personal = upstream(() => json({ data: [] }));
+    await provider(personal.fetcher).onchain.searchPools({ chain: SOLANA_MAINNET_CHAIN, query: 'wojak' });
+    await provider(personal.fetcher).onchain.walletPnl({ chain: SOLANA_MAINNET_CHAIN, address: WOJAK });
+    expect(personal.calls.length).toBeGreaterThan(0);
+    for (const call of personal.calls) { expect(call.init).toMatchObject({ cache: 'no-store' }); expect(call.init.next).toBeUndefined(); }
     const demo = upstream();
     await provider(demo.fetcher, { env: { COINGECKO_API_KEY: KEY } }).onchain.tokenMetadata(token);
     expect(demo.calls[0]).toMatchObject({ url: `https://api.coingecko.com/api/v3/onchain/networks/solana/tokens/${WOJAK}/info`,

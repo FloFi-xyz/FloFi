@@ -418,6 +418,12 @@ describe('Market Intelligence handoff to existing EVM authoring', () => {
   it('asks about uncatalogued labels, drops a kept network that is the token\'s own, caps decimals and marks uncatalogued bridge assets', () => {
     const unlisted = { chain: base.chain, address: '0x' + '7'.repeat(40), decimals: 18, symbol: 'PEPE', name: null };
     expect(marketExecutionRead('Buy 10 USDC of PEPE on Base', selected(unlisted).state.market!)).toMatchObject({ kind: 'UNSUPPORTED', reason: 'LABEL' });
+    // A clone labelled with a well-known symbol is no exception: "100 USDT" is never read as real USDT for it.
+    const clone = { ...unlisted, address: '0x' + '6'.repeat(40), symbol: 'USDT' };
+    expect(marketExecutionRead('Swap 100 USDT, the second token, to USDC on Ethereum', selected(clone).state.market!)).toMatchObject({ kind: 'UNSUPPORTED', reason: 'LABEL' });
+    // An amount and asset kept by "instead" never cross to a token of another network (the same symbol may be another asset there).
+    const solanaBuy = { direction: 'BUY', crossChain: false, amount: '2', asset: 'SOL', network: null, tokens: [selected(base).state.market!.list[0]!] } as const;
+    expect(marketExecutionRead('The second token instead', selected(base).state.market!, solanaBuy)).toMatchObject({ kind: 'ORDER', order: { amount: null, asset: null } });
     const market = selected(base).state.market!, previous = { direction: 'BUY', crossChain: true, amount: '10', asset: 'USDC', network: 'BASE',
       tokens: [market.list[0]!] } as const;
     const moved = marketExecutionRead('The second token instead', market, previous);

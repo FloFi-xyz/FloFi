@@ -30,7 +30,7 @@ function sources(failing: readonly string[] = []) {
   };
   return { loaders: Object.fromEntries(ALL.map(network => [network, load(network)])), startedOrder, peak: () => peak };
 }
-async function virtual(work: () => Promise<void>): Promise<number> {
+async function virtual(work: () => Promise<unknown>): Promise<number> {
   const from = Date.now();
   let ms = -1;
   const done = work().then(() => { ms = Date.now() - from; });
@@ -54,7 +54,10 @@ describe('prepareNetworkCatalogs', () => {
 
   it('a source that fails registers nothing for its network and stops no other; a failed Solana source clears its catalog', async () => {
     const s = sources(['solana', NETWORKS[1]!]);
-    await virtual(() => prepareNetworkCatalogs(strategy, s.loaders));
+    let all: boolean | null = null;
+    await virtual(async () => { all = await prepareNetworkCatalogs(strategy, s.loaders); });
+    // It says so: an approval or a run then refuses as temporary instead of stale (recomposeWithCatalogs).
+    expect(all).toBe(false);
     expect(s.startedOrder).toEqual(ALL);
     expect(registered.log).toEqual(['clear:solana', ...NETWORKS.filter(network => network !== NETWORKS[1]).map(network => `register:${network}`)]);
   });
@@ -93,3 +96,4 @@ describe('prepareCatalogsForText', () => {
     expect(registered.log).toEqual([]);
   });
 });
+

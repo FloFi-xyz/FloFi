@@ -426,6 +426,9 @@ describe('networks read in market messages', () => {
     expect(marketNetworksMentioned('Quais tokens estão em alta com base no volume?')).toEqual([]);
     expect(marketNetworksMentioned('Monitore esse token em base diária às 9h')).toEqual([]);
     expect(marketNetworksMentioned('Compre 5 USDC na Base de cada um')).toEqual(['BASE']);
+    // Quoted text searched for must look like a token name: never a phone number or an e-mail sent to the provider.
+    expect(marketLocalTurn('find tokens "Maria Silva 11 98765-4321"', null)).not.toMatchObject({ ask: { query: expect.stringContaining('98765') } });
+    expect(marketLocalTurn('search for "Dog Wif Hat" tokens', null)).toMatchObject({ kind: 'DISCOVER', ask: { mode: 'search', query: 'Dog Wif Hat' } });
     const turn = marketLocalTurn('compare EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm with 0x' + 'ab'.repeat(20) + ' on Base', null);
     expect(turn).toMatchObject({ kind: 'COMPARE', tokens: [{ address: 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm' }, { chain: 'eip155:8453' }] });
     expect(marketLocalTurn('compare 0x' + 'aa'.repeat(20) + ' on Base to 0x' + 'bb'.repeat(20) + ' on Ethereum', null))

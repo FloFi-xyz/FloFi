@@ -58,7 +58,7 @@ function officialCatalog(network: CatalogNetworkId): Promise<AssetCatalog> {
  * The official catalogs a stored automation proposal names, loaded before `/approve` recomposes it on this API instance (the engine runtime's
  * `prepareCatalogs`): another replica may have opened it. Never throws; an unread catalog is refused there as temporary.
  */
-export const prepareHandoffCatalogs = (strategy: unknown): Promise<void> => prepareNetworkCatalogs(strategy,
+export const prepareHandoffCatalogs = (strategy: unknown): Promise<boolean> => prepareNetworkCatalogs(strategy,
   Object.fromEntries((['robinhood', 'base', 'arbitrum-one', 'ethereum'] as const).map(network => [network, () => officialCatalog(network)])));
 
 export type WorkflowSource = { readonly workflowId: string; readonly workflowHash: string; readonly version: number };

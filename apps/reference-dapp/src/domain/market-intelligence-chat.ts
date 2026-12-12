@@ -257,8 +257,10 @@ function searchedName(text: string): string | null {
 function nameWritten(text: string): string | null {
   const dollar = /(?<![\p{L}\p{N}])\$([A-Za-z][A-Za-z0-9]{0,14})(?![\p{L}\p{N}])/u.exec(text);
   if (dollar) return dollar[1]!;
-  const quoted = /["“'‘]([^"”'’]{1,40})["”'’]/u.exec(text);
-  if (quoted) return quoted[1]!.trim();
+  // Quoted text is a token name only when it looks like one (token-name characters, at most 30, no long digit run): never an e-mail, a phone
+  // number or a sentence sent to the provider or kept in the conversation.
+  const quoted = /["“'‘]([^"”'’]{1,40})["”'’]/u.exec(text), name = quoted?.[1]!.trim();
+  if (name && /^[\p{L}\p{N} .$_-]{1,30}$/u.test(name) && !/\d{5,}/.test(name)) return name;
   const after = /(?:token|coin|moeda|for|named|called|chamad[oa]s?|about|sobre|research|analy[sz]e|pesquis(?:a|ar|e)|analis(?:a|ar|e)|de|do|da)\s+([\p{L}\p{N}][\p{L}\p{N}._-]{0,29})/giu;
   for (const match of text.matchAll(after)) if (!STOP.has(match[1]!.toLowerCase()) && !/^\d+$/.test(match[1]!)) return match[1]!;
   const caps = [...text.matchAll(/(?<![\p{L}\p{N}])([A-Z][A-Z0-9]{1,11})(?![\p{L}\p{N}])/gu)].map(match => match[1]!).filter(value => !STOP.has(value.toLowerCase()) && !/^(?:FDV|TVL|USD|APY|APR|PT|EN)$/.test(value));

@@ -21,6 +21,7 @@
  */
 import type { NetworkId, StrategySpec } from '../engine/strategy-spec';
 import { composeWorkflowBound, type WorkflowComposition } from '../engine/strategy-engine';
+import { recomposeWithCatalogs } from '../platform/recompose.ts';
 import { NETWORK_CHAINS } from '../engine/capability-catalog';
 import { boundStrategy, consumption } from '../engine/workflow-bindings';
 import { assetKey } from '../delegation/steps.ts';
@@ -99,7 +100,10 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
   switch (step.state) {
     case 'PENDING': {
       // Only a step that has not started is re-composed: an in-flight step is always observed from its own stored facts.
-      const composed = composeWorkflowBound(run.strategy, run.workflowHash);
+      // A catalog token's step recomposes with its network's official catalog (loaded on demand); a catalog that cannot be read now never
+      // blocks the run: the step stays PENDING and is retried.
+      const { composed, catalogUnavailable } = await recomposeWithCatalogs(run.strategy, run.workflowHash, deps.runtime.prepareCatalogs);
+      if (catalogUnavailable) return { ...settled(run, ADVANCE_RETRY_MS), code: 'ASSET_CATALOG_UNAVAILABLE' };
       if (!composed.ok) return stopBefore(deps, run, steps, k, 'WORKFLOW_RUN_STALE');
       if (k > 0 && steps[k - 1]!.state !== 'RECONCILED') return stopBefore(deps, run, steps, k, 'WORKFLOW_RUN_ORDER_INVALID');
       if (run.expiresAt <= now) return stopBefore(deps, run, steps, k, 'WORKFLOW_RUN_EXPIRED');

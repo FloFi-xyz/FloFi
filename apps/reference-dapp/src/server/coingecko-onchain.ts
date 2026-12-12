@@ -196,12 +196,15 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
     return kept;
   };
 
+  /** A wallet's PnL and a person's search text are never kept in the platform's shared Data Cache (outside FloFi's retention): this provider's
+   * own short in-process cache still shares one request between concurrent callers. */
+  const personal = (path: string) => path.startsWith('/onchain/wallets/') || path.startsWith('/onchain/search/');
   async function fetchOnce(config: CoinGeckoConfig, path: string, policy: OnchainCachePolicy): Promise<Fetched> {
     let response: Response;
     try {
       response = await fetcher(`${config.base}${path}`, {
         headers: { accept: 'application/json', [config.header]: config.key },
-        ...sharedCache ? { cache: 'force-cache' as const, next: { revalidate: policy.sharedRevalidateS } } : { cache: 'no-store' as const },
+        ...sharedCache && !personal(path) ? { cache: 'force-cache' as const, next: { revalidate: policy.sharedRevalidateS } } : { cache: 'no-store' as const },
         redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {

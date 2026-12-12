@@ -11,8 +11,8 @@ import { installSourceResolution } from './source-resolution.ts';
 type Env = Readonly<Record<string, string | undefined>>;
 export async function loadWorkflowRunWorker(env: Env, db: Database, tenantId: string, logger: Logger, backend: Backend) {
   installSourceResolution();
-  const [{ workflowRunWorkerParts }, { embeddedMcpRuntime }, { ownerRunReaders }] = await Promise.all([import('../src/workflow-runs/worker.ts'),
-    import('../src/mcp/runtime.ts'), import('../src/server/flow-runtime.ts')]);
+  const [{ workflowRunWorkerParts }, { embeddedMcpRuntime }, { ownerRunReaders }, { strategyCatalogPreparer }] = await Promise.all([import('../src/workflow-runs/worker.ts'),
+    import('../src/mcp/runtime.ts'), import('../src/server/flow-runtime.ts'), import('../src/server/authoring-catalogs.ts')]);
   const reads = ownerRunReaders(createRunQueries(db, tenantId));
   // This durable observer has no browser session. Check the persisted run owner and use a read-only service.
   const runtime = embeddedMcpRuntime({ backend, ...reads }, async (flow, runId, owner) => {
@@ -20,5 +20,6 @@ export async function loadWorkflowRunWorker(env: Env, db: Database, tenantId: st
     if (!run || run.flow !== flow) throw new Error('RUN_NOT_FOUND');
     return backend.service(flow, tenantId, true).load(runId);
   });
-  return workflowRunWorkerParts(env, db, tenantId, logger, runtime);
+  // A run naming a catalog token recomposes with its network's official catalog, loaded on demand (read-only, gated like authoring).
+  return workflowRunWorkerParts(env, db, tenantId, logger, { ...runtime, prepareCatalogs: strategyCatalogPreparer(env) });
 }

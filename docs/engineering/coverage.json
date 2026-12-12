@@ -7450,6 +7450,7 @@
         "apps/reference-dapp/src/platform/approve.ts",
         "apps/reference-dapp/src/platform/capabilities.ts",
         "apps/reference-dapp/src/platform/catalogs.ts",
+        "apps/reference-dapp/src/platform/recompose.ts",
         "apps/reference-dapp/src/platform/conversation-state.ts",
         "apps/reference-dapp/src/platform/executions.ts",
         "apps/reference-dapp/src/platform/explain.ts",

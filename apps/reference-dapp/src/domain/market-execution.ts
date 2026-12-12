@@ -166,8 +166,8 @@ const SLIPPAGE_WRITTEN = new RegExp(String.raw`(?:(?:max(?:imum)?|m[aá]xim[oa])
 /** A CoinGecko label of an EVM token the swap catalog does not confirm, written as the unit of an amount ("1000 PEPE"). */
 function unverifiedLabelWritten(text: string, token: MarketTokenRef): boolean {
   const label = token.symbol?.trim();
-  if (chainOf(token) === SOLANA_MAINNET_CHAIN || token.address === 'native' || !label || label.length < 2 || NOT_A_TOKEN.has(label.toUpperCase())
-    || verifiedSymbol(token) !== null) return false;
+  // No exemption for a well-known symbol: a clone labelled "USDT" is exactly the label that must never read as real USDT.
+  if (chainOf(token) === SOLANA_MAINNET_CHAIN || token.address === 'native' || !label || label.length < 2 || verifiedSymbol(token) !== null) return false;
   return new RegExp(String.raw`\d\s*\$?${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\p{L}\p{N}])`, 'iu').test(text);
 }
 function spendsToken(text: string, tokens: readonly MarketTokenRef[]): boolean {
@@ -389,7 +389,11 @@ export function marketExecutionRead(text: string, context: MarketContext | null,
   // A sale or a pair spends the market token itself: its amount is in that token's units, so it is never kept for another token.
   const spent = direction === 'PAIR' ? tokens.slice(0, 1) : tokens, before = previous && (previous.direction === 'PAIR' ? previous.tokens.slice(0, 1) : previous.tokens);
   const sameSpent = direction === 'BUY' || (before !== null && before.length === spent.length && spent.every((token, index) => sameToken(token, before[index]!)));
-  const amount = sameSpent ? keep(written.amount, 'amount', previous?.amount ?? null) : written.amount, asset = keep(written.asset, 'asset', previous?.asset ?? null);
+  // On another network the same symbol can name another asset: an amount and an asset are kept only where they were (the previous tokens'
+  // network, or the network the previous order was funded from or delivered to).
+  const sameNetwork = previous === null || previous.network === target || previous.tokens.every(token => marketTokenNetwork(token) === target);
+  const amount = sameSpent && sameNetwork ? keep(written.amount, 'amount', previous?.amount ?? null) : written.amount;
+  const asset = sameNetwork ? keep(written.asset, 'asset', previous?.asset ?? null) : written.asset;
   let other = network === null && marketNetworksMentioned(text).includes(target) ? null : keep(network, 'network', previous?.network ?? null);
   // A kept network that is the new token's own network funds nothing from elsewhere: dropped. A written one conflicts.
   if (other === target && kept.includes('network')) { other = null; kept.splice(kept.indexOf('network'), 1); }
