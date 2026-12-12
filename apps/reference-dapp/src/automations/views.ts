@@ -4,6 +4,8 @@
  * bundle. No view carries an approval secret, a key, a signature, calldata or another owner's data.
  */
 export type ObservedAssetView = 'ETH' | 'BTC' | 'SOL';
+/** BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the asset a route trades; native ETH and WETH are distinct (WETH follows ETH's price). */
+export type TradedAssetView = 'ETH' | 'WETH' | 'BTC' | 'SOL';
 export type ActionView = { readonly network: string; readonly networkLabel: string; readonly inputAsset: string; readonly outputAsset: string; readonly amount: string;
   readonly slippageBps: number | null; readonly side: 'BUY' | 'SELL' | null; readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS' } | null;
 /** CG-008: a Solana token by exact mint (display symbol only). */
@@ -48,11 +50,11 @@ export type OccurrenceView = {
 };
 export type HistoryEntryView = { readonly at: string; readonly outcome: string; readonly occurrenceId: string | null; readonly observation: ObservationView | null;
   readonly detail: Readonly<Record<string, unknown>> | null };
-export type RouteCapability = { readonly asset: ObservedAssetView; readonly network: string; readonly networkLabel: string; readonly quote: string; readonly base: string;
+export type RouteCapability = { readonly asset: TradedAssetView; readonly network: string; readonly networkLabel: string; readonly quote: string; readonly base: string;
   readonly executable: boolean; readonly reason: string | null; readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS' };
 export type CapabilityView = {
   readonly priceSource: 'off' | 'chainlink' | 'fixture'; readonly priceEvidence: 'PUBLIC_READ_ONLY' | 'MOCKED' | null; readonly observable: readonly ObservedAssetView[];
-  readonly routes: readonly RouteCapability[]; readonly unavailable: readonly { readonly asset: ObservedAssetView; readonly code: string }[];
+  readonly routes: readonly RouteCapability[]; readonly unavailable: readonly { readonly asset: TradedAssetView; readonly code: string }[];
   /** CG-008: whether Solana tokens by exact mint can be observed here (CoinGecko), how stale a price may be, and how often a rule may check. */
   readonly tokenPrices?: { readonly source: 'coingecko' | 'fixture'; readonly maxAgeSeconds: number; readonly minCheckEveryMinutes: number } | null;
   /** CG-008: the route a token swap uses (the Solana mainnet Jupiter swap) and whether this deployment hands it to its owner. */

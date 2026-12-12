@@ -85,7 +85,7 @@ closed).
 
 | Kind | Example | Action |
 | --- | --- | --- |
-| Scheduled DCA | Every Monday 09:00 Europe/Lisbon | a bound swap (USDC → WETH on Base, …) proposed each time, or from a saved single-swap workflow |
+| Scheduled DCA | Every Monday 09:00 Europe/Lisbon | a bound swap (USDC → ETH on Base, …) proposed each time, or from a saved single-swap workflow |
 | Price trigger | If ETH falls below $3,000 / BTC falls 5 % from $100,000 | a bound swap of the observed asset, or "notify me only" |
 | Daily watch | Every day 09:00, check BTC / ETH / SOL | a report only; Ignore, or Buy / Sell (below) |
 
@@ -97,13 +97,16 @@ workflow. Likewise, after the owner adds an automation proposal to their workflo
 automation limits bound what FloFi proposes, not what the owner later chooses to sign.
 
 **Assets, honestly.** Observation: ETH, BTC, SOL (when the price source serves them). Execution: FloFi is a Mainnet-only product
-(BUILD-FLOFI-MAINNET-PRODUCT-001), so the workspace offers mainnet routes only — USDC ⇄ WETH on Base, Ethereum and Arbitrum One,
-USDG ⇄ WETH on Robinhood Chain (BUILD-FLOFI-AUTOMATION-MULTICHAIN-001; each through its network's existing catalog swap flow), USDC ⇄ SOL
-on Solana (a Solana route needs a Solana wallet session). ETH triggers and watches read the same ETH/USD price whichever network trades it. A route is executable only when this deployment's flow gates allow it and its network is
+(BUILD-FLOFI-MAINNET-PRODUCT-001), so the workspace offers mainnet routes only — USDC ⇄ ETH and USDC ⇄ WETH on Base, Ethereum and
+Arbitrum One, USDG ⇄ ETH and USDG ⇄ WETH on Robinhood Chain (BUILD-FLOFI-AUTOMATION-MULTICHAIN-001; each through its network's existing
+catalog swap flow), USDC ⇄ SOL on Solana (a Solana route needs a Solana wallet session). A route trades exactly the asset the owner named:
+native ETH and WETH are distinct choices, never substituted for each other (BUILD-FLOFI-PRODUCTION-CORRECTIONS-001); an automation bound
+before that keeps the swap it was bound to. ETH and WETH triggers and watches read the same ETH/USD price whichever network trades them. A route is executable only when this deployment's flow gates allow it and its network is
 listed in `FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS`; by default none is (`MAINNET_HANDOFF_DISABLED_BY_POLICY`), so trade proposals are
 unavailable and daily watches and notify-only price triggers still work. The test-network routes (Base Sepolia, Ethereum Sepolia, Solana
 Devnet) are offered only to a local engineering server (`FLOFI_NETWORK_SCOPE=ENGINEERING_TESTNETS`, ignored on every hosted deployment);
-in the public product an older test-network proposal is never opened for review (`TEST_NETWORK_NOT_AVAILABLE`). **BTC has no swap route**
+the test networks trade WETH only (no native ETH swap there: an ETH route is refused, `AUTOMATION_ROUTE_NETWORK_UNSUPPORTED`). In the public
+product an older test-network proposal is never opened for review (`TEST_NETWORK_NOT_AVAILABLE`). **BTC has no swap route**
 (`BTC_EXECUTION_ROUTE_UNAVAILABLE`): BTC can be watched and alerted on, never bought through a substitute.
 
 ## 4. Semantics the owner can rely on

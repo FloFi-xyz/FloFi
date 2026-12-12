@@ -65,8 +65,9 @@ const SWAP_NETWORKS: Readonly<Record<string, Extract<StrategySpec, { action: 'sw
 /** Networks whose swap node is the catalog swap (Base keeps its BUILD-002 swap node and the test networks theirs). */
 const CATALOG_SWAP_NETWORKS = new Set(['ethereum', 'arbitrum-one', 'robinhood']);
 /**
- * BUILD-FLOFI-AUTOMATION-MULTICHAIN-001: on the networks this build added, a saved workflow binds only an automation route's own pair (USDC ⇄ WETH on
- * Arbitrum One, USDG ⇄ WETH on Robinhood Chain), never another catalog asset (a Stock Token, native ETH, a token-list asset). Ethereum is unchanged.
+ * BUILD-FLOFI-AUTOMATION-MULTICHAIN-001: on the networks this build added, a saved workflow binds only an automation route's own pair (USDC ⇄ ETH or WETH on
+ * Arbitrum One, USDG ⇄ ETH or WETH on Robinhood Chain; native ETH since BUILD-FLOFI-PRODUCTION-CORRECTIONS-001), never another catalog asset (a Stock
+ * Token, a token-list asset) or an ETH ⇄ WETH wrap. Ethereum is unchanged.
  */
 const ROUTE_PAIR_NETWORKS = new Set(['arbitrum-one', 'robinhood']);
 const routePair = (network: string, from: string, to: string) => Object.values(EXECUTION_ROUTES).flat()

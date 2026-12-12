@@ -27,11 +27,12 @@ describe('Copilot Automation interpretation and grounding', () => {
       expect(groundAutomationDraft(draft({ network: 'ETHEREUM' }), text, 'UTC').kind).toBe('CLARIFICATION');
     }
   });
-  it.each(['Buy 10 USDC of ETH every day at 9:00 on Base Sepolia.', 'Todo dia às 9:00 compre 10 USDC de ETH na Base Sepolia.', 'Compra 10 USDC de ETH todos os dias às 9h na Base Sepolia.'])('grounds daily DCA: %s', text => {
-    const result = groundAutomationDraft(draft(), text, 'Europe/Lisbon');
+  // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: Base Sepolia trades WETH only (no native ETH swap there), so these requests name WETH.
+  it.each(['Buy 10 USDC of WETH every day at 9:00 on Base Sepolia.', 'Todo dia às 9:00 compre 10 USDC de WETH na Base Sepolia.', 'Compra 10 USDC de WETH todos os dias às 9h na Base Sepolia.'])('grounds daily DCA: %s', text => {
+    const result = groundAutomationDraft(draft({ asset: 'WETH' }), text, 'Europe/Lisbon');
     expect(result.kind).toBe('PROPOSAL');
     if (result.kind !== 'PROPOSAL') throw Error(result.message);
-    expect(result.input).toMatchObject({ kind: 'SCHEDULED_DCA', schedule: { frequency: 'DAILY', time: '09:00', timezone: 'Europe/Lisbon' }, action: { kind: 'ROUTE', network: 'base-sepolia', amount: '10', side: 'BUY' }, limits: { maxAmountPerExecution: '10' } });
+    expect(result.input).toMatchObject({ kind: 'SCHEDULED_DCA', schedule: { frequency: 'DAILY', time: '09:00', timezone: 'Europe/Lisbon' }, action: { kind: 'ROUTE', asset: 'WETH', network: 'base-sepolia', amount: '10', side: 'BUY' }, limits: { maxAmountPerExecution: '10' } });
     expect(validateAutomationInput(result.input, Date.now()).ok).toBe(true);
     expect(result.input).not.toHaveProperty('executionMode');
   });
@@ -83,22 +84,23 @@ describe('Copilot Automation interpretation and grounding', () => {
     expect(groundAutomationDraft(draft({ network: 'BASE' }), text, 'UTC')).toMatchObject({ kind: 'CLARIFICATION', missing: ['schedule'] });
   });
   it.each([
-    ['If ETH falls below $3000, prepare a buy of 50 USDC on Base Sepolia.', 'PRICE_BELOW', 'BUY', '50', 'USDC', '3000'],
-    ['Se ETH cair abaixo de $3000, prepara uma compra de 50 USDC na Base Sepolia.', 'PRICE_BELOW', 'BUY', '50', 'USDC', '3000'],
-    ['If ETH rises above $5000, prepare a sell of 0.1 ETH on Base Sepolia.', 'PRICE_ABOVE', 'SELL', '0.1', 'ETH', '5000'],
+    ['If ETH falls below $3000, prepare a buy of 50 USDC of WETH on Base Sepolia.', 'PRICE_BELOW', 'BUY', '50', 'USDC', '3000'],
+    ['Se ETH cair abaixo de $3000, prepara uma compra de 50 USDC de WETH na Base Sepolia.', 'PRICE_BELOW', 'BUY', '50', 'USDC', '3000'],
+    ['If ETH rises above $5000, prepare a sell of 0.1 WETH on Base Sepolia.', 'PRICE_ABOVE', 'SELL', '0.1', 'WETH', '5000'],
   ] as const)('grounds a crossing: %s', (text, condition, side, amount, spendAsset, threshold) => {
-    expect(groundAutomationDraft(draft({ kind: 'PRICE_TRIGGER', condition, side, amount, spendAsset, threshold, time: null }), text, 'UTC')).toMatchObject({ kind: 'PROPOSAL', input: { kind: 'PRICE_TRIGGER', condition: { type: condition, threshold, checkEveryMinutes: 15 }, action: { side, amount } } });
+    // The condition observes ETH's price; the action trades exactly the WETH named.
+    expect(groundAutomationDraft(draft({ kind: 'PRICE_TRIGGER', asset: 'WETH', condition, side, amount, spendAsset, threshold, time: null }), text, 'UTC')).toMatchObject({ kind: 'PROPOSAL', input: { kind: 'PRICE_TRIGGER', condition: { type: condition, asset: 'ETH', threshold, checkEveryMinutes: 15 }, action: { asset: 'WETH', side, amount } } });
   });
   // BUILD-AUTOMATION-002: percentage moves. The percentage and the reference price must both be in the user's words; words such as
   // "automatically" or a weekly maximum in the text never become a mode or a limit (the draft has no field for either).
   it.each([
-    ['If ETH drops 5% from $3000, buy 50 USDC of ETH on Base Sepolia automatically, max 200 USDC/week.', 'PERCENT_DROP', '5'],
-    ['Se ETH cair 5% a partir de $3000, compra 50 USDC de ETH na Base Sepolia.', 'PERCENT_DROP', '5'],
-    ['If ETH rises 7.5% from 3000 USD, buy 50 USDC of ETH on Base Sepolia.', 'PERCENT_RISE', '7.5'],
+    ['If ETH drops 5% from $3000, buy 50 USDC of WETH on Base Sepolia automatically, max 200 USDC/week.', 'PERCENT_DROP', '5'],
+    ['Se ETH cair 5% a partir de $3000, compra 50 USDC de WETH na Base Sepolia.', 'PERCENT_DROP', '5'],
+    ['If ETH rises 7.5% from 3000 USD, buy 50 USDC of WETH on Base Sepolia.', 'PERCENT_RISE', '7.5'],
   ] as const)('grounds a percentage move from a stated reference: %s', (text, condition, percent) => {
-    const result = groundAutomationDraft(draft({ kind: 'PRICE_TRIGGER', condition, threshold: '3000', percent, amount: '50', time: null }), text, 'UTC');
+    const result = groundAutomationDraft(draft({ kind: 'PRICE_TRIGGER', asset: 'WETH', condition, threshold: '3000', percent, amount: '50', time: null }), text, 'UTC');
     expect(result).toMatchObject({ kind: 'PROPOSAL', input: { kind: 'PRICE_TRIGGER', condition: { type: condition, asset: 'ETH', reference: '3000', percent, checkEveryMinutes: 15 },
-      action: { kind: 'ROUTE', network: 'base-sepolia', amount: '50', side: 'BUY' }, limits: { maxAmountPerExecution: '50', maxAmountPerPeriod: null } } });
+      action: { kind: 'ROUTE', asset: 'WETH', network: 'base-sepolia', amount: '50', side: 'BUY' }, limits: { maxAmountPerExecution: '50', maxAmountPerPeriod: null } } });
     if (result.kind === 'PROPOSAL') { expect(validateAutomationInput(result.input, Date.now()).ok).toBe(true); expect(result.input).not.toHaveProperty('executionMode'); }
   });
   it.each([
@@ -149,14 +151,14 @@ describe('Copilot Automation interpretation and grounding', () => {
   it('grounds a network clarification in the open request without changing the workflow', () => {
     const session = new CopilotSession();
     const workflow = session.workflow;
-    expect(session.say('Buy 10 USDC of ETH every day at 9:00.', { version: '2', language: 'EN', kind: 'AUTOMATION', draft: draft({ network: null }) })).toMatchObject({ kind: 'CLARIFICATION' });
-    expect(session.say('Base Sepolia.', { version: '2', language: 'EN', kind: 'AUTOMATION', draft: draft() })).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { action: { network: 'base-sepolia' } } });
+    expect(session.say('Buy 10 USDC of WETH every day at 9:00.', { version: '2', language: 'EN', kind: 'AUTOMATION', draft: draft({ asset: 'WETH', network: null }) })).toMatchObject({ kind: 'CLARIFICATION' });
+    expect(session.say('Base Sepolia.', { version: '2', language: 'EN', kind: 'AUTOMATION', draft: draft({ asset: 'WETH' }) })).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { action: { asset: 'WETH', network: 'base-sepolia' } } });
     expect(session.workflow).toBe(workflow); expect(session.pending).toBeNull();
-    expect(session.say('Buy ETH every day.', { version: '2', language: 'EN', kind: 'AUTOMATION', draft: draft() })).toMatchObject({ kind: 'CLARIFICATION' });
+    expect(session.say('Buy WETH every day.', { version: '2', language: 'EN', kind: 'AUTOMATION', draft: draft({ asset: 'WETH' }) })).toMatchObject({ kind: 'CLARIFICATION' });
   });
   it('re-schedules an unsaved proposal only from schedule words, never from a new request (BUILD-FLOFI-UNIFIED-COPILOT-001)', () => {
     const now = Date.parse('2026-11-15T12:00:00Z');
-    const grounded = groundAutomationDraft(draft(), 'Buy 10 USDC of ETH every day at 9:00 on Base Sepolia.', 'UTC', now);
+    const grounded = groundAutomationDraft(draft({ asset: 'WETH' }), 'Buy 10 USDC of WETH every day at 9:00 on Base Sepolia.', 'UTC', now);
     expect(grounded.kind).toBe('PROPOSAL');
     const input = (grounded as { input: Parameters<typeof rescheduleDraft>[0] }).input;
     expect(rescheduleDraft(input, 'muda para segunda', now)).toMatchObject({ schedule: { frequency: 'WEEKLY', weekday: 1, time: '09:00' }, action: { amount: '10' } });
@@ -168,9 +170,9 @@ describe('Copilot Automation interpretation and grounding', () => {
   });
   it('an open automation question is answered by that request, and an earlier unsaved proposal stops being "this automation" once another request is resolved', () => {
     const session = new CopilotSession();
-    const automation = (patch: Partial<AutomationDraft>) => ({ version: '2', language: 'EN', kind: 'AUTOMATION', draft: draft(patch) });
-    expect(session.say('Buy 10 USDC of ETH every day at 9:00 on Base Sepolia.', automation({}))).toMatchObject({ kind: 'AUTOMATION_PROPOSAL' });
-    expect(session.say('Also buy ETH with 5 USDC on Base Sepolia.', automation({ amount: '5', time: null }))).toMatchObject({ kind: 'CLARIFICATION' });
+    const automation = (patch: Partial<AutomationDraft>) => ({ version: '2', language: 'EN', kind: 'AUTOMATION', draft: draft({ asset: 'WETH', ...patch }) });
+    expect(session.say('Buy 10 USDC of WETH every day at 9:00 on Base Sepolia.', automation({}))).toMatchObject({ kind: 'AUTOMATION_PROPOSAL' });
+    expect(session.say('Also buy WETH with 5 USDC on Base Sepolia.', automation({ amount: '5', time: null }))).toMatchObject({ kind: 'CLARIFICATION' });
     // "every Monday at 9am" answers the open question (the model reads it with the request); it never reschedules the first proposal locally.
     const answered = session.say('every day at 10:00', automation({ amount: '5', time: '10:00' }))!;
     expect(answered).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { action: { amount: '5' } } });
@@ -274,9 +276,9 @@ describe('BUILD-FLOFI-UX-AUTOMATION-001 review: the words of this request only, 
   const text = 'comprar 1 USDC de SOL todo sábado às 12:00 na Solana';
   it('a request FloFi already proposed lends no amount to a new one', () => {
     const session = new CopilotSession();
-    expect(session.say('Buy 100 USDC of ETH every day at 9:00 on Base Sepolia.', { version: '2', language: 'EN', kind: 'AUTOMATION', draft: draft({ amount: '100' }) })).toMatchObject({ kind: 'AUTOMATION_PROPOSAL' });
-    expect(session.say('Dismiss that. Buy ETH on Base Sepolia every Monday at 09:00.', { version: '2', language: 'EN', kind: 'AUTOMATION',
-      draft: draft({ amount: '100', frequency: 'WEEKLY', weekday: 'MONDAY' }) })).toMatchObject({ kind: 'CLARIFICATION', text: 'What amount and input asset should each proposal spend?' });
+    expect(session.say('Buy 100 USDC of WETH every day at 9:00 on Base Sepolia.', { version: '2', language: 'EN', kind: 'AUTOMATION', draft: draft({ asset: 'WETH', amount: '100' }) })).toMatchObject({ kind: 'AUTOMATION_PROPOSAL' });
+    expect(session.say('Dismiss that. Buy WETH on Base Sepolia every Monday at 09:00.', { version: '2', language: 'EN', kind: 'AUTOMATION',
+      draft: draft({ asset: 'WETH', amount: '100', frequency: 'WEEKLY', weekday: 'MONDAY' }) })).toMatchObject({ kind: 'CLARIFICATION', text: 'What amount and input asset should each proposal spend?' });
   });
   it('with no schedule from the model, FloFi reads only the open request, never an earlier message', () => {
     expect(groundAutomationDraft(draft({ network: 'BASE', frequency: null, weekday: null, time: '12:00' }), 'Every day at 8:00 check ETH for me.\nBuy 10 USDC of ETH on Base at 12:00',
@@ -364,16 +366,24 @@ describe('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001: Arbitrum One and Robinhood Chai
     const below = proposal(groundAutomationDraft(eth({ kind: 'PRICE_TRIGGER', network: 'ARBITRUM', amount: '50', spendAsset: 'USDC', time: null, condition: 'PRICE_BELOW', threshold: '3000' }),
       'If ETH falls below $3000, buy 50 USDC of ETH on Arbitrum.', 'UTC'));
     expect(below).toMatchObject({ kind: 'PRICE_TRIGGER', condition: { type: 'PRICE_BELOW', asset: 'ETH', threshold: '3000' }, action: { network: 'arbitrum-one', side: 'BUY', amount: '50' } });
-    const above = proposal(groundAutomationDraft(eth({ kind: 'PRICE_TRIGGER', side: 'SELL', network: 'ROBINHOOD', amount: '0.1', spendAsset: 'WETH', time: null, condition: 'PRICE_ABOVE', threshold: '5000' }),
+    const above = proposal(groundAutomationDraft(eth({ kind: 'PRICE_TRIGGER', asset: 'WETH', side: 'SELL', network: 'ROBINHOOD', amount: '0.1', spendAsset: 'WETH', time: null, condition: 'PRICE_ABOVE', threshold: '5000' }),
       'Se o ETH passar acima de $5000, vender 0.1 WETH na Robinhood Chain.', 'UTC'));
-    expect(above).toMatchObject({ condition: { type: 'PRICE_ABOVE', asset: 'ETH', threshold: '5000' }, action: { network: 'robinhood', side: 'SELL', amount: '0.1' } });
+    expect(above).toMatchObject({ condition: { type: 'PRICE_ABOVE', asset: 'ETH', threshold: '5000' }, action: { asset: 'WETH', network: 'robinhood', side: 'SELL', amount: '0.1' } });
+    const native = proposal(groundAutomationDraft(eth({ kind: 'PRICE_TRIGGER', side: 'SELL', network: 'ROBINHOOD', amount: '0.1', spendAsset: 'ETH', time: null, condition: 'PRICE_ABOVE', threshold: '5000' }),
+      'Se o ETH passar acima de $5000, vender 0.1 ETH na Robinhood Chain.', 'UTC'));
+    expect(native).toMatchObject({ condition: { type: 'PRICE_ABOVE', asset: 'ETH', threshold: '5000' }, action: { asset: 'ETH', network: 'robinhood', side: 'SELL', amount: '0.1' } });
   });
-  it('reads "sell ETH" as the route\'s WETH sale, exactly as on Base and Ethereum (the proposal names WETH)', () => {
+  // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: this test used to read "sell ETH" as a WETH sale; a sale now spends exactly the asset named.
+  it('sells exactly the asset named: "sell ETH" spends native ETH, "sell WETH" spends WETH, and one is never accepted for the other', () => {
     const input = proposal(groundAutomationDraft(eth({ side: 'SELL', network: 'ARBITRUM', amount: '0.1', spendAsset: 'ETH', time: '18:00', weekday: 'FRIDAY' }), 'Sell 0.1 ETH every Friday at 18:00 on Arbitrum.', 'UTC'));
-    expect(input).toMatchObject({ action: { network: 'arbitrum-one', side: 'SELL', amount: '0.1' } });
-    expect(proposalWords(input)).toContain('0.1 WETH');
-    const base = proposal(groundAutomationDraft(eth({ side: 'SELL', network: 'BASE', amount: '0.1', spendAsset: 'ETH', time: '18:00', weekday: 'FRIDAY' }), 'Sell 0.1 ETH every Friday at 18:00 on Base.', 'UTC'));
-    expect(base).toMatchObject({ action: { network: 'base', side: 'SELL', amount: '0.1' } });
+    expect(input).toMatchObject({ action: { asset: 'ETH', network: 'arbitrum-one', side: 'SELL', amount: '0.1' } });
+    expect(proposalWords(input)).toContain('0.1 ETH');
+    expect(proposalWords(input)).not.toContain('WETH');
+    const base = proposal(groundAutomationDraft(eth({ asset: 'WETH', side: 'SELL', network: 'BASE', amount: '0.1', spendAsset: 'WETH', time: '18:00', weekday: 'FRIDAY' }), 'Sell 0.1 WETH every Friday at 18:00 on Base.', 'UTC'));
+    expect(base).toMatchObject({ action: { asset: 'WETH', network: 'base', side: 'SELL', amount: '0.1' } });
+    expect(proposalWords(base)).toContain('0.1 WETH');
+    expect(groundAutomationDraft(eth({ side: 'SELL', network: 'BASE', amount: '0.1', spendAsset: 'WETH', time: '18:00', weekday: 'FRIDAY' }), 'Sell ETH, 0.1 WETH every Friday at 18:00 on Base.', 'UTC'))
+      .toEqual({ kind: 'UNSUPPORTED', message: 'The input asset does not match this automation route.' });
   });
   it('refuses a purchase that spends another stablecoin than the network\'s route, and asks about test-network wording', () => {
     expect(groundAutomationDraft(eth({ network: 'ROBINHOOD', spendAsset: 'USDC' }), 'Buy 10 USDC of ETH every day at 09:00 on Robinhood Chain.', 'UTC'))
@@ -396,5 +406,42 @@ describe('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001: Arbitrum One and Robinhood Chai
     const changed = groundAutomationDraft(eth({ network: 'ROBINHOOD', amount: '25', spendAsset: 'USDG', time: '15:00' }), 'Prefiro às 15h.', 'UTC', Date.now(), 'PT',
       `${proposalWords(shown)}\nPrefiro às 15h.`);
     expect(proposal(changed)).toMatchObject({ schedule: { time: '15:00', frequency: 'DAILY' }, action: { network: 'robinhood', amount: '25' } });
+  });
+});
+
+describe('BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the chat keeps native ETH and WETH apart', () => {
+  const proposal = (result: ReturnType<typeof groundAutomationDraft>) => {
+    if (result.kind !== 'PROPOSAL') throw Error(result.message);
+    expect(validateAutomationInput(result.input, Date.now()).ok).toBe(true);
+    return result.input;
+  };
+  it.each([
+    ['BASE', 'base', 'USDC', 'Comprar 1 USDC de ETH toda segunda às 9h na Base.'],
+    ['ETHEREUM', 'ethereum', 'USDC', 'Comprar 1 USDC de ETH toda segunda às 9h na Ethereum.'],
+    ['ARBITRUM', 'arbitrum-one', 'USDC', 'Comprar 1 USDC de ETH toda segunda às 9h na Arbitrum One.'],
+    ['ROBINHOOD', 'robinhood', 'USDG', 'Comprar 1 USDG de ETH toda segunda às 9h na Robinhood Chain.'],
+  ] as const)('"comprar ETH" on %s proposes native ETH, never WETH', (network, id, quote, text) => {
+    const input = proposal(groundAutomationDraft(draft({ network, amount: '1', spendAsset: quote, weekday: 'MONDAY' }), text, 'UTC'));
+    expect(input).toMatchObject({ name: 'ETH Scheduled DCA', action: { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network: id, amount: '1' } });
+    expect(proposalWords(input)).not.toContain('WETH');
+  });
+  it('"comprar WETH" proposes WETH, and a WETH price trigger or watch observes ETH\'s price', () => {
+    const dca = proposal(groundAutomationDraft(draft({ asset: 'WETH', network: 'BASE', amount: '1', weekday: 'MONDAY' }), 'Comprar 1 USDC de WETH toda segunda às 9h na Base.', 'UTC'));
+    expect(dca).toMatchObject({ name: 'WETH Scheduled DCA', action: { asset: 'WETH', network: 'base' } });
+    const trigger = proposal(groundAutomationDraft(draft({ kind: 'PRICE_TRIGGER', asset: 'WETH', network: 'ARBITRUM', amount: '5', time: null, condition: 'PRICE_BELOW', threshold: '3000' }),
+      'If ETH falls below $3000, buy 5 USDC of WETH on Arbitrum.', 'UTC'));
+    expect(trigger).toMatchObject({ condition: { type: 'PRICE_BELOW', asset: 'ETH', threshold: '3000' }, action: { asset: 'WETH', network: 'arbitrum-one' } });
+    const watch = proposal(groundAutomationDraft(draft({ kind: 'DAILY_WATCH', asset: 'WETH', side: null, network: null, amount: null, spendAsset: null, frequency: 'DAILY' }),
+      'Watch WETH every day at 9:00.', 'UTC'));
+    expect(watch).toMatchObject({ kind: 'DAILY_WATCH', name: 'WETH Daily watch', watch: { assets: ['ETH'] } });
+  });
+  it('says that a test network has no native ETH route instead of trading WETH, and asks the model\'s WETH to be the person\'s own word', () => {
+    expect(groundAutomationDraft(draft(), 'Buy 10 USDC of ETH every day at 9:00 on Base Sepolia.', 'UTC'))
+      .toEqual({ kind: 'UNSUPPORTED', message: 'This network has no native ETH automation route; it trades WETH. Ask for WETH to use it.' });
+    expect(groundAutomationDraft(draft({ side: 'SELL', amount: '0.1', spendAsset: 'ETH', network: 'ETHEREUM_SEPOLIA' }), 'Sell 0.1 ETH every day at 9:00 on Ethereum Sepolia.', 'UTC'))
+      .toEqual({ kind: 'UNSUPPORTED', message: 'This network has no native ETH automation route; it trades WETH. Ask for WETH to use it.' });
+    // The person said ETH; a model that read WETH is not taken at its word.
+    expect(groundAutomationDraft(draft({ asset: 'WETH', network: 'BASE' }), 'Buy 10 USDC of ETH every day at 9:00 on Base.', 'UTC'))
+      .toMatchObject({ kind: 'CLARIFICATION', missing: ['asset'] });
   });
 });

@@ -90,7 +90,7 @@ test.describe('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 retired executor-funded automa
 
     // The committed replay is the AI's typed reading of this message: a PRICE_TRIGGER draft with no mode, limit, expiry or Credential.
     await openBuilder(page);
-    await page.locator('#mock-prompt').fill('If ETH drops 5% from $3000, buy 50 USDC of ETH on Base Sepolia automatically, max 200 USDC/week.');
+    await page.locator('#mock-prompt').fill('If ETH drops 5% from $3000, buy 50 USDC of WETH on Base Sepolia automatically, max 200 USDC/week.');
     await page.locator('.chat-form button[type=submit]').click();
     const proposal = page.getByRole('region', { name: 'Automation proposal', exact: true });
     await expect(proposal).toContainText('Price falls 5% from $3000');

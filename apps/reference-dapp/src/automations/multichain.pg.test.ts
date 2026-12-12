@@ -8,7 +8,8 @@
  *   → claim by the owner's proven EVM wallet only → the exact canonical workflow is applied → the occurrence completes in the history.
  *
  * Plus: the mainnet hand-off policy closes a network until it is listed, a Solana wallet cannot own these routes, and Base, Ethereum and Solana
- * keep their routes.
+ * keep their routes. BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: every case runs for native ETH and for WETH, each trading exactly the asset named, and a
+ * rule bound to WETH keeps WETH through a schedule change.
  */
 import { createLogger, createPostgresWorkQueue } from '@defi-workflow-engine/cloud-runtime';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -33,37 +34,40 @@ const SOLANA_OWNER: Owner = { namespace: 'solana', address: '9WzDXwBbmkg8ZTbNMqU
 const occurrences = (ruleId: string) => t.db.query<{ trigger_key: string; state: string; kind: string; spend_amount: string | null }>(
   'SELECT trigger_key, state, kind, spend_amount::text FROM automation_occurrences WHERE rule_id = $1 ORDER BY created_at', [ruleId]).then(r => r.rows);
 const NETWORKS = [
-  { network: 'arbitrum-one', label: 'Arbitrum One', quote: 'USDC', flow: 'arbitrum-swap' },
-  { network: 'robinhood', label: 'Robinhood Chain', quote: 'USDG', flow: 'robinhood-swap' },
+  { network: 'arbitrum-one', label: 'Arbitrum One', quote: 'USDC', flow: 'arbitrum-swap', asset: 'ETH' },
+  { network: 'arbitrum-one', label: 'Arbitrum One', quote: 'USDC', flow: 'arbitrum-swap', asset: 'WETH' },
+  { network: 'robinhood', label: 'Robinhood Chain', quote: 'USDG', flow: 'robinhood-swap', asset: 'ETH' },
+  { network: 'robinhood', label: 'Robinhood Chain', quote: 'USDG', flow: 'robinhood-swap', asset: 'WETH' },
 ] as const;
 const ALL_MAINNETS = ['base', 'ethereum', 'solana', 'arbitrum-one', 'robinhood'];
 
-describe.each(NETWORKS)('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001 $label automations', ({ network, label, quote, flow }) => {
-  const buy = (amount: string) => ({ kind: 'ROUTE', asset: 'ETH', side: 'BUY', network, amount, slippageBps: 50 });
+describe.each(NETWORKS)('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001 $label automations of $asset', ({ network, label, quote, flow, asset }) => {
+  const buy = (amount: string) => ({ kind: 'ROUTE', asset, side: 'BUY', network, amount, slippageBps: 50 });
+  const routeOf = (routes: readonly { readonly network: string; readonly asset: string }[]) => routes.find(r => r.network === network && r.asset === asset);
 
   it('is closed until the hand-off policy lists the network, and is owned by an EVM wallet only', async () => {
     const closed = automationHarness(t.db, { mainnetNetworks: ['base', 'ethereum', 'solana'] });
     await expect(closed.service().create(OWNER_A, weeklyDca({ action: buy('50') }))).rejects.toThrow('MAINNET_HANDOFF_DISABLED_BY_POLICY');
-    expect((await closed.service().overview(OWNER_A)).capabilities.routes.find(r => r.network === network)).toMatchObject({ executable: false,
-      reason: 'MAINNET_HANDOFF_DISABLED_BY_POLICY', networkLabel: label, quote, base: 'WETH', fundsClass: 'REAL_FUNDS' });
+    expect(routeOf((await closed.service().overview(OWNER_A)).capabilities.routes)).toMatchObject({ executable: false,
+      reason: 'MAINNET_HANDOFF_DISABLED_BY_POLICY', networkLabel: label, quote, base: asset, fundsClass: 'REAL_FUNDS' });
     const open = automationHarness(t.db, { mainnetNetworks: [network] });
-    expect((await open.service().overview(OWNER_A)).capabilities.routes.find(r => r.network === network)).toMatchObject({ asset: 'ETH', executable: true, reason: null, quote, base: 'WETH' });
+    expect(routeOf((await open.service().overview(OWNER_A)).capabilities.routes)).toMatchObject({ asset, executable: true, reason: null, quote, base: asset });
     await expect(open.service().create(SOLANA_OWNER, weeklyDca({ action: buy('50') }))).rejects.toThrow('AUTOMATION_WALLET_NAMESPACE_MISMATCH');
-    expect((await open.service().overview(SOLANA_OWNER)).capabilities.routes.find(r => r.network === network)).toMatchObject({ executable: false, reason: 'AUTOMATION_WALLET_NAMESPACE_MISMATCH' });
+    expect(routeOf((await open.service().overview(SOLANA_OWNER)).capabilities.routes)).toMatchObject({ executable: false, reason: 'AUTOMATION_WALLET_NAMESPACE_MISMATCH' });
   });
 
   it('a weekly purchase: persisted swap → due slot → occurrence → the owner\'s approval → the exact workflow applied → history', async () => {
     const h = automationHarness(t.db, { mainnetNetworks: [network] });
     const rule = await h.service().create(OWNER_A, weeklyDca({ action: buy('50') }));
-    expect(rule.action).toMatchObject({ network, networkLabel: label, inputAsset: quote, outputAsset: 'WETH', amount: '50', side: 'BUY', fundsClass: 'REAL_FUNDS' });
+    expect(rule.action).toMatchObject({ network, networkLabel: label, inputAsset: quote, outputAsset: asset, amount: '50', side: 'BUY', fundsClass: 'REAL_FUNDS' });
     const row = (await t.db.query('SELECT execution_mode, action_strategy FROM automation_rules WHERE rule_id = $1', [rule.ruleId])).rows[0]!;
-    expect(row).toMatchObject({ execution_mode: 'CONFIRM_EACH_TIME', action_strategy: { action: 'swap', network, inputAsset: quote, outputAsset: 'WETH', amount: '50', slippageBps: 50 } });
+    expect(row).toMatchObject({ execution_mode: 'CONFIRM_EACH_TIME', action_strategy: { action: 'swap', network, inputAsset: quote, outputAsset: asset, amount: '50', slippageBps: 50 } });
     // A scheduled purchase reads no price: the due slot alone proposes it (Monday 2026-10-12 09:00 Europe/Lisbon).
     h.set('2026-10-12T08:00:30Z');
     await dispatch(h);
     expect(await occurrences(rule.ruleId)).toEqual([{ trigger_key: 'slot:2026-10-12T09:00', state: 'PENDING_OWNER', kind: 'SCHEDULE', spend_amount: '50.000000000000000000' }]);
     const [occurrence] = (await h.service().overview(OWNER_A)).pending;
-    expect(occurrence).toMatchObject({ kind: 'SCHEDULE', action: { network, inputAsset: quote, outputAsset: 'WETH', amount: '50' } });
+    expect(occurrence).toMatchObject({ kind: 'SCHEDULE', action: { network, inputAsset: quote, outputAsset: asset, amount: '50' } });
 
     const opened = await h.service().open(OWNER_A, occurrence!.occurrenceId);
     // The proposal is handed to this network's own owner-wallet swap flow, never another network's.
@@ -74,14 +78,18 @@ describe.each(NETWORKS)('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001 $label automation
     expect(await refusal(claimApproval(surface, secret, [wallet(SOLANA_OWNER)], false, h.now()))).toBe('EVM_WALLET_PROOF_REQUIRED');
     const claimed = await claimApproval(surface, secret, [wallet(OWNER_A)], false, h.now());
     // The proposal the owner simulates, reviews and signs in their own flow is exactly the canonical swap on this network.
-    const canonical = composeStrategy({ action: 'swap', network, inputAsset: quote, outputAsset: 'WETH', amount: '50', slippageBps: 50 });
+    const canonical = composeStrategy({ action: 'swap', network, inputAsset: quote, outputAsset: asset, amount: '50', slippageBps: 50 });
     if (!canonical.ok) throw new Error(canonical.code);
     expect(claimed.workflowHash).toBe(canonical.workflowHash);
     expect(await refusal(applyApproval(surface, secret, [wallet(OWNER_A)], { ...canonical.workflow, revision: 99 }, h.now()))).toBe('HANDOFF_WORKFLOW_MISMATCH');
     // An edited trade (another amount) is not this proposal either.
-    const edited = composeStrategy({ action: 'swap', network, inputAsset: quote, outputAsset: 'WETH', amount: '51', slippageBps: 50 });
+    const edited = composeStrategy({ action: 'swap', network, inputAsset: quote, outputAsset: asset, amount: '51', slippageBps: 50 });
     if (!edited.ok) throw new Error(edited.code);
     expect(await refusal(applyApproval(surface, secret, [wallet(OWNER_A)], edited.workflow, h.now()))).toBe('HANDOFF_WORKFLOW_MISMATCH');
+    // Nor is the same trade in the other ether (WETH for native ETH, or native ETH for WETH): never substituted.
+    const other = composeStrategy({ action: 'swap', network, inputAsset: quote, outputAsset: asset === 'ETH' ? 'WETH' : 'ETH', amount: '50', slippageBps: 50 });
+    if (!other.ok) throw new Error(other.code);
+    expect(await refusal(applyApproval(surface, secret, [wallet(OWNER_A)], other.workflow, h.now()))).toBe('HANDOFF_WORKFLOW_MISMATCH');
     expect((await applyApproval(surface, secret, [wallet(OWNER_A)], canonical.workflow, h.now())).status).toBe('APPLIED');
     await dispatch(h);
     const history = await h.service().history(OWNER_A, rule.ruleId);
@@ -94,9 +102,9 @@ describe.each(NETWORKS)('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001 $label automation
     h.prices.set('ETH', '3200', h.now());
     const dip = await h.service().create(OWNER_A, ethDip({ action: buy('100') }));
     const rally = await h.service().create(OWNER_A, ethDip({ name: 'ETH rally', condition: { type: 'PRICE_ABOVE', asset: 'ETH', threshold: '3500', checkEveryMinutes: 15 },
-      action: { kind: 'ROUTE', asset: 'ETH', side: 'SELL', network, amount: '0.02', slippageBps: 50 },
+      action: { kind: 'ROUTE', asset, side: 'SELL', network, amount: '0.02', slippageBps: 50 },
       limits: { maxAmountPerExecution: '0.02', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null } }));
-    expect(rally.action).toMatchObject({ network, inputAsset: 'WETH', outputAsset: quote, side: 'SELL' });
+    expect(rally.action).toMatchObject({ network, inputAsset: asset, outputAsset: quote, side: 'SELL' });
     await dispatch(h);
     for (const price of ['2950', '2900', '3600']) { h.advance(15 * 60_000); h.prices.set('ETH', price, h.now()); await dispatch(h); }
     expect((await occurrences(dip.ruleId)).map(o => [o.trigger_key, o.kind, o.state, o.spend_amount])).toEqual([['price:1', 'PRICE', 'PENDING_OWNER', '100.000000000000000000']]);
@@ -116,6 +124,14 @@ describe.each(NETWORKS)('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001 $label automation
     expect(resumed.state).toBe('ACTIVE');
     expect((await h.service().setState(OWNER_A, rule.ruleId, resumed.version, 'ARCHIVE')).state).toBe('ARCHIVED');
   });
+
+  it('a schedule change keeps exactly the asset the rule trades (a rule bound to WETH stays WETH; one bound to native ETH stays ETH)', async () => {
+    const h = automationHarness(t.db, { mainnetNetworks: [network] });
+    const rule = await h.service().create(OWNER_A, weeklyDca({ action: buy('50') }));
+    const { created } = await h.service().replace(OWNER_A, rule.ruleId, rule.version, { schedule: { frequency: 'WEEKLY', weekday: 5, time: '09:30' } });
+    expect(created.action).toEqual(rule.action);
+    expect(created.action).toMatchObject({ inputAsset: quote, outputAsset: asset });
+  });
 });
 
 describe('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001 existing networks are preserved', () => {
@@ -124,11 +140,13 @@ describe('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001 existing networks are preserved'
     const evm = (await h.service().overview(OWNER_A)).capabilities.routes, sol = (await h.service().overview(SOLANA_OWNER)).capabilities.routes;
     // The tests run with the engineering network scope, which also lists the test-network routes: the real-funds routes are compared here.
     const mainnet = (routes: typeof evm) => routes.filter(r => r.executable && r.fundsClass === 'REAL_FUNDS').map(r => [r.asset, r.network, r.quote, r.base]);
-    expect(mainnet(evm)).toEqual([['ETH', 'base', 'USDC', 'WETH'], ['ETH', 'ethereum', 'USDC', 'WETH'], ['ETH', 'arbitrum-one', 'USDC', 'WETH'], ['ETH', 'robinhood', 'USDG', 'WETH']]);
+    // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: native ETH and WETH are each their own route on every EVM mainnet.
+    expect(mainnet(evm)).toEqual([['ETH', 'base', 'USDC', 'ETH'], ['ETH', 'ethereum', 'USDC', 'ETH'], ['ETH', 'arbitrum-one', 'USDC', 'ETH'], ['ETH', 'robinhood', 'USDG', 'ETH'],
+      ['WETH', 'base', 'USDC', 'WETH'], ['WETH', 'ethereum', 'USDC', 'WETH'], ['WETH', 'arbitrum-one', 'USDC', 'WETH'], ['WETH', 'robinhood', 'USDG', 'WETH']]);
     expect(mainnet(sol)).toEqual([['SOL', 'solana', 'USDC', 'SOL']]);
-    for (const network of ['base', 'ethereum']) {
-      const rule = await h.service().create(OWNER_A, weeklyDca({ name: `Weekly ${network}`, action: { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network, amount: '50', slippageBps: 50 } }));
-      expect(rule.action).toMatchObject({ network, inputAsset: 'USDC', outputAsset: 'WETH' });
+    for (const network of ['base', 'ethereum']) for (const asset of ['ETH', 'WETH']) {
+      const rule = await h.service().create(OWNER_A, weeklyDca({ name: `Weekly ${asset} ${network}`, action: { kind: 'ROUTE', asset, side: 'BUY', network, amount: '50', slippageBps: 50 } }));
+      expect(rule.action).toMatchObject({ network, inputAsset: 'USDC', outputAsset: asset });
     }
     const solRule = await h.service().create(SOLANA_OWNER, weeklyDca({ name: 'Weekly SOL', action: { kind: 'ROUTE', asset: 'SOL', side: 'BUY', network: 'solana', amount: '50', slippageBps: 50 } }));
     expect(solRule.action).toMatchObject({ network: 'solana', inputAsset: 'USDC', outputAsset: 'SOL' });

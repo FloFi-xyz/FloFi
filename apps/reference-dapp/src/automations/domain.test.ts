@@ -5,7 +5,7 @@ import { editorReducer, initialEditor } from '../domain/editor';
 import { validateSavedWorkflow } from '../domain/saved-workflow';
 import { composeWorkflowBound } from '../engine/strategy-engine';
 import type { StrategySpec } from '../engine/strategy-spec';
-import { routeStrategy, sideOf, spendOf, observedAssetOf } from './assets.ts';
+import { observedOf, routeStrategy, sideOf, spendOf, observedAssetOf, tradedAssetOf } from './assets.ts';
 import { bindStrategy, sourceDrift, strategyOfSavedWorkflow, verifyBinding } from './binding.ts';
 import { validateAutomationInput } from './definition.ts';
 import { assertLimits, bindingViolation, NO_LIMITS, occurrenceViolation, type Limits } from './limits.ts';
@@ -44,18 +44,21 @@ describe('BUILD-AUTOMATION-001 limits', () => {
 });
 
 describe('BUILD-AUTOMATION-001 observation versus execution capability', () => {
-  it('maps a buy or sell of an observed asset to an existing swap route, and never substitutes one', () => {
-    expect(routeStrategy({ asset: 'ETH', side: 'BUY', network: 'base-sepolia', amount: '50', slippageBps: 50 })).toEqual({ ok: true,
+  it('maps a buy or sell of a traded asset to an existing swap route, and never substitutes one', () => {
+    expect(routeStrategy({ asset: 'WETH', side: 'BUY', network: 'base-sepolia', amount: '50', slippageBps: 50 })).toEqual({ ok: true,
       strategy: { version: 1, action: 'swap', network: 'base-sepolia', inputAsset: 'USDC', outputAsset: 'WETH', amount: '50', slippageBps: 50 } });
-    expect(routeStrategy({ asset: 'ETH', side: 'SELL', network: 'ethereum-sepolia', amount: '0.01', slippageBps: 30 })).toMatchObject({ ok: true,
+    expect(routeStrategy({ asset: 'WETH', side: 'SELL', network: 'ethereum-sepolia', amount: '0.01', slippageBps: 30 })).toMatchObject({ ok: true,
       strategy: { inputAsset: 'WETH', outputAsset: 'USDC' } });
+    // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the test networks have no native ETH swap, so native ETH there is refused, never traded as WETH.
+    expect(routeStrategy({ asset: 'ETH', side: 'BUY', network: 'base-sepolia', amount: '50', slippageBps: 50 })).toEqual({ ok: false, code: 'AUTOMATION_ROUTE_NETWORK_UNSUPPORTED' });
+    expect(routeStrategy({ asset: 'ETH', side: 'SELL', network: 'ethereum-sepolia', amount: '0.01', slippageBps: 30 })).toEqual({ ok: false, code: 'AUTOMATION_ROUTE_NETWORK_UNSUPPORTED' });
     expect(routeStrategy({ asset: 'SOL', side: 'BUY', network: 'solana-devnet', amount: '1', slippageBps: 50 })).toMatchObject({ ok: true,
       strategy: { inputAsset: 'devUSDC', outputAsset: 'SOL' } });
     expect(routeStrategy({ asset: 'BTC', side: 'BUY', network: 'base-sepolia', amount: '50', slippageBps: 50 })).toEqual({ ok: false, code: 'BTC_EXECUTION_ROUTE_UNAVAILABLE' });
     expect(routeStrategy({ asset: 'ETH', side: 'BUY', network: 'solana-devnet', amount: '50', slippageBps: 50 })).toEqual({ ok: false, code: 'AUTOMATION_ROUTE_NETWORK_UNSUPPORTED' });
     // Every route composes on the canonical engine (the same IR and hash as every other FloFi surface).
-    for (const [asset, network] of [['ETH', 'base-sepolia'], ['ETH', 'ethereum-sepolia'], ['ETH', 'base'], ['ETH', 'ethereum'], ['ETH', 'arbitrum-one'], ['ETH', 'robinhood'],
-      ['SOL', 'solana-devnet'], ['SOL', 'solana']] as const)
+    for (const [asset, network] of [['WETH', 'base-sepolia'], ['WETH', 'ethereum-sepolia'], ['WETH', 'base'], ['WETH', 'ethereum'], ['WETH', 'arbitrum-one'], ['WETH', 'robinhood'],
+      ['ETH', 'base'], ['ETH', 'ethereum'], ['ETH', 'arbitrum-one'], ['ETH', 'robinhood'], ['SOL', 'solana-devnet'], ['SOL', 'solana']] as const)
       for (const side of ['BUY', 'SELL'] as const) {
         const route = routeStrategy({ asset, side, network, amount: '1', slippageBps: 50 });
         expect(route.ok && composeWorkflowBound(route.strategy, undefined).ok, `${asset} ${side} ${network}`).toBe(true);
@@ -66,6 +69,12 @@ describe('BUILD-AUTOMATION-001 observation versus execution capability', () => {
     const buy: StrategySpec = { version: 1, action: 'swap', network: 'base-sepolia', inputAsset: 'USDC', outputAsset: 'WETH', amount: '50', slippageBps: 50 };
     expect([spendOf(buy), sideOf(buy), observedAssetOf(buy)]).toEqual([{ asset: 'USDC', amount: '50' }, 'BUY', 'ETH']);
     expect(sideOf({ ...buy, inputAsset: 'WETH', outputAsset: 'USDC' } as StrategySpec)).toBe('SELL');
+    // Native ETH: its own traded asset, the same observed price.
+    const native: StrategySpec = { version: 1, action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'ETH', amount: '5', slippageBps: 50 };
+    expect([spendOf(native), sideOf(native), observedAssetOf(native), tradedAssetOf(native), tradedAssetOf(buy)]).toEqual([{ asset: 'USDC', amount: '5' }, 'BUY', 'ETH', 'ETH', 'WETH']);
+    expect([sideOf({ ...native, inputAsset: 'ETH', outputAsset: 'USDC' } as StrategySpec), observedOf('WETH'), observedOf('ETH')]).toEqual(['SELL', 'ETH', 'ETH']);
+    // An ETH ⇄ WETH wrap is no automation route: it trades nothing against a quote.
+    expect([tradedAssetOf({ ...native, inputAsset: 'ETH', outputAsset: 'WETH' } as StrategySpec), sideOf({ ...native, inputAsset: 'ETH', outputAsset: 'WETH' } as StrategySpec)]).toEqual([null, null]);
     expect(spendOf({ version: 1, action: 'withdraw', network: 'base-sepolia', asset: 'USDC', amount: '1' })).toBeNull();
   });
 });
@@ -151,21 +160,21 @@ describe('BUILD-AUTOMATION-001 automation input', () => {
 });
 
 describe('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001 Arbitrum One and Robinhood Chain routes', () => {
-  it('maps ETH buys and sells to each network\'s existing catalog swap: USDC ⇄ WETH on Arbitrum One, USDG ⇄ WETH on Robinhood Chain', () => {
-    for (const [network, quote] of [['arbitrum-one', 'USDC'], ['robinhood', 'USDG']] as const) {
-      const buy = routeStrategy({ asset: 'ETH', side: 'BUY', network, amount: '25', slippageBps: 50 });
-      expect(buy).toEqual({ ok: true, strategy: { version: 1, action: 'swap', network, inputAsset: quote, outputAsset: 'WETH', amount: '25', slippageBps: 50 } });
-      const sell = routeStrategy({ asset: 'ETH', side: 'SELL', network, amount: '0.01', slippageBps: 30 });
-      expect(sell).toMatchObject({ ok: true, strategy: { network, inputAsset: 'WETH', outputAsset: quote } });
+  it('maps ETH and WETH buys and sells to each network\'s existing catalog swap: USDC ⇄ ETH / WETH on Arbitrum One, USDG ⇄ ETH / WETH on Robinhood Chain', () => {
+    for (const [network, quote] of [['arbitrum-one', 'USDC'], ['robinhood', 'USDG']] as const) for (const asset of ['ETH', 'WETH'] as const) {
+      const buy = routeStrategy({ asset, side: 'BUY', network, amount: '25', slippageBps: 50 });
+      expect(buy).toEqual({ ok: true, strategy: { version: 1, action: 'swap', network, inputAsset: quote, outputAsset: asset, amount: '25', slippageBps: 50 } });
+      const sell = routeStrategy({ asset, side: 'SELL', network, amount: '0.01', slippageBps: 30 });
+      expect(sell).toMatchObject({ ok: true, strategy: { network, inputAsset: asset, outputAsset: quote } });
       if (!buy.ok || !sell.ok) throw Error('route');
-      // The swap trades ETH (as WETH) whichever network it runs on: the same observed asset, side and spend as on Base and Ethereum.
-      expect([spendOf(buy.strategy), sideOf(buy.strategy), observedAssetOf(buy.strategy)]).toEqual([{ asset: quote, amount: '25' }, 'BUY', 'ETH']);
-      expect([sideOf(sell.strategy), observedAssetOf(sell.strategy)]).toEqual(['SELL', 'ETH']);
+      // The swap trades exactly the asset asked, and both follow ETH's price, as on Base and Ethereum.
+      expect([spendOf(buy.strategy), sideOf(buy.strategy), observedAssetOf(buy.strategy), tradedAssetOf(buy.strategy)]).toEqual([{ asset: quote, amount: '25' }, 'BUY', 'ETH', asset]);
+      expect([sideOf(sell.strategy), observedAssetOf(sell.strategy), tradedAssetOf(sell.strategy)]).toEqual(['SELL', 'ETH', asset]);
       // No SOL or BTC route exists on these networks, and nothing is substituted.
       expect(routeStrategy({ asset: 'SOL', side: 'BUY', network, amount: '1', slippageBps: 50 })).toEqual({ ok: false, code: 'AUTOMATION_ROUTE_NETWORK_UNSUPPORTED' });
       expect(routeStrategy({ asset: 'BTC', side: 'BUY', network, amount: '1', slippageBps: 50 })).toEqual({ ok: false, code: 'BTC_EXECUTION_ROUTE_UNAVAILABLE' });
       const bound = bindStrategy(buy.strategy);
-      expect(bound.ok && bound.binding).toMatchObject({ strategy: { network, inputAsset: quote, outputAsset: 'WETH' }, workflowHash: expect.stringMatching(/^0x[0-9a-f]{64}$/), source: null });
+      expect(bound.ok && bound.binding).toMatchObject({ strategy: { network, inputAsset: quote, outputAsset: asset }, workflowHash: expect.stringMatching(/^0x[0-9a-f]{64}$/), source: null });
       expect(bound.ok && verifyBinding(bound.binding)).toEqual({ ok: true });
     }
   });
@@ -199,16 +208,20 @@ describe('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001 Arbitrum One and Robinhood Chain
       }
     }
   });
-  it('binds only the routes\' own pairs there: native ETH, a wrap or another stablecoin is not an automation route on these networks', () => {
+  it('binds only the routes\' own pairs there: a wrap or another stablecoin is not an automation route on these networks', () => {
     const saved = (strategy: Parameters<typeof composeWorkflowBound>[0]) => {
       const composed = composeWorkflowBound(strategy, undefined);
       if (!composed.ok) throw Error(`${JSON.stringify(strategy)}: ${composed.code}`);
       return validateSavedWorkflow(composed.steps[0]!.workflow);
     };
     for (const [network, quote] of [['arbitrum-one', 'USDC'], ['robinhood', 'USDG']] as const) {
-      for (const [inputAsset, outputAsset] of [[quote, 'ETH'], ['ETH', quote], ['ETH', 'WETH']] as const)
+      for (const [inputAsset, outputAsset] of [['ETH', 'WETH'], ['WETH', 'ETH']] as const)
         expect(strategyOfSavedWorkflow(saved({ action: 'swap', network, inputAsset, outputAsset, amount: '1' })), `${network} ${inputAsset}→${outputAsset}`)
           .toEqual({ ok: false, code: 'AUTOMATION_WORKFLOW_NOT_REPRESENTABLE' });
+      // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: native ETH is an automation route there now, bound as native ETH.
+      for (const [inputAsset, outputAsset] of [[quote, 'ETH'], ['ETH', quote]] as const)
+        expect(strategyOfSavedWorkflow(saved({ action: 'swap', network, inputAsset, outputAsset, amount: '1' })), `${network} ${inputAsset}→${outputAsset}`)
+          .toMatchObject({ ok: true, strategy: { network, inputAsset, outputAsset } });
       expect(strategyOfSavedWorkflow(saved({ action: 'swap', network, inputAsset: 'WETH', outputAsset: quote, amount: '0.01' }))).toMatchObject({ ok: true,
         strategy: { network, inputAsset: 'WETH', outputAsset: quote } });
     }

@@ -63,6 +63,7 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   HANDOFF_PENDING_LIMIT: 'Too many open reviews for this automation. Finish or dismiss one first.', AUTOMATION_LINK_RATE_LIMITED: 'Too many codes requested. Try again later.',
   AUTOMATION_CHAT_NOTIFICATIONS_UNAVAILABLE: 'Telegram notifications are not available on this deployment.',
   AUTOMATION_WALLET_NAMESPACE_MISMATCH: 'This network needs a wallet of another kind than the one you proved. Only your own wallet can approve its proposals.',
+  ROUTE_WALLET_SESSION_REQUIRED: 'Verify the wallet this network uses to create this automation.',
   // Schedule change by replacement (`service.ts` replace).
   AUTOMATION_SCHEDULE_UNCHANGED: 'This automation already runs on that schedule.',
   AUTOMATION_REPLACE_UNSUPPORTED: 'FloFi cannot change the schedule of this automation. Create a new one instead.' };

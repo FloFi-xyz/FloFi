@@ -8,14 +8,15 @@ import { validateAutomationInput } from '../src/automations/definition';
 import { openBuilder } from './build-entry-navigation';
 import { chooseLanguage } from './app-origin';
 
-const draft: AutomationDraft = { kind: 'SCHEDULED_DCA', asset: 'ETH', side: 'BUY', network: 'BASE_SEPOLIA', amount: '10', spendAsset: 'USDC', time: '09:00', condition: null, threshold: null, percent: null,
+// BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: Base Sepolia trades WETH (no native ETH swap there), so the trade requests name the WETH they trade.
+const draft: AutomationDraft = { kind: 'SCHEDULED_DCA', asset: 'WETH', side: 'BUY', network: 'BASE_SEPOLIA', amount: '10', spendAsset: 'USDC', time: '09:00', condition: null, threshold: null, percent: null,
   frequency: null, weekday: null, timezone: null };
 const cases = [
-  ['Buy 10 USDC of ETH every day at 9:00 on Base Sepolia.', draft, 'EN'],
-  ['Todo dia às 9:00 compre 10 USDC de ETH na Base Sepolia.', draft, 'PT'],
-  ['If ETH falls below $3000, prepare a buy of 50 USDC on Base Sepolia.', { ...draft, kind: 'PRICE_TRIGGER', amount: '50', time: null, condition: 'PRICE_BELOW', threshold: '3000' }, 'EN'],
-  ['If ETH rises above $5000, prepare a sell of 0.1 ETH on Base Sepolia.', { ...draft, kind: 'PRICE_TRIGGER', amount: '0.1', spendAsset: 'ETH', side: 'SELL', time: null, condition: 'PRICE_ABOVE', threshold: '5000' }, 'EN'],
-  ['Todos os dias às 8h verifica ETH para mim.', { ...draft, kind: 'DAILY_WATCH', side: null, network: null, amount: null, spendAsset: null, time: '08:00' }, 'PT'],
+  ['Buy 10 USDC of WETH every day at 9:00 on Base Sepolia.', draft, 'EN'],
+  ['Todo dia às 9:00 compre 10 USDC de WETH na Base Sepolia.', draft, 'PT'],
+  ['If ETH falls below $3000, prepare a buy of 50 USDC of WETH on Base Sepolia.', { ...draft, kind: 'PRICE_TRIGGER', amount: '50', time: null, condition: 'PRICE_BELOW', threshold: '3000' }, 'EN'],
+  ['If ETH rises above $5000, prepare a sell of 0.1 WETH on Base Sepolia.', { ...draft, kind: 'PRICE_TRIGGER', amount: '0.1', spendAsset: 'WETH', side: 'SELL', time: null, condition: 'PRICE_ABOVE', threshold: '5000' }, 'EN'],
+  ['Todos os dias às 8h verifica ETH para mim.', { ...draft, kind: 'DAILY_WATCH', asset: 'ETH', side: null, network: null, amount: null, spendAsset: null, time: '08:00' }, 'PT'],
 ] as const;
 test.beforeAll(() => { assertAutomationHarness(); if (process.env.FLOFI_COPILOT !== 'replay') throw Error('REPLAY_REQUIRED'); });
 for (const [text, interpretation, language] of cases) test(`explicit chat confirmation persists the workspace rule: ${text}`, async ({ page, networkGuard }) => {

@@ -24,7 +24,9 @@ const Percent = Type.String({ pattern: '^(0|[1-9][0-9]{0,3})(\\.[0-9]{1,2})?$', 
 const Iso = Type.String({ maxLength: 40, pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?Z$' });
 const Period = literalUnion(['DAY', 'WEEK', 'MONTH'] as const);
 const Asset = literalUnion(['ETH', 'BTC', 'SOL'] as const);
-const Step = Type.Object({ asset: Asset, side: literalUnion(['BUY', 'SELL'] as const),
+/** BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a step names the asset it trades (native ETH and WETH are distinct; conditions observe ETH for both). */
+const TradedAsset = literalUnion(['ETH', 'WETH', 'BTC', 'SOL'] as const);
+const Step = Type.Object({ asset: TradedAsset, side: literalUnion(['BUY', 'SELL'] as const),
   network: literalUnion(['base', 'base-sepolia', 'ethereum-sepolia', 'solana', 'solana-devnet', 'ethereum'] as const), amount: Decimal,
   slippageBps: Type.Integer({ minimum: 0, maximum: 1_000 }) }, strict);
 const Schedule = Type.Object({ frequency: literalUnion(['DAILY', 'WEEKLY'] as const), weekday: Type.Union([Type.Integer({ minimum: 1, maximum: 7 }), Type.Null()]),

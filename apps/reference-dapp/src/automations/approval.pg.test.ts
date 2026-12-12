@@ -211,7 +211,10 @@ describe('BUILD-AUTOMATION-001 occurrence → shared approval → the owner’s 
     expect(await refusal(h.service().open(OWNER_A, report.occurrenceId))).toBe('AUTOMATION_OCCURRENCE_HAS_NO_ACTION');
     expect(await refusal(h.service().prepareWatchAction(OWNER_A, report.occurrenceId, { asset: 'BTC', side: 'BUY', network: 'base-sepolia', amount: '10', slippageBps: 50 })))
       .toBe('BTC_EXECUTION_ROUTE_UNAVAILABLE');
-    const prepared = await h.service().prepareWatchAction(OWNER_A, report.occurrenceId, { asset: 'ETH', side: 'BUY', network: 'base-sepolia', amount: '10', slippageBps: 50 });
+    // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: Base Sepolia trades WETH (its price is ETH's, which the report watched); native ETH there is refused.
+    expect(await refusal(h.service().prepareWatchAction(OWNER_A, report.occurrenceId, { asset: 'ETH', side: 'BUY', network: 'base-sepolia', amount: '10', slippageBps: 50 })))
+      .toBe('AUTOMATION_ROUTE_NETWORK_UNSUPPORTED');
+    const prepared = await h.service().prepareWatchAction(OWNER_A, report.occurrenceId, { asset: 'WETH', side: 'BUY', network: 'base-sepolia', amount: '10', slippageBps: 50 });
     expect(prepared.command).toMatchObject({ type: 'ADD_TESTNET_SWAP', direction: 'USDC_TO_WETH', amount: '10' });
     expect((await h.service().overview(OWNER_A)).pending).toEqual([]);
     expect(await t.db.query(`SELECT count(*)::int AS n FROM mcp_handoffs`).then(r => r.rows[0]!.n)).toBe(0);

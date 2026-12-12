@@ -218,7 +218,9 @@ export function useWalletProof(namespace: Namespace | null, chain: SolanaWalletC
   /** The connected operational account of this namespace, if any (connection only: never treated as proof). */
   const valid = !checking && proven && provenNamespace === namespace && matches(proven, connected) && (expiresAt === null || expiresAt > Date.now()) ? proven : null;
   /** `checking`: the server-verified session of the current wallet and account has not answered yet (show neither the proof nor what it unlocks). */
-  return { proven: valid, checking, busy, error, connected, wallet, proveEvm, proveSolana, refresh };
+  // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the signed-in FloFi account this page observes ('' signed out, null while unknown), so a page can keep what
+  // the person typed through a change of wallet and drop it only when the account changes. Display state only: it authorizes nothing.
+  return { proven: valid, checking, busy, error, connected, wallet, proveEvm, proveSolana, refresh, accountKey };
 }
 
 /** The proof buttons for one namespace, or the proven account. */
