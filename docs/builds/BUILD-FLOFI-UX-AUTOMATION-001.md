@@ -149,6 +149,13 @@ breaks (`white-space: pre-line`). Verified desktop light and dark and 390×844.
   disabled on this deployment") instead of the generic sentence.
 - `market-intelligence-chat.test.ts`: assertions follow the Markdown format (a table row per token with its shortened mint; the full mint in
   research and in the conversation's list).
+- `e2e/market-intelligence.spec.ts` and `e2e/market-monitoring.spec.ts`: the browser journeys read the same answers as tables. A list where
+  two rows share a symbol (the harness's two WOJAK mints) shows every full mint, and the journeys check each `Symbol · mint`; a list without
+  such a collision shows `DezX…B263`-style mints and the note pointing to research, which still shows the full mint in its heading. Filters,
+  coverage, pool-level and token-level wording, the refusal to pick a shared symbol and the read-only checks are unchanged.
+- `e2e/market-monitoring.spec.ts`: the conditional Solana swap proposed to an owner with only an EVM wallet now asks for the Solana wallet
+  ("Connect your Solana wallet to create this automation…") instead of the generic "This action is not enabled on this deployment."; Create
+  stays disabled and no second rule is written, as before.
 
 ## Limitations
 
