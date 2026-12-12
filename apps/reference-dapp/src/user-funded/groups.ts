@@ -39,7 +39,9 @@ import { erc4337, eip5792, decompileMessageV0, decodeTokenAccount, fromBase64, i
   verifySignedSolanaBatchPayment, SOLANA_BATCH_PAYMENT, type SolanaBatchPaymentReview, type SolanaWalletGuard } from '@defi-workflow-engine/reference-compiler';
 import { findLandedSolanaBatchPreparation, koraLamportRefund, reconcileSolanaBatchTransaction, recoverKoraTransaction } from '@defi-workflow-engine/reference-reconciler';
 import { isSolanaBatchPaymentNode, isSolanaTransferNode, readSolanaBatchPaymentNode, readSolanaTransferNode, type SolanaBatchPaymentFields } from '@defi-workflow-engine/workflow-contracts';
+import { ARBITRUM_ONE } from '@defi-workflow-engine/action-registry';
 import type { KoraGas } from '../gas-abstraction/kora/runtime.ts';
+import { nitroMaxFeePerGas } from '../server/arbitrum-fees.ts';
 import { createHash } from 'node:crypto';
 import type { BetaPrincipal } from '../flight/beta-access.ts';
 import { assertExecutionEnabled, executionRefusal } from '../server/execution-guard.ts';
@@ -56,7 +58,7 @@ import { reconcileUserOperation, reconcileWalletBatch, type CircleReconciliation
 import type { SponsorshipPort } from '../gas-sponsorship/runtime.ts';
 import type { AcrossRoutes } from './bridge-calls.ts';
 import { assertUserFundedSubmission, type GasPaidFact } from './gas-payer.ts';
-import { isAaveCall, simulateWalletBatch, type BatchSimulation } from './batch-simulation.ts';
+import { checkBatchPaymentTokens, isAaveCall, simulateWalletBatch, type BatchSimulation } from './batch-simulation.ts';
 import { selectGasMechanism, type MechanismUnavailable } from '../gas-abstraction/mechanism.ts';
 import { authorizeCircleOperation, checkCircleSubmission, circleAttempt, circleRelaySend, circleCallsDeadline, CIRCLE_RELAY_MARGIN_SECONDS, circleDeadlinePassed, circleFactsOf, circleOperationOf, circleRelayOpen,
   circleUserOpHash, type CircleDeps, type CircleFacts } from './circle-gas.ts';
@@ -173,10 +175,15 @@ const hex = (v: bigint) => '0x' + v.toString(16);
 const big = (v: unknown) => BigInt(String(v));
 
 // ── Prepare ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
-/** EVM fee facts: the price the wallet/bundler will see now and the owner's native balance (which must cover the maximum cost). */
-async function feeFacts(t: ChainTransport, owner: string) {
-  const [priority, gasPrice, balance] = await Promise.all([t.rpc('eth_maxPriorityFeePerGas', []), t.rpc('eth_gasPrice', []), t.rpc('eth_getBalance', [owner, 'latest'])]);
-  return { priority: big(priority), gasPrice: big(gasPrice), balance: big(balance) };
+const hasBatchPayment = (requirement: WorkflowRequirement, g: GroupInput) =>
+  requirement.atomic?.some(a => a.from >= g.stepFrom && a.to <= g.stepTo) ?? false;
+/** Arbitrum Batch Payments follow the transfer profile's Nitro price with zero priority fee. */
+async function feeFacts(t: ChainTransport, owner: string, batchPayment: boolean) {
+  const nitro = batchPayment && t.chain === ARBITRUM_ONE.chain;
+  const [priority, gasPrice, balance] = await Promise.all([nitro ? 0n : t.rpc('eth_maxPriorityFeePerGas', []), t.rpc('eth_gasPrice', []), t.rpc('eth_getBalance', [owner, 'latest'])]);
+  const price = big(gasPrice), tip = big(priority);
+  if (nitro && (price <= 0n || price >= 1n << 128n)) throw new Error('TRANSFER_GAS_PRICE_INVALID');
+  return { priority: tip, gasPrice: price, balance: big(balance), maximum: nitro ? nitroMaxFeePerGas(price) : price * 2n + tip };
 }
 /** The app-provided EIP-5792 batch id of one group of one run (stable across preparations). */
 export const walletBatchId = (runId: string, groupIndex: number) => '0x' + createHash('sha256').update(`flofi:user-funded-batch:${runId}:${groupIndex}`).digest('hex');
@@ -220,7 +227,8 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
   // P0 workflow execution: the WHOLE batch is simulated in order from the owner's account before anything is offered (every call succeeds, each
   // swap meets its signed minimum and the owner receives exactly what its pool sent, an Aave borrow leaves a health factor of at least 2.0),
   // and its fee estimate uses each call's simulated gas.
-  const simulated = await simulateWalletBatch(t, group, calls);
+  const batchPayment = hasBatchPayment(requirement, g);
+  const simulated = await simulateWalletBatch(t, group, calls, batchPayment);
   let gas: bigint, simulation: BatchSimulation | null = null;
   if (simulated.ok) {
     simulation = simulated.value;
@@ -246,6 +254,10 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
     const swapSteps = new Set(group.steps.filter(s => s.calls.some(i => group.calls[i]?.kind === 'UNISWAP_V3_EXACT_INPUT_SINGLE')).map(s => s.stepIndex));
     const consumer = group.steps.find(s => requirement.bindings.some(b => b.step === s.stepIndex && swapSteps.has(b.amountFrom)));
     if (consumer) return no('USER_FUNDED_SIMULATION_UNAVAILABLE', consumer.stepIndex);
+    if (batchPayment) {
+      const failure = await checkBatchPaymentTokens(t, group, calls);
+      if (failure) return no(failure.code, stepOfCall(failure.callIndex));
+    }
     // The first STEP call is pre-checked: it depends on nothing earlier in the batch (a leading DEADLINE_GUARD changes no state), so if it
     // cannot be estimated from the owner's account it would revert, and nothing is offered. Never the guard itself: before its deadline it
     // always succeeds, so estimating it would let a transfer-only batch whose first transfer reverts reach the wallet unchecked. Each other
@@ -257,7 +269,7 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
     catch (cause) { return no(codeOf(cause, '') === 'DELEGATION_RPC_UNAVAILABLE' ? 'USER_FUNDED_RPC_UNAVAILABLE' : 'SIMULATION_REVERTED', stepOfCall(first) ?? group.steps[0]?.stepIndex ?? null); }
     gas = firstGas + group.calls.reduce((sum, c, i) => i === first ? sum : sum + DEPENDENT_CALL_GAS[c.kind], 0n) + 30_000n;
   }
-  const fees = await feeFacts(t, group.owner);
+  const fees = await feeFacts(t, group.owner, batchPayment);
   // On an OP Stack chain the owner also pays the L1 data fee of the batch transaction (an EIP-7702 `execute(batch)` self-call carrying every
   // call): its upper bound from the chain's GasPriceOracle is part of the fee ceiling the owner's balance must cover and the review shows.
   let l1FeeUpperBound = 0n;
@@ -266,7 +278,7 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
     try { l1FeeUpperBound = big(await t.rpc('eth_call', [{ to: OP_GAS_PRICE_ORACLE, data: L1_FEE_UPPER_BOUND_SELECTOR + (BigInt(size) + 120n).toString(16).padStart(64, '0') }, 'latest'])); }
     catch (cause) { return no(codeOf(cause, '') === 'DELEGATION_RPC_UNAVAILABLE' ? 'USER_FUNDED_RPC_UNAVAILABLE' : 'USER_FUNDED_L1_FEE_UNAVAILABLE', group.steps[0]?.stepIndex ?? null); }
   }
-  const maxFeePerGas = fees.gasPrice * 2n + fees.priority, maxCost = gas * maxFeePerGas + l1FeeUpperBound;
+  const maxFeePerGas = fees.maximum, maxCost = gas * maxFeePerGas + l1FeeUpperBound;
   // ADR-0009: FloFi's sponsorship offer for exactly these calls (null where no paymaster is configured, the day's budget is spent, or the offer
   // cannot be made now: the batch is then owner-paid, as always).
   const offer = deps.sponsorship && !options.circleOnly ? await deps.sponsorship.offer({ chain: g.chain, owner: group.owner, calls, maxFeePerGas, gas,
@@ -355,8 +367,8 @@ async function prepareUserOperation(deps: UserFundedDeps, requirement: WorkflowR
   const sequence = entryPointNonceSequence(await t.rpc('eth_call', [{ to: erc4337.ENTRY_POINT_V0_7, data: erc4337.getNonceCall(group.owner, key) }, 'latest']), key);
   if (sequence === null) return no('USER_FUNDED_RPC_UNAVAILABLE');
   const nonce = erc4337.userOpNonce(key, sequence);
-  const fees = await feeFacts(t, group.owner);
-  const maxFeePerGas = fees.gasPrice * (delayed ? DELAYED_FEE_MULTIPLE : 2n) + fees.priority;
+  const fees = await feeFacts(t, group.owner, hasBatchPayment(requirement, g));
+  const maxFeePerGas = delayed ? fees.gasPrice * DELAYED_FEE_MULTIPLE + fees.priority : fees.maximum;
   let limits = { verificationGasLimit: USER_OP_FALLBACK.verificationGasLimit, callGasLimit: USER_OP_FALLBACK.perCallGas * BigInt(group.calls.length),
     preVerificationGas: USER_OP_FALLBACK.preVerificationGas };
   // A delayed group cannot be simulated before its delivery: it is signed with conservative limits and simulated by the bundler when due.

@@ -1154,7 +1154,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const blockerView = (() => {
     // The whole-workflow Review's own native-fee shortfall (prepared before any run exists): its numbers, for the same owner.
     const runRefusal = workflowRunHere.review?.refusal;
-    if (runRefusal?.evidence && !workflowRunHere.run && !workflowRunHere.started && !workflowRunHere.unloaded) return { title: 'Not enough ETH for the network fee', message: 'Your wallet does not hold enough of the network\'s native token for this request.',
+    if (runRefusal?.evidence && !workflowRunHere.run && !workflowRunHere.started && !workflowRunHere.unloaded) return { title: runRefusal.evidence.unit === 'lamports' ? 'Not enough SOL for the network fee' : 'Not enough ETH for the network fee', message: 'Your wallet does not hold enough of the network\'s native token for this request.',
       owner: workflowRunHere.review!.owner, feeShortfall: runRefusal.evidence };
     if (simulationSource.state.busy) return null;
     const view = projectSimulation(runtimeWorkflow, context, simulationSource);
@@ -1429,13 +1429,14 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // Board 06: on the Review before authorization the footer states the whole-workflow Review's validity (its batch simulation) or that it was
   // refused; the step-by-step path keeps its own simulation's status.
   const runReviewed = workflowRunHere.review;
+  const shortfallLabel = runReviewed?.refusal?.evidence?.unit === 'lamports' ? 'Not enough SOL for the network fee' : 'Not enough ETH for the network fee';
   const reviewFooter = { busy: workflowRunHere.phase === 'reviewing', status: runReviewed?.refusal ? 'blocked' as const : 'ready' as const,
-    label: runReviewed?.refusal?.evidence ? 'Not enough ETH for the network fee' : 'This workflow cannot be authorized yet',
+    label: runReviewed?.refusal?.evidence ? shortfallLabel : 'This workflow cannot be authorized yet',
     expiresAt: runReviewed?.validUntil && Number.isFinite(Date.parse(runReviewed.validUntil)) ? Date.parse(runReviewed.validUntil) : null, executionStarted: workflowStarted,
     subject: 'review' as const };
   // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (B2): on Simulate the whole-workflow path's footer states its simulation (the same Review), never authorization.
   const groupedSimulationFooter = { ...reviewFooter, status: runReviewed?.refusal || !runReviewed && workflowRunHere.error ? 'blocked' as const : 'ready' as const,
-    label: runReviewed?.refusal?.evidence ? 'Not enough ETH for the network fee' : 'Simulation blocked', subject: 'simulation' as const };
+    label: runReviewed?.refusal?.evidence ? shortfallLabel : 'Simulation blocked', subject: 'simulation' as const };
   // C1/C2: on Execute the same lifecycle actions read as the Review the owner authorizes or refreshes. "Execute workflow" (execution UX regression
   // fixes: formerly "Authorize workflow"; the click still opens the reviewed wallet authorization, nothing more) only where that
   // Review covers the whole workflow (one action, nothing running); a step of a confirm-each-step sequence or a request of a run in progress keeps

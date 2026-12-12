@@ -153,6 +153,11 @@ export const portugueseApprovedUx: Readonly<Record<string, string>> = {
   'This request also sends': 'Este pedido também envia',
   'Every transaction on {0} pays a network fee in {1}. Your wallet {2} has {3} {1}; this request sends {6} {1} and its fee can reach {4} {1}, so at least {5} {1} is missing. Send a little {1} on the {0} network to {2}, then choose Simulate again. Nothing was sent.':
     'Toda transação na {0} paga uma taxa de rede em {1}. Sua carteira {2} tem {3} {1}; este pedido envia {6} {1} e a taxa pode chegar a {4} {1}, então faltam pelo menos {5} {1}. Envie um pouco de {1} na rede {0} para {2} e depois escolha Simular novamente. Nada foi enviado.',
+  'The wallet returned an invalid status for this batch or network. Check your wallet activity before continuing.':
+    'A carteira retornou um estado inválido para este lote ou rede. Verifique a atividade da carteira antes de continuar.',
+  'Planned total': 'Total previsto',
+  'Planned amount': 'Valor previsto',
+  'Not enough SOL for the network fee': 'Falta SOL para a taxa de rede',
   'Not enough ETH for the network fee': 'Falta ETH para a taxa de rede',
   "Your wallet does not hold enough of the network's native token for this request.": 'Sua carteira não tem o suficiente do token nativo da rede para este pedido.',
   'Anything already sent stays tracked.': 'O que já foi enviado continua sendo acompanhado.',

@@ -132,7 +132,16 @@ async function onChainOrFail(provider: EvmProvider, chainId: bigint, hex: string
  * its "may have been sent" marker there, so a request that was never made can never leave the group unsendable. If `onSending` throws, the
  * request is not made and its error is returned unchanged (never mapped to a "nothing was sent" or "may have been sent" code here).
  */
-export async function sendWalletBatch(request: eip5792.SendCallsRequest, onSending?: () => void, sponsorship: BatchSponsorship | null = null): Promise<string> {
+export async function sendWalletBatch(request: eip5792.SendCallsRequest, onSending?: () => void, sponsorship: BatchSponsorship | null = null,
+  payment = false): Promise<string> {
+  // Serialize the marker check and dispatch across both pages. A contender must observe the first request, never queue a second prompt.
+  if (payment && request.id && typeof navigator !== 'undefined' && navigator.locks) {
+    return navigator.locks.request(`flofi.payment.${request.id}`, { ifAvailable: true }, lock =>
+      lock ? dispatchBatch(request, onSending, sponsorship, payment) : fail('WALLET_BATCH_SEND_UNCONFIRMED'));
+  }
+  return dispatchBatch(request, onSending, sponsorship, payment);
+}
+async function dispatchBatch(request: eip5792.SendCallsRequest, onSending: (() => void) | undefined, sponsorship: BatchSponsorship | null, payment: boolean): Promise<string> {
   // Review round 2: a REQUIRED sponsorship without a usable offer (`batchSponsorshipOf`): the owner's balance cannot pay the fee and there is no
   // paymaster to hand the wallet, so nothing at all is asked of it (a closed "nothing was sent" code).
   if (sponsorship?.required && !sponsorship.url) fail('GAS_SPONSORSHIP_WALLET_UNSUPPORTED');
@@ -155,9 +164,18 @@ export async function sendWalletBatch(request: eip5792.SendCallsRequest, onSendi
   const send = (withSponsor: boolean) => provider.request({ method: 'wallet_sendCalls', params: [{ ...request, calls: request.calls.map(c => ({ ...c })),
     ...withSponsor && sponsorship?.url ? { capabilities: { paymasterService: { url: sponsorship.url, context: sponsorship.context, ...sponsorship.required ? {} : { optional: true } } } } : {} }] });
   const codeOf = (cause: unknown) => (cause as { code?: unknown } | null)?.code;
-  const answer = await send(sponsored).catch(cause => {
+  const answer = await send(sponsored).catch(async cause => {
     // A wallet that refuses the sponsorship capability itself (5700) sent nothing: an optional offer falls back to the owner-paid batch once.
-    if (sponsored && !sponsorship?.required && codeOf(cause) === 5700) return send(false);
+    if (sponsored && !sponsorship?.required && codeOf(cause) === 5700) {
+      if (!payment) return send(false);
+      // The capability prompt may have outlived the selected wallet, network or account. Do not switch silently on retry.
+      const chain = await provider.request({ method: 'eth_chainId', params: [] }).catch(() => null);
+      if (typeof chain !== 'string' || chain.toLowerCase() !== request.chainId.toLowerCase()) fail('WALLET_WRONG_NETWORK');
+      const current = await provider.request({ method: 'eth_accounts', params: [] }).catch(() => null);
+      if (evmProvider() !== provider || !Array.isArray(current) || typeof current[0] !== 'string' || current[0].toLowerCase() !== selected)
+        fail('WALLET_ACCOUNT_MISMATCH');
+      return send(false);
+    }
     throw cause;
   }).catch(cause => {
       const code = codeOf(cause);
@@ -192,8 +210,15 @@ export function batchSponsorshipOf(prepared: Readonly<Record<string, unknown>>):
  * The transaction hashes of a batch once the wallet reports it final (null while pending). Only the hashes are used; the chain decides.
  * Throws when the wallet does not know the id (EIP-5792 5730): nothing was sent under it.
  */
-export async function walletBatchHashes(batchId: string): Promise<{ readonly hashes: readonly string[]; readonly failed: boolean } | null> {
-  return batchOutcome(eip5792.callsStatus(await evmProvider().request({ method: 'wallet_getCallsStatus', params: [batchId] })));
+export async function walletBatchHashes(batchId: string, paymentChain?: string): Promise<{ readonly hashes: readonly string[]; readonly failed: boolean } | null> {
+  const result = await evmProvider().request({ method: 'wallet_getCallsStatus', params: [batchId] }) as { id?: unknown; chainId?: unknown; receipts?: unknown } | null;
+  // Even an off-chain failure can close the run. Only accept the exact payment batch on its reviewed network.
+  if (!paymentChain) return batchOutcome(eip5792.callsStatus(result));
+  if (result?.id !== batchId || typeof result.chainId !== 'string' || !/^0x[0-9a-f]+$/i.test(result.chainId)
+    || `eip155:${BigInt(result.chainId)}` !== paymentChain || result.receipts !== undefined && !Array.isArray(result.receipts))
+    fail('WALLET_BATCH_STATUS_MISMATCH');
+  try { return batchOutcome(eip5792.callsStatus(result)); }
+  catch { return fail('WALLET_BATCH_STATUS_MISMATCH'); }
 }
 /**
  * What a wallet's batch status means for the run. `failed` (reported as "not sent") ONLY for EIP-5792 status 400, the one status that says the

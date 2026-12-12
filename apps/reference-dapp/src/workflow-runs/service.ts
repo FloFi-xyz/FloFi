@@ -38,7 +38,7 @@ import { CONFIRM_RUN_SECONDS, isWalletBatchFallbackCode, MAYBE_SUBMITTED, WALLET
 import { planExecutionGroups, type UserFundedFacts, type WalletProfile } from './execution-groups.ts';
 import { requirementOf, assetKey } from '../delegation/steps.ts';
 import { evmStepBuildable, MAX_BATCH_SLIPPAGE_BPS, type AssetAmountFact, type EvmGroupCalls } from '../user-funded/evm-calls.ts';
-import { plannedSteps, type PlannedStep } from '../user-funded/planned.ts';
+import { paymentSummaries, plannedSteps, type PlannedStep } from '../user-funded/planned.ts';
 import { authorizeGroup, earlierSolanaBatchRequestOutcome, EVM_PREPARED_TTL_MS, hasEarlierSolanaBatchRequest, isKoraGroup, isSolanaBatchPrepared, koraGroupNativeCovers,
   prepareGroup, sameSolanaBatchAnswer, settleExpiredSolanaBatch, solanaBatchView, solanaPreparedTtlMs, supersede, walletBatchId, type OwnerAnswer, type Prepared,
   type SolanaBatchGroupView, preparedPlatformFee } from '../user-funded/groups.ts';
@@ -813,6 +813,8 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
   const circle = circleFactsOf(r.value.prepared);
   // Final review (P3): a Review bound who pays this group's fee (the Editor's Authorize): another mechanism now is refused BEFORE anything is stored
   // or handed out (ADR-0010 §2: never switched silently), so the run just started can be ended at once.
+  if (reviewedGas === 'BATCH_SPONSORSHIP_REQUIRED' && (r.value.prepared.sponsorship as { required?: boolean } | undefined)?.required !== true)
+    return refuse(GAS_ABSTRACTION_CODES.changed);
   if (reviewedGas && (reviewedGas === 'CIRCLE_USDC_PAYMASTER') !== Boolean(circle)) return refuse(GAS_ABSTRACTION_CODES.changed);
   if (r.value.prepared.kind !== g.strategy && !(circle && r.value.prepared.kind === 'EVM_USER_OPERATION' && !rewrite)) return refuse('USER_FUNDED_GROUP_NOT_PREPARABLE');
   // The exact validity, for the same reason (the preparation's own clock moved on while it read the chain). Nothing is stored or handed out.
@@ -1221,7 +1223,7 @@ export type RunView = { readonly workflowRunId: string; readonly approvalId: str
   /** Whether the server would accept Resume now (`resumeRefusal`: HALTED, inside its window, the stopped step or unsigned group resumable). */
   readonly resumable: boolean;
   readonly authority: 'NONE'; readonly note: string | null };
-export type RunGroupView = { readonly index: number; readonly chain: string; readonly strategy: string; readonly signing: string; readonly steps: readonly [number, number];
+export type RunGroupView = ReturnType<typeof paymentSummaries> & { readonly index: number; readonly chain: string; readonly strategy: string; readonly signing: string; readonly steps: readonly [number, number];
   readonly state: string; readonly awaitsDelivery: number | null; readonly code: string | null; readonly validUntil: string | null;
   /** Owner only. Earliest time the server can check an unanswered batch for safe per-step continuation. */
   readonly batchFallbackAt?: string;
@@ -1352,10 +1354,12 @@ export async function runView(deps: { readonly store: Pick<WorkflowRunStore, 'st
     // An owner-step group's outcome lists its steps' own {chain, hash} records; a relayed group lists hashes on its own chain.
     const recorded = (g.outcome as { transactions?: readonly unknown[] } | null)?.transactions
       ?? (g.strategy === 'SOLANA_SIGN_ALL' ? [] : (g.submission as { hashes?: readonly unknown[] } | null)?.hashes ?? []);
+    const localBatch = composed.ok && composed.batches?.some(b => b.from >= g.stepFrom && b.to <= g.stepTo)
+      && steps.some(s => s.stepIndex >= g.stepFrom && s.stepIndex <= g.stepTo && s.outcome?.evidence?.environment === 'MOCKED');
     const submissions = !options.outcomes ? [] : recorded.flatMap(t => {
       const entry = typeof t === 'string' ? { chain: g.chain, hash: t } : t && typeof t === 'object' && typeof (t as { hash?: unknown }).hash === 'string'
         ? { chain: typeof (t as { chain?: unknown }).chain === 'string' ? (t as { chain: string }).chain : g.chain, hash: (t as { hash: string }).hash } : null;
-      return entry ? [{ ...entry, explorerUrl: executionExplorer(entry.chain, entry.hash, false) }] : [];
+      return entry ? [{ ...entry, explorerUrl: executionExplorer(entry.chain, entry.hash, Boolean(localBatch)) }] : [];
     });
     const fallbackAt = g.validUntil && new Date(g.validUntil.getTime() + WALLET_BATCH_SETTLE_MS);
     return { index: g.groupIndex, chain: g.chain, strategy: g.strategy, signing: g.signing, steps: [g.stepFrom, g.stepTo] as const, state: g.state, awaitsDelivery: g.awaitsDelivery,
@@ -1373,7 +1377,7 @@ export async function runView(deps: { readonly store: Pick<WorkflowRunStore, 'st
       gasPayment: owner && circle ? { mechanism: 'CIRCLE_USDC_PAYMASTER', stage: circle.stage, signatures: circle.upgrade ? 3 : 2, paymaster: circle.paymaster,
         entryPoint: circle.entryPoint, permitCap: circle.permitCap, token: circle.usdc, symbol: 'USDC', decimals: 6,
         ...circle.upgrade ? { upgrade: { delegate: circle.upgrade.delegate, chainId: circle.upgrade.chainId, consented: Boolean(circle.upgrade.consentedAt) } } : {} } : null,
-      submissions, ...owner ? groupFeeView(g) : {},
+      submissions, ...owner ? groupFeeView(g) : {}, ...owner && requirement?.ok ? paymentSummaries(requirement.value, g.stepFrom, g.stepTo) : {},
       batchId: owner && g.strategy === 'EVM_WALLET_BATCH' ? typeof g.authorization?.batchId === 'string' ? g.authorization.batchId
         : g.state === 'PREPARED' ? String((g.prepared as { request?: { id?: string } } | null)?.request?.id ?? '') || null : null : null,
       signed: g.authorization !== null, planned: owner ? plannedOf(g) : null, delivery: deliveryOf(g), ...solanaBatchOf(g),
