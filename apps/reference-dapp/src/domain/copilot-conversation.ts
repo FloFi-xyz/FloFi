@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { relativeAmountIn, type RelativeAmount } from './relative-amount';
+import { visualPlaceholders } from './copilot-visuals';
 import { COPILOT_AGENT_LIMITS, COPILOT_AGENT_VERSION, type CopilotAgentFeedback, type CopilotAgentLifecycle, type CopilotAgentRequest, type CopilotAgentResult } from './copilot-agent';
 import { activeNetworkScope, introducedTestNetworks, mentionsTestNetwork, publicText, testNetworkMessage } from './network-scope';
 import { automationFaq, groundAutomationDraft, matchAutomationFaq, rescheduleDraft } from './copilot-automation';
@@ -1839,7 +1840,11 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   const masks = [...state.recipientMasks ?? [], ...live.filter(recipient => !(state.recipientMasks ?? []).some(other => other.id === recipient.id)
     && maskSavedRecipients(all, [recipient]) !== all)].slice(-SAVED_RECIPIENT_LIMITS.maxPerAccount);
   const maskWith = [...live, ...masks.filter(mask => !live.some(recipient => recipient.id === mask.id))];
-  const masked = (entries: readonly TranscriptEntry[]) => entries.map(entry => ({ role: entry.role, text: maskWith.length ? maskSavedRecipients(entry.text, maskWith) : entry.text }));
+  // A saved name's mask is longer than the name: an entry is bounded again after masking, so a reply cut at its bound never grows past it.
+  const cap = (entry: TranscriptEntry) => entry.role === 'user' ? COPILOT_LIMITS.maxUserMessageLength : entry.agent ? COPILOT_AGENT_LIMITS.maxTranscriptReplyLength
+    : COPILOT_LIMITS.maxAssistantMessageLength;
+  const masked = (entries: readonly TranscriptEntry[]) => entries.map(entry => ({ role: entry.role,
+    text: maskWith.length ? maskSavedRecipients(entry.text, maskWith).slice(0, cap(entry)).replace(/[\uD800-\uDBFF]$/, '') : entry.text }));
   if (masks.length) next = { ...next, recipientMasks: masks };
   const forced = forcedLanguage(state, env), turn = { before: state, state: next, snapshot: snapshotOf(env), contextKey: key };
   // The interpreter's request keeps the interpreter's bounds whatever the conversation holds (an agent conversation is longer).
@@ -1909,7 +1914,8 @@ export type AgentTurnResult = Result & {
   /** The step of the execution journey the user asked for; the surface starts its own deterministic journey (never the model). */
   readonly lifecycle?: CopilotAgentLifecycle;
 };
-const agentEntry = (text: string): TranscriptEntry => ({ role: 'assistant', text, agent: true });
+/** BUILD-FLOFI-COPILOT-PRESENTATION-001: the history keeps a line naming each visual block, so the reply's own words stay within its bound. */
+const agentEntry = (text: string): TranscriptEntry => ({ role: 'assistant', text: visualPlaceholders(text), agent: true });
 /**
  * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: finishes an agent turn against the current state.
  *

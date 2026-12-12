@@ -40,9 +40,9 @@ function route(url: string): Response {
     decimals: mint === BONK ? 5 : 6, price_usd: '0.0021', fdv_usd: '2100000', total_reserve_in_usd: '210000', volume_usd: { h24: '5000' }, market_cap_usd: null },
     relationships: { top_pools: { data: [] } } } });
 }
-function tools(options: { readonly admit?: (cost: number) => Promise<boolean>; readonly port?: CopilotMarketDeps['port'] } = {}) {
+function tools(options: { readonly admit?: (cost: number) => Promise<boolean>; readonly port?: CopilotMarketDeps['port']; readonly plan?: 'pro' } = {}) {
   const fetcher = vi.fn(async (url: string) => route(url));
-  const provider = createCoinGeckoOnchainProvider({ env: { COINGECKO_API_KEY: KEY }, fetcher, sleep: async () => {} });
+  const provider = createCoinGeckoOnchainProvider({ env: { COINGECKO_API_KEY: KEY, ...options.plan ? { COINGECKO_API_PLAN: options.plan } : {} }, fetcher, sleep: async () => {} });
   const discovery = createMarketDiscovery({ provider }), intelligence = createTokenIntelligence({ provider });
   const port: CopilotMarketDeps['port'] = options.port ?? {
     discover: (mode, request) => mode === 'trending' ? discovery.trending(request) : mode === 'new' ? discovery.newPools(request)
@@ -62,8 +62,11 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: CoinGecko Market Intelligence as
     const [discover, research, compare] = COPILOT_MARKET_TOOL_DEFINITIONS as { parameters: { properties: Record<string, { maximum?: number }> }; description: string }[];
     expect(Object.keys(discover!.parameters.properties)).toEqual(Object.keys(MarketSchemas.discover.properties));
     expect(discover!.parameters.properties.limit!.maximum).toBe(COPILOT_MARKET_LIMITS.maxPools);
-    expect(research!.parameters).toEqual(JSON.parse(JSON.stringify(MarketSchemas.research)));
-    expect(compare!.parameters).toEqual(JSON.parse(JSON.stringify(MarketSchemas.compare)));
+    expect(Object.keys(research!.parameters.properties)).toEqual(Object.keys(MarketSchemas.research.properties));
+    expect(Object.keys(compare!.parameters.properties)).toEqual(Object.keys(MarketSchemas.compare.properties));
+    // Sent to providers in the widely accepted subset (const as enum; no minProperties or uniqueItems); arguments are still checked in full here.
+    expect(JSON.stringify(COPILOT_MARKET_TOOL_DEFINITIONS)).not.toMatch(/"const"|"minProperties"|"uniqueItems"/);
+    expect(JSON.stringify(discover!.parameters)).toContain('"enum":["trending"]');
     expect(discover!.description).toMatch(/not an order by volume/);
     expect(discover!.description).toMatch(/POOL's own/);
     expect(JSON.stringify(COPILOT_MARKET_TOOL_DEFINITIONS)).not.toMatch(/compose_strategy|request_user_approval/);
@@ -83,6 +86,8 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: CoinGecko Market Intelligence as
     expect(output.pools[0]!.baseToken.name).not.toMatch(/‮/);
     expect(output.notes).toEqual(expect.arrayContaining([...COPILOT_MARKET_NOTES, expect.stringMatching(/the listed pool's own, not the token's/), expect.stringMatching(/not an order by volume/)]));
     expect(output.notes.join(' ')).not.toMatch(/compose_strategy|request_user_approval/);
+    // The chat's workflow capabilities never take a token identity the person did not write: no strategyAsset reaches the agent.
+    expect(JSON.stringify(output)).not.toContain('strategyAsset');
     expect(typeof output.retrievedAt).toBe('string');
     expect(costs).toEqual([1]);
     expect(fetcher).toHaveBeenCalled();
@@ -99,6 +104,29 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: CoinGecko Market Intelligence as
     expect(costs).toEqual([4]);
   });
 
+  it('says a trending list re-ordered by a figure is that order among the pages read, not CoinGecko\'s trending rank', async () => {
+    const { run } = tools();
+    const output = (await run('discover_solana_tokens', { mode: 'trending', sort: { by: 'volumeUsd' } })).output as { coverage: { kind: string }; notes: string[] };
+    expect(output.coverage.kind).toBe('LOCAL_SAMPLE');
+    expect(output.notes.join(' ')).not.toMatch(/Trending is CoinGecko's own trending rank/);
+    expect(output.notes).toContainEqual(expect.stringMatching(/^Ordered by volumeUsd among the pools read only \(LOCAL_SAMPLE\)/));
+  });
+
+  it('on a paid plan, says when CoinGecko could not apply the order itself (provider-filtered, not market-wide)', async () => {
+    const { run } = tools({ plan: 'pro' });
+    const output = (await run('discover_solana_tokens', { mode: 'screen', sort: { by: 'marketCapUsd' } })).output as { coverage: { kind: string; comprehensive: boolean; appliedLocally: string[] }; notes: string[] };
+    expect(output.coverage).toMatchObject({ kind: 'PROVIDER_FILTERED', comprehensive: false, appliedLocally: ['sort'] });
+    expect(output.notes).toContainEqual(expect.stringMatching(/not a market-wide result \(coverage\.comprehensive is false\)/));
+  });
+
+  it('costs nothing for a range or an order the service would refuse', async () => {
+    const { run, costs, fetcher } = tools();
+    expect((await run('discover_solana_tokens', { mode: 'screen', sort: { by: 'liquidityUsd', window: 'h1' }, pages: 5 })).output).toMatchObject({ code: 'MARKET_REQUEST_INVALID', issue: 'CRITERIA_OR_SORT' });
+    expect((await run('discover_solana_tokens', { mode: 'screen', criteria: { liquidityUsd: { min: 10, max: 1 } } })).output).toMatchObject({ code: 'MARKET_REQUEST_INVALID' });
+    expect(costs).toEqual([]);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it('refuses before CoinGecko is asked when the chat\'s market budget is spent, and refuses malformed arguments', async () => {
     const limited = tools({ admit: async () => false });
     expect((await limited.run('discover_solana_tokens', { mode: 'trending' })).output).toEqual({ ok: false, code: 'MARKET_REQUEST_LIMITED' });
@@ -110,6 +138,9 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: CoinGecko Market Intelligence as
     expect((await run('research_solana_token', { mint: 'BONK' })).outcome).toBe('TOOL_ARGUMENTS_INVALID');
     expect((await run('discover_solana_tokens', { mode: 'trending', limit: 999 })).outcome).toBe('TOOL_ARGUMENTS_INVALID');
     expect((await run('research_solana_token', { mint: WOJAK, extra: 1 })).outcome).toBe('TOOL_ARGUMENTS_INVALID');
+    // What the provider schema leaves out is still enforced: duplicate mints, an empty range.
+    expect((await run('compare_solana_tokens', { mints: [WOJAK, WOJAK] })).outcome).toBe('TOOL_ARGUMENTS_INVALID');
+    expect((await run('discover_solana_tokens', { mode: 'screen', criteria: { liquidityUsd: {} } })).outcome).toBe('TOOL_ARGUMENTS_INVALID');
     expect((await tools().set.run('analyze_solana_portfolio', '{}', { language: 'EN' })).outcome).toBe('TOOL_NOT_ALLOWED');
     expect(fetcher).not.toHaveBeenCalled();
   });
@@ -159,6 +190,9 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: CoinGecko Market Intelligence as
     expect(output.shown).toEqual({ pools: output.pools.length, of: 20 });
     expect(output.pools.length).toBeLessThan(20);
     expect(output.notes.at(-1)).toMatch(/size limit/);
+    // A token lists only the pools shown (never one the agent cannot see).
+    const shownPools = new Set((output.pools as { address: string }[]).map(item => item.address));
+    for (const token of (result.output as { tokens: { pools: { address: string }[] }[] }).tokens) for (const item of token.pools) expect(shownPools.has(item.address)).toBe(true);
   });
 
   it('joins the shared toolkit only where a caller adds it: the web agent offers it after FloFi\'s own tools; channels never see it', async () => {

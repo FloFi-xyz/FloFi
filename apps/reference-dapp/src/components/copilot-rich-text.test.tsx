@@ -9,7 +9,8 @@ import { describe, expect, it } from 'vitest';
 import { formatFigure, internalPath, markdownBlocks, RichReply } from './copilot-rich-text';
 import { CopilotMessage } from './copilot-ai';
 
-const html = (text: string, busy = false) => renderToStaticMarkup(createElement(RichReply, { text, busy, onAction: () => undefined }));
+const html = (text: string, busy = false, actions = true) => renderToStaticMarkup(createElement(RichReply, { text, busy, ...actions ? { onAction: () => undefined } : {} }));
+const SOL_MINT = 'So11111111111111111111111111111111111111112', OTHER = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
 const block = (value: unknown) => `\`\`\`flofi\n${JSON.stringify(value)}\n\`\`\``;
 
 describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: rich AI replies', () => {
@@ -35,15 +36,19 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: rich AI replies', () => {
   });
 
   it('links only FloFi pages; any other link is its words; markup the model writes is text, never HTML', () => {
-    const out = html('See [Privacy Policy](/privacy), [the app](/app?x=1#y), [elsewhere](//evil.example/x) and [js](javascript:alert(1)).\n\n<script>alert(1)</script> <img src=x onerror=alert(1)>');
+    const out = html('See [Privacy Policy](/privacy), [the app](/app?x=1#y), [an API](/api/copilot/agent), [elsewhere](//evil.example/x) and [js](javascript:alert(1)).\n\n<script>alert(1)</script> <img src=x onerror=alert(1)>');
     expect(out).toMatch(/<a[^>]*href="\/privacy"[^>]*>Privacy Policy<\/a>/);
-    expect(out).toMatch(/<a[^>]*href="\/app\?x=1#y"/);
+    // A query string or an API route is never a link: only FloFi's product pages are.
+    expect(out).not.toContain('href="/app?x=1#y"');
+    expect(out).not.toContain('href="/api');
     expect(out).not.toContain('evil.example');
     expect(out).not.toMatch(/href="javascript|href="\/\//);
     expect(out).not.toContain('<script>');
     expect(out).not.toContain('<img');
     expect(out).toContain('&lt;script&gt;');
     expect(internalPath('/privacy#privacy-10')).toBe(true);
+    expect(internalPath('/app')).toBe(true);
+    expect(internalPath('/api/copilot/agent')).toBe(false);
     expect(internalPath('//host')).toBe(false);
     expect(internalPath('https://flofi.xyz')).toBe(false);
   });
@@ -79,7 +84,9 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: rich AI replies', () => {
 
   it('shows quick actions as the chat\'s answer buttons that send their own words, disabled while FloFi answers', () => {
     const actions = block({ type: 'actions', items: [{ label: 'Research BONK', kind: 'research' }, { label: 'Compare the top 3 by liquidity', kind: 'compare' }] });
-    const idle = html(actions), busy = html(actions, true);
+    const idle = html(actions), busy = html(actions, true), older = html(actions, false, false);
+    // An older message (or a streamed snapshot) offers none: an older button never answers a newer question.
+    expect(older).not.toContain('data-visual="actions"');
     expect(idle).toMatch(/<div class="copilot-options" data-visual="actions" role="group" aria-label="Suggested actions">/);
     expect(idle).toMatch(/<button type="button" class="chat-action" data-variant="secondary" data-kind="research">Research BONK<\/button>/);
     expect(busy.match(/disabled=""/g)).toHaveLength(2);
@@ -104,5 +111,27 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: rich AI replies', () => {
     const flofi = renderToStaticMarkup(createElement(CopilotMessage, { text: 'Pool **name** as written', disabled: false, onPick: () => undefined }));
     expect(agent).toContain('<strong>Bold</strong>');
     expect(flofi).toBe('<p>Pool **name** as written</p>');
+  });
+
+  it('never offers a label the chat\'s own answer reading would take as an answer, an Execute or an Undo (the server checks the plainest ones)', () => {
+    const offered = html(block({ type: 'actions', items: [{ label: 'Review it' }, { label: 'Research BONK' }] }));
+    expect(offered).toContain('>Research BONK</button>');
+    // "Review it" starts a review (no authorization) and stays; a label the lifecycle reads as Execute is not drawn.
+    expect(offered).toContain('>Review it</button>');
+    const parsed = html('```flofi\n{"type":"actions","items":[{"label":"Execute my workflow"}]}\n```');
+    expect(parsed).not.toContain('Execute my workflow');
+  });
+
+  it('shows a reviewed logo only for FloFi\'s own token by its exact mint; a symbol alone or another mint gets a monogram', () => {
+    const out = html(block({ type: 'comparison', columns: [{ title: 'SOL', asset: { symbol: 'SOL', mint: SOL_MINT } }, { title: 'Fake SOL', asset: { symbol: 'SOL', mint: OTHER } },
+      { title: 'USDC', asset: { symbol: 'USDC' } }], rows: [{ label: 'Price', format: 'usd', values: [1, 2, 3] }] }));
+    expect(out.match(/data-mark="image"/g) ?? []).toHaveLength(1);
+    expect(out.match(/data-mark="monogram"/g) ?? []).toHaveLength(2);
+  });
+
+  it('draws only the server\'s own fence spelling as a block; any other spelling is plain code', () => {
+    const out = html('```FLOFI\n{"type":"notice","tone":"info","text":"x"}\n```');
+    expect(out).not.toContain('data-visual');
+    expect(out).toMatch(/<pre[^>]*><code>\{&quot;type&quot;/);
   });
 });

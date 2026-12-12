@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-FLOFI-COPILOT-PRESENTATION-001: FloFi's checks on an AI reply's optional visual blocks (shape, grounded figures, safe actions). */
 import { describe, expect, it } from 'vitest';
-import { figureGrounded, groundedVisuals, numbersInJson, numbersInText, parseVisual, visualFiguresIn, visualNumbers, withoutVisuals } from './copilot-visuals';
+import { figureGrounded, groundedVisuals, numbersInJson, numbersInText, parseVisual, visualNumbers, visualPlaceholders, withoutActionBlocks, withoutVisuals } from './copilot-visuals';
 
 const block = (value: unknown) => `\`\`\`flofi\n${JSON.stringify(value)}\n\`\`\``;
 const MINT = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
@@ -37,9 +37,25 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: visual blocks', () => {
       { type: 'actions', items: [{ label: 'Yes' }] },
       { type: 'actions', items: [{ label: 'sim' }] },
       { type: 'actions', items: [{ label: 'Confirm' }] },
+      // Confirmations, authorizations and refusals in any phrasing the chat would accept, and any label holding an address.
+      { type: 'actions', items: [{ label: 'Yes, execute it' }] },
+      { type: 'actions', items: [{ label: 'Execute the workflow' }] },
+      { type: 'actions', items: [{ label: 'Confirm the workflow' }] },
+      { type: 'actions', items: [{ label: 'Accept and continue' }] },
+      { type: 'actions', items: [{ label: 'Continue to my wallet' }] },
+      { type: 'actions', items: [{ label: 'Sim, executar agora' }] },
+      { type: 'actions', items: [{ label: 'Pode executar' }] },
+      { type: 'actions', items: [{ label: 'Run it now' }] },
+      { type: 'actions', items: [{ label: 'Cancel' }] },
+      { type: 'actions', items: [{ label: `Send 5 USDC to ${MINT}` }] },
+      { type: 'actions', items: [{ label: 'Send 5 USDC to 0x1111111111111111111111111111111111111111' }] },
+      { type: 'actions', items: [{ label: 'Send 5 USDC to [address]' }] },
     ];
     for (const value of invalid) expect(parseVisual(JSON.stringify(value))).toBeNull();
     expect(parseVisual('{not json')).toBeNull();
+    // Ordinary next steps stay offerable.
+    for (const label of ['Continue researching BONK', 'Usar Jupiter Lend', 'Simulate it again', 'Notify me when BONK moves', 'Compare the top 3 by liquidity'])
+      expect(parseVisual(JSON.stringify({ type: 'actions', items: [{ label }] }))).not.toBeNull();
     expect(parseVisual(JSON.stringify({ type: 'metrics', items: [{ label: 'x', value: 1, format: 'usd' }] }).padEnd(3_100, ' '))).toBeNull();
   });
 
@@ -59,8 +75,13 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: visual blocks', () => {
     expect(shown).not.toContain('WIF');
     expect(shown.startsWith('Here it is.')).toBe(true);
     expect(shown.endsWith('Done.')).toBe(true);
-    // A percentage of the same share (0.382 and 38.2) is the same figure; null is "not available", never a number.
-    expect(figureGrounded(38.2, [0.382])).toBe(true);
+    // A percentage may be a fraction FloFi read (0.382 shown as 38.2%); nothing else is scaled, so a price or a change is never 100 times larger.
+    expect(figureGrounded(38.2, [0.382], true)).toBe(true);
+    expect(figureGrounded(38.2, [0.382])).toBe(false);
+    expect(figureGrounded(14012, [140.12])).toBe(false);
+    expect(figureGrounded(520, [5.2], true)).toBe(false);
+    expect(figureGrounded(0.382, [38.2], true)).toBe(false);
+    expect(groundedVisuals(block({ type: 'card', title: 'x', items: [{ label: 'Change', value: 1, format: 'usd', change: 520 }] }), [1, 5.2])).toBe('');
     expect(groundedVisuals(block({ type: 'comparison', columns: [{ title: 'A' }, { title: 'B' }], rows: [{ label: 'FDV', format: 'usd', values: [2100000, null] }] }), [2_100_000]))
       .toContain('null');
     expect(figureGrounded(5, [])).toBe(false);
@@ -78,8 +99,36 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: visual blocks', () => {
   it('reads figures from the person\'s words, tool results and blocks FloFi already checked', () => {
     expect(numbersInText('swap 1,250.50 USDC and 0,5 SOL, then 12%')).toEqual([1250.5, 0.5, 12]);
     expect(numbersInJson('{"a":"12.5","b":[3,{"c":"x 4"}],"d":"So11111111111111111111111111111111111111112"}')).toEqual([12.5, 3]);
-    const earlier = block({ type: 'progress', label: 'x', value: 40, max: 80, format: 'number' });
-    expect(visualFiguresIn(`Before.\n${earlier}`)).toEqual([40, 80]);
+    // A result's description of the read (its request echo, pages, decimals, ranks) is never a figure.
+    expect(numbersInJson(JSON.stringify({ request: { limit: 10, pages: 2 }, pools: [{ rank: 7, decimals: 9, volumeUsd: 900 }], pagesRead: 1 }))).toEqual([900]);
     expect(visualNumbers(parseVisual(JSON.stringify({ type: 'progress', label: 'x', value: 40, format: 'percent' }))!)).toEqual([40]);
+  });
+
+  it('checks every spelling of the fence (case, spaces): a block is drawn only after FloFi checked it, written back as ```flofi', () => {
+    const invented = '{"type":"metrics","items":[{"label":"APY","value":42.5,"format":"percent"}]}';
+    for (const fence of ['```FLOFI', '``` flofi', '```Flofi ']) {
+      expect(groundedVisuals(`Text.\n\n${fence}\n${invented}\n\`\`\`\n\nEnd.`, [])).toBe('Text.\n\nEnd.');
+      expect(withoutVisuals(`Text.\n\n${fence}\n${invented}\n\`\`\``)).toBe('Text.');
+    }
+    expect(groundedVisuals(`\`\`\` FLOFI\n${invented}\n\`\`\``, [42.5])).toBe(`\`\`\`flofi\n${invented}\n\`\`\``);
+    expect(groundedVisuals('Reading…\n\n``` Flofi\n{"type":"met', [])).toBe('Reading…');
+  });
+
+  it('shows at most three pictures and one actions block in a reply', () => {
+    const picture = (index: number) => block({ type: 'notice', tone: 'info', text: `Note ${index}.` });
+    const actions = (label: string) => block({ type: 'actions', items: [{ label }] });
+    const shown = groundedVisuals([1, 2, 3, 4].map(picture).concat([actions('Research BONK'), actions('Research WIF')]).join('\n\n'), []);
+    expect(shown.match(/"type":"notice"/g)).toHaveLength(3);
+    expect(shown.match(/"type":"actions"/g)).toHaveLength(1);
+    expect(shown).not.toContain('Note 4.');
+  });
+
+  it('keeps a short line per block in the model\'s history, and no quick action in restored history', () => {
+    const reply = `## Volume\n\n${block({ type: 'bar', title: 'Pool volume', format: 'usd', items: [{ label: 'A', value: 1 }] })}\n\nWhich one should I research?\n\n` +
+      block({ type: 'actions', items: [{ label: 'Research A' }, { label: 'Research B' }] });
+    expect(visualPlaceholders(reply)).toBe('## Volume\n\n[FloFi showed a bar: Pool volume]\n\nWhich one should I research?\n\n[FloFi offered: Research A | Research B]');
+    const restored = withoutActionBlocks(reply);
+    expect(restored).toContain('"type":"bar"');
+    expect(restored).not.toContain('"type":"actions"');
   });
 });

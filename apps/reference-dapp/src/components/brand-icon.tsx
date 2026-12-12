@@ -49,6 +49,11 @@ export function NetworkBrandIcon({ network }: { network: string }) {
  */
 const PROTOCOL_MARKS: readonly (readonly [RegExp, string])[] = [[/\baave\b/i, '/brand/site/protocol-aave.svg'], [/\bjupiter\b/i, '/brand/site/protocol-jupiter.svg'],
   [/\borca\b/i, '/brand/site/protocol-orca.png'], [/\buniswap\b/i, '/brand/crypto/tokens/uni.svg']];
+/** A generated monogram for a label (BUILD-FLOFI-COPILOT-PRESENTATION-001: a token in an AI reply that is not one of FloFi's exact assets). */
+export function LabelMonogram({ label, seed }: { label: string; seed?: string | undefined }) {
+  const mark = networkFallback(seed ?? label);
+  return <Monogram mark={{ ...mark, text: networkFallback(label).text }}/>;
+}
 export function ProtocolBrandIcon({ name }: { name: string }) {
   const src = PROTOCOL_MARKS.find(([pattern]) => pattern.test(name))?.[1], fallback = networkFallback(name);
   return src ? <LocalMark src={src} fallback={fallback}/> : <Monogram mark={fallback}/>;

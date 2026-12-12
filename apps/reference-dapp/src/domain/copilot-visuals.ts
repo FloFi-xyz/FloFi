@@ -8,11 +8,14 @@
  *
  * Checks, on the server before anything is shown (`groundedVisuals`), and again on the client before rendering (`parseVisual`):
  *   - shape: known type, exact keys, bounded strings and lists, finite numbers; anything else drops the whole block;
- *   - figures: every number a block shows must be one FloFi already has in this conversation (a tool result of this turn, the person's own words,
- *     FloFi's context card, or a block FloFi already checked), within rounding (`FIGURE_TOLERANCE`). A block with any other number is dropped:
- *     a chart is never drawn from a figure FloFi did not read;
+ *   - figures: every number a block shows must be one FloFi already has in this conversation (a value of a tool result of this turn other than
+ *     its request echo, page counts, decimals and ranks; the person's own words; or FloFi's context card), within
+ *     rounding (`FIGURE_TOLERANCE`); a percentage may also be a fraction FloFi read, times 100. A block with any other number is dropped whole.
+ *     This checks the blocks only: numbers in the reply's prose follow the agent's existing rule (stated only when a FloFi tool returned them);
  *   - quick actions are the person's next message as written on the button: pressing one sends exactly that text through the chat (the same as
- *     typing it). A bare confirmation ("yes", "ok", "go", "sim", "confirm"…) is never a button. They add no capability: the message goes
+ *     typing it). A confirmation or refusal ("yes", "confirm", "execute it", "accept", "cancel"…) and a label holding an address are never a
+ *     button; the chat also refuses any label its own deterministic answers would read as an answer or an Execute or Undo request, offers
+ *     actions only on the latest message, and never restores them (`domain/copilot-actions.ts`). They add no capability: the message goes
  *     through the existing conversation and workflow path, where every proposal is reviewed and only the owner's wallet signs.
  *   - logos are named, never linked: an asset by symbol (and exact Solana mint, kept only if the reply's address check kept it), a protocol by
  *     name; the client shows FloFi's reviewed local marks or a generated monogram (`components/brand-icon.tsx`). No image URL is accepted.
@@ -89,8 +92,16 @@ function figure(value: unknown): VisualFigure {
   return withOptional({ label: text(raw.label, VISUAL_LIMITS.label), value: nullableFinite(raw.value), format: oneOf(VISUAL_FORMATS, raw.format),
     unit: optionalText(raw.unit, 12), change: raw.change === undefined ? undefined : finite(raw.change), asset: asset(raw.asset) });
 }
-/** A bare confirmation never becomes a button: authorizing something is the person's own act, in FloFi's own flow. */
-const CONFIRMATION = /^(?:y(?:es|ep|eah)?|ok(?:ay)?|go|sure|confirm(?:ar)?|sim|s|claro|pode|vai|manda|execut(?:e|ar)|approve|aprovar|assinar|sign|send it|do it)[.!]*$/i;
+/**
+ * A confirmation, a refusal or an authorization never becomes a button: answering FloFi's questions is the person's own act, in FloFi's own flow.
+ * The browser also checks every label against the chat's own answer reading (`domain/copilot-actions.ts`).
+ */
+const CONFIRMATION = new RegExp('^(?:(?:yes|yep|yeah|ok|okay|sure|sim|claro|no|nope|não|nao)\\b.*|(?:i confirm|eu confirmo|confirm|confirmar|confirmo|execute|executar|executa|run|approve|aprovar|aprovo|' +
+  'accept|aceitar|aceito|apply|aplicar|aplica|use it|usar|continue|continuar|go|sign|assinar|send|cancel|cancelar|cancela|stop|parar|pare|discard|descartar|undo|desfazer|do|pode)' +
+  '(?:\\s+(?:it|now|agora|this|that|isso|the workflow|this workflow|my workflow|o workflow|este workflow|o fluxo|este fluxo|workflow|fluxo|and continue|e continuar|' +
+  'to my wallet|to wallet|para a carteira|the edit|a edição|the updated quote|executar|execute|continuar))*)$', 'iu');
+/** A label holding an address (or a replaced one) is never a button: a destination is the person's own words. */
+const HOLDS_ADDRESS = /0x[0-9a-fA-F]{40}|(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])|\[address\]/;
 
 /** One block's JSON, checked against the closed vocabulary; null when it is not a valid block. */
 export function parseVisual(json: string): Visual | null {
@@ -155,7 +166,7 @@ export function parseVisual(json: string): Visual | null {
         const raw = keys(value, ['type', 'items']);
         const items = list(raw.items, 1, VISUAL_LIMITS.maxActions).map(item => {
           const action = keys(item, ['label'], ['kind']), label = text(action.label, VISUAL_LIMITS.action);
-          if (CONFIRMATION.test(label)) return no();
+          if (CONFIRMATION.test(label.replace(/[“”"'’]/g, '').trim()) || HOLDS_ADDRESS.test(label)) return no();
           return withOptional({ label, kind: action.kind === undefined ? undefined : oneOf(VISUAL_ACTION_KINDS, action.kind) });
         });
         return { type, items: items.filter((item, index) => items.findIndex(other => other.label === item.label) === index) };
@@ -168,18 +179,21 @@ export function parseVisual(json: string): Visual | null {
   }
 }
 
-/** Every number a block would show (a structural 100 of a percentage bar is the scale, not a figure). */
-export function visualNumbers(visual: Visual): number[] {
-  const of = (items: readonly VisualFigure[]) => items.flatMap(item => [...item.value === null ? [] : [item.value], ...item.change === undefined ? [] : [item.change]]);
+/** Every number a block would show, and whether it is shown as a percentage (a structural 100 of a percentage bar is the scale, not a figure). */
+export function visualFigures(visual: Visual): { readonly value: number; readonly percent: boolean }[] {
+  const at = (value: number, format: VisualFormat) => ({ value, percent: format === 'percent' });
+  const of = (items: readonly VisualFigure[]) => items.flatMap(item => [...item.value === null ? [] : [at(item.value, item.format)],
+    ...item.change === undefined ? [] : [{ value: item.change, percent: true }]]);
   switch (visual.type) {
     case 'card': case 'metrics': return of(visual.items);
-    case 'comparison': return visual.rows.flatMap(row => row.values.filter((value): value is number => value !== null));
-    case 'bar': return visual.items.map(item => item.value);
-    case 'line': return visual.points.map(point => point.value);
-    case 'progress': return [visual.value, ...visual.format === 'percent' && visual.max === 100 ? [] : [visual.max]];
+    case 'comparison': return visual.rows.flatMap(row => row.values.filter((value): value is number => value !== null).map(value => at(value, row.format)));
+    case 'bar': return visual.items.map(item => at(item.value, visual.format));
+    case 'line': return visual.points.map(point => at(point.value, visual.format));
+    case 'progress': return [at(visual.value, visual.format), ...visual.format === 'percent' && visual.max === 100 ? [] : [at(visual.max, visual.format)]];
     case 'notice': case 'actions': return [];
   }
 }
+export const visualNumbers = (visual: Visual): number[] => visualFigures(visual).map(figure => figure.value);
 
 const NUMBER_TEXT = /(?<![\p{L}\d.])-?\d{1,3}(?:[,\s]\d{3})+(?:\.\d+)?|(?<![\p{L}\d.])-?\d+(?:[.,]\d+)?/gu;
 /** The numbers a person or FloFi wrote in text ("1,250.5", "0,5", "12%"): the figures a reply may show back. */
@@ -193,6 +207,9 @@ export function numbersInText(value: string): number[] {
   }
   return out;
 }
+/** Values of a result that describe the read, not the market or the workflow: never a figure a block may show. */
+const STRUCTURAL = new Set(['request', 'pages', 'pagesRead', 'page', 'limit', 'decimals', 'rank', 'position', 'aggregate', 'omitted', 'revision', 'slot', 'shown', 'counts',
+  'version', 'retryAfterMs', 'ageSeconds']);
 /** The numbers a tool result states: numeric values, and strings that are a decimal number (amounts are written as decimal strings). */
 export function numbersInJson(json: string): number[] {
   const out: number[] = [];
@@ -200,40 +217,63 @@ export function numbersInJson(json: string): number[] {
     if (typeof value === 'number') { if (Number.isFinite(value)) out.push(value); return; }
     if (typeof value === 'string') { if (/^-?\d+(?:\.\d+)?$/.test(value.trim())) out.push(Number(value)); return; }
     if (!value || typeof value !== 'object' || depth > 14) return;
-    for (const item of Array.isArray(value) ? value : Object.values(value)) walk(item, depth + 1);
+    if (Array.isArray(value)) { for (const item of value) walk(item, depth + 1); return; }
+    for (const [key, item] of Object.entries(value)) if (!STRUCTURAL.has(key)) walk(item, depth + 1);
   };
   try { walk(JSON.parse(json), 0); } catch { /* not JSON: no figures */ }
   return out;
 }
-/** A shown number is grounded when it is one of FloFi's figures within rounding (or exactly zero against a zero). */
-export function figureGrounded(value: number, figures: readonly number[]): boolean {
+/**
+ * A shown number is grounded when it is one of FloFi's figures within rounding (or exactly zero against a zero). A percentage may also be a
+ * fraction FloFi read (0.382 shown as 38.2%); nothing else is scaled, so a price or a change is never shown 100 times larger.
+ */
+export function figureGrounded(value: number, figures: readonly number[], percent = false): boolean {
   return figures.some(figure => figure === value || (figure !== 0 && Math.abs(value - figure) <= Math.abs(figure) * FIGURE_TOLERANCE)
-    // A share written as a fraction or as a percentage of the same figure (0.123 and 12.3) is the same figure.
-    || (figure !== 0 && Math.abs(value - figure * 100) <= Math.abs(figure * 100) * FIGURE_TOLERANCE)
-    || (figure !== 0 && Math.abs(value * 100 - figure) <= Math.abs(figure) * FIGURE_TOLERANCE));
+    || (percent && figure !== 0 && Math.abs(figure) <= 1 && Math.abs(value - figure * 100) <= Math.abs(figure * 100) * FIGURE_TOLERANCE));
 }
 
-const FENCE = /```flofi[ \t]*\n([\s\S]*?)\n[ \t]*```[ \t]*(?=\n|$)/g;
+/** A visual fence however it is spelled (```flofi, ``` FLOFI …): every spelling is checked here, and only a checked block is written back, as ```flofi. */
+const FENCE = /```[ \t]*flofi[ \t]*\n([\s\S]*?)\n[ \t]*```[ \t]*(?=\n|$)/gi;
 /** The text before a block still being written: the last ```flofi fence with no closing fence after it (a streamed or cut answer). */
 function withoutOpenFence(text: string): string {
-  const start = text.lastIndexOf('```flofi');
-  if (start < 0) return text;
-  return /\n[ \t]*```[ \t]*(?=\n|$)/.test(text.slice(start + 8)) ? text : text.slice(0, start);
+  const opens = [...text.matchAll(/```[ \t]*flofi[ \t]*(?=\n|$)/gi)], last = opens.at(-1);
+  if (!last || last.index === undefined) return text;
+  return /\n[ \t]*```[ \t]*(?=\n|$)/.test(text.slice(last.index + last[0].length)) ? text : text.slice(0, last.index);
 }
-/** The figures already shown in checked blocks of a reply (a later turn may show them again). */
-export function visualFiguresIn(text: string): number[] {
-  return [...text.matchAll(FENCE)].flatMap(match => { const visual = parseVisual(match[1]!); return visual ? visualNumbers(visual) : []; });
-}
+/** At most this many blocks of each kind are shown in one reply (the instructions say so; later ones are dropped). */
+export const MAX_VISUAL_BLOCKS = Object.freeze({ visuals: 3, actions: 1 });
 /**
- * A reply as FloFi shows it on the web: each complete block kept (as compact JSON) only when it is valid and every number in it is grounded in
- * `figures`; any other block, and a block still being written at the end (a streamed answer), removed. Text is untouched.
+ * A reply as FloFi shows it on the web: each complete block kept (as compact JSON, ```flofi) only when it is valid and every number in it is
+ * grounded in `figures`, at most `MAX_VISUAL_BLOCKS`; any other block, and a block still being written at the end (a streamed answer), removed.
+ * Text is untouched.
  */
 export function groundedVisuals(text: string, figures: readonly number[]): string {
+  const counts = { visuals: 0, actions: 0 };
   const kept = text.replace(FENCE, (_, json: string) => {
     const visual = parseVisual(json.trim());
-    return visual && visualNumbers(visual).every(value => figureGrounded(value, figures)) ? `\`\`\`${VISUAL_LANGUAGE}\n${JSON.stringify(visual)}\n\`\`\`` : '';
+    if (!visual || !visualFigures(visual).every(item => figureGrounded(item.value, figures, item.percent))) return '';
+    const kind = visual.type === 'actions' ? 'actions' : 'visuals';
+    if (counts[kind] >= MAX_VISUAL_BLOCKS[kind]) return '';
+    counts[kind] += 1;
+    return `\`\`\`${VISUAL_LANGUAGE}\n${JSON.stringify(visual)}\n\`\`\``;
   });
   return withoutOpenFence(kept).replace(/\n{3,}/g, '\n\n').trim();
+}
+/**
+ * A reply as the conversation's history keeps it for the model: each block replaced by a short line naming it, so the reply's own words (often
+ * its question) stay within the transcript's bound. The person's chat keeps the drawn blocks.
+ */
+export function visualPlaceholders(text: string): string {
+  return withoutOpenFence(text.replace(FENCE, (_, json: string) => {
+    const visual = parseVisual(json.trim());
+    if (!visual) return '';
+    const title = 'title' in visual && visual.title ? `: ${visual.title}` : visual.type === 'progress' ? `: ${visual.label}` : '';
+    return visual.type === 'actions' ? `[FloFi offered: ${visual.items.map(item => item.label).join(' | ')}]` : `[FloFi showed a ${visual.type}${title}]`;
+  })).replace(/\n{3,}/g, '\n\n').trim();
+}
+/** A reply as kept in history: its quick actions are never restored (an answer button belongs to the moment it was offered). */
+export function withoutActionBlocks(text: string): string {
+  return text.replace(FENCE, (block, json: string) => parseVisual(json.trim())?.type === 'actions' ? '' : block).replace(/\n{3,}/g, '\n\n').trim();
 }
 /** A reply for a surface that shows plain text (a chat channel): no blocks at all. */
 export function withoutVisuals(text: string): string {

@@ -5315,7 +5315,8 @@
         "apps/reference-dapp/src/components/proposal-review-position.ts",
         "apps/reference-dapp/src/components/proposal-review.tsx",
         "apps/reference-dapp/src/components/copilot-rich-text.tsx",
-        "apps/reference-dapp/src/components/copilot-rich-text.module.css"
+        "apps/reference-dapp/src/components/copilot-rich-text.module.css",
+        "apps/reference-dapp/src/domain/copilot-actions.ts"
       ],
       "suites": [
         "app.components.conversation-cards",

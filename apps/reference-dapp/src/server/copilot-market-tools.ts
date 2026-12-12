@@ -20,13 +20,13 @@
 import { Value } from '@sinclair/typebox/value';
 import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
 import { comparisonEntry, discoveryOutput, MARKET_NOTES, MarketSchemas, researchOutput, type MarketReadPort } from '../mcp/market.ts';
-import type { DiscoveryMode } from '../domain/market-discovery.ts';
+import { discoveryCriteria, discoverySort, type DiscoveryMode } from '../domain/market-discovery.ts';
 import type { CopilotExtraTools, CopilotToolResult } from '../platform/copilot-tools.ts';
 import type { TokenResearchOutcome } from './token-intelligence.ts';
 
 export const COPILOT_MARKET_TOOL_NAMES = ['discover_solana_tokens', 'research_solana_token', 'compare_solana_tokens'] as const;
 export type CopilotMarketToolName = (typeof COPILOT_MARKET_TOOL_NAMES)[number];
-export const COPILOT_MARKET_LIMITS = Object.freeze({ maxArgumentBytes: 4_096, maxOutputBytes: 24_576, timeoutMs: 20_000, defaultPools: 10, maxPools: 20, listed: 5,
+export const COPILOT_MARKET_LIMITS = Object.freeze({ maxArgumentBytes: 4_096, maxOutputBytes: 16_384, timeoutMs: 20_000, defaultPools: 10, maxPools: 20, listed: 5,
   candles: 14 });
 /** The most CoinGecko requests a read can make (`server/public-request-limit.ts`). */
 export type CopilotMarketCost = { readonly discover: (mode: DiscoveryMode, pages: number) => number; readonly research: () => number };
@@ -37,7 +37,23 @@ export type CopilotMarketDeps = {
   readonly cost: CopilotMarketCost;
 };
 
-const plain = <T>(schema: T): Record<string, unknown> => JSON.parse(JSON.stringify(schema)) as Record<string, unknown>;
+/**
+ * The MCP contract as the providers are sent it: plain JSON (TypeBox's markers dropped), `const` as a one-value `enum`, and without `minProperties`
+ * and `uniqueItems`, the keywords least likely to be accepted by every provider's tool schema. Nothing is loosened in effect: every argument is
+ * still checked against the full MCP schema here (`Value.Check`) before anything is read.
+ */
+function providerSchema(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(providerSchema);
+  if (!value || typeof value !== 'object') return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (key === 'minProperties' || key === 'uniqueItems') continue;
+    if (key === 'const') { out.enum = [item]; continue; }
+    out[key] = providerSchema(item);
+  }
+  return out;
+}
+const plain = <T>(schema: T): Record<string, unknown> => providerSchema(JSON.parse(JSON.stringify(schema))) as Record<string, unknown>;
 /** The MCP discovery contract, with the agent's smaller default and maximum page of pools (its tool budget is shared by the whole turn). */
 const DISCOVER_PARAMETERS = (() => {
   const schema = plain(MarketSchemas.discover), properties = schema.properties as Record<string, Record<string, unknown>>;
@@ -49,16 +65,19 @@ export const COPILOT_MARKET_TOOL_DEFINITIONS: readonly Record<string, unknown>[]
     'read now: CoinGecko\'s trending pools (its own trending rank, not an order by volume), pools created in the past 48 hours, a search by name, symbol, mint or ' +
     'pool, or a screen: pools that meet filters (liquidity, FDV, market cap, volume, price change, pool age) in the order you choose (for example sort by volumeUsd ' +
     'for the highest volume). Every figure is the listed POOL\'s own, never the token\'s total across its pools. `coverage` says what was covered: ' +
-    'PROVIDER_FILTERED (CoinGecko filtered every Solana pool), LOCAL_SAMPLE (FloFi filtered only the pages it read: a sample, never the whole market) or ' +
-    'UNFILTERED_LIST (CoinGecko\'s own list, first pages). Each token carries its exact mint. Reference data only. Read only.', parameters: DISCOVER_PARAMETERS },
+    'PROVIDER_FILTERED (CoinGecko applied the filters and order it supports across every Solana pool; anything in coverage.appliedLocally FloFi applied to ' +
+    'the pages read only), LOCAL_SAMPLE (FloFi filtered only the pages it read: a sample) or UNFILTERED_LIST (CoinGecko\'s own list, first pages). Only ' +
+    'coverage.comprehensive true covers the whole market. Each token carries its exact mint. Reference data only. Read only.', parameters: DISCOVER_PARAMETERS },
   { type: 'function', name: 'research_solana_token', strict: false, description: 'CoinGecko onchain research on ONE Solana token by its exact mint (from a market ' +
     'tool result or written by the person): token-level price, market cap, FDV, total reserve and 24h volume across its pools; its top pools and DEX distribution; ' +
     'holders; daily price history; recent trades; and CoinGecko\'s factual indicators (mint and freeze authority, honeypot flag, GT score). A section CoinGecko ' +
-    'could not answer says why (PLAN_REQUIRED for a paid plan capability) and nothing is estimated in its place. No score or verdict. Read only.',
+    'could not answer says why (PLAN_REQUIRED for a paid plan capability) and nothing is estimated in its place. No score or verdict. For two to four ' +
+    'tokens use compare_solana_tokens instead (one call, smaller). Read only.',
     parameters: plain(MarketSchemas.research) },
   { type: 'function', name: 'compare_solana_tokens', strict: false, description: 'The same CoinGecko research for 2 to 4 exact Solana mints, side by side: price, ' +
-    'market cap, FDV, reserve, 24h volume, holders, top-10 holder share, price change over the history read, 24h transactions and CoinGecko\'s indicators. A ' +
-    'token that could not be read says why. Nothing is ranked or recommended. Read only.', parameters: plain(MarketSchemas.compare) },
+    'market cap, FDV, reserve, 24h volume, holders, top-10 holder share, price change over the history read, 24h transactions over the pools read ' +
+    '(poolsRead, not every pool of the token) and CoinGecko\'s indicators. A token that could not be read says why. Nothing is ranked or recommended. Read only.',
+    parameters: plain(MarketSchemas.compare) },
 ]);
 
 /** The MCP notes name compose_strategy and request_user_approval; in the chat the same rules read as the agent's own path. */
@@ -69,10 +88,30 @@ export const COPILOT_MARKET_NOTES = Object.freeze([
     'them apart by their exact mint.',
   'State or chart only figures present here. A figure that is null or absent is unavailable: say so, never estimate it. Never present a sample, a trending list ' +
     'or the pages read as the whole Solana market.',
-  'Acting on a token goes through FloFi\'s own workflow, simulation and the owner\'s review; this data never authorizes anything.',
+  'Acting on a token goes through FloFi\'s own workflow, simulation and the owner\'s review; this data never authorizes anything. FloFi acts only on a token ' +
+    'the person names: by a symbol FloFi supports, or by pasting its mint.',
 ]);
+/**
+ * The MCP builders also give each token `strategyAsset` (compose_strategy's value). The chat's workflow capabilities never take a token identity the
+ * person did not write, so the agent is not handed one.
+ */
+function withoutStrategyAsset<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(withoutStrategyAsset) as T;
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'strategyAsset').map(([key, item]) => [key, withoutStrategyAsset(item)])) as T;
+}
 const TRENDING_NOTE = 'Trending is CoinGecko\'s own trending rank of pools, not an order by volume or by any figure shown: for the highest volume, screen with ' +
   'sort by volumeUsd (and state its coverage).';
+const sortedSampleNote = (by: string) => `Ordered by ${by} among the pools read only (LOCAL_SAMPLE): not CoinGecko's own ranking of that list and not the whole market.`;
+const PARTIAL_PROVIDER_NOTE = 'CoinGecko filtered every Solana pool only for what it supports; the criteria or order in coverage.appliedLocally were applied by FloFi ' +
+  'to the pages read, so this is not a market-wide result (coverage.comprehensive is false).';
+/** The chat's notes for what a discovery covered (the builders' coverage stays as it is). */
+function coverageNotes(mode: DiscoveryMode, coverage: { readonly kind: string; readonly comprehensive: boolean }, sort: Record<string, unknown> | undefined): string[] {
+  if (mode === 'trending' && !sort) return [TRENDING_NOTE];
+  if (coverage.kind === 'LOCAL_SAMPLE' && sort && typeof sort.by === 'string') return [sortedSampleNote(sort.by)];
+  if (coverage.kind === 'PROVIDER_FILTERED' && !coverage.comprehensive) return [PARTIAL_PROVIDER_NOTE];
+  return [];
+}
 const withNotes = (notes: readonly string[], extra: readonly string[] = []) => [...COPILOT_MARKET_NOTES, ...notes.filter(note => !MARKET_NOTES.includes(note)), ...extra];
 const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value), 'utf8');
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
@@ -98,11 +137,17 @@ type Discovery = ReturnType<typeof discoveryOutput>;
 /** A discovery within the agent's output limit: the first pools only (and their tokens), saying how many were left out. */
 function fittedDiscovery(out: Discovery): Discovery & { readonly shown?: { readonly pools: number; readonly of: number } } {
   if (size(out) <= COPILOT_MARKET_LIMITS.maxOutputBytes) return out;
-  let pools = out.pools;
-  while (pools.length > 1 && size({ ...out, pools }) > COPILOT_MARKET_LIMITS.maxOutputBytes) pools = pools.slice(0, -1);
-  const mints = new Set(pools.flatMap(pool => [pool.baseToken?.mint, pool.quoteToken?.mint]));
-  return { ...out, pools, tokens: out.tokens.filter(token => mints.has(token.mint)), shown: { pools: pools.length, of: out.pools.length },
-    notes: [...out.notes, `Only the first ${pools.length} of the ${out.pools.length} pools returned are included here (size limit); the order is unchanged.`] };
+  // The first pools (in the result's order), their tokens with only the pools shown, and the note saying so; checked whole, note included.
+  const shownAs = (count: number) => {
+    const pools = out.pools.slice(0, count), addresses = new Set(pools.map(pool => pool.address));
+    const mints = new Set(pools.flatMap(pool => [pool.baseToken?.mint, pool.quoteToken?.mint]));
+    return { ...out, pools, tokens: out.tokens.filter(token => mints.has(token.mint)).map(token => ({ ...token, pools: token.pools.filter(pool => addresses.has(pool.address)) })),
+      shown: { pools: pools.length, of: out.pools.length },
+      notes: [...out.notes, `Only the first ${pools.length} of the ${out.pools.length} pools returned are included here (size limit); the order is unchanged.`] };
+  };
+  let count = out.pools.length - 1;
+  while (count > 1 && size(shownAs(count)) > COPILOT_MARKET_LIMITS.maxOutputBytes) count -= 1;
+  return shownAs(Math.max(count, 1));
 }
 type Research = ReturnType<typeof researchOutput>;
 /** A research within the agent's output limit: lists shortened first (holders, pools, trades), then older candles, saying so. */
@@ -119,8 +164,12 @@ function fittedResearch(out: Research): Research | null {
     if (size(current) <= COPILOT_MARKET_LIMITS.maxOutputBytes) break;
     current = step(current); shortened = true;
   }
-  if (size(current) > COPILOT_MARKET_LIMITS.maxOutputBytes) return null;
-  return shortened ? { ...current, notes: [...current.notes, 'Some lists (holders, pools, trades, older candles) were shortened here (size limit); their summaries are complete.'] } : current;
+  if (!shortened) return current;
+  const pair = (shown: number | undefined, of: number | undefined) => ({ shown: shown ?? 0, of: of ?? 0 });
+  const fitted = { ...current, shown: { holders: pair(current.holders?.top?.listed.length, out.holders?.top?.listed.length), pools: pair(current.pools?.top.length, out.pools?.top.length),
+    candles: pair(current.history?.candles.length, out.history?.candles.length), trades: pair(current.trades?.recent.length, out.trades?.recent.length) },
+    notes: [...current.notes, 'Some lists were shortened here (size limit; `shown` says how many of each are included, the newest candles kept); the summaries cover everything read.'] };
+  return size(fitted) <= COPILOT_MARKET_LIMITS.maxOutputBytes ? fitted : null;
 }
 const sectionReason = (sections: readonly { readonly outcome: string; readonly reason: string | null }[]) =>
   sections.find(section => section.outcome === 'UNAVAILABLE' && section.reason)?.reason ?? 'UNAVAILABLE';
@@ -135,6 +184,8 @@ export function copilotMarketTools(deps: CopilotMarketDeps): CopilotExtraTools {
       case 'discover_solana_tokens': {
         const args = argumentsOf<DiscoverArgs>(raw, MarketSchemas.discover);
         if (args.mode === 'search' ? args.query === undefined : args.query !== undefined) return { ok: false, code: 'MARKET_REQUEST_INVALID', issue: args.mode === 'search' ? 'QUERY_REQUIRED' : 'QUERY_SEARCH_ONLY' };
+        // The service's own checks first (a range or an order it would refuse costs no request budget).
+        if ((args.criteria !== undefined && !discoveryCriteria(args.criteria)) || discoverySort(args.sort) === null) return { ok: false, code: 'MARKET_REQUEST_INVALID', issue: 'CRITERIA_OR_SORT' };
         const pages = args.pages ?? (args.criteria || args.sort ? 2 : 1), limit = Math.min(args.limit ?? COPILOT_MARKET_LIMITS.defaultPools, COPILOT_MARKET_LIMITS.maxPools);
         if (!await deps.admit(deps.cost.discover(args.mode, pages))) return { ok: false, code: 'MARKET_REQUEST_LIMITED' };
         const asked = { ...args.criteria ? { criteria: args.criteria } : {}, ...args.sort ? { sort: args.sort } : {}, pages, limit, ...args.query ? { query: args.query } : {} };
@@ -143,7 +194,7 @@ export function copilotMarketTools(deps: CopilotMarketDeps): CopilotExtraTools {
         if (read.kind === 'UNSUPPORTED') return { ok: false, code: 'MARKET_REQUEST_INVALID', reason: read.reason };
         if (read.kind === 'UNAVAILABLE') return { ok: false, code: unavailable(read.reason), provider: 'coingecko', retryAfterMs: read.retryAfterMs };
         const out = discoveryOutput(args.mode, read, asked as Parameters<typeof discoveryOutput>[2]);
-        return fittedDiscovery({ ...out, notes: withNotes(out.notes, args.mode === 'trending' ? [TRENDING_NOTE] : []) });
+        return fittedDiscovery({ ...out, notes: withNotes(out.notes, coverageNotes(args.mode, out.coverage, args.sort)) });
       }
       case 'research_solana_token': {
         const args = argumentsOf<{ readonly mint: string; readonly historyDays?: number }>(raw, MarketSchemas.research);
@@ -180,7 +231,7 @@ export function copilotMarketTools(deps: CopilotMarketDeps): CopilotExtraTools {
       const known = (COPILOT_MARKET_TOOL_NAMES as readonly string[]).includes(name) ? name as CopilotMarketToolName : null;
       if (!known) return { name: null, category: null, outcome: 'TOOL_NOT_ALLOWED', output: { ok: false, code: 'TOOL_NOT_ALLOWED' } };
       let output: Record<string, unknown>;
-      try { output = await run(known, raw); } catch (cause) { output = { ok: false, code: cause instanceof MarketInputError ? 'TOOL_ARGUMENTS_INVALID' : 'MARKET_DATA_UNAVAILABLE' }; }
+      try { output = withoutStrategyAsset(await run(known, raw)); } catch (cause) { output = { ok: false, code: cause instanceof MarketInputError ? 'TOOL_ARGUMENTS_INVALID' : 'MARKET_DATA_UNAVAILABLE' }; }
       return { name: known, category: 'MARKET_DATA', outcome: output.ok === false ? String(output.code ?? 'TOOL_FAILED') : 'OK', output };
     },
   };

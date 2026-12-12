@@ -13,7 +13,9 @@
 import { Fragment, type ReactNode } from 'react';
 import { useLocale } from '../i18n/locale';
 import { parseVisual, VISUAL_LANGUAGE, type Visual, type VisualAsset, type VisualFigure, type VisualFormat } from '../domain/copilot-visuals';
-import { ProtocolBrandIcon, TokenBrandIcon } from './brand-icon';
+import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { quickActionAllowed } from '../domain/copilot-actions';
+import { LabelMonogram, ProtocolBrandIcon, TokenBrandIcon } from './brand-icon';
 import styles from './copilot-rich-text.module.css';
 
 type Language = 'EN' | 'PT';
@@ -26,7 +28,7 @@ type Block =
   | { readonly kind: 'quote'; readonly lines: readonly string[] }
   | { readonly kind: 'rule' };
 
-const FENCE_OPEN = /^\s{0,3}```\s*([A-Za-z0-9_-]*)\s*$/;
+const FENCE_OPEN = /^\s{0,3}```(\s*[A-Za-z0-9_-]*)\s*$/;
 const HEADING = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
 const RULE = /^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/;
 const ITEM = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/;
@@ -46,7 +48,8 @@ export function markdownBlocks(text: string): Block[] {
       index += 1;
       while (index < lines.length && !/^\s{0,3}```\s*$/.test(lines[index]!)) { body.push(lines[index]!); index += 1; }
       index += 1;
-      blocks.push({ kind: 'code', language: fence[1]!.toLowerCase(), text: body.join('\n') });
+      // Only the server's own spelling (```flofi, written back after its checks) is a visual block; any other spelling is shown as code.
+      blocks.push({ kind: 'code', language: fence[1] === VISUAL_LANGUAGE ? VISUAL_LANGUAGE : fence[1]!.trim().toLowerCase() === VISUAL_LANGUAGE ? 'text' : fence[1]!.trim().toLowerCase(), text: body.join('\n') });
       continue;
     }
     const heading = HEADING.exec(line);
@@ -96,8 +99,8 @@ export function markdownBlocks(text: string): Block[] {
   return blocks;
 }
 
-/** A FloFi page: a relative path, never another origin (`//host`) or a scheme. */
-export const internalPath = (href: string): boolean => /^\/(?!\/)[A-Za-z0-9\-._~/?#=&%]*$/.test(href);
+/** One of FloFi's product pages (a relative path, no query): never another origin (`//host`), a scheme or an API route. */
+export const internalPath = (href: string): boolean => /^\/(?:app|connections|privacy|terms|faq|docs|developers|portfolio|automations|agents)(?:\/[a-z0-9-]+)*(?:#[a-z0-9-]+)?$/.test(href);
 const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+?\*\*|__[^_\n]+?__)|(\[[^\]\n]{1,200}\]\([^)\s]{1,300}\))|(~~[^~\n]+?~~)|((?<![\p{L}\p{N}*])\*[^*\s\n](?:[^*\n]*?[^*\s])?\*(?![\p{L}\p{N}*])|(?<![\p{L}\p{N}_])_[^_\s\n](?:[^_\n]*?[^_\s])?_(?![\p{L}\p{N}_]))/u;
 /** Inline Markdown as React nodes (text is always rendered as text). */
 export function inline(text: string, key = 'i'): ReactNode[] {
@@ -144,8 +147,11 @@ export function formatFigure(value: number, format: VisualFormat, unit: string |
 const changeText = (value: number, language: Language) => `${value > 0 ? '+' : value < 0 ? '−' : ''}${new Intl.NumberFormat(localeOf(language), { maximumFractionDigits: 2 }).format(Math.abs(value))}%`;
 const tone = (value: number) => value > 0 ? 'up' : value < 0 ? 'down' : 'flat';
 
+/** FloFi's own Solana tokens by their exact mint: only these show a reviewed mark in a reply (a symbol alone, or another mint, never borrows one). */
+const CANONICAL_MINTS = new Set(Object.values(SOLANA_MAINNET_TOKENS).map(token => token.mint));
 function AssetMark({ asset, protocol }: { asset?: VisualAsset | undefined; protocol?: string | undefined }) {
-  if (asset) return <span className={styles.mark}><TokenBrandIcon symbol={asset.symbol} network={asset.mint ? 'solana' : asset.network ?? null} address={asset.mint ?? null}/></span>;
+  if (asset) return <span className={styles.mark}>{asset.mint && CANONICAL_MINTS.has(asset.mint)
+    ? <TokenBrandIcon symbol={asset.symbol} network="solana" address={asset.mint}/> : <LabelMonogram label={asset.symbol} seed={asset.mint ?? asset.symbol}/>}</span>;
   if (protocol) return <span className={styles.mark}><ProtocolBrandIcon name={protocol}/></span>;
   return null;
 }
@@ -222,10 +228,14 @@ export function VisualBlock({ visual, busy, onAction }: { visual: Visual; busy: 
     case 'notice':
       return <div className={styles.notice} data-visual="notice" data-tone={visual.tone} role="note">
         {visual.title && <strong className={styles.noticeTitle}>{visual.title}</strong>}<p>{inline(visual.text, 'n')}</p></div>;
-    case 'actions':
+    case 'actions': {
+      // Offered only where the chat offers its own answers (the latest message, never history) and never a label the chat would read as an answer.
+      const items = onAction ? visual.items.filter(item => quickActionAllowed(item.label)) : [];
+      if (!items.length) return null;
       return <div className="copilot-options" data-visual="actions" role="group" aria-label={tr('Suggested actions')} aria-busy={busy || undefined}>
-        {visual.items.map(item => <button key={item.label} type="button" className="chat-action" data-variant="secondary" data-kind={item.kind} disabled={busy || !onAction}
+        {items.map(item => <button key={item.label} type="button" className="chat-action" data-variant="secondary" data-kind={item.kind} disabled={busy}
           onClick={() => onAction?.(item.label)}>{item.label}</button>)}</div>;
+    }
   }
 }
 
@@ -259,7 +269,10 @@ function BlockView({ block, index, busy, onAction }: { block: Block; index: numb
   }
 }
 
-/** An AI reply rendered as rich text. `onAction` sends a quick action's label as the person's next message (disabled while FloFi answers). */
+/**
+ * An AI reply rendered as rich text. `onAction` sends a quick action's label as the person's next message (disabled while FloFi answers); without
+ * it (an older message, a streamed snapshot) no quick action is shown.
+ */
 export function RichReply({ text, busy, onAction }: { text: string; busy: boolean; onAction?: ((message: string) => void) | undefined }) {
   const blocks = markdownBlocks(text);
   return <div className={styles.rich} data-rich="reply">{blocks.map((block, index) => <BlockView key={index} block={block} index={index} busy={busy} onAction={onAction}/>)}</div>;
