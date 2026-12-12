@@ -19,13 +19,21 @@ import { BONK, HOLDINGS, NO_PRICE, OTHER, OTHER_USDC, OWNER, provider as portfol
 import type { PortfolioReadPort } from './account';
 import type { McpWalletOwner } from './config';
 import { credential, gatewayEnv, session } from './gateway.test-harness';
-import type { MarketReadPort } from './market';
+import { untrustedText, type MarketReadPort } from './market';
+import { canonicalNetworkFields } from './network-aliases';
+import { assertSafeOutput } from '../platform/output-guard';
 import { credentialDigest, newCredential } from './oauth/crypto';
 import { readOAuthConfig, type OAuthConfig } from './oauth/config';
 import { oauthEnv } from './oauth/oauth-test-harness';
 import type { McpState } from './oauth/state';
 import { embeddedMcpRuntime, type McpRuntime } from './runtime';
 import { TOOL_SCOPES } from './tools';
+import { composeWorkflow } from '../engine/strategy-engine';
+import { registerNetworkCatalog, resetNetworkCatalogs } from '../domain/asset-catalogs';
+import { officialCatalog } from '../server/robinhood-mainnet.test-harness';
+import { verifyHandoff } from '../platform/approvals';
+import type { HandoffRecord } from '../platform/handoff-store';
+import { readHandoffPolicy } from './execution';
 
 const KEY = 'CG-mcp-market-example-key-0123456789', NOW = Date.now();
 const WOJAK = '8J69rbLTzWWgUJziFY8jeu5tDwEPBwUz4pKBMr5rpump', WOJAK2 = 'Wojak2222222222222222222222222222222222pump';
@@ -417,5 +425,43 @@ describe('CG-007 intelligence to execution: a market result\'s strategyAsset thr
     const wrong = await simulate(`${WOJAK}@9`);
     expect(wrong.output).toMatchObject({ ok: false, code: 'SOLANA_MINT_DECIMALS_MISMATCH' });
     expect(chain.state.sent).toEqual([]);
+  });
+});
+
+describe('a catalog token proposal recomposed on another instance (/approve)', () => {
+  it('loads the official catalog first, and an unreadable catalog is a temporary refusal, never a stale proposal', async () => {
+    const strategy = { action: 'swap', network: 'robinhood', inputAsset: 'USDG', outputAsset: 'TSLA', amount: '1' } as const;
+    registerNetworkCatalog(officialCatalog());
+    const composed = composeWorkflow(strategy);
+    resetNetworkCatalogs();
+    if (!composed.ok) throw new Error(composed.code);
+    // A cold instance: only the pinned assets (USDG, WETH) are registered, and the Stock Token resolves only in the official catalog.
+    const handoff = { strategy, workflowHash: composed.workflowHash, plan: { kind: 'SINGLE' }, requesterKind: 'MCP_ACCOUNT', requesterRef: 'acct' } as unknown as HandoffRecord;
+    const policy = readHandoffPolicy({});
+    // Deployment facts are unknown here (local): the gates may refuse the handoff, but never before the proposal recomposes.
+    const never = async (): Promise<never> => { throw new Error('NEVER'); };
+    const cold = { kind: 'local', mode: async () => null, info: async () => null, preview: never, run: never, journal: never, evidence: never,
+      prepareCatalogs: vi.fn(async () => {}) } as unknown as McpRuntime;
+    expect(await verifyHandoff(handoff, cold, policy)).toEqual({ ok: false, code: 'ASSET_CATALOG_UNAVAILABLE' });
+    expect(cold.prepareCatalogs).toHaveBeenCalledWith(strategy);
+    // With the catalog loaded by the runtime, the same proposal recomposes to the same hash: whatever the gates then decide, it is not stale.
+    const warm = { ...cold, prepareCatalogs: vi.fn(async () => registerNetworkCatalog(officialCatalog())) } as McpRuntime;
+    try {
+      const verified = await verifyHandoff(handoff, warm, policy);
+      expect(verified).not.toMatchObject({ code: expect.stringMatching(/^(?:ASSET_CATALOG_UNAVAILABLE|HANDOFF_STALE)$/) });
+    } finally { resetNetworkCatalogs(); }
+  });
+});
+
+describe('market tool inputs and provider text at the MCP boundary', () => {
+  it('breaks up what the output guard refuses, so a provider label never fails a whole result', () => {
+    for (const value of ['flofi_at_x', 'a whsec_abc pool', '0x' + 'a'.repeat(70) + ' / WETH', 'Q'.repeat(250)]) {
+      const shown = untrustedText(value, 300)!;
+      expect(() => assertSafeOutput({ name: shown }), shown).not.toThrow();
+    }
+  });
+  it('reads each compared token\'s network by name or chain id, as the other tools do', () => {
+    expect(canonicalNetworkFields({ tokens: [{ network: 'Base', address: '0x1' }, { network: 'eip155:1', address: '0x2' }] }, ['base', 'ethereum']))
+      .toEqual({ tokens: [{ network: 'base', address: '0x1' }, { network: 'ethereum', address: '0x2' }] });
   });
 });

@@ -24,12 +24,15 @@ import { marketReader } from '../state/copilot-market-reads.ts';
 import type { ChannelContext } from './core/service.ts';
 import type { ChannelHost } from './runtime.ts';
 
-/** Public facts only. Charge this conversation before drawing on the same deployment budget as web reads.
- * The deployment bucket is shared, so neither the webhook IP nor a Telegram identifier is used as a client address. */
+/** Public facts only. Charge this conversation, then every Telegram conversation together, before drawing on the same deployment budget as
+ * web reads. The deployment bucket is shared, so neither the webhook IP nor a Telegram identifier is used as a client address. */
 export function channelMarketReads(env: Env, host: ChannelHost, store: Pick<ChannelContext['store'], 'allow'>, now: () => Date): NonNullable<ChannelContext['market']> | null {
   if (!copilotToolsEnabled(env)) return null;
+  // Telegram as a whole takes at most half of the deployment's market budget a minute, so the web chat and the automation worker keep room.
+  const channelShare = Math.max(1, Math.floor(webMarketDeploymentLimit(env).perMinute / 2));
   return conversationId => marketReader(marketReadActions(async cost =>
     await store.allow(`channel:market:${conversationId}`, WEB_MARKET_LIMIT.perMinute, 60, now(), cost)
+    && await store.allow('channel:market:all', channelShare, 60, now(), cost)
     && await publicRequestAllowed(async () => new Headers(), webMarketDeploymentLimit(env), env, { host: async () => host, now }, cost)));
 }
 

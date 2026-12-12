@@ -77,7 +77,7 @@ describe('BUILD-AUTOMATION-001 authority boundary', () => {
     expect(own.filter(file => importsOf(join(app, file)).some(path => path.includes('catalog-networks')))).toEqual(['src/automations/binding.ts']);
     expect(code('src/automations/binding.ts').split('\n').filter(line => line.includes('CATALOG_NETWORKS'))).toEqual([
       "import { CATALOG_NETWORKS } from '../server/catalog-networks.ts';",
-      '  const { chain, mode, catalogFor } = CATALOG_NETWORKS[token.network];',
+      '  const { chain, mode, catalogFor } = CATALOG_NETWORKS[network];',
     ]);
     expect(code('src/server/network-catalog.ts')).toMatch(/method: 'GET', cache: 'no-store', redirect: 'error'/);
   });

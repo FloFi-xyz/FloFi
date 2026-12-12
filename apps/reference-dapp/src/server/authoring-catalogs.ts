@@ -5,12 +5,23 @@
  * otherwise nothing is registered and only pinned assets resolve. Reading a catalog authorizes nothing.
  */
 import { solanaAuthoringCatalog } from './solana-asset-catalog.ts';
-import { prepareCatalogsForText } from '../platform/catalogs.ts';
+import { prepareCatalogsForText, prepareNetworkCatalogs } from '../platform/catalogs.ts';
 import { robinhoodAuthoringCatalog } from './robinhood-mainnet.ts';
 import { ethereumAuthoringCatalog } from './ethereum-mainnet.ts';
 import { arbitrumAuthoringCatalog } from './arbitrum-mainnet.ts';
 import { baseAuthoringCatalog } from './base-mainnet.ts';
 
-export function authoringCatalogPreparer(env: Readonly<Record<string, string | undefined>>): (text: string, intent?: unknown) => Promise<void> {
-  return (text, intent) => prepareCatalogsForText(text, { solana: () => solanaAuthoringCatalog(env), ethereum: () => ethereumAuthoringCatalog(null, env), robinhood: () => robinhoodAuthoringCatalog(null, env), base: () => baseAuthoringCatalog(null, env), 'arbitrum-one': () => arbitrumAuthoringCatalog(null, env) }, intent);
+type Env = Readonly<Record<string, string | undefined>>;
+const loaders = (env: Env) => ({ solana: () => solanaAuthoringCatalog(env), ethereum: () => ethereumAuthoringCatalog(null, env), robinhood: () => robinhoodAuthoringCatalog(null, env),
+  base: () => baseAuthoringCatalog(null, env), 'arbitrum-one': () => arbitrumAuthoringCatalog(null, env) });
+export function authoringCatalogPreparer(env: Env): (text: string, intent?: unknown) => Promise<void> {
+  return (text, intent) => prepareCatalogsForText(text, loaders(env), intent);
+}
+/**
+ * The official catalogs of the networks a stored strategy names (network, bridge source or destination), for a surface that recomposes a
+ * proposal another instance made (`/approve`: the engine runtime's `prepareCatalogs`). Never throws; an unread catalog leaves its listed
+ * symbols unresolvable, which the approval refuses as temporary.
+ */
+export function strategyCatalogPreparer(env: Env): (strategy: unknown) => Promise<void> {
+  return strategy => prepareNetworkCatalogs(strategy, loaders(env));
 }

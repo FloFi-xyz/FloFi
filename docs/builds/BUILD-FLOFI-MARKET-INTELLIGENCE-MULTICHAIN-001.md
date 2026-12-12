@@ -93,9 +93,11 @@ Evidence levels, never mixed: everything below is local (fixtures, mocked HTTP, 
 routes and quotes, Simulate against public RPC, owner signatures and real Telegram, ChatGPT or Claude clients were not exercised from this build.
 
 - `pnpm --filter @defi-workflow-engine/reference-dapp typecheck` and ESLint on every changed file: pass.
-- reference-dapp unit suites (`vitest run apps/reference-dapp/src`, excluding fork, PostgreSQL, live and remote): 836 files, 11,120 tests passed, 2 skipped (pre-existing skips).
+- reference-dapp unit suites (`vitest run apps/reference-dapp/src`, excluding fork, PostgreSQL, live and remote): 836 files, 11,124 tests passed, 2 skipped (pre-existing skips).
 - Loopback PostgreSQL 18 (disposable, `TEST_DATABASE_URL` on 127.0.0.1): `automations/{market-monitoring,multichain,worker,telegram}.pg`,
-  `channels/core/{store,dispatch}.pg`, `channels/telegram/{channel,public-access}.pg`, `mcp/{market-approval,gateway}.pg`: 78 passed.
+  `channels/core/{store,dispatch}.pg`, `channels/telegram/{channel,public-access}.pg`, `mcp/{market-approval,gateway}.pg`, and for the
+  approval path `automations/approval.pg`, `mcp/handoff/{handoff,journey}.pg`, `server/native-signing/native-signing.pg`,
+  `platform/approvals.pg`: 15 suites, 122 passed.
 - Suites added or extended: provider, discovery and token intelligence (`server/*`), chat (`domain/market-intelligence-chat`,
   `market-language-variations`, `market-execution`, `market-monitoring-chat`, `portfolio-intelligence-chat`), Copilot tools, MCP
   (`mcp/market-intelligence`, `gateway`), Telegram (`channels/route-discovery`, `boundaries`), automations (`market-monitoring`, `.pg`,
@@ -129,6 +131,20 @@ Findings fixed in this build (each with a regression test):
   empty message (security).
 - The automation explanation names a catalog that could not be loaded instead of showing a raw outcome code (swap).
 - The cross-network sale prompt no longer calls an EVM token a Solana token.
+- `/approve` recomposes a catalog token's proposal with the official catalogs it names before verifying it (the engine runtime's
+  `prepareCatalogs`, wired on the web approval surface and on the Railway automation API), and a catalog that cannot be read is a temporary
+  refusal (`ASSET_CATALOG_UNAVAILABLE`) that leaves the proposal as it is, never a terminal `HANDOFF_STALE` (automations).
+- A token rule's saved-workflow action must trade the token against the network's quote asset, like a route action (automations).
+- Copy for `AUTOMATION_TOKEN_ROUTE_UNAVAILABLE`, `AUTOMATION_ROUTE_NETWORK_UNSUPPORTED` and the catalog outcome label, EN/PT (automations).
+- MCP: provider text that the output guard refuses (credential-shaped words, hex runs longer than a hash, long base64 runs) is broken up,
+  so a token label cannot fail a market tool for every account; `compare_tokens` reads network names like the other tools; the
+  per-wallet deadline of `analyze_portfolio` is measured against the tool's own cap; automation status gives EVM tokens as `address` only
+  with a bounded label; instructions explain `strategyAsset` for Solana bridge legs, `strategyNote` codes and which tool carries PnL (mcp).
+- Provider names, symbols, pool and DEX names and holder labels are shown inert on every chat surface (no domain, URL, @handle or
+  /command entity, IPv4 and full-width dots included; control characters removed), including Telegram notes, clarifications and the
+  approval message; a split Telegram market answer keeps its choices and link on the last part; Telegram as a whole uses at most half of
+  the deployment market budget a minute; the channel boundary check covers accounts, workflow runs, executor, reconciler and the
+  market-reads state module (channels).
 
 ### Pre-existing behavior recorded for the owner (unchanged here)
 
@@ -138,6 +154,17 @@ Findings fixed in this build (each with a regression test):
   connected wallet); the Solana-only analysis keeps its admission window and is not charged to the market budget.
 - A worker without a network's official catalog cannot reproduce a non-pinned catalog binding that is not a token rule (it reports
   `STRATEGY_STALE` until rebound); token rules load the catalog themselves.
+- `get_portfolio` measures its per-wallet deadline reserve against the request budget rather than the tool cap (fixed here for
+  `analyze_portfolio` only).
+- A Solana-only portfolio analysis (web and MCP) is not charged to the market budget; an MCP EVM analysis is charged one hourly market unit
+  per call, not per upstream request.
+- An `analyze_portfolio` over `all` counts networks this deployment does not read as incomplete (`complete:false`), unlike `get_portfolio`.
+- Rebinding a token rule reuses its stored catalog symbol: if the official list renames that symbol, the owner recreates the rule.
+- An EVM token's display label in a rule is the one written at creation (the chat writes the catalog symbol; the composed asset at Review is
+  always the catalog's own).
+- The automation proposal card infers an EVM token route's availability from the network's ETH route; the server decides on creation.
+- Telegram market answers, like every Telegram model turn, run only for conversations admitted to private access with the interpreter
+  configured.
 
 
 ## Intentional test changes

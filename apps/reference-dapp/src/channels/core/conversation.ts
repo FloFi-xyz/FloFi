@@ -32,7 +32,7 @@ import { closeSegment, emptyConversation, failureText, finishAgentTurn, finishTu
 import { parseLexicon, type LexiconEntry } from '../../domain/copilot-lexicon';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult } from '../../domain/copilot-agent';
 import { detectLanguage } from '../../domain/conversation-language';
-import type { CopilotMarketFacts, CopilotMarketRead } from '../../domain/market-intelligence-chat';
+import { inertText, type CopilotMarketFacts, type CopilotMarketRead } from '../../domain/market-intelligence-chat';
 import { networkIdentity } from '../../domain/network-registry';
 import { solanaLendingExactNotes, type CopilotLendingFacts, type CopilotLendingRead } from '../../domain/solana-lending-copilot';
 import { CONCEPT_IDS, CONCEPT_LEVELS, CONCEPT_PROTOCOLS } from '../../domain/intelligence/concepts';
@@ -262,10 +262,9 @@ const choicesOf = (options: readonly string[]): ReplyChoice[] => options.slice(0
  * Telegram renders plain text and turns domains, URLs, @handles and /commands into entities by itself: a CoinGecko name or label must never
  * become a link or a mention inside FloFi's own message. The web chat's Markdown escapes are not Telegram's, so they are removed.
  */
-const telegramPlain = (line: string) => line.replace(/\\([\\`*_[\]~|()#>!+.-])/g, '$1').replace(/:\/\//g, ':∕∕')
-  .replace(/(?<=[\p{L}\p{N}])\.(?=\p{L})/gu, '․').replace(/@(?=[\p{L}\p{N}_])/gu, '＠').replace(/(^|\s)\/(?=[\p{L}\p{N}_])/gu, '$1∕');
+const telegramPlain = (line: string) => inertText(line.replace(/\\([\\`*_[\]~|()#>!+.-])/g, '$1'));
 /** Telegram is plain text. Keep rows and their ordinals intact across messages, including each network's coverage and source. */
-function marketMessages(body: string): ChannelReply[] {
+function marketMessages(body: string, choices: ReplyChoice[], link: ChannelReply['link']): ChannelReply[] {
   const messages: ChannelReply[] = [];
   let part = '';
   for (const line of body.replace(/^### /gm, '').replace(/^\|[:|-]+\|\n/gm, '').replace(/(?<!\\)[*`]/g, '').split('\n').map(telegramPlain)) {
@@ -274,7 +273,9 @@ function marketMessages(body: string): ChannelReply[] {
     part += line + '\n';
   }
   if (part.trim()) messages.push(text(part.trim()));
-  return messages;
+  // The reply's choices and link stay on its last part, where the person answers (the state keeps the same choices).
+  const last = messages.pop();
+  return last ? [...messages, { ...last, choices, link }] : messages;
 }
 
 /** One turn. `interpret` is called at most once, only when the engine asks for the model, and never for a local or exact command. */
@@ -482,7 +483,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     : reply.link && CHANNEL_PAGES.has(reply.link.path) ? { label: reply.link.label, url: reply.link.path } : null;
   const body = [shown, ...reply.notes].filter(Boolean).join('\n') || failureText('COPILOT_UNAVAILABLE', next.language);
   const after = withCopilot({ ...greeted, language: next.language, choices, requests }, next, env);
-  const replies = market && reply.markdown && reply.topic === 'MARKET_DATA' ? marketMessages(body) : [{ text: body, choices, link: page }];
+  const replies = market && reply.markdown && reply.topic === 'MARKET_DATA' ? marketMessages(body, choices, page) : [{ text: body, choices, link: page }];
   return decision('REPLY', `COPILOT_${reply.kind}`, state.greeted ? replies : [text(lm.firstContact(input.support, input.privacy)), ...replies], after,
     { ...reply.memory ? { memory: reply.memory } : {}, ...learned, metrics });
 }

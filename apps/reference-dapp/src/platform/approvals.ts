@@ -251,7 +251,11 @@ export type Verified = { readonly ok: true; readonly composition: Composition; r
  * STALE), and the deployment and policy must still allow handing it to its owner.
  */
 export async function verifyHandoff(h: HandoffRecord, runtime: EngineRuntime, policy: HandoffPolicy): Promise<Verified> {
+  // A catalog token's proposal recomposes only with its network's official catalog: loaded here first (another instance may have made it).
+  await runtime.prepareCatalogs?.(h.strategy);
   const workflow = composeWorkflow(h.strategy);
+  // A catalog that cannot be read now is temporary: refused (the proposal stays as it is), never a stale (terminal) proposal.
+  if (!workflow.ok && workflow.code === 'ASSET_CATALOG_UNAVAILABLE') return { ok: false, code: 'ASSET_CATALOG_UNAVAILABLE' };
   if (!workflow.ok || workflow.workflowHash !== h.workflowHash) return { ok: false, code: 'HANDOFF_STALE', stale: true };
   // BUILD-FLOFI-MAINNET-PRODUCT-001: a proposal made for a test network before FloFi became Mainnet-only stays readable but is never loaded,
   // claimed, simulated or signed in the public product (and never re-networked): the owner asks for a new mainnet proposal.

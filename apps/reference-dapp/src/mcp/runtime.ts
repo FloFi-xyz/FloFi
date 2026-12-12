@@ -26,6 +26,11 @@ export type Result<T> = { readonly ok: true; readonly value: T } | { readonly ok
 export type EvidenceRecord = { readonly bundleHash: string; readonly environment: string; readonly outcome: string; readonly content: unknown };
 export type McpRuntime = {
   readonly kind: FlowRuntimeKind;
+  /**
+   * BUILD-FLOFI-MARKET-INTELLIGENCE-MULTICHAIN-001: registers the official catalogs a stored strategy names before it is recomposed
+   * (`verifyHandoff`), so a catalog token's proposal made on another instance reproduces here. Absent: only what this process registered.
+   */
+  readonly prepareCatalogs?: (strategy: unknown) => Promise<void>;
   /** The flow's enablement on this deployment; `null` when it cannot be known here (local). */
   readonly mode: (flow: FlowName) => Promise<FlowRuntimeMode | null>;
   /**

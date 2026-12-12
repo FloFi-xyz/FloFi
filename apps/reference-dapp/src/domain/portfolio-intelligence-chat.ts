@@ -19,7 +19,7 @@ import { SOLANA_MAINNET_CHAIN as SOLANA, SOLANA_MAINNET_TOKENS } from '@defi-wor
 import { copilotNetworksMentioned, NETWORKS, networkIdentity, networkOfCopilot } from './network-registry';
 import { onchainNetwork } from './onchain-market';
 import { translate } from '../i18n/translate';
-import { pctText, shownText, unavailableText, usdText, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
+import { pctText, shownInert, unavailableText, usdText, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
 import { PORTFOLIO_HISTORY_ASSETS, PORTFOLIO_MAX_DAYS, signedCents, type PortfolioScope, type PortfolioAnalysis, type PortfolioAsset, type PortfolioPnl } from './portfolio-intelligence';
 import { formatAllocationShare, formatObservedAt, formatTokenAmount, formatUsdValue, normalizeEvmAddress, shortAddress } from './wallet-portfolio';
 
@@ -128,13 +128,13 @@ function signedUsd(value: string, language: Language): string {
 const signedNumberUsd = (value: number | null, language: Language) => value === null ? translate(language, 'not stated') : `${value > 0 ? '+' : ''}${usdText(value, language)}`;
 const when = (iso: string | null, language: Language) => formatObservedAt(iso, language) ?? translate(language, 'not stated');
 function label(asset: PortfolioAsset, language: Language): string {
-  const symbol = shownText(asset.symbol, 20) ?? translate(language, 'unnamed token'), name = shownText(asset.name, 40);
+  const symbol = shownInert(asset.symbol, 20) ?? translate(language, 'unnamed token'), name = shownInert(asset.name, 40);
   const title = name && name.toLowerCase() !== symbol.toLowerCase() ? `${symbol} (${name})` : symbol;
   return asset.chain === SOLANA ? title : `${title} · ${networkIdentity(asset.chain)?.name ?? asset.chain}`;
 }
 const identity = (asset: PortfolioAsset, language: Language) => asset.chain !== SOLANA ? asset.native ? translate(language, 'native ETH') : asset.mint! : asset.native ? translate(language, 'native SOL') : translate(language, 'mint {0}', asset.mint ?? '');
 const amount = (asset: PortfolioAsset, language: Language) => asset.amount === null ? translate(language, 'balance not shown')
-  : `${formatTokenAmount(asset.amount, asset.decimals, language)} ${shownText(asset.symbol, 20) ?? ''}`.trim();
+  : `${formatTokenAmount(asset.amount, asset.decimals, language)} ${shownInert(asset.symbol, 20) ?? ''}`.trim();
 function unvaluedText(asset: PortfolioAsset, language: Language): string {
   switch (asset.unvalued) {
     case 'BALANCE_UNAVAILABLE': return translate(language, 'its balance could not be read safely ({0})', asset.unvaluedCode ?? 'UNAVAILABLE');

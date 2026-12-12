@@ -15,6 +15,7 @@ import { developerApprovalContributor } from '../developer/approval-profile.ts';
 import { editorApprovalContributor } from '../editor/approval.ts';
 import { assembleApprovalSurface, createPgHandoffStore, deploymentEngineRuntime, type ApprovalContributor, type ApprovalHost, type ApprovalSurface, type CookieReader,
   type EngineRuntime } from '../platform/index.ts';
+import { strategyCatalogPreparer } from './authoring-catalogs.ts';
 import { platformStateHost } from './platform-state-host.ts';
 import { workflowRunSurface } from './workflow-run-surface.ts';
 
@@ -33,7 +34,9 @@ export async function approvalSurface(env: Env, cookie: CookieReader, options: {
   const contributors = approvalContributors(env);
   if (!contributors.length) throw new Error('APPROVALS_NOT_ENABLED');
   const host = options.host ?? await approvalHost(env);
-  const contributions = contributors.map(contribute => contribute(host, cookie)), runtime = options.runtime ?? deploymentEngineRuntime(env);
+  // A proposal made on another instance recomposes here with the official catalogs it names (a test seam's runtime is used as given).
+  const contributions = contributors.map(contribute => contribute(host, cookie)),
+    runtime = options.runtime ?? { ...deploymentEngineRuntime(env), prepareCatalogs: strategyCatalogPreparer(env) };
   // BUILD-CHAT-E2E-001: multi-step workflows' runs, where this deployment enables them (each step re-gated with its requester kind's policy).
   const profiles = Object.assign({}, ...contributions.map(c => c.profiles)) as Parameters<typeof workflowRunSurface>[3];
   return assembleApprovalSurface(contributions, createPgHandoffStore(host.db, host.tenantId), runtime, await workflowRunSurface(env, host, runtime, profiles));

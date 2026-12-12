@@ -23,7 +23,7 @@ import { onchainTokenIdentity } from './onchain-market';
 import { translate } from '../i18n/translate';
 import { monitorNetwork, monitorQuote, monitorSwap, validateAutomationInput, type AutomationInput } from './copilot-automation';
 import { DEFAULT_SLIPPAGE_BPS } from './slippage-policy';
-import { marketUnsupportedText, mintsIn, ORDINAL_WORDS, UNSUPPORTED_MARKET_NETWORK, priceText, shownText, unavailableText, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
+import { marketUnsupportedText, mintsIn, ORDINAL_WORDS, UNSUPPORTED_MARKET_NETWORK, priceText, shownInert, shownText, unavailableText, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
 
 type Language = 'EN' | 'PT';
 /** How often a token condition is checked (the existing chat default for price triggers). */
@@ -269,10 +269,10 @@ function actionOf(text: string, quote: string): Action | 'INVALID' | null {
 }
 
 // ---------------------------------------------------------------------------------------------------------------- answers
-const label = (token: MarketTokenRef, language: Language) => shownText(token.symbol, 20) ?? translate(language, 'this token');
+const label = (token: MarketTokenRef, language: Language) => shownInert(token.symbol, 20) ?? translate(language, 'this token');
 /** A symbol fit for an automation's stored token (display only): no control, bidirectional or invisible characters. */
 const symbolOf = (symbol: string | null | undefined) => {
-  const shown = shownText(symbol ?? null, 20);
+  const shown = shownInert(symbol ?? null, 20);
   return shown && /^[^\p{C}]+$/u.test(shown) && !shown.endsWith('…') ? shown : null;
 };
 /**
@@ -306,7 +306,7 @@ export const marketMonitorUnsupportedText = (reason: Extract<MarketMonitorTurn, 
   ? translate(language, 'A scheduled price report only says what FloFi observed; it never prepares a trade. To prepare a swap, name a price condition instead (for example "when it reaches $0.05, prepare a swap of 10 USDC into it").')
   : marketUnsupportedText(reason, language);
 export function marketMonitorAmbiguous(turn: Extract<MarketMonitorTurn, { kind: 'AMBIGUOUS' }>, language: Language): string {
-  return [translate(language, 'More than one listed token is called {0}, and FloFi never picks one by its symbol:', shownText(turn.name, 20) ?? ''),
+  return [translate(language, 'More than one listed token is called {0}, and FloFi never picks one by its symbol:', shownInert(turn.name, 20) ?? ''),
     ...turn.candidates.map(({ position, token }) => `${position + 1}. ${label(token, language)} · ${networkIdentity(chainOf(token))?.name} · ${token.address}`),
     translate(language, 'Which one should FloFi monitor? Say its position ("the 2nd") or paste its mint address.')].join('\n');
 }

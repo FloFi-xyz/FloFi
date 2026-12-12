@@ -18,6 +18,7 @@ import { platformAnswer } from '../domain/intelligence/platform-guide.ts';
 import { translate } from '../i18n/translate.ts';
 import { refuse } from '../platform/refusal.ts';
 import type { McpWalletOwner } from './config.ts';
+import { untrustedText } from './market.ts';
 import { budgetTransport, DeadlineError, isDeadlineError, MCP_UPSTREAM_TIMEOUTS, withinBudget, type RequestBudget } from './deadline.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -102,8 +103,9 @@ function ruleStatus(owner: McpWalletOwner, rule: RuleView, history: RuleHistoryV
 function marketOf(rule: RuleView) {
   const tokens = [...rule.condition?.token ? [rule.condition.token] : [], ...rule.watch?.tokens ?? []];
   if (!tokens.length) return {};
-  return { market: { tokens: tokens.map(token => ({ network: token.network, mint: token.mint, decimals: token.decimals, symbol: token.symbol,
-    ...token.network === 'solana' ? { strategyAsset: `${token.mint}@${token.decimals}` } : { address: token.mint } })), priceSource: { provider: 'coingecko', api: 'onchain', referencePrice: true, realTime: false, maxAgeSeconds: 300 },
+  // A Solana token by its mint; an EVM token by its contract `address` only (`mint` is Solana's). The stored label is display text, bounded.
+  return { market: { tokens: tokens.map(token => ({ network: token.network, decimals: token.decimals, symbol: untrustedText(token.symbol, 20),
+    ...token.network === 'solana' ? { mint: token.mint, strategyAsset: `${token.mint}@${token.decimals}` } : { address: token.mint } })), priceSource: { provider: 'coingecko', api: 'onchain', referencePrice: true, realTime: false, maxAgeSeconds: 300 },
     checkEveryMinutes: rule.condition?.checkEveryMinutes ?? null, lastObservation: rule.lastObservation } };
 }
 type Read<T> = { readonly owner: McpWalletOwner; readonly result: AutomationRead<T> };

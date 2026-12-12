@@ -29,7 +29,7 @@ import { evaluateWorkflowGates, requestApproval, sharedRunsRead, type EngineRunt
 import { createSavedWorkflowStore } from '../server/saved-workflow-store.ts';
 import { networkScope } from '../server/network-scope.ts';
 import { automationApprovalScheme, automationRequester, AUTOMATION_HANDOFF_RULES, ruleScope, sameOwner } from './approval.ts';
-import { EXECUTION_ROUTES, isTradedAsset, marketSwapAsset, observedAssetOf, observedOf, routeStrategy, sideOf, tradedAssetOf, tradedMintOf, TRADED_ASSETS, type Side, type SwapNetwork,
+import { EXECUTION_ROUTES, isTradedAsset, marketSwapAsset, observedAssetOf, quoteOfNetwork, observedOf, routeStrategy, sideOf, tradedAssetOf, tradedMintOf, TRADED_ASSETS, type Side, type SwapNetwork,
   type TradedAsset } from './assets.ts';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import type { TokenPriceSource } from './market-source.ts';
@@ -101,8 +101,9 @@ function tradesToken(strategy: StrategySpec, token: MarketToken): boolean {
   if (strategy.action !== 'swap') return false;
   if (strategy.network !== token.network) return false;
   if (token.network !== 'solana') {
-    const asset = marketSwapAsset(token);
-    return asset !== null && [strategy.inputAsset, strategy.outputAsset].includes(asset);
+    // The token against the network's own quote asset only (BUY spends USDC/USDG, SELL spends the token), as a route action would.
+    const asset = marketSwapAsset(token), quote = quoteOfNetwork(token.network);
+    return asset !== null && quote !== null && ((strategy.inputAsset === quote && strategy.outputAsset === asset) || (strategy.inputAsset === asset && strategy.outputAsset === quote));
   }
   if (tradedMintOf(strategy) === token.mint) return [strategy.inputAsset, strategy.outputAsset].includes(`${token.mint}@${token.decimals}`);
   const listed = Object.values(SOLANA_MAINNET_TOKENS).find(item => item.mint === token.mint && item.decimals === token.decimals);

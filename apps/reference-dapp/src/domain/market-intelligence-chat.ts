@@ -450,11 +450,24 @@ const ageText = (hours: number | null, language: Language) => hours === null ? n
 /** CoinGecko's text as data: bidirectional and invisible characters removed, spaces collapsed, bounded. */
 export function shownText(value: string | null, max: number): string | null {
   if (!value) return null;
-  const clean = value.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '').replace(/\s+/g, ' ').trim();
+  // eslint-disable-next-line no-control-regex
+  const clean = value.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim();
   return clean ? clean.length > max ? `${clean.slice(0, max - 1)}…` : clean : null;
 }
+/**
+ * Provider text as a chat surface shows it: never a link, a mention or a command where a client detects them in plain text (Telegram turns
+ * "claim-now.xyz", "@bot" and "/stop" into entities under FloFi's name). Look-alike characters replace the dot of a domain or an IPv4 address,
+ * "://", the "@" of a handle and the "/" of a command; decimals ("0.05%") and pairs ("WETH / USDC", "WETH/USDC") are unchanged. Display only:
+ * matching keeps `shownText`.
+ */
+export const inertText = (value: string): string => value.replace(/:\/\//g, ':\u2215\u2215')
+  .replace(/\b(\d{1,3})[.](\d{1,3})[.](\d{1,3})[.](\d{1,3})\b/g, '$1\u2024$2\u2024$3\u2024$4')
+  .replace(/(?<=[\p{L}\p{N}])[.\u3002\uff0e\uff61](?=\p{L})|(?<=\p{L})[.\u3002\uff0e\uff61](?=\p{N})/gu, '\u2024')
+  .replace(/[@\uff20](?=[\p{L}\p{N}_])/gu, '\uff20').replace(/(?<![\p{L}\p{N}_/<>])\/(?=[A-Za-z0-9_])/gu, '\u2215');
+/** `shownText`, inert for display (`inertText`). */
+export const shownInert = (value: string | null, max: number): string | null => { const shown = shownText(value, max); return shown && inertText(shown); };
 export function tokenLabel(token: MarketTokenRef, language: Language): string {
-  const symbol = shownText(token.symbol, 20), name = shownText(token.name, 40);
+  const symbol = shownInert(token.symbol, 20), name = shownInert(token.name, 40);
   return symbol && name && name.toLowerCase() !== symbol.toLowerCase() ? `${symbol} (${name})` : symbol ?? name ?? translate(language, 'unnamed token');
 }
 const sourceLine = (retrievedAt: string, stale: boolean, language: Language) => stale
@@ -515,8 +528,8 @@ const mintsCollide = (tokens: readonly MarketTokenRef[]) => {
   const symbols = tokens.map(token => (shownText(token.symbol, 20) ?? '').toLowerCase()).filter(Boolean), shorts = tokens.map(token => shortMint(token.address));
   return new Set(symbols).size < symbols.length || new Set(shorts).size < shorts.length;
 };
-const poolCell = (row: MarketPoolRow, language: Language) => `${markdownText(shownText(row.pool.name, 40) ?? translate(language, 'unnamed pool'))} · ${
-  markdownText(shownText(row.pool.dex, 30) ?? translate(language, 'unknown DEX'))}`;
+const poolCell = (row: MarketPoolRow, language: Language) => `${markdownText(shownInert(row.pool.name, 40) ?? translate(language, 'unnamed pool'))} · ${
+  markdownText(shownInert(row.pool.dex, 30) ?? translate(language, 'unknown DEX'))}`;
 /** A Markdown table (header, alignment, rows); every cell already escaped or written by FloFi. */
 const table = (header: readonly string[], align: readonly ('l' | 'r')[], rows: readonly (readonly string[])[]) => [`| ${header.join(' | ')} |`,
   `|${align.map(side => side === 'r' ? '--:' : ':--').join('|')}|`, ...rows.map(row => `| ${row.join(' | ')} |`)].join('\n');
@@ -622,11 +635,11 @@ export function researchAnswer(view: MarketResearchView, language: Language): st
     `${translate(language, '24h volume')}: ${usdText(r.market.volume24hUsd, language)}`])}`);
   if (r.pools?.pools.length) {
     blocks.push(`**${translate(language, 'Top pools (pool-level): {0}', '').trim().replace(/:$/, '')}**`, table([translate(language, 'Pool'), 'DEX', translate(language, 'Liquidity'),
-      translate(language, '24h volume')], ['l', 'l', 'r', 'r'], r.pools.pools.map(({ pool }) => [markdownText(shownText(pool.name, 40) ?? translate(language, 'unnamed pool')),
-      markdownText(shownText(pool.dex?.name ?? pool.dex?.id ?? null, 30) ?? translate(language, 'unknown DEX')), usdText(pool.liquidityUsd, language), usdText(pool.volumeUsd.h24, language)])));
+      translate(language, '24h volume')], ['l', 'l', 'r', 'r'], r.pools.pools.map(({ pool }) => [markdownText(shownInert(pool.name, 40) ?? translate(language, 'unnamed pool')),
+      markdownText(shownInert(pool.dex?.name ?? pool.dex?.id ?? null, 30) ?? translate(language, 'unknown DEX')), usdText(pool.liquidityUsd, language), usdText(pool.volumeUsd.h24, language)])));
     const pools: string[] = [];
     if (r.pools.dexDistribution.length > 1) pools.push(translate(language, 'Share of the stated liquidity of the pools read: {0}', r.pools.dexDistribution
-      .map(dex => `${markdownText(shownText(dex.dexName, 30) ?? shownText(dex.dexId, 30) ?? '')} ${pctText(dex.liquiditySharePercentage, language)}`).join(', ')));
+      .map(dex => `${markdownText(shownInert(dex.dexName, 30) ?? shownInert(dex.dexId, 30) ?? '')} ${pctText(dex.liquiditySharePercentage, language)}`).join(', ')));
     if (r.pools.transactions24h.buys !== null || r.pools.transactions24h.sells !== null) pools.push(translate(language, '24h transactions across the pools read: {0} buys, {1} sells.',
       countText(r.pools.transactions24h.buys, language), countText(r.pools.transactions24h.sells, language)));
     if (pools.length) blocks.push(bullets(pools));
@@ -637,7 +650,7 @@ export function researchAnswer(view: MarketResearchView, language: Language): st
     more.push(translate(language, 'Holders (CoinGecko): {0}{1}', countText(r.holders.count, language), buckets?.length ? translate(language, '; share of supply by rank: {0}', buckets.join(', ')) : ''));
     const top = r.holders.top;
     if (top?.concentration.top1Percentage != null) {
-      const label = shownText(top.holders[0]?.label ?? null, 40);
+      const label = shownInert(top.holders[0]?.label ?? null, 40);
       more.push(translate(language, 'Of the {0} largest holders CoinGecko lists: the largest holds {1}{2}; the 10 largest {3}.', String(top.concentration.holdersListed),
         pctText(top.concentration.top1Percentage, language), label ? ` (${markdownText(label)})` : '', pctText(top.concentration.top10Percentage, language)));
     }
@@ -733,7 +746,7 @@ const UNSUPPORTED_TEXT: Readonly<Record<Extract<MarketLocalTurn, { kind: 'UNSUPP
 };
 export const marketUnsupportedText = (reason: keyof typeof UNSUPPORTED_TEXT, language: Language): string => translate(language, UNSUPPORTED_TEXT[reason]);
 export function ambiguousAnswer(turn: Extract<MarketLocalTurn, { kind: 'AMBIGUOUS' }>, language: Language): { readonly text: string; readonly options: readonly string[] } {
-  const lines = [translate(language, 'Several tokens in the list are called {0}; FloFi never picks one by its name or symbol:', shownText(turn.name, 40) ?? ''),
+  const lines = [translate(language, 'Several tokens in the list are called {0}; FloFi never picks one by its name or symbol:', shownInert(turn.name, 40) ?? ''),
     ...turn.candidates.map(({ position, token }) => `${position + 1}. ${tokenLabel(token, language)} · ${token.chain ? chainName(token.chain) + ' ·' : 'mint'} ${token.address}`),
     translate(language, 'Which one? Say "research the 2nd" or paste the mint address.')];
   return { text: lines.join('\n'), options: turn.candidates.slice(0, 4).map(({ position }) => translate(language, 'Research #{0}', String(position + 1))) };

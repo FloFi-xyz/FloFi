@@ -110,6 +110,10 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   'FloFi could not complete this ({0}).': 'O FloFi não conseguiu concluir isto ({0}).', 'Automations are unavailable on this deployment right now.': 'As automações estão indisponíveis neste ambiente de momento.',
   'This automation changed in another session. Refresh and try again.': 'Esta automação mudou em outra sessão. Atualize e tente novamente.',
   'You have reached the maximum number of automations.': 'Atingiu o número máximo de automações.',
+  'Token swap catalog unavailable — ignored': 'Catálogo de trocas do token indisponível — ignorado',
+  'FloFi cannot prepare a swap of this token on its network right now: its official swap catalog does not list it or cannot be read. Alerts still work.':
+    'O FloFi não consegue preparar agora uma troca deste token na rede dele: o catálogo oficial de trocas não o lista ou não pode ser lido. Os alertas continuam funcionando.',
+  'A token is swapped only on its own network. Choose that network for the action.': 'Um token só é trocado na própria rede. Escolha essa rede para a ação.',
   'FloFi has no BTC swap route yet. You can watch BTC and get alerts, but FloFi cannot prepare a BTC purchase.': 'O FloFi ainda não tem rota de troca para BTC. Pode observar o BTC e receber alertas, mas o FloFi não consegue preparar uma compra de BTC.',
   'FloFi cannot execute this action with your wallet yet.': 'O FloFi ainda não consegue executar esta ação com a sua carteira.',
   'Real-funds automations are disabled on this deployment.': 'As automações com fundos reais estão desativadas neste ambiente.', 'This action is not enabled on this deployment.': 'Esta ação não está ativa neste ambiente.',

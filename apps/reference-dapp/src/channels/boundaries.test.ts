@@ -136,10 +136,10 @@ describe('BUILD-CHANNELS-001 channel boundaries', () => {
       'src/server/deployment.ts', 'src/server/market-intelligence-reads.ts', 'src/server/platform-state-host.ts', 'src/server/public-request-limit.ts',
       'src/server/solana-lending-reads.ts', 'src/server/workflow-visual-image.ts']);
     // Telegram can use the web's public market reads, without any account, wallet, portfolio, workflow or execution endpoint.
-    for (const entry of ['src/server/market-intelligence-reads.ts', 'src/server/public-request-limit.ts']) {
+    for (const entry of ['src/server/market-intelligence-reads.ts', 'src/server/public-request-limit.ts', 'src/state/copilot-market-reads.ts']) {
       expect([...channelFiles].filter(file => importsOf(join(app, file)).some(([, s]) => s.startsWith('.') && target(join(app, file), s) === entry)))
         .toEqual(['src/channels/route-discovery.ts']);
-      expect(runtimeClosure(join(app, entry)).filter(f => /^backend\/|^src\/(?:app|mcp)\/|flow-runtime|wallet-session|session-principal|server\/portfolio-intelligence|handoff|approval|native-signing/.test(f))).toEqual([]);
+      expect(runtimeClosure(join(app, entry)).filter(f => /^backend\/|^src\/(?:app|mcp|accounts|workflow-runs)\/|flow-runtime|wallet-session|session-principal|server\/portfolio-intelligence|handoff|approval|native-signing|cloud-api|reference-(?:executor|reconciler)/.test(f))).toEqual([]);
     }
     // That read module is imported by the Telegram wiring only, and asks its flows for nothing but the read-only `markets` and `positions` methods.
     expect([...channelFiles].filter(file => importsOf(join(app, file)).some(([, s]) => s.startsWith('.') && target(join(app, file), s) === 'src/server/solana-lending-reads.ts')))

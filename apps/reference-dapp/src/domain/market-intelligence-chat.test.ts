@@ -9,7 +9,7 @@ import { createTokenIntelligence } from '../server/token-intelligence';
 import { COPILOT_EVAL_CASES } from './copilot-eval.corpus';
 import { CopilotSession } from './copilot-session.test-harness';
 import { TEST_WALLET } from './copilot-test-fixtures';
-import { discoveryView, markdownText, marketAnswer, marketAskKey, requestedCount, marketCriteriaWritten, marketLocalTurn, marketSortWritten, researchView, shownText, type CopilotMarketFacts,
+import { discoveryView, markdownText, marketAnswer, marketAskKey, requestedCount, marketCriteriaWritten, marketLocalTurn, marketSortWritten, researchView, shownText, tokenLabel, type CopilotMarketFacts,
   type CopilotMarketRead, type MarketContext, type MarketDiscoveryView, type MarketResearchView } from './market-intelligence-chat';
 import { marketReader } from '../state/copilot-market-reads';
 
@@ -407,5 +407,16 @@ describe('BUILD-FLOFI-UX-AUTOMATION-001 review: the matches of a name are never 
     const reply = session().say('mostra os 2 tokens em alta na solana')!;
     expect(reply.text).toContain(`| 1 | WOJAK · \`${short(WOJAK)}\` |`);
     expect(reply.text).toContain('Os endereços mint aparecem abreviados aqui');
+  });
+});
+
+describe('provider text shown in a chat surface is never a link, a mention or a command', () => {
+  it('neutralizes domains, URLs, handles and commands in labels, keeps decimals and pairs, and leaves matching text untouched', () => {
+    const label = tokenLabel({ address: 'x', symbol: '@scam_bot', name: 'claim-now.xyz (/stop) https://evil.example' }, 'EN');
+    expect(label).not.toMatch(/claim-now\.xyz|evil\.example|:\/\/|@scam|(?<![\p{L}\p{N}_/<>])\/[A-Za-z]/u);
+    expect(label).toContain('claim-now\u2024xyz');
+    expect(tokenLabel({ address: 'x', symbol: 'WETH', name: 'WETH / USDC 0.05% WETH/USDC 1.2.3' }, 'EN')).toBe('WETH (WETH / USDC 0.05% WETH/USDC 1.2.3)');
+    // Control characters are removed before anything is shown; matching reads the same text without look-alikes.
+    expect(shownText('USDC.e\u0007', 20)).toBe('USDC.e');
   });
 });

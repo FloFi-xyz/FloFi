@@ -17,6 +17,7 @@ import { universalRouterMode } from '../server/universal-router/runtime.ts';
 // The web path in local mode (no cloud runtime), and no catalog download on either path.
 vi.mock('../server/flow-runtime.ts', () => ({ cloudFlow: async () => null }));
 vi.mock('../server/authoring-catalogs.ts', () => ({ authoringCatalogPreparer: () => async () => undefined }));
+const { marketReadActions } = await import('../server/market-intelligence-reads');
 const { channelMarketReads, channelRouteDiscoveryMode, channelRouteToolkit } = await import('./route-discovery');
 const { copilotToolkit } = await import('../server/copilot-toolkit');
 
@@ -184,5 +185,13 @@ describe('Telegram public Market Intelligence', () => {
     const read = channelMarketReads({}, host, { allow }, now)!('test-sender');
     expect(await read({ kind: 'RESEARCH', chains: [chain], addresses: [address] })).toMatchObject({ research: [{ address, chain, unavailable: 'MARKET_REQUEST_LIMITED' }] });
     expect(allow).toHaveBeenCalledWith('channel:market:test-sender', 96, 60, now(), expect.any(Number));
+    // Telegram together keeps at most half of the deployment's market budget (24 a minute on the Demo plan): a conversation within its own
+    // allowance is still refused once that share is used.
+    const shared = vi.fn(async (bucket: string) => bucket !== 'channel:market:all');
+    const limited = channelMarketReads({}, host, { allow: shared }, now)!('other-sender');
+    expect(await limited({ kind: 'RESEARCH', chains: [chain], addresses: [address] })).toMatchObject({ research: [{ unavailable: 'MARKET_REQUEST_LIMITED' }] });
+    expect(shared).toHaveBeenCalledWith('channel:market:all', 12, 60, now(), expect.any(Number));
+    // The channel's reads are public market facts only: no portfolio read exists to pass on.
+    expect(Object.keys(marketReadActions(async () => true)).sort()).toEqual(['discover', 'research']);
   });
 });
