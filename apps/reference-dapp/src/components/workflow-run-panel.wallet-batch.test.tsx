@@ -23,12 +23,13 @@ vi.mock('react', async importOriginal => {
     useRef: (v: unknown) => ({ current: v }), useEffect: () => undefined };
 });
 vi.mock('../i18n/locale', () => ({ useLocale: () => ({ t: (key: string, ...args: string[]) => key.replace(/\{(\d+)\}/g, (_, i: string) => args[Number(i)] ?? '') }) }));
-const server = vi.hoisted(() => ({ prepare: vi.fn(), authorize: vi.fn(), report: vi.fn(), start: vi.fn() }));
+const server = vi.hoisted(() => ({ prepare: vi.fn(), authorize: vi.fn(), report: vi.fn(), start: vi.fn(), decline: vi.fn() }));
 vi.mock('../app/approve-action', () => {
   const never = async () => { throw new Error('NOT_CALLED_HERE'); };
   return { authorizeWorkflowRunHandoff: never, cancelWorkflowRunHandoff: never, continueWorkflowRunHandoff: never, resumeWorkflowRunHandoff: never,
     reviewWorkflowRunAuthorization: never, startWorkflowRunHandoff: never, workflowRunStatusHandoff: never,
-    prepareUserFundedGroup: server.prepare, authorizeUserFundedGroup: server.authorize, reportUserFundedBatch: server.report, startUserFundedWorkflowRun: server.start };
+    prepareUserFundedGroup: server.prepare, authorizeUserFundedGroup: server.authorize, reportUserFundedBatch: server.report, reportUserFundedRejection: server.decline,
+    startUserFundedWorkflowRun: server.start };
 });
 const browser = vi.hoisted(() => ({ send: vi.fn(), hashes: vi.fn(), profile: vi.fn(), accounts: vi.fn(), signSolana: vi.fn() }));
 vi.mock('./user-funded-browser', () => ({ evmWalletKind: () => 'INJECTED', batchHandout: () => undefined, batchSponsorshipOf: () => null, keepBatchHandout: () => undefined, sendWalletBatch: browser.send, walletBatchHashes: browser.hashes, walletProfile: browser.profile,
@@ -114,6 +115,44 @@ beforeEach(() => {
   browser.send.mockImplementation(sendThen(async onSending => { asked(onSending); return ANSWERED; }));
   browser.profile.mockResolvedValue({});
   browser.accounts.mockResolvedValue(['0x' + '99'.repeat(20)]);
+});
+
+describe('Arbitrum Batch Payment on /approve', () => {
+  const c = claim({ groups: [group({ chain: 'eip155:42161' })] });
+  const payment = { ...c, plan: { ...c.plan, confirmEachStep: { ...c.plan.confirmEachStep, available: false, reason: 'BATCH_PAYMENT_REQUIRES_ATOMIC_EXECUTION' } } };
+  beforeEach(() => {
+    const p = PREPARED.value.prepared;
+    server.prepare.mockResolvedValue({ ok: true, value: { ...PREPARED.value, prepared: { ...p, request: { ...p.request, chainId: '0xa4b1' } } } });
+  });
+  it('keeps the answer while another tab is still looking up the prepared id', async () => {
+    const pending = Promise.withResolvers<never>();
+    browser.hashes.mockRejectedValueOnce(new Error('unknown')).mockReturnValueOnce(pending.promise);
+    const first = click(payment, AUTHORIZE);
+    await vi.waitFor(() => expect(browser.hashes).toHaveBeenCalledTimes(2));
+    expect(await click(payment, AUTHORIZE)).toEqual({ proposal: PROPOSAL, error: null });
+    expect(attempts()[KEY]?.batchId).toBe(ANSWERED);
+    pending.reject(new Error('unknown'));
+    await first;
+    expect(walletSent).toBe(1);
+    expect(browser.hashes).toHaveBeenCalledWith(ANSWERED, 'eip155:42161');
+  });
+  it('never sends or records an answer for another batch', async () => {
+    browser.hashes.mockRejectedValueOnce(new Error('WALLET_BATCH_STATUS_MISMATCH'));
+    expect((await click(payment, AUTHORIZE)).error).toBe('WALLET_BATCH_STATUS_MISMATCH');
+    expect(browser.send).not.toHaveBeenCalled();
+    expect(server.authorize).not.toHaveBeenCalled();
+  });
+  it('reports only a rejected send, clears that attempt and permits an explicit retry', async () => {
+    for (const sent of [false, true]) {
+      browser.send.mockImplementationOnce(sendThen(async f => { if (sent) asked(f); throw new Error('WALLET_REQUEST_REJECTED'); }));
+      expect((await click(payment, AUTHORIZE)).error).toBe('WALLET_REQUEST_REJECTED');
+      expect(server.decline).toHaveBeenCalledTimes(Number(sent));
+      expect(attempts()).toEqual({});
+    }
+    expect(server.decline).toHaveBeenCalledWith(APPROVAL, 0, GROUP_ID);
+    expect((await click(payment, AUTHORIZE)).error).toBeNull();
+    expect(walletSent).toBe(2);
+  });
 });
 
 describe('B3: a batch the wallet already holds is recorded before the group is prepared again', () => {

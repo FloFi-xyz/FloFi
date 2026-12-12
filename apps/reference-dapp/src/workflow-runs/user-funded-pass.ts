@@ -56,6 +56,26 @@ const settled = (run: RunRecord, retryMs: number | null = null, progressed = fal
 const stored = (code: string) => { const head = code.split(':')[0]!; return /^[A-Z][A-Z0-9_]{2,80}$/.test(head) ? head : 'USER_FUNDED_GROUP_REFUSED'; };
 const ownerStep = (g: GroupRecord) => g.strategy === 'EVM_OWNER_STEP' || g.strategy === 'SOLANA_OWNER_STEP';
 
+/** Match the stored manifest's expanded legs, even when the workflow no longer composes to its original hash. */
+function evmBatchPayment(run: RunRecord, g: GroupRecord): boolean {
+  if (g.namespace !== 'eip155') return false;
+  let index = 0;
+  for (const step of 'steps' in run.strategy ? run.strategy.steps : [run.strategy]) {
+    const next = index + (step.action === 'batch_payment' ? step.recipients.length : 1);
+    if (step.action === 'batch_payment' && index <= g.stepTo && next > g.stepFrom) return true;
+    index = next;
+  }
+  return false;
+}
+
+function paymentStepsMatch(g: GroupRecord, steps: readonly RunStepRecord[], status: 'RECONCILED' | 'FAILED'): boolean {
+  for (let i = g.stepFrom; i <= g.stepTo; i++) {
+    const leg = steps[i];
+    if (leg?.state !== status || leg.outcome?.status !== status || leg.outcome.executionId !== `${g.runId}:g${g.groupIndex}`) return false;
+  }
+  return true;
+}
+
 /** Preparations persisted before Relay proof was required must pass the same delivery gate on reuse. */
 export function preparedGroupDeliveryRefusal(run: RunRecord, group: GroupRecord, steps: readonly RunStepRecord[]): string | null {
   if (group.namespace !== 'eip155' || !steps.some(step => step.stepIndex < group.stepFrom &&
@@ -169,7 +189,9 @@ export async function userFundedPass(deps: UserFundedPassDeps, run: RunRecord): 
       return deliveryRefusal ? block(deliveryRefusal) : authorizedGroup(deps, run, g, block);
     }
     case 'SUBMITTED': case 'UNCERTAIN': return submittedGroup(deps, run, g, steps);
-    case 'RECONCILED': return afterGroup(deps, run, g);
+    case 'RECONCILED':
+      if (evmBatchPayment(run, g) && !paymentStepsMatch(g, steps, 'RECONCILED')) return attention(deps, run, g, 'BATCH_PAYMENT_STEP_MISMATCH');
+      return afterGroup(deps, run, g);
     case 'FAILED': {
       // A group that failed on chain while its run is still open (the process stopped between the group's FAILED write and the run's stop,
       // or every stop attempt lost a race): this pass stops the run, so it is never left RUNNING or ATTENTION behind it. Only FAILED heals
@@ -228,6 +250,8 @@ async function authorizedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Grou
 async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: GroupRecord, steps: readonly RunStepRecord[]): Promise<Pass> {
   if (!deps.userFunded) return settled(run, ADVANCE_RETRY_MS, false, 'USER_FUNDED_NOT_ENABLED');
   const prepared = g.prepared as Prepared, submission = g.submission!;
+  const payment = evmBatchPayment(run, g);
+  let mocked = false;
   let r: Reconciled;
   try {
     if (g.strategy === 'SOLANA_SIGN_ALL') {
@@ -256,7 +280,10 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
     } else {
       const observeOnly = g.strategy === 'EVM_USER_OPERATION' && preparedGroupDeliveryRefusal(run, g, steps) !== null;
       const observedSource = bridgeProgressOf(g.outcome)?.sourceTransaction;
-      r = await reconcileEvmGroup(deps.userFunded, prepared, submission, g.authorization, run.owner,
+      const transport = payment ? deps.userFunded.evm(g.chain) : null;
+      mocked = transport?.provenance === 'MOCKED';
+      const reads = payment ? { ...deps.userFunded, evm: (chain: string) => transport && chain === g.chain ? { ...transport, batchPayment: true as const } : null } : deps.userFunded;
+      r = await reconcileEvmGroup(reads, prepared, submission, g.authorization, run.owner,
         { observeOnly, ...observedSource ? { observedSource } : {} });
     }
   } catch (cause) {
@@ -290,7 +317,7 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
     ? { ...f, received: [...f.received, delivery.received] } : f);
   /** Transactions on another chain a step's outcome lists too: a bridge's destination fill, or its refund. */
   const extra = (index: number) => bridge && index === bridge.step && (delivery?.status === 'DELIVERED' || delivery?.status === 'REFUNDED') ? [delivery.transaction] : [];
-  const evidence = { environment: 'PUBLIC_UNVERIFIED', outcome: r.status, bundleHash: null };
+  const evidence = { environment: mocked ? 'MOCKED' : 'PUBLIC_UNVERIFIED', outcome: r.status, bundleHash: null };
   const gasPaid = r.gasPaid ? { ...r.gasPaid, group: g.groupIndex } : undefined;
   // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the group's verified fee proof, self-describing (its chain, and each leg's decimals from the prepared
   // legs), so the ledger can record what moved even if the run's workflow no longer composes to its stored hash.
@@ -329,6 +356,9 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
       received: receivedOf(b.amountFrom, assetKey({ chain: b.asset.chainId, address: b.asset.address })).toString(), used: spent }));
     return { ...resolutions[0]!, ...resolutions.length > 1 ? { additional: resolutions.slice(1) } : {} };
   };
+  // A crash can leave a terminal leg behind. A later observation cannot reverse it or settle the other legs against a conflicting result.
+  if (payment && steps.some(s => s.stepIndex >= g.stepFrom && s.stepIndex <= g.stepTo &&
+    (s.state === 'FAILED' || s.state === 'RECONCILED') && s.state !== r.status)) return attention(deps, run, g, 'BATCH_PAYMENT_STEP_MISMATCH');
   let unrecorded = false;
   for (let i = g.stepFrom; i <= g.stepTo; i++) {
     if (bridge && i === bridge.step && waiting) continue;
@@ -378,6 +408,8 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
     deps.log('workflow_run.bridge_refunded', { run: run.runId, group: g.groupIndex });
     return moved ? settled(moved) : { ...settled(run), progressed: true };
   }
+  // Each leg moves by compare-and-set. Re-read before finalizing so a lost write never advances a partially recorded payment.
+  if (payment && !paymentStepsMatch(g, await deps.store.steps(run.runId), r.status)) return attention(deps, run, g, 'BATCH_PAYMENT_STEP_MISMATCH');
   if (r.status === 'RECONCILED') {
     await deps.store.groupTransition(run.runId, g.groupIndex, ['SUBMITTED', 'UNCERTAIN'], 'RECONCILED', { outcome: groupOutcome, code: null });
     deps.log('workflow_run.group_reconciled', { run: run.runId, group: g.groupIndex, gasPaid: r.gasPaid.amount, ...r.gasPaid.sponsored ? { gasSponsored: true } : {} });

@@ -144,3 +144,36 @@ test('Swap → Supply → Borrow on Base: the Editor asks the wallet for ONE wal
   expect(errors).toEqual([]);
   networkGuard.assertClean();
 });
+
+test('Batch Payment reviews two 0.1 USDC legs, sends one atomic batch and restores its receipt', async ({ page, networkGuard }) => {
+  const wallet = createTestWallet(), owner = wallet.address.toLowerCase();
+  const recipients = ['0x' + 'a1'.repeat(20), '0x' + 'b2'.repeat(20)];
+  await control('MOCK_reset', [owner, '10000000', '100000000000000000']);
+  await installJourneyWallet(page, [wallet], { chain: BASE, transactionControl: async () => { throw Error('FINANCIAL_REQUEST_FORBIDDEN'); } });
+  const log = await installBatchWallet(page, owner);
+  await signedIn(page, owner, 'batch-payment');
+  await openBuilder(page);
+  await say(page, `pay 0.1 USDC to ${recipients[0]} and 0.1 USDC to ${recipients[1]} on Base`, 'Batch Payment');
+  await openEditorSection(page, 'Simulate');
+  await page.locator('.simulation-panel-action').getByRole('button', { name: 'Simulate workflow', exact: true }).click();
+  await expect(page.locator('.simulation-context-panel')).toHaveAttribute('data-review-state', 'ready', { timeout: 60_000 });
+  await page.locator('.simulation-panel-action').getByRole('button', { name: 'Continue to authorization', exact: true }).click();
+  await expect(panel(page)).toContainText(/Planned total\s*0\.2 USDC/);
+  expect(log.sent).toHaveLength(0);
+  await footerAction(page).getByRole('button', { name: 'Execute workflow', exact: true }).click();
+  await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 90_000 });
+  expect(log.sent).toHaveLength(1);
+  expect(log.sent[0]).toMatchObject({ chainId: BASE, from: owner, atomicRequired: true });
+  const transfers = log.sent[0]!.calls.filter(c => c.to === BASE_USDC && c.data.startsWith('0xa9059cbb'));
+  expect(transfers.map(c => c.data)).toEqual(recipients.map(to => '0xa9059cbb' + to.slice(2).padStart(64, '0') + (100_000).toString(16).padStart(64, '0')));
+  for (const to of recipients) expect(BigInt(await control<string>('MOCK_tokenBalance', [BASE_USDC, to]))).toBe(100_000n);
+  await page.reload();
+  await openEditorSection(page, 'Execute');
+  await panel(page).getByRole('button', { name: 'Load workflow progress', exact: true }).click();
+  await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 60_000 });
+  await expect(panel(page)).toContainText(/Planned total\s*0\.2 USDC/);
+  await expect(panel(page).getByText('You sent', { exact: true })).toHaveCount(2);
+  expect(log.sent).toHaveLength(1);
+  expect(await control<number>('MOCK_batches')).toBe(1);
+  networkGuard.assertClean();
+});
