@@ -9,6 +9,7 @@ import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
 import { discoveryAsks, MAX_COMPARED, marketAskKey, type CopilotMarketFacts, type CopilotMarketRead, type MarketDiscoveryAsk, type MarketDiscoveryView,
   type MarketResearchView } from '../domain/market-intelligence-chat';
 import { portfolioKey, type PortfolioView } from '../domain/portfolio-intelligence-chat';
+import { marketAssetFrom } from '../domain/market-asset';
 
 type Result = { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly code: string };
 export type MarketReadActions = { readonly discover: (ask: MarketDiscoveryAsk) => Promise<Result>; readonly research: (address: string, chain?: string, days?: number) => Promise<Result>;
@@ -56,9 +57,9 @@ export function marketReader(actions: MarketReadActions, timeoutMs = MARKET_READ
     const items = await Promise.all(distinct.slice(0, MAX_COMPARED).map(async ({ address, chain }) => {
       const result = await bounded(actions.research(address, chain, read.days), timeoutMs);
       const ref = { address, ...chain !== SOLANA_MAINNET_CHAIN ? { chain } : {} };
-      if (address === 'native' && result.ok && isObject(result.value) && result.value.chain === chain
-        && isObject(result.value.native) && result.value.native.id === 'ethereum')
-        return { ...ref, native: result.value.native as import('../domain/market-asset').MarketAsset };
+      // Native ETH: only Ether's own coin data, read back with the market-asset rules (never a value cast as it came).
+      const native = address === 'native' && result.ok && isObject(result.value) && result.value.chain === chain ? marketAssetFrom(result.value.native) : null;
+      if (native?.id === 'ethereum') return { ...ref, native };
       return result.ok && researchShape(result.value, address, chain) ? { ...ref, view: result.value }
         : { ...ref, unavailable: result.ok ? 'MARKET_DATA_INVALID_RESPONSE' : result.code };
     }));

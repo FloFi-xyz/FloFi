@@ -192,20 +192,38 @@ describe('connected EVM portfolios', () => {
     const native = vi.fn(async () => ({ kind: 'FOUND' as const,
       asset: { id: 'ethereum', slug: 'ethereum', usd: 3000, change24h: 2, volume24hUsd: null, marketCapUsd: null, history: null } }));
     const service = createPortfolioIntelligence({ wallet: snapshot, provider: createCoinGeckoOnchainProvider({ env: PRO, fetcher, now }), now, native });
-    // Base, Ethereum and Robinhood Chain are read (Arbitrum One is unavailable): a price batch and wallet PnL each, and the native coin on Base.
+    // Base, Ethereum and Robinhood Chain are read (Arbitrum One is unavailable): a price batch and wallet PnL each, and Ether's coin price once
+    // (its price and 24h chart, shared by every EVM network).
     const refused = vi.fn(async () => false);
     expect(await service.analyze({ owner, scope: { chains }, days: 7 }, { admit: refused })).toEqual({ kind: 'UNAVAILABLE', code: 'MARKET_REQUEST_LIMITED' });
-    expect(refused).toHaveBeenCalledExactlyOnceWith(7);
+    expect(refused).toHaveBeenCalledExactlyOnceWith(8);
     expect(fetcher).not.toHaveBeenCalled();
     expect(native).not.toHaveBeenCalled();
     // The prices are admitted, the history (three tokens, at most three requests each) is not: no chart is read and each move says why.
     const admit = vi.fn(async (cost: number) => cost !== 9);
     const result = await service.analyze({ owner, scope: { chains }, days: 7 }, { admit });
     if (!('analysis' in result)) throw new Error(result.code);
-    expect(admit.mock.calls).toEqual([[7], [9]]);
+    expect(admit.mock.calls).toEqual([[8], [9]]);
     expect(fetcher.mock.calls.some(([url]) => url.includes('/ohlcv/') || url.includes('/pools'))).toBe(false);
     expect(result.analysis.assets.filter(asset => !asset.native).map(asset => asset.period?.unavailable)).toEqual(['MARKET_REQUEST_LIMITED', 'MARKET_REQUEST_LIMITED',
       'MARKET_REQUEST_LIMITED']);
+  });
+
+  it('reads Ether\'s coin price once for every EVM network, and reports its own update time and staleness', async () => {
+    const now = () => Date.parse('2026-12-10T12:00:00Z');
+    const fetcher = vi.fn(async (url: string) => url.includes('/token_price/')
+      ? Response.json({ data: { attributes: { token_prices: { [token]: '5' } } } }) : Response.json({ data: { attributes: {} } }));
+    const native = vi.fn(async () => ({ kind: 'FOUND' as const, asset: { id: 'ethereum', slug: 'ethereum', usd: 3000, change24h: 2, volume24hUsd: null, marketCapUsd: null,
+      history: null, updatedAt: '2026-12-10T11:30:00.000Z' } }));
+    // Native ETH held on Base and on Ethereum: one coin read, its 30-minute-old update time is the prices' oldest, and they are stale.
+    const wallet = async () => { const read = await snapshot(); const base = read.holdings.find(h => h.native)!;
+      return { ...read, holdings: [...read.holdings, { ...base, networkId: 'ethereum' as const, network: 'ethereum', chain: eth }] }; };
+    const service = createPortfolioIntelligence({ wallet, provider: createCoinGeckoOnchainProvider({ env: PRO, fetcher, now }), now, native });
+    const result = await service.analyze({ owner, scope: { chains } });
+    if (!('analysis' in result)) throw new Error(result.code);
+    expect(native).toHaveBeenCalledTimes(1);
+    expect(result.analysis.assets.filter(asset => asset.native).map(asset => [asset.chain, asset.valueSource])).toEqual([[base, 'COINGECKO_NATIVE'], [eth, 'COINGECKO_NATIVE']]);
+    expect(result.analysis.prices).toMatchObject({ retrievedAt: '2026-12-10T11:30:00.000Z', stale: true });
   });
 
   it('rejects a foreign EVM wallet or a missing secondary Solana account before market calls', async () => {

@@ -261,6 +261,17 @@ describe('native Solana swaps (Jupiter) of discovered tokens, by exact mint', ()
     expect(marketExecutionRead('Use USDT instead', market, previous)).toMatchObject({ kind: 'ORDER', order: { amount: '1000', asset: 'USDT' }, kept: ['amount'] });
   });
 
+  it('reads a pasted mint after "token" as the token, and "token da Base" as the token\'s own network, never a funding network', () => {
+    const market = listed().state.market!;
+    expect(marketExecutionRead(`Compre 10 USDC do token ${WOJAK}`, market)).toMatchObject({ kind: 'ORDER', order: { direction: 'BUY' }, tokens: [{ address: WOJAK }] });
+    expect(marketExecutionRead('Compre 10 USDC do segundo token da Base', market)).toMatchObject({ kind: 'UNSUPPORTED', reason: 'NETWORK_CONFLICT' });
+    expect(marketExecutionRead('Compre o segundo token com 10 USDC da Base', market)).toMatchObject({ kind: 'ORDER', order: { network: 'BASE', crossChain: true } });
+    // A sale to another network names the asset that arrives there: never defaulted by a symbol on the destination.
+    const s = listed(), sold = s.say('Sell 1000 of the second token to Base')!;
+    noProposal(s, sold);
+    expect(sold.text).toContain('Say which asset should arrive on the other network');
+  });
+
   it('applies as an ordinary Jupiter swap step: the exact mints and decimals in the canonical swap, its route and quote only at Simulate', () => {
     const s = listed(), before = s.workflow;
     s.say('Swap 1000 of the second token into the third token');
@@ -403,6 +414,20 @@ describe('Market Intelligence handoff to existing EVM authoring', () => {
     const pair = s.say('The second token cross-chain instead')!;
     noProposal(s, pair);
     expect(pair.text).toContain('swap catalog');
+  });
+  it('asks about uncatalogued labels, drops a kept network that is the token\'s own, caps decimals and marks uncatalogued bridge assets', () => {
+    const unlisted = { chain: base.chain, address: '0x' + '7'.repeat(40), decimals: 18, symbol: 'PEPE', name: null };
+    expect(marketExecutionRead('Buy 10 USDC of PEPE on Base', selected(unlisted).state.market!)).toMatchObject({ kind: 'UNSUPPORTED', reason: 'LABEL' });
+    const market = selected(base).state.market!, previous = { direction: 'BUY', crossChain: true, amount: '10', asset: 'USDC', network: 'BASE',
+      tokens: [market.list[0]!] } as const;
+    const moved = marketExecutionRead('The second token instead', market, previous);
+    expect(moved).toMatchObject({ kind: 'ORDER', order: { network: null, crossChain: false, amount: '10', asset: 'USDC' } });
+    expect(moved && 'kept' in moved ? moved.kept : []).not.toContain('network');
+    expect(marketStrategyAsset({ ...unlisted, decimals: 37 }, true)).toBeNull();
+    expect(marketStrategyAsset(unlisted, true)).toBe(`${unlisted.address}@18`);
+    const s = selected(unlisted), bridged = s.say('Swap 10 USDC from Ethereum into the second token')!;
+    expect(bridged.command?.type).toBe('ADD_UNIVERSAL_BRIDGE');
+    expect(bridged.notes.join(' ')).toContain('outside FloFi\'s official swap catalog');
   });
   it('preserves Ethereum native funding and Arbitrum sale direction in token units', () => {
     const s = selected(known('eip155:1', 'USDC'));

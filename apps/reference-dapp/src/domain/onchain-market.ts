@@ -29,11 +29,11 @@ const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const evm = ({ chain }: { chain: string }, network: string): OnchainNetwork =>
   Object.freeze({ chain, network, address: /^0x[0-9a-fA-F]{40}$/, caseSensitive: false });
 export const ONCHAIN_NETWORKS: Readonly<Record<string, OnchainNetwork>> = Object.freeze({
+  [SOLANA_MAINNET_CHAIN]: Object.freeze({ chain: SOLANA_MAINNET_CHAIN, network: 'solana', address: SOLANA_ADDRESS, caseSensitive: true }),
   [BASE_MAINNET.chain]: evm(BASE_MAINNET, 'base'),
   [ETHEREUM_MAINNET.chain]: evm(ETHEREUM_MAINNET, 'eth'),
   [ARBITRUM_ONE.chain]: evm(ARBITRUM_ONE, 'arbitrum'),
   [ROBINHOOD_CHAIN_MAINNET.chain]: evm(ROBINHOOD_CHAIN_MAINNET, 'robinhood'),
-  [SOLANA_MAINNET_CHAIN]: Object.freeze({ chain: SOLANA_MAINNET_CHAIN, network: 'solana', address: SOLANA_ADDRESS, caseSensitive: true }),
 });
 
 export const TRENDING_DURATIONS = ['5m', '1h', '6h', '24h'] as const;
@@ -158,6 +158,8 @@ export const onchainNetwork = (chain: unknown): OnchainNetwork | null =>
 /** The address in the network's canonical form, or null when it is not one. */
 export function onchainAddress(network: OnchainNetwork, value: unknown): string | null {
   if (typeof value !== 'string' || !network.address.test(value)) return null;
+  // The zero address is no ERC-20 (a Uniswap v4 pool's native side): never a token identity.
+  if (!network.caseSensitive && /^0x0{40}$/i.test(value)) return null;
   return network.caseSensitive ? value : value.toLowerCase();
 }
 /** The identity a request names, or null (an unsupported network or a malformed address). */

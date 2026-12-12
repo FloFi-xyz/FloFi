@@ -16,14 +16,14 @@
  * Pure: no network, wallet or model. Copy is English with its Portuguese in `i18n/pt-market-monitoring-chat.ts` (`translate`).
  */
 import { SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
-import { copilotNetworksMentioned, networkIdentity, networkOfCopilot } from './network-registry';
+import { networkIdentity, networkOfCopilot } from './network-registry';
 import { exactCatalogSymbol } from './asset-catalogs';
 import { marketReferences } from './market-execution';
 import { onchainTokenIdentity } from './onchain-market';
 import { translate } from '../i18n/translate';
 import { monitorNetwork, monitorQuote, monitorSwap, validateAutomationInput, type AutomationInput } from './copilot-automation';
 import { DEFAULT_SLIPPAGE_BPS } from './slippage-policy';
-import { marketUnsupportedText, mintsIn, ORDINAL_WORDS, UNSUPPORTED_MARKET_NETWORK, priceText, shownInert, shownText, unavailableText, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
+import { marketNetworksMentioned, marketUnsupportedText, mintsIn, ORDINAL_WORDS, UNSUPPORTED_MARKET_NETWORK, priceText, shownInert, shownText, unavailableText, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
 
 type Language = 'EN' | 'PT';
 /** How often a token condition is checked (the existing chat default for price triggers). */
@@ -112,7 +112,7 @@ const positionOf = (text: string): number | null => {
 };
 const chainOf = (token: MarketTokenRef) => token.chain ?? SOLANA_MAINNET_CHAIN;
 const conflict = { kind: 'UNSUPPORTED', reason: 'IDENTITY' } as const;
-const matchesNetwork = (text: string, token: MarketTokenRef) => !UNSUPPORTED_MARKET_NETWORK.test(text) && copilotNetworksMentioned(text).every(id => networkOfCopilot(id).chain === chainOf(token));
+const matchesNetwork = (text: string, token: MarketTokenRef) => !UNSUPPORTED_MARKET_NETWORK.test(text) && marketNetworksMentioned(text).every(id => networkOfCopilot(id).chain === chainOf(token));
 /**
  * The token the words name: a network-scoped address, a position in the list, or the token researched last ("this token"); a symbol only when exactly one
  * listed token has it. `focus`: named by "it" / "this token" (SOL, ETH or BTC beside it keeps the existing path).
@@ -138,7 +138,7 @@ function subjectOf(text: string, context: MarketContext | null): { readonly toke
   if (mint) {
     const known = [...context?.list ?? [], ...context?.focus ?? []].filter(token => token.address === mint && matchesNetwork(text, token));
     if (new Set(known.map(chainOf)).size > 1) return conflict;
-    const chain = known[0] ? chainOf(known[0]) : mint.startsWith('0x') ? copilotNetworksMentioned(text).map(networkOfCopilot)[0]?.chain : SOLANA_MAINNET_CHAIN;
+    const chain = known[0] ? chainOf(known[0]) : mint.startsWith('0x') ? marketNetworksMentioned(text).map(networkOfCopilot)[0]?.chain : SOLANA_MAINNET_CHAIN;
     if (!chain || !onchainTokenIdentity(chain, mint)) return conflict;
     return { token: known[0] ?? { ...chain !== SOLANA_MAINNET_CHAIN ? { chain } : {}, address: mint, name: null, symbol: null }, focus: false };
   }

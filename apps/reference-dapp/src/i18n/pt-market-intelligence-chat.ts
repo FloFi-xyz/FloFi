@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** CG-004: Portuguese for Market Intelligence in the chat (domain/market-intelligence-chat.ts), new keys only. */
 export const portugueseMarketIntelligenceChat: Readonly<Record<string, string>> = Object.freeze({
+  'Robinhood Chain\'s official Stock Token registry cannot be read right now, so FloFi cannot tell stock tokens apart; nothing is shown in their place.':
+    'O registro oficial de Stock Tokens da Robinhood Chain não pode ser lido agora, então a FloFi não consegue distinguir os tokens de ações; nada é mostrado no lugar.',
+  'Source: CoinGecko coin price (Ether), updated {0}.': 'Fonte: preço da moeda na CoinGecko (Ether), atualizado {0}.',
+  'Source: CoinGecko coin price (Ether); CoinGecko stated no update time.': 'Fonte: preço da moeda na CoinGecko (Ether); a CoinGecko não informou a hora da atualização.',
   'not stated': 'não informado',
   '{0} h ago': 'há {0} h',
   '{0} days ago': 'há {0} dias',

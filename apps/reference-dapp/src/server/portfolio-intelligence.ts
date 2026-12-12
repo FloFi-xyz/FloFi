@@ -25,6 +25,8 @@ import { readWalletPortfolio } from './wallet-portfolio';
 const CHAIN = SOLANA_MAINNET_CHAIN, WSOL = SOLANA_MAINNET_TOKENS.SOL.mint, DAY_MS = 86_400_000;
 /** A start price is the daily close nearest before the period's start, at most this much earlier (a token can skip days without swaps). */
 const START_TOLERANCE_MS = 2 * DAY_MS;
+/** Ether's coin price is reference data at most this old (CoinGecko's own update time); older, the prices are said to be stale. */
+const NATIVE_PRICE_MAX_AGE_MS = 15 * 60_000;
 
 type Provider = Pick<CoinGeckoOnchainProvider, 'tokenPrices' | 'walletPnl' | 'ohlcv' | 'tokenPools'>;
 type WalletReader = (input: { readonly evm: string | null; readonly solana: string | null }) => Promise<WalletPortfolio>;
@@ -43,7 +45,7 @@ const reasonOf = (read: Exclude<OnchainRead<unknown>, { kind: 'OK' }>): string =
 export function createPortfolioIntelligence({ wallet = input => readWalletPortfolio(input), native = readMarketAsset, provider = coinGeckoOnchain, now = Date.now }:
   { wallet?: WalletReader; native?: typeof readMarketAsset; provider?: Provider; now?: () => number } = {}) {
   /** Reference prices of these mints, read in batches; a batch that fails leaves its mints unpriced with the reason. */
-  async function prices(chain: string, mints: readonly string[]) {
+  async function prices(chain: string, mints: readonly string[], nativeOnce?: () => ReturnType<typeof native>) {
     const contracts = mints.filter(mint => mint !== 'native');
     const batches = Array.from({ length: Math.ceil(contracts.length / TOKEN_PRICE_BATCH) }, (_, i) => contracts.slice(i * TOKEN_PRICE_BATCH, (i + 1) * TOKEN_PRICE_BATCH));
     const reads = await Promise.all(batches.map(addresses => provider.tokenPrices({ chain, addresses })));
@@ -59,12 +61,21 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
         for (const mint of batches[i]!) failed.set(mint, reasonOf(read));
       }
     });
-    // Ethereum's native coin has no ERC-20 address. Never query (or attribute PnL to) WETH in its place.
+    // Ethereum's native coin has no ERC-20 address. Never query (or attribute PnL to) WETH in its place. Ether is every EVM market network's
+    // native coin: one read per analysis serves them all. Its CoinGecko update time counts in the prices' age; an old or failed read says so.
     if (mints.includes('native')) {
-      const coin = await native({ chain, asset: 'native', decimals: 18 });
+      const coin = await (nativeOnce ?? (() => native({ chain, asset: 'native', decimals: 18 })))();
       const priceUsd = coin?.kind === 'FOUND' && coin.asset.usd !== null ? decimalText(coin.asset.usd) : null;
-      if (coin?.kind === 'FOUND' && priceUsd) found.set('native', { priceUsd, change24h: coin.asset.change24h });
-      else failed.set('native', coin?.kind ?? 'NOT_CONFIGURED');
+      if (coin?.kind === 'FOUND' && priceUsd) {
+        found.set('native', { priceUsd, change24h: coin.asset.change24h });
+        const at = coin.asset.updatedAt ?? null;
+        const oldest = retrievedAt as string | null; // assigned in the batch callbacks above
+        if (at && (oldest === null || at < oldest)) retrievedAt = at;
+        if (!at || now() - Date.parse(at) > NATIVE_PRICE_MAX_AGE_MS) stale = true;
+      } else {
+        failed.set('native', coin?.kind ?? 'NOT_CONFIGURED');
+        unavailable ??= coin?.kind ?? 'NOT_CONFIGURED';
+      }
     }
     return { found, failed, retrievedAt, stale, unavailable };
   }
@@ -129,14 +140,18 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
       const priceable = (holding: PortfolioHolding) => holding.displayUnits !== null && (holding.displayBasis === 'RAW' || holding.displayBasis === 'STOCK_MULTIPLIER');
       // A metered caller is charged the CoinGecko requests this analysis can make before any of them: price batches, the native coin and
       // wallet PnL per network. A refusal reads nothing upstream.
+      const nativeHeld = holdings.some(h => h.native && h.chain !== CHAIN && priceable(h));
+      // The native coin is read once (its price and its 24h chart: two requests), whatever the number of EVM networks holding it.
       const baseCost = readable.reduce((total, { chain }) => {
         const mints = new Set(holdings.filter(h => h.chain === chain && priceable(h)).map(priceMint));
-        return total + Math.ceil([...mints].filter(mint => mint !== 'native').length / TOKEN_PRICE_BATCH) + (mints.has('native') ? 1 : 0) + 1;
-      }, 0);
+        return total + Math.ceil([...mints].filter(mint => mint !== 'native').length / TOKEN_PRICE_BATCH) + 1;
+      }, nativeHeld ? 2 : 0);
+      let nativeRead: ReturnType<typeof native> | null = null;
+      const nativeOnce = () => nativeRead ??= native({ chain: readable.find(n => n.chain !== CHAIN)?.chain ?? CHAIN, asset: 'native', decimals: 18 });
       if (admit && !await admit(baseCost)) return { kind: 'UNAVAILABLE', code: 'MARKET_REQUEST_LIMITED' };
       const markets = new Map(await Promise.all(readable.map(async ({ chain }) => {
         const mints = holdings.filter(h => h.chain === chain && priceable(h)).map(priceMint);
-        return [chain, await prices(chain, [...new Set(mints)])] as const;
+        return [chain, await prices(chain, [...new Set(mints)], nativeOnce)] as const;
       })));
 
       const drafts = holdings.map((holding, order) => {
@@ -148,7 +163,8 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
         if (holding.displayUnits === null) { unvalued = 'BALANCE_UNAVAILABLE'; unvaluedCode = holding.unavailableCode; }
         else if (!priceable(holding)) unvalued = 'DISPLAY_BASIS_UNSUPPORTED';
         else if (quote && (cents = valueCents(holding.units, holding.decimals, quote.priceUsd)) !== null) { priceUsd = quote.priceUsd; valueSource = mint === 'native' ? 'COINGECKO_NATIVE' : 'COINGECKO'; }
-        else if (holding.price && holding.valueUsd) { priceUsd = holding.price.usd; cents = valueCents(holding.displayUnits, holding.decimals, holding.price.usd); valueSource = holding.price.source; }
+        // The deployment's verified feed prices the shown balance: never a stock token's multiplier-adjusted share count (a token price basis).
+        else if (holding.price && holding.valueUsd && holding.displayBasis === 'RAW') { priceUsd = holding.price.usd; cents = valueCents(holding.displayUnits, holding.decimals, holding.price.usd); valueSource = holding.price.source; }
         else if (market.failed.has(mint)) { unvalued = 'PRICES_UNAVAILABLE'; unvaluedCode = market.failed.get(mint)!; }
         else unvalued = 'NO_PRICE';
         if (cents === null && !unvalued) { unvalued = 'NO_PRICE'; priceUsd = null; valueSource = null; }

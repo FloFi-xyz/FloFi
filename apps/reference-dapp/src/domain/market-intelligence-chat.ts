@@ -20,6 +20,7 @@ import { translate } from '../i18n/translate';
 import { activeCriteria, discoveryCriteria, discoverySort, type DiscoveryCriteria, type DiscoveryCoverage, type DiscoveryCounts, type DiscoveryMode,
   type DiscoveryResult, type DiscoverySort, type DiscoverySortField } from './market-discovery';
 import { copilotNetworksMentioned, networkIdentity, networkOfCopilot } from './network-registry';
+import { resolveAssetReference } from './asset-catalogs';
 import { onchainNetwork, onchainTokenIdentity, type OnchainPool, type OnchainToken, type OnchainWindow } from './onchain-market';
 import type { ResearchSection, TokenResearch } from './token-intelligence';
 import type { PortfolioContext, PortfolioFact } from './portfolio-intelligence-chat';
@@ -70,16 +71,24 @@ export const marketAskKey = (ask: MarketDiscoveryAsk): string => JSON.stringify(
 // ---------------------------------------------------------------------------------------------------------------- views (server side)
 const QUOTES = new Set(['So11111111111111111111111111111111111111112', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB']);
 const refOf = (token: OnchainToken): MarketTokenRef => ({ ...token.chain !== SOLANA ? { chain: token.chain } : {}, address: token.address, symbol: token.symbol, name: token.name, decimals: token.decimals });
-/** The token a pool row is about: its base token, unless that is SOL, USDC or USDT and the quote is not. */
-function subject(pool: OnchainPool): OnchainToken | null {
+/** The quote assets of a network: SOL, USDC and USDT on Solana; on an EVM network its catalog's WETH, USDC, USDT, USDG and DAI (pinned ones always). */
+function quotesOf(chain: string): ReadonlySet<string> {
+  if (chain === SOLANA) return QUOTES;
+  return new Set(['WETH', 'USDC', 'USDT', 'USDG', 'DAI'].flatMap(symbol => {
+    const found = resolveAssetReference(chain, symbol);
+    return found.kind === 'FOUND' && found.asset.address ? [found.asset.address.toLowerCase()] : [];
+  }));
+}
+/** The token a pool row is about: its base token, unless that is one of the network's quote assets and the quote is not. */
+function subject(pool: OnchainPool, quotes: ReadonlySet<string>): OnchainToken | null {
   const { baseToken: base, quoteToken: quote } = pool;
-  if (base && QUOTES.has(base.address) && quote && !QUOTES.has(quote.address)) return quote;
+  if (base && quotes.has(base.address) && quote && !quotes.has(quote.address)) return quote;
   return base ?? quote;
 }
 export function discoveryView(result: DiscoveryResult, outcome: 'OK' | 'EMPTY', stocks: ReadonlySet<string> | null = null): MarketDiscoveryView {
-  const seen = new Set<string>(), rows: MarketPoolRow[] = [];
+  const seen = new Set<string>(), rows: MarketPoolRow[] = [], quotes = quotesOf(result.chain);
   for (const pool of result.pools) {
-    const token = stocks ? [pool.baseToken, pool.quoteToken].find(asset => asset && stocks.has(asset.address)) : subject(pool);
+    const token = stocks ? [pool.baseToken, pool.quoteToken].find(asset => asset && stocks.has(asset.address)) : subject(pool, quotes);
     if (!token || token.chain !== result.chain || seen.has(token.address) || rows.length >= MARKET_ROWS) continue;
     seen.add(token.address);
     rows.push({ token: refOf(token), pool: { address: pool.address, name: pool.name, dex: pool.dex?.name ?? pool.dex?.id ?? null }, liquidityUsd: pool.liquidityUsd,
@@ -116,7 +125,15 @@ const COMPARE = word(String.raw`compare|comparison|versus|vs\.?|compar(?:a|ar|e)
 // A request to act on funds stays with FloFi's financial routing (unchanged): never read as market research here.
 const EXECUTION = word(String.raw`swap|buy|sell|trade|bridge|send|transfer|supply|borrow|lend|stake|deposit|withdraw|repay|ape(?:\s+into)?|compr(?:a|ar|e)|vend(?:a|er|e)|troc(?:a|ar|que)|envi(?:a|ar|e)|transfer(?:ir|e)|deposit(?:a|ar|e)|sac(?:a|ar|ar)|aplic(?:a|ar|que)|invist(?:a|o)|investir|empr[ée]st\w*`);
 export const UNSUPPORTED_MARKET_NETWORK = word(String.raw`optimism|polygon|bsc|bnb\s+chain|avalanche|sui|tron|zksync|linea|scroll|bitcoin\s+network|sepolia|devnet|testnet`);
-const chainsIn = (text: string) => copilotNetworksMentioned(text).map(id => networkOfCopilot(id).chain);
+/**
+ * Portuguese idioms that contain the word "base" without naming Base ("com base no volume", "em base diária") are blanked
+ * (same length, so positions keep their meaning) before a market reading looks for networks.
+ */
+export const withoutNetworkIdioms = (text: string): string => text.replace(/(?<![\p{L}])(?:com\s+base\s+(?:em|no|na|nos|nas)|em\s+base\s+(?:di[áa]ria|semanal|mensal|anual|regular))(?![\p{L}])/giu,
+  match => ' '.repeat(match.length));
+/** The registry networks a market message names (`copilotNetworksMentioned`, without those idioms). */
+export const marketNetworksMentioned = (text: string) => copilotNetworksMentioned(withoutNetworkIdioms(text));
+const chainsIn = (text: string) => marketNetworksMentioned(text).map(id => networkOfCopilot(id).chain);
 const chainOf = (token: { readonly chain?: string }) => token.chain ?? SOLANA;
 const chainName = (chain?: string) => networkIdentity(chain ?? SOLANA)?.name ?? chain ?? 'Solana';
 const sameToken = (a: { chain?: string; address: string }, b: { chain?: string; address: string }) =>
@@ -341,10 +358,12 @@ function marketTurnOf(text: string, context: MarketContext | null, draftOpen: bo
   if (mints.length && (compare || RESEARCH.test(text) || SEARCH.test(text) || (!draftOpen && text.trim().toLowerCase() === mints[0]!.toLowerCase()))) {
     const tokens: MarketTokenRef[] = [];
     // Bind each pasted contract to its own clause. The same bytes may name two different contracts.
-    for (const clause of text.split(/\s+(?:and|with|vs\.?|versus|e|com)\s+/i)) for (const address of mintsIn(clause)) {
+    for (const clause of text.split(/\s+(?:and|with|vs\.?|versus|to|against|e|com|contra)\s+|\s*[,;]\s*/i)) for (const address of mintsIn(clause)) {
       const explicit = chainsIn(clause);
       const known = [...context?.list ?? [], ...context?.focus ?? []].filter(token => token.address === address);
-      const chain = explicit.length === 1 ? explicit[0] : chains.length === 1 ? chains[0] : !address.startsWith('0x') ? SOLANA
+      // A Solana mint is a Solana token unless its own clause names another network (refused then); a contract takes its clause's network, the
+      // message's single network, or the one network the conversation holds it on.
+      const chain = explicit.length === 1 ? explicit[0] : !address.startsWith('0x') ? SOLANA : chains.length === 1 ? chains[0]
         : new Set(known.map(chainOf)).size === 1 ? chainOf(known[0]!) : undefined;
       if (!chain || !onchainTokenIdentity(chain, address) || explicit.length > 1) return unsupported;
       const token = known.find(item => chainOf(item) === chain) ?? { ...bare(address), ...chain !== SOLANA ? { chain } : {} };
@@ -679,6 +698,10 @@ export function researchAnswer(view: MarketResearchView, language: Language): st
  * Side by side, per token, the same figures; what one token lacks is said, never filled in. No order of FloFi's own. BUILD-FLOFI-UX-AUTOMATION-001:
  * a table, one column per token (by its position and shortened mint), one row per figure; a token FloFi could not read says why below it.
  */
+/** Where native ETH's figures come from and when CoinGecko last updated them (never presented as fresher than stated). */
+const nativeSource = (asset: import('./market-asset').MarketAsset, language: Language) => asset.updatedAt
+  ? translate(language, 'Source: CoinGecko coin price (Ether), updated {0}.', timeText(asset.updatedAt))
+  : translate(language, 'Source: CoinGecko coin price (Ether); CoinGecko stated no update time.');
 const nativeNote = (language: Language) => language === 'PT'
   ? 'ETH nativo. Preço, volume e capitalização globais da CoinGecko. Sem dados de pool ou histórico de contrato.'
   : 'Native ETH. CoinGecko reports global price, volume and market cap. Pool data and contract history are unavailable.';
@@ -689,7 +712,7 @@ export function comparisonAnswer(tokens: readonly MarketTokenRef[], facts: Copil
   const columns = tokens.map((asked, index) => {
     const read = facts.research?.find(item => sameToken(item, asked));
     if (read?.native) {
-      gaps.push(nativeNote(language));
+      gaps.push(nativeNote(language), nativeSource(read.native, language));
       return { token: asked, r: null, native: read.native };
     }
     if (!read?.view) { unread.push(`${index + 1}. ${tokenCell(asked, language, full)}: ${unavailableText(read?.unavailable ?? 'MARKET_DATA_UNAVAILABLE', language)}`); return { token: asked, r: null }; }
@@ -731,6 +754,7 @@ const UNAVAILABLE: Readonly<Record<string, string>> = {
   MARKET_DATA_PLAN_REQUIRED: 'This needs a paid CoinGecko plan (Analyst or above).',
   MARKET_DATA_TIMEOUT: 'CoinGecko did not answer in time.',
   MARKET_TOKEN_NOT_FOUND: 'CoinGecko has no data for this asset on the selected network.',
+  MARKET_STOCK_REGISTRY_UNAVAILABLE: 'Robinhood Chain\'s official Stock Token registry cannot be read right now, so FloFi cannot tell stock tokens apart; nothing is shown in their place.',
   MARKET_DATA_INVALID_RESPONSE: 'CoinGecko\'s answer could not be read.',
   MARKET_REQUEST_INVALID: 'FloFi could not read that request.',
   MARKET_REQUEST_LIMITED: 'Too many market data requests from this connection right now. Try again in a minute.',
@@ -798,7 +822,8 @@ export function marketAnswer(turn: Exclude<MarketLocalTurn, { kind: 'UNSUPPORTED
   if (turn.kind === 'RESEARCH') {
     const read = found[0]!;
     if (read.native) return { text: [`### ETH · ${chainName(turn.token.chain)}`, nativeNote(language),
-      `${translate(language, 'Price')} · ${priceText(read.native.usd, language)} · 24h ${pctText(read.native.change24h, language, true)}`].join('\n\n'), context };
+      `${translate(language, 'Price')} · ${priceText(read.native.usd, language)} · 24h ${pctText(read.native.change24h, language, true)}`, nativeSource(read.native, language),
+      `*${informational(language)}*`].join('\n\n'), context };
     if (read.unavailable === 'MARKET_TOKEN_NOT_FOUND' && chainOf(turn.token) === SOLANA)
       return { text: translate(language, 'CoinGecko has no data for this mint on Solana.'), context };
     return { text: read.view ? researchAnswer(read.view, language) : unavailableText(read.unavailable ?? 'MARKET_DATA_UNAVAILABLE', language), context };

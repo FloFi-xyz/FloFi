@@ -572,12 +572,13 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   };
   let response: CopilotHttpResponse | null = null, partial = '';
   const left = () => budget.deadlineMs + COPILOT_AGENT_FINAL_GRACE_MS - (now() - started);
+  const usedTools = new Set<string>();
   const done = (text: string, terminal: Terminal | null, truncated: boolean): CopilotAgentResult => {
     const reply = shownReply(text);
     if (!reply.text && !terminal) return fail('COPILOT_RESPONSE_INVALID');
     report('OK', terminal ? terminal.kind === 'INTENT' ? terminal.intent.kind : 'LIFECYCLE' : 'TEXT');
     return { ok: true, text: reply.text, intent: terminal?.kind === 'INTENT' ? terminal.intent : null, lifecycle: terminal?.kind === 'LIFECYCLE' ? terminal.step : null,
-      ...truncated || reply.cut ? { truncated: true } : {}, ...context.key ? { contextKey: context.key } : {} };
+      ...truncated || reply.cut ? { truncated: true } : {}, ...context.key ? { contextKey: context.key } : {}, ...usedTools.size ? { tools: [...usedTools] } : {} };
   };
   try {
     const base = buildAgentRequest(deps.settings, messages, { surface, tools, glossary, replyLanguage: forced, card: context.card, feedback });
@@ -626,6 +627,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       if (opening && !opened) { opened = true; tools = toolsFor(true); }
       const reads = read.calls.filter(call => !outputs.has(call.call_id));
       const admitted = reads.slice(0, Math.max(0, Math.min(budget.maxCallsPerRound, budget.maxToolCalls - trace.calls)));
+      for (const call of admitted) usedTools.add(call.name);
       if (admitted.length) deps.onEvent?.({ type: 'progress', step: 'TOOLS', tools: [...new Set(admitted.map(call => call.name))] });
       const toolsStarted = now();
       await within(Promise.all(admitted.map(async call => {

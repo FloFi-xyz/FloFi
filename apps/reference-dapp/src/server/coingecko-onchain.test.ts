@@ -175,6 +175,7 @@ describe('CoinGecko onchain provider', () => {
     const { fetcher } = upstream(), { onchain } = provider(fetcher);
     expect(await onchain.tokenMarket({ chain: 'eip155:11155111', address: WOJAK })).toEqual({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
     expect(await onchain.tokenMetadata({ chain: SOLANA_MAINNET_CHAIN, address: 'USDC' })).toEqual({ kind: 'UNSUPPORTED', reason: 'INVALID_ADDRESS' });
+    expect(await onchain.tokenMarket({ chain: 'eip155:8453', address: '0x' + '0'.repeat(40) })).toEqual({ kind: 'UNSUPPORTED', reason: 'INVALID_ADDRESS' });
     expect(await onchain.trendingPools({ chain: 'eip155:84532' })).toEqual({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
     for (const request of [{ page: 11 }, { page: 0 }, { page: 1.5 }, { duration: '7d' }])
       expect(await onchain.trendingPools({ chain: SOLANA_MAINNET_CHAIN, ...request } as never)).toEqual({ kind: 'UNSUPPORTED', reason: 'INVALID_PARAMETER' });

@@ -15,6 +15,10 @@ export const portugueseMarketExecution: Readonly<Record<string, string>> = Objec
     'A FloFi não consegue verificar esse símbolo para este token no catálogo de trocas. Indique o token pela posição na lista e informe o valor e o ativo que você gasta com um símbolo do catálogo. Nada foi preparado.',
   'The swap catalog for this network does not name this contract by a unique symbol, so FloFi cannot prepare that swap. Nothing was prepared.':
     'O catálogo de trocas desta rede não identifica este contrato por um símbolo único, então a FloFi não pode preparar essa troca. Nada foi preparado.',
+  'Exact market asset on {0}, outside FloFi\'s official swap catalog: its identity is the contract address, and any symbol shown at Review is unverified. The route and quote must be checked at Simulate.':
+    'Ativo exato em {0}, fora do catálogo oficial de trocas da FloFi: a identidade é o endereço do contrato, e qualquer símbolo mostrado na Revisão não é verificado. A rota e a cotação precisam ser verificadas na Simulação.',
+  'Say which asset should arrive on the other network (for example "sell 1000 of the second token for USDC on Base"). Nothing was prepared.':
+    'Diga qual ativo deve chegar na outra rede (por exemplo "venda 1000 do segundo token por USDC na Base"). Nada foi preparado.',
   'Exact market asset on {0}. The route and quote must be checked at Simulate.':
     'Ativo exato em {0}. A rota e a cotação precisam ser verificadas na Simulação.',
   'There is no token list in this conversation to refer to yet. Ask for trending or new Solana tokens first, or paste the mint address. Nothing was prepared.':

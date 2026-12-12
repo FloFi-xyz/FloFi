@@ -70,7 +70,12 @@ provider read, a public execution or an owner signature from this build.
 - Native ETH has no onchain token address: only CoinGecko's coin price, 24h change, volume and market cap; no pools, holders or contract history,
   and no portfolio history beyond 24 hours.
 - Robinhood stock tokens: onchain token prices, not share prices; the stock screen covers the pools read only.
-- No live CoinGecko read with the production key was made from this build (no key in the build environment).
+- Evidence ceiling: no CoinGecko read with a key was made from this build (no key in the build environment). An earlier session's log records
+  read-only public GeckoTerminal answers for `arbitrum` (trending and new pools), `eth` (new pools) and `robinhood` (new pools, a search, a
+  token, its info and pools, a pool chart); Base was not recorded. `token_price`, megafilter, token charts and trades, top holders and wallet
+  PnL were never observed on an EVM network (their casing and per-network fields are taken from CoinGecko's documented shapes); a wallet PnL
+  answer without per-token networks is refused, never attributed. Robinhood Chain support for top holders, honeypot flags, megafilter and
+  wallet PnL is unknown and reported as CoinGecko answers.
 
 ## Execution limitations
 
@@ -93,11 +98,11 @@ Evidence levels, never mixed: everything below is local (fixtures, mocked HTTP, 
 routes and quotes, Simulate against public RPC, owner signatures and real Telegram, ChatGPT or Claude clients were not exercised from this build.
 
 - `pnpm --filter @defi-workflow-engine/reference-dapp typecheck` and ESLint on every changed file: pass.
-- reference-dapp unit suites (`vitest run apps/reference-dapp/src`, excluding fork, PostgreSQL, live and remote): 836 files, 11,124 tests passed, 2 skipped (pre-existing skips).
+- reference-dapp unit suites (`vitest run apps/reference-dapp/src`, excluding fork, PostgreSQL, live and remote): 836 files, 11,131 tests passed, 2 skipped (pre-existing skips).
 - Loopback PostgreSQL 18 (disposable, `TEST_DATABASE_URL` on 127.0.0.1): `automations/{market-monitoring,multichain,worker,telegram}.pg`,
   `channels/core/{store,dispatch}.pg`, `channels/telegram/{channel,public-access}.pg`, `mcp/{market-approval,gateway}.pg`, and for the
   approval path `automations/approval.pg`, `mcp/handoff/{handoff,journey}.pg`, `server/native-signing/native-signing.pg`,
-  `platform/approvals.pg`: 15 suites, 122 passed.
+  `platform/approvals.pg`, `channels/telegram/workflow.pg`: 16 suites, 126 passed.
 - Suites added or extended: provider, discovery and token intelligence (`server/*`), chat (`domain/market-intelligence-chat`,
   `market-language-variations`, `market-execution`, `market-monitoring-chat`, `portfolio-intelligence-chat`), Copilot tools, MCP
   (`mcp/market-intelligence`, `gateway`), Telegram (`channels/route-discovery`, `boundaries`), automations (`market-monitoring`, `.pg`,
@@ -145,6 +150,22 @@ Findings fixed in this build (each with a regression test):
   approval message; a split Telegram market answer keeps its choices and link on the last part; Telegram as a whole uses at most half of
   the deployment market budget a minute; the channel boundary check covers accounts, workflow runs, executor, reconciler and the
   market-reads state module (channels).
+- Chat: a pasted contract or mint after "token" is the token, never a list position; "com base no/na …" and "em base diária" never name Base;
+  "o segundo token da Base" names the token's network (Portuguese "de/da/do <network>" funds an order only after an asset or amount, or a funds
+  verb); a Solana mint stays on Solana in a clause without its own network, and contracts bind to their own clause ("to", "against", commas);
+  an uncatalogued EVM label asks (`LABEL`); a kept network equal to the new token's own is dropped; after the model showed market data with its
+  own tools, the stored list no longer answers "the second token"; Telegram and WhatsApp both link the Dashboard for a portfolio (chat).
+- Native ETH: CoinGecko's own update time travels with the coin price; research and comparison say "Source: CoinGecko coin price (Ether),
+  updated …" (or that no time was stated) with the informational line; a portfolio counts it in `prices.retrievedAt`, marks prices stale past
+  15 minutes or without a time, reports a failed native read, and reads the coin price once for every EVM network (charged as its two requests)
+  (protocol-integrations, chat).
+- The stock-token screen reads the official Stock Token registry before any CoinGecko read is charged and answers
+  `MARKET_STOCK_REGISTRY_UNAVAILABLE` without it; the zero address is never an EVM token; an EVM pool row is about the token paired against the
+  network's catalog quote assets (WETH, USDC, USDT, USDG, DAI); Solana is again the onchain registry's first entry; the verified-feed fallback
+  never prices a stock token's share count (protocol-integrations).
+- Bridge: a sale to another network must name the asset that arrives (never defaulted by a symbol on the destination), the bridge's default
+  output never looks up the placeholder of an unknown explicit reference, market bridge decimals stop at 36 (the IR and chain bound), and a
+  proposal notes when a contract is outside FloFi's official swap catalog (any symbol shown at Review is unverified) (bridge).
 
 ### Pre-existing behavior recorded for the owner (unchanged here)
 
@@ -165,6 +186,14 @@ Findings fixed in this build (each with a regression test):
 - The automation proposal card infers an EVM token route's availability from the network's ETH route; the server decides on creation.
 - Telegram market answers, like every Telegram model turn, run only for conversations admitted to private access with the interpreter
   configured.
+- A multi-token purchase delivered to Solana may take another listed mint as its recipient in the proposal; Review refuses it
+  (`UNIVERSAL_RECIPIENT_IS_TOKEN_ACCOUNT`).
+- Ordinal words stop at "tenth": "the 12th" of a multi-network list falls to the model instead of being resolved.
+- A wallet change drops a market draft without the usual "question is stale" sentence.
+- The agent's `research_token` / `compare_tokens` take contracts and mints only (native ETH research is the deterministic chat's), and
+  `discover_tokens` has no stock-token filter.
+- A stock token's last trade time (thin markets) is not shown beside its reference price; harness-mode stock catalogs are not marked as such
+  in the stock screen.
 
 
 ## Intentional test changes

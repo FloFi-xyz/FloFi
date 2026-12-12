@@ -41,6 +41,9 @@ export function marketReadActions(admitted: (cost: number) => Promise<boolean>) 
     if (!ask) return { ok: false, code: 'MARKET_REQUEST_INVALID' };
     // Two pages per list for a filtered sample (about 80 pools), one otherwise; twice the rows asked, as several pools can share a token.
     const pages = ask.criteria || ask.sort ? 2 : 1;
+    // A stock-token screen needs Robinhood Chain's official Stock Token registry: read first, so nothing is charged or asked upstream without it.
+    const catalog = ask.stocks ? await robinhoodAuthoringCatalog(null).catch(() => null) : null;
+    if (ask.stocks && !catalog) return { ok: false, code: 'MARKET_STOCK_REGISTRY_UNAVAILABLE' };
     if (!await admitted(discoveryCost(ask.mode, pages))) return LIMITED;
     const request = { chain: ask.chain!, ...ask.criteria ? { criteria: ask.criteria } : {}, ...ask.sort ? { sort: ask.sort } : {},
       pages, limit: MARKET_ROWS * 2 };
@@ -49,7 +52,6 @@ export function marketReadActions(admitted: (cost: number) => Promise<boolean>) 
         : ask.mode === 'search' ? await marketDiscovery.search({ ...request, query: ask.query! }) : await marketDiscovery.screen(request);
       if (read.kind === 'UNSUPPORTED' || read.kind === 'UNAVAILABLE') return { ok: false, code: failed(read) };
       if (read.result.chain !== request.chain) return { ok: false, code: 'MARKET_DATA_INVALID_RESPONSE' };
-      const catalog = ask.stocks ? await robinhoodAuthoringCatalog(null) : null;
       const stocks = catalog && new Set(catalog.assets.flatMap(asset => asset.assetClass === 'STOCK_TOKEN' && asset.address ? [asset.address.toLowerCase()] : []));
       return { ok: true, value: discoveryView(read.result, read.kind, stocks) };
     } catch {

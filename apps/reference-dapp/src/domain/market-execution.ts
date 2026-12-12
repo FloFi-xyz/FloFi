@@ -20,7 +20,7 @@ import { exactCatalogSymbol, resolveAssetReference, officialCatalogLoaded } from
 import { solanaDisplayAsset } from './solana-asset-catalog';
 import { onchainTokenIdentity } from './onchain-market';
 import { translate } from '../i18n/translate';
-import { UNSUPPORTED_MARKET_NETWORK, ORDINAL_WORDS, mintsIn, shownText, tokenLabel, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
+import { UNSUPPORTED_MARKET_NETWORK, ORDINAL_WORDS, marketNetworksMentioned, mintsIn, shownText, tokenLabel, withoutNetworkIdioms, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
 import { copilotNetworksMentioned, networkIdentity, networkOfCopilot } from './network-registry';
 
 type Language = 'EN' | 'PT';
@@ -129,7 +129,7 @@ export function marketStrategyAsset(token: Identity, crossChain = false): string
     if (!crossChain && !exactCatalogSymbol(chain, token.address, asset.decimals)) return null;
     return `${asset.address}@${asset.decimals}`;
   }
-  return !native && crossChain && token.decimals != null && Number.isInteger(token.decimals) && token.decimals >= 0 && token.decimals <= 99
+  return !native && crossChain && token.decimals != null && Number.isInteger(token.decimals) && token.decimals >= 0 && token.decimals <= 36
     ? `${addressOf(token)}@${token.decimals}` : null;
 }
 
@@ -215,16 +215,19 @@ function amountAndAsset(text: string, tokens: readonly MarketTokenRef[], directi
   return { amount, asset };
 }
 // A network attached to the token cannot redirect it. A different network needs explicit funding or delivery language.
-function otherNetwork(text: string, target: MarketFundsNetwork, sell: boolean): MarketFundsNetwork | null | 'CONFLICT' {
-  if (UNSUPPORTED_MARKET_NETWORK.test(text))
+function otherNetwork(written: string, target: MarketFundsNetwork, sell: boolean): MarketFundsNetwork | null | 'CONFLICT' {
+  if (UNSUPPORTED_MARKET_NETWORK.test(written))
     return 'CONFLICT';
-  const named = copilotNetworksMentioned(text).filter(id => id !== target);
+  const text = withoutNetworkIdioms(written), named = copilotNetworksMentioned(text).filter(id => id !== target);
   if (!named.length) return null;
   const other = FUNDS_NETWORKS.find(id => named[0] === id);
   if (!other || named.length !== 1) return 'CONFLICT';
   const at = networkOfCopilot(other).mention!.exec(text)?.index ?? -1;
   const before = text.slice(0, at);
-  const from = /(?:from|de|da|do|desde)\s+(?:the\s+)?$/i.test(before);
+  // "from Base"; in Portuguese "de/da/do Base" is funding only after an asset or amount, or a funds verb ("10 USDC da Base", "vindo da Base"):
+  // "o segundo token da Base" names the token's own network, which never redirects the order.
+  const from = /(?:from|desde)\s+(?:the\s+)?$/i.test(before) || /(?:\b(?:USDC|USDG|USDT|ETH|WETH|SOL|WBTC|cbBTC|DAI)|\d)\s+(?:de|da|do)\s+$/i.test(before)
+    || /(?:saindo|vindo|partir|usando|com\s+fundos)\s+(?:de|da|do)\s+$/i.test(before);
   const destination = /(?:to|para)\s+(?:the\s+)?$/i.test(before);
   if (sell ? from : destination) return 'CONFLICT';
   if (BRIDGE.test(text) || (sell ? destination : from)) return other;
@@ -242,14 +245,17 @@ function ordinalsWritten(text: string, length: number): number[] {
     const ordinal = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${pattern})\s+(?:${NOUN}|(?:on|in|of|from)\s+(?:the\s+)?list|da\s+lista|na\s+lista|listad[oa])(?![\p{L}\p{N}])`, 'giu');
     for (const match of text.matchAll(ordinal)) found.push({ at: match.index, index: index < 0 ? length - 1 : index });
   }
-  for (const match of text.matchAll(/(?:#\s*|(?<![\p{L}])(?:token|item|n[úu]mero|number)\s+#?)(\d{1,2})(?![\p{N}])/giu)) found.push({ at: match.index, index: Number(match[1]) - 1 });
+  for (const match of text.matchAll(/(?:#\s*|(?<![\p{L}])(?:token|item|n[úu]mero|number)\s+#?)(\d{1,2})(?![\p{N}\p{L}])/giu)) {
+    const index = Number(match[1]) - 1;
+    if (index >= 0) found.push({ at: match.index, index });
+  }
   return [...new Set(found.sort((a, b) => a.at - b.at).map(item => item.index))];
 }
 // Only a network attached to the asset itself can settle an otherwise ambiguous address or symbol.
 // Funding words ("from Base") never select the destination token.
 function scopedMatches(text: string, value: string, candidates: MarketTokenRef[]): MarketTokenRef[] {
   if (candidates.length < 2) return candidates;
-  const named = copilotNetworksMentioned(text);
+  const named = marketNetworksMentioned(text);
   if (named.length !== 1) return candidates;
   const at = networkOfCopilot(named[0]!).mention!.exec(text)?.index;
   if (at === undefined || !new RegExp(String.raw`(?:^|[^\p{L}\p{N}])${value.replace(/[.]/g, '\\.')}\s+(?:on|in|na|no|em)\s+$`, 'iu').test(text.slice(0, at)))
@@ -274,7 +280,8 @@ export function marketReferences(text: string, context: MarketContext | null): F
       if (matches.length > 1) return { kind: 'AMBIGUOUS', candidates: matches };
       held.push(matches[0]!);
     }
-    const positions = ordinalsWritten(text, list.length);
+    // A pasted address is not a position ("token 0x…", "token 8J69…"): only the words around it are read for one.
+    const positions = ordinalsWritten(text.replace(ADDRESS_WRITTEN, ' '), list.length);
     if (positions.some(index => !list[index] || !held.some(token => sameToken(token, list[index]!))))
       return { kind: 'UNSUPPORTED', reason: 'NETWORK_CONFLICT' };
     return { tokens: held };
@@ -317,7 +324,8 @@ export function marketReferences(text: string, context: MarketContext | null): F
   for (const symbol of symbols) {
     const same = scopedMatches(text, symbol.trim(), named.filter(token => token.symbol!.toLowerCase() === symbol));
     if (same.length > 1) return { kind: 'AMBIGUOUS', candidates: same };
-    if (same.some(token => verifiedSymbol(token)?.toLowerCase() !== symbol)) return { kind: 'UNSUPPORTED', reason: 'NETWORK_CONFLICT' };
+    // A CoinGecko label the swap catalog does not confirm never names an EVM token: refer to it by its position.
+    if (same.some(token => verifiedSymbol(token)?.toLowerCase() !== symbol)) return { kind: 'UNSUPPORTED', reason: 'LABEL' };
     matches.push(...same);
   }
   // In the order the words name them (a swap between two of them reads its direction from that order).
@@ -382,7 +390,9 @@ export function marketExecutionRead(text: string, context: MarketContext | null,
   const spent = direction === 'PAIR' ? tokens.slice(0, 1) : tokens, before = previous && (previous.direction === 'PAIR' ? previous.tokens.slice(0, 1) : previous.tokens);
   const sameSpent = direction === 'BUY' || (before !== null && before.length === spent.length && spent.every((token, index) => sameToken(token, before[index]!)));
   const amount = sameSpent ? keep(written.amount, 'amount', previous?.amount ?? null) : written.amount, asset = keep(written.asset, 'asset', previous?.asset ?? null);
-  const other = network === null && copilotNetworksMentioned(text).includes(target) ? null : keep(network, 'network', previous?.network ?? null);
+  let other = network === null && marketNetworksMentioned(text).includes(target) ? null : keep(network, 'network', previous?.network ?? null);
+  // A kept network that is the new token's own network funds nothing from elsewhere: dropped. A written one conflicts.
+  if (other === target && kept.includes('network')) { other = null; kept.splice(kept.indexOf('network'), 1); }
   if (other === target) return { kind: 'UNSUPPORTED', reason: 'NETWORK_CONFLICT' };
   const crossChain = other !== null || BRIDGE.test(text);
   return { kind: 'ORDER', order: { direction, crossChain, amount, asset, network: other }, tokens, kept };
@@ -413,6 +423,9 @@ export function marketExecutionAmbiguous(candidates: readonly MarketTokenRef[], 
     translate(language, 'Which one? Say the request again with its mint address, or with its position in the list. Nothing was prepared.')];
   return { text: lines.join('\n'), options: [] };
 }
+/** A sale to another network names what arrives there: FloFi never picks the destination asset by a symbol lookup outside the conversation. */
+export const marketSellAssetText = (language: Language): string => translate(language,
+  'Say which asset should arrive on the other network (for example "sell 1000 of the second token for USDC on Base"). Nothing was prepared.');
 export const marketSellText = (language: Language): string => translate(language,
   'To sell a token for an asset on another network, say which network receives it (for example "sell 1000 of the second token for USDC on Base"). Nothing was prepared.');
 export const marketDecimalsText = (token: MarketTokenRef, language: Language): string => translate(language,
@@ -421,7 +434,10 @@ const KEPT: Readonly<Record<string, string>> = { amount: 'the amount', asset: 't
 /** What a proposal says about the token(s) it uses and about market data: identity by mint, decimals as stated, and no market figure as a quote. */
 export function marketExecutionNotes(tokens: readonly MarketTokenRef[], kept: readonly string[], language: Language): string[] {
   return [...tokens.map(token => chainOf(token) !== SOLANA_MAINNET_CHAIN
-    ? translate(language, 'Exact market asset on {0}. The route and quote must be checked at Simulate.', mintLine(token, language))
+    ? token.address !== 'native' && verifiedSymbol(token) === null
+      // Outside the official catalog (a bridge leg only): the contract address is the identity; a symbol a route provider shows is not verified.
+      ? translate(language, 'Exact market asset on {0}, outside FloFi\'s official swap catalog: its identity is the contract address, and any symbol shown at Review is unverified. The route and quote must be checked at Simulate.', mintLine(token, language))
+      : translate(language, 'Exact market asset on {0}. The route and quote must be checked at Simulate.', mintLine(token, language))
     : solanaTokenByMint(token.address) ? translate(language, '{0}: the token with this exact mint on Solana, from the market data in this conversation.', mintLine(token, language))
     : typeof token.decimals === 'number'
       ? translate(language, '{0}: the token with this exact mint on Solana, from the market data in this conversation; {1} decimals as CoinGecko states them, checked on chain at Simulate.', mintLine(token, language), String(token.decimals))

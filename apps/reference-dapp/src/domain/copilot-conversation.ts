@@ -49,7 +49,7 @@ import { ambiguousAnswer, marketAnswer, marketLocalTurn, marketUnsupportedText, 
 import { marketMonitorAmbiguous, marketMonitorAnswer, marketMonitorAskText, marketMonitorTurn, marketMonitorUnsupportedText, monitorRequestLanguage, type MarketMonitorTurn,
   type MonitorPending } from './market-monitoring-chat';
 import { portfolioOwner, portfolioOwnerMatches, portfolioAnswer, portfolioLocalTurn, portfolioRequestLanguage, portfolioUnsupportedText, portfolioWalletRequiredText } from './portfolio-intelligence-chat';
-import { marketDecimalsText, marketExecutionAmbiguous, marketExecutionNotes, marketExecutionRead, marketExecutionUnsupportedText, marketRequestLanguage, marketSellText,
+import { marketDecimalsText, marketExecutionAmbiguous, marketExecutionNotes, marketExecutionRead, marketExecutionUnsupportedText, marketRequestLanguage, marketSellAssetText, marketSellText,
   marketAssetFailure, marketStrategyAsset, marketTokenNetwork, type MarketOrderMemory } from './market-execution';
 import type { SolanaLendingAction } from './solana-lending-authoring';
 import { lexiconAssets, lexiconNetworks, lexiconSuggestions, LEXICON_LIMITS, mergeLexicon, parseLexicon, parseMemoryStatement, statedSource, type LexiconEntry,
@@ -1485,7 +1485,7 @@ function marketTurn(state: CopilotConversation, text: string, env: CopilotEnviro
     if (portfolio.kind === 'UNSUPPORTED') return answered(reply('UNSUPPORTED', portfolioUnsupportedText(portfolio.reason, language)), PORTFOLIO_SUMMARY.UNSUPPORTED, undefined);
     const owner = portfolioOwner(portfolio, lendingOwner(env), env.wallet);
     if (!owner) return answered(reply('ANSWER', portfolioWalletRequiredText(language, portfolio), { topic: 'MARKET_DATA',
-      ...env.surface === 'TELEGRAM' ? { link: { label: language === 'PT' ? 'Painel' : 'Dashboard', path: '/app/dashboard' } } : {} }), PORTFOLIO_SUMMARY.WALLET, undefined);
+      ...env.surface === 'TELEGRAM' || env.surface === 'WHATSAPP' ? { link: { label: language === 'PT' ? 'Painel' : 'Dashboard', path: '/app/dashboard' } } : {} }), PORTFOLIO_SUMMARY.WALLET, undefined);
     const answer = portfolioAnswer(portfolio, owner, env.marketFacts?.portfolio, env.marketFacts !== undefined, language, lendingOwner(env));
     if (answer.read) return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: MARKET_READ_CODE, marketRead: answer.read }), next: state };
     return answered(reply('ANSWER', answer.text, { topic: 'MARKET_DATA' }), PORTFOLIO_SUMMARY.ANALYZE, answer.context);
@@ -1583,6 +1583,8 @@ function marketExecutionTurn(state: CopilotConversation, text: string, env: Copi
     carried = ['destinationNetwork', 'outputAsset', ...keptFields('asset', 'sourceNetwork')];
   } else {
     if (!order.network) return local(refused(next, m, marketSellText(language)));
+    // The asset that arrives is named by the person, never defaulted by a symbol lookup on the destination network.
+    if (!order.asset) return local(refused(next, m, marketSellAssetText(language)));
     actions = references.map(reference => ({ type: 'BRIDGE', sourceNetwork: network, destinationNetwork: order.network, asset: reference, outputAsset: order.asset,
       amount: order.amount, slippageBps: null, routing: null, recipient: null }));
     carried = ['sourceNetwork', 'asset', ...keptFields('outputAsset', 'destinationNetwork')];
@@ -2026,8 +2028,11 @@ export function finishAgentTurn(turn: PendingTurn, result: CopilotAgentResult, e
     && (exactBatchNetwork(answer) || eachPayment(answer, contacts) || /^(?:os dois|as duas|ambos|ambas|both)[.!]?$/i.test(answer.trim()));
   const words = newestNamedBatch(state, contacts) ? state.segment : continued ? [...held.words, answer] : null;
   const batchQuestion = !draft && !result.lifecycle && contacts.length && words ? { words, snapshot: turn.snapshot } : null;
-  const next: CopilotConversation = draft ? { ...state, draft, segment: state.segment.slice(0, -1), transcript: bounded([...state.transcript, entry]) }
-    : { ...closeSegment(state), ...batchQuestion ? { batchQuestion } : {}, transcript: bounded([...state.transcript, entry]) };
+  // The model showed market data with its own tools: the list FloFi stored earlier is no longer what "the 2nd" means (asked, never resolved).
+  const marketShown = result.tools?.some(name => /^(?:discover|research|compare)_(?:solana_)?tokens?$/.test(name)) && state.market;
+  const known = marketShown ? { ...state, market: { ...state.market!, list: [], ask: null } } : state;
+  const next: CopilotConversation = draft ? { ...known, draft, segment: state.segment.slice(0, -1), transcript: bounded([...state.transcript, entry]) }
+    : { ...closeSegment(known), ...batchQuestion ? { batchQuestion } : {}, transcript: bounded([...state.transcript, entry]) };
   const answered = draft && !result.lifecycle ? withDraftReminder(reply('ANSWER', said, { agent: true }), turn.before, language) : reply('ANSWER', said, { agent: true });
   return tallied({ reply: answered, next, ...result.lifecycle ? { lifecycle: result.lifecycle } : {} } as AgentTurnResult, agentEnv) as AgentTurnResult;
 }

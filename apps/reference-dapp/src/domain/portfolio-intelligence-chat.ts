@@ -16,10 +16,10 @@
  * Pure: no network, wallet, clock or model. Copy is English with its Portuguese in `i18n/pt-portfolio-intelligence-chat.ts` (`translate`).
  */
 import { SOLANA_MAINNET_CHAIN as SOLANA, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
-import { copilotNetworksMentioned, NETWORKS, networkIdentity, networkOfCopilot } from './network-registry';
+import { NETWORKS, networkIdentity, networkOfCopilot } from './network-registry';
 import { onchainNetwork } from './onchain-market';
 import { translate } from '../i18n/translate';
-import { pctText, shownInert, unavailableText, usdText, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
+import { marketNetworksMentioned, pctText, shownInert, unavailableText, usdText, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
 import { PORTFOLIO_HISTORY_ASSETS, PORTFOLIO_MAX_DAYS, signedCents, type PortfolioScope, type PortfolioAnalysis, type PortfolioAsset, type PortfolioPnl } from './portfolio-intelligence';
 import { formatAllocationShare, formatObservedAt, formatTokenAmount, formatUsdValue, normalizeEvmAddress, shortAddress } from './wallet-portfolio';
 
@@ -106,7 +106,7 @@ export function portfolioLocalTurn(text: string, context: (MarketContext & { rea
   if (!mine && !followUp) return null;
   const chosen = ask ?? (followUp ? (period !== null && previous!.ask !== 'MOVERS' ? 'PERFORMANCE' : previous!.ask) : null);
   if (!chosen) return null;
-  const names = copilotNetworksMentioned(text).map(id => networkOfCopilot(id).chain);
+  const names = marketNetworksMentioned(text).map(id => networkOfCopilot(id).chain);
   if (OTHER_NETWORK.test(text) || names.some(chain => !onchainNetwork(chain))) return { kind: 'UNSUPPORTED', reason: 'NETWORK' };
   if (period === 'TOO_LONG') return { kind: 'UNSUPPORTED', reason: 'PERIOD' };
   const days = period ?? (chosen === 'PERFORMANCE' ? 7 : 1);
@@ -299,7 +299,7 @@ const PORTFOLIO_UNAVAILABLE: Readonly<Record<string, string>> = {
   PORTFOLIO_SOLANA_ADDRESS_INVALID: 'FloFi could not read that request.',
 };
 export const portfolioUnavailableText = (code: string, language: Language): string => PORTFOLIO_UNAVAILABLE[code] ? translate(language, PORTFOLIO_UNAVAILABLE[code]!)
-  : code.startsWith('MARKET_DATA_') ? unavailableText(code, language) : translate(language, 'Your portfolio could not be analyzed right now ({0}); FloFi shows nothing in its place.', code);
+  : code.startsWith('MARKET_DATA_') || code === 'MARKET_REQUEST_LIMITED' ? unavailableText(code, language) : translate(language, 'Your portfolio could not be analyzed right now ({0}); FloFi shows nothing in its place.', code);
 type AnalysisTurn = Extract<PortfolioTurn, { kind: 'ANALYZE' }>;
 export function portfolioOwner(turn: AnalysisTurn, solana: string | null, evm: string | null): string | null {
   if (turn.chains?.includes(SOLANA) && !solana) return null;
