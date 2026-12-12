@@ -48,8 +48,18 @@ def verified_archive(name, parent, download, expected, *, algorithm="sha256", si
                     cached_size = os.fstat(source.fileno()).st_size
                     if cached_size > MAX_ARCHIVE_SIZE or (size is not None and cached_size != size):
                         raise RuntimeError("Cache entry size mismatch")
-                    shutil.copyfileobj(source, output, length=1024 * 1024)
-                verify(private)
+                    # Hash exactly the bytes copied. Bound the read even if the entry grows
+                    # after fstat, and never yield the shared cache file to a consumer.
+                    digest = hashlib.new(algorithm)
+                    remaining = cached_size
+                    while remaining:
+                        block = source.read(min(remaining, 1024 * 1024))
+                        if not block or output.write(block) != len(block):
+                            raise RuntimeError("Incomplete cache copy")
+                        digest.update(block)
+                        remaining -= len(block)
+                    if source.read(1) or digest.hexdigest() != expected:
+                        raise RuntimeError("Archive digest/size mismatch: " + name)
                 hit = True
             except (OSError, RuntimeError):
                 # Do not parse, extract or execute rejected bytes. Refresh only

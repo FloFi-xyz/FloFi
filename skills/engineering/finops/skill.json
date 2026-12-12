@@ -2,7 +2,7 @@
   "format": "flofi.engineering-skill.v1",
   "id": "engineering/finops",
   "title": "FinOps, cost evidence and unit economics",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "networks": [],
   "protocols": [],
   "operations": [],
@@ -19,7 +19,8 @@
       "apps/reference-dapp/src/app/admin/*finops*",
       "apps/reference-dapp/src/components/admin/finops-*",
       "apps/reference-dapp/src/server/copilot-metrics*",
-      "packages/cloud-runtime/test/fixtures/0029_finops_ledger.sql"
+      "packages/cloud-runtime/test/fixtures/0029_finops_ledger.sql",
+      "apps/reference-dapp/src/platform-fee/*"
     ],
     "keywords": [
       "finops",
@@ -39,7 +40,9 @@
       "openai model provider fallback",
       "anthropic provider fallback",
       "anthropic model provider fallback",
-      "copilot provider fallback"
+      "copilot provider fallback",
+      "accounting window",
+      "fee accounting"
     ]
   },
   "capabilities": [],
@@ -106,7 +109,7 @@
     }
   ],
   "guidance": "SKILL.md",
-  "guidanceDigest": "sha256:51d0206d7b9e7cd76f9c35d50d84a47884f4bdd7400f39408f8f4067e643e9a2",
+  "guidanceDigest": "sha256:45a68e935e3be9ffdea200cf5058513e23a81fbe72318e3b8897c244d6e183d9",
   "reviewIntervalDays": 90,
   "authority": "ENGINEERING_REFERENCE_ONLY",
   "performance": []

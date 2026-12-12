@@ -2,7 +2,7 @@
   "format": "flofi.engineering-skill.v1",
   "id": "networks/base",
   "title": "Base (OP Stack) mainnet",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "networks": [
     "base"
   ],
@@ -63,7 +63,7 @@
       "reviewedDigest": null,
       "reviewedAt": null,
       "crossCheckedAgainst": [],
-      "notes": "Official site; not reachable from the build session network. Verify, pin and record before relying on it."
+      "notes": "Official documentation. Retrieved 2026-12-12. Unpinned pending review of content, revision stability and licensing."
     }
   ],
   "guidance": "SKILL.md",

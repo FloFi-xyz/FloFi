@@ -11,7 +11,7 @@ skills/
   networks/{evm-core,ethereum,base,arbitrum,solana,robinhood,bitcoin}/
   protocols/{uniswap,aave,jupiter,orca,across,lifi,relay,0x}/
   operations/{swap,bridge,liquidity,lending,execution,account-abstraction,gas-abstraction,wallet-infrastructure,token-transfers}/
-  engineering/{mcp,ai-orchestration,finops,web3-security,neon-postgresql,infrastructure-cicd}/
+  engineering/{mcp,ai-orchestration,finops,web3-security,neon-postgresql,infrastructure-cicd,automations,market-intelligence}/
     skill.json                  manifest with scope, domains, paths, keywords, capabilities, sources and digests
     SKILL.md                    FloFi-written guidance (its sha256 is pinned in skill.json)
 ```
@@ -30,7 +30,10 @@ for the changed paths. Selection is deterministic over path globs, exact skill-f
 explicit network/protocol/operation, and dependencies. Use `dependsOn` for guidance needed whenever the skill is
 selected. Use Markdown links for optional related topics. Capability tuples are optional in purpose and represented
 by an empty array when the skill has no matching registered mainnet action. Delegation is batched to the
-three-subagent limit. CI still runs its complete suite.
+three-subagent limit. Use `agent_guard.py impact` for assignments. The standalone selector suggests
+readers and expands knowledge dependencies. The focused domain report keeps related guidance by ID.
+CI still runs its complete suite. Automation and market intelligence describe observations and proposals.
+Their empty capability lists prevent inferring execution support from a data source.
 
 ## Provenance and updates
 

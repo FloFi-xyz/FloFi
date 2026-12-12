@@ -2,7 +2,7 @@
   "format": "flofi.engineering-skill.v1",
   "id": "networks/arbitrum",
   "title": "Arbitrum One (Nitro) mainnet",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "networks": [
     "arbitrum-one"
   ],
@@ -86,7 +86,7 @@
       "reviewedDigest": null,
       "reviewedAt": null,
       "crossCheckedAgainst": [],
-      "notes": "Official site. Pending verification — blocked: docs.arbitrum.io is outside this session's allowed network (egress proxy 403 on CONNECT; WebFetch DNS ENOTFOUND), 2026-11-02. Verify, pin and record before relying on it."
+      "notes": "Official documentation. Retrieved 2026-12-12. Unpinned pending review of content, revision stability and licensing."
     },
     {
       "url": "https://skills.rest/skill/arbitrum-defi-guide",
@@ -98,7 +98,7 @@
       "reviewedDigest": null,
       "reviewedAt": null,
       "crossCheckedAgainst": [],
-      "notes": "Third-party guide named by the owner; never guidance by itself. Pending verification — blocked: skills.rest is outside this session's allowed network (egress proxy 403 on CONNECT; WebFetch DNS ENOTFOUND), 2026-11-02. Never read, so nothing is cross-checked yet; each claim must be checked against this skill's official Offchain Labs sources once they are VERIFIED."
+      "notes": "Third-party lead only. Cross-check against verified official sources before use. Retrieved 2026-12-12. Unpinned pending review of content, revision stability and licensing."
     }
   ],
   "guidance": "SKILL.md",

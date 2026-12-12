@@ -1,0 +1,60 @@
+{
+  "format": "flofi.engineering-skill.v1",
+  "id": "engineering/automations",
+  "title": "Automation schedules, observations and lifecycle",
+  "version": "1.0.0",
+  "networks": [],
+  "protocols": [],
+  "operations": [],
+  "domains": [
+    "flofi-automations",
+    "flofi-security",
+    "flofi-workflow",
+    "flofi-wallet-execution",
+    "flofi-protocol-integrations",
+    "flofi-mcp"
+  ],
+  "dependsOn": [],
+  "appliesTo": {
+    "paths": [
+      "apps/reference-dapp/src/automations/*",
+      "apps/reference-dapp/src/domain/*automation*",
+      "apps/reference-dapp/src/server/*automation*",
+      "apps/reference-dapp/src/components/*automation*",
+      "apps/reference-dapp/backend/automation-*",
+      "apps/reference-dapp/src/app/*automation*",
+      "apps/reference-dapp/src/delegation/automation-*",
+      "apps/reference-dapp/src/admin/analytics/automations*",
+      "apps/reference-dapp/src/mcp/*automation*"
+    ],
+    "keywords": [
+      "automation",
+      "automations",
+      "dca",
+      "chainlink",
+      "price feed",
+      "automation scheduling",
+      "time zone"
+    ]
+  },
+  "capabilities": [],
+  "sources": [
+    {
+      "url": "https://raw.githubusercontent.com/smartcontractkit/chainlink-evm/f3d67c989afa73713d929912abce42551ee36afc/contracts/src/v0.8/shared/interfaces/AggregatorV3Interface.sol",
+      "publisher": "Chainlink",
+      "kind": "OFFICIAL_SDK",
+      "license": "MIT",
+      "status": "VERIFIED",
+      "reviewedRevision": "f3d67c989afa73713d929912abce42551ee36afc",
+      "reviewedDigest": "sha256:87fd1685e015c2001673b442c212f07847a64afa2f3b22bbbcb7f211ed293e88",
+      "reviewedAt": "2026-12-12",
+      "crossCheckedAgainst": [],
+      "notes": "AggregatorV3Interface source declares MIT. Checked decimals, description and round data against automations/price-source.ts. No feed addresses inferred."
+    }
+  ],
+  "guidance": "SKILL.md",
+  "guidanceDigest": "sha256:f1208f6a01405b50e0d6c663aa3f7ab9958052e5b91d0b3c6a3df8f886efdefd",
+  "reviewIntervalDays": 90,
+  "authority": "ENGINEERING_REFERENCE_ONLY",
+  "performance": []
+}

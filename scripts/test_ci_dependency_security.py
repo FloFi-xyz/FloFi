@@ -54,7 +54,17 @@ class Signer:
         keys = json.loads(subprocess.run([NODE, "-e", script], capture_output=True, text=True, check=True).stdout)
         self.private, self.public = keys["priv"], keys["pub"]
 
+        # Only the synthetic registry reuses signatures, scoped to this disposable key.
+        # Every gate invocation still verifies each archive and signature independently.
+        self.signatures = {}
+
     def sign(self, messages):
+        missing = sorted(set(messages) - self.signatures.keys())
+        if missing:
+            self.signatures.update(zip(missing, self._sign(missing), strict=True))
+        return [self.signatures[message] for message in messages]
+
+    def _sign(self, messages):
         script = ("const { createPrivateKey, sign } = require('node:crypto'); const i = JSON.parse(require('fs').readFileSync(0, 'utf8'));"
                   "const k = createPrivateKey(i.priv); process.stdout.write(JSON.stringify(i.messages.map(m => sign('sha256', Buffer.from(m), k).toString('base64'))))")
         return json.loads(subprocess.run([NODE, "-e", script], input=json.dumps({"priv": self.private, "messages": messages}),

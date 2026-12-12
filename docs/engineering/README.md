@@ -7,10 +7,12 @@ Claude Code uses 19 generated Read-only twins (no shell) of the same roles and
 contracts; see [the Claude Code guide](CLAUDE-CODE.md).
 
 Resolve current capability claims from the source, runtime gates and regression
-contracts. The latest cross-domain audit and its evidence are in the
+contracts. An earlier cross-domain audit and its evidence are in the
 [Agent Evolution build report](BUILD-FLOFI-AGENT-EVOLUTION-001-REPORT.md). The
-skills expansion to 29 reference skills is in
+historical expansion to 29 reference skills is in
 [BUILD-FLOFI-SKILLS-EXPANSION-002](BUILD-FLOFI-SKILLS-EXPANSION-002-REPORT.md).
+
+The [maintenance report](BUILD-FLOFI-ENGINEERING-MAINTENANCE-001.md) covers the current 32 reference skills, review selection and local handoff format.
 
 ## Ownership and review
 
@@ -59,8 +61,23 @@ Send only the selected guidance and suites needed for that review. Record the
 disposition of Agent Evolution recommendations in the PR, with links to any
 knowledge changes or the current evidence for retaining the existing guidance.
 
-Shared-core inventory rows expand financial/integration review. Changes to mapped
-test suites select their owners too. The impact command compares the explicit
+Read `directOwners`, `requiredBoundaries`, `sharedFinancialSources`, the tier reasons and `unlinkedTests` together.
+A source selects the primary owner and the module's explicit dependencies once. Shared financial core still
+expands across actions and consumers. The six Jupiter Perpetuals package files have dedicated owners and
+integration reviewers. A shared IR or registry change still gets the wider review.
+
+A mapped test keeps the module's full review assignments by default. A reviewed list in
+`suites.<id>.reviewers` narrows dependencies to those specific readers (for example transfers for a
+Batch Payment receipt), keeping all primary owners and linked isolation and authority boundaries. Shared
+financial tests also reach workflow, security and wallet execution. The focused test-only report lists
+the changed suites. Unlinked tests remain visible, including test harnesses. Check a matching source
+sibling or ask infrastructure to route a missing owner. Assign additional specialists when the diff
+shows a boundary outside the mapping. Only the full deterministic suite establishes test results.
+
+Skill guidance travels with its manifest. `impact` and `domain` give direct guidance paths and just
+the IDs of related skills. The standalone skill selector lists potential readers. Use the impact
+report for review assignments. A change to all role definitions legitimately reaches all 19 domains.
+The impact command compares the explicit
 base's merge-base to the working tree, including new untracked files; it never
 fetches or changes branches. It is advisory selection, never a CI test filter.
 CI continues to run the existing complete required suites on every PR.
@@ -84,6 +101,37 @@ model response, external AI service, credentials or financial operations. The
 CLI's intentional HTTP rejection is not an agent/model test. The command fails
 if the installed CLI cannot discover the roles. Verified with Codex 0.170.0.
 Project trust/managed settings can restrict availability; do not weaken them.
+
+## Resume a build across assistants
+
+Use one build ID throughout a dedicated branch. Set `FLOFI_REVIEW_BUILD` and, for another comparison
+ref, `FLOFI_REVIEW_BASE` before starting Claude so hooks see them. Defaults are the branch and
+`origin/main`. Run from the same worktree. Keep local snapshots private because they name files and sessions.
+
+```sh
+umask 077
+handoff=$(mktemp)
+python3 scripts/agent_guard.py handoff --base origin/main > "$handoff"
+```
+
+Add `--session ID` for each relevant Claude ledger if needed. Fill the JSON `notes` arrays with the
+approved scope, completed work, independent reviews and their reviewed commits, test commands and results,
+open findings, PR URL and certification SHA/status, and exact remaining steps. Keep credentials, prompts,
+raw logs and personal data out. Give the next local session the file path. Do not publish this file.
+
+```sh
+git status --short --branch
+git diff --stat
+git diff --cached --stat
+python3 scripts/agent_guard.py handoff --base origin/main --resume "$handoff" > "$handoff.next"
+```
+
+Refresh into a different private file. The command checks worktree, branch, build and merge base,
+recomputes Git state, reviewer bindings and gates, then carries forward only session references and
+manual notes. Investigate changed files even when their names are unchanged. If scope changed, take
+a new snapshot and reconcile notes manually. Verify the PR and CI against the actual head before
+acting. Codex findings are recorded as manual notes. They never become hook-observed Claude reviews.
+Run the normal checks on the final candidate. [Evidence rules](CLAUDE-CODE.md#lifecycle-ledger)
 
 ## Engineering skills
 
@@ -166,7 +214,8 @@ is fixture-only; automation proposals do not imply production delegated signing.
 Payment provider support is conditional and Mercado Pago does not charge. The
 platform fee is 80 bps, collected inside the execution the owner signs, and off
 unless collection is explicitly activated; universal bridge fee obligations are
-recorded `NOT_SETTLED`, and a Review made under the earlier policy keeps 10 bps.
+recorded `NOT_SETTLED`. Respect the [policy identity](../../apps/reference-dapp/src/platform-fee/policy.ts)
+and the applicable Review whenever economics change.
 The specialists never activate fee collection.
 
 Offline fixtures, replay, injected wallets and disposable forks establish their

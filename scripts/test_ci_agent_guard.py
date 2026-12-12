@@ -610,6 +610,131 @@ class EngineeringGuard(unittest.TestCase):
                        cwd=self.root, check=True)
         return subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root, capture_output=True, text=True).stdout.strip()
 
+    def test_scoped_evidence_reuses_only_unchanged_review_inputs(self):
+        base = self.commit_fixture()
+        source = self.data["modules"][0]["sources"][0]
+        self.write(source, "review me")
+        reviewed = self.commit_fixture()
+        identity = guard.review_identity(base, "maintenance", self.root)
+        plan = {**guard.impact(self.data, [source]), **identity}
+        event = {"agent": "flofi-swap", "head": reviewed, "dirty": False,
+                 "agentId": "s1", "v": 3, "scope": plan["scope"]}
+        result = {"result": "no-findings", "findings": 0, "highest": "none"}
+        run = self.runs({**event, "event": "subagent_start"},
+                        {**event, "event": "subagent_stop", "review": result})
+        def binding():
+            summary = guard.review_summary(self.data, plan, [run], root=self.root)
+            return next(row for row in summary["specialists"] if row["domain"] == "flofi-swap")["binding"]
+        self.assertEqual(binding(), "exact")
+        plan["scope"] = guard.review_identity(base, "other", self.root)["scope"]
+        self.assertEqual(binding(), "unverified")
+        plan.update(identity)
+        self.write("docs/other.md", "notes")
+        self.commit_fixture()
+        self.assertEqual(binding(), "unchanged inputs")
+        self.write(self.data["modules"][8]["sources"][0], "independent")
+        self.commit_fixture()
+        self.assertEqual(binding(), "unchanged inputs")
+        # A suite-specific reviewer also depends on the module under test.
+        suite = "pg-boundary"
+        self.data["suites"][suite]["reviewers"] = ["flofi-swap"]
+        self.data["modules"][8]["suites"].append(suite)
+        scoped = {**guard.impact(self.data, [self.data["suites"][suite]["path"]]), **identity}
+        self.assertFalse(guard.unchanged_review(self.data, scoped, "flofi-swap", reviewed, subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip(), self.root))
+        self.write(self.data["modules"][1]["sources"][0], "dependency")
+        self.commit_fixture()
+        self.assertEqual(binding(), "unverified")
+        self.write(source, "changed")
+        self.commit_fixture()
+        self.assertEqual(binding(), "unverified")
+        self.assertFalse(guard.unchanged_review(self.data, plan, "flofi-swap", "f" * 40, reviewed, self.root))
+
+    def test_other_build_failures_and_unscoped_events_do_not_pollute_current_review(self):
+        gate = {"event": "test", "gates": ["check"], "ok": False}
+        plan = {**guard.impact(self.data, []), "scope": "a" * 64}
+        run = self.runs(gate, {**gate, "scope": "b" * 64})
+        summary = guard.review_summary(self.data, plan, [run], root=self.root)
+        self.assertEqual(summary["problems"], [])
+        self.assertIn("Ignored 2 events", summary["warnings"][0])
+        run["events"].append({**gate, "scope": plan["scope"]})
+        self.assertIn("Recorded gate failed", str(guard.review_summary(self.data, plan, [run], root=self.root)["problems"]))
+
+    def test_handoff_captures_live_state_and_never_assumes_reviews(self):
+        base = self.commit_fixture()
+        self.write("docs/notes.md", "work")
+        plan = {**guard.impact(self.data, self.data["modules"][0]["sources"][:1]),
+                **guard.review_identity(base, "demo", self.root)}
+        snapshot = guard.handoff(self.data, plan, ["docs/notes.md"], [], self.root)
+        self.assertEqual(snapshot["head"], base)
+        self.assertEqual(snapshot["uncommitted"], ["?? docs/notes.md"])
+        self.assertEqual(snapshot["reviews"]["flofi-swap"]["binding"], "unverified")
+        self.assertEqual(snapshot["notes"]["prAndCertification"], [])
+
+    def test_test_only_and_skill_guidance_have_bounded_owners(self):
+        module = self.data["modules"][0]
+        module["dependencies"] += ["flofi-security", "flofi-wallet-execution"]
+        module["sources"].append("skills/protocols/demo/skill.json")
+        self.assertIn("flofi-swap", guard.impact(self.data, ["skills/protocols/demo/SKILL.md"])["domains"])
+        sibling = "packages/flofi-swap/src/index.test.ts"
+        plan = guard.impact(self.data, [sibling])
+        self.assertTrue(plan["testOnly"])
+        self.assertEqual(plan["unlinkedTests"], [sibling])
+        self.assertEqual(plan["domains"], ["flofi-bridge", "flofi-security", "flofi-swap", "flofi-wallet-execution"])
+        self.assertEqual(plan["suites"], [])
+        self.assertIn("flofi-bridge", guard.impact(self.data, [sibling, module["sources"][0]])["domains"])
+        self.assertEqual(guard.impact(self.data, ["tests/new.test.ts"])["domains"], [guard.MANIFEST_OWNER])
+
+    def test_scope_and_review_identity_cannot_mix_agents(self):
+        head = self.commit_fixture()
+        event = {"agent": "flofi-swap", "head": head, "dirty": False, "agentId": "s1"}
+        start = {**event, "event": "subagent_start"}
+        stop = {**event, "event": "subagent_stop", "review": {"result": "no-findings", "findings": 0, "highest": "none"}}
+        plan = guard.impact(self.data, self.data["modules"][0]["sources"][:1])
+        for bad in [{**stop, "agent": "flofi-chat"}, {**stop, "agent": "flofi-chat", "event": "handback"}]:
+            summary = guard.review_summary(self.data, plan, [self.runs(start, bad)], root=self.root)
+            self.assertIn("Unmatched reviewer", str(summary["problems"]))
+            self.assertTrue(all(row["binding"] == "unverified" for row in summary["specialists"]))
+        duplicate = guard.review_summary(self.data, plan, [self.runs(start, stop, stop)], root=self.root)
+        self.assertIn("Unmatched reviewer stop", str(duplicate["problems"]))
+
+    def test_narrow_selection_preserves_the_specific_action_boundaries(self):
+        data = guard.load()
+        for suite, reviewers in [("app.domain.market-execution", ["flofi-swap", "flofi-bridge"]),
+                                 ("app.domain.copilot-batch-payment-recipients", ["flofi-transfer-payments", "flofi-frontend-ux"]),
+                                 ("app.platform-fee.settlement.pg", ["flofi-admin-analytics", "flofi-transfer-payments"]),
+                                 ("app.mcp.market-approval.pg", ["flofi-mcp", "flofi-swap"]),
+                                 ("app.automations.market-monitoring.pg", ["flofi-swap", "flofi-protocol-integrations"]),
+                                 ("app.platform.batch-payment-capabilities", ["flofi-developers", "flofi-mcp"])]:
+            plan = guard.impact(data, [data["suites"][suite]["path"]])
+            self.assertTrue(plan["testOnly"])
+            self.assertTrue(set(reviewers + ["flofi-security", "flofi-wallet-execution"]) <= set(plan["domains"]))
+            self.assertLess(len(plan["domains"]), 10)
+        for name in ("app.user-funded.evm-reconcile", "app.mcp.batch-payment-approval.pg", "app.user-funded.groups-solana-batch"):
+            self.assertIn("flofi-transfer-payments", guard.impact(data, [data["suites"][name]["path"]])["domains"])
+        # Channel refusal is exercised before wallet handoff.
+        channel = guard.impact(data, [data["suites"]["app.channels.core.conversation-batch-payment"]["path"]])
+        self.assertEqual(set(channel["domains"]), {"flofi-channels", "flofi-chat", "flofi-transfer-payments",
+                                                  "flofi-security", "flofi-workflow", "flofi-data-privacy"})
+        # Settlement covers all five action families as well as accounting and isolation.
+        settlement = guard.impact(data, [data["suites"]["app.platform-fee.settlement"]["path"]])
+        self.assertEqual(set(settlement["domains"]), guard.BOUNDARIES | {
+            "flofi-bridge", "flofi-lending", "flofi-liquidity", "flofi-swap", "flofi-transfer-payments"})
+        # Without explicit narrowing the MCP test still selects its full dependency set.
+        request = guard.impact(data, [data["suites"]["app.mcp.request-facts"]["path"]])
+        self.assertTrue({"flofi-mcp", "flofi-developers", "flofi-channels"} <= set(request["domains"]))
+        for path in ["src/a.test-harness.ts", "src/test-utils/helper.ts"]:
+            self.assertEqual(guard.impact(data, [path])["unlinkedTests"], [path])
+        self.assertIn("flofi-security", guard.impact(data, ["apps/reference-dapp/AGENTS.md"])["domains"])
+        previous = {**self.data, "basis": "old"}
+        current = {**self.data, "basis": "new"}
+        self.assertEqual(guard.impact(current, [guard.MANIFEST], previous)["domains"], [guard.MANIFEST_OWNER])
+        current = copy.deepcopy(previous)
+        current["suites"]["boundary"]["reviewers"] = ["flofi-transfer-payments"]
+        self.assertEqual(guard.impact(current, [guard.MANIFEST], previous)["domains"],
+                         [guard.MANIFEST_OWNER, "flofi-transfer-payments"])
+        current["suites"]["boundary"]["reviewers"] = ["flofi-unknown"]
+        self.assertIn("invalid suite reviewers", str(guard.validate(current, self.paths, self.root)))
+
     def test_each_review_is_bound_to_the_commit_it_completed_on(self):
         head = self.commit_fixture()
         plan = {**guard.impact(self.data, self.data["modules"][0]["sources"][:1]), "base": "origin/main"}

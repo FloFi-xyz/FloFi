@@ -79,11 +79,18 @@ class SecretScan(unittest.TestCase):
             ("Wallet hex", "privateKey", "0x" + WALLET_VECTOR),
             ("Wallet phrase", "RECOVERY_PHRASE", PHRASE),
         ]
-        for label, name, value in fixture:
+        # One real scanner invocation, still one isolated input per family. A finding in
+        # another file must never mask a miss, even for fixtures sharing the same value.
+        args = []
+        for index, (_, name, value) in enumerate(fixture, start=1):
+            artifact = self.write(f"{index}/config.json", json.dumps({name: value}))
+            args.extend(["--artifact", artifact])
+        result = self.scan(*args)
+        for index, (label, _, value) in enumerate(fixture, start=1):
             with self.subTest(family=label):
-                artifact = self.write("config.json", json.dumps({name: value}))
-                message = self.assert_scan(self.scan("--artifact", artifact), 1, value)
+                message = self.assert_scan(result, 1, value)
                 self.assertIn("blocked publication", message)
+                self.assertIn(f"  input {index}, line 1", message.splitlines())
         value = SUFFIX + "!%{}:@!*+/"
         dotenv = self.write(".env", "FLOFI_SESSION_SECRET=" + value + "\n")
         self.assert_scan(self.scan("--artifact", dotenv), 1, value)

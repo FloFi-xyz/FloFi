@@ -30,7 +30,7 @@ fan-in:  certification (small): `python3 scripts/ci-observe.py verify` (the ledg
 | `certification-checks` | large + PostgreSQL | PostgreSQL suites, fork suite |
 | `certification-unit` | large, no database | `turbo run build` of the packages, then the unit and contract suites with their result guard |
 | `certification-browser-1..10` | medium + PostgreSQL | `ci_build_artifact.py unpack`, then the browser shards (critical tier first in job 1, composition last in job 10) |
-| `certification` | small | the ledger: every required stage and every planned browser profile, each exactly once, all for this revision |
+| `certification` | small | the ledger: every required stage and exactly one passing record per planned browser profile, all for this revision |
 
 Every job keeps its own loopback ports and disposable PostgreSQL. Status contexts keep their names
 (`ci/circleci: governance`, `certification-checks`, `certification-browser-1`, `certification-browser-2`, `certification`); the
@@ -41,11 +41,15 @@ After the governance gate, the engineering knowledge report uses the existing
 uses local Git data and adds no ledger stage. Review its recommendations with
 the PR diff. [Agent Evolution procedure](AGENT-EVOLUTION.md)
 
+On a warm tool archive hit the bootstrap hashes the bounded stream as it copies to a private file.
+A bad size, short copy, growing entry or digest mismatch falls back to the original verified download.
+Keep the exact branch-scoped cache key and the pinned checks on cold downloads.
+
 ### The build artifact
 
 `certification-build` writes `build.tar` (every workspace `packages/*/dist` and `apps/*/.next` without `.next/cache`) and a manifest
 with the revision, the `pnpm-lock.yaml` SHA-256 and the tar's SHA-256 (a build output with hard links fails the build job). Each browser
-job, after its own checkout and frozen install, refuses an artifact of another revision or lockfile, a digest mismatch, outputs that
+job, after its own checkout and frozen install, refuses an artifact of another revision or lockfile, a digest or byte count mismatch, missing or duplicate declared roots, outputs that
 already exist, members outside those output roots, absolute or `..` paths, devices and hard links, any member below a link of the
 archive, and links pointing anywhere but the checkout's `node_modules/`; it then extracts, from the same open file it hashed, with the
 tarfile `data` filter. Because the build job starts beside governance, it runs `governance_lite.py` itself before installing. CircleCI
@@ -62,6 +66,10 @@ manual placement. Each shard runs shortest first. `node scripts/guarded-release-
 
 Profiles longer than a shard's share run as parts with identical settings (`default-product-1..2`, `execution-continuity-1..3`); each
 part starts its own servers and database, and together the parts run exactly the former spec lists (`scripts/test_ci_optimization.py`).
+
+The ledger checks each result against its exit code and requires finite, nonnegative timings. Browser
+spec arguments must match the current plan in order. Refresh fixtures when the runner report schema
+changes. A report from another commit cannot fill a gap. Duration observations only guide placement.
 
 ## Pipeline lifecycle
 

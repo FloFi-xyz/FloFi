@@ -1,8 +1,8 @@
 {
   "format": "flofi.engineering-skill.v1",
   "id": "protocols/jupiter",
-  "title": "Jupiter Swap API v2 /build",
-  "version": "1.0.0",
+  "title": "Jupiter Swap Build and Perpetuals",
+  "version": "1.1.0",
   "networks": [
     "solana"
   ],
@@ -14,7 +14,10 @@
   ],
   "domains": [
     "flofi-swap",
-    "flofi-protocol-integrations"
+    "flofi-protocol-integrations",
+    "flofi-wallet-execution",
+    "flofi-security",
+    "flofi-workflow"
   ],
   "dependsOn": [
     "networks/solana",
@@ -26,20 +29,37 @@
       "packages/reference-compiler/src/jupiter.ts",
       "packages/reference-reconciler/src/jupiter.ts",
       "packages/action-registry/src/jupiter-*",
-      "apps/reference-dapp/src/state/jupiter-store.tsx"
+      "apps/reference-dapp/src/state/jupiter-store.tsx",
+      "packages/*/src/jupiter-perps*",
+      "packages/*/test/jupiter-perps*",
+      "apps/reference-dapp/src/*jupiter-perps*",
+      "packages/reference-compiler/test/jupiter-unlisted-mints.test.ts"
     ],
     "keywords": [
       "jupiter",
       "metis",
       "swap-v2",
       "jup.ag",
-      "mode-fast"
+      "mode-fast",
+      "perpetuals",
+      "perps",
+      "jupiter perps"
     ]
   },
   "capabilities": [
     {
       "actionType": "asset.swap.exact-input",
       "adapterId": "jupiter.swap-v2",
+      "chainId": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
+    },
+    {
+      "actionType": "perp.position.open",
+      "adapterId": "jupiter.perps",
+      "chainId": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
+    },
+    {
+      "actionType": "perp.position.close",
+      "adapterId": "jupiter.perps",
       "chainId": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
     }
   ],
@@ -78,11 +98,23 @@
       "reviewedDigest": null,
       "reviewedAt": null,
       "crossCheckedAgainst": [],
-      "notes": "Published page of the pinned sources above. Pending verification — blocked: developers.jup.ag is outside this session's allowed network (egress proxy 403 on CONNECT; WebFetch DNS ENOTFOUND), 2026-11-02."
+      "notes": "Official documentation. Retrieved 2026-12-12. Unpinned pending review of content, revision stability and licensing."
+    },
+    {
+      "url": "https://raw.githubusercontent.com/jup-ag/cli/d8d7386691535469f7d17705ebfc5f432b96feba/src/clients/PerpsClient.ts",
+      "publisher": "Jupiter",
+      "kind": "OFFICIAL_SDK",
+      "license": null,
+      "status": "PENDING_VERIFICATION",
+      "reviewedRevision": "d8d7386691535469f7d17705ebfc5f432b96feba",
+      "reviewedDigest": "sha256:5ccc0dd13575babba90a7b09fd630f1c215cde6174122e19887372f174d83653",
+      "reviewedAt": "2026-12-12",
+      "crossCheckedAgainst": [],
+      "notes": "Perps API client revision referenced by action-registry/src/jupiter-perps.ts. License pending review. Use local replay for integration checks."
     }
   ],
   "guidance": "SKILL.md",
-  "guidanceDigest": "sha256:b72e0f651ad1b4fcf5e1ff115ba4222c8a0fcc94f8bdcd9f2cbe2935de5596a3",
+  "guidanceDigest": "sha256:47c610c658d90cebea020a346b6e9370d1b6b4c9066b5c822261778ef44296c9",
   "reviewIntervalDays": 90,
   "authority": "ENGINEERING_REFERENCE_ONLY",
   "performance": [

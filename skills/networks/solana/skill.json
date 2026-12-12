@@ -2,7 +2,7 @@
   "format": "flofi.engineering-skill.v1",
   "id": "networks/solana",
   "title": "Solana transactions, blockhashes, lookup tables and fees",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "networks": [
     "solana"
   ],
@@ -117,7 +117,7 @@
       "reviewedDigest": null,
       "reviewedAt": null,
       "crossCheckedAgainst": [],
-      "notes": "Official Solana skills page named by the owner; not reachable from the build session. Its skill is pinned above from the official repository."
+      "notes": "The bounded HTTPS check returned an HTTP error on 2026-12-12. Leave unverified pending a successful check and provenance review."
     }
   ],
   "guidance": "SKILL.md",
