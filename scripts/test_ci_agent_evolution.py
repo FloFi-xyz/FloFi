@@ -83,7 +83,7 @@ class AgentEvolutionTest(unittest.TestCase):
         self.write(guard.MANIFEST, json.dumps(self.data))
         report = self.assess()
         self.assertEqual(["core"], report["inventoryChanges"])
-        self.assertEqual(["flofi-security", "flofi-wallet-execution", "flofi-workflow"], report["affectedDomains"])
+        self.assertEqual(["flofi-infrastructure-ci", "flofi-security", "flofi-wallet-execution", "flofi-workflow"], report["affectedDomains"])
 
     def test_required_suite_change_identifies_affected_domain(self):
         self.data["requiredUnitSuites"] = ["core.test"]
@@ -91,7 +91,7 @@ class AgentEvolutionTest(unittest.TestCase):
         report = self.assess()
         self.assertEqual({"requiredUnitSuites": {"added": ["core.test"], "removed": []}},
                          report["requiredSuiteChanges"])
-        self.assertEqual(["flofi-security", "flofi-workflow"], report["affectedDomains"])
+        self.assertEqual(["flofi-infrastructure-ci", "flofi-security", "flofi-workflow"], report["affectedDomains"])
 
     def test_engineering_instruction_changes_prompt_review(self):
         self.write("CLAUDE.md", "updated project instructions\n")

@@ -2,7 +2,7 @@
   "format": "flofi.engineering-skill.v1",
   "id": "protocols/orca",
   "title": "Orca Whirlpools concentrated liquidity",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "networks": [
     "solana"
   ],
@@ -65,7 +65,7 @@
       "reviewedDigest": null,
       "reviewedAt": null,
       "crossCheckedAgainst": [],
-      "notes": "Official site; not reachable from the build session network. Verify, pin and record before relying on it."
+      "notes": "The bounded HTTPS check returned an HTTP error on 2026-12-12. Leave unverified pending a successful check and provenance review."
     }
   ],
   "guidance": "SKILL.md",

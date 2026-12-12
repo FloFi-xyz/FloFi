@@ -56,6 +56,11 @@ SHARED_CORE_DOMAINS = frozenset({
     "flofi-transfer-payments", "flofi-wallet-execution", "flofi-mcp", "flofi-developers", "flofi-chat",
     "flofi-frontend-ux", "flofi-data-privacy", "flofi-channels", "flofi-automations",
 })
+# Changes to a suite do not change every consumer of each module citing it.
+# Retain its primary owners and explicitly linked authority and isolation reviewers.
+BOUNDARIES = frozenset({"flofi-security", "flofi-workflow", "flofi-wallet-execution", "flofi-data-privacy",
+                        "flofi-payments-billing"})
+TEST_PATH = re.compile(r"(?:\.(?:test|spec|test-harness)\.[^/]+$|^scripts/test_.*\.py$|^tests/|/(?:test|e2e|test-utils)/)")
 MAX_CONCURRENT_REVIEWS = 3
 LEDGER_LIMIT = 1 << 20  # the hook stops appending at this size
 # Instruction files: any edit selects every module. The manifest is compared with its base revision instead.
@@ -127,44 +132,14 @@ def claude_agent_text(agent):
              *((key, CLAUDE_FRONTMATTER[key]) for key in ("tools", "disallowedTools", "model"))]
     return "\n".join(["---", *(f"{key}: {value}" for key, value in front), "---", "",
         f"# {name} — FloFi engineering review specialist", "",
-        f"Generated from `.codex/agents/{name}.toml` by `python3 scripts/agent_guard.py claude-agents --write`.",
-        "Edit the Codex definition or the generator, not this file; `agent_guard.py check` refuses drift.", "",
-        f"You are the Claude Code twin of the Codex `{name}` specialist: a read-only reviewer of FloFi",
-        "repository changes for the main Claude session. You are development infrastructure, never an",
-        "end-user or runtime transaction agent. In Claude Code, specialists stay read-only; main owns all edits.", "",
-        "## Shared Codex/Claude contract", "", shared, "",
-        "## Specialty", "", specialty, "",
-        "## Domain ownership and regression responsibilities", "",
-        f"- Domain ID `{name}` is shared with `.codex/agents/{name}.toml` and with `primary`/`dependencies` in",
-        "  `docs/engineering/coverage.json`, the only ownership matrix. Do not keep or infer another one.",
-        f"- Main gives you the output of `python3 scripts/agent_guard.py domain {name} --base <ref>`: why you",
-        "  were selected, your tier, the changed paths in your scope and the touched modules (owned ones with their",
-        "  suites and gaps, dependency ones by ID). Ask main for `--full` when you need the whole contract. Without",
-        "  a report, Read `docs/engineering/coverage.json` and select the modules yourself.",
-        f"- Primary review: changed modules whose `primary` is `{name}`. Dependency review: changed modules that",
-        f"  list `{name}` in `dependencies`, and shared financial core when main assigns it.",
-        "- Regression duties: every mapped suite of an affected module still exists, still exercises the changed",
-        "  boundary and is not skipped, weakened or removed; required unit/PostgreSQL suites stay unconditional;",
-        "  new maintained files are explicitly owned in coverage.json or reported as unmapped.",
-        "- Report findings that belong to another domain to main with that domain ID instead of reviewing it in depth.", "",
-        "## How to review", "",
-        "1. Your only review tool is Read. You cannot run commands, search, list directories or run tests. Main runs",
-        "   `git diff`, `agent_guard.py impact|domain|review`, repository searches and test suites, and gives you",
-        "   the base, changed paths, relevant diffs and reports.",
-        "2. Read the changed files and the current source they touch (repository paths from main, the impact report",
-        "   or coverage.json `sources`), `executionCapabilityRegistry` and the mapped suites. Historical reports",
-        "   may be stale.",
-        "3. When you need a search, another diff, Git history or a test run, ask main in your findings with the exact",
-        "   command (for example `pnpm exec vitest run <suite path>`) and mark it not run.", "",
-        "## Boundaries", "",
-        f"- Read only, no shell. Your definition grants only Read, and the project hook `{CLAUDE_HOOK}` denies",
-        "  every other tool and any Read outside the repository, through `..`, into `.git`, of Git-ignored local",
-        "  state or of secret-named files for `flofi-*` agents. Report a denial instead of working around it.",
-        f"- The one exception is `{CLAUDE_HANDBACK}`, which Claude Code adds in auto mode to hand your report back to",
-        "  main. It writes and runs nothing; the hook allows it with exactly one non-empty `message`.",
-        "- Never edit, stage, commit, push, merge, deploy, change production configuration or credentials, or",
-        "  create, sign or broadcast transactions. Never spawn subagents.",
-        "- Never read, quote or summarize credentials, private keys, seed phrases, `.env` files or wallet secrets.", "",
+        f"Generated from `.codex/agents/{name}.toml` by `python3 scripts/agent_guard.py claude-agents --overwrite`.",
+        "Main owns all edits. This Claude reviewer always has Read only, even when Codex permits assigned edits.", "",
+        shared, "", "## Specialty", "", specialty, "",
+        f"Use the focused `agent_guard.py domain {name} --base <ref>` report from main. Check changed ownership, dependencies, suites",
+        "and gaps against `docs/engineering/coverage.json`. Check required unit and PostgreSQL cases stay unconditional.",
+        "Ask main for missing diffs, searches and test results. Never spawn agents, edit, run commands or read secrets.",
+        f"The guard in `{CLAUDE_HOOK}` confines Read to permitted repository files. Report denials to main.",
+        "The only extra tool allowed in auto mode delivers your report to main.", "",
         "## Findings contract", "",
         "Deliver one report to main, most severe first:",
         "- Each finding: severity (critical, high, medium or low), concrete defect, impacted `file:line` or",
@@ -278,6 +253,10 @@ def validate(data, paths, root=ROOT):
         errors.append("Project Codex configuration must retain the bounded agent pool")
     suites = data.get("suites", {})
     for name, suite in suites.items():
+        reviewers = suite.get("reviewers", [])
+        if (not isinstance(reviewers, list) or not all(r in DOMAINS for r in reviewers)
+                or len(reviewers) != len(set(reviewers))):
+            errors.append(f"{name}: invalid suite reviewers")
         path = suite.get("path")
         if not safe_path(path) or not (root / path).is_file() or (root / path).is_symlink():
             errors.append(f"{name}: missing or unsafe suite {path}")
@@ -391,7 +370,8 @@ def manifest_delta(previous, data):
         return None, "the base revision's manifest is unreadable"
     missing = object()
     other = sorted(key for key in previous.keys() | data.keys() if key not in MANIFEST_DIFF_KEYS
-                   and previous.get(key, missing) != data.get(key, missing))
+                   and previous.get(key, missing) != data.get(key, missing)
+                   and not (key == "basis" and all(isinstance(m.get(key), str) for m in (previous, data))))
     if other:
         return None, f"top-level manifest field changed ({', '.join(other)})"
     before, after = _module_index(previous), _module_index(data)
@@ -399,14 +379,20 @@ def manifest_delta(previous, data):
         return None, "a manifest revision is malformed"
     suites = {key for key in previous["suites"].keys() | data["suites"].keys()
               if previous["suites"].get(key) != data["suites"].get(key)}
+    # Updating only the explicit reviewer list does not change all modules citing the test.
+    contracts = {key for key in suites if key not in previous["suites"] or key not in data["suites"]
+                 or any(not isinstance(m["suites"][key], dict) for m in (previous, data))
+                 or {k: v for k, v in previous["suites"][key].items() if k != "reviewers"}
+                 != {k: v for k, v in data["suites"][key].items() if k != "reviewers"}}
     for field in ("requiredUnitSuites", "requiredPostgresSuites"):
-        suites |= set(previous.get(field, [])) ^ set(data.get(field, []))
+        contracts |= set(previous.get(field, [])) ^ set(data.get(field, []))
+    suites |= contracts
     modules = {}
     for key in before.keys() | after.keys():
         why = set()
         if before.get(key) != after.get(key):
             why.add("manifest record changed")
-        if any(suites.intersection(record["suites"]) for record in (before.get(key), after.get(key)) if record):
+        if any(contracts.intersection(record["suites"]) for record in (before.get(key), after.get(key)) if record):
             why.add("manifest suite contract changed")
         if why:
             modules[key] = {"before": before.get(key), "after": after.get(key), "why": sorted(why)}
@@ -453,11 +439,29 @@ def _selection(data, changed, previous=None):
         else:
             row[key].add(value)
 
+    tests, unlinked, direct, core = set(), set(), set(), set()
     for path in changed:
-        affected = [owners[path]] if path in owners else [
+        # A skill's guidance is reviewed with its digest-bearing manifest.
+        source = path.removesuffix("SKILL.md") + "skill.json" if path.startswith("skills/") and path.endswith("/SKILL.md") else path
+        affected = [owners[source]] if source in owners else [
             module for module in data["modules"]
             if any(data["suites"][suite]["path"] == path for suite in module["suites"])
         ]
+        if source not in owners and (affected or TEST_PATH.search(path)):
+            reviewers = {name for suite in data["suites"].values() if suite["path"] == path
+                         for name in suite.get("reviewers", [])}
+            mark(reviewers, "suite boundary")
+            tests.add(path)
+            if not affected:
+                unlinked.add(path)
+                # Keep unmapped regressions visible even when there is no corresponding source.
+                sibling = re.sub(r"(?:\.(?:pg|fork|remote|live))?\.(?:test|spec)\.", ".", path)
+                if sibling in owners:
+                    affected = [owners[sibling]]
+                else:
+                    mark([MANIFEST_OWNER], "unlinked test")
+        if path.endswith(("/AGENTS.md", "/CLAUDE.md")):
+            blanket.append("nested governance change")
         if path in GOVERNANCE_PATHS:
             blanket.append("governance change")
         elif path == MANIFEST:
@@ -469,6 +473,9 @@ def _selection(data, changed, previous=None):
             else:
                 manifest = {"mode": "diff", "modules": sorted(delta["modules"]), "suites": delta["suites"]}
                 mark([MANIFEST_OWNER], "coverage manifest changed")
+                for suite in delta["suites"]:
+                    for inventory in (previous, data):
+                        mark(inventory["suites"].get(suite, {}).get("reviewers", []), "suite boundary")
                 for key, row in sorted(delta["modules"].items()):
                     records = [record for record in (row["before"], row["after"]) if record is not None]
                     for record in records:  # previous and current owner and dependencies both review the change
@@ -483,9 +490,26 @@ def _selection(data, changed, previous=None):
                  "agent definition")
         for module in affected:
             modules[module["id"]] = module
-            select(module, "primary owner" if path in owners else "mapped suite changed")
-            suites.update(module["suites"])
-            touch([module], "sources" if path in owners else "suites", path)
+            direct.add(module["primary"])
+            if path in tests:
+                mark([module["primary"]], "unlinked sibling test" if path in unlinked else "mapped suite changed")
+                # Narrow only for suites with reviewed assignments. Unlinked sibling
+                # tests and suites without assignments retain all module dependencies.
+                if not reviewers:
+                    mark(module["dependencies"], "dependency")
+                    if module.get("sharedFinancialCore"):
+                        mark(SHARED_CORE_DOMAINS, "shared financial core")
+                else:
+                    mark(BOUNDARIES.intersection(module["dependencies"]), "dependency")
+                if module.get("sharedFinancialCore"):
+                    mark(["flofi-workflow", "flofi-security", "flofi-wallet-execution"], "financial regression")
+                suites.update(key for key in module["suites"] if data["suites"][key]["path"] == path)
+            else:
+                select(module, "primary owner")
+                if module.get("sharedFinancialCore"):
+                    core.add(path)
+                suites.update(module["suites"])
+            touch([module], "suites" if path in tests else "sources", path)
         if not affected and maintained(path):
             unmapped.append(path)
     for reason in dict.fromkeys(blanket):
@@ -495,7 +519,11 @@ def _selection(data, changed, previous=None):
             suites.update(module["suites"])
     tiers = {"must-review": sorted(name for name in domains if reasons[name] - DEPENDENCY_ONLY_REASONS),
              "dependency-only": sorted(name for name in domains if not reasons[name] - DEPENDENCY_ONLY_REASONS)}
-    plan = {"domains": sorted(domains), "tiers": tiers, "modules": sorted(modules), "suites": sorted(suites),
+    plan = {"directOwners": sorted(direct), "unaffected": sorted(set(DOMAINS) - domains),
+            "testOnly": bool(tests) and tests == set(changed), "unlinkedTests": sorted(unlinked),
+            "sharedFinancialSources": sorted(core),
+            "requiredBoundaries": sorted(domains & BOUNDARIES),
+            "domains": sorted(domains), "tiers": tiers, "modules": sorted(modules), "suites": sorted(suites),
             "unmapped": sorted(unmapped), "maxConcurrentSubagents": MAX_CONCURRENT_REVIEWS,
             "reasons": {name: sorted(items) for name, items in sorted(reasons.items())},
             "gaps": {name: row["gaps"] for name, row in sorted(modules.items()) if row.get("gaps")},
@@ -549,9 +577,14 @@ def domain_contract(data, domain, changed=None, focused=False, previous=None):
     paths = {
         "owned": sorted(p for p in changed if p in owners and owners[p]["primary"] == domain),
         "dependency": sorted(p for p in changed if p in owners and domain in owners[p]["dependencies"]),
-        "sharedFinancialCore": sorted(p for p in changed if p in owners and owners[p].get("sharedFinancialCore")),
+        "sharedFinancialCore": sorted(p for p in changed if domain in SHARED_CORE_DOMAINS and p in owners and owners[p].get("sharedFinancialCore")),
         "mappedSuites": sorted(p for p in changed if p in suite_paths),
     }
+    if focused:
+        paths["mappedSuites"] = sorted({p for row in detail["touched"].values() for p in row["suites"]
+                                        if any(domain == r["primary"] or domain in r["dependencies"] for r in row["records"])})
+        paths["mappedSuites"] = sorted(set(paths["mappedSuites"]) | {
+            row["path"] for row in data["suites"].values() if row["path"] in changed and domain in row.get("reviewers", [])})
     because, tier = plan["reasons"].get(domain, []), review_tier(plan, domain) or "not-selected"
     if not focused:
         return {**result, "changedPaths": paths, "selectedBecause": because, "tier": tier}
@@ -570,6 +603,9 @@ def domain_contract(data, domain, changed=None, focused=False, previous=None):
                 dependency_changes.append(key)
         elif domain in SHARED_CORE_DOMAINS and any(record.get("sharedFinancialCore") for record in records):
             touched_core.append(key)
+    if plan["testOnly"]:
+        for row in touched_owned:
+            row["suites"] = sorted(set(row["suites"]) & set(plan["suites"]))
     owned_suites = sorted({suite for row in touched_owned for suite in row["suites"] if suite in data["suites"]})
     return {
         **result, "report": "focused", "selectedBecause": because, "tier": tier, "changedPaths": paths,
@@ -614,6 +650,11 @@ def ledger_row(row):
         return None
     version = row.get("v") if type(row.get("v")) is int else 1
     clean = {"event": event, "t": stamp, "v": version}
+    if version >= 3:
+        scope = row.get("scope")
+        if version != 3 or scope is not None and not (isinstance(scope, str) and re.fullmatch(r"[a-f0-9]{64}", scope)):
+            return None
+        clean["scope"] = scope
     if event in {"subagent_start", "subagent_stop", "guard_deny", "handback"}:
         agent_id = row.get("agentId")
         clean.update(agent=name(row.get("agent")), agentId=agent_id if isinstance(agent_id, str)
@@ -717,13 +758,89 @@ def stream_sessions(stream_text):
     return {key: value for key, value in sessions.items() if value["agents"] or value["failed"]}
 
 
+def review_identity(merge_base, build=None, root=ROOT):
+    branch = subprocess.check_output(["git", "symbolic-ref", "--short", "HEAD"], cwd=root, text=True).strip()
+    build = build or os.environ.get("FLOFI_REVIEW_BUILD") or branch
+    scope = hashlib.sha256(f"{branch}\0{build}\0{merge_base}".encode()).hexdigest()
+    return {"branch": branch, "build": build, "mergeBase": merge_base, "scope": scope}
+
+
+def unchanged_review(data, plan, domain, start, head, root=ROOT):
+    """Prove an ancestor review still covers this domain. Unknown inputs require another review."""
+    if not start or not head or not plan.get("scope") or not plan.get("mergeBase"):
+        return False
+    try:
+        for older, newer in ((plan["mergeBase"], start), (start, head)):
+            subprocess.run(["git", "merge-base", "--is-ancestor", older, newer], check=True, cwd=root,
+                           capture_output=True, timeout=10)
+        delta = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", start, head],
+                                        cwd=root, timeout=10).decode().split("\0")
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        return False
+    paths = set(filter(None, delta))
+    # Changes to selection rules, inventory, build inputs or guidance are conservative invalidators.
+    if paths & (GOVERNANCE_PATHS | {"skills/registry.json", CLAUDE_HOOK, CLAUDE_SETTINGS, ".codex/config.toml",
+                                    "scripts/agent_guard.py", "scripts/skill_registry.py"}) or any(
+            PurePosixPath(path).name in {"AGENTS.md", "CLAUDE.md",
+                "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json", "vitest.config.ts"}
+            for path in paths):
+        return False
+    delta_plan = impact(data, paths, previous_manifest(start, root) if MANIFEST in paths else None)
+    if domain in delta_plan["domains"] or delta_plan["unmapped"] or delta_plan["unlinkedTests"]:
+        return False
+    # Cover the full source and suite inputs of each reviewed module and its immediate dependency domains.
+    # A dependency of an unrelated module is not a reason to repeat this review.
+    inputs = {domain}
+    assigned_suites = {key for key in plan["suites"] if domain in data["suites"][key].get("reviewers", [])}
+    for module in data["modules"]:
+        if module["id"] in plan["modules"] and (domain == module["primary"] or domain in module["dependencies"]
+                or assigned_suites.intersection(module["suites"])
+                or module.get("sharedFinancialCore") and domain in SHARED_CORE_DOMAINS):
+            inputs.update([module["primary"], *module["dependencies"]])
+    if any(module["primary"] in inputs and module["id"] in delta_plan["modules"] for module in data["modules"]):
+        return False
+    if MANIFEST in paths:
+        before = previous_manifest(start, root)
+        if not before or any(m["primary"] in inputs and m["id"] in delta_plan["modules"] for m in before["modules"]):
+            return False
+    if any(path.startswith("skills/") for path in paths):
+        # A skill can inform reviewers outside its primary coverage module.
+        registry = skill_registry(root)
+        if not registry:
+            return False
+        _, skills = registry.load(root)
+        for key, skill in skills.items():
+            if any(path.startswith(f"skills/{key}/") for path in paths) and inputs.intersection(skill["domains"]):
+                return False
+    return True
+
+
+def handoff(data, plan, changed, sessions, root=ROOT):
+    """Emit a local snapshot. Human notes are deliberately separate from observed evidence."""
+    summary = review_summary(data, plan, [read_runs(session, root) for session in sessions], root=root)
+    status = subprocess.check_output(["git", "status", "--short", "--untracked-files=all"], cwd=root, text=True)
+    return {**{k: plan[k] for k in ("build", "branch", "mergeBase", "scope")},
+            "worktree": str(root.resolve()), "head": summary["head"], "uncommitted": status.splitlines(),
+            "changed": changed, "sessions": sessions, "reviews": {
+                row["domain"]: {"status": row["status"], "binding": row["binding"], "commits": row["reviewedCommits"],
+                                "results": row["reviews"], "failures": row["failures"]}
+                for row in summary["specialists"]},
+            "recordedGates": summary["tests"], "problems": summary["problems"], "warnings": summary["warnings"],
+            "notes": {field: [] for field in ("approvedScope", "completed", "independentReviews", "tests",
+                                               "openFindings", "prAndCertification", "remaining")}}
+
+
 def review_summary(data, plan, runs, skips=None, reports=(), root=ROOT, streams=None, accepted=None):
     """Combine expected specialists with what hooks actually observed. Advisory only."""
     skips, streams, accepted = skips or {}, streams or {}, accepted or {}
     agents, tests, denials, definitions, peak = {}, [], Counter(), [], 0
+    excluded, invalid = 0, []
     for run in runs:
         running, session_head = set(), None
         for number, row in enumerate(run["events"]):
+            if plan.get("scope") and row.get("scope") != plan["scope"]:
+                excluded += 1
+                continue
             agent_id = row.get("agentId")
             key = f"{run['session']}/{agent_id}" if agent_id else None
             if row["event"] == "session_start" and isinstance(row.get("definitions"), dict):
@@ -731,12 +848,15 @@ def review_summary(data, plan, runs, skips=None, reports=(), root=ROOT, streams=
                 session_head = row.get("head")
             elif row["event"] == "subagent_start":
                 key = key or f"{run['session']}/#{number}"
+                if key in agents:
+                    invalid.append(f"Duplicate reviewer start in {run['session']} at event {number}")
+                    continue
                 failure = streams.get(run["session"], {}).get("failed", {}).get(agent_id)
                 legacy = row.get("v", 1) < 2  # only rows written before per-review binding use the session HEAD
                 agents[key] = {"agent": row.get("agent"), "status": "failed" if failure else "started",
                                "review": None, "error": failure, "session": run["session"],
                                "start": row.get("head") or (session_head if legacy else None),
-                               "startDirty": row.get("dirty")}
+                               "startDirty": row.get("dirty"), "began": row.get("t")}
                 if str(row.get("agent")).startswith("flofi-"):
                     running.add(key)
                     peak = max(peak, len(running))
@@ -746,21 +866,24 @@ def review_summary(data, plan, runs, skips=None, reports=(), root=ROOT, streams=
                 if key is None:
                     key = next((k for k, a in agents.items() if a["session"] == run["session"]
                                 and a["agent"] == row.get("agent") and a["status"] == "started"), None)
-                if key in agents and "handback" not in agents[key]:
+                if key not in agents or agents[key]["agent"] != row.get("agent") or agents[key]["status"] != "started":
+                    invalid.append(f"Unmatched reviewer handback in {run['session']} at event {number}")
+                elif "handback" not in agents[key]:
                     agents[key]["handback"] = row.get("review")
             elif row["event"] == "subagent_stop":
                 if key is None:  # match the oldest open start of the same agent in this session
                     key = next((k for k, a in agents.items() if a["session"] == run["session"]
                                 and a["agent"] == row.get("agent") and a["status"] == "started"),
                                f"{run['session']}/#{number}")
-                entry = agents.setdefault(key, {"agent": row.get("agent"), "status": "started", "review": None,
-                                                "error": None, "session": run["session"], "start": session_head,
-                                                "startDirty": None})
+                entry = agents.get(key)
+                if not entry or entry["agent"] != row.get("agent") or entry["status"] == "completed":
+                    invalid.append(f"Unmatched reviewer stop in {run['session']} at event {number}")
+                    continue
                 if entry["status"] != "failed":  # a reported termination is never upgraded
                     legacy = row.get("v", 1) < 2  # v2 rows record the stop HEAD; unknown stays unknown
                     # A delivered hand-back is the report main received; plain final text is not delivered then.
                     review = entry["handback"] if isinstance(entry.get("handback"), dict) else row.get("review")
-                    entry.update(status="completed", review=review,
+                    entry.update(status="completed", review=review, ended=row.get("t"),
                                  stop=row.get("head") or (entry["start"] if legacy else None), stopDirty=row.get("dirty"))
                 running.discard(key)
             elif row["event"] == "test":
@@ -777,7 +900,9 @@ def review_summary(data, plan, runs, skips=None, reports=(), root=ROOT, streams=
                                   timeout=10).stdout.strip() or None
     except (OSError, subprocess.SubprocessError):
         head_now = None
-    rows, problems, warnings = [], [], []
+    rows, problems, warnings = [], invalid, []
+    if excluded:
+        warnings.append(f"Ignored {excluded} events from other or unknown review scopes")
     for domain in plan["domains"]:
         seen = [a for a in agents.values() if a["agent"] == domain]
         done = [a for a in seen if a["status"] == "completed"]
@@ -786,12 +911,16 @@ def review_summary(data, plan, runs, skips=None, reports=(), root=ROOT, streams=
         status = ("completed" if done else "failed" if failed else "incomplete" if seen
                   else "skipped" if domain in skips else "not-invoked")
         reviewed = sorted({commit_label(a) for a in done})
-        # Clean review of HEAD: started and finished on HEAD with a known-clean worktree.
-        current_review = any(a.get("start") == a.get("stop") == head_now and a.get("startDirty") is False
-                             and a.get("stopDirty") is False and isinstance(a["review"], dict) for a in done)
+        clean = [a for a in done if a.get("start") and a.get("start") == a.get("stop")
+                 and a.get("startDirty") is False and a.get("stopDirty") is False
+                 and isinstance(a["review"], dict) and a["review"].get("result") != "blocked"]
+        exact = any(a["start"] == head_now for a in clean)
+        reused = not exact and any(unchanged_review(data, plan, domain, a["start"], head_now, root) for a in clean)
+        current_review = exact or reused
+        binding = "exact" if exact else "unchanged inputs" if reused else "unverified"
         rows.append({"domain": domain, "tier": review_tier(plan, domain),
                      "selectedBecause": plan.get("reasons", {}).get(domain, []),
-                     "reviewedCommits": reviewed,
+                     "reviewedCommits": reviewed, "binding": binding,
                      "defined": current.get(domain) is not None,
                      "discovered": any(domain in s["agents"] for s in streams.values()) if streams else None,
                      "failures": failed,
@@ -807,10 +936,15 @@ def review_summary(data, plan, runs, skips=None, reports=(), root=ROOT, streams=
         if done and not reviews:
             problems.append(f"{domain}: completed without a valid FLOFI_REVIEW_RESULT")
         if any(review.get("result") == "blocked" for review in reviews):
-            problems.append(f"{domain}: specialist reported its review as blocked")
+            # A later clean result resolves an earlier refusal only with ordered evidence.
+            blocked = [a for a in done if (a["review"] or {}).get("result") == "blocked"]
+            resolved = exact and all(a.get("ended") and any(
+                b["start"] == head_now and (b.get("began") or "") > a["ended"] for b in clean) for a in blocked)
+            (warnings if resolved else problems).append(f"{domain}: specialist reported its review as blocked"
+                                                        + (" (subsequently reviewed)" if resolved else ""))
         if done and head_now and not current_review:
             stale = f"{domain}: reviewed {', '.join(reviewed)}, not the current clean HEAD {head_now[:12]}"
-            if domain in accepted:
+            if domain in accepted and not plan.get("scope"):
                 warnings.append(f"{stale}; accepted: {accepted[domain]}")
             else:
                 problems.append(stale)
@@ -833,7 +967,7 @@ def review_summary(data, plan, runs, skips=None, reports=(), root=ROOT, streams=
         warnings.append(f"Earlier gate failures later passed: {', '.join(superseded)}")
     problems.extend(f"Recorded gate failed: {describe(key)}" for key, ok in sorted(latest.items()) if ok is False)
     try:
-        status = subprocess.run(["git", "--no-optional-locks", "status", "--porcelain"], cwd=root,
+        status = subprocess.run(["git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all"], cwd=root,
                                 capture_output=True, text=True, timeout=10)
         dirty_now = status.stdout.strip() if status.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
@@ -908,7 +1042,7 @@ def review_markdown(summary):
         if row["guardDenials"]:
             result += f"; {row['guardDenials']} guard denials"
         if row["reviewedCommits"]:
-            result += " @ " + ", ".join(row["reviewedCommits"])
+            result += " @ " + ", ".join(row["reviewedCommits"]) + " (" + row["binding"] + ")"
         seen = {True: "yes", False: "no", None: "not observed"}
         lines.append(f"| {row['domain']} | {row.get('tier') or '—'} | {', '.join(row['selectedBecause'])} | {seen[row['defined']]} | "
                      f"{seen[row['discovered']]} | {row['status']} | {result or '—'} |")
@@ -988,8 +1122,11 @@ def skill_selection(changed, domain=None, root=ROOT):
     if registry is None:
         return None
     selected = registry.select(root, paths=changed, domains_filter=[domain] if domain else None)
-    return {"skills": [{key: row[key] for key in ("id", "guidance", "verified", "reasons")} for row in selected["skills"]],
-            "reviewers": selected["reviewers"], "note": selected["note"]}
+    # Dependency guidance remains available on demand via skill_registry.py select.
+    direct = [row for row in selected["skills"] if any(r.startswith("path ") for r in row["reasons"])]
+    return {"related": [row["id"] for row in selected["skills"] if row not in direct],
+            "skills": [{key: row[key] for key in ("id", "guidance", "verified", "reasons")} for row in direct],
+            "note": "Optional guidance. Use impact domains for assignments. Related skills are available on demand."}
 
 
 def changed_paths(base, root=ROOT, *, include_renamed_sources=False):
@@ -1042,9 +1179,11 @@ def coverage_report(data):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["check", "impact", "report", "verify-results", "domain", "review", "claude-agents"])
+    parser.add_argument("command", choices=["check", "impact", "report", "verify-results", "domain", "review", "handoff", "claude-agents"])
     parser.add_argument("result_file", nargs="?", help="verify-results: Vitest JSON report; domain: domain ID")
     parser.add_argument("--base", help="Explicit Git ref to compare using merge-base; no network fetch")
+    parser.add_argument("--build", help="review/handoff: build identifier, defaults to FLOFI_REVIEW_BUILD or branch")
+    parser.add_argument("--resume", type=Path, help="handoff: refresh a private snapshot and carry forward only its manual notes")
     parser.add_argument("--full", action="store_true",
                         help="domain --base: print the complete contract instead of the modules this change touches")
     parser.add_argument("--stage", choices=["unit", "postgres"], default="unit", help="Test report's existing certification stage")
@@ -1054,7 +1193,7 @@ def main():
     parser.add_argument("--postgres-report", help="review: fresh Vitest JSON report for required PostgreSQL suites")
     parser.add_argument("--stream-json", action="append", default=[], help="review: claude -p stream-json output (discovery and session ID)")
     parser.add_argument("--accept-stale", action="append", default=[], metavar="DOMAIN=REASON",
-                        help="review: accept a specialist's review of an earlier commit, with a reason")
+                        help="legacy flag, cannot override scoped review freshness")
     parser.add_argument("--json", action="store_true", help="review: print JSON instead of Markdown")
     parser.add_argument("--strict", action="store_true", help="review: exit 1 on unresolved reviews or failures")
     parser.add_argument("--write", action="store_true", help="claude-agents: create missing generated agents")
@@ -1062,6 +1201,8 @@ def main():
     # Python 3.12.3 (CircleCI) otherwise leaves the optional result positional
     # unconsumed in `verify-results --stage postgres report.json`.
     args = parser.parse_intermixed_args()
+    if args.resume and args.command != "handoff":
+        parser.error("--resume is only for handoff")
     if args.command == "claude-agents":
         drift, messages = claude_sync(write=args.write, overwrite=args.overwrite)
         print("\n".join(messages or ["Claude agents: 19 generated twins match their Codex definitions"]))
@@ -1071,12 +1212,12 @@ def main():
         if not args.result_file:
             parser.error("verify-results requires the fresh Vitest JSON report path")
         errors = verify_results(data, json.loads(Path(args.result_file).read_text()), stage=args.stage)
-    elif args.command in {"impact", "domain", "review"}:
+    elif args.command in {"impact", "domain", "review", "handoff"}:
         if args.command != "domain" and not args.base:
             parser.error(f"{args.command} requires an explicit --base ref")
         if args.command == "domain" and not args.result_file:
             parser.error("domain requires a FloFi domain ID")
-        merge_base, changed = changed_paths(args.base) if args.base else (None, None)
+        merge_base, changed = changed_paths(args.base, include_renamed_sources=True) if args.base else (None, None)
         # Only a manifest edit needs the base revision's manifest; an unreadable one selects every module.
         previous = previous_manifest(merge_base) if changed and MANIFEST in changed else None
         if args.command == "domain":
@@ -1089,6 +1230,21 @@ def main():
             skills = skill_selection(changed)
             print(json.dumps({**result, **({"skills": skills} if skills is not None else {})}, indent=2))
             return int(bool(result["unmapped"]))
+        result.update(review_identity(merge_base, args.build), base=f"{args.base} ({merge_base[:12]})")
+        if args.command == "handoff":
+            sessions = args.session or ([os.environ["CLAUDE_CODE_SESSION_ID"]] if os.getenv("CLAUDE_CODE_SESSION_ID") else [])
+            prior = json.loads(args.resume.read_text()) if args.resume else None
+            if args.resume:
+                if not isinstance(prior, dict) or prior.get("scope") != result["scope"] or prior.get("worktree") != str(ROOT):
+                    parser.error("handoff scope changed. Inspect the new branch, worktree, build or merge base separately.")
+                sessions = list(dict.fromkeys([*prior["sessions"], *sessions]))
+            current = handoff(data, result, changed, sessions)
+            if prior:
+                current["notes"] = {key: prior["notes"][key] for key in current["notes"]}
+                current["previousHead"] = prior["head"]
+                current["warnings"].append("Carried notes are historical. Recheck uncommitted content and exact-head CI.")
+            print(json.dumps(current, indent=2))
+            return 0
         streams = {}
         for path in args.stream_json:
             streams.update(stream_sessions(Path(path).read_text()))
@@ -1102,7 +1258,7 @@ def main():
         if len(accepted) != len(args.accept_stale) or set(accepted) - set(DOMAINS):
             parser.error("--accept-stale takes DOMAIN=REASON with a known domain and a non-empty reason")
         reports = [(stage, path) for stage, path in (("unit", args.unit_report), ("postgres", args.postgres_report)) if path]
-        summary = review_summary(data, {**result, "base": f"{args.base} ({merge_base[:12]})"},
+        summary = review_summary(data, result,
                                  [read_runs(session) for session in sessions], skips, reports, streams=streams,
                                  accepted=accepted)
         print(json.dumps(summary, indent=2) if args.json else review_markdown(summary), end="\n" if args.json else "")

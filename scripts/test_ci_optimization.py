@@ -71,6 +71,14 @@ class ArchiveCache(unittest.TestCase):
         self.read()
         self.assertEqual(self.calls, 2)
 
+    def test_warm_multiblock_copy_verifies_without_rereading_the_private_file(self):
+        self.data = b'x' * (1024 * 1024 + 17)
+        self.digest = hashlib.sha256(self.data).hexdigest()
+        self.read()
+        with patch('hashlib.file_digest', side_effect=AssertionError('second pass')):
+            self.read(size=len(self.data))
+        self.assertEqual(self.calls, 1)
+
     def test_same_size_corruption_is_reverified(self):
         self.read()
         (self.cache / 'test.tgz').write_bytes(b'x' * len(self.data))
@@ -856,9 +864,13 @@ printf '%s\t%s\n' "$*" "${PLAYWRIGHT_JUNIT_OUTPUT_FILE:-}" >> "$FAKE_LOG"
 if [ -n "${FLOFI_CANDIDATE_BASELINES:-}" ]; then printf '%s\t%s\n' "$FLOFI_CANDIDATE_BASELINES" "$*" >> "$FAKE_LOG.candidates"; fi
 out=""; prev=""
 for arg in "$@"; do [ "$prev" = "--output" ] && out="$arg"; prev="$arg"; done
-rm -rf "$out"; mkdir -p "$out"  # Playwright empties its output directory first
+# Cloud orchestration also calls this double for non-browser commands without an output directory.
+if [ -n "$out" ]; then
+  if [ -e "$out" ]; then rm -rf -- "$out"; fi
+  mkdir -p "$out"
+fi
 if [ -n "${FAKE_JUNIT:-}" ] && [ -n "${PLAYWRIGHT_JUNIT_OUTPUT_FILE:-}" ]; then
-  mkdir -p "$(dirname "$PLAYWRIGHT_JUNIT_OUTPUT_FILE")"; printf '%s' "$FAKE_JUNIT" > "$PLAYWRIGHT_JUNIT_OUTPUT_FILE"
+  mkdir -p "${PLAYWRIGHT_JUNIT_OUTPUT_FILE%/*}"; printf '%s' "$FAKE_JUNIT" > "$PLAYWRIGHT_JUNIT_OUTPUT_FILE"
 fi
 case " $* " in *" --last-failed "*) exit "${FAKE_RERUN_STATUS:-1}";; esac
 for spec in "${FAKE_FAIL:-}" "${FAKE_FAIL_2:-}" "${FAKE_FAIL_3:-}" "${FAKE_FAIL_4:-}"; do
@@ -1043,8 +1055,9 @@ class CertificationLedger(unittest.TestCase):
         self.addCleanup(self.env.stop)
         for index, name in enumerate(self.observe.REQUIRED_STAGES):
             self.write(f'{index:032x}.json', {'name': name, 'job': 'certification-checks', 'revision': REVISION, 'start': index,
-                                              'outcome': 'success', 'duration': 1.0})
+                                              'outcome': 'success', 'exit_code': 0, 'duration': 1.0})
         plan = browser_plan()
+        self.profiles = plan['profiles']
         shards = [('critical', None, plan['critical']), *[('extended', f'{i}/{len(plan["shards"])}', names) for i, names in enumerate(plan['shards'], 1)],
                   ('composition', None, plan['composition'])]
         for phase, shard, names in shards:
@@ -1054,7 +1067,7 @@ class CertificationLedger(unittest.TestCase):
         (self.metrics / name).write_text(json.dumps(record))
 
     def write_report(self, label, phase, shard, names, status='PASS', revision=None):
-        rows = [{'name': name, 'specs': [], 'status': status, 'seconds': 1.0, 'exitCode': 0} for name in names]
+        rows = [{'name': name, 'specs': self.profiles.get(name, {}).get('specs', []), 'status': status, 'seconds': 1.0, 'exitCode': 0} for name in names]
         (self.metrics / 'browser' / (label + '.json')).write_text(json.dumps({'kind': 'guarded-browser', 'phase': phase, 'shard': shard, 'label': label,
                                                                                'revision': revision or REVISION, 'status': status, 'profiles': rows}))
 
@@ -1066,6 +1079,19 @@ class CertificationLedger(unittest.TestCase):
         status, output = self.verify()
         self.assertEqual(status, 0, output)
         self.assertIn('Certification ledger: PASS', output)
+
+    def test_success_labels_cannot_hide_nonzero_exits_invalid_timing_or_different_specs(self):
+        for browser, changes in [(False, [{'exit_code': 1}, {'exit_code': False}, {'duration': None}, {'duration': -1}]),
+                                (True, [{'exitCode': 1}, {'exitCode': None}, {'seconds': float('nan')}, {'specs': []}])]:
+            path = next((self.metrics / 'browser' if browser else self.metrics).glob('*.json'))
+            saved = path.read_text()
+            for mutation in changes:
+                with self.subTest(mutation=mutation):
+                    record = json.loads(saved)
+                    (record['profiles'][0] if browser else record).update(mutation)
+                    path.write_text(json.dumps(record))
+                    self.assertEqual(self.verify()[0], 1)
+            path.write_text(saved)
 
     def test_missing_failed_or_incomplete_stage_fails(self):
         for mutation in ['missing', 'failure', 'incomplete', 'superseded', 'cancelled/interrupted']:
@@ -1175,8 +1201,19 @@ class BuildArtifact(unittest.TestCase):
             add(tar)
         with tarfile.open(archive) as tar:
             members = len(tar.getmembers())
-        self.manifest.update(sha256=hashlib.sha256(archive.read_bytes()).hexdigest(), members=members)
+        self.manifest.update(sha256=hashlib.sha256(archive.read_bytes()).hexdigest(), members=members, bytes=archive.stat().st_size)
         (self.out / 'manifest.json').write_text(json.dumps(self.manifest))
+
+    def test_inconsistent_output_manifest_is_refused_before_writing(self):
+        for update, reason in [({'bytes': self.manifest['bytes'] + 1}, 'byte count'),
+                               ({'roots': self.manifest['roots'] + ['packages/absent/dist']}, 'output root'),
+                               ({'roots': self.manifest['roots'] * 2}, 'output root')]:
+            with self.subTest(update=update):
+                (self.out / 'manifest.json').write_text(json.dumps({**self.manifest, **update}))
+                status, errors = self.unpack()
+                self.assertEqual(status, 1)
+                self.assertIn(reason, errors)
+                self.assertFalse((self.consumer / 'packages').exists())
 
     def test_round_trip_extracts_only_runtime_outputs(self):
         self.assertEqual(self.manifest['revision'], REVISION)

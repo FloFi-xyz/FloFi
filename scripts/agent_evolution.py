@@ -124,10 +124,8 @@ def assess(root, base, today, upstream=None):
     unlinked_tests = sorted(path for path in tests if path not in suites and (root / path).is_file())
     affected_domains = {Path(path).stem for path in roles if Path(path).stem in guard.DOMAINS}
     if base is not None:
-        for key in selected_modules:
-            for module in (prior_modules.get(key), current_modules.get(key)):
-                if module:
-                    affected_domains.update((module["primary"], *module["dependencies"]))
+        # Keep suite boundaries, direct ownership and manifest deltas aligned with the actual review roster.
+        affected_domains.update(guard.impact(data, changed, before)["domains"])
     actions = []
     if changed_sources or capabilities or roles or docs:
         actions.append("Compare changed behavior with the affected role guidance. Verify availability, gates and evidence against current source.")

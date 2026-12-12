@@ -4,8 +4,10 @@
  * sequence facts) at most once. The memo lives in the request that created it and nowhere else: another request, another principal or a
  * later call reads again, and nothing owner-scoped (a run, a record, an evidence, a journal, a preview) is ever remembered.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STRATEGY_EXAMPLES } from '../engine/strategy-examples';
+import { BASE_MAINNET_HARNESS } from '../server/base-mainnet';
+import { BASE_TOKEN_LIST_TEXT } from '../server/base-mainnet.test-harness';
 import { credential, gatewayEnv, session } from './gateway.test-harness';
 import { requestFacts, type McpRuntime } from './runtime';
 
@@ -90,6 +92,15 @@ describe('the MCP gateway reads each deployment fact once per request', () => {
   const alice = { principal: 'mcp-alice', token: credential(), wallets: ['0x' + '1'.repeat(40)] };
   const bob = { principal: 'mcp-bob', token: credential(), wallets: ['0x' + '2'.repeat(40)] };
   const env = gatewayEnv([alice, bob]);
+
+  // Exercise the real catalog parser without depending on a running loopback server.
+  beforeEach(() => {
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url !== BASE_MAINNET_HARNESS.tokenList) throw new Error('Unexpected catalog request');
+      return new Response(BASE_TOKEN_LIST_TEXT);
+    });
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
 
   it('review_strategy of a catalog-backed swap reads the flow\'s mode once (before: twice, once for the catalog and once for the review)', async () => {
     const c = counting();

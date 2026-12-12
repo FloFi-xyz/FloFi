@@ -1,0 +1,68 @@
+{
+  "format": "flofi.engineering-skill.v1",
+  "id": "engineering/market-intelligence",
+  "title": "CoinGecko market intelligence and mint continuity",
+  "version": "1.0.0",
+  "networks": [],
+  "protocols": [],
+  "operations": [],
+  "domains": [
+    "flofi-protocol-integrations",
+    "flofi-chat",
+    "flofi-mcp",
+    "flofi-swap",
+    "flofi-automations",
+    "flofi-security",
+    "flofi-frontend-ux",
+    "flofi-workflow",
+    "flofi-wallet-execution",
+    "flofi-bridge"
+  ],
+  "dependsOn": [],
+  "appliesTo": {
+    "paths": [
+      "apps/reference-dapp/src/server/*market*",
+      "apps/reference-dapp/src/server/coingecko-*",
+      "apps/reference-dapp/src/domain/*market*",
+      "apps/reference-dapp/src/*/token-intelligence*",
+      "apps/reference-dapp/src/*/portfolio-intelligence*",
+      "apps/reference-dapp/src/automations/market-*",
+      "apps/reference-dapp/src/mcp/*market*",
+      "apps/reference-dapp/src/state/copilot-market-reads*",
+      "apps/reference-dapp/src/app/*market*",
+      "apps/reference-dapp/src/app/portfolio-intelligence*",
+      "apps/reference-dapp/src/domain/onchain-*",
+      "apps/reference-dapp/src/i18n/pt-market-*",
+      "apps/reference-dapp/src/i18n/pt-portfolio-intelligence*",
+      "apps/reference-dapp/src/appv2/market-*",
+      "packages/reference-compiler/test/jupiter-unlisted-mints.test.ts"
+    ],
+    "keywords": [
+      "coingecko",
+      "mint resolution",
+      "market intelligence",
+      "market monitoring",
+      "token discovery"
+    ]
+  },
+  "capabilities": [],
+  "sources": [
+    {
+      "url": "https://docs.coingecko.com/reference/onchain-simple-price",
+      "publisher": "CoinGecko",
+      "kind": "OFFICIAL_DOCS",
+      "license": null,
+      "status": "PENDING_VERIFICATION",
+      "reviewedRevision": "site snapshot 2026-12-12",
+      "reviewedDigest": "sha256:8dec87229962a7f78d4aae820fd7731391bdd73b30965b0533f45a6277faf1b9",
+      "reviewedAt": "2026-12-12",
+      "crossCheckedAgainst": [],
+      "notes": "Network and token address inputs checked against server/coingecko-onchain.ts. Mutable documentation, redistribution terms unverified. Reference only."
+    }
+  ],
+  "guidance": "SKILL.md",
+  "guidanceDigest": "sha256:9d0054e9ea5d03115b622d6eecfde915c46185995224b408d378934c9bb46cad",
+  "reviewIntervalDays": 90,
+  "authority": "ENGINEERING_REFERENCE_ONLY",
+  "performance": []
+}
