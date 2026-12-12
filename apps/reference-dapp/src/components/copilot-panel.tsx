@@ -49,7 +49,9 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
    * BUILD-FLOFI-UX-AUTOMATION-001: who owns the chat's automation proposal — the wallet of its route's kind (`kind`), with that wallet's own proof;
    * null owner: that kind of wallet is not connected. Absent: the panel's owner and proof, as before.
    */
-  automation?: { readonly owner: WorkflowOwner | null; readonly kind: 'solana' | 'eip155' | null; readonly proof: ReturnType<typeof useWalletProof> } | undefined;
+  automation?: { readonly owner: WorkflowOwner | null; readonly kind: 'solana' | 'eip155' | null; readonly proof: ReturnType<typeof useWalletProof>;
+    /** The proposal was created (its wallet then also answers the chat's follow-ups about it, in the automation manager). */
+    readonly onCreated?: (() => void) | undefined } | undefined;
   /** BUILD-FLOFI-UX-EDITOR-FINOPS-001 (section 10): the composer's hint for the Editor stage (Create, Simulate or Execute). */
   placeholder?: string | undefined;
   /** A local hint for the stage (e.g. C2: the Review expired): shown beside the conversation, never sent, stored or added to it. */
@@ -129,8 +131,9 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
         {!copilot.streamed?.text || streamProgressLabel(copilot.streamed) ? <p>{tr(copilot.streamed ? streamProgressLabel(copilot.streamed) ?? "Interpreting your message…" : "Interpreting your message…")}</p> : null}</div>),
       conversation.automation && <CopilotAutomationProposal key="automation-proposal" input={conversation.automation} owner={automation ? automation.owner : owner}
         {...(automation ? { proof: automation.proof, walletKind: automation.kind } : proof ? { proof } : {})} dismiss={conversation.dismissAutomation}
-        onCreated={() => conversation.copilot.automationCreated?.()}/>,
-      conversation.manage && <CopilotAutomationManager key="automation-manage" operation={conversation.manage.operation} request={conversation.manage.request} owner={owner} {...(proof ? { proof } : {})}
+        onCreated={() => { conversation.copilot.automationCreated?.(); automation?.onCreated?.(); }}/>,
+      conversation.manage && <CopilotAutomationManager key="automation-manage" operation={conversation.manage.operation} request={conversation.manage.request}
+        owner={automation ? automation.owner : owner} {...(automation ? { proof: automation.proof } : proof ? { proof } : {})}
         dismiss={conversation.dismissManage}/>,
       ...planAt === null && planCard ? [planCard] : []]}
     </div>

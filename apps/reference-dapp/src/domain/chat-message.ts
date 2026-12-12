@@ -51,8 +51,8 @@ export type ChatMessage = {
    */
   readonly focus?: string;
   /**
-   * BUILD-FLOFI-UX-AUTOMATION-001: the plan changed in this message's turn (its content, stage or execution phase). The plan card is shown at the
-   * end of the turn of the latest message so marked, never under a later, unrelated reply. Kept in history, so a reload or a reopened conversation
+   * BUILD-FLOFI-UX-AUTOMATION-001: the plan changed in this message's turn (its content, stage or lifecycle). The plan card is shown at the end of
+   * the turn of the latest message so marked (before the person's next message), never under a later, unrelated reply. Kept in history, so a reload or a reopened conversation
    * shows the card where it was. Presentation only: never authority for any workflow, Review, wallet or execution fact.
    */
   readonly plan?: true;

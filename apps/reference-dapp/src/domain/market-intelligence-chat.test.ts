@@ -365,7 +365,8 @@ describe('BUILD-FLOFI-UX-AUTOMATION-001: the number of results the person asked 
   it('reads a count next to what is listed, in English and Portuguese, never a filter\'s number or a time window', () => {
     for (const [text, count] of [['mostra os 5 tokens com maior volume da solana', 5], ['top 3 trending tokens on solana', 3], ['show me 8 new pools on solana', 8],
       ['quais as cinco moedas em alta na solana?', 5], ['the 2 newest pools on solana', 2], ['me mostre os 20 primeiros tokens', 20]] as const) expect(requestedCount(text)).toBe(count);
-    for (const text of ['trending solana tokens', 'pools with liquidity above 100k on solana', 'tokens das últimas 24h na solana', 'tokens com volume acima de 5 milhões'])
+    for (const text of ['trending solana tokens', 'pools with liquidity above 100k on solana', 'tokens das últimas 24h na solana', 'tokens com volume acima de 5 milhões',
+      'pesquise um token chamado BONK', 'research the one called BONK'])
       expect(requestedCount(text)).toBeNull();
   });
   it('shows the count asked for, keeps only those for follow-ups, and says when fewer matched or the list is capped', () => {

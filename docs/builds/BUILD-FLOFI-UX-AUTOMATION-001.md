@@ -21,8 +21,10 @@ rounding, selection and the responsive grid are untouched.
   other than Create was selected.
 - **Fix.** The conversation marks the FloFi message of the turn in which the plan changed (`ChatMessage.plan`): its content (workflow or
   revision), a step forward in its lifecycle (simulated and reviewed, executing, finished; `planStage` in `state/flofi-conversation.ts`) or the
-  stage the V2 editor shows. The last appended message is tracked synchronously, because FloFi's confirmation is appended before the render
-  that shows the change; while the person's message is still the last one, FloFi's next message carries the mark. The panel draws the card
+  stage the V2 editor shows. The last appended message is tracked synchronously (FloFi's confirmation is appended before the render that shows
+  the change) and marked at once; FloFi's next message of that turn is written with the mark too, so the account history, which appends each
+  message once, keeps it; the person's next message ends the turn. The conversation is one flat keyed list, so the card is moved, never
+  remounted, when its place changes (the stage it holds keeps its state). The panel draws the card
   before the person's next message after the latest marked turn, else at the end, as before (`planCardPlace`). A question FloFi closes because
   the person asked something else, or a Review that lapses, is not a step forward and marks nothing.
 - **Reload and history.** The mark is kept with the message (`storedMessage` accepts `plan: true` on FloFi's messages only), so a reload or a
@@ -48,25 +50,27 @@ breaks (`white-space: pre-line`). Verified desktop light and dark and 390×844.
   message ("compra recorrente de sol toda sábado as 12:00") was answered as an aside, which closes the request, so its words never counted;
   "toda sábado" (gender), "sabado" (no accent) and "por semana" were not recognized; each refusal spent the clarification budget until the
   request ended. Only the isolated line "sábado" after "toda semana" matched.
-- **Fix, without a phrase router.** The model's draft now carries `frequency`, `weekday` and `timezone` (it reads them from the whole
-  conversation, the latest change winning: "muda para domingo", "prefiro às 15h", "faz isso diariamente"). FloFi only checks that each value is
-  the person's own: their words in this conversation (their earlier messages and the open request) name it, in any usual spelling (accents,
-  plurals, "toda/todo/cada", "aos", 12h, 15h30, 3pm, meio-dia). A weekly schedule still needs the person's own sign that it repeats (a weekly
-  word, "every/toda Saturday", a plural, "recorrente"); an excluded weekday, an unsupported rhythm ("a cada duas semanas") or two weekdays in the
-  latest schedule message are asked, never narrowed. A value the person never stated is still refused. With no frequency from the model, the
-  person's words alone decide when they say one thing. The agent's tool description asks it to fill every field from the whole conversation.
-- **Intentional test change.** `copilot-automation.test.ts` asserted that a later "Buy ETH every day" could not reuse values from an earlier,
-  already proposed request. By the owner's instruction those values are not asked again; the assertion now checks that a value the person
-  never stated (25) is still refused.
+- **Fix, without a phrase router.** The model's draft now carries `frequency`, `weekday` and `timezone` (it reads them from the conversation,
+  the latest change winning: "muda para domingo", "prefiro às 15h", "faz isso diariamente"). FloFi only checks that each value is the person's
+  own, in the words of **this request**: their messages since FloFi's last proposal (so the aside answered before the request opened counts),
+  the open request, and, for a change to the proposal FloFi just showed (not a new request, by the same rule `rescheduleDraft` already uses),
+  the words that grounded that proposal. A request FloFi already proposed lends nothing to a new one. Spellings: accents, plurals,
+  "toda/todo/cada", "aos", 12h, 15h30, 3pm, meio-dia. A weekly schedule still needs the person's own sign that it repeats (a weekly word,
+  "every/toda Saturday", a plural, "recorrente"). The latest message that states a schedule or a time is the schedule: a value the model kept
+  after the person changed it is asked again, as are "Monday and/or Tuesday", "every day except Sunday" and unsupported rhythms ("a cada duas
+  semanas"). Exclusions (an excluded weekday, a rhythm, test-network words, a trade word in a watch request) are read from the latest message
+  or the open request, so an earlier word never blocks a request for good. With no frequency from the model, only the open request's words
+  decide. A value the person never stated is still refused. The agent's tool description asks it to fill every field from the conversation.
 - Explicit confirmation before creating an automation is unchanged.
 
 ## 5. Automation time zone
 
 - **Finding.** The web chat sends the browser's own time zone (`Intl.DateTimeFormat().resolvedOptions().timeZone`) and the proposal used it;
   nothing in the code derives a zone from the language. "America/Sao_Paulo" in the attached proposal is the zone that browser reported.
-- **Fix.** An explicitly requested zone is respected: the draft's `timezone` (IANA, validated) is used when the person's words ask for it (the
-  zone id, its place, a distinctive word of its English or Portuguese name such as "Brasília" or "Portugal", or a cue such as "horário de",
-  "fuso", "UTC"); otherwise the device's zone. It stays through later turns (the model carries it), is persisted with the rule and shown in the
+- **Fix.** An explicitly requested zone is respected: the draft's `timezone` (IANA, validated) is used only when the person's words name that
+  zone (its id, its place, a common English or Portuguese name of the place such as "Lisboa" or "Tóquio", the distinctive part of its localized
+  name such as "Brasília" or "Portugal", its abbreviation, or "UTC"/"GMT" for UTC); a mere mention of time zones ("no meu fuso") keeps the
+  device's zone. It stays through later turns (the model carries it), is persisted with the rule and shown in the
   proposal. The scheduler already follows the rule's IANA zone, including daylight saving (`automations/schedule.ts`, unchanged).
 
 ## 6. Automations in production
@@ -77,7 +81,8 @@ breaks (`white-space: pre-line`). Verified desktop light and dark and 390×844.
   is not enabled on this deployment").
 - **Fix.** The chat proposal now belongs to the wallet of its route's kind (`automationWalletKind`): the Solana session for a Solana route, the
   EVM wallet for Base or Ethereum, with that wallet's own session proof. With that kind of wallet not connected, the card says which one to
-  connect. A route the deployment does not hand off states the server's own reason (`ERROR_TEXT`, for example "Real-funds automations are
+  connect; follow-ups about an automation created in the conversation ("muda para domingo") read that same wallet's rules. A route the
+  deployment does not hand off states the server's own reason (`ERROR_TEXT`, for example "Real-funds automations are
   disabled on this deployment"). The server re-verifies the owner and every limit on create, as before. After creation the card says where the
   automation is listed (the Automations page acts for the wallet selected in the wallet selector).
 - **Production configuration (read as variable names and startup logs only; no value was read).** The API logs `automation.api_enabled`
@@ -92,7 +97,10 @@ breaks (`white-space: pre-line`). Verified desktop light and dark and 390×844.
   - `FLOFI_AUTOMATION_CHAINLINK_RPC_URL=${{flofi-worker.FLOFI_AUTOMATION_CHAINLINK_RPC_URL}}`
   - `FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS=base,ethereum,solana`: the mainnet networks of the existing routes (USDC ⇄ WETH on Base and
     Ethereum, USDC ⇄ SOL on Solana). The variable exists; its current value was not read. If it already lists these networks, leave it.
-  No other variable changes. The API restarts with the change; its log must say `automation.api_enabled` again.
+  No other variable changes. The API restarts with the change; its log must say `automation.api_enabled` again. Side effect to know: with a
+  price source configured, the API also uses it for its display-only USD estimates (`deploymentPriceSource`), reading the Chainlink feeds on
+  Base. `docs/deploy/AUTOMATIONS.md` §7 asks for the owner's decision and the legal review Channels and MCP require before listing mainnet
+  networks.
 - The execution boundary is unchanged: creating an automation authorizes no spending; each occurrence still needs a fresh simulation, Review,
   explicit approval and the owner's wallet signature; delegated execution stays retired.
 
@@ -110,8 +118,10 @@ breaks (`white-space: pre-line`). Verified desktop light and dark and 390×844.
   escapes, so a name is always text, never formatting, a link, a table column or a visual block. The full mints stay in the conversation for
   follow-ups ("research the 2nd") and any supported operation.
 - **Requested counts.** "os 5 tokens", "top 3" or "cinco moedas" next to what is listed shows that many rows (at most ten, the provider view
-  FloFi reads) and only those can be referred to; fewer matches are said ("Only 4 matched among the pools read; you asked for 8"), and nothing
-  is invented.
+  FloFi reads) and only those can be referred to; fewer results are said ("Only 4 results are available among the pools read; you asked for
+  8"), and nothing is invented. An article is no count ("pesquise um token chamado BONK"), and a list to pick a token from is never shortened.
+- **Tables.** A comparison's first column is row headers; a table wider than the reply scrolls inside a region the keyboard can reach. Long names
+  are shortened in tables only (research shows them in full).
 - FloFi's other plain answers keep their line breaks. The agent remains free to present its own replies.
 
 ## Verification
@@ -125,11 +135,21 @@ breaks (`white-space: pre-line`). Verified desktop light and dark and 390×844.
   390×844 (a wide table scrolls inside its own frame); light and dark.
 - Gates: see the PR for `pnpm check`, governance and certification results.
 
+## Intentional test changes
+
+- `copilot-automation-proposal.test.tsx`: a route the deployment does not hand off now shows the server's reason ("Real-funds automations are
+  disabled on this deployment") instead of the generic sentence.
+- `market-intelligence-chat.test.ts`: assertions follow the Markdown format (a table row per token with its shortened mint; the full mint in
+  research and in the conversation's list).
+
 ## Limitations
 
 - Real-model behavior with the new draft fields, the live CoinGecko answers and an end-to-end automation in production were not exercised
   from this build; they need the production acceptance test after the configuration change.
-- The Automations page lists rules for the wallet selected in the wallet selector; a Solana automation is listed with the Solana wallet
-  selected.
+- The Automations page lists rules for the wallet selected in the wallet selector, and the stages' automation notice follows the plan's wallet;
+  a Solana automation is listed with the Solana wallet selected.
+- A plan mark added to a message the account history already holds reaches it through FloFi's next message of that turn; if FloFi writes none
+  before the person's next message, a conversation reopened from the account history places the card at the previous mark (this tab's copy
+  is exact).
 - Timezone grounding accepts the model's zone when the person's words carry an explicit time-zone cue; the proposal always shows the zone for
   review before creation.

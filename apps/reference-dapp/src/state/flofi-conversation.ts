@@ -358,22 +358,28 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   const append = (scope: number, ...list: Omit<ChatMessage, 'id'>[]) => {
     if (scope !== session.current) return;
     const key = threadKey.current, added = list.map(message => ({ ...message, id: ids.current++ }) as ChatMessage);
-    const marked = planDeferred.current !== null && planDeferred.current === key ? added.findIndex(message => message.role !== 'you') : -1;
-    if (marked >= 0) { planDeferred.current = null; added[marked] = { ...added[marked]!, plan: true }; }
+    // A plan change still waiting for FloFi's next message of its turn: that message is written with the mark; the person's next message ends the turn.
+    const pending = planDeferred.current !== null && planDeferred.current === key;
+    const marked = pending ? added.findIndex(message => message.role !== 'you') : -1, ended = pending ? added.findIndex(message => message.role === 'you') : -1;
+    if (pending && (marked >= 0 || ended >= 0)) planDeferred.current = null;
+    if (marked >= 0 && (ended < 0 || marked < ended)) added[marked] = { ...added[marked]!, plan: true };
     const final = added.at(-1);
     if (final) tail.current = { key, id: final.id, role: final.role, plan: final.plan === true };
     setThread(old => old.key === key ? { key, messages: [...old.messages, ...added] } : old);
   };
   /**
    * BUILD-FLOFI-UX-AUTOMATION-001: the plan changed (its content, its stage or its lifecycle). The turn written in this page that holds the change
-   * is marked, so the plan card stays with it (`components/copilot-panel.tsx`): FloFi's latest message, or — while the person's message is still
-   * the last one — FloFi's next message, written with the mark. A change seen while the last message is restored history (a reload, a reopened
+   * is marked, so the plan card stays with it (`components/copilot-panel.tsx`): its latest message now (the person's own, when FloFi has not
+   * answered yet) and FloFi's next message of that turn. A change seen while the last message is restored history (a reload, a reopened
    * conversation hydrating its plan) marks nothing. Presentation only: no workflow, Review, wallet or execution state changes.
    */
   const markPlan = useCallback(() => {
     const key = threadKey.current, last = tail.current;
-    if (key === null || !last || last.key !== key || last.id < liveFrom.current || last.plan) return;
-    if (last.role === 'you') { planDeferred.current = key; return; }
+    if (key === null || !last || last.key !== key || last.id < liveFrom.current) return;
+    // FloFi's next message of this turn is written with the mark too: a message already kept in the account's history (appended once, never
+    // rewritten) then still carries the card's place, which is the same (the card goes before the person's next message either way).
+    planDeferred.current = key;
+    if (last.plan) return;
     tail.current = { ...last, plan: true };
     setThread(old => old.key === key ? { key, messages: old.messages.map(message => message.id === last.id ? { ...message, plan: true } : message) } : old);
   }, []);
@@ -443,7 +449,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       if (destinationReopened || buyReopened) restoredSlots.current = saved.bound ?? null;
       if (copilotReopened || destinationReopened || buyReopened) {
         slotQuestion.current = last!.id;
-        setThread(current => current.key === key ? { key, messages: [...current.messages.slice(0, -1), { ...saved.message, id: current.messages.at(-1)!.id }] } : current);
+        setThread(current => current.key === key ? { key, messages: [...current.messages.slice(0, -1), { ...saved.message, id: current.messages.at(-1)!.id,
+          ...current.messages.at(-1)!.plan ? { plan: true as const } : {} }] } : current);
       }
     }
   }
@@ -549,7 +556,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     perpsQuestion.current = open;
     perpsQuestionBinding.current = bound;
     slotQuestion.current = saved.message.id;
-    setThread(previous => previous.key === conversationKey ? { key: conversationKey, messages: [...previous.messages.slice(0, -1), saved.message] } : previous);
+    setThread(previous => previous.key === conversationKey ? { key: conversationKey, messages: [...previous.messages.slice(0, -1),
+      { ...saved.message, ...previous.messages.at(-1)?.plan ? { plan: true as const } : {} }] } : previous);
   }, [conversationKey, thread, selectedWallet, bridge.perps?.owner, state.workflow]);
   useEffect(() => {
     const bound = perpsQuestionBinding.current;
@@ -1854,7 +1862,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
    * A question FloFi closes because the person asked about something else, or a Review that lapses, is no step forward and marks nothing; nor
    * does the first observation.
    */
-  const stage = planStage(phase), planKey = `${workflowId}:${state.workflow.revision}`, seenPlan = useRef<{ readonly key: string; readonly stage: string } | null>(null);
+  // The lifecycle without FloFi's own open questions and drafts: one closing because the person asked about something else is no step.
+  const stage = planStage(direct ? conversationPhase(bridge, question?.open ?? null, false) : null), planKey = `${workflowId}:${state.workflow.revision}`, seenPlan = useRef<{ readonly key: string; readonly stage: string } | null>(null);
   useEffect(() => {
     const before = seenPlan.current;
     seenPlan.current = { key: planKey, stage };
@@ -1873,7 +1882,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
 export type FlofiConversation = ReturnType<typeof useFlofiConversation>;
 /** BUILD-FLOFI-UX-AUTOMATION-001: the part of the plan's lifecycle a conversation phase is in (authoring, review, execution, a final result). */
 function planStage(phase: string | null): 'AUTHOR' | 'REVIEW' | 'EXECUTE' | 'FINAL' {
-  if (phase === 'SIMULATING' || phase === 'REVIEW_AVAILABLE' || phase === 'AWAITING_EXECUTION_CONFIRMATION' || phase === 'WORKFLOW_CONFIRMED') return 'REVIEW';
+  if (phase === 'SIMULATING' || phase === 'REVIEW_AVAILABLE' || phase === 'AWAITING_WORKFLOW_CONFIRMATION' || phase === 'AWAITING_EXECUTION_CONFIRMATION'
+    || phase === 'WORKFLOW_CONFIRMED') return 'REVIEW';
   if (phase === 'AWAITING_WALLET' || phase === 'EXECUTING' || phase === 'RECONCILING' || phase === 'UNCERTAIN') return 'EXECUTE';
   if (phase === 'COMPLETED' || phase === 'REFUNDED' || phase === 'PARTIAL' || phase === 'FAILED') return 'FINAL';
   return 'AUTHOR';

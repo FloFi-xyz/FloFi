@@ -270,7 +270,8 @@ const named = (context: MarketContext | null, name: string) => (context?.list ??
  * A market question FloFi answers itself, a market request it cannot serve (another network, a position no list has), or null (not a market
  * question: the message keeps its current routing). `draftOpen`: FloFi's own question is open, so a bare address or position answers it instead.
  */
-const COUNT_WORDS: Readonly<Record<string, number>> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, um: 1, uma: 1,
+// "um", "uma" and "one" are articles more often than counts ("pesquise um token chamado BONK"): only digits say one.
+const COUNT_WORDS: Readonly<Record<string, number>> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
   dois: 2, duas: 2, tres: 3, 'três': 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10 };
 const COUNT = String.raw`(\d{1,2}|${Object.keys(COUNT_WORDS).join('|')})`;
 // "os 5 tokens", "top 5", "the 3 newest pools", "5 maiores tokens", "cinco moedas": a count next to what is listed (never a filter's number).
@@ -284,7 +285,8 @@ export function requestedCount(text: string): number | null {
   return Number.isInteger(count) && count >= 1 ? count : null;
 }
 export function marketLocalTurn(text: string, context: MarketContext | null, draftOpen = false): MarketLocalTurn | null {
-  const turn = marketTurnOf(text, context, draftOpen), count = turn?.kind === 'DISCOVER' ? requestedCount(text) : null;
+  // A list to pick one token from (a name CoinGecko may match several times) is never shortened.
+  const turn = marketTurnOf(text, context, draftOpen), count = turn?.kind === 'DISCOVER' && !turn.pick ? requestedCount(text) : null;
   return turn?.kind === 'DISCOVER' && count !== null ? { ...turn, limit: count } : turn;
 }
 function marketTurnOf(text: string, context: MarketContext | null, draftOpen: boolean): MarketLocalTurn | null {

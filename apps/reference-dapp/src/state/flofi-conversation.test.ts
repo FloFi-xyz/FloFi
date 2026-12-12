@@ -111,6 +111,22 @@ describe('BUILD-FLOFI-UX-AUTOMATION-001: the plan card stays with the turn that 
     expect(marked.at(-1)!.id).toBeGreaterThan(confirmation.id);
     expect(marked.at(-1)!.role).not.toBe('you');
   });
+  it('the person\'s next message ends a turn\'s pending mark: a later answer about something else is never marked', async () => {
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
+    f.respond = async () => ({ kind: 'ANSWER', text: 'An answer.', notes: [], options: [], sentence: null, command: null });
+    await say('what is slippage?');
+    // A plan change with no message of FloFi's of its own (a stage opened from the card): the latest message holds it.
+    render().markPlan();
+    let chat = render();
+    const holder = chat.messages.at(-1)!;
+    expect(holder.plan).toBe(true);
+    await say('and what is a pool?');
+    chat = render();
+    expect(last(chat).text).toBe('An answer.');
+    expect(last(chat).plan).toBeUndefined();
+    expect(chat.messages.filter(message => message.plan).at(-1)!.id).toBe(holder.id);
+    f.respond = null;
+  });
   it('marks nothing in a conversation read back as history (a reload hydrating its plan)', async () => {
     const chat = render();
     expect(chat.messages.some(message => message.plan)).toBe(false);

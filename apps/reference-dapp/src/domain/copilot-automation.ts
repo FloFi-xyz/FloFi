@@ -85,17 +85,35 @@ const negated = (day: number) => new RegExp(`\\b(?:except|excluding|not|exceto|m
 /** A rhythm FloFi does not schedule ("every other week", "bi-weekly", "a cada duas semanas", "quinzenal"): asked, never narrowed to weekly. */
 const INTERVAL = /\b(?:every other|each other|bi-?weekly|fortnight\w*|every (?:two|2|three|3) weeks|a cada (?:duas|2|tres|3) semanas|quinzena\w*|quinzenal\w*|semana sim)\b/;
 /** Two weekdays written as a list ("segunda e terça", "Monday and Tuesday", "Monday, Tuesday"). */
-const LIST = new RegExp(`\\b(?:${WEEKDAY_WORDS.join('|')})s?\\s*(?:,|\\be\\b|\\band\\b|&|\\/)\\s*(?:(?:every|each|toda|todo|cada|on|a|o|na|no)\\s+)?(?:${WEEKDAY_WORDS.join('|')})s?\\b`);
-const ZONE_CUE = /\b(?:fuso|time ?zone|horario (?:de|da|do)|hora (?:de|da|do)|utc|gmt)\b/;
-/** Whether the person's words ask for `zone`: its id, its place, a distinctive word of its name in English or Portuguese, or an explicit time-zone cue. */
+const LIST = new RegExp(`\\b(?:${WEEKDAY_WORDS.join('|')})s?\\s*(?:,|\\be\\b|\\band\\b|\\bou\\b|\\bor\\b|&|\\/)\\s*(?:(?:every|each|toda|todo|cada|on|a|o|na|no)\\s+)?(?:${WEEKDAY_WORDS.join('|')})s?\\b`);
+/**
+ * A place's common English or Portuguese name where it differs from the zone's own place (`Lisbon` is the zone's, `Lisboa` is not): data FloFi
+ * checks the model's zone against, never a default.
+ */
+const ZONE_PLACES: Readonly<Record<string, readonly string[]>> = {
+  'Europe/Lisbon': ['lisboa', 'portugal'], 'Europe/London': ['londres'], 'Europe/Madrid': ['madri', 'espanha', 'spain'], 'Europe/Paris': ['franca', 'france'],
+  'Europe/Berlin': ['berlim', 'alemanha', 'germany'], 'Europe/Rome': ['roma', 'italia', 'italy'], 'America/Sao_Paulo': ['brasilia', 'brasil', 'brazil'],
+  'America/New_York': ['nova york', 'nova iorque'], 'America/Mexico_City': ['cidade do mexico'], 'Asia/Tokyo': ['toquio', 'japao', 'japan'],
+  'Asia/Dubai': ['dubai'], 'Asia/Singapore': ['singapura'],
+};
+const GENERIC_ZONE_WORDS = new Set(['time', 'standard', 'daylight', 'summer', 'horario', 'hora', 'padrao', 'de', 'da', 'do', 'verao', 'gmt', 'utc']);
+/**
+ * Whether the person's words name `zone` itself: its id, its place, a common name of that place, its localized name (the distinctive part of an
+ * English or Portuguese name, as a whole phrase: "Brasília", "Portugal", "Eastern"), its abbreviation (BRT, WET, EST), or "UTC"/"GMT" for UTC. A
+ * mere mention of time zones ("no meu fuso", "hora de comprar") names none: the device's zone is kept.
+ */
 function zoneNamed(zone: string, words: string): boolean {
-  const text = plain(words), place = plain(zone.split('/').at(-1)!.replace(/_/g, ' '));
-  if (text.includes(plain(zone)) || new RegExp(`\\b${place}\\b`).test(text) || ZONE_CUE.test(text)) return true;
-  const generic = new Set(['time', 'standard', 'daylight', 'summer', 'horario', 'hora', 'padrao', 'de', 'da', 'do', 'verao', 'gmt']);
-  const names = ['en', 'pt-BR', 'pt-PT'].flatMap(locale => (['long', 'longGeneric'] as const).map(style => {
+  const text = plain(words), place = plain(zone.split('/').at(-1)!.replace(/_/g, ' ')), whole = (phrase: string) => phrase.length > 2 && new RegExp(`\\b${phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(text);
+  if (text.includes(plain(zone)) || whole(place) || (ZONE_PLACES[zone] ?? []).some(whole)) return true;
+  if (/^(?:UTC|Etc\/UTC|Etc\/GMT|GMT)$/.test(zone) && /\b(?:utc|gmt)\b/.test(text)) return true;
+  const names = ['en', 'pt-BR', 'pt-PT'].flatMap(locale => (['long', 'longGeneric', 'short'] as const).map(style => {
     try { return new Intl.DateTimeFormat(locale, { timeZone: zone, timeZoneName: style }).formatToParts(0).find(part => part.type === 'timeZoneName')?.value ?? ''; } catch { return ''; }
   }));
-  return names.flatMap(name => plain(name).split(/[^a-z]+/)).some(word => word.length > 3 && !generic.has(word) && new RegExp(`\\b${word}\\b`).test(text));
+  return names.some(name => {
+    if (/^[A-Z]{3,5}$/.test(name)) return new RegExp(`\\b${name}\\b`).test(words);
+    const phrase = plain(name).split(/[^a-z]+/).filter(word => word && !GENERIC_ZONE_WORDS.has(word)).join(' ');
+    return phrase.length > 3 && whole(phrase);
+  });
 }
 /** The times the person wrote ("12:00", "às 12h", "15h30", "at 9", "3pm", "meio-dia"), as HH:mm. */
 function timesIn(words: string): Set<string> {
@@ -121,28 +139,33 @@ const DROP = /\b(?:drops?|dropped|falls?|fell|declines?|cai|cair|caiu|desce|desc
  * conversation (BUILD-FLOFI-UX-AUTOMATION-001: the open request and their earlier messages, so nothing they already said is asked again);
  * `timezone`: their device's time zone, used unless they explicitly asked for another one.
  */
-export function groundAutomationDraft(raw: AutomationDraft, text: string, timezone: string, now = Date.now(), language: CopilotLanguage = 'EN'): AutomationGrounding {
+export function groundAutomationDraft(raw: AutomationDraft, text: string, timezone: string, now = Date.now(), language: CopilotLanguage = 'EN',
+  /** The open request's own lines: where a schedule FloFi reads without the model, a bare-number time and the exclusions are taken from. */
+  request: string = text): AutomationGrounding {
   const ask = (message: string, ...missing: import('./copilot-draft').DraftField[]): AutomationGrounding => ({ kind: 'CLARIFICATION', message, missing });
   const refuse = (message: string): AutomationGrounding => ({ kind: 'UNSUPPORTED', message });
   if (!raw.asset || raw.asset === 'OTHER' || !new RegExp(`\\b${raw.asset}\\b`, 'i').test(text)) return ask('Which asset should this automation watch or trade?', 'asset');
   // The frequency and weekday the model read must be the person's: a daily schedule needs their "every day"; a weekly one needs the weekday
   // they named and their own sign that it repeats (a weekly word, "every/toda/cada Saturday", a plural, "recorrente"): a one-time date or
   // an arbitrary weekday mention never becomes a recurring schedule.
-  const words = plain(text);
+  const words = plain(text), own = plain(request);
   let frequency = raw.frequency ?? (raw.weekday ? 'WEEKLY' : null), day = raw.weekday ? WEEKDAYS.indexOf(raw.weekday) : -1;
   if (!frequency) {
-    // The model read no schedule: the person's words alone decide, only when they say one thing (every day, or exactly one weekday).
-    const days = WEEKDAYS.flatMap((_, i) => named(i).test(words) ? [i] : []), saysDaily = DAILY.test(words);
+    // The model read no schedule: the open request's own words alone decide, only when they say one thing (every day, or exactly one weekday).
+    const days = WEEKDAYS.flatMap((_, i) => named(i).test(own) ? [i] : []), saysDaily = DAILY.test(own);
     if (saysDaily && !days.length) frequency = 'DAILY';
     else if (!saysDaily && days.length === 1) { frequency = 'WEEKLY'; day = days[0]!; }
   }
-  // The latest message that states a schedule must state one: "Monday and Tuesday" or "every day and every Monday" is asked, not narrowed.
+  // The latest message that states a schedule must state one ("Monday and Tuesday", "Monday or Tuesday", "every day and every Monday", "every day
+  // except Sunday" are asked, never narrowed), and it is the schedule: a change ("muda para domingo") wins over what the model may have kept.
   const latest = words.split('\n').findLast(line => DAILY.test(line) || WEEKDAYS.some((_, i) => named(i).test(line))) ?? '';
   const latestDays = WEEKDAYS.flatMap((_, i) => named(i).test(latest) && !negated(i).test(latest) ? [i] : []);
-  const listed = latestDays.length > 1 && LIST.test(latest), mixed = DAILY.test(latest) && latestDays.length > 0;
-  if (raw.kind !== 'PRICE_TRIGGER' && (listed || mixed)) return ask('Should this automation repeat daily or on which weekday?', 'schedule');
-  const daily = frequency === 'DAILY' && DAILY.test(words);
-  const weekly = frequency === 'WEEKLY' && day >= 0 && named(day).test(words) && !negated(day).test(words) && !INTERVAL.test(words)
+  const excluded = WEEKDAYS.some((_, i) => negated(i).test(latest));
+  const listed = latestDays.length > 1 && LIST.test(latest), mixed = DAILY.test(latest) && (latestDays.length > 0 || excluded);
+  if (raw.kind !== 'PRICE_TRIGGER' && (listed || mixed || INTERVAL.test(latest))) return ask('Should this automation repeat daily or on which weekday?', 'schedule');
+  const latestSays = DAILY.test(latest) ? 'DAILY' : latestDays.length === 1 ? latestDays[0]! : null;
+  const daily = frequency === 'DAILY' && DAILY.test(words) && (latestSays === null || latestSays === 'DAILY');
+  const weekly = frequency === 'WEEKLY' && day >= 0 && named(day).test(words) && !negated(day).test(latest) && (latestSays === null || latestSays === day)
     && (everyDay(day).test(words) || WEEKLY.test(words) || RECURRING.test(words));
   if (raw.kind !== 'PRICE_TRIGGER' && !daily && !weekly) return ask('Should this automation repeat daily or on which weekday?', 'schedule');
   const weekdays = weekly ? [day + 1] : [];
@@ -150,7 +173,7 @@ export function groundAutomationDraft(raw: AutomationDraft, text: string, timezo
   if (raw.timezone && raw.timezone !== timezone && !zoneNamed(raw.timezone, text)) return ask('Which time zone should this automation use?', 'schedule');
   const zone = raw.timezone ?? timezone;
   const watch = raw.kind === 'DAILY_WATCH';
-  if (watch && (!/\b(?:watch|check|monitor|verifica\w*|acompanha\w*)\b/i.test(text) || BUY.test(text) || SELL.test(text))) return ask('Should FloFi only check the asset, or prepare a trade?', 'kind');
+  if (watch && (!/\b(?:watch|check|monitor\w*|verifica\w*|acompanha\w*)\b/i.test(text) || BUY.test(request) || SELL.test(request))) return ask('Should FloFi only check the asset, or prepare a trade?', 'kind');
   if (!watch && (!raw.side || !(raw.side === 'BUY' ? BUY : SELL).test(text))) return ask('Should FloFi prepare a buy or a sell?', 'side');
   if (!watch && raw.asset === 'BTC') return refuse('FloFi has no BTC swap route yet. You can watch BTC and get alerts, but FloFi cannot prepare a BTC purchase.');
   let network: (typeof NETWORK)[keyof typeof NETWORK] | null = null;
@@ -160,15 +183,18 @@ export function groundAutomationDraft(raw: AutomationDraft, text: string, timezo
     if (!money.some(m => m[2]!.toUpperCase() === raw.spendAsset && groundedAmount(m[1]!, raw.amount!))) return ask('What amount and input asset should each proposal spend?', 'amount', 'spendAsset');
     if (raw.network && !(raw.network in NETWORK) && (raw.network === 'OTHER' || mentionedNetworks(text).includes(raw.network))) return refuse('This automation route is not supported.');
     if (!raw.network || !(raw.network in NETWORK) || !mentionedNetworks(text).includes(raw.network as Exclude<AutomationDraft['network'], 'OTHER' | null>) ||
-      (['BASE', 'SOLANA', 'ETHEREUM'].includes(raw.network) && TESTNET_WORDS.test(text))) return ask('Which network should this automation use? Name the test network or mainnet explicitly.', 'network');
+      (['BASE', 'SOLANA', 'ETHEREUM'].includes(raw.network) && TESTNET_WORDS.test(request))) return ask('Which network should this automation use? Name the test network or mainnet explicitly.', 'network');
     network = NETWORK[raw.network as keyof typeof NETWORK];
     const expected = raw.side === 'BUY' ? network === 'solana-devnet' ? 'DEVUSDC' : 'USDC' : raw.asset === 'ETH' ? ['ETH', 'WETH'] : ['SOL'];
     if (!(Array.isArray(expected) ? expected.includes(raw.spendAsset) : expected === raw.spendAsset)) return refuse('The input asset does not match this automation route.');
   }
   const schedule = { frequency: daily ? 'DAILY' as const : 'WEEKLY' as const, weekday: daily ? null : weekdays[0] ?? null, time: raw.time ?? '', timezone: zone };
   if (raw.kind !== 'PRICE_TRIGGER') {
-    const bareTime = /(?:^|\n)(\d{1,2})(?::([0-5]\d)|h)?[.!]?(?:$|\n)/.exec(text);
-    if (!raw.time || !(bareTime && `${bareTime[1]!.padStart(2, '0')}:${bareTime[2] ?? '00'}` === raw.time) && !timesIn(text).has(raw.time)) return ask('At what time should FloFi check this routine?', 'time');
+    const bareTime = /(?:^|\n)(\d{1,2})(?::([0-5]\d)|h)?[.!]?(?:$|\n)/.exec(request);
+    // The latest message that gives a time is the time ("prefiro às 15h" wins over an earlier 12:00 the model may have kept).
+    const latestTimes = [...text.split('\n').map(timesIn).filter(found => found.size > 0).at(-1) ?? []];
+    if (!raw.time || !(bareTime && `${bareTime[1]!.padStart(2, '0')}:${bareTime[2] ?? '00'}` === raw.time) && !timesIn(text).has(raw.time)
+      || latestTimes.length === 1 && latestTimes[0] !== raw.time) return ask('At what time should FloFi check this routine?', 'time');
   }
   const percentMove = raw.kind === 'PRICE_TRIGGER' && (raw.condition === 'PERCENT_DROP' || raw.condition === 'PERCENT_RISE');
   if (percentMove) {
@@ -219,7 +245,7 @@ export function automationCapabilityIssue(input: AutomationInput, capabilities: 
   const action = 'action' in input ? input.action : null;
   // BUILD-FLOFI-UX-AUTOMATION-001: a route this deployment does not hand off says why, from the server's own closed reason (real funds off by
   // policy, a wallet of the other kind, a flow not enabled), instead of one sentence for every cause.
-  const blocked = (reason: string | null | undefined) => reason && ERROR_TEXT[reason] || 'This action is not enabled on this deployment.';
+  const blocked = (reason: string | null | undefined) => reason && Object.hasOwn(ERROR_TEXT, reason) && ERROR_TEXT[reason] || 'This action is not enabled on this deployment.';
   if (action?.kind === 'ROUTE' && action.asset === 'TOKEN') return capabilities.tokenRoute?.executable ? null : blocked(capabilities.tokenRoute?.reason);
   const route = action?.kind === 'ROUTE' ? capabilities.routes.find(r => r.asset === action.asset && r.network === action.network) : null;
   if (action?.kind === 'ROUTE' && !route?.executable) return blocked(route?.reason);
@@ -234,6 +260,8 @@ export { automationFaq, matchAutomationFaq } from '../automations/explain';
 /** CG-008: the Automations definition's own validation, for the chat's market monitoring proposals (`market-monitoring-chat.ts`). */
 export { validateAutomationInput };
 /** A proposal the owner has not created yet, with the schedule the user just asked for, or null when the text is no schedule change or the result is invalid. */
+/** BUILD-FLOFI-UX-AUTOMATION-001: words that make a message a new request, not a change to the proposal shown (`rescheduleDraft`'s own rule). */
+export const newAutomationRequest = (text: string): boolean => NEW_REQUEST.test(text);
 const NEW_REQUEST = /\b(?:buy|sell|swap|send|transfer|bridge|supply|deposit|borrow|withdraw|watch|alert|compr\w*|vend\w*|envi\w*|mand\w*|transfer\w*|deposit\w*|empresta\w*|sac\w*|fornec\w*|monitor\w*|eth|weth|usdc|usdt|btc|wbtc|sol|arb|dai|ethereum|bitcoin|solana)\b/i;
 export function rescheduleDraft(current: AutomationInput, text: string, now = Date.now()): AutomationInput | null {
   // "Buy ETH every day" after a proposal is a new request (its own amount and asset come from the user's words), not a new schedule for this one.

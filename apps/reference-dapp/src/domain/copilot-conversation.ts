@@ -3,7 +3,7 @@ import { relativeAmountIn, type RelativeAmount } from './relative-amount';
 import { visualPlaceholders } from './copilot-visuals';
 import { COPILOT_AGENT_LIMITS, COPILOT_AGENT_VERSION, type CopilotAgentFeedback, type CopilotAgentLifecycle, type CopilotAgentRequest, type CopilotAgentResult } from './copilot-agent';
 import { activeNetworkScope, introducedTestNetworks, mentionsTestNetwork, publicText, testNetworkMessage } from './network-scope';
-import { automationFaq, groundAutomationDraft, matchAutomationFaq, rescheduleDraft } from './copilot-automation';
+import { automationFaq, groundAutomationDraft, matchAutomationFaq, newAutomationRequest, rescheduleDraft } from './copilot-automation';
 import type { AutomationInput } from './copilot-automation';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { commandIsValid, SEQUENCE_STEP_COMMANDS, type Command } from './commands';
@@ -204,7 +204,9 @@ export type CopilotConversation = {
    * BUILD-FLOFI-UNIFIED-COPILOT-001: the automation this conversation is about — the proposal FloFi last showed (and whether the owner created it),
    * or null input after a management turn — so "e se o preço cair?" or "muda para segunda" refers to it.
    */
-  readonly automation?: { readonly input: AutomationInput | null; readonly created: boolean } | null;
+  readonly automation?: { readonly input: AutomationInput | null; readonly created: boolean;
+    /** BUILD-FLOFI-UX-AUTOMATION-001: the person's words that grounded the proposal shown (a change to it may keep what they did not change). */
+    readonly grounding?: string } | null;
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: every saved recipient this conversation has mentioned. Masking keeps using them even if the list is later
    * unavailable, renamed or removed, so a name once masked is never sent to a model in a later turn (local state only, never sent anywhere). */
   readonly recipientMasks?: readonly SavedRecipient[];
@@ -522,6 +524,22 @@ const REPEAT_CUE = /\b(?:same|again|repeat|once more|as before|like before|mesm[
 
 const normalize = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase();
 const segmentText = (state: CopilotConversation) => state.segment.join('\n');
+/**
+ * BUILD-FLOFI-UX-AUTOMATION-001: the person's words an automation draft is grounded in: their messages since FloFi's last proposal (asides
+ * included), then the open request; before them, when this message changes the proposal FloFi just showed (it is not a new request), the words
+ * that grounded that proposal.
+ */
+function automationWords(state: CopilotConversation): string {
+  const since: string[] = [];
+  for (let at = state.transcript.length - 1; at >= 0; at--) {
+    const entry = state.transcript[at]!;
+    if (entry.role === 'assistant' && entry.text.startsWith(COPILOT_TRANSCRIPT.proposed)) break;
+    if (entry.role === 'user') since.unshift(entry.text);
+  }
+  const latest = state.segment.at(-1) ?? '', shown = state.automation;
+  const carried = shown && !shown.created && shown.grounding && !newAutomationRequest(latest) ? [shown.grounding] : [];
+  return [...carried, ...since, ...state.segment].join('\n');
+}
 /**
  * Flofi's own transcript entries never carry an address (a carried beneficiary, a connected wallet, EVM or Solana): the model needs none. Nor a
  * position id (`redactPositionIds`): it singles out the owner on chain.
@@ -1363,7 +1381,7 @@ function automationTurn(state: CopilotConversation, text: string, env: CopilotEn
   const patched = current && !state.automation?.created && !state.draft && !question ? rescheduleDraft(current, text) : null;
   if (patched) {
     const value = reply('AUTOMATION_PROPOSAL', a.automationUpdated, { automation: patched });
-    return { kind: 'LOCAL', reply: value, next: aside(state, text, COPILOT_TRANSCRIPT.proposed + patched.name, { automation: { input: patched, created: false } }) };
+    return { kind: 'LOCAL', reply: value, next: aside(state, text, COPILOT_TRANSCRIPT.proposed + patched.name, { automation: { ...state.automation, input: patched, created: false } }) };
   }
   const manage = (operation: CopilotAutomationOperation): TurnStart => ({ kind: 'LOCAL', reply: withDraftReminder(reply('AUTOMATION_MANAGE', a.manage[operation],
     { manage: { operation, request: text } }), state, language), next: aside(state, text, `Flofi opened the user's saved automations (${operation}).`, { automation: { input: null, created: true } }) });
@@ -2046,13 +2064,15 @@ function resolveIntentCore(intent: CopilotIntentV2, state: CopilotConversation, 
   const target = (value: CopilotTarget, purpose: Purpose): Resolution => pinned ? { ok: true, resolved: pinned } : resolveTarget(value, purpose, intent, state, env);
   switch (intent.kind) {
     case 'AUTOMATION': {
-      // BUILD-FLOFI-UX-AUTOMATION-001: checked against everything the person said in this conversation (their earlier messages too: a schedule
-      // said before FloFi opened the request, or changed since), never only the open request's lines; the model's draft carries the latest values.
-      const words = [...state.transcript.filter(entry => entry.role === 'user').map(entry => entry.text), ...state.segment].join('\n');
-      const automation = groundAutomationDraft(intent.draft, words, env.timezone ?? 'UTC', Date.now(), language);
+      // BUILD-FLOFI-UX-AUTOMATION-001: checked against the person's words in this request: their messages since FloFi's last proposal (an aside
+      // answered before the request opened counts: "toda sábado às 12:00" said first), the open request, and — for a change to the proposal FloFi
+      // just showed, not a new request — the words that grounded that proposal. The model's draft carries the latest values; a request FloFi
+      // already proposed lends nothing to a new one.
+      const words = automationWords(state), request = segmentText(state);
+      const automation = groundAutomationDraft(intent.draft, words, env.timezone ?? 'UTC', Date.now(), language, request);
       if (automation.kind === 'PROPOSAL') {
         const done = terminal(state, reply('AUTOMATION_PROPOSAL', ASSIST_COPY[language].automationProposal, { automation: automation.input }), COPILOT_TRANSCRIPT.proposed + automation.input.name);
-        return { ...done, next: { ...done.next, automation: { input: automation.input, created: false } } };
+        return { ...done, next: { ...done.next, automation: { input: automation.input, created: false, grounding: words.slice(-COPILOT_V2_LIMITS.maxRequestCharacters) } } };
       }
       if (automation.kind === 'CLARIFICATION') return question(state, m, automation.message, [], { intent, expected: automation.missing, options: [], amountFill: false, snapshot: snapshotOf(env) });
       return refused(state, m, automation.message);

@@ -149,9 +149,7 @@ describe('Copilot Automation interpretation and grounding', () => {
     expect(session.say('Buy 10 USDC of ETH every day at 9:00.', { version: '2', language: 'EN', kind: 'AUTOMATION', draft: draft({ network: null }) })).toMatchObject({ kind: 'CLARIFICATION' });
     expect(session.say('Base Sepolia.', { version: '2', language: 'EN', kind: 'AUTOMATION', draft: draft() })).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { action: { network: 'base-sepolia' } } });
     expect(session.workflow).toBe(workflow); expect(session.pending).toBeNull();
-    // BUILD-FLOFI-UX-AUTOMATION-001 (intentional change): what the person already said in this conversation is not asked again (the model
-    // carries it into its draft); a value they never stated is still refused and asked for.
-    expect(session.say('Buy ETH every day.', { version: '2', language: 'EN', kind: 'AUTOMATION', draft: draft({ amount: '25' }) })).toMatchObject({ kind: 'CLARIFICATION' });
+    expect(session.say('Buy ETH every day.', { version: '2', language: 'EN', kind: 'AUTOMATION', draft: draft() })).toMatchObject({ kind: 'CLARIFICATION' });
   });
   it('re-schedules an unsaved proposal only from schedule words, never from a new request (BUILD-FLOFI-UNIFIED-COPILOT-001)', () => {
     const now = Date.parse('2026-11-15T12:00:00Z');
@@ -264,6 +262,52 @@ describe('BUILD-FLOFI-UX-AUTOMATION-001: the time zone is the person\'s own, unl
     const legacy: Record<string, unknown> = { ...sol() };
     delete legacy.frequency; delete legacy.weekday; delete legacy.timezone;
     expect(parseAutomationDraft(legacy)).toMatchObject({ frequency: null, weekday: null, timezone: null });
+  });
+});
+
+describe('BUILD-FLOFI-UX-AUTOMATION-001 review: the words of this request only, the latest change, no loops', () => {
+  const sol = (patch: Partial<AutomationDraft> = {}): AutomationDraft => draft({ asset: 'SOL', network: 'SOLANA', amount: '1', spendAsset: 'USDC', time: '12:00',
+    frequency: 'WEEKLY', weekday: 'SATURDAY', ...patch });
+  const text = 'comprar 1 USDC de SOL todo sábado às 12:00 na Solana';
+  it('a request FloFi already proposed lends no amount to a new one', () => {
+    const session = new CopilotSession();
+    expect(session.say('Buy 100 USDC of ETH every day at 9:00 on Base Sepolia.', { version: '2', language: 'EN', kind: 'AUTOMATION', draft: draft({ amount: '100' }) })).toMatchObject({ kind: 'AUTOMATION_PROPOSAL' });
+    expect(session.say('Dismiss that. Buy ETH on Base Sepolia every Monday at 09:00.', { version: '2', language: 'EN', kind: 'AUTOMATION',
+      draft: draft({ amount: '100', frequency: 'WEEKLY', weekday: 'MONDAY' }) })).toMatchObject({ kind: 'CLARIFICATION', text: 'What amount and input asset should each proposal spend?' });
+  });
+  it('with no schedule from the model, FloFi reads only the open request, never an earlier message', () => {
+    expect(groundAutomationDraft(draft({ network: 'BASE', frequency: null, weekday: null, time: '12:00' }), 'Every day at 8:00 check ETH for me.\nBuy 10 USDC of ETH on Base at 12:00',
+      'UTC', Date.now(), 'EN', 'Buy 10 USDC of ETH on Base at 12:00').kind).toBe('CLARIFICATION');
+  });
+  it.each([
+    ['a weekday the model kept after the person changed it', sol(), `${text}\nMuda para domingo.`],
+    ['a time the model kept after the person changed it', sol(), `${text}\nPrefiro às 15h.`],
+    ['every day except one weekday', draft({ network: 'BASE', frequency: 'DAILY' }), 'Buy 10 USDC of ETH on Base every day except Sunday at 9:00'],
+    ['one weekday or another', sol({ weekday: 'MONDAY' }), 'comprar 1 USDC de SOL toda semana, segunda ou terça às 12:00 na Solana'],
+  ])('asks for %s', (_, value, words) => {
+    expect(groundAutomationDraft(value, words, 'UTC').kind).toBe('CLARIFICATION');
+  });
+  it('an exclusion said earlier does not block what the person asks for now', () => {
+    expect(groundAutomationDraft(sol({ weekday: 'MONDAY' }), 'comprar 1 USDC de SOL a cada duas semanas na Solana?\nok, toda segunda às 12:00', 'UTC').kind).toBe('PROPOSAL');
+    // A test network asked about in an aside: the request itself names mainnet Solana.
+    expect(groundAutomationDraft(sol(), `funciona na solana devnet?\n${text}`, 'UTC', Date.now(), 'PT', text).kind).toBe('PROPOSAL');
+    const watch = draft({ kind: 'DAILY_WATCH', side: null, amount: null, spendAsset: null, network: null, time: '09:00', frequency: 'DAILY' });
+    expect(groundAutomationDraft(watch, 'compre 10 USDC de ETH na Base\nmonitore o ETH todo dia às 9h', 'UTC', Date.now(), 'PT', 'monitore o ETH todo dia às 9h').kind).toBe('PROPOSAL');
+  });
+  it('a time zone is accepted only when the person names it, never on a mere mention of time zones', () => {
+    for (const words of [`${text}, no meu fuso`, `${text}, está na hora de começar`, `${text} no horário central`]) {
+      expect(groundAutomationDraft(sol({ timezone: 'Asia/Tokyo' }), words, 'Europe/Lisbon').kind).toBe('CLARIFICATION');
+    }
+    expect(groundAutomationDraft(sol({ timezone: 'Asia/Tokyo' }), `${text}, horário de Tóquio`, 'Europe/Lisbon')).toMatchObject({ kind: 'PROPOSAL', input: { schedule: { timezone: 'Asia/Tokyo' } } });
+    expect(groundAutomationDraft(sol({ timezone: 'Etc/GMT+3' }), `${text} GMT`, 'Europe/Lisbon').kind).toBe('CLARIFICATION');
+  });
+  it('a change to the proposal shown keeps what the person did not change; a new request does not', () => {
+    const session = new CopilotSession();
+    const intent = (patch: Partial<AutomationDraft>) => ({ version: '2', language: 'PT', kind: 'AUTOMATION', draft: sol(patch) });
+    expect(session.say(text, intent({}))).toMatchObject({ kind: 'AUTOMATION_PROPOSAL' });
+    expect(session.say('Prefiro às 15h.', intent({ time: '15:00' }))).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { schedule: { time: '15:00' }, action: { amount: '1' } } });
+    expect(session.say('Comprar ETH toda segunda às 9h na Base.', { version: '2', language: 'PT', kind: 'AUTOMATION',
+      draft: draft({ network: 'BASE', amount: '1', frequency: 'WEEKLY', weekday: 'MONDAY' }) })).toMatchObject({ kind: 'CLARIFICATION' });
   });
 });
 
