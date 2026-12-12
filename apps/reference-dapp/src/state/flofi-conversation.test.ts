@@ -88,6 +88,56 @@ beforeEach(() => {
 });
 afterEach(() => { harness.unmount(); vi.useRealTimers(); setActiveNetworkScope(null); });
 
+describe('BUILD-FLOFI-UX-AUTOMATION-001: the plan card stays with the turn that changed the plan', () => {
+  it('marks the confirmation of a chat change, not a later answer about something else, and marks a review the person starts', async () => {
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
+    let chat = render();
+    const confirmation = chat.messages.find(message => /^Swap added to your workflow/.test(message.text))!;
+    expect(confirmation.plan).toBe(true);
+    expect(chat.messages.filter(message => message.plan)).toEqual([confirmation]);
+    // A side answer (the plan unchanged) is not marked: the card does not follow it.
+    f.respond = async () => ({ kind: 'ANSWER', text: 'Slippage is the most the price may move against you.', notes: [], options: [], sentence: null, command: null });
+    await say('what is slippage?');
+    chat = render();
+    expect(last(chat).text).toBe('Slippage is the most the price may move against you.');
+    expect(last(chat).plan).toBeUndefined();
+    expect(chat.messages.filter(message => message.plan).map(message => message.id)).toEqual([confirmation.id]);
+    f.respond = null;
+    // The person starts the Review: a step forward in the plan's lifecycle, so its turn holds the card now.
+    await say('Review workflow');
+    chat = render();
+    expect(chat.phase).toBe('SIMULATING');
+    const marked = chat.messages.filter(message => message.plan);
+    expect(marked.at(-1)!.id).toBeGreaterThan(confirmation.id);
+    expect(marked.at(-1)!.role).not.toBe('you');
+  });
+  it('the person\'s next message ends a turn\'s pending mark: a later answer about something else is never marked', async () => {
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
+    f.respond = async () => ({ kind: 'ANSWER', text: 'An answer.', notes: [], options: [], sentence: null, command: null });
+    await say('what is slippage?');
+    // A plan change with no message of FloFi's of its own (a stage opened from the card): the latest message holds it.
+    render().markPlan();
+    let chat = render();
+    const holder = chat.messages.at(-1)!;
+    expect(holder.plan).toBe(true);
+    await say('and what is a pool?');
+    chat = render();
+    expect(last(chat).text).toBe('An answer.');
+    expect(last(chat).plan).toBeUndefined();
+    expect(chat.messages.filter(message => message.plan).at(-1)!.id).toBe(holder.id);
+    f.respond = null;
+  });
+  it('marks nothing in a conversation read back as history (a reload hydrating its plan)', async () => {
+    const chat = render();
+    expect(chat.messages.some(message => message.plan)).toBe(false);
+    // The workflow changes with no message of this page yet (a restored plan): the welcome (history) is never marked.
+    editor = editorReducer(editor, { type: 'ADD_SWAP', source: 'CANVAS', baseRevision: editor.workflow.revision, direction: 'USDC_TO_WETH', amount: '1', slippage: '100' } as Command, context);
+    expect(editor.error ?? null).toBeNull(); expect(editor.workflow.revision).toBe(1);
+    store(); lifecycle(); render(); await flush();
+    expect(render().messages.some(message => message.plan)).toBe(false);
+  });
+});
+
 describe('BUILD-FLOFI-CONVERSATIONAL-001 conversational workflow', () => {
   it('BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: starts the Review for a journey step the agent named, but never reverts or opens a wallet request on its reading alone', async () => {
     await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');

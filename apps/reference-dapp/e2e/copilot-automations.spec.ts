@@ -8,7 +8,8 @@ import { validateAutomationInput } from '../src/automations/definition';
 import { openBuilder } from './build-entry-navigation';
 import { chooseLanguage } from './app-origin';
 
-const draft: AutomationDraft = { kind: 'SCHEDULED_DCA', asset: 'ETH', side: 'BUY', network: 'BASE_SEPOLIA', amount: '10', spendAsset: 'USDC', time: '09:00', condition: null, threshold: null, percent: null };
+const draft: AutomationDraft = { kind: 'SCHEDULED_DCA', asset: 'ETH', side: 'BUY', network: 'BASE_SEPOLIA', amount: '10', spendAsset: 'USDC', time: '09:00', condition: null, threshold: null, percent: null,
+  frequency: null, weekday: null, timezone: null };
 const cases = [
   ['Buy 10 USDC of ETH every day at 9:00 on Base Sepolia.', draft, 'EN'],
   ['Todo dia às 9:00 compre 10 USDC de ETH na Base Sepolia.', draft, 'PT'],

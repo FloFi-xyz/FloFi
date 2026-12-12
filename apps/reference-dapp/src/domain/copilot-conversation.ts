@@ -3,7 +3,7 @@ import { relativeAmountIn, type RelativeAmount } from './relative-amount';
 import { visualPlaceholders } from './copilot-visuals';
 import { COPILOT_AGENT_LIMITS, COPILOT_AGENT_VERSION, type CopilotAgentFeedback, type CopilotAgentLifecycle, type CopilotAgentRequest, type CopilotAgentResult } from './copilot-agent';
 import { activeNetworkScope, introducedTestNetworks, mentionsTestNetwork, publicText, testNetworkMessage } from './network-scope';
-import { automationFaq, groundAutomationDraft, matchAutomationFaq, rescheduleDraft } from './copilot-automation';
+import { automationFaq, groundAutomationDraft, matchAutomationFaq, newAutomationRequest, proposalWords, rescheduleDraft } from './copilot-automation';
 import type { AutomationInput } from './copilot-automation';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { commandIsValid, SEQUENCE_STEP_COMMANDS, type Command } from './commands';
@@ -331,6 +331,11 @@ export type CopilotReply = {
   /** BUILD-FLOFI-COPILOT-PRESENTATION-001: `text` is the agent's own reply (Markdown with FloFi's checked visual blocks), rendered as rich text. */
   readonly agent?: true;
   /**
+   * BUILD-FLOFI-UX-AUTOMATION-001: `text` is FloFi's own Markdown (a market answer: tables and lists, every provider text escaped), rendered as rich
+   * text like an agent reply. Never a model's words.
+   */
+  readonly markdown?: true;
+  /**
    * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the step of the execution journey the user asked for in conversation (the agent's reading). The surface starts
    * FloFi's own journey for it; the step itself authorizes nothing, and executing still takes the user's explicit answers after a current Review.
    */
@@ -519,6 +524,23 @@ const REPEAT_CUE = /\b(?:same|again|repeat|once more|as before|like before|mesm[
 
 const normalize = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase();
 const segmentText = (state: CopilotConversation) => state.segment.join('\n');
+/**
+ * BUILD-FLOFI-UX-AUTOMATION-001: the person's words an automation draft is grounded in. `words`: their messages since FloFi's last proposal
+ * (asides included), then the open request, where the schedule may be said; `request`: the open request alone, where the financial fields come
+ * from. Before both, when this message changes the proposal FloFi just showed (it is not a new request), that proposal's values (`proposalWords`:
+ * no copy of what the person wrote is kept in the conversation state).
+ */
+function automationWords(state: CopilotConversation): { readonly words: string; readonly request: string } {
+  const since: string[] = [];
+  for (let at = state.transcript.length - 1; at >= 0; at--) {
+    const entry = state.transcript[at]!;
+    if (entry.role === 'assistant' && (entry.text.startsWith(COPILOT_TRANSCRIPT.proposed) || entry.text === MONITOR_SUMMARY.PROPOSED)) break;
+    if (entry.role === 'user') since.unshift(entry.text);
+  }
+  const latest = state.segment.at(-1) ?? '', shown = state.automation;
+  const carried = shown && !shown.created && shown.input && !newAutomationRequest(latest) ? [proposalWords(shown.input)] : [];
+  return { words: [...carried, ...since, ...state.segment].join('\n'), request: [...carried, ...state.segment].join('\n') };
+}
 /**
  * Flofi's own transcript entries never carry an address (a carried beneficiary, a connected wallet, EVM or Solana): the model needs none. Nor a
  * position id (`redactPositionIds`): it singles out the owner on chain.
@@ -1480,7 +1502,7 @@ function marketTurn(state: CopilotConversation, text: string, env: CopilotEnviro
   const answer = marketAnswer(turn, env.marketFacts, context, language);
   // The surface reads (read-only) and answers this same message again; the open request, if any, is untouched.
   if (answer.read) return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: MARKET_READ_CODE, marketRead: answer.read }), next: state };
-  return answered(reply('ANSWER', answer.text, { topic: 'MARKET_DATA' }), MARKET_SUMMARY[turn.kind], answer.context);
+  return answered(reply('ANSWER', answer.text, { topic: 'MARKET_DATA', markdown: true }), MARKET_SUMMARY[turn.kind], answer.context);
 }
 /** CG-008: what the transcript keeps of a monitoring turn: what FloFi did, never the token's name, mint or figures (they never reach a model). */
 const MONITOR_SUMMARY = { PROPOSED: 'Flofi proposed a market monitoring automation for a Solana token from CoinGecko market data.',
@@ -2079,7 +2101,12 @@ function resolveIntentCore(intent: CopilotIntentV2, state: CopilotConversation, 
   const target = (value: CopilotTarget, purpose: Purpose): Resolution => pinned ? { ok: true, resolved: pinned } : resolveTarget(value, purpose, intent, state, env);
   switch (intent.kind) {
     case 'AUTOMATION': {
-      const automation = groundAutomationDraft(intent.draft, segmentText(state), env.timezone ?? 'UTC', Date.now(), language);
+      // BUILD-FLOFI-UX-AUTOMATION-001: checked against the person's words in this request: their messages since FloFi's last proposal (an aside
+      // answered before the request opened counts: "toda sábado às 12:00" said first), the open request, and — for a change to the proposal FloFi
+      // just showed, not a new request — that proposal's own values. The model's draft carries the latest values; a request FloFi already
+      // proposed lends nothing to a new one.
+      const { words, request } = automationWords(state);
+      const automation = groundAutomationDraft(intent.draft, words, env.timezone ?? 'UTC', Date.now(), language, request);
       if (automation.kind === 'PROPOSAL') {
         const done = terminal(state, reply('AUTOMATION_PROPOSAL', ASSIST_COPY[language].automationProposal, { automation: automation.input }), COPILOT_TRANSCRIPT.proposed + automation.input.name);
         return { ...done, next: { ...done.next, automation: { input: automation.input, created: false } } };

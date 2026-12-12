@@ -111,4 +111,17 @@ export const portugueseMarketIntelligenceChat: Readonly<Record<string, string>> 
   'FloFi could not read that request.': 'A FloFi não conseguiu ler esse pedido.',
   'Too many market data requests from this connection right now. Try again in a minute.':
     'Muitos pedidos de dados de mercado desta conexão agora. Tente de novo em um minuto.',
+  // BUILD-FLOFI-UX-AUTOMATION-001: the market answers' tables and lists.
+  '24h volume': 'Volume em 24h',
+  '24h change': 'Variação em 24h',
+  'Market cap': 'Capitalização de mercado',
+  'Pool created': 'Pool criado',
+  'Holders': 'Holders',
+  'Reserve across its pools': 'Reserva nos pools do token',
+  'Top 10 hold': 'Top 10 detêm',
+  'Price change over history': 'Variação no histórico',
+  'Token-level (CoinGecko)': 'Nível do token (CoinGecko)',
+  'Mint addresses are shortened here; research a token to see its full mint.': 'Os endereços mint aparecem abreviados aqui; pesquise um token para ver o mint completo.',
+  'FloFi lists at most {0} results here.': 'A FloFi lista no máximo {0} resultados aqui.',
+  'Only {0} results are available among the pools read; you asked for {1}.': 'Só há {0} resultados entre os pools lidos; você pediu {1}.',
 });

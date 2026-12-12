@@ -4,7 +4,7 @@ import { chatTransferMessage } from '../domain/transfer-message';
 import { setPendingChatMessage } from './transfer-message-draft';
 import { loadSavedRecipients } from './saved-recipients-store';
 import { displayAmountText } from '../domain/token-amount-display';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AutomationInput } from '../automations/definition';
 import { batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
 import type { WorkflowOwner } from '../domain/saved-workflow';
@@ -348,11 +348,41 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const run = perpsRunThread.current;
     if (run && run.key === threadKey.current) perpsRunThread.current = { ...run, superseded: true };
   };
+  /**
+   * BUILD-FLOFI-UX-AUTOMATION-001: the first message number written in this page for the thread shown (older ones are read-only history), the last
+   * message appended to it (known at once, before the render that shows it), and a plan change seen while the person's own message was the last
+   * one: FloFi's next message of that turn carries the mark (`markPlan`).
+   */
+  const liveFrom = useRef(1), planDeferred = useRef<string | null>(null);
+  const tail = useRef<{ readonly key: string | null; readonly id: number; readonly role: ChatMessage['role']; readonly plan: boolean } | null>(null);
   const append = (scope: number, ...list: Omit<ChatMessage, 'id'>[]) => {
     if (scope !== session.current) return;
     const key = threadKey.current, added = list.map(message => ({ ...message, id: ids.current++ }) as ChatMessage);
+    // A plan change still waiting for FloFi's next message of its turn: that message is written with the mark; the person's next message ends the turn.
+    const pending = planDeferred.current !== null && planDeferred.current === key;
+    const marked = pending ? added.findIndex(message => message.role !== 'you') : -1, ended = pending ? added.findIndex(message => message.role === 'you') : -1;
+    if (pending && (marked >= 0 || ended >= 0)) planDeferred.current = null;
+    if (marked >= 0 && (ended < 0 || marked < ended)) added[marked] = { ...added[marked]!, plan: true };
+    const final = added.at(-1);
+    if (final) tail.current = { key, id: final.id, role: final.role, plan: final.plan === true };
     setThread(old => old.key === key ? { key, messages: [...old.messages, ...added] } : old);
   };
+  /**
+   * BUILD-FLOFI-UX-AUTOMATION-001: the plan changed (its content, its stage or its lifecycle). The turn written in this page that holds the change
+   * is marked, so the plan card stays with it (`components/copilot-panel.tsx`): its latest message now (the person's own, when FloFi has not
+   * answered yet) and FloFi's next message of that turn. A change seen while the last message is restored history (a reload, a reopened
+   * conversation hydrating its plan) marks nothing. Presentation only: no workflow, Review, wallet or execution state changes.
+   */
+  const markPlan = useCallback(() => {
+    const key = threadKey.current, last = tail.current;
+    if (key === null || !last || last.key !== key || last.id < liveFrom.current) return;
+    // FloFi's next message of this turn is written with the mark too: a message already kept in the account's history (appended once, never
+    // rewritten) then still carries the card's place, which is the same (the card goes before the person's next message either way).
+    planDeferred.current = key;
+    if (last.plan) return;
+    tail.current = { ...last, plan: true };
+    setThread(old => old.key === key ? { key, messages: old.messages.map(message => message.id === last.id ? { ...message, plan: true } : message) } : old);
+  }, []);
   /**
    * A deterministic FloFi message, rendered from its copy key and values in both languages (`build` is called once per language with that
    * language's copy), shown in `language` now and in whichever language the interface has later. `fixed` holds what is the same in both
@@ -392,6 +422,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const last = next.at(-1), reopens = Boolean(saved && history?.length && last && last.role !== 'you'
       && last.role === saved.message.role && last.text === saved.message.text && answered === saved.after);
     ids.current = Math.max(0, ...next.map(message => message.id)) + 1;
+    liveFrom.current = ids.current; planDeferred.current = null;
+    const shownLast = next.at(-1);
+    tail.current = shownLast ? { key, id: shownLast.id, role: shownLast.role, plan: shownLast.plan === true } : null;
     threadKey.current = key;
     setThread({ key, messages: next });
     setQuestion(null); setAutomation(null); setManage(null); setDestination(null); buyBitcoin.current = null; perpsQuestion.current = null;
@@ -416,7 +449,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       if (destinationReopened || buyReopened) restoredSlots.current = saved.bound ?? null;
       if (copilotReopened || destinationReopened || buyReopened) {
         slotQuestion.current = last!.id;
-        setThread(current => current.key === key ? { key, messages: [...current.messages.slice(0, -1), { ...saved.message, id: current.messages.at(-1)!.id }] } : current);
+        setThread(current => current.key === key ? { key, messages: [...current.messages.slice(0, -1), { ...saved.message, id: current.messages.at(-1)!.id,
+          ...current.messages.at(-1)!.plan ? { plan: true as const } : {} }] } : current);
       }
     }
   }
@@ -503,7 +537,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const carried = direct && !conversation && !fresh && previous !== null && thread.key === previous && !history?.length
       && (beforeWorkflow === subject && before === '-' && after !== '-'
         || before === after && beforeWorkflow !== workflowId && shown.current?.key === previous && shown.current.untouched);
-    if (carried) { threadKey.current = conversationKey; setThread(old => old.key === previous ? { key: conversationKey, messages: old.messages } : old); return; }
+    if (carried) { if (planDeferred.current === previous) planDeferred.current = conversationKey; if (tail.current?.key === previous) tail.current = { ...tail.current, key: conversationKey };
+      threadKey.current = conversationKey; setThread(old => old.key === previous ? { key: conversationKey, messages: old.messages } : old); return; }
     // What the previous conversation said last (even in the same update as this switch, e.g. its own "Create new workflow") stays with it.
     if (previous !== null && thread.key === previous && previous !== conversationKey) remember(previous, thread.messages);
     open(conversationKey, history, fresh, restoredThread);
@@ -521,7 +556,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     perpsQuestion.current = open;
     perpsQuestionBinding.current = bound;
     slotQuestion.current = saved.message.id;
-    setThread(previous => previous.key === conversationKey ? { key: conversationKey, messages: [...previous.messages.slice(0, -1), saved.message] } : previous);
+    setThread(previous => previous.key === conversationKey ? { key: conversationKey, messages: [...previous.messages.slice(0, -1),
+      { ...saved.message, ...previous.messages.at(-1)?.plan ? { plan: true as const } : {} }] } : previous);
   }, [conversationKey, thread, selectedWallet, bridge.perps?.owner, state.workflow]);
   useEffect(() => {
     const bound = perpsQuestionBinding.current;
@@ -1583,7 +1619,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         // phrases it already recognizes. Executing is never one of these steps: it still takes the user's explicit answers after a current Review.
         // Only where the typed phrases reach the journey too: the direct surface, with no question of FloFi's still open.
         if (reply.journey) {
-          if (reply.text.trim()) append(scope, { role: 'ai', text: reply.text, notes: reply.notes, options: reply.options, ...reply.agent ? { rich: true } : {} });
+          if (reply.text.trim()) append(scope, { role: 'ai', text: reply.text, notes: reply.notes, options: reply.options, ...reply.agent || reply.markdown ? { rich: true } : {} });
           if (direct && !copilot.drafting()) journey(scope, reply.journey, language);
           else if (!reply.text.trim()) say(scope, language, (_, c) => c.journeyNotHere);
           return;
@@ -1591,7 +1627,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         // UX-02: FloFi's structured question for an amount is marked on its message (the panel may offer balance shortcuts under it).
         const awaiting = reply.kind === 'CLARIFICATION' ? copilot.awaitingAmount?.()?.request ?? null : null, before = ids.current;
         append(scope, { role: 'ai', text: reply.text, notes: reply.notes, options: reply.options, ...reply.link ? { link: reply.link } : {}, ...reply.verbatimOptions ? { verbatim: true } : {},
-          ...reply.agent ? { rich: true } : {},
+          ...reply.agent || reply.markdown ? { rich: true } : {},
           ...awaiting ? { awaitingAmount: awaiting } : {} });
         if (reply.kind === 'CLARIFICATION') markAsked(before);
         if (reply.offer) append(scope, { role: 'ai', text: reply.offer.text, options: reply.offer.options });
@@ -1820,6 +1856,19 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     return { request: open.awaiting, evm: wallet.account, solana: copilot.solanaOwner?.() ?? null, workflow: latest.current.state.workflow };
   };
   const phase = direct ? conversationPhase(bridge, question?.open ?? null, Boolean(destination) || Boolean(buyBitcoin.current) || Boolean(perpsQuestion.current) || copilot.drafting() || question?.open.kind === 'RESOLVE_EDIT' || question?.open.kind === 'RESOLVE_PROPOSAL') : null;
+  /**
+   * BUILD-FLOFI-UX-AUTOMATION-001: a change of the plan's content (workflow, revision), or a step forward in its lifecycle (simulated and reviewed,
+   * executing, finished), marks the turn that holds it (`markPlan`), wherever it came from (the chat's first request on the start screen included).
+   * A question FloFi closes because the person asked about something else, or a Review that lapses, is no step forward and marks nothing; nor
+   * does the first observation.
+   */
+  // The lifecycle without FloFi's own open questions and drafts: one closing because the person asked about something else is no step.
+  const stage = planStage(direct ? conversationPhase(bridge, question?.open ?? null, false) : null), planKey = `${workflowId}:${state.workflow.revision}`, seenPlan = useRef<{ readonly key: string; readonly stage: string } | null>(null);
+  useEffect(() => {
+    const before = seenPlan.current;
+    seenPlan.current = { key: planKey, stage };
+    if (before && (before.key !== planKey || before.stage !== stage && stage !== 'AUTHOR')) markPlan();
+  }, [planKey, stage, markPlan]);
   // BUILD0-UX-001: `submit` is the same `send`, awaitable, for Build 0 (the request and FloFi's answer stay in this conversation).
   return { messages, input, setInput, send: (text: string) => void send(text), submit: send, busy: copilot.busy || sending, copilot, automation, dismissAutomation: () => setAutomation(null),
     manage, dismissManage: () => setManage(null), buyBitcoinAwaiting,
@@ -1828,6 +1877,14 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     // authoring question as it may be kept; `endFollowUps` (review CHAT-1) for a plan switch inside a conversation with its own identity.
     threadId: thread.key !== conversationKey ? null : conversationKey.slice(conversationKey.indexOf('|') + 1), clarification: clarificationNow,
     perpsContext: thread.key === conversationKey && savedPerps.current?.workflowId === workflowId && savedPerps.current.revision === perpsRevision(state.workflow)
-      ? savedPerps.current : null, endFollowUps };
+      ? savedPerps.current : null, endFollowUps, markPlan };
 }
 export type FlofiConversation = ReturnType<typeof useFlofiConversation>;
+/** BUILD-FLOFI-UX-AUTOMATION-001: the part of the plan's lifecycle a conversation phase is in (authoring, review, execution, a final result). */
+function planStage(phase: string | null): 'AUTHOR' | 'REVIEW' | 'EXECUTE' | 'FINAL' {
+  if (phase === 'SIMULATING' || phase === 'REVIEW_AVAILABLE' || phase === 'AWAITING_WORKFLOW_CONFIRMATION' || phase === 'AWAITING_EXECUTION_CONFIRMATION'
+    || phase === 'WORKFLOW_CONFIRMED') return 'REVIEW';
+  if (phase === 'AWAITING_WALLET' || phase === 'EXECUTING' || phase === 'RECONCILING' || phase === 'UNCERTAIN') return 'EXECUTE';
+  if (phase === 'COMPLETED' || phase === 'REFUNDED' || phase === 'PARTIAL' || phase === 'FAILED') return 'FINAL';
+  return 'AUTHOR';
+}

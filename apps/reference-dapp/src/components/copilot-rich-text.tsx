@@ -33,7 +33,8 @@ const HEADING = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
 const RULE = /^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/;
 const ITEM = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/;
 const TABLE_SEPARATOR = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
-const cells = (line: string) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim());
+// A cell may hold an escaped bar (`\|`, standard Markdown): it is the cell's text, never a column break.
+const cells = (line: string) => line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map(cell => cell.trim());
 
 /** The reply's Markdown as blocks. Lines that start no block are paragraph text; nothing is dropped except a fence's markers. */
 export function markdownBlocks(text: string): Block[] {
@@ -101,7 +102,9 @@ export function markdownBlocks(text: string): Block[] {
 
 /** One of FloFi's product pages (a relative path, no query): never another origin (`//host`), a scheme or an API route. */
 export const internalPath = (href: string): boolean => /^\/(?:app|connections|privacy|terms|faq|docs|developers|portfolio|automations|agents)(?:\/[a-z0-9-]+)*(?:#[a-z0-9-]+)?$/.test(href);
-const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+?\*\*|__[^_\n]+?__)|(\[[^\]\n]{1,200}\]\([^)\s]{1,300}\))|(~~[^~\n]+?~~)|((?<![\p{L}\p{N}*])\*[^*\s\n](?:[^*\n]*?[^*\s])?\*(?![\p{L}\p{N}*])|(?<![\p{L}\p{N}_])_[^_\s\n](?:[^_\n]*?[^_\s])?_(?![\p{L}\p{N}_]))/u;
+// BUILD-FLOFI-UX-AUTOMATION-001: a backslash before a Markdown character writes that character (standard Markdown escapes), so data FloFi shows
+// inside its own Markdown (a token name from a provider) is always text, never formatting, a link or a table break.
+const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+?\*\*|__[^_\n]+?__)|(\[[^\]\n]{1,200}\]\([^)\s]{1,300}\))|(~~[^~\n]+?~~)|((?<![\p{L}\p{N}*\\])\*[^*\s\n](?:[^*\n]*?[^*\s\\])?\*(?![\p{L}\p{N}*])|(?<![\p{L}\p{N}_\\])_[^_\s\n](?:[^_\n]*?[^_\s\\])?_(?![\p{L}\p{N}_]))|(\\[\\`*_[\]~|()#>!+-])/u;
 /** Inline Markdown as React nodes (text is always rendered as text). */
 export function inline(text: string, key = 'i'): ReactNode[] {
   const out: ReactNode[] = [];
@@ -117,6 +120,7 @@ export function inline(text: string, key = 'i'): ReactNode[] {
       const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token)!;
       out.push(internalPath(link[2]!) ? <a key={id} className={styles.link} href={link[2]}>{inline(link[1]!, id)}</a> : <Fragment key={id}>{inline(link[1]!, id)}</Fragment>);
     } else if (match[4]) out.push(<s key={id}>{inline(token.slice(2, -2), id)}</s>);
+    else if (match[6]) out.push(token.slice(1));
     else out.push(<em key={id}>{inline(token.slice(1, -1), id)}</em>);
     rest = rest.slice(match.index + token.length);
   }
@@ -239,6 +243,21 @@ export function VisualBlock({ visual, busy, onAction }: { visual: Visual; busy: 
   }
 }
 
+/**
+ * A Markdown table. BUILD-FLOFI-UX-AUTOMATION-001: a table whose first header cell is empty (a comparison) labels its rows, so its first cells are
+ * row headers (with a hidden "Figure" header); a table wider than the reply scrolls inside a region the keyboard can reach.
+ */
+function TableBlock({ block, id }: { block: Extract<Block, { kind: 'table' }>; id: string }) {
+  const { t: tr } = useLocale();
+  const rowHeads = block.header.length > 1 && !block.header[0]!.trim();
+  return <div className={styles.tableWrap} role="region" aria-label={tr('Table')} tabIndex={0}><table className={styles.table}>
+    <thead><tr>{block.header.map((cell, column) => <th key={column} scope="col" style={{ textAlign: block.align[column] }}>
+      {rowHeads && column === 0 ? <span className="sr-only">{tr('Figure')}</span> : inline(cell, `${id}-h${column}`)}</th>)}</tr></thead>
+    <tbody>{block.rows.map((row, line) => <tr key={line}>{block.header.map((_, column) => rowHeads && column === 0
+      ? <th key={column} scope="row" style={{ textAlign: block.align[column] }}>{inline(row[column] ?? '', `${id}-${line}-${column}`)}</th>
+      : <td key={column} style={{ textAlign: block.align[column] }}>{inline(row[column] ?? '', `${id}-${line}-${column}`)}</td>)}</tr>)}</tbody></table></div>;
+}
+
 function BlockView({ block, index, busy, onAction }: { block: Block; index: number; busy: boolean; onAction?: ((message: string) => void) | undefined }) {
   const key = `b${index}`;
   switch (block.kind) {
@@ -252,11 +271,7 @@ function BlockView({ block, index, busy, onAction }: { block: Block; index: numb
         {item.children.length > 0 && <ul className={styles.list}>{item.children.map((child, nested) => <li key={nested}>{inline(child, `${key}-${row}-${nested}`)}</li>)}</ul>}</li>);
       return block.ordered ? <ol className={styles.list} start={block.start}>{items}</ol> : <ul className={styles.list}>{items}</ul>;
     }
-    case 'table':
-      return <div className={styles.tableWrap}><table className={styles.table}>
-        <thead><tr>{block.header.map((cell, column) => <th key={column} scope="col" style={{ textAlign: block.align[column] }}>{inline(cell, `${key}-h${column}`)}</th>)}</tr></thead>
-        <tbody>{block.rows.map((row, line) => <tr key={line}>{block.header.map((_, column) =>
-          <td key={column} style={{ textAlign: block.align[column] }}>{inline(row[column] ?? '', `${key}-${line}-${column}`)}</td>)}</tr>)}</tbody></table></div>;
+    case 'table': return <TableBlock block={block} id={key}/>;
     case 'code': {
       if (block.language === VISUAL_LANGUAGE) {
         const visual = parseVisual(block.text.trim());

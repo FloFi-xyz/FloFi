@@ -166,6 +166,8 @@ import { editorStageReasons } from '../domain/editor-stages';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { chatInitiated, ensureChatInitiation, forgetChatInitiation } from '../state/chat-initiation';
 import { ConversationBindingContext } from '../state/conversation-binding';
+import { automationWalletKind } from '../domain/copilot-automation';
+import type { WorkflowOwner } from '../domain/saved-workflow';
 
 /** `approvalSlot`/`approvalGate` (BUILD-FLOFI-UX-UI-002, `/approve` only): where the proposal's notice renders, and whether Simulate and
  * Execute stay closed until the proposal is loaded for the proven wallet.
@@ -1285,7 +1287,22 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     : tab === 'Execute' ? { placeholder: 'Ask about this authorization',
       note: reviewExpiredHere ? 'Your review expired. Refresh the values to continue safely. Your workflow is still saved.' : null }
     : { placeholder: undefined, note: null };
-  const chat = <CopilotPanel conversation={conversation} interactive={interactive} owner={owner} proof={proof} reviewInPanel={reviewBlock && groupedPrimary}
+  // BUILD-FLOFI-UX-AUTOMATION-001: a chat automation proposal belongs to the wallet of its route's kind (a SOL purchase on Solana to the Solana
+  // wallet, an ETH purchase on Base to the EVM wallet: the server refuses any other owner), whichever wallet the plan uses; that wallet proves its
+  // own session. Neither kind connected: the proposal says which one to connect. Ownership checks are unchanged (the server re-verifies).
+  // The automation created in this conversation keeps its wallet for the chat's follow-ups about it ("muda para domingo", "pause it"): the
+  // automation manager then reads that wallet's rules, the same wallet the proposal was created for. Another conversation starts without it.
+  const [createdKind, setCreatedKind] = useState<{ readonly thread: string | null; readonly kind: 'solana' | 'eip155' } | null>(null);
+  const proposalKind = automationWalletKind(conversation.automation);
+  const automationKind = proposalKind ?? (createdKind && createdKind.thread === conversation.threadId ? createdKind.kind : null);
+  const automationOwner: WorkflowOwner | null = !automationKind || automationKind === owner?.namespace ? owner
+    : automationKind === 'solana' ? solanaSession ? { namespace: 'solana', address: solanaSession.account.address } : null
+    : connectedWallet.account ? { namespace: 'eip155', address: connectedWallet.account } : null;
+  const ownAutomationProof = useWalletProof(automationOwner && automationOwner.namespace !== owner?.namespace ? automationOwner.namespace : null,
+    solanaSession?.chain ?? defaultProofChain());
+  const automationProof = automationOwner && automationOwner.namespace !== owner?.namespace ? ownAutomationProof : proof;
+  const chat = <CopilotPanel conversation={conversation} interactive={interactive} owner={owner} proof={proof} automation={{ owner: automationOwner, kind: automationKind, proof: automationProof,
+    onCreated: () => { if (proposalKind) setCreatedKind({ thread: conversation.threadId, kind: proposalKind }); } }} reviewInPanel={reviewBlock && groupedPrimary}
     placeholder={assistantStage.placeholder} stageNote={assistantStage.note} showStep={showStep}
     overview={tab === 'Build' && chatFirst ? <EditorOverviewPanel overview={overview} showStep={showStep}/> : undefined}/>;
   // BUILD0-UX-001: a workflow restored or reopened, a run recovered from this browser, a live execution, a proposal or an unfinished Canvas card
