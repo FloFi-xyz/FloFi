@@ -5,7 +5,8 @@ import { parseCopilotIntentV2 } from './copilot-intent-v2';
 import { validateAutomationInput } from '../automations/definition';
 import { CopilotSession } from './copilot-session.test-harness';
 
-const draft = (patch: Partial<AutomationDraft> = {}): AutomationDraft => ({ kind: 'SCHEDULED_DCA', asset: 'ETH', side: 'BUY', network: 'BASE_SEPOLIA', amount: '10', spendAsset: 'USDC', time: '09:00', condition: null, threshold: null, percent: null, ...patch });
+const draft = (patch: Partial<AutomationDraft> = {}): AutomationDraft => ({ kind: 'SCHEDULED_DCA', asset: 'ETH', side: 'BUY', network: 'BASE_SEPOLIA', amount: '10', spendAsset: 'USDC', time: '09:00', condition: null, threshold: null, percent: null,
+  frequency: null, weekday: null, timezone: null, ...patch });
 describe('Copilot Automation interpretation and grounding', () => {
   it('accepts only a typed automation interpretation with no authority fields', () => {
     expect(parseCopilotIntentV2({ version: '2', language: 'PT', kind: 'AUTOMATION', draft: draft() })).toMatchObject({ kind: 'AUTOMATION', draft: draft() });
@@ -148,7 +149,9 @@ describe('Copilot Automation interpretation and grounding', () => {
     expect(session.say('Buy 10 USDC of ETH every day at 9:00.', { version: '2', language: 'EN', kind: 'AUTOMATION', draft: draft({ network: null }) })).toMatchObject({ kind: 'CLARIFICATION' });
     expect(session.say('Base Sepolia.', { version: '2', language: 'EN', kind: 'AUTOMATION', draft: draft() })).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { action: { network: 'base-sepolia' } } });
     expect(session.workflow).toBe(workflow); expect(session.pending).toBeNull();
-    expect(session.say('Buy ETH every day.', { version: '2', language: 'EN', kind: 'AUTOMATION', draft: draft() })).toMatchObject({ kind: 'CLARIFICATION' });
+    // BUILD-FLOFI-UX-AUTOMATION-001 (intentional change): what the person already said in this conversation is not asked again (the model
+    // carries it into its draft); a value they never stated is still refused and asked for.
+    expect(session.say('Buy ETH every day.', { version: '2', language: 'EN', kind: 'AUTOMATION', draft: draft({ amount: '25' }) })).toMatchObject({ kind: 'CLARIFICATION' });
   });
   it('re-schedules an unsaved proposal only from schedule words, never from a new request (BUILD-FLOFI-UNIFIED-COPILOT-001)', () => {
     const now = Date.parse('2026-11-15T12:00:00Z');
@@ -176,3 +179,91 @@ describe('Copilot Automation interpretation and grounding', () => {
     expect(asked.kind).not.toBe('AUTOMATION_PROPOSAL');
   });
 });
+
+describe('BUILD-FLOFI-UX-AUTOMATION-001: the schedule the person already gave is never asked again', () => {
+  const sol = (patch: Partial<AutomationDraft> = {}): AutomationDraft => draft({ asset: 'SOL', network: 'SOLANA', amount: '1', spendAsset: 'USDC', time: '12:00',
+    frequency: 'WEEKLY', weekday: 'SATURDAY', ...patch });
+  const automation = (patch: Partial<AutomationDraft> = {}) => ({ version: '2', language: 'PT', kind: 'AUTOMATION', draft: sol(patch) });
+  it('reproduces the production conversation: a weekday said before the request opened, then "sabado" without an accent, ends in a proposal', () => {
+    const session = new CopilotSession();
+    session.timezone = 'Europe/Lisbon';
+    // The model answered the first message itself (no proposal yet): the person's words stay in the conversation.
+    expect(session.say('vc consegue fazer uma compra recorrente de sol toda sábado as 12:00?',
+      { version: '2', language: 'PT', kind: 'QUESTION', topic: 'AUTOMATIONS', target: null })!.kind).not.toBe('AUTOMATION_PROPOSAL');
+    // Only the network is missing now: FloFi asks for it, never again for the weekday.
+    expect(session.say('1 usdc por semana quero comprar SOL', automation({ network: null }))).toMatchObject({ kind: 'CLARIFICATION',
+      text: 'Which network should this automation use? Name the test network or mainnet explicitly.' });
+    expect(session.say('sabado, na rede solana', automation())).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: {
+      kind: 'SCHEDULED_DCA', schedule: { frequency: 'WEEKLY', weekday: 6, time: '12:00', timezone: 'Europe/Lisbon' }, action: { asset: 'SOL', network: 'solana', amount: '1', side: 'BUY' } } });
+  });
+  it.each([
+    ['Muda para domingo.', { weekday: 'SUNDAY' as const }, { frequency: 'WEEKLY', weekday: 7, time: '12:00' }],
+    ['Prefiro às 15h.', { time: '15:00' }, { frequency: 'WEEKLY', weekday: 6, time: '15:00' }],
+    ['Faz isso diariamente.', { frequency: 'DAILY' as const, weekday: null }, { frequency: 'DAILY', weekday: null, time: '12:00' }],
+  ])('follows a change of the schedule in context: %s', (change, patch, schedule) => {
+    const session = new CopilotSession();
+    expect(session.say('Quero comprar 1 USDC de SOL todo sábado às 12h na Solana.', automation())).toMatchObject({ kind: 'AUTOMATION_PROPOSAL' });
+    expect(session.say(change, automation(patch))).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { schedule } });
+  });
+  it('builds the proposal from natural wording spread across messages ("Toda semana, no sábado", "Pode montar")', () => {
+    const session = new CopilotSession();
+    expect(session.say('Quero comprar SOL com 1 USDC na rede Solana.', automation({ time: null, frequency: null, weekday: null }))!.kind).toBe('CLARIFICATION');
+    expect(session.say('Toda semana, no sábado.', automation({ time: null }))).toMatchObject({ kind: 'CLARIFICATION', text: 'At what time should FloFi check this routine?' });
+    expect(session.say('às 12h', automation())).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { schedule: { frequency: 'WEEKLY', weekday: 6, time: '12:00' } } });
+    expect(session.say('Pode montar.', automation())).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { schedule: { weekday: 6, time: '12:00' } } });
+  });
+  it.each([
+    'compra recorrente de 1 USDC de SOL toda sábado às 12:00 na Solana',
+    'comprar 1 USDC de SOL aos sabados as 12:00 na Solana',
+    'buy 1 USDC of SOL on Saturdays at 12pm on Solana',
+    'comprar 1 USDC de SOL toda semana, no sabado ao meio-dia, na rede Solana',
+  ])('reads the usual ways of writing a weekly schedule: %s', text => {
+    expect(groundAutomationDraft(sol(), text, 'UTC')).toMatchObject({ kind: 'PROPOSAL', input: { schedule: { frequency: 'WEEKLY', weekday: 6, time: '12:00' } } });
+  });
+  it.each([
+    ['a weekday the person never said', sol({ weekday: 'FRIDAY' }), 'comprar 1 USDC de SOL todo sábado às 12:00 na Solana'],
+    ['a one-time date (no sign that it repeats)', sol(), 'comprar 1 USDC de SOL no sábado às 12:00 na Solana'],
+    ['a weekday the person excluded', sol({ weekday: 'MONDAY' }), 'comprar 1 USDC de SOL toda semana exceto segunda às 12:00 na Solana'],
+    ['a rhythm FloFi does not schedule', sol(), 'comprar 1 USDC de SOL a cada duas semanas no sábado às 12:00 na Solana'],
+    ['two weekdays in the latest message', sol(), 'comprar 1 USDC de SOL toda semana às 12:00 na Solana\nsábado e domingo'],
+    ['a time never said', sol({ time: '15:00' }), 'comprar 1 USDC de SOL todo sábado às 12:00 na Solana'],
+  ])('still asks for %s', (_, value, text) => {
+    expect(groundAutomationDraft(value, text, 'UTC').kind).toBe('CLARIFICATION');
+  });
+});
+
+describe('BUILD-FLOFI-UX-AUTOMATION-001: the time zone is the person\'s own, unless they ask for another', () => {
+  const sol = (patch: Partial<AutomationDraft> = {}): AutomationDraft => draft({ asset: 'SOL', network: 'SOLANA', amount: '1', spendAsset: 'USDC', time: '12:00',
+    frequency: 'WEEKLY', weekday: 'SATURDAY', ...patch });
+  const text = 'comprar 1 USDC de SOL todo sábado às 12:00 na Solana';
+  it('uses the device time zone when none is asked for, whatever the language', () => {
+    for (const zone of ['Europe/Lisbon', 'America/Sao_Paulo', 'Asia/Tokyo'])
+      expect(groundAutomationDraft(sol(), text, zone, Date.now(), 'PT')).toMatchObject({ kind: 'PROPOSAL', input: { schedule: { timezone: zone } } });
+  });
+  it.each([
+    ['Europe/Lisbon', `${text}, horário de Lisboa`],
+    ['America/Sao_Paulo', `${text} no horário de Brasília`],
+    ['America/New_York', 'buy 1 USDC of SOL every Saturday at 12:00 New York time on Solana'],
+    ['UTC', `${text} UTC`],
+  ])('respects an explicitly requested time zone (%s)', (zone, words) => {
+    expect(groundAutomationDraft(sol({ timezone: zone }), words, 'America/Sao_Paulo')).toMatchObject({ kind: 'PROPOSAL', input: { schedule: { timezone: zone } } });
+  });
+  it('refuses a time zone the person did not ask for, and an invalid one', () => {
+    expect(groundAutomationDraft(sol({ timezone: 'Asia/Tokyo' }), text, 'Europe/Lisbon')).toMatchObject({ kind: 'CLARIFICATION', message: 'Which time zone should this automation use?' });
+    expect(() => parseAutomationDraft({ ...sol(), timezone: 'Mars/Olympus' })).toThrow();
+    expect(() => parseAutomationDraft({ ...sol(), timezone: 'Europe/Lisbon; DROP' })).toThrow();
+  });
+  it('keeps the chosen zone through a change of the schedule in context', () => {
+    const session = new CopilotSession();
+    session.timezone = 'America/Sao_Paulo';
+    const intent = (patch: Partial<AutomationDraft>) => ({ version: '2', language: 'PT', kind: 'AUTOMATION', draft: sol({ timezone: 'Europe/Lisbon', ...patch }) });
+    expect(session.say(`${text}, horário de Lisboa`, intent({}))).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { schedule: { timezone: 'Europe/Lisbon' } } });
+    expect(session.say('Prefiro às 15h.', intent({ time: '15:00' }))).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { schedule: { time: '15:00', timezone: 'Europe/Lisbon' } } });
+  });
+  it('a draft kept before these fields existed still reads (an open question restored after a deploy)', () => {
+    const legacy: Record<string, unknown> = { ...sol() };
+    delete legacy.frequency; delete legacy.weekday; delete legacy.timezone;
+    expect(parseAutomationDraft(legacy)).toMatchObject({ frequency: null, weekday: null, timezone: null });
+  });
+});
+

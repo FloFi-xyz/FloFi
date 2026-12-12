@@ -113,6 +113,7 @@ export function storedMessage(value: unknown): ChatMessage | null {
   if (message.verbatim !== undefined && typeof message.verbatim !== 'boolean') return null;
   if (message.fixedLanguage !== undefined && message.fixedLanguage !== true) return null;
   if (message.rich !== undefined && (message.rich !== true || message.role !== 'ai')) return null;
+  if (message.plan !== undefined && (message.plan !== true || message.role === 'you')) return null;
   if (!explorerLinks(message.explorer)) return null;
   if (message.link !== undefined && (!message.link || typeof (message.link as { path?: unknown }).path !== 'string' || typeof (message.link as { label?: unknown }).label !== 'string')) return null;
   if (message.variants !== undefined) {

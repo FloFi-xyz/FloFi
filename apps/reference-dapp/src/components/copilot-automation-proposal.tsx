@@ -17,8 +17,10 @@ import { WalletProof, type useWalletProof } from './wallet-proof';
  * carries no mode, limit, expiry or Credential: the owner enters the limits, FloFi resolves every step's Credential, and nothing is created
  * before "Create and review authorization" or activated before the owner's passkey signs the one workflow authorization.
  */
-export function CopilotAutomationProposal({ input, owner, proof, dismiss, onCreated }: {
+export function CopilotAutomationProposal({ input, owner, proof, walletKind = null, dismiss, onCreated }: {
   input: AutomationInput; owner: WorkflowOwner | null; proof?: ReturnType<typeof useWalletProof>; dismiss(): void;
+  /** BUILD-FLOFI-UX-AUTOMATION-001: the kind of wallet this proposal's route needs; with no owner, the proposal names it. */
+  walletKind?: 'solana' | 'eip155' | null;
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: tells the conversation the owner created it (a later "muda para segunda" is then a confirmed replacement). */
   onCreated?: () => void;
 }) {
@@ -109,7 +111,9 @@ export function CopilotAutomationProposal({ input, owner, proof, dismiss, onCrea
       <p>{t('Execution')}: {t('Ask me before every execution')}</p>
       <p>{t('Creating a rule authorizes no transaction. Each proposal still requires fresh simulation, Manifest Review, explicit approval and your wallet signature.')}</p>
     </> : <p>{t('Execution: Automatic within limits — FloFi executes each occurrence without asking you again, inside the limits you sign once.')} {t('Set every limit and the expiry yourself: the assistant never chooses them.')}</p>}
-    {!owner ? <p>{t('Connect a wallet in the wallet selector to use automations.')}</p> : verification === ownerKey && proof
+    {!owner ? <p>{t(walletKind === 'solana' ? 'Connect your Solana wallet to create this automation: each purchase is a Solana swap that your Solana wallet signs.'
+      : walletKind === 'eip155' ? 'Connect your EVM wallet to create this automation: each purchase is a swap that your EVM wallet signs.'
+      : 'Connect a wallet in the wallet selector to use automations.')}</p> : verification === ownerKey && proof
       ? <WalletProof namespace={owner.namespace} proof={{ ...proof, proven: null }}/>
       : !capabilities && !error ? <p role="status">{t('Loading automations…')}</p> : null}
     {(issue ?? error) && <p role="alert">{t(issue ?? error)}</p>}
@@ -118,7 +122,8 @@ export function CopilotAutomationProposal({ input, owner, proof, dismiss, onCrea
       <DelegatedLimitsFlow owner={owner} busy={delegated.busy} run={delegated.run} prefill={false} slippageBps={action.slippageBps} disabled={!capabilities || Boolean(issue)}
         source={terms => ({ version: 1, source: 'AUTOMATION_INPUT', automation: input, terms })} onAuthorized={() => setActivated(true)}/>
       <div className="automation-row-actions"><button type="button" disabled={delegated.busy} onClick={dismiss}>{t('Dismiss proposal')}</button></div>
-    </> : created ? <p role="status">{t('Automation created. FloFi will ask you before every execution.')}</p> : <div className="automation-row-actions">
+    </> : created ? <p role="status">{t('Automation created. FloFi will ask you before every execution.')}{walletKind && <> {t(walletKind === 'solana'
+      ? 'It is listed on the Automations page with your Solana wallet selected.' : 'It is listed on the Automations page with your EVM wallet selected.')}</>}</p> : <div className="automation-row-actions">
       <button type="button" className="primary" disabled={busy || !capabilities || Boolean(issue)} onClick={() => void confirm()}>{t(busy ? 'Creating automation…' : 'Create automation')}</button>
       <button type="button" disabled={busy} onClick={dismiss}>{t('Dismiss proposal')}</button>
     </div>}

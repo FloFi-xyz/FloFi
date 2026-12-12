@@ -197,3 +197,12 @@ describe('BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: an execution confirmation\'s exp
     expect(storedMessage({ ...confirmation, variants: { ...confirmation.variants, PT: { text: 'x', explorer: [{ url: 'http://example.org', label: 'x' }] } } })).toBeNull();
   });
 });
+
+describe('BUILD-FLOFI-UX-AUTOMATION-001: the plan mark is kept with the message', () => {
+  it('keeps plan: true on FloFi\'s messages and refuses any other value or a mark on the person\'s message', () => {
+    expect(storedMessage({ id: 3, role: 'flofi', text: 'Swap added.', plan: true })).toMatchObject({ plan: true });
+    expect(storedMessage({ id: 3, role: 'ai', text: 'Done.', plan: true })).toMatchObject({ plan: true });
+    expect(storedMessage({ id: 3, role: 'flofi', text: 'Swap added.', plan: 'yes' })).toBeNull();
+    expect(storedMessage({ id: 3, role: 'you', text: 'swap', plan: true })).toBeNull();
+  });
+});

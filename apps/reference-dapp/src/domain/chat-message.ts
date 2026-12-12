@@ -20,7 +20,8 @@ export type ChatMessage = {
   readonly verbatim?: boolean;
   /**
    * BUILD-FLOFI-COPILOT-PRESENTATION-001: `text` is an AI reply written as Markdown, with FloFi's checked visual blocks (`domain/copilot-visuals.ts`):
-   * the chat renders it as rich text. FloFi's own deterministic messages never carry it and stay plain text.
+   * the chat renders it as rich text. BUILD-FLOFI-UX-AUTOMATION-001: FloFi's own market answers are Markdown too (tables and lists, provider text
+   * escaped); its other deterministic messages stay plain text.
    */
   readonly rich?: true;
   /** FloFi's lifecycle copy is written in this language; other `system` copy is translated by the interface. */
@@ -49,6 +50,12 @@ export type ChatMessage = {
    * that card into view and focuses it (presentation only: nothing is edited). Not kept in history (the step may no longer exist).
    */
   readonly focus?: string;
+  /**
+   * BUILD-FLOFI-UX-AUTOMATION-001: the plan changed in this message's turn (its content, stage or execution phase). The plan card is shown at the
+   * end of the turn of the latest message so marked, never under a later, unrelated reply. Kept in history, so a reload or a reopened conversation
+   * shows the card where it was. Presentation only: never authority for any workflow, Review, wallet or execution fact.
+   */
+  readonly plan?: true;
 };
 /** One rendering of a FloFi message. */
 export type ChatContent = Pick<ChatMessage, 'text' | 'notes' | 'options' | 'question' | 'review' | 'explorer'>;

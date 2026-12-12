@@ -239,7 +239,9 @@ function nameWritten(text: string): string | null {
 }
 
 export type MarketLocalTurn =
-  | { readonly kind: 'DISCOVER'; readonly ask: MarketDiscoveryAsk; readonly pick?: true }
+  | { readonly kind: 'DISCOVER'; readonly ask: MarketDiscoveryAsk; readonly pick?: true;
+    /** BUILD-FLOFI-UX-AUTOMATION-001: how many results the person asked for ("os 5 tokens", "top 3"); absent: the usual list. */
+    readonly limit?: number }
   | { readonly kind: 'RESEARCH'; readonly token: MarketTokenRef }
   | { readonly kind: 'COMPARE'; readonly tokens: readonly MarketTokenRef[] }
   | { readonly kind: 'AMBIGUOUS'; readonly name: string; readonly candidates: readonly { readonly position: number; readonly token: MarketTokenRef }[] }
@@ -268,7 +270,24 @@ const named = (context: MarketContext | null, name: string) => (context?.list ??
  * A market question FloFi answers itself, a market request it cannot serve (another network, a position no list has), or null (not a market
  * question: the message keeps its current routing). `draftOpen`: FloFi's own question is open, so a bare address or position answers it instead.
  */
+const COUNT_WORDS: Readonly<Record<string, number>> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, um: 1, uma: 1,
+  dois: 2, duas: 2, tres: 3, 'três': 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10 };
+const COUNT = String.raw`(\d{1,2}|${Object.keys(COUNT_WORDS).join('|')})`;
+// "os 5 tokens", "top 5", "the 3 newest pools", "5 maiores tokens", "cinco moedas": a count next to what is listed (never a filter's number).
+const COUNTED = word(String.raw`(?:top|first|primeir[oa]s|(?:the|os|as)(?:\s+(?:top|first|primeir[oa]s))?)\s+${COUNT}|${COUNT}\s+(?:(?:biggest|largest|top|first|best|newest|new|hottest|trending|maiores|melhores|primeir[oa]s|nov[oa]s|mais\s+\p{L}+)\s+)?${SUBJECTS}`);
+/** BUILD-FLOFI-UX-AUTOMATION-001: the number of results the person asked for, or null; FloFi shows at most `MARKET_ROWS`. */
+export function requestedCount(text: string): number | null {
+  const match = COUNTED.exec(text);
+  const value = match ? match[1] ?? match[2] : undefined;
+  if (!value) return null;
+  const count = /^\d+$/.test(value) ? Number(value) : COUNT_WORDS[value.toLowerCase()] ?? NaN;
+  return Number.isInteger(count) && count >= 1 ? count : null;
+}
 export function marketLocalTurn(text: string, context: MarketContext | null, draftOpen = false): MarketLocalTurn | null {
+  const turn = marketTurnOf(text, context, draftOpen), count = turn?.kind === 'DISCOVER' ? requestedCount(text) : null;
+  return turn?.kind === 'DISCOVER' && count !== null ? { ...turn, limit: count } : turn;
+}
+function marketTurnOf(text: string, context: MarketContext | null, draftOpen: boolean): MarketLocalTurn | null {
   // News is not market data FloFi reads (its own answer stays); a request to act on funds keeps its routing.
   if (EXECUTION.test(text) || PROVISION.test(text) || /(?<![\p{L}])(?:news|not[íi]cias?|headlines?|manchetes?)(?![\p{L}])/iu.test(text)) return null;
   const mints = mintsIn(text), compare = COMPARE.test(text);
@@ -420,25 +439,51 @@ function coverageLines(view: MarketDiscoveryView, language: Language): string[] 
 }
 const HEAD: Readonly<Record<DiscoveryMode, string>> = { trending: 'Trending on Solana, by CoinGecko\'s ranking:', new: 'Pools created on Solana in the past 48 hours, newest first:',
   search: 'Solana pools CoinGecko matches for "{0}":', screen: 'Solana pools that meet your filters:' };
-function rowLine(row: MarketPoolRow, index: number, language: Language): string {
-  const pool = shownText(row.pool.name, 40) ?? translate(language, 'unnamed pool'), dex = shownText(row.pool.dex, 30) ?? translate(language, 'unknown DEX');
-  return translate(language, '{0}. {1} · mint {2} · pool {3} on {4}: liquidity {5} · 24h volume {6} · 24h change {7} · FDV {8} · created {9}', String(index + 1),
-    tokenLabel(row.token, language), row.token.address, pool, dex, usdText(row.liquidityUsd, language), usdText(row.volume24hUsd, language),
-    pctText(row.priceChange24h, language, true), usdText(row.fdvUsd, language), ageText(row.ageHours, language));
-}
-/** The deterministic answer to a discovery: rows with pool-level figures, filters, coverage, freshness; never a ranking of FloFi's own. */
-export function discoveryAnswer(view: MarketDiscoveryView, ask: MarketDiscoveryAsk, language: Language, pick = false): string {
-  const head = translate(language, HEAD[view.mode], shownText(ask.query ?? '', 40) ?? '');
+/**
+ * BUILD-FLOFI-UX-AUTOMATION-001: CoinGecko's text inside FloFi's Markdown answer: every Markdown character escaped, so a name, symbol or label is shown
+ * exactly as CoinGecko wrote it and never becomes formatting, a link, a table column or a visual block (`components/copilot-rich-text.tsx`).
+ */
+export const markdownText = (text: string): string => text.replace(/[\\`*_[\]~|()#>!+-]/g, '\\$&');
+/** A mint in a table: shortened (the full address stays in the conversation's list, and research shows it in full). */
+const shortMint = (address: string) => `\`${address.slice(0, 4)}…${address.slice(-4)}\``;
+/** A token in a table: its symbol and a shortened name (research shows the full one), then its shortened mint, so the table stays readable. */
+const tokenCell = (token: MarketTokenRef, language: Language) => `${markdownText(tokenLabel({ ...token, name: shownText(token.name, 20) }, language))} · ${shortMint(token.address)}`;
+const poolCell = (row: MarketPoolRow, language: Language) => `${markdownText(shownText(row.pool.name, 40) ?? translate(language, 'unnamed pool'))} · ${
+  markdownText(shownText(row.pool.dex, 30) ?? translate(language, 'unknown DEX'))}`;
+/** A Markdown table (header, alignment, rows); every cell already escaped or written by FloFi. */
+const table = (header: readonly string[], align: readonly ('l' | 'r')[], rows: readonly (readonly string[])[]) => [`| ${header.join(' | ')} |`,
+  `|${align.map(side => side === 'r' ? '--:' : ':--').join('|')}|`, ...rows.map(row => `| ${row.join(' | ')} |`)].join('\n');
+const bullets = (lines: readonly string[]) => lines.map(line => `- ${line}`).join('\n');
+/**
+ * The deterministic answer to a discovery: a table of the rows with pool-level figures (only the columns this question is about), the filters,
+ * coverage and freshness; never a ranking of FloFi's own. `limit`: the number of results the person asked for (BUILD-FLOFI-UX-AUTOMATION-001).
+ */
+export function discoveryAnswer(view: MarketDiscoveryView, ask: MarketDiscoveryAsk, language: Language, pick = false, limit: number | null = null): string {
+  const head = translate(language, HEAD[view.mode], markdownText(shownText(ask.query ?? '', 40) ?? '')).replace(/:$/, '');
   const filters = criteriaText(ask, language);
-  const body = view.rows.length ? view.rows.map((row, index) => rowLine(row, index, language))
-    : [translate(language, 'No pool matched among the {0} pools read.', countText(view.counts.scanned, language))];
+  const rows = shownRows(view, limit);
+  const criteria = ask.criteria ?? {}, by = ask.sort?.by;
+  const fdv = criteria.fdvUsd !== undefined || by === 'fdvUsd', cap = criteria.marketCapUsd !== undefined || by === 'marketCapUsd';
+  const age = view.mode === 'new' || criteria.poolAgeHours !== undefined || by === 'poolCreatedAt';
+  const header = ['#', translate(language, 'Token'), translate(language, '24h volume'), translate(language, '24h change'), translate(language, 'Liquidity'),
+    ...fdv ? ['FDV'] : [], ...cap ? [translate(language, 'Market cap')] : [], ...age ? [translate(language, 'Pool created')] : [], translate(language, 'Pool')];
+  const body = rows.length ? table(header, ['r', 'l', 'r', 'r', 'r', ...fdv ? ['r' as const] : [], ...cap ? ['r' as const] : [], ...age ? ['r' as const] : [], 'l'],
+    rows.map((row, index) => [String(index + 1), tokenCell(row.token, language), usdText(row.volume24hUsd, language), pctText(row.priceChange24h, language, true),
+      usdText(row.liquidityUsd, language), ...fdv ? [usdText(row.fdvUsd, language)] : [], ...cap ? [usdText(row.marketCapUsd, language)] : [],
+      ...age ? [ageText(row.ageHours, language)] : [], poolCell(row, language)]))
+    : translate(language, 'No pool matched among the {0} pools read.', countText(view.counts.scanned, language));
+  const counted = limit === null || !view.rows.length ? [] : limit > MARKET_ROWS ? [translate(language, 'FloFi lists at most {0} results here.', String(MARKET_ROWS))]
+    : rows.length < limit ? [translate(language, 'Only {0} matched among the pools read; you asked for {1}.', String(rows.length), String(limit))] : [];
   const notes = [translate(language, 'Each figure is the listed pool\'s own (pool-level), not the token\'s across all its pools. Names and symbols are as CoinGecko reports them.'),
+    ...rows.length ? [translate(language, 'Mint addresses are shortened here; research a token to see its full mint.')] : [],
     ...coverageLines(view, language), sourceLine(view.retrievedAt, view.stale, language)];
-  const next = !view.rows.length ? []
+  const next = !rows.length ? []
     : pick ? [translate(language, 'Several tokens can share a symbol or name, so FloFi never picks one by it. Say which one to research ("research the 1st") or paste its mint address.')]
     : [translate(language, 'Ask to research one ("research the 2nd") or to compare some ("compare 1 and 3").')];
-  return [head, ...filters ? [filters] : [], ...body, ...notes, ...next, informational(language)].join('\n');
+  return [`### ${head}`, ...filters ? [filters] : [], body, ...counted, bullets(notes), ...next, `*${informational(language)}*`].join('\n\n');
 }
+/** The rows shown for a discovery: the number the person asked for (at most `MARKET_ROWS`), else all the view holds. */
+export const shownRows = (view: MarketDiscoveryView, limit: number | null): readonly MarketPoolRow[] => limit === null ? view.rows : view.rows.slice(0, Math.min(limit, MARKET_ROWS));
 
 const SECTION_LABEL: Readonly<Record<ResearchSection, string>> = { market: 'token market data', metadata: 'token info', pools: 'top pools', topHolders: 'top holders',
   history: 'price history', trades: 'recent trades' };
@@ -489,77 +534,102 @@ function sampleLines(research: TokenResearch, language: Language): string[] {
   return lines;
 }
 /** The deterministic answer to research on one token. */
+/**
+ * The deterministic answer to research on one token, as FloFi's Markdown (BUILD-FLOFI-UX-AUTOMATION-001): a heading with the exact mint, the
+ * token-level figures as a list, the pools read as a table, then indicators, gaps and coverage as lists. CoinGecko's text is escaped.
+ */
 export function researchAnswer(view: MarketResearchView, language: Language): string {
   const r = view.research, token = r.token ? refOf(r.token) : bare(r.identity.address);
-  const lines = [translate(language, '{0} on Solana · mint {1}', tokenLabel(token, language), r.identity.address)];
-  if (view.kind === 'PARTIAL') lines.push(translate(language, 'Partial research: some CoinGecko data is not available (see below).'));
-  if (r.market) lines.push(translate(language, 'Token-level (CoinGecko): price {0} · market cap {1} · FDV {2} · reserve across its pools {3} · 24h volume {4}',
-    priceText(r.market.priceUsd, language), r.market.marketCapUsd === null ? translate(language, 'not verified by CoinGecko') : usdText(r.market.marketCapUsd, language),
-    usdText(r.market.fdvUsd, language), usdText(r.market.totalReserveUsd, language), usdText(r.market.volume24hUsd, language)));
+  const blocks = [`### ${translate(language, '{0} on Solana · mint {1}', markdownText(tokenLabel(token, language)), `\`${r.identity.address}\``)}`];
+  if (view.kind === 'PARTIAL') blocks.push(translate(language, 'Partial research: some CoinGecko data is not available (see below).'));
+  if (r.market) blocks.push(`**${translate(language, 'Token-level (CoinGecko)')}**\n${bullets([
+    `${translate(language, 'Price')}: ${priceText(r.market.priceUsd, language)}`,
+    `${translate(language, 'Market cap')}: ${r.market.marketCapUsd === null ? translate(language, 'not verified by CoinGecko') : usdText(r.market.marketCapUsd, language)}`,
+    `FDV: ${usdText(r.market.fdvUsd, language)}`, `${translate(language, 'Reserve across its pools')}: ${usdText(r.market.totalReserveUsd, language)}`,
+    `${translate(language, '24h volume')}: ${usdText(r.market.volume24hUsd, language)}`])}`);
   if (r.pools?.pools.length) {
-    lines.push(translate(language, 'Top pools (pool-level): {0}', r.pools.pools.map(({ pool }) => translate(language, '{0} on {1}: liquidity {2}, 24h volume {3}',
-      shownText(pool.name, 40) ?? translate(language, 'unnamed pool'), shownText(pool.dex?.name ?? pool.dex?.id ?? null, 30) ?? translate(language, 'unknown DEX'),
-      usdText(pool.liquidityUsd, language), usdText(pool.volumeUsd.h24, language))).join('; ')));
-    if (r.pools.dexDistribution.length > 1) lines.push(translate(language, 'Share of the stated liquidity of the pools read: {0}', r.pools.dexDistribution
-      .map(dex => `${shownText(dex.dexName, 30) ?? dex.dexId} ${pctText(dex.liquiditySharePercentage, language)}`).join(', ')));
-    if (r.pools.transactions24h.buys !== null || r.pools.transactions24h.sells !== null) lines.push(translate(language, '24h transactions across the pools read: {0} buys, {1} sells.',
+    blocks.push(`**${translate(language, 'Top pools (pool-level): {0}', '').trim().replace(/:$/, '')}**`, table([translate(language, 'Pool'), 'DEX', translate(language, 'Liquidity'),
+      translate(language, '24h volume')], ['l', 'l', 'r', 'r'], r.pools.pools.map(({ pool }) => [markdownText(shownText(pool.name, 40) ?? translate(language, 'unnamed pool')),
+      markdownText(shownText(pool.dex?.name ?? pool.dex?.id ?? null, 30) ?? translate(language, 'unknown DEX')), usdText(pool.liquidityUsd, language), usdText(pool.volumeUsd.h24, language)])));
+    const pools: string[] = [];
+    if (r.pools.dexDistribution.length > 1) pools.push(translate(language, 'Share of the stated liquidity of the pools read: {0}', r.pools.dexDistribution
+      .map(dex => `${markdownText(shownText(dex.dexName, 30) ?? dex.dexId)} ${pctText(dex.liquiditySharePercentage, language)}`).join(', ')));
+    if (r.pools.transactions24h.buys !== null || r.pools.transactions24h.sells !== null) pools.push(translate(language, '24h transactions across the pools read: {0} buys, {1} sells.',
       countText(r.pools.transactions24h.buys, language), countText(r.pools.transactions24h.sells, language)));
-  } else if (r.pools) lines.push(translate(language, 'CoinGecko lists no pool for this token.'));
+    if (pools.length) blocks.push(bullets(pools));
+  } else if (r.pools) blocks.push(translate(language, 'CoinGecko lists no pool for this token.'));
+  const more: string[] = [];
   if (r.holders) {
     const buckets = r.holders.distribution?.map(bucket => `${bucket.bucket === 'rest' ? translate(language, 'rest') : bucket.bucket.replace('top_', 'top ').replace('_', '–')} ${pctText(bucket.percentage, language)}`);
-    lines.push(translate(language, 'Holders (CoinGecko): {0}{1}', countText(r.holders.count, language), buckets?.length ? translate(language, '; share of supply by rank: {0}', buckets.join(', ')) : ''));
+    more.push(translate(language, 'Holders (CoinGecko): {0}{1}', countText(r.holders.count, language), buckets?.length ? translate(language, '; share of supply by rank: {0}', buckets.join(', ')) : ''));
     const top = r.holders.top;
     if (top?.concentration.top1Percentage != null) {
       const label = shownText(top.holders[0]?.label ?? null, 40);
-      lines.push(translate(language, 'Of the {0} largest holders CoinGecko lists: the largest holds {1}{2}; the 10 largest {3}.', String(top.concentration.holdersListed),
-        pctText(top.concentration.top1Percentage, language), label ? ` (${label})` : '', pctText(top.concentration.top10Percentage, language)));
+      more.push(translate(language, 'Of the {0} largest holders CoinGecko lists: the largest holds {1}{2}; the 10 largest {3}.', String(top.concentration.holdersListed),
+        pctText(top.concentration.top1Percentage, language), label ? ` (${markdownText(label)})` : '', pctText(top.concentration.top10Percentage, language)));
     }
   }
   if (r.history && r.history.summary.candles) {
-    const s = r.history.summary;
-    lines.push(translate(language, 'Price history ({0} candles): {1} to {2}, open {3}, close {4} ({5}), high {6}, low {7}, volume {8}.', String(s.candles), s.from!.slice(0, 10),
-      s.to!.slice(0, 10), priceText(s.open, language), priceText(s.close, language), pctText(s.changePercentage, language, true), priceText(s.high, language),
-      priceText(s.low, language), usdText(s.volumeUsd, language)));
+    const h = r.history.summary;
+    more.push(translate(language, 'Price history ({0} candles): {1} to {2}, open {3}, close {4} ({5}), high {6}, low {7}, volume {8}.', String(h.candles), h.from!.slice(0, 10),
+      h.to!.slice(0, 10), priceText(h.open, language), priceText(h.close, language), pctText(h.changePercentage, language, true), priceText(h.high, language),
+      priceText(h.low, language), usdText(h.volumeUsd, language)));
   }
   if (r.trades) {
-    const s = r.trades.summary;
-    lines.push(translate(language, 'Recent trades read ({0}): {1} buys, {2} sells, {3} in volume, from {4} wallets{5}.', String(s.trades), String(s.buys), String(s.sells),
-      usdText(s.volumeUsd, language), String(s.uniqueTraders), s.anomalous ? translate(language, '; {0} flagged anomalous by CoinGecko', String(s.anomalous)) : ''));
+    const t = r.trades.summary;
+    more.push(translate(language, 'Recent trades read ({0}): {1} buys, {2} sells, {3} in volume, from {4} wallets{5}.', String(t.trades), String(t.buys), String(t.sells),
+      usdText(t.volumeUsd, language), String(t.uniqueTraders), t.anomalous ? translate(language, '; {0} flagged anomalous by CoinGecko', String(t.anomalous)) : ''));
   }
+  if (more.length) blocks.push(bullets(more));
   const facts = factLines(r, language), missing = unanswered(r, language);
-  if (facts.length) lines.push(translate(language, 'Reported indicators:'), ...facts.map(fact => `- ${fact}`));
-  if (missing.length) lines.push(translate(language, 'Not available:'), ...missing.map(line => `- ${line}`));
-  lines.push(translate(language, 'Coverage:'), ...sampleLines(r, language).map(line => `- ${line}`), sourceLine(r.retrievedAt, r.stale, language),
+  if (facts.length) blocks.push(`**${translate(language, 'Reported indicators:')}**\n${bullets(facts)}`);
+  if (missing.length) blocks.push(`**${translate(language, 'Not available:')}**\n${bullets(missing)}`);
+  blocks.push(`**${translate(language, 'Coverage:')}**\n${bullets([...sampleLines(r, language), sourceLine(r.retrievedAt, r.stale, language)])}`,
     translate(language, 'An indicator that is absent or not stated is not evidence that the token is safe. Holder concentration includes exchanges, pools and treasuries, and does not by itself show fraud.'),
-    informational(language));
-  return lines.join('\n');
+    `*${informational(language)}*`);
+  return blocks.join('\n\n');
 }
-/** Side by side, per token, the same figures; what one token lacks is said, never filled in. No order of FloFi's own. */
+/**
+ * Side by side, per token, the same figures; what one token lacks is said, never filled in. No order of FloFi's own. BUILD-FLOFI-UX-AUTOMATION-001:
+ * a table, one column per token (by its position and shortened mint), one row per figure; a token FloFi could not read says why below it.
+ */
 export function comparisonAnswer(tokens: readonly MarketTokenRef[], facts: CopilotMarketFacts, language: Language): string {
-  const lines = [translate(language, 'Side by side, from CoinGecko onchain data (FloFi does not rank or recommend):')];
   let earliest: string | null = null, stale = false;
-  tokens.forEach((asked, index) => {
+  const unread: string[] = [], gaps: string[] = [];
+  const authority = (value: boolean | null | undefined) => value == null ? notStated(language) : value ? translate(language, 'present') : translate(language, 'none');
+  const columns = tokens.map((asked, index) => {
     const read = facts.research?.find(item => item.address === asked.address);
-    if (!read?.view) { lines.push(`${index + 1}. ${tokenLabel(asked, language)} · mint ${asked.address}: ${unavailableText(read?.unavailable ?? 'MARKET_DATA_UNAVAILABLE', language)}`); return; }
-    const r = read.view.research, token = r.token ? refOf(r.token) : asked;
+    if (!read?.view) { unread.push(`${index + 1}. ${tokenCell(asked, language)}: ${unavailableText(read?.unavailable ?? 'MARKET_DATA_UNAVAILABLE', language)}`); return { token: asked, r: null }; }
+    const r = read.view.research;
     if (!earliest || r.retrievedAt < earliest) earliest = r.retrievedAt;
     stale ||= r.stale;
-    const top10 = r.holders?.distribution?.find(bucket => bucket.bucket === 'top_10')?.percentage ?? null;
-    const authority = (value: boolean | null | undefined) => value == null ? notStated(language) : value ? translate(language, 'present') : translate(language, 'none');
-    lines.push(translate(language, '{0}. {1} · mint {2}: price {3} · market cap {4} · FDV {5} · reserve {6} · 24h volume {7} · holders {8} · top 10 hold {9} · price change over history {10} · GT Score {11} · mint authority {12} · freeze authority {13}',
-      String(index + 1), tokenLabel(token, language), r.identity.address, priceText(r.market?.priceUsd ?? null, language),
-      r.market && r.market.marketCapUsd === null ? translate(language, 'not verified by CoinGecko') : usdText(r.market?.marketCapUsd ?? null, language),
-      usdText(r.market?.fdvUsd ?? null, language), usdText(r.market?.totalReserveUsd ?? null, language), usdText(r.market?.volume24hUsd ?? null, language),
-      countText(r.holders?.count ?? null, language), pctText(top10, language), pctText(r.history?.summary.changePercentage ?? null, language, true),
-      r.metadata?.gtScore == null ? notStated(language) : countText(r.metadata.gtScore, language), authority(r.metadata?.mintAuthority), authority(r.metadata?.freezeAuthority)));
     const missing = unanswered(r, language);
-    if (missing.length) lines.push(`   ${translate(language, 'Not available for this token:')} ${missing.join(' ')}`);
+    if (missing.length) gaps.push(`${index + 1}. ${translate(language, 'Not available for this token:')} ${missing.join(' ')}`);
+    return { token: r.token ? refOf(r.token) : asked, r };
   });
-  lines.push(translate(language, 'Token-level figures are CoinGecko\'s for each token; history is each token\'s own chart window, and holder shares are CoinGecko\'s distribution (beta).'));
-  if (earliest) lines.push(sourceLine(earliest, stale, language));
-  lines.push(translate(language, 'An indicator that is absent or not stated is not evidence that the token is safe. Holder concentration includes exchanges, pools and treasuries, and does not by itself show fraud.'),
-    informational(language));
-  return lines.join('\n');
+  const value = (pick: (r: TokenResearch) => string) => columns.map(column => column.r ? pick(column.r) : '—');
+  const rows: [string, string[]][] = [
+    [translate(language, 'Price'), value(r => priceText(r.market?.priceUsd ?? null, language))],
+    [translate(language, 'Market cap'), value(r => r.market && r.market.marketCapUsd === null ? translate(language, 'not verified by CoinGecko') : usdText(r.market?.marketCapUsd ?? null, language))],
+    ['FDV', value(r => usdText(r.market?.fdvUsd ?? null, language))],
+    [translate(language, 'Reserve across its pools'), value(r => usdText(r.market?.totalReserveUsd ?? null, language))],
+    [translate(language, '24h volume'), value(r => usdText(r.market?.volume24hUsd ?? null, language))],
+    [translate(language, 'Holders'), value(r => countText(r.holders?.count ?? null, language))],
+    [translate(language, 'Top 10 hold'), value(r => pctText(r.holders?.distribution?.find(bucket => bucket.bucket === 'top_10')?.percentage ?? null, language))],
+    [translate(language, 'Price change over history'), value(r => pctText(r.history?.summary.changePercentage ?? null, language, true))],
+    ['GT Score', value(r => r.metadata?.gtScore == null ? notStated(language) : countText(r.metadata.gtScore, language))],
+    ['Mint authority', value(r => authority(r.metadata?.mintAuthority))],
+    ['Freeze authority', value(r => authority(r.metadata?.freezeAuthority))],
+  ];
+  const blocks = [`### ${translate(language, 'Side by side, from CoinGecko onchain data (FloFi does not rank or recommend):').replace(/:$/, '')}`,
+    table(['', ...columns.map((column, index) => `${index + 1}. ${tokenCell(column.token, language)}`)], ['l', ...columns.map(() => 'r' as const)],
+      rows.map(([label, cells]) => [label, ...cells]))];
+  if (unread.length || gaps.length) blocks.push(bullets([...unread, ...gaps]));
+  blocks.push(bullets([translate(language, 'Token-level figures are CoinGecko\'s for each token; history is each token\'s own chart window, and holder shares are CoinGecko\'s distribution (beta).'),
+    translate(language, 'Mint addresses are shortened here; research a token to see its full mint.'), ...earliest ? [sourceLine(earliest, stale, language)] : []]),
+    translate(language, 'An indicator that is absent or not stated is not evidence that the token is safe. Holder concentration includes exchanges, pools and treasuries, and does not by itself show fraud.'),
+    `*${informational(language)}*`);
+  return blocks.join('\n\n');
 }
 const UNAVAILABLE: Readonly<Record<string, string>> = {
   MARKET_DATA_NOT_CONFIGURED: 'CoinGecko market data is not configured on this FloFi deployment.',
@@ -604,8 +674,9 @@ export function marketAnswer(turn: Exclude<MarketLocalTurn, { kind: 'UNSUPPORTED
     if (!found) return facts ? { text: unavailableText('MARKET_DATA_UNAVAILABLE', language) } : { text: '', read: { kind: 'DISCOVER', ask: turn.ask } };
     // CG-005: a list that could not be read leaves an empty one to refer to (unless an earlier list stands), so "the second token" is said to have none.
     if (!found.view) return { text: unavailableText(found.unavailable ?? 'MARKET_DATA_UNAVAILABLE', language), ...previous ? {} : { context: { list: [], ask: turn.ask, focus: [] } } };
-    const list = found.view.rows.map(row => row.token);
-    return { text: discoveryAnswer(found.view, turn.ask, language, turn.pick === true),
+    // Only the rows shown can be referred to ("the 6th" after a list of five is not in it).
+    const list = shownRows(found.view, turn.limit ?? null).map(row => row.token);
+    return { text: discoveryAnswer(found.view, turn.ask, language, turn.pick === true, turn.limit ?? null),
       context: list.length ? { list, ask: turn.ask, focus: [] } : { list: previous?.list ?? [], ask: previous?.ask ?? null, focus: previous?.focus ?? [], ...ownerOf(previous) } };
   }
   const tokens = turn.kind === 'RESEARCH' ? [turn.token] : turn.tokens;

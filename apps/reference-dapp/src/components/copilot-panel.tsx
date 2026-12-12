@@ -7,7 +7,7 @@ import type { WorkflowOwner } from '../domain/saved-workflow';
 import type { useWalletProof } from './wallet-proof';
 import { createContext, useContext, type FormEvent, type ReactNode } from 'react';
 import type { FlofiConversation } from '../state/flofi-conversation';
-import { shownMessage } from '../domain/chat-message';
+import { shownMessage, type ChatMessage } from '../domain/chat-message';
 import { ConversationReviewCard, NetworkChoices, networkChoiceOptions } from './conversation-cards';
 import { ChatActions, CopilotMessage, copilotIntro, copilotLabel, useFollowLatest } from './copilot-ai';
 import { RichReply } from './copilot-rich-text';
@@ -28,11 +28,28 @@ export type CopilotPresentation = { readonly after?: ReactNode; readonly reviews
 export const CopilotPresentationContext = createContext<CopilotPresentation | null>(null);
 
 /**
+ * BUILD-FLOFI-UX-AUTOMATION-001: where the plan card (`after`) goes. It stays with the turn that last changed the plan (the latest message marked
+ * `plan`, `state/flofi-conversation.ts` markPlan): before the person's next message after it, so a later question about something else is answered
+ * below the card instead of pulling it down. At the end (null) when that turn is the latest, or when no turn is marked (as before).
+ */
+export function planCardPlace(messages: readonly ChatMessage[]): number | null {
+  const marked = messages.findLastIndex(message => message.plan === true);
+  if (marked < 0) return null;
+  const next = messages.findIndex((message, index) => index > marked && message.role === 'you');
+  return next < 0 ? null : next;
+}
+
+/**
  * The FloFi chat. BUILD-FLOFI-CONVERSATIONAL-001: presentation only — the conversation lives in the workspace shell (`useFlofiConversation`), so
  * this panel can render beside any stage without losing it. Suggested answers appear only on FloFi's latest message: an older button can never
  * answer a newer question.
  */
-export function CopilotPanel({ conversation, interactive = true, owner = null, proof, overview, reviewInPanel = false, placeholder = 'Ask or request a change', stageNote = null, showStep }: { conversation: FlofiConversation; interactive?: boolean; owner?: WorkflowOwner | null;
+export function CopilotPanel({ conversation, interactive = true, owner = null, proof, automation, overview, reviewInPanel = false, placeholder = 'Ask or request a change', stageNote = null, showStep }: { conversation: FlofiConversation; interactive?: boolean; owner?: WorkflowOwner | null;
+  /**
+   * BUILD-FLOFI-UX-AUTOMATION-001: who owns the chat's automation proposal — the wallet of its route's kind (`kind`), with that wallet's own proof;
+   * null owner: that kind of wallet is not connected. Absent: the panel's owner and proof, as before.
+   */
+  automation?: { readonly owner: WorkflowOwner | null; readonly kind: 'solana' | 'eip155' | null; readonly proof: ReturnType<typeof useWalletProof> } | undefined;
   /** BUILD-FLOFI-UX-EDITOR-FINOPS-001 (section 10): the composer's hint for the Editor stage (Create, Simulate or Execute). */
   placeholder?: string | undefined;
   /** A local hint for the stage (e.g. C2: the Review expired): shown beside the conversation, never sent, stored or added to it. */
@@ -53,6 +70,8 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
   const presentation = useContext(CopilotPresentationContext);
   const log = useFollowLatest(copilot.enabled || conversation.direct, messages.length, busy);
   const last = messages.at(-1);
+  const planAt = presentation?.after ? planCardPlace(messages) : null;
+  const planCard = presentation?.after ? <div key="plan-card" className="copilot-after" aria-live="off">{presentation.after}</div> : null;
   // UX-02: balance shortcuts only under FloFi's latest message when it is the structured amount question the engine still waits for, unchanged.
   const sameRequest = (request: AwaitingAmount | null | undefined, asked: AwaitingAmount | undefined) => !!request && !!asked && request.question === asked.question
     && request.asset === asked.asset && request.network === asked.network;
@@ -83,7 +102,7 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
       const offered = written === last && message.role !== 'you' ? message.options : undefined;
       // P0 approved UX (board 05): answers that are all networks become a list of network buttons; any other answers stay suggestion chips.
       const networks = networkChoiceOptions(offered), options = networks ? undefined : offered;
-      return row(message.role === 'you', message.id, <div className={`message ${message.role === 'flofi' ? 'system flofi' : message.role}`}>
+      return [index === planAt ? planCard : null, row(message.role === 'you', message.id, <div className={`message ${message.role === 'flofi' ? 'system flofi' : message.role}`}>
         {(message.role === 'you' || showLabels) && <small className="sr-only">{tr(message.role === 'you' ? 'YOU' : message.role === 'flofi' || message.role === 'system' && !copilot.enabled ? 'FLOFI' : copilotLabel(message.role, copilot.mode))}</small>}
         {message.role === 'ai' || message.role === 'flofi' ? <>
           <CopilotMessage text={message.text} notes={message.role === 'ai' || !message.review ? message.notes : undefined} options={message.review || message.question ? undefined : options} link={message.link} explorer={message.explorer} verbatim={message.verbatim} rich={message.role === 'ai' && message.rich === true} actions={written === last} disabled={busy} onPick={send}/>
@@ -97,7 +116,7 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
           {written === last && shortcuts && <AmountShortcuts request={shortcuts.request} evm={shortcuts.evm} solana={shortcuts.solana} workflow={shortcuts.workflow}
             disabled={busy || !interactive} stillOpen={stillOpen(shortcuts.request)} onPick={send}/>}
         </> : <p>{message.role === 'you' ? message.text : tr((index === 0 && copilot.enabled && copilotIntro(copilot.mode, conversation.direct)) || message.text, ...message.params ?? [])}</p>}
-      </div>);
+      </div>)];
     })}
       {/* BUILD0-UX-001: no execution report card in the chat. FloFi's own short messages announce each phase (wallet request, uncertainty, the
           result and what to do next); the Execute stage and the Dashboard keep the steps, transactions and evidence. */}
@@ -106,11 +125,12 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
       {busy && row(false, 'busy', <div className="message ai" role="status" aria-busy={copilot.streamed ? true : undefined}><small className="sr-only">{tr(copilotLabel('ai', copilot.mode))}</small>
         {copilot.streamed?.text ? <RichReply text={copilot.streamed.text} busy/> : null}
         {!copilot.streamed?.text || streamProgressLabel(copilot.streamed) ? <p>{tr(copilot.streamed ? streamProgressLabel(copilot.streamed) ?? "Interpreting your message…" : "Interpreting your message…")}</p> : null}</div>)}
-      {conversation.automation && <CopilotAutomationProposal input={conversation.automation} owner={owner} {...(proof ? { proof } : {})} dismiss={conversation.dismissAutomation}
+      {conversation.automation && <CopilotAutomationProposal input={conversation.automation} owner={automation ? automation.owner : owner}
+        {...(automation ? { proof: automation.proof, walletKind: automation.kind } : proof ? { proof } : {})} dismiss={conversation.dismissAutomation}
         onCreated={() => conversation.copilot.automationCreated?.()}/>}
       {conversation.manage && <CopilotAutomationManager operation={conversation.manage.operation} request={conversation.manage.request} owner={owner} {...(proof ? { proof } : {})}
         dismiss={conversation.dismissManage}/>}
-      {presentation?.after && <div className="copilot-after" aria-live="off">{presentation.after}</div>}
+      {planAt === null && planCard}
     </div>
     {stageNote && <div className="chat-row chat-row-flofi copilot-stage-note" role="note"><FloFiAvatar/><div className="message system flofi"><p>{tr(stageNote)}</p></div></div>}
     {/* P0 approved UX (board 04): the label stays for assistive technology (visually hidden); Send is an icon inside the field, neutral until

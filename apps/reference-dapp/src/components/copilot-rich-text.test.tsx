@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { formatFigure, internalPath, markdownBlocks, RichReply } from './copilot-rich-text';
 import { CopilotMessage } from './copilot-ai';
+import { markdownText } from '../domain/market-intelligence-chat';
 
 const html = (text: string, busy = false, actions = true) => renderToStaticMarkup(createElement(RichReply, { text, busy, ...actions ? { onAction: () => undefined } : {} }));
 const SOL_MINT = 'So11111111111111111111111111111111111111112', OTHER = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
@@ -133,5 +134,20 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: rich AI replies', () => {
     const out = html('```FLOFI\n{"type":"notice","tone":"info","text":"x"}\n```');
     expect(out).not.toContain('data-visual');
     expect(out).toMatch(/<pre[^>]*><code>\{&quot;type&quot;/);
+  });
+});
+
+describe('BUILD-FLOFI-UX-AUTOMATION-001: escaped text stays text', () => {
+  it('writes a backslash-escaped Markdown character as itself, and an escaped bar inside a table cell is the cell\'s text', () => {
+    const out = html(['A \\*not emphasis\\* and \\[not a link\\](/privacy) and \\`not code\\`', '', '| Token | Pool |', '|:--|:--|', '| A\\|B | x · y |'].join('\n'));
+    expect(out).toContain('A *not emphasis* and [not a link](/privacy) and `not code`');
+    expect(out).not.toMatch(/<em>|<a |<code/);
+    expect(out).toMatch(/<td[^>]*>A\|B<\/td><td[^>]*>x · y<\/td>/);
+  });
+  it('a provider\'s name escaped by FloFi (markdownText) renders exactly as written, never as formatting, a link, a column or a visual block', () => {
+    const name = 'Evil | **Bold** [click](/privacy) `x` _y_ ~~z~~ ```flofi';
+    const out = html(`| Token |\n|:--|\n| ${markdownText(name)} |\n\n${markdownText(name)}`);
+    expect(out).not.toMatch(/<strong>|<em>|<s>|<a |<code|data-visual/);
+    expect(out.split(name.replace(/&/g, '&amp;')).length).toBe(3);
   });
 });

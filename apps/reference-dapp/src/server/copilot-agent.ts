@@ -198,7 +198,8 @@ const WORKFLOW_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
   manage_liquidity_position: 'The user\'s EXISTING liquidity positions: list them, inspect one, collect fees, remove part or all of the liquidity, or close one. FloFi reads the ' +
     'positions from the connected wallets itself and answers or prepares the operation for review.',
   propose_automation: 'Ask FloFi to prepare a recurring or conditional automation (for example a weekly purchase) from what the user described. FloFi validates the schedule and ' +
-    'shows a proposal; nothing is scheduled until the user confirms it.',
+    'shows a proposal; nothing is scheduled until the user confirms it. Fill each field from the whole conversation (what the user said in earlier messages counts, and ' +
+    'their latest change wins), so they never repeat themselves; FloFi checks every value against their own words.',
   manage_automation: 'The user\'s SAVED automations: list them, show status, explain one, say why one did not run, or prepare a pause, resume, archive or reschedule (each needs the ' +
     'user\'s confirmation).',
 });

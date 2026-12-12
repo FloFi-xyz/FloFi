@@ -329,6 +329,11 @@ export type CopilotReply = {
   /** BUILD-FLOFI-COPILOT-PRESENTATION-001: `text` is the agent's own reply (Markdown with FloFi's checked visual blocks), rendered as rich text. */
   readonly agent?: true;
   /**
+   * BUILD-FLOFI-UX-AUTOMATION-001: `text` is FloFi's own Markdown (a market answer: tables and lists, every provider text escaped), rendered as rich
+   * text like an agent reply. Never a model's words.
+   */
+  readonly markdown?: true;
+  /**
    * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the step of the execution journey the user asked for in conversation (the agent's reading). The surface starts
    * FloFi's own journey for it; the step itself authorizes nothing, and executing still takes the user's explicit answers after a current Review.
    */
@@ -1478,7 +1483,7 @@ function marketTurn(state: CopilotConversation, text: string, env: CopilotEnviro
   const answer = marketAnswer(turn, env.marketFacts, context, language);
   // The surface reads (read-only) and answers this same message again; the open request, if any, is untouched.
   if (answer.read) return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: MARKET_READ_CODE, marketRead: answer.read }), next: state };
-  return answered(reply('ANSWER', answer.text, { topic: 'MARKET_DATA' }), MARKET_SUMMARY[turn.kind], answer.context);
+  return answered(reply('ANSWER', answer.text, { topic: 'MARKET_DATA', markdown: true }), MARKET_SUMMARY[turn.kind], answer.context);
 }
 /** CG-008: what the transcript keeps of a monitoring turn: what FloFi did, never the token's name, mint or figures (they never reach a model). */
 const MONITOR_SUMMARY = { PROPOSED: 'Flofi proposed a market monitoring automation for a Solana token from CoinGecko market data.',
@@ -2041,7 +2046,10 @@ function resolveIntentCore(intent: CopilotIntentV2, state: CopilotConversation, 
   const target = (value: CopilotTarget, purpose: Purpose): Resolution => pinned ? { ok: true, resolved: pinned } : resolveTarget(value, purpose, intent, state, env);
   switch (intent.kind) {
     case 'AUTOMATION': {
-      const automation = groundAutomationDraft(intent.draft, segmentText(state), env.timezone ?? 'UTC', Date.now(), language);
+      // BUILD-FLOFI-UX-AUTOMATION-001: checked against everything the person said in this conversation (their earlier messages too: a schedule
+      // said before FloFi opened the request, or changed since), never only the open request's lines; the model's draft carries the latest values.
+      const words = [...state.transcript.filter(entry => entry.role === 'user').map(entry => entry.text), ...state.segment].join('\n');
+      const automation = groundAutomationDraft(intent.draft, words, env.timezone ?? 'UTC', Date.now(), language);
       if (automation.kind === 'PROPOSAL') {
         const done = terminal(state, reply('AUTOMATION_PROPOSAL', ASSIST_COPY[language].automationProposal, { automation: automation.input }), COPILOT_TRANSCRIPT.proposed + automation.input.name);
         return { ...done, next: { ...done.next, automation: { input: automation.input, created: false } } };

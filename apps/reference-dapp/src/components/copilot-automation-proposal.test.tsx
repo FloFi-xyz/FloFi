@@ -114,7 +114,8 @@ describe('CG-008 a market monitoring proposal from the chat', () => {
     render(alert); await flush();
     const tree = render(alert);
     expect(button(tree).props.disabled).toBe(true);
-    expect(textOf(tree)).toContain('This action is not enabled on this deployment.');
+    // BUILD-FLOFI-UX-AUTOMATION-001 (intentional change): the server's own reason is said, not one sentence for every cause.
+    expect(textOf(tree)).toContain('Real-funds automations are disabled on this deployment.');
     expect(f.create).not.toHaveBeenCalled();
   });
 });

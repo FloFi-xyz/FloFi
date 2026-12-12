@@ -33,7 +33,8 @@ const HEADING = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
 const RULE = /^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/;
 const ITEM = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/;
 const TABLE_SEPARATOR = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
-const cells = (line: string) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim());
+// A cell may hold an escaped bar (`\|`, standard Markdown): it is the cell's text, never a column break.
+const cells = (line: string) => line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map(cell => cell.trim());
 
 /** The reply's Markdown as blocks. Lines that start no block are paragraph text; nothing is dropped except a fence's markers. */
 export function markdownBlocks(text: string): Block[] {
@@ -101,7 +102,9 @@ export function markdownBlocks(text: string): Block[] {
 
 /** One of FloFi's product pages (a relative path, no query): never another origin (`//host`), a scheme or an API route. */
 export const internalPath = (href: string): boolean => /^\/(?:app|connections|privacy|terms|faq|docs|developers|portfolio|automations|agents)(?:\/[a-z0-9-]+)*(?:#[a-z0-9-]+)?$/.test(href);
-const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+?\*\*|__[^_\n]+?__)|(\[[^\]\n]{1,200}\]\([^)\s]{1,300}\))|(~~[^~\n]+?~~)|((?<![\p{L}\p{N}*])\*[^*\s\n](?:[^*\n]*?[^*\s])?\*(?![\p{L}\p{N}*])|(?<![\p{L}\p{N}_])_[^_\s\n](?:[^_\n]*?[^_\s])?_(?![\p{L}\p{N}_]))/u;
+// BUILD-FLOFI-UX-AUTOMATION-001: a backslash before a Markdown character writes that character (standard Markdown escapes), so data FloFi shows
+// inside its own Markdown (a token name from a provider) is always text, never formatting, a link or a table break.
+const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+?\*\*|__[^_\n]+?__)|(\[[^\]\n]{1,200}\]\([^)\s]{1,300}\))|(~~[^~\n]+?~~)|((?<![\p{L}\p{N}*\\])\*[^*\s\n](?:[^*\n]*?[^*\s\\])?\*(?![\p{L}\p{N}*])|(?<![\p{L}\p{N}_\\])_[^_\s\n](?:[^_\n]*?[^_\s\\])?_(?![\p{L}\p{N}_]))|(\\[\\`*_[\]~|()#>!+-])/u;
 /** Inline Markdown as React nodes (text is always rendered as text). */
 export function inline(text: string, key = 'i'): ReactNode[] {
   const out: ReactNode[] = [];
@@ -117,6 +120,7 @@ export function inline(text: string, key = 'i'): ReactNode[] {
       const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token)!;
       out.push(internalPath(link[2]!) ? <a key={id} className={styles.link} href={link[2]}>{inline(link[1]!, id)}</a> : <Fragment key={id}>{inline(link[1]!, id)}</Fragment>);
     } else if (match[4]) out.push(<s key={id}>{inline(token.slice(2, -2), id)}</s>);
+    else if (match[6]) out.push(token.slice(1));
     else out.push(<em key={id}>{inline(token.slice(1, -1), id)}</em>);
     rest = rest.slice(match.index + token.length);
   }
