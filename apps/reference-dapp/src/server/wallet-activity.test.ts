@@ -530,3 +530,37 @@ describe('review hardening (round 4)', () => {
     expect(activityRows(all, 'ALL', new Set(), bounds.at(-1)!).map(r => r.transfer.timestamp)).toEqual(['2026-11-17T12:00:00.000Z', '2026-11-17T11:00:00.000Z', '2026-11-17T10:00:00.000Z', '2026-11-17T09:30:00.000Z']);
   });
 });
+
+describe('BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a received Arbitrum One USDC amount is the transfer\'s own base units, never rescaled', () => {
+  // Native USDC on Arbitrum One (6 decimals, the catalog's identity); a Batch Payment of two 0.1 USDC legs in one transaction (100_000 base units each).
+  const ARB_USDC = '0xaf88d065e77c8cc2239327c5edb3a432268e5831', sender = '0x' + '4'.repeat(40), other = '0x' + '5'.repeat(40);
+  const lookalike = '0x4444' + '6'.repeat(32) + '4444';
+  const arbCatalog = (): AssetCatalog => ({ assets: [{ kind: 'NATIVE', assetClass: 'NATIVE', symbol: 'ETH', name: 'Ether', decimals: 18, address: null, logoUrl: null },
+    { kind: 'ERC20', assetClass: 'STABLECOIN', symbol: 'USDC', name: 'USD Coin', decimals: 6, address: ARB_USDC, logoUrl: null }], featured: [] } as unknown as AssetCatalog);
+  const read = (lists: Parameters<typeof alchemyOf>[0], account = owner) => readWalletActivity({ account }, {},
+    seams(alchemyOf(lists), { evmCatalog: async () => arbCatalog(), mode: async network => network === 'arbitrum-one' ? 'live' : 'off' }));
+  it('the recipient sees exactly 0.1 USDC from the sender, and a separate 10-unit transfer as exactly +0,00001 USDC from its own sender', async () => {
+    const batch = { ...transfer(7, sender, owner, 'erc20', 100_000n, ARB_USDC, 6, '2026-12-11T22:00:00Z'), uniqueId: `${h(7)}:log:3` };
+    // Another transaction minutes later: 10 base units from another address (whatever it is, it is its own movement, never merged into the payment).
+    const tiny = { ...transfer(8, lookalike, owner, 'erc20', 10n, ARB_USDC, 6, '2026-12-11T22:05:00Z'), uniqueId: `${h(8)}:log:0` };
+    const page = await read({ 'arbitrum-one': { IN: [tiny, batch] } });
+    const rows = activityRows(page.transfers, 'IN');
+    expect(rows.map(r => [r.transfer.transaction, r.transfer.amount, r.transfer.asset.decimals, r.transfer.asset.address, r.transfer.counterparty])).toEqual([
+      [h(8), '10', 6, ARB_USDC, lookalike], [h(7), '100000', 6, ARB_USDC, sender]]);
+    expect(rows.map(r => signedDisplayAmount(r.transfer, 'PT')?.text)).toEqual(['+0,00001 USDC', '+0,1 USDC']);
+    expect(rows.map(r => signedDisplayAmount(r.transfer, 'EN')?.text)).toEqual(['+0.00001 USDC', '+0.1 USDC']);
+  });
+  it('the sender\'s batch lists each leg at its exact amount, and a refund to the sender in the same transaction stays its own exact amount', async () => {
+    const legs = [{ ...transfer(9, owner, sender, 'erc20', 100_000n, ARB_USDC, 6, '2026-12-11T22:00:00Z'), uniqueId: `${h(9)}:log:4` },
+      { ...transfer(9, owner, other, 'erc20', 100_000n, ARB_USDC, 6, '2026-12-11T22:00:00Z'), uniqueId: `${h(9)}:log:5` }];
+    const refund = { ...transfer(9, '0x0578cfb241215b77442a541325d6a4e6dfe700ec', owner, 'erc20', 10n, ARB_USDC, 6, '2026-12-11T22:00:00Z'), uniqueId: `${h(9)}:log:6` };
+    const page = await read({ 'arbitrum-one': { OUT: legs, IN: [refund] } });
+    expect(activityRows(page.transfers, 'OUT').map(r => [r.transfer.amount, signedDisplayAmount(r.transfer, 'PT')?.text])).toEqual([['100000', '−0,1 USDC'], ['100000', '−0,1 USDC']]);
+    // A movement both ways in one transaction is one interaction; its received leg keeps its own base units (never the batch principal or a share of it).
+    expect(activityRows(page.transfers, 'IN').map(r => [r.transfer.kind, r.transfer.amount, signedDisplayAmount(r.transfer, 'PT')?.text])).toEqual([['INTERACTION', '10', '+0,00001 USDC']]);
+  });
+  it('a provider decimal that disagrees with the verified catalog hides the token instead of rescaling it', async () => {
+    const page = await read({ 'arbitrum-one': { IN: [transfer(10, sender, owner, 'erc20', 100_000n, ARB_USDC, 18)] } });
+    expect(page.transfers).toEqual([]); expect(page.hidden).toBe(1);
+  });
+});

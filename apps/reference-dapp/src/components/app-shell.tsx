@@ -369,6 +369,14 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const ownPageProof = useWalletProof(pageOwner && pageOwner.namespace !== owner?.namespace ? pageOwner.namespace : null,
     solanaSession?.chain ?? defaultProofChain());
   const pageProof = pageOwner && pageOwner.namespace !== owner?.namespace ? ownPageProof : proof;
+  // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the manual automation form's route of the other wallet kind (Solana while an EVM wallet is shown, or the reverse)
+  // is owned by the person's connected wallet of that kind, with its own proof, exactly as the chat's proposal resolves its owner below.
+  const otherKind: 'solana' | 'eip155' = pageOwner?.namespace === 'solana' ? 'eip155' : 'solana';
+  const otherOwner: WorkflowOwner | null = otherKind === 'solana' ? solanaSession ? { namespace: 'solana', address: solanaSession.account.address } : null
+    : connectedWallet.account ? { namespace: 'eip155', address: connectedWallet.account } : null;
+  // Read only where the automation form can use it (the Automations page), so other pages ask for no extra session read.
+  const ownOtherProof = useWalletProof(secondaryRoute?.id === 'automations' && otherKind !== owner?.namespace ? otherKind : null, solanaSession?.chain ?? defaultProofChain());
+  const otherProof = otherKind === owner?.namespace ? proof : ownOtherProof;
   // BUILD-AUTOMATION-002: "Automate this workflow" is offered only where automations run; it carries the exact Canvas workflow (shared state).
   const [automationsReady, setAutomationsReady] = useState(false), [automateCanvas, setAutomateCanvas] = useState(false);
   useEffect(() => { void automationsAvailability().then(r => setAutomationsReady(r.enabled)).catch(() => setAutomationsReady(false)); }, []);
@@ -1325,7 +1333,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       records: id === 'workflows' && pageOwner ? <DashboardWorkspace mode="records" workflowName={workflowName} progress={executionProgress} recovery={executionProgress.recovery} workflowProgress={workflowProgress}
         wallet={{ ...reviewBinding.wallet, account: pageOwner.address }} context={context} runId={null} build={() => setTab('Build')} execute={() => setTab('Execute')} navigate={navigate ?? (() => undefined)}
         openWorkflow={{ names: new Map(pageLibrary.list?.items.map(item => [item.workflowId, item.name] as const) ?? []), open: id => { void reopenWorkflow(id, pageLibrary); } }} signInPrompt={pageLibrary.error === 'WALLET_SESSION_REQUIRED'}/> : undefined }}
-      automations={{ owner: pageOwner, restoring: pageRestoring, proof: pageProof, openChat: () => setTab(BUILD_ENTRY), onPropose: command => { propose(command); setTab('Build'); },
+      automations={{ owner: pageOwner, restoring: pageRestoring, proof: pageProof, otherWallet: { kind: otherKind, owner: otherOwner, proof: otherProof },
+        openChat: () => setTab(BUILD_ENTRY), onPropose: command => { propose(command); setTab('Build'); },
         canvas: automateCanvas ? { workflow: state.workflow, name: workflowName, dismiss: () => setAutomateCanvas(false) } : null }}/>;
   // APPV2: what an optional presentation receives (see `ShellView`). Built only when one is given; nothing below changes without it.
   const shellView = (area: ShellArea, body: ReactNode, parts: Pick<ShellView, 'footer' | 'mobilePane' | 'portfolio' | 'chat' | 'saveStatus'> = {}): ShellView => ({ area, interactive, pathname: pathname ?? null, tab,

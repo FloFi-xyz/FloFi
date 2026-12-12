@@ -86,13 +86,16 @@ export function automationHarness(db: Database, options: { readonly tenantId?: s
     set(at: Date | string) { clock = new Date(at); }, advance(ms: number) { clock = new Date(clock.getTime() + ms); } };
 }
 
-/** A weekly DCA input: Monday 09:00 Europe/Lisbon, 50 USDC → WETH on Base Sepolia, ask each time. */
+/**
+ * A weekly DCA input: Monday 09:00 Europe/Lisbon, 50 USDC → WETH on Base Sepolia, ask each time. BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the route names
+ * the WETH it trades (Base Sepolia has no native ETH swap).
+ */
 export const weeklyDca = (patch: Record<string, unknown> = {}) => ({ version: 1, kind: 'SCHEDULED_DCA', name: 'Weekly ETH',
   schedule: { frequency: 'WEEKLY', weekday: 1, time: '09:00', timezone: 'Europe/Lisbon' },
-  action: { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network: 'base-sepolia', amount: '50', slippageBps: 50 },
+  action: { kind: 'ROUTE', asset: 'WETH', side: 'BUY', network: 'base-sepolia', amount: '50', slippageBps: 50 },
   limits: { maxAmountPerExecution: '50', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: 100 }, expiresAt: null, ...patch });
 /** "If ETH falls below $3,000, ask me to buy 100 USDC", checked every 15 minutes. */
 export const ethDip = (patch: Record<string, unknown> = {}) => ({ version: 1, kind: 'PRICE_TRIGGER', name: 'ETH dip', timezone: 'Europe/Lisbon',
   condition: { type: 'PRICE_BELOW', asset: 'ETH', threshold: '3000', checkEveryMinutes: 15 },
-  action: { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network: 'base-sepolia', amount: '100', slippageBps: 50 },
+  action: { kind: 'ROUTE', asset: 'WETH', side: 'BUY', network: 'base-sepolia', amount: '100', slippageBps: 50 },
   limits: { maxAmountPerExecution: '100', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, expiresAt: null, ...patch });

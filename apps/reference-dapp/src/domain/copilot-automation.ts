@@ -3,7 +3,7 @@ import { COPILOT_V1_PARTS } from './copilot-intent';
 import { COPILOT_NETWORK_IDS } from './network-registry';
 import { groundedAmount, mentionedNetworks, TESTNET_WORDS } from './copilot-authoring';
 import { validateAutomationInput, type AutomationInput } from '../automations/definition';
-import { EXECUTION_ROUTES, routeStrategy } from '../automations/assets';
+import { observedOf, quoteOfNetwork, routeStrategy } from '../automations/assets';
 import type { CapabilityView } from '../automations/views';
 import type { CopilotLanguage } from './copilot-messages';
 import { portugueseAutomations } from '../i18n/pt-automations';
@@ -18,7 +18,7 @@ export type { AutomationInput } from '../automations/definition';
  */
 const AUTOMATION_NETWORKS = [...COPILOT_NETWORK_IDS, 'OTHER'] as const;
 export type AutomationDraft = {
-  kind: 'SCHEDULED_DCA' | 'PRICE_TRIGGER' | 'DAILY_WATCH'; asset: 'ETH' | 'SOL' | 'BTC' | 'OTHER' | null;
+  kind: 'SCHEDULED_DCA' | 'PRICE_TRIGGER' | 'DAILY_WATCH'; asset: 'ETH' | 'WETH' | 'SOL' | 'BTC' | 'OTHER' | null;
   side: 'BUY' | 'SELL' | null; network: (typeof AUTOMATION_NETWORKS)[number] | null;
   amount: string | null; spendAsset: 'USDC' | 'USDG' | 'DEVUSDC' | 'ETH' | 'WETH' | 'SOL' | 'OTHER' | null;
   time: string | null; condition: 'PRICE_BELOW' | 'PRICE_ABOVE' | 'PERCENT_DROP' | 'PERCENT_RISE' | null; threshold: string | null;
@@ -47,7 +47,7 @@ export function parseAutomationDraft(raw: unknown): AutomationDraft {
   const timezone = v.timezone === null ? null : p.text(v.timezone, 64);
   if (timezone !== null && (!ZONE.test(timezone) || !validTimeZone(timezone))) return p.fail();
   return { kind: p.oneOf(['SCHEDULED_DCA', 'PRICE_TRIGGER', 'DAILY_WATCH'] as const, v.kind),
-    asset: p.nullableOneOf(['ETH', 'SOL', 'BTC', 'OTHER'] as const, v.asset), side: p.nullableOneOf(['BUY', 'SELL'] as const, v.side),
+    asset: p.nullableOneOf(['ETH', 'WETH', 'SOL', 'BTC', 'OTHER'] as const, v.asset), side: p.nullableOneOf(['BUY', 'SELL'] as const, v.side),
     network: p.nullableOneOf(AUTOMATION_NETWORKS, v.network), amount: p.amount(v.amount),
     spendAsset: p.nullableOneOf(['USDC', 'USDG', 'DEVUSDC', 'ETH', 'WETH', 'SOL', 'OTHER'] as const, v.spendAsset),
     time, condition: p.nullableOneOf(['PRICE_BELOW', 'PRICE_ABOVE', 'PERCENT_DROP', 'PERCENT_RISE'] as const, v.condition), threshold: p.amount(v.threshold), percent,
@@ -56,7 +56,7 @@ export function parseAutomationDraft(raw: unknown): AutomationDraft {
 const s = COPILOT_V1_PARTS.schema;
 export const AUTOMATION_DRAFT_SCHEMA = s.object({
   kind: s.choice(['SCHEDULED_DCA', 'PRICE_TRIGGER', 'DAILY_WATCH'], 'Daily or weekly recurring trade, price crossing, or scheduled read-only watch.'),
-  asset: s.nullableChoice(['ETH', 'SOL', 'BTC', 'OTHER'], 'Observed/traded asset explicitly named; null if absent.'),
+  asset: s.nullableChoice(['ETH', 'WETH', 'SOL', 'BTC', 'OTHER'], 'Asset to trade or watch, exactly as named: ETH is native ether, WETH is wrapped ether (never one for the other); null if absent.'),
   side: s.nullableChoice(['BUY', 'SELL'], 'Buy or sell only if stated; null for watch.'),
   network: s.nullableChoice(AUTOMATION_NETWORKS, 'Exact named network; null if absent. Never infer a mainnet.'),
   amount: s.nullableString('Exact input amount stated, decimal digits; null if missing.'),
@@ -73,7 +73,7 @@ export type AutomationGrounding = { kind: 'PROPOSAL'; input: AutomationInput } |
 const NETWORK = { ETHEREUM: 'ethereum', BASE: 'base', BASE_SEPOLIA: 'base-sepolia', ETHEREUM_SEPOLIA: 'ethereum-sepolia', SOLANA: 'solana', SOLANA_DEVNET: 'solana-devnet',
   ARBITRUM: 'arbitrum-one', ROBINHOOD: 'robinhood' } as const;
 /** The stablecoin a purchase spends on a network, from the automation route catalog (USDC; devUSDC on Solana Devnet; USDG on Robinhood Chain). */
-const quoteOf = (network: string): string => Object.values(EXECUTION_ROUTES).flat().find(route => route.network === network)?.quote ?? 'USDC';
+const quoteOf = (network: string): string => quoteOfNetwork(network) ?? 'USDC';
 /**
  * BUILD-FLOFI-UX-AUTOMATION-001: the schedule is read by the model from the whole conversation (`frequency`, `weekday`, `time`, `timezone`);
  * FloFi only checks that each value is the person's own: their words name it somewhere in this conversation, in any of the usual ways of
@@ -160,6 +160,7 @@ export function groundAutomationDraft(raw: AutomationDraft, text: string, timezo
   const ask = (message: string, ...missing: import('./copilot-draft').DraftField[]): AutomationGrounding => ({ kind: 'CLARIFICATION', message, missing });
   const refuse = (message: string): AutomationGrounding => ({ kind: 'UNSUPPORTED', message });
   if (!raw.asset || raw.asset === 'OTHER' || !new RegExp(`\\b${raw.asset}\\b`, 'i').test(request)) return ask('Which asset should this automation watch or trade?', 'asset');
+  const traded = raw.asset;
   // The frequency and weekday the model read must be the person's: a daily schedule needs their "every day"; a weekly one needs the weekday
   // they named and their own sign that it repeats (a weekly word, "every/toda/cada Saturday", a plural, "recorrente"): a one-time date or
   // an arbitrary weekday mention never becomes a recurring schedule.
@@ -202,8 +203,10 @@ export function groundAutomationDraft(raw: AutomationDraft, text: string, timezo
     if (!raw.network || !(raw.network in NETWORK) || !mentionedNetworks(request).includes(raw.network as Exclude<AutomationDraft['network'], 'OTHER' | null>) ||
       (['BASE', 'SOLANA', 'ETHEREUM', 'ARBITRUM', 'ROBINHOOD'].includes(raw.network) && TESTNET_WORDS.test(request))) return ask('Which network should this automation use? Name the test network or mainnet explicitly.', 'network');
     network = NETWORK[raw.network as keyof typeof NETWORK];
-    const expected = raw.side === 'BUY' ? quoteOf(network).toUpperCase() : raw.asset === 'ETH' ? ['ETH', 'WETH'] : ['SOL'];
-    if (!(Array.isArray(expected) ? expected.includes(raw.spendAsset) : expected === raw.spendAsset)) return refuse('The input asset does not match this automation route.');
+    // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a purchase spends the network's stablecoin; a sale spends exactly the asset named (selling ETH spends
+    // native ETH, selling WETH spends WETH): one is never accepted for the other.
+    const expected = raw.side === 'BUY' ? quoteOf(network).toUpperCase() : raw.asset;
+    if (expected !== raw.spendAsset) return refuse('The input asset does not match this automation route.');
   }
   const schedule = { frequency: daily ? 'DAILY' as const : 'WEEKLY' as const, weekday: daily ? null : weekdays[0] ?? null, time: raw.time ?? '', timezone: zone };
   if (raw.kind !== 'PRICE_TRIGGER') {
@@ -223,21 +226,30 @@ export function groundAutomationDraft(raw: AutomationDraft, text: string, timezo
     if (!raw.threshold || !references.some(m => (m[1] || m[3]) && groundedAmount(m[2]!, raw.threshold!)))
       return ask('From which USD reference price should the percentage be measured?', 'threshold');
   } else if (raw.kind === 'PRICE_TRIGGER') {
-    const thresholds = [...request.matchAll(/\b(ETH|SOL|BTC)\b[^,;\n]*?\b(below|under|abaixo(?: de)?|menos de|above|over|acima(?: de)?|mais de)\s*(\$|USD\s*)?\s*(\d+(?:[.,]\d+)*)(?:\s*(USD|dollars?|d[oó]lares?))?/gi)];
-    if (!raw.condition || !raw.threshold || !thresholds.some(match => match[1]!.toUpperCase() === raw.asset &&
+    // The threshold is a price of the asset the action trades, or of the asset whose price it follows (WETH follows ETH's).
+    const thresholds = [...request.matchAll(/\b(ETH|WETH|SOL|BTC)\b[^,;\n]*?\b(below|under|abaixo(?: de)?|menos de|above|over|acima(?: de)?|mais de)\s*(\$|USD\s*)?\s*(\d+(?:[.,]\d+)*)(?:\s*(USD|dollars?|d[oó]lares?))?/gi)];
+    if (!raw.condition || !raw.threshold || !thresholds.some(match => observedOf(match[1]!.toUpperCase() as 'ETH' | 'WETH' | 'SOL' | 'BTC') === observedOf(traded) &&
       (raw.condition === 'PRICE_BELOW' ? BELOW : ABOVE).test(match[2]!) && (match[3] || match[5]) && groundedAmount(match[4]!, raw.threshold!)))
       return ask('What USD price threshold and direction should trigger the proposal?', 'threshold', 'condition');
   }
   const action = watch ? null : { kind: 'ROUTE' as const, asset: raw.asset, side: raw.side!, network: network!, amount: raw.amount!, slippageBps: DEFAULT_SLIPPAGE_BPS };
-  if (action) { const route = routeStrategy(action); if (!route.ok) return refuse('The input asset does not match this automation route.'); }
+  if (action) {
+    const route = routeStrategy(action);
+    // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: native ETH where only WETH trades (the test networks) is said as such, never traded as WETH.
+    if (!route.ok && action.asset === 'ETH' && routeStrategy({ ...action, asset: 'WETH' }).ok)
+      return refuse('This network has no native ETH automation route; it trades WETH. Ask for WETH to use it.');
+    if (!route.ok) return refuse('The input asset does not match this automation route.');
+  }
   const limits = { maxAmountPerExecution: raw.amount, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null };
   const label = raw.kind === 'DAILY_WATCH' ? 'Daily watch' : raw.kind === 'SCHEDULED_DCA' ? 'Scheduled DCA' : 'Price trigger';
   const name = `${raw.asset} ${language === 'PT' ? portugueseAutomations[label] ?? label : label}`;
-  const input: AutomationInput = raw.kind === 'DAILY_WATCH' ? { version: 1, kind: raw.kind, name, schedule, watch: { assets: [raw.asset] }, expiresAt: null }
+  // The price observed is the traded asset's own (WETH follows ETH/USD); the action trades exactly the asset named.
+  const observed = observedOf(raw.asset);
+  const input: AutomationInput = raw.kind === 'DAILY_WATCH' ? { version: 1, kind: raw.kind, name, schedule, watch: { assets: [observed] }, expiresAt: null }
     : raw.kind === 'SCHEDULED_DCA' ? { version: 1, kind: raw.kind, name, schedule, action: action!, limits, expiresAt: null }
     : { version: 1, kind: raw.kind, name, timezone: zone, condition: percentMove
-      ? { type: raw.condition as 'PERCENT_DROP' | 'PERCENT_RISE', asset: raw.asset, reference: raw.threshold!, percent: raw.percent!, checkEveryMinutes: 15 }
-      : { type: raw.condition as 'PRICE_BELOW' | 'PRICE_ABOVE', asset: raw.asset, threshold: raw.threshold!, checkEveryMinutes: 15 }, action, limits, expiresAt: null };
+      ? { type: raw.condition as 'PERCENT_DROP' | 'PERCENT_RISE', asset: observed, reference: raw.threshold!, percent: raw.percent!, checkEveryMinutes: 15 }
+      : { type: raw.condition as 'PRICE_BELOW' | 'PRICE_ABOVE', asset: observed, threshold: raw.threshold!, checkEveryMinutes: 15 }, action, limits, expiresAt: null };
   const validated = validateAutomationInput(input, now);
   return validated.ok ? { kind: 'PROPOSAL', input } : ask('Check the automation amount, schedule and threshold.', 'amount', 'schedule', 'threshold');
 }
@@ -292,9 +304,8 @@ export function proposalWords(input: AutomationInput): string {
   }
   const action = 'action' in input ? input.action : null;
   if (action?.kind === 'ROUTE' && action.asset !== 'TOKEN') {
-    const spend = action.side === 'BUY' ? quoteOf(action.network) : action.asset === 'ETH' ? 'ETH' : 'SOL';
-    parts.push(action.side === 'BUY' ? 'buy' : 'sell', action.asset, `${action.amount} ${spend}`, ...action.side === 'SELL' && action.asset === 'ETH' ? [`${action.amount} WETH`] : [],
-      `on ${NETWORK_WORDS[action.network] ?? action.network}`);
+    const spend = action.side === 'BUY' ? quoteOf(action.network) : action.asset;
+    parts.push(action.side === 'BUY' ? 'buy' : 'sell', action.asset, `${action.amount} ${spend}`, `on ${NETWORK_WORDS[action.network] ?? action.network}`);
   }
   if (input.kind === 'DAILY_WATCH') parts.push('check', ...input.watch.assets);
   if (input.kind === 'PRICE_TRIGGER' && input.condition.asset !== 'TOKEN') {

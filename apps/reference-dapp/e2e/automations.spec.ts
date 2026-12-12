@@ -179,7 +179,8 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await workspace.getByRole('button', { name: 'Close', exact: true }).click();
     await workspace.getByRole('button', { name: /Price trigger/ }).click();
     await f.getByRole('textbox', { name: 'Name', exact: true }).fill('ETH dip');
-    await f.getByLabel('Watched asset', { exact: true }).selectOption('ETH');
+    // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the asset is what the rule trades; Base Sepolia trades WETH, whose price is ETH's.
+    await f.getByLabel('Watched asset', { exact: true }).selectOption('WETH');
     await f.getByRole('textbox', { name: 'Amount (USDC)', exact: true }).fill('100');
     await f.getByRole('button', { name: 'Continue', exact: true }).click();
     await f.getByLabel('Condition', { exact: true }).selectOption('PRICE_BELOW');
