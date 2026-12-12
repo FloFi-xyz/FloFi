@@ -27,8 +27,9 @@ rounding, selection and the responsive grid are untouched.
   remounted, when its place changes (the stage it holds keeps its state). The panel draws the card
   before the person's next message after the latest marked turn, else at the end, as before (`planCardPlace`). A question FloFi closes because
   the person asked something else, or a Review that lapses, is not a step forward and marks nothing.
-- **Reload and history.** The mark is kept with the message (`storedMessage` accepts `plan: true` on FloFi's messages only), so a reload or a
-  reopened conversation draws the card where it was. Messages read back as history are never marked again (a plan hydrated after a reload
+- **Reload and history.** The mark is kept with the message (`storedMessage` accepts `plan: true` on any message, the person's own included:
+  it is the turn's latest message until FloFi answers), so a reload or a reopened conversation draws the card where it was. A mark added to
+  messages already kept does not extend this tab's 24-hour retention. Messages read back as history are never marked again (a plan hydrated after a reload
   changes nothing).
 - **Empty plans.** No card for a workflow with no steps, unless an execution of it is being followed (Execute keeps its records).
 - When a stage opens, the conversation scrolls to the card, not blindly to the bottom.
@@ -52,9 +53,11 @@ breaks (`white-space: pre-line`). Verified desktop light and dark and 390×844.
   request ended. Only the isolated line "sábado" after "toda semana" matched.
 - **Fix, without a phrase router.** The model's draft now carries `frequency`, `weekday` and `timezone` (it reads them from the conversation,
   the latest change winning: "muda para domingo", "prefiro às 15h", "faz isso diariamente"). FloFi only checks that each value is the person's
-  own, in the words of **this request**: their messages since FloFi's last proposal (so the aside answered before the request opened counts),
-  the open request, and, for a change to the proposal FloFi just showed (not a new request, by the same rule `rescheduleDraft` already uses),
-  the words that grounded that proposal. A request FloFi already proposed lends nothing to a new one. Spellings: accents, plurals,
+  own. The schedule's weekday, time and time zone may come from the person's messages since FloFi's last proposal (so the aside answered
+  before the request opened counts); the asset, side, amount, network and conditions come only from the open request, or, for a change to the
+  proposal FloFi just showed (not a new request, by the rule `rescheduleDraft` already uses), from that proposal's own values. No copy of the
+  person's words is kept in the conversation state for this. A request FloFi already proposed lends nothing to a new one, and an aside never
+  lends an amount ("quanto vale 1000 USDC?") or a generic sign of recurrence ("pode repetir?"); "toda/every Saturday" names its own weekday. Spellings: accents, plurals,
   "toda/todo/cada", "aos", 12h, 15h30, 3pm, meio-dia. A weekly schedule still needs the person's own sign that it repeats (a weekly word,
   "every/toda Saturday", a plural, "recorrente"). The latest message that states a schedule or a time is the schedule: a value the model kept
   after the person changed it is asked again, as are "Monday and/or Tuesday", "every day except Sunday" and unsupported rhythms ("a cada duas
@@ -68,9 +71,9 @@ breaks (`white-space: pre-line`). Verified desktop light and dark and 390×844.
 - **Finding.** The web chat sends the browser's own time zone (`Intl.DateTimeFormat().resolvedOptions().timeZone`) and the proposal used it;
   nothing in the code derives a zone from the language. "America/Sao_Paulo" in the attached proposal is the zone that browser reported.
 - **Fix.** An explicitly requested zone is respected: the draft's `timezone` (IANA, validated) is used only when the person's words name that
-  zone (its id, its place, a common English or Portuguese name of the place such as "Lisboa" or "Tóquio", the distinctive part of its localized
-  name such as "Brasília" or "Portugal", its abbreviation, or "UTC"/"GMT" for UTC); a mere mention of time zones ("no meu fuso") keeps the
-  device's zone. It stays through later turns (the model carries it), is persisted with the rule and shown in the
+  zone (its id; a common English or Portuguese name of its place such as "Lisboa" or "Tóquio"; its place or localized name as a time, "horário de
+  Lima", "New York time"; its abbreviation; "UTC"/"GMT" for UTC). A mere mention of time zones ("no meu fuso") keeps the device's zone, and
+  Etc/GMT±N zones, whose signs are inverted, are refused. It stays through later turns (the model carries it), is persisted with the rule and shown in the
   proposal. The scheduler already follows the rule's IANA zone, including daylight saving (`automations/schedule.ts`, unchanged).
 
 ## 6. Automations in production
@@ -81,7 +84,8 @@ breaks (`white-space: pre-line`). Verified desktop light and dark and 390×844.
   is not enabled on this deployment").
 - **Fix.** The chat proposal now belongs to the wallet of its route's kind (`automationWalletKind`): the Solana session for a Solana route, the
   EVM wallet for Base or Ethereum, with that wallet's own session proof. With that kind of wallet not connected, the card says which one to
-  connect; follow-ups about an automation created in the conversation ("muda para domingo") read that same wallet's rules. A route the
+  connect, and the card names the wallet that will own the rule before Create; follow-ups about an automation created in the conversation
+  ("muda para domingo") read that same wallet's rules. A route the
   deployment does not hand off states the server's own reason (`ERROR_TEXT`, for example "Real-funds automations are
   disabled on this deployment"). The server re-verifies the owner and every limit on create, as before. After creation the card says where the
   automation is listed (the Automations page acts for the wallet selected in the wallet selector).
@@ -90,17 +94,18 @@ breaks (`white-space: pre-line`). Verified desktop light and dark and 390×844.
   `FLOFI_AUTOMATION_CHAINLINK_RPC_URL`; the API has neither. Because the API's configuration is valid, its `FLOFI_AUTOMATION_PRICE_SOURCE` must
   be off (chainlink without feeds would fail its startup check), so price alerts, price-triggered purchases and daily watches of ETH, BTC and
   SOL cannot be created (`PRICE_ASSET_NOT_OBSERVABLE`). Scheduled purchases do not need a price source.
-- **Proposed changes, not applied (owner approval required), Railway project `enthusiastic-illumination`, environment `production`, service
-  `flofi-api` only:**
+- **Proposed change A, not applied (owner approval required): price alerts and daily watches.** Railway project `enthusiastic-illumination`,
+  environment `production`, service `flofi-api` only:
   - `FLOFI_AUTOMATION_PRICE_SOURCE=chainlink`
   - `FLOFI_AUTOMATION_CHAINLINK_FEEDS=${{flofi-worker.FLOFI_AUTOMATION_CHAINLINK_FEEDS}}` (the worker's verified Base mainnet feeds, by reference)
-  - `FLOFI_AUTOMATION_CHAINLINK_RPC_URL=${{flofi-worker.FLOFI_AUTOMATION_CHAINLINK_RPC_URL}}`
-  - `FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS=base,ethereum,solana`: the mainnet networks of the existing routes (USDC ⇄ WETH on Base and
-    Ethereum, USDC ⇄ SOL on Solana). The variable exists; its current value was not read. If it already lists these networks, leave it.
-  No other variable changes. The API restarts with the change; its log must say `automation.api_enabled` again. Side effect to know: with a
-  price source configured, the API also uses it for its display-only USD estimates (`deploymentPriceSource`), reading the Chainlink feeds on
-  Base. `docs/deploy/AUTOMATIONS.md` §7 asks for the owner's decision and the legal review Channels and MCP require before listing mainnet
-  networks.
+  The API only reads from this which assets are observable; it never queries a price (`docs/deploy/AUTOMATIONS.md` §2; the display-only USD
+  estimates run on Vercel), so no RPC URL is needed on the API and the worker's keyed RPC is not shared. No other variable changes. The API
+  restarts; its log must say `automation.api_enabled` again.
+- **Proposed change B, a separate owner decision: real-funds proposals.** `FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS=base,ethereum,solana` on
+  `flofi-api`: the mainnet networks of the existing routes (USDC ⇄ WETH on Base and Ethereum, USDC ⇄ SOL on Solana). The variable exists; its
+  current value was not read. If it already lists these networks, nothing changes. Without `solana` listed, a Solana purchase still shows
+  "Real-funds automations are disabled on this deployment". `docs/deploy/AUTOMATIONS.md` §7 asks for the owner's explicit decision and the legal
+  review Channels and MCP require before listing mainnet networks.
 - The execution boundary is unchanged: creating an automation authorizes no spending; each occurrence still needs a fresh simulation, Review,
   explicit approval and the owner's wallet signature; delegated execution stays retired.
 
@@ -109,8 +114,10 @@ breaks (`white-space: pre-line`). Verified desktop light and dark and 390×844.
 - **Root cause.** CG-004's market answers (web only) were written as lines joined by line breaks and drawn as one plain paragraph, so ten
   numbered entries with mints, volumes and prices ran together. The list always held up to ten rows (`MARKET_ROWS`), whatever was asked.
 - **Fix.** Those answers are now FloFi's own Markdown, drawn by the PR #287 renderer (`CopilotReply.markdown` → `ChatMessage.rich`):
-  - a discovery is a heading, a table of the rows (token and shortened mint, 24h volume, 24h change, liquidity, pool; FDV, market cap or pool
-    age only when the question was about them), then the notes;
+  - a discovery is a heading, a table of the rows (token and mint, 24h volume, 24h change, liquidity, pool age, pool; FDV or market cap when
+    the question was about them; pool age left out only for a screen by other figures), then the notes. Mints are shortened, except in the
+    list of a name's matches (a search, or a pick to research one) and whenever two rows share a symbol or a shortened mint, where they are
+    shown in full;
   - research shows the full mint in its heading, token-level figures as a list and the pools read as a table;
   - a comparison is one column per token and one row per figure.
   Pool-level versus token-level, trending versus volume ranking, sample versus network-wide coverage, sources, retrieval time and the
@@ -119,7 +126,8 @@ breaks (`white-space: pre-line`). Verified desktop light and dark and 390×844.
   follow-ups ("research the 2nd") and any supported operation.
 - **Requested counts.** "os 5 tokens", "top 3" or "cinco moedas" next to what is listed shows that many rows (at most ten, the provider view
   FloFi reads) and only those can be referred to; fewer results are said ("Only 4 results are available among the pools read; you asked for
-  8"), and nothing is invented. An article is no count ("pesquise um token chamado BONK"), and a list to pick a token from is never shortened.
+  8"), and nothing is invented. An article, a time, a share or a filter's number is no count ("pesquise um token chamado BONK", "as 12:00",
+  "top 3%", "more than 3 pools"), and the list of a name's matches is never shortened (tokens can share a name; FloFi never picks one).
 - **Tables.** A comparison's first column is row headers; a table wider than the reply scrolls inside a region the keyboard can reach. Long names
   are shortened in tables only (research shows them in full).
 - FloFi's other plain answers keep their line breaks. The agent remains free to present its own replies.

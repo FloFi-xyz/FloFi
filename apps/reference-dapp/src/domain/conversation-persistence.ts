@@ -191,7 +191,12 @@ export function writeConversation(storage: WriteStorage, scope: string | null | 
     for (const entry of others.slice(CONVERSATION_LIMITS.conversations - 1)) storage.removeItem(entry.key);
     // Reopening a conversation unchanged (a reload) keeps its original time: the retention period counts from its last new message.
     const stored = storage.getItem(key), header = headerOf(stored);
-    if (header.scope === scope && now - header.savedAt <= CONVERSATION_LIMITS.retentionMs && stored === bodyOf(header.savedAt)) return;
+    const current = header.scope === scope && now - header.savedAt <= CONVERSATION_LIMITS.retentionMs;
+    if (current && stored === bodyOf(header.savedAt)) return;
+    // BUILD-FLOFI-UX-AUTOMATION-001: a plan mark added to messages already kept (no new message) keeps the record's time too. In the JSON a
+    // `,"plan":true` can only be the mark: inside a message's text its quotes would be escaped.
+    const unmarked = (value: string) => value.split(',"plan":true').join('');
+    if (current && stored !== null && unmarked(stored) === unmarked(bodyOf(header.savedAt))) { storage.setItem(key, bodyOf(header.savedAt)); return; }
     storage.setItem(key, body);
   } catch { /* storage is optional (quota, private mode): the conversation stays in memory this visit */ }
 }

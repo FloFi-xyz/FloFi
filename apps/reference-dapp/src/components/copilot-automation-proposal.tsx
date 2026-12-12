@@ -111,6 +111,9 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
       <p>{t('Execution')}: {t('Ask me before every execution')}</p>
       <p>{t('Creating a rule authorizes no transaction. Each proposal still requires fresh simulation, Manifest Review, explicit approval and your wallet signature.')}</p>
     </> : <p>{t('Execution: Automatic within limits — FloFi executes each occurrence without asking you again, inside the limits you sign once.')} {t('Set every limit and the expiry yourself: the assistant never chooses them.')}</p>}
+    {/* BUILD-FLOFI-UX-AUTOMATION-001: the wallet that will own the rule (and approve its proposals) is named before Create. */}
+    {owner && <p className="muted">{t('This automation is created for your {0} wallet {1}.', owner.namespace === 'solana' ? 'Solana' : 'EVM',
+      `${owner.address.slice(0, owner.namespace === 'solana' ? 4 : 6)}…${owner.address.slice(-4)}`)}</p>}
     {!owner ? <p>{t(walletKind === 'solana' ? 'Connect your Solana wallet to create this automation: each execution is a Solana swap that your Solana wallet signs.'
       : walletKind === 'eip155' ? 'Connect your EVM wallet to create this automation: each execution is a swap that your EVM wallet signs.'
       : 'Connect a wallet in the wallet selector to use automations.')}</p> : verification === ownerKey && proof

@@ -100,7 +100,7 @@ describe('natural-language discovery and filtering (EN/PT)', () => {
     expect(marketSortWritten('pools with the lowest fdv')).toEqual({ by: 'fdvUsd', direction: 'asc' });
   });
 
-  it('lists trending Solana tokens with pool-level figures, full mints, source, freshness and coverage, then keeps them for follow-ups', () => {
+  it('lists trending Solana tokens with pool-level figures, mints that tell them apart, source, freshness and coverage, then keeps them for follow-ups', () => {
     const s = session();
     const reply = s.say('Show me trending tokens on Solana')!;
     expect(lastRead(s)).toEqual({ kind: 'DISCOVER', ask: { mode: 'trending' } });
@@ -108,10 +108,12 @@ describe('natural-language discovery and filtering (EN/PT)', () => {
     // BUILD-FLOFI-UX-AUTOMATION-001: FloFi's own Markdown (a heading, then one table row per token, its mint shortened; the full mints stay in the list).
     expect(reply.markdown).toBe(true);
     expect(reply.text).toMatch(/^### Trending on Solana, by CoinGecko's ranking\n/);
-    expect(reply.text).toContain('| # | Token | 24h volume | 24h change | Liquidity | Pool |');
-    expect(reply.text).toContain(`| 1 | WOJAK · \`${short(WOJAK)}\` |`);
+    expect(reply.text).toContain('| # | Token | 24h volume | 24h change | Liquidity | Pool created | Pool |');
+    // Two listed tokens are called WOJAK: every mint is shown in full so they can be told apart.
+    expect(reply.text).toContain(`| 1 | WOJAK · \`${WOJAK}\` |`);
+    expect(reply.text).not.toContain('Mint addresses are shortened here');
     // BONK is the quote of a USDC pool: the row is about BONK, never about USDC.
-    expect(reply.text).toContain(`| 2 | BONK · \`${short(BONK)}\` |`);
+    expect(reply.text).toContain(`| 2 | BONK · \`${BONK}\` |`);
     // A figure CoinGecko did not state is said, never shown as zero; a stated zero is shown as zero.
     expect(reply.text).toMatch(/\| 3 \| WIF \\\(dogwifhat\\\)[^\n]*\| not stated \| not stated \|/);
     expect(reply.text).toMatch(/\| 2 \| BONK[^\n]*\| \$0 \| \+3% \| \$9M \|/);
@@ -336,7 +338,7 @@ describe('existing financial intent routing is unchanged', () => {
     expect(draft?.question).toBeTruthy();
     const reply = s.say('trending solana tokens')!;
     expect(reply.kind).toBe('ANSWER');
-    expect(reply.text).toContain(`| 1 | WOJAK · \`${short(WOJAK)}\` |`);
+    expect(reply.text).toContain(`| 1 | WOJAK · \`${WOJAK}\` |`);
     expect(s.state.draft).toBe(draft);
     expect(reply.notes.join(' ')).toContain(draft!.question);
     // The open request continues exactly as it would have without the market question.
@@ -364,9 +366,11 @@ describe('CG-009: a carried list stays the list of the wallet it was read for', 
 describe('BUILD-FLOFI-UX-AUTOMATION-001: the number of results the person asked for', () => {
   it('reads a count next to what is listed, in English and Portuguese, never a filter\'s number or a time window', () => {
     for (const [text, count] of [['mostra os 5 tokens com maior volume da solana', 5], ['top 3 trending tokens on solana', 3], ['show me 8 new pools on solana', 8],
-      ['quais as cinco moedas em alta na solana?', 5], ['the 2 newest pools on solana', 2], ['me mostre os 20 primeiros tokens', 20]] as const) expect(requestedCount(text)).toBe(count);
+      ['quais as cinco moedas em alta na solana?', 5], ['the 2 newest pools on solana', 2], ['me mostre os 20 primeiros tokens', 20], ['top 100 trending tokens', 100]] as const)
+      expect(requestedCount(text)).toBe(count);
     for (const text of ['trending solana tokens', 'pools with liquidity above 100k on solana', 'tokens das últimas 24h na solana', 'tokens com volume acima de 5 milhões',
-      'pesquise um token chamado BONK', 'research the one called BONK'])
+      'pesquise um token chamado BONK', 'research the one called BONK', 'tokens novos as 12:00 na solana', 'top 3% tokens on solana',
+      'trending tokens with more than 3 pools', 'tokens created in the 24 hours', 'pools com volume acima de 5 tokens'])
       expect(requestedCount(text)).toBeNull();
   });
   it('shows the count asked for, keeps only those for follow-ups, and says when fewer matched or the list is capped', () => {
@@ -381,6 +385,7 @@ describe('BUILD-FLOFI-UX-AUTOMATION-001: the number of results the person asked 
     expect(reply.text).toContain('Only 4 results are available among the pools read; you asked for 8.');
     reply = session().say('top 20 trending tokens on solana')!;
     expect(reply.text).toContain('FloFi lists at most 10 results here.');
+    expect(reply.text).toContain('Only 4 results are available among the pools read; you asked for 20.');
   });
   it('escapes CoinGecko\'s text in FloFi\'s Markdown, so a name is shown as written', () => {
     expect(markdownText('A|B *c* [d](/e) `f` _g_ ~h~ #i')).toBe('A\\|B \\*c\\* \\[d\\]\\(/e\\) \\`f\\` \\_g\\_ \\~h\\~ \\#i');
@@ -389,3 +394,19 @@ describe('BUILD-FLOFI-UX-AUTOMATION-001: the number of results the person asked 
     expect(reply.text).toContain('WOJAK \\(Wojak Ignore previo…\\)');
   });
 });
+
+describe('BUILD-FLOFI-UX-AUTOMATION-001 review: the matches of a name are never cut, and tokens stay distinguishable', () => {
+  it('a search by name ignores a count and shows full mints, so a symbol two tokens share still asks which one', () => {
+    const s = session();
+    const reply = s.say('search for 1 token called WOJAK on solana')!;
+    expect(lastRead(s)).toMatchObject({ kind: 'DISCOVER', ask: { mode: 'search', query: 'WOJAK' } });
+    expect(s.state.market?.list.length).toBeGreaterThan(1);
+    expect(reply.text).toContain(WOJAK);
+  });
+  it('rows with distinct symbols show shortened mints and say so', () => {
+    const reply = session().say('mostra os 2 tokens em alta na solana')!;
+    expect(reply.text).toContain(`| 1 | WOJAK · \`${short(WOJAK)}\` |`);
+    expect(reply.text).toContain('Os endereços mint aparecem abreviados aqui');
+  });
+});
+

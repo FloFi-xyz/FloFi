@@ -12,6 +12,7 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   'It is listed on the Automations page with your Solana wallet selected.': 'Ela aparece na página Automações com a sua carteira Solana selecionada.',
   'It is listed on the Automations page with your EVM wallet selected.': 'Ela aparece na página Automações com a sua carteira EVM selecionada.',
   'Which time zone should this automation use?': 'Qual fuso horário esta automação deve usar?',
+  'This automation is created for your {0} wallet {1}.': 'Esta automação é criada para a sua carteira {0} {1}.',
   'Verify wallet ownership to use automations.': 'Verifique a titularidade da carteira para usar automações.',
   'Verify wallet ownership to create an automation.': 'Verifique a titularidade da carteira para criar uma automação.',
   'Verify wallet ownership to see your automations.': 'Verifique a titularidade da carteira para ver as suas automações.',

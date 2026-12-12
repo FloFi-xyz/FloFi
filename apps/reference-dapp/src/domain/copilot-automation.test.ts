@@ -311,3 +311,24 @@ describe('BUILD-FLOFI-UX-AUTOMATION-001 review: the words of this request only, 
   });
 });
 
+describe('BUILD-FLOFI-UX-AUTOMATION-001 security review: an aside lends a schedule, never money or recurrence', () => {
+  const sol = (patch: Partial<AutomationDraft> = {}): AutomationDraft => draft({ asset: 'SOL', network: 'SOLANA', amount: '10', spendAsset: 'USDC', time: '12:00',
+    frequency: 'WEEKLY', weekday: 'SATURDAY', ...patch });
+  it('an aside\'s "pode repetir?" never turns a one-time Saturday into a weekly rule', () => {
+    const request = 'compre 10 USDC de SOL no sábado às 12h na Solana';
+    expect(groundAutomationDraft(sol(), `pode repetir?\n${request}`, 'UTC', Date.now(), 'PT', request).kind).toBe('CLARIFICATION');
+  });
+  it('an amount said in an aside is never this automation\'s amount', () => {
+    const request = 'compra recorrente de SOL todo sábado às 12h na Solana';
+    expect(groundAutomationDraft(sol({ amount: '1000' }), `quanto vale 1000 USDC em SOL na Solana?\n${request}`, 'UTC', Date.now(), 'PT', request))
+      .toMatchObject({ kind: 'CLARIFICATION', message: 'What amount and input asset should each proposal spend?' });
+  });
+  it('a zone\'s place that is an ordinary word counts only as a time, and Etc/GMT zones are refused', () => {
+    const words = 'comprar 10 USDC de SOL todo sábado às 12:00 na Solana, com o nome que eu quiser';
+    expect(groundAutomationDraft(sol({ timezone: 'America/Nome' }), words, 'Europe/Lisbon').kind).toBe('CLARIFICATION');
+    expect(groundAutomationDraft(sol({ timezone: 'America/Lima' }), 'comprar 10 USDC de SOL todo sábado às 12:00 na Solana, horário de Lima', 'Europe/Lisbon'))
+      .toMatchObject({ kind: 'PROPOSAL', input: { schedule: { timezone: 'America/Lima' } } });
+    expect(() => parseAutomationDraft({ ...sol(), timezone: 'Etc/GMT+3' })).toThrow();
+  });
+});
+

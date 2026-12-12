@@ -273,9 +273,11 @@ const named = (context: MarketContext | null, name: string) => (context?.list ??
 // "um", "uma" and "one" are articles more often than counts ("pesquise um token chamado BONK"): only digits say one.
 const COUNT_WORDS: Readonly<Record<string, number>> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
   dois: 2, duas: 2, tres: 3, 'três': 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10 };
-const COUNT = String.raw`(\d{1,2}|${Object.keys(COUNT_WORDS).join('|')})`;
+// A number that is a time, a share or a span is no count ("as 12:00", "top 3%", "the 24 hours", "5m").
+const COUNT = String.raw`(\d{1,3}|${Object.keys(COUNT_WORDS).join('|')})(?![:.,]\d|\s*%|\s*(?:h|hours?|horas?|m|min\w*|d|days?|dias?)(?![\p{L}\p{N}]))`;
 // "os 5 tokens", "top 5", "the 3 newest pools", "5 maiores tokens", "cinco moedas": a count next to what is listed (never a filter's number).
-const COUNTED = word(String.raw`(?:top|first|primeir[oa]s|(?:the|os|as)(?:\s+(?:top|first|primeir[oa]s))?)\s+${COUNT}|${COUNT}\s+(?:(?:biggest|largest|top|first|best|newest|new|hottest|trending|maiores|melhores|primeir[oa]s|nov[oa]s|mais\s+\p{L}+)\s+)?${SUBJECTS}`);
+// A number after a comparison is a filter's ("more than 3 pools", "acima de 5 tokens"), never how many to show.
+const COUNTED = word(String.raw`(?:top|first|primeir[oa]s|(?:the|os|as)(?:\s+(?:top|first|primeir[oa]s))?)\s+${COUNT}|(?<!(?:than|over|under|above|below|de|que|least|most)\s+)${COUNT}\s+(?:(?:biggest|largest|top|first|best|newest|new|hottest|trending|maiores|melhores|primeir[oa]s|nov[oa]s|mais\s+\p{L}+)\s+)?${SUBJECTS}`);
 /** BUILD-FLOFI-UX-AUTOMATION-001: the number of results the person asked for, or null; FloFi shows at most `MARKET_ROWS`. */
 export function requestedCount(text: string): number | null {
   const match = COUNTED.exec(text);
@@ -285,8 +287,10 @@ export function requestedCount(text: string): number | null {
   return Number.isInteger(count) && count >= 1 ? count : null;
 }
 export function marketLocalTurn(text: string, context: MarketContext | null, draftOpen = false): MarketLocalTurn | null {
-  // A list to pick one token from (a name CoinGecko may match several times) is never shortened.
-  const turn = marketTurnOf(text, context, draftOpen), count = turn?.kind === 'DISCOVER' && !turn.pick ? requestedCount(text) : null;
+  // A list of the tokens a name matches (a search, or a pick to research one) is never shortened: tokens can share a name or a symbol, and
+  // the person picks one by its position or mint, never FloFi by CoinGecko's ranking.
+  const turn = marketTurnOf(text, context, draftOpen);
+  const count = turn?.kind === 'DISCOVER' && !turn.pick && turn.ask.mode !== 'search' ? requestedCount(text) : null;
   return turn?.kind === 'DISCOVER' && count !== null ? { ...turn, limit: count } : turn;
 }
 function marketTurnOf(text: string, context: MarketContext | null, draftOpen: boolean): MarketLocalTurn | null {
@@ -448,8 +452,17 @@ const HEAD: Readonly<Record<DiscoveryMode, string>> = { trending: 'Trending on S
 export const markdownText = (text: string): string => text.replace(/[\\`*_[\]~|()#>!+-]/g, '\\$&');
 /** A mint in a table: shortened (the full address stays in the conversation's list, and research shows it in full). */
 const shortMint = (address: string) => `\`${address.slice(0, 4)}…${address.slice(-4)}\``;
-/** A token in a table: its symbol and a shortened name (research shows the full one), then its shortened mint, so the table stays readable. */
-const tokenCell = (token: MarketTokenRef, language: Language) => `${markdownText(tokenLabel({ ...token, name: shownText(token.name, 20) }, language))} · ${shortMint(token.address)}`;
+/**
+ * A token in a table: its symbol and a shortened name (research shows the full one), then its mint — shortened, or in full (`full`) where tokens
+ * must be told apart (a list of a name's matches, or rows sharing a symbol or a shortened mint).
+ */
+const tokenCell = (token: MarketTokenRef, language: Language, full = false) =>
+  `${markdownText(tokenLabel({ ...token, name: shownText(token.name, 20) }, language))} · ${full ? `\`${token.address}\`` : shortMint(token.address)}`;
+/** Whether tokens shown together need their full mints to be told apart: two share a symbol or a shortened mint. */
+const mintsCollide = (tokens: readonly MarketTokenRef[]) => {
+  const symbols = tokens.map(token => (shownText(token.symbol, 20) ?? '').toLowerCase()).filter(Boolean), shorts = tokens.map(token => shortMint(token.address));
+  return new Set(symbols).size < symbols.length || new Set(shorts).size < shorts.length;
+};
 const poolCell = (row: MarketPoolRow, language: Language) => `${markdownText(shownText(row.pool.name, 40) ?? translate(language, 'unnamed pool'))} · ${
   markdownText(shownText(row.pool.dex, 30) ?? translate(language, 'unknown DEX'))}`;
 /** A Markdown table (header, alignment, rows); every cell already escaped or written by FloFi. */
@@ -466,18 +479,21 @@ export function discoveryAnswer(view: MarketDiscoveryView, ask: MarketDiscoveryA
   const rows = shownRows(view, limit);
   const criteria = ask.criteria ?? {}, by = ask.sort?.by;
   const fdv = criteria.fdvUsd !== undefined || by === 'fdvUsd', cap = criteria.marketCapUsd !== undefined || by === 'marketCapUsd';
-  const age = view.mode === 'new' || criteria.poolAgeHours !== undefined || by === 'poolCreatedAt';
+  // A pool's age is shown unless the person only screened by other figures: it is the first sign of a fresh copycat or a pool hours old.
+  const age = view.mode !== 'screen' || criteria.poolAgeHours !== undefined || by === 'poolCreatedAt';
+  const full = pick || view.mode === 'search' || mintsCollide(rows.map(row => row.token));
   const header = ['#', translate(language, 'Token'), translate(language, '24h volume'), translate(language, '24h change'), translate(language, 'Liquidity'),
     ...fdv ? ['FDV'] : [], ...cap ? [translate(language, 'Market cap')] : [], ...age ? [translate(language, 'Pool created')] : [], translate(language, 'Pool')];
   const body = rows.length ? table(header, ['r', 'l', 'r', 'r', 'r', ...fdv ? ['r' as const] : [], ...cap ? ['r' as const] : [], ...age ? ['r' as const] : [], 'l'],
-    rows.map((row, index) => [String(index + 1), tokenCell(row.token, language), usdText(row.volume24hUsd, language), pctText(row.priceChange24h, language, true),
+    rows.map((row, index) => [String(index + 1), tokenCell(row.token, language, full), usdText(row.volume24hUsd, language), pctText(row.priceChange24h, language, true),
       usdText(row.liquidityUsd, language), ...fdv ? [usdText(row.fdvUsd, language)] : [], ...cap ? [usdText(row.marketCapUsd, language)] : [],
       ...age ? [ageText(row.ageHours, language)] : [], poolCell(row, language)]))
     : translate(language, 'No pool matched among the {0} pools read.', countText(view.counts.scanned, language));
-  const counted = limit === null || !view.rows.length ? [] : limit > MARKET_ROWS ? [translate(language, 'FloFi lists at most {0} results here.', String(MARKET_ROWS))]
-    : rows.length < limit ? [translate(language, 'Only {0} results are available among the pools read; you asked for {1}.', String(rows.length), String(limit))] : [];
+  const counted = limit === null || !view.rows.length ? [] : [
+    ...limit > MARKET_ROWS ? [translate(language, 'FloFi lists at most {0} results here.', String(MARKET_ROWS))] : [],
+    ...rows.length < Math.min(limit, MARKET_ROWS) ? [translate(language, 'Only {0} results are available among the pools read; you asked for {1}.', String(rows.length), String(limit))] : []];
   const notes = [translate(language, 'Each figure is the listed pool\'s own (pool-level), not the token\'s across all its pools. Names and symbols are as CoinGecko reports them.'),
-    ...rows.length ? [translate(language, 'Mint addresses are shortened here; research a token to see its full mint.')] : [],
+    ...rows.length && !full ? [translate(language, 'Mint addresses are shortened here; research a token to see its full mint.')] : [],
     ...coverageLines(view, language), sourceLine(view.retrievedAt, view.stale, language)];
   const next = !rows.length ? []
     : pick ? [translate(language, 'Several tokens can share a symbol or name, so FloFi never picks one by it. Say which one to research ("research the 1st") or paste its mint address.')]
@@ -555,7 +571,7 @@ export function researchAnswer(view: MarketResearchView, language: Language): st
       markdownText(shownText(pool.dex?.name ?? pool.dex?.id ?? null, 30) ?? translate(language, 'unknown DEX')), usdText(pool.liquidityUsd, language), usdText(pool.volumeUsd.h24, language)])));
     const pools: string[] = [];
     if (r.pools.dexDistribution.length > 1) pools.push(translate(language, 'Share of the stated liquidity of the pools read: {0}', r.pools.dexDistribution
-      .map(dex => `${markdownText(shownText(dex.dexName, 30) ?? dex.dexId)} ${pctText(dex.liquiditySharePercentage, language)}`).join(', ')));
+      .map(dex => `${markdownText(shownText(dex.dexName, 30) ?? shownText(dex.dexId, 30) ?? '')} ${pctText(dex.liquiditySharePercentage, language)}`).join(', ')));
     if (r.pools.transactions24h.buys !== null || r.pools.transactions24h.sells !== null) pools.push(translate(language, '24h transactions across the pools read: {0} buys, {1} sells.',
       countText(r.pools.transactions24h.buys, language), countText(r.pools.transactions24h.sells, language)));
     if (pools.length) blocks.push(bullets(pools));
@@ -597,11 +613,11 @@ export function researchAnswer(view: MarketResearchView, language: Language): st
  */
 export function comparisonAnswer(tokens: readonly MarketTokenRef[], facts: CopilotMarketFacts, language: Language): string {
   let earliest: string | null = null, stale = false;
-  const unread: string[] = [], gaps: string[] = [];
+  const unread: string[] = [], gaps: string[] = [], full = mintsCollide(tokens);
   const authority = (value: boolean | null | undefined) => value == null ? notStated(language) : value ? translate(language, 'present') : translate(language, 'none');
   const columns = tokens.map((asked, index) => {
     const read = facts.research?.find(item => item.address === asked.address);
-    if (!read?.view) { unread.push(`${index + 1}. ${tokenCell(asked, language)}: ${unavailableText(read?.unavailable ?? 'MARKET_DATA_UNAVAILABLE', language)}`); return { token: asked, r: null }; }
+    if (!read?.view) { unread.push(`${index + 1}. ${tokenCell(asked, language, full)}: ${unavailableText(read?.unavailable ?? 'MARKET_DATA_UNAVAILABLE', language)}`); return { token: asked, r: null }; }
     const r = read.view.research;
     if (!earliest || r.retrievedAt < earliest) earliest = r.retrievedAt;
     stale ||= r.stale;
@@ -624,11 +640,11 @@ export function comparisonAnswer(tokens: readonly MarketTokenRef[], facts: Copil
     ['Freeze authority', value(r => authority(r.metadata?.freezeAuthority))],
   ];
   const blocks = [`### ${translate(language, 'Side by side, from CoinGecko onchain data (FloFi does not rank or recommend):').replace(/:$/, '')}`,
-    table(['', ...columns.map((column, index) => `${index + 1}. ${tokenCell(column.token, language)}`)], ['l', ...columns.map(() => 'r' as const)],
+    table(['', ...columns.map((column, index) => `${index + 1}. ${tokenCell(column.token, language, full)}`)], ['l', ...columns.map(() => 'r' as const)],
       rows.map(([label, cells]) => [label, ...cells]))];
   if (unread.length || gaps.length) blocks.push(bullets([...unread, ...gaps]));
   blocks.push(bullets([translate(language, 'Token-level figures are CoinGecko\'s for each token; history is each token\'s own chart window, and holder shares are CoinGecko\'s distribution (beta).'),
-    translate(language, 'Mint addresses are shortened here; research a token to see its full mint.'), ...earliest ? [sourceLine(earliest, stale, language)] : []]),
+    ...full ? [] : [translate(language, 'Mint addresses are shortened here; research a token to see its full mint.')], ...earliest ? [sourceLine(earliest, stale, language)] : []]),
     translate(language, 'An indicator that is absent or not stated is not evidence that the token is safe. Holder concentration includes exchanges, pools and treasuries, and does not by itself show fraud.'),
     `*${informational(language)}*`);
   return blocks.join('\n\n');
