@@ -27,7 +27,9 @@ import { singleFlowFeeBasis } from './single-flow.ts';
 const NOW = new Date('2026-12-10T12:00:00.000Z'), DAY = 86_400_000, ago = (days: number) => new Date(NOW.getTime() - days * DAY);
 const OWNER = '0x' + 'ab'.repeat(20);
 const TREASURY_EVM = '0x8ba1f109551bD432803012645Ac136ddd64DBA72', TREASURY_SOLANA = '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin';
-const ENV = { FLOFI_PLATFORM_FEE_ACCOUNTING_FROM: new Date(Date.now() - 3 * DAY).toISOString(), FLOFI_PLATFORM_FEE_COLLECTION: 'on', FLOFI_PLATFORM_FEE_TREASURY_EVM: TREASURY_EVM,
+// The accounting window starts three days before the fixtures' own clock (NOW), not the real one: the fixtures are dated from NOW, so a window that
+// followed the real clock left them behind once it passed NOW - 2 days (2026-12-12T12:00Z) and the ledger saw nothing.
+const ENV = { FLOFI_PLATFORM_FEE_ACCOUNTING_FROM: ago(3).toISOString(), FLOFI_PLATFORM_FEE_COLLECTION: 'on', FLOFI_PLATFORM_FEE_TREASURY_EVM: TREASURY_EVM,
   FLOFI_PLATFORM_FEE_TREASURY_SOLANA: TREASURY_SOLANA, FLOFI_PLATFORM_FEE_POLICY_APPROVAL: 'FIN-2026-11-28' };
 const SWAP = { action: 'swap', network: 'ethereum', inputAsset: 'USDC', outputAsset: 'ETH', amount: '100', slippageBps: 100 };
 const BRIDGE = { action: 'bridge', sourceNetwork: 'ethereum', destinationNetwork: 'robinhood', asset: 'ETH', amount: '0.04' };
