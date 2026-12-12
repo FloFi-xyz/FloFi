@@ -199,7 +199,6 @@ export const portuguese: Readonly<Record<string, string>> = {
   'Automation proposal': 'Proposta de automação',
   'Schedule': 'Agendamento',
   'Creating automation…': 'Criando automação…',
-  'ETH trades use WETH on this route.': 'As negociações de ETH usam WETH nesta rota.',
   'Creating a rule authorizes no transaction. Each proposal still requires fresh simulation, Manifest Review, explicit approval and your wallet signature.': 'Criar uma regra não autoriza nenhuma transação. Cada proposta exige uma nova simulação, revisão do Manifesto, aprovação explícita e assinatura da sua carteira.',
   'Review this automation proposal. Nothing is created until you choose Create automation.': 'Revise esta proposta de automação. Nada é criado até você escolher Criar automação.',
   'Which asset should this automation watch or trade?': 'Qual ativo esta automação deve acompanhar ou negociar?',

@@ -22,7 +22,8 @@ const input: AutomationInput = { version: 1, kind: 'SCHEDULED_DCA', name: 'Weekl
   limits: { maxAmountPerExecution: '10', maxAmountPerPeriod: { amount: '40', period: 'MONTH' },
     maxOccurrencesPerPeriod: { count: 4, period: 'MONTH' }, cooldownMinutes: 60, maxSlippageBps: 50 }, expiresAt: '2027-01-01T00:00:00Z' };
 const capabilities: CapabilityView = { priceSource: 'chainlink', priceEvidence: 'PUBLIC_READ_ONLY', observable: ['ETH'], unavailable: [],
-  routes: [{ asset: 'ETH', network: 'base', networkLabel: 'Base', quote: 'USDC', base: 'WETH', executable: true, reason: null, fundsClass: 'REAL_FUNDS' }] };
+  routes: [{ asset: 'ETH', network: 'base', networkLabel: 'Base', quote: 'USDC', base: 'ETH', executable: true, reason: null, fundsClass: 'REAL_FUNDS' },
+    { asset: 'WETH', network: 'base', networkLabel: 'Base', quote: 'USDC', base: 'WETH', executable: true, reason: null, fundsClass: 'REAL_FUNDS' }] };
 type Element = ReactElement<{ children?: ReactNode; disabled?: boolean; onClick?: () => Promise<void> | void }>;
 function nodes(value: ReactNode): Element[] {
   if (Array.isArray(value)) return value.flatMap(nodes);
@@ -43,6 +44,20 @@ beforeEach(() => {
 afterEach(() => host.unmount());
 const read = (owner: WorkflowOwner = wallet, proof?: Parameters<typeof CopilotAutomationProposal>[0]['proof']) =>
   host.render(() => CopilotAutomationProposal({ input, owner, ...(proof ? { proof } : {}), dismiss: vi.fn() }));
+
+describe('BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the card names the asset traded', () => {
+  it('an ETH sale reads native ETH and never WETH; a WETH sale reads WETH', async () => {
+    const sale = (asset: 'ETH' | 'WETH') => ({ ...input, action: { kind: 'ROUTE', asset, side: 'SELL', network: 'base', amount: '0.1', slippageBps: 50 } }) as AutomationInput;
+    for (const asset of ['ETH', 'WETH'] as const) {
+      host.unmount(); host = new HookHarness();
+      const render = () => host.render(() => CopilotAutomationProposal({ input: sale(asset), owner: wallet, dismiss: vi.fn() }));
+      render(); await flush();
+      const text = textOf(render());
+      expect(text).toContain(`Sell · 0.1 ${asset}`);
+      if (asset === 'ETH') expect(text).not.toContain('WETH');
+    }
+  });
+});
 
 describe('Chat automation uses the real owner-scoped management boundary', () => {
   it('checks the server session without prompting or signing and submits the unchanged reviewed manifest', async () => {

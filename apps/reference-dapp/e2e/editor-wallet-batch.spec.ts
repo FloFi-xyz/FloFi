@@ -61,7 +61,7 @@ const footerAction = (page: Page) => page.locator('.summary-bar .summary-primary
  * the theme's). Measured in CSS pixels from the card's border box.
  */
 async function expectRunCardInset(page: Page) {
-  for (const [width, height, minimum] of [[1440, 1000, 20], [390, 844, 16]] as const) for (const theme of ['light', 'dark']) {
+  for (const [width, height, minimum] of [[1440, 1000, 20], [390, 844, 20]] as const) for (const theme of ['light', 'dark']) {
     await page.setViewportSize({ width, height });
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
     const insets = await panel(page).evaluate(card => {
@@ -70,6 +70,8 @@ async function expectRunCardInset(page: Page) {
         .map(item => { const r = item.getBoundingClientRect(); return [item.className || item.tagName, Math.round(r.left - box.left - border), Math.round(box.right - r.right - border)] as const; });
     });
     expect(insets.length, `${width} ${theme}`).toBeGreaterThan(5);
+    // Nothing (a full recipient, a long fee) overflows the card sideways.
+    expect(await panel(page).evaluate(card => card.scrollWidth <= card.clientWidth), `${width} ${theme} overflow`).toBe(true);
     for (const [name, left, right] of insets) expect([name, left >= minimum, right >= minimum], `${width} ${theme} ${name}: ${left} / ${right}`).toEqual([name, true, true]);
   }
   await page.setViewportSize({ width: 1440, height: 1000 });

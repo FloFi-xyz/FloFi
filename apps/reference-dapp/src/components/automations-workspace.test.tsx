@@ -403,6 +403,46 @@ describe('BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a route of the other wallet ki
     expect(proofShown(tree)).toEqual(['eip155']); expect(continueDisabled(tree)).toBe(true);
     expect(textOf(tree)).toContain('This network uses your EVM wallet. Connect or verify it to continue; your draft is kept.');
   });
+  it('a lapsed session of the route wallet at Create asks for that wallet again in place, without marking the shown wallet', async () => {
+    f.overview.mockImplementation(async (o: { namespace: string }) => answer(o));
+    f.create.mockResolvedValueOnce({ ok: false, code: 'WALLET_SESSION_REQUIRED' });
+    const other: RouteWallet = { kind: 'solana', owner: sol, proof: proofOf(sol.address) };
+    const form = () => render(owner, evmView, other);
+    form(); await flush(); let tree = form();
+    await submit(tree); tree = form();
+    // The owning wallet is said before the automation is created.
+    expect(textOf(tree)).toContain('This automation is created for your Solana wallet 9WzDXw…AWWM.');
+    change(tree, 'Time zone', 'UTC'); await submit(form()); tree = form();
+    expect(textOf(tree)).toContain('Review and authorize');
+    await submit(tree); await flush(); tree = form();
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(sol, expect.anything());
+    expect(proofShown(tree)).toEqual(['solana']);
+    expect(find(tree, e => e.type === 'button' && textOf(e) === 'Create automation').disabled).toBe(true);
+  });
+  it('offers a recurring buy when only a route of the other wallet kind may run', async () => {
+    const solOnly: CapabilityView = { ...evmView, routes: evmView.routes.map(r => r.network === 'solana' ? r : { ...r, executable: false, reason: 'MAINNET_HANDOFF_DISABLED_BY_POLICY' }) };
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, capabilities: solOnly } });
+    const page = (other: RouteWallet | null) => host.render(() => AutomationsWorkspace({ owner, otherWallet: other }));
+    const recurring = (tree: ReactNode) => find(tree, e => e.props.className === 'automation-choice' && textOf(e).includes('Recurring buy')).disabled;
+    page(null); await flush(); page(null); await flush();
+    expect(recurring(page(null))).toBe(true);
+    expect(recurring(page({ kind: 'solana', owner: null, proof: proofOf(null) }))).toBe(false);
+  });
+  it('an ETH watch report offers its native ETH and WETH routes, each named', async () => {
+    const report = { occurrenceId: 'occ-w', ruleId: 'rule-w', ruleName: 'ETH watch', kind: 'WATCH', state: 'PENDING_OWNER', dueAt: '2026-11-12T09:00:00.000Z', expiresAt: '2026-11-13T09:00:00.000Z',
+      action: null, notifications: [], handoffId: null, approval: null,
+      observations: [{ asset: 'ETH', priceUsd: '3000', previousPriceUsd: null, observedAt: '2026-11-12T09:00:00.000Z', source: 'chainlink', evidence: 'PUBLIC_READ_ONLY' }] };
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, pending: [report] } });
+    const page = () => host.render(() => AutomationsWorkspace({ owner }));
+    page(); await flush(); page(); await flush();
+    // The card is its own component: render it with the props the workspace gives it.
+    const element = nodes(page()).find(e => (e.props as { o?: { occurrenceId?: string } }).o?.occurrenceId === 'occ-w')!;
+    const cardHost = new HookHarness(), card = () => cardHost.render(() => (element.type as (props: unknown) => ReactNode)(element.props));
+    (find(card(), e => e.type === 'button' && textOf(e) === 'Buy').onClick as () => void)();
+    const options = nodes(card()).filter(e => e.type === 'option' && typeof e.props.value === 'string' && e.props.value.includes('|'));
+    cardHost.unmount();
+    expect(options.map(e => [e.props.value, textOf(e)])).toEqual([['ETH|base', 'ETH · Base'], ['WETH|base', 'WETH · Base']]);
+  });
   it('keeps the draft through a change of wallet, and drops it when the FloFi account changes', async () => {
     const account = (key: string) => ({ proven: null, accountKey: key }) as unknown as NonNullable<Parameters<typeof AutomationsWorkspace>[0]['proof']>;
     const page = (shown: typeof owner | typeof sol, key: string) => host.render(() => AutomationsWorkspace({ owner: shown, proof: account(key) }));
@@ -416,5 +456,22 @@ describe('BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a route of the other wallet ki
     // Another FloFi account signs in: nothing typed in the earlier session is kept.
     page(sol, 'account-2'); await flush();
     expect(nodes(page(sol, 'account-2')).some(e => e.type === CreateForm)).toBe(false);
+  });
+  it('drops the draft on sign-out and when no wallet is shown, and keeps it while the account is first being read', async () => {
+    const account = (key: string | null) => ({ proven: null, accountKey: key }) as unknown as NonNullable<Parameters<typeof AutomationsWorkspace>[0]['proof']>;
+    const page = (shown: typeof owner | null, key: string | null) => host.render(() => AutomationsWorkspace({ owner: shown, proof: account(key) }));
+    const open = (key: string | null) => {
+      (find(page(owner, key), e => e.props.className === 'automation-choice' && textOf(e).includes('Recurring buy')).onClick as () => void)();
+      (find(page(owner, key), e => e.type === CreateForm).onDraftChange as (draft: unknown) => void)({ kind: 'SCHEDULED_DCA', name: 'Typed', amount: '1' });
+    };
+    const drafted = (key: string | null) => nodes(page(owner, key)).some(e => e.type === CreateForm);
+    // Unknown first (null), then known: nothing to drop.
+    page(owner, null); await flush(); page(owner, null); await flush(); open(null);
+    page(owner, 'account-1'); await flush(); expect(drafted('account-1')).toBe(true);
+    // Sign-out ('' after an account) drops it.
+    page(owner, ''); await flush(); expect(drafted('')).toBe(false);
+    // A disconnect (no wallet shown) drops it too.
+    open(''); expect(drafted('')).toBe(true);
+    page(null, ''); await flush(); page(owner, ''); await flush(); expect(drafted('')).toBe(false);
   });
 });

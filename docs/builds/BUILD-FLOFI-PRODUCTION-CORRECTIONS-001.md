@@ -25,8 +25,9 @@ to buy ETH became "Comprar ETH" with the operation `1 USDC → WETH on Base`; "s
   action from the stored swap's own traded asset (`tradedAssetOf`): a WETH rule stays WETH.
 - The chat draft has WETH as its own asset. A purchase spends the network's stablecoin; a sale spends exactly the asset named. "Sell ETH,
   0.1 WETH" is refused. A WETH price trigger or watch observes ETH/USD.
-- The manual form lists ETH and WETH as separate choices. "Automate this workflow" maps a native ETH node to an ETH step and a WETH node to a
-  WETH step. The delegated step schema accepts WETH; its own networks are unchanged.
+- The manual form lists ETH and WETH as separate choices, and the chat's proposal card no longer says that ETH trades use WETH. A daily watch's
+  Buy/Sell on ETH offers its executable native ETH and WETH routes, each named. "Automate this workflow" maps a native ETH node to an ETH step
+  and a WETH node to a WETH step. The delegated step schema accepts WETH; its own networks are unchanged.
 
 ## 2. Manual automation creation: the wallet a Solana route needs
 
@@ -36,13 +37,15 @@ The chat (BUILD-FLOFI-UX-AUTOMATION-001, PR #289) already resolves the owner by 
 wallet selects it in the header, and the workspace discarded the draft on every change of wallet.
 
 **Correction.**
-- The shell passes the person's connected wallet of the other kind and its proof (`otherWallet`). A route of that kind is selectable. The form
-  reads that wallet's capabilities and creates the automation for it, exactly as the chat does. Until the wallet is connected, and proven or
-  held by the signed-in account, the form shows the existing wallet proof in place and keeps Continue disabled.
+- On the Automations page the shell passes the person's connected wallet of the other kind and its proof (`otherWallet`). A route of that kind
+  is selectable, and a routine whose only runnable routes are of that kind is offered. The form reads that wallet's capabilities and creates
+  the automation for it, exactly as the chat does, naming the owning wallet before Create. Until the wallet is connected, and proven or held
+  by the signed-in account, the form shows the existing wallet proof in place, at any step, and keeps Continue and Create disabled.
 - The server still re-verifies the owner of every operation (`historyPrincipals`). A lost session of the route's wallet is asked for again in
   the form and never marks the shown wallet unverified.
-- The typed draft survives a change of wallet. It is discarded when the signed-in FloFi account changes, so 2f58e2b's rule still holds:
-  nothing from another account's session is kept.
+- The typed draft survives a change of wallet. It is discarded when the signed-in FloFi account changes (sign-out included) and when no wallet
+  is shown, so 2f58e2b's rule still holds: nothing from another account's session is kept.
+- The same resolution serves "Automate this workflow"'s confirmation form.
 
 ## 3. Execution progress and receipt card spacing
 
@@ -51,8 +54,8 @@ container. Before execution it is the Review card (`.editor-review-block`, 20px 
 restored after a reload) it had only the global `.panel` style: a 1px border and no padding. Measured in the browser: heading, status, steps,
 rows and links sat 1px from the border at 1440px and 390px, in the light and dark themes.
 
-**Correction.** `src/app/editor-workspace.css`: the run card keeps the Review card's inset, 20px (16px at 800px and below). The borderless
-variant inside the Simulate context panel keeps no inset. No typography, hierarchy, calculation, receipt evidence or workflow behavior changed.
+**Correction.** `src/app/editor-workspace.css`: the run card keeps the Review card's inset, 20px at every width. The borderless variant inside
+the Simulate context panel keeps no inset. No typography, hierarchy, calculation, receipt evidence or workflow behavior changed.
 
 ## 4. Portfolio Received amount
 
@@ -86,8 +89,15 @@ Either one needs the transaction hash to confirm.
   exact sale asset.
 - `components/automations-workspace.test.tsx`: ETH and WETH choices; EVM and Solana wallets, EVM only, Solana only, an unverified Solana wallet;
   the draft through a wallet change and its discard on an account change.
-- `e2e/editor-wallet-batch.spec.ts`: the Batch Payment run card's inset at desktop and mobile, light and dark, live and restored.
+- `e2e/editor-wallet-batch.spec.ts`: the Batch Payment run card's inset (20px) and no sideways overflow at desktop and mobile, light and dark,
+  live and restored.
+- `components/copilot-automation-proposal.test.tsx`: an ETH sale card reads ETH and never WETH.
 - `server/wallet-activity.test.ts`: Arbitrum One USDC amounts at their exact base units for recipient and sender, and decimal mismatch hiding.
+
+## Deployment order
+
+Automations run on the Railway API in production. Deploy the API together with, or before, the web app: an older API reads a new `WETH` route
+as invalid (fails closed) and still binds `ETH` to WETH until it is updated.
 
 ## Intentional test changes
 

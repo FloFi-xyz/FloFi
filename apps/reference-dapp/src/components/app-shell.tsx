@@ -374,7 +374,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const otherKind: 'solana' | 'eip155' = pageOwner?.namespace === 'solana' ? 'eip155' : 'solana';
   const otherOwner: WorkflowOwner | null = otherKind === 'solana' ? solanaSession ? { namespace: 'solana', address: solanaSession.account.address } : null
     : connectedWallet.account ? { namespace: 'eip155', address: connectedWallet.account } : null;
-  const ownOtherProof = useWalletProof(otherKind !== owner?.namespace ? otherKind : null, solanaSession?.chain ?? defaultProofChain());
+  // Read only where the automation form can use it (the Automations page), so other pages ask for no extra session read.
+  const ownOtherProof = useWalletProof(secondaryRoute?.id === 'automations' && otherKind !== owner?.namespace ? otherKind : null, solanaSession?.chain ?? defaultProofChain());
   const otherProof = otherKind === owner?.namespace ? proof : ownOtherProof;
   // BUILD-AUTOMATION-002: "Automate this workflow" is offered only where automations run; it carries the exact Canvas workflow (shared state).
   const [automationsReady, setAutomationsReady] = useState(false), [automateCanvas, setAutomateCanvas] = useState(false);

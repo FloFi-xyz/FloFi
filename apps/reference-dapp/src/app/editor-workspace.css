@@ -102,11 +102,10 @@
 .simulation-result-rows{margin:0}
 .simulation-context-panel .editor-workflow-run.panel{margin:0;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none}
 /* BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the shared run card once a workflow runs (its progress, and the receipt restored after a reload) draws the
-   global .panel border, so its heading, status, steps, recipients and links keep the Review card's inset from it; inside the Simulate context panel
-   (borderless, above) it keeps no inset of its own. */
+   global .panel border, so its heading, status, steps, recipients and links keep the Review card's inset from it (20px at every width, as the
+   Review card); inside the Simulate context panel (borderless, above) it keeps no inset of its own. */
 .editor-workflow-run.panel:not(.editor-review-block){padding:20px}
 .simulation-context-panel .editor-workflow-run.panel.panel:not(.editor-review-block){padding:0}
-@media(max-width:800px){.editor-workflow-run.panel:not(.editor-review-block){padding:16px}}
 .review-panel-warning{color:var(--warning-text)}
 
 /* ── Execute (C1 valid, C2 expired): status first, then the operations, costs and permissions; the footer holds the one action. ── */
