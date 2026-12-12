@@ -62,11 +62,35 @@ describe('agent requests and replies', () => {
   });
 });
 
+describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: an AI reply\'s blocks in the conversation history', () => {
+  const block = (value: unknown) => `\`\`\`flofi\n${JSON.stringify(value)}\n\`\`\``;
+  it('shows the blocks to the person and keeps a short line per block for the model, so the reply\'s question stays in its bound', () => {
+    const s = session();
+    const big = block({ type: 'comparison', title: 'Tokens', columns: [{ title: 'A' }, { title: 'B' }, { title: 'C' }, { title: 'D' }],
+      rows: Array.from({ length: 10 }, (_, index) => ({ label: `Figure number ${index}`, format: 'usd', values: [1.5, 2.5, 3.5, 4.5] })) });
+    const first = agentSay(s, 'compare them', said(`${big}\n\n${big}\n\nWhich one should I research first?`));
+    expect(first.reply.text).toContain('"type":"comparison"');
+    const second = agentSay(s, 'the second', said('Researching B.'));
+    const history = second.request.messages[1]!.text;
+    expect(history).toBe('[FloFi showed a comparison: Tokens]\n\n[FloFi showed a comparison: Tokens]\n\nWhich one should I research first?');
+  });
+  it('bounds a reply again after a saved name is masked, so the next request is still valid', () => {
+    const s = session();
+    s.recipients = [{ id: 'r1', label: 'Max', address: OTHER_ADDRESS, ecosystem: 'EVM', createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' }];
+    agentSay(s, 'tell me a long story', said(`${'max '.repeat(600)}end`));
+    const next = agentSay(s, 'thanks', said('You are welcome.'));
+    expect(() => agentMessagesOf(next.request)).not.toThrow();
+    expect(next.request.messages[1]!.text.length).toBeLessThanOrEqual(COPILOT_AGENT_LIMITS.maxTranscriptReplyLength);
+  });
+});
+
 describe('the engine in agent mode', () => {
   it('sends ordinary conversation to the model with the whole history, and shows its words without proposing anything', () => {
     const s = session();
     const first = agentSay(s, 'hey, what even is impermanent loss?', said('Impermanent loss is what you give up versus simply holding when pool prices move.'));
     expect(first.reply).toMatchObject({ kind: 'ANSWER', text: 'Impermanent loss is what you give up versus simply holding when pool prices move.', options: [] });
+    // BUILD-FLOFI-COPILOT-PRESENTATION-001: the model's own reply is marked for rich rendering (FloFi's deterministic replies never are).
+    expect(first.reply.agent).toBe(true);
     expect(first.reply.command).toBeUndefined();
     expect(s.pending).toBeNull();
     const second = agentSay(s, 'why?', said('Because the pool rebalances against the price move.'));

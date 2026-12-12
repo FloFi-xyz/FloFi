@@ -11,8 +11,9 @@ vi.mock('../server/token-intelligence', () => ({ tokenIntelligence: { research }
 const admission = vi.fn(async (...args: unknown[]) => { void args; return true; });
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
 vi.mock('../server/platform-state-host', () => ({ platformStateHost: async () => { throw new Error('not used'); } }));
-vi.mock('../server/public-request-limit', () => ({ publicRequestAllowed: admission, WEB_MARKET_LIMIT: { scope: 'market', perMinute: 96 },
-  webMarketDeploymentLimit: () => ({ scope: 'market-all', perMinute: 24, shared: true }) }));
+// The request costs are the real ones (`marketDiscoveryCost`, `marketResearchCost`, shared with the web agent's market tools); only admission is faked.
+vi.mock('../server/public-request-limit', async original => ({ ...await original<typeof import('../server/public-request-limit')>(), publicRequestAllowed: admission,
+  WEB_MARKET_LIMIT: { scope: 'market', perMinute: 96 }, webMarketDeploymentLimit: () => ({ scope: 'market-all', perMinute: 24, shared: true }) }));
 const { discoverMarketAction, researchTokenAction } = await import('./market-intelligence-action');
 
 const MINT = '8J69rbLTzWWgUJziFY8jeu5tDwEPBwUz4pKBMr5rpump';

@@ -8,7 +8,7 @@ import { onchainTokenIdentity } from '../domain/onchain-market';
 import { marketDiscovery, type DiscoveryRead } from '../server/market-discovery';
 import { tokenIntelligence } from '../server/token-intelligence';
 import { platformStateHost } from '../server/platform-state-host';
-import { publicRequestAllowed, WEB_MARKET_LIMIT, webMarketDeploymentLimit } from '../server/public-request-limit';
+import { marketDiscoveryCost, marketResearchCost, publicRequestAllowed, WEB_MARKET_LIMIT, webMarketDeploymentLimit } from '../server/public-request-limit';
 
 /**
  * CG-004: the chat's read-only path to CoinGecko onchain market data on Solana (Market Discovery, CG-002; Token Intelligence, CG-003).
@@ -26,12 +26,9 @@ const SEARCH_MAX = 60;
 const deps = { host: () => platformStateHost(process.env) };
 const admitted = async (cost: number) => await publicRequestAllowed(headers, WEB_MARKET_LIMIT, process.env, deps, cost)
   && await publicRequestAllowed(headers, webMarketDeploymentLimit(process.env), process.env, deps, cost);
-// The most CoinGecko requests a read can make. A paid plan: token research reads six things at once (data, metadata, pools, holders, chart,
-// trades) and, when the last two fail, the top pool's chart and trades; a screen reads the filter across all pools and then both lists. The Demo
-// plan never asks for the paid reads (holders, a token's own chart and trades, the filter), so research is five requests and a screen two lists.
-const paid = () => process.env.COINGECKO_API_PLAN === 'pro';
-const researchCost = () => paid() ? 8 : 5;
-const discoveryCost = (mode: MarketDiscoveryAsk['mode'], pages: number) => mode === 'screen' ? pages * (paid() ? 3 : 2) : pages;
+// The most CoinGecko requests a read can make (`marketResearchCost`, `marketDiscoveryCost`: the same costs the web agent's market tools are charged).
+const researchCost = () => marketResearchCost(process.env);
+const discoveryCost = (mode: MarketDiscoveryAsk['mode'], pages: number) => marketDiscoveryCost(process.env, mode, pages);
 const LIMITED = { ok: false as const, code: 'MARKET_REQUEST_LIMITED' };
 
 /** The asked discovery when well formed (known mode, valid criteria and order, a bounded search text), else null. */

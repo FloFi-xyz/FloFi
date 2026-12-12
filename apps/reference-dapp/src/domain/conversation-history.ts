@@ -14,6 +14,7 @@
  * message, title, plan name or question that may hold a private key, secret key or recovery phrase (`holdsSecret`). A restored conversation can therefore
  * not sign, replay or execute anything: every Review is asked again against a fresh simulation.
  */
+import { withoutActionBlocks } from './copilot-visuals';
 import { JUPITER_PERPS_MARKETS, JUPITER_PERPS_SIDES, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import type { ChatMessage } from './chat-message';
 import type { AwaitingAmount } from './amount-shortcuts';
@@ -248,6 +249,8 @@ function questionMessage(value: unknown): ChatMessage | null {
     ({ text: part.text, ...part.options ? { options: part.options } : {}, ...part.question ? { question: part.question } : {}, ...part.notes ? { notes: part.notes } : {} });
   return JSON.parse(JSON.stringify({ id: message.id, role: message.role, ...content(message), ...message.language ? { language: message.language } : {},
     ...message.fixedLanguage ? { fixedLanguage: true } : {}, ...message.verbatim ? { verbatim: true } : {}, ...message.awaitingAmount ? { awaitingAmount: message.awaitingAmount } : {},
+    // BUILD-FLOFI-COPILOT-PRESENTATION-001: an AI-phrased question stays rich text; its quick actions are never restored.
+    ...message.rich ? { rich: true, text: withoutActionBlocks(message.text) } : {},
     ...message.variants ? { variants: { EN: content(message.variants.EN), PT: content(message.variants.PT) } } : {} })) as ChatMessage;
 }
 function bindingOf(value: unknown): PlanBinding | null {

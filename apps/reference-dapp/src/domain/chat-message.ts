@@ -18,6 +18,11 @@ export type ChatMessage = {
   readonly explorer?: readonly { readonly url: string; readonly label: string }[];
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: the options are the user's own saved names (rendered and sent untranslated). */
   readonly verbatim?: boolean;
+  /**
+   * BUILD-FLOFI-COPILOT-PRESENTATION-001: `text` is an AI reply written as Markdown, with FloFi's checked visual blocks (`domain/copilot-visuals.ts`):
+   * the chat renders it as rich text. FloFi's own deterministic messages never carry it and stay plain text.
+   */
+  readonly rich?: true;
   /** FloFi's lifecycle copy is written in this language; other `system` copy is translated by the interface. */
   readonly language?: ConversationLanguage;
   readonly review?: ConversationReview; readonly question?: string;

@@ -1583,7 +1583,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         // phrases it already recognizes. Executing is never one of these steps: it still takes the user's explicit answers after a current Review.
         // Only where the typed phrases reach the journey too: the direct surface, with no question of FloFi's still open.
         if (reply.journey) {
-          if (reply.text.trim()) append(scope, { role: 'ai', text: reply.text, notes: reply.notes, options: reply.options });
+          if (reply.text.trim()) append(scope, { role: 'ai', text: reply.text, notes: reply.notes, options: reply.options, ...reply.agent ? { rich: true } : {} });
           if (direct && !copilot.drafting()) journey(scope, reply.journey, language);
           else if (!reply.text.trim()) say(scope, language, (_, c) => c.journeyNotHere);
           return;
@@ -1591,6 +1591,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         // UX-02: FloFi's structured question for an amount is marked on its message (the panel may offer balance shortcuts under it).
         const awaiting = reply.kind === 'CLARIFICATION' ? copilot.awaitingAmount?.()?.request ?? null : null, before = ids.current;
         append(scope, { role: 'ai', text: reply.text, notes: reply.notes, options: reply.options, ...reply.link ? { link: reply.link } : {}, ...reply.verbatimOptions ? { verbatim: true } : {},
+          ...reply.agent ? { rich: true } : {},
           ...awaiting ? { awaitingAmount: awaiting } : {} });
         if (reply.kind === 'CLARIFICATION') markAsked(before);
         if (reply.offer) append(scope, { role: 'ai', text: reply.offer.text, options: reply.offer.options });

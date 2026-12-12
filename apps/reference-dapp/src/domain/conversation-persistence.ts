@@ -19,6 +19,7 @@
  * signature, token, credential, quote, authorization or execution payload is part of a chat message. Nothing is written once the page is
  * leaving through sign-out or account deletion (`pageExitInProgress`), which remove what this tab kept.
  */
+import { visualPlaceholders, withoutActionBlocks } from './copilot-visuals';
 import type { ChatContent, ChatMessage } from './chat-message';
 import { looksSecret } from './copilot-conversation';
 import { pageExitInProgress } from '../accounts/page-exit';
@@ -60,8 +61,11 @@ export function mayHoldSecret(text: string): boolean {
 
 /** A message as history: its answer buttons and open question are not restored (the question it asked is no longer open). */
 export function historical(message: ChatMessage): ChatMessage {
-  const { options: _options, question: _question, awaitingAmount: _awaiting, focus: _focus, variants, ...rest } = message;
+  const { options: _options, question: _question, awaitingAmount: _awaiting, focus: _focus, variants, ...kept } = message;
   void _options; void _question; void _awaiting; void _focus;
+  // BUILD-FLOFI-COPILOT-PRESENTATION-001: an AI reply's quick actions are answer buttons too: never restored.
+  // A reply that was only quick actions keeps a line naming them, never an empty bubble.
+  const rest = kept.rich ? { ...kept, text: withoutActionBlocks(kept.text) || visualPlaceholders(kept.text) } : kept;
   if (!variants) return rest;
   const content = (value: ChatContent): ChatContent => { const { options: _o, question: _q, ...kept } = value; void _o; void _q; return kept; };
   return { ...rest, variants: { EN: content(variants.EN), PT: content(variants.PT) } };
@@ -108,6 +112,7 @@ export function storedMessage(value: unknown): ChatMessage | null {
   if (message.language !== undefined && message.language !== 'EN' && message.language !== 'PT') return null;
   if (message.verbatim !== undefined && typeof message.verbatim !== 'boolean') return null;
   if (message.fixedLanguage !== undefined && message.fixedLanguage !== true) return null;
+  if (message.rich !== undefined && (message.rich !== true || message.role !== 'ai')) return null;
   if (!explorerLinks(message.explorer)) return null;
   if (message.link !== undefined && (!message.link || typeof (message.link as { path?: unknown }).path !== 'string' || typeof (message.link as { label?: unknown }).label !== 'string')) return null;
   if (message.variants !== undefined) {

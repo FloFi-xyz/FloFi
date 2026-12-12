@@ -186,6 +186,14 @@ describe('BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: an execution confirmation\'s exp
       variants: { EN: { text: 'Transfer completed.', explorer: [{ url: TX, label: 'View transaction' }] }, PT: { text: 'Transferência concluída.', explorer: [{ url: TX, label: 'Ver transação' }] } } };
     expect(storedMessage(confirmation)).toMatchObject({ explorer: [{ url: TX }], variants: { PT: { explorer: [{ url: TX, label: 'Ver transação' }] } } });
     expect(storedMessage({ ...confirmation, explorer: [{ url: 'javascript:alert(1)', label: 'View transaction' }] })).toBeNull();
+    // BUILD-FLOFI-COPILOT-PRESENTATION-001: an AI reply keeps its rich rendering when restored; any other value of the mark is refused.
+    expect(storedMessage({ id: 3, role: 'ai', text: '**Bold**', rich: true })).toMatchObject({ rich: true });
+    expect(storedMessage({ id: 3, role: 'ai', text: '**Bold**', rich: 'yes' })).toBeNull();
+    expect(storedMessage({ id: 3, role: 'flofi', text: '**Bold**', rich: true })).toBeNull();
+    expect(historical({ id: 4, role: 'ai', text: '```flofi\n{"type":"actions","items":[{"label":"Research BONK"}]}\n```', rich: true }).text).toBe('[FloFi offered: Research BONK]');
+    // Its quick actions are answer buttons: never restored (the drawn blocks stay).
+    const reply = '**Bold**\n\n```flofi\n{"type":"notice","tone":"info","text":"x"}\n```\n\n```flofi\n{"type":"actions","items":[{"label":"Research BONK"}]}\n```';
+    expect(historical({ id: 3, role: 'ai', text: reply, rich: true }).text).toBe('**Bold**\n\n```flofi\n{"type":"notice","tone":"info","text":"x"}\n```');
     expect(storedMessage({ ...confirmation, variants: { ...confirmation.variants, PT: { text: 'x', explorer: [{ url: 'http://example.org', label: 'x' }] } } })).toBeNull();
   });
 });
