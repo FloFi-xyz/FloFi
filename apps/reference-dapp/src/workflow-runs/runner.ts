@@ -103,7 +103,8 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
       // A catalog token's step recomposes with its network's official catalog (loaded on demand); a catalog that cannot be read now never
       // blocks the run: the step stays PENDING and is retried.
       const { composed, catalogUnavailable } = await recomposeWithCatalogs(run.strategy, run.workflowHash, deps.runtime.prepareCatalogs);
-      if (catalogUnavailable) return { ...settled(run, ADVANCE_RETRY_MS), code: 'ASSET_CATALOG_UNAVAILABLE' };
+      if (catalogUnavailable) return run.expiresAt <= now ? stopBefore(deps, run, steps, k, 'WORKFLOW_RUN_EXPIRED')
+        : { ...settled(run, ADVANCE_RETRY_MS), code: 'ASSET_CATALOG_UNAVAILABLE' };
       if (!composed.ok) return stopBefore(deps, run, steps, k, 'WORKFLOW_RUN_STALE');
       if (k > 0 && steps[k - 1]!.state !== 'RECONCILED') return stopBefore(deps, run, steps, k, 'WORKFLOW_RUN_ORDER_INVALID');
       if (run.expiresAt <= now) return stopBefore(deps, run, steps, k, 'WORKFLOW_RUN_EXPIRED');

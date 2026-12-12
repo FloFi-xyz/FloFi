@@ -115,7 +115,38 @@ routes and quotes, Simulate against public RPC, owner signatures and real Telegr
 
 Selected by `agent_guard.py impact --base origin/main`; at most three at once; each bound to the reviewed commit.
 
-REVIEW_TABLE
+| Specialist | Reviewed commit | Findings (highest) | Outcome |
+| --- | --- | --- | --- |
+| flofi-workflow | 89ddffbb, delta at 845118ca | 5 (low), 6 (medium) | fixed in 61dd517c and f2dfef25; pre-existing items recorded |
+| flofi-security | 89ddffbb, delta at f2dfef25 | 3 (medium), 2 (low) | fixed in 61dd517c and 55c710ec; delta lows deferred |
+| flofi-swap | 89ddffbb | 6 (medium) | fixed in 61dd517c; two pre-existing items recorded |
+| flofi-mcp | 61dd517c | 8 (medium) | fixed in 55c710ec; lows recorded |
+| flofi-channels | 61dd517c | 7 (medium) | fixed in 55c710ec |
+| flofi-automations | 61dd517c | 6 (medium) | fixed in 55c710ec and f2dfef25; lows recorded |
+| flofi-protocol-integrations | 55c710ec | 10 (medium) | fixed in 845118ca; lows recorded |
+| flofi-chat | 55c710ec | 14 (medium) | fixed in 845118ca; lows recorded |
+| flofi-bridge | 55c710ec | 4 (medium) | fixed in 845118ca; one pre-existing item recorded |
+| flofi-data-privacy | 845118ca | 6 (medium, owner decision) | lows fixed in f2dfef25; disclosure is an owner decision |
+| flofi-wallet-execution | 845118ca | 5 (medium) | fixed in f2dfef25; lows recorded |
+| flofi-developers | f2dfef25 | 4 (medium) | deferred: the medium is a gap that predates this build (below) |
+| flofi-infrastructure-ci | f2dfef25 | 7 (medium) | both mediums fixed in the final commit; lows deferred |
+
+Not reviewed (dependency-only, no owned path or contract changed): flofi-admin-analytics, flofi-frontend-ux (presentational copy only),
+flofi-lending, flofi-liquidity, flofi-transfer-payments; flofi-payments-billing is unaffected.
+
+Deferred (non-blocking, recorded for the owner):
+
+- Developer API: strategies are composed without loading official catalogs, so a non-pinned catalog token (symbol or the new
+  `contract@decimals` form) composes only where the catalog is registered or pinned, and a temporary catalog miss surfaces as
+  `INVALID_STRATEGY` / `STRATEGY_STALE`. The gap existed for catalog symbols before this build; it fails closed. Developer docs do not yet list
+  the `contract@decimals` form or the `ASSET_*` reasons, and a `0x`-prefixed asset without `@` now refuses `ASSET_UNKNOWN` instead of
+  `ASSET_ADDRESS_INVALID`.
+- Security delta: the Solana-only portfolio request shape is not metered (as before this build); one Telegram conversation can use
+  Telegram's whole market share (12 a minute on the Demo plan: about two token researches); an MCP DEX id is not passed through the text
+  bound.
+- Coverage: the CG-001 to CG-003 gap sentences still predate the MCP tools; the channel boundary suite is not a required suite; the Railway
+  worker's on-demand catalog reads are not yet described in docs/deploy/WORKFLOW-RUNS.md (the worker needs the same `GRYLOO_<NETWORK>_MAINNET`
+  gates as the web tier for a catalog token step to recompose there; otherwise the step waits and expires).
 
 Findings fixed in this build (each with a regression test):
 

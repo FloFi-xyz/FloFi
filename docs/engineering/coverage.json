@@ -11238,7 +11238,8 @@
         "flofi-frontend-ux",
         "flofi-security",
         "flofi-mcp",
-        "flofi-automations"
+        "flofi-automations",
+        "flofi-channels"
       ],
       "sharedFinancialCore": false,
       "sources": [
@@ -11288,7 +11289,8 @@
         "app.mcp.market-intelligence",
         "app.domain.market-monitoring-chat",
         "app.domain.market-language-variations",
-        "app.mcp.market-approval.pg"
+        "app.mcp.market-approval.pg",
+        "app.channels.route-discovery"
       ],
       "gaps": [
         "Informational CoinGecko market data (V2 home cards and the token selector preview): unit suites use recorded response shapes; live reads with the configured Pro key were verified only on loopback (2026-12-07), no CI job calls the provider, and Staging needs COINGECKO_API_PLAN=pro. Nothing in quotes, simulation or execution reads it.",
