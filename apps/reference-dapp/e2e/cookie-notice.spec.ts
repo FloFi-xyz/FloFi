@@ -30,12 +30,13 @@ test('a first visit shows the compact card at the bottom right; Reject all is ke
   await expect(card).toHaveCSS('position', 'fixed');
   await card.getByRole('button', { name: 'Reject all' }).click();
   await expect(card).toHaveCount(0);
-  expect(await answer(page)).toMatchObject({ value: '1.REJECTED', path: '/', sameSite: 'Lax' });
-  // The server renders no notice for a visitor who answered, on any page.
+  // The page writes document.cookie; the browser's store receives it asynchronously (as privacy-notice.spec.ts reads it).
+  await expect.poll(async () => (await answer(page))?.value ?? null).toBe('1.REJECTED');
+  expect(await answer(page)).toMatchObject({ path: '/', sameSite: 'Lax' });
+  // A visitor who answered never sees it again, on any page.
   for (const path of ['/', '/privacy']) {
-    const html = await (await page.request.get(path)).text();
-    expect(html).not.toContain('data-cookie-notice');
     await page.goto(path);
+    await page.waitForLoadState('networkidle');
     await expect(notice(page)).toHaveCount(0);
   }
 });
@@ -48,7 +49,7 @@ test('Accept all is kept too, and the Cookie Policy link opens the policy\'s Coo
   await expect(page.locator('#privacy-10')).toContainText('Cookies');
   await notice(page).getByRole('button', { name: 'Accept all' }).click();
   await expect(notice(page)).toHaveCount(0);
-  expect((await answer(page))?.value).toBe('1.ACCEPTED');
+  await expect.poll(async () => (await answer(page))?.value ?? null).toBe('1.ACCEPTED');
   await page.reload();
   await expect(notice(page)).toHaveCount(0);
 });

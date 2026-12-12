@@ -29,5 +29,9 @@ export function cookieChoiceFromCookies(cookies: string | null | undefined): Coo
   }
   return null;
 }
-/** Embedded surfaces (the card entry frame) never show the notice. */
-export const cookieNoticeShownOn = (pathname: string | null | undefined): boolean => !/^\/card-entry(?:\/|$)/.test(pathname ?? '');
+/**
+ * Where the notice is never shown: the card origin's only page (`/card-entry`), FloFi Wallet's own origin (`/wallet…`, which serves nothing else,
+ * so the policy links would not open there), and the MCP approval page that assistants embed in a frame (`/mcp/approve`: a cross-site frame keeps no
+ * Lax cookie and may not open FloFi's pages).
+ */
+export const cookieNoticeShownOn = (pathname: string | null | undefined): boolean => !/^\/(?:card-entry|wallet|mcp\/approve)(?:\/|$)/.test(pathname ?? '');
