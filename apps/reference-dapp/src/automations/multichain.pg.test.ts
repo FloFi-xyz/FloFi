@@ -33,12 +33,12 @@ const SOLANA_OWNER: Owner = { namespace: 'solana', address: '9WzDXwBbmkg8ZTbNMqU
 const occurrences = (ruleId: string) => t.db.query<{ trigger_key: string; state: string; kind: string; spend_amount: string | null }>(
   'SELECT trigger_key, state, kind, spend_amount::text FROM automation_occurrences WHERE rule_id = $1 ORDER BY created_at', [ruleId]).then(r => r.rows);
 const NETWORKS = [
-  { network: 'arbitrum-one', label: 'Arbitrum One', quote: 'USDC' },
-  { network: 'robinhood', label: 'Robinhood Chain', quote: 'USDG' },
+  { network: 'arbitrum-one', label: 'Arbitrum One', quote: 'USDC', flow: 'arbitrum-swap' },
+  { network: 'robinhood', label: 'Robinhood Chain', quote: 'USDG', flow: 'robinhood-swap' },
 ] as const;
 const ALL_MAINNETS = ['base', 'ethereum', 'solana', 'arbitrum-one', 'robinhood'];
 
-describe.each(NETWORKS)('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001 $label automations', ({ network, label, quote }) => {
+describe.each(NETWORKS)('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001 $label automations', ({ network, label, quote, flow }) => {
   const buy = (amount: string) => ({ kind: 'ROUTE', asset: 'ETH', side: 'BUY', network, amount, slippageBps: 50 });
 
   it('is closed until the hand-off policy lists the network, and is owned by an EVM wallet only', async () => {
@@ -66,15 +66,22 @@ describe.each(NETWORKS)('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001 $label automation
     expect(occurrence).toMatchObject({ kind: 'SCHEDULE', action: { network, inputAsset: quote, outputAsset: 'WETH', amount: '50' } });
 
     const opened = await h.service().open(OWNER_A, occurrence!.occurrenceId);
+    // The proposal is handed to this network's own owner-wallet swap flow, never another network's.
+    const handoff = (await t.db.query<{ plan: { kind: string; flow: string | null } }>('SELECT plan FROM mcp_handoffs')).rows[0]!;
+    expect(handoff.plan).toMatchObject({ kind: 'SINGLE_FLOW', flow });
     const surface = h.surface(), secret = secretOf(opened.approvalUrl);
     expect(await refusal(claimApproval(surface, secret, [wallet(OWNER_B)], false, h.now()))).toBe('AUTOMATION_OWNER_MISMATCH');
-    expect(await refusal(claimApproval(surface, secret, [wallet(SOLANA_OWNER)], false, h.now()))).not.toBe('NO_REFUSAL');
+    expect(await refusal(claimApproval(surface, secret, [wallet(SOLANA_OWNER)], false, h.now()))).toBe('EVM_WALLET_PROOF_REQUIRED');
     const claimed = await claimApproval(surface, secret, [wallet(OWNER_A)], false, h.now());
     // The proposal the owner simulates, reviews and signs in their own flow is exactly the canonical swap on this network.
     const canonical = composeStrategy({ action: 'swap', network, inputAsset: quote, outputAsset: 'WETH', amount: '50', slippageBps: 50 });
     if (!canonical.ok) throw new Error(canonical.code);
     expect(claimed.workflowHash).toBe(canonical.workflowHash);
     expect(await refusal(applyApproval(surface, secret, [wallet(OWNER_A)], { ...canonical.workflow, revision: 99 }, h.now()))).toBe('HANDOFF_WORKFLOW_MISMATCH');
+    // An edited trade (another amount) is not this proposal either.
+    const edited = composeStrategy({ action: 'swap', network, inputAsset: quote, outputAsset: 'WETH', amount: '51', slippageBps: 50 });
+    if (!edited.ok) throw new Error(edited.code);
+    expect(await refusal(applyApproval(surface, secret, [wallet(OWNER_A)], edited.workflow, h.now()))).toBe('HANDOFF_WORKFLOW_MISMATCH');
     expect((await applyApproval(surface, secret, [wallet(OWNER_A)], canonical.workflow, h.now())).status).toBe('APPLIED');
     await dispatch(h);
     const history = await h.service().history(OWNER_A, rule.ruleId);

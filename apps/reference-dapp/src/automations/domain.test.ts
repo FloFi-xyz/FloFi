@@ -199,4 +199,21 @@ describe('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001 Arbitrum One and Robinhood Chain
       }
     }
   });
+  it('binds only the routes\' own pairs there: native ETH, a wrap or another stablecoin is not an automation route on these networks', () => {
+    const saved = (strategy: Parameters<typeof composeWorkflowBound>[0]) => {
+      const composed = composeWorkflowBound(strategy, undefined);
+      if (!composed.ok) throw Error(`${JSON.stringify(strategy)}: ${composed.code}`);
+      return validateSavedWorkflow(composed.steps[0]!.workflow);
+    };
+    for (const [network, quote] of [['arbitrum-one', 'USDC'], ['robinhood', 'USDG']] as const) {
+      for (const [inputAsset, outputAsset] of [[quote, 'ETH'], ['ETH', quote], ['ETH', 'WETH']] as const)
+        expect(strategyOfSavedWorkflow(saved({ action: 'swap', network, inputAsset, outputAsset, amount: '1' })), `${network} ${inputAsset}→${outputAsset}`)
+          .toEqual({ ok: false, code: 'AUTOMATION_WORKFLOW_NOT_REPRESENTABLE' });
+      expect(strategyOfSavedWorkflow(saved({ action: 'swap', network, inputAsset: 'WETH', outputAsset: quote, amount: '0.01' }))).toMatchObject({ ok: true,
+        strategy: { network, inputAsset: 'WETH', outputAsset: quote } });
+    }
+    // Ethereum keeps the catalog binding it already had.
+    expect(strategyOfSavedWorkflow(saved({ action: 'swap', network: 'ethereum', inputAsset: 'USDC', outputAsset: 'ETH', amount: '1' }))).toMatchObject({ ok: true,
+      strategy: { network: 'ethereum', inputAsset: 'USDC', outputAsset: 'ETH' } });
+  });
 });

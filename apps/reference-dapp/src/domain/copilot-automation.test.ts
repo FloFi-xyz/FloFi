@@ -368,6 +368,13 @@ describe('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001: Arbitrum One and Robinhood Chai
       'Se o ETH passar acima de $5000, vender 0.1 WETH na Robinhood Chain.', 'UTC'));
     expect(above).toMatchObject({ condition: { type: 'PRICE_ABOVE', asset: 'ETH', threshold: '5000' }, action: { network: 'robinhood', side: 'SELL', amount: '0.1' } });
   });
+  it('reads "sell ETH" as the route\'s WETH sale, exactly as on Base and Ethereum (the proposal names WETH)', () => {
+    const input = proposal(groundAutomationDraft(eth({ side: 'SELL', network: 'ARBITRUM', amount: '0.1', spendAsset: 'ETH', time: '18:00', weekday: 'FRIDAY' }), 'Sell 0.1 ETH every Friday at 18:00 on Arbitrum.', 'UTC'));
+    expect(input).toMatchObject({ action: { network: 'arbitrum-one', side: 'SELL', amount: '0.1' } });
+    expect(proposalWords(input)).toContain('0.1 WETH');
+    const base = proposal(groundAutomationDraft(eth({ side: 'SELL', network: 'BASE', amount: '0.1', spendAsset: 'ETH', time: '18:00', weekday: 'FRIDAY' }), 'Sell 0.1 ETH every Friday at 18:00 on Base.', 'UTC'));
+    expect(base).toMatchObject({ action: { network: 'base', side: 'SELL', amount: '0.1' } });
+  });
   it('refuses a purchase that spends another stablecoin than the network\'s route, and asks about test-network wording', () => {
     expect(groundAutomationDraft(eth({ network: 'ROBINHOOD', spendAsset: 'USDC' }), 'Buy 10 USDC of ETH every day at 09:00 on Robinhood Chain.', 'UTC'))
       .toEqual({ kind: 'UNSUPPORTED', message: 'The input asset does not match this automation route.' });

@@ -2914,6 +2914,10 @@
       "path": "apps/reference-dapp/src/automations/market-monitoring.pg.test.ts",
       "stage": "postgres"
     },
+    "app.automations.multichain.pg": {
+      "path": "apps/reference-dapp/src/automations/multichain.pg.test.ts",
+      "stage": "postgres"
+    },
     "app.domain.market-monitoring-chat": {
       "path": "apps/reference-dapp/src/domain/market-monitoring-chat.test.ts",
       "stage": "unit"
@@ -4653,7 +4657,8 @@
         "app.components.copilot-automation-manager",
         "app.mcp.automation-status",
         "app.automations.market-monitoring",
-        "app.automations.market-monitoring.pg"
+        "app.automations.market-monitoring.pg",
+        "app.automations.multichain.pg"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -11425,6 +11430,7 @@
     "app.admin.settings.pg",
     "app.admin.support-http.pg",
     "app.automations.beta-access.pg",
+    "app.automations.multichain.pg",
     "app.automations.remote.pg",
     "app.automations.replace.pg",
     "app.automations.scheduler.pg",

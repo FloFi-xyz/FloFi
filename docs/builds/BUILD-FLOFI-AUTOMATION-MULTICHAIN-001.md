@@ -19,12 +19,15 @@ protocol, limit, fee or interface.
   data was added. BTC still has no route; Solana tokens by mint (CoinGecko) stay Solana-only; Robinhood Stock Tokens have no price source in
   automations and are not offered.
 - Scheduled purchases read no price.
+- "Sell ETH" is the route's WETH sale, as on Base and Ethereum; the proposal names WETH, and simulation fails closed without a WETH balance.
 
 ## Changes
 
 - `automations/assets.ts`: the two ETH routes in `EXECUTION_ROUTES` (the single route catalog the service, Canvas and chat read).
 - `automations/definition.ts`: the route action accepts both network ids.
-- `automations/binding.ts`: a saved single-swap workflow on eip155:42161 or eip155:4663 binds by exact identity, like Ethereum.
+- `automations/binding.ts`: a saved single-swap workflow on eip155:42161 or eip155:4663 binds by exact identity, like Ethereum, and only when
+  it is a route's own pair (USDC ⇄ WETH, USDG ⇄ WETH): a Stock Token, native ETH, a wrap or a token-list asset is not bound there. Ethereum's
+  existing catalog binding is unchanged.
 - `domain/copilot-automation.ts`: the chat automation draft names networks with the registry's own vocabulary (Robinhood Chain included),
   accepts USDG as a spend asset and reads each network's purchase stablecoin from the route catalog; a network the person did not name is never
   inferred, and test-network wording is asked about on every mainnet.
@@ -42,8 +45,10 @@ proven EVM wallet can claim it, and the owner simulates, reviews and signs the e
 - `automations/domain.test.ts`: routes and their composition on the canonical engine, side and observed asset, binding and saved-workflow
   identity on both networks, definition validation.
 - `automations/multichain.pg.test.ts` (PostgreSQL): per network, the hand-off policy keeps it closed until listed; Solana wallets cannot own it;
-  weekly DCA → due slot → occurrence → hand-off → claim by the owner only → the exact workflow applied → completed in the history; price-triggered
+  weekly DCA → due slot → occurrence → hand-off to the network's own swap flow → claim by the owner only (another owner, a Solana wallet and an
+  edited trade are refused) → the exact workflow applied → completed in the history; price-triggered
   purchase and sale, one occurrence per crossing; pause, resume and archive; Base, Ethereum and Solana routes preserved.
+- `docs/engineering/coverage.json`: the new suite is mapped to the automations module and the required PostgreSQL regressions.
 - `domain/copilot-automation.test.ts`: chat grounding on both networks (weekly, daily, price-triggered buy and sell, USDG, refusals, schedule
   change of a shown proposal).
 
