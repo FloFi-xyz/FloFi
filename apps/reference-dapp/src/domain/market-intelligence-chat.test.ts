@@ -409,4 +409,3 @@ describe('BUILD-FLOFI-UX-AUTOMATION-001 review: the matches of a name are never 
     expect(reply.text).toContain('Os endereços mint aparecem abreviados aqui');
   });
 });
-

@@ -331,4 +331,3 @@ describe('BUILD-FLOFI-UX-AUTOMATION-001 security review: an aside lends a schedu
     expect(() => parseAutomationDraft({ ...sol(), timezone: 'Etc/GMT+3' })).toThrow();
   });
 });
-
