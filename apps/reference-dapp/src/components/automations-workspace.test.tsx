@@ -395,7 +395,7 @@ describe('BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a route of the other wallet ki
   it('only a Solana wallet: its Solana route works directly, and an EVM route asks for the EVM wallet', async () => {
     f.overview.mockImplementation(async (o: { namespace: string }) => answer(o));
     const other: RouteWallet = { kind: 'eip155', owner: null, proof: proofOf(null) };
-    let tree = render(sol, solView, other); await flush(); tree = render(sol, solView, other);
+    render(sol, solView, other); await flush(); let tree = render(sol, solView, other);
     expect(continueDisabled(tree)).toBe(false); expect(proofShown(tree)).toEqual([]); expect(f.overview).not.toHaveBeenCalled();
     const evmDraft = draft({ name: 'Weekly ETH', amount: '10', asset: 'ETH', network: 'base' });
     host.unmount(); host = new HookHarness();
