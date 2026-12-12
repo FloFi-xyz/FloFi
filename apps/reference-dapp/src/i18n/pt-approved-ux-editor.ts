@@ -62,8 +62,8 @@ export const portugueseApprovedUxEditor: Readonly<Record<string, string>> = {
   'Low {0} · High {1}': 'Mínima {0} · Máxima {1}',
   'Suggested actions': 'Ações sugeridas',
   'Cookie preferences': 'Preferências de cookies',
-  'We use essential cookies to keep FloFi working. With your consent, we may also measure how it is used. We never use advertising cookies.':
-    'Usamos cookies essenciais para manter a FloFi funcionando. Com o seu consentimento, também podemos medir como ela é usada. Nunca usamos cookies de publicidade.',
+  'We use essential cookies to keep you signed in and remember your language. Optional cookies are set only if you accept. We never use advertising cookies.':
+    'Usamos cookies essenciais para manter sua sessão e lembrar seu idioma. Cookies opcionais só são usados se você aceitar. Nunca usamos cookies de publicidade.',
   'Privacy Policy': 'Política de Privacidade',
   'Cookie Policy': 'Política de Cookies',
   'Reject all': 'Rejeitar todos',

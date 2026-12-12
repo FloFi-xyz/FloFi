@@ -44,20 +44,31 @@ navigation layouts are unchanged, apart from the minimal integration points list
   question) stay within the transcript's 2,000 characters; the person's chat keeps the drawn blocks. A transcript entry is bounded again after
   saved names are masked (a mask is longer than a short name; before, such an entry could make every later agent request invalid).
 - **Reply length.** The web display bound is 6,000 characters (was 4,000) to leave room for blocks; the transcript bound (2,000) is unchanged.
-- **Theme.** `copilot-rich-text.module.css` uses the V2 Design System tokens inside the V2 frame and the existing tokens elsewhere, so light
-  and dark follow the page. Tables and comparisons scroll inside their frame on narrow screens.
+- **Theme and accessibility.** `copilot-rich-text.module.css` uses the V2 Design System tokens inside the V2 frame and the existing tokens
+  elsewhere, so light and dark follow the page (chart marks use the link blue, readable on dark; up and down are also signed). Tables and
+  comparisons scroll inside their frame on narrow screens. Visual blocks are named groups (not landmarks), the line chart is an image with a
+  full text summary, the progress bar a `progressbar`, a notice a `note`.
 
 ## 2. Compact cookie notice
 
 - `components/cookie-notice.tsx`: a small card fixed at the bottom right (16 px; 12 px margins on a phone), no backdrop, no modal, no
-  full-width banner, under the product's own dialogs. Concise text, links to the existing **Privacy Policy** (`/privacy`) and its Cookies
-  section as the **Cookie Policy** (`/privacy#privacy-10`; FloFi has no separate cookie page), and **Reject all** / **Accept all**.
+  full-width banner, under the product's own dialogs. Text: "We use essential cookies to keep you signed in and remember your language.
+  Optional cookies are set only if you accept. We never use advertising cookies." (PT translated), links to the existing **Privacy Policy**
+  (`/privacy`) and its Cookies section as the **Cookie Policy** (`/privacy#privacy-10`; FloFi has no separate cookie page), and **Reject all**
+  / **Accept all**, styled identically (refusing is as easy and as visible as accepting).
 - The answer is kept in a versioned first-party cookie (`domain/cookie-choice.ts`: `flofi_cookie_choice=1.ACCEPTED|1.REJECTED`, a year,
   `Path=/`, `SameSite=Lax`, `Secure` over HTTPS), as the Privacy & Memory notice keeps its answer. The root layout does not render the
-  notice for a visitor who answered (no flash); the browser checks again after loading. Never on the embedded card entry frame.
-- What the choice governs, honestly: FloFi sets only the cookies it needs (session, language, these answers) and none for advertising. No
-  optional measurement exists in the code today, so "Accept all" enables nothing new yet; any future optional measurement must check the
-  answer first.
+  notice for a visitor who answered; the browser checks again after loading. Not shown on the card entry frame, FloFi Wallet's origin (its
+  links would not open there), the MCP approval page assistants embed in a frame, or the owner's `/approve` page (nothing covers its controls).
+- What the choice governs, honestly: FloFi sets only the cookies it needs (session, language, these answers) and none that is optional or
+  for advertising, so **today "Accept all" enables nothing**. The deployment's journey telemetry is an operator setting that uses no cookie
+  and does not depend on this answer (the policy bases usage metrics on legitimate interest), which is why the notice speaks of cookies only.
+  The answer is not consent to memory or learning (the Privacy & Memory notice has its own). Before any optional cookie or measurement
+  relies on it: raise `COOKIE_CHOICE_VERSION` (a version-1 ACCEPTED was given for nothing described), describe the cookie in the Privacy
+  Policy's Cookies section, and add a lasting way to change the choice.
+- **Owner/counsel decisions, not made here:** the Privacy Policy's Cookies section does not yet name `flofi_cookie_choice` (purpose, one year)
+  as it names `flofi_privacy_notice`; I did not edit the legal page. Safari caps cookies written by `document.cookie` at 7 days, so Safari
+  visitors are asked again weekly (the same as the existing Privacy & Memory and language cookies); a server-set cookie would avoid that.
 - Browser suites visit as a returning visitor who already answered (`answeredCookieNotice` in `e2e/app-origin.ts`), so no suite's controls
   are covered by the card; `e2e/cookie-notice.spec.ts` starts without it.
 

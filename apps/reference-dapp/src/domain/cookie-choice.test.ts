@@ -16,7 +16,7 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: cookie notice answer', () => {
     expect(cookieChoiceFromCookies('')).toBeNull();
     expect(cookieChoiceFromCookies(null)).toBeNull();
   });
-  it('is shown on every page except the card entry frame, FloFi Wallet\'s origin and the embedded MCP approval', () => {
+  it('is shown on every page except the card entry frame, FloFi Wallet\'s origin and the approval pages', () => {
     expect(cookieNoticeShownOn('/')).toBe(true);
     expect(cookieNoticeShownOn('/app')).toBe(true);
     expect(cookieNoticeShownOn(null)).toBe(true);
@@ -24,6 +24,8 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: cookie notice answer', () => {
     expect(cookieNoticeShownOn('/wallet')).toBe(false);
     expect(cookieNoticeShownOn('/wallet/send')).toBe(false);
     expect(cookieNoticeShownOn('/mcp/approve')).toBe(false);
+    expect(cookieNoticeShownOn('/approve')).toBe(false);
+    expect(cookieNoticeShownOn('/approved')).toBe(true);
     expect(cookieNoticeShownOn('/wallets')).toBe(true);
   });
 });

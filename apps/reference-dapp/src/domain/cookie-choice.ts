@@ -3,8 +3,11 @@
  * BUILD-FLOFI-COPILOT-PRESENTATION-001: the visitor's answer to the compact cookie notice (`components/cookie-notice.tsx`), kept in this first-party
  * cookie (as the Privacy & Memory notice keeps its answer, `privacy-notice.ts`) so the server renders the same page the browser keeps (no flash)
  * and the notice does not reappear; a new notice version asks again. FloFi's own cookies are the ones it needs (session, language, these answers)
- * and none is for advertising; optional usage measurement may run only when the answer is ACCEPTED. Presentation and preference only: the cookie
- * is never authority for any workflow, approval, signature or funds.
+ * and none is for advertising or optional: today "Accept all" enables nothing. It is not consent to memory or learning (the Privacy & Memory
+ * notice has its own answer), nor to the deployment's journey telemetry (an operator setting that uses no cookie).
+ * Before any optional cookie or measurement relies on this answer: raise `COOKIE_CHOICE_VERSION` (a version-1 ACCEPTED was given for nothing
+ * described, so it is never consent), describe the cookie in the Privacy Policy's Cookies section, and add a lasting way to change the choice.
+ * Presentation and preference only: the cookie is never authority for any workflow, approval, signature or funds.
  */
 export const COOKIE_CHOICE_COOKIE = 'flofi_cookie_choice';
 export const COOKIE_CHOICE_VERSION = 1;
@@ -31,7 +34,7 @@ export function cookieChoiceFromCookies(cookies: string | null | undefined): Coo
 }
 /**
  * Where the notice is never shown: the card origin's only page (`/card-entry`), FloFi Wallet's own origin (`/wallet…`, which serves nothing else,
- * so the policy links would not open there), and the MCP approval page that assistants embed in a frame (`/mcp/approve`: a cross-site frame keeps no
- * Lax cookie and may not open FloFi's pages).
+ * so the policy links would not open there), the MCP approval page that assistants embed in a frame (`/mcp/approve`: a cross-site frame keeps no
+ * Lax cookie and may not open FloFi's pages), and the owner's approval page (`/approve`: nothing covers its controls while the owner signs).
  */
-export const cookieNoticeShownOn = (pathname: string | null | undefined): boolean => !/^\/(?:card-entry|wallet|mcp\/approve)(?:\/|$)/.test(pathname ?? '');
+export const cookieNoticeShownOn = (pathname: string | null | undefined): boolean => !/^\/(?:card-entry|wallet|mcp\/approve|approve)(?:\/|$)/.test(pathname ?? '');

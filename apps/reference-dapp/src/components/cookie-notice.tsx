@@ -21,12 +21,12 @@ export function CookieNotice() {
     setOpen(false);
   };
   return <aside className={styles.notice} role="region" aria-label={tr('Cookie preferences')} data-cookie-notice="open">
-    <p className={styles.text}>{tr('We use essential cookies to keep FloFi working. With your consent, we may also measure how it is used. We never use advertising cookies.')}{' '}
+    <p className={styles.text}>{tr('We use essential cookies to keep you signed in and remember your language. Optional cookies are set only if you accept. We never use advertising cookies.')}{' '}
       <span className={styles.links}><a className={styles.link} href="/privacy">{tr('Privacy Policy')}</a>{' · '}
         <a className={styles.link} href="/privacy#privacy-10">{tr('Cookie Policy')}</a></span></p>
     <div className={styles.actions}>
       <button type="button" className={styles.button} onClick={() => choose('REJECTED')}>{tr('Reject all')}</button>
-      <button type="button" className={`${styles.button} ${styles.accept}`} onClick={() => choose('ACCEPTED')}>{tr('Accept all')}</button>
+      <button type="button" className={styles.button} onClick={() => choose('ACCEPTED')}>{tr('Accept all')}</button>
     </div>
   </aside>;
 }

@@ -44,11 +44,12 @@ export function NetworkBrandIcon({ network }: { network: string }) {
   return <BrandMark mark={networkMark(network)} fallback={networkFallback(network)}/>;
 }
 /**
- * BUILD-FLOFI-COPILOT-PRESENTATION-001: a protocol named in an AI reply's visual block: its reviewed local mark where FloFi ships one (the landing's
- * protocol marks, public/brand/site/source.md; Uniswap reuses the verified UNI mark), else a monogram generated from the name. Never a URL.
+ * BUILD-FLOFI-COPILOT-PRESENTATION-001: a protocol named in an AI reply's visual block: its reviewed local mark where FloFi ships one that reads on
+ * both themes (the landing's protocol marks, public/brand/site/source.md; Uniswap reuses the verified UNI mark; Aave's site mark is white-only, so
+ * Aave gets the monogram), else a monogram generated from the name. Never a URL.
  */
-const PROTOCOL_MARKS: readonly (readonly [RegExp, string])[] = [[/\baave\b/i, '/brand/site/protocol-aave.svg'], [/\bjupiter\b/i, '/brand/site/protocol-jupiter.svg'],
-  [/\borca\b/i, '/brand/site/protocol-orca.png'], [/\buniswap\b/i, '/brand/crypto/tokens/uni.svg']];
+const PROTOCOL_MARKS: readonly (readonly [RegExp, string])[] = [[/\bjupiter\b/i, '/brand/site/protocol-jupiter.svg'], [/\borca\b/i, '/brand/site/protocol-orca.png'],
+  [/\buniswap\b/i, '/brand/crypto/tokens/uni.svg']];
 /** A generated monogram for a label (BUILD-FLOFI-COPILOT-PRESENTATION-001: a token in an AI reply that is not one of FloFi's exact assets). */
 export function LabelMonogram({ label, seed }: { label: string; seed?: string | undefined }) {
   const mark = networkFallback(seed ?? label);

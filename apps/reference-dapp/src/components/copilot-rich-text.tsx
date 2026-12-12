@@ -169,7 +169,7 @@ export function VisualBlock({ visual, busy, onAction }: { visual: Visual; busy: 
   const { t: tr, language } = useLocale();
   switch (visual.type) {
     case 'card':
-      return <section className={styles.card} data-visual="card" aria-label={visual.title}>
+      return <section role="group" className={styles.card} data-visual="card" aria-label={visual.title}>
         <header className={styles.cardHeader}><AssetMark asset={visual.asset} protocol={visual.protocol}/>
           <span><strong className={styles.cardTitle}>{visual.title}</strong>{visual.subtitle && <span className={styles.subtitle}>{visual.subtitle}</span>}</span></header>
         <div className={styles.figures}>{visual.items.map((item, index) => <Figure key={index} item={item} language={language}/>)}</div>
@@ -178,7 +178,7 @@ export function VisualBlock({ visual, busy, onAction }: { visual: Visual; busy: 
     case 'metrics':
       return <div className={styles.metrics} data-visual="metrics">{visual.items.map((item, index) => <div key={index} className={styles.metric}><Figure item={item} language={language}/></div>)}</div>;
     case 'comparison':
-      return <section className={styles.card} data-visual="comparison" aria-label={visual.title ?? tr('Comparison')}>
+      return <section role="group" className={styles.card} data-visual="comparison" aria-label={visual.title ?? tr('Comparison')}>
         {visual.title && <strong className={styles.cardTitle}>{visual.title}</strong>}
         <div className={styles.tableWrap}><table className={styles.table}>
           <thead><tr><th scope="col"><span className="sr-only">{tr('Figure')}</span></th>{visual.columns.map((column, index) =>
@@ -190,7 +190,7 @@ export function VisualBlock({ visual, busy, onAction }: { visual: Visual; busy: 
       </section>;
     case 'bar': {
       const max = Math.max(...visual.items.map(item => Math.abs(item.value)), 0);
-      return <section className={styles.card} data-visual="bar" aria-label={visual.title}>
+      return <section role="group" className={styles.card} data-visual="bar" aria-label={visual.title}>
         <strong className={styles.cardTitle}>{visual.title}</strong>
         <ul className={styles.bars}>{visual.items.map((item, index) => <li key={index} className={styles.barRow}>
           <span className={styles.barLabel} title={item.label}><AssetMark asset={item.asset}/><span className={styles.barText}>{item.label}</span></span>
@@ -206,7 +206,7 @@ export function VisualBlock({ visual, busy, onAction }: { visual: Visual; busy: 
       const first = visual.points[0]!, last = visual.points.at(-1)!;
       const range = tr('Low {0} · High {1}', formatFigure(min, visual.format, visual.unit, language), formatFigure(max, visual.format, visual.unit, language));
       const summary = `${visual.title}: ${first.label} ${formatFigure(first.value, visual.format, visual.unit, language)} → ${last.label} ${formatFigure(last.value, visual.format, visual.unit, language)}; ${range}`;
-      return <section className={styles.card} data-visual="line" aria-label={visual.title}>
+      return <section role="group" className={styles.card} data-visual="line" aria-label={visual.title}>
         <strong className={styles.cardTitle}>{visual.title}</strong>
         <svg className={styles.line} viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label={summary} data-tone={tone(last.value - first.value)}>
           <path d={path} fill="none" vectorEffect="non-scaling-stroke"/></svg>
@@ -220,7 +220,7 @@ export function VisualBlock({ visual, busy, onAction }: { visual: Visual; busy: 
         : `${formatFigure(visual.value, visual.format, visual.unit, language)} / ${formatFigure(visual.max, visual.format, visual.unit, language)}`;
       return <div className={styles.progress} data-visual="progress">
         <span className={styles.progressHead}><span>{visual.label}</span><strong>{shown}</strong></span>
-        <span className={styles.barTrack} role="progressbar" aria-label={visual.label} aria-valuemin={0} aria-valuemax={visual.max} aria-valuenow={visual.value} aria-valuetext={shown}>
+        <span className={styles.barTrack} role="progressbar" aria-label={visual.label} aria-valuemin={0} aria-valuemax={visual.max} aria-valuenow={Math.min(visual.value, visual.max)} aria-valuetext={shown}>
           <span className={styles.barFill} style={{ width: `${share}%` }}/></span>
         {visual.note && <p className={styles.note}>{visual.note}</p>}
       </div>;

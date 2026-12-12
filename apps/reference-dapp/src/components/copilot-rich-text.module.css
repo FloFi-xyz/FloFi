@@ -10,21 +10,24 @@
   --rt-line: var(--v2-line, var(--line, #d9e2ec));
   --rt-soft: var(--v2-soft, var(--soft, transparent));
   --rt-paper: var(--v2-paper, var(--paper, transparent));
-  --rt-blue: var(--v2-blue, var(--blue, #2343d9));
+  /* Chart marks use the link blue (#2343D9 in light, #93A6FF in dark): the brand blue is too dark on dark backgrounds. */
+  --rt-blue: var(--v2-link, var(--blue, #2343d9));
   --rt-link: var(--v2-link, var(--blue, #2343d9));
-  --rt-green: var(--v2-green, #157f3b);
+  --rt-green: var(--v2-green, var(--success, #137a3f));
   --rt-red: var(--v2-red, var(--red, #b42318));
   --rt-amber: var(--v2-amber, var(--amber, #8a5a00));
   --rt-amber-soft: var(--v2-amber-soft, var(--amber-soft, #fff4e0));
   --rt-red-soft: var(--v2-red-soft, var(--danger-soft, #fdecea));
   --rt-blue-soft: var(--v2-blue-soft, var(--blue-soft, #e9edfd));
-  --rt-mono: var(--v2-font-mono, ui-monospace, monospace);
+  --rt-mono: var(--v2-font-mono, var(--font-ibm-plex-mono, ui-monospace)), monospace;
   display: flex; flex-direction: column; gap: 10px; min-width: 0; color: var(--rt-ink); overflow-wrap: anywhere;
 }
 .paragraph { margin: 0; }
+/* The chats' own `.message p` margin would add to the reply's gap: inside a rich reply the gap alone spaces blocks. */
+.rich .paragraph, .rich .note, .rich .notice p { margin: 0; }
 .heading { margin: 4px 0 0; color: var(--rt-ink); line-height: 1.3; }
-.heading[data-level="1"] { font-size: 1.15em; font-weight: 700; }
-.heading[data-level="2"] { font-size: 1.08em; font-weight: 700; }
+.heading[data-level="1"] { font-size: 1.15em; font-weight: 600; }
+.heading[data-level="2"] { font-size: 1.08em; font-weight: 600; }
 .heading[data-level="3"], .heading[data-level="4"], .heading[data-level="5"], .heading[data-level="6"] { font-size: 1em; font-weight: 600; }
 .list { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; }
 .list .list { margin-top: 4px; }
