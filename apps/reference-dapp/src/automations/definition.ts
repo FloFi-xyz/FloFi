@@ -19,6 +19,7 @@ import { assertLimits, NO_LIMITS, type Limits } from './limits.ts';
 import { assertSchedule, validTimeZone, type Schedule } from './schedule.ts';
 import { isSolanaPublicKey } from '@defi-workflow-engine/workflow-contracts';
 import { conditionThreshold, OBSERVED_ASSETS, type MarketToken, type PriceCondition } from './trigger.ts';
+import { observedOf, TRADED_ASSETS } from './assets.ts';
 
 export const AUTOMATION_KINDS = ['SCHEDULED_DCA', 'PRICE_TRIGGER', 'DAILY_WATCH'] as const;
 export type AutomationKind = (typeof AUTOMATION_KINDS)[number];
@@ -40,7 +41,11 @@ const LimitsInput = Type.Object({
   cooldownMinutes: Type.Integer({ minimum: 0, maximum: 44_640 }),
   maxSlippageBps: Type.Union([Type.Integer({ minimum: 0, maximum: 10_000 }), Type.Null()]),
 }, strict);
-const RouteAction = Type.Object({ kind: Type.Literal('ROUTE'), asset: Asset, side: literalUnion(['BUY', 'SELL'] as const),
+/**
+ * BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a route names the asset it trades (native ETH, WETH, SOL; BTC has no route), never a substitute; its price
+ * is observed through `observedOf` (WETH → ETH).
+ */
+const RouteAction = Type.Object({ kind: Type.Literal('ROUTE'), asset: literalUnion(TRADED_ASSETS), side: literalUnion(['BUY', 'SELL'] as const),
   network: literalUnion(['base', 'base-sepolia', 'ethereum-sepolia', 'solana', 'solana-devnet', 'ethereum', 'arbitrum-one', 'robinhood'] as const), amount: Decimal,
   slippageBps: Type.Integer({ minimum: 0, maximum: 10_000 }) }, strict);
 /** CG-008: a Solana token by exact mint (Market Intelligence). The symbol is display only; control, bidirectional and invisible characters are refused. */
@@ -138,8 +143,9 @@ export function validateAutomationInput(input: unknown, now: number): { readonly
     if (!validTimeZone(input.timezone)) return { ok: false, code: 'AUTOMATION_SCHEDULE_INVALID' };
     const condition = (input.condition.asset === 'TOKEN' ? { ...input.condition, token: tokenOf(input.condition.token) } : { ...input.condition }) as PriceCondition & { checkEveryMinutes: number };
     conditionThreshold(condition);
-    // An action must trade the observed asset: an ETH condition cannot propose a SOL swap, and a token condition only a swap of that exact mint.
-    if (input.action?.kind === 'ROUTE' && (input.action.asset !== condition.asset
+    // An action must trade the observed asset: an ETH condition cannot propose a SOL swap (it may propose native ETH or WETH, both ETH's price), and a
+    // token condition only a swap of that exact mint.
+    if (input.action?.kind === 'ROUTE' && ((input.action.asset === 'TOKEN' ? 'TOKEN' : observedOf(input.action.asset)) !== condition.asset
       || (condition.asset === 'TOKEN' && input.action.asset === 'TOKEN' && (input.action.token.mint !== condition.token.mint || input.action.token.decimals !== condition.token.decimals))))
       return { ok: false, code: 'AUTOMATION_ACTION_ASSET_MISMATCH' };
     return { ok: true, value: { kind: input.kind, name, timezone: input.timezone, action: input.action, expiresAt,

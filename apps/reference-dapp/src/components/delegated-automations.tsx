@@ -141,9 +141,10 @@ export function AuthorizationReview({ review, owner, busy, run, onDone }: { revi
   </section>;
 }
 
-type StepDraft = { asset: 'ETH' | 'SOL'; side: 'BUY' | 'SELL'; network: string; amount: string };
-const NETWORKS: readonly { asset: 'ETH' | 'SOL'; network: string; label: string }[] = [{ asset: 'ETH', network: 'base-sepolia', label: 'Base Sepolia' },
-  { asset: 'ETH', network: 'ethereum-sepolia', label: 'Ethereum Sepolia' }, { asset: 'SOL', network: 'solana-devnet', label: 'Solana Devnet' }];
+/** BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a step names the asset it trades; the test networks' ether route is WETH (they have no native ETH swap). */
+type StepDraft = { asset: 'WETH' | 'SOL'; side: 'BUY' | 'SELL'; network: string; amount: string };
+const NETWORKS: readonly { asset: 'WETH' | 'SOL'; network: string; label: string }[] = [{ asset: 'WETH', network: 'base-sepolia', label: 'Base Sepolia' },
+  { asset: 'WETH', network: 'ethereum-sepolia', label: 'Ethereum Sepolia' }, { asset: 'SOL', network: 'solana-devnet', label: 'Solana Devnet' }];
 const plusMonths = (n: number) => { const d = new Date(); d.setMonth(d.getMonth() + n); return d.toISOString().slice(0, 10); };
 
 /** The owner's delegation terms in display units, per input asset key (resolved by the authority check). */
@@ -223,7 +224,7 @@ export function DelegatedCreate({ owner, busy, run, onReview }: { owner: Workflo
   const { t } = useLocale();
   const zone = useMemo(() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } }, []);
   const [name, setName] = useState(''), [schedule, setSchedule] = useState<ScheduleDraft>({ frequency: 'WEEKLY', weekday: '1', time: '09:00', timezone: zone });
-  const [steps, setSteps] = useState<StepDraft[]>([{ asset: 'ETH', side: 'BUY', network: 'base-sepolia', amount: '' }]);
+  const [steps, setSteps] = useState<StepDraft[]>([{ asset: 'WETH', side: 'BUY', network: 'base-sepolia', amount: '' }]);
   const source = (terms: DelegationTermsDraft) => ({ version: 1, name: name.trim() || 'Automatic workflow', trigger: scheduleTrigger(schedule),
     steps: steps.map(s => ({ ...s, slippageBps: terms.limits.maxSlippageBps })), ...terms });
   const field = (label: string, control: ReactNode) => <label className="automation-field"><span>{t(label)}</span>{control}</label>;
@@ -234,7 +235,7 @@ export function DelegatedCreate({ owner, busy, run, onReview }: { owner: Workflo
     <fieldset className="delegation-steps-editor"><legend>{t('Workflow steps')}</legend>
       {steps.map((s, i) => <div key={i} className="automation-pair" role="group" aria-label={t('Step {0}', String(i + 1))}>
         <select aria-label={t('Step {0} network', String(i + 1))} value={`${s.asset}|${s.network}`} onChange={e => {
-          const [asset, network] = e.currentTarget.value.split('|') as ['ETH' | 'SOL', string];
+          const [asset, network] = e.currentTarget.value.split('|') as ['WETH' | 'SOL', string];
           setSteps(steps.map((x, j) => j === i ? { ...x, asset, network } : x)); }}>
           {NETWORKS.map(n => <option key={n.network} value={`${n.asset}|${n.network}`}>{n.asset} · {t(n.label)}</option>)}</select>
         <select aria-label={t('Step {0} side', String(i + 1))} value={s.side} onChange={e => setSteps(steps.map((x, j) => j === i ? { ...x, side: e.currentTarget.value as 'BUY' | 'SELL' } : x))}>

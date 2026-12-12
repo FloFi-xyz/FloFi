@@ -13,8 +13,7 @@
  * approval link on the shared approval model.
  */
 import { readChannelDeployment } from '../channels/registry.ts';
-import type { ObservedAsset } from './trigger.ts';
-import type { Side } from './assets.ts';
+import type { Side, TradedAsset } from './assets.ts';
 import type { AutomationConfig } from './config.ts';
 import type { AutomationLogger } from './log.ts';
 import { automationRuntime, newAutomationId, type AutomationHost, type AutomationSeams } from './runtime.ts';
@@ -87,7 +86,7 @@ export async function runAutomationOperation(service: AutomationService, owner: 
       if (!r || typeof r !== 'object' || Object.keys(r).some(k => !['asset', 'side', 'network', 'amount', 'slippageBps'].includes(k))) invalid();
       if (typeof r!.asset !== 'string' || (r!.side !== 'BUY' && r!.side !== 'SELL') || typeof r!.network !== 'string' || r!.network.length > 40
         || typeof r!.amount !== 'string' || !AMOUNT.test(r!.amount) || !Number.isInteger(r!.slippageBps)) invalid();
-      const prepared = await service.prepareWatchAction(owner, id(args[0]), { asset: r!.asset as ObservedAsset, side: r!.side as Side, network: r!.network as string,
+      const prepared = await service.prepareWatchAction(owner, id(args[0]), { asset: r!.asset as TradedAsset, side: r!.side as Side, network: r!.network as string,
         amount: r!.amount as string, slippageBps: r!.slippageBps as number });
       return { command: prepared.command, summary: prepared.summary };
     }

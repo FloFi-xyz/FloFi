@@ -209,6 +209,7 @@ export const portuguese: Readonly<Record<string, string>> = {
   'What amount and input asset should each proposal spend?': 'Qual valor e ativo de entrada cada proposta deve gastar?',
   'Which network should this automation use? Name the test network or mainnet explicitly.': 'Qual rede esta automação deve usar? Indique explicitamente a rede de teste ou a rede principal.',
   'The input asset does not match this automation route.': 'O ativo de entrada não corresponde a esta rota de automação.',
+  'This network has no native ETH automation route; it trades WETH. Ask for WETH to use it.': 'Esta rede não tem rota de automação para ETH nativo; ela negocia WETH. Peça WETH para usá-la.',
   'This automation route is not supported.': 'Esta rota de automação não é suportada.',
   'At what time should FloFi check this every day?': 'A que horas a FloFi deve verificar isto todos os dias?',
   'What USD price threshold and direction should trigger the proposal?': 'Qual limite de preço em USD e direção devem gerar a proposta?',

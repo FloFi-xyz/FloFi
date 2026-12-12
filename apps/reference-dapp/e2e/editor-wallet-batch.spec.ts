@@ -55,6 +55,26 @@ async function say(page: Page, text: string, label: string) {
 const panel = (page: Page) => page.getByRole('region', { name: 'Whole workflow', exact: true });
 /** Board 06: before anything is authorized, the Review's ONE primary action is the Editor footer's (the panel has no button of its own). */
 const footerAction = (page: Page) => page.locator('.summary-bar .summary-primary-action');
+/**
+ * BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the run card (progress, and the receipt restored after a reload) keeps its heading, status, steps, rows and
+ * links inside its border with the Review card's inset, at desktop and mobile widths, in the light and dark themes (the inset is the layout's, not
+ * the theme's). Measured in CSS pixels from the card's border box.
+ */
+async function expectRunCardInset(page: Page) {
+  for (const [width, height, minimum] of [[1440, 1000, 20], [390, 844, 16]] as const) for (const theme of ['light', 'dark']) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    const insets = await panel(page).evaluate(card => {
+      const box = card.getBoundingClientRect(), border = parseFloat(getComputedStyle(card).borderLeftWidth);
+      return [...card.querySelectorAll('h3, .editor-run-status, .editor-run-summary-head, .editor-run-summary-rows, .editor-run-explorer, .editor-run-details')]
+        .map(item => { const r = item.getBoundingClientRect(); return [item.className || item.tagName, Math.round(r.left - box.left - border), Math.round(box.right - r.right - border)] as const; });
+    });
+    expect(insets.length, `${width} ${theme}`).toBeGreaterThan(5);
+    for (const [name, left, right] of insets) expect([name, left >= minimum, right >= minimum], `${width} ${theme} ${name}: ${left} / ${right}`).toEqual([name, true, true]);
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+}
 
 test('Swap → Supply → Borrow on Base: the Editor asks the wallet for ONE wallet_sendCalls batch, reconciles it, and never sends it again', async ({ page, networkGuard }) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
@@ -167,12 +187,14 @@ test('Batch Payment reviews two 0.1 USDC legs, sends one atomic batch and restor
   const transfers = log.sent[0]!.calls.filter(c => c.to === BASE_USDC && c.data.startsWith('0xa9059cbb'));
   expect(transfers.map(c => c.data)).toEqual(recipients.map(to => '0xa9059cbb' + to.slice(2).padStart(64, '0') + (100_000).toString(16).padStart(64, '0')));
   for (const to of recipients) expect(BigInt(await control<string>('MOCK_tokenBalance', [BASE_USDC, to]))).toBe(100_000n);
+  await expectRunCardInset(page);
   await page.reload();
   await openEditorSection(page, 'Execute');
   await panel(page).getByRole('button', { name: 'Load workflow progress', exact: true }).click();
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 60_000 });
   await expect(panel(page)).toContainText(/Planned total\s*0\.2 USDC/);
   await expect(panel(page).getByText('You sent', { exact: true })).toHaveCount(2);
+  await expectRunCardInset(page);
   expect(log.sent).toHaveLength(1);
   expect(await control<number>('MOCK_batches')).toBe(1);
   networkGuard.assertClean();

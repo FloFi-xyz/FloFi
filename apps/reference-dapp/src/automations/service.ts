@@ -29,7 +29,8 @@ import { evaluateWorkflowGates, requestApproval, sharedRunsRead, type EngineRunt
 import { createSavedWorkflowStore } from '../server/saved-workflow-store.ts';
 import { networkScope } from '../server/network-scope.ts';
 import { automationApprovalScheme, automationRequester, AUTOMATION_HANDOFF_RULES, ruleScope, sameOwner } from './approval.ts';
-import { EXECUTION_ROUTES, observedAssetOf, routeStrategy, sideOf, tradedMintOf, type Side, type SwapNetwork } from './assets.ts';
+import { EXECUTION_ROUTES, isTradedAsset, observedAssetOf, observedOf, routeStrategy, sideOf, tradedAssetOf, tradedMintOf, TRADED_ASSETS, type Side, type SwapNetwork,
+  type TradedAsset } from './assets.ts';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import type { TokenPriceSource } from './market-source.ts';
 import { bindStrategy, singleStrategy, sourceDrift, strategyOfSavedWorkflow, verifyBinding, type Binding } from './binding.ts';
@@ -102,10 +103,13 @@ function tradesToken(strategy: StrategySpec, token: MarketToken): boolean {
   const listed = Object.values(SOLANA_MAINNET_TOKENS).find(item => item.mint === token.mint && item.decimals === token.decimals);
   return strategy.network === 'solana' && !!listed && [strategy.inputAsset, strategy.outputAsset].includes(listed.symbol);
 }
-/** The bound action of a rule as the owner's input names it: its saved workflow, or the route its single swap is. */
+/**
+ * The bound action of a rule as the owner's input names it: its saved workflow, or the route its single swap is — by the exact asset it trades
+ * (BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a rule bound to WETH stays WETH, one bound to native ETH stays ETH).
+ */
 function actionRequestOf(binding: Binding): ActionRequest {
   if (binding.source) return { kind: 'SAVED_WORKFLOW', workflowId: binding.source.workflowId };
-  const strategy = singleStrategy(binding.strategy), asset = strategy && observedAssetOf(strategy), side = strategy && sideOf(strategy);
+  const strategy = singleStrategy(binding.strategy), asset = strategy && tradedAssetOf(strategy), side = strategy && sideOf(strategy);
   if (!strategy || strategy.action !== 'swap' || !asset || !side || typeof strategy.slippageBps !== 'number') return refuse('AUTOMATION_ACTION_UNSUPPORTED');
   return { kind: 'ROUTE', asset, side, network: strategy.network as SwapNetwork as Extract<ActionRequest, { kind: 'ROUTE' }>['network'], amount: strategy.amount,
     slippageBps: strategy.slippageBps };
@@ -159,8 +163,8 @@ export function createAutomationService(deps: ServiceDeps) {
   /** The wallet namespace that must claim a strategy's approval (Solana networks need a Solana wallet). */
   const namespaceOf = (strategy: StrategySpec): Owner['namespace'] => strategy.action === 'swap' && strategy.network.startsWith('solana') ? 'solana' : 'eip155';
   async function capabilities(owner: Owner): Promise<CapabilityView> {
-    const routes: RouteCapability[] = [], unavailable: { asset: ObservedAsset; code: string }[] = [];
-    for (const asset of OBSERVED_ASSETS) {
+    const routes: RouteCapability[] = [], unavailable: { asset: TradedAsset; code: string }[] = [];
+    for (const asset of TRADED_ASSETS) {
       if (!EXECUTION_ROUTES[asset].length) { unavailable.push({ asset, code: `${asset}_EXECUTION_ROUTE_UNAVAILABLE` }); continue; }
       // BUILD-FLOFI-MAINNET-PRODUCT-001: the public product offers mainnet routes only.
       for (const route of EXECUTION_ROUTES[asset].filter(r => networkScope() === 'ENGINEERING' || NETWORKS[r.network].class === 'MAINNET')) {
@@ -410,12 +414,13 @@ export function createAutomationService(deps: ServiceDeps) {
      * Buy or Sell on a watch report: FloFi's ordinary authoring command for the owner's own Build draft (then Apply, Simulate, Review,
      * sign), for an executable route of the observed asset. The report becomes COMPLETED; nothing is proposed on the owner's behalf.
      */
-    async prepareWatchAction(owner: Owner, occurrenceId: string, request: { readonly asset: ObservedAsset; readonly side: Side; readonly network: string; readonly amount: string;
+    async prepareWatchAction(owner: Owner, occurrenceId: string, request: { readonly asset: TradedAsset; readonly side: Side; readonly network: string; readonly amount: string;
       readonly slippageBps: number }) {
       const now = deps.now(), o = await store.getOccurrence(owner, occurrenceId, now) ?? refuse('AUTOMATION_OCCURRENCE_NOT_FOUND');
       if (o.kind !== 'WATCH' || o.state !== 'PENDING_OWNER') refuse('AUTOMATION_OCCURRENCE_NOT_OPEN');
       const watched = observations(o.observation).map(a => a.asset);
-      if (!OBSERVED_ASSETS.includes(request.asset) || !watched.includes(request.asset)) refuse('AUTOMATION_ASSET_NOT_WATCHED');
+      // The asset traded is the one asked (native ETH, WETH, SOL); its price must be one the report watched (WETH follows ETH's).
+      if (!isTradedAsset(request.asset) || !watched.includes(observedOf(request.asset))) refuse('AUTOMATION_ASSET_NOT_WATCHED');
       const route = routeStrategy({ ...request, network: request.network as never });
       if (!route.ok) refuse(route.code);
       if (route.ok && namespaceOf(route.strategy) !== owner.namespace) refuse('AUTOMATION_WALLET_NAMESPACE_MISMATCH');
