@@ -58,7 +58,7 @@ export const portugueseApprovedUxEditor: Readonly<Record<string, string>> = {
   // BUILD-FLOFI-COPILOT-PRESENTATION-001: an AI reply's visual blocks (components/copilot-rich-text.tsx) and the cookie notice (components/cookie-notice.tsx).
   'not available': 'não disponível',
   'Comparison': 'Comparação',
-  'Figure': 'Indicador',
+  'Figure': 'Indicador', 'Table': 'Tabela',
   'Low {0} · High {1}': 'Mínima {0} · Máxima {1}',
   'Suggested actions': 'Ações sugeridas',
   'Cookie preferences': 'Preferências de cookies',

@@ -655,7 +655,10 @@ export function CopilotMessage({ text, notes, options, link, explorer, verbatim,
   explorer?: readonly { readonly url: string; readonly label: string }[] | undefined;
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: options that are the user's own words (saved names): shown and sent exactly as saved, never translated. */
   verbatim?: boolean | undefined;
-  /** BUILD-FLOFI-COPILOT-PRESENTATION-001: the text is an AI reply in Markdown (never set on FloFi's own deterministic messages). */
+  /**
+   * BUILD-FLOFI-COPILOT-PRESENTATION-001: the text is an AI reply in Markdown. BUILD-FLOFI-UX-AUTOMATION-001: or FloFi's own market answer in Markdown
+   * (provider text escaped); FloFi's other deterministic messages never set it.
+   */
   rich?: boolean | undefined;
   /** Its quick actions are offered (only the latest message, like FloFi's own answers: an older button never answers a newer question). */
   actions?: boolean | undefined;

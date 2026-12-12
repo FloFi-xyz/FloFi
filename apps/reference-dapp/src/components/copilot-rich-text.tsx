@@ -243,6 +243,21 @@ export function VisualBlock({ visual, busy, onAction }: { visual: Visual; busy: 
   }
 }
 
+/**
+ * A Markdown table. BUILD-FLOFI-UX-AUTOMATION-001: a table whose first header cell is empty (a comparison) labels its rows, so its first cells are
+ * row headers (with a hidden "Figure" header); a table wider than the reply scrolls inside a region the keyboard can reach.
+ */
+function TableBlock({ block, id }: { block: Extract<Block, { kind: 'table' }>; id: string }) {
+  const { t: tr } = useLocale();
+  const rowHeads = block.header.length > 1 && !block.header[0]!.trim();
+  return <div className={styles.tableWrap} role="region" aria-label={tr('Table')} tabIndex={0}><table className={styles.table}>
+    <thead><tr>{block.header.map((cell, column) => <th key={column} scope="col" style={{ textAlign: block.align[column] }}>
+      {rowHeads && column === 0 ? <span className="sr-only">{tr('Figure')}</span> : inline(cell, `${id}-h${column}`)}</th>)}</tr></thead>
+    <tbody>{block.rows.map((row, line) => <tr key={line}>{block.header.map((_, column) => rowHeads && column === 0
+      ? <th key={column} scope="row" style={{ textAlign: block.align[column] }}>{inline(row[column] ?? '', `${id}-${line}-${column}`)}</th>
+      : <td key={column} style={{ textAlign: block.align[column] }}>{inline(row[column] ?? '', `${id}-${line}-${column}`)}</td>)}</tr>)}</tbody></table></div>;
+}
+
 function BlockView({ block, index, busy, onAction }: { block: Block; index: number; busy: boolean; onAction?: ((message: string) => void) | undefined }) {
   const key = `b${index}`;
   switch (block.kind) {
@@ -256,11 +271,7 @@ function BlockView({ block, index, busy, onAction }: { block: Block; index: numb
         {item.children.length > 0 && <ul className={styles.list}>{item.children.map((child, nested) => <li key={nested}>{inline(child, `${key}-${row}-${nested}`)}</li>)}</ul>}</li>);
       return block.ordered ? <ol className={styles.list} start={block.start}>{items}</ol> : <ul className={styles.list}>{items}</ul>;
     }
-    case 'table':
-      return <div className={styles.tableWrap}><table className={styles.table}>
-        <thead><tr>{block.header.map((cell, column) => <th key={column} scope="col" style={{ textAlign: block.align[column] }}>{inline(cell, `${key}-h${column}`)}</th>)}</tr></thead>
-        <tbody>{block.rows.map((row, line) => <tr key={line}>{block.header.map((_, column) =>
-          <td key={column} style={{ textAlign: block.align[column] }}>{inline(row[column] ?? '', `${key}-${line}-${column}`)}</td>)}</tr>)}</tbody></table></div>;
+    case 'table': return <TableBlock block={block} id={key}/>;
     case 'code': {
       if (block.language === VISUAL_LANGUAGE) {
         const visual = parseVisual(block.text.trim());

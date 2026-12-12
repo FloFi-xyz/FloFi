@@ -473,7 +473,7 @@ export function discoveryAnswer(view: MarketDiscoveryView, ask: MarketDiscoveryA
       ...age ? [ageText(row.ageHours, language)] : [], poolCell(row, language)]))
     : translate(language, 'No pool matched among the {0} pools read.', countText(view.counts.scanned, language));
   const counted = limit === null || !view.rows.length ? [] : limit > MARKET_ROWS ? [translate(language, 'FloFi lists at most {0} results here.', String(MARKET_ROWS))]
-    : rows.length < limit ? [translate(language, 'Only {0} matched among the pools read; you asked for {1}.', String(rows.length), String(limit))] : [];
+    : rows.length < limit ? [translate(language, 'Only {0} results are available among the pools read; you asked for {1}.', String(rows.length), String(limit))] : [];
   const notes = [translate(language, 'Each figure is the listed pool\'s own (pool-level), not the token\'s across all its pools. Names and symbols are as CoinGecko reports them.'),
     ...rows.length ? [translate(language, 'Mint addresses are shortened here; research a token to see its full mint.')] : [],
     ...coverageLines(view, language), sourceLine(view.retrievedAt, view.stale, language)];

@@ -96,13 +96,15 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
   return <aside className="copilot panel" aria-label={tr("FloFi Assistant")} data-conversation-phase={conversation.phase ?? undefined}>
     <div className="copilot-head"><h2 className="assistant-title"><FloFiAvatar size="title"/><span>{tr("FloFi Assistant")}</span></h2></div>
     {overview}
-    <div ref={log} className="chat-messages" role="log" aria-live="polite" aria-label={tr("Conversation")}>{messages.map((written, index) => {
+    {/* BUILD-FLOFI-UX-AUTOMATION-001: one flat keyed list (messages, the plan card where its turn is, the live answer, the automation cards), so the
+        plan card is moved, never remounted, when its place changes: the stage it holds keeps its state (an open disclosure, a typed value). */}
+    <div ref={log} className="chat-messages" role="log" aria-live="polite" aria-label={tr("Conversation")}>{[...messages.flatMap((written, index) => {
       // P0 hotfix (locale contract): FloFi's deterministic messages follow the CURRENT interface language (rendered in both when written).
       const message = shownMessage(written, language === 'PT' ? 'PT' : 'EN');
       const offered = written === last && message.role !== 'you' ? message.options : undefined;
       // P0 approved UX (board 05): answers that are all networks become a list of network buttons; any other answers stay suggestion chips.
       const networks = networkChoiceOptions(offered), options = networks ? undefined : offered;
-      return [index === planAt ? planCard : null, row(message.role === 'you', message.id, <div className={`message ${message.role === 'flofi' ? 'system flofi' : message.role}`}>
+      return [...index === planAt && planCard ? [planCard] : [], row(message.role === 'you', message.id, <div className={`message ${message.role === 'flofi' ? 'system flofi' : message.role}`}>
         {(message.role === 'you' || showLabels) && <small className="sr-only">{tr(message.role === 'you' ? 'YOU' : message.role === 'flofi' || message.role === 'system' && !copilot.enabled ? 'FLOFI' : copilotLabel(message.role, copilot.mode))}</small>}
         {message.role === 'ai' || message.role === 'flofi' ? <>
           <CopilotMessage text={message.text} notes={message.role === 'ai' || !message.review ? message.notes : undefined} options={message.review || message.question ? undefined : options} link={message.link} explorer={message.explorer} verbatim={message.verbatim} rich={message.role === 'ai' && message.rich === true} actions={written === last} disabled={busy} onPick={send}/>
@@ -117,20 +119,20 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
             disabled={busy || !interactive} stillOpen={stillOpen(shortcuts.request)} onPick={send}/>}
         </> : <p>{message.role === 'you' ? message.text : tr((index === 0 && copilot.enabled && copilotIntro(copilot.mode, conversation.direct)) || message.text, ...message.params ?? [])}</p>}
       </div>)];
-    })}
-      {/* BUILD0-UX-001: no execution report card in the chat. FloFi's own short messages announce each phase (wallet request, uncertainty, the
-          result and what to do next); the Execute stage and the Dashboard keep the steps, transactions and evidence. */}
-      {/* BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the same bubble shows the answer as it is written and the step really running (display only; the
-          finished reply replaces it). Busy for assistive technology until the reply is complete. */}
-      {busy && row(false, 'busy', <div className="message ai" role="status" aria-busy={copilot.streamed ? true : undefined}><small className="sr-only">{tr(copilotLabel('ai', copilot.mode))}</small>
+    }),
+      /* BUILD0-UX-001: no execution report card in the chat. FloFi's own short messages announce each phase (wallet request, uncertainty, the
+          result and what to do next); the Execute stage and the Dashboard keep the steps, transactions and evidence. */
+      /* BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the same bubble shows the answer as it is written and the step really running (display only; the
+          finished reply replaces it). Busy for assistive technology until the reply is complete. */
+      busy && row(false, 'busy', <div className="message ai" role="status" aria-busy={copilot.streamed ? true : undefined}><small className="sr-only">{tr(copilotLabel('ai', copilot.mode))}</small>
         {copilot.streamed?.text ? <RichReply text={copilot.streamed.text} busy/> : null}
-        {!copilot.streamed?.text || streamProgressLabel(copilot.streamed) ? <p>{tr(copilot.streamed ? streamProgressLabel(copilot.streamed) ?? "Interpreting your message…" : "Interpreting your message…")}</p> : null}</div>)}
-      {conversation.automation && <CopilotAutomationProposal input={conversation.automation} owner={automation ? automation.owner : owner}
+        {!copilot.streamed?.text || streamProgressLabel(copilot.streamed) ? <p>{tr(copilot.streamed ? streamProgressLabel(copilot.streamed) ?? "Interpreting your message…" : "Interpreting your message…")}</p> : null}</div>),
+      conversation.automation && <CopilotAutomationProposal key="automation-proposal" input={conversation.automation} owner={automation ? automation.owner : owner}
         {...(automation ? { proof: automation.proof, walletKind: automation.kind } : proof ? { proof } : {})} dismiss={conversation.dismissAutomation}
-        onCreated={() => conversation.copilot.automationCreated?.()}/>}
-      {conversation.manage && <CopilotAutomationManager operation={conversation.manage.operation} request={conversation.manage.request} owner={owner} {...(proof ? { proof } : {})}
-        dismiss={conversation.dismissManage}/>}
-      {planAt === null && planCard}
+        onCreated={() => conversation.copilot.automationCreated?.()}/>,
+      conversation.manage && <CopilotAutomationManager key="automation-manage" operation={conversation.manage.operation} request={conversation.manage.request} owner={owner} {...(proof ? { proof } : {})}
+        dismiss={conversation.dismissManage}/>,
+      ...planAt === null && planCard ? [planCard] : []]}
     </div>
     {stageNote && <div className="chat-row chat-row-flofi copilot-stage-note" role="note"><FloFiAvatar/><div className="message system flofi"><p>{tr(stageNote)}</p></div></div>}
     {/* P0 approved UX (board 04): the label stays for assistive technology (visually hidden); Send is an icon inside the field, neutral until

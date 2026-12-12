@@ -117,11 +117,11 @@ export const portugueseMarketIntelligenceChat: Readonly<Record<string, string>> 
   'Market cap': 'Capitalização de mercado',
   'Pool created': 'Pool criado',
   'Holders': 'Holders',
-  'Reserve across its pools': 'Reserva nos seus pools',
+  'Reserve across its pools': 'Reserva nos pools do token',
   'Top 10 hold': 'Top 10 detêm',
   'Price change over history': 'Variação no histórico',
   'Token-level (CoinGecko)': 'Nível do token (CoinGecko)',
   'Mint addresses are shortened here; research a token to see its full mint.': 'Os endereços mint aparecem abreviados aqui; pesquise um token para ver o mint completo.',
   'FloFi lists at most {0} results here.': 'A FloFi lista no máximo {0} resultados aqui.',
-  'Only {0} matched among the pools read; you asked for {1}.': 'Só {0} atenderam entre os pools lidos; você pediu {1}.',
+  'Only {0} results are available among the pools read; you asked for {1}.': 'Só há {0} resultados entre os pools lidos; você pediu {1}.',
 });

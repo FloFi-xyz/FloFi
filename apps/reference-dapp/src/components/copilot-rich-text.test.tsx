@@ -151,3 +151,14 @@ describe('BUILD-FLOFI-UX-AUTOMATION-001: escaped text stays text', () => {
     expect(out.split(name.replace(/&/g, '&amp;')).length).toBe(3);
   });
 });
+
+describe('BUILD-FLOFI-UX-AUTOMATION-001: tables are navigable', () => {
+  it('a table with an empty first header labels its rows (row headers), and a wide table scrolls in a focusable region', () => {
+    const out = html(['|  | 1. A | 2. B |', '|:--|--:|--:|', '| Price | $1 | $2 |', '| FDV | $3 | $4 |'].join('\n'));
+    expect(out).toMatch(/<div[^>]*role="region"[^>]*aria-label="Table"[^>]*tabindex="0"|<div[^>]*tabindex="0"[^>]*role="region"/);
+    expect(out).toMatch(/<th scope="col"[^>]*><span class="sr-only">Figure<\/span><\/th>/);
+    expect(out).toMatch(/<th scope="row"[^>]*>Price<\/th><td[^>]*>\$1<\/td>/);
+    // A table whose first header names a column keeps data cells.
+    expect(html('| Token | Volume |\n|:--|--:|\n| BONK | $1 |')).toMatch(/<td[^>]*>BONK<\/td>/);
+  });
+});

@@ -377,7 +377,7 @@ describe('BUILD-FLOFI-UX-AUTOMATION-001: the number of results the person asked 
     expect(s.say('pesquise o terceiro')!.text).toContain('Essa posição não está na lista');
     reply = session().say('show me 8 trending tokens on solana')!;
     expect(reply.text.match(/^\| \d+ \|/gm)).toHaveLength(4);
-    expect(reply.text).toContain('Only 4 matched among the pools read; you asked for 8.');
+    expect(reply.text).toContain('Only 4 results are available among the pools read; you asked for 8.');
     reply = session().say('top 20 trending tokens on solana')!;
     expect(reply.text).toContain('FloFi lists at most 10 results here.');
   });
