@@ -153,7 +153,10 @@ export function attributeLegs(group: EvmGroupCalls, logs: readonly Log[]): { rea
   return { ok: true, steps };
 }
 
-type EvmTransaction = { readonly to?: string | null; readonly input?: string; readonly value?: string };
+type EvmTransaction = { readonly hash?: string; readonly to?: string | null; readonly input?: string; readonly value?: string };
+/** Set only for a group containing a reviewed Batch Payment, including its earlier preparations. */
+type ReconciliationTransport = ChainTransport & { readonly batchPayment?: true };
+const sameHash = (actual: unknown, expected: string) => typeof actual === 'string' && actual.toLowerCase() === expected.toLowerCase();
 const word = (hex: string) => hex.replace(/^0x/, '').toLowerCase().padStart(64, '0');
 /**
  * Whether the batch's transactions carry exactly the prepared calls, in order. An EIP-7702 self-call is decoded (`execute(batch)`); a wallet
@@ -165,7 +168,7 @@ const word = (hex: string) => hex.replace(/^0x/, '').toLowerCase().padStart(64, 
  * exec type revert) is never this batch: in 'try' mode a failed call does not undo the others, and a native ETH payment leaves no log that could
  * show it failed, so the bytes containing every call would read as paid. Such a call, or an `execute` FloFi cannot decode, is a calls mismatch.
  */
-export function batchCarriesCalls(owner: string, txs: readonly EvmTransaction[], prepared: readonly { target: string; value: bigint; data: string }[]): boolean {
+export function batchCarriesCalls(owner: string, txs: readonly EvmTransaction[], prepared: readonly { target: string; value: bigint; data: string }[], strictNative = false): boolean {
   const sent: { target: string; value: bigint; data: string }[] = [];
   const opaque: string[] = [];
   for (const tx of txs) {
@@ -175,8 +178,9 @@ export function batchCarriesCalls(owner: string, txs: readonly EvmTransaction[],
       try { decoded = erc4337.decodeBatchCallData(input); }
       catch {
         if (input.startsWith(erc4337.EXECUTE_SELECTOR)) return false;
-        opaque.push(input);
-        continue;
+        if (!strictNative) { opaque.push(input); continue; }
+        // Native payments have no Transfer logs. Each value must be paired with its recipient in the decoded call order.
+        try { decoded = erc4337.decodeSimple7702CallData(input); } catch { return false; }
       }
       sent.push(...decoded.map(c => ({ target: c.target.toLowerCase(), value: c.value, data: c.data.toLowerCase() })));
     } else sent.push({ target: to, value: quantity(tx.value), data: input });
@@ -190,13 +194,18 @@ export function batchCarriesCalls(owner: string, txs: readonly EvmTransaction[],
  * Reconciles a wallet batch from the receipts of the transaction hashes the wallet reported (re-read from the chain). `fromBlock`: the block
  * at preparation — an older transaction of the owner is not this batch.
  */
-export async function reconcileWalletBatch(t: ChainTransport, group: EvmGroupCalls, hashes: readonly string[], fromBlock: string | null = null,
+export async function reconcileWalletBatch(t: ReconciliationTransport, group: EvmGroupCalls, hashes: readonly string[], fromBlock: string | null = null,
   sponsored: SponsoredOperations | null = null): Promise<GroupReconciliation> {
   if (!hashes.length) return { status: 'PENDING' };
   const receipts: EvmReceipt[] = [];
   for (const hash of hashes) {
     const r = await t.rpc('eth_getTransactionReceipt', [hash]) as EvmReceipt | null;
     if (!r) return { status: 'PENDING' };
+    if (t.batchPayment) {
+      if (!sameHash(r.transactionHash, hash))
+        return { status: 'MISMATCH', code: 'RECONCILIATION_TRANSACTION_MISMATCH', gasPaid: null, transactions: [...hashes] };
+      if (r.status !== '0x1' && r.status !== '0x0') return { status: 'PENDING' };
+    }
     receipts.push({ ...r, transactionHash: hash });
   }
   // ADR-0009: one bundle transaction (sent by a bundler, or by the owner's own self-bundling wallet to the EntryPoint) is reconciled only as an
@@ -214,11 +223,15 @@ export async function reconcileWalletBatch(t: ChainTransport, group: EvmGroupCal
     return { status: 'MISMATCH', code: 'RECONCILIATION_TRANSACTION_BEFORE_PREPARATION', gasPaid: null, transactions: [...hashes] };
   const txs: EvmTransaction[] = [];
   for (const hash of hashes) {
-    const tx = await t.rpc('eth_getTransactionByHash', [hash]) as EvmTransaction | null;
+    // The receipt already proved inclusion. A provider without the transaction index can now yield to an archive.
+    const tx = (t.batchPayment ? await t.rpc('eth_getTransactionByHash', [hash], { historicalTransaction: true })
+      : await t.rpc('eth_getTransactionByHash', [hash])) as EvmTransaction | null;
     if (!tx) return { status: 'PENDING' };
+    if (t.batchPayment && !sameHash(tx.hash, hash))
+      return { status: 'MISMATCH', code: 'RECONCILIATION_TRANSACTION_MISMATCH', gasPaid: null, transactions: [...hashes] };
     txs.push(tx);
   }
-  if (!batchCarriesCalls(group.owner, txs, evmCallsOf(group)))
+  if (!batchCarriesCalls(group.owner, txs, evmCallsOf(group), t.batchPayment && group.calls.some(c => c.kind === 'NATIVE_TRANSFER')))
     return { status: 'MISMATCH', code: 'RECONCILIATION_CALLS_MISMATCH', gasPaid: null, transactions: [...hashes] };
   const gasPaid: GasPaidFact = { payer: group.owner, amount: gas.toString(), unit: 'wei', source: 'RECEIPT' };
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a batch the wallet split into several transactions (it ignored `atomicRequired`) that did not all
@@ -226,6 +239,17 @@ export async function reconcileWalletBatch(t: ChainTransport, group: EvmGroupCal
   if (receipts.length > 1 && receipts.some(r => r.status === '0x1') && receipts.some(r => r.status !== '0x1'))
     return { status: 'MISMATCH', code: 'WALLET_BATCH_PARTIALLY_EXECUTED', gasPaid, transactions: [...hashes] };
   if (receipts.some(r => r.status !== '0x1')) return { status: 'REVERTED', code: 'SUBMISSION_REVERTED', gasPaid, transactions: [...hashes] };
+  // A self-call to an account without code can succeed without executing any of the decoded native transfers.
+  if (t.batchPayment && group.calls.some(c => c.kind === 'NATIVE_TRANSFER')) {
+    for (const [index, tx] of txs.entries()) {
+      if (tx.to?.toLowerCase() !== group.owner) continue;
+      const block = receipts[index]!.blockNumber;
+      if (typeof block !== 'string' || !/^0x[0-9a-f]+$/i.test(block)) return { status: 'PENDING' };
+      const code = await t.rpc('eth_getCode', [group.owner, block]).catch(() => null);
+      if (code === '0x') return { status: 'MISMATCH', code: 'RECONCILIATION_CALLS_MISMATCH', gasPaid, transactions: [...hashes] };
+      if (typeof code !== 'string' || !/^0x(?:[0-9a-f]{2})+$/i.test(code)) return { status: 'PENDING' };
+    }
+  }
   const attributed = attributeLegs(group, receipts.flatMap(r => r.logs ?? []));
   if (!attributed.ok) return { status: 'MISMATCH', code: attributed.code, gasPaid, transactions: [...hashes] };
   return { status: 'RECONCILED', steps: attributed.steps, gasPaid, transactions: [...hashes], blockNumber: receipts.at(-1)?.blockNumber ?? null,
@@ -316,13 +340,15 @@ async function delegationLanded(t: ChainTransport, owner: string, delegate: stri
   return 'LANDED';
 }
 /** Reconciles an owner user operation from its bundle transaction's receipt on the chain (`circle`: ADR-0010, a Circle-paid operation's facts). */
-export async function reconcileUserOperation(t: ChainTransport, group: EvmGroupCalls, userOpHash: string, transactionHash: string | null,
+export async function reconcileUserOperation(t: ReconciliationTransport, group: EvmGroupCalls, userOpHash: string, transactionHash: string | null,
   circle: CircleReconciliation | null = null, observedOnChain = false): Promise<GroupReconciliation> {
   if (!transactionHash) return { status: 'PENDING' };
   const params = [transactionHash];
   const r = (observedOnChain ? await t.rpc('eth_getTransactionReceipt', params, { historicalTransaction: true })
     : await t.rpc('eth_getTransactionReceipt', params)) as EvmReceipt | null;
   if (!r) return { status: 'PENDING' };
+  if (t.batchPayment && (!sameHash(r.transactionHash, transactionHash) || r.status !== '0x1'))
+    return { status: 'MISMATCH', code: 'RECONCILIATION_TRANSACTION_MISMATCH', gasPaid: null, transactions: [transactionHash] };
   const entryPoint = circle?.entryPoint.toLowerCase() ?? erc4337.ENTRY_POINT_V0_7;
   const event = erc4337.userOperationEvent(r.logs ?? [], userOpHash, entryPoint);
   if (!event) return { status: 'MISMATCH', code: 'USER_OPERATION_EVENT_MISSING', gasPaid: null, transactions: [transactionHash] };

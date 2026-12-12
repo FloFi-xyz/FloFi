@@ -18,7 +18,8 @@ import { composeWorkflowBound } from '../engine/strategy-engine.ts';
 import { evmCallsOf, evmStepBuildable, type EvmGroupCalls } from './evm-calls.ts';
 import { reconcileWalletBatch } from './evm-reconcile.ts';
 import { prepareGroup, reconcileEvmGroup, supersede, type Prepared, type UserFundedDeps } from './groups.ts';
-import { simulationFailureKind, type BatchSimulation } from './batch-simulation.ts';
+import { ETHEREUM_USDT } from '../domain/price-assets.ts';
+import { checkBatchPaymentTokens, simulateWalletBatch, simulationFailureKind, type BatchSimulation } from './batch-simulation.ts';
 
 const CHAIN = 'eip155:42161', CHAINS = [CHAIN], OWNER = '0x1111111111111111111111111111111111111111';
 const USDC = ARBITRUM_MAINNET_SWAP.usdc, WETH = ARBITRUM_MAINNET_SWAP.weth, ROUTER = ARBITRUM_MAINNET_SWAP.router;
@@ -49,6 +50,77 @@ function setup(options: { borrow?: string; simulation?: boolean } = {}) {
 }
 type BatchPrepared = { group: EvmGroupCalls; request: { calls: { to: string; data: string }[]; atomicRequired: boolean }; simulation: BatchSimulation | null;
   fee: { estimatedGas: string; payer: string }; fromBlock: string };
+
+it('accepts the existing Ethereum USDT empty transfer result on both Batch Payment simulation paths', async () => {
+  const group: EvmGroupCalls = { chain: 'eip155:1', chainId: 1, owner: OWNER, steps: [],
+    calls: ['2', '3'].map(digit => ({ kind: 'ERC20_TRANSFER', token: ETHEREUM_USDT, to: '0x' + digit.repeat(40), amount: '1' })) };
+  const rpc = guarded(group.chain, 'read', 'MOCKED', async (method, params) => {
+    if (method === 'eth_blockNumber') return '0x1';
+    if (method === 'eth_simulateV1') return [{ calls: group.calls.map(() => ({ status: '0x1', gasUsed: '0x5208', returnData: '0x' })) }];
+    if (method === 'eth_call') return (params[0] as { data: string }).data.startsWith('0x70a08231') ? '0x' + '2'.padStart(64, '0') : '0x';
+    throw new Error(method);
+  });
+  const calls = evmCallsOf(group);
+  expect(await checkBatchPaymentTokens(rpc, group, calls)).toBeNull();
+  expect(await simulateWalletBatch(rpc, group, calls, true)).toMatchObject({ ok: true });
+});
+
+describe('Arbitrum One Batch Payment preparation', () => {
+  async function payment(options: { fallback?: boolean; balance?: bigint; secondReturn?: string; gasPrice?: string; native?: bigint } = {}) {
+    const { chain, deps } = setup({ simulation: !options.fallback });
+    const strategy = { action: 'batch_payment', network: 'arbitrum-one', asset: 'USDC', recipients: [
+      { recipient: '0x' + '2'.repeat(40), amount: '1' }, { recipient: '0x' + '3'.repeat(40), amount: '2' }] };
+    const composition = composeWorkflowBound(strategy as never, undefined), req = workflowRequirement(strategy);
+    if (!composition.ok || !req.ok) throw new Error('STRATEGY_INVALID');
+    chain.control.fundToken(OWNER, USDC, options.balance ?? 3_000_000n);
+    chain.control.fundNative(OWNER, options.native ?? 10n ** 13n);
+    const transfers: string[] = [];
+    const transport = guarded(CHAIN, 'read', 'MOCKED', async (method, params) => {
+      if (method === 'eth_maxPriorityFeePerGas') throw new Error('DELEGATION_RPC_UNAVAILABLE');
+      if (method === 'eth_gasPrice') return options.gasPrice ?? '0xf4240';
+      if (method === 'eth_call') {
+        const call = params[0] as { from: string; to: string; data: string };
+        if (call.data.startsWith('0xa9059cbb')) {
+          expect(call).toMatchObject({ from: OWNER, to: USDC });
+          transfers.push(call.data);
+          if (transfers.length === 2 && options.secondReturn !== undefined) return options.secondReturn;
+          return '0x' + '1'.padStart(64, '0');
+        }
+      }
+      const result = await chain.rpc(method, params);
+      if (method === 'eth_simulateV1' && options.secondReturn !== undefined)
+        (result as { calls: { returnData: string }[] }[])[0]!.calls[2]!.returnData = options.secondReturn;
+      return result;
+    });
+    const result = await prepareGroup({ ...deps, evm: () => transport }, composition, req.value, { runId: 'wfr_payment', groupIndex: 0,
+      strategy: 'EVM_WALLET_BATCH', chain: CHAIN, feePayer: OWNER, stepFrom: 0, stepTo: 1, preview: true });
+    expect(chain.control.sends()).toBe(0);
+    return { result, transfers };
+  }
+
+  it('uses the Nitro price without querying a priority fee and checks the exact fee ceiling', async () => {
+    const max = 290_000n * 2_000_000n;
+    expect((await payment({ native: max })).result).toMatchObject({ ok: true, value: { prepared: {
+      fee: { maxFeePerGas: '2000000', maxCost: max.toString() }, request: { atomicRequired: true } } } });
+    expect((await payment({ native: max - 1n })).result).toMatchObject({ ok: false, code: 'USER_FUNDED_INSUFFICIENT_NATIVE_BALANCE',
+      evidence: { shortfall: '1', maxFee: max.toString() } });
+    expect((await payment({ gasPrice: '0x0' })).result.ok).toBe(false);
+  });
+
+  it('without whole-batch simulation checks the cumulative balance and both exact transfer calls', async () => {
+    expect((await payment({ fallback: true, balance: 2_999_999n })).result).toMatchObject({ ok: false, stepIndex: 1, code: 'TRANSFER_INSUFFICIENT_TOKEN_BALANCE' });
+    const { result, transfers } = await payment({ fallback: true });
+    if (!result.ok) throw new Error(result.code);
+    const p = result.value.prepared as unknown as BatchPrepared;
+    expect(p.simulation).toBeNull();
+    expect(transfers).toEqual(p.request.calls.slice(1).map(c => c.data));
+  });
+
+  it.each([false, true])('rejects a false or malformed second transfer result (fallback = %s)', async fallback => {
+    for (const secondReturn of ['0x' + '0'.repeat(64), '0x01', '0x'])
+      expect((await payment({ fallback, secondReturn })).result).toMatchObject({ ok: false, code: 'SIMULATION_REVERTED', stepIndex: 1 });
+  });
+});
 
 describe('P0: Arbitrum One Swap → Supply (the swap\'s WETH) → Borrow as ONE owner wallet batch', () => {
   it('every step is buildable for the owner\'s own wallet, and an Aave step for another beneficiary is refused at planning', () => {

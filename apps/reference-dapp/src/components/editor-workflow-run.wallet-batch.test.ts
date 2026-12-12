@@ -21,11 +21,11 @@ vi.mock('react', async importOriginal => {
     useRef: (v: unknown) => slot(() => ({ current: v })), useCallback: (f: unknown) => { hooks.at++; return f; },
     useEffect: (f: () => unknown) => { hooks.effects[hooks.at++] = f; } };
 });
-const server = vi.hoisted(() => ({ review: vi.fn(), authorize: vi.fn(), status: vi.fn(), prepare: vi.fn(), authorizeGroup: vi.fn(), report: vi.fn(), refusal: vi.fn(), resume: vi.fn() }));
+const server = vi.hoisted(() => ({ review: vi.fn(), authorize: vi.fn(), status: vi.fn(), prepare: vi.fn(), authorizeGroup: vi.fn(), report: vi.fn(), refusal: vi.fn(), resume: vi.fn(), decline: vi.fn() }));
 vi.mock('../app/editor-workflow-execution-action', () => ({ editorWorkflowExecutionAvailability: async () => ({ enabled: true, code: null }),
   reviewEditorWorkflow: server.review, authorizeEditorWorkflow: server.authorize }));
 vi.mock('../app/approve-action', () => ({ workflowRunStatusHandoff: server.status, prepareUserFundedGroup: server.prepare, authorizeUserFundedGroup: server.authorizeGroup,
-  reportUserFundedBatch: server.report, reportUserFundedRefusal: server.refusal, cancelWorkflowRunHandoff: vi.fn(), resumeWorkflowRunHandoff: server.resume }));
+  reportUserFundedBatch: server.report, reportUserFundedRefusal: server.refusal, reportUserFundedRejection: server.decline, cancelWorkflowRunHandoff: vi.fn(), resumeWorkflowRunHandoff: server.resume }));
 const browser = vi.hoisted(() => ({ send: vi.fn(), hashes: vi.fn(), handout: vi.fn() }));
 vi.mock('./user-funded-browser', () => ({ evmWalletKind: () => 'INJECTED', batchHandout: browser.handout, batchSponsorshipOf: () => null, keepBatchHandout: () => undefined, sendWalletBatch: browser.send, walletBatchHashes: browser.hashes, walletProfile: async () => ({}),
   signSolanaGroup: vi.fn(), signUserOperation: vi.fn() }));
@@ -89,6 +89,58 @@ beforeEach(() => {
   // The wallet knows only the batch it answered with; its receipts are final at once.
   browser.hashes.mockImplementation(async (id: string) => { if (id !== ANSWERED) throw new Error('EIP5792_UNKNOWN_BUNDLE_ID'); return { hashes: [HASH], failed: false }; });
   browser.send.mockImplementation(sendThen(async onSending => { asked(onSending); return ANSWERED; }));
+});
+
+describe('Editor Batch Payment', () => {
+  beforeEach(() => {
+    const plan = { confirmEachStep: { reason: 'BATCH_PAYMENT_REQUIRES_ATOMIC_EXECUTION' } };
+    const payment = { view: { workflowRun: { run: runView, plan } } };
+    server.authorize.mockResolvedValue({ ok: true, value: { approvalId: APPROVAL, proposal: payment, prepared } });
+    server.status.mockResolvedValue({ ok: true, value: payment });
+  });
+  it('Forget in an unloaded tab hides the workflow but preserves the unanswered payment for other tabs', async () => {
+    browser.send.mockImplementationOnce(sendThen(async f => { asked(f); throw new Error('timeout'); }));
+    expect((await authorizeOnce()).unrecorded).toBe(true);
+    const first = { slots: hooks.slots, effects: hooks.effects };
+    hooks.slots = []; hooks.effects = [];
+    server.status.mockResolvedValueOnce({ ok: false, code: 'WORKFLOW_RUN_NOT_FOUND' });
+    render(); await poll();
+    expect(render().unloaded).toBe(true);
+    render().dismiss();
+    expect(storage.get(STORAGE_KEY)).not.toContain(OWNER);
+    render(); await poll();
+    expect(render().started).toBe(false);
+    hooks.slots = first.slots; hooks.effects = first.effects;
+    render(); await poll();
+    expect(render().unrecorded).toBe(true);
+    await render().authorizeDue();
+    expect(render().error).toBe('WALLET_BATCH_SEND_UNCONFIRMED');
+    expect(walletSent).toBe(1);
+  });
+  it('keeps only the payment guard when dismissing a loaded run while another tab has the preparation', async () => {
+    const state = await authorizeOnce();
+    state.dismiss();
+    expect(stored()?.sent?.batchId).toBe(ANSWERED);
+    expect(storage.get(STORAGE_KEY)).not.toContain(workflow.workflowId);
+    expect(storage.get(STORAGE_KEY)).not.toContain(OWNER);
+    expect(storage.get(STORAGE_KEY)).not.toContain(review.workflowHash);
+  });
+  it('does not report a rejected network switch as a rejected payment', async () => {
+    browser.send.mockImplementationOnce(sendThen(async () => { throw new Error('WALLET_REQUEST_REJECTED'); }));
+    const refused = await authorizeOnce();
+    expect(server.decline).not.toHaveBeenCalled();
+    browser.send.mockImplementationOnce(sendThen(async f => { asked(f); throw new Error('WALLET_REQUEST_REJECTED'); }));
+    await refused.authorizeDue();
+    expect(server.decline).toHaveBeenCalledExactlyOnceWith(APPROVAL, 0, GROUP_ID);
+    expect(stored()?.sent).toBeUndefined();
+  });
+  it('stops on a mismatched status instead of treating it as an unknown id', async () => {
+    browser.hashes.mockRejectedValueOnce(new Error('WALLET_BATCH_STATUS_MISMATCH'));
+    expect((await authorizeOnce()).error).toBe('WALLET_BATCH_STATUS_MISMATCH');
+    expect(browser.hashes).toHaveBeenCalledWith(GROUP_ID, 'eip155:8453');
+    expect(walletSent).toBe(0);
+    expect(server.authorizeGroup).not.toHaveBeenCalled();
+  });
 });
 
 describe('Editor batch send: the attempt is kept only once the wallet is asked to send', () => {

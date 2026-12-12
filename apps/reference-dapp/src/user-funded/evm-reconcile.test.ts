@@ -3,7 +3,7 @@
  * BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (review SEC-2): which wallet transactions carry a prepared batch. An EIP-7702 self-call
  * `execute(bytes32,bytes)` counts only in the default batch mode (all calls, or none): in ERC-7579 'try' mode a failed call does not undo the
  * others, and a native ETH payment leaves no log that could show it failed, so such a call is a calls mismatch, never "paid". A self-call that is
- * not an `execute` at all (another account's own encoding) keeps the existing fallback: its bytes must still hold every call.
+ * not an `execute` at all must also decode for a native Batch Payment. Other workflows retain their existing fallback.
  *
  * Pure checks plus a loopback transport stub (MOCKED; nothing reaches a network and nothing is signed).
  */
@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { erc4337 } from '@defi-workflow-engine/reference-compiler';
 import { guarded } from '../delegation/chains.ts';
 import { evmCallsOf, type EvmGroupCalls } from './evm-calls.ts';
-import { batchCarriesCalls, reconcileWalletBatch } from './evm-reconcile.ts';
+import { batchCarriesCalls, reconcileUserOperation, reconcileWalletBatch } from './evm-reconcile.ts';
 
 const CHAIN = 'eip155:8453', OWNER = '0x' + '11'.repeat(20), A = '0x' + 'a1'.repeat(20), B = '0x' + 'b2'.repeat(20), ROUTER = '0x' + '2626'.repeat(10);
 const ETH = `${CHAIN}/native:ETH`;
@@ -25,6 +25,43 @@ const atomic = erc4337.batchCallData(calls);
 /** The same `execute` with another ERC-7579 mode word (call type 0x01 batch; `exec` 0x01 is 'try': a failed call does not revert the batch). */
 const withMode = (callData: string, mode: string) => callData.slice(0, 10) + mode + callData.slice(10 + 64);
 const TRY_MODE = '01' + '01' + '00'.repeat(30);
+
+describe('Batch Payment receipt validation on mocked Arbitrum One', () => {
+  const arb = { ...group, chain: 'eip155:42161', chainId: 42161,
+    steps: group.steps.map(s => ({ ...s, spend: { ...s.spend, asset: 'eip155:42161/native:ETH' } })) };
+  const hash = '0x' + '77'.repeat(32), other = '0x' + '88'.repeat(32);
+  const receipt = { transactionHash: hash, status: '0x1', from: OWNER, to: OWNER, blockNumber: '0x10', logs: [], gasUsed: '0x5208', effectiveGasPrice: '0x1' };
+  const tx = { hash, from: OWNER, to: OWNER, input: erc4337.simple7702CallData(calls), value: '0x0' };
+  function transport(r: unknown = receipt, transaction = tx, code = '0xef0100' + ROUTER.slice(2)) {
+    return { ...guarded(arb.chain, 'read', 'MOCKED', async (method, _, context) => {
+      if (method === 'eth_getTransactionReceipt') return r;
+      if (method === 'eth_getCode') return code;
+      // Only a historical lookup can reach the provider with this mined transaction.
+      if (method === 'eth_getTransactionByHash') return context?.historicalTransaction ? transaction : null;
+      throw new Error(method);
+    }), batchPayment: true as const };
+  }
+  it('does not count a successful no-code self-call as a native payment', async () => {
+    expect(await reconcileWalletBatch(transport(receipt, tx, '0x'), arb, [hash], '1')).toMatchObject({ status: 'MISMATCH' });
+  });
+  it('looks up the mined transaction historically and binds each native value to its recipient', async () => {
+    expect(await reconcileWalletBatch(transport(), arb, [hash], '1')).toMatchObject({ status: 'RECONCILED' });
+    const swapped = [calls[0]!, { ...calls[1]!, value: calls[2]!.value }, { ...calls[2]!, value: calls[1]!.value }];
+    for (const input of [erc4337.simple7702CallData(swapped), '0xdeadbeef' + tx.input.slice(10)]) {
+      expect(await reconcileWalletBatch(transport(receipt, { ...tx, input }), arb, [hash], '1'))
+        .toMatchObject({ status: 'MISMATCH', code: 'RECONCILIATION_CALLS_MISMATCH' });
+    }
+  });
+  it('requires both RPC reads to identify the reported transaction and an explicit status to decide a revert', async () => {
+    for (const t of [transport({ ...receipt, transactionHash: other }), transport(receipt, { ...tx, hash: other })])
+      expect(await reconcileWalletBatch(t, arb, [hash], '1')).toMatchObject({ status: 'MISMATCH', code: 'RECONCILIATION_TRANSACTION_MISMATCH' });
+    for (const status of [undefined, 'unknown', '0x2'])
+      expect(await reconcileWalletBatch(transport({ ...receipt, status }), arb, [hash], '1')).toEqual({ status: 'PENDING' });
+    expect(await reconcileWalletBatch(transport({ ...receipt, status: '0x0' }), arb, [hash], '1')).toMatchObject({ status: 'REVERTED' });
+    expect(await reconcileUserOperation(transport({ ...receipt, transactionHash: other }), arb, other, hash))
+      .toMatchObject({ status: 'MISMATCH', code: 'RECONCILIATION_TRANSACTION_MISMATCH' });
+  });
+});
 
 describe('SEC-2: a wallet batch counts only as the prepared atomic batch', () => {
   it('the default batch mode carrying exactly the calls matches; the same calls in try mode, or an execute FloFi cannot decode, never do', () => {

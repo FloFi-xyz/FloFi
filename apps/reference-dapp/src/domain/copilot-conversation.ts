@@ -69,7 +69,7 @@ import { formatAssetAmount } from '@defi-workflow-engine/action-registry';
 import { BATCH_PAYMENT_MAX_RECIPIENTS, BATCH_PAYMENT_MIN_RECIPIENTS, BATCH_PAYMENT_NETWORKS, BATCH_PAYMENT_SOLANA_NETWORK, batchPaymentChain, createAuthoredBatchPayment,
   type BatchPaymentInput } from './batch-payment-authoring';
 import type { RobinhoodTransferInput } from './robinhood-transfer-authoring';
-import { amountReading, applyBatchEdit, bareAddress, BATCH_CHAT_COPY, batchChangeView, batchPaymentLines, batchViewOf, cleanPhrase, namedBatchWritten, readBatchEdit,
+import { amountReading, applyBatchEdit, bareAddress, BATCH_CHAT_COPY, batchChangeView, batchDistribution, eachPayment, exactShare, batchPaymentLines, batchViewOf, cleanPhrase, exactBatchNetwork, namedBatchWritten, readBatchEdit,
   resolveBatchRecipient, writtenRecipient, type BatchAnswers, type BatchAsk, type BatchEdit, type BatchRefusal, type NamedPayment } from './batch-payment-chat';
 import { authoringAssetSymbol, resolveNetworkAsset } from './asset-catalogs';
 import { lendingProfileOfReserve } from './supply-authoring';
@@ -208,6 +208,8 @@ export type CopilotConversation = {
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: every saved recipient this conversation has mentioned. Masking keeps using them even if the list is later
    * unavailable, renamed or removed, so a name once masked is never sent to a model in a later turn (local state only, never sent anywhere). */
   readonly recipientMasks?: readonly SavedRecipient[];
+  /** A free-text agent question has no engine draft. Only a subsequent payment composition may use these words. */
+  readonly batchQuestion?: { readonly words: readonly string[]; readonly snapshot: ContextSnapshot } | null;
   /**
    * BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (R09–R12): FloFi's open question about an edit of the Batch Payment ("which Pedro?", "Pedro's
    * address?"): the edit, the answers so far and what was asked, bound to the context it was asked in. Anything but an answer drops it.
@@ -550,7 +552,7 @@ const withUser = (state: CopilotConversation, text: string, agent: boolean = sta
 export const closeSegment = (state: CopilotConversation): CopilotConversation => {
   const { askedAt: _asked, ledger: _ledger, slots: _slots, ...rest } = state;
   void _asked; void _ledger; void _slots;
-  return { ...rest, segment: [], clarifications: 0, draft: null };
+  return { ...rest, segment: [], clarifications: 0, draft: null, ...state.batchQuestion ? { batchQuestion: null } : {} };
 };
 const EMPTY_LEDGER: ConversationLedger = Object.freeze({ asked: [], corrected: [], repeats: 0, turns: 0 });
 /** The ledger after FloFi asks for `fields` (each counted; one already asked in this request is a repeat). */
@@ -1766,6 +1768,14 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
     if (positioned) return positioned;
     const ranged = rangeTurn(state, draft, picked, env, m);
     if (ranged) return ranged;
+    if (draft.intent.kind === 'COMPOSITION' && draft.expected?.includes('network') && draft.intent.actions.every(action =>
+      action.type === 'TRANSFER' && action.network === null) && newestNamedBatch(state, env.recipients ?? [])) {
+      const network = exactBatchNetwork(picked);
+      if (network) {
+        const filled = { ...draft.intent, actions: draft.intent.actions.map(action => ({ ...action, network })) };
+        return { kind: 'LOCAL', ...tallied(resolveIntent(filled, answeredDraft(state, filled, picked), env, null, draft.extras ?? {}), env) };
+      }
+    }
     const filled = answerDraftField(draft.intent, draft.expected ?? [], picked);
     if (filled && !draft.options.some(o => normalize(o.label) === normalize(picked))) return { kind: 'LOCAL', ...withLearning(tallied(resolveIntent(filled, answeredDraft(state, filled, picked), env, null, draft.extras ?? {}), env), env, ['CLARIFICATION_ANSWERED']) };
     const option = draft.options.find(item => normalize(item.label) === normalize(picked));
@@ -1837,14 +1847,28 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   // BUILD-FLOFI-UNIFIED-COPILOT-001: a saved recipient's name and address never leave for a model provider, in the user's words or in FloFi's own
   // (a "which one?" question lists names; a proposal summary carries the address); FloFi resolves them itself.
   const live = env.recipients ?? [], all = next.transcript.map(entry => entry.text).join('\n');
-  const masks = [...state.recipientMasks ?? [], ...live.filter(recipient => !(state.recipientMasks ?? []).some(other => other.id === recipient.id)
+  const previous = state.recipientMasks ?? [];
+  const masks = [...previous, ...live.filter(recipient => !previous.some(other => other.id === recipient.id && other.label === recipient.label && other.address === recipient.address)
     && maskSavedRecipients(all, [recipient]) !== all)].slice(-SAVED_RECIPIENT_LIMITS.maxPerAccount);
-  const maskWith = [...live, ...masks.filter(mask => !live.some(recipient => recipient.id === mask.id))];
+  const maskWith = [...new Set([...live, ...masks])];
   // A saved name's mask is longer than the name: an entry is bounded again after masking, so a reply cut at its bound never grows past it.
   const cap = (entry: TranscriptEntry) => entry.role === 'user' ? COPILOT_LIMITS.maxUserMessageLength : entry.agent ? COPILOT_AGENT_LIMITS.maxTranscriptReplyLength
     : COPILOT_LIMITS.maxAssistantMessageLength;
-  const masked = (entries: readonly TranscriptEntry[]) => entries.map(entry => ({ role: entry.role,
-    text: maskWith.length ? maskSavedRecipients(entry.text, maskWith).slice(0, cap(entry)).replace(/[\uD800-\uDBFF]$/, '') : entry.text }));
+  // The mask list is conversation-local, in stable insertion order even if the address book is reordered.
+  // Never send an account id or use a marker as authority for a destination.
+  const refs = new Map<string, string>();
+  for (const recipient of masks) if (!refs.has(recipient.id)) refs.set(recipient.id, `[#${refs.size + 1}]`);
+  const masked = (entries: readonly TranscriptEntry[], agent = false) => {
+    const messages = entries.map(entry => {
+      const protectedText = maskSavedRecipients(entry.text, maskWith, agent && refs.size > 1 ? refs : undefined);
+      const text = protectedText.length > cap(entry) ? protectedText.slice(0, cap(entry)).replace(/[\uD800-\uDBFF]$/, '').replace(/\[#\d*$/, '') : protectedText;
+      return { role: entry.role, text };
+    });
+    const limit = agent ? COPILOT_AGENT_LIMITS : COPILOT_V2_LIMITS;
+    let size = messages.reduce((total, entry) => total + entry.text.length, 0);
+    while (messages.length && (size > limit.maxRequestCharacters || messages[0]!.role !== 'user')) size -= messages.shift()!.text.length;
+    return messages;
+  };
   if (masks.length) next = { ...next, recipientMasks: masks };
   const forced = forcedLanguage(state, env), turn = { before: state, state: next, snapshot: snapshotOf(env), contextKey: key };
   // The interpreter's request keeps the interpreter's bounds whatever the conversation holds (an agent conversation is longer).
@@ -1853,8 +1877,8 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   if (!env.agent) return { kind: 'REMOTE', request, turn };
   // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: whether FloFi was completing a request before this message (the card cannot say: this message is already
   // in its segment). Only which capabilities the model starts with depends on it.
-  const awaiting = Boolean(state.draft) || state.segment.length > 0;
-  return { kind: 'REMOTE', request, turn, agentRequest: { version: COPILOT_AGENT_VERSION, messages: masked(next.transcript), context: card, contextKey: key,
+  const awaiting = Boolean(state.draft || state.batchQuestion) || state.segment.length > 0;
+  return { kind: 'REMOTE', request, turn, agentRequest: { version: COPILOT_AGENT_VERSION, messages: masked(next.transcript, true), context: card, contextKey: key,
     ...forced ? { replyLanguage: forced } : {}, ...awaiting ? { awaiting: true as const } : {} } };
 }
 /** Finishes a model turn against the current state. A changed workflow, proposal or wallet discards the answer. */
@@ -1872,6 +1896,13 @@ export function finishTurn(turn: PendingTurn, result: CopilotResultV2, env: Copi
   const discarded = (code: string): Result => tallied({ reply: withDraftReminder(reply('FAILED', failureText(code, language), { code }), rollback, language), next: rollback }, env);
   try { intent = parseCopilotIntentV2(withoutRecipientMarker(result.intent)); }
   catch (cause) { return discarded(isCopilotIntentError(cause) && cause.message === TOO_MANY_ACTIONS ? cause.message : 'COPILOT_INTENT_INVALID'); }
+  const held = turn.before.batchQuestion;
+  if (env.agent && held && intent.kind === 'COMPOSITION' && intent.actions.every(action => action.type === 'TRANSFER')
+    && !newestNamedBatch(turn.state, env.recipients ?? []) && !newestWrittenPayments(turn.state).length
+    && matchSavedRecipients(segmentText(turn.state), env.recipients ?? []).kind === 'NONE') {
+    if (contextChange(held.snapshot, snapshotOf(env))) return discarded('COPILOT_CONTEXT_CHANGED');
+    turn = { ...turn, state: { ...turn.state, batchQuestion: null, segment: [...held.words, ...turn.state.segment].slice(-COPILOT_V2_LIMITS.maxSegmentUserTurns) } };
+  }
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (chat review M3): the interpretation may name up to a Batch Payment's recipients only for sends that
   // can be one; any other composition longer than a proposal's steps is discarded exactly as before.
   if (intent.kind === 'COMPOSITION' && intent.actions.length > COPILOT_LIMITS.maxActions && !batchShaped(intent.actions, newestNamedBatch(turn.state, env.recipients ?? [])))
@@ -1950,8 +1981,15 @@ export function finishAgentTurn(turn: PendingTurn, result: CopilotAgentResult, e
   // wallet", test-network wording) read that message only, never the words of an earlier chat. What carries over is the model's own reading of the
   // conversation, and an address the user wrote (`Grounding.addressText`).
   const draft = turn.before.draft, state = turn.state, entry = agentEntry(text || `${COPILOT_TRANSCRIPT.started}${result.lifecycle}`);
+  const held = turn.before.batchQuestion, contacts = env.recipients ?? [];
+  const answer = state.segment.at(-1) ?? '';
+  // A second question can follow a network or per-person answer. Keep only the bounded payment request, never a new topic.
+  const continued = held && !contextChange(held.snapshot, turn.snapshot) && held.words.length < COPILOT_V2_LIMITS.maxSegmentUserTurns
+    && (exactBatchNetwork(answer) || eachPayment(answer, contacts) || /^(?:os dois|as duas|ambos|ambas|both)[.!]?$/i.test(answer.trim()));
+  const words = newestNamedBatch(state, contacts) ? state.segment : continued ? [...held.words, answer] : null;
+  const batchQuestion = !draft && !result.lifecycle && contacts.length && words ? { words, snapshot: turn.snapshot } : null;
   const next: CopilotConversation = draft ? { ...state, draft, segment: state.segment.slice(0, -1), transcript: bounded([...state.transcript, entry]) }
-    : { ...closeSegment(state), transcript: bounded([...state.transcript, entry]) };
+    : { ...closeSegment(state), ...batchQuestion ? { batchQuestion } : {}, transcript: bounded([...state.transcript, entry]) };
   const answered = draft && !result.lifecycle ? withDraftReminder(reply('ANSWER', said, { agent: true }), turn.before, language) : reply('ANSWER', said, { agent: true });
   return tallied({ reply: answered, next, ...result.lifecycle ? { lifecycle: result.lifecycle } : {} } as AgentTurnResult, agentEnv) as AgentTurnResult;
 }
@@ -2648,7 +2686,7 @@ function batchShaped(actions: readonly CopilotAction[], named: ReturnType<typeof
   return sends.every(send => send.network === network && (send.asset === asset || sameWrittenAsset(send.asset, asset)));
 }
 function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind: 'PLAN' }> | null, sequenceActions: readonly CopilotAction[], state: CopilotConversation,
-  env: CopilotEnvironment, notesIn: readonly string[], extras: Extras = {}, named: readonly string[] | null = null): Result {
+  env: CopilotEnvironment, notesIn: readonly string[], extras: Extras = {}, named: readonly string[] | null = null, exactSplit = false): Result {
   const language = intent.language, m = copilotCopy(language), c = intelligenceCopy(language);
   // BUILD-FLOFI-UNIFIED-COPILOT-001: a saved recipient named for a plan fills its send or bridge destination exactly as for a single step (or asks,
   // or refuses a wrong ecosystem); it never silently falls back to the owner's wallet. Saved names never ground a network or token.
@@ -2679,7 +2717,7 @@ function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind:
     if (binding) bound.set(index, binding.copiedCap);
     if (binding?.lendingFunded) borrowFunded.add(index);
     // A funded step's cap is the user's own amount (or the cap they stated): FloFi's provenance, grounded in the same words.
-    const carried: CarriedField[] = plan && plan.steps[index]!.fundedBy !== null || binding?.copiedCap ? ['amount'] : [];
+    const carried: CarriedField[] = exactSplit || plan && plan.steps[index]!.fundedBy !== null || binding?.copiedCap ? ['amount'] : [];
     // CG-005: each step's market token (exact mint) and Solana side are FloFi's own provenance.
     if (extras.market) carried.push(...extras.market.carried);
     if (binding?.inherited) carried.push(action.type === 'BRIDGE' ? 'sourceNetwork' : 'network');
@@ -2839,6 +2877,11 @@ function namedBatchAuthoring(intent: CopilotIntentV2, actions: readonly CopilotA
   // Saved recipients live in the web app's signed-in session only: chat channels and MCP keep their own recipient rules.
   if ((env.surface ?? 'WEB') !== 'WEB' || extras.target || !actions.length || !actions.every(action => action.type === 'TRANSFER')) return null;
   const recipients = env.recipients ?? [], written = newestNamedBatch(state, recipients);
+  const each = eachPayment(state.segment.at(-1) ?? '', recipients);
+  if (!written && each && env.agent && !state.draft && batchTargets(env).length) {
+    const edited = batchEditResult(state, state.segment.at(-1)!, env, intent.language, { op: 'EACH', phrase: '', ...each }, {}, true);
+    if (edited?.kind === 'LOCAL') return { reply: edited.reply, next: edited.next };
+  }
   if (!written) return null;
   const language = intent.language, m = copilotCopy(language), answers = extras.batch ?? {}, { clauses, payments } = written;
   const sends = actions as readonly CopilotTransferAction[], network = sends[0]!.network;
@@ -2847,18 +2890,30 @@ function namedBatchAuthoring(intent: CopilotIntentV2, actions: readonly CopilotA
   const unpaired = () => unpairedPayments(state, m, language, payments.map((payment): WrittenPayment => ({ written: payment.written, readings: clauses[payment.clause]!.readings,
     asset: payment.asset ?? '…', recipient: cleanPhrase(payment.phrase) })), sends.map(send => ({ ...send,
     recipient: send.recipient && groundedAddress(segmentText(state), send.recipient) ? send.recipient : null })), chain);
+  const words = maskSavedRecipients(segmentText(state), recipients);
+  const distribution = batchDistribution(words);
+  const askDistribution = () => question(state, m, BATCH_CHAT_COPY[language].distribution, [], null);
   const amounts: string[] = [];
-  for (const [index, clause] of clauses.entries()) {
+  for (const [index, original] of clauses.entries()) {
+    const clause = each ?? original;
     const reading = amountReading(`amount:${index}`, clause.written, clause.readings, answers);
     if (!reading) return unpaired();
     if ('ask' in reading) return namedBatchQuestion(state, m, language, intent, env, extras, reading.ask);
     amounts.push(reading.amount);
+  }
+  if (distribution !== 'EACH') {
+    const share = sends[0]?.amount;
+    if (clauses.length !== 1 || !share || !each && distribution !== 'SPLIT'
+      || each && canonicalDecimal(share) !== amounts[0]
+      || !exactShare(clauses[0]!.readings.length === 1 ? clauses[0]!.readings[0]! : amounts[0]!, share, payments.length)) return askDistribution();
+    amounts[0] = canonicalDecimal(share);
   }
   const perPayment = sends.length === payments.length, perClause = !perPayment && sends.length === clauses.length;
   const sendOf = (payment: NamedPayment, index: number) => perPayment ? sends[index] : perClause ? sends[payment.clause] : undefined;
   const paired = (perPayment || perClause) && sends.every(send => send.network === network) && payments.every((payment, index) => {
     const send = sendOf(payment, index), typed = writtenRecipient(payment.phrase, recipients);
     if (!send || send.amount === null || canonicalDecimal(send.amount) !== amounts[payment.clause]) return false;
+    if (each?.asset && !sameWrittenAsset(each.asset, send.asset)) return false;
     if (payment.asset && !sameWrittenAsset(payment.asset, send.asset)) return false;
     return send.recipient === null || (typed.kind === 'ADDRESS' && recipientKey(typed.address) === recipientKey(send.recipient));
   });
@@ -2871,11 +2926,15 @@ function namedBatchAuthoring(intent: CopilotIntentV2, actions: readonly CopilotA
     const resolved = resolveBatchRecipient(payment.phrase, recipients, answers, ecosystem);
     if (resolved.kind === 'ASK') return namedBatchQuestion(state, m, language, intent, env, extras, resolved.ask);
     if (resolved.kind === 'REFUSE') return refused(state, m, batchRefusal(resolved.reason, language, network && network !== 'OTHER' ? COPILOT_NETWORK_LABEL[network] : ''));
+    const original = matchSavedRecipients(payment.phrase, state.recipientMasks ?? []);
+    if (original.kind === 'ONE' && !answers.picks?.[recipientLabelKey(cleanPhrase(payment.phrase))]
+      && (original.recipient.address !== resolved.address || !recipients.some(live => live.id === original.recipient.id && live.address === resolved.address)))
+      return refused(state, m, ASSIST_COPY[language].recipientStale);
     if (addresses.some(address => recipientKey(address) === recipientKey(resolved.address))) return refused(state, m, BATCH_PAYMENT_COPY[language].duplicate(resolved.label ?? resolved.address));
     filled.push({ ...sendOf(payment, index)!, amount: amounts[payment.clause]!, recipient: resolved.address });
     addresses.push(resolved.address);
   }
-  return authorSequence(intent, null, filled, state, env, [], extras, addresses);
+  return authorSequence(intent, null, filled, state, env, [], extras, addresses, distribution !== 'EACH');
 }
 /** The Batch Payment(s) an edit may apply to: the visible Batch Payment proposal, else every Batch Payment step of the workflow. */
 type BatchTarget = { readonly nodeId: string | null; readonly input: BatchPaymentInput };
@@ -2896,17 +2955,20 @@ function batchEditTurn(state: CopilotConversation, text: string, env: CopilotEnv
  * An edit of the Batch Payment on its own card: one SET_BATCH_PAYMENT (or a revised Batch Payment proposal), every recipient resolved locally and the
  * whole list re-authored. Null when the words name none of a Batch Payment's recipients (they are read as before).
  */
-function batchEditResult(state: CopilotConversation, text: string, env: CopilotEnvironment, language: CopilotLanguage, edit: BatchEdit, answers: BatchAnswers): TurnStart | null {
+function batchEditResult(state: CopilotConversation, text: string, env: CopilotEnvironment, language: CopilotLanguage, edit: BatchEdit, answers: BatchAnswers, recorded = false): TurnStart | null {
   const recipients = env.recipients ?? [], m = copilotCopy(language), c = BATCH_CHAT_COPY[language];
   const applicable = batchTargets(env).flatMap(target => { const outcome = applyBatchEdit(edit, target.input, recipients, answers); return outcome ? [{ target, outcome }] : []; });
   if (!applicable.length) return null;
-  const base: CopilotConversation = { ...withUser(state, text), language };
+  const base: CopilotConversation = { ...recorded ? state : withUser(state, text), language };
   const chosen = applicable.length === 1 ? applicable[0] : applicable.find(item => item.target.nodeId !== null && item.target.nodeId === state.referents[0]?.step.nodeId);
   if (!chosen) return { kind: 'LOCAL', ...refused(base, m, c.several) };
   const { target, outcome } = chosen;
   // A network the person names must be this payment's own (the words of a saved name never name one).
   const own = networkIdentity(target.input.network)?.copilot ?? null;
-  if (mentionedNetworks(recipients.length ? maskSavedRecipients(text, recipients) : text).some(network => network !== own))
+  const protectedWords = maskSavedRecipients(text, recipients);
+  if (edit.op === 'ADD' && edit.clauses.some(clause => clause.phrases.length > 1) && batchDistribution(protectedWords) !== 'EACH')
+    return { kind: 'LOCAL', ...question(base, m, c.distribution, [], null) };
+  if (mentionedNetworks(protectedWords).some(network => network !== own))
     return { kind: 'LOCAL', ...refused(base, m, c.network(target.input.network)) };
   if (outcome.kind === 'REFUSE') return { kind: 'LOCAL', ...refused(base, m, batchRefusal(outcome.reason, language, target.input.network)) };
   if (outcome.kind === 'ASK') {

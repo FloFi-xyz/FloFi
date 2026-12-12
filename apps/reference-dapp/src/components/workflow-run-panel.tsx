@@ -15,7 +15,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { authorizeUserFundedGroup, authorizeWorkflowRunHandoff, cancelWorkflowRunHandoff, consentUserFundedGroupUpgrade, continueWorkflowRunHandoff,
   declineUserFundedGroupCircle, permitUserFundedGroup, prepareUserFundedGroup, upgradeUserFundedGroup,
-  reportUserFundedBatch, reportUserFundedRefusal, resumeWorkflowRunHandoff, reviewWorkflowRunAuthorization, startUserFundedWorkflowRun, startWorkflowRunHandoff,
+  reportUserFundedBatch, reportUserFundedRefusal, reportUserFundedRejection, resumeWorkflowRunHandoff, reviewWorkflowRunAuthorization, startUserFundedWorkflowRun, startWorkflowRunHandoff,
   workflowRunStatusHandoff } from '../app/approve-action';
 import type { eip5792 } from '@defi-workflow-engine/reference-compiler';
 import { batchHandout, batchSponsorshipOf, entryPointOfGroup, evmWalletKind, isCirclePaid, keepBatchHandout, revokeUserOperation, sendWalletBatch, signCirclePaidGroup,
@@ -112,7 +112,10 @@ function editorAttempt(approvalId: string, group: number): BatchAttempt | null {
     if (!Array.isArray(all)) return null;
     const sent = (all.find(r => Boolean(r) && (r as { approvalId?: unknown }).approvalId === approvalId) as { sent?: unknown } | undefined)?.sent as
       { group?: unknown; batchId?: unknown; attempt?: unknown } | null | undefined;
-    if (!sent || typeof sent !== 'object' || sent.group !== group) return null;
+    if (!sent || typeof sent !== 'object') return null;
+    // A later payment group has replaced this group's marker. A stale tab must never hand the earlier group over again.
+    if ('payment' in sent && sent.payment === true && typeof sent.group === 'number' && sent.group > group) return { at: '' };
+    if (sent.group !== group) return null;
     return sent.attempt === undefined && typeof sent.batchId === 'string' && sent.batchId ? { at: '', batchId: sent.batchId } : { at: '' };
   } catch { return null; }
 }
@@ -127,8 +130,6 @@ function anyAttempt(approvalId: string, group: number): BatchAttempt | null {
  */
 const NOTHING_SENT: ReadonlySet<string> = new Set(['WALLET_REQUEST_REJECTED', 'WALLET_WRONG_NETWORK', 'EVM_WALLET_NOT_FOUND', 'WALLET_BATCH_NOT_SENT',
   'WALLET_ACCOUNT_MISMATCH', 'WALLET_ATTEMPT_UNRECORDABLE', 'GAS_SPONSORSHIP_WALLET_UNSUPPORTED', ...CIRCLE_NOTHING_SENT]);
-/** Whether the owner's wallet knows a batch id (`wallet_getCallsStatus` answers; EIP-5792 5730 or no answer: it does not). */
-const walletKnows = (batchId: string) => walletBatchHashes(batchId).then(() => true, () => false);
 /**
  * States whose own words already say what the wallet answered or the chain decided: only these keep their label when a step or group carries
  * WALLET_BATCH_OUTCOME_UNKNOWN (e.g. a late answer recorded after it). Every other state — BLOCKED ("Stopped before submission") when the run
@@ -168,6 +169,13 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
   // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: a batch the wallet is still reporting, and cancellations of signed operations sent from this page.
   const [waitingBatch, setWaitingBatch] = useState(false), [revocations, setRevocations] = useState<Readonly<Record<number, string>>>({});
   const { run, plan } = claim;
+  const payment = plan.confirmEachStep.reason === 'BATCH_PAYMENT_REQUIRES_ATOMIC_EXECUTION';
+  const readBatch = (index: number, batchId: string) => payment
+    ? walletBatchHashes(batchId, run.groups[index]!.chain) : walletBatchHashes(batchId);
+  const walletKnows = (index: number, batchId: string) => readBatch(index, batchId).then(() => true, cause => {
+    if (payment && cause instanceof Error && cause.message === 'WALLET_BATCH_STATUS_MISMATCH') throw cause;
+    return false;
+  });
   // Owner requirement (FloFi Wallet + Circle): FloFi's consent card while it waits for the owner's answer (the action in flight awaits it), and the
   // step a "Not now" sent to its own flow (said once, until the next action).
   const [consentOffer, setConsentOffer] = useState<CircleConsentOffer | null>(null), [declinedStep, setDeclinedStep] = useState<number | null>(null);
@@ -274,7 +282,7 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
     const stored = anyAttempt(approvalId, index);
     if (stored?.batchId) return recordBatch(index, attemptKey, stored.batchId);
     if (view?.strategy === 'EVM_WALLET_BATCH' && view.batchId) {
-      if (await walletKnows(view.batchId)) return recordBatch(index, attemptKey, view.batchId);
+      if (await walletKnows(index, view.batchId)) return recordBatch(index, attemptKey, view.batchId);
       // The wallet was asked and its answer was lost, and it does not know the group's id. That id is fixed per run and group, so preparing
       // again could not change this answer — it could only fail (e.g. the sent batch made the fresh simulation revert) and hide it.
       if (stored) throw new Error('WALLET_BATCH_SEND_UNCONFIRMED');
@@ -288,7 +296,7 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
     if (p.kind === 'EVM_WALLET_BATCH') {
       const request = p.request as eip5792.SendCallsRequest;
       // The group's batch may already be in the wallet (a reload, a lost answer, an earlier preparation): it is read back by its id, never sent again.
-      const known = request.id ? await walletKnows(request.id) : false;
+      const known = request.id ? await walletKnows(index, request.id) : false;
       const earlier = anyAttempt(approvalId, index);
       let batchId: string;
       if (known) batchId = request.id!;
@@ -308,10 +316,12 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
             // tab's attempt landing in between stops this request too.
             const back = batchAttempts()[attemptKey] as BatchAttempt | null | undefined;
             if (back?.nonce !== nonce) throw new Error(back ? 'WALLET_BATCH_SEND_UNCONFIRMED' : 'WALLET_ATTEMPT_UNRECORDABLE');
-          }, batchSponsorshipOf(p));
+          }, batchSponsorshipOf(p), payment);
         } catch (cause) {
           // Nothing was sent by THIS call: only its own attempt is forgotten (another tab's stays, whatever this call's failure).
           const ownsAttempt = batchAttempts()[attemptKey]?.nonce === nonce;
+          if (payment && ownsAttempt && request.id && cause instanceof Error && cause.message === 'WALLET_REQUEST_REJECTED')
+            void Promise.resolve().then(() => reportUserFundedRejection(approvalId, index, request.id!)).catch(() => undefined);
           if (cause instanceof Error && NOTHING_SENT.has(cause.message) && ownsAttempt) putBatchAttempt(attemptKey, null);
           const refusal = walletBatchRefusalCode(cause);
           if (refusal !== null && ownsAttempt && prepared.value.handout && request.id && typeof p.preparedAt === 'string') {
@@ -346,7 +356,8 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
     const authorized = await authorizeUserFundedGroup(approvalId, index, { kind: 'EVM_WALLET_BATCH', batchId });
     if (!authorized.ok) return authorized;
     // The run recorded the batch: from now on the server holds its id (a reload recovers it from there).
-    putBatchAttempt(attemptKey, null);
+    // A second tab may already have the same valid preparation and a pending status lookup. Keep the answer for its final send check.
+    putBatchAttempt(attemptKey, payment ? { at: new Date().toISOString(), batchId } : null);
     return followBatch(index, batchId, authorized);
   }
   /** Waits for the wallet to settle the batch and reports it: its transactions, or that it failed off chain (nothing was sent). */
@@ -354,7 +365,10 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
     setWaitingBatch(true);
     try {
       for (let i = 0; i < 40; i++) {
-        const done = await walletBatchHashes(batchId).catch(() => null);
+        const done = await readBatch(index, batchId).catch(cause => {
+          if (payment && cause instanceof Error && cause.message === 'WALLET_BATCH_STATUS_MISMATCH') throw cause;
+          return null;
+        });
         if (done?.hashes.length) return reportUserFundedBatch(approvalId, index, [...done.hashes]);
         if (done?.failed) return reportUserFundedBatch(approvalId, index, [], true);
         await new Promise(resolve => setTimeout(resolve, 3_000));
@@ -364,7 +378,7 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
   }
   /** A batch the wallet already sent (e.g. after a reload): its hashes are read back from the wallet and reported. */
   const recoverBatch = (index: number, batchId: string) => act(async () => {
-    const done = await walletBatchHashes(batchId);
+    const done = await readBatch(index, batchId);
     return done?.hashes.length ? reportUserFundedBatch(approvalId, index, [...done.hashes]) : done?.failed ? reportUserFundedBatch(approvalId, index, [], true)
       : workflowRunStatusHandoff(approvalId);
   });

@@ -7,6 +7,10 @@
 import { describe, expect, it } from 'vitest';
 import { createMockedSolanaTransferChain, createMockedSolanaWallet } from '@defi-workflow-engine/reference-compiler';
 import { requirementOf } from '../delegation/steps.ts';
+import { guarded } from '../delegation/chains.ts';
+import { createEvmDouble } from '../delegation/harness/evm-double.ts';
+import { ARBITRUM_MAINNET_SWAP } from '../domain/public-testnet-swap.ts';
+import { evmCallsOf, type EvmGroupCalls } from '../user-funded/evm-calls.ts';
 import { composeWorkflow } from '../engine/strategy-engine';
 import { authorizeGroup, prepareGroup, type Prepared, type SolanaGroupTx, type UserFundedDeps } from '../user-funded/groups.ts';
 import type { GroupPatch, GroupRecord, GroupState, RunPatch, RunRecord, RunStepRecord, StepPatch, WorkflowRunStore } from './pg-store.ts';
@@ -44,7 +48,7 @@ function memoryStore(run: RunRecord, group: GroupRecord, steps: readonly StepSta
     stepTransition: async (_runId: string, index: number, from: readonly StepState[], to: StepState, patch: StepPatch) => {
       const x = s[index];
       if (!x || !from.includes(x.state)) return null;
-      s[index] = { ...x, state: to, code: patch.code !== undefined ? patch.code : x.code, version: x.version + 1 };
+      s[index] = { ...x, ...patch, state: to, version: x.version + 1 };
       writes.push(`step${index}:${to}`);
       return s[index];
     },
@@ -186,6 +190,52 @@ describe('review fix R1: run expiry never blocks a batch the owner\'s wallet may
       confirmPass: async () => { throw new Error('UNEXPECTED_CONFIRM_PASS'); } };
     return { mem, deps, logs };
   }
+
+  it.each([[false, '1', '2'], [true, '1', '2'], [false, '0.1', '0.1']] as const)(
+    'retries an incomplete Arbitrum Batch Payment receipt past expiry (conflict: %s, amounts: %s and %s)', async (conflict, first, second) => {
+    const { mem, deps } = expired({ state: 'SUBMITTED' });
+    const composed = composeWorkflow({ action: 'batch_payment', network: 'arbitrum-one', asset: 'USDC',
+      recipients: [{ recipient: '0x' + 'a1'.repeat(20), amount: first }, { recipient: '0x' + 'b2'.repeat(20), amount: second }] });
+    if (!composed.ok) throw new Error(composed.code);
+    const requirement = requirementOf(composed);
+    if (!requirement.ok) throw new Error(requirement.code);
+    const chain = createEvmDouble(42161, () => NOW.getTime() / 1000, { profile: ARBITRUM_MAINNET_SWAP });
+    chain.control.fund(EOA, 'USDC', 3_000_000n);
+    chain.control.fundNative(EOA, 10n ** 17n);
+    let incomplete = true;
+    const transport = guarded(EVM, 'read', 'MOCKED', async (method, params, context) => {
+      if (method === 'eth_getTransactionByHash' && !context?.historicalTransaction) return null;
+      const value = await chain.rpc(method, params);
+      return incomplete && method === 'eth_getTransactionReceipt' ? { ...value as object, status: undefined } : value;
+    });
+    const userFunded: UserFundedDeps = { chains: [EVM], evm: () => transport, bundler: () => null, solana: null, jupiter: null, now: () => NOW };
+    const prepared = await prepareGroup(userFunded, composed, requirement.value, { runId: mem.run().runId, groupIndex: 0,
+      strategy: 'EVM_WALLET_BATCH', chain: EVM, feePayer: EOA, stepFrom: 0, stepTo: 1 });
+    if (!prepared.ok) throw new Error(prepared.code);
+    const hash = chain.control.walletBatch(EOA, evmCallsOf(prepared.value.prepared.group as EvmGroupCalls));
+    mem.setGroup({ prepared: prepared.value.prepared, submission: { hashes: [hash] } });
+    mem.setRun({ strategy: composed.strategy, workflowHash: composed.workflowHash });
+    const pass = () => userFundedPass({ ...deps, userFunded }, mem.run());
+    expect(await pass()).toMatchObject({ state: 'RUNNING', retryMs: 15_000 });
+    expect(mem.writes).toEqual([]);
+    incomplete = false;
+    if (conflict) {
+      await mem.store.stepTransition(mem.run().runId, 0, ['DELEGATED'], 'FAILED', { code: 'SUBMISSION_REVERTED' });
+      expect(await pass()).toMatchObject({ state: 'ATTENTION', code: 'BATCH_PAYMENT_STEP_MISMATCH' });
+      expect(mem.steps().map(s => s.state)).toEqual(['FAILED', 'UNCERTAIN']);
+      mem.setGroup({ state: 'RECONCILED' });
+      expect(await pass()).toMatchObject({ state: 'ATTENTION', code: 'BATCH_PAYMENT_STEP_MISMATCH' });
+    } else {
+      expect(await pass()).toMatchObject({ state: 'COMPLETED' });
+      expect(mem.steps().map(s => s.outcome?.evidence?.environment)).toEqual(['MOCKED', 'MOCKED']);
+      if (first === '0.1') {
+        const balances = ['a1', 'b2'].map(key => chain.control.tokenBalance(ARBITRUM_MAINNET_SWAP.usdc, '0x' + key.repeat(20)));
+        expect(balances).toEqual([100_000n, 100_000n]);
+        expect(balances[0]! + balances[1]!).toBe(200_000n);
+      }
+    }
+    expect(chain.control.sends()).toBe(0);
+  });
 
   it('a wallet batch still inside its validity at the run\'s expiry stays PREPARED (its answer must still be taken): nothing is written; looked at again at its validUntil', async () => {
     const { mem, deps } = expired({});
