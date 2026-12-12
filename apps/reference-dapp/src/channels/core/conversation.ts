@@ -258,13 +258,19 @@ function withCopilot(state: ChannelState, conversation: CopilotConversation, env
 }
 const choicesOf = (options: readonly string[]): ReplyChoice[] => options.slice(0, 4).map((label, i) => ({ id: `c${i + 1}`, label }));
 
+/**
+ * Telegram renders plain text and turns domains, URLs, @handles and /commands into entities by itself: a CoinGecko name or label must never
+ * become a link or a mention inside FloFi's own message. The web chat's Markdown escapes are not Telegram's, so they are removed.
+ */
+const telegramPlain = (line: string) => line.replace(/\\([\\`*_[\]~|()#>!+.-])/g, '$1').replace(/:\/\//g, ':∕∕')
+  .replace(/(?<=[\p{L}\p{N}])\.(?=\p{L})/gu, '․').replace(/@(?=[\p{L}\p{N}_])/gu, '＠').replace(/(^|\s)\/(?=[\p{L}\p{N}_])/gu, '$1∕');
 /** Telegram is plain text. Keep rows and their ordinals intact across messages, including each network's coverage and source. */
 function marketMessages(body: string): ChannelReply[] {
   const messages: ChannelReply[] = [];
   let part = '';
-  for (const line of body.replace(/^### /gm, '').replace(/^\|[:|-]+\|\n/gm, '').replace(/(?<!\\)[*`]/g, '').split('\n')) {
+  for (const line of body.replace(/^### /gm, '').replace(/^\|[:|-]+\|\n/gm, '').replace(/(?<!\\)[*`]/g, '').split('\n').map(telegramPlain)) {
     // Market labels are already bounded. Leave space under the 4096-character and sealed outbox byte bounds.
-    if (part.length + line.length + 1 > 3900) { messages.push(text(part.trim())); part = ''; }
+    if (part.trim() && part.length + line.length + 1 > 3900) { messages.push(text(part.trim())); part = ''; }
     part += line + '\n';
   }
   if (part.trim()) messages.push(text(part.trim()));

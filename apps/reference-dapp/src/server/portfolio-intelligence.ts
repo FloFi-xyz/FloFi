@@ -29,6 +29,8 @@ const START_TOLERANCE_MS = 2 * DAY_MS;
 type Provider = Pick<CoinGeckoOnchainProvider, 'tokenPrices' | 'walletPnl' | 'ohlcv' | 'tokenPools'>;
 type WalletReader = (input: { readonly evm: string | null; readonly solana: string | null }) => Promise<WalletPortfolio>;
 export type PortfolioAnalysisRequest = { readonly owner: string; readonly days?: number; readonly scope?: PortfolioScope };
+/** `admit`: the caller's market budget, charged with the CoinGecko requests a phase can make before it reads (absent: not metered here). */
+export type PortfolioAnalysisOptions = { readonly admit?: (cost: number) => Promise<boolean> };
 export type PortfolioAnalysisOutcome =
   /** OK: every holding was read, identified and valued; PARTIAL: the analysis says what is missing. */
   | { readonly kind: 'OK' | 'PARTIAL'; readonly analysis: PortfolioAnalysis }
@@ -91,7 +93,7 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
   }
 
   return {
-    async analyze({ owner, days = 1, scope }: PortfolioAnalysisRequest): Promise<PortfolioAnalysisOutcome> {
+    async analyze({ owner, days = 1, scope }: PortfolioAnalysisRequest, { admit }: PortfolioAnalysisOptions = {}): Promise<PortfolioAnalysisOutcome> {
       if ((scope !== undefined && !validPortfolioScope(owner, scope)) || !Number.isInteger(days) || days < 1 || days > PORTFOLIO_MAX_DAYS) return { kind: 'INVALID', code: 'PORTFOLIO_REQUEST_INVALID' };
       const chains = scope?.chains ?? [CHAIN];
       const evm = chains.some(chain => chain !== CHAIN) ? owner.toLowerCase() : null;
@@ -125,6 +127,13 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
       const priceMint = (holding: PortfolioHolding) => holding.address ?? (holding.chain === CHAIN ? WSOL : 'native');
       // A stock token price describes one on-chain token, while the Dashboard shows the multiplier-adjusted share count.
       const priceable = (holding: PortfolioHolding) => holding.displayUnits !== null && (holding.displayBasis === 'RAW' || holding.displayBasis === 'STOCK_MULTIPLIER');
+      // A metered caller is charged the CoinGecko requests this analysis can make before any of them: price batches, the native coin and
+      // wallet PnL per network. A refusal reads nothing upstream.
+      const baseCost = readable.reduce((total, { chain }) => {
+        const mints = new Set(holdings.filter(h => h.chain === chain && priceable(h)).map(priceMint));
+        return total + Math.ceil([...mints].filter(mint => mint !== 'native').length / TOKEN_PRICE_BATCH) + (mints.has('native') ? 1 : 0) + 1;
+      }, 0);
+      if (admit && !await admit(baseCost)) return { kind: 'UNAVAILABLE', code: 'MARKET_REQUEST_LIMITED' };
       const markets = new Map(await Promise.all(readable.map(async ({ chain }) => {
         const mints = holdings.filter(h => h.chain === chain && priceable(h)).map(priceMint);
         return [chain, await prices(chain, [...new Set(mints)])] as const;
@@ -155,7 +164,11 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
       const starts = new Map<string, Awaited<ReturnType<typeof startPrice>>>();
       if (days > 1) {
         const largest = new Map(valued.filter(d => d.valueSource === 'COINGECKO').map(d => [d.key, d]));
-        await Promise.all([...largest.values()].slice(0, PORTFOLIO_HISTORY_ASSETS).map(async draft => {
+        const selected = [...largest.values()].slice(0, PORTFOLIO_HISTORY_ASSETS);
+        // At most three requests each (the token's chart, else its pools and its top pool's chart); refused: the moves say so, nothing is read.
+        if (admit && selected.length && !await admit(selected.length * 3))
+          for (const draft of selected) starts.set(draft.key, { startPriceUsd: null, startAt: null, source: null, pool: null, unavailable: 'MARKET_REQUEST_LIMITED' });
+        else await Promise.all(selected.map(async draft => {
           starts.set(draft.key, await startPrice(draft.holding.chain, draft.mint, days));
         }));
       }

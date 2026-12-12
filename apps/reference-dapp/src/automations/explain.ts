@@ -124,7 +124,7 @@ const MANAGEMENT = new Set(['AUTOMATION_CREATED', 'AUTOMATION_PAUSED', 'AUTOMATI
 const PRODUCED = new Set(['TRIGGERED', 'WATCH_REPORTED']);
 /** Evaluations that explain a missing proposal. */
 const blocking = (outcome: string) => outcome === 'MISSED' || outcome === 'LIMIT_BLOCKED' || outcome === 'WORKFLOW_CHANGED' || outcome === 'STRATEGY_STALE'
-  || outcome === 'COOLDOWN' || PRICE_FAILURE.test(outcome);
+  || outcome === 'COOLDOWN' || outcome === 'ASSET_CATALOG_UNAVAILABLE' || PRICE_FAILURE.test(outcome);
 /** `limits.ts` occurrenceViolation codes, as a reason. */
 const LIMIT_REASON: Readonly<Record<string, readonly [string, string]>> = {
   LIMIT_AMOUNT_PER_EXECUTION: ['the amount is above your maximum per execution', 'o valor está acima do seu máximo por execução'],
@@ -181,6 +181,8 @@ function outcomeSentence(language: Language, outcome: string, detail: Readonly<R
     case 'APPROVAL_APPLIED': return say(language, 'a proposal was loaded into your workflow.', 'uma proposta foi carregada no seu fluxo.');
     case 'OWNER_DISMISSED': return say(language, 'you dismissed a proposal.', 'você recusou uma proposta.');
     case 'OWNER_PREPARED_BUY': case 'OWNER_PREPARED_SELL': return say(language, 'you started your own trade in the Editor.', 'você iniciou uma operação sua no Editor.');
+    // A token rule's swap needs its network's official catalog; without it the crossing is not used (evaluator.ts).
+    case 'ASSET_CATALOG_UNAVAILABLE': return say(language, 'the token\'s official swap catalog could not be loaded, so nothing changed.', 'o catálogo oficial de trocas do token não pôde ser carregado, então nada mudou.');
   }
   if (PRICE_FAILURE.test(outcome)) return say(language, `FloFi had no usable fresh price (${labelOf(language, OUTCOME_LABEL, outcome)}), so nothing changed.`,
     `o FloFi não tinha um preço recente utilizável (${labelOf(language, OUTCOME_LABEL, outcome)}), então nada mudou.`);

@@ -123,6 +123,20 @@ describe('Telegram public Market Intelligence', () => {
   }
   beforeAll(() => setActiveNetworkScope('PUBLIC_MAINNET'));
   afterAll(() => setActiveNetworkScope(null));
+  it('never turns CoinGecko names into links, mentions or commands inside FloFi\'s Telegram messages', async () => {
+    const listed = discover(chain), hostile: MarketDiscoveryView = { ...listed, rows: listed.rows.map((row, i) => i ? row : { ...row,
+      token: { ...row.token, name: 'claim-now.xyz (official)', symbol: '@scam_bot' }, pool: { ...row.pool, name: 'https://evil.example/claim /start', dex: 'evil.example' } }) };
+    const interpret = vi.fn(async () => ({ ok: false as const, code: 'COPILOT_UNAVAILABLE' as const }));
+    const read = marketReader({ discover: async () => ({ ok: true, value: hostile }), research: async () => ({ ok: true, value: research }) });
+    const result = await decideTurn({ state: { ...freshState('EN'), greeted: true }, content: { kind: 'TEXT', text: 'Show me the 10 trending tokens on Base' },
+      optedOut: false, interpret, agent: interpret, market: read, support: 's', privacy: 'p', surface: 'TELEGRAM' });
+    const body = result.replies.map(reply => reply.text).join('\n');
+    expect(body).toContain('claim-now\u2024xyz');
+    expect(body).not.toMatch(/claim-now\.xyz|evil\.example|https?:\/\/|@scam_bot|(?:^|\s)\/start/m);
+    // The web chat's Markdown escapes are not Telegram's: none is shown literally.
+    expect(body).not.toMatch(/\\[-()_.!]/);
+    expect(result.replies.every(reply => reply.text.trim().length > 0)).toBe(true);
+  });
   it('retains the exact contract through discovery, JSON persistence, research and proposal without making a model call', async () => {
     const c = telegram(), listed = await c.say('Show me the 10 trending tokens on Base');
     expect(listed.body).toContain('Base');

@@ -1553,12 +1553,14 @@ function marketExecutionTurn(state: CopilotConversation, text: string, env: Copi
   const network = marketTokenNetwork(tokens[0]!);
   if (!network) return local(refused(start, m, marketExecutionUnsupportedText('NETWORK_CONFLICT', language)));
   const references: string[] = [];
+  // A swap between two market tokens is a same-network swap: only a bridge leg may carry an uncatalogued contract (checked on chain at Simulate).
+  const bridged = order.crossChain && order.direction !== 'PAIR';
   for (const token of tokens) {
-    const reference = marketStrategyAsset(token, order.crossChain);
+    const reference = marketStrategyAsset(token, bridged);
     if (!reference) {
       if (network === 'SOLANA' && token.decimals == null)
         return said(refused(next, m, marketDecimalsText(token, language)), MARKET_EXECUTION_SUMMARY.DECIMALS);
-      return local(refused(start, m, marketExecutionUnsupportedText(marketAssetFailure(token, order.crossChain), language)));
+      return local(refused(start, m, marketExecutionUnsupportedText(marketAssetFailure(token, bridged), language)));
     }
     references.push(reference);
   }

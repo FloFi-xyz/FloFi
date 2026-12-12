@@ -1126,7 +1126,7 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
     'past 48 hours, matching a search, or meeting filters (liquidity, FDV, market cap, volume, price change, pool age) in an order. Each pool and token carries its ' +
     'exact address or mint, decimals and `strategyAsset` (what compose_strategy takes); `coverage` says whether CoinGecko filtered every Solana pool ' +
     '(PROVIDER_FILTERED, Analyst plan) or FloFi filtered a sample of the pages read (LOCAL_SAMPLE), and whether more pages exist. Reference data only: not a ' +
-    'recommendation or a quote. Read only.', MarketSchemas.discover, openWorld, args => discover({ network: 'solana', ...args }));
+    'recommendation or a quote. Read only.', MarketSchemas.discover, openWorld, args => discover({ ...args, network: 'solana' }));
   register('discover_tokens', 'Discover tokens on a network', 'Read CoinGecko pools and tokens on one mainnet. For cross-network comparisons call once per network. ' +
     'Use coverage to distinguish provider filtering from a local sample. Prices and volume belong to pools. Reference only.',
     MultichainMarketSchemas.discover, openWorld, discover);
@@ -1154,7 +1154,7 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
     'reserve and volume; its top pools and DEX distribution; holder count, distribution and top holders; daily price history; recent trades; and CoinGecko\'s ' +
     'factual indicators (mint and freeze authority, honeypot flag, GT score). A section CoinGecko could not answer says why (PLAN_REQUIRED for an Analyst ' +
     'capability) and nothing is estimated in its place. No score, verdict or recommendation. The result\'s `token.strategyAsset` is what compose_strategy takes. ' +
-    'Read only.', MarketSchemas.research, openWorld, ({ mint, ...args }) => researchOne({ network: 'solana', address: mint, ...args }));
+    'Read only.', MarketSchemas.research, openWorld, ({ mint, ...args }) => researchOne({ ...args, network: 'solana', address: mint }));
   register('research_token', 'Research a token', 'Read CoinGecko figures, pools, history, trades, holders and indicators by exact network and contract or mint. ' +
     'Check sections for missing data. strategyAsset can be null even when market data exists. A stock token is distinct from its underlying stock.',
     MultichainMarketSchemas.research, openWorld, researchOne);
@@ -1203,6 +1203,8 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
     if (principal.kind === 'mcp-oauth' && ctx.state && !await ctx.state.oauth.allow(`portfolio:account:${principal.accountId}`, PORTFOLIO_READS_PER_ACCOUNT_HOUR, 3_600, new Date()))
       return failWith('PORTFOLIO_RATE_LIMITED');
     const chosen = readable.slice(0, MAX_ACCOUNT_WALLETS), wallets: Output[] = [];
+    // An EVM wallet is read on every market network: such an analysis also draws on the account's hourly market budget.
+    if (chosen.some(owner => owner.namespace === 'eip155')) await marketBudget();
     const evm = MARKET_NETWORKS.filter(n => n.chain !== SOLANA_MAINNET_CHAIN && (network === 'all' || n.key === network));
     const totals: bigint[] = [];
     let catalogsReady = false;
@@ -1232,7 +1234,7 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
     'from the conversation): balances read on chain by FloFi, valued at CoinGecko reference prices by exact mint; allocation and concentration; 24h price moves, or ' +
     'moves over 2 to 30 days from daily charts; the estimated value change of the current balances (a price effect, never profit); and CoinGecko\'s realized / ' +
     'unrealized PnL where its plan supports it. Unvalued holdings, unlisted tokens and failed reads are reported and the total is then partial. Each asset\'s ' +
-    '`strategyAsset` is what compose_strategy takes. No signature is needed. Read only.', MarketSchemas.portfolio, openWorld, args => analyze({ network: 'solana', ...args }));
+    '`strategyAsset` is what compose_strategy takes. No signature is needed. Read only.', MarketSchemas.portfolio, openWorld, args => analyze({ ...args, network: 'solana' }));
   register('analyze_portfolio', 'Analyze linked wallets', 'Analyze the account’s own consented wallets on one mainnet or all. Balances, allocation, ' +
     'concentration and price moves per wallet. Check valuation completeness and each network’s PnL coverage. A price move is never profit. Read only.',
     MultichainMarketSchemas.portfolio, openWorld, analyze);

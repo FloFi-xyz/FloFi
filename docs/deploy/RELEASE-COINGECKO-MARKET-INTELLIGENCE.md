@@ -79,6 +79,27 @@ See the pull request for the exact certified revision and the CircleCI result. E
    `analyze_solana_portfolio`, then `compose_strategy` with a returned `strategyAsset`, `simulate_strategy`, the approval request, and the wallet
    signature on the approval page.
 
+## Multichain extension (BUILD-FLOFI-MARKET-INTELLIGENCE-MULTICHAIN-001)
+
+Base, Ethereum, Arbitrum One and Robinhood Chain join Solana in discovery, research, comparison, portfolio analysis, the MCP market tools
+(`discover_tokens`, `research_token`, `compare_tokens`, `analyze_portfolio`; the four Solana tools remain), Telegram's public market answers and
+token monitoring. Capability matrix and limits: [build report](../builds/BUILD-FLOFI-MARKET-INTELLIGENCE-MULTICHAIN-001.md). **No migration and no
+new variable.**
+
+- `COINGECKO_API_KEY` / `COINGECKO_API_PLAN`: unchanged; the same key serves the five networks. Telegram market answers and the web chat's
+  multichain portfolio analysis draw on the same web deployment market budget; `FLOFI_COPILOT_TOOLS=off` turns Telegram market answers off.
+- `FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS`: a token swap rule on Base, Ethereum, Arbitrum One or Robinhood Chain is handed to its owner only
+  where that network is listed, as for the existing ETH routes. Notify-only token rules need nothing.
+- Swaps from market data use each network's existing swap flow and gates, and only for assets its official catalog confirms; anything else is
+  refused or, across networks, offered through the universal bridge, whose route is checked at Simulate.
+
+Owner validation on Staging, in addition to the steps above, with a connected EVM wallet: "What is trending on Base?", "Compare the first token
+with ETH on Base", "Research <exact contract> on Arbitrum One", "Show tokenized stocks on Robinhood Chain", "Analyze my portfolio on all networks",
+"Swap 5 USDC into the second token" for a catalog token (Simulate and Review; sign only if you choose to), and a price alert on an Ethereum
+contract. In Telegram: "trending tokens on Ethereum", then "research the second token". In ChatGPT and Claude: the four new tools, then
+`compose_strategy` with a returned `strategyAsset` on its own network. Compare three figures with CoinGecko's pages for the same network and
+contract.
+
 ## Rollback
 
 1. Promote the previous production deployment in Vercel. No database step.

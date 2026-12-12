@@ -43,5 +43,6 @@ it('validates the chain set and wallet family before admitting a multichain read
   const scope = { chains: ['eip155:1', 'eip155:42161'] };
   analyze.mockResolvedValueOnce({ kind: 'UNAVAILABLE', code: 'PORTFOLIO_WALLET_MISMATCH' });
   expect(await analyzePortfolioAction({ owner, days, scope })).toEqual({ ok: false, code: 'PORTFOLIO_WALLET_MISMATCH' });
-  expect(analyze).toHaveBeenCalledWith({ owner, days, scope });
+  // A multichain analysis is metered on the public market budgets (the Solana-only call above is not).
+  expect(analyze).toHaveBeenCalledWith({ owner, days, scope }, { admit: expect.any(Function) });
 });

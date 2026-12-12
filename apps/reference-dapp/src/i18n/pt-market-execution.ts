@@ -11,6 +11,10 @@ export const portugueseMarketExecution: Readonly<Record<string, string>> = Objec
     'Não foi possível verificar o ativo exato e as casas decimais nesta rede. Nenhuma troca foi preparada.',
   'How much should the swap spend? Please specify the quantity in token units. FloFi needs an exact input amount.':
     'Quanto deseja gastar na troca? Indique a quantidade em unidades do token. A FloFi precisa do valor de entrada exato.',
+  'FloFi cannot verify that symbol for this token in the swap catalog. Refer to the token by its position in the list, and name the amount and the asset you spend with a catalog symbol. Nothing was prepared.':
+    'A FloFi não consegue verificar esse símbolo para este token no catálogo de trocas. Indique o token pela posição na lista e informe o valor e o ativo que você gasta com um símbolo do catálogo. Nada foi preparado.',
+  'The swap catalog for this network does not name this contract by a unique symbol, so FloFi cannot prepare that swap. Nothing was prepared.':
+    'O catálogo de trocas desta rede não identifica este contrato por um símbolo único, então a FloFi não pode preparar essa troca. Nada foi preparado.',
   'Exact market asset on {0}. The route and quote must be checked at Simulate.':
     'Ativo exato em {0}. A rota e a cotação precisam ser verificadas na Simulação.',
   'There is no token list in this conversation to refer to yet. Ask for trending or new Solana tokens first, or paste the mint address. Nothing was prepared.':
@@ -25,8 +29,8 @@ export const portugueseMarketExecution: Readonly<Record<string, string>> = Objec
     'Mais de um token desta conversa corresponde a essas palavras, e a FloFi nunca escolhe um pelo nome, símbolo ou posição:',
   'Which one? Say the request again with its mint address, or with its position in the list. Nothing was prepared.':
     'Qual deles? Repita o pedido com o endereço do mint ou com a posição dele na lista. Nada foi preparado.',
-  'To sell a Solana token for an asset on another network, say which network receives it (for example "sell 1000 of the second token for USDC on Base"). Nothing was prepared.':
-    'Para vender um token da Solana por um ativo em outra rede, diga qual rede recebe (por exemplo "venda 1000 do segundo token por USDC na Base"). Nada foi preparado.',
+  'To sell a token for an asset on another network, say which network receives it (for example "sell 1000 of the second token for USDC on Base"). Nothing was prepared.':
+    'Para vender um token por um ativo em outra rede, diga qual rede recebe (por exemplo "venda 1000 do segundo token por USDC na Base"). Nada foi preparado.',
   'CoinGecko did not state the decimals of {0}, so FloFi cannot write an exact reference for it. Research it again, or write it as mint@decimals. Nothing was prepared.':
     'A CoinGecko não informou as casas decimais de {0}, então a FloFi não consegue escrever uma referência exata para ele. Pesquise de novo ou escreva como mint@decimais. Nada foi preparado.',
   '{0}: the token with this exact mint on Solana, from the market data in this conversation.':

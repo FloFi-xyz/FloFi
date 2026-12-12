@@ -246,6 +246,21 @@ describe('native Solana swaps (Jupiter) of discovered tokens, by exact mint', ()
     expect(jupiter(pair.say('Make it the first token instead'))).toMatchObject({ from: `${BONK}@5`, to: `${WOJAK}@6`, amount: '1000' });
   });
 
+  it('reads pasted mints and slippage as what they are, never as an output amount, and never keeps a sale amount for another token', () => {
+    // "into <mint>" names the token received (a mint can start with a digit), not an amount.
+    expect(jupiter(listed().say(`Swap 1000 ${BONK} into ${WOJAK}`))).toMatchObject({ from: `${BONK}@5`, to: `${WOJAK}@6`, amount: '1000' });
+    // A slippage tolerance beside a sale leaves its token amount as written (as before multichain); an output amount is still refused.
+    const market = listed().state.market!;
+    expect(marketExecutionRead('Sell 1000 of the second token for USDC with 1% slippage', market)).toMatchObject({ kind: 'ORDER', order: { direction: 'SELL', amount: '1000', asset: 'USDC' } });
+    expect(marketExecutionRead('Troque 1000 do segundo token por SOL com 1% de slippage', market)).toMatchObject({ kind: 'ORDER', order: { direction: 'SELL', amount: '1000' } });
+    expect(marketExecutionRead('Sell 1000 of the second token for 10 USDC', market)).toMatchObject({ kind: 'UNSUPPORTED', reason: 'UNITS' });
+    // A sale amount is in the spent token's units: "the third token instead" asks for a new amount; the same token keeps it.
+    const previous = { direction: 'SELL', crossChain: false, amount: '1000', asset: 'USDC', network: null, tokens: [market.list[1]!] } as const;
+    expect(marketExecutionRead('The third token instead', market, previous)).toMatchObject({ kind: 'ORDER', order: { direction: 'SELL', amount: null, asset: 'USDC' },
+      tokens: [{ address: WIF }] });
+    expect(marketExecutionRead('Use USDT instead', market, previous)).toMatchObject({ kind: 'ORDER', order: { amount: '1000', asset: 'USDT' }, kept: ['amount'] });
+  });
+
   it('applies as an ordinary Jupiter swap step: the exact mints and decimals in the canonical swap, its route and quote only at Simulate', () => {
     const s = listed(), before = s.workflow;
     s.say('Swap 1000 of the second token into the third token');
@@ -360,12 +375,34 @@ describe('Market Intelligence handoff to existing EVM authoring', () => {
   });
   it('cannot turn output amounts, percentages or untrusted labels into exact input orders', () => {
     for (const text of ['Sell the second token for 10 USDC on Base', 'Sell 2 of the second token for 10 USDC on Base',
-      'Sell 50 percent of the second token for USDC on Base', 'Sell the second token with 50 bps slippage'])
+      'Sell 50 percent of the second token for USDC on Base'])
       expect(marketExecutionRead(text, selected(base).state.market!)).toMatchObject({ kind: 'UNSUPPORTED', reason: 'UNITS' });
+    // A slippage tolerance is never the amount: the order has none, so FloFi asks how much to sell.
+    expect(marketExecutionRead('Sell the second token with 50 bps slippage', selected(base).state.market!)).toMatchObject({ kind: 'ORDER', order: { amount: null } });
     for (const symbol of ['INTO', '10', 'trade', 'please', 'TSLA']) {
       const text = symbol === 'TSLA' ? 'Swap 5 USDC into TSLA on Base' : 'Please trade 10 USDC into ETH on Base with my balance';
       expect(marketExecutionRead(text, selected({ ...base, symbol }).state.market!)?.kind).not.toBe('ORDER');
     }
+  });
+  it('keeps known assets and unverified labels out of exact orders, and never treats a pair as a bridge leg', () => {
+    // cbBTC and DAI are known assets: a request naming them keeps its own routing, even with such a token in the market context.
+    for (const symbol of ['cbBTC', 'DAI']) {
+      const token = { chain: base.chain, address: '0x' + '5'.repeat(40), decimals: 8, symbol, name: null };
+      expect(marketExecutionRead(`Swap 0.01 ${symbol} to USDC on Base`, selected(token).state.market!)).toBeNull();
+    }
+    // An uncatalogued token's CoinGecko label beside an amount is asked about, never read as an asset of another network.
+    const unlisted = { chain: base.chain, address: '0x' + '7'.repeat(40), decimals: 18, symbol: 'PEPE', name: null };
+    expect(marketExecutionRead('Swap 1000 PEPE, the second token, to USDC on Ethereum', selected(unlisted).state.market!))
+      .toMatchObject({ kind: 'UNSUPPORTED', reason: 'LABEL' });
+    // "Cross-chain" written on an "instead" after a swap between two tokens keeps it a same-network swap: an uncatalogued contract never enters it.
+    const market = { list: [base, unlisted], focus: [], ask: null }, previous = { direction: 'PAIR', crossChain: false, amount: '1', asset: null, network: null,
+      tokens: [base, known(base.chain, 'USDC')] } as const;
+    expect(marketExecutionRead('The second token cross-chain instead', market, previous)).toMatchObject({ kind: 'ORDER', order: { direction: 'PAIR', crossChain: true } });
+    const s = session();
+    s.state = { ...s.state, market, marketOrder: previous };
+    const pair = s.say('The second token cross-chain instead')!;
+    noProposal(s, pair);
+    expect(pair.text).toContain('swap catalog');
   });
   it('preserves Ethereum native funding and Arbitrum sale direction in token units', () => {
     const s = selected(known('eip155:1', 'USDC'));

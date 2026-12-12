@@ -116,6 +116,9 @@ describe('explainRuleStatus (recorded facts only)', () => {
     expect(explainRuleStatus(priceRule(), [entry('2026-11-09T09:00:00.000Z', 'CONDITION_NOT_MET', null, observed)], [], 'EN').text)
       .toContain('the price condition was not met (observed ETH $3,120.50).');
     expect(explainRuleStatus(priceRule(), [entry('2026-11-09T09:00:00.000Z', 'COOLDOWN')], [], 'EN').text).toContain('the price crossed during the cooldown');
+    // A token rule whose network's official swap catalog could not be loaded used nothing (evaluator.ts): said plainly, never as a raw code.
+    expect(explainRuleStatus(priceRule(), [entry('2026-11-09T09:00:00.000Z', 'ASSET_CATALOG_UNAVAILABLE')], [], 'EN').text)
+      .toContain('the token\'s official swap catalog could not be loaded, so nothing changed.');
   });
   it('reads a price check that is unchanged since its recorded entry from the rule itself: its latest time and price, never the old price as current', () => {
     const old = { asset: 'ETH', priceUsd: '3120.5', observedAt: '2026-11-09T09:00:00.000Z', source: 'CHAINLINK', evidence: 'PUBLIC_READ_ONLY' };

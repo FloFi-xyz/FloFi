@@ -185,6 +185,29 @@ describe('connected EVM portfolios', () => {
     expect(single).toMatchObject({ kind: 'OK', analysis: { chain: eth, valuation: { totalUsd: '20.00' }, pnl: { realizedUsd: 20 } } });
   });
 
+  it('charges a metered caller before reading CoinGecko: refused, nothing is read; history refused, the moves say so', async () => {
+    const now = () => Date.parse('2026-12-10T12:00:00Z');
+    const fetcher = vi.fn(async (url: string) => url.includes('/token_price/')
+      ? Response.json({ data: { attributes: { token_prices: { [token]: '5' } } } }) : Response.json({ data: { attributes: {} } }));
+    const native = vi.fn(async () => ({ kind: 'FOUND' as const,
+      asset: { id: 'ethereum', slug: 'ethereum', usd: 3000, change24h: 2, volume24hUsd: null, marketCapUsd: null, history: null } }));
+    const service = createPortfolioIntelligence({ wallet: snapshot, provider: createCoinGeckoOnchainProvider({ env: PRO, fetcher, now }), now, native });
+    // Base, Ethereum and Robinhood Chain are read (Arbitrum One is unavailable): a price batch and wallet PnL each, and the native coin on Base.
+    const refused = vi.fn(async () => false);
+    expect(await service.analyze({ owner, scope: { chains }, days: 7 }, { admit: refused })).toEqual({ kind: 'UNAVAILABLE', code: 'MARKET_REQUEST_LIMITED' });
+    expect(refused).toHaveBeenCalledExactlyOnceWith(7);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(native).not.toHaveBeenCalled();
+    // The prices are admitted, the history (three tokens, at most three requests each) is not: no chart is read and each move says why.
+    const admit = vi.fn(async (cost: number) => cost !== 9);
+    const result = await service.analyze({ owner, scope: { chains }, days: 7 }, { admit });
+    if (!('analysis' in result)) throw new Error(result.code);
+    expect(admit.mock.calls).toEqual([[7], [9]]);
+    expect(fetcher.mock.calls.some(([url]) => url.includes('/ohlcv/') || url.includes('/pools'))).toBe(false);
+    expect(result.analysis.assets.filter(asset => !asset.native).map(asset => asset.period?.unavailable)).toEqual(['MARKET_REQUEST_LIMITED', 'MARKET_REQUEST_LIMITED',
+      'MARKET_REQUEST_LIMITED']);
+  });
+
   it('rejects a foreign EVM wallet or a missing secondary Solana account before market calls', async () => {
     const { provider: cg, fetcher } = provider(DEMO);
     const service = createPortfolioIntelligence({ wallet: snapshot, provider: cg });

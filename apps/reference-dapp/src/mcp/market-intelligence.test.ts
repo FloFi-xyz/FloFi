@@ -248,10 +248,16 @@ describe('Multichain market reads through the MCP gateway', () => {
     expect(composed.output, composed.text).toMatchObject({ ok: true, readiness: { ownerAuthorization: 'NONE', submission: 'NOT_SUBMITTED' } });
     const { workflow } = composed.output as { workflow: { nodes: { inputs: { name: string; value: unknown }[] }[] } };
     expect(workflow.nodes[0]!.inputs.find(input => input.name === 'asset-out')?.value).toMatchObject({ chainId: 'eip155:8453', address: weth, decimals: 18 });
-    expect(composed.output.strategy).toMatchObject({ amount: '10', network: 'base' });
-    for (const [network, token] of [['base', weth + '@6'], ['base', other + '@18'], ['ethereum', weth + '@18']]) {
+    // One meaning, one hash: the exact contract is published as the catalog's own symbol, so both forms compose the same workflow.
+    expect(composed.output.strategy).toMatchObject({ amount: '10', network: 'base', outputAsset: 'WETH' });
+    const bySymbol = await client.callTool('compose_strategy', { strategy: { action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'WETH', amount: '10' },
+      expectedStepCount: 1 });
+    expect((bySymbol.output as { workflowHash: string }).workflowHash).toBe((composed.output as { workflowHash: string }).workflowHash);
+    // Refusals keep the catalog's own reason: a decimals mismatch, an asset it does not list, another network's contract, a test network.
+    for (const [network, token, code] of [['base', weth + '@6', 'ASSET_DECIMALS_MISMATCH'], ['base', other + '@18', 'ASSET_CATALOG_UNAVAILABLE' /* the official list is not loaded here: never "unknown" */],
+      ['ethereum', weth + '@18', 'ASSET_CATALOG_UNAVAILABLE'], ['base-sepolia', weth + '@18', 'ASSET_UNKNOWN']]) {
       const bad = await client.callTool('compose_strategy', { strategy: { action: 'swap', network, inputAsset: 'USDC', outputAsset: token, amount: '10' } });
-      expect(bad.output).toMatchObject({ ok: false });
+      expect(bad.output, `${network} ${token}`).toMatchObject({ ok: false, code });
     }
     expect(runtime.calls).toEqual([]);
   });

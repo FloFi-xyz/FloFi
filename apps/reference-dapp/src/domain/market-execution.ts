@@ -44,7 +44,7 @@ export type MarketOrderMemory = MarketOrder & { readonly tokens: readonly Market
 export type MarketExecutionRead =
   | { readonly kind: 'ORDER'; readonly order: MarketOrder; readonly tokens: readonly MarketTokenRef[]; readonly kept: readonly ('amount' | 'asset' | 'network')[] }
   | { readonly kind: 'AMBIGUOUS'; readonly candidates: readonly MarketTokenRef[] }
-  | { readonly kind: 'UNSUPPORTED'; readonly reason: 'NO_LIST' | 'POSITION' | 'NO_FOCUS' | 'TOO_MANY' | 'NETWORK_CONFLICT' | 'CATALOG' | 'UNLISTED' | 'DECIMALS' | 'UNITS' };
+  | { readonly kind: 'UNSUPPORTED'; readonly reason: 'NO_LIST' | 'POSITION' | 'NO_FOCUS' | 'TOO_MANY' | 'NETWORK_CONFLICT' | 'CATALOG' | 'UNLISTED' | 'DECIMALS' | 'UNITS' | 'LABEL' | 'SYMBOL' };
 /** The most tokens one request may name: a sequence holds at most three steps (`COPILOT_LIMITS.maxActions`). */
 export const MARKET_ORDER_TOKENS = 3;
 
@@ -82,7 +82,7 @@ const LISTED = word(String.raw`(?:on|in|of|from)\s+(?:the\s+)?list|listed|da\s+l
 // The token researched or compared last, in the singular and in the plural.
 const FOCUS_ONE = word(String.raw`(?:the|that|this)\s+(?:token|coin|one|tokenized\s+stock)\s+(?:(?:that\s+)?(?:we|you|i)\s+)?(?:just\s+)?(?:analy[sz]ed|researched|looked\s+(?:at|into)|checked|discussed|compared)|the\s+(?:analy[sz]ed|researched)\s+(?:token|coin)|(?:this|that|the\s+same)\s+(?:(?:base|ethereum|arbitrum(?:\s+one)?|robinhood(?:\s+chain)?|solana)\s+)?(?:token|coin|stock)|(?:o|a|pelo|pela|no|na|do|da)\s+(?:token|moeda)\s+(?:que\s+)?(?:(?:n[óo]s|voc[êe]|eu)\s+)?(?:acab(?:amos|ou|ei)\s+de\s+)?(?:analis|pesquis|compar|olh|v)\w*|(?:token|moeda)\s+(?:analisad|pesquisad)[oa]|(?:esse|este|nesse|neste|desse|deste|pelo\s+mesmo|o\s+mesmo|mesmo)\s+(?:token|moeda)|(?:essa|esta|nessa|nesta|dessa|desta|pela\s+mesma|a\s+mesma)\s+moeda`);
 const FOCUS_ALL = word(String.raw`(?:the\s+)?(?:tokens|coins|ones)\s+(?:(?:that\s+)?(?:we|you|i)\s+)?(?:just\s+)?(?:compared|analy[sz]ed|researched)|both(?:\s+of\s+them)?|each\s+of\s+them|(?:os|as|dos|das|nos|nas)\s+(?:tokens|moedas|dois|duas)\s+(?:que\s+)?(?:(?:n[óo]s|voc[êe]|eu)\s+)?(?:acab(?:amos|ou|ei)\s+de\s+)?(?:compar|analis|pesquis)\w*|ambos|ambas|cada\s+um\s+deles|cada\s+uma\s+delas`);
-const NOT_A_TOKEN = new Set(['SOL', 'USDC', 'USDT', 'ETH', 'WETH', 'BTC', 'WBTC', 'USD', 'USDG', 'THE', 'IT', 'A', 'AN', 'OF', 'TO', 'O', 'E', 'DE', 'DO', 'DA', 'EM', 'NA', 'NO',
+const NOT_A_TOKEN = new Set(['SOL', 'USDC', 'USDT', 'ETH', 'WETH', 'BTC', 'WBTC', 'CBBTC', 'DAI', 'USD', 'USDG', 'THE', 'IT', 'A', 'AN', 'OF', 'TO', 'O', 'E', 'DE', 'DO', 'DA', 'EM', 'NA', 'NO',
   'ME', 'MY', 'ON', 'IN', 'FOR', 'POR', 'PARA', 'AND', 'OR', 'BASE', 'SOLANA', 'TOKEN', 'TOKENS', 'COIN', 'ONE', 'SWAP', 'BUY', 'SELL', 'BRIDGE']);
 // Units that follow a number without being an asset ("5 bps", "3 tokens", "20 dollars").
 const NOT_AN_ASSET = new Set(['bps', 'bp', 'x', 'k', 'm', 'mil', 'mi', 'tokens', 'token', 'coins', 'coin', 'moedas', 'moeda', 'of', 'de', 'do', 'da', 'each', 'cada', 'dollars', 'dollar',
@@ -133,10 +133,12 @@ export function marketStrategyAsset(token: Identity, crossChain = false): string
     ? `${addressOf(token)}@${token.decimals}` : null;
 }
 
-export function marketAssetFailure(token: Identity, crossChain: boolean): 'DECIMALS' | 'CATALOG' | 'UNLISTED' {
-  if (!crossChain && chainOf(token) !== SOLANA_MAINNET_CHAIN && token.address !== 'native'
-    && resolveAssetReference(chainOf(token), token.address).kind !== 'FOUND') return officialCatalogLoaded(chainOf(token)) ? 'UNLISTED' : 'CATALOG';
-  return 'DECIMALS';
+export function marketAssetFailure(token: Identity, crossChain: boolean): 'DECIMALS' | 'CATALOG' | 'UNLISTED' | 'SYMBOL' {
+  if (crossChain || chainOf(token) === SOLANA_MAINNET_CHAIN || token.address === 'native') return 'DECIMALS';
+  const found = resolveAssetReference(chainOf(token), token.address);
+  if (found.kind !== 'FOUND') return officialCatalogLoaded(chainOf(token)) ? 'UNLISTED' : 'CATALOG';
+  // Listed at these decimals, but its catalog symbol does not name it alone: the canonical strategy cannot carry it by symbol.
+  return token.decimals == null || token.decimals === found.asset.decimals ? 'SYMBOL' : 'DECIMALS';
 }
 
 /** An amount as written: "10", "0.5", "1,5" (one and a half). "1,000" and "1.000" read two ways, so they are left for FloFi to ask about. */
@@ -153,6 +155,20 @@ function verifiedSymbol(token: MarketTokenRef): string | null {
   if (chainOf(token) === SOLANA_MAINNET_CHAIN) return token.symbol;
   if (token.address === 'native') return 'ETH';
   return exactCatalogSymbol(chainOf(token), token.address, token.decimals ?? null);
+}
+/** An exact EVM contract or Solana mint as written (never an amount). */
+const ADDRESS_WRITTEN = /(?<![A-Za-z0-9])(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})(?![A-Za-z0-9])/g;
+const SLIPPAGE_WORD = String.raw`(?:slippage|slip|deslizamento|derrapagem|toler(?:ance|[aâ]ncia))`;
+const RATE = String.raw`\d+(?:[.,]\d+)?\s*(?:%|percent\b|por\s+cento\b|bps?\b|basis\s+points?\b|pontos?\s+(?:de\s+)?base\b)`;
+/** A slippage tolerance as written: "with 1% slippage", "slippage of 50 bps", "com 0,5% de deslizamento". */
+const SLIPPAGE_WRITTEN = new RegExp(String.raw`(?:(?:max(?:imum)?|m[aá]xim[oa])\s+)?${RATE}\s*(?:(?:of|de)\s+)?(?:(?:max(?:imum)?|m[aá]xim[oa])\s+)?${SLIPPAGE_WORD}`
+  + String.raw`|${SLIPPAGE_WORD}\s*(?:(?:of|de|at|em|is|up\s+to|até|max(?:imum)?|:|=)\s*)*(?:${RATE}|\d+(?:[.,]\d+)?)`, 'giu');
+/** A CoinGecko label of an EVM token the swap catalog does not confirm, written as the unit of an amount ("1000 PEPE"). */
+function unverifiedLabelWritten(text: string, token: MarketTokenRef): boolean {
+  const label = token.symbol?.trim();
+  if (chainOf(token) === SOLANA_MAINNET_CHAIN || token.address === 'native' || !label || label.length < 2 || NOT_A_TOKEN.has(label.toUpperCase())
+    || verifiedSymbol(token) !== null) return false;
+  return new RegExp(String.raw`\d\s*\$?${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\p{L}\p{N}])`, 'iu').test(text);
 }
 function spendsToken(text: string, tokens: readonly MarketTokenRef[]): boolean {
   if (BUY.test(text)) return false;
@@ -186,7 +202,8 @@ function amountAndAsset(text: string, tokens: readonly MarketTokenRef[], directi
     const usd = USD_AMOUNT.exec(text);
     if (usd) amount = amountWritten((usd[1] ?? usd[2])!);
     // "Sell 1000 of the second token": a bare number is the token's amount; a position ("token 2", "the first 3") never is.
-    else if (direction === 'SELL') for (const bare of text.matchAll(/(?<![\p{L}\p{N}.,$#])(\d+(?:[.,]\d+)*)(?![\p{L}\p{N}%]|[.,]\d)/gu)) {
+    // A percentage or basis points ("50 bps", "1 %") is never a quantity of the token.
+    else if (direction === 'SELL') for (const bare of text.matchAll(/(?<![\p{L}\p{N}.,$#])(\d+(?:[.,]\d+)*)(?![\p{L}\p{N}%]|[.,]\d|\s*(?:%|percent\b|por\s+cento\b|bps?\b|basis\s+points?\b|pontos?\s+(?:de\s+)?base\b))/giu)) {
       if (/(?:token|item|number|n[úu]mero|top|first|#)\s*$/iu.test(text.slice(0, bare.index)) || /^\s*(?:primeir|tokens?\b|coins?\b|moedas?\b)/iu.test(text.slice(bare.index + bare[0].length))) continue;
       amount = amountWritten(bare[1]!); break;
     }
@@ -346,10 +363,14 @@ export function marketExecutionRead(text: string, context: MarketContext | null,
   if (tokens.some(token => marketTokenNetwork(token) !== target)) return { kind: 'UNSUPPORTED', reason: 'NETWORK_CONFLICT' };
   // No conversion of a USD price to a token quantity. An exact-input swap needs an amount in the asset spent.
   if ((direction === 'SELL' || direction === 'BUY' && target !== 'SOLANA') && USD_AMOUNT.test(text)) return { kind: 'UNSUPPORTED', reason: 'UNITS' };
-  // Never treat an output amount, percentage or slippage tolerance as a quantity of the input token.
-  if (direction !== 'BUY' && /(?:\d\s*(?:%|percent\b|por cento\b|bps?\b)|\b(?:for|into|to|por|para|em)\s+\d)/iu.test(text))
+  // A slippage tolerance is not an amount, and neither is an exact address or a position ("into 0x…", "to the 2nd"): both are set aside first.
+  const plain = text.replace(ADDRESS_WRITTEN, ' ').replace(SLIPPAGE_WRITTEN, ' ');
+  // Never treat an output amount ("for 10 USDC") or a percentage of a balance as a quantity of the input token.
+  if (direction !== 'BUY' && /(?:\d\s*(?:%|percent\b|por cento\b|bps?\b)|\b(?:for|into|to|por|para|em)\s+\d(?![\d.,]*(?:st|nd|rd|th|º|ª)(?![\p{L}])))/iu.test(plain))
     return { kind: 'UNSUPPORTED', reason: 'UNITS' };
-  const written = amountAndAsset(text, tokens, direction === 'BUY' ? 'BUY' : 'SELL');
+  // An EVM token's CoinGecko label the catalog does not confirm, written with an amount, is neither the token's own unit nor a funding asset: ask.
+  if (tokens.some(token => unverifiedLabelWritten(plain, token))) return { kind: 'UNSUPPORTED', reason: 'LABEL' };
+  const written = amountAndAsset(plain, tokens, direction === 'BUY' ? 'BUY' : 'SELL');
   // A swap between two tokens spends an amount of the first token: a dollar figure is not one, so it is asked for, never converted.
   if (direction === 'PAIR' && USD_AMOUNT.test(text)) written.amount = null;
   const kept: ('amount' | 'asset' | 'network')[] = [];
@@ -357,7 +378,10 @@ export function marketExecutionRead(text: string, context: MarketContext | null,
     if (value !== null || !instead || before === null || previous!.direction !== direction) return value;
     kept.push(field); return before;
   };
-  const amount = keep(written.amount, 'amount', previous?.amount ?? null), asset = keep(written.asset, 'asset', previous?.asset ?? null);
+  // A sale or a pair spends the market token itself: its amount is in that token's units, so it is never kept for another token.
+  const spent = direction === 'PAIR' ? tokens.slice(0, 1) : tokens, before = previous && (previous.direction === 'PAIR' ? previous.tokens.slice(0, 1) : previous.tokens);
+  const sameSpent = direction === 'BUY' || (before !== null && before.length === spent.length && spent.every((token, index) => sameToken(token, before[index]!)));
+  const amount = sameSpent ? keep(written.amount, 'amount', previous?.amount ?? null) : written.amount, asset = keep(written.asset, 'asset', previous?.asset ?? null);
   const other = network === null && copilotNetworksMentioned(text).includes(target) ? null : keep(network, 'network', previous?.network ?? null);
   if (other === target) return { kind: 'UNSUPPORTED', reason: 'NETWORK_CONFLICT' };
   const crossChain = other !== null || BRIDGE.test(text);
@@ -374,6 +398,8 @@ const REASONS: Readonly<Record<Extract<MarketExecutionRead, { kind: 'UNSUPPORTED
   UNLISTED: 'This contract is outside the swap catalog for this network. FloFi cannot prepare that swap.',
   DECIMALS: 'The exact asset and decimals could not be verified for this network. No swap was prepared.',
   UNITS: 'How much should the swap spend? Please specify the quantity in token units. FloFi needs an exact input amount.',
+  LABEL: 'FloFi cannot verify that symbol for this token in the swap catalog. Refer to the token by its position in the list, and name the amount and the asset you spend with a catalog symbol. Nothing was prepared.',
+  SYMBOL: 'The swap catalog for this network does not name this contract by a unique symbol, so FloFi cannot prepare that swap. Nothing was prepared.',
   NO_LIST: 'There is no token list in this conversation to refer to yet. Ask for trending or new Solana tokens first, or paste the mint address. Nothing was prepared.',
   POSITION: 'That position is not in the list FloFi showed. Use a number from the list, or paste the mint address. Nothing was prepared.',
   NO_FOCUS: 'No token has been researched in this conversation yet. Research one first (for example "research the second token"), or paste its mint address. Nothing was prepared.',
@@ -388,7 +414,7 @@ export function marketExecutionAmbiguous(candidates: readonly MarketTokenRef[], 
   return { text: lines.join('\n'), options: [] };
 }
 export const marketSellText = (language: Language): string => translate(language,
-  'To sell a Solana token for an asset on another network, say which network receives it (for example "sell 1000 of the second token for USDC on Base"). Nothing was prepared.');
+  'To sell a token for an asset on another network, say which network receives it (for example "sell 1000 of the second token for USDC on Base"). Nothing was prepared.');
 export const marketDecimalsText = (token: MarketTokenRef, language: Language): string => translate(language,
   'CoinGecko did not state the decimals of {0}, so FloFi cannot write an exact reference for it. Research it again, or write it as mint@decimals. Nothing was prepared.', mintLine(token, language));
 const KEPT: Readonly<Record<string, string>> = { amount: 'the amount', asset: 'the asset', network: 'the network' };

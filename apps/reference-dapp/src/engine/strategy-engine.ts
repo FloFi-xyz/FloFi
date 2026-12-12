@@ -208,8 +208,10 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
         if (/^0x/i.test(written)) {
           const identity = networkIdentity(spec.network);
           const [address, decimals] = written.split('@');
-          if (!identity?.catalog || identity.environment !== 'MAINNET' || !address || !decimals
-            || !exactCatalogSymbol(identity.chain, address, Number(decimals))) return refuse('ASSET_UNKNOWN');
+          if (!identity?.catalog || identity.environment !== 'MAINNET' || !address || !decimals) return refuse('ASSET_UNKNOWN');
+          // The catalog's own refusal (unavailable, decimals mismatch, unknown) first; then the symbol must name this exact asset alone.
+          authoringAssetSymbol(identity.chain, written);
+          if (!exactCatalogSymbol(identity.chain, address, Number(decimals))) return refuse('ASSET_REFERENCE_AMBIGUOUS');
         }
         if (spec.network !== 'solana') return symbol(spec.network, written);
         // CG-007: an exact SPL mint with its decimals (`mint@decimals`, the `strategyAsset` FloFi's market tools return) is never matched by symbol: SOL,
