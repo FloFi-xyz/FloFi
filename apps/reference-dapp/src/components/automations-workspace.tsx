@@ -266,9 +266,15 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
 
   const routes = useMemo(() => capabilities.routes.filter(r => r.asset === d.asset), [capabilities, d.asset]);
   const route: RouteCapability | undefined = routes.find(r => r.network === d.network);
+  // The network follows the asset: it is kept while the chosen asset has a usable route there, otherwise the first usable route is chosen
+  // (BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: native ETH has no test-network route, so ETH → WETH must not stay on a mainnet the deployment gates off).
   useEffect(() => {
-    if (!routes.some(r => r.network === d.network) && routes[0]) setD(prev => ({ ...prev, network: (routes.find(r => r.executable) ?? routes[0]!).network }));
-  }, [d.network, routes]);
+    const usable = (r: RouteCapability) => r.executable || mayOwn(r, otherWallet);
+    const current = routes.find(r => r.network === d.network);
+    if (current && usable(current)) return;
+    const next = routes.find(usable) ?? current ?? routes[0];
+    if (next && next.network !== d.network) setD(prev => ({ ...prev, network: next.network }));
+  }, [d.network, routes, otherWallet]);
   // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a route of the other wallet kind is owned by the person's wallet of that kind (`RouteWallet`). Its own
   // capabilities are read for that wallet (the server decides, as for the shown wallet); until it is connected and its session proven (or held by the
   // signed-in account) the form asks for exactly that, in place, and keeps the draft.

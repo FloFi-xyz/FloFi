@@ -115,6 +115,19 @@ describe('Guided automation creation', () => {
     await submit(tree); tree = form(initial); change(tree, 'Time zone', 'Europe/Lisbon'); await submit(form(initial)); await submit(form(initial));
     expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ name: `Weekly ${asset}`, action: { kind: 'ROUTE', asset, side: 'BUY', network: 'base', amount: '10', slippageBps: 100 } }));
   });
+  it('changing the asset moves the network to a route that can run, never keeping one the deployment gates off', async () => {
+    // Native ETH runs only on mainnets (gated off here); WETH also runs on Base Sepolia.
+    const gated = { executable: false, reason: 'MAINNET_HANDOFF_DISABLED_BY_POLICY' };
+    const caps: CapabilityView = { ...capabilities, routes: [{ asset: 'ETH', network: 'base', networkLabel: 'Base', base: 'ETH', quote: 'USDC', fundsClass: 'REAL_FUNDS', ...gated },
+      { asset: 'WETH', network: 'base', networkLabel: 'Base', base: 'WETH', quote: 'USDC', fundsClass: 'REAL_FUNDS', ...gated },
+      { asset: 'WETH', network: 'base-sepolia', networkLabel: 'Base Sepolia', base: 'WETH', quote: 'USDC', executable: true, reason: null, fundsClass: 'TEST_FUNDS' }] };
+    const initial = { kind: 'PRICE_TRIGGER' as const, name: 'ETH dip', asset: 'ETH' as const, amount: '100', threshold: '3000' };
+    form(initial, caps); let tree = form(initial, caps);
+    expect(find(tree, e => e.props['aria-label'] === 'Network').value).toBe('base');
+    change(tree, 'Watched asset', 'WETH'); form(initial, caps); tree = form(initial, caps);
+    expect(find(tree, e => e.props['aria-label'] === 'Network').value).toBe('base-sepolia');
+    expect(find(tree, e => e.type === 'button' && textOf(e) === 'Continue').disabled).toBe(false);
+  });
   it('a WETH price trigger watches ETH\'s price and trades WETH', async () => {
     const initial = { kind: 'PRICE_TRIGGER' as const, name: 'WETH dip', asset: 'WETH' as const, amount: '10', threshold: '3000' };
     await submit(form(initial)); await submit(form(initial)); await submit(form(initial));
