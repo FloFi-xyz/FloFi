@@ -41,7 +41,7 @@ const LimitsInput = Type.Object({
   maxSlippageBps: Type.Union([Type.Integer({ minimum: 0, maximum: 10_000 }), Type.Null()]),
 }, strict);
 const RouteAction = Type.Object({ kind: Type.Literal('ROUTE'), asset: Asset, side: literalUnion(['BUY', 'SELL'] as const),
-  network: literalUnion(['base', 'base-sepolia', 'ethereum-sepolia', 'solana', 'solana-devnet', 'ethereum'] as const), amount: Decimal,
+  network: literalUnion(['base', 'base-sepolia', 'ethereum-sepolia', 'solana', 'solana-devnet', 'ethereum', 'arbitrum-one', 'robinhood'] as const), amount: Decimal,
   slippageBps: Type.Integer({ minimum: 0, maximum: 10_000 }) }, strict);
 /** CG-008: a Solana token by exact mint (Market Intelligence). The symbol is display only; control, bidirectional and invisible characters are refused. */
 const TokenRef = Type.Object({ network: Type.Literal('solana'), mint: Type.String({ pattern: '^[1-9A-HJ-NP-Za-km-z]{32,44}$' }), decimals: Type.Integer({ minimum: 0, maximum: 255 }),

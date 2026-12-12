@@ -97,8 +97,9 @@ workflow. Likewise, after the owner adds an automation proposal to their workflo
 automation limits bound what FloFi proposes, not what the owner later chooses to sign.
 
 **Assets, honestly.** Observation: ETH, BTC, SOL (when the price source serves them). Execution: FloFi is a Mainnet-only product
-(BUILD-FLOFI-MAINNET-PRODUCT-001), so the workspace offers mainnet routes only — USDC ⇄ WETH on Base and Ethereum, USDC ⇄ SOL on Solana
-(a Solana route needs a Solana wallet session). A route is executable only when this deployment's flow gates allow it and its network is
+(BUILD-FLOFI-MAINNET-PRODUCT-001), so the workspace offers mainnet routes only — USDC ⇄ WETH on Base, Ethereum and Arbitrum One,
+USDG ⇄ WETH on Robinhood Chain (BUILD-FLOFI-AUTOMATION-MULTICHAIN-001; each through its network's existing catalog swap flow), USDC ⇄ SOL
+on Solana (a Solana route needs a Solana wallet session). ETH triggers and watches read the same ETH/USD price whichever network trades it. A route is executable only when this deployment's flow gates allow it and its network is
 listed in `FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS`; by default none is (`MAINNET_HANDOFF_DISABLED_BY_POLICY`), so trade proposals are
 unavailable and daily watches and notify-only price triggers still work. The test-network routes (Base Sepolia, Ethereum Sepolia, Solana
 Devnet) are offered only to a local engineering server (`FLOFI_NETWORK_SCOPE=ENGINEERING_TESTNETS`, ignored on every hosted deployment);

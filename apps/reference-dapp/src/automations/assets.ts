@@ -5,8 +5,10 @@
  * Observation (read-only USD prices): ETH, BTC, SOL — when the deployment's price source serves them.
  * Execution (the action an automation proposes): FloFi's existing swap flows only, expressed as canonical StrategySpecs:
  *
- *   ETH   USDC ⇄ WETH on Base Sepolia and Ethereum Sepolia (Uniswap v3). Base and Ethereum mainnets compose and have their owner-wallet
- *         catalog swap flows, behind their deployment gates; mainnet automations are disabled by policy by default
+ *   ETH   USDC ⇄ WETH on Base Sepolia and Ethereum Sepolia (Uniswap v3). Base, Ethereum and Arbitrum One mainnets compose USDC ⇄ WETH and
+ *         Robinhood Chain USDG ⇄ WETH (its official stablecoin and WETH; BUILD-FLOFI-AUTOMATION-MULTICHAIN-001), each through its existing
+ *         owner-wallet catalog swap flow (the shared Uniswap v3 swap service, which quotes the network's own pools), behind its deployment
+ *         gates; mainnet automations are disabled by policy by default
  *   SOL   devUSDC ⇄ SOL on Solana Devnet (Orca); USDC ⇄ SOL on Solana mainnet (Jupiter) exists in code, disabled by policy by default
  *   BTC   none: FloFi has no BTC/WBTC/cbBTC swap route (WBTC is Aave-only on Ethereum Sepolia) → BTC_EXECUTION_ROUTE_UNAVAILABLE
  *
@@ -22,10 +24,11 @@ import type { MarketToken, ObservedAsset } from './trigger.ts';
 
 export type Side = 'BUY' | 'SELL';
 export type SwapNetwork = Extract<StrategySpec, { action: 'swap' }>['network'];
-type Route = { readonly network: SwapNetwork; readonly quote: 'USDC' | 'devUSDC'; readonly base: 'WETH' | 'SOL' };
+type Route = { readonly network: SwapNetwork; readonly quote: 'USDC' | 'devUSDC' | 'USDG'; readonly base: 'WETH' | 'SOL' };
 export const EXECUTION_ROUTES: Readonly<Record<ObservedAsset, readonly Route[]>> = Object.freeze({
   ETH: [{ network: 'base-sepolia', quote: 'USDC', base: 'WETH' }, { network: 'ethereum-sepolia', quote: 'USDC', base: 'WETH' },
-    { network: 'base', quote: 'USDC', base: 'WETH' }, { network: 'ethereum', quote: 'USDC', base: 'WETH' }],
+    { network: 'base', quote: 'USDC', base: 'WETH' }, { network: 'ethereum', quote: 'USDC', base: 'WETH' },
+    { network: 'arbitrum-one', quote: 'USDC', base: 'WETH' }, { network: 'robinhood', quote: 'USDG', base: 'WETH' }],
   SOL: [{ network: 'solana-devnet', quote: 'devUSDC', base: 'SOL' }, { network: 'solana', quote: 'USDC', base: 'SOL' }],
   BTC: [],
 });

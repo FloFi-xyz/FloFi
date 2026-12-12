@@ -59,7 +59,10 @@ export function sourceDrift(source: WorkflowSource | null, current: { readonly w
   return current && current.workflowHash === source.workflowHash && current.version === source.version ? null : 'WORKFLOW_CHANGED';
 }
 
-const SWAP_NETWORKS: Readonly<Record<string, Extract<StrategySpec, { action: 'swap' }>['network']>> = Object.freeze({ 'eip155:8453': 'base', 'eip155:84532': 'base-sepolia', 'eip155:11155111': 'ethereum-sepolia', 'eip155:1': 'ethereum' });
+const SWAP_NETWORKS: Readonly<Record<string, Extract<StrategySpec, { action: 'swap' }>['network']>> = Object.freeze({ 'eip155:8453': 'base', 'eip155:84532': 'base-sepolia',
+  'eip155:11155111': 'ethereum-sepolia', 'eip155:1': 'ethereum', 'eip155:42161': 'arbitrum-one', 'eip155:4663': 'robinhood' });
+/** Networks whose swap node is the catalog swap (Base keeps its BUILD-002 swap node and the test networks theirs). */
+const CATALOG_SWAP_NETWORKS = new Set(['ethereum', 'arbitrum-one', 'robinhood']);
 /** Key-order-independent JSON (a stored document comes back from JSONB with its keys reordered). */
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, v: unknown) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v as object).sort().map(k => [k, (v as Record<string, unknown>)[k]])) : v);
@@ -79,7 +82,7 @@ export function strategyOfSavedWorkflow(workflow: SemanticWorkflow): { readonly 
   const network = SWAP_NETWORKS[node.chainId];
   if (!network) return { ok: false, code: 'AUTOMATION_WORKFLOW_NOT_REPRESENTABLE' };
   const context = network === 'base' ? dappReviewContext() : reviewContextForChain(node.chainId, dappReviewContext());
-  const details = network === 'ethereum' ? catalogSwapDetails(node) : swapDetails(node as Parameters<typeof swapDetails>[0], context);
+  const details = CATALOG_SWAP_NETWORKS.has(network) ? catalogSwapDetails(node) : swapDetails(node as Parameters<typeof swapDetails>[0], context);
   if (!details || details.slippage === null) return { ok: false, code: 'AUTOMATION_WORKFLOW_NOT_REPRESENTABLE' };
   const strategy: StrategySpec = { version: 1, action: 'swap', network, inputAsset: details.from, outputAsset: details.to, amount: details.amount, slippageBps: details.slippage };
   const composed = composeWorkflowBound(strategy, undefined);

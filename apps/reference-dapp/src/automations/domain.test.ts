@@ -54,7 +54,8 @@ describe('BUILD-AUTOMATION-001 observation versus execution capability', () => {
     expect(routeStrategy({ asset: 'BTC', side: 'BUY', network: 'base-sepolia', amount: '50', slippageBps: 50 })).toEqual({ ok: false, code: 'BTC_EXECUTION_ROUTE_UNAVAILABLE' });
     expect(routeStrategy({ asset: 'ETH', side: 'BUY', network: 'solana-devnet', amount: '50', slippageBps: 50 })).toEqual({ ok: false, code: 'AUTOMATION_ROUTE_NETWORK_UNSUPPORTED' });
     // Every route composes on the canonical engine (the same IR and hash as every other FloFi surface).
-    for (const [asset, network] of [['ETH', 'base-sepolia'], ['ETH', 'ethereum-sepolia'], ['ETH', 'base'], ['ETH', 'ethereum'], ['SOL', 'solana-devnet'], ['SOL', 'solana']] as const)
+    for (const [asset, network] of [['ETH', 'base-sepolia'], ['ETH', 'ethereum-sepolia'], ['ETH', 'base'], ['ETH', 'ethereum'], ['ETH', 'arbitrum-one'], ['ETH', 'robinhood'],
+      ['SOL', 'solana-devnet'], ['SOL', 'solana']] as const)
       for (const side of ['BUY', 'SELL'] as const) {
         const route = routeStrategy({ asset, side, network, amount: '1', slippageBps: 50 });
         expect(route.ok && composeWorkflowBound(route.strategy, undefined).ok, `${asset} ${side} ${network}`).toBe(true);
@@ -146,5 +147,56 @@ describe('BUILD-AUTOMATION-001 automation input', () => {
       action: dca.action, limits: dca.limits, expiresAt: null }, NOW)).toEqual({ ok: false, code: 'AUTOMATION_ACTION_ASSET_MISMATCH' });
     expect(validateAutomationInput({ version: 1, kind: 'PRICE_TRIGGER', name: 'x', timezone: 'UTC', condition: { type: 'PRICE_BELOW', asset: 'ETH', threshold: '100', checkEveryMinutes: 1 },
       action: null, limits: dca.limits, expiresAt: null }, NOW)).toEqual({ ok: false, code: 'AUTOMATION_INPUT_INVALID' });
+  });
+});
+
+describe('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001 Arbitrum One and Robinhood Chain routes', () => {
+  it('maps ETH buys and sells to each network\'s existing catalog swap: USDC ⇄ WETH on Arbitrum One, USDG ⇄ WETH on Robinhood Chain', () => {
+    for (const [network, quote] of [['arbitrum-one', 'USDC'], ['robinhood', 'USDG']] as const) {
+      const buy = routeStrategy({ asset: 'ETH', side: 'BUY', network, amount: '25', slippageBps: 50 });
+      expect(buy).toEqual({ ok: true, strategy: { version: 1, action: 'swap', network, inputAsset: quote, outputAsset: 'WETH', amount: '25', slippageBps: 50 } });
+      const sell = routeStrategy({ asset: 'ETH', side: 'SELL', network, amount: '0.01', slippageBps: 30 });
+      expect(sell).toMatchObject({ ok: true, strategy: { network, inputAsset: 'WETH', outputAsset: quote } });
+      if (!buy.ok || !sell.ok) throw Error('route');
+      // The swap trades ETH (as WETH) whichever network it runs on: the same observed asset, side and spend as on Base and Ethereum.
+      expect([spendOf(buy.strategy), sideOf(buy.strategy), observedAssetOf(buy.strategy)]).toEqual([{ asset: quote, amount: '25' }, 'BUY', 'ETH']);
+      expect([sideOf(sell.strategy), observedAssetOf(sell.strategy)]).toEqual(['SELL', 'ETH']);
+      // No SOL or BTC route exists on these networks, and nothing is substituted.
+      expect(routeStrategy({ asset: 'SOL', side: 'BUY', network, amount: '1', slippageBps: 50 })).toEqual({ ok: false, code: 'AUTOMATION_ROUTE_NETWORK_UNSUPPORTED' });
+      expect(routeStrategy({ asset: 'BTC', side: 'BUY', network, amount: '1', slippageBps: 50 })).toEqual({ ok: false, code: 'BTC_EXECUTION_ROUTE_UNAVAILABLE' });
+      const bound = bindStrategy(buy.strategy);
+      expect(bound.ok && bound.binding).toMatchObject({ strategy: { network, inputAsset: quote, outputAsset: 'WETH' }, workflowHash: expect.stringMatching(/^0x[0-9a-f]{64}$/), source: null });
+      expect(bound.ok && verifyBinding(bound.binding)).toEqual({ ok: true });
+    }
+  });
+  it('accepts both networks in an automation definition, for scheduled and price-triggered rules', () => {
+    const route = (network: string, side = 'BUY') => ({ kind: 'ROUTE', asset: 'ETH', side, network, amount: '10', slippageBps: 50 });
+    const limits = { maxAmountPerExecution: '10', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null };
+    for (const network of ['arbitrum-one', 'robinhood']) {
+      expect(validateAutomationInput({ version: 1, kind: 'SCHEDULED_DCA', name: 'Weekly ETH', schedule: { frequency: 'WEEKLY', weekday: 1, time: '09:00', timezone: 'UTC' },
+        action: route(network), limits, expiresAt: null }, NOW).ok, network).toBe(true);
+      expect(validateAutomationInput({ version: 1, kind: 'PRICE_TRIGGER', name: 'ETH rally', timezone: 'UTC', condition: { type: 'PRICE_ABOVE', asset: 'ETH', threshold: '5000', checkEveryMinutes: 15 },
+        action: route(network, 'SELL'), limits, expiresAt: null }, NOW).ok, network).toBe(true);
+    }
+    expect(validateAutomationInput({ version: 1, kind: 'SCHEDULED_DCA', name: 'x', schedule: { frequency: 'DAILY', weekday: null, time: '09:00', timezone: 'UTC' },
+      action: route('optimism'), limits, expiresAt: null }, NOW).ok).toBe(false);
+  });
+  it('binds Arbitrum One and Robinhood Chain saved swaps by exact identity and refuses an altered asset or chain', () => {
+    for (const [network, quote, chain] of [['arbitrum-one', 'USDC', 'eip155:42161'], ['robinhood', 'USDG', 'eip155:4663']] as const) {
+      const composed = composeWorkflowBound({ action: 'swap', network, inputAsset: quote, outputAsset: 'WETH', amount: '10' }, undefined);
+      if (!composed.ok) throw Error(composed.code);
+      const workflow = validateSavedWorkflow(composed.steps[0]!.workflow);
+      expect(workflow.nodes.find(n => n.actionType === 'asset.swap.exact-input')?.chainId).toBe(chain);
+      const derived = strategyOfSavedWorkflow(workflow);
+      expect(derived, network).toMatchObject({ ok: true, strategy: { action: 'swap', network, inputAsset: quote, outputAsset: 'WETH', amount: '10' } });
+      if (!derived.ok) throw Error(derived.code);
+      expect(bindStrategy(derived.strategy)).toMatchObject({ ok: true, binding: { workflowHash: composed.workflowHash } });
+      for (const change of ['decimals', 'chain'] as const) {
+        const altered = structuredClone(workflow), node = altered.nodes.find(n => n.actionType === 'asset.swap.exact-input')!;
+        const amount = node.inputs.find(p => p.kind === 'QUANTITY')!;
+        if (amount.kind === 'QUANTITY') amount.value.asset = { ...amount.value.asset, ...change === 'decimals' ? { decimals: 18 } : { chainId: 'eip155:8453' } };
+        expect(strategyOfSavedWorkflow(altered), `${network} ${change}`).toEqual({ ok: false, code: 'AUTOMATION_WORKFLOW_NOT_REPRESENTABLE' });
+      }
+    }
   });
 });
