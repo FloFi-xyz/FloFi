@@ -48,6 +48,12 @@ describe('one authoring model: the canonical AutomationInput compiles to the del
       expect(requirement.value.workflowHash).toBe(confirm.binding.workflowHash);
     }
   });
+  it('never delegates an owner-confirmed route on Arbitrum One or Robinhood Chain (BUILD-FLOFI-AUTOMATION-MULTICHAIN-001)', () => {
+    for (const network of ['arbitrum-one', 'robinhood'] as const) {
+      const route: AutomationInput = { ...dca, action: { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network, amount: '10', slippageBps: 50 } };
+      expect(delegatedSourceFromAutomation(route, terms, NOW), network).toEqual({ ok: false, code: 'DELEGATION_NOT_APPLICABLE' });
+    }
+  });
   it('represents Ethereum confirmation-mode actions without enabling mainnet delegation', () => {
     const ethereum: AutomationInput = { ...dca, action: { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network: 'ethereum', amount: '10', slippageBps: 50 } };
     const source = delegatedSourceFromAutomation(ethereum, terms, NOW);

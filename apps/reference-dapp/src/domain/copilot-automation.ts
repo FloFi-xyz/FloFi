@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { COPILOT_NETWORKS, COPILOT_V1_PARTS } from './copilot-intent';
+import { COPILOT_V1_PARTS } from './copilot-intent';
+import { COPILOT_NETWORK_IDS } from './network-registry';
 import { groundedAmount, mentionedNetworks, TESTNET_WORDS } from './copilot-authoring';
 import { validateAutomationInput, type AutomationInput } from '../automations/definition';
-import { routeStrategy } from '../automations/assets';
+import { EXECUTION_ROUTES, routeStrategy } from '../automations/assets';
 import type { CapabilityView } from '../automations/views';
 import type { CopilotLanguage } from './copilot-messages';
 import { portugueseAutomations } from '../i18n/pt-automations';
@@ -11,10 +12,15 @@ import { ERROR_TEXT, parseScheduleChange } from '../automations/explain';
 import { validTimeZone } from '../automations/schedule';
 
 export type { AutomationInput } from '../automations/definition';
+/**
+ * BUILD-FLOFI-AUTOMATION-MULTICHAIN-001: the networks a person may name for an automation are the registry's own (Robinhood Chain included), so a
+ * route on any network the automation catalog serves is read like the others; FloFi decides support from that catalog, never from the name.
+ */
+const AUTOMATION_NETWORKS = [...COPILOT_NETWORK_IDS, 'OTHER'] as const;
 export type AutomationDraft = {
   kind: 'SCHEDULED_DCA' | 'PRICE_TRIGGER' | 'DAILY_WATCH'; asset: 'ETH' | 'SOL' | 'BTC' | 'OTHER' | null;
-  side: 'BUY' | 'SELL' | null; network: (typeof COPILOT_NETWORKS)[number] | null;
-  amount: string | null; spendAsset: 'USDC' | 'DEVUSDC' | 'ETH' | 'WETH' | 'SOL' | 'OTHER' | null;
+  side: 'BUY' | 'SELL' | null; network: (typeof AUTOMATION_NETWORKS)[number] | null;
+  amount: string | null; spendAsset: 'USDC' | 'USDG' | 'DEVUSDC' | 'ETH' | 'WETH' | 'SOL' | 'OTHER' | null;
   time: string | null; condition: 'PRICE_BELOW' | 'PRICE_ABOVE' | 'PERCENT_DROP' | 'PERCENT_RISE' | null; threshold: string | null;
   /** BUILD-AUTOMATION-002: a percentage move ("5%" → "5"), measured from the stated reference price in `threshold`. */
   percent: string | null;
@@ -42,8 +48,8 @@ export function parseAutomationDraft(raw: unknown): AutomationDraft {
   if (timezone !== null && (!ZONE.test(timezone) || !validTimeZone(timezone))) return p.fail();
   return { kind: p.oneOf(['SCHEDULED_DCA', 'PRICE_TRIGGER', 'DAILY_WATCH'] as const, v.kind),
     asset: p.nullableOneOf(['ETH', 'SOL', 'BTC', 'OTHER'] as const, v.asset), side: p.nullableOneOf(['BUY', 'SELL'] as const, v.side),
-    network: p.nullableOneOf(COPILOT_NETWORKS, v.network), amount: p.amount(v.amount),
-    spendAsset: p.nullableOneOf(['USDC', 'DEVUSDC', 'ETH', 'WETH', 'SOL', 'OTHER'] as const, v.spendAsset),
+    network: p.nullableOneOf(AUTOMATION_NETWORKS, v.network), amount: p.amount(v.amount),
+    spendAsset: p.nullableOneOf(['USDC', 'USDG', 'DEVUSDC', 'ETH', 'WETH', 'SOL', 'OTHER'] as const, v.spendAsset),
     time, condition: p.nullableOneOf(['PRICE_BELOW', 'PRICE_ABOVE', 'PERCENT_DROP', 'PERCENT_RISE'] as const, v.condition), threshold: p.amount(v.threshold), percent,
     frequency: p.nullableOneOf(['DAILY', 'WEEKLY'] as const, v.frequency), weekday: p.nullableOneOf(WEEKDAYS, v.weekday), timezone };
 }
@@ -52,9 +58,9 @@ export const AUTOMATION_DRAFT_SCHEMA = s.object({
   kind: s.choice(['SCHEDULED_DCA', 'PRICE_TRIGGER', 'DAILY_WATCH'], 'Daily or weekly recurring trade, price crossing, or scheduled read-only watch.'),
   asset: s.nullableChoice(['ETH', 'SOL', 'BTC', 'OTHER'], 'Observed/traded asset explicitly named; null if absent.'),
   side: s.nullableChoice(['BUY', 'SELL'], 'Buy or sell only if stated; null for watch.'),
-  network: s.nullableChoice(COPILOT_NETWORKS, 'Exact named network; null if absent. Never infer a mainnet.'),
+  network: s.nullableChoice(AUTOMATION_NETWORKS, 'Exact named network; null if absent. Never infer a mainnet.'),
   amount: s.nullableString('Exact input amount stated, decimal digits; null if missing.'),
-  spendAsset: s.nullableChoice(['USDC', 'DEVUSDC', 'ETH', 'WETH', 'SOL', 'OTHER'], 'Token the amount spends; null if missing.'),
+  spendAsset: s.nullableChoice(['USDC', 'USDG', 'DEVUSDC', 'ETH', 'WETH', 'SOL', 'OTHER'], 'Token the amount spends; null if missing.'),
   time: s.nullableString('Schedule time in HH:mm (9h = 09:00, 3pm = 15:00), the latest one the user chose anywhere in this conversation; null if never said.'),
   condition: s.nullableChoice(['PRICE_BELOW', 'PRICE_ABOVE', 'PERCENT_DROP', 'PERCENT_RISE'], 'Explicit price direction, or a percentage fall/rise; null otherwise.'),
   threshold: s.nullableString('Explicit USD threshold, or for a percentage move the USD reference price the user stated ("from $3000"); normalized decimal; null if absent. Never the current price.'),
@@ -64,7 +70,10 @@ export const AUTOMATION_DRAFT_SCHEMA = s.object({
   timezone: s.nullableString('IANA time zone (e.g. Europe/Lisbon) only if the user explicitly named a time zone or the place whose time to use; null otherwise (FloFi uses the user\'s own device time zone).'),
 });
 export type AutomationGrounding = { kind: 'PROPOSAL'; input: AutomationInput } | { kind: 'CLARIFICATION'; message: string; missing: readonly import('./copilot-draft').DraftField[] } | { kind: 'UNSUPPORTED'; message: string };
-const NETWORK = { ETHEREUM: 'ethereum', BASE: 'base', BASE_SEPOLIA: 'base-sepolia', ETHEREUM_SEPOLIA: 'ethereum-sepolia', SOLANA: 'solana', SOLANA_DEVNET: 'solana-devnet' } as const;
+const NETWORK = { ETHEREUM: 'ethereum', BASE: 'base', BASE_SEPOLIA: 'base-sepolia', ETHEREUM_SEPOLIA: 'ethereum-sepolia', SOLANA: 'solana', SOLANA_DEVNET: 'solana-devnet',
+  ARBITRUM: 'arbitrum-one', ROBINHOOD: 'robinhood' } as const;
+/** The stablecoin a purchase spends on a network, from the automation route catalog (USDC; devUSDC on Solana Devnet; USDG on Robinhood Chain). */
+const quoteOf = (network: string): string => Object.values(EXECUTION_ROUTES).flat().find(route => route.network === network)?.quote ?? 'USDC';
 /**
  * BUILD-FLOFI-UX-AUTOMATION-001: the schedule is read by the model from the whole conversation (`frequency`, `weekday`, `time`, `timezone`);
  * FloFi only checks that each value is the person's own: their words name it somewhere in this conversation, in any of the usual ways of
@@ -187,13 +196,13 @@ export function groundAutomationDraft(raw: AutomationDraft, text: string, timezo
   let network: (typeof NETWORK)[keyof typeof NETWORK] | null = null;
   if (!watch) {
     if (!raw.amount || !groundedAmount(request, raw.amount) || !raw.spendAsset || !new RegExp(`\\b${raw.spendAsset}\\b`, 'i').test(request)) return ask('What amount and input asset should each proposal spend?', 'amount', 'spendAsset');
-    const money = [...request.matchAll(/(\d+(?:[.,]\d+)*)\s*(USDC|devUSDC|ETH|WETH|SOL)\b/gi)];
+    const money = [...request.matchAll(/(\d+(?:[.,]\d+)*)\s*(USDC|USDG|devUSDC|ETH|WETH|SOL)\b/gi)];
     if (!money.some(m => m[2]!.toUpperCase() === raw.spendAsset && groundedAmount(m[1]!, raw.amount!))) return ask('What amount and input asset should each proposal spend?', 'amount', 'spendAsset');
     if (raw.network && !(raw.network in NETWORK) && (raw.network === 'OTHER' || mentionedNetworks(request).includes(raw.network))) return refuse('This automation route is not supported.');
     if (!raw.network || !(raw.network in NETWORK) || !mentionedNetworks(request).includes(raw.network as Exclude<AutomationDraft['network'], 'OTHER' | null>) ||
-      (['BASE', 'SOLANA', 'ETHEREUM'].includes(raw.network) && TESTNET_WORDS.test(request))) return ask('Which network should this automation use? Name the test network or mainnet explicitly.', 'network');
+      (['BASE', 'SOLANA', 'ETHEREUM', 'ARBITRUM', 'ROBINHOOD'].includes(raw.network) && TESTNET_WORDS.test(request))) return ask('Which network should this automation use? Name the test network or mainnet explicitly.', 'network');
     network = NETWORK[raw.network as keyof typeof NETWORK];
-    const expected = raw.side === 'BUY' ? network === 'solana-devnet' ? 'DEVUSDC' : 'USDC' : raw.asset === 'ETH' ? ['ETH', 'WETH'] : ['SOL'];
+    const expected = raw.side === 'BUY' ? quoteOf(network).toUpperCase() : raw.asset === 'ETH' ? ['ETH', 'WETH'] : ['SOL'];
     if (!(Array.isArray(expected) ? expected.includes(raw.spendAsset) : expected === raw.spendAsset)) return refuse('The input asset does not match this automation route.');
   }
   const schedule = { frequency: daily ? 'DAILY' as const : 'WEEKLY' as const, weekday: daily ? null : weekdays[0] ?? null, time: raw.time ?? '', timezone: zone };
@@ -270,7 +279,7 @@ export { validateAutomationInput };
 /** A proposal the owner has not created yet, with the schedule the user just asked for, or null when the text is no schedule change or the result is invalid. */
 const WEEKDAY_EN = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 const NETWORK_WORDS: Readonly<Record<string, string>> = { base: 'Base', ethereum: 'Ethereum', 'base-sepolia': 'Base Sepolia', 'ethereum-sepolia': 'Ethereum Sepolia',
-  solana: 'Solana', 'solana-devnet': 'Solana Devnet' };
+  solana: 'Solana', 'solana-devnet': 'Solana Devnet', 'arbitrum-one': 'Arbitrum One', robinhood: 'Robinhood Chain' };
 /**
  * BUILD-FLOFI-UX-AUTOMATION-001: the values of a proposal FloFi showed (already grounded in the person's words when it was made), written as words
  * the same checks read. A change to that proposal ("prefiro às 15h") keeps what the person did not change, with no copy of what they wrote.
@@ -283,7 +292,7 @@ export function proposalWords(input: AutomationInput): string {
   }
   const action = 'action' in input ? input.action : null;
   if (action?.kind === 'ROUTE' && action.asset !== 'TOKEN') {
-    const spend = action.side === 'BUY' ? action.network === 'solana-devnet' ? 'devUSDC' : 'USDC' : action.asset === 'ETH' ? 'ETH' : 'SOL';
+    const spend = action.side === 'BUY' ? quoteOf(action.network) : action.asset === 'ETH' ? 'ETH' : 'SOL';
     parts.push(action.side === 'BUY' ? 'buy' : 'sell', action.asset, `${action.amount} ${spend}`, ...action.side === 'SELL' && action.asset === 'ETH' ? [`${action.amount} WETH`] : [],
       `on ${NETWORK_WORDS[action.network] ?? action.network}`);
   }
@@ -297,7 +306,7 @@ export function proposalWords(input: AutomationInput): string {
 }
 /** BUILD-FLOFI-UX-AUTOMATION-001: words that make a message a new request, not a change to the proposal shown (`rescheduleDraft`'s own rule). */
 export const newAutomationRequest = (text: string): boolean => NEW_REQUEST.test(text);
-const NEW_REQUEST = /\b(?:buy|sell|swap|send|transfer|bridge|supply|deposit|borrow|withdraw|watch|alert|compr\w*|vend\w*|envi\w*|mand\w*|transfer\w*|deposit\w*|empresta\w*|sac\w*|fornec\w*|monitor\w*|eth|weth|usdc|usdt|btc|wbtc|sol|arb|dai|ethereum|bitcoin|solana)\b/i;
+const NEW_REQUEST = /\b(?:buy|sell|swap|send|transfer|bridge|supply|deposit|borrow|withdraw|watch|alert|compr\w*|vend\w*|envi\w*|mand\w*|transfer\w*|deposit\w*|empresta\w*|sac\w*|fornec\w*|monitor\w*|eth|weth|usdc|usdg|usdt|btc|wbtc|sol|arb|dai|ethereum|bitcoin|solana)\b/i;
 export function rescheduleDraft(current: AutomationInput, text: string, now = Date.now()): AutomationInput | null {
   // "Buy ETH every day" after a proposal is a new request (its own amount and asset come from the user's words), not a new schedule for this one.
   if (!('schedule' in current) || !current.schedule || NEW_REQUEST.test(text)) return null;

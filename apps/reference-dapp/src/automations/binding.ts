@@ -27,6 +27,7 @@ import { ENGINE_VERSION } from '../platform/index.ts';
 import { strategyTestNetworks } from '../platform/strategy.ts';
 import { TEST_NETWORK_NOT_AVAILABLE } from '../domain/network-scope';
 import { networkScope } from '../server/network-scope.ts';
+import { EXECUTION_ROUTES } from './assets.ts';
 
 export type WorkflowSource = { readonly workflowId: string; readonly workflowHash: string; readonly version: number };
 /** `strategy` is a v1 single action, or (delegated rules only, BUILD-AUTOMATION-002) a v2 step list. */
@@ -59,7 +60,17 @@ export function sourceDrift(source: WorkflowSource | null, current: { readonly w
   return current && current.workflowHash === source.workflowHash && current.version === source.version ? null : 'WORKFLOW_CHANGED';
 }
 
-const SWAP_NETWORKS: Readonly<Record<string, Extract<StrategySpec, { action: 'swap' }>['network']>> = Object.freeze({ 'eip155:8453': 'base', 'eip155:84532': 'base-sepolia', 'eip155:11155111': 'ethereum-sepolia', 'eip155:1': 'ethereum' });
+const SWAP_NETWORKS: Readonly<Record<string, Extract<StrategySpec, { action: 'swap' }>['network']>> = Object.freeze({ 'eip155:8453': 'base', 'eip155:84532': 'base-sepolia',
+  'eip155:11155111': 'ethereum-sepolia', 'eip155:1': 'ethereum', 'eip155:42161': 'arbitrum-one', 'eip155:4663': 'robinhood' });
+/** Networks whose swap node is the catalog swap (Base keeps its BUILD-002 swap node and the test networks theirs). */
+const CATALOG_SWAP_NETWORKS = new Set(['ethereum', 'arbitrum-one', 'robinhood']);
+/**
+ * BUILD-FLOFI-AUTOMATION-MULTICHAIN-001: on the networks this build added, a saved workflow binds only an automation route's own pair (USDC ⇄ WETH on
+ * Arbitrum One, USDG ⇄ WETH on Robinhood Chain), never another catalog asset (a Stock Token, native ETH, a token-list asset). Ethereum is unchanged.
+ */
+const ROUTE_PAIR_NETWORKS = new Set(['arbitrum-one', 'robinhood']);
+const routePair = (network: string, from: string, to: string) => Object.values(EXECUTION_ROUTES).flat()
+  .some(route => route.network === network && ((route.quote === from && route.base === to) || (route.base === from && route.quote === to)));
 /** Key-order-independent JSON (a stored document comes back from JSONB with its keys reordered). */
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, v: unknown) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v as object).sort().map(k => [k, (v as Record<string, unknown>)[k]])) : v);
@@ -79,8 +90,9 @@ export function strategyOfSavedWorkflow(workflow: SemanticWorkflow): { readonly 
   const network = SWAP_NETWORKS[node.chainId];
   if (!network) return { ok: false, code: 'AUTOMATION_WORKFLOW_NOT_REPRESENTABLE' };
   const context = network === 'base' ? dappReviewContext() : reviewContextForChain(node.chainId, dappReviewContext());
-  const details = network === 'ethereum' ? catalogSwapDetails(node) : swapDetails(node as Parameters<typeof swapDetails>[0], context);
+  const details = CATALOG_SWAP_NETWORKS.has(network) ? catalogSwapDetails(node) : swapDetails(node as Parameters<typeof swapDetails>[0], context);
   if (!details || details.slippage === null) return { ok: false, code: 'AUTOMATION_WORKFLOW_NOT_REPRESENTABLE' };
+  if (ROUTE_PAIR_NETWORKS.has(network) && !routePair(network, details.from, details.to)) return { ok: false, code: 'AUTOMATION_WORKFLOW_NOT_REPRESENTABLE' };
   const strategy: StrategySpec = { version: 1, action: 'swap', network, inputAsset: details.from, outputAsset: details.to, amount: details.amount, slippageBps: details.slippage };
   const composed = composeWorkflowBound(strategy, undefined);
   if (!composed.ok || composed.steps.length !== 1) return { ok: false, code: 'AUTOMATION_WORKFLOW_NOT_REPRESENTABLE' };

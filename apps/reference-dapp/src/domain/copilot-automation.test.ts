@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { groundAutomationDraft, parseAutomationDraft, rescheduleDraft, type AutomationDraft } from './copilot-automation';
+import { automationWalletKind, groundAutomationDraft, parseAutomationDraft, proposalWords, rescheduleDraft, type AutomationDraft } from './copilot-automation';
 import { parseCopilotIntentV2 } from './copilot-intent-v2';
 import { validateAutomationInput } from '../automations/definition';
 import { CopilotSession } from './copilot-session.test-harness';
@@ -137,7 +137,10 @@ describe('Copilot Automation interpretation and grounding', () => {
     expect(groundAutomationDraft(draft({ kind: 'PRICE_TRIGGER', condition: 'PRICE_BELOW', threshold: '3000', amount: '50', time: null }), text, 'UTC').kind).toBe('CLARIFICATION');
   });
   it('refuses a named unsupported network and never substitutes an enabled route', () => {
-    expect(groundAutomationDraft(draft({ network: 'ARBITRUM' }), 'Buy 10 USDC of ETH every day at 9:00 on Arbitrum.', 'UTC').kind).toBe('UNSUPPORTED');
+    // BUILD-FLOFI-AUTOMATION-MULTICHAIN-001 (intentional change): Arbitrum One is now an automation route, so the refusal is shown with networks
+    // that still have none (its test network, and a network outside FloFi's automation catalog).
+    expect(groundAutomationDraft(draft({ network: 'ARBITRUM_SEPOLIA' }), 'Buy 10 USDC of ETH every day at 9:00 on Arbitrum Sepolia.', 'UTC').kind).toBe('UNSUPPORTED');
+    expect(groundAutomationDraft(draft({ network: 'OTHER' }), 'Buy 10 USDC of ETH every day at 9:00 on Optimism.', 'UTC').kind).toBe('UNSUPPORTED');
   });
   it('does not turn a SOL price condition into an ETH condition using a second asset mention', () => {
     expect(groundAutomationDraft(draft({ kind: 'PRICE_TRIGGER', condition: 'PRICE_BELOW', threshold: '3000', amount: '50', time: null }),
@@ -329,5 +332,69 @@ describe('BUILD-FLOFI-UX-AUTOMATION-001 security review: an aside lends a schedu
     expect(groundAutomationDraft(sol({ timezone: 'America/Lima' }), 'comprar 10 USDC de SOL todo sábado às 12:00 na Solana, horário de Lima', 'Europe/Lisbon'))
       .toMatchObject({ kind: 'PROPOSAL', input: { schedule: { timezone: 'America/Lima' } } });
     expect(() => parseAutomationDraft({ ...sol(), timezone: 'Etc/GMT+3' })).toThrow();
+  });
+});
+
+describe('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001: Arbitrum One and Robinhood Chain automations in the chat', () => {
+  const eth = (patch: Partial<AutomationDraft> = {}) => draft({ asset: 'ETH', side: 'BUY', amount: '10', time: '09:00', ...patch });
+  const proposal = (result: ReturnType<typeof groundAutomationDraft>) => {
+    if (result.kind !== 'PROPOSAL') throw Error(result.message);
+    expect(validateAutomationInput(result.input, Date.now()).ok).toBe(true);
+    expect(result.input).not.toHaveProperty('executionMode');
+    return result.input;
+  };
+  it.each([
+    'Buy 10 USDC of ETH every Monday at 09:00 on Arbitrum.',
+    'Compre 10 USDC de ETH toda segunda às 9h na Arbitrum One.',
+  ])('grounds a weekly purchase on Arbitrum One with USDC: %s', text => {
+    const input = proposal(groundAutomationDraft(eth({ network: 'ARBITRUM', spendAsset: 'USDC', weekday: 'MONDAY' }), text, 'Europe/Lisbon'));
+    expect(input).toMatchObject({ kind: 'SCHEDULED_DCA', schedule: { frequency: 'WEEKLY', weekday: 1, time: '09:00' }, action: { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network: 'arbitrum-one', amount: '10' } });
+    expect(automationWalletKind(input)).toBe('eip155');
+  });
+  it.each([
+    'Buy 25 USDG of ETH every day at 09:00 on Robinhood Chain.',
+    'Comprar 25 USDG de ETH todos os dias às 9h na Robinhood.',
+  ])('grounds a daily purchase on Robinhood Chain with its USDG: %s', text => {
+    const input = proposal(groundAutomationDraft(eth({ network: 'ROBINHOOD', amount: '25', spendAsset: 'USDG' }), text, 'America/Sao_Paulo'));
+    expect(input).toMatchObject({ schedule: { frequency: 'DAILY', time: '09:00', timezone: 'America/Sao_Paulo' }, action: { network: 'robinhood', amount: '25', side: 'BUY' },
+      limits: { maxAmountPerExecution: '25' } });
+    expect(automationWalletKind(input)).toBe('eip155');
+  });
+  it('grounds price-triggered purchases and sales on both networks against the same ETH price', () => {
+    const below = proposal(groundAutomationDraft(eth({ kind: 'PRICE_TRIGGER', network: 'ARBITRUM', amount: '50', spendAsset: 'USDC', time: null, condition: 'PRICE_BELOW', threshold: '3000' }),
+      'If ETH falls below $3000, buy 50 USDC of ETH on Arbitrum.', 'UTC'));
+    expect(below).toMatchObject({ kind: 'PRICE_TRIGGER', condition: { type: 'PRICE_BELOW', asset: 'ETH', threshold: '3000' }, action: { network: 'arbitrum-one', side: 'BUY', amount: '50' } });
+    const above = proposal(groundAutomationDraft(eth({ kind: 'PRICE_TRIGGER', side: 'SELL', network: 'ROBINHOOD', amount: '0.1', spendAsset: 'WETH', time: null, condition: 'PRICE_ABOVE', threshold: '5000' }),
+      'Se o ETH passar acima de $5000, vender 0.1 WETH na Robinhood Chain.', 'UTC'));
+    expect(above).toMatchObject({ condition: { type: 'PRICE_ABOVE', asset: 'ETH', threshold: '5000' }, action: { network: 'robinhood', side: 'SELL', amount: '0.1' } });
+  });
+  it('reads "sell ETH" as the route\'s WETH sale, exactly as on Base and Ethereum (the proposal names WETH)', () => {
+    const input = proposal(groundAutomationDraft(eth({ side: 'SELL', network: 'ARBITRUM', amount: '0.1', spendAsset: 'ETH', time: '18:00', weekday: 'FRIDAY' }), 'Sell 0.1 ETH every Friday at 18:00 on Arbitrum.', 'UTC'));
+    expect(input).toMatchObject({ action: { network: 'arbitrum-one', side: 'SELL', amount: '0.1' } });
+    expect(proposalWords(input)).toContain('0.1 WETH');
+    const base = proposal(groundAutomationDraft(eth({ side: 'SELL', network: 'BASE', amount: '0.1', spendAsset: 'ETH', time: '18:00', weekday: 'FRIDAY' }), 'Sell 0.1 ETH every Friday at 18:00 on Base.', 'UTC'));
+    expect(base).toMatchObject({ action: { network: 'base', side: 'SELL', amount: '0.1' } });
+  });
+  it('refuses a purchase that spends another stablecoin than the network\'s route, and asks about test-network wording', () => {
+    expect(groundAutomationDraft(eth({ network: 'ROBINHOOD', spendAsset: 'USDC' }), 'Buy 10 USDC of ETH every day at 09:00 on Robinhood Chain.', 'UTC'))
+      .toEqual({ kind: 'UNSUPPORTED', message: 'The input asset does not match this automation route.' });
+    expect(groundAutomationDraft(eth({ network: 'ARBITRUM', spendAsset: 'USDG' }), 'Buy 10 USDG of ETH every day at 09:00 on Arbitrum.', 'UTC'))
+      .toEqual({ kind: 'UNSUPPORTED', message: 'The input asset does not match this automation route.' });
+    expect(groundAutomationDraft(eth({ network: 'ROBINHOOD_TESTNET', spendAsset: 'USDG' }), 'Buy 10 USDG of ETH every day at 09:00 on Robinhood Chain Testnet.', 'UTC'))
+      .toMatchObject({ kind: 'UNSUPPORTED' });
+    expect(groundAutomationDraft(eth({ network: 'ARBITRUM', spendAsset: 'USDC' }), 'Buy 10 USDC of ETH every day at 09:00 on Arbitrum testnet.', 'UTC'))
+      .toMatchObject({ kind: 'CLARIFICATION', missing: ['network'] });
+    // A network named nowhere in the person's words is never inferred.
+    expect(groundAutomationDraft(eth({ network: 'ROBINHOOD', spendAsset: 'USDG' }), 'Buy 10 USDG of ETH every day at 09:00.', 'UTC'))
+      .toMatchObject({ kind: 'CLARIFICATION', missing: ['network'] });
+  });
+  it('keeps a shown proposal\'s network and stablecoin through a schedule change', () => {
+    const shown = proposal(groundAutomationDraft(eth({ network: 'ROBINHOOD', amount: '25', spendAsset: 'USDG' }), 'Buy 25 USDG of ETH every day at 09:00 on Robinhood Chain.', 'UTC'));
+    expect(proposalWords(shown)).toContain('25 USDG');
+    expect(proposalWords(shown)).toContain('on Robinhood Chain');
+    expect(rescheduleDraft(shown, 'change it to 15:00')).toMatchObject({ schedule: { time: '15:00' }, action: { network: 'robinhood', amount: '25' } });
+    const changed = groundAutomationDraft(eth({ network: 'ROBINHOOD', amount: '25', spendAsset: 'USDG', time: '15:00' }), 'Prefiro às 15h.', 'UTC', Date.now(), 'PT',
+      `${proposalWords(shown)}\nPrefiro às 15h.`);
+    expect(proposal(changed)).toMatchObject({ schedule: { time: '15:00', frequency: 'DAILY' }, action: { network: 'robinhood', amount: '25' } });
   });
 });

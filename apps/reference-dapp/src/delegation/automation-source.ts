@@ -23,6 +23,13 @@ import { isCanonicalDelegatedSource, isCanvasDelegatedSource, isDelegatedAutomat
 type Result<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly code: string };
 /** The widest per-step slippage a delegated step accepts (the delegated schema's bound). */
 export const DELEGATED_MAX_STEP_SLIPPAGE_BPS = 1_000;
+type DelegatedNetwork = DelegatedAutomationInput['steps'][number]['network'];
+/**
+ * BUILD-FLOFI-AUTOMATION-MULTICHAIN-001: the networks delegated execution covers are its own and did not change; an owner-confirmed route on another
+ * automation network (Arbitrum One, Robinhood Chain) is never delegated.
+ */
+const DELEGATED_NETWORKS: ReadonlySet<string> = new Set<DelegatedNetwork>(['base', 'base-sepolia', 'ethereum-sepolia', 'solana', 'solana-devnet', 'ethereum']);
+const delegatedNetwork = (network: string): network is DelegatedNetwork => DELEGATED_NETWORKS.has(network);
 
 export function delegatedSourceFromAutomation(automation: unknown, terms: DelegationTerms, now: number): Result<DelegatedAutomationInput> {
   const canonical = validateAutomationInput(automation, now);
@@ -35,6 +42,7 @@ export function delegatedSourceFromAutomation(automation: unknown, terms: Delega
   if (action.asset === 'TOKEN' || condition?.asset === 'TOKEN') return { ok: false, code: 'DELEGATION_NOT_APPLICABLE' };
   if (action.slippageBps > DELEGATED_MAX_STEP_SLIPPAGE_BPS) return { ok: false, code: 'DELEGATED_STEP_SLIPPAGE_TOO_HIGH' };
   const { asset, side, network, amount, slippageBps } = action;
+  if (!delegatedNetwork(network)) return { ok: false, code: 'DELEGATION_NOT_APPLICABLE' };
   const value: DelegatedAutomationInput = {
     version: 1, name: input.name,
     trigger: input.kind === 'SCHEDULED_DCA' ? { kind: 'SCHEDULE', schedule: { ...input.schedule } }
