@@ -194,7 +194,7 @@ describe('market discovery service', () => {
   });
   it('refuses a malformed request before asking CoinGecko', async () => {
     const { fetcher, discovery: service } = discovery();
-    expect(await service.trending({ chain: 'eip155:1' })).toEqual({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
+    expect(await service.trending({ chain: 'eip155:11155111' })).toEqual({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
     expect(await service.screen({ chain, criteria: { liquidityUsd: { min: 5, max: 1 } } })).toEqual({ kind: 'UNSUPPORTED', reason: 'INVALID_CRITERIA' });
     expect(await service.screen({ chain, sort: { by: 'symbol' } as never })).toEqual({ kind: 'UNSUPPORTED', reason: 'INVALID_SORT' });
     for (const request of [{ chain, pages: 6 }, { chain, pages: 0 }, { chain, limit: 101 }, { chain, limit: 0 }])

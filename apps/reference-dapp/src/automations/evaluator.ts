@@ -14,23 +14,23 @@
  *
  * This module holds no key and has no way to sign, submit or approve anything: it writes proposals for the owner, nothing else.
  *
- * CG-008: a condition or a watch on a Solana token by exact mint observes CoinGecko through `deps.tokens` (a watch's tokens in one batched read),
+ * CG-008: a condition or a watch on a token by network and address observes CoinGecko through `deps.tokens` (one batch per network),
  * fresh within that source's own maximum age; the trigger step, its crossing, cooldown and deduplication are the same as for every price rule.
  */
 import { routeStrategyLabel } from './labels.ts';
 import { spendOf } from './assets.ts';
-import { singleStrategy, sourceDrift, verifyBinding } from './binding.ts';
+import { prepareTokenCatalog, singleStrategy, sourceDrift, verifyBinding } from './binding.ts';
 import { limitPeriods, occurrenceViolation } from './limits.ts';
 import type { AutomationLogger } from './log.ts';
 import { observationFresh, type PriceObservation, type PriceResult, type PriceSource } from './price-source.ts';
 import { tokenObservationFresh, type TokenObservation, type TokenPriceResult, type TokenPriceSource } from './market-source.ts';
 import { dueAt, latestSlotAtOrBefore, nextPriceCheck, periodStart, type Schedule } from './schedule.ts';
 import type { Attention, AutomationStore, EvaluationCommit, EvaluationReads, EvaluationResult, NewEvaluation, NewOccurrence, RuleRecord } from './store.ts';
-import { stepTrigger, validTriggerState, INITIAL_TRIGGER_STATE, type TriggerState } from './trigger.ts';
+import { marketTokenKey, stepTrigger, validTriggerState, INITIAL_TRIGGER_STATE, type TriggerState } from './trigger.ts';
 
 export type EvaluatorDeps = { readonly store: AutomationStore; readonly price: PriceSource; readonly log: AutomationLogger; readonly now: () => Date;
   readonly newId: (prefix: 'occ') => string;
-  /** CG-008: CoinGecko observations of Solana tokens by exact mint (absent or null: a token rule observes nothing, PRICE_SOURCE_OFF). */
+  /** CG-008: CoinGecko observations by network and address (absent or null: a token rule observes nothing, PRICE_SOURCE_OFF). */
   readonly tokens?: TokenPriceSource | null };
 type Observed = PriceResult | TokenPriceResult;
 /** CG-008: the key of a watched token in a watch's observations (an asset of the price source keeps its symbol). */
@@ -93,7 +93,7 @@ async function scheduled(deps: EvaluatorDeps, rule: RuleRecord, reads: Evaluatio
       } else assets.push({ asset, code: result && !result.ok ? result.code : 'PRICE_STALE' });
     }
     for (const token of rule.definition.watch?.tokens ?? []) {
-      const key = tokenKey(token.mint), result = watch.get(key);
+      const key = tokenKey(marketTokenKey(token)), result = watch.get(key);
       if (result?.ok && tokenObservationFresh(result.observation, now, deps.tokens?.maxAgeMs ?? 0)) {
         const prior = previous[key];
         assets.push({ ...observationView(result.observation), previousPriceUsd: prior?.priceUsd ?? null, previousObservedAt: prior?.observedAt ?? null });
@@ -164,14 +164,17 @@ export async function evaluateRule(deps: EvaluatorDeps, ruleId: string): Promise
   let price: Observed | null = null;
   const watch = new Map<string, Observed>(), condition = rule.definition.condition;
   if (rule.kind === 'PRICE_TRIGGER' && condition) price = condition.asset === 'TOKEN'
-    ? deps.tokens ? (await deps.tokens.observe([condition.token], now)).get(condition.token.mint) ?? null : null
+    ? deps.tokens ? (await deps.tokens.observe([condition.token], now)).get(marketTokenKey(condition.token)) ?? null : null
     : deps.price.id === 'off' ? null : await deps.price.observe(condition.asset, now);
   if (rule.kind === 'DAILY_WATCH' && rule.definition.schedule && dueAt(rule.definition.schedule, (rule.scheduleCursor ?? rule.createdAt).getTime(), now.getTime()).kind === 'DUE') {
     for (const asset of rule.definition.watch?.assets ?? []) watch.set(asset, await deps.price.observe(asset, now));
-    // A watch's tokens are read in one batched CoinGecko request.
+    // A watch's tokens are read in one batched CoinGecko request per network.
     const tokens = rule.definition.watch?.tokens ?? [], read = tokens.length && deps.tokens ? await deps.tokens.observe(tokens, now) : null;
-    for (const token of tokens) watch.set(tokenKey(token.mint), read?.get(token.mint) ?? { ok: false, code: 'PRICE_SOURCE_OFF' });
+    for (const token of tokens) watch.set(tokenKey(marketTokenKey(token)), read?.get(marketTokenKey(token)) ?? { ok: false, code: 'PRICE_SOURCE_OFF' });
   }
+  // A temporary catalog failure cannot consume a crossing or prepare an action from a stale registration.
+  if (price?.ok && rule.binding && condition?.asset === 'TOKEN' && !await prepareTokenCatalog(condition.token))
+    price = { ok: false, code: 'ASSET_CATALOG_UNAVAILABLE' };
   // Phase 2: the locked decision and its atomic commit.
   const result = await deps.store.evaluate(ruleId, now, async (locked, reads) => locked.kind === 'PRICE_TRIGGER' ? priced(deps, locked, reads, now, price)
     : scheduled(deps, locked, reads, now, watch));

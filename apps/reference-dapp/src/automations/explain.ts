@@ -41,6 +41,7 @@ export const OUTCOME_LABEL: Readonly<Record<string, string>> = {
   PRICE_STALE: 'Price observation too old — ignored', PRICE_SOURCE_OFF: 'No price source on this deployment', PRICE_SOURCE_TIMEOUT: 'Price source timed out — ignored',
   PRICE_SOURCE_UNREACHABLE: 'Price source unreachable — ignored', PRICE_SOURCE_ERROR: 'Price source error — ignored', PRICE_FEED_MISMATCH: 'Price feed failed verification — ignored',
   OCCURRENCE_EXPIRED: 'Expired', AUTOMATION_REBOUND_WITHDRAWN: 'Withdrawn by a rebind',
+  ASSET_CATALOG_UNAVAILABLE: 'Token swap catalog unavailable — ignored',
   // Schedule change by replacement (the old rule's history and withdrawn proposals; the new rule's history).
   AUTOMATION_REPLACED: 'Replaced by a new automation with a changed schedule', AUTOMATION_REPLACEMENT: 'Created to replace an earlier automation (schedule changed)' };
 export const ERROR_TEXT: Readonly<Record<string, string>> = {
@@ -48,6 +49,8 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   AUTOMATION_STORE_UNAVAILABLE: 'Automations are unavailable on this deployment right now.', AUTOMATION_SCHEMA_NOT_INSTALLED: 'Automations are unavailable on this deployment right now.',
   AUTOMATION_VERSION_CONFLICT: 'This automation changed in another session. Refresh and try again.', AUTOMATION_RULE_LIMIT: 'You have reached the maximum number of automations.',
   BTC_EXECUTION_ROUTE_UNAVAILABLE: 'FloFi has no BTC swap route yet. You can watch BTC and get alerts, but FloFi cannot prepare a BTC purchase.',
+  AUTOMATION_TOKEN_ROUTE_UNAVAILABLE: 'FloFi cannot prepare a swap of this token on its network right now: its official swap catalog does not list it or cannot be read. Alerts still work.',
+  AUTOMATION_ROUTE_NETWORK_UNSUPPORTED: 'A token is swapped only on its own network. Choose that network for the action.',
   OWNER_EXECUTION_NOT_IMPLEMENTED: 'FloFi cannot execute this action with your wallet yet.', MAINNET_HANDOFF_DISABLED_BY_POLICY: 'Real-funds automations are disabled on this deployment.',
   FLOW_NOT_ENABLED_IN_DEPLOYMENT: 'This action is not enabled on this deployment.', PUBLIC_RECORDING_OFF: 'This action is not enabled on this deployment.',
   LIMIT_AMOUNT_PER_EXECUTION: 'The amount is above your maximum per execution.', LIMIT_SLIPPAGE: 'The max price difference is above your limit.',
@@ -79,7 +82,7 @@ export const usd = (value: string) => {
   return `$${whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${fraction ? `.${fraction.slice(0, 2).padEnd(2, '0')}` : ''}`;
 };
 /** CG-008: a Solana token by exact mint, as a person reads it: its display symbol and its mint, shortened (the full mint is in the rule). */
-export const tokenLabel = (token: { readonly mint: string; readonly symbol: string | null }) => `${token.symbol ?? 'Token'} (${token.mint.slice(0, 4)}…${token.mint.slice(-4)})`;
+export const tokenLabel = (token: { readonly network?: string; readonly mint: string; readonly symbol: string | null }) => `${token.symbol ?? 'Token'} (${token.mint.slice(0, 4)}…${token.mint.slice(-4)})${token.network && token.network !== 'solana' ? ' · ' + token.network : ''}`;
 /** What a condition or an observation watches: an asset symbol, or a token by mint. */
 const subjectOf = (value: { readonly asset: string; readonly token?: { readonly mint: string; readonly symbol: string | null } }) =>
   value.asset === 'TOKEN' && value.token ? tokenLabel(value.token) : value.asset;
@@ -124,7 +127,7 @@ const MANAGEMENT = new Set(['AUTOMATION_CREATED', 'AUTOMATION_PAUSED', 'AUTOMATI
 const PRODUCED = new Set(['TRIGGERED', 'WATCH_REPORTED']);
 /** Evaluations that explain a missing proposal. */
 const blocking = (outcome: string) => outcome === 'MISSED' || outcome === 'LIMIT_BLOCKED' || outcome === 'WORKFLOW_CHANGED' || outcome === 'STRATEGY_STALE'
-  || outcome === 'COOLDOWN' || PRICE_FAILURE.test(outcome);
+  || outcome === 'COOLDOWN' || outcome === 'ASSET_CATALOG_UNAVAILABLE' || PRICE_FAILURE.test(outcome);
 /** `limits.ts` occurrenceViolation codes, as a reason. */
 const LIMIT_REASON: Readonly<Record<string, readonly [string, string]>> = {
   LIMIT_AMOUNT_PER_EXECUTION: ['the amount is above your maximum per execution', 'o valor está acima do seu máximo por execução'],
@@ -181,6 +184,8 @@ function outcomeSentence(language: Language, outcome: string, detail: Readonly<R
     case 'APPROVAL_APPLIED': return say(language, 'a proposal was loaded into your workflow.', 'uma proposta foi carregada no seu fluxo.');
     case 'OWNER_DISMISSED': return say(language, 'you dismissed a proposal.', 'você recusou uma proposta.');
     case 'OWNER_PREPARED_BUY': case 'OWNER_PREPARED_SELL': return say(language, 'you started your own trade in the Editor.', 'você iniciou uma operação sua no Editor.');
+    // A token rule's swap needs its network's official catalog; without it the crossing is not used (evaluator.ts).
+    case 'ASSET_CATALOG_UNAVAILABLE': return say(language, 'the token\'s official swap catalog could not be loaded, so nothing changed.', 'o catálogo oficial de trocas do token não pôde ser carregado, então nada mudou.');
   }
   if (PRICE_FAILURE.test(outcome)) return say(language, `FloFi had no usable fresh price (${labelOf(language, OUTCOME_LABEL, outcome)}), so nothing changed.`,
     `o FloFi não tinha um preço recente utilizável (${labelOf(language, OUTCOME_LABEL, outcome)}), então nada mudou.`);

@@ -16,7 +16,7 @@ import type { TokenPriceResult, TokenPriceSource } from './market-source.ts';
 import { automationRuntime, newAutomationId, type AutomationRuntime } from './runtime.ts';
 import { createAutomationService } from './service.ts';
 import type { Owner } from './store.ts';
-import { OBSERVED_ASSETS, type MarketToken, type ObservedAsset } from './trigger.ts';
+import { marketTokenKey, OBSERVED_ASSETS, type MarketToken, type ObservedAsset } from './trigger.ts';
 
 export const OWNER_A: Owner = { namespace: 'eip155', address: '0x' + 'a1'.repeat(20) };
 export const OWNER_B: Owner = { namespace: 'eip155', address: '0x' + 'b2'.repeat(20) };
@@ -47,15 +47,15 @@ export function scriptedPrices(maxAgeMs = 3_600_000) {
 export function scriptedTokens(maxAgeMs = 5 * 60_000) {
   const values = new Map<string, TokenPriceResult>(), calls: string[][] = [];
   const source: TokenPriceSource = { id: 'fixture', maxAgeMs, observe: async (tokens: readonly MarketToken[]) => {
-    calls.push(tokens.map(token => token.mint));
-    return new Map(tokens.map(token => [token.mint, values.get(token.mint) ?? { ok: false, code: 'PRICE_NOT_STATED' }] as const));
+    calls.push(tokens.map(marketTokenKey));
+    return new Map(tokens.map(token => [marketTokenKey(token), values.get(marketTokenKey(token)) ?? { ok: false, code: 'PRICE_NOT_STATED' }] as const));
   } };
   return { source, calls,
     set(token: MarketToken, priceUsd: string, observedAt: Date) {
-      values.set(token.mint, { ok: true, observation: { asset: 'TOKEN', token, priceUsd, observedAt: observedAt.toISOString(), receivedAt: observedAt.toISOString(), source: 'FIXTURE',
-        evidence: 'MOCKED', provenance: { provider: 'coingecko', api: 'onchain', network: 'solana', mint: token.mint, lastTradeAt: null } } });
+      values.set(marketTokenKey(token), { ok: true, observation: { asset: 'TOKEN', token, priceUsd, observedAt: observedAt.toISOString(), receivedAt: observedAt.toISOString(), source: 'FIXTURE',
+        evidence: 'MOCKED', provenance: { provider: 'coingecko', api: 'onchain', network: token.network, mint: token.mint, lastTradeAt: null } } });
     },
-    fail(token: MarketToken, code: string) { values.set(token.mint, { ok: false, code }); } };
+    fail(token: MarketToken, code: string) { values.set(marketTokenKey(token), { ok: false, code }); } };
 }
 
 export type Harness = ReturnType<typeof automationHarness>;

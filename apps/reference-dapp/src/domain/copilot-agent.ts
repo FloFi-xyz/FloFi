@@ -49,7 +49,9 @@ export type CopilotAgentRequest = { readonly version: typeof COPILOT_AGENT_VERSI
 export type CopilotAgentResult =
   | { readonly ok: true; readonly text: string; readonly intent: unknown | null; readonly lifecycle: CopilotAgentLifecycle | null;
     /** The reply was cut at the output limit; what was written is shown and said to be partial. */ readonly truncated?: boolean;
-    readonly contextKey?: string }
+    readonly contextKey?: string;
+    /** The read-only tools this turn ran (names only): a market list the model showed replaces nothing FloFi stored. */
+    readonly tools?: readonly string[] }
   | { readonly ok: false; readonly code: string; readonly retryAfterSeconds?: number };
 /**
  * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: what a streamed agent turn shows before its result. `text` is the current provider round's answer so far,

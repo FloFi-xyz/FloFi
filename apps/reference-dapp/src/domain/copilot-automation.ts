@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { COPILOT_V1_PARTS } from './copilot-intent';
-import { COPILOT_NETWORK_IDS } from './network-registry';
+import { COPILOT_NETWORK_IDS, networkIdentity } from './network-registry';
 import { groundedAmount, mentionedNetworks, TESTNET_WORDS } from './copilot-authoring';
 import { validateAutomationInput, type AutomationInput } from '../automations/definition';
 import { observedOf, quoteOfNetwork, routeStrategy } from '../automations/assets';
@@ -11,6 +11,11 @@ import { DEFAULT_SLIPPAGE_BPS } from './slippage-policy';
 import { ERROR_TEXT, parseScheduleChange } from '../automations/explain';
 import { validTimeZone } from '../automations/schedule';
 
+import { MARKET_NETWORKS } from '../automations/trigger';
+
+export const monitorNetwork = (chain: string) => MARKET_NETWORKS.find(key => networkIdentity(key)?.chain === chain);
+export const monitorQuote = (network: (typeof MARKET_NETWORKS)[number]) => quoteOfNetwork(network)!;
+export const monitorSwap = routeStrategy;
 export type { AutomationInput } from '../automations/definition';
 /**
  * BUILD-FLOFI-AUTOMATION-MULTICHAIN-001: the networks a person may name for an automation are the registry's own (Robinhood Chain included), so a
@@ -261,7 +266,7 @@ export function groundAutomationDraft(raw: AutomationDraft, text: string, timezo
 export function automationWalletKind(input: AutomationInput | null | undefined): 'solana' | 'eip155' | null {
   const action = input && 'action' in input ? input.action : null;
   if (action?.kind !== 'ROUTE') return null;
-  return action.asset === 'TOKEN' || action.network.startsWith('solana') ? 'solana' : 'eip155';
+  return action.network.startsWith('solana') ? 'solana' : 'eip155';
 }
 /** Same deployment capabilities shown in the Automations workspace; the server rechecks on create. */
 export function automationCapabilityIssue(input: AutomationInput, capabilities: CapabilityView): string | null {
@@ -275,7 +280,11 @@ export function automationCapabilityIssue(input: AutomationInput, capabilities: 
   // BUILD-FLOFI-UX-AUTOMATION-001: a route this deployment does not hand off says why, from the server's own closed reason (real funds off by
   // policy, a wallet of the other kind, a flow not enabled), instead of one sentence for every cause.
   const blocked = (reason: string | null | undefined) => reason && Object.hasOwn(ERROR_TEXT, reason) && ERROR_TEXT[reason] || 'This action is not enabled on this deployment.';
-  if (action?.kind === 'ROUTE' && action.asset === 'TOKEN') return capabilities.tokenRoute?.executable ? null : blocked(capabilities.tokenRoute?.reason);
+  if (action?.kind === 'ROUTE' && action.asset === 'TOKEN') {
+    // All EVM token swaps use the same gated catalog flow, rechecked for this exact pair at creation.
+    const route = action.network === 'solana' ? capabilities.tokenRoute : capabilities.routes.find(r => r.network === action.network && r.asset === 'ETH');
+    return route?.executable ? null : blocked(route?.reason);
+  }
   const route = action?.kind === 'ROUTE' ? capabilities.routes.find(r => r.asset === action.asset && r.network === action.network) : null;
   if (action?.kind === 'ROUTE' && !route?.executable) return blocked(route?.reason);
   return null;

@@ -2716,6 +2716,12 @@
                         "maxLength": 48,
                         "description": "Network \"solana\" only: an exact SPL token mint with its decimals (`mint@decimals`), as FloFi's market data returns it (`strategyAsset`). Never resolved by symbol; Simulate verifies the mint, its token program and its decimals on chain.",
                         "type": "string"
+                      },
+                      {
+                        "pattern": "^0x[0-9a-fA-F]{40}@(0|[1-9][0-9]?)$",
+                        "maxLength": 45,
+                        "description": "Exact contract@decimals of an ERC-20 in the selected mainnet swap catalog. The catalog must confirm the entire reference.",
+                        "type": "string"
                       }
                     ]
                   },
@@ -2756,6 +2762,12 @@
                         "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}@(0|[1-9][0-9]{0,2})$",
                         "maxLength": 48,
                         "description": "Network \"solana\" only: an exact SPL token mint with its decimals (`mint@decimals`), as FloFi's market data returns it (`strategyAsset`). Never resolved by symbol; Simulate verifies the mint, its token program and its decimals on chain.",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^0x[0-9a-fA-F]{40}@(0|[1-9][0-9]?)$",
+                        "maxLength": 45,
+                        "description": "Exact contract@decimals of an ERC-20 in the selected mainnet swap catalog. The catalog must confirm the entire reference.",
                         "type": "string"
                       }
                     ]
@@ -4203,6 +4215,12 @@
                                   "maxLength": 48,
                                   "description": "Network \"solana\" only: an exact SPL token mint with its decimals (`mint@decimals`), as FloFi's market data returns it (`strategyAsset`). Never resolved by symbol; Simulate verifies the mint, its token program and its decimals on chain.",
                                   "type": "string"
+                                },
+                                {
+                                  "pattern": "^0x[0-9a-fA-F]{40}@(0|[1-9][0-9]?)$",
+                                  "maxLength": 45,
+                                  "description": "Exact contract@decimals of an ERC-20 in the selected mainnet swap catalog. The catalog must confirm the entire reference.",
+                                  "type": "string"
                                 }
                               ]
                             },
@@ -4243,6 +4261,12 @@
                                   "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}@(0|[1-9][0-9]{0,2})$",
                                   "maxLength": 48,
                                   "description": "Network \"solana\" only: an exact SPL token mint with its decimals (`mint@decimals`), as FloFi's market data returns it (`strategyAsset`). Never resolved by symbol; Simulate verifies the mint, its token program and its decimals on chain.",
+                                  "type": "string"
+                                },
+                                {
+                                  "pattern": "^0x[0-9a-fA-F]{40}@(0|[1-9][0-9]?)$",
+                                  "maxLength": 45,
+                                  "description": "Exact contract@decimals of an ERC-20 in the selected mainnet swap catalog. The catalog must confirm the entire reference.",
                                   "type": "string"
                                 }
                               ]

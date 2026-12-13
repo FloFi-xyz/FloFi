@@ -53,5 +53,10 @@ export function canonicalNetworkFields<T>(input: T, allowed: readonly string[]):
     }
     if (next !== nested) result = { ...result === input ? { ...input } : result, [key]: next };
   }
+  // BUILD-FLOFI-MARKET-INTELLIGENCE-MULTICHAIN-001: compare_tokens names a network per token.
+  if (Array.isArray(result.tokens)) {
+    const tokens = result.tokens.map(token => isRecord(token) ? withCanonicalFields(token, allowed) : token);
+    if (tokens.some((token, index) => token !== (result.tokens as unknown[])[index])) result = { ...result === input ? { ...input } : result, tokens };
+  }
   return result as T;
 }

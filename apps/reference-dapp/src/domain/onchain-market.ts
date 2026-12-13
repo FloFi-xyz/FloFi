@@ -12,7 +12,7 @@
  *   pools, 24h volume) are kept apart: CoinGecko states price changes per pool only.
  * - Networks are a registry: Solana Mainnet is the first entry, another network is one more entry with its own address rule.
  */
-import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
+import { ARBITRUM_ONE, BASE_MAINNET, ETHEREUM_MAINNET, ROBINHOOD_CHAIN_MAINNET, SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
 
 export type OnchainNetwork = {
   /** FloFi's canonical chain id (CAIP-2). */
@@ -25,9 +25,15 @@ export type OnchainNetwork = {
 };
 
 const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-/** The networks whose onchain data can be read, by FloFi chain id. Solana Mainnet's onchain id is `solana` (CoinGecko's network list). */
+// CoinGecko onchain IDs differ from asset platform IDs (notably eth and arbitrum).
+const evm = ({ chain }: { chain: string }, network: string): OnchainNetwork =>
+  Object.freeze({ chain, network, address: /^0x[0-9a-fA-F]{40}$/, caseSensitive: false });
 export const ONCHAIN_NETWORKS: Readonly<Record<string, OnchainNetwork>> = Object.freeze({
   [SOLANA_MAINNET_CHAIN]: Object.freeze({ chain: SOLANA_MAINNET_CHAIN, network: 'solana', address: SOLANA_ADDRESS, caseSensitive: true }),
+  [BASE_MAINNET.chain]: evm(BASE_MAINNET, 'base'),
+  [ETHEREUM_MAINNET.chain]: evm(ETHEREUM_MAINNET, 'eth'),
+  [ARBITRUM_ONE.chain]: evm(ARBITRUM_ONE, 'arbitrum'),
+  [ROBINHOOD_CHAIN_MAINNET.chain]: evm(ROBINHOOD_CHAIN_MAINNET, 'robinhood'),
 });
 
 export const TRENDING_DURATIONS = ['5m', '1h', '6h', '24h'] as const;
@@ -152,6 +158,8 @@ export const onchainNetwork = (chain: unknown): OnchainNetwork | null =>
 /** The address in the network's canonical form, or null when it is not one. */
 export function onchainAddress(network: OnchainNetwork, value: unknown): string | null {
   if (typeof value !== 'string' || !network.address.test(value)) return null;
+  // The zero address is no ERC-20 (a Uniswap v4 pool's native side): never a token identity.
+  if (!network.caseSensitive && /^0x0{40}$/i.test(value)) return null;
   return network.caseSensitive ? value : value.toLowerCase();
 }
 /** The identity a request names, or null (an unsupported network or a malformed address). */
@@ -163,6 +171,14 @@ export function onchainTokenIdentity(chain: unknown, address: unknown): OnchainT
 function resourceAddress(network: OnchainNetwork, id: unknown): string | null {
   const prefix = `${network.network}_`;
   return typeof id === 'string' && id.startsWith(prefix) ? onchainAddress(network, id.slice(prefix.length)) : null;
+}
+// Uniswap v4 pools use bytes32 IDs. These must never pass the token address validator.
+export function onchainPoolAddress(network: OnchainNetwork, value: unknown): string | null {
+  return !network.caseSensitive && typeof value === 'string' && /^0x[0-9a-fA-F]{64}$/.test(value) ? value.toLowerCase() : onchainAddress(network, value);
+}
+function poolId(network: OnchainNetwork, id: unknown) {
+  const prefix = network.network + '_';
+  return typeof id === 'string' && id.startsWith(prefix) ? onchainPoolAddress(network, id.slice(prefix.length)) : null;
 }
 const bare = (network: OnchainNetwork, address: string): OnchainToken =>
   ({ chain: network.chain, network: network.network, address, name: null, symbol: null, decimals: null, coinGeckoCoinId: null });
@@ -181,8 +197,8 @@ const related = (relationships: Record<string, unknown> | null, name: string): u
 /** A pool resource whose id and stated address agree, with its tokens and DEX taken from `included` only for exactly their ids. */
 function poolFrom(network: OnchainNetwork, resource: unknown, tokens: ReadonlyMap<string, OnchainToken>, dexes: ReadonlyMap<string, string | null>):
   OnchainPool | null {
-  const pool = record(resource), attributes = record(pool?.attributes), address = resourceAddress(network, pool?.id);
-  if (pool?.type !== 'pool' || !attributes || !address || onchainAddress(network, attributes.address) !== address) return null;
+  const pool = record(resource), attributes = record(pool?.attributes), address = poolId(network, pool?.id);
+  if (pool?.type !== 'pool' || !attributes || !address || onchainPoolAddress(network, attributes.address) !== address) return null;
   const relationships = record(pool.relationships);
   const token = (name: string) => { const at = resourceAddress(network, related(relationships, name)); return at ? tokens.get(at) ?? bare(network, at) : null; };
   const dexId = slug(related(relationships, 'dex'));
@@ -238,7 +254,7 @@ export function tokenMarketFrom(body: unknown, identity: OnchainTokenIdentity): 
   tokens.set(token.address, token);
   const byAddress = new Map(pools.map(entry => poolFrom(network, entry, tokens, dexes)).filter(pool => pool !== null).map(pool => [pool.address, pool]));
   const ranked = record(record(data.relationships)?.top_pools)?.data;
-  const topPools = (Array.isArray(ranked) ? ranked : []).map(entry => byAddress.get(resourceAddress(network, record(entry)?.id) ?? ''))
+  const topPools = (Array.isArray(ranked) ? ranked : []).map(entry => byAddress.get(poolId(network, record(entry)?.id) ?? ''))
     .filter((pool): pool is OnchainPool => Boolean(pool && (pool.baseToken?.address === token.address || pool.quoteToken?.address === token.address)))
     .filter((pool, index, all) => all.findIndex(other => other.address === pool.address) === index);
   return { token, priceUsd: usd(attributes.price_usd), fdvUsd: usd(attributes.fdv_usd), marketCapUsd: usd(attributes.market_cap_usd),

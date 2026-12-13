@@ -300,5 +300,9 @@ describe('BUILD-CHANNELS-001 channel store (PostgreSQL, migration 0009)', () => 
     for (let i = 0; i < 4; i++) results.push(await s.allow(bucket, 3, 60, NOW));
     expect(results).toEqual([true, true, true, false]);
     expect(await s.allow(bucket, 3, 60, new Date(NOW.getTime() + 60_000))).toBe(true);
+    const market = `${bucket}:market`;
+    expect(await s.allow(market, 10, 60, NOW, 8)).toBe(true);
+    expect(await s.allow(market, 10, 60, NOW, -8)).toBe(false);
+    expect(await s.allow(market, 10, 60, NOW, 3)).toBe(false);
   });
 });

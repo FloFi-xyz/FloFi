@@ -31,7 +31,12 @@ export type MarketAsset = {
   readonly usd: number | null; readonly change24h: number | null; readonly volume24hUsd: number | null; readonly marketCapUsd: number | null;
   /** CoinGecko's USD prices over the last 24 hours, oldest first; null when it sent none. */
   readonly history: readonly number[] | null;
+  /** When CoinGecko last updated these figures (`market_data.last_updated`, ISO); null or absent when it stated none. */
+  readonly updatedAt?: string | null;
 };
+/** `updatedAt` when CoinGecko stated a valid time (absent otherwise, so earlier answers keep their exact shape). */
+const updated = (value: unknown): { readonly updatedAt?: string } =>
+  typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value)) ? { updatedAt: new Date(value).toISOString() } : {};
 
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/, SOLANA_MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/, SLUG = /^[a-z0-9][a-z0-9-]{0,99}$/;
 const record = (value: unknown): Record<string, unknown> | null =>
@@ -70,7 +75,7 @@ export function marketAssetFromCoin(body: unknown, identity: MarketAssetIdentity
   const market = record(coin.market_data), usd = (field: string) => positive(record(market?.[field])?.usd);
   const slug = typeof coin.web_slug === 'string' && SLUG.test(coin.web_slug) ? coin.web_slug : id;
   return { id, slug, usd: usd('current_price'), change24h: finite(market?.price_change_percentage_24h), volume24hUsd: usd('total_volume'),
-    marketCapUsd: usd('market_cap') };
+    marketCapUsd: usd('market_cap'), ...updated(market?.last_updated ?? coin.last_updated) };
 }
 
 /** CoinGecko's `/coins/{id}/market_chart?vs_currency=usd&days=1` prices, oldest first, thinned to every n-th point (the last kept), or null. */
@@ -92,5 +97,5 @@ export function marketAssetFrom(value: unknown): MarketAsset | null {
   const points = Array.isArray(history) && history.length >= 2 && history.length <= PRICE_HISTORY_POINTS + 1 && history.every(point => positive(point) !== null)
     ? history as number[] : null;
   return { id, slug, usd: positive(asset?.usd), change24h: finite(asset?.change24h), volume24hUsd: positive(asset?.volume24hUsd),
-    marketCapUsd: positive(asset?.marketCapUsd), history: points };
+    marketCapUsd: positive(asset?.marketCapUsd), history: points, ...updated(asset?.updatedAt) };
 }

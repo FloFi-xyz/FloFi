@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // CG-009: natural-language variations of the Market Intelligence requests (EN/PT), beyond the phrases the builds were written with. Each message is
 // read by FloFi's own deterministic parsers (no model, no network): what it reads, which exact mint it names, and what must keep its existing routing.
+import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
 import { describe, expect, it } from 'vitest';
 import { marketExecutionRead } from './market-execution';
 import { marketLocalTurn, marketSortWritten, type MarketContext, type MarketLocalTurn } from './market-intelligence-chat';
@@ -135,7 +136,7 @@ describe('orders on a market token: what is spent and what is received', () => {
 describe('portfolio questions', () => {
   it('reads the same questions in English and Portuguese', () => {
     for (const text of ['Analyze my Solana portfolio', 'How is my wallet doing?', 'What do I hold?', 'Analise minha carteira Solana', 'Como está minha carteira?'])
-      expect(portfolioLocalTurn(text, null), text).toEqual({ kind: 'ANALYZE', ask: 'OVERVIEW', days: 1 });
+      expect(portfolioLocalTurn(text, null), text).toEqual({ kind: 'ANALYZE', ask: 'OVERVIEW', days: 1, .../solana/i.test(text) ? { chains: [SOLANA_MAINNET_CHAIN] } : {} });
     expect(portfolioLocalTurn('How did my portfolio perform over the last 30 days?', null)).toEqual({ kind: 'ANALYZE', ask: 'PERFORMANCE', days: 30 });
     expect(portfolioLocalTurn('Qual o desempenho da minha carteira nos últimos 7 dias?', null)).toEqual({ kind: 'ANALYZE', ask: 'PERFORMANCE', days: 7 });
     expect(portfolioLocalTurn('Quanto vale meu portfólio?', null)).toEqual({ kind: 'ANALYZE', ask: 'VALUE', days: 1 });

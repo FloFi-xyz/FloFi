@@ -18,8 +18,9 @@ import type { Command } from '../domain/commands';
 import type { Workflow } from '../domain/initial-workflow';
 import { TEST_NETWORK_NOT_AVAILABLE } from '../domain/network-scope';
 import { networkScope } from '../server/network-scope.ts';
+import { recomposeWithCatalogs } from './recompose.ts';
 import { strategyTestNetworks } from './strategy.ts';
-import { composeWorkflow, composeWorkflowBound, semanticWorkflowHash, type Composition, type WorkflowComposition } from '../engine/strategy-engine';
+import { semanticWorkflowHash, type Composition, type WorkflowComposition } from '../engine/strategy-engine';
 import { ENGINE_VERSION, evaluateWorkflowGates, handoffFindings, workflowPlan, type ExecutionPlan, type Gates, type HandoffPolicy, type PlanStep } from '../mcp/execution.ts';
 import { compositionChain, externalOneStepPlan, oneStepFactsAllow, ONE_STEP_RUN_REQUESTERS } from './external-single-step.ts';
 import { assertSafeOutput } from '../mcp/simulation.ts';
@@ -135,7 +136,7 @@ export async function prepareApprovalRequest(deps: ApprovalDeps, requester: Appr
   if (!deps.scheme.kinds.includes(requester.kind) || !requesterValid(requester)) return { ok: false, code: 'APPROVAL_REQUESTER_INVALID' } satisfies Failure;
   const externalLive = requester.kind === 'DEVELOPER_PROJECT' && requester.ref.endsWith('.production') && options.ownerStepsOnly;
   if (options.singleStepRun && requester.kind !== 'EDITOR_SESSION' && !externalLive) return { ok: false, code: 'APPROVAL_REQUESTER_INVALID' } satisfies Failure;
-  const workflow = composeWorkflowBound(strategy, workflowHash);
+  const workflow = (await recomposeWithCatalogs(strategy, workflowHash, deps.runtime.prepareCatalogs)).composed;
   if (!workflow.ok) return { ok: false, code: workflow.code, extra: { issues: workflow.issues } } satisfies Failure;
   // A one-step run is only ever a run of exactly one step (a longer workflow is a sequence anyway).
   if (options.singleStepRun && workflow.steps.length !== 1) return { ok: false, code: 'EDITOR_WORKFLOW_NOT_SEQUENCE' } satisfies Failure;
@@ -251,8 +252,11 @@ export type Verified = { readonly ok: true; readonly composition: Composition; r
  * STALE), and the deployment and policy must still allow handing it to its owner.
  */
 export async function verifyHandoff(h: HandoffRecord, runtime: EngineRuntime, policy: HandoffPolicy): Promise<Verified> {
-  const workflow = composeWorkflow(h.strategy);
-  if (!workflow.ok || workflow.workflowHash !== h.workflowHash) return { ok: false, code: 'HANDOFF_STALE', stale: true };
+  // A catalog token's proposal recomposes with its network's official catalog, loaded only when this process cannot recompose it as it stands
+  // (another instance made it). A catalog that cannot be read now is temporary: refused (the proposal stays as it is), never stale (terminal).
+  const { composed: workflow, catalogUnavailable } = await recomposeWithCatalogs(h.strategy, h.workflowHash, runtime.prepareCatalogs);
+  if (catalogUnavailable) return { ok: false, code: 'ASSET_CATALOG_UNAVAILABLE' };
+  if (!workflow.ok) return { ok: false, code: 'HANDOFF_STALE', stale: true };
   // BUILD-FLOFI-MAINNET-PRODUCT-001: a proposal made for a test network before FloFi became Mainnet-only stays readable but is never loaded,
   // claimed, simulated or signed in the public product (and never re-networked): the owner asks for a new mainnet proposal.
   if (networkScope() !== 'ENGINEERING' && strategyTestNetworks(workflow).length) return { ok: false, code: TEST_NETWORK_NOT_AVAILABLE };

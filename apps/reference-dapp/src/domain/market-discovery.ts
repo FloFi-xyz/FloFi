@@ -169,9 +169,9 @@ export function sortPools<T extends DiscoveredPool>(pools: readonly T[], sort: D
 export function mergePools(lists: readonly { source: DiscoverySourceKind; retrievedAt: number; pools: readonly OnchainPool[] }[]) {
   const merged = new Map<string, OnchainPool & { sources: DiscoverySourceKind[]; ageHours: number | null }>();
   for (const list of lists) for (const pool of list.pools) {
-    const kept = merged.get(pool.address);
+    const kept = merged.get(pool.chain + '|' + pool.address);
     if (kept) { if (!kept.sources.includes(list.source)) kept.sources.push(list.source); }
-    else merged.set(pool.address, { ...pool, sources: [list.source], ageHours: poolAgeHours(pool, list.retrievedAt) });
+    else merged.set(pool.chain + '|' + pool.address, { ...pool, sources: [list.source], ageHours: poolAgeHours(pool, list.retrievedAt) });
   }
   return [...merged.values()];
 }

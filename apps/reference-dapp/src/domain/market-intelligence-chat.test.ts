@@ -9,7 +9,7 @@ import { createTokenIntelligence } from '../server/token-intelligence';
 import { COPILOT_EVAL_CASES } from './copilot-eval.corpus';
 import { CopilotSession } from './copilot-session.test-harness';
 import { TEST_WALLET } from './copilot-test-fixtures';
-import { discoveryView, markdownText, marketAnswer, marketAskKey, requestedCount, marketCriteriaWritten, marketLocalTurn, marketSortWritten, researchView, shownText, type CopilotMarketFacts,
+import { discoveryView, markdownText, marketAnswer, marketAskKey, requestedCount, marketCriteriaWritten, marketLocalTurn, marketSortWritten, researchView, shownText, tokenLabel, marketNetworksMentioned, type CopilotMarketFacts,
   type CopilotMarketRead, type MarketContext, type MarketDiscoveryView, type MarketResearchView } from './market-intelligence-chat';
 import { marketReader } from '../state/copilot-market-reads';
 
@@ -286,9 +286,9 @@ describe('partial or unavailable CoinGecko data', () => {
     expect(await other({ kind: 'DISCOVER', ask: { mode: 'new' } })).toMatchObject({ discoveries: [{ unavailable: 'MARKET_DATA_INVALID_RESPONSE' }] });
   });
 
-  it('other networks are refused plainly (Solana only)', () => {
+  it('unsupported networks are refused before reading', () => {
     const s = session();
-    expect(s.say('trending tokens on ethereum')!).toMatchObject({ kind: 'UNSUPPORTED', text: expect.stringContaining('covers Solana only') });
+    expect(s.say('trending tokens on Polygon')!).toMatchObject({ kind: 'UNSUPPORTED', text: expect.stringContaining('matching mainnet') });
     expect(s.marketRequests).toHaveLength(0);
   });
 
@@ -407,5 +407,44 @@ describe('BUILD-FLOFI-UX-AUTOMATION-001 review: the matches of a name are never 
     const reply = session().say('mostra os 2 tokens em alta na solana')!;
     expect(reply.text).toContain(`| 1 | WOJAK · \`${short(WOJAK)}\` |`);
     expect(reply.text).toContain('Os endereços mint aparecem abreviados aqui');
+  });
+});
+
+describe('provider text shown in a chat surface is never a link, a mention or a command', () => {
+  it('neutralizes domains, URLs, handles and commands in labels, keeps decimals and pairs, and leaves matching text untouched', () => {
+    const label = tokenLabel({ address: 'x', symbol: '@scam_bot', name: 'claim-now.xyz (/stop) https://evil.example' }, 'EN');
+    expect(label).not.toMatch(/claim-now\.xyz|evil\.example|:\/\/|@scam|(?<![\p{L}\p{N}_/<>])\/[A-Za-z]/u);
+    expect(label).toContain('claim-now\u2024xyz');
+    expect(tokenLabel({ address: 'x', symbol: 'WETH', name: 'WETH / USDC 0.05% WETH/USDC 1.2.3' }, 'EN')).toBe('WETH (WETH / USDC 0.05% WETH/USDC 1.2.3)');
+    // Control characters are removed before anything is shown; matching reads the same text without look-alikes.
+    expect(shownText('USDC.e\u0007', 20)).toBe('USDC.e');
+  });
+});
+
+describe('networks read in market messages', () => {
+  it('never reads Base in Portuguese idioms, keeps a pasted mint on Solana, and binds each contract to its own clause', () => {
+    expect(marketNetworksMentioned('Quais tokens estão em alta com base no volume?')).toEqual([]);
+    expect(marketNetworksMentioned('Monitore esse token em base diária às 9h')).toEqual([]);
+    expect(marketNetworksMentioned('Compre 5 USDC na Base de cada um')).toEqual(['BASE']);
+    // Quoted text searched for must look like a token name: never a phone number or an e-mail sent to the provider.
+    expect(marketLocalTurn('find tokens "Maria Silva 11 98765-4321"', null)).not.toMatchObject({ ask: { query: expect.stringContaining('98765') } });
+    expect(marketLocalTurn('search for "Dog Wif Hat" tokens', null)).toMatchObject({ kind: 'DISCOVER', ask: { mode: 'search', query: 'Dog Wif Hat' } });
+    const turn = marketLocalTurn('compare EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm with 0x' + 'ab'.repeat(20) + ' on Base', null);
+    expect(turn).toMatchObject({ kind: 'COMPARE', tokens: [{ address: 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm' }, { chain: 'eip155:8453' }] });
+    expect(marketLocalTurn('compare 0x' + 'aa'.repeat(20) + ' on Base to 0x' + 'bb'.repeat(20) + ' on Ethereum', null))
+      .toMatchObject({ kind: 'COMPARE', tokens: [{ chain: 'eip155:8453' }, { chain: 'eip155:1' }] });
+  });
+  it('lists the token paired against an EVM network\'s quote asset, and says where native ETH figures come from', () => {
+    const weth = '0x4200000000000000000000000000000000000006', other = '0x' + 'cd'.repeat(20), chain = 'eip155:8453';
+    const token = (address: string, symbol: string) => ({ chain, network: 'base', address, symbol, name: symbol, decimals: 18, coinGeckoCoinId: null });
+    const pool = { chain, network: 'base', address: '0x' + 'ef'.repeat(20), name: 'WETH / NEW', baseToken: token(weth, 'WETH'), quoteToken: token(other, 'NEW'), dex: null,
+      liquidityUsd: 1, volumeUsd: { h24: 1 }, priceChangePercentage: { h24: 1 }, fdvUsd: null, marketCapUsd: null, ageHours: 1 };
+    const view = discoveryView({ chain, mode: 'trending', pools: [pool], coverage: { kind: 'UNFILTERED_LIST' }, counts: {}, retrievedAt: 'x', stale: false, degraded: false } as never, 'OK');
+    expect(view.rows.map(row => row.token.address)).toEqual([other]);
+    const native = { id: 'ethereum', slug: 'ethereum', usd: 3000, change24h: 1, volume24hUsd: null, marketCapUsd: null, history: null, updatedAt: '2026-12-01T12:00:00.000Z' };
+    const tokenRef = { chain, address: 'native', symbol: 'ETH', name: 'Ether', decimals: 18 };
+    const answer = marketAnswer({ kind: 'RESEARCH', token: tokenRef }, { research: [{ chain, address: 'native', native }] }, null, 'EN');
+    expect(answer.text).toContain('Source: CoinGecko coin price (Ether), updated 2026-12-01 12:00 UTC.');
+    expect(answer.text).toContain('Information only');
   });
 });

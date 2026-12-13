@@ -26,12 +26,16 @@ export const OBSERVED_ASSETS = ['ETH', 'BTC', 'SOL'] as const;
 export type ObservedAsset = (typeof OBSERVED_ASSETS)[number];
 export type ConditionType = 'PRICE_BELOW' | 'PRICE_ABOVE' | 'PERCENT_DROP' | 'PERCENT_RISE';
 /**
- * CG-008: a Solana token named by its exact mint (Market Intelligence: discovery, research, a portfolio holding), observed through CoinGecko's
+ * CG-008: a token named by its exact network and address (Market Intelligence: discovery, research, a portfolio holding), observed through CoinGecko's
  * onchain reference price. `symbol` is display only (CoinGecko's or the token list's); identity is the network and the mint, and `decimals` the
  * mint's own (verified on chain at Simulate when a swap of it is prepared).
  */
-export type MarketToken = { readonly network: 'solana'; readonly mint: string; readonly decimals: number; readonly symbol: string | null };
-/** What a condition observes: an asset of the deployment's price source, or a Solana token by exact mint (`asset` 'TOKEN'). */
+export const MARKET_NETWORKS = ['solana', 'base', 'ethereum', 'arbitrum-one', 'robinhood'] as const;
+/** The v1 JSON field mint holds a Solana mint or a normalized ERC-20 contract on the named network. */
+export type MarketToken = { readonly network: (typeof MARKET_NETWORKS)[number]; readonly mint: string; readonly decimals: number; readonly symbol: string | null };
+/** Preserve the original watch history keys for Solana. EVM addresses are only unique within one network. */
+export const marketTokenKey = (token: MarketToken) => token.network === 'solana' ? token.mint : `${token.network}:${token.mint.toLowerCase()}`;
+/** What a condition observes: an asset of the deployment's price source, or an exact token (`asset` 'TOKEN'). */
 export type ConditionSubject = { readonly asset: ObservedAsset; readonly token?: never } | { readonly asset: 'TOKEN'; readonly token: MarketToken };
 export type AbsoluteCondition = ConditionSubject & { readonly type: 'PRICE_BELOW' | 'PRICE_ABOVE'; readonly threshold: string };
 export type PercentCondition = ConditionSubject & { readonly type: 'PERCENT_DROP' | 'PERCENT_RISE'; readonly reference: string; readonly percent: string };

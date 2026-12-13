@@ -26,6 +26,7 @@ import { applyApproval, assembleApprovalSurface, claimApproval, createPgHandoffS
 import { ownerRunReaders } from '../server/flow-runtime.ts';
 import { APPROVAL_PRINCIPALS_HEADER } from './api-headers.ts';
 import { automationApprovalContributor } from './approval.ts';
+import { prepareHandoffCatalogs } from './binding.ts';
 import { readAutomationConfig } from './config.ts';
 import { automationLogger } from './log.ts';
 import { IDEMPOTENT_OPERATIONS, isAutomationOperation, ownerAutomationService, runAutomationOperation } from './operations.ts';
@@ -63,7 +64,8 @@ export function automationApiAvailability(env: Env): AutomationApiAvailability {
 export type AutomationApiDeps = { readonly db: Database; readonly tenantId: string; readonly backend: Backend; readonly logger: Logger; readonly now?: () => Date };
 export function automationApiRoutes(env: Env, deps: AutomationApiDeps): Route[] {
   const config = readAutomationConfig(env), now = deps.now ?? (() => new Date()), log = automationLogger(deps.logger);
-  const engine = embeddedEngineRuntime({ backend: deps.backend, ...ownerRunReaders(createRunQueries(deps.db, deps.tenantId)) });
+  // `/approve` recomposes a proposal another replica opened: the official catalogs it names are loaded first (automations/binding.ts).
+  const engine = { ...embeddedEngineRuntime({ backend: deps.backend, ...ownerRunReaders(createRunQueries(deps.db, deps.tenantId)) }), prepareCatalogs: prepareHandoffCatalogs };
   const host = async () => {
     if (!config.enabled) throw new Error(config.code);
     const resolved = await automationHost(env, config, { db: deps.db, tenantId: deps.tenantId });

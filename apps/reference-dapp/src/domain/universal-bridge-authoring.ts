@@ -107,6 +107,8 @@ export function defaultUniversalOutput(source: UniversalNetworkKey, inputSymbol:
   if (dst.ecosystem === 'BITCOIN') return 'BTC';
   if (STABLE_USD.includes(symbol)) return destination === 'robinhood' ? 'USDG' : 'USDC';
   if (symbol === UNIVERSAL_NETWORKS[source].native.symbol) return dst.native.symbol;
+  // 'TOKEN' is the placeholder of an explicit reference FloFi does not know: never a symbol to look up on the destination network.
+  if (symbol === 'TOKEN') return fail('UNIVERSAL_OUTPUT_ASSET_REQUIRED');
   try { resolveUniversalAsset(destination, symbol); return symbol; } catch { return fail('UNIVERSAL_OUTPUT_ASSET_REQUIRED'); }
 }
 /** The canonical fields of a universal bridge input (amount parsed with the input asset's decimals). */

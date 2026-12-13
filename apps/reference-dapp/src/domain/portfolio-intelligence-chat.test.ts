@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // CG-006: Portfolio Intelligence in the V2 chat. The analyses are built by the real service from FloFi's own wallet read (closed in-process RPC fake)
 // and CoinGecko fixtures (mocked HTTP, real CG-001 provider); the chat engine, its reading and its answers are the real ones. Read only throughout.
+import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { marketReader } from '../state/copilot-market-reads';
 import { BONK, intelligence, NO_PRICE, OTHER, OTHER_USDC, OWNER, USDC, walletReader, WSOL } from '../test-utils/portfolio-fixtures';
 import type { CopilotReply, CopilotVerified } from './copilot-conversation';
 import { CopilotSession } from './copilot-session.test-harness';
 import type { CopilotMarketFacts, CopilotMarketRead } from './market-intelligence-chat';
-import { periodWritten, portfolioKey, portfolioLocalTurn, type PortfolioFact, type PortfolioView } from './portfolio-intelligence-chat';
+import { periodWritten, portfolioKey, portfolioLocalTurn, portfolioOwnerMatches, type PortfolioFact, type PortfolioView } from './portfolio-intelligence-chat';
 import { shortAddress } from './wallet-portfolio';
 
 const views = new Map<string, PortfolioView>();
@@ -189,7 +190,8 @@ describe('wallet identity and isolation', () => {
 describe('what portfolio intelligence does not read, and what keeps its routing', () => {
   it('says what it cannot answer: another network, a period past 30 days', () => {
     const s = session();
-    expect(s.say('Analyze my Ethereum portfolio')!.text).toBe('Portfolio Intelligence covers Solana for now. Your balances on other networks stay on the FloFi Dashboard.');
+    expect(s.say('Analyze my Ethereum portfolio')!.text).toBe('Connect the wallet for each selected network to analyze your portfolio.');
+    expect(s.say('Analyze my Polygon portfolio')!.text).toContain('Portfolio Intelligence covers Solana, Base');
     expect(s.say('How did my portfolio perform this year?')!.text).toContain('FloFi measures price moves over up to 30 days');
     expect(s.marketRequests).toEqual([]);
   });
@@ -204,11 +206,49 @@ describe('what portfolio intelligence does not read, and what keeps its routing'
     const after = { list: [], ask: null, focus: [], portfolio: { owner: OWNER, ask: 'OVERVIEW' as const, days: 1 } };
     for (const text of ['What is the price of SOL today?', 'What is the total supply of BONK?', 'trending tokens today'])
       expect(portfolioLocalTurn(text, after), text).toBeNull();
-    expect(portfolioLocalTurn('and which of them went up this week?', after)).toEqual({ kind: 'ANALYZE', ask: 'MOVERS', days: 7 });
+    expect(portfolioLocalTurn('and which of them went up this week?', after)).toEqual({ kind: 'ANALYZE', ask: 'MOVERS', days: 7, chains: [SOLANA_MAINNET_CHAIN] });
     // Without a market-reading surface (a chat channel), FloFi never answers from here: the message keeps its routing (the model, unscripted here).
     const channel = new CopilotSession([], null);
     channel.verified = verified(OWNER);
     expect(() => channel.say('Analyze my Solana portfolio.')).toThrow('unexpected model call');
     expect(channel.marketRequests).toEqual([]);
+  });
+});
+
+describe('mainnet portfolio scope and owner continuity', () => {
+  const evm = '0x1111111111111111111111111111111111111111';
+  it('drops pending orders and watches before resolving follow-ups for another EVM wallet', () => {
+    for (const [first, next] of [['Swap 5 USDC into the first token', 'Use 25 USDC instead'], ['Monitor the first token daily', 'at 9 am']] as const) {
+      const s = session(), chain = 'eip155:8453';
+      s.wallet = evm;
+      s.state = { ...s.state, market: { portfolio: { owner: evm, scope: { chains: [chain] }, ask: 'OVERVIEW', days: 1 }, ask: null, focus: [],
+        list: [{ chain, address: '0x4200000000000000000000000000000000000006', decimals: 18, symbol: 'WETH', name: null }] } };
+      s.say(first);
+      expect(s.state.marketOrder ?? s.state.marketMonitor).toBeTruthy();
+      s.wallet = '0x2222222222222222222222222222222222222222';
+      expect(['PROPOSAL', 'AUTOMATION_PROPOSAL']).not.toContain(s.say(next, { failure: 'COPILOT_UNAVAILABLE' })?.kind);
+      expect(s.state.market).toBeNull();
+    }
+  });
+  it('selects only the requested networks and never substitutes another connected owner', () => {
+    const s = session();
+    s.wallet = evm;
+    for (const [name, chain] of [['Ethereum', 'eip155:1'], ['Base', 'eip155:8453'], ['Arbitrum One', 'eip155:42161'], ['Robinhood Chain', 'eip155:4663']]) {
+      s.say(`Analyze my ${name} portfolio`);
+      expect(s.marketRequests.at(-1)).toEqual({ kind: 'PORTFOLIO', owner: evm, days: 1, scope: { chains: [chain] } });
+    }
+    s.say('Analyze my multichain portfolio');
+    expect(s.marketRequests.at(-1)).toEqual({ kind: 'PORTFOLIO', owner: evm, days: 1, scope: { solana: OWNER,
+      chains: expect.arrayContaining(['eip155:8453', 'eip155:1', 'eip155:42161', 'eip155:4663', SOLANA_MAINNET_CHAIN]) } });
+    s.say('Analise minha carteira na Base e Solana');
+    const scope = { chains: ['eip155:8453', SOLANA_MAINNET_CHAIN], solana: OWNER };
+    expect(s.marketRequests.at(-1)).toEqual({ kind: 'PORTFOLIO', owner: evm, days: 1, scope });
+    const portfolio = { owner: evm, scope, ask: 'OVERVIEW' as const, days: 1 };
+    expect(portfolioOwnerMatches(portfolio, OWNER, evm)).toBe(true);
+    expect(portfolioOwnerMatches(portfolio, OWNER, null)).toBe(false);
+    expect(portfolioOwnerMatches(portfolio, OTHER, evm)).toBe(false);
+    expect(portfolioKey(evm, 7, scope)).not.toBe(portfolioKey(evm, 7, { ...scope, solana: OTHER }));
+    expect(portfolioLocalTurn('and over the last 7 days?', { portfolio, list: [], ask: null, focus: [] }))
+      .toEqual({ kind: 'ANALYZE', ask: 'PERFORMANCE', days: 7, chains: scope.chains });
   });
 });

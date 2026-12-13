@@ -101,10 +101,11 @@ describe('BUILD-MCP-001 gateway: protocol and tool surface', () => {
     expect(tools.map(t => t.name).sort()).toEqual([...MCP_TOOL_NAMES].sort());
     // The static credential's surface, pinned: a new tool is a deliberate change of this list. The education and automation tools are read-only.
     // BUILD-FLOFI-UNIVERSAL-CHANNELS-001 adds three owner-scoped reads: get_account, get_portfolio, list_executions.
-    // CG-007 adds four read-only market reads: discover_solana_tokens, research_solana_token, compare_solana_tokens, analyze_solana_portfolio.
-    expect([...MCP_TOOL_NAMES].sort()).toEqual(['analyze_solana_portfolio', 'compare_solana_tokens', 'compose_strategy', 'discover_solana_tokens', 'explain_concept',
+    // The four multichain market reads coexist with their four CG-007 Solana equivalents.
+    expect([...MCP_TOOL_NAMES].sort()).toEqual(['analyze_portfolio', 'analyze_solana_portfolio', 'compare_solana_tokens', 'compare_tokens', 'compose_strategy',
+      'discover_solana_tokens', 'discover_tokens', 'explain_concept',
       'explain_strategy', 'get_account', 'get_automation_status', 'get_capabilities', 'get_evidence', 'get_execution_status', 'get_platform_help', 'get_portfolio',
-      'get_supported_assets', 'get_supported_networks', 'list_automation_types', 'list_executions', 'plan_strategy', 'research_solana_token', 'review_strategy',
+      'get_supported_assets', 'get_supported_networks', 'list_automation_types', 'list_executions', 'plan_strategy', 'research_solana_token', 'research_token', 'review_strategy',
       'simulate_strategy', 'validate_strategy']);
     for (const tool of tools) {
       expect(tool.inputSchema).toMatchObject({ type: 'object', additionalProperties: false });
@@ -120,7 +121,7 @@ describe('BUILD-MCP-001 gateway: protocol and tool surface', () => {
     expect((discover.result as { supportedVersions: string[] }).supportedVersions).toContain('2026-07-28');
     // BUILD-FLOFI-INTELLIGENCE-001 adds plan_strategy (the shared goal planner) to the static credential's strategy tools; the education tools
     // (explain_concept, explain_strategy, get_platform_help) and the read-only automation tools (list_automation_types, get_automation_status) follow.
-    expect(((await client().request('tools/list', {}, { modern: true })).result as { tools: unknown[] }).tools).toHaveLength(22);
+    expect(((await client().request('tools/list', {}, { modern: true })).result as { tools: unknown[] }).tools).toHaveLength(26);
     const call = await client().request('tools/call', { name: 'get_supported_networks', arguments: {} }, { modern: true });
     // BUILD-RH-002 adds Robinhood Chain mainnet (`robinhood`); BUILD-SOLANA-TRANSFER-UX-001 its testnet (`robinhood-testnet`, native self-transfer).
     expect((call.result as { structuredContent: { networks: { id: string }[] } }).structuredContent.networks.map(network => network.id)).toContain('robinhood-testnet');

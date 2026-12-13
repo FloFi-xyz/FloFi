@@ -23,6 +23,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { executionRefusal } from '../server/execution-guard.ts';
 import { executionExplorer } from '../domain/execution-lifecycle';
 import { planNamespace, planNamespaces } from '../platform/approvals.ts';
+import { recomposeWithCatalogs } from '../platform/recompose.ts';
 import { strategyTestNetworks } from '../platform/strategy.ts';
 import { TEST_NETWORK_NOT_AVAILABLE } from '../domain/network-scope';
 import { networkScope } from '../server/network-scope.ts';
@@ -121,7 +122,8 @@ function runOrigin(deps: WorkflowRunDeps, h: HandoffRecord): { readonly origin: 
 
 /** The owner's authorization plan for this run (their own grants decide whether one passkey authorization can cover it). */
 export async function ownerAuthorizationPlan(deps: WorkflowRunDeps, run: RunRecord, wallets?: WalletProfile): Promise<AuthorizationPlan> {
-  const workflow = composeWorkflowBound(run.strategy, run.workflowHash);
+  const { composed: workflow, catalogUnavailable } = await recomposeWithCatalogs(run.strategy, run.workflowHash, deps.runtime.prepareCatalogs);
+  if (catalogUnavailable) return refuse('ASSET_CATALOG_UNAVAILABLE');
   if (!workflow.ok) return refuse('WORKFLOW_RUN_STALE');
   // A run is always evaluated as a run (also the Editor's run of one step: its per-step facts and the workflow-run gate).
   const gates = await evaluateWorkflowGates(workflow, deps.runtime, deps.policyFor(run.requester.kind), { run: true });
@@ -174,7 +176,8 @@ export async function currentStep(deps: WorkflowRunDeps, run: RunRecord, wallets
     if (circleAskPending(g, step.stepIndex)) return null;
   }
   // The exact step the run resolved, re-composed now: a different hash is a stale step, never silently replaced.
-  const composed = composeWorkflowBound(step.strategy, undefined);
+  const { composed, catalogUnavailable } = await recomposeWithCatalogs(step.strategy, undefined, deps.runtime.prepareCatalogs);
+  if (catalogUnavailable) return refuse('ASSET_CATALOG_UNAVAILABLE');
   if (!composed.ok || composed.steps.length !== 1) return refuse('WORKFLOW_STEP_STALE');
   const execution = executionStep(fresh, step.stepIndex, composed.steps[0]!);
   if (execution.workflowHash !== step.workflowHash) return refuse('WORKFLOW_STEP_STALE');

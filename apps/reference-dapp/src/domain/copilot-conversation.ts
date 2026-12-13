@@ -48,10 +48,9 @@ import { copilotLendingOwner, lendingChatPositionsText, lendingComparisonAnswer,
 import { ambiguousAnswer, marketAnswer, marketLocalTurn, marketUnsupportedText, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
 import { marketMonitorAmbiguous, marketMonitorAnswer, marketMonitorAskText, marketMonitorTurn, marketMonitorUnsupportedText, monitorRequestLanguage, type MarketMonitorTurn,
   type MonitorPending } from './market-monitoring-chat';
-import { portfolioAnswer, portfolioLocalTurn, portfolioRequestLanguage, portfolioUnsupportedText, portfolioWalletRequiredText } from './portfolio-intelligence-chat';
-import { marketDecimalsText, marketExecutionAmbiguous, marketExecutionNotes, marketExecutionRead, marketExecutionUnsupportedText, marketRequestLanguage, marketSellText,
-  solanaKnownSymbol, type MarketOrderMemory } from './market-execution';
-import { solanaDisplayAsset } from './solana-asset-catalog';
+import { portfolioOwner, portfolioOwnerMatches, portfolioAnswer, portfolioLocalTurn, portfolioRequestLanguage, portfolioUnsupportedText, portfolioWalletRequiredText } from './portfolio-intelligence-chat';
+import { marketDecimalsText, marketExecutionAmbiguous, marketExecutionNotes, marketExecutionRead, marketExecutionUnsupportedText, marketRequestLanguage, marketSellAssetText, marketSellText,
+  marketAssetFailure, marketStrategyAsset, marketTokenNetwork, type MarketOrderMemory } from './market-execution';
 import type { SolanaLendingAction } from './solana-lending-authoring';
 import { lexiconAssets, lexiconNetworks, lexiconSuggestions, LEXICON_LIMITS, mergeLexicon, parseLexicon, parseMemoryStatement, statedSource, type LexiconEntry,
   type LexiconTarget, type MemoryStatement } from './copilot-lexicon';
@@ -1459,8 +1458,8 @@ function lendingTurn(state: CopilotConversation, text: string, env: CopilotEnvir
 // ── CG-004: Market Intelligence (CoinGecko onchain data, Solana) ─────────────────────────────────────────────────────────────────
 const MARKET_READ_CODE = 'COPILOT_MARKET_READ_REQUIRED';
 /** What the transcript keeps of a market answer: what FloFi did, never CoinGecko's names or figures (they never reach a model). */
-const MARKET_SUMMARY = { DISCOVER: 'Flofi listed Solana tokens from CoinGecko market data.', RESEARCH: 'Flofi showed CoinGecko market data for one Solana token.',
-  COMPARE: 'Flofi compared Solana tokens side by side from CoinGecko market data.', AMBIGUOUS: 'Flofi asked which listed token the user meant.',
+const MARKET_SUMMARY = { DISCOVER: 'Flofi listed tokens from CoinGecko market data.', RESEARCH: 'Flofi showed CoinGecko market data for one token.',
+  COMPARE: 'Flofi compared tokens side by side from CoinGecko market data.', AMBIGUOUS: 'Flofi asked which listed token the user meant.',
   UNSUPPORTED: 'Flofi said which market question it can answer.' } as const;
 /**
  * A Solana market question (discovery with filters, research on a mint, a comparison, a follow-up about the tokens listed) answered by FloFi itself
@@ -1484,9 +1483,10 @@ function marketTurn(state: CopilotConversation, text: string, env: CopilotEnviro
   // only: it never proposes, prepares or signs anything; a later request to act on a listed holding goes through CG-005 and FloFi's authoring.
   if (portfolio) {
     if (portfolio.kind === 'UNSUPPORTED') return answered(reply('UNSUPPORTED', portfolioUnsupportedText(portfolio.reason, language)), PORTFOLIO_SUMMARY.UNSUPPORTED, undefined);
-    const owner = lendingOwner(env);
-    if (!owner) return answered(reply('ANSWER', portfolioWalletRequiredText(language), { topic: 'MARKET_DATA' }), PORTFOLIO_SUMMARY.WALLET, undefined);
-    const answer = portfolioAnswer(portfolio, owner, env.marketFacts?.portfolio, env.marketFacts !== undefined, language);
+    const owner = portfolioOwner(portfolio, lendingOwner(env), env.wallet);
+    if (!owner) return answered(reply('ANSWER', portfolioWalletRequiredText(language, portfolio), { topic: 'MARKET_DATA',
+      ...env.surface === 'TELEGRAM' || env.surface === 'WHATSAPP' ? { link: { label: language === 'PT' ? 'Painel' : 'Dashboard', path: '/app/dashboard' } } : {} }), PORTFOLIO_SUMMARY.WALLET, undefined);
+    const answer = portfolioAnswer(portfolio, owner, env.marketFacts?.portfolio, env.marketFacts !== undefined, language, lendingOwner(env));
     if (answer.read) return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: MARKET_READ_CODE, marketRead: answer.read }), next: state };
     return answered(reply('ANSWER', answer.text, { topic: 'MARKET_DATA' }), PORTFOLIO_SUMMARY.ANALYZE, answer.context);
   }
@@ -1505,8 +1505,8 @@ function marketTurn(state: CopilotConversation, text: string, env: CopilotEnviro
   return answered(reply('ANSWER', answer.text, { topic: 'MARKET_DATA', markdown: true }), MARKET_SUMMARY[turn.kind], answer.context);
 }
 /** CG-008: what the transcript keeps of a monitoring turn: what FloFi did, never the token's name, mint or figures (they never reach a model). */
-const MONITOR_SUMMARY = { PROPOSED: 'Flofi proposed a market monitoring automation for a Solana token from CoinGecko market data.',
-  ASKED: 'Flofi asked how to monitor a Solana token from CoinGecko market data.', AMBIGUOUS: 'Flofi asked which listed token the user meant.',
+const MONITOR_SUMMARY = { PROPOSED: 'Flofi proposed a market monitoring automation for a token from CoinGecko market data.',
+  ASKED: 'Flofi asked how to monitor a token from CoinGecko market data.', AMBIGUOUS: 'Flofi asked which listed token the user meant.',
   FAILED: 'Flofi said why it could not propose that market monitoring.', UNSUPPORTED: 'Flofi said which market monitoring it can propose.' } as const;
 /**
  * CG-008: a market monitoring request (`domain/market-monitoring-chat.ts`): FloFi's question, or a proposal of the existing Automations domain that
@@ -1527,8 +1527,8 @@ function monitorTurn(state: CopilotConversation, env: CopilotEnvironment, langua
     { automation: { input: answer.automation, created: false } });
 }
 /** CG-006: what the transcript keeps of a portfolio answer: what FloFi did, never the holdings or figures (they never reach a model). */
-const PORTFOLIO_SUMMARY = { ANALYZE: 'Flofi showed an analysis of the connected Solana wallet\'s portfolio from on-chain balances and CoinGecko reference data.',
-  WALLET: 'Flofi asked the user to connect a Solana wallet for a portfolio analysis.', UNSUPPORTED: 'Flofi said which portfolio question it can answer.' } as const;
+const PORTFOLIO_SUMMARY = { ANALYZE: 'Flofi showed an analysis of the connected wallet\'s portfolio from on-chain balances and CoinGecko reference data.',
+  WALLET: 'Flofi asked the user to connect a wallet for a portfolio analysis.', UNSUPPORTED: 'Flofi said which portfolio question it can answer.' } as const;
 const MARKET_EXECUTION_SUMMARY = { AMBIGUOUS: 'Flofi asked which token from the market data the user meant.',
   DECIMALS: 'Flofi said the market data did not state the decimals an exact token reference needs.' } as const;
 /**
@@ -1550,33 +1550,42 @@ function marketExecutionTurn(state: CopilotConversation, text: string, env: Copi
   if (read.kind === 'UNSUPPORTED') return local(refused(start, m, marketExecutionUnsupportedText(read.reason, language)));
   if (read.kind === 'AMBIGUOUS') return said(question(start, m, marketExecutionAmbiguous(read.candidates, language).text, [], null), MARKET_EXECUTION_SUMMARY.AMBIGUOUS);
   const { order, tokens, kept } = read, next: CopilotConversation = { ...start, marketOrder: { ...order, tokens } }, buy = order.direction === 'BUY';
-  // A Solana token in a workflow step: FloFi's own symbol for SOL, USDC and USDT; otherwise its exact mint with the decimals CoinGecko stated.
+  const network = marketTokenNetwork(tokens[0]!);
+  if (!network) return local(refused(start, m, marketExecutionUnsupportedText('NETWORK_CONFLICT', language)));
   const references: string[] = [];
+  // A swap between two market tokens is a same-network swap: only a bridge leg may carry an uncatalogued contract (checked on chain at Simulate).
+  const bridged = order.crossChain && order.direction !== 'PAIR';
   for (const token of tokens) {
-    const known = solanaKnownSymbol(token.address), decimals = typeof token.decimals === 'number' ? token.decimals : solanaDisplayAsset(token.address)?.decimals;
-    if (!known && decimals === undefined) return said(refused(next, m, marketDecimalsText(token, language)), MARKET_EXECUTION_SUMMARY.DECIMALS);
-    references.push(known ?? `${token.address}@${decimals}`);
+    const reference = marketStrategyAsset(token, bridged);
+    if (!reference) {
+      if (network === 'SOLANA' && token.decimals == null)
+        return said(refused(next, m, marketDecimalsText(token, language)), MARKET_EXECUTION_SUMMARY.DECIMALS);
+      return local(refused(start, m, marketExecutionUnsupportedText(marketAssetFailure(token, bridged), language)));
+    }
+    references.push(reference);
   }
   const keptFields = (asset: CarriedField, network: CarriedField): CarriedField[] =>
     kept.map(field => field === 'amount' ? 'amount' : field === 'asset' ? asset : network);
   let actions: CopilotAction[], carried: CarriedField[];
   if (order.direction === 'PAIR') {
-    // One Solana swap (Jupiter) from the first token into the second, each by its exact mint; the mints are verified on chain at Simulate.
-    actions = [{ type: 'SWAP', network: 'SOLANA', inputAsset: references[0]!, outputAsset: references[1]!, amount: order.amount, slippageBps: null }];
+    // One swap between two exact assets on the same chain.
+    actions = [{ type: 'SWAP', network, inputAsset: references[0]!, outputAsset: references[1]!, amount: order.amount, slippageBps: null }];
     carried = ['network', 'inputAsset', 'outputAsset', ...keptFields('inputAsset', 'network')];
   } else if (!order.crossChain) {
-    // On Solana itself: FloFi's Solana swap (Jupiter), each token by its listed symbol or its exact mint (verified on chain at Simulate), never another.
-    actions = references.map(reference => ({ type: 'SWAP', network: 'SOLANA', inputAsset: buy ? order.asset : reference, outputAsset: buy ? reference : order.asset,
+    // Reuse the canonical swap planner, including native ETH, WETH9 and Jupiter.
+    actions = references.map(reference => ({ type: 'SWAP', network, inputAsset: buy ? order.asset : reference, outputAsset: buy ? reference : order.asset,
       amount: order.amount, slippageBps: null }));
     carried = ['network', buy ? 'outputAsset' : 'inputAsset', ...keptFields(buy ? 'inputAsset' : 'outputAsset', 'network')];
   } else if (buy) {
-    // From another network: FloFi's cross-chain route delivers the token itself on Solana (the existing universal bridge, its route chosen at Simulate).
-    actions = references.map(reference => ({ type: 'BRIDGE', sourceNetwork: order.network, destinationNetwork: 'SOLANA', asset: order.asset, outputAsset: reference,
+    // Universal bridge with an explicit destination asset, subject to an executable route at Simulate.
+    actions = references.map(reference => ({ type: 'BRIDGE', sourceNetwork: order.network, destinationNetwork: network, asset: order.asset, outputAsset: reference,
       amount: order.amount, slippageBps: null, routing: null, recipient: null }));
     carried = ['destinationNetwork', 'outputAsset', ...keptFields('asset', 'sourceNetwork')];
   } else {
     if (!order.network) return local(refused(next, m, marketSellText(language)));
-    actions = references.map(reference => ({ type: 'BRIDGE', sourceNetwork: 'SOLANA', destinationNetwork: order.network, asset: reference, outputAsset: order.asset,
+    // The asset that arrives is named by the person, never defaulted by a symbol lookup on the destination network.
+    if (!order.asset) return local(refused(next, m, marketSellAssetText(language)));
+    actions = references.map(reference => ({ type: 'BRIDGE', sourceNetwork: network, destinationNetwork: order.network, asset: reference, outputAsset: order.asset,
       amount: order.amount, slippageBps: null, routing: null, recipient: null }));
     carried = ['sourceNetwork', 'asset', ...keptFields('outputAsset', 'destinationNetwork')];
   }
@@ -1701,15 +1710,18 @@ class TrustedFields extends Set<CarriedField> {
 /** Starts a user turn: a local answer (input refused, secret, or a reply to Flofi's own question) or a request for the model. */
 export function startTurn(current: CopilotConversation, raw: string, env: CopilotEnvironment): TurnStart {
   let state = current;
+  // Drop wallet-derived follow-ups before extracting any references for this turn.
+  if (state.market?.portfolio && !portfolioOwnerMatches(state.market.portfolio, copilotLendingOwner(env.verified), env.wallet)) {
+    state = { ...state, market: null, marketOrder: null, marketMonitor: null,
+      ...state.draft?.extras?.market ? { draft: null } : {},
+      ...state.automation?.created === false ? { automation: null } : {} };
+  }
   // CG-005: the last market order serves the next message only ("use 25 USDC instead"); any other turn ends it (its own question still open keeps it).
   const marketOrder = state.marketOrder ?? null;
   if (marketOrder && !state.draft?.extras?.market) state = { ...state, marketOrder: null };
   // CG-008: FloFi's last question about a market monitoring serves the next message only.
   const monitorPending = state.marketMonitor ?? null;
   if (monitorPending) state = { ...state, marketMonitor: null };
-  // CG-006: a list of portfolio holdings belongs to the wallet it was read for; another connected wallet (or none) drops it, so one wallet's holdings
-  // are never referred to, or shown, under another.
-  if (state.market?.portfolio && state.market.portfolio.owner !== copilotLendingOwner(env.verified)) state = { ...state, market: null };
   // BUILD-CHAT-LEARNING-002: a new conversation starts in the language this identity usually writes in (a starting point; its own words decide after).
   const hint = env.learning?.languageHint;
   if (hint && !state.transcript.length && !state.languageSet && state.language !== hint) state = { ...state, language: hint };
@@ -1843,6 +1855,12 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
       if (!option && draft.depositFill) {
         const patched = patchDeposit(draft.intent, draft.depositFill, amount!);
         return local(resolveIntent(patched, answeredDraft(state, patched, picked), env, null, { ...extras, carried: [...extras.carried ?? [], `asset:${draft.depositFill}`] }));
+      }
+      // A market purchase may be missing both funding fields. "10 USDG" answers both, preserving the exact destination contract.
+      if (extras.market && amount && unit && draft.intent.kind === 'ACTION' && draft.intent.action.type === 'SWAP'
+        && draft.intent.action.inputAsset === null && draft.expected?.includes('inputAsset')) {
+        const filled = patchIntent(draft.intent, { amount, inputAsset: unit }, draft.expected);
+        return local(resolveIntent(filled, answeredDraft(state, filled, picked), env, null, extras));
       }
       const intent = option?.fill.kind === 'ACTION' ? patchIntent(draft.intent, option.fill.patch, draft.expected) : patchIntent(draft.intent, { amount }, draft.expected);
       return local(resolveIntent(intent, answeredDraft(state, intent, picked), env, null, extras));
@@ -1983,7 +2001,8 @@ export function finishAgentTurn(turn: PendingTurn, result: CopilotAgentResult, e
   const agentEnv: CopilotEnvironment = env.agent ? env : { ...env, agent: true };
   if (!result.ok) return finishTurn(turn, result, agentEnv);
   if (result.intent !== null) {
-    const resolved = finishTurn(turn, { ok: true, intent: result.intent as CopilotIntentV2, ...result.contextKey ? { contextKey: result.contextKey } : {} }, agentEnv);
+    const finished = finishTurn(turn, { ok: true, intent: result.intent as CopilotIntentV2, ...result.contextKey ? { contextKey: result.contextKey } : {} }, agentEnv);
+    const resolved = { ...finished, next: withoutAgentShownMarket(finished.next, result) };
     // A turn discarded for a changed workflow, proposal or wallet is over: nothing to correct, and its history holds no reply of this turn.
     const stale = contextChange(turn.snapshot, snapshotOf(agentEnv)) !== null || (Boolean(turn.contextKey) && result.contextKey !== undefined && result.contextKey !== turn.contextKey);
     const written = resolved.next.transcript.at(-1)?.role === 'assistant' && resolved.next.transcript.at(-2)?.role === 'user';
@@ -2010,10 +2029,19 @@ export function finishAgentTurn(turn: PendingTurn, result: CopilotAgentResult, e
     && (exactBatchNetwork(answer) || eachPayment(answer, contacts) || /^(?:os dois|as duas|ambos|ambas|both)[.!]?$/i.test(answer.trim()));
   const words = newestNamedBatch(state, contacts) ? state.segment : continued ? [...held.words, answer] : null;
   const batchQuestion = !draft && !result.lifecycle && contacts.length && words ? { words, snapshot: turn.snapshot } : null;
-  const next: CopilotConversation = draft ? { ...state, draft, segment: state.segment.slice(0, -1), transcript: bounded([...state.transcript, entry]) }
-    : { ...closeSegment(state), ...batchQuestion ? { batchQuestion } : {}, transcript: bounded([...state.transcript, entry]) };
+  const known = withoutAgentShownMarket(state, result);
+  const next: CopilotConversation = draft ? { ...known, draft, segment: state.segment.slice(0, -1), transcript: bounded([...state.transcript, entry]) }
+    : { ...closeSegment(known), ...batchQuestion ? { batchQuestion } : {}, transcript: bounded([...state.transcript, entry]) };
   const answered = draft && !result.lifecycle ? withDraftReminder(reply('ANSWER', said, { agent: true }), turn.before, language) : reply('ANSWER', said, { agent: true });
   return tallied({ reply: answered, next, ...result.lifecycle ? { lifecycle: result.lifecycle } : {} } as AgentTurnResult, agentEnv) as AgentTurnResult;
+}
+/**
+ * The model showed market data with its own tools: neither the list nor the token(s) FloFi researched earlier are what "the 2nd" or "the token
+ * we just analyzed" mean now (asked, never resolved to an older token).
+ */
+function withoutAgentShownMarket(state: CopilotConversation, result: Extract<CopilotAgentResult, { ok: true }>): CopilotConversation {
+  const shown = result.tools?.some(name => /^(?:discover|research|compare)_(?:solana_)?tokens?$/.test(name));
+  return shown && state.market ? { ...state, market: { ...state.market, list: [], focus: [], ask: null } } : state;
 }
 /**
  * The engine outcomes a model may put into its own words: a question, a refusal or a failure to prepare that is only FloFi's sentence (and its

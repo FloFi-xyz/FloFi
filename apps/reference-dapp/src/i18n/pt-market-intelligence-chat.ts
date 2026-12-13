@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** CG-004: Portuguese for Market Intelligence in the chat (domain/market-intelligence-chat.ts), new keys only. */
 export const portugueseMarketIntelligenceChat: Readonly<Record<string, string>> = Object.freeze({
+  'Robinhood Chain\'s official Stock Token registry cannot be read right now, so FloFi cannot tell stock tokens apart; nothing is shown in their place.':
+    'O registro oficial de Stock Tokens da Robinhood Chain não pode ser lido agora, então a FloFi não consegue distinguir os tokens de ações; nada é mostrado no lugar.',
+  'Source: CoinGecko coin price (Ether), updated {0}.': 'Fonte: preço da moeda na CoinGecko (Ether), atualizado {0}.',
+  'Source: CoinGecko coin price (Ether); CoinGecko stated no update time.': 'Fonte: preço da moeda na CoinGecko (Ether); a CoinGecko não informou a hora da atualização.',
   'not stated': 'não informado',
   '{0} h ago': 'há {0} h',
   '{0} days ago': 'há {0} dias',
@@ -98,6 +102,8 @@ export const portugueseMarketIntelligenceChat: Readonly<Record<string, string>> 
   'CoinGecko is limiting requests right now; try again in a few minutes.': 'A CoinGecko está limitando as requisições agora; tente de novo em alguns minutos.',
   'This needs a paid CoinGecko plan (Analyst or above).': 'Isso exige um plano pago da CoinGecko (Analyst ou superior).',
   'CoinGecko did not answer in time.': 'A CoinGecko não respondeu a tempo.',
+  'Specify the matching mainnet for each token (Solana, Base, Ethereum, Arbitrum One or Robinhood Chain).': 'Especifique a rede principal de cada token (Solana, Base, Ethereum, Arbitrum One ou Robinhood Chain).',
+  'CoinGecko has no data for this asset on the selected network.': 'A CoinGecko não tem dados deste ativo na rede selecionada.',
   'CoinGecko has no data for this mint on Solana.': 'A CoinGecko não tem dados deste mint na Solana.',
   'CoinGecko\'s answer could not be read.': 'A resposta da CoinGecko não pôde ser lida.',
   'CoinGecko market data is not available right now ({0}); FloFi shows nothing in its place.': 'Os dados de mercado da CoinGecko não estão disponíveis agora ({0}); a FloFi não mostra nada no lugar.',

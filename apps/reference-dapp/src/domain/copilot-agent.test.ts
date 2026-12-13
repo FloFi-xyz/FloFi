@@ -399,3 +399,19 @@ describe('the engine in agent mode', () => {
     expect(finishTurn(start.turn, { ok: true, intent: intent.action(swap10) }, s.env()).reply.kind).toBe('PROPOSAL');
   });
 });
+
+describe('a market list the model showed with its own tools', () => {
+  it('replaces the list FloFi stored, so "the second token" never means a token of an older list', () => {
+    const s = session();
+    s.state = { ...s.state, market: { list: [{ address: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', symbol: 'BONK', name: null, decimals: 5 }], focus: [], ask: null } };
+    s.state = { ...s.state, market: { ...s.state.market!, focus: [s.state.market!.list[0]!] } };
+    agentSay(s, 'which tokenized stocks are moving on Robinhood Chain today?', said('Here are some tokens.', { tools: ['discover_tokens'] }));
+    // Neither the list nor the token researched earlier answers "the second token" or "the token we just analyzed" now.
+    expect(s.state.market).toMatchObject({ list: [], focus: [] });
+    // Any other read-only tool leaves the stored list as it was.
+    const t = session();
+    t.state = { ...t.state, market: { list: [{ address: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', symbol: 'BONK', name: null, decimals: 5 }], focus: [], ask: null } };
+    agentSay(t, 'what does impermanent loss mean?', said('It is the loss versus holding.', { tools: ['flofi_reference'] }));
+    expect(t.state.market?.list).toHaveLength(1);
+  });
+});

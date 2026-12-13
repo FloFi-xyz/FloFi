@@ -2,10 +2,10 @@
 /**
  * CG-004: Market Intelligence in the V2 chat, deterministically (as BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 does for lending rates):
  *
- *  - Words: a market question FloFi answers itself — trending or new Solana pools, a pool search, pools that meet the filters the person wrote
+ *  - Words: a market question FloFi answers itself — trending or new mainnet pools, a pool search, pools that meet the filters the person wrote
  *    (liquidity, volume, market cap, FDV, price change, pool age, an order), research on one token, a side-by-side comparison — or a follow-up
  *    about the tokens FloFi listed ("research the 2nd", "compare 1 and 3", "only those with liquidity above 100k"). A model never reads these.
- *  - Identity: a token is its exact Solana mint. A symbol or a name is never resolved to a mint: FloFi lists the tokens CoinGecko matches and the
+ *  - Identity: a token is its chain and exact contract or mint. A symbol or a name is never resolved to a mint: FloFi lists the tokens CoinGecko matches and the
  *    person picks one, by its position or its mint. The listed mints stay in the conversation (`MarketContext`) for the follow-ups.
  *  - Reads FloFi makes on request (`CopilotMarketRead`): the surface calls the server's Market Discovery (CG-002) and Token Intelligence (CG-003)
  *    through `app/market-intelligence-action.ts` and answers the same message again with what it read. Nothing is estimated or filled in.
@@ -19,7 +19,9 @@ import { SOLANA_MAINNET_CHAIN as SOLANA } from '@defi-workflow-engine/action-reg
 import { translate } from '../i18n/translate';
 import { activeCriteria, discoveryCriteria, discoverySort, type DiscoveryCriteria, type DiscoveryCoverage, type DiscoveryCounts, type DiscoveryMode,
   type DiscoveryResult, type DiscoverySort, type DiscoverySortField } from './market-discovery';
-import { onchainTokenIdentity, type OnchainPool, type OnchainToken, type OnchainWindow } from './onchain-market';
+import { copilotNetworksMentioned, networkIdentity, networkOfCopilot } from './network-registry';
+import { resolveAssetReference } from './asset-catalogs';
+import { onchainNetwork, onchainTokenIdentity, type OnchainPool, type OnchainToken, type OnchainWindow } from './onchain-market';
 import type { ResearchSection, TokenResearch } from './token-intelligence';
 import type { PortfolioContext, PortfolioFact } from './portfolio-intelligence-chat';
 
@@ -30,14 +32,14 @@ type Language = 'EN' | 'PT';
  * A token by its exact mint, with the name and symbol CoinGecko stated for that mint (display only). CG-005: and the decimals CoinGecko stated
  * (absent or null when not stated); a workflow step may carry them as `mint@decimals`, which Simulate verifies on chain.
  */
-export type MarketTokenRef = { readonly address: string; readonly symbol: string | null; readonly name: string | null; readonly decimals?: number | null };
-export type MarketDiscoveryAsk = { readonly mode: DiscoveryMode; readonly query?: string; readonly criteria?: DiscoveryCriteria; readonly sort?: DiscoverySort };
+export type MarketTokenRef = { readonly chain?: string; readonly address: string; readonly symbol: string | null; readonly name: string | null; readonly decimals?: number | null };
+export type MarketDiscoveryAsk = { readonly chain?: string; readonly chains?: readonly string[]; readonly stocks?: true; readonly mode: DiscoveryMode; readonly query?: string; readonly criteria?: DiscoveryCriteria; readonly sort?: DiscoverySort };
 /**
  * A read FloFi asks the surface to make (read-only) before it answers the same message again. CG-006: `PORTFOLIO`, the connected Solana wallet's
  * Portfolio Intelligence over a period of `days` (`domain/portfolio-intelligence-chat.ts`).
  */
-export type CopilotMarketRead = { readonly kind: 'DISCOVER'; readonly ask: MarketDiscoveryAsk } | { readonly kind: 'RESEARCH'; readonly addresses: readonly string[] }
-  | { readonly kind: 'PORTFOLIO'; readonly owner: string; readonly days: number };
+export type CopilotMarketRead = { readonly kind: 'DISCOVER'; readonly ask: MarketDiscoveryAsk } | { readonly kind: 'RESEARCH'; readonly chains?: readonly string[]; readonly days?: number; readonly addresses: readonly string[] }
+  | { readonly kind: 'PORTFOLIO'; readonly scope?: import('./portfolio-intelligence').PortfolioScope; readonly owner: string; readonly days: number };
 /**
  * The tokens FloFi listed last (what ordinals refer to), the discovery that listed them, and the token(s) it researched or compared last. CG-006:
  * `portfolio` when the list is the holdings of a portfolio answer (for that owner only).
@@ -58,7 +60,7 @@ export type MarketDiscoveryView = {
 export type MarketResearchView = { readonly kind: 'OK' | 'PARTIAL'; readonly research: TokenResearch };
 export type CopilotMarketFacts = {
   readonly discoveries?: readonly { readonly key: string; readonly view?: MarketDiscoveryView; readonly unavailable?: string }[];
-  readonly research?: readonly { readonly address: string; readonly view?: MarketResearchView; readonly unavailable?: string }[];
+  readonly research?: readonly { readonly chain?: string; readonly address: string; readonly view?: MarketResearchView; readonly native?: import('./market-asset').MarketAsset; readonly unavailable?: string }[];
   /** CG-006: portfolio reads of this message, each for one owner and period. */
   readonly portfolio?: readonly PortfolioFact[];
 };
@@ -68,23 +70,31 @@ export const marketAskKey = (ask: MarketDiscoveryAsk): string => JSON.stringify(
 
 // ---------------------------------------------------------------------------------------------------------------- views (server side)
 const QUOTES = new Set(['So11111111111111111111111111111111111111112', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB']);
-const refOf = (token: OnchainToken): MarketTokenRef => ({ address: token.address, symbol: token.symbol, name: token.name, decimals: token.decimals });
-/** The token a pool row is about: its base token, unless that is SOL, USDC or USDT and the quote is not. */
-function subject(pool: OnchainPool): OnchainToken | null {
+const refOf = (token: OnchainToken): MarketTokenRef => ({ ...token.chain !== SOLANA ? { chain: token.chain } : {}, address: token.address, symbol: token.symbol, name: token.name, decimals: token.decimals });
+/** The quote assets of a network: SOL, USDC and USDT on Solana; on an EVM network its catalog's WETH, USDC, USDT, USDG and DAI (pinned ones always). */
+function quotesOf(chain: string): ReadonlySet<string> {
+  if (chain === SOLANA) return QUOTES;
+  return new Set(['WETH', 'USDC', 'USDT', 'USDG', 'DAI'].flatMap(symbol => {
+    const found = resolveAssetReference(chain, symbol);
+    return found.kind === 'FOUND' && found.asset.address ? [found.asset.address.toLowerCase()] : [];
+  }));
+}
+/** The token a pool row is about: its base token, unless that is one of the network's quote assets and the quote is not. */
+function subject(pool: OnchainPool, quotes: ReadonlySet<string>): OnchainToken | null {
   const { baseToken: base, quoteToken: quote } = pool;
-  if (base && QUOTES.has(base.address) && quote && !QUOTES.has(quote.address)) return quote;
+  if (base && quotes.has(base.address) && quote && !quotes.has(quote.address)) return quote;
   return base ?? quote;
 }
-export function discoveryView(result: DiscoveryResult, outcome: 'OK' | 'EMPTY'): MarketDiscoveryView {
-  const seen = new Set<string>(), rows: MarketPoolRow[] = [];
+export function discoveryView(result: DiscoveryResult, outcome: 'OK' | 'EMPTY', stocks: ReadonlySet<string> | null = null): MarketDiscoveryView {
+  const seen = new Set<string>(), rows: MarketPoolRow[] = [], quotes = quotesOf(result.chain);
   for (const pool of result.pools) {
-    const token = subject(pool);
-    if (!token || seen.has(token.address) || rows.length >= MARKET_ROWS) continue;
+    const token = stocks ? [pool.baseToken, pool.quoteToken].find(asset => asset && stocks.has(asset.address)) : subject(pool, quotes);
+    if (!token || token.chain !== result.chain || seen.has(token.address) || rows.length >= MARKET_ROWS) continue;
     seen.add(token.address);
     rows.push({ token: refOf(token), pool: { address: pool.address, name: pool.name, dex: pool.dex?.name ?? pool.dex?.id ?? null }, liquidityUsd: pool.liquidityUsd,
       volume24hUsd: pool.volumeUsd.h24, priceChange24h: pool.priceChangePercentage.h24, fdvUsd: pool.fdvUsd, marketCapUsd: pool.marketCapUsd, ageHours: pool.ageHours });
   }
-  return { mode: result.mode, outcome, rows, coverage: result.coverage, counts: result.counts, retrievedAt: result.retrievedAt, stale: result.stale, degraded: result.degraded };
+  return { mode: result.mode, outcome, rows, coverage: stocks ? { ...result.coverage, comprehensive: false, kind: 'LOCAL_SAMPLE' } : result.coverage, counts: result.counts, retrievedAt: result.retrievedAt, stale: result.stale, degraded: result.degraded };
 }
 /** The research without what the chat never shows (candles, the trade list, holders past the first), so the answer stays small. */
 export function researchView(kind: 'OK' | 'PARTIAL', research: TokenResearch): MarketResearchView {
@@ -114,8 +124,25 @@ const RESEARCH = word(String.raw`${STRONG.source}|tell\s+me\s+(?:more\s+)?about|
 const COMPARE = word(String.raw`compare|comparison|versus|vs\.?|compar(?:a|ar|e)|compara[çc][ãa]o`);
 // A request to act on funds stays with FloFi's financial routing (unchanged): never read as market research here.
 const EXECUTION = word(String.raw`swap|buy|sell|trade|bridge|send|transfer|supply|borrow|lend|stake|deposit|withdraw|repay|ape(?:\s+into)?|compr(?:a|ar|e)|vend(?:a|er|e)|troc(?:a|ar|que)|envi(?:a|ar|e)|transfer(?:ir|e)|deposit(?:a|ar|e)|sac(?:a|ar|ar)|aplic(?:a|ar|que)|invist(?:a|o)|investir|empr[ée]st\w*`);
-const OTHER_NETWORK = word(String.raw`ethereum|arbitrum|optimism|polygon|bsc|bnb\s+chain|avalanche|robinhood|bitcoin\s+network|(?:on|in|na|no|em)\s+(?:the\s+)?base`);
-const ON_SOLANA = word(String.raw`(?:on|in|na|no|em|da)\s+solana`);
+export const UNSUPPORTED_MARKET_NETWORK = word(String.raw`optimism|polygon|bsc|bnb\s+chain|avalanche|sui|tron|zksync|linea|scroll|bitcoin\s+network|sepolia|devnet|testnet`);
+/**
+ * Portuguese idioms that contain the word "base" without naming Base ("com base no volume", "em base diária") are blanked
+ * (same length, so positions keep their meaning) before a market reading looks for networks.
+ */
+export const withoutNetworkIdioms = (text: string): string => text.replace(/(?<![\p{L}])(?:com\s+base\s+(?:em|no|na|nos|nas)|em\s+base\s+(?:di[áa]ria|semanal|mensal|anual|regular))(?![\p{L}])/giu,
+  match => ' '.repeat(match.length));
+/** The registry networks a market message names (`copilotNetworksMentioned`, without those idioms). */
+export const marketNetworksMentioned = (text: string) => copilotNetworksMentioned(withoutNetworkIdioms(text));
+const chainsIn = (text: string) => marketNetworksMentioned(text).map(id => networkOfCopilot(id).chain);
+const chainOf = (token: { readonly chain?: string }) => token.chain ?? SOLANA;
+const chainName = (chain?: string) => networkIdentity(chain ?? SOLANA)?.name ?? chain ?? 'Solana';
+const sameToken = (a: { chain?: string; address: string }, b: { chain?: string; address: string }) =>
+  a.address === b.address && chainOf(a) === chainOf(b);
+export function discoveryAsks(ask: MarketDiscoveryAsk): MarketDiscoveryAsk[] {
+  const { chains, ...single } = ask;
+  return chains ? chains.map(chain => ({ ...single, chain })) : [single];
+}
+const STOCKS = /\b(?:tokeni[sz]ed stocks?|stock tokens?|stocks?)\b|a[çc][õo]es tokenizadas/i;
 // Providing or removing liquidity is a request to act on funds ("add liquidity between 150 and 200 ..."), never a screen of pools.
 const PROVISION = word(String.raw`(?:add|provide|open|remove|close|put|increase|decrease|adicion\w*|forne[çc]\w*|remov\w*|retir\w*|coloc\w*|abr(?:a|ir)|fech(?:e|ar)|aument\w*|reduz\w*)\s+(?:\S+\s+)?(?:liquidity|liquidez|position|posi[çc][ãa]o|lp)`);
 // What a person looks for in their own activity or in routing, never a token's name.
@@ -124,7 +151,7 @@ const REFINE = word(String.raw`only|just|filter|those|these|só|somente|apenas|f
 const THEM = word(String.raw`them|these|those|all\s+of\s+them|the\s+list|eles|elas|esses|essas|estes|estas|todos|todas|a\s+lista`);
 const IT = word(String.raw`it|this\s+(?:one|token)|that\s+(?:one|token)|ele|ela|esse\s+token|este\s+token|esse|este|essa|esta`);
 // A Solana address as a whole word: never the tail of an EVM address ("0x2222…") or of a longer string.
-const MINT = /(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g;
+const MINT = /(?<![A-Za-z0-9])(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})(?![A-Za-z0-9])/g;
 // Asking to see something: "show", "list", "find", "what are", "quais", "mostre", a question mark. "I received new tokens" is not a question.
 const ASKING = word(String.raw`show|list|find|give\s+me|get\s+me|what(?:'s|\s+are|\s+is)?|which|any|top|looking\s+for|me\s+(?:mostr[ae]|d[êe]|passe?|traga|lista)|mostr(?:a|e|ar)|list(?:a|e|ar)|quais|quero|ver|veja|traga|busc\w*|procur\w*|tem\s+algu\w*|h[áa]\s+algu\w*|existe\w*|on\s+solana|na\s+solana|da\s+solana`);
 
@@ -148,7 +175,7 @@ function positions(text: string, length: number): number[] {
   for (const item of found.sort((a, b) => a.at - b.at)) if (item.index >= 0 && !out.includes(item.index)) out.push(item.index);
   return out;
 }
-export const mintsIn = (text: string): string[] => [...new Set([...text.matchAll(MINT)].map(match => match[0]).filter(value => onchainTokenIdentity(SOLANA, value) !== null))];
+export const mintsIn = (text: string): string[] => [...new Set([...text.matchAll(MINT)].map(match => match[0].startsWith('0x') ? match[0].toLowerCase() : match[0]))];
 
 // Amounts as people write them: "$100k", "100 mil", "1,5 mi", "2.5M", "1,000,000", "20%".
 const AMOUNT = String.raw`(?:us\$|\$)?\s*(\d+(?:[.,]\d+)*)\s*(k|m|b|mil|mi|milh(?:ão|ao|ões|oes)|bi|bilh(?:ão|ao|ões|oes)|thousand|million|billion|%)?(?![\p{L}])`;
@@ -230,8 +257,10 @@ function searchedName(text: string): string | null {
 function nameWritten(text: string): string | null {
   const dollar = /(?<![\p{L}\p{N}])\$([A-Za-z][A-Za-z0-9]{0,14})(?![\p{L}\p{N}])/u.exec(text);
   if (dollar) return dollar[1]!;
-  const quoted = /["“'‘]([^"”'’]{1,40})["”'’]/u.exec(text);
-  if (quoted) return quoted[1]!.trim();
+  // Quoted text is a token name only when it looks like one (token-name characters, at most 30, no long digit run): never an e-mail, a phone
+  // number or a sentence sent to the provider or kept in the conversation.
+  const quoted = /["“'‘]([^"”'’]{1,40})["”'’]/u.exec(text), name = quoted?.[1]!.trim();
+  if (name && /^[\p{L}\p{N} .$_-]{1,30}$/u.test(name) && !/\d{5,}/.test(name)) return name;
   const after = /(?:token|coin|moeda|for|named|called|chamad[oa]s?|about|sobre|research|analy[sz]e|pesquis(?:a|ar|e)|analis(?:a|ar|e)|de|do|da)\s+([\p{L}\p{N}][\p{L}\p{N}._-]{0,29})/giu;
   for (const match of text.matchAll(after)) if (!STOP.has(match[1]!.toLowerCase()) && !/^\d+$/.test(match[1]!)) return match[1]!;
   const caps = [...text.matchAll(/(?<![\p{L}\p{N}])([A-Z][A-Z0-9]{1,11})(?![\p{L}\p{N}])/gu)].map(match => match[1]!).filter(value => !STOP.has(value.toLowerCase()) && !/^(?:FDV|TVL|USD|APY|APR|PT|EN)$/.test(value));
@@ -242,13 +271,11 @@ export type MarketLocalTurn =
   | { readonly kind: 'DISCOVER'; readonly ask: MarketDiscoveryAsk; readonly pick?: true;
     /** BUILD-FLOFI-UX-AUTOMATION-001: how many results the person asked for ("os 5 tokens", "top 3"); absent: the usual list. */
     readonly limit?: number }
-  | { readonly kind: 'RESEARCH'; readonly token: MarketTokenRef }
+  | { readonly kind: 'RESEARCH'; readonly days?: number; readonly token: MarketTokenRef }
   | { readonly kind: 'COMPARE'; readonly tokens: readonly MarketTokenRef[] }
   | { readonly kind: 'AMBIGUOUS'; readonly name: string; readonly candidates: readonly { readonly position: number; readonly token: MarketTokenRef }[] }
   | { readonly kind: 'UNSUPPORTED'; readonly reason: 'NETWORK' | 'NO_LIST' | 'POSITION' | 'TOO_FEW' };
 const bare = (address: string): MarketTokenRef => ({ address, symbol: null, name: null });
-const fromContext = (context: MarketContext | null, address: string): MarketTokenRef =>
-  context?.list.find(token => token.address === address) ?? context?.focus.find(token => token.address === address) ?? bare(address);
 /** The listed tokens a name matches exactly (symbol, or name), each with its position. */
 /** The listed symbols a message names as whole words, in the order written, each with the listed tokens that carry it. */
 function listedSymbols(text: string, list: readonly MarketTokenRef[]) {
@@ -289,39 +316,90 @@ export function requestedCount(text: string): number | null {
 export function marketLocalTurn(text: string, context: MarketContext | null, draftOpen = false): MarketLocalTurn | null {
   // A list of the tokens a name matches (a search, or a pick to research one) is never shortened: tokens can share a name or a symbol, and
   // the person picks one by its position or mint, never FloFi by CoinGecko's ranking.
-  const turn = marketTurnOf(text, context, draftOpen);
+  const chains = chainsIn(text);
+  let turn = marketTurnOf(text, context, draftOpen);
+  if (!turn) return null;
+  if (UNSUPPORTED_MARKET_NETWORK.test(text) || chains.some(chain => !onchainNetwork(chain))) return { kind: 'UNSUPPORTED', reason: 'NETWORK' };
+  if (turn.kind === 'RESEARCH' && chains.length && (chains.length !== 1 || chains[0] !== chainOf(turn.token)))
+    return { kind: 'UNSUPPORTED', reason: 'NETWORK' };
+  if (turn.kind === 'DISCOVER') {
+    const chain = chains[0] ?? turn.ask.chain ?? context?.ask?.chain;
+    const stocks = STOCKS.test(text) || turn.ask.stocks;
+    if (stocks && (chains.length > 1 || networkIdentity(chain)?.key !== 'robinhood')) return { kind: 'UNSUPPORTED', reason: 'NETWORK' };
+    const { chain: old, chains: previous, ...ask } = turn.ask;
+    const selected = chains.length > 1 ? { chains } : !chains.length && previous ? { chains: previous }
+      : (chain ?? old) && chain !== SOLANA ? { chain: chain! } : {};
+    turn = { ...turn, ask: { ...ask, ...selected, ...stocks ? { stocks: true } : {} } };
+  }
   const count = turn?.kind === 'DISCOVER' && !turn.pick && turn.ask.mode !== 'search' ? requestedCount(text) : null;
   return turn?.kind === 'DISCOVER' && count !== null ? { ...turn, limit: count } : turn;
 }
 function marketTurnOf(text: string, context: MarketContext | null, draftOpen: boolean): MarketLocalTurn | null {
   // News is not market data FloFi reads (its own answer stays); a request to act on funds keeps its routing.
   if (EXECUTION.test(text) || PROVISION.test(text) || /(?<![\p{L}])(?:news|not[íi]cias?|headlines?|manchetes?)(?![\p{L}])/iu.test(text)) return null;
-  const mints = mintsIn(text), compare = COMPARE.test(text);
+  const chains = chainsIn(text), mints = mintsIn(text), compare = COMPARE.test(text);
+  const unsupported = { kind: 'UNSUPPORTED', reason: 'NETWORK' } as const;
+  if (CONDITION_WORD.test(text) && !TRENDING.test(text)) return null;
+  if (context?.ask && /similar opportunities|oportunidades semelhantes/i.test(text) && chains.length)
+    return { kind: 'DISCOVER', ask: context.ask };
+  if (context?.focus.length && /(?:its|this token.s|seu|dele).{0,16}(?:performance|desempenho)|(?:performance|desempenho).{0,12}(?:dele|desse token)/i.test(text)) {
+    const days = /(\d+|seven|sete)\s*(?:days?|dias?)/i.exec(text)?.[1];
+    if (context.focus.length !== 1) return { kind: 'UNSUPPORTED', reason: 'POSITION' };
+    return { kind: 'RESEARCH', token: context.focus[0]!, ...days ? { days: Number(days) || 7 } : {} };
+  }
+  if (context && THEM.test(text) && /more liquidity|most liquidity|mais liquidez/i.test(text)) {
+    const tokens = context.focus.length > 1 ? context.focus : context.list;
+    return tokens.length >= 2 ? { kind: 'COMPARE', tokens: tokens.slice(0, MAX_COMPARED) } : { kind: 'UNSUPPORTED', reason: 'TOO_FEW' };
+  }
+  if ((compare || STRONG.test(text)) && /\bETH\b/i.test(text) && !mints.length && chains.length === 1 && chains[0] !== SOLANA) {
+    const native = { chain: chains[0]!, address: 'native', decimals: 18, symbol: 'ETH', name: 'Ether' };
+    if (compare) return context?.focus.length === 1 && IT.test(text) && !sameToken(context.focus[0]!, native)
+      ? { kind: 'COMPARE', tokens: [context.focus[0]!, native] } : { kind: 'UNSUPPORTED', reason: 'TOO_FEW' };
+    return { kind: 'RESEARCH', token: native };
+  }
+  if (mints.length && (compare || RESEARCH.test(text) || SEARCH.test(text) || (!draftOpen && text.trim().toLowerCase() === mints[0]!.toLowerCase()))) {
+    const tokens: MarketTokenRef[] = [];
+    // Bind each pasted contract to its own clause. The same bytes may name two different contracts.
+    for (const clause of text.split(/\s+(?:and|with|vs\.?|versus|to|against|e|com|contra)\s+|\s*[,;]\s*/i)) for (const address of mintsIn(clause)) {
+      const explicit = chainsIn(clause);
+      const known = [...context?.list ?? [], ...context?.focus ?? []].filter(token => token.address === address);
+      // A Solana mint is a Solana token unless its own clause names another network (refused then); a contract takes its clause's network, the
+      // message's single network, or the one network the conversation holds it on.
+      const chain = explicit.length === 1 ? explicit[0] : !address.startsWith('0x') ? SOLANA : chains.length === 1 ? chains[0]
+        : new Set(known.map(chainOf)).size === 1 ? chainOf(known[0]!) : undefined;
+      if (!chain || !onchainTokenIdentity(chain, address) || explicit.length > 1) return unsupported;
+      const token = known.find(item => chainOf(item) === chain) ?? { ...bare(address), ...chain !== SOLANA ? { chain } : {} };
+      if (!tokens.some(other => sameToken(other, token))) tokens.push(token);
+    }
+    if (compare && tokens.length === 1 && context?.focus.length === 1 && !sameToken(tokens[0]!, context.focus[0]!)) tokens.unshift(context.focus[0]!);
+    if (tokens.length > 1) return { kind: 'COMPARE', tokens: tokens.slice(0, MAX_COMPARED) };
+    if (compare) return { kind: 'UNSUPPORTED', reason: 'TOO_FEW' };
+    if (tokens.length) return { kind: 'RESEARCH', token: tokens[0]! };
+  }
   // CG-009: a price question about a token of this conversation (a position, or the token researched last), never about another asset or a cost.
-  const priced = PRICE_ASK.test(text) && !OTHER_NETWORK.test(text) && !CONDITION_WORD.test(text) && (positions(text, context?.list.length ?? 0).length > 0
+  const priced = PRICE_ASK.test(text) && !UNSUPPORTED_MARKET_NETWORK.test(text) && !CONDITION_WORD.test(text) && (positions(text, context?.list.length ?? 0).length > 0
     || ((IT_NAMED.test(text) || IT_LAST.test(text)) && (context?.focus.length ?? 0) > 0));
   const research = RESEARCH.test(text) || priced;
   // CG-009: "search for wojak on Solana" names the network instead of saying "token" or "pool": the same search, when a name follows the search word
   // (never "find my USDC transfers on Solana").
   const searched = searchedName(text);
-  const search = SEARCH.test(text) && (SUBJECT.test(text) || (ON_SOLANA.test(text) && searched !== null && !HISTORY.test(text)));
+  const search = SEARCH.test(text) && (SUBJECT.test(text) || (chains.length > 0 && searched !== null && !HISTORY.test(text)));
   const asking = ASKING.test(text) || text.trim().endsWith('?');
-  const trending = TRENDING.test(text) && (SUBJECT.test(text) || ON_SOLANA.test(text)), fresh = NEW.test(text) && SUBJECT.test(text) && asking;
+  const trending = TRENDING.test(text) && (SUBJECT.test(text) || chains.length > 0), fresh = NEW.test(text) && SUBJECT.test(text) && asking;
   const criteria = marketCriteriaWritten(text), sort = marketSortWritten(text), filtered = activeCriteria(criteria).length > 0 || sort !== undefined;
-  const screened = SUBJECT.test(text) && (asking || activeCriteria(criteria).length > 0);
+  const screened = STOCKS.test(text) || SUBJECT.test(text) && (asking || activeCriteria(criteria).length > 0);
+  if (filtered && screened && STOCKS.test(text) && !trending && !fresh) return { kind: 'DISCOVER', ask: { mode: 'screen', criteria, ...sort ? { sort } : {} } };
   const marketTalk = mints.length > 0 || research || compare || search || trending || fresh || (filtered && (screened || REFINE.test(text)));
   if (!marketTalk) return null;
-  if (OTHER_NETWORK.test(text) && (trending || fresh || search || filtered || research)) return { kind: 'UNSUPPORTED', reason: 'NETWORK' };
+  if (UNSUPPORTED_MARKET_NETWORK.test(text) && (trending || fresh || search || filtered || research)) return { kind: 'UNSUPPORTED', reason: 'NETWORK' };
   const extra = { ...activeCriteria(criteria).length ? { criteria } : {}, ...sort ? { sort } : {} };
   // Comparisons: mints, positions in the list, "them", or listed symbols.
-  if (compare && (mints.length || context)) {
-    if (mints.length >= 2) return { kind: 'COMPARE', tokens: mints.slice(0, MAX_COMPARED).map(address => fromContext(context, address)) };
+  if (compare && !trending && !fresh && (mints.length || context)) {
     const list = context?.list ?? [];
     const at = positions(text, list.length);
     let tokens: MarketTokenRef[] = [...at.length && IT.test(text) ? context?.focus ?? [] : [], ...at.filter(index => index < list.length).map(index => list[index]!)];
     if (at.some(index => index >= list.length)) return { kind: 'UNSUPPORTED', reason: list.length ? 'POSITION' : 'NO_LIST' };
     if (!tokens.length && THEM.test(text)) tokens = list.slice(0, MAX_COMPARED);
-    if (mints.length === 1) tokens = [...context?.focus.slice(0, 1) ?? [], fromContext(context, mints[0]!)];
     if (!tokens.length && IT.test(text) && context?.focus.length) tokens = [...context.focus];
     if (!tokens.length) {
       const symbols = listedSymbols(text, list);
@@ -329,16 +407,11 @@ function marketTurnOf(text: string, context: MarketContext | null, draftOpen: bo
       if (shared && symbols.length >= 2) return { kind: 'AMBIGUOUS', name: shared.symbol, candidates: shared.candidates };
       if (symbols.length >= 2) tokens = symbols.map(item => item.candidates[0]!.token);
     }
-    tokens = tokens.filter((token, index, all) => all.findIndex(other => other.address === token.address) === index).slice(0, MAX_COMPARED);
+    tokens = tokens.filter((token, index, all) => all.findIndex(other => sameToken(other, token)) === index).slice(0, MAX_COMPARED);
     if (tokens.length >= 2) return { kind: 'COMPARE', tokens };
     if (tokens.length === 1 || THEM.test(text) || at.length) return { kind: 'UNSUPPORTED', reason: context?.list.length ? 'TOO_FEW' : 'NO_LIST' };
   }
-  if (mints.length) {
-    if (mints.length >= 2 && (compare || research)) return { kind: 'COMPARE', tokens: mints.slice(0, MAX_COMPARED).map(address => fromContext(context, address)) };
-    // A pasted mint on its own is a lookup; inside other words it is only one with a research word (it may be a recipient or anything else).
-    if (mints.length === 1 && (research || (!draftOpen && text.trim() === mints[0]))) return { kind: 'RESEARCH', token: fromContext(context, mints[0]!) };
-    return null;
-  }
+  if (mints.length) return null;
   if (search) {
     const name = searched ?? (SUBJECT.test(text) ? nameWritten(text) : null);
     if (name) return { kind: 'DISCOVER', ask: { mode: 'search', query: name, ...extra } };
@@ -354,7 +427,7 @@ function marketTurnOf(text: string, context: MarketContext | null, draftOpen: bo
     if (IT.test(text) && context?.focus.length === 1) return { kind: 'RESEARCH', token: context.focus[0]! };
     const name = STRONG.test(text) || /\$[A-Za-z]|\btokens?\b|\bmoeda\b/i.test(text) ? nameWritten(text) : null;
     if (name) {
-      const matches = named(context, name);
+      const matches = named(context, name).filter(item => !chains.length || chains.includes(chainOf(item.token)));
       if (matches.length === 1) return { kind: 'RESEARCH', token: matches[0]!.token };
       if (matches.length > 1) return { kind: 'AMBIGUOUS', name, candidates: matches };
       // Never resolved by its symbol: CoinGecko's matches are listed and the person picks one.
@@ -398,11 +471,24 @@ const ageText = (hours: number | null, language: Language) => hours === null ? n
 /** CoinGecko's text as data: bidirectional and invisible characters removed, spaces collapsed, bounded. */
 export function shownText(value: string | null, max: number): string | null {
   if (!value) return null;
-  const clean = value.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '').replace(/\s+/g, ' ').trim();
+  // eslint-disable-next-line no-control-regex
+  const clean = value.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim();
   return clean ? clean.length > max ? `${clean.slice(0, max - 1)}…` : clean : null;
 }
+/**
+ * Provider text as a chat surface shows it: never a link, a mention or a command where a client detects them in plain text (Telegram turns
+ * "claim-now.xyz", "@bot" and "/stop" into entities under FloFi's name). Look-alike characters replace the dot of a domain or an IPv4 address,
+ * "://", the "@" of a handle and the "/" of a command; decimals ("0.05%") and pairs ("WETH / USDC", "WETH/USDC") are unchanged. Display only:
+ * matching keeps `shownText`.
+ */
+export const inertText = (value: string): string => value.replace(/:\/\//g, ':\u2215\u2215')
+  .replace(/\b(\d{1,3})[.](\d{1,3})[.](\d{1,3})[.](\d{1,3})\b/g, '$1\u2024$2\u2024$3\u2024$4')
+  .replace(/(?<=[\p{L}\p{N}])[.\u3002\uff0e\uff61](?=\p{L})|(?<=\p{L})[.\u3002\uff0e\uff61](?=\p{N})/gu, '\u2024')
+  .replace(/[@\uff20](?=[\p{L}\p{N}_])/gu, '\uff20').replace(/(?<![\p{L}\p{N}_/<>])\/(?=[A-Za-z0-9_])/gu, '\u2215');
+/** `shownText`, inert for display (`inertText`). */
+export const shownInert = (value: string | null, max: number): string | null => { const shown = shownText(value, max); return shown && inertText(shown); };
 export function tokenLabel(token: MarketTokenRef, language: Language): string {
-  const symbol = shownText(token.symbol, 20), name = shownText(token.name, 40);
+  const symbol = shownInert(token.symbol, 20), name = shownInert(token.name, 40);
   return symbol && name && name.toLowerCase() !== symbol.toLowerCase() ? `${symbol} (${name})` : symbol ?? name ?? translate(language, 'unnamed token');
 }
 const sourceLine = (retrievedAt: string, stale: boolean, language: Language) => stale
@@ -451,7 +537,7 @@ const HEAD: Readonly<Record<DiscoveryMode, string>> = { trending: 'Trending on S
  */
 export const markdownText = (text: string): string => text.replace(/[\\`*_[\]~|()#>!+-]/g, '\\$&');
 /** A mint in a table: shortened (the full address stays in the conversation's list, and research shows it in full). */
-const shortMint = (address: string) => `\`${address.slice(0, 4)}…${address.slice(-4)}\``;
+const shortMint = (address: string) => address === 'native' ? 'native' : `\`${address.slice(0, 4)}…${address.slice(-4)}\``;
 /**
  * A token in a table: its symbol and a shortened name (research shows the full one), then its mint — shortened, or in full (`full`) where tokens
  * must be told apart (a list of a name's matches, or rows sharing a symbol or a shortened mint).
@@ -463,8 +549,8 @@ const mintsCollide = (tokens: readonly MarketTokenRef[]) => {
   const symbols = tokens.map(token => (shownText(token.symbol, 20) ?? '').toLowerCase()).filter(Boolean), shorts = tokens.map(token => shortMint(token.address));
   return new Set(symbols).size < symbols.length || new Set(shorts).size < shorts.length;
 };
-const poolCell = (row: MarketPoolRow, language: Language) => `${markdownText(shownText(row.pool.name, 40) ?? translate(language, 'unnamed pool'))} · ${
-  markdownText(shownText(row.pool.dex, 30) ?? translate(language, 'unknown DEX'))}`;
+const poolCell = (row: MarketPoolRow, language: Language) => `${markdownText(shownInert(row.pool.name, 40) ?? translate(language, 'unnamed pool'))} · ${
+  markdownText(shownInert(row.pool.dex, 30) ?? translate(language, 'unknown DEX'))}`;
 /** A Markdown table (header, alignment, rows); every cell already escaped or written by FloFi. */
 const table = (header: readonly string[], align: readonly ('l' | 'r')[], rows: readonly (readonly string[])[]) => [`| ${header.join(' | ')} |`,
   `|${align.map(side => side === 'r' ? '--:' : ':--').join('|')}|`, ...rows.map(row => `| ${row.join(' | ')} |`)].join('\n');
@@ -473,8 +559,9 @@ const bullets = (lines: readonly string[]) => lines.map(line => `- ${line}`).joi
  * The deterministic answer to a discovery: a table of the rows with pool-level figures (only the columns this question is about), the filters,
  * coverage and freshness; never a ranking of FloFi's own. `limit`: the number of results the person asked for (BUILD-FLOFI-UX-AUTOMATION-001).
  */
-export function discoveryAnswer(view: MarketDiscoveryView, ask: MarketDiscoveryAsk, language: Language, pick = false, limit: number | null = null): string {
-  const head = translate(language, HEAD[view.mode], markdownText(shownText(ask.query ?? '', 40) ?? '')).replace(/:$/, '');
+export function discoveryAnswer(view: MarketDiscoveryView, ask: MarketDiscoveryAsk, language: Language, pick = false, limit: number | null = null, offset = 0): string {
+  const network = chainName(ask.chain);
+  const head = translate(language, HEAD[view.mode], markdownText(shownText(ask.query ?? '', 40) ?? '')).replace(/:$/, '').replace('Solana', network);
   const filters = criteriaText(ask, language);
   const rows = shownRows(view, limit);
   const criteria = ask.criteria ?? {}, by = ask.sort?.by;
@@ -485,16 +572,17 @@ export function discoveryAnswer(view: MarketDiscoveryView, ask: MarketDiscoveryA
   const header = ['#', translate(language, 'Token'), translate(language, '24h volume'), translate(language, '24h change'), translate(language, 'Liquidity'),
     ...fdv ? ['FDV'] : [], ...cap ? [translate(language, 'Market cap')] : [], ...age ? [translate(language, 'Pool created')] : [], translate(language, 'Pool')];
   const body = rows.length ? table(header, ['r', 'l', 'r', 'r', 'r', ...fdv ? ['r' as const] : [], ...cap ? ['r' as const] : [], ...age ? ['r' as const] : [], 'l'],
-    rows.map((row, index) => [String(index + 1), tokenCell(row.token, language, full), usdText(row.volume24hUsd, language), pctText(row.priceChange24h, language, true),
+    rows.map((row, index) => [String(index + offset + 1), tokenCell(row.token, language, full), usdText(row.volume24hUsd, language), pctText(row.priceChange24h, language, true),
       usdText(row.liquidityUsd, language), ...fdv ? [usdText(row.fdvUsd, language)] : [], ...cap ? [usdText(row.marketCapUsd, language)] : [],
       ...age ? [ageText(row.ageHours, language)] : [], poolCell(row, language)]))
     : translate(language, 'No pool matched among the {0} pools read.', countText(view.counts.scanned, language));
   const counted = limit === null || !view.rows.length ? [] : [
     ...limit > MARKET_ROWS ? [translate(language, 'FloFi lists at most {0} results here.', String(MARKET_ROWS))] : [],
     ...rows.length < Math.min(limit, MARKET_ROWS) ? [translate(language, 'Only {0} results are available among the pools read; you asked for {1}.', String(rows.length), String(limit))] : []];
-  const notes = [translate(language, 'Each figure is the listed pool\'s own (pool-level), not the token\'s across all its pools. Names and symbols are as CoinGecko reports them.'),
+  const notes = [...ask.stocks ? [language === 'PT' ? 'Tokens de ações da Robinhood nas pools lidas. Preços dos tokens, não das ações.' :
+    'Robinhood stock tokens in the pools read. Prices refer to onchain tokens, not underlying shares.'] : [], translate(language, 'Each figure is the listed pool\'s own (pool-level), not the token\'s across all its pools. Names and symbols are as CoinGecko reports them.'),
     ...rows.length && !full ? [translate(language, 'Mint addresses are shortened here; research a token to see its full mint.')] : [],
-    ...coverageLines(view, language), sourceLine(view.retrievedAt, view.stale, language)];
+    ...coverageLines(view, language).map(line => line.replaceAll('Solana', network)), sourceLine(view.retrievedAt, view.stale, language)];
   const next = !rows.length ? []
     : pick ? [translate(language, 'Several tokens can share a symbol or name, so FloFi never picks one by it. Say which one to research ("research the 1st") or paste its mint address.')]
     : [translate(language, 'Ask to research one ("research the 2nd") or to compare some ("compare 1 and 3").')];
@@ -559,6 +647,7 @@ function sampleLines(research: TokenResearch, language: Language): string[] {
 export function researchAnswer(view: MarketResearchView, language: Language): string {
   const r = view.research, token = r.token ? refOf(r.token) : bare(r.identity.address);
   const blocks = [`### ${translate(language, '{0} on Solana · mint {1}', markdownText(tokenLabel(token, language)), `\`${r.identity.address}\``)}`];
+  if (r.identity.chain !== SOLANA) blocks[0] = ['###', markdownText(tokenLabel(token, language)), '·', chainName(r.identity.chain), '·', r.identity.address].join(' ');
   if (view.kind === 'PARTIAL') blocks.push(translate(language, 'Partial research: some CoinGecko data is not available (see below).'));
   if (r.market) blocks.push(`**${translate(language, 'Token-level (CoinGecko)')}**\n${bullets([
     `${translate(language, 'Price')}: ${priceText(r.market.priceUsd, language)}`,
@@ -567,11 +656,11 @@ export function researchAnswer(view: MarketResearchView, language: Language): st
     `${translate(language, '24h volume')}: ${usdText(r.market.volume24hUsd, language)}`])}`);
   if (r.pools?.pools.length) {
     blocks.push(`**${translate(language, 'Top pools (pool-level): {0}', '').trim().replace(/:$/, '')}**`, table([translate(language, 'Pool'), 'DEX', translate(language, 'Liquidity'),
-      translate(language, '24h volume')], ['l', 'l', 'r', 'r'], r.pools.pools.map(({ pool }) => [markdownText(shownText(pool.name, 40) ?? translate(language, 'unnamed pool')),
-      markdownText(shownText(pool.dex?.name ?? pool.dex?.id ?? null, 30) ?? translate(language, 'unknown DEX')), usdText(pool.liquidityUsd, language), usdText(pool.volumeUsd.h24, language)])));
+      translate(language, '24h volume')], ['l', 'l', 'r', 'r'], r.pools.pools.map(({ pool }) => [markdownText(shownInert(pool.name, 40) ?? translate(language, 'unnamed pool')),
+      markdownText(shownInert(pool.dex?.name ?? pool.dex?.id ?? null, 30) ?? translate(language, 'unknown DEX')), usdText(pool.liquidityUsd, language), usdText(pool.volumeUsd.h24, language)])));
     const pools: string[] = [];
     if (r.pools.dexDistribution.length > 1) pools.push(translate(language, 'Share of the stated liquidity of the pools read: {0}', r.pools.dexDistribution
-      .map(dex => `${markdownText(shownText(dex.dexName, 30) ?? shownText(dex.dexId, 30) ?? '')} ${pctText(dex.liquiditySharePercentage, language)}`).join(', ')));
+      .map(dex => `${markdownText(shownInert(dex.dexName, 30) ?? shownInert(dex.dexId, 30) ?? '')} ${pctText(dex.liquiditySharePercentage, language)}`).join(', ')));
     if (r.pools.transactions24h.buys !== null || r.pools.transactions24h.sells !== null) pools.push(translate(language, '24h transactions across the pools read: {0} buys, {1} sells.',
       countText(r.pools.transactions24h.buys, language), countText(r.pools.transactions24h.sells, language)));
     if (pools.length) blocks.push(bullets(pools));
@@ -582,7 +671,7 @@ export function researchAnswer(view: MarketResearchView, language: Language): st
     more.push(translate(language, 'Holders (CoinGecko): {0}{1}', countText(r.holders.count, language), buckets?.length ? translate(language, '; share of supply by rank: {0}', buckets.join(', ')) : ''));
     const top = r.holders.top;
     if (top?.concentration.top1Percentage != null) {
-      const label = shownText(top.holders[0]?.label ?? null, 40);
+      const label = shownInert(top.holders[0]?.label ?? null, 40);
       more.push(translate(language, 'Of the {0} largest holders CoinGecko lists: the largest holds {1}{2}; the 10 largest {3}.', String(top.concentration.holdersListed),
         pctText(top.concentration.top1Percentage, language), label ? ` (${markdownText(label)})` : '', pctText(top.concentration.top10Percentage, language)));
     }
@@ -611,12 +700,23 @@ export function researchAnswer(view: MarketResearchView, language: Language): st
  * Side by side, per token, the same figures; what one token lacks is said, never filled in. No order of FloFi's own. BUILD-FLOFI-UX-AUTOMATION-001:
  * a table, one column per token (by its position and shortened mint), one row per figure; a token FloFi could not read says why below it.
  */
+/** Where native ETH's figures come from and when CoinGecko last updated them (never presented as fresher than stated). */
+const nativeSource = (asset: import('./market-asset').MarketAsset, language: Language) => asset.updatedAt
+  ? translate(language, 'Source: CoinGecko coin price (Ether), updated {0}.', timeText(asset.updatedAt))
+  : translate(language, 'Source: CoinGecko coin price (Ether); CoinGecko stated no update time.');
+const nativeNote = (language: Language) => language === 'PT'
+  ? 'ETH nativo. Preço, volume e capitalização globais da CoinGecko. Sem dados de pool ou histórico de contrato.'
+  : 'Native ETH. CoinGecko reports global price, volume and market cap. Pool data and contract history are unavailable.';
 export function comparisonAnswer(tokens: readonly MarketTokenRef[], facts: CopilotMarketFacts, language: Language): string {
   let earliest: string | null = null, stale = false;
   const unread: string[] = [], gaps: string[] = [], full = mintsCollide(tokens);
   const authority = (value: boolean | null | undefined) => value == null ? notStated(language) : value ? translate(language, 'present') : translate(language, 'none');
   const columns = tokens.map((asked, index) => {
-    const read = facts.research?.find(item => item.address === asked.address);
+    const read = facts.research?.find(item => sameToken(item, asked));
+    if (read?.native) {
+      gaps.push(nativeNote(language), nativeSource(read.native, language));
+      return { token: asked, r: null, native: read.native };
+    }
     if (!read?.view) { unread.push(`${index + 1}. ${tokenCell(asked, language, full)}: ${unavailableText(read?.unavailable ?? 'MARKET_DATA_UNAVAILABLE', language)}`); return { token: asked, r: null }; }
     const r = read.view.research;
     if (!earliest || r.retrievedAt < earliest) earliest = r.retrievedAt;
@@ -625,13 +725,14 @@ export function comparisonAnswer(tokens: readonly MarketTokenRef[], facts: Copil
     if (missing.length) gaps.push(`${index + 1}. ${translate(language, 'Not available for this token:')} ${missing.join(' ')}`);
     return { token: r.token ? refOf(r.token) : asked, r };
   });
-  const value = (pick: (r: TokenResearch) => string) => columns.map(column => column.r ? pick(column.r) : '—');
+  const value = (pick: (r: TokenResearch) => string, native?: (asset: import('./market-asset').MarketAsset) => string) =>
+    columns.map(column => column.r ? pick(column.r) : column.native && native ? native(column.native) : '—');
   const rows: [string, string[]][] = [
-    [translate(language, 'Price'), value(r => priceText(r.market?.priceUsd ?? null, language))],
-    [translate(language, 'Market cap'), value(r => r.market && r.market.marketCapUsd === null ? translate(language, 'not verified by CoinGecko') : usdText(r.market?.marketCapUsd ?? null, language))],
+    [translate(language, 'Price'), value(r => priceText(r.market?.priceUsd ?? null, language), asset => priceText(asset.usd, language))],
+    [translate(language, 'Market cap'), value(r => r.market && r.market.marketCapUsd === null ? translate(language, 'not verified by CoinGecko') : usdText(r.market?.marketCapUsd ?? null, language), asset => usdText(asset.marketCapUsd, language))],
     ['FDV', value(r => usdText(r.market?.fdvUsd ?? null, language))],
     [translate(language, 'Reserve across its pools'), value(r => usdText(r.market?.totalReserveUsd ?? null, language))],
-    [translate(language, '24h volume'), value(r => usdText(r.market?.volume24hUsd ?? null, language))],
+    [translate(language, '24h volume'), value(r => usdText(r.market?.volume24hUsd ?? null, language), asset => usdText(asset.volume24hUsd, language))],
     [translate(language, 'Holders'), value(r => countText(r.holders?.count ?? null, language))],
     [translate(language, 'Top 10 hold'), value(r => pctText(r.holders?.distribution?.find(bucket => bucket.bucket === 'top_10')?.percentage ?? null, language))],
     [translate(language, 'Price change over history'), value(r => pctText(r.history?.summary.changePercentage ?? null, language, true))],
@@ -640,7 +741,7 @@ export function comparisonAnswer(tokens: readonly MarketTokenRef[], facts: Copil
     ['Freeze authority', value(r => authority(r.metadata?.freezeAuthority))],
   ];
   const blocks = [`### ${translate(language, 'Side by side, from CoinGecko onchain data (FloFi does not rank or recommend):').replace(/:$/, '')}`,
-    table(['', ...columns.map((column, index) => `${index + 1}. ${tokenCell(column.token, language, full)}`)], ['l', ...columns.map(() => 'r' as const)],
+    table(['', ...columns.map((column, index) => `${index + 1}. ${tokenCell(column.token, language, full) + (tokens.some(token => token.chain) ? ' · ' + chainName(column.token.chain) : '')}`)], ['l', ...columns.map(() => 'r' as const)],
       rows.map(([label, cells]) => [label, ...cells]))];
   if (unread.length || gaps.length) blocks.push(bullets([...unread, ...gaps]));
   blocks.push(bullets([translate(language, 'Token-level figures are CoinGecko\'s for each token; history is each token\'s own chart window, and holder shares are CoinGecko\'s distribution (beta).'),
@@ -654,7 +755,8 @@ const UNAVAILABLE: Readonly<Record<string, string>> = {
   MARKET_DATA_RATE_LIMITED: 'CoinGecko is limiting requests right now; try again in a few minutes.',
   MARKET_DATA_PLAN_REQUIRED: 'This needs a paid CoinGecko plan (Analyst or above).',
   MARKET_DATA_TIMEOUT: 'CoinGecko did not answer in time.',
-  MARKET_TOKEN_NOT_FOUND: 'CoinGecko has no data for this mint on Solana.',
+  MARKET_TOKEN_NOT_FOUND: 'CoinGecko has no data for this asset on the selected network.',
+  MARKET_STOCK_REGISTRY_UNAVAILABLE: 'Robinhood Chain\'s official Stock Token registry cannot be read right now, so FloFi cannot tell stock tokens apart; nothing is shown in their place.',
   MARKET_DATA_INVALID_RESPONSE: 'CoinGecko\'s answer could not be read.',
   MARKET_REQUEST_INVALID: 'FloFi could not read that request.',
   MARKET_REQUEST_LIMITED: 'Too many market data requests from this connection right now. Try again in a minute.',
@@ -663,15 +765,15 @@ const UNAVAILABLE: Readonly<Record<string, string>> = {
 export const unavailableText = (code: string, language: Language): string => UNAVAILABLE[code] ? translate(language, UNAVAILABLE[code]!)
   : translate(language, 'CoinGecko market data is not available right now ({0}); FloFi shows nothing in its place.', code);
 const UNSUPPORTED_TEXT: Readonly<Record<Extract<MarketLocalTurn, { kind: 'UNSUPPORTED' }>['reason'], string>> = {
-  NETWORK: 'FloFi\'s market research covers Solana only for now. Ask about Solana tokens or pools, or paste a Solana mint address.',
+  NETWORK: 'Specify the matching mainnet for each token (Solana, Base, Ethereum, Arbitrum One or Robinhood Chain).',
   NO_LIST: 'There is no list in this conversation to refer to yet. Ask for trending or new Solana tokens, or paste a mint address.',
   POSITION: 'That position is not in the list FloFi showed. Use a number from the list, or paste the mint address.',
   TOO_FEW: 'A comparison needs at least two tokens: name two positions from the list ("compare 1 and 3") or paste two mint addresses.',
 };
 export const marketUnsupportedText = (reason: keyof typeof UNSUPPORTED_TEXT, language: Language): string => translate(language, UNSUPPORTED_TEXT[reason]);
 export function ambiguousAnswer(turn: Extract<MarketLocalTurn, { kind: 'AMBIGUOUS' }>, language: Language): { readonly text: string; readonly options: readonly string[] } {
-  const lines = [translate(language, 'Several tokens in the list are called {0}; FloFi never picks one by its name or symbol:', shownText(turn.name, 40) ?? ''),
-    ...turn.candidates.map(({ position, token }) => `${position + 1}. ${tokenLabel(token, language)} · mint ${token.address}`),
+  const lines = [translate(language, 'Several tokens in the list are called {0}; FloFi never picks one by its name or symbol:', shownInert(turn.name, 40) ?? ''),
+    ...turn.candidates.map(({ position, token }) => `${position + 1}. ${tokenLabel(token, language)} · ${token.chain ? chainName(token.chain) + ' ·' : 'mint'} ${token.address}`),
     translate(language, 'Which one? Say "research the 2nd" or paste the mint address.')];
   return { text: lines.join('\n'), options: turn.candidates.slice(0, 4).map(({ position }) => translate(language, 'Research #{0}', String(position + 1))) };
 }
@@ -688,22 +790,44 @@ const ownerOf = (previous: MarketContext | null): Pick<MarketContext, 'portfolio
 export function marketAnswer(turn: Exclude<MarketLocalTurn, { kind: 'UNSUPPORTED' | 'AMBIGUOUS' }>, facts: CopilotMarketFacts | undefined, previous: MarketContext | null,
   language: Language): { readonly text: string; readonly read?: CopilotMarketRead; readonly context?: MarketContext } {
   if (turn.kind === 'DISCOVER') {
+    const asks = discoveryAsks(turn.ask);
+    if (asks.length > 1) {
+      if (!facts) return { text: '', read: { kind: 'DISCOVER', ask: turn.ask } };
+      const list: MarketTokenRef[] = [];
+      const blocks = asks.map(ask => {
+        const item = facts.discoveries?.find(entry => entry.key === marketAskKey(ask));
+        if (!item?.view) return chainName(ask.chain) + ' · ' + unavailableText(item?.unavailable ?? 'MARKET_DATA_UNAVAILABLE', language);
+        const limit = turn.limit ?? null;
+        const text = discoveryAnswer(item.view, ask, language, false, limit, list.length);
+        list.push(...shownRows(item.view, limit).map(row => row.token));
+        return text;
+      });
+      return { text: blocks.join('\n\n'), context: { list, ask: turn.ask, focus: [] } };
+    }
+    const sameScope = previous && [...previous.list, ...previous.focus].every(token => chainOf(token) === (turn.ask.chain ?? SOLANA));
+    const fallback = sameScope ? previous : { list: [], ask: turn.ask, focus: [] };
     const key = marketAskKey(turn.ask), found = facts?.discoveries?.find(item => item.key === key);
     if (!found) return facts ? { text: unavailableText('MARKET_DATA_UNAVAILABLE', language) } : { text: '', read: { kind: 'DISCOVER', ask: turn.ask } };
     // CG-005: a list that could not be read leaves an empty one to refer to (unless an earlier list stands), so "the second token" is said to have none.
-    if (!found.view) return { text: unavailableText(found.unavailable ?? 'MARKET_DATA_UNAVAILABLE', language), ...previous ? {} : { context: { list: [], ask: turn.ask, focus: [] } } };
+    if (!found.view) return { text: unavailableText(found.unavailable ?? 'MARKET_DATA_UNAVAILABLE', language), context: fallback };
     // Only the rows shown can be referred to ("the 6th" after a list of five is not in it).
     const list = shownRows(found.view, turn.limit ?? null).map(row => row.token);
     return { text: discoveryAnswer(found.view, turn.ask, language, turn.pick === true, turn.limit ?? null),
-      context: list.length ? { list, ask: turn.ask, focus: [] } : { list: previous?.list ?? [], ask: previous?.ask ?? null, focus: previous?.focus ?? [], ...ownerOf(previous) } };
+      context: list.length ? { list, ask: turn.ask, focus: [] } : fallback };
   }
   const tokens = turn.kind === 'RESEARCH' ? [turn.token] : turn.tokens;
-  const found = tokens.map(token => facts?.research?.find(item => item.address === token.address));
-  if (found.some(item => !item)) return facts ? { text: unavailableText('MARKET_DATA_UNAVAILABLE', language) } : { text: '', read: { kind: 'RESEARCH', addresses: tokens.map(token => token.address) } };
+  const found = tokens.map(token => facts?.research?.find(item => sameToken(item, token)));
+  if (found.some(item => !item)) return facts ? { text: unavailableText('MARKET_DATA_UNAVAILABLE', language) } : { text: '', read: { kind: 'RESEARCH', addresses: tokens.map(token => token.address),
+    ...tokens.some(token => chainOf(token) !== SOLANA) ? { chains: tokens.map(chainOf) } : {}, ...turn.kind === 'RESEARCH' && turn.days ? { days: turn.days } : {} } };
   const focus = tokens.map((token, index) => { const read = found[index]?.view?.research.token; return read ? refOf(read) : token; });
   const context: MarketContext = { list: previous?.list ?? [], ask: previous?.ask ?? null, focus, ...ownerOf(previous) };
   if (turn.kind === 'RESEARCH') {
     const read = found[0]!;
+    if (read.native) return { text: [`### ETH · ${chainName(turn.token.chain)}`, nativeNote(language),
+      `${translate(language, 'Price')} · ${priceText(read.native.usd, language)} · 24h ${pctText(read.native.change24h, language, true)}`, nativeSource(read.native, language),
+      `*${informational(language)}*`].join('\n\n'), context };
+    if (read.unavailable === 'MARKET_TOKEN_NOT_FOUND' && chainOf(turn.token) === SOLANA)
+      return { text: translate(language, 'CoinGecko has no data for this mint on Solana.'), context };
     return { text: read.view ? researchAnswer(read.view, language) : unavailableText(read.unavailable ?? 'MARKET_DATA_UNAVAILABLE', language), context };
   }
   return { text: comparisonAnswer(tokens, facts!, language), context };

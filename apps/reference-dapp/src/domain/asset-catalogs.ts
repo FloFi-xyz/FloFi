@@ -94,6 +94,15 @@ export function resolveAssetReference(chain: string, reference: string): AssetRe
   }
   return officialCatalogLoaded(chain) ? { kind: 'UNKNOWN' } : { kind: 'UNAVAILABLE' };
 }
+/** A market contract may enter a symbol-based swap only if the official catalog resolves the symbol back to the same asset. */
+export function exactCatalogSymbol(chain: string, address: string, decimals: number | null): string | null {
+  const exact = resolveAssetReference(chain, address);
+  if (exact.kind !== 'FOUND' || exact.by !== 'ADDRESS' || exact.asset.address !== address.toLowerCase()
+    || (decimals !== null && exact.asset.decimals !== decimals)) return null;
+  const named = resolveAssetReference(chain, exact.asset.symbol);
+  return named.kind === 'FOUND' && named.by === 'SYMBOL' && named.asset.id === exact.asset.id ? named.asset.symbol : null;
+}
+
 /** Shared whole-name/symbol resolution for canonical authoring. Structured and exact-grammar callers refuse
  * ambiguity; the conversation planner asks for a symbol instead. No reference reaches another chain.
  */

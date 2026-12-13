@@ -7450,6 +7450,7 @@
         "apps/reference-dapp/src/platform/approve.ts",
         "apps/reference-dapp/src/platform/capabilities.ts",
         "apps/reference-dapp/src/platform/catalogs.ts",
+        "apps/reference-dapp/src/platform/recompose.ts",
         "apps/reference-dapp/src/platform/conversation-state.ts",
         "apps/reference-dapp/src/platform/executions.ts",
         "apps/reference-dapp/src/platform/explain.ts",
@@ -11237,7 +11238,8 @@
         "flofi-frontend-ux",
         "flofi-security",
         "flofi-mcp",
-        "flofi-automations"
+        "flofi-automations",
+        "flofi-channels"
       ],
       "sharedFinancialCore": false,
       "sources": [
@@ -11254,6 +11256,7 @@
         "apps/reference-dapp/src/server/token-intelligence.ts",
         "apps/reference-dapp/src/domain/market-intelligence-chat.ts",
         "apps/reference-dapp/src/app/market-intelligence-action.ts",
+        "apps/reference-dapp/src/server/market-intelligence-reads.ts",
         "apps/reference-dapp/src/state/copilot-market-reads.ts",
         "apps/reference-dapp/src/i18n/pt-market-intelligence-chat.ts",
         "apps/reference-dapp/src/i18n/pt-market-execution.ts",
@@ -11286,17 +11289,19 @@
         "app.mcp.market-intelligence",
         "app.domain.market-monitoring-chat",
         "app.domain.market-language-variations",
-        "app.mcp.market-approval.pg"
+        "app.mcp.market-approval.pg",
+        "app.channels.route-discovery"
       ],
       "gaps": [
         "Informational CoinGecko market data (V2 home cards and the token selector preview): unit suites use recorded response shapes; live reads with the configured Pro key were verified only on loopback (2026-12-07), no CI job calls the provider, and Staging needs COINGECKO_API_PLAN=pro. Nothing in quotes, simulation or execution reads it.",
         "CG-001 CoinGecko onchain provider (Solana trending pools, token market data, token metadata): unit suite with documented response shapes only; no route or product surface reads it yet, and no live read has been verified from this build.",
         "CG-002 Market Discovery (trending, new pools, search, screen): unit suite through the onchain provider with documented response shapes only; the megafilter path (Analyst plan and above) and every live read are unverified, and no route or MCP tool calls it yet (the V2 chat reads it from CG-004).",
         "CG-003 Token Intelligence (market, metadata, top pools, holders, OHLCV, trades): unit suite through the onchain provider with documented response shapes only; the Analyst-plan endpoints (token OHLCV, token trades, top holders) and every live read are unverified, and no route or MCP tool calls it yet (the V2 chat reads it from CG-004).",
-        "CG-004 Market Intelligence in the V2 web chat (discovery with filters, research by exact mint, comparisons, follow-ups; EN/PT): unit suites with mocked CoinGecko HTTP through the real CG-001/002/003 services and the real conversation engine, plus the eval corpus replayed with market reads on; no browser test and no live read is verified, and the Telegram/WhatsApp channels do not offer it (marketReads is web only).",
+        "CG-004 Market Intelligence in the V2 web chat (discovery with filters, research by exact mint, comparisons, follow-ups; EN/PT): unit suites with mocked CoinGecko HTTP through the real CG-001/002/003 services and the real conversation engine, plus the eval corpus replayed with market reads on; no browser test and no live read is verified, and WhatsApp does not offer it (Telegram reads public market data since BUILD-FLOFI-MARKET-INTELLIGENCE-MULTICHAIN-001).",
         "CG-005 Intelligence to Execution (swap, buy, sell or bridge a token named from the chat's market context by position, research, comparison, symbol within the context or pasted mint; EN/PT): unit suite with mocked CoinGecko HTTP and the real conversation engine, authoring, commands and editor; proposals use the existing universal bridge (any other network to or from a Solana mint as mint@decimals) and the existing Jupiter swap (SOL/USDC/USDT only, so a same-network Solana swap into a discovered token is refused as unsupported). No route, quote, Simulate, Review or signing was exercised against a live provider, and no browser test covers it.",
         "CG-008 Market Monitoring (CoinGecko token prices in automation conditions and watches, chat authoring): unit and loopback PostgreSQL suites use recorded CoinGecko response shapes and a scripted token source only; no live CoinGecko read from the web deployment or the Railway worker has been verified from this build, and the worker reads token prices only where COINGECKO_API_KEY (and COINGECKO_API_PLAN) are set on it.",
-        "CG-009 certification: the browser profiles market-intelligence and market-monitoring run on MOCKED loopback harnesses (CoinGecko fixtures, mocked Solana chain) under the suite's presentation; the V2 presentation has no browser profile. Live CoinGecko answers were not verified from this build (the provider refuses onchain endpoints without a key); live Jupiter /build and Solana RPC reads were verified read-only for tokens named by exact mint; an owner-signed mainnet swap, the staged product and the real ChatGPT and Claude MCP clients remain owner validation (docs/deploy/RELEASE-COINGECKO-MARKET-INTELLIGENCE.md)."
+        "CG-009 certification: the browser profiles market-intelligence and market-monitoring run on MOCKED loopback harnesses (CoinGecko fixtures, mocked Solana chain) under the suite's presentation; the V2 presentation has no browser profile. Live CoinGecko answers were not verified from this build (the provider refuses onchain endpoints without a key); live Jupiter /build and Solana RPC reads were verified read-only for tokens named by exact mint; an owner-signed mainnet swap, the staged product and the real ChatGPT and Claude MCP clients remain owner validation (docs/deploy/RELEASE-COINGECKO-MARKET-INTELLIGENCE.md).",
+        "BUILD-FLOFI-MARKET-INTELLIGENCE-MULTICHAIN-001 (Base, Ethereum, Arbitrum One and Robinhood Chain across CG-002 to CG-008; MCP discover_tokens, research_token, compare_tokens and analyze_portfolio; Telegram public market reads): unit and loopback PostgreSQL suites with recorded CoinGecko response shapes, mocked wallet reads and the real conversation, MCP, channel and automation engines. No live CoinGecko read with a key, no browser profile, no EVM route, quote, Simulate or signing against a live provider and no real Telegram delivery were exercised. EVM direct swaps from market data are limited to each network's official swap catalog (a bridge leg may carry an exact contract, checked at Simulate); native ETH has no onchain pool data and no portfolio history beyond 24 hours (docs/builds/BUILD-FLOFI-MARKET-INTELLIGENCE-MULTICHAIN-001.md)."
       ]
     },
     {

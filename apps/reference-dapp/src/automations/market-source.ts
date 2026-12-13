@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * CG-008 — CoinGecko observations of Solana tokens named by their exact mint, for automation conditions and watches. A price is a deterministic
+ * CG-008 — CoinGecko observations of tokens by network and exact address, for automation conditions and watches. A price is a deterministic
  * input to a comparison and nothing else: this source cannot sign, submit, approve or move anything, and a failed, stale or unusable observation
  * changes no automation state (`trigger.ts` OBSERVATION_STALE).
  *
  * It reads CoinGecko's onchain `token_price` through the CG-001 provider (`server/coingecko-onchain.ts`): the same server-side key and plan
- * (`coinGeckoConfig`, `server/market-overview.ts`), cache, request sharing, retries and rate-limit pauses. Every mint of one evaluation is asked in one
+ * (`coinGeckoConfig`, `server/market-overview.ts`), cache, request sharing, retries and rate-limit pauses. Every token on a network in one evaluation is asked in one
  * batched request (up to TOKEN_PRICE_BATCH), and the same mints asked again within CoinGecko's refresh window are served from the provider's cache:
  * several rules watching one token cost one request.
  *
@@ -16,11 +16,12 @@
  *
  * Reference prices only: an occurrence's swap is quoted, simulated and verified on chain again before its owner signs.
  */
-import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
+import { networkIdentity } from '../domain/network-registry.ts';
+import { onchainNetwork } from '../domain/onchain-market.ts';
 import { createCoinGeckoOnchainProvider, TOKEN_PRICE_BATCH, type CoinGeckoOnchainProvider, type OnchainRead } from '../server/coingecko-onchain.ts';
 import type { OnchainTokenPrices } from '../domain/onchain-portfolio.ts';
 import { parseScaled, TOKEN_PRICE_SCALE, truncateDecimal } from './decimal.ts';
-import type { MarketToken } from './trigger.ts';
+import { marketTokenKey, type MarketToken } from './trigger.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 /** A token observation is used for at most this long after CoinGecko produced it (CoinGecko refreshes token prices every 60 s on Demo). */
@@ -28,13 +29,13 @@ export const TOKEN_PRICE_MAX_AGE_MS = 5 * 60_000;
 export type TokenObservation = {
   readonly asset: 'TOKEN'; readonly token: MarketToken; readonly priceUsd: string; readonly observedAt: string; readonly receivedAt: string;
   readonly source: 'COINGECKO' | 'FIXTURE'; readonly evidence: 'PUBLIC_READ_ONLY' | 'MOCKED';
-  readonly provenance: { readonly provider: 'coingecko'; readonly api: 'onchain'; readonly network: 'solana'; readonly mint: string; readonly lastTradeAt: string | null };
+  readonly provenance: { readonly provider: 'coingecko'; readonly api: 'onchain'; readonly network: MarketToken['network']; readonly mint: string; readonly lastTradeAt: string | null };
 };
 export type TokenPriceResult = { readonly ok: true; readonly observation: TokenObservation } | { readonly ok: false; readonly code: string };
 export interface TokenPriceSource {
   readonly id: 'coingecko' | 'fixture';
   readonly maxAgeMs: number;
-  /** One result per distinct mint asked (by mint). Never throws: a failure is a closed code per mint. */
+  /** One result per distinct marketTokenKey. Never throws: a failure is a closed code per mint. */
   readonly observe: (tokens: readonly MarketToken[], now: Date) => Promise<ReadonlyMap<string, TokenPriceResult>>;
 }
 const fail = (code: string): TokenPriceResult => ({ ok: false, code });
@@ -52,24 +53,39 @@ function resultOf(read: OnchainRead<OnchainTokenPrices> | null, token: MarketTok
   // The last valid answer served after a failed refresh is never a current observation.
   if (read.stale) return fail('PRICE_STALE');
   if (read.dated !== true) return fail('PRICE_OBSERVATION_TIME_UNAVAILABLE');
+  if (read.source.network !== onchainNetwork(networkIdentity(token.network)?.chain)?.network) return fail('PRICE_SOURCE_RESPONSE_INVALID');
   const entry = read.data.prices.find(price => price.address === token.mint);
   if (!entry) return fail('PRICE_NOT_STATED');
   const priceUsd = truncateDecimal(entry.priceUsd, TOKEN_PRICE_SCALE), units = priceUsd === null ? null : parseScaled(priceUsd, TOKEN_PRICE_SCALE);
   if (priceUsd === null || units === null) return fail('PRICE_SOURCE_RESPONSE_INVALID');
   if (units <= 0n) return fail('PRICE_BELOW_PRECISION');
   const observation: TokenObservation = { asset: 'TOKEN', token, priceUsd, observedAt: read.retrievedAt, receivedAt: now.toISOString(), source: 'COINGECKO',
-    evidence, provenance: { provider: 'coingecko', api: 'onchain', network: 'solana', mint: token.mint, lastTradeAt: entry.lastTradeAt } };
+    evidence, provenance: { provider: 'coingecko', api: 'onchain', network: token.network, mint: token.mint, lastTradeAt: entry.lastTradeAt } };
   return tokenObservationFresh(observation, now, maxAgeMs) ? { ok: true, observation } : fail('PRICE_STALE');
 }
 /** CoinGecko's onchain token prices through the CG-001 provider (its cache, pauses and plan), batched per evaluation. */
 export function coinGeckoTokenSource(provider: Pick<CoinGeckoOnchainProvider, 'tokenPrices'>, evidence: TokenObservation['evidence'],
   maxAgeMs = TOKEN_PRICE_MAX_AGE_MS): TokenPriceSource {
   return Object.freeze({ id: 'coingecko' as const, maxAgeMs, async observe(tokens: readonly MarketToken[], now: Date) {
-    const results = new Map<string, TokenPriceResult>(), byMint = new Map(tokens.map(token => [token.mint, token] as const)), mints = [...byMint.keys()];
-    for (let start = 0; start < mints.length; start += TOKEN_PRICE_BATCH) {
-      const batch = mints.slice(start, start + TOKEN_PRICE_BATCH);
-      const read = await provider.tokenPrices({ chain: SOLANA_MAINNET_CHAIN, addresses: batch }).catch(() => null);
-      for (const mint of batch) results.set(mint, resultOf(read, byMint.get(mint)!, now, maxAgeMs, evidence));
+    const results = new Map<string, TokenPriceResult>(), groups = new Map<string, Map<string, MarketToken>>();
+    for (const token of tokens) {
+      const chain = networkIdentity(token.network)?.chain;
+      if (!chain || !onchainNetwork(chain)) { results.set(marketTokenKey(token), fail('PRICE_ASSET_UNSUPPORTED')); continue; }
+      const group = groups.get(chain) ?? new Map<string, MarketToken>();
+      const mint = token.network === 'solana' ? token.mint : token.mint.toLowerCase();
+      group.set(mint, { ...token, mint });
+      groups.set(chain, group);
+    }
+    for (const [chain, group] of groups) {
+      const addresses = [...group.keys()];
+      for (let start = 0; start < addresses.length; start += TOKEN_PRICE_BATCH) {
+        const batch = addresses.slice(start, start + TOKEN_PRICE_BATCH);
+        const read = await provider.tokenPrices({ chain, addresses: batch }).catch(() => null);
+        for (const address of batch) {
+          const token = group.get(address)!;
+          results.set(marketTokenKey(token), resultOf(read, token, now, maxAgeMs, evidence));
+        }
+      }
     }
     return results;
   } });

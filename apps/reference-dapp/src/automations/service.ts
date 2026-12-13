@@ -29,11 +29,11 @@ import { evaluateWorkflowGates, requestApproval, sharedRunsRead, type EngineRunt
 import { createSavedWorkflowStore } from '../server/saved-workflow-store.ts';
 import { networkScope } from '../server/network-scope.ts';
 import { automationApprovalScheme, automationRequester, AUTOMATION_HANDOFF_RULES, ruleScope, sameOwner } from './approval.ts';
-import { EXECUTION_ROUTES, isTradedAsset, observedAssetOf, observedOf, routeStrategy, sideOf, tradedAssetOf, tradedMintOf, TRADED_ASSETS, type Side, type SwapNetwork,
+import { EXECUTION_ROUTES, isTradedAsset, marketSwapAsset, observedAssetOf, quoteOfNetwork, observedOf, routeStrategy, sideOf, tradedAssetOf, tradedMintOf, TRADED_ASSETS, type Side, type SwapNetwork,
   type TradedAsset } from './assets.ts';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import type { TokenPriceSource } from './market-source.ts';
-import { bindStrategy, singleStrategy, sourceDrift, strategyOfSavedWorkflow, verifyBinding, type Binding } from './binding.ts';
+import { bindStrategy, prepareTokenCatalog, singleStrategy, sourceDrift, strategyOfSavedWorkflow, verifyBinding, type Binding } from './binding.ts';
 import type { AutomationConfig } from './config.ts';
 import { validateAutomationInput, type ActionRequest } from './definition.ts';
 import { formatScaled } from './decimal.ts';
@@ -96,9 +96,15 @@ const historyView = (e: EvaluationRecord): HistoryEntryView => ({ at: e.at.toISO
 /** Key-order-independent JSON, to compare a stored definition (jsonb) with a freshly validated one. */
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, v: unknown) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v as object).sort().map(k => [k, (v as Record<string, unknown>)[k]])) : v);
-/** CG-008: whether a swap trades exactly this token: its `mint@decimals`, or the listed symbol of that mint at its decimals (SOL, USDC, USDT). */
+/** CG-008: whether a swap trades the observed token on its network at the specified decimals. */
 function tradesToken(strategy: StrategySpec, token: MarketToken): boolean {
   if (strategy.action !== 'swap') return false;
+  if (strategy.network !== token.network) return false;
+  if (token.network !== 'solana') {
+    // The token against the network's own quote asset only (BUY spends USDC/USDG, SELL spends the token), as a route action would.
+    const asset = marketSwapAsset(token), quote = quoteOfNetwork(token.network);
+    return asset !== null && quote !== null && ((strategy.inputAsset === quote && strategy.outputAsset === asset) || (strategy.inputAsset === asset && strategy.outputAsset === quote));
+  }
   if (tradedMintOf(strategy) === token.mint) return [strategy.inputAsset, strategy.outputAsset].includes(`${token.mint}@${token.decimals}`);
   const listed = Object.values(SOLANA_MAINNET_TOKENS).find(item => item.mint === token.mint && item.decimals === token.decimals);
   return strategy.network === 'solana' && !!listed && [strategy.inputAsset, strategy.outputAsset].includes(listed.symbol);
@@ -153,6 +159,8 @@ export function createAutomationService(deps: ServiceDeps) {
   }
   async function bindingAllowed(rule: Pick<RuleRecord, 'definition'>, binding: Binding) {
     const strategy = singleStrategy(binding.strategy) ?? refuse('AUTOMATION_ACTION_UNSUPPORTED');
+    const condition = rule.definition.condition;
+    if (condition?.asset === 'TOKEN' && !tradesToken(strategy, condition.token)) refuse('AUTOMATION_ACTION_ASSET_MISMATCH');
     const limit = bindingViolation(rule.definition.limits, strategy.action === 'swap' ? { asset: strategy.inputAsset, amount: strategy.amount } : null,
       strategy.action === 'swap' ? strategy.slippageBps ?? null : null);
     if (limit) refuse(limit);
@@ -251,17 +259,14 @@ export function createAutomationService(deps: ServiceDeps) {
       const now = deps.now(), validated = validateAutomationInput(input, now.getTime());
       if (!validated.ok) refuse(validated.code);
       const v = validated.ok ? validated.value : refuse('AUTOMATION_INPUT_INVALID');
+      if (v.action && v.definition.condition?.asset === 'TOKEN' && !await prepareTokenCatalog(v.definition.condition.token)) refuse('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
       const binding = v.action ? await bind(owner, v.action) : null;
       // Only the owner's own wallet can claim a proposal: its namespace must be the action's.
       const single = binding ? singleStrategy(binding.strategy) ?? refuse('AUTOMATION_ACTION_UNSUPPORTED') : null;
       if (single && namespaceOf(single) !== owner.namespace) refuse('AUTOMATION_WALLET_NAMESPACE_MISMATCH');
       if (binding) await bindingAllowed({ definition: v.definition }, binding);
       const condition = v.definition.condition;
-      if (condition && binding) {
-        // An action must trade the observed asset (an ETH condition never proposes a SOL swap, whatever the saved workflow holds); CG-008: a token
-        // condition only a swap of that exact mint.
-        if (condition.asset === 'TOKEN' ? !tradesToken(single!, condition.token) : observedAssetOf(single!) !== condition.asset) refuse('AUTOMATION_ACTION_ASSET_MISMATCH');
-      }
+      if (condition && binding && condition.asset !== 'TOKEN' && observedAssetOf(single!) !== condition.asset) refuse('AUTOMATION_ACTION_ASSET_MISMATCH');
       for (const asset of condition ? condition.asset === 'TOKEN' ? [] : [condition.asset] : v.definition.watch?.assets ?? [])
         if (!deps.price.assets.includes(asset)) refuse('PRICE_ASSET_NOT_OBSERVABLE');
       // CG-008: a token is observable only where this deployment reads CoinGecko.
@@ -294,6 +299,7 @@ export function createAutomationService(deps: ServiceDeps) {
       // A delegated rule's action changes only through a new authorization revision the owner signs (Automations → Re-authorize).
       if (rule.executionMode === 'DELEGATED_WITH_LIMITS') refuse('DELEGATED_REAUTHORIZATION_REQUIRED');
       if (!rule.binding) refuse('AUTOMATION_ACTION_UNSUPPORTED');
+      if (rule.definition.condition?.asset === 'TOKEN' && !await prepareTokenCatalog(rule.definition.condition.token)) refuse('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
       const binding = rule.binding!.source ? await bind(owner, { kind: 'SAVED_WORKFLOW', workflowId: rule.binding!.source.workflowId })
         : (() => { const b = bindStrategy(rule.binding!.strategy); return b.ok ? b.binding : refuse(b.code); })();
       await bindingAllowed(rule, binding);
@@ -372,6 +378,7 @@ export function createAutomationService(deps: ServiceDeps) {
       const rule = await store.getRule(owner, o.ruleId) ?? refuse('AUTOMATION_NOT_FOUND');
       if (rule.state !== 'ACTIVE') refuse(rule.state === 'PAUSED' ? 'AUTOMATION_PAUSED' : `AUTOMATION_${rule.state}`);
       if (rule.attention) refuse(`AUTOMATION_${rule.attention}`);
+      if (rule.definition.condition?.asset === 'TOKEN' && !await prepareTokenCatalog(rule.definition.condition.token)) refuse('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
       // The proposal is exactly the rule's current binding, which still reproduces, from an unchanged source workflow.
       if (!rule.binding || rule.binding.workflowHash !== o.workflowHash || !verifyBinding({ strategy: o.strategy!, workflowHash: o.workflowHash! }).ok) refuse('STRATEGY_STALE');
       if (rule.binding!.source) {

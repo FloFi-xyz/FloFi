@@ -9,7 +9,7 @@ export type TradedAssetView = 'ETH' | 'WETH' | 'BTC' | 'SOL';
 export type ActionView = { readonly network: string; readonly networkLabel: string; readonly inputAsset: string; readonly outputAsset: string; readonly amount: string;
   readonly slippageBps: number | null; readonly side: 'BUY' | 'SELL' | null; readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS' } | null;
 /** CG-008: a Solana token by exact mint (display symbol only). */
-export type MarketTokenView = { readonly network: 'solana'; readonly mint: string; readonly decimals: number; readonly symbol: string | null };
+export type MarketTokenView = import('./trigger').MarketToken;
 export type ObservationView = { readonly asset: string; readonly priceUsd: string; readonly observedAt: string; readonly source: string; readonly evidence: string;
   readonly previousPriceUsd?: string | null; readonly previousObservedAt?: string | null;
   /** CG-008: the token observed by mint, and CoinGecko's attribution (provider, its answer time is `observedAt`, the token's last trade). */
