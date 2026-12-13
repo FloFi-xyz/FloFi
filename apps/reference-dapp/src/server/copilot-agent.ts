@@ -97,8 +97,8 @@ const WEB_PRESENTATION = 'This chat renders Markdown: use headings, bold, lists,
   'by liquidity", "Research BONK"), never a confirmation. ' +
   // P10: one presentation for side-by-side market figures, however the tokens were named; risk and coverage stay, technical noise goes.
   'When you put 2 to 4 tokens side by side from a comparison result, however the user named them (symbol, contract or mint, a position in an earlier list), ' +
-  'show their figures in one comparison block (one column per token, every figure the result has, null where it has none) instead of a Markdown table of ' +
-  'the same figures, then state the risk indicators it reports (mint or freeze authority, honeypot flag, holder concentration) and what was unavailable in a ' +
+  'show their key figures in one comparison block (one column per token, at most 10 rows, null where a token has none; a block over 10 rows or 3000 ' +
+  'characters is not shown) instead of a Markdown table of the same figures, then state the risk indicators it reports (mint or freeze authority, honeypot flag, holder concentration) and what was unavailable in a ' +
   'few words. Keep market replies lean: one short line with the source and retrieval time; never repeat full contract addresses (unless two tokens share a ' +
   'symbol), slots, per-network timestamps or internal codes.';
 const SURFACE_NOTE: Readonly<Record<CopilotAgentSurface, string>> = Object.freeze({

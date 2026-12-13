@@ -179,6 +179,17 @@ notice text and the root `NOTICE` is unchanged. Their license files stay in the 
 the permissive licenses of code vendored inside them (`neoqs`, BSD-3-Clause, also in
 `@privy-io/api-types@0.24.0`; `eth-eip712-util`, ISC, in `@coinbase/wallet-sdk@4.3.2`).
 
+Vercel Speed Insights (BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001) adds one exact direct dependency of
+the web app, with no dependencies of its own:
+
+| Package | License | Archive | License file | SHA-256 of the license file |
+| --- | --- | --- | --- | --- |
+| `@vercel/speed-insights@2.1.1` | `Apache-2.0` | `speed-insights-2.1.1.tgz` | `package/LICENSE` (Apache License 2.0) | `e862ea80fbc1385991d9f3cd732fcffe7e8003063160409c851ac7f61ae0d7a3` |
+
+It ships no NOTICE file, so Apache-2.0 section 4(d) adds no notice text and the root `NOTICE` is unchanged. The
+package is only a loader: the measurement script it loads is served by Vercel from the deployment's own origin at
+run time and is not part of this repository or its lockfile.
+
 Owner-reviewed exact overrides in `pnpm-workspace.yaml` remove four dependencies of
 `@privy-io/react-auth@3.51.0` that FloFi does not use, so none of their code is installed:
 `@walletconnect/ethereum-provider` and `@walletconnect/universal-provider` (WalletConnect Community

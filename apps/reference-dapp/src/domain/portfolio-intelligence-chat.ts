@@ -420,11 +420,13 @@ function moversBlocks(view: PortfolioView, language: Language): string[] {
   const out: string[] = [];
   const chart = moved.length ? visualFence({ type: 'bar', title: translate(language, 'Price change ({0})', periodName(days, language)), format: 'percent',
     items: moved.slice(0, 12).map(asset => ({ label: barLabel(asset, multichain, listed), value: asset.period!.changePercentage!, ...markOf(asset) ? { asset: markOf(asset)! } : {} })) }) : null;
-  if (chart) out.push(chart);
-  else if (moved.length) out.push(...moversLines(view, language).slice(0, -1));
-  else out.push(translate(language, 'None of your measured holdings rose in price ({0}).', periodName(days, language)));
   const notes = [...unmeasured.length ? [translate(language, 'Not measured: {0}', unmeasured.map(asset => `${label(asset, language)} (${asset.period?.unavailable ? moveReason(asset.period.unavailable, language) : asset.unvalued ? unvaluedText(asset, language) : translate(language, 'not stated')})`).join('; '))] : [],
     translate(language, 'These are price moves of the tokens (CoinGecko), not your profit or loss.'), ...days === 1 ? [translate(language, 'CoinGecko states a rolling 24-hour change, not a calendar day.')] : []];
+  // Without the chart (a block that does not pass the checks), the same lines as the plain answer, escaped, without repeating the notes.
+  if (chart) out.push(chart);
+  else if (moved.length) out.push(moversLines(view, language).filter(line => !notes.includes(line) && !line.startsWith(translate(language, 'Not measured: {0}', '').trim()))
+    .map(cell).join('\n'));
+  else out.push(cell(translate(language, 'None of your measured holdings rose in price ({0}).', periodName(days, language))));
   return [...out, notes.map(line => `- ${cell(line)}`).join('\n')];
 }
 function performanceBlocks(view: PortfolioView, language: Language): string[] {
@@ -432,11 +434,13 @@ function performanceBlocks(view: PortfolioView, language: Language): string[] {
   const valued = analysis.assets.filter(asset => asset.valueUsd !== null && (asset.position === null || asset.position <= PORTFOLIO_LISTED));
   const estimate = decimalNumber(perf.estimatedChangeUsd);
   const card = visualFence({ type: 'metrics', items: [{ label: translate(language, 'Estimated change ({0})', periodName(perf.days, language)), value: estimate, format: 'usd' },
-    { label: translate(language, 'Holdings measured'), value: perf.measured, format: 'number' }, { label: translate(language, 'Value covered'), value: decimalNumber(perf.coveredValueUsd), format: 'usd' }] });
+    { label: translate(language, 'Holdings measured'), value: perf.measured, format: 'number' }, { label: translate(language, 'Valued holdings'), value: perf.asked, format: 'number' },
+    { label: translate(language, 'Value covered'), value: decimalNumber(perf.coveredValueUsd), format: 'usd' }] });
   const rows = valued.map(asset => [cell(barLabel(asset, false, valued)), ...multichain ? [cell(networkName(asset.chain))] : [],
     cell(asset.period?.unavailable ? translate(language, 'not measured: {0}', moveReason(asset.period.unavailable, language)) : pctText(asset.period?.changePercentage ?? null, language, true)),
     cell(asset.period?.estimatedChangeUsd ? signedUsd(asset.period.estimatedChangeUsd, language) : translate(language, 'not stated'))]);
-  const notes = [translate(language, 'An estimate from price moves only, as if your current balances had been held the whole period: not profit, and not your actual return (deposits, withdrawals, transfers and trades are not counted).'),
+  const notes = [...estimate === null ? [translate(language, 'No price move could be measured for your valued holdings over this period.')] : [],
+    translate(language, 'An estimate from price moves only, as if your current balances had been held the whole period: not profit, and not your actual return (deposits, withdrawals, transfers and trades are not counted).'),
     perf.days === 1 ? translate(language, 'CoinGecko states a rolling 24-hour change, not a calendar day.') : translate(language, 'Start prices are daily closes from CoinGecko\'s charts (the token\'s own, or its most liquid pool\'s).')];
   return [...card ? [card] : [], ...rows.length ? [mdTable([translate(language, 'Token'), ...multichain ? [translate(language, 'Network')] : [], translate(language, 'Price change'),
     translate(language, 'On the current balance')], ['l', ...multichain ? ['l' as const] : [], 'r', 'r'], rows)] : [], notes.map(line => `- ${cell(line)}`).join('\n')];

@@ -769,6 +769,10 @@ export function comparisonAnswer(tokens: readonly MarketTokenRef[], facts: Copil
     const read = figures.map(figure => ({ ...figure, values: columns.map(column => column.r ? figure.pick(column.r) : column.native && figure.native ? figure.native(column.native) : null) }));
     const shown = read.filter(row => row.values.some(value => value !== null)), absent = read.filter(row => row.values.every(value => value === null));
     const symbolOf = (token: MarketTokenRef) => visualLabel(shownText(token.symbol, 20) ?? shownText(token.name, 20), 20);
+    // Protocol review: the tokens as READ decide whether titles need their short mint (pasted mints carry no symbol before the read); two
+    // columns sharing a symbol, or with none, always show it, so a copycat never looks like the token it copies.
+    const titles = columns.map(column => (symbolOf(column.token) ?? '').toLowerCase());
+    const full = mintsCollide(columns.map(column => column.token)) || titles.some((title, index) => !title || titles.indexOf(title) !== index);
     const visual: Visual = { type: 'comparison', columns: columns.map(column => {
       const symbol = symbolOf(column.token), asset: VisualAsset | undefined = symbol ? { symbol, ...chainOf(column.token) === SOLANA && column.token.address !== 'native' ? { mint: column.token.address } : {} } : undefined;
       const title = [symbol ?? translate(language, 'unnamed token'), ...full ? [shortMint(column.token.address).replaceAll('`', '')] : [], ...multichain ? [chainName(column.token.chain)] : []].join(' · ');

@@ -510,4 +510,10 @@ describe('P10: the web chat\'s cards for comparisons and research', () => {
     expect(plain.text).not.toContain('```flofi');
     expect(plain.text).toContain('- Market cap: not verified by CoinGecko');
   });
+  it('gives two pasted mints that CoinGecko calls the same symbol their short mints, so a copycat never looks like the token it copies', () => {
+    const s = session();
+    s.surface = 'WEB';
+    const card = blocksOf(s.say(`compare ${WOJAK} vs ${WOJAK2}`)!.text)[0] as Extract<Visual, { type: 'comparison' }>;
+    expect(card.columns.map(column => column.title)).toEqual([`WOJAK · ${short(WOJAK)}`, `WOJAK · ${short(WOJAK2)}`]);
+  });
 });
