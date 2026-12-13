@@ -2,6 +2,7 @@
 'use server';
 import { headers } from 'next/headers';
 import { marketReadActions } from '../server/market-intelligence-reads';
+import { deploymentMintPrograms } from '../server/market-mint-programs';
 export type { MarketActionResult } from '../server/market-intelligence-reads';
 import { platformStateHost } from '../server/platform-state-host';
 import { publicRequestAllowed, WEB_MARKET_LIMIT, webMarketDeploymentLimit } from '../server/public-request-limit';
@@ -20,7 +21,7 @@ const deps = { host: () => platformStateHost(process.env) };
 const admitted = async (cost: number) => await publicRequestAllowed(headers, WEB_MARKET_LIMIT, process.env, deps, cost)
   && await publicRequestAllowed(headers, webMarketDeploymentLimit(process.env), process.env, deps, cost);
 
-const reads = marketReadActions(admitted);
+const reads = marketReadActions(admitted, deploymentMintPrograms());
 export async function discoverMarketAction(value: unknown) {
   return reads.discover(value);
 }

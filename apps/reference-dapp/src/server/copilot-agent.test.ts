@@ -268,3 +268,24 @@ describe('one agent turn', () => {
     expect(await runCopilotAgent(request('x'.repeat(COPILOT_AGENT_LIMITS.maxRequestCharacters + 1)), { ...scripted([say('x')]), settings })).toEqual({ ok: false, code: 'COPILOT_INPUT_INVALID' });
   });
 });
+
+describe('BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P02/P03): the market memory in an agent turn', () => {
+  const SOLANA = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', A = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const token = (mint: string, symbol: string) => ({ network: 'solana', chain: SOLANA, mint, symbol, name: symbol, decimals: 6 });
+  const memory = { list: [{ position: 1, network: 'solana', symbol: 'AAA', name: 'Alpha', address: A, decimals: 6, asset: `${A}@6`, tokenProgram: 'SPL Token', jupiterSwap: 'SUPPORTED' }], focus: [] };
+  it('hands the checked memory to the model and returns what this turn\'s market tools listed', async () => {
+    const name = 'discover_tokens';
+    const { transport, bodies } = scripted([calls({ name, args: { network: 'solana', mode: 'trending' } }), say('1. AAA\n2. none')]);
+    const result = await runCopilotAgent(request('Research the 4 token', { market: memory as never }), { transport, settings, toolkit: { definitions: [{ name, type: 'function' }],
+      run: async () => ({ name, category: 'MARKET_DATA', outcome: 'OK', output: { ok: true, chain: SOLANA, pools: [{ address: 'p', baseToken: token(A, 'AAA'), quoteToken: token(USDC, 'USDC') }], tokens: [] } }) } });
+    const notes = (bodies[0]!.input as { role: string; content: string }[]).filter(item => item.role === 'developer').map(item => item.content).join('\n');
+    expect(notes).toContain('market memory');
+    expect(notes).toContain(`${A}@6`);
+    expect(result).toMatchObject({ ok: true, market: { list: [{ address: A, symbol: 'AAA', decimals: 6 }], focus: [] } });
+  });
+  it('refuses a malformed memory like any malformed field', async () => {
+    const { transport } = scripted([say('hi')]);
+    const result = await runCopilotAgent(request('hi', { market: { list: [{ position: 3, address: 'x' }], focus: [] } as never }), { transport, settings });
+    expect(result).toMatchObject({ ok: false, code: 'COPILOT_INPUT_INVALID' });
+  });
+});

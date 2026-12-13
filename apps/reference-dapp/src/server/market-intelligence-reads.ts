@@ -10,6 +10,7 @@ import type { MarketAsset } from '../domain/market-asset';
 import { readMarketAsset } from './market-asset';
 import { robinhoodAuthoringCatalog } from './robinhood-mainnet';
 import { marketDiscoveryCost, marketResearchCost } from './public-request-limit';
+import type { MintProgramReader } from './market-mint-programs';
 
 type NativeView = { chain: string; native: MarketAsset };
 export type MarketActionResult<T> = { ok: true; value: T } | { ok: false; code: string };
@@ -35,7 +36,12 @@ function askOf(value: unknown): MarketDiscoveryAsk | null {
 }
 const failed = (read: Extract<DiscoveryRead, { kind: 'UNSUPPORTED' | 'UNAVAILABLE' }>) => read.kind === 'UNSUPPORTED' ? 'MARKET_REQUEST_INVALID' : `MARKET_DATA_${read.reason}`;
 
-export function marketReadActions(admitted: (cost: number) => Promise<boolean>) {
+/**
+ * `programs` (P05, BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001): reads the token program of the Solana mints a read returns, in one batched on-chain read,
+ * so the chat can say which tokens FloFi's Jupiter swap can execute. Absent (tests), nothing is read and no program is stated.
+ */
+export function marketReadActions(admitted: (cost: number) => Promise<boolean>, programs?: MintProgramReader) {
+  const programsOf = async (mints: readonly string[]) => programs && mints.length ? await programs(mints).catch(() => new Map()) : new Map();
   async function discover(value: unknown): Promise<MarketActionResult<MarketDiscoveryView>> {
     const ask = askOf(value);
     if (!ask) return { ok: false, code: 'MARKET_REQUEST_INVALID' };
@@ -53,7 +59,12 @@ export function marketReadActions(admitted: (cost: number) => Promise<boolean>) 
       if (read.kind === 'UNSUPPORTED' || read.kind === 'UNAVAILABLE') return { ok: false, code: failed(read) };
       if (read.result.chain !== request.chain) return { ok: false, code: 'MARKET_DATA_INVALID_RESPONSE' };
       const stocks = catalog && new Set(catalog.assets.flatMap(asset => asset.assetClass === 'STOCK_TOKEN' && asset.address ? [asset.address.toLowerCase()] : []));
-      return { ok: true, value: discoveryView(read.result, read.kind, stocks) };
+      const view = discoveryView(read.result, read.kind, stocks);
+      if (view.rows.length && read.result.chain === SOLANA_MAINNET_CHAIN) {
+        const known = await programsOf(view.rows.map(row => row.token.address));
+        if (known.size) return { ok: true, value: { ...view, rows: view.rows.map(row => known.has(row.token.address) ? { ...row, token: { ...row.token, program: known.get(row.token.address) } } : row) } };
+      }
+      return { ok: true, value: view };
     } catch {
       return { ok: false, code: 'MARKET_DATA_UNAVAILABLE' };
     }
@@ -76,7 +87,11 @@ export function marketReadActions(admitted: (cost: number) => Promise<boolean>) 
       const outcome = await tokenIntelligence.research({ chain: identity.chain, address: identity.address, ...history ? { history } : {} });
       if (outcome.kind === 'NOT_FOUND') return { ok: false, code: 'MARKET_TOKEN_NOT_FOUND' };
       if (outcome.kind === 'UNSUPPORTED') return { ok: false, code: 'MARKET_REQUEST_INVALID' };
-      if (outcome.kind !== 'UNAVAILABLE') return { ok: true, value: researchView(outcome.kind, outcome.research) };
+      if (outcome.kind !== 'UNAVAILABLE') {
+        const view = researchView(outcome.kind, outcome.research);
+        const program = identity.chain === SOLANA_MAINNET_CHAIN ? (await programsOf([identity.address])).get(identity.address) : undefined;
+        return { ok: true, value: program ? { ...view, program } : view };
+      }
       const reason = outcome.sections.find(section => section.outcome === 'UNAVAILABLE' && section.reason)?.reason;
       return { ok: false, code: reason && /^[A-Z_]{2,40}$/.test(reason) ? `MARKET_DATA_${reason}` : 'MARKET_DATA_UNAVAILABLE' };
     } catch {

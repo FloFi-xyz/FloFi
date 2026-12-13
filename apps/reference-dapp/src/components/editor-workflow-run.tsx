@@ -17,6 +17,7 @@
  *
  * Nothing here signs or sends: the wallet does, after the owner confirms it there. Every artifact is verified on the server.
  */
+import { displaySymbolFor } from '../domain/token-display';
 import { platformFeeDisclosure } from '../platform-fee/disclosure';
 import { TokenAmountText } from './token-amount-text';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -1091,7 +1092,12 @@ const fmtTime = (iso: string, language: string) => new Date(iso).toLocaleTimeStr
 const eth = (wei: string) => feeAmountText(wei, 'wei');
 /** An Aave health factor (1e18) truncated to 2 decimals: a value below 2 never reads as 2.00. */
 const healthFactor = (wad: string) => { const v = BigInt(wad); return v >= 10n ** 30n ? '∞' : (Number(v / 10n ** 16n) / 100).toFixed(2); };
-const amountText = (a: ReviewAmount | null | undefined) => a?.text ?? null;
+/** P07: the amount as recorded, its unit shown as the verified symbol when it is an unlisted Solana mint's short-mint stand-in (display only). */
+const amountText = (a: ReviewAmount | null | undefined) => {
+  if (!a?.text) return null;
+  const unit = a.text.split(' ').at(-1) ?? '', shown = displaySymbolFor(a.asset, unit);
+  return shown === unit ? a.text : `${a.text.slice(0, -unit.length)}${shown}`;
+};
 /**
  * A step the run asks the owner to sign through its own flow (a bridge, liquidity, a step resumed step by step): the Editor does not host that
  * flow, so it links the shared signing page, which resumes this run by its approval reference (wallet proof required there; no new authority).
@@ -1769,5 +1775,6 @@ function receivedText(fact: { readonly asset: string; readonly amount: string },
   const ref = refs.find(r => r && r.asset.toLowerCase() === fact.asset.toLowerCase()) ?? null;
   if (!ref) return `${fact.amount} (${fact.asset.split(':').at(-1)?.slice(0, 10)}…)`;
   const d = ref.decimals, padded = fact.amount.padStart(d + 1, '0'), frac = padded.slice(-d).replace(/0+$/, '');
-  return `${d ? padded.slice(0, -d) + (frac ? '.' + frac : '') : fact.amount} ${ref.symbol}`;
+  // P07: an unlisted Solana mint's verified symbol instead of its short mint (display only; the record keeps the exact asset and amount).
+  return `${d ? padded.slice(0, -d) + (frac ? '.' + frac : '') : fact.amount} ${displaySymbolFor(fact.asset, ref.symbol)}`;
 }

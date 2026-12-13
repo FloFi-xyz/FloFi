@@ -47,4 +47,11 @@ export const portugueseMarketExecution: Readonly<Record<string, string>> = Objec
   'the network': 'a rede',
   'Market figures shown in this conversation (CoinGecko prices, liquidity, volume) are reference data, not a quote: what this route delivers is set by its quote at Simulate and confirmed only by the executed result.':
     'Os números de mercado mostrados nesta conversa (preços, liquidez e volume da CoinGecko) são dados de referência, não uma cotação: o que esta rota entrega é definido pela cotação dela na Simulação e confirmado apenas pelo resultado executado.',
+  // BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P05/P06)
+  '{0} ({1}) uses the Token-2022 program, read on chain. FloFi\'s Jupiter swap executes classic SPL tokens only, so no swap step was added and nothing was prepared or signed. You could {2}.':
+    '{0} ({1}) usa o programa Token-2022, lido na rede. O swap da FloFi pela Jupiter executa apenas tokens SPL clássicos, então nenhuma etapa de swap foi adicionada e nada foi preparado nem assinado. Você pode {2}.',
+  'buy one of the listed tokens FloFi can swap ({0})': 'comprar um dos tokens da lista que a FloFi consegue trocar ({0})',
+  'research another token from the list': 'pesquisar outro token da lista',
+  'look for Solana tokens with similar criteria that FloFi can swap': 'procurar tokens da Solana com critérios parecidos que a FloFi consegue trocar',
+  'or': 'ou',
 });

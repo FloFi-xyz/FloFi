@@ -3128,6 +3128,18 @@
     "app.components.privacy-notice": {
       "path": "apps/reference-dapp/src/components/privacy-notice.test.tsx",
       "stage": "unit"
+    },
+    "app.domain.market-agent-context": {
+      "path": "apps/reference-dapp/src/domain/market-agent-context.test.ts",
+      "stage": "unit"
+    },
+    "app.server.market-mint-programs": {
+      "path": "apps/reference-dapp/src/server/market-mint-programs.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.token-display": {
+      "path": "apps/reference-dapp/src/domain/token-display.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -6512,7 +6524,8 @@
         "apps/reference-dapp/src/domain/asset-identity.ts",
         "apps/reference-dapp/src/domain/network-registry.ts",
         "apps/reference-dapp/src/domain/network-scope.ts",
-        "apps/reference-dapp/src/domain/solana-asset-catalog.ts"
+        "apps/reference-dapp/src/domain/solana-asset-catalog.ts",
+        "apps/reference-dapp/src/domain/token-display.ts"
       ],
       "suites": [
         "action-registry.asset-registry",
@@ -6520,7 +6533,8 @@
         "action-registry.execution-capabilities",
         "app.server.provider-boundary",
         "app.server.router-providers",
-        "app.domain.network-scope"
+        "app.domain.network-scope",
+        "app.domain.token-display"
       ],
       "gaps": [
         "Catalog/discovery and offline provider responses do not certify provider uptime or real execution."
@@ -9254,7 +9268,8 @@
         "app.domain.copilot-agent",
         "app.server.copilot-stream",
         "app.server.copilot-market-tools",
-        "app.server.copilot-presentation"
+        "app.server.copilot-presentation",
+        "app.domain.market-agent-context"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",
@@ -11278,7 +11293,10 @@
         "apps/reference-dapp/src/app/portfolio-intelligence-action.ts",
         "apps/reference-dapp/src/i18n/pt-portfolio-intelligence-chat.ts",
         "apps/reference-dapp/src/domain/market-monitoring-chat.ts",
-        "apps/reference-dapp/src/i18n/pt-market-monitoring-chat.ts"
+        "apps/reference-dapp/src/i18n/pt-market-monitoring-chat.ts",
+        "apps/reference-dapp/src/domain/market-agent-context.ts",
+        "apps/reference-dapp/src/domain/market-token-program.ts",
+        "apps/reference-dapp/src/server/market-mint-programs.ts"
       ],
       "suites": [
         "app.server.market-overview",
@@ -11299,7 +11317,9 @@
         "app.domain.market-monitoring-chat",
         "app.domain.market-language-variations",
         "app.mcp.market-approval.pg",
-        "app.channels.route-discovery"
+        "app.channels.route-discovery",
+        "app.domain.market-agent-context",
+        "app.server.market-mint-programs"
       ],
       "gaps": [
         "Informational CoinGecko market data (V2 home cards and the token selector preview): unit suites use recorded response shapes; live reads with the configured Pro key were verified only on loopback (2026-12-07), no CI job calls the provider, and Staging needs COINGECKO_API_PLAN=pro. Nothing in quotes, simulation or execution reads it.",

@@ -454,3 +454,42 @@ export function marketExecutionNotes(tokens: readonly MarketTokenRef[], kept: re
 }
 /** The token label shown in replies, bounded (CoinGecko's text is data). */
 export const marketTokenText = (token: MarketTokenRef, language: Language): string => shownText(tokenLabel(token, language), 64) ?? token.address;
+
+// ---------------------------------------------------------------------------------------------------------------- P05 / P06
+/**
+ * BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P05): the token of the conversation's market memory that a Solana swap of `actions` would spend or receive
+ * and whose program FloFi read on chain as Token-2022 (which FloFi's Jupiter swap does not execute); null otherwise. Matched by the exact mint of a
+ * `mint@decimals` reference only; a token whose program was not read is never refused here (Simulate keeps its own on-chain check).
+ */
+export function unsupportedProgramToken(actions: readonly { readonly type: string; readonly network?: unknown; readonly inputAsset?: unknown; readonly outputAsset?: unknown }[],
+  market: { readonly list: readonly MarketTokenRef[]; readonly focus: readonly MarketTokenRef[] } | null | undefined): MarketTokenRef | null {
+  if (!market) return null;
+  const known = [...market.list, ...market.focus].filter(token => !token.chain && token.program === 'TOKEN_2022');
+  if (!known.length) return null;
+  for (const action of actions) {
+    if (action.type !== 'SWAP' || action.network !== 'SOLANA') continue;
+    for (const value of [action.inputAsset, action.outputAsset]) {
+      const mint = typeof value === 'string' ? /^([1-9A-HJ-NP-Za-km-z]{32,44})(?:@[0-9]{1,3})?$/.exec(value)?.[1] : undefined;
+      const found = mint ? known.find(token => token.address === mint) : undefined;
+      if (found) return found;
+    }
+  }
+  return null;
+}
+/**
+ * P05/P06: why no swap step was added for a Token-2022 token, in the person's language, and what FloFi can do instead from this conversation's market
+ * memory: other listed Solana tokens whose classic SPL program FloFi read (named, never chosen for the person), another research, or a similar
+ * screen. Only actions FloFi supports; the requested token is never replaced.
+ */
+export function marketProgramUnsupportedText(token: MarketTokenRef, market: { readonly list: readonly MarketTokenRef[] } | null | undefined, language: Language): string {
+  const name = tokenLabel(token, language), short = `${token.address.slice(0, 4)}…${token.address.slice(-4)}`;
+  const supported = (market?.list ?? []).filter(other => !other.chain && other.program === 'SPL_TOKEN' && other.address !== token.address).slice(0, 3)
+    .map(other => shownText(other.symbol, 20) ?? `${other.address.slice(0, 4)}…${other.address.slice(-4)}`);
+  const options = [
+    ...supported.length ? [translate(language, 'buy one of the listed tokens FloFi can swap ({0})', supported.join(', '))] : [],
+    translate(language, 'research another token from the list'),
+    translate(language, 'look for Solana tokens with similar criteria that FloFi can swap'),
+  ].slice(0, 3);
+  return translate(language, '{0} ({1}) uses the Token-2022 program, read on chain. FloFi\'s Jupiter swap executes classic SPL tokens only, so no swap step was added and nothing was prepared or signed. You could {2}.',
+    name, short, options.length > 1 ? `${options.slice(0, -1).join(', ')} ${translate(language, 'or')} ${options.at(-1)}` : options[0]!);
+}

@@ -517,3 +517,18 @@ describe('P10: the web chat\'s cards for comparisons and research', () => {
     expect(card.columns.map(column => column.title)).toEqual([`WOJAK · ${short(WOJAK)}`, `WOJAK · ${short(WOJAK2)}`]);
   });
 });
+
+describe('BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P05): the token program FloFi read on chain', () => {
+  it('says it in research and comparison, keeps it in the memory, and states nothing when it was not read', () => {
+    const s = new CopilotSession([], null);
+    const programmed = (address: string) => { const read = RESEARCH[address]!; return 'view' in read ? { ...read, view: { ...read.view, program: address === WIF ? 'TOKEN_2022' as const : 'SPL_TOKEN' as const } } : read; };
+    s.marketReader = (read: CopilotMarketRead): CopilotMarketFacts => read.kind === 'RESEARCH' ? { research: read.addresses.map(address => ({ address, ...programmed(address) })) } : {};
+    const researched = s.say(`research ${WIF}`)!;
+    expect(researched.text).toContain('Token program (read on chain): Token-2022. FloFi\'s Jupiter swap executes classic SPL tokens only');
+    expect(s.state.market?.focus[0]?.program).toBe('TOKEN_2022');
+    const compared = s.say(`compare ${WOJAK} and ${WIF}`)!;
+    expect(compared.text).toMatch(/Token program \(read on chain\): WOJAK SPL Token; \S+ Token-2022/);
+    const unread = session().say(`research ${WOJAK}`)!;
+    expect(unread.text).not.toContain('Token program');
+  });
+});

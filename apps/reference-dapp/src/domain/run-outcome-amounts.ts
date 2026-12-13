@@ -4,6 +4,7 @@
  * `/approve` run panel that ChatGPT, Claude and Telegram open. The run's outcome records base units by CAIP-19 asset; the decimals and symbol come
  * only from the network's own asset catalog. An asset the catalog does not resolve is left out (never guessed); presentation only.
  */
+import { displaySymbolFor } from './token-display';
 import { resolveNetworkAsset } from './asset-catalogs';
 
 export type ReceivedAmount = { readonly asset: string; readonly units: string; readonly decimals: number; readonly symbol: string };
@@ -21,7 +22,7 @@ export function reconciledReceived(step: { readonly state: string; readonly outc
     const id = evm && /^native:/i.test(reference) ? `${chain}/slip44:60` : evm ? `${chain}/${reference.toLowerCase()}` : fact.asset;
     let asset: ReturnType<typeof resolveNetworkAsset>;
     try { asset = resolve(chain, { id }); } catch { asset = null; }
-    if (asset && Number.isInteger(asset.decimals)) out.push({ asset: fact.asset, units: fact.amount, decimals: asset.decimals, symbol: asset.symbol });
+    if (asset && Number.isInteger(asset.decimals)) out.push({ asset: fact.asset, units: fact.amount, decimals: asset.decimals, symbol: displaySymbolFor(fact.asset, asset.symbol) });
   }
   return out;
 }

@@ -40,7 +40,7 @@ function route(url: string): Response {
     decimals: mint === BONK ? 5 : 6, price_usd: '0.0021', fdv_usd: '2100000', total_reserve_in_usd: '210000', volume_usd: { h24: '5000' }, market_cap_usd: null },
     relationships: { top_pools: { data: [] } } } });
 }
-function tools(options: { readonly admit?: (cost: number) => Promise<boolean>; readonly port?: CopilotMarketDeps['port']; readonly plan?: 'pro' } = {}) {
+function tools(options: { readonly admit?: (cost: number) => Promise<boolean>; readonly port?: CopilotMarketDeps['port']; readonly plan?: 'pro'; readonly programs?: CopilotMarketDeps['programs'] } = {}) {
   const fetcher = vi.fn(async (url: string) => route(url));
   const provider = createCoinGeckoOnchainProvider({ env: { COINGECKO_API_KEY: KEY, ...options.plan ? { COINGECKO_API_PLAN: options.plan } : {} }, fetcher, sleep: async () => {} });
   const discovery = createMarketDiscovery({ provider }), intelligence = createTokenIntelligence({ provider });
@@ -51,7 +51,7 @@ function tools(options: { readonly admit?: (cost: number) => Promise<boolean>; r
   };
   const costs: number[] = [];
   const set = copilotMarketTools({ port, cost: { discover: (mode, pages) => marketDiscoveryCost({}, mode, pages), research: () => marketResearchCost({}) },
-    admit: async cost => { costs.push(cost); return options.admit ? options.admit(cost) : true; } });
+    admit: async cost => { costs.push(cost); return options.admit ? options.admit(cost) : true; }, ...options.programs ? { programs: options.programs } : {} });
   return { set, fetcher, costs, run: async (name: string, args: unknown) => set.run(name, JSON.stringify(args), { language: 'EN' }) };
 }
 
@@ -214,5 +214,24 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: CoinGecko Market Intelligence as
     const routed = await web.forTurn!().run('discover_solana_tokens', JSON.stringify({ mode: 'trending' }), { card: null, language: 'EN' });
     expect(routed.category).toBe('MARKET_DATA');
     expect((await channel.run('discover_solana_tokens', '{}', { card: null, language: 'EN' })).outcome).toBe('TOOL_NOT_ALLOWED');
+  });
+});
+
+describe('BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P05): the token program FloFi read on chain, on each Solana token', () => {
+  it('states it on discovery, research and comparison tokens, and nothing when it was not read', async () => {
+    const asked: string[][] = [];
+    const programs = async (mints: readonly string[]) => { asked.push([...mints]); return new Map<string, 'SPL_TOKEN' | 'TOKEN_2022'>(mints.flatMap((mint): [string, 'SPL_TOKEN' | 'TOKEN_2022'][] => mint === WOJAK ? [[mint, 'TOKEN_2022']] : mint === BONK ? [[mint, 'SPL_TOKEN']] : [])); };
+    const { run } = tools({ programs });
+    const listed = (await run('discover_solana_tokens', { mode: 'trending' })).output as { tokens: { mint: string; tokenProgram?: string; jupiterSwap?: string }[] };
+    expect(listed.tokens.find(token => token.mint === WOJAK)).toMatchObject({ tokenProgram: 'Token-2022', jupiterSwap: 'UNSUPPORTED_TOKEN_PROGRAM' });
+    expect(listed.tokens.find(token => token.mint === BONK)).toMatchObject({ tokenProgram: 'SPL Token', jupiterSwap: 'SUPPORTED' });
+    expect(listed.tokens.find(token => token.mint === USDC)).not.toHaveProperty('tokenProgram');
+    expect(asked[0]).toContain(WOJAK);
+    const researched = (await run('research_solana_token', { mint: BONK })).output as { token: { jupiterSwap?: string } };
+    expect(researched.token.jupiterSwap).toBe('SUPPORTED');
+    const compared = (await run('compare_solana_tokens', { mints: [BONK, WOJAK] })).output as { tokens: { token: { mint: string; jupiterSwap?: string } }[] };
+    expect(compared.tokens.map(entry => entry.token.jupiterSwap)).toEqual(['SUPPORTED', 'UNSUPPORTED_TOKEN_PROGRAM']);
+    const unread = (await tools().run('research_solana_token', { mint: BONK })).output as { token: Record<string, unknown> };
+    expect(unread.token).not.toHaveProperty('tokenProgram');
   });
 });
