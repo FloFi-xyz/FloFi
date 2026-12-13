@@ -94,7 +94,13 @@ const WEB_PRESENTATION = 'This chat renders Markdown: use headings, bold, lists,
   'Keys shown with "…" other than title, label, text, items, points, columns, rows and values are optional. Copy every number exactly as a FloFi tool returned ' +
   'it in this conversation (FloFi formats it) and use null for a figure that is unavailable: FloFi drops any block holding a number it did not read, so never ' +
   'compute, estimate or round one yourself. An action button sends its label as the user\'s next message: write it as the user would ask ("Compare the top 3 ' +
-  'by liquidity", "Research BONK"), never a confirmation.';
+  'by liquidity", "Research BONK"), never a confirmation. ' +
+  // P10: one presentation for side-by-side market figures, however the tokens were named; risk and coverage stay, technical noise goes.
+  'When you put 2 to 4 tokens side by side from a comparison result, however the user named them (symbol, contract or mint, a position in an earlier list), ' +
+  'show their figures in one comparison block (one column per token, every figure the result has, null where it has none) instead of a Markdown table of ' +
+  'the same figures, then state the risk indicators it reports (mint or freeze authority, honeypot flag, holder concentration) and what was unavailable in a ' +
+  'few words. Keep market replies lean: one short line with the source and retrieval time; never repeat full contract addresses (unless two tokens share a ' +
+  'symbol), slots, per-network timestamps or internal codes.';
 const SURFACE_NOTE: Readonly<Record<CopilotAgentSurface, string>> = Object.freeze({
   WEB: 'You are talking in FloFi\'s web app. The user sees a proposal card for every workflow change you request, next to a visual canvas they never have to open. ' +
     'When they ask to simulate, review, run, execute or send the workflow, start that journey with workflow_lifecycle. ' + WEB_PRESENTATION,

@@ -1470,6 +1470,8 @@ function marketTurn(state: CopilotConversation, text: string, env: CopilotEnviro
   monitorPending: MonitorPending | null = null): TurnStart | null {
   if (!env.marketReads) return null;
   const context = state.market ?? null, portfolio = portfolioLocalTurn(text, context);
+  // P10: the web chat draws FloFi's cards in its market and portfolio answers; a chat channel (plain text) keeps their Markdown tables and lines.
+  const rich = env.surface === 'WEB';
   // CG-006: "Analise minha carteira Solana" is Portuguese even where the chat's own language reading finds too few listed words.
   const unread = !preferredLanguage(state, env) && !messageLanguage(text);
   const language = portfolio && unread ? portfolioRequestLanguage(text) ?? asked : monitoring && unread ? monitorRequestLanguage(text) ?? asked : asked;
@@ -1487,9 +1489,10 @@ function marketTurn(state: CopilotConversation, text: string, env: CopilotEnviro
     const owner = portfolioOwner(portfolio, lendingOwner(env), env.wallet);
     if (!owner) return answered(reply('ANSWER', portfolioWalletRequiredText(language, portfolio), { topic: 'MARKET_DATA',
       ...env.surface === 'TELEGRAM' || env.surface === 'WHATSAPP' ? { link: { label: language === 'PT' ? 'Painel' : 'Dashboard', path: '/app/dashboard' } } : {} }), PORTFOLIO_SUMMARY.WALLET, undefined);
-    const answer = portfolioAnswer(portfolio, owner, env.marketFacts?.portfolio, env.marketFacts !== undefined, language, lendingOwner(env));
+    const answer = portfolioAnswer(portfolio, owner, env.marketFacts?.portfolio, env.marketFacts !== undefined, language, lendingOwner(env), rich);
     if (answer.read) return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: MARKET_READ_CODE, marketRead: answer.read }), next: state };
-    return answered(reply('ANSWER', answer.text, { topic: 'MARKET_DATA' }), PORTFOLIO_SUMMARY.ANALYZE, answer.context);
+    // P10: on the web the analysis is FloFi's own Markdown with its cards (rendered like its market answers); a chat channel keeps plain lines.
+    return answered(reply('ANSWER', answer.text, { topic: 'MARKET_DATA', ...rich && answer.context ? { markdown: true as const } : {} }), PORTFOLIO_SUMMARY.ANALYZE, answer.context);
   }
   // CG-008: "notify me when the second token reaches $0.05", "monitore esse token diariamente": a proposal of the existing Automations domain.
   if (monitoring) return monitorTurn(state, env, language, monitoring, monitorPending, answered);
@@ -1500,7 +1503,7 @@ function marketTurn(state: CopilotConversation, text: string, env: CopilotEnviro
     const asked = ambiguousAnswer(turn, language);
     return answered(reply('ANSWER', asked.text, { options: asked.options, topic: 'MARKET_DATA' }), MARKET_SUMMARY.AMBIGUOUS, undefined);
   }
-  const answer = marketAnswer(turn, env.marketFacts, context, language);
+  const answer = marketAnswer(turn, env.marketFacts, context, language, rich);
   // The surface reads (read-only) and answers this same message again; the open request, if any, is untouched.
   if (answer.read) return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: MARKET_READ_CODE, marketRead: answer.read }), next: state };
   return answered(reply('ANSWER', answer.text, { topic: 'MARKET_DATA', markdown: true }), MARKET_SUMMARY[turn.kind], answer.context);

@@ -10,6 +10,7 @@ import { CopilotSession } from './copilot-session.test-harness';
 import type { CopilotMarketFacts, CopilotMarketRead } from './market-intelligence-chat';
 import { periodWritten, portfolioKey, portfolioLocalTurn, portfolioOwnerMatches, type PortfolioFact, type PortfolioView } from './portfolio-intelligence-chat';
 import { shortAddress } from './wallet-portfolio';
+import { parseVisual, type Visual } from './copilot-visuals';
 
 const views = new Map<string, PortfolioView>();
 beforeAll(async () => {
@@ -250,5 +251,57 @@ describe('mainnet portfolio scope and owner continuity', () => {
     expect(portfolioKey(evm, 7, scope)).not.toBe(portfolioKey(evm, 7, { ...scope, solana: OTHER }));
     expect(portfolioLocalTurn('and over the last 7 days?', { portfolio, list: [], ask: null, focus: [] }))
       .toEqual({ kind: 'ANALYZE', ask: 'PERFORMANCE', days: 7, chains: scope.chains });
+  });
+});
+
+// BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001 (P10): on the web the same analysis is FloFi's metrics, allocation chart and holdings table, with
+// coverage and sources kept; balances' slot and per-holding full mints are left to the list and research. A chat channel keeps the lines above.
+const blocks = (text: string): Visual[] => [...text.matchAll(/```flofi\n([\s\S]*?)\n```/g)].map(match => parseVisual(match[1]!)!).filter(Boolean);
+describe('P10: the web chat\'s portfolio cards', () => {
+  const web = () => { const s = session(); s.surface = 'WEB'; return s; };
+  it('"Analyze my Solana portfolio" and "How is my wallet doing?": metrics, allocation by actual weights, holdings, coverage and one sources line', () => {
+    for (const ask of ['Analyze my Solana portfolio.', 'How is my wallet doing?']) {
+      const s = web(), reply = s.say(ask)!;
+      expect(s.marketRequests).toEqual([{ kind: 'PORTFOLIO', owner: OWNER, days: 1 }]);
+      expect(reply.markdown).toBe(true);
+      const [metrics, allocation] = blocks(reply.text);
+      expect(metrics).toMatchObject({ type: 'metrics', items: expect.arrayContaining([{ label: 'Total value (partial)', value: 1289.41, format: 'usd' },
+        { label: 'Valued holdings', value: 5, format: 'number' }, { label: 'Largest holding', value: 38.8, format: 'percent' }]) });
+      expect(allocation).toMatchObject({ type: 'bar', format: 'percent', items: expect.arrayContaining([{ label: 'USDC (USD Coin)', value: 38.8, asset: { symbol: 'USDC', mint: USDC } }]) });
+      expect(reply.text).toContain('| # | Token | Balance | Value | Weight | 24h price |');
+      expect(reply.text).toContain('| 1 | USDC \\(USD Coin\\) | 500 USDC | ≈ $499.95 | 38.8% | \\+0.01% |'.replace('≈ ', ''));
+      expect(reply.text).toContain('NOPE \\(No Price\\): not valued: CoinGecko states no price for this mint');
+      expect(reply.text).toContain('Holdings without a value here: 1');
+      expect(reply.text).toContain('Wallet balances only: DeFi positions');
+      expect(reply.text).toContain('Balances read on chain');
+      expect(reply.text).not.toContain('slot');
+      expect(reply.text.replace(/```flofi\n[\s\S]*?\n```/g, '')).not.toContain(USDC);
+      expect(s.state.market?.list.map(token => token.address)).toEqual([USDC, WSOL, 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm', BONK, OTHER_USDC, NO_PRICE]);
+      expect(s.state.transcript.at(-1)!.text).not.toMatch(/USDC|Bonk|NOPE|\$|\d/);
+    }
+  });
+
+  it('movers as a chart of the measured price changes, performance as an estimate with what it is not, and Portuguese', () => {
+    const movers = web().say('Which of my holdings increased in price today?')!;
+    expect(blocks(movers.text)[0]).toMatchObject({ type: 'bar', format: 'percent', items: expect.arrayContaining([{ label: 'SOL', value: 5, asset: { symbol: 'SOL', mint: WSOL } },
+      { label: 'Bonk', value: -10, asset: expect.anything() }]) });
+    expect(movers.text).toContain('Not measured: USDC \\(Wormhole USDC\\) \\(CoinGecko states no 24h change\\)');
+    const week = web().say('What was my portfolio performance over the last seven days?')!;
+    expect(blocks(week.text)[0]).toMatchObject({ type: 'metrics', items: expect.arrayContaining([{ label: 'Estimated change (the past 7 days)', value: 34.41, format: 'usd' }]) });
+    expect(week.text).toContain('| SOL | \\+7.5% | \\+$21.00 |');
+    expect(week.text).toContain('not your actual return');
+    const pt = web(), overview = pt.say('Analise minha carteira Solana.')!;
+    expect(blocks(overview.text)[0]).toMatchObject({ type: 'metrics', items: expect.arrayContaining([{ label: 'Valor total (parcial)', value: 1289.41, format: 'usd' }]) });
+    expect(overview.text).toContain('| # | Token | Saldo | Valor | Peso | Preço 24h |');
+    expect(overview.text).toContain('Somente leitura: nada foi proposto, assinado ou enviado.');
+  });
+
+  it('a chat channel keeps the plain lines (no blocks, no Markdown flag)', () => {
+    const s = session();
+    s.surface = 'TELEGRAM';
+    const reply = s.say('Analyze my Solana portfolio.')!;
+    expect(reply.markdown).toBeUndefined();
+    expect(reply.text).not.toContain('```flofi');
+    expect(reply.text).toContain(`1. USDC (USD Coin) · mint ${USDC} · 500 USDC`);
   });
 });

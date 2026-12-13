@@ -130,4 +130,13 @@ export const portugueseMarketIntelligenceChat: Readonly<Record<string, string>> 
   'Mint addresses are shortened here; research a token to see its full mint.': 'Os endereços mint aparecem abreviados aqui; pesquise um token para ver o mint completo.',
   'FloFi lists at most {0} results here.': 'A FloFi lista no máximo {0} resultados aqui.',
   'Only {0} results are available among the pools read; you asked for {1}.': 'Só há {0} resultados entre os pools lidos; você pediu {1}.',
+  // BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001 (P10): the web chat's cards.
+  'Mint authority': 'Autoridade de mint',
+  'Freeze authority': 'Autoridade de congelamento',
+  'Market cap not verified by CoinGecko for: {0}.': 'Capitalização de mercado não verificada pela CoinGecko para: {0}.',
+  'Not available for any token: {0}.': 'Indisponível para todos os tokens: {0}.',
+  'Token-level figures are CoinGecko\'s; history is each token\'s own chart window, holder shares are in beta.': 'Os números por token são da CoinGecko; o histórico é a janela do gráfico de cada token, e a distribuição de holders está em beta.',
+  'An absent indicator is not evidence that a token is safe. Information only: not a recommendation, not an executable quote and not a safety assessment.': 'Um indicador ausente não é evidência de que um token é seguro. Apenas informação: não é recomendação, cotação executável nem avaliação de segurança.',
+  'Market cap: not verified by CoinGecko': 'Capitalização de mercado: não verificada pela CoinGecko',
+  'Price history (CoinGecko)': 'Histórico de preço (CoinGecko)',
 });
