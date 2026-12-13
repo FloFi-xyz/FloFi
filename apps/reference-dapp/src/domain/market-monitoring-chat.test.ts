@@ -301,3 +301,11 @@ describe('market monitoring of EVM references', () => {
     expect(marketMonitorTurn('Buy 10 USDC of this token when it reaches my target price', context)).toMatchObject({ kind: 'ASK', reason: 'THRESHOLD' });
   });
 });
+
+describe('requests that are not market monitoring keep their routing', () => {
+  it('an ETH price trigger on a test network goes to the existing automation authoring, never a market refusal', () => {
+    for (const text of ['If ETH falls below $3000, prepare a buy of 50 USDC of WETH on Base Sepolia.', 'If ETH rises above $5000, prepare a sell of 0.1 WETH on Base Sepolia.',
+      'If ETH drops 5% from $3000, buy 50 USDC of WETH on Base Sepolia automatically, max 200 USDC/week.'])
+      expect(marketMonitorTurn(text, null), text).toBeNull();
+  });
+});

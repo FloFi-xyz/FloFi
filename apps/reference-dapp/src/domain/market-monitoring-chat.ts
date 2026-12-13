@@ -205,13 +205,15 @@ export function marketMonitorTurn(text: string, context: (MarketContext & { read
   const target = word(String.raw`target\s+price|pre[çc]o[\s-]+alvo`).test(plain);
   const conditional = (priced || (target && ACTION.test(plain) && moves)) && (WHEN.test(plain) || (IF.test(plain) && ACTION.test(plain) && moves));
   if (!monitor && (!conditional || /\?\s*$/.test(text))) return null;
-  if (UNSUPPORTED_MARKET_NETWORK.test(text)) return conflict;
+  // A request with no market token keeps its routing (an ETH price trigger on Base Sepolia is the existing automation's), so a test network is
+  // refused only once a market token is the subject.
   const found = subjectOf(text, context) ?? (pending ? { token: pending.token, focus: false } : null);
   if (!found) return null;
   if ('kind' in found) return found;
   const subject = found.token;
   // A condition written on SOL, ETH or BTC ("if SOL drops below $100, buy ... of the second token") is never read as one on the token named.
   if (listedMint(subject.address) || LISTED_SYMBOL.test(plain)) return null;
+  if (UNSUPPORTED_MARKET_NETWORK.test(text)) return conflict;
   if (/\b(?:USDC|USDG)\s+(?:drops?|rises?|falls?|hits?|reaches|cair|subir|atingir)\b/iu.test(plain)) return conflict;
   if (!matchesNetwork(text, subject)) return conflict;
   if (subject.address === 'native') return null; // Native price conditions use the existing Chainlink path.
