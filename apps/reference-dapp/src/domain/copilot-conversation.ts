@@ -45,12 +45,13 @@ import type { PendingAgentCapability } from './agent-rollout';
 import { copilotLendingOwner, lendingChatPositionsText, lendingComparisonAnswer, lendingCopy, lendingLocalTurn, lendingOwnerRequiredText, lendingReadFailedText, lendingPositionsAnswer, lendingProtocolsWritten, lendingQueryKey, lendingReadUnavailableText,
   lendingUnsupportedText, positionsFor, solanaLendingTalk, withoutLendingPromises, type CopilotLendingFacts, type CopilotLendingRead, type LendingLocalTurn,
   type OpenLendingQuestion } from './solana-lending-copilot';
+import { agentMarketView, applyMarketPatch, marketPatchOf } from './market-agent-context';
 import { ambiguousAnswer, marketAnswer, marketLocalTurn, marketUnsupportedText, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
 import { marketMonitorAmbiguous, marketMonitorAnswer, marketMonitorAskText, marketMonitorTurn, marketMonitorUnsupportedText, monitorRequestLanguage, type MarketMonitorTurn,
   type MonitorPending } from './market-monitoring-chat';
 import { portfolioOwner, portfolioOwnerMatches, portfolioAnswer, portfolioLocalTurn, portfolioRequestLanguage, portfolioUnsupportedText, portfolioWalletRequiredText } from './portfolio-intelligence-chat';
 import { marketDecimalsText, marketExecutionAmbiguous, marketExecutionNotes, marketExecutionRead, marketExecutionUnsupportedText, marketRequestLanguage, marketSellAssetText, marketSellText,
-  marketAssetFailure, marketStrategyAsset, marketFundsNetwork, marketTokenNetwork, type MarketOrderMemory } from './market-execution';
+  marketAssetFailure, marketProgramUnsupportedText, marketStrategyAsset, unsupportedProgramToken, marketFundsNetwork, marketTokenNetwork, type MarketOrderMemory } from './market-execution';
 import type { SolanaLendingAction } from './solana-lending-authoring';
 import { lexiconAssets, lexiconNetworks, lexiconSuggestions, LEXICON_LIMITS, mergeLexicon, parseLexicon, parseMemoryStatement, statedSource, type LexiconEntry,
   type LexiconTarget, type MemoryStatement } from './copilot-lexicon';
@@ -1498,7 +1499,9 @@ function marketTurn(state: CopilotConversation, text: string, env: CopilotEnviro
   if (monitoring) return monitorTurn(state, env, language, monitoring, monitorPending, answered);
   const turn = marketLocalTurn(text, context, Boolean(state.draft));
   if (!turn) return null;
-  if (turn.kind === 'UNSUPPORTED') return answered(reply('UNSUPPORTED', marketUnsupportedText(turn.reason, language)), MARKET_SUMMARY.UNSUPPORTED, undefined);
+  // BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P04/P06): with the agent, a market message FloFi's own reading cannot serve is the agent's to understand
+  // (it has the same market memory and tools), never a fixed refusal in front of it.
+  if (turn.kind === 'UNSUPPORTED') return env.agent ? null : answered(reply('UNSUPPORTED', marketUnsupportedText(turn.reason, language)), MARKET_SUMMARY.UNSUPPORTED, undefined);
   if (turn.kind === 'AMBIGUOUS') {
     const asked = ambiguousAnswer(turn, language);
     return answered(reply('ANSWER', asked.text, { options: asked.options, topic: 'MARKET_DATA' }), MARKET_SUMMARY.AMBIGUOUS, undefined);
@@ -1551,7 +1554,9 @@ function marketExecutionTurn(state: CopilotConversation, text: string, env: Copi
   const start: CopilotConversation = { ...withUser(closeSegment(state), text), ...state.languageSet ? {} : { language } };
   // What the transcript keeps of an answer naming market tokens: what FloFi did, never CoinGecko's names (they never reach a model).
   const said = (result: Result, summary: string): TurnStart => local({ ...result, next: { ...result.next, transcript: bounded([...start.transcript, { role: 'assistant', text: summary }]) } });
-  if (read.kind === 'UNSUPPORTED') return local(refused(start, m, marketExecutionUnsupportedText(read.reason, language)));
+  // P04/P06: with the agent, a reference FloFi's own reading cannot resolve ("the 6th" of five, no list yet, a symbol two tokens share) is answered
+  // by the agent from the same market memory, in context; its capability call is still resolved and checked by this engine.
+  if (read.kind === 'UNSUPPORTED') return env.agent ? null : local(refused(start, m, marketExecutionUnsupportedText(read.reason, language)));
   if (read.kind === 'AMBIGUOUS') return said(question(start, m, marketExecutionAmbiguous(read.candidates, language).text, [], null), MARKET_EXECUTION_SUMMARY.AMBIGUOUS);
   const { order, tokens, kept } = read, next: CopilotConversation = { ...start, marketOrder: { ...order, tokens } }, buy = order.direction === 'BUY';
   const network = marketTokenNetwork(tokens[0]!);
@@ -1961,8 +1966,11 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: whether FloFi was completing a request before this message (the card cannot say: this message is already
   // in its segment). Only which capabilities the model starts with depends on it.
   const awaiting = Boolean(state.draft || state.batchQuestion) || state.segment.length > 0;
+  // BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P02): the conversation's market memory travels with every agent turn (the same `state.market` the
+  // deterministic follow-ups read), so the model resolves "the 4th" or "that token" against the list the person saw.
+  const market = agentMarketView(next.market);
   return { kind: 'REMOTE', request, turn, agentRequest: { version: COPILOT_AGENT_VERSION, messages: masked(next.transcript, true), context: card, contextKey: key,
-    ...forced ? { replyLanguage: forced } : {}, ...awaiting ? { awaiting: true as const } : {} } };
+    ...forced ? { replyLanguage: forced } : {}, ...awaiting ? { awaiting: true as const } : {}, ...market ? { market } : {} } };
 }
 /** Finishes a model turn against the current state. A changed workflow, proposal or wallet discards the answer. */
 export function finishTurn(turn: PendingTurn, result: CopilotResultV2, env: CopilotEnvironment): Result {
@@ -2040,12 +2048,15 @@ const agentEntry = (text: string): TranscriptEntry => ({ role: 'assistant', text
  *  - a journey step is returned for the surface to start.
  * A changed workflow, proposal or wallet discards the answer, exactly as for the interpreter.
  */
-export function finishAgentTurn(turn: PendingTurn, result: CopilotAgentResult, env: CopilotEnvironment): AgentTurnResult {
+export function finishAgentTurn(pending: PendingTurn, result: CopilotAgentResult, env: CopilotEnvironment): AgentTurnResult {
   const agentEnv: CopilotEnvironment = env.agent ? env : { ...env, agent: true };
-  if (!result.ok) return finishTurn(turn, result, agentEnv);
+  if (!result.ok) return finishTurn(pending, result, agentEnv);
+  // P02/P03: what this turn's market tools returned is memory BEFORE a capability call is resolved, so "research it, then buy it" in one turn
+  // resolves against the token just read (the engine still accepts only that token's exact asset).
+  const turn: PendingTurn = { ...pending, state: withoutAgentShownMarket(pending.state, result), before: withoutAgentShownMarket(pending.before, result) };
   if (result.intent !== null) {
     const finished = finishTurn(turn, { ok: true, intent: result.intent as CopilotIntentV2, ...result.contextKey ? { contextKey: result.contextKey } : {} }, agentEnv);
-    const resolved = { ...finished, next: withoutAgentShownMarket(finished.next, result) };
+    const resolved = finished;
     // A turn discarded for a changed workflow, proposal or wallet is over: nothing to correct, and its history holds no reply of this turn.
     const stale = contextChange(turn.snapshot, snapshotOf(agentEnv)) !== null || (Boolean(turn.contextKey) && result.contextKey !== undefined && result.contextKey !== turn.contextKey);
     const written = resolved.next.transcript.at(-1)?.role === 'assistant' && resolved.next.transcript.at(-2)?.role === 'user';
@@ -2072,19 +2083,27 @@ export function finishAgentTurn(turn: PendingTurn, result: CopilotAgentResult, e
     && (exactBatchNetwork(answer) || eachPayment(answer, contacts) || /^(?:os dois|as duas|ambos|ambas|both)[.!]?$/i.test(answer.trim()));
   const words = newestNamedBatch(state, contacts) ? state.segment : continued ? [...held.words, answer] : null;
   const batchQuestion = !draft && !result.lifecycle && contacts.length && words ? { words, snapshot: turn.snapshot } : null;
-  const known = withoutAgentShownMarket(state, result);
+  const known = state;
   const next: CopilotConversation = draft ? { ...known, draft, segment: state.segment.slice(0, -1), transcript: bounded([...state.transcript, entry]) }
     : { ...closeSegment(known), ...batchQuestion ? { batchQuestion } : {}, transcript: bounded([...state.transcript, entry]) };
   const answered = draft && !result.lifecycle ? withDraftReminder(reply('ANSWER', said, { agent: true }), turn.before, language) : reply('ANSWER', said, { agent: true });
   return tallied({ reply: answered, next, ...result.lifecycle ? { lifecycle: result.lifecycle } : {} } as AgentTurnResult, agentEnv) as AgentTurnResult;
 }
 /**
- * The model showed market data with its own tools: neither the list nor the token(s) FloFi researched earlier are what "the 2nd" or "the token
- * we just analyzed" mean now (asked, never resolved to an older token).
+ * BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P02): the market data the model showed with FloFi's market tools becomes the conversation's market memory,
+ * exactly like a deterministic answer's (`state.market`): the list as the reply presented it and the token(s) researched or compared, each by its
+ * exact identity from FloFi's own tool output (`marketContextFromTools`, checked again here). Only that replaces what "the 2nd" or "the token we
+ * just analyzed" means; a turn whose market reads returned nothing leaves the memory as it was.
  */
 function withoutAgentShownMarket(state: CopilotConversation, result: Extract<CopilotAgentResult, { ok: true }>): CopilotConversation {
-  const shown = result.tools?.some(name => /^(?:discover|research|compare)_(?:solana_)?tokens?$/.test(name));
-  return shown && state.market ? { ...state, market: { ...state.market, list: [], focus: [], ask: null } } : state;
+  const patch = result.market === undefined ? null : marketPatchOf(result.market);
+  const ran = (pattern: RegExp) => result.tools?.some(name => pattern.test(name)) ?? false;
+  let market = patch ? applyMarketPatch(state.market, patch) : state.market ?? null;
+  // A market read the model showed without a checked result for the memory: what it showed is not what "the 2nd" or "that token" may mean now, so
+  // the older list or focus is not left to answer them (asked, never resolved to an older token).
+  if (market && !patch?.list && ran(/^discover_(?:solana_)?tokens$/)) market = { ...market, list: [], ask: null, focus: patch?.focus ?? [] };
+  if (market && !patch && ran(/^(?:research_(?:solana_)?token|compare_(?:solana_)?tokens)$/)) market = { ...market, focus: [] };
+  return market === (state.market ?? null) ? state : { ...state, market };
 }
 /**
  * The engine outcomes a model may put into its own words: a question, a refusal or a failure to prepare that is only FloFi's sentence (and its
@@ -3561,13 +3580,23 @@ function author(intent: CopilotIntentV2, actions: readonly CopilotAction[], comp
   }
   // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: a raw token identity (`address@decimals`) is an address, and an address is never the model's to supply.
   // It stands only when FloFi carried that field itself (its market data, an existing step) or the user wrote that address in this conversation.
+  // BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P03): a token of the conversation's market memory (listed, researched or compared by FloFi's market tools,
+  // whichever path answered) stands by its exact identity: the value must equal the `mint@decimals` / `contract@decimals` FloFi itself writes for that
+  // token (`marketStrategyAsset`). Anything else the model wrote is still an address it may not supply.
   if (env.agent) {
     const words = state.transcript.filter(entry => entry.role === 'user').map(entry => masked(entry.text)).join('\n');
+    const remembered = new Set([...state.market?.list ?? [], ...state.market?.focus ?? []].flatMap(token => [marketStrategyAsset(token), marketStrategyAsset(token, true)])
+      .filter((asset): asset is string => asset !== null && RAW_TOKEN_IDENTITY.test(asset)));
     for (const action of actions) for (const [field, value] of assetValuesOf(action)) {
       if (typeof value !== 'string' || !RAW_TOKEN_IDENTITY.test(value) || carried.has(field as CarriedField)) continue;
+      if (remembered.has(value)) { carried = new Set([...carried, field as CarriedField]); continue; }
       if (!groundedAddress(words, value.split('@')[0]!)) return refused(state, m, m.tokenAddressNotWritten);
     }
   }
+  // P05: a Solana swap into or out of a token whose program FloFi read on chain as Token-2022 is not added (FloFi's Jupiter swap does not execute
+  // it): the real reason and what FloFi can do instead. Only a program FloFi read; Simulate's own check is unchanged for everything else.
+  const unsupported = unsupportedProgramToken(actions, state.market);
+  if (unsupported) return refused(state, m, marketProgramUnsupportedText(unsupported, state.market, language));
   // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the agent's other typed values are not re-read from the user's literal words (see `TrustedFields`).
   const settled = carried;
   if (env.agent) carried = new TrustedFields(carried);

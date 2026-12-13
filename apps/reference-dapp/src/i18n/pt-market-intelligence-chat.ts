@@ -137,4 +137,11 @@ export const portugueseMarketIntelligenceChat: Readonly<Record<string, string>> 
   'Not available for any token: {0}.': 'Indisponível para todos os tokens: {0}.',
   'Token-level figures are CoinGecko\'s; history is each token\'s own chart window, holder shares are in beta.': 'Os números por token são da CoinGecko; o histórico é a janela do gráfico de cada token, e a distribuição de holders está em beta.',
   'Market cap: not verified by CoinGecko': 'Capitalização de mercado: não verificada pela CoinGecko',
+  // BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P05)
+  'Token program (read on chain): Token-2022. FloFi\'s Jupiter swap executes classic SPL tokens only, so FloFi cannot swap into or out of this token.':
+    'Programa do token (lido na rede): Token-2022. O swap da FloFi pela Jupiter executa apenas tokens SPL clássicos, então a FloFi não consegue trocar para este token nem a partir dele.',
+  'Token program (read on chain): SPL Token. FloFi\'s Jupiter swap supports it, subject to a route, Simulate and your Review.':
+    'Programa do token (lido na rede): SPL Token. O swap da FloFi pela Jupiter aceita este token, sujeito a uma rota, à Simulação e à sua Revisão.',
+  'Token program (read on chain): {0}. FloFi\'s Jupiter swap executes classic SPL tokens only; a Token-2022 token cannot be swapped in FloFi.':
+    'Programa do token (lido na rede): {0}. O swap da FloFi pela Jupiter executa apenas tokens SPL clássicos; um token Token-2022 não pode ser trocado na FloFi.',
 });

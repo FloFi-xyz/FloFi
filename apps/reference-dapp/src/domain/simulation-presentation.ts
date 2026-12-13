@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Product projections of existing records. No quoting, fee aggregation or execution decisions. */
+import { displaySymbolFor } from './token-display';
 import { BITCOIN_MAINNET, hashArtifactBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { bridgeFailureMessage } from './bridge-failure';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
@@ -786,7 +787,8 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
     case 'solana-swap': {
       const r = source.state.record; if (!r) break; const q = r.review;
       if (!guard(same(q.workflow), r.provenance, iso(q.expiresAt), r.error)) break;
-      const s = step(), tokenIn = solanaSymbol(q.input.symbol, q.cluster), tokenOut = solanaSymbol(q.output.symbol, q.cluster);
+      // P07: an unlisted mint's verified symbol instead of its short mint (display only; the review keeps the exact mint).
+      const s = step(), tokenIn = displaySymbolFor(q.input.mint, solanaSymbol(q.input.symbol, q.cluster)), tokenOut = displaySymbolFor(q.output.mint, solanaSymbol(q.output.symbol, q.cluster));
       result(s, simulationAmount(q.simulationResult.inputSpent, q.input.decimals, tokenIn), simulationAmount(q.simulationResult.outputReceived, q.output.decimals, tokenOut), q.format === 'gryloo.jupiter-review.v1' ? 'Jupiter' : 'Orca Whirlpools', simulationAmount(q.quote.otherAmountThreshold, q.output.decimals, tokenOut), q.slippageBps);
       if (s) {
         s.resultLabel = 'Simulated output'; s.priceImpact = simulationPriceImpact(q.quote.priceImpactPct, q.format === 'gryloo.jupiter-review.v1');

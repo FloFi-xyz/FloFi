@@ -2,9 +2,9 @@
 import { ownDeclaration } from './node-declaration';
 import { createExactInputSwapNode, readExactInputSwap, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { DEFAULT_SLIPPAGE } from './slippage-policy';
-import { JUPITER_SOLANA_MAINNET, ORCA_WHIRLPOOLS_DEVNET, SOLANA_MAINNET_TOKENS, solanaMintLabel, solanaSwapRuntime, solanaSwapTokenOn, solanaTokenOn, type SolanaDevnetTokenSymbol,
+import { JUPITER_SOLANA_MAINNET, ORCA_WHIRLPOOLS_DEVNET, SOLANA_MAINNET_TOKENS, solanaSwapRuntime, solanaSwapTokenOn, solanaTokenOn, type SolanaDevnetTokenSymbol,
   type SolanaSwapRuntime, type SolanaSwapToken, type SolanaTokenSymbol } from '@defi-workflow-engine/action-registry';
-import { solanaDisplayAsset } from './solana-asset-catalog';
+import { solanaTokenDisplayLabel } from './token-display';
 
 /**
  * Chat and canvas both author the canonical swap. The network selects the runtime below the IR:
@@ -33,11 +33,22 @@ export const solanaTokens = Object.keys(SOLANA_MAINNET_TOKENS) as SolanaTokenSym
 const runtimeFor = (network: SolanaNetwork): SolanaSwapRuntime | null =>
   solanaSwapRuntime(network === 'Solana' ? JUPITER_SOLANA_MAINNET.chain : network === 'Solana Devnet' ? ORCA_WHIRLPOOLS_DEVNET.chain : '');
 export function solanaTokensFor(network: SolanaNetwork): SolanaSwapSymbol[] { return Object.keys(runtimeFor(network)?.tokens ?? {}) as SolanaSwapSymbol[]; }
-/** A swap side as shown: the listed label, or an unlisted mint's catalog symbol (else its short mint), always with its short mint. */
+/**
+ * A swap side as shown: the listed label, or an unlisted mint's verified symbol (with its short mint only when that symbol is shared), else its
+ * honest short mint (BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001, P07: `token-display.ts`). Presentation only: the side keeps its exact `mint@decimals`.
+ */
 export function solanaTokenLabel(network: SolanaNetwork, symbol: string): string {
   const reference = TOKEN_REFERENCE.exec(symbol);
-  if (reference) return `${solanaDisplayAsset(reference[1]!)?.symbol ?? 'Token'} (${solanaMintLabel(reference[1]!)})`;
+  if (reference) return solanaTokenDisplayLabel(reference[1]!);
   return runtimeFor(network)?.tokens[symbol]?.label ?? symbol;
+}
+/**
+ * P07: a swap side as the cards, canvas and summaries show it: an exact `mint@decimals` reference by its verified label (`token-display.ts`), any
+ * listed symbol exactly as before. Presentation only.
+ */
+export function solanaSideShown(side: string): string {
+  const reference = TOKEN_REFERENCE.exec(side);
+  return reference ? solanaTokenDisplayLabel(reference[1]!) : side;
 }
 export function solanaTokenMint(network: SolanaNetwork, symbol: string): string {
   const runtime = runtimeFor(network);

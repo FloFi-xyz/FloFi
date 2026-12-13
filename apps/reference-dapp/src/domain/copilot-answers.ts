@@ -6,6 +6,7 @@ import { UNIVERSAL_BRIDGE_ROUTING_LABEL } from './universal-bridge-authoring';
 import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
 import { ROUTER_NETWORK_OPTIONS, ROUTER_ROUTING_LABEL } from './router-authoring';
 import { workflowSteps, type WorkflowStep } from './workflow-steps';
+import { solanaSideShown } from './jupiter-authoring';
 import { uniswapLiquidityProfileFor } from './uniswap-liquidity-authoring';
 import { copilotCopy, type CopilotLanguage } from './copilot-messages';
 import type { CopilotQuestionTopic } from './copilot-intent-v2';
@@ -94,7 +95,7 @@ export function stepSummary(step: WorkflowStep, language: CopilotLanguage): stri
   const pt = language === 'PT', d = step.detail;
   switch (d.type) {
     case 'EVM_SWAP': return `Swap ${d.amount} ${d.from} → ${d.to} · ${d.network}`;
-    case 'SOLANA_SWAP': return `Swap ${d.input.amount} ${d.input.from} → ${d.input.to} · ${d.input.network} (${step.protocol})`;
+    case 'SOLANA_SWAP': return `Swap ${d.input.amount} ${solanaSideShown(d.input.from)} → ${solanaSideShown(d.input.to)} · ${d.input.network} (${step.protocol})`;
     case 'ROUTER': return `Bridge ${d.input.amount} ${d.input.token} · ${step.network}`;
     case 'UNIVERSAL_BRIDGE': return `Bridge ${d.input.amount} ${d.input.inputAsset} → ${d.input.outputAsset} · ${step.network}`;
     case 'CATALOG_SWAP': return `Swap ${d.amount} ${d.from} → ${d.to} · ${d.network}`;
@@ -122,8 +123,8 @@ export function stepSentence(step: WorkflowStep, language: CopilotLanguage): str
   switch (d.type) {
     case 'EVM_SWAP': return pt ? `Troca ${d.amount} ${d.from} por ${d.to} na ${d.network} pela Uniswap v3, com slippage máximo de ${d.slippage} bps.`
       : `Swaps ${d.amount} ${d.from} for ${d.to} on ${d.network} through Uniswap v3, with at most ${d.slippage} bps slippage.`;
-    case 'SOLANA_SWAP': return pt ? `Troca ${d.input.amount} ${d.input.from} por ${d.input.to} na ${d.input.network} via ${step.protocol}, com slippage máximo de ${d.input.slippage} bps.`
-      : `Swaps ${d.input.amount} ${d.input.from} for ${d.input.to} on ${d.input.network} through ${step.protocol}, with at most ${d.input.slippage} bps slippage.`;
+    case 'SOLANA_SWAP': return pt ? `Troca ${d.input.amount} ${solanaSideShown(d.input.from)} por ${solanaSideShown(d.input.to)} na ${d.input.network} via ${step.protocol}, com slippage máximo de ${d.input.slippage} bps.`
+      : `Swaps ${d.input.amount} ${solanaSideShown(d.input.from)} for ${solanaSideShown(d.input.to)} on ${d.input.network} through ${step.protocol}, with at most ${d.input.slippage} bps slippage.`;
     case 'ROUTER': {
       const option = ROUTER_NETWORK_OPTIONS[d.network], routing = ROUTER_ROUTING_LABEL[d.input.routing];
       // BUILD-RH-002: a route into or out of Robinhood Chain delivers another asset (USDC → USDG), named explicitly.

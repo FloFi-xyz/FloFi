@@ -23,6 +23,8 @@ import { comparisonEntry, discoveryOutput, MARKET_SOURCE, MARKET_NOTES, MarketSc
 import { discoveryCriteria, discoverySort, type DiscoveryMode } from '../domain/market-discovery.ts';
 import type { CopilotExtraTools, CopilotToolResult } from '../platform/copilot-tools.ts';
 import type { TokenResearchOutcome } from './token-intelligence.ts';
+import type { MintProgramReader } from './market-mint-programs.ts';
+import { marketToolTokenProgram } from '../domain/market-agent-context.ts';
 
 export const COPILOT_MARKET_TOOL_NAMES = ['discover_solana_tokens', 'research_solana_token', 'compare_solana_tokens', 'discover_tokens', 'research_token', 'compare_tokens'] as const;
 export type CopilotMarketToolName = (typeof COPILOT_MARKET_TOOL_NAMES)[number];
@@ -35,6 +37,11 @@ export type CopilotMarketDeps = {
   /** The chat's market admission for `cost` upstream requests; false refuses the read before CoinGecko is asked. */
   readonly admit: (cost: number) => Promise<boolean>;
   readonly cost: CopilotMarketCost;
+  /**
+   * BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P05): the token program of the Solana mints a result returns, read on chain in one batch, stated on each
+   * token (`tokenProgram`, `jupiterSwap`). Absent: nothing is read and nothing is stated (never inferred).
+   */
+  readonly programs?: MintProgramReader;
 };
 
 /**
@@ -96,8 +103,9 @@ export const COPILOT_MARKET_NOTES = Object.freeze([
     'them apart by network and exact contract or mint.',
   'State or chart only figures present here. A figure that is null or absent is unavailable: say so, never estimate it. Never present a sample, a trending list ' +
     'or the pages read as the whole market.',
-  'Acting on a token goes through FloFi\'s own workflow, simulation and the owner\'s review; this data never authorizes anything. FloFi acts only on a token ' +
-    'the person names: by a symbol FloFi supports, or by pasting its contract or mint.',
+  'Acting on a token goes through FloFi\'s own workflow, simulation and the owner\'s review; this data never authorizes anything. FloFi keeps the tokens of this ' +
+    'result in its market memory of the conversation with their exact identity, so the person can refer to them ("the second", "that one") without pasting a mint. ' +
+    'On Solana, `jupiterSwap` says whether FloFi\'s Jupiter swap supports the token\'s program as read on chain (UNSUPPORTED_TOKEN_PROGRAM: Token-2022, not executable).',
 ]);
 /**
  * The MCP builders also give each token `strategyAsset` (compose_strategy's value). The chat's workflow capabilities never take a token identity the
@@ -187,6 +195,19 @@ const unavailable = (reason: string) => CODE.test(`MARKET_DATA_${reason}`) ? `MA
 /** The market tools over `deps`. Never throws; every failure is a closed code (`MARKET_REQUEST_INVALID`, `MARKET_REQUEST_LIMITED`, `MARKET_DATA_<reason>` …). */
 export function copilotMarketTools(deps: CopilotMarketDeps): CopilotExtraTools {
   type Ref = { network: string; address: string };
+  type Identity = { readonly chain?: unknown; readonly mint?: unknown };
+  const solanaMint = (token: Identity | null | undefined) => token && token.chain === SOLANA_MAINNET_CHAIN && typeof token.mint === 'string' ? token.mint : null;
+  /** The tokens of a result with their program as FloFi read it on chain (P05); unchanged when nothing could be read. */
+  async function programsFor<T>(tokens: readonly (Identity | null | undefined)[], apply: (known: ReadonlyMap<string, import('../domain/market-token-program.ts').MintProgram>) => T, fallback: T): Promise<T> {
+    const mints = tokens.map(solanaMint).filter((mint): mint is string => mint !== null);
+    if (!deps.programs || !mints.length) return fallback;
+    const known = await deps.programs(mints).catch(() => new Map());
+    return known.size ? apply(known) : fallback;
+  }
+  const annotate = <T extends Identity>(token: T, known: ReadonlyMap<string, import('../domain/market-token-program.ts').MintProgram>): T => {
+    const mint = solanaMint(token);
+    return mint && known.has(mint) ? { ...token, ...marketToolTokenProgram(known.get(mint)) } : token;
+  };
   const identity = (token: Ref) => {
     const id = marketTokenInput(token);
     if (!id) throw new MarketInputError();
@@ -211,7 +232,8 @@ export function copilotMarketTools(deps: CopilotMarketDeps): CopilotExtraTools {
         if (read === 'TIMEOUT') return { ok: false, code: 'MARKET_DATA_TIMEOUT' };
         if (read.kind === 'UNSUPPORTED') return { ok: false, code: 'MARKET_REQUEST_INVALID', reason: read.reason };
         if (read.kind === 'UNAVAILABLE') return { ok: false, code: unavailable(read.reason), provider: 'coingecko', retryAfterMs: read.retryAfterMs };
-        const out = discoveryOutput(args.mode, read, asked as Parameters<typeof discoveryOutput>[2]);
+        const read0 = discoveryOutput(args.mode, read, asked as Parameters<typeof discoveryOutput>[2]);
+        const out = await programsFor(read0.tokens, known => ({ ...read0, tokens: read0.tokens.map(token => annotate(token, known)) }), read0);
         return fittedDiscovery({ ...out, notes: withNotes(out.notes, coverageNotes(args.mode, out.coverage, args.sort)) });
       }
       case 'research_token':
@@ -227,7 +249,8 @@ export function copilotMarketTools(deps: CopilotMarketDeps): CopilotExtraTools {
         if (outcome.kind === 'UNSUPPORTED') return { ok: false, code: 'MARKET_REQUEST_INVALID', reason: outcome.reason };
         if (outcome.kind === 'NOT_FOUND') return { ok: false, code: 'MARKET_TOKEN_NOT_FOUND', ...asked };
         if (outcome.kind === 'UNAVAILABLE') return { ok: false, code: unavailable(sectionReason(outcome.sections)), provider: 'coingecko', ...asked };
-        const out = researchOutput(outcome);
+        const read0 = researchOutput(outcome);
+        const out = await programsFor([read0.token], known => ({ ...read0, token: annotate(read0.token, known) }), read0);
         return fittedResearch({ ...out, notes: withNotes(out.notes) }) ?? { ok: false, code: 'TOOL_OUTPUT_TOO_LARGE' };
       }
       case 'compare_tokens':
@@ -244,6 +267,8 @@ export function copilotMarketTools(deps: CopilotMarketDeps): CopilotExtraTools {
           const code = outcome.kind === 'NOT_FOUND' ? 'MARKET_TOKEN_NOT_FOUND' : outcome.kind === 'UNAVAILABLE' ? unavailable(sectionReason(outcome.sections)) : 'MARKET_REQUEST_INVALID';
           return { outcome: outcome.kind, token: name === 'compare_tokens' ? refs[index] : { network: 'solana', mint: refs[index]!.address }, code };
         });
+        const annotated = await programsFor(tokens.map(entry => entry.token as Identity), known => tokens.map(entry => 'figures' in entry ? { ...entry, token: annotate(entry.token, known) } : entry), tokens);
+        tokens.splice(0, tokens.length, ...annotated as typeof tokens);
         const read = tokens.filter(token => token.outcome === 'OK' || token.outcome === 'PARTIAL');
         if (!read.length) return { ok: false, code: (tokens[0] as { code?: string }).code ?? 'MARKET_DATA_UNAVAILABLE', tokens };
         const out = { ok: true, readOnly: true, complete: tokens.every(token => token.outcome === 'OK'), tokens, source: MARKET_SOURCE,

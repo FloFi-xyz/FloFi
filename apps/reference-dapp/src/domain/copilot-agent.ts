@@ -45,13 +45,23 @@ export type CopilotAgentRequest = { readonly version: typeof COPILOT_AGENT_VERSI
    * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: FloFi's conversation, before this message, held a request it was still completing (its question, or earlier
    * words of the same request). Read only to offer the workflow capabilities from the first round; it grants nothing.
    */
-  readonly awaiting?: true };
+  readonly awaiting?: true;
+  /**
+   * BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P02): the conversation's market memory (`domain/market-agent-context.ts` `agentMarketView`), checked by the
+   * server (`agentMarketOf`) and handed to the model as data. Grants nothing: a workflow step naming one of its tokens is still checked by the engine.
+   */
+  readonly market?: import('./market-agent-context').AgentMarketView };
 export type CopilotAgentResult =
   | { readonly ok: true; readonly text: string; readonly intent: unknown | null; readonly lifecycle: CopilotAgentLifecycle | null;
     /** The reply was cut at the output limit; what was written is shown and said to be partial. */ readonly truncated?: boolean;
     readonly contextKey?: string;
     /** The read-only tools this turn ran (names only): a market list the model showed replaces nothing FloFi stored. */
-    readonly tools?: readonly string[] }
+    readonly tools?: readonly string[];
+    /**
+     * P02: what this turn's market tools listed, researched or compared (FloFi's own tool outputs, never the model's words), for the conversation's
+     * market memory. Checked again by the browser (`marketPatchOf`).
+     */
+    readonly market?: import('./market-agent-context').MarketContextPatch }
   | { readonly ok: false; readonly code: string; readonly retryAfterSeconds?: number };
 /**
  * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: what a streamed agent turn shows before its result. `text` is the current provider round's answer so far,
@@ -77,7 +87,7 @@ const prose = (value: unknown, max: number): string => {
  */
 export function agentMessagesOf(input: unknown): CopilotThreadMessage[] {
   const record = input as Record<string, unknown> | null;
-  const extra = record && typeof record === 'object' ? ['context', 'contextKey', 'replyLanguage', 'engine', 'awaiting'].filter(key => Object.hasOwn(record, key)) : [];
+  const extra = record && typeof record === 'object' ? ['context', 'contextKey', 'replyLanguage', 'engine', 'awaiting', 'market'].filter(key => Object.hasOwn(record, key)) : [];
   if (!plain(input, ['version', 'messages', ...extra]) || input.version !== COPILOT_AGENT_VERSION) return refuse();
   if (Object.hasOwn(input, 'awaiting') && input.awaiting !== true) return refuse();
   const messages = input.messages;

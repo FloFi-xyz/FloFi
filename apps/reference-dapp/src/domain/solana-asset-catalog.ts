@@ -46,8 +46,17 @@ export function searchSolanaCatalog(assets: readonly SolanaCatalogAsset[], query
 let displayCatalogLoaded = false;
 export const solanaDisplayCatalogLoaded = () => displayCatalogLoaded;
 const displayAssets = new Map<string, SolanaCatalogAsset>();
-export function registerSolanaDisplayCatalog(catalog: SolanaAssetCatalog): void { displayCatalogLoaded = true; displayAssets.clear(); for (const asset of catalog.assets) if (!asset.native) displayAssets.set(asset.mint, asset); }
+const displaySymbols = new Map<string, number>();
+export function registerSolanaDisplayCatalog(catalog: SolanaAssetCatalog): void {
+  displayCatalogLoaded = true; displayAssets.clear(); displaySymbols.clear();
+  for (const asset of catalog.assets) if (!asset.native) {
+    displayAssets.set(asset.mint, asset);
+    displaySymbols.set(asset.symbol.toUpperCase(), (displaySymbols.get(asset.symbol.toUpperCase()) ?? 0) + 1);
+  }
+}
 export const solanaDisplayAsset = (mint: string): SolanaCatalogAsset | undefined => displayAssets.get(mint);
+/** BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P07): how many verified mints carry this symbol (two or more: the symbol alone does not tell them apart). */
+export const solanaDisplaySymbolCount = (symbol: string): number => displaySymbols.get(symbol.toUpperCase()) ?? 0;
 
 /** Exact validated catalog identity; duplicate symbols or names require an explicit mint. */
 export function resolveSolanaCatalogAsset(reference: string): SolanaCatalogAsset | null {
@@ -56,4 +65,4 @@ export function resolveSolanaCatalogAsset(reference: string): SolanaCatalogAsset
   if (matches.length > 1) throw new Error('UNIVERSAL_ASSET_AMBIGUOUS');
   return matches[0] ?? null;
 }
-export function clearSolanaDisplayCatalog(): void { displayCatalogLoaded = false; displayAssets.clear(); }
+export function clearSolanaDisplayCatalog(): void { displayCatalogLoaded = false; displayAssets.clear(); displaySymbols.clear(); }

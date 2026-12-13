@@ -5,6 +5,7 @@
  * limit and the reply language. One agent turn (`webAgentTurn`) runs here for both, so the key handling, admission limits, billing records,
  * learning record and closed codes cannot differ between them. Callers run inside the Flight access scope (`withFlightAccess`).
  */
+import { deploymentMintPrograms } from './market-mint-programs.ts';
 import { after } from 'next/server';
 import { headers } from 'next/headers';
 import { COPILOT_SERVER_LIMITS, copilotConfig, copilotTelemetrySink, createCopilotLimiter, type CopilotLimiter, type CopilotResultV2,
@@ -37,7 +38,7 @@ export function webMarketTools() {
   return copilotMarketTools({ port: deploymentMarketPort(),
     cost: { discover: (mode, pages) => marketDiscoveryCost(process.env, mode, pages), research: () => marketResearchCost(process.env) },
     admit: async cost => await publicRequestAllowed(headers, WEB_MARKET_LIMIT, process.env, deps, cost)
-      && await publicRequestAllowed(headers, webMarketDeploymentLimit(process.env), process.env, deps, cost) });
+      && await publicRequestAllowed(headers, webMarketDeploymentLimit(process.env), process.env, deps, cost), programs: deploymentMintPrograms(process.env) });
 }
 
 /** Held on globalThis so development module reloads cannot reset the per-process admission limits. */

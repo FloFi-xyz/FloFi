@@ -15,6 +15,8 @@ if (process.env.FLOFI_MARKET_E2E !== 'MOCKED_LOOPBACK_ONLY') throw new Error('ma
 // The harness's tokens, in its trending order. The second WOJAK is another mint with the same symbol.
 const WOJAK = '8J69rbLTzWWgUJziFY8jeu5tDwEPBwUz4pKBMr5rpump', BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
 const WIF = 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm', WOJAK_TWO = 'Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE';
+// BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P07): an unlisted mint's label is its verified symbol, else (no verified list loaded here) its honest short mint.
+const shown = (mint: string) => `${mint.slice(0, 4)}…${mint.slice(-4)}`;
 const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 /** A mint as a market table shows it when no two rows need the full address to be told apart (BUILD-FLOFI-UX-AUTOMATION-001). */
 const short = (mint: string) => `${mint.slice(0, 4)}…${mint.slice(-4)}`;
@@ -126,7 +128,7 @@ test('Journey B: a discovered token becomes a Jupiter swap by its exact mint, si
   await ask(page, 'Show me trending tokens on Solana');
   await ask(page, 'Research the second token');
   const added = await ask(page, 'Swap 10 USDC into this token');
-  expect(added).toContain(`Swap added to your workflow: 10 USDC · USDC → ${BONK}@5 · Solana · Jupiter.`);
+  expect(added).toContain(`Swap added to your workflow: 10 USDC · USDC → ${shown(BONK)} · Solana · Jupiter.`);
   expect(added).toContain(`Bonk · mint ${BONK}: the token with this exact mint on Solana`);
   expect(added).toContain('5 decimals as CoinGecko states them, checked on chain at Simulate');
   expect(added).toContain('reference data, not a quote');
@@ -152,12 +154,12 @@ test('Journey B: SOL, token-to-USDC and token-to-token swaps, a changed amount, 
   await fundedWallet(page);
   await page.goto('/__engineering');
   await ask(page, 'Show me trending tokens on Solana');
-  expect(await ask(page, 'Swap 0.1 SOL into the third token')).toContain(`Swap added to your workflow: 0.1 SOL · SOL → ${WIF}@6 · Solana · Jupiter.`);
+  expect(await ask(page, 'Swap 0.1 SOL into the third token')).toContain(`Swap added to your workflow: 0.1 SOL · SOL → ${shown(WIF)} · Solana · Jupiter.`);
   // "Use 0.2 SOL instead": the same token, the new amount.
-  expect(await ask(page, 'use 0.2 SOL instead')).toContain(`0.2 SOL · SOL → ${WIF}@6 · Solana · Jupiter.`);
+  expect(await ask(page, 'use 0.2 SOL instead')).toContain(`0.2 SOL · SOL → ${shown(WIF)} · Solana · Jupiter.`);
   // An amount of the token itself is a sale of that token, whatever the verb.
-  expect(await ask(page, 'Swap 1000 of the second token to USDC')).toContain(`1000 ${BONK}@5 · ${BONK}@5 → USDC · Solana · Jupiter.`);
-  expect(await ask(page, 'Swap 1000 of the second token into the third token')).toContain(`1000 ${BONK}@5 · ${BONK}@5 → ${WIF}@6 · Solana · Jupiter.`);
+  expect(await ask(page, 'Swap 1000 of the second token to USDC')).toContain(`1000 ${shown(BONK)} · ${shown(BONK)} → USDC · Solana · Jupiter.`);
+  expect(await ask(page, 'Swap 1000 of the second token into the third token')).toContain(`1000 ${shown(BONK)} · ${shown(BONK)} → ${shown(WIF)} · Solana · Jupiter.`);
   const steps = await nodes(page).count();
   expect(steps).toBe(4);
   // A request with a price condition asks for monitoring: it never adds a swap to prepare now.

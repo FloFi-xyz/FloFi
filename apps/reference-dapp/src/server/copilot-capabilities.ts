@@ -70,7 +70,10 @@ function solanaLendingLine(scope: NetworkScope): string[] {
 export function copilotSupportsSection(scope: NetworkScope = networkScope()): string {
   const catalog = catalogCapabilityNetworks().filter(inScope(scope)), plain = (action: StrategyAction) => scoped(scope, action).filter(network => !network.catalog);
   const catalogLine = (action: StrategyAction) => catalog.filter(network => scoped(scope, action).includes(network));
-  const swap = [...plain('swap').map(network => `${join(tokensOf(network, 'swap'))} on ${network.name}`),
+  // BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P03): Solana mainnet swaps through Jupiter also take any classic SPL Token mint by its exact reference
+  // (`mint@decimals`, CG-005; Simulate verifies the mint on chain). Token-2022 mints are not executable (the supported-program policy is unchanged).
+  const swap = [...plain('swap').map(network => `${join(tokensOf(network, 'swap'))} on ${network.name}` + (network.key === 'solana'
+    ? ', and on Solana any classic SPL Token mint named by its exact `mint@decimals` reference through Jupiter (a token from FloFi\'s market data or a mint the user pasted; never a Token-2022 mint)' : '')),
     `any two tokens of the official catalog on ${names(catalogLine('swap'))} (for example ${catalogLine('swap').map(network => `${examples(network)} on ${network.name}`).join('; ')})`];
   // BUILD AAVE-V3-EXPANSION-001: one list per Aave market (every registered reserve; live availability is checked at Simulate).
   const lending = new Map<NetworkIdentity, string[]>();

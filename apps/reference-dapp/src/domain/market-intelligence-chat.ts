@@ -10,7 +10,8 @@
  *  - Reads FloFi makes on request (`CopilotMarketRead`): the surface calls the server's Market Discovery (CG-002) and Token Intelligence (CG-003)
  *    through `app/market-intelligence-action.ts` and answers the same message again with what it read. Nothing is estimated or filled in.
  *  - Answers: CoinGecko's figures, pool-level and token-level kept apart, with source, retrieval time, coverage and what was not available. Names,
- *    symbols and labels come from CoinGecko and are shown as data only (bidirectional and invisible characters removed); they never reach a model.
+ *    symbols and labels come from CoinGecko and are shown as data only (bidirectional and invisible characters removed); a model reads them only as
+ *    sanitized data of FloFi's market memory (BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001, `market-agent-context.ts`), never as instructions.
  *    No ranking, score, safety verdict or recommendation; a request to trade is not read here (the person's financial routing is unchanged).
  *
  * Pure: no network, wallet, clock or model. Copy is English with its Portuguese in `i18n/pt-market-intelligence-chat.ts` (`translate`).
@@ -25,6 +26,7 @@ import { onchainNetwork, onchainTokenIdentity, type OnchainPool, type OnchainTok
 import type { ResearchSection, TokenResearch } from './token-intelligence';
 import type { PortfolioContext, PortfolioFact } from './portfolio-intelligence-chat';
 import { visualFence, visualLabel, type Visual, type VisualAsset, type VisualFormat } from './copilot-visuals';
+import type { MintProgram } from './market-token-program';
 
 type Language = 'EN' | 'PT';
 
@@ -33,7 +35,9 @@ type Language = 'EN' | 'PT';
  * A token by its exact mint, with the name and symbol CoinGecko stated for that mint (display only). CG-005: and the decimals CoinGecko stated
  * (absent or null when not stated); a workflow step may carry them as `mint@decimals`, which Simulate verifies on chain.
  */
-export type MarketTokenRef = { readonly chain?: string; readonly address: string; readonly symbol: string | null; readonly name: string | null; readonly decimals?: number | null };
+export type MarketTokenRef = { readonly chain?: string; readonly address: string; readonly symbol: string | null; readonly name: string | null; readonly decimals?: number | null;
+  /** BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P05): a Solana mint's token program as FloFi read it on chain; absent when not read (never inferred). */
+  readonly program?: MintProgram | null };
 export type MarketDiscoveryAsk = { readonly chain?: string; readonly chains?: readonly string[]; readonly stocks?: true; readonly mode: DiscoveryMode; readonly query?: string; readonly criteria?: DiscoveryCriteria; readonly sort?: DiscoverySort };
 /**
  * A read FloFi asks the surface to make (read-only) before it answers the same message again. CG-006: `PORTFOLIO`, the connected Solana wallet's
@@ -58,7 +62,9 @@ export type MarketDiscoveryView = {
   readonly coverage: DiscoveryCoverage; readonly counts: DiscoveryCounts; readonly retrievedAt: string; readonly stale: boolean; readonly degraded: boolean;
 };
 /** What the chat shows of a research: CG-003's research without candles, trade lists and the holders past the first. */
-export type MarketResearchView = { readonly kind: 'OK' | 'PARTIAL'; readonly research: TokenResearch };
+export type MarketResearchView = { readonly kind: 'OK' | 'PARTIAL'; readonly research: TokenResearch;
+  /** P05: the researched Solana mint's token program as FloFi read it on chain; absent when not read. */
+  readonly program?: MintProgram | null };
 export type CopilotMarketFacts = {
   readonly discoveries?: readonly { readonly key: string; readonly view?: MarketDiscoveryView; readonly unavailable?: string }[];
   readonly research?: readonly { readonly chain?: string; readonly address: string; readonly view?: MarketResearchView; readonly native?: import('./market-asset').MarketAsset; readonly unavailable?: string }[];
@@ -73,7 +79,7 @@ export const marketAskKey = (ask: MarketDiscoveryAsk): string => JSON.stringify(
 const QUOTES = new Set(['So11111111111111111111111111111111111111112', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB']);
 const refOf = (token: OnchainToken): MarketTokenRef => ({ ...token.chain !== SOLANA ? { chain: token.chain } : {}, address: token.address, symbol: token.symbol, name: token.name, decimals: token.decimals });
 /** The quote assets of a network: SOL, USDC and USDT on Solana; on an EVM network its catalog's WETH, USDC, USDT, USDG and DAI (pinned ones always). */
-function quotesOf(chain: string): ReadonlySet<string> {
+export function quotesOf(chain: string): ReadonlySet<string> {
   if (chain === SOLANA) return QUOTES;
   return new Set(['WETH', 'USDC', 'USDT', 'USDG', 'DAI'].flatMap(symbol => {
     const found = resolveAssetReference(chain, symbol);
@@ -544,7 +550,17 @@ const shortMint = (address: string) => address === 'native' ? 'native' : `\`${ad
  * must be told apart (a list of a name's matches, or rows sharing a symbol or a shortened mint).
  */
 const tokenCell = (token: MarketTokenRef, language: Language, full = false) =>
-  `${markdownText(tokenLabel({ ...token, name: shownText(token.name, 20) }, language))} · ${full ? `\`${token.address}\`` : shortMint(token.address)}`;
+  `${markdownText(tokenLabel({ ...token, name: shownText(token.name, 20) }, language))} · ${full ? `\`${token.address}\`` : shortMint(token.address)}${token.program === 'TOKEN_2022' ? ' · Token-2022' : ''}`;
+/**
+ * P05: what FloFi read on chain about a Solana token's program, and what it means for FloFi's Jupiter swap; null when the program was not read
+ * (nothing is concluded then: Simulate still checks the mint on chain).
+ */
+export function tokenProgramText(token: Pick<MarketTokenRef, 'program' | 'chain'>, language: Language): string | null {
+  if (token.chain && token.chain !== SOLANA) return null;
+  if (token.program === 'TOKEN_2022') return translate(language, 'Token program (read on chain): Token-2022. FloFi\'s Jupiter swap executes classic SPL tokens only, so FloFi cannot swap into or out of this token.');
+  if (token.program === 'SPL_TOKEN') return translate(language, 'Token program (read on chain): SPL Token. FloFi\'s Jupiter swap supports it, subject to a route, Simulate and your Review.');
+  return null;
+}
 /** Whether tokens shown together need their full mints to be told apart: two share a symbol or a shortened mint. */
 const mintsCollide = (tokens: readonly MarketTokenRef[]) => {
   const symbols = tokens.map(token => (shownText(token.symbol, 20) ?? '').toLowerCase()).filter(Boolean), shorts = tokens.map(token => shortMint(token.address));
@@ -699,6 +715,8 @@ export function researchAnswer(view: MarketResearchView, language: Language, ric
       usdText(t.volumeUsd, language), String(t.uniqueTraders), t.anomalous ? translate(language, '; {0} flagged anomalous by CoinGecko', String(t.anomalous)) : ''));
   }
   if (more.length) blocks.push(bullets(more));
+  const program = tokenProgramText({ chain: r.identity.chain, program: view.program ?? null }, language);
+  if (program) blocks.push(program);
   const facts = factLines(r, language), missing = unanswered(r, language);
   if (facts.length) blocks.push(`**${translate(language, 'Reported indicators:')}**\n${bullets(facts)}`);
   if (missing.length) blocks.push(`**${translate(language, 'Not available:')}**\n${bullets(missing)}`);
@@ -734,8 +752,12 @@ export function comparisonAnswer(tokens: readonly MarketTokenRef[], facts: Copil
     stale ||= r.stale;
     const missing = unanswered(r, language);
     if (missing.length) gaps.push(`${index + 1}. ${translate(language, 'Not available for this token:')} ${missing.join(' ')}`);
-    return { token: r.token ? refOf(r.token) : asked, r };
+    const token = r.token ? refOf(r.token) : asked;
+    return { token: read.view.program ? { ...token, program: read.view.program } : token, r };
   });
+  // P05: each Solana token's program as FloFi read it on chain (only those read), in one line.
+  const programs = columns.flatMap(column => chainOf(column.token) === SOLANA && column.token.program ? [`${markdownText(shownInert(column.token.symbol, 20) ?? shortMint(column.token.address))} ${column.token.program === 'TOKEN_2022' ? 'Token-2022' : 'SPL Token'}`] : []);
+  const programLine = programs.length ? translate(language, 'Token program (read on chain): {0}. FloFi\'s Jupiter swap executes classic SPL tokens only; a Token-2022 token cannot be swapped in FloFi.', programs.join('; ')) : null;
   const value = (pick: (r: TokenResearch) => string, native?: (asset: import('./market-asset').MarketAsset) => string) =>
     columns.map(column => column.r ? pick(column.r) : column.native && native ? native(column.native) : '—');
   const rows: [string, string[]][] = [
@@ -792,7 +814,7 @@ export function comparisonAnswer(tokens: readonly MarketTokenRef[], facts: Copil
         return prefix.length > at.length + 2 ? `${symbol}: ${prefix.slice(at.length + 2)}` : '';
       });
       const notes = [...unread.map(named), ...gaps.map(named), ...unverified.length ? [translate(language, 'Market cap not verified by CoinGecko for: {0}.', unverified.join(', '))] : [],
-        ...absent.length ? [translate(language, 'Not available for any token: {0}.', absent.map(row => row.label).join(', '))] : []];
+        ...absent.length ? [translate(language, 'Not available for any token: {0}.', absent.map(row => row.label).join(', '))] : [], ...programLine ? [programLine] : []];
       return [`### ${translate(language, 'Side by side, from CoinGecko onchain data (FloFi does not rank or recommend):').replace(/:$/, '')}`, ...card ? [card] : [],
         ...indicators ? [indicators] : [], ...notes.length ? [bullets(notes)] : [],
         [translate(language, 'Token-level figures are CoinGecko\'s; history is each token\'s own chart window, holder shares are in beta.'), ...earliest ? [sourceLine(earliest, stale, language)] : []].join(' '),
@@ -803,7 +825,7 @@ export function comparisonAnswer(tokens: readonly MarketTokenRef[], facts: Copil
   const blocks = [`### ${translate(language, 'Side by side, from CoinGecko onchain data (FloFi does not rank or recommend):').replace(/:$/, '')}`,
     table(['', ...columns.map((column, index) => `${index + 1}. ${tokenCell(column.token, language, full) + (tokens.some(token => token.chain) ? ' · ' + chainName(column.token.chain) : '')}`)], ['l', ...columns.map(() => 'r' as const)],
       rows.map(([label, cells]) => [label, ...cells]))];
-  if (unread.length || gaps.length) blocks.push(bullets([...unread, ...gaps]));
+  if (unread.length || gaps.length || programLine) blocks.push(bullets([...unread, ...gaps, ...programLine ? [programLine] : []]));
   blocks.push(bullets([translate(language, 'Token-level figures are CoinGecko\'s for each token; history is each token\'s own chart window, and holder shares are CoinGecko\'s distribution (beta).'),
     ...full ? [] : [translate(language, 'Mint addresses are shortened here; research a token to see its full mint.')], ...earliest ? [sourceLine(earliest, stale, language)] : []]),
     translate(language, 'An indicator that is absent or not stated is not evidence that the token is safe. Holder concentration includes exchanges, pools and treasuries, and does not by itself show fraud.'),
@@ -879,7 +901,10 @@ export function marketAnswer(turn: Exclude<MarketLocalTurn, { kind: 'UNSUPPORTED
   const found = tokens.map(token => facts?.research?.find(item => sameToken(item, token)));
   if (found.some(item => !item)) return facts ? { text: unavailableText('MARKET_DATA_UNAVAILABLE', language) } : { text: '', read: { kind: 'RESEARCH', addresses: tokens.map(token => token.address),
     ...tokens.some(token => chainOf(token) !== SOLANA) ? { chains: tokens.map(chainOf) } : {}, ...turn.kind === 'RESEARCH' && turn.days ? { days: turn.days } : {} } };
-  const focus = tokens.map((token, index) => { const read = found[index]?.view?.research.token; return read ? refOf(read) : token; });
+  const focus = tokens.map((token, index) => {
+    const view = found[index]?.view, read = view?.research.token, ref = read ? refOf(read) : token;
+    return view?.program ? { ...ref, program: view.program } : ref;
+  });
   const context: MarketContext = { list: previous?.list ?? [], ask: previous?.ask ?? null, focus, ...ownerOf(previous) };
   if (turn.kind === 'RESEARCH') {
     const read = found[0]!;
