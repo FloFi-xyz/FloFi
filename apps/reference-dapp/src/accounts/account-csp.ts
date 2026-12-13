@@ -8,9 +8,6 @@
  * the page itself. A script running on the origin could therefore ask Privy to sign directly, bypassing FloFi's reviewed-attempt gate. So
  * these pages run only FloFi's own scripts: a fresh per-request nonce on Next.js's scripts and the theme bootstrap, FloFi's own bundles
  * from `'self'`, and nothing from any other host — except Privy's bot-protection loader when the owner enabled it (privy-hosts.ts).
- * One owner-authorized exception (BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001): on a Vercel deployment the /app workspace also runs
- * Vercel Speed Insights' measurement script, which Vercel serves from this same origin (`/_vercel/speed-insights/script.js`); the policy is
- * unchanged. It never runs on the account pages, `/approve`, `/mcp/approve`, `/connections` or the wallet origin (components/speed-insights.tsx).
  * There is no `'strict-dynamic'`: a script element inserted at runtime must still come from FloFi itself. No inline script, inline event
  * handler, `javascript:` URL, plugin or `<base>` rewrite runs. Third-party payment code (Mercado Pago) never runs on this origin: card
  * entry lives on the separate card origin (src/server/card-origin.ts). Styles keep `'unsafe-inline'` for React style attributes and Privy's
