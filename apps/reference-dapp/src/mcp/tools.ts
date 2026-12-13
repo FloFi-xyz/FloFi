@@ -76,7 +76,7 @@ import { accountView, balancesUnreadableReason, historyView, linkedOwners, MAX_A
 import { approvalState, authoringState, conversationState, executionState, simulationState, userFacingError, validationState } from '../platform/conversation-state.ts';
 import { centsText, signedCents } from '../domain/portfolio-intelligence.ts';
 import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
-import { comparisonEntry, discoveryOutput, MARKET_NETWORKS, MARKET_NOTES, marketChain, marketTokenInput, MarketSchemas, MultichainMarketSchemas, PORTFOLIO_DEFINITIONS, portfolioWalletOutput, researchOutput, type MarketReadPort,
+import { comparisonEntry, discoveryOutput, MARKET_SOURCE, MARKET_NETWORKS, MARKET_NOTES, marketChain, marketTokenInput, MarketSchemas, MultichainMarketSchemas, PORTFOLIO_DEFINITIONS, portfolioWalletOutput, researchOutput, type MarketReadPort,
   type MarketWalletReader } from './market.ts';
 
 /** BUILD-DEVELOPER-001: the deep links moved to the shared approval service; re-exported for existing importers. */
@@ -1177,7 +1177,7 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
       return first.kind === 'UNAVAILABLE' ? marketUnavailable(sectionReason(first.sections), { tokens }) : failWith(first.kind === 'NOT_FOUND' ? 'MARKET_TOKEN_NOT_FOUND'
         : 'MARKET_REQUEST_INVALID', { tokens });
     }
-    return { ok: true, readOnly: true, complete: tokens.every(token => token.outcome === 'OK'), tokens, source: { provider: 'coingecko', api: 'onchain' },
+    return { ok: true, readOnly: true, complete: tokens.every(token => token.outcome === 'OK'), tokens, source: MARKET_SOURCE,
       notes: [...MARKET_NOTES, 'Each figure is the token\'s own research as CoinGecko states it; FloFi compares nothing beyond placing them side by side.'], authority: AUTHORITY };
   };
   register('compare_solana_tokens', 'Compare Solana tokens', 'The same CoinGecko research for 2 to 4 Solana tokens by exact mint, side by side: price, market cap, FDV, ' +

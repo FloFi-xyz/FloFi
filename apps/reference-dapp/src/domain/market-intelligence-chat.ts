@@ -24,6 +24,7 @@ import { resolveAssetReference } from './asset-catalogs';
 import { onchainNetwork, onchainTokenIdentity, type OnchainPool, type OnchainToken, type OnchainWindow } from './onchain-market';
 import type { ResearchSection, TokenResearch } from './token-intelligence';
 import type { PortfolioContext, PortfolioFact } from './portfolio-intelligence-chat';
+import { visualFence, visualLabel, type Visual, type VisualAsset, type VisualFormat } from './copilot-visuals';
 
 type Language = 'EN' | 'PT';
 
@@ -644,12 +645,22 @@ function sampleLines(research: TokenResearch, language: Language): string[] {
  * The deterministic answer to research on one token, as FloFi's Markdown (BUILD-FLOFI-UX-AUTOMATION-001): a heading with the exact mint, the
  * token-level figures as a list, the pools read as a table, then indicators, gaps and coverage as lists. CoinGecko's text is escaped.
  */
-export function researchAnswer(view: MarketResearchView, language: Language): string {
+export function researchAnswer(view: MarketResearchView, language: Language, rich = false): string {
   const r = view.research, token = r.token ? refOf(r.token) : bare(r.identity.address);
   const blocks = [`### ${translate(language, '{0} on Solana · mint {1}', markdownText(tokenLabel(token, language)), `\`${r.identity.address}\``)}`];
   if (r.identity.chain !== SOLANA) blocks[0] = ['###', markdownText(tokenLabel(token, language)), '·', chainName(r.identity.chain), '·', r.identity.address].join(' ');
   if (view.kind === 'PARTIAL') blocks.push(translate(language, 'Partial research: some CoinGecko data is not available (see below).'));
-  if (r.market) blocks.push(`**${translate(language, 'Token-level (CoinGecko)')}**\n${bullets([
+  // P10 (web): the token-level figures as FloFi's card; the list below stays the answer where a block cannot be drawn or would not pass the
+  // block's checks. (No chart: the chat's research view carries the history summary, not its candles.)
+  const card = rich && r.market ? visualFence({ type: 'card', title: translate(language, 'Token-level (CoinGecko)'),
+    ...visualLabel(shownText(token.symbol, 20), 20) ? { asset: { symbol: visualLabel(shownText(token.symbol, 20), 20)!, ...r.identity.chain === SOLANA ? { mint: r.identity.address } : {} } } : {},
+    items: [{ label: translate(language, 'Price'), value: r.market.priceUsd, format: 'usd' as const }, { label: translate(language, 'Market cap'), value: r.market.marketCapUsd, format: 'usd' as const },
+      { label: 'FDV', value: r.market.fdvUsd, format: 'usd' as const }, { label: translate(language, 'Reserve across its pools'), value: r.market.totalReserveUsd, format: 'usd' as const },
+      { label: translate(language, '24h volume'), value: r.market.volume24hUsd, format: 'usd' as const },
+      ...r.holders?.count != null ? [{ label: translate(language, 'Holders'), value: r.holders.count, format: 'number' as const }] : []],
+    ...r.market.marketCapUsd === null ? { note: translate(language, 'Market cap: not verified by CoinGecko') } : {} }) : null;
+  if (card) blocks.push(card);
+  if (r.market && !card) blocks.push(`**${translate(language, 'Token-level (CoinGecko)')}**\n${bullets([
     `${translate(language, 'Price')}: ${priceText(r.market.priceUsd, language)}`,
     `${translate(language, 'Market cap')}: ${r.market.marketCapUsd === null ? translate(language, 'not verified by CoinGecko') : usdText(r.market.marketCapUsd, language)}`,
     `FDV: ${usdText(r.market.fdvUsd, language)}`, `${translate(language, 'Reserve across its pools')}: ${usdText(r.market.totalReserveUsd, language)}`,
@@ -707,7 +718,7 @@ const nativeSource = (asset: import('./market-asset').MarketAsset, language: Lan
 const nativeNote = (language: Language) => language === 'PT'
   ? 'ETH nativo. Preço, volume e capitalização globais da CoinGecko. Sem dados de pool ou histórico de contrato.'
   : 'Native ETH. CoinGecko reports global price, volume and market cap. Pool data and contract history are unavailable.';
-export function comparisonAnswer(tokens: readonly MarketTokenRef[], facts: CopilotMarketFacts, language: Language): string {
+export function comparisonAnswer(tokens: readonly MarketTokenRef[], facts: CopilotMarketFacts, language: Language, rich = false): string {
   let earliest: string | null = null, stale = false;
   const unread: string[] = [], gaps: string[] = [], full = mintsCollide(tokens);
   const authority = (value: boolean | null | undefined) => value == null ? notStated(language) : value ? translate(language, 'present') : translate(language, 'none');
@@ -740,6 +751,55 @@ export function comparisonAnswer(tokens: readonly MarketTokenRef[], facts: Copil
     ['Mint authority', value(r => authority(r.metadata?.mintAuthority))],
     ['Freeze authority', value(r => authority(r.metadata?.freezeAuthority))],
   ];
+  // P10 (web): the figures in FloFi's comparison card, the indicators FloFi states as words in a short table, and one line of source; the same
+  // facts as the table below, which stays the answer where a block cannot be drawn (a chat channel) or would not pass the block's checks.
+  if (rich) {
+    const multichain = tokens.some(token => token.chain);
+    const figures: { label: string; format: VisualFormat; pick: (r: TokenResearch) => number | null; native?: (asset: import('./market-asset').MarketAsset) => number | null }[] = [
+      { label: translate(language, 'Price'), format: 'usd', pick: r => r.market?.priceUsd ?? null, native: asset => asset.usd },
+      { label: translate(language, 'Market cap'), format: 'usd', pick: r => r.market?.marketCapUsd ?? null, native: asset => asset.marketCapUsd },
+      { label: 'FDV', format: 'usd', pick: r => r.market?.fdvUsd ?? null },
+      { label: translate(language, 'Reserve across its pools'), format: 'usd', pick: r => r.market?.totalReserveUsd ?? null },
+      { label: translate(language, '24h volume'), format: 'usd', pick: r => r.market?.volume24hUsd ?? null, native: asset => asset.volume24hUsd },
+      { label: translate(language, 'Holders'), format: 'number', pick: r => r.holders?.count ?? null },
+      { label: translate(language, 'Top 10 hold'), format: 'percent', pick: r => r.holders?.distribution?.find(bucket => bucket.bucket === 'top_10')?.percentage ?? null },
+      { label: translate(language, 'Price change over history'), format: 'percent', pick: r => r.history?.summary.changePercentage ?? null },
+      { label: 'GT Score', format: 'number', pick: r => r.metadata?.gtScore ?? null },
+    ];
+    const read = figures.map(figure => ({ ...figure, values: columns.map(column => column.r ? figure.pick(column.r) : column.native && figure.native ? figure.native(column.native) : null) }));
+    const shown = read.filter(row => row.values.some(value => value !== null)), absent = read.filter(row => row.values.every(value => value === null));
+    const symbolOf = (token: MarketTokenRef) => visualLabel(shownText(token.symbol, 20) ?? shownText(token.name, 20), 20);
+    // Protocol review: the tokens as READ decide whether titles need their short mint (pasted mints carry no symbol before the read); two
+    // columns sharing a symbol, or with none, always show it, so a copycat never looks like the token it copies.
+    const titles = columns.map(column => (symbolOf(column.token) ?? '').toLowerCase());
+    const full = mintsCollide(columns.map(column => column.token)) || titles.some((title, index) => !title || titles.indexOf(title) !== index);
+    const visual: Visual = { type: 'comparison', columns: columns.map(column => {
+      const symbol = symbolOf(column.token), asset: VisualAsset | undefined = symbol ? { symbol, ...chainOf(column.token) === SOLANA && column.token.address !== 'native' ? { mint: column.token.address } : {} } : undefined;
+      const title = [symbol ?? translate(language, 'unnamed token'), ...full ? [shortMint(column.token.address).replaceAll('`', '')] : [], ...multichain ? [chainName(column.token.chain)] : []].join(' · ');
+      return { title: visualLabel(title, 60)!, ...asset ? { asset } : {} };
+    }), rows: shown.map(row => ({ label: row.label, format: row.format, values: row.values })) };
+    const card = shown.length ? visualFence(visual) : null;
+    if (card || !shown.length) {
+      const unverified = columns.flatMap(column => column.r?.market && column.r.market.marketCapUsd === null ? [markdownText(shownInert(column.token.symbol, 20) ?? translate(language, 'unnamed token'))] : []);
+      const indicators = columns.some(column => column.r?.metadata) ? table(['', ...columns.map(column => markdownText(shownInert(column.token.symbol, 20) ?? translate(language, 'unnamed token')) + (full ? ` · ${shortMint(column.token.address)}` : ''))],
+        ['l', ...columns.map(() => 'r' as const)], [[translate(language, 'Mint authority'), ...value(r => authority(r.metadata?.mintAuthority))],
+          [translate(language, 'Freeze authority'), ...value(r => authority(r.metadata?.freezeAuthority))]]) : null;
+      // The table's numbering is not shown on the card: a note names its token by symbol instead ("FAUCAT: …", never "2. …").
+      const named = (line: string) => line.replace(/^(\d+)\. (?:Not available|Não disponível)?/u, (prefix, at: string) => {
+        const column = columns[Number(at) - 1];
+        if (!column) return prefix;
+        const symbol = markdownText(shownInert(column.token.symbol, 20) ?? translate(language, 'unnamed token'));
+        return prefix.length > at.length + 2 ? `${symbol}: ${prefix.slice(at.length + 2)}` : '';
+      });
+      const notes = [...unread.map(named), ...gaps.map(named), ...unverified.length ? [translate(language, 'Market cap not verified by CoinGecko for: {0}.', unverified.join(', '))] : [],
+        ...absent.length ? [translate(language, 'Not available for any token: {0}.', absent.map(row => row.label).join(', '))] : []];
+      return [`### ${translate(language, 'Side by side, from CoinGecko onchain data (FloFi does not rank or recommend):').replace(/:$/, '')}`, ...card ? [card] : [],
+        ...indicators ? [indicators] : [], ...notes.length ? [bullets(notes)] : [],
+        [translate(language, 'Token-level figures are CoinGecko\'s; history is each token\'s own chart window, holder shares are in beta.'), ...earliest ? [sourceLine(earliest, stale, language)] : []].join(' '),
+        translate(language, 'An indicator that is absent or not stated is not evidence that the token is safe. Holder concentration includes exchanges, pools and treasuries, and does not by itself show fraud.'),
+        `*${informational(language)}*`].join('\n\n');
+    }
+  }
   const blocks = [`### ${translate(language, 'Side by side, from CoinGecko onchain data (FloFi does not rank or recommend):').replace(/:$/, '')}`,
     table(['', ...columns.map((column, index) => `${index + 1}. ${tokenCell(column.token, language, full) + (tokens.some(token => token.chain) ? ' · ' + chainName(column.token.chain) : '')}`)], ['l', ...columns.map(() => 'r' as const)],
       rows.map(([label, cells]) => [label, ...cells]))];
@@ -788,7 +848,7 @@ export function ambiguousAnswer(turn: Extract<MarketLocalTurn, { kind: 'AMBIGUOU
  */
 const ownerOf = (previous: MarketContext | null): Pick<MarketContext, 'portfolio'> => previous?.portfolio ? { portfolio: previous.portfolio } : {};
 export function marketAnswer(turn: Exclude<MarketLocalTurn, { kind: 'UNSUPPORTED' | 'AMBIGUOUS' }>, facts: CopilotMarketFacts | undefined, previous: MarketContext | null,
-  language: Language): { readonly text: string; readonly read?: CopilotMarketRead; readonly context?: MarketContext } {
+  language: Language, rich = false): { readonly text: string; readonly read?: CopilotMarketRead; readonly context?: MarketContext } {
   if (turn.kind === 'DISCOVER') {
     const asks = discoveryAsks(turn.ask);
     if (asks.length > 1) {
@@ -828,7 +888,7 @@ export function marketAnswer(turn: Exclude<MarketLocalTurn, { kind: 'UNSUPPORTED
       `*${informational(language)}*`].join('\n\n'), context };
     if (read.unavailable === 'MARKET_TOKEN_NOT_FOUND' && chainOf(turn.token) === SOLANA)
       return { text: translate(language, 'CoinGecko has no data for this mint on Solana.'), context };
-    return { text: read.view ? researchAnswer(read.view, language) : unavailableText(read.unavailable ?? 'MARKET_DATA_UNAVAILABLE', language), context };
+    return { text: read.view ? researchAnswer(read.view, language, rich) : unavailableText(read.unavailable ?? 'MARKET_DATA_UNAVAILABLE', language), context };
   }
-  return { text: comparisonAnswer(tokens, facts!, language), context };
+  return { text: comparisonAnswer(tokens, facts!, language, rich), context };
 }

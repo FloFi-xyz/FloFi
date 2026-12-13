@@ -25,6 +25,12 @@ const WRAPPED_ETH: Readonly<Record<string, string>> = {
   'eip155:42161': UNISWAP_V3_ARBITRUM.weth, 'eip155:4663': UNISWAP_V3_ROBINHOOD.weth,
 };
 
+export function knownPriceDecimals(chain: string, address: string): number | undefined {
+  if (chain === JUPITER_SOLANA_MAINNET.chain && address === SOLANA_MAINNET_TOKENS.SOL.mint) return 9;
+  if (WRAPPED_ETH[chain]?.toLowerCase() === address.toLowerCase()) return 18;
+  return CANONICAL_STABLECOINS.get(`${chain}:${chain.startsWith('eip155:') ? address.toLowerCase() : address}`)?.decimals;
+}
+
 export function displayPriceAsset(ref: { chainId: string; decimals: number } & ({ address: string } | { nativeId: string })): DisplayPriceAsset | null {
   const address = 'address' in ref ? ref.address : null;
   const nativeId = 'nativeId' in ref ? ref.nativeId : null;

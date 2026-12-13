@@ -12,6 +12,7 @@ import { TEST_WALLET } from './copilot-test-fixtures';
 import { discoveryView, markdownText, marketAnswer, marketAskKey, requestedCount, marketCriteriaWritten, marketLocalTurn, marketSortWritten, researchView, shownText, tokenLabel, marketNetworksMentioned, type CopilotMarketFacts,
   type CopilotMarketRead, type MarketContext, type MarketDiscoveryView, type MarketResearchView } from './market-intelligence-chat';
 import { marketReader } from '../state/copilot-market-reads';
+import { parseVisual, type Visual } from './copilot-visuals';
 
 const KEY = 'CG-chat-test-key-0123456789';
 const WSOL = 'So11111111111111111111111111111111111111112', USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -446,5 +447,73 @@ describe('networks read in market messages', () => {
     const answer = marketAnswer({ kind: 'RESEARCH', token: tokenRef }, { research: [{ chain, address: 'native', native }] }, null, 'EN');
     expect(answer.text).toContain('Source: CoinGecko coin price (Ether), updated 2026-12-01 12:00 UTC.');
     expect(answer.text).toContain('Information only');
+  });
+});
+
+// BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001 (P10): the web chat draws the same facts in FloFi's existing blocks (comparison card, research
+// card and price line); a chat channel keeps the Markdown above. Every number in a block is the read's own.
+const blocksOf = (text: string): Visual[] => [...text.matchAll(/```flofi\n([\s\S]*?)\n```/g)].map(match => parseVisual(match[1]!)!).filter(Boolean);
+const outsideBlocks = (text: string) => text.replace(/```flofi\n[\s\S]*?\n```/g, '');
+describe('P10: the web chat\'s cards for comparisons and research', () => {
+  it('compares listed tokens in FloFi\'s comparison card, however they are named, with indicators and gaps kept and no full mints in the words', () => {
+    const named = session();
+    named.surface = 'WEB';
+    named.say('trending solana tokens');
+    expect(blocksOf(named.say('compare BONK and WIF')!.text)[0]).toMatchObject({ type: 'comparison', columns: [{ title: 'BONK', asset: { mint: BONK } }, { title: 'WIF', asset: { mint: WIF } }] });
+    for (const ask of ['compare 1 and 3', 'compare the first and the third']) {
+      const s = session();
+      s.surface = 'WEB';
+      s.say('trending solana tokens');
+      const reply = s.say(ask)!;
+      expect(reply.markdown).toBe(true);
+      const [card] = blocksOf(reply.text);
+      expect(card).toMatchObject({ type: 'comparison', columns: [{ title: 'WOJAK', asset: { symbol: 'WOJAK', mint: WOJAK } }, { title: 'WIF', asset: { symbol: 'WIF', mint: WIF } }] });
+      const rows = (card as Extract<Visual, { type: 'comparison' }>).rows;
+      expect(rows.find(row => row.label === 'Holders')).toEqual({ label: 'Holders', format: 'number', values: [19901, 19901] });
+      expect(rows.find(row => row.label === 'Top 10 hold')).toEqual({ label: 'Top 10 hold', format: 'percent', values: [38.2, 38.2] });
+      expect(rows.find(row => row.label === 'Price')?.values).toEqual([0.0021, 0.0021]);
+      expect(reply.text).toContain('| Mint authority | none | none |');
+      expect(reply.text).toContain('Market cap not verified by CoinGecko for: WOJAK, WIF.');
+      expect(outsideBlocks(reply.text)).not.toContain(WOJAK);
+      expect(reply.text).toContain('Source: CoinGecko onchain data (GeckoTerminal), retrieved');
+      expect(s.state.market?.focus.map(token => token.address)).toEqual([WOJAK, WIF]);
+    }
+  });
+
+  it('says what a token lacks next to the card (never filled in), in Portuguese too', () => {
+    const s = session();
+    s.surface = 'WEB';
+    const reply = s.say(`compare ${WOJAK} vs ${BONK}`)!;
+    const card = blocksOf(reply.text)[0] as Extract<Visual, { type: 'comparison' }>;
+    expect(card.rows.find(row => row.label === 'GT Score')?.values).toEqual([72.75, null]);
+    expect(reply.text).toContain('| Freeze authority | present | not stated |');
+    expect(reply.text).toContain('BONK: Not available for this token: token info: not available right now');
+    const pt = session();
+    pt.surface = 'WEB';
+    pt.interfaceLanguage = 'PT';
+    const answer = pt.say(`compare ${WOJAK} com ${BONK}`)!;
+    expect(blocksOf(answer.text)[0]).toMatchObject({ type: 'comparison', rows: expect.arrayContaining([expect.objectContaining({ label: 'Preço' })]) });
+    expect(answer.text).toContain('Autoridade de congelamento');
+  });
+
+  it('researches a token as FloFi\'s card, and a channel keeps its Markdown list', () => {
+    const s = session();
+    s.surface = 'WEB';
+    const reply = s.say(`research ${WOJAK}`)!;
+    expect(blocksOf(reply.text)[0]).toMatchObject({ type: 'card', asset: { symbol: 'WOJAK', mint: WOJAK }, note: 'Market cap: not verified by CoinGecko',
+      items: expect.arrayContaining([{ label: 'Price', value: 0.0021, format: 'usd' }, { label: 'Holders', value: 19901, format: 'number' }]) });
+    expect(reply.text).not.toContain('- Market cap: not verified by CoinGecko');
+    expect(reply.text).toContain('Freeze authority: present (CoinGecko).');
+    const channel = session();
+    channel.surface = 'TELEGRAM';
+    const plain = channel.say(`research ${WOJAK}`)!;
+    expect(plain.text).not.toContain('```flofi');
+    expect(plain.text).toContain('- Market cap: not verified by CoinGecko');
+  });
+  it('gives two pasted mints that CoinGecko calls the same symbol their short mints, so a copycat never looks like the token it copies', () => {
+    const s = session();
+    s.surface = 'WEB';
+    const card = blocksOf(s.say(`compare ${WOJAK} vs ${WOJAK2}`)!.text)[0] as Extract<Visual, { type: 'comparison' }>;
+    expect(card.columns.map(column => column.title)).toEqual([`WOJAK · ${short(WOJAK)}`, `WOJAK · ${short(WOJAK2)}`]);
   });
 });

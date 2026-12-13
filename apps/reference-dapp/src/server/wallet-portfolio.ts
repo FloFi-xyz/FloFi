@@ -32,8 +32,8 @@ import { deploymentPriceSource } from '../automations/config.ts';
 import type { PriceObservation, PriceSource } from '../automations/price-source.ts';
 import { clockUnixTimestamp, SOLANA_CLOCK_SYSVAR, SOLANA_TOKEN_2022_PROGRAM, token2022AccountIssue, token2022Display, token2022Rule,
   type Token2022Rule } from './solana-token-amount.ts';
-import { priceAssetOf, usdAmount, type PriceAsset } from '../domain/usd-estimate.ts';
-import { canonicalStablecoin } from '../domain/price-assets.ts';
+import { usdAmount, type PriceAsset } from '../domain/usd-estimate.ts';
+import { canonicalStablecoin, displayPriceAsset } from '../domain/price-assets.ts';
 export { CANONICAL_STABLECOINS, ETHEREUM_USDT } from '../domain/price-assets.ts';
 import type { SolanaAssetCatalog, SolanaCatalogAsset } from '../domain/solana-asset-catalog.ts';
 import { normalizeEvmAddress, sumUsd, type PortfolioAccount, type PortfolioHolding, type PortfolioNetwork, type PortfolioNetworkId,
@@ -190,18 +190,24 @@ const SOLANA_POSITION_TOKENS: ReadonlySet<string> = new Set(JUPITER_LEND_MAINNET
 /** The listed ERC-20s, featured and base assets first (so a capped catalog still checks the common ones). */
 function listedTokens(catalog: AssetCatalog): CanonicalAsset[] {
   const featured = new Map(catalog.featured.map((id, i) => [id, i] as const));
+  const seen = new Set<string>();
   return catalog.assets.map((asset, index) => ({ asset, index })).filter(({ asset }) => asset.kind === 'ERC20' && asset.address !== null &&
     !POSITION_TOKENS.has(`${catalog.chain}:${asset.address}`))
     .sort((a, b) => (featured.get(a.asset.id) ?? 1e6) - (featured.get(b.asset.id) ?? 1e6) ||
-      ASSET_ORDER[a.asset.assetClass] - ASSET_ORDER[b.asset.assetClass] || a.index - b.index).map(({ asset }) => asset);
+      ASSET_ORDER[a.asset.assetClass] - ASSET_ORDER[b.asset.assetClass] || a.index - b.index).map(({ asset }) => asset).filter(asset => {
+      const address = asset.address!.toLowerCase();
+      if (seen.has(address)) return false;
+      seen.add(address);
+      return true;
+    });
 }
 /**
  * The feed an EVM asset follows: the native asset and the canonical wrapped native follow ETH, a canonical USDC/USDT contract its own feed;
  * a token that merely shares a symbol follows none.
  */
-const evmPriceAsset = (chain: string, asset: Pick<CanonicalAsset, 'kind' | 'assetClass' | 'symbol' | 'address' | 'decimals'>): PortfolioPriceAsset | null =>
-  asset.kind === 'NATIVE' || asset.assetClass === 'WRAPPED_NATIVE' ? priceAssetOf(asset.symbol)
-    : asset.address ? canonicalStablecoin(chain, asset.address, asset.decimals) : null;
+const evmPriceAsset = (chainId: string, asset: Pick<CanonicalAsset, 'kind' | 'address' | 'decimals'>): PortfolioPriceAsset | null =>
+  asset.kind === 'NATIVE' ? displayPriceAsset({ chainId, nativeId: 'ETH', decimals: asset.decimals })
+    : asset.address ? displayPriceAsset({ chainId, address: asset.address, decimals: asset.decimals }) : null;
 
 async function readEvmNetwork(id: CatalogNetworkId, mode: ReadMode, owner: string, env: Env, seams: WalletPortfolioSeams, now: () => Date): Promise<NetworkRead> {
   const runtime = CATALOG_NETWORKS[id], provenance: PortfolioProvenance = mode === 'harness' ? 'MOCKED' : 'PUBLIC_MAINNET';

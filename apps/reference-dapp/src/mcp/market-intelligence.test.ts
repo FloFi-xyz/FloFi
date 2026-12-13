@@ -19,7 +19,7 @@ import { BONK, HOLDINGS, NO_PRICE, OTHER, OTHER_USDC, OWNER, provider as portfol
 import type { PortfolioReadPort } from './account';
 import type { McpWalletOwner } from './config';
 import { credential, gatewayEnv, session } from './gateway.test-harness';
-import { untrustedText, type MarketReadPort } from './market';
+import { portfolioWalletOutput, untrustedText, type MarketReadPort } from './market';
 import { canonicalNetworkFields } from './network-aliases';
 import { assertSafeOutput } from '../platform/output-guard';
 import { credentialDigest, newCredential } from './oauth/crypto';
@@ -138,7 +138,7 @@ describe('CG-007 market tools on the public MCP server', () => {
     expect(result.isError, result.text).toBe(false);
     const out = result.output as { pools: { address: string; baseToken: Record<string, unknown>; quoteToken: Record<string, unknown> }[]; tokens: Record<string, unknown>[] } & Record<string, unknown>;
     expect(out).toMatchObject({ ok: true, readOnly: true, mode: 'trending', outcome: 'OK', network: 'solana', stale: false, degraded: false,
-      source: { provider: 'coingecko', api: 'onchain' }, coverage: { kind: 'UNFILTERED_LIST', comprehensive: false } });
+      source: { provider: 'coingecko', api: 'onchain', url: 'https://www.coingecko.com/en/api' }, coverage: { kind: 'UNFILTERED_LIST', comprehensive: false } });
     expect(typeof out.retrievedAt).toBe('string');
     expect(out.pools.map(item => item.address)).toEqual([P[0], P[1], P[2]]);
     expect(out.pools[0]!.baseToken).toEqual({ network: 'solana', chain: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', mint: WOJAK, symbol: 'WOJAK', name: 'Wojak',
@@ -323,6 +323,14 @@ describe('Multichain market reads through the MCP gateway', () => {
 });
 
 describe('CG-007 analyze_solana_portfolio: the account\'s own linked Solana wallets only', () => {
+  it('credits wallet PnL independently of price coverage', async () => {
+    const { provider } = portfolioProvider({ COINGECKO_API_KEY: KEY, COINGECKO_API_PLAN: 'pro' });
+    const read = await createPortfolioIntelligence({ provider, wallet: walletReader(0n, {}) }).analyze({ owner: OWNER });
+    if (!('analysis' in read)) throw new Error(read.code);
+    expect(portfolioWalletOutput(read.analysis, read.kind)).toMatchObject({ prices: { source: null }, pnl: { status: 'OK' },
+      pnlSource: { provider: 'coingecko', url: 'https://www.coingecko.com/en/api' } });
+  });
+
   it('analyzes the linked Solana wallet read by the account\'s wallet port, valued by exact mint, with strategy assets and honest definitions', async () => {
     const wallets = walletPort(), runtime = untouched();
     const result = await account(tokens.X, { portfolio: wallets.port, runtime }).callTool('analyze_solana_portfolio', {});

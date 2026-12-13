@@ -4,14 +4,14 @@
  * widget (`components/dashboard/portfolio-widget.tsx`). Client-safe: no I/O.
  *
  * Every figure here comes from a real read. A holding is a non-zero balance of an asset in a network's validated official catalog, read
- * on chain; a USD value exists only where the deployment's verified price source (Chainlink USD feeds on Base) observed a fresh price for
- * that exact asset (ETH/WETH, SOL/WSOL, or the canonical USDC/USDT contract). Nothing is estimated, assumed (a stablecoin is never "$1")
+ * on chain; a USD value exists only where Chainlink or CoinGecko observed a fresh price for
+ * that exact asset. Nothing is estimated, assumed (a stablecoin is never "$1")
  * or filled in: an unpriced holding has no value, a network that could not be read has no holdings, and a loopback harness or a fixture
  * price is test data (`MOCKED`).
  *
  * A holding keeps two amounts apart: `units`, the canonical raw on-chain balance, and `displayUnits`, the balance the asset's own rules
  * define for people (a Robinhood Stock Token's underlying shares, a Token-2022 mint's scaled UI amount or accrued interest). Presentation and
- * USD values use `displayUnits`; a balance FloFi cannot interpret safely has none (`unavailableCode`) and is never shown as a raw number.
+ * feed values use `displayUnits`. A CoinGecko token reference prices raw token units; a balance FloFi cannot interpret safely has none (`unavailableCode`) and is never shown as a raw number.
  */
 import { displayTokenAmount } from './token-amount-display';
 import { usdAmount } from './usd-estimate';
@@ -25,7 +25,7 @@ export type PortfolioProvenance = 'PUBLIC_MAINNET' | 'MOCKED';
 export type PortfolioNetworkStatus = 'READ' | 'UNAVAILABLE' | 'NOT_ENABLED';
 /** Of a READ network: every listed token was checked (`ALL`), some were not (`PARTIAL`), or only the native balance was read. */
 export type PortfolioTokenCoverage = 'ALL' | 'PARTIAL' | 'NATIVE_ONLY';
-export type PortfolioPriceSource = 'CHAINLINK' | 'FIXTURE';
+export type PortfolioPriceSource = 'CHAINLINK' | 'FIXTURE' | 'COINGECKO';
 export type PortfolioAccount = { readonly ecosystem: PortfolioEcosystem; readonly address: string };
 export type PortfolioNetwork = {
   readonly id: PortfolioNetworkId; readonly name: string; readonly chain: string; readonly chainId: number | null;
@@ -59,7 +59,7 @@ export type PortfolioHolding = {
   readonly unavailableCode: string | null;
   readonly native: boolean; readonly provenance: PortfolioProvenance;
   readonly price: PortfolioPrice | null;
-  /** `displayUnits` at `price`, in USD rounded to cents ("1234.56"); null without a verified price or a displayable balance. */
+  /** The balance at `price`, in USD rounded to cents ("1234.56"); null without a verified price or a displayable balance. */
   readonly valueUsd: string | null;
   readonly logo: string | null;
 };
@@ -74,7 +74,7 @@ export type WalletPortfolio = {
   /** Non-zero token balances outside the network's verified catalog: counted, never shown or valued. */
   readonly unlisted: number;
   /** The deployment's verified price source, or null when it has none (then no USD value exists). */
-  readonly priceSource: PortfolioPriceSource | null;
+  readonly priceSource: PortfolioPriceSource | 'MIXED' | null;
   /** Some figure is test data (a loopback harness balance or a fixture price). */
   readonly mocked: boolean;
 };
@@ -205,6 +205,15 @@ export function portfolioSummary(portfolio: WalletPortfolio, options: { readonly
     partial: read.filter(network => network.tokens === 'PARTIAL' || network.tokens === 'NATIVE_ONLY'),
     pricedCount: priced.length };
 }
+// A wallet may have prices on some networks while another network or asset was unreadable.
+// Only the Solana reader counts unlisted mints. They cannot change an EVM wallet's coverage.
+export function partialValuation(portfolio: WalletPortfolio, ecosystem?: PortfolioEcosystem): boolean {
+  const networks = portfolio.networks.filter(n => !ecosystem || n.ecosystem === ecosystem);
+  return networks.some(n => n.status === 'UNAVAILABLE' || n.status === 'READ' &&
+    (n.tokens !== 'ALL' || n.uncheckedTokens > 0 || (n.ecosystem === 'solana' && portfolio.unlisted > 0)))
+    || portfolio.holdings.some(h => (h.valueUsd === null || h.unavailableCode) && networks.some(n => n.id === h.networkId));
+}
+
 /** A network filter changes the visible snapshot only; no absent valuation becomes zero. */
 export function portfolioOnNetwork(portfolio: WalletPortfolio, network: PortfolioNetworkId | null): WalletPortfolio {
   if (network === null) return portfolio;

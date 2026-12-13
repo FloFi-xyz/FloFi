@@ -8,6 +8,7 @@
  * CoinGecko's names, symbols, labels and pool names are untrusted data: control, bidirectional and invisible characters are removed and lengths bounded, and descriptions, links and
  * social handles are not returned. CoinGecko's key, request headers and error texts never appear: failures are closed codes.
  */
+import { COINGECKO_API_URL } from '../domain/market-overview.ts';
 import { Type } from '@sinclair/typebox';
 import { SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { DISCOVERY_SORT_FIELDS, type DiscoveredPool, type DiscoveryCriteria, type DiscoveryMode, type DiscoveryResult, type DiscoverySort } from '../domain/market-discovery.ts';
@@ -119,7 +120,7 @@ export function tokenIdentity(token: { readonly chain: string; readonly address:
     symbol: untrustedText(token.symbol, 20), name: untrustedText(token.name, 60), decimals: known?.decimals ?? decimals,
     ...strategyFields({ chain, address, decimals }) };
 }
-export const MARKET_SOURCE = { provider: 'coingecko', api: 'onchain', dataset: 'GeckoTerminal' } as const;
+export const MARKET_SOURCE = { provider: 'coingecko', api: 'onchain', dataset: 'GeckoTerminal', url: COINGECKO_API_URL } as const;
 export const MARKET_NOTES = Object.freeze([
   'Reference market data from CoinGecko: not a recommendation, not an executable quote and not a safety assessment. Executable amounts come only from FloFi\'s ' +
     'simulation and the owner\'s Review.',
@@ -226,11 +227,15 @@ export const PORTFOLIO_DEFINITIONS = Object.freeze({
     'recompute it; when unavailable it says why and nothing is estimated in its place.',
 });
 export function portfolioWalletOutput(analysis: PortfolioAnalysis, kind: 'OK' | 'PARTIAL') {
+  const onchain = analysis.assets.some(a => a.valueSource === 'COINGECKO');
+  const native = analysis.assets.some(a => a.valueSource === 'COINGECKO_NATIVE');
+  const source = onchain && !native ? MARKET_SOURCE : native ? { provider: 'coingecko', url: COINGECKO_API_URL } : null;
   return { read: true, outcome: kind, wallet: { namespace: analysis.chain === SOLANA_MAINNET_CHAIN ? 'solana' : 'eip155', address: analysis.owner },
     network: networkIdentity(analysis.chain)?.key ?? analysis.chain, chain: analysis.chain, observedAt: analysis.observedAt,
     ...analysis.networks ? { networks: analysis.networks } : {},
     slot: analysis.slot, provenance: analysis.provenance, mocked: analysis.mocked, valuation: analysis.valuation, concentration: analysis.concentration && {
       largestPercent: analysis.concentration.largestPerMille / 10, top3Percent: analysis.concentration.top3PerMille / 10, valued: analysis.concentration.valued },
-    assets: analysis.assets.map(assetView), coverage: analysis.coverage, prices: { ...analysis.prices, source: MARKET_SOURCE }, performance: analysis.performance,
-    pnl: analysis.pnl };
+    assets: analysis.assets.map(assetView), coverage: analysis.coverage, prices: { ...analysis.prices, source }, performance: analysis.performance,
+    pnl: analysis.pnl, ...analysis.pnl.status === 'OK' || analysis.networks?.some(n => n.pnl.status === 'OK')
+      ? { pnlSource: { provider: 'coingecko', url: COINGECKO_API_URL } } : {} };
 }

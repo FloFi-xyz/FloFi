@@ -18,6 +18,8 @@ import type { RunView } from '../automations/views';
 const SIMULATED = new Set(['DRAFT', 'QUOTED', 'PREPARED', 'SIMULATED']);
 export function automationRunLabel(run: Pick<RunView, 'status' | 'reconciled' | 'errorCode' | 'evidenceBundleHash'> & Partial<Pick<RunView, 'needsObservation' | 'attempts'>>): string {
   // Reconciliation is claimed only with the evidence FloFi verified for this run (the shared approval model's check).
+  if (run.status === 'SIGNING' && run.attempts?.at(-1)?.state === 'SIGNING' && !run.needsObservation && !run.reconciled)
+    return 'Wallet request prepared — no submission recorded; open the run to check';
   if (run.reconciled) return 'Execution reconciled';
   const lifecycle = canonicalRunLifecycle({ status: run.status, errorCode: run.errorCode, needsObservation: run.needsObservation === true,
     hasEvidence: run.evidenceBundleHash !== null, ...run.attempts ? { attempts: run.attempts } : {} });
@@ -50,3 +52,28 @@ export const AUTOMATION_RUN_LABELS = Object.freeze(['Execution reconciled', 'Sim
   'Transaction sent — awaiting onchain confirmation', 'Confirmed onchain — reconciling', 'Origin confirmed — settlement pending',
   'Outcome recorded — not yet verified as reconciled', 'Partially completed — earlier actions confirmed', 'Transaction reverted', 'Execution failed',
   'Status unresolved — no transaction is repeated', 'Needs your review — open the run', 'Refunded']);
+
+/** Applying the handoff completes a proposal before any run is signed. Count only an actual
+ * unsigned wallet request, once per occurrence and once per run (identical workflow hashes can recur). */
+export function pendingSignatures(view: import('../automations/views').OverviewView, now: number) {
+  const rules = new Map(view.rules.map(rule => [rule.ruleId, rule]));
+  const seen = new Set<string>(), runs = new Set<string>();
+  return view.recent.flatMap(occurrence => {
+    const rule = rules.get(occurrence.ruleId), approval = occurrence.approval;
+    if (rule?.executionMode !== 'CONFIRM_EACH_TIME' || occurrence.kind === 'WATCH' || !occurrence.action ||
+        occurrence.state !== 'COMPLETED' || approval?.status !== 'APPLIED' || !approval.runsComplete || approval.runsTruncated ||
+        seen.has(occurrence.occurrenceId)) return [];
+    // Matching workflows can share the newest runs. Assign each once, newest occurrence first.
+    // A newer terminal or uncertain run still blocks any older attempt for that occurrence.
+    const run = approval.runs.find(candidate => !runs.has(candidate.executionId)), attempt = run?.attempts?.at(-1);
+    if (!run || run.terminal || run.reconciled || run.errorCode || run.needsObservation !== false ||
+        !run.reviewExpiresAt || !attempt || attempt.transactionHash !== null || attempt.reconciled) return [];
+    const signing = attempt.state === 'SIGNING' && run.status === 'SIGNING';
+    if (!signing && canonicalRunLifecycle({ ...run, attempts: run.attempts ?? [] }).status !== 'AUTHORIZATION_PENDING') return [];
+    const expires = Math.min(Date.parse(run.reviewExpiresAt), Date.parse(occurrence.expiresAt));
+    if (!(expires > now)) return [];
+    seen.add(occurrence.occurrenceId);
+    runs.add(run.executionId);
+    return [{ occurrence, run, expires }];
+  });
+}

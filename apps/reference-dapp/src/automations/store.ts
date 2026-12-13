@@ -101,7 +101,7 @@ export interface AutomationStore {
   readonly archiveReplaced: (tx: Queryable, owner: Owner, ruleId: string, expectedVersion: number, replacement: RuleRecord, now: Date, maxRules: number) => Promise<RuleRecord>;
   /** Replaces the bound action (owner's explicit rebind) and clears `attention`. */
   readonly rebind: (owner: Owner, ruleId: string, expectedVersion: number, binding: Binding, now: Date) => Promise<RuleRecord>;
-  readonly listOccurrences: (owner: Owner, filter: { readonly ruleId?: string; readonly open?: boolean; readonly limit: number }, now: Date) => Promise<readonly OccurrenceRecord[]>;
+  readonly listOccurrences: (owner: Owner, filter: { readonly ruleId?: string; readonly open?: boolean; readonly applied?: boolean; readonly limit: number }, now: Date) => Promise<readonly OccurrenceRecord[]>;
   readonly getOccurrence: (owner: Owner, occurrenceId: string, now: Date) => Promise<OccurrenceRecord | null>;
   readonly history: (owner: Owner, ruleId: string, limit: number) => Promise<readonly EvaluationRecord[]>;
   readonly notifications: (owner: Owner, occurrenceIds: readonly string[]) => Promise<readonly NotificationRecord[]>;

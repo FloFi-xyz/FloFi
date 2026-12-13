@@ -5,8 +5,10 @@
   display: flex; flex-direction: column; gap: 8px; }
 :global(:root[data-theme="dark"]) .market { --gauge-orange: #FB923C; --gauge-yellow: #FACC15; }
 .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+/* P01: a card keeps its loaded height (151px measured at 1440, 390 and 320 wide) while the overview loads or is unavailable, so its arrival never
+   moves the composer above it or the cards below it. */
 .card {
-  position: relative; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px;
+  position: relative; min-width: 0; min-height: 151px; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px;
   background: var(--v2-paper); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-lg);
 }
 .title { margin: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font: 500 13px/1.4 var(--v2-font-sans); color: var(--v2-muted); }

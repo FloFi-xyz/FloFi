@@ -3,11 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { HookHarness, deferred } from '../test-utils/hook-harness';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
-import { AutomationInbox, AutomationsWorkspace, CreateForm, bpsToPercent, percentToBps, type RouteWallet } from './automations-workspace';
+import { usePendingSignatures, AutomationInbox, AutomationsWorkspace, CreateForm, bpsToPercent, percentToBps, type RouteWallet } from './automations-workspace';
 import { WalletProof } from './wallet-proof';
 import type { CapabilityView, OverviewView } from '../automations/views';
 const f = vi.hoisted(() => ({ overview: vi.fn(), create: vi.fn(), history: vi.fn(), enabled: true, availability: null as null | { enabled: boolean; code: string | null } | Error,
   reads: [] as string[], signals: [] as (AbortSignal | undefined)[] }));
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(window.location.search) }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 // BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: the reads go through ONE GET (`app/automation-reads.ts`): availability (first read only) and the
 // owner's overview together. This stand-in answers them from the same fixtures the Server Actions used to.
@@ -486,5 +487,58 @@ describe('BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a route of the other wallet ki
     // A disconnect (no wallet shown) drops it too.
     open(''); expect(drafted('')).toBe(true);
     page(null, ''); await flush(); page(owner, ''); await flush(); expect(drafted('')).toBe(false);
+  });
+});
+
+describe('signature notifications from the verified overview', () => {
+  const request = (id: string, state = 'PREPARED') => ({ occurrenceId: id, ruleId: 'rule', kind: 'SCHEDULE', state: 'COMPLETED', action: {},
+    expiresAt: new Date(Date.now() + 120_000).toISOString(), approval: { status: 'APPLIED', runsComplete: true, runs: [{ executionId: id,
+      status: 'AUTHORIZED', needsObservation: false, reviewExpiresAt: new Date(Date.now() + 10_000).toISOString(),
+      attempts: [{ step: 'SWAP', state, transactionHash: null, reconciled: false }] }] } });
+  const reply = (recent: unknown[]) => ({ ok: true, value: { ...overview, recent, rules: [{ ruleId: 'rule', executionMode: 'CONFIRM_EACH_TIME' }] } });
+  const refresh = async () => undefined;
+  const count = (wallet = owner, accountKey = 'alice') => host.render(() => usePendingSignatures(wallet, { accountKey, proven: wallet.address, refresh }, false, false)).count;
+  it('keeps waiting proposals separate without a second overview read', async () => {
+    const tree = host.render(() => AutomationInbox({ owner, proven: true, sharedCount: 1, open: vi.fn() }));
+    await flush();
+    expect(textOf(tree)).toContain('1 automation proposal is waiting for you.');
+    expect(f.reads).toEqual([]);
+  });
+  it('opens the actual unsigned runs when overlapping applied proposals share the newest match', async () => {
+    const newer = request('newer'), older = request('older');
+    older.approval.runs.unshift(...newer.approval.runs);
+    f.overview.mockResolvedValueOnce(reply([newer, older]));
+    work(); await flush(); work(); await flush();
+    expect(textOf(work())).toContain('Recent proposals');
+    window.location.search = '?pending=signatures';
+    const tree = work();
+    expect(textOf(tree)).toContain('Pending signatures');
+    expect(nodes(tree).filter(e => e.type === 'a' && textOf(e) === 'Open run').map(e => e.props.href))
+      .toEqual(['/app/dashboard/runs/newer', '/app/dashboard/runs/older']);
+  });
+  it('deduplicates requests, clears on a wallet/account change, and expires without waiting for another read', async () => {
+    vi.useFakeTimers();
+    f.overview.mockResolvedValueOnce(reply([request('a'), request('a'), request('b')])).mockResolvedValueOnce(reply([request('c')]));
+    expect(count()).toBe(0);
+    await flush(); expect(count()).toBe(2);
+    expect(count(other)).toBe(0);
+    await flush(); expect(count(other)).toBe(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(count(other)).toBe(0);
+    f.overview.mockResolvedValueOnce(reply([request('d')]));
+    focus(); await flush(); expect(count(other)).toBe(1);
+    expect(count(other, 'bob')).toBe(0);
+  });
+  it('refreshes on visibility, hides failed reads and excludes submitted, uncertain or declined requests', async () => {
+    vi.useFakeTimers();
+    f.overview.mockResolvedValueOnce(reply([])).mockImplementationOnce(async () => reply([request('a')])).mockResolvedValueOnce(reply(
+      ['CANCELLED', 'EXPIRED', 'REFUSED', 'SUBMITTED', 'PENDING', 'SIGNED', 'CONFIRMED', 'UNKNOWN'].map(state => request(state, state))));
+    count(); await flush(); expect(count()).toBe(0);
+    await vi.advanceTimersByTimeAsync(30_000); expect(count()).toBe(1);
+    visibility('hidden'); expect(count()).toBe(0);
+    visibility('visible'); await flush(); expect(count()).toBe(0);
+    f.overview.mockResolvedValueOnce(reply([request('x')])).mockRejectedValueOnce(Error('offline'));
+    await vi.advanceTimersByTimeAsync(300); focus(); await flush(); expect(count()).toBe(1);
+    await vi.advanceTimersByTimeAsync(300); focus(); await flush(); expect(count()).toBe(0);
   });
 });

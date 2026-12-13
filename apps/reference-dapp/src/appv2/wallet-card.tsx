@@ -7,6 +7,7 @@ import type { TopBarWalletView } from '../components/top-bar';
 import { HeaderSettings, type HeaderSettingsView } from '../components/header-settings';
 import { Icon, paths } from './icons';
 import { ecosystemValue, formatUsd, samePortfolioWallet, useDisplayedPortfolio } from './portfolio-store';
+import { partialValuation } from '../domain/wallet-portfolio';
 import { SettingsDialog } from './settings';
 import { closeAccount, openAccount, returnFromAccount, useAccountSection } from './account-dialog';
 import type { ShellView } from '../components/app-shell';
@@ -55,7 +56,9 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
   const balances = useDisplayedPortfolio(wallets.evm, wallets.solana, active);
   const value = active && balances.portfolio && samePortfolioWallet(balances.portfolio, active.ecosystem, active.address)
     ? ecosystemValue(balances.portfolio, active.ecosystem) : null;
-  const worth = !active ? null : value ? formatUsd(value, language === 'PT' ? 'PT' : 'EN') : balances.loading ? null : '—';
+  const partial = active && balances.portfolio && partialValuation(balances.portfolio, active.ecosystem);
+  const amount = value ? formatUsd(value, language === 'PT' ? 'PT' : 'EN') : null;
+  const worth = !active ? null : amount ? partial ? tr('Partial {0}', amount) : amount : balances.loading ? null : '—';
   useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
   useEffect(() => { setCopy('idle'); }, [active?.address]);
 

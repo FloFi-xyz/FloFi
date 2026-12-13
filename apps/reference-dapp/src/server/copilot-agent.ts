@@ -27,6 +27,7 @@ import { copilotNetworkRule, copilotSupportsSection } from './copilot-capabiliti
 import { COPILOT_SERVER_LIMITS, CopilotServiceError, PUBLIC_CODES, addUsage, billingRequest, replyLanguageOf, requestContext, retryAfterSeconds,
   type BillingRequest, type CopilotHttpResponse, type CopilotLimiter, type CopilotModelSettings, type CopilotTelemetry, type CopilotTransport,
   type CopilotUsage } from './copilot-service.ts';
+import { COINGECKO_CREDIT } from '../domain/market-overview';
 import { compactSchema } from './schema-compact.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -93,7 +94,13 @@ const WEB_PRESENTATION = 'This chat renders Markdown: use headings, bold, lists,
   'Keys shown with "…" other than title, label, text, items, points, columns, rows and values are optional. Copy every number exactly as a FloFi tool returned ' +
   'it in this conversation (FloFi formats it) and use null for a figure that is unavailable: FloFi drops any block holding a number it did not read, so never ' +
   'compute, estimate or round one yourself. An action button sends its label as the user\'s next message: write it as the user would ask ("Compare the top 3 ' +
-  'by liquidity", "Research BONK"), never a confirmation.';
+  'by liquidity", "Research BONK"), never a confirmation. ' +
+  // P10: one presentation for side-by-side market figures, however the tokens were named; risk and coverage stay, technical noise goes.
+  'When you put 2 to 4 tokens side by side from a comparison result, however the user named them (symbol, contract or mint, a position in an earlier list), ' +
+  'show their key figures in one comparison block (one column per token, at most 10 rows, null where a token has none; a block over 10 rows or 3000 ' +
+  'characters is not shown) instead of a Markdown table of the same figures, then state the risk indicators it reports (mint or freeze authority, honeypot flag, holder concentration) and what was unavailable in a ' +
+  'few words. Keep market replies lean: one short line with the source and retrieval time; never repeat full contract addresses (unless two tokens share a ' +
+  'symbol), slots, per-network timestamps or internal codes.';
 const SURFACE_NOTE: Readonly<Record<CopilotAgentSurface, string>> = Object.freeze({
   WEB: 'You are talking in FloFi\'s web app. The user sees a proposal card for every workflow change you request, next to a visual canvas they never have to open. ' +
     'When they ask to simulate, review, run, execute or send the workflow, start that journey with workflow_lifecycle. ' + WEB_PRESENTATION,
@@ -566,18 +573,22 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   // return in this turn. A channel shows plain text: no blocks at all.
   const figures: number[] = [...messages.flatMap(message => message.role === 'user' ? numbersInText(message.text) : []), ...numbersInJson(JSON.stringify(context.card ?? null))];
   const replyMax = surface === 'WEB' ? COPILOT_AGENT_LIMITS.maxReplyLength : COPILOT_AGENT_LIMITS.maxChannelReplyLength;
-  const shownReply = (raw: unknown) => {
-    const reply = agentReplyText(raw, facts, replyMax);
+  const shownReply = (raw: unknown, reserve = 0) => {
+    const reply = agentReplyText(raw, facts, replyMax - reserve);
     return { ...reply, text: surface === 'WEB' ? groundedVisuals(reply.text, figures) : withoutVisuals(reply.text) };
   };
   let response: CopilotHttpResponse | null = null, partial = '';
   const left = () => budget.deadlineMs + COPILOT_AGENT_FINAL_GRACE_MS - (now() - started);
+  let marketData = false;
   const usedTools = new Set<string>();
   const done = (text: string, terminal: Terminal | null, truncated: boolean): CopilotAgentResult => {
-    const reply = shownReply(text);
+    let reply = shownReply(text);
     if (!reply.text && !terminal) return fail('COPILOT_RESPONSE_INVALID');
     report('OK', terminal ? terminal.kind === 'INTENT' ? terminal.intent.kind : 'LIFECYCLE' : 'TEXT');
-    return { ok: true, text: reply.text, intent: terminal?.kind === 'INTENT' ? terminal.intent : null, lifecycle: terminal?.kind === 'LIFECYCLE' ? terminal.step : null,
+    const credit = surface === 'WEB' && marketData && reply.text && !COINGECKO_CREDIT.test(reply.text)
+      ? language === 'PT' ? '\n\nFonte: dados de mercado da CoinGecko.' : '\n\nSource: CoinGecko market data.' : '';
+    if (credit && reply.text.length + credit.length > replyMax) reply = shownReply(text, credit.length);
+    return { ok: true, text: reply.text + credit, intent: terminal?.kind === 'INTENT' ? terminal.intent : null, lifecycle: terminal?.kind === 'LIFECYCLE' ? terminal.step : null,
       ...truncated || reply.cut ? { truncated: true } : {}, ...context.key ? { contextKey: context.key } : {}, ...usedTools.size ? { tools: [...usedTools] } : {} };
   };
   try {
@@ -631,7 +642,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       if (admitted.length) deps.onEvent?.({ type: 'progress', step: 'TOOLS', tools: [...new Set(admitted.map(call => call.name))] });
       const toolsStarted = now();
       await within(Promise.all(admitted.map(async call => {
-        let output: string;
+        let output: string, marketRead = false;
         if (call.name === 'flofi_reference') {
           const found = referenceLookup(call.arguments, language, surface);
           trace.calls += 1; trace.categories.add('REFERENCE'); if (found.ok !== true) trace.failures += 1;
@@ -639,9 +650,11 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         } else if (toolkit) {
           const result = await toolkit.run(call.name, call.arguments, { card: context.card, language });
           trace.calls += 1; if (result.category) trace.categories.add(result.category); if (result.outcome !== 'OK') trace.failures += 1;
+          marketRead = result.category === 'MARKET_DATA' && result.outcome === 'OK';
           output = JSON.stringify(result.output);
         } else { trace.calls += 1; trace.failures += 1; output = JSON.stringify({ ok: false, code: 'TOOL_UNKNOWN' }); }
         if (trace.bytes + Buffer.byteLength(output, 'utf8') > budget.maxToolOutputBytes) output = JSON.stringify({ ok: false, code: 'TOOL_BUDGET_EXHAUSTED' });
+        else if (marketRead) marketData = true;
         trace.bytes += Buffer.byteLength(output, 'utf8'); facts.push(...addressValuesIn(output)); figures.push(...numbersInJson(output));
         outputs.set(call.call_id, output);
       })), left());

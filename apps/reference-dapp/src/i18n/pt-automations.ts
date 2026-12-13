@@ -20,6 +20,7 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
     'Nada está à sua espera. O FloFi pergunta-lhe aqui quando uma automação chegar à hora marcada ou uma condição for atingida.',
   'Your automations': 'As suas automações', 'No automations yet. Create one below.': 'Ainda não há automações. Crie uma abaixo.', 'Archived ({0})': 'Arquivadas ({0})',
   'Recent proposals': 'Propostas recentes', 'Prices: {0}.': 'Preços: {0}.', 'Chainlink feeds on Base (read-only)': 'feeds Chainlink na Base (só leitura)',
+  'Pending signatures': 'Assinaturas pendentes',
   'test fixture (MOCKED)': 'dados de teste (MOCKED)', 'no price source on this deployment': 'sem fonte de preços neste ambiente',
   '1 automation proposal is waiting for you.': '1 proposta de automação está à sua espera.', '{0} automation proposals are waiting for you.': '{0} propostas de automação estão à sua espera.',
   // Kinds, states, schedule

@@ -213,8 +213,10 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
     }),
     async listOccurrences(owner, filter, now) {
       const rows = (await db.query(`SELECT * FROM automation_occurrences WHERE tenant_id = $1 AND owner_namespace = $2 AND owner_account = $3
-          AND ($4::text IS NULL OR rule_id = $4) AND (NOT $5 OR (${OPEN} AND expires_at > $6)) ORDER BY created_at DESC, occurrence_id LIMIT $7`,
-      [tenantId, owner.namespace, owner.address, filter.ruleId ?? null, filter.open === true, now, Math.min(Math.max(1, filter.limit), 200)])).rows;
+          AND ($4::text IS NULL OR rule_id = $4) AND (NOT $5 OR (${OPEN} AND expires_at > $6))
+          AND (NOT $8 OR (state = 'COMPLETED' AND handoff_id IS NOT NULL AND expires_at > $6))
+          ORDER BY created_at DESC, occurrence_id LIMIT $7`,
+      [tenantId, owner.namespace, owner.address, filter.ruleId ?? null, filter.open === true, now, Math.min(Math.max(1, filter.limit), 200), filter.applied === true])).rows;
       return rows.map(occurrenceOf).map(o => lapsed(o, now));
     },
     async getOccurrence(owner, occurrenceId, now) {

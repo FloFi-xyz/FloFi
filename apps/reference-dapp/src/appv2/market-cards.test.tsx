@@ -31,7 +31,7 @@ describe('V2 start market cards', () => {
     expect(text(html)).toContain('Market data from CoinGecko');
     // Information only: the only controls are links to CoinGecko (each card, each price), opened in a new tab; the index is CoinGecko's own.
     expect([...html.matchAll(/<(button|a|input|form)\b[^>]*>/g)].map(match => /href="([^"]+)"/.exec(match[0])?.[1])).toEqual([MARKET_LINKS.marketCap,
-      COIN_PAGES.BTC, COIN_PAGES.ETH, COIN_PAGES.SOL, MARKET_LINKS.fearGreed]);
+      COIN_PAGES.BTC, COIN_PAGES.ETH, COIN_PAGES.SOL, MARKET_LINKS.fearGreed, 'https://www.coingecko.com/en/api']);
     expect(html.match(/<a [^>]*>/g)!.every(tag => tag.includes('target="_blank"') && tag.includes('rel="noopener noreferrer"'))).toBe(true);
     expect(MARKET_LINKS).toEqual({ marketCap: 'https://www.coingecko.com/en/charts', fearGreed: 'https://www.coingecko.com/en/charts/fear-and-greed-index' });
     expect(COIN_PAGES).toEqual({ BTC: 'https://www.coingecko.com/en/coins/bitcoin', ETH: 'https://www.coingecko.com/en/coins/ethereum', SOL: 'https://www.coingecko.com/en/coins/solana' });
@@ -74,5 +74,14 @@ describe('V2 start market cards', () => {
     expect(price(97123.45, 'PT')).toBe('$97.123');
     expect(percent(-0.456, 'PT')).toBe('-0,46%');
     expect(price(0.5, 'EN')).toBe('$0.5000');
+  });
+  // P01: while the overview loads (or is unavailable) the attribution line keeps its place, empty and hidden from assistive technology, so its
+  // arrival never inserts a row; each card keeps its loaded height in CSS (market-cards.module.css).
+  it('keeps the attribution line\'s slot while loading or unavailable, without any CoinGecko link or figure', () => {
+    for (const read of [{ state: 'loading' } as MarketRead, { state: 'done', overview: null } as MarketRead]) {
+      const html = render(read);
+      expect(html).toMatch(/<p class="[^"]*source[^"]*" aria-hidden="true">\u00a0<\/p>/);
+      expect(text(html)).not.toContain('Market data from CoinGecko');
+    }
   });
 });

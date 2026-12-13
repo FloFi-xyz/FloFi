@@ -4,6 +4,8 @@
 // drawer, never to the drawer behind it; the skip link reaches a main column every area has (focusable from the link, never a Tab stop); the
 // sidebar's separator states a value within its range when collapsed; the saved-plans control is a disclosure of the plans after it.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { LocaleProvider } from '../i18n/locale';
+import { AppV2Locale } from './locale';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ShellView } from '../components/app-shell';
 import { EditorChromeProvider } from '../components/editor-chrome';
@@ -166,5 +168,21 @@ describe('APPV2 card settings keep keyboard focus only (FRONTEND-UX-3, final rev
     expect(heldAfterPointer(held, outer as unknown as EventTarget)).toBeNull();
     expect(heldAfterPointer(held, null)).toBeNull();
     expect(heldAfterPointer(null, inner as unknown as EventTarget)).toBeNull();
+  });
+});
+
+describe('V2 signature shortcuts', () => {
+  for (const language of ['EN', 'PT'] as const) it('shares one count and links to the existing Automations run list in ' + language, () => {
+    for (const pendingSignatures of [0, 1, 2]) {
+      const current = { ...view('chat', '/app'), pendingSignatures };
+      const html = renderToStaticMarkup(<LocaleProvider initialLanguage={language}><AppV2Locale><EditorChromeProvider value={{ stepper: null }}>
+        <AppV2Shell view={current}/></EditorChromeProvider></AppV2Locale></LocaleProvider>);
+      const label = language === 'PT' ? ['1 assinatura pendente', '2 assinaturas pendentes'] : ['1 pending signature', '2 pending signatures'];
+      const href = 'href="/app/automations?pending=signatures"';
+      if (pendingSignatures === 0) { expect(html).not.toContain(href); expect(html).not.toContain(label[0]); continue; }
+      expect(html.split(href)).toHaveLength(3);
+      expect(html).toContain('aria-label="' + label[pendingSignatures - 1] + '">' + pendingSignatures + '</span>');
+      expect(html).toContain('>' + label[pendingSignatures - 1] + '</a>');
+    }
   });
 });

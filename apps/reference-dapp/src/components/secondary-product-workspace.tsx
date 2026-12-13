@@ -36,7 +36,7 @@ import { useFloFiPrivy } from '../accounts/privy-context';
 import { refreshCredentialsAccount } from '../state/destination-wallets';
 import { ecosystemOfAddress, SAVED_RECIPIENT_ECOSYSTEM_NAME, SAVED_RECIPIENT_LIMITS, type SavedRecipientEcosystem, type SavedRecipientStatus,
   type SavedRecipientView } from '../domain/saved-recipients';
-import { invalidateSavedRecipients, loadSavedRecipients, removeRecipientReference, renameRecipientReference, saveRecipientReference,
+import { invalidateSavedRecipients, loadSavedRecipients, removeRecipientReference, renameRecipientReference, revalidateSavedRecipients, saveRecipientReference,
   useSavedRecipients } from '../state/saved-recipients-store';
 
 type IconName = 'wallet' | 'agent' | 'key' | 'plus' | 'copy' | 'card' | 'secret';
@@ -476,6 +476,12 @@ function ScopedCredentials({ access }: { access?: DelegationAccess | undefined }
   return <CredentialsWorkspace key={conversationScope} access={access}/>;
 }
 const noChanges = () => () => undefined;
+/**
+ * P01 (BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001): the account this tab last read or drew in Credentials, for the session it belongs to
+ * (Privy user, or signed out). A later visit in the same session draws it at once while it is read again, instead of starting from nothing and
+ * inserting the signed-in sections when the read answers. Memory only; another session never sees it.
+ */
+let accountMemory: { readonly key: string; readonly value: AccountState } | null = null;
 function CredentialsWorkspace({ access }: { access?: DelegationAccess | undefined }) {
   const { t: tr } = useLocale();
   const evm = useBuild009Wallet();
@@ -489,21 +495,34 @@ function CredentialsWorkspace({ access }: { access?: DelegationAccess | undefine
   const bootstrap = useProductBootstrap();
   const privy = useFloFiPrivy();
   const sessionKey = privy && !privy.ready ? null : privy?.userId ?? 'signed-out';
-  const [initial] = useState(() => hydrating ? bootstrap.credentialsAccount : undefined);
+  // The page's own account (a hard load of Credentials) once; a later visit of the same session draws the account it last read while reading again.
+  const [initial] = useState(() => hydrating ? bootstrap.credentialsAccount : sessionKey !== null && accountMemory?.key === sessionKey ? accountMemory.value : undefined);
+  const [hydrated] = useState(() => hydrating && Boolean(bootstrap.credentialsAccount));
   const [account, setAccount] = useState<AccountState | null>(initial ?? null);
   const [accountLoaded, setAccountLoaded] = useState(Boolean(initial));
+  // Security review: a remembered account only shapes the page; deleting the account and its wallets' actions wait for this visit's own read
+  // (the server's read of this request at hydration, or the re-read below), since they act on whatever account the session cookie holds now.
+  const [confirmed, setConfirmed] = useState(hydrated);
   const [revision, setRevision] = useState(0);
   const loadAccount = useCallback(() => setRevision(previous => previous + 1), []);
   useEffect(() => {
-    if (initial && !revision) return;
-    // A client navigation can follow a session change in another tab.
-    invalidateSavedRecipients();
+    if (hydrated && !revision) return;
     let live = true;
+    const before = accountMemory?.key === sessionKey ? accountMemory.value.account?.accountId ?? null : undefined;
+    // A client navigation can follow a session change in another tab: the list already read stays shown while it is read again, and is dropped
+    // at once when the account read answers for another account (never shown for it).
+    if (before === undefined) invalidateSavedRecipients(); else void revalidateSavedRecipients();
+    // P01: a session the server verified as signed in reads its list now, beside the account read (not after it).
+    if (before === undefined && bootstrap.accountPresence?.signedIn === true && sessionKey !== 'signed-out') void loadSavedRecipients({ ifStale: true });
     void refreshCredentialsAccount(sessionKey).catch(() => null).then(value => {
-      if (live) { setAccount(value); setAccountLoaded(true); }
+      if (!live) return;
+      if (before !== undefined && (value?.account?.accountId ?? null) !== before) invalidateSavedRecipients();
+      setAccount(value); setAccountLoaded(true); setConfirmed(true);
     });
     return () => { live = false; };
-  }, [initial, revision, sessionKey]);
+  }, [hydrated, revision, sessionKey, bootstrap.accountPresence?.signedIn]);
+  // What this session last drew, for its next visit (never kept for an unknown session while Privy restores).
+  useEffect(() => { if (sessionKey !== null && account) accountMemory = { key: sessionKey, value: account }; }, [sessionKey, account]);
   // A Google/Apple/email link that failed returns here with a classified code.
   useEffect(() => {
     const code = new URLSearchParams(window.location.search).get('account_error');
@@ -513,6 +532,11 @@ function CredentialsWorkspace({ access }: { access?: DelegationAccess | undefine
   if (evm.account) active.push({ ecosystem: 'evm', address: evm.account, providerKey: evm.provider?.key ?? 'injected', providerName: evm.provider?.name ?? 'Browser wallet', network: evmNetworkRef(evm.chainId) });
   if (solana.session) active.push({ ecosystem: 'solana', address: solana.session.account.address, providerKey: solana.session.wallet.name, providerName: solana.session.wallet.name, network: solana.session.chain });
   const signedIn = Boolean(account?.availability.accounts && account.account);
+  // P01: the server verified this page's signed-in session (`bootstrap.accountPresence`). While the account itself is read, the signed-in
+  // sections (Bitcoin wallet, sign-in methods) are drawn already, so they are not inserted above Cards when the read answers. A browser whose
+  // Privy session is known to be signed out never uses it, and an answer without an account removes them.
+  const signedInPending = !accountLoaded && bootstrap.accountPresence?.signedIn === true && sessionKey !== 'signed-out';
+  const signedInLayout = signedIn || signedInPending;
   const entries = walletInventory({ account: signedIn ? account!.account!.wallets : [], saved: credentials.wallets, active,
     isFloFiProvider: wallet => isFloFiWalletChoice({ ecosystem: wallet.ecosystem, key: wallet.providerKey }) });
   const busy = evm.busy || solana.busy;
@@ -562,15 +586,15 @@ function CredentialsWorkspace({ access }: { access?: DelegationAccess | undefine
       {account?.availability.accounts && !account.account && <p className="ux-panel-text">{tr('Sign in to create or import FloFi wallets that stay with your account. Wallets added here are saved on this device only.')}{' '}
         <a href="/login?returnTo=%2Fapp%2Fcredentials">{tr('Sign in')}</a></p>}
       {entries.length ? <ul className="ux-list">{entries.map(entry => <li key={entry.key}><WalletCredentialCard
-        entry={entry} busy={busy} accountView={signedIn ? account : null} onConnect={target => void activate(target)} onDisconnect={() => disconnect(entry)} onSave={save}
+        entry={entry} busy={busy} accountView={signedIn && confirmed ? account : null} onConnect={target => void activate(target)} onDisconnect={() => disconnect(entry)} onSave={save}
         onStatus={setStatus} onAccountChanged={loadAccount}/></li>)}</ul>
         : walletsLoading ? <p className="ux-panel-text" role="status">{tr('Loading wallets…')}</p>
           : <p className="ux-panel-text">{tr("Add a wallet to save its public address here. FloFi never holds your keys.")}</p>}
     </section>
-    {signedIn && <BitcoinWallet key={account?.account?.accountId}/>}
+    {signedInLayout && <BitcoinWallet key={account?.account?.accountId ?? 'session'}/>}
     <SavedRecipientsSection account={account}/>
     {/* BUILD-FLOFI-IDENTITY-RECOVERY-UX-001: the account's sign-in methods (Google, email, wallet) live on their own page, outside the product. */}
-    {signedIn && <section className="ux-panel ux-panel-row" aria-labelledby="credentials-sign-in">
+    {signedInLayout && <section className="ux-panel ux-panel-row" aria-labelledby="credentials-sign-in">
       <div className="ux-row"><span className="ux-row-icon"><WorkspaceIcon name="key" size={22}/></span>
         <div className="ux-row-main"><h2 id="credentials-sign-in" className="ux-row-name">{tr("Sign-in methods")}</h2>
           <p className="ux-row-meta">{tr("Add Google or an email so they open this same account.")}</p></div>
@@ -591,7 +615,7 @@ function CredentialsWorkspace({ access }: { access?: DelegationAccess | undefine
     {/* BUILD-AUTOMATION-002: execution Credentials (only where delegated execution is enabled; otherwise nothing renders). */}
     <ExecutionCredentials access={access}/>
     {/* Board 13: deleting the account sits last, collapsed; its own confirmation and protections are unchanged. */}
-    {signedIn && <DangerZone state={account!}/>}
+    {signedIn && confirmed && <DangerZone state={account!}/>}
     {cardEntry && <CardEntryDialog onClose={() => setCardEntry(false)} onAdded={label => { setCardEntry(false); setStatus(`${label} added to Credentials.`); }}/>}
   </div>;
 }

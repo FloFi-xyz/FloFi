@@ -194,7 +194,7 @@ export function createAutomationService(deps: ServiceDeps) {
   }
 
   /** The owner's view of one occurrence: its approval state and, once applied, the runs of the owner's own wallet that reviewed exactly it. */
-  async function occurrenceView(o: OccurrenceRecord, names: ReadonlyMap<string, string>, withProgress: boolean, notified: ReadonlyMap<string, OccurrenceView['notifications']>): Promise<OccurrenceView> {
+  async function occurrenceView(o: OccurrenceRecord, names: ReadonlyMap<string, string>, withProgress: boolean, notified: ReadonlyMap<string, OccurrenceView['notifications']>, reads = onceEachRun(deps.runtime)): Promise<OccurrenceView> {
     let approval: OccurrenceView['approval'] = null;
     if (o.handoffId && withProgress) {
       const h = await deps.handoffs.forRequester(o.handoffId, ruleScope(o.ruleId), deps.now());
@@ -202,7 +202,7 @@ export function createAutomationService(deps: ServiceDeps) {
         if (h.status === 'APPLIED' && o.state === 'APPROVAL_CREATED') await store.completeApproval(o.occurrenceId, h.handoffId, deps.now()).catch(() => false);
         // The viewer IS the owner (a verified session) and the claim policy only lets the owner's wallet claim: reading the owner's own runs
         // needs no sharing choice. Runs of any other wallet are never read.
-        const claimant = h.claimed && sameOwner(o.owner, h.claimed) ? h.claimed.address : null, reads = onceEachRun(deps.runtime);
+        const claimant = h.claimed && sameOwner(o.owner, h.claimed) ? h.claimed.address : null;
         // BUILD-FLOFI-E2E-RELIABILITY-001 (workflow review): a failed run read is INCOMPLETE — never turned back into "no runs" (it read as
         // "Intention only — not simulated or sent yet" for a proposal whose swap may have executed).
         const read = claimant ? await sharedRunsRead({ ...h, shareStatus: true } as HandoffRecord, reads, deps.handoffs).catch(() => ({ runs: [], complete: false, truncated: false })) : null;
@@ -242,11 +242,20 @@ export function createAutomationService(deps: ServiceDeps) {
   return {
     async overview(owner: Owner): Promise<OverviewView> {
       const now = deps.now(), rules = await store.listRules(owner), names = new Map(rules.map(r => [r.ruleId, r.name]));
-      const occurrences = await store.listOccurrences(owner, { limit: 60 }, now);
+      // Applied proposals leave the open list before a wallet request exists. Read the still-live
+      // handoffs independently of the short history window and share each run lookup across proposals.
+      const [occurrences, applied] = await Promise.all([store.listOccurrences(owner, { limit: 60 }, now),
+        store.listOccurrences(owner, { applied: true, limit: 200 }, now)]);
+      const reads = onceEachRun(deps.runtime);
       const open = occurrences.filter(o => o.state === 'PENDING_OWNER' || o.state === 'APPROVAL_CREATED');
       const notified = await notificationsOf(owner, occurrences.slice(0, 30));
-      const pending = await Promise.all(open.map(o => occurrenceView(o, names, true, notified)));
-      const recent = await Promise.all(occurrences.filter(o => !open.includes(o)).slice(0, 20).map((o, i) => occurrenceView(o, names, i < 5 && o.handoffId !== null, notified)));
+      const pending = await Promise.all(open.map(o => occurrenceView(o, names, true, notified, reads)));
+      const history = occurrences.filter(o => !open.includes(o)).slice(0, 20);
+      const live = new Set(applied.map(o => o.occurrenceId));
+      const shown = new Set([...history, ...open].map(o => o.occurrenceId));
+      const candidates = [...history, ...applied.filter(o => !shown.has(o.occurrenceId))];
+      const progress = await Promise.all(candidates.map((o, i) => occurrenceView(o, names, o.handoffId !== null && (i < 5 || live.has(o.occurrenceId)), notified, reads)));
+      const recent = progress.filter((o, i) => i < history.length || o.approval?.runs.some(run => run.reviewExpiresAt));
       const counts = new Map<string, number>();
       for (const o of pending) if (o.state === 'PENDING_OWNER' || o.state === 'APPROVAL_CREATED') counts.set(o.ruleId, (counts.get(o.ruleId) ?? 0) + 1);
       const linked = deps.telegramAvailable ? (await targetsOf(deps.db, config.tenantId, owner, now)).find(t => t.channel === 'TELEGRAM') ?? null : null;

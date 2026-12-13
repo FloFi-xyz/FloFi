@@ -31,7 +31,7 @@ export type RuleView = {
 };
 /** Issue #149: one recorded wallet request of a run (public facts only: no calldata, nonce or signature). */
 export type RunAttemptView = { readonly step: string; readonly state: string; readonly transactionHash: string | null; readonly reconciled: boolean };
-export type RunView = { readonly executionId: string; readonly status: string; readonly reconciled: boolean; readonly terminal: boolean; readonly errorCode: string | null;
+export type RunView = { readonly reviewExpiresAt?: string; readonly executionId: string; readonly status: string; readonly reconciled: boolean; readonly terminal: boolean; readonly errorCode: string | null;
   readonly evidenceEnvironment: string | null; readonly evidenceOutcome: string | null; readonly evidenceBundleHash: string | null;
   /**
    * Issue #149: the run's recorded attempts and observation flag, so the History distinguishes a simulation, a refusal, a submission, an

@@ -100,6 +100,9 @@ export const portugueseAppV2: Readonly<Record<string, string>> = {
   'Use a saved plan': 'Usar um plano salvo',
   'Send': 'Enviar',
   'Repeat a saved plan': 'Repetir um plano salvo',
+  '1 pending signature': '1 assinatura pendente',
+  '{0} pending signatures': '{0} assinaturas pendentes',
+  'Pending signatures': 'Assinaturas pendentes',
   'Build on the canvas': 'Montar no canvas',
   // Build 10: the start's market cards (market-cards.tsx).
   'Market overview': 'Panorama do mercado',

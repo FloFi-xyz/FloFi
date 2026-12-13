@@ -15,6 +15,18 @@ const SOL_MINT = 'So11111111111111111111111111111111111111112', OTHER = 'DezXAZ8
 const block = (value: unknown) => `\`\`\`flofi\n${JSON.stringify(value)}\n\`\`\``;
 
 describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: rich AI replies', () => {
+  it('links only the fixed provider credit for market and portfolio sources in both languages', () => {
+    for (const source of ['Source: GeckoTerminal via CoinGecko', 'Fonte: API da CoinGecko', 'PnL: CoinGecko', '- Source: CoinGecko onchain data', 'Fonte: dados onchain da CoinGecko', 'Preços: preços de referência onchain da CoinGecko']) {
+      const out = html(source + ' [site](https://example.org)');
+      expect(out).toContain('href="https://www.coingecko.com/en/api"');
+      expect(out).not.toContain('example.org');
+    }
+    const plain = renderToStaticMarkup(createElement(CopilotMessage, { text: '**token**\nPrices: CoinGecko onchain reference prices',
+      disabled: false, onPick: () => undefined }));
+    expect(plain).toContain('**token**');
+    expect(plain).toContain('href="https://www.coingecko.com/en/api"');
+    expect(html('Source: Chainlink')).not.toContain('href=');
+  });
   it('renders Markdown without showing its syntax: headings, emphasis, lists, tables, separators, code and quotes', () => {
     const out = html([
       '## Market today', '', 'The **highest** pool volume is *in a sample*, ~~not~~ the whole market. Use `screen`.', '',
@@ -95,8 +107,9 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: rich AI replies', () => {
 
   it('formats figures compactly without changing them, in the interface language', () => {
     expect(formatFigure(4_512_345.67, 'usd', undefined, 'EN')).toBe('$4.51M');
-    expect(formatFigure(1.2345, 'usd', undefined, 'EN')).toBe('$1.23');
-    expect(formatFigure(0.000012345, 'usd', undefined, 'EN')).toBe('$0.00001235');
+    expect(formatFigure(1.2345, 'usd', undefined, 'EN')).toBe('$1.2345');
+    expect(formatFigure(0.000012345, 'usd', undefined, 'EN')).toBe('$0.000012345');
+    expect(formatFigure(0.0000123456789, 'usd', undefined, 'EN')).toBe('$0.0000123457');
     expect(formatFigure(12.3456, 'percent', undefined, 'PT')).toBe('12,35%');
     expect(formatFigure(1.5, 'token', 'SOL', 'EN')).toBe('1.5 SOL');
     expect(formatFigure(19901, 'number', undefined, 'EN')).toBe('19,901');

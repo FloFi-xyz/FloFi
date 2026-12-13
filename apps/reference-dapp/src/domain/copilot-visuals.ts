@@ -179,6 +179,23 @@ export function parseVisual(json: string): Visual | null {
   }
 }
 
+/**
+ * BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001 (P10): one of FloFi's own blocks in a deterministic answer (market comparison, research,
+ * portfolio), written exactly as the chat reads it, or null when it would not pass `parseVisual` (the caller keeps its Markdown then). The same
+ * closed vocabulary and renderer as the agent's blocks: no other format. Its figures are the answer's own facts, never a model's.
+ */
+export function visualFence(visual: Visual): string | null {
+  const json = JSON.stringify(visual);
+  return parseVisual(json) ? `\`\`\`${VISUAL_LANGUAGE}\n${json}\n\`\`\`` : null;
+}
+/** Provider text fit for a block's label or title: one line, no control, invisible or bidirectional characters or angle brackets, at most `max`. */
+export function visualLabel(value: string | null | undefined, max: number): string | undefined {
+  // eslint-disable-next-line no-control-regex
+  const clean = (value ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff<>]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!clean) return undefined;
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
+
 /** Every number a block would show, and whether it is shown as a percentage (a structural 100 of a percentage bar is the scale, not a figure). */
 export function visualFigures(visual: Visual): { readonly value: number; readonly percent: boolean }[] {
   const at = (value: number, format: VisualFormat) => ({ value, percent: format === 'percent' });

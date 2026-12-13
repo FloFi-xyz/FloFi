@@ -19,7 +19,8 @@ import { SOLANA_MAINNET_CHAIN as SOLANA, SOLANA_MAINNET_TOKENS } from '@defi-wor
 import { NETWORKS, networkIdentity, networkOfCopilot } from './network-registry';
 import { onchainNetwork } from './onchain-market';
 import { translate } from '../i18n/translate';
-import { marketNetworksMentioned, pctText, shownInert, unavailableText, usdText, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
+import { markdownText, marketNetworksMentioned, pctText, shownInert, unavailableText, usdText, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
+import { visualFence, visualLabel, type Visual, type VisualFigure } from './copilot-visuals';
 import { PORTFOLIO_HISTORY_ASSETS, PORTFOLIO_MAX_DAYS, signedCents, type PortfolioScope, type PortfolioAnalysis, type PortfolioAsset, type PortfolioPnl } from './portfolio-intelligence';
 import { formatAllocationShare, formatObservedAt, formatTokenAmount, formatUsdValue, normalizeEvmAddress, shortAddress } from './wallet-portfolio';
 
@@ -224,6 +225,7 @@ function pnlLines(analysis: PortfolioAnalysis, language: Language, detailed: boo
     if (summaries.some(n => n.pnl.status === 'OK' && n.pnl.morePages)) lines.push(translate(language, 'CoinGecko lists more traded tokens than FloFi read; held ones may be missing above.'));
     lines.push(translate(language, 'FloFi does not recompute these figures. Deposits, withdrawals and transfers are not trades, and price moves of what you hold are not realized profit.'));
   }
+  if (summaries.some(n => n.pnl.status === 'OK')) lines.push('PnL: CoinGecko');
   return lines;
 }
 function moveText(asset: PortfolioAsset, language: Language): string {
@@ -277,7 +279,7 @@ function footer(analysis: PortfolioAnalysis, language: Language): string[] {
   const lines = analysis.networks ? analysis.networks.filter(n => n.status === 'READ').map(n =>
     translate(language, '{0} on-chain balances read at {1}.', n.name, when(n.observedAt, language))) : [analysis.slot !== null ? translate(language, 'Balances: read on chain from Solana mainnet-beta at {0} (slot {1}).', when(analysis.observedAt, language), String(analysis.slot))
     : translate(language, 'Balances: read on chain from Solana mainnet-beta at {0}.', when(analysis.observedAt, language))];
-  if (analysis.prices.retrievedAt) lines.push(analysis.prices.stale
+  if (analysis.prices.retrievedAt && analysis.assets.some(a => a.valueSource === 'COINGECKO')) lines.push(analysis.prices.stale
     ? translate(language, 'Prices: CoinGecko onchain reference prices (GeckoTerminal), retrieved {0} and served from FloFi\'s cache after a failed refresh; not executable quotes.', when(analysis.prices.retrievedAt, language))
     : translate(language, 'Prices: CoinGecko onchain reference prices (GeckoTerminal), retrieved {0}; not executable quotes.', when(analysis.prices.retrievedAt, language)));
   if (analysis.assets.some(asset => asset.valueSource === 'COINGECKO_NATIVE'))
@@ -319,8 +321,165 @@ const UNSUPPORTED_TEXT = {
 } as const;
 export const portfolioUnsupportedText = (reason: keyof typeof UNSUPPORTED_TEXT, language: Language): string => translate(language, UNSUPPORTED_TEXT[reason]);
 
-/** The text of an analysis for the question asked. */
-export function portfolioAnswerText(ask: PortfolioAsk, view: PortfolioView, language: Language): string {
+// ---------------------------------------------------------------------------------------------------------------- P10: the web chat's cards
+/**
+ * BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001 (P10): the same analysis in the web chat as FloFi's existing cards, charts and tables
+ * (`domain/copilot-visuals.ts`, drawn by `components/copilot-rich-text.tsx`) instead of long lines. Every figure is the analysis's own (no PnL,
+ * total or share is computed here); what is missing, partial or unvalued is still said; balances' read times and slots, and full contracts, are
+ * left to the conversation's list and the research of one holding. A block that would not pass the chat's checks is simply not written.
+ */
+const decimalNumber = (value: string | null): number | null => value !== null && /^-?\d+(?:\.\d+)?$/.test(value) ? Number(value) : null;
+const networkName = (chain: string) => networkIdentity(chain)?.name ?? chain;
+const cell = (value: string) => markdownText(value);
+const mdTable = (header: readonly string[], align: readonly ('l' | 'r')[], rows: readonly (readonly string[])[]) => [`| ${header.join(' | ')} |`,
+  `|${align.map(side => side === 'r' ? '--:' : ':--').join('|')}|`, ...rows.map(row => `| ${row.join(' | ')} |`)].join('\n');
+const markOf = (asset: PortfolioAsset) => {
+  const symbol = visualLabel(shownText(asset.symbol), 20);
+  return symbol ? { symbol, ...asset.chain === SOLANA ? { mint: asset.mint ?? WSOL } : {} } : undefined;
+};
+const shownText = (value: string | null) => shownInert(value, 20);
+/**
+ * A holding in a chart: its symbol, then its network in a multichain analysis (kept visible first on a narrow screen), then its name only when
+ * another holding on the same network shares the symbol.
+ */
+const barLabel = (asset: PortfolioAsset, multichain: boolean, all: readonly PortfolioAsset[]) => {
+  const symbol = shownText(asset.symbol) ?? '?';
+  const shared = all.filter(other => other.chain === asset.chain && (shownText(other.symbol) ?? '?').toLowerCase() === symbol.toLowerCase()).length > 1;
+  const name = shared ? shownInert(asset.name, 24) : null;
+  return visualLabel(`${symbol}${multichain ? ` · ${networkName(asset.chain)}` : ''}${name ? ` (${name})` : ''}`, 60) ?? '?';
+};
+function metricsBlock(analysis: PortfolioAnalysis, language: Language, extra: readonly VisualFigure[] = []): string[] {
+  const total = decimalNumber(analysis.valuation.totalUsd), c = analysis.concentration;
+  const items: VisualFigure[] = [{ label: translate(language, analysis.valuation.complete ? 'Total value' : 'Total value (partial)'), value: total, format: 'usd' },
+    { label: translate(language, 'Valued holdings'), value: analysis.valuation.valued, format: 'number' },
+    ...c && c.valued > 1 ? [{ label: translate(language, 'Largest holding'), value: c.largestPerMille / 10, format: 'percent' as const }] : [],
+    ...c && c.valued > 3 ? [{ label: translate(language, 'Three largest'), value: c.top3PerMille / 10, format: 'percent' as const }] : [], ...extra];
+  const block = visualFence({ type: 'metrics', items: items.slice(0, 6) });
+  return block ? [block] : [];
+}
+function allocationBlock(analysis: PortfolioAnalysis, language: Language): string[] {
+  const multichain = !!analysis.networks, valued = analysis.assets.filter(asset => asset.valueUsd !== null && asset.perMille !== null);
+  if (valued.length < 2) return [];
+  const visual: Visual = { type: 'bar', title: translate(language, 'Share of the valued total'), format: 'percent',
+    items: valued.slice(0, 12).map(asset => ({ label: barLabel(asset, multichain, analysis.assets), value: asset.perMille! / 10, ...markOf(asset) ? { asset: markOf(asset)! } : {} })),
+    ...valued.length > 12 ? { note: translate(language, 'The 12 largest valued holdings.') } : {} };
+  const block = visualFence(visual);
+  return block ? [block] : [];
+}
+function holdingsTable(analysis: PortfolioAnalysis, language: Language, withChange: boolean): string[] {
+  const list = shown(analysis), multichain = !!analysis.networks;
+  if (!list.length) return [];
+  const balance = (asset: PortfolioAsset) => asset.tokenUnits ? translate(language, '{0} underlying shares · {1} on-chain tokens', amount(asset, language),
+    formatTokenAmount(asset.tokenUnits, asset.decimals, language)) : amount(asset, language);
+  // The token as one cell (frontend review: a narrow table on mobile): native coins say so, a name only when it adds something, and the network
+  // in a multichain analysis.
+  const token = (asset: PortfolioAsset) => {
+    const symbol = shownInert(asset.symbol, 20) ?? translate(language, 'unnamed token'), name = shownInert(asset.name, 24);
+    const base = asset.native ? identity(asset, language) : name && name.toLowerCase() !== symbol.toLowerCase() ? `${symbol} (${name})` : symbol;
+    return multichain ? `${base} · ${networkName(asset.chain)}` : base;
+  };
+  const header = ['#', translate(language, 'Token'), translate(language, 'Balance'), translate(language, 'Value'),
+    translate(language, 'Weight'), ...withChange ? [translate(language, '24h price')] : []];
+  const align: ('l' | 'r')[] = ['r', 'l', 'r', 'r', 'r', ...withChange ? ['r' as const] : []];
+  const rows = list.map(asset => [asset.position === null ? '·' : String(asset.position), cell(token(asset)),
+    cell(balance(asset)), asset.valueUsd === null ? cell(translate(language, 'not valued')) : cell(usd(asset.valueUsd, language)),
+    asset.valueUsd === null ? '—' : cell(formatAllocationShare(asset.perMille ?? 0, language)), ...withChange ? [cell(pctText(asset.change24h, language, true))] : []]);
+  const unvalued = list.filter(asset => asset.valueUsd === null).map(asset => `${token(asset)}: ${translate(language, 'not valued: {0}', unvaluedText(asset, language))}`);
+  return [mdTable(header, align, rows), ...[...unvalued, ...restLine(analysis, language)].length ? [[...unvalued, ...restLine(analysis, language)].map(line => `- ${cell(line)}`).join('\n')] : []];
+}
+function pnlBlocks(analysis: PortfolioAnalysis, language: Language, detailed: boolean): string[] {
+  const out: string[] = [];
+  const networks = analysis.networks ?? [{ name: 'Solana', pnl: analysis.pnl }];
+  const ok = networks.filter(n => n.pnl.status === 'OK');
+  if (analysis.networks && ok.length) out.push(mdTable([translate(language, 'Network'), translate(language, 'Realized PnL'), translate(language, 'Unrealized PnL')], ['l', 'r', 'r'],
+    networks.map(({ name, pnl }) => pnl.status === 'OK' ? [cell(name), cell(signedNumberUsd(pnl.realizedUsd, language)), cell(signedNumberUsd(pnl.unrealizedUsd, language))]
+      : [cell(name), cell(pnlReason(pnl.reason, language)), '—'])));
+  else if (!analysis.networks && analysis.pnl.status === 'OK') {
+    const card = visualFence({ type: 'metrics', items: [{ label: translate(language, 'Realized PnL'), value: analysis.pnl.realizedUsd, format: 'usd' },
+      { label: translate(language, 'Unrealized PnL'), value: analysis.pnl.unrealizedUsd, format: 'usd' }] });
+    if (card) out.push(card);
+  }
+  const lines: string[] = [];
+  if (!ok.length) lines.push(analysis.networks ? translate(language, 'CoinGecko PnL unavailable for the selected networks.') : translate(language, 'CoinGecko\'s wallet PnL: {0}. FloFi does not estimate it.', pnlReason(analysis.pnl.status === 'OK' ? '' : analysis.pnl.reason, language)));
+  else lines.push(translate(language, 'PnL: CoinGecko\'s all-time figures from the trades it tracked; FloFi does not recompute them.'));
+  for (const { name, pnl } of ok) if (pnl.status === 'OK' && pnl.stale) lines.push(translate(language, '{0} PnL is cached from {1}.', name, when(pnl.retrievedAt, language)));
+  if (detailed) {
+    const assets = analysis.assets.filter(item => item.pnl);
+    if (assets.length) out.push(mdTable([translate(language, 'Token'), translate(language, 'Realized PnL'), translate(language, 'Unrealized PnL')], ['l', 'r', 'r'],
+      assets.map(asset => [cell(label(asset, language)), cell(signedNumberUsd(asset.pnl!.realizedUsd, language)), cell(signedNumberUsd(asset.pnl!.unrealizedUsd, language))])));
+    if (ok.some(n => n.pnl.status === 'OK' && n.pnl.morePages)) lines.push(translate(language, 'CoinGecko lists more traded tokens than FloFi read; held ones may be missing above.'));
+    if (ok.length) lines.push(translate(language, 'Deposits, withdrawals and transfers are not trades, and price moves of what you hold are not realized profit.'));
+  }
+  return [...out, ...lines.length ? [lines.map(line => `- ${cell(line)}`).join('\n')] : []];
+}
+function moversBlocks(view: PortfolioView, language: Language): string[] {
+  const { analysis } = view, days = analysis.performance.days, listed = shown(analysis), multichain = !!analysis.networks;
+  const moved = listed.filter(asset => asset.period && !asset.period.unavailable && asset.period.changePercentage !== null)
+    .toSorted((a, b) => b.period!.changePercentage! - a.period!.changePercentage!);
+  const unmeasured = listed.filter(asset => !moved.includes(asset));
+  const out: string[] = [];
+  const chart = moved.length ? visualFence({ type: 'bar', title: translate(language, 'Price change ({0})', periodName(days, language)), format: 'percent',
+    items: moved.slice(0, 12).map(asset => ({ label: barLabel(asset, multichain, listed), value: asset.period!.changePercentage!, ...markOf(asset) ? { asset: markOf(asset)! } : {} })) }) : null;
+  const notes = [...unmeasured.length ? [translate(language, 'Not measured: {0}', unmeasured.map(asset => `${label(asset, language)} (${asset.period?.unavailable ? moveReason(asset.period.unavailable, language) : asset.unvalued ? unvaluedText(asset, language) : translate(language, 'not stated')})`).join('; '))] : [],
+    translate(language, 'These are price moves of the tokens (CoinGecko), not your profit or loss.'), ...days === 1 ? [translate(language, 'CoinGecko states a rolling 24-hour change, not a calendar day.')] : []];
+  // Without the chart (a block that does not pass the checks), the same lines as the plain answer, escaped, without repeating the notes.
+  if (chart) out.push(chart);
+  else if (moved.length) out.push(moversLines(view, language).filter(line => !notes.includes(line) && !line.startsWith(translate(language, 'Not measured: {0}', '').trim()))
+    .map(cell).join('\n'));
+  else out.push(cell(translate(language, 'None of your measured holdings rose in price ({0}).', periodName(days, language))));
+  return [...out, notes.map(line => `- ${cell(line)}`).join('\n')];
+}
+function performanceBlocks(view: PortfolioView, language: Language): string[] {
+  const { analysis } = view, perf = analysis.performance, multichain = !!analysis.networks;
+  const valued = analysis.assets.filter(asset => asset.valueUsd !== null && (asset.position === null || asset.position <= PORTFOLIO_LISTED));
+  const estimate = decimalNumber(perf.estimatedChangeUsd);
+  const card = visualFence({ type: 'metrics', items: [{ label: translate(language, 'Estimated change ({0})', periodName(perf.days, language)), value: estimate, format: 'usd' },
+    { label: translate(language, 'Holdings measured'), value: perf.measured, format: 'number' }, { label: translate(language, 'Valued holdings'), value: perf.asked, format: 'number' },
+    { label: translate(language, 'Value covered'), value: decimalNumber(perf.coveredValueUsd), format: 'usd' }] });
+  const rows = valued.map(asset => [cell(barLabel(asset, false, valued)), ...multichain ? [cell(networkName(asset.chain))] : [],
+    cell(asset.period?.unavailable ? translate(language, 'not measured: {0}', moveReason(asset.period.unavailable, language)) : pctText(asset.period?.changePercentage ?? null, language, true)),
+    cell(asset.period?.estimatedChangeUsd ? signedUsd(asset.period.estimatedChangeUsd, language) : translate(language, 'not stated'))]);
+  const notes = [...estimate === null ? [translate(language, 'No price move could be measured for your valued holdings over this period.')] : [],
+    translate(language, 'An estimate from price moves only, as if your current balances had been held the whole period: not profit, and not your actual return (deposits, withdrawals, transfers and trades are not counted).'),
+    perf.days === 1 ? translate(language, 'CoinGecko states a rolling 24-hour change, not a calendar day.') : translate(language, 'Start prices are daily closes from CoinGecko\'s charts (the token\'s own, or its most liquid pool\'s).')];
+  return [...card ? [card] : [], ...rows.length ? [mdTable([translate(language, 'Token'), ...multichain ? [translate(language, 'Network')] : [], translate(language, 'Price change'),
+    translate(language, 'On the current balance')], ['l', ...multichain ? ['l' as const] : [], 'r', 'r'], rows)] : [], notes.map(line => `- ${cell(line)}`).join('\n')];
+}
+/** One line of sources instead of a line per network: when balances and prices were read, and what else priced a holding. */
+function sourcesLine(analysis: PortfolioAnalysis, language: Language): string {
+  const read = analysis.networks?.filter(n => n.status === 'READ').map(n => n.observedAt).filter((at): at is string => !!at).sort()[0] ?? analysis.observedAt;
+  const parts = [translate(language, 'Balances read on chain: {0}.', when(read, language))];
+  if (analysis.prices.retrievedAt && analysis.assets.some(a => a.valueSource === 'COINGECKO')) parts.push(analysis.prices.stale
+    ? translate(language, 'Prices: CoinGecko onchain reference, {0} (cached after a failed refresh); not executable quotes.', when(analysis.prices.retrievedAt, language))
+    : translate(language, 'Prices: CoinGecko onchain reference, {0}; not executable quotes.', when(analysis.prices.retrievedAt, language)));
+  if (analysis.assets.some(asset => asset.valueSource === 'COINGECKO_NATIVE')) parts.push(translate(language, 'Native ETH uses the CoinGecko Ether reference price.'));
+  if (analysis.assets.some(asset => asset.valueSource === 'CHAINLINK')) parts.push(translate(language, 'Chainlink provides verified fallback prices where available.'));
+  if (analysis.assets.some(asset => asset.tokenUnits)) parts.push(translate(language, 'Stock token values use the on-chain token price and token count. Share amounts reflect the Robinhood multiplier.'));
+  return parts.join(' ');
+}
+function portfolioRichText(ask: PortfolioAsk, view: PortfolioView, language: Language): string {
+  const { analysis } = view, list = shown(analysis);
+  const blocks: string[] = [`### ${cell(headline(view, language))}`];
+  if (ask === 'MOVERS') blocks.push(...moversBlocks(view, language));
+  else if (ask === 'PERFORMANCE') blocks.push(...performanceBlocks(view, language), ...pnlBlocks(analysis, language, false));
+  else if (ask === 'PNL') blocks.push(...pnlBlocks(analysis, language, true));
+  else {
+    blocks.push(...metricsBlock(analysis, language));
+    if (ask !== 'VALUE') blocks.push(...allocationBlock(analysis, language));
+    blocks.push(...holdingsTable(analysis, language, ask === 'OVERVIEW'));
+    if (ask === 'OVERVIEW') blocks.push(...pnlBlocks(analysis, language, false));
+  }
+  const coverage = coverageLines(analysis, language);
+  blocks.push(coverage.map(line => `- ${cell(line)}`).join('\n'), cell(sourcesLine(analysis, language)));
+  if (analysis.mocked) blocks.push(cell(translate(language, 'Test data: these balances or prices come from a loopback harness or a fixture, not from the public network.')));
+  if (list.some(asset => asset.position !== null)) blocks.push(cell(translate(language, 'Refer to a holding by its number ("research the 2nd"), or ask about another period ("and over 30 days?").')));
+  blocks.push(`*${cell(translate(language, 'Read only: nothing was proposed, signed or sent. Information only: not a recommendation.'))}*`);
+  return blocks.join('\n\n');
+}
+
+/** The text of an analysis for the question asked. `rich` (the web chat): FloFi's cards, charts and tables (P10); else plain lines (a chat channel). */
+export function portfolioAnswerText(ask: PortfolioAsk, view: PortfolioView, language: Language, rich = false): string {
+  if (rich) return portfolioRichText(ask, view, language);
   const { analysis } = view, list = shown(analysis);
   const body: string[] = [headline(view, language)];
   if (ask === 'MOVERS') body.push(...moversLines(view, language));
@@ -345,7 +504,7 @@ export function portfolioList(analysis: PortfolioAnalysis): MarketTokenRef[] {
  * The answer to a portfolio turn from the facts read this message, or the read FloFi needs first. `context`: what the next message may refer to
  * (the numbered holdings, for this owner). When the surface already read this message and still lacks the answer, FloFi says what it could not read.
  */
-export function portfolioAnswer(turn: AnalysisTurn, owner: string, facts: readonly PortfolioFact[] | undefined, read: boolean, language: Language, solana: string | null):
+export function portfolioAnswer(turn: AnalysisTurn, owner: string, facts: readonly PortfolioFact[] | undefined, read: boolean, language: Language, solana: string | null, rich = false):
   { readonly text: string; readonly read?: { readonly kind: 'PORTFOLIO'; readonly owner: string; readonly days: number; readonly scope?: PortfolioScope };
     readonly context?: MarketContext & { readonly portfolio: PortfolioContext } } {
   const chains = turn.chains ?? [...EVM_CHAINS, ...solana ? [SOLANA] : []];
@@ -359,6 +518,6 @@ export function portfolioAnswer(turn: AnalysisTurn, owner: string, facts: readon
       return { text: translate(language, 'No balances could be read for the selected networks ({0}).', found.unavailable) };
     return { text: portfolioUnavailableText(found.unavailable ?? 'PORTFOLIO_UNAVAILABLE', language) };
   }
-  return { text: portfolioAnswerText(turn.ask, found.view, language),
+  return { text: portfolioAnswerText(turn.ask, found.view, language, rich),
     context: { list: portfolioList(analysis), ask: null, focus: [], portfolio: { owner, ask: turn.ask, days: turn.days, ...selection } } };
 }
