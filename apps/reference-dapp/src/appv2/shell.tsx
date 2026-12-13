@@ -16,6 +16,7 @@ import { bindConversationScope, chooseHistory, deleteRecent, dropStashedVisit, e
   refreshHistory, scheduleConversationSync, searchKept, stashedVisit, stashVisitForSignIn, syncConversation, type VisitConversation } from './conversation-sync';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { CONVERSATION_ID } from '../domain/conversation-history';
+import { BUILD_ENTRY } from '../domain/build-entry';
 import { SIDEBAR, dragSidebarTo, drawerLeavesEscape, setSidebarCollapsed, setSidebarWidth, useSidebarState } from './sidebar-state';
 import { closeAccount, openAccount } from './account-dialog';
 import { AgentsPage } from './agents';
@@ -101,6 +102,8 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     : conversations.entries.filter(item => localMatches(query).includes(item) || (item.persisted && found !== null && found.includes(item.id)));
   // A guest who just signed in: this visit's conversations, carried through sign-in in this tab, until they choose.
   const [visit, setVisit] = useState<readonly VisitConversation[]>([]);
+  // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P05): the kept conversation being read back after a click in Recents (immediate feedback).
+  const [opening, setOpening] = useState<string | null>(null);
 
   /**
    * Recentes and the account's history (`recents.ts`, `conversation-sync.ts`): the conversation shown is recorded from the first message the person
@@ -252,6 +255,9 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   // Re-review F3: a new conversation is the person's later choice too: a reopen still reading (from a pristine conversation, whose identity a new
   // conversation keeps) then shows nothing when its read lands, and the address no longer names the conversation left (a reload starts here).
   const newConversation = () => { chooseConversation(); stripAddress(); view.newConversation(); };
+  // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P03): the logo is the way home — the start of the conversation (Build 0), never the Editor the
+  // workspace last showed. Nothing is reset, deleted or ended: the conversation, its plan and its Canvas stay (Recents, "Build on the canvas").
+  const goHome = () => { if (view.tab !== BUILD_ENTRY) view.setTab(BUILD_ENTRY); };
   async function reopen(id: string, item: RecentConversation | null) {
     // Only the latest request is applied: two quick clicks never show the earlier one once the later was chosen.
     const request = chooseConversation();
@@ -265,7 +271,9 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     let workflow = entry?.workflow ?? null, workflowId = entry?.workflowId ?? null, name = entry?.name ?? 'Your Workflow', open = entry?.canvasOpen ?? false;
     flushConversationSync();
     if (!entry || entry.persisted) {
-      const state = await readKept(id, current);
+      // P05: the row shows at once that it is opening, until its read lands (the latest choice only; nothing else waits on it).
+      setOpening(id);
+      const state = await readKept(id, current).finally(() => { if (latestConversationChoice(request)) setOpening(null); });
       if (!current()) return;
       if (state === 'MISSING') { if (!entry) stripAddress(); return; }
       if (state) { workflow = state.workflow; workflowId = state.workflowId; name = state.name; open = state.canvas.open; }
@@ -310,7 +318,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     <aside ref={sidebar} id={sidebarId} className={styles.sidebar} aria-label={tr('FloFi navigation')} inert={compact && !drawer}
       {...overlay ? { role: 'dialog', 'aria-modal': true } : {}}>
       <div className={styles.brand}>
-        <Link href={routePath('/app')} className={styles.logo} aria-label={tr('FloFi — go to the conversation')} tabIndex={rail ? -1 : undefined} onClick={() => closeDrawer()}><FloFiLogo/></Link>
+        <Link href={routePath('/app')} className={styles.logo} aria-label={tr('FloFi — go to the conversation')} tabIndex={rail ? -1 : undefined} onClick={() => { closeDrawer(); goHome(); }}><FloFiLogo/></Link>
         {compact
           ? <button type="button" className={styles.iconButton} aria-label={tr('Close sidebar')} onClick={() => closeDrawer(true)}><Icon>{paths.close}</Icon></button>
           : <button type="button" className={styles.iconButton} aria-label={tr(rail ? 'Expand sidebar' : 'Collapse sidebar')} aria-expanded={!rail} aria-controls={sidebarId}
@@ -337,7 +345,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
             <input type="search" value={query} placeholder={tr('Search conversations')} autoComplete="off" maxLength={80} onChange={event => setQuery(event.target.value)}
               onKeyDown={event => { if (event.key === 'Escape' && query) { event.preventDefault(); setQuery(''); } }}/></label>
           <ul className={styles.recentsList} aria-labelledby={`${sidebarId}-recents`}>
-            {recents.map(item => <RecentRow key={item.id} item={item} current={conversing && item.id === shown} portal={frame}
+            {recents.map(item => <RecentRow key={item.id} item={item} current={conversing && item.id === shown} portal={frame} opening={item.id === opening}
               open={() => openRecent(item)} remove={() => removeRecent(item)}/>)}
           </ul>
           {searching && recents.length === 0 && <p className={styles.recentsEmpty} role="status">{tr('No conversation matches.')}</p>}
@@ -371,7 +379,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
       <div className={styles.bar}>
         <button ref={opener} type="button" className={styles.iconButton} aria-label={tr('Open sidebar')} aria-expanded={drawer} aria-controls={sidebarId}
           onClick={() => setDrawer(true)}><Icon>{paths.menu}</Icon></button>
-        <Link href={routePath('/app')} className={styles.logo} aria-label={tr('FloFi — go to the conversation')}><FloFiLogo/></Link>
+        <Link href={routePath('/app')} className={styles.logo} aria-label={tr('FloFi — go to the conversation')} onClick={goHome}><FloFiLogo/></Link>
         <button type="button" className={styles.iconButton} aria-label={tr('New conversation')} onClick={newConversation}><Icon stroke={1.9}>{paths.plus}</Icon></button>
       </div>
       <div ref={setAttention} className={styles.attention}/>

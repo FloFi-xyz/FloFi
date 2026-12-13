@@ -201,12 +201,13 @@ describe('BUILD-FLOFI-UNIFIED-COPILOT-001 Credentials → Saved recipients', () 
     expect(section(state(true, true))).toContain('Sign in to save the addresses you send to');
   });
 
-  it('lists each recipient with its name, ecosystem, FULL address and derived status, says a name is not proof of ownership, and offers Add, rename and remove', () => {
+  // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P02, owner decision): the explanatory paragraph about saved names is no longer shown.
+  it('lists each recipient with its name, ecosystem, FULL address and derived status, and offers Add, rename and remove', () => {
     recipientsFixture.state = { status: 'READY', code: null, recipients: [recipient('a', 'Carteira da empresa', RCP_EVM, 'EVM', 'ACCOUNT_WALLET'),
       recipient('b', 'Maria', RCP_SOL, 'SOLANA', 'EXTERNAL')] };
     const html = section(state(true, true));
     expect(html).toContain('<span class="ux-count">2</span>');
-    expect(html).toContain('It is not proof of who owns the address and it authorizes nothing');
+    expect(html).not.toContain('It is not proof of who owns the address');
     expect(html).toMatch(/<button type="button" class="ux-button">[\s\S]*?Add recipient<\/button>/);
     expect(html).toContain(`<code class="ux-mono" data-recipient-address="">${RCP_EVM}</code>`);
     expect(html).toContain(`<code class="ux-mono" data-recipient-address="">${RCP_SOL}</code>`);

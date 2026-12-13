@@ -542,3 +542,43 @@ describe('signature notifications from the verified overview', () => {
     await vi.advanceTimersByTimeAsync(300); focus(); await flush(); expect(count()).toBe(0);
   });
 });
+
+// BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P04, production feedback): a routine made for the person's other connected wallet (a Solana recurring
+// buy while an EVM wallet is shown) belongs to that wallet. It stays listed, managed with that wallet, and a failed read is never an empty list.
+describe('P04: the automations of the other connected wallet', () => {
+  const solana = { namespace: 'solana' as const, address: 'So1anaWa11et' + '1'.repeat(30) };
+  const rule = { ruleId: 'rule-sol', name: 'Weekly SOL', state: 'ACTIVE' } as unknown as OverviewView['rules'][number];
+  const otherWallet = (proven: string | null = solana.address): RouteWallet => ({ kind: 'solana', owner: solana, proof: { proven } as RouteWallet['proof'] });
+  const page = (wallet = otherWallet()) => host.render(() => AutomationsWorkspace({ owner, otherWallet: wallet }));
+  const rulesPanel = (tree: ReactNode) => find(tree, e => e.type === 'section' && e.props['aria-labelledby'] === 'automation-rules');
+
+  it('lists them with the shown wallet\'s, counts them, and manages each with its own wallet', async () => {
+    f.overview.mockImplementation(async (o: { namespace: string }) => ({ ok: true, value: o.namespace === 'solana' ? { ...overview, rules: [rule] } : overview }));
+    page(); await flush(); page(); await flush();
+    const tree = page();
+    expect(f.overview).toHaveBeenCalledWith(owner);
+    expect(f.overview).toHaveBeenCalledWith(solana);
+    const panel = rulesPanel(tree);
+    expect(textOf(panel.children)).toContain('Your automations1');
+    expect(textOf(panel.children)).not.toContain('No automations yet');
+    const card = nodes(panel.children).find(e => (e.props.rule as { ruleId?: string } | undefined)?.ruleId === 'rule-sol');
+    expect(card?.props.owner).toEqual(solana);
+  });
+
+  it('a failed read of the other wallet is offered again, never shown as "No automations yet"', async () => {
+    f.overview.mockImplementation(async (o: { namespace: string }) => o.namespace === 'solana' ? { ok: false, code: 'AUTOMATION_UNAVAILABLE' } : { ok: true, value: overview });
+    page(); await flush(); page(); await flush();
+    const panel = textOf(rulesPanel(page()).children);
+    expect(panel).not.toContain('No automations yet');
+    expect(panel).toContain('could not be loaded. This is not a change to your automations.');
+  });
+
+  it('an unverified other wallet asks for its own proof instead of claiming it has none', async () => {
+    f.overview.mockImplementation(async (o: { namespace: string }) => o.namespace === 'solana' ? { ok: false, code: 'WALLET_SESSION_REQUIRED' } : { ok: true, value: overview });
+    page(otherWallet(null)); await flush(); page(otherWallet(null)); await flush();
+    const tree = page(otherWallet(null)), panel = rulesPanel(tree);
+    expect(textOf(panel.children)).toContain('Verify your Solana wallet');
+    expect(textOf(panel.children)).not.toContain('No automations yet');
+    expect(nodes(panel.children).some(e => e.type === WalletProof && e.props.namespace === 'solana')).toBe(true);
+  });
+});

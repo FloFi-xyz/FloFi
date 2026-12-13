@@ -312,7 +312,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // Server HTML is visible before handlers and initial canvas preferences are ready.
   const [interactive, setInteractive] = useState(false);
   useEffect(() => { setInteractive(true); }, []);
-  const { state, context, reviewError, authoringIncomplete, restoreWorkflow, restorationEpoch, propose, createNewWorkflow, adoptDraftIdentity, newWorkflow, runtimeWorkflow, sequence, sequenceRestore, completeSequenceStep,
+  const { state, context, reviewError, authoringIncomplete, restoreWorkflow, restorationEpoch, browserCanvasId, propose, createNewWorkflow, adoptDraftIdentity, newWorkflow, runtimeWorkflow, sequence, sequenceRestore, completeSequenceStep,
     recordExecutedAction, executedActions, amountInputs, actionSetup, commitCanvasAmount, cancelCanvasAmount, removeActionSetup, pending: proposal, canvasRestoring,
     review: workflowReview, cryptoSelections = {}, bridgeNetworkInputs = {}, recipientInputs = {}, stagedPosition = null, clearStagedPosition, stageLiquidityPosition, stageLendingPosition,
     batchSetup = null, batchDrafts = {}, applyBatchDraft, discardBatchDraft } = useWorkflow();
@@ -1320,7 +1320,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // is never held behind the entry the visit landed on: once the persisted-run read settles, the shell opens Build 1 (the stages keep their own
   // records and gates). A request the owner is typing in Build 0 is never discarded: the entry stays, naming the workflow it would add to.
   const entryFresh = buildEntryFresh({ workflow: state.workflow, restorationEpoch, authoringIncomplete, executionSurface: Boolean(executionSurface),
-    execution: Boolean(currentExecution(executionProgress)) || executionProgress.started || executionStart.started, proposal: Boolean(proposal) });
+    execution: Boolean(currentExecution(executionProgress)) || executionProgress.started || executionStart.started, proposal: Boolean(proposal),
+    browserCanvas: browserCanvasId !== null && browserCanvasId === state.workflow.workflowId, recovery: recoveryPath });
   const canvasReady = !isPristineDraft(state.workflow) || !canvasRestoring;
   if (tab === BUILD_ENTRY && section === null && !entryFresh && canvasReady && !entryDraft.trim() && !conversation.busy) setSection('Build');
   // Every shell that calls `simulateAgain` (the workspace and the /approve signing surface) states a Flight refusal the run keeps its words over.

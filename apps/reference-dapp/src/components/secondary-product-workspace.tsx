@@ -363,7 +363,6 @@ export function SavedRecipientsSection({ account }: { account: AccountState | nu
             <button type="button" className="ux-button ux-button-small" onClick={() => void loadSavedRecipients()}>{tr('Try again')}</button></p>
             : !listed ? <p className="ux-panel-text">{tr('Loading saved recipients…')}</p>
               : <>
-                <p className="ux-panel-text">{tr('A saved name is only a label for a public address. It is not proof of who owns the address and it authorizes nothing: every payment is still reviewed in full and signed in your own wallet.')}</p>
                 <p className="workspace-notice" role="status">{notice}</p>
                 {adding && <AddRecipientForm onCancel={() => setAdding(false)} onSaved={message => { setAdding(false); setNotice(message); }}/>}
                 {saved.recipients.length ? <ul className="ux-list">{saved.recipients.map(recipient => <li key={recipient.id}>

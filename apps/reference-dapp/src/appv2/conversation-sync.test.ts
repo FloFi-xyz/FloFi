@@ -38,6 +38,14 @@ vi.mock('../app/conversation-action', () => {
     'exportConversations', 'listConversations', 'pinConversationRecord', 'readConversationRecord', 'renameConversationRecord', 'saveConversationState', 'searchConversations',
     'setConversationHistory'].map(name => [name, record(name)]));
 });
+// BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P05): a kept conversation is read through the GET route `/api/conversations/read` (outside the page's
+// Server Action queue); the double records it under the action it serves, with the same arguments (id, after, the page's account).
+const routeRead = async (url: string, init?: { headers?: Record<string, string> }) => {
+  const query = new URL(url, 'https://flofi.test').searchParams;
+  f.calls.push({ name: 'readConversationRecord', args: [query.get('id'), Number(query.get('after')), init?.headers?.['x-flofi-conversation-scope'] ?? null] });
+  return { json: async () => f.read };
+};
+vi.stubGlobal('fetch', routeRead);
 const sync = await import('./conversation-sync');
 const recents = await import('./recents');
 
@@ -50,6 +58,7 @@ const appended = (id: string) => named('appendConversationMessages').filter(call
   .flatMap(call => (call.args[1] as { message: ChatMessage }[]).map(item => item.message.text));
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setTimeout(resolve, 0)); };
 beforeEach(() => {
+  vi.stubGlobal('fetch', routeRead);
   f.calls = []; f.gate = null; f.conflict = false; f.read = null; f.disabled = false; f.session = 'scope-account-a';
   f.status = { available: true, erasable: true, signedIn: true, enabled: true, kept: 0, noticeVersion: 1, changedAt: null };
   sync.forgetConversationSync(); recents.forgetRecentConversations(); sync.bindConversationScope('scope-account-a');
@@ -370,5 +379,18 @@ describe('V2-QA-008 Recents on page load', () => {
       expect(recents.conversationsState().status.available).toBe(false);
       expect(recents.conversationsState().entries.some(item => item.persisted)).toBe(false);
     } finally { f.status = was; }
+  });
+});
+
+describe('P05: reopening a kept conversation', () => {
+  it('reads it through the route, outside the Server Action queue, and shares one request for the same page', async () => {
+    const id = newConversationId();
+    f.read = { ok: true, value: { id, messages: said('kept'), next: null, stateVersion: 2, state: null } };
+    await Promise.all([sync.readConversationPage(id, 0, 'scope-account-a'), sync.readConversationPage(id, 0, 'scope-account-a')]);
+    expect(named('readConversationRecord')).toEqual([{ name: 'readConversationRecord', args: [id, 0, 'scope-account-a'] }]);
+  });
+  it('a failed read is a closed code, never a thrown request', async () => {
+    f.read = null;
+    expect(await sync.readConversationPage(newConversationId(), 0, null)).toEqual({ ok: false, code: 'CONVERSATIONS_REQUEST_FAILED' });
   });
 });

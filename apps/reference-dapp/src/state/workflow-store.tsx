@@ -47,7 +47,12 @@ import { batchDraftWithSavedAsset, checkBatchPaymentDraft, defaultBatchPaymentDr
 import type { WalletEnvironment } from '../wallet/environment';
 
 type Pending = { valid: boolean; command: Command; diff: readonly string[]; review: ReviewResult | null; authoringId?: string; authoringAmount?: string };
-type Store = { restorationEpoch: number; state: EditorState; dispatch: Dispatch<Command>; context: ReviewContext;
+type Store = { restorationEpoch: number;
+  /**
+   * BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P03): the identity of the Canvas this browser put back on its own at the start of the visit (the
+   * P0 execution-continuity restore), or null. It is not an owner's choice to open that workflow: the public /app entry stays on its home for it.
+   */
+  browserCanvasId: string | null; state: EditorState; dispatch: Dispatch<Command>; context: ReviewContext;
   cryptoSelections: CryptoSelections; editCryptoSelection(id: string, selection: CryptoSelection, beneficiary?: string, automatic?: boolean): void;
   reviewCryptoPool(id: string, input: CryptoActionInput): string | null;
   actionSetup: CanvasActionSetup | null; amountInputs: CanvasAmountInputs; authoringIncomplete: boolean;
@@ -271,6 +276,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
   const editorRef = useRef(state); editorRef.current = state;
   const historyRef = useRef(history); historyRef.current = history;
   const [restorationEpoch, setRestorationEpoch] = useState(0);
+  const [browserCanvasId, setBrowserCanvasId] = useState<string | null>(null);
   const [newWorkflow, setNewWorkflow] = useState(false);
   const [pendingRestorations, setPendingRestorations] = useState(0);
   const trackCanvasRestoration = useCallback(<T,>(read: Promise<T>): Promise<T> => {
@@ -326,8 +332,9 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     if (!persistCanvas || persistenceRead.current) return;
     persistenceRead.current = true;
     const stored = readPersistedEditor(editorStorage());
-    if (stored?.workflow) dispatchHistory({ type: 'RESTORE_PERSISTED_CANVAS', workflowId: stored.workflowId, workflow: stored.workflow,
+    if (stored?.workflow) { dispatchHistory({ type: 'RESTORE_PERSISTED_CANVAS', workflowId: stored.workflowId, workflow: stored.workflow,
       layout: readCanvasLayout(stored.workflow as unknown as Workflow), ...stored.dependencyBases ? { dependencyBases: stored.dependencyBases } : {} });
+      setBrowserCanvasId(stored.workflowId); }
     // BUILD-P0-MAINNET-EXECUTION-RELIABILITY (Incident F): a reload of a workflow the owner explicitly created — empty or already authored — stays
     // that new workflow (same identity; no recovered run of another workflow is brought onto it).
     else if (stored?.fresh) dispatchHistory({ type: 'ADOPT_DRAFT_IDENTITY', workflowId: stored.workflowId });
@@ -793,7 +800,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     const saved = viewportMemory.current;
     if (saved?.id === canvasId) delete saved[stacked ? 'stacked' : 'standard'];
   }, [canvasId]);
-  return <Context.Provider value={{ restorationEpoch, state, dispatch, context, restoreLendingCanvas, restoreSolanaCompositionCanvas, restoreLiquidityCanvas, adoptDraftIdentity: workflowId => dispatchHistory({ type: 'ADOPT_DRAFT_IDENTITY', workflowId }), restoreWorkflow: workflow => { setRestorationEpoch(n => n + 1); setPending(null); setStagedPosition(null); clearBatchDrafts(); dispatchHistory({ type: 'RESTORE_WORKFLOW', workflow }); },
+  return <Context.Provider value={{ restorationEpoch, browserCanvasId, state, dispatch, context, restoreLendingCanvas, restoreSolanaCompositionCanvas, restoreLiquidityCanvas, adoptDraftIdentity: workflowId => dispatchHistory({ type: 'ADOPT_DRAFT_IDENTITY', workflowId }), restoreWorkflow: workflow => { setRestorationEpoch(n => n + 1); setPending(null); setStagedPosition(null); clearBatchDrafts(); dispatchHistory({ type: 'RESTORE_WORKFLOW', workflow }); },
     canvasRestoring: pendingRestorations > 0, trackCanvasRestoration,
     createNewWorkflow: () => { setRestorationEpoch(n => n + 1); setNewWorkflow(true); setPending(null); setStagedPosition(null); clearBatchDrafts(); dispatchHistory({ type: 'NEW_WORKFLOW', workflowId: `workflow-${crypto.randomUUID()}` }); }, newWorkflow, canvasLayout: history.layout, canUndo: history.past.length > 0,
     actionSetup: history.actionSetup, amountInputs: history.amountInputs, authoringIncomplete,

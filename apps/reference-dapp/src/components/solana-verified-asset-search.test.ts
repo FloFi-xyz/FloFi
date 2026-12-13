@@ -16,3 +16,18 @@ describe('Solana catalog search', () => {
     expect(searchSolanaCatalog(catalog.assets, 'not-a-token')).toEqual([]);
   });
 });
+// BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P01): the catalog marks a Token-2022 mint as it declares it, so a swap selector can leave it out.
+describe('P01 Token-2022 entries of the verified catalog', () => {
+  const T22 = '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo';
+  const marked = parseJupiterVerifiedCatalog(JSON.stringify([
+    { id: SOLANA_MAINNET_TOKENS.USDC.mint, symbol: 'USDC', name: 'USD Coin', decimals: 6, isVerified: true, tokenProgram: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' },
+    { id: T22, symbol: 'PYUSD', name: 'PayPal USD', decimals: 6, isVerified: true, tokenProgram: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb' },
+  ]), '2026-12-13T00:00:00.000Z');
+  it('marks only Token-2022 mints; a classic SPL mint keeps its record unchanged', () => {
+    expect(marked.assets.find(t => t.mint === T22)?.program).toBe('TOKEN_2022');
+    expect(marked.assets.find(t => t.symbol === 'USDC')).not.toHaveProperty('program');
+    const swappable = marked.assets.filter(asset => asset.program !== 'TOKEN_2022');
+    expect(searchSolanaCatalog(swappable, 'PayPal')).toEqual([]);
+    expect(searchSolanaCatalog(marked.assets, 'PayPal').map(t => t.mint)).toEqual([T22]);
+  });
+});

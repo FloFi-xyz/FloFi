@@ -414,11 +414,14 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
 }
 
 // ── Notifications ────────────────────────────────────────────────────────────────────────────────────────────────────────────
-function Notifications({ overview, owner, busy, run }: { overview: OverviewView; owner: WorkflowOwner; busy: boolean; run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: string) => Promise<boolean> }) {
+function Notifications({ overview, owner, busy, run, wallet }: { overview: OverviewView; owner: WorkflowOwner; busy: boolean; run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: string) => Promise<boolean>;
+  /** BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P04): the heading naming the wallet, when the page shows the Telegram link of more than one of the person's wallets (each has its own). */
+  wallet?: string }) {
   const { t } = useLocale();
   const [code, setCode] = useState<LinkCodeView | null>(null);
-  return <section className="workspace-section" aria-labelledby="automation-notifications">
-    <div className="workspace-section-heading"><div><h2 id="automation-notifications">{t('Notifications')}</h2></div></div>
+  const heading = `automation-notifications${wallet ? `-${owner.namespace}` : ''}`;
+  return <section className="workspace-section" aria-labelledby={heading}>
+    <div className="workspace-section-heading"><div><h2 id={heading}>{wallet ?? t('Notifications')}</h2></div></div>
     <div className="automation-card">
       <p><strong>{t('In FloFi')}:</strong> {t('always on — proposals wait for you in this workspace.')}</p>
       {!overview.telegram.available ? <p><strong>{t('Telegram')}:</strong> {t('not available on this deployment.')}</p>
@@ -438,6 +441,39 @@ const routineAvailable = (capabilities: CapabilityView | null, kind: Kind, other
   || (kind === 'SCHEDULED_DCA' ? capabilities.routes.some(r => r.executable || mayOwn(r, otherWallet)) : capabilities.observable.length > 0);
 /** BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a route of the other wallet kind, which the form resolves to that wallet (its own read then decides). */
 const mayOwn = (r: RouteCapability, otherWallet: RouteWallet | null) => r.reason === NAMESPACE_MISMATCH && otherWallet?.kind === routeKindOf(r.network);
+/**
+ * BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P04, production feedback): an automation belongs to the wallet that created it — a Solana routine made
+ * while an EVM wallet is shown belongs to the Solana wallet (the form's other-wallet route). The page listed only the wallet shown in the header,
+ * so the automations of the person's other connected wallet looked gone ("Your automations — 0"). The other wallet's overview is read too, through
+ * the same owner-verified route (the server re-verifies that wallet: proven in this browser or held by the signed-in account; nothing is
+ * broadened). A refusal or a failed read is never shown as an empty list: it asks for that wallet's proof, or offers Retry, keeping what it showed.
+ */
+type OtherWalletRead = { readonly key: string; readonly status: 'loading' | 'ok' | 'required' | 'error'; readonly value: OverviewView | null };
+function useOtherWalletOverview(other: WorkflowOwner | null, proven: string | null | undefined, enabled: boolean) {
+  const key = other ? `${other.namespace}:${other.address}` : null;
+  const [read, setRead] = useState<OtherWalletRead | null>(null);
+  const [generation, setGeneration] = useState(0);
+  useEffect(() => {
+    if (!enabled || !other || !key) return;
+    const controller = new AbortController();
+    setRead(current => current?.key === key ? current : { key, status: 'loading', value: null });
+    automationSnapshot(other, 'overview', controller.signal).then(snapshot => {
+      if (controller.signal.aborted) return;
+      const result = snapshot.overview ?? { ok: false as const, code: 'AUTOMATION_UNAVAILABLE' };
+      if (result.ok) setRead({ key, status: 'ok', value: result.value });
+      else setRead(current => ({ key, status: result.code === 'WALLET_SESSION_REQUIRED' ? 'required' : 'error', value: result.code === 'WALLET_SESSION_REQUIRED' || current?.key !== key ? null : current.value }));
+    }, (cause: unknown) => {
+      if (controller.signal.aborted) return;
+      const required = cause instanceof Error && cause.message === 'WALLET_SESSION_REQUIRED';
+      setRead(current => ({ key, status: required ? 'required' : 'error', value: required || current?.key !== key ? null : current.value }));
+    });
+    return () => controller.abort();
+  // `other` is stable per identity (`useStableOwner`); a new proof of that wallet or an explicit reload reads it again.
+  }, [enabled, key, proven, generation]);
+  const reload = useCallback(() => setGeneration(value => value + 1), []);
+  return { read: enabled && read?.key === key ? read : null, reload };
+}
+
 /** The shell builds a new owner object on every render: effects key on the owner's identity, never on the object. */
 function useStableOwner(owner: WorkflowOwner | null | undefined): WorkflowOwner | null {
   const key = owner ? `${owner.namespace}:${owner.address}` : null;
@@ -534,6 +570,8 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   const [mode, setMode] = useState<'CONFIRM' | 'DELEGATED'>('CONFIRM');
   const [review, setReview] = useState<ReviewView | null>(null);
   const delegation = useDelegation(enabled ? owner : null, proven, scope);
+  const other = useStableOwner(otherWallet?.owner && owner && otherWallet.owner.namespace !== owner.namespace ? otherWallet.owner : null);
+  const { read: otherRead, reload: reloadOther } = useOtherWalletOverview(other, otherWallet?.proof?.proven, enabled === true);
   const refreshDelegation = delegation.refresh;
   const overview = snapshot?.scope === scope ? snapshot.value : null;
   useEffect(() => { onOverview?.(error ? null : overview); }, [onOverview, overview, error]);
@@ -687,10 +725,24 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
       return false;
     } finally { operationLock.current = false; setBusy(false); }
   }, [ownerKey, scope, refresh, refreshDelegation]);
-  const loadHistory = async (ruleId: string) => {
-    if (!owner) return;
+  // The other wallet's automations are managed with that wallet (its own owner-verified operations); afterwards its overview is read again.
+  const runOther = useCallback(async (work: () => Promise<{ ok: boolean; code?: string }>, done?: string) => {
+    if (operationLock.current) return false;
+    operationLock.current = true;
+    setBusy(true); setNotice(''); setError(null);
+    try {
+      const result = await work();
+      if (!result.ok) { setError(result.code ?? 'AUTOMATION_UNAVAILABLE'); return false; }
+      if (done) setNotice(done);
+      return true;
+    } catch { setError('AUTOMATION_UNAVAILABLE'); return false; }
+    finally { operationLock.current = false; setBusy(false); reloadOther(); }
+  }, [reloadOther]);
+  const refreshAll = () => { reloadOther(); return refresh(); };
+  const loadHistory = async (ruleId: string, from: WorkflowOwner | null = owner) => {
+    if (!from) return;
     const session = reader.current;
-    const result = await automationHistory(owner, ruleId).catch(() => ({ ok: false as const, code: 'AUTOMATION_UNAVAILABLE' }));
+    const result = await automationHistory(from, ruleId).catch(() => ({ ok: false as const, code: 'AUTOMATION_UNAVAILABLE' }));
     if (session !== reader.current || currentScope.current !== scope) return;
     if (result.ok) setHistory(result.value); else setError(result.code);
   };
@@ -708,6 +760,20 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   const delegationReady = delegation.overview?.availability.enabled === true;
   const delegationBlocked = delegation.overview?.availability.executor ?? delegation.code;
   const live = rules.filter(r => r.state !== 'ARCHIVED'), archived = rules.filter(r => r.state === 'ARCHIVED');
+  const otherOverview = otherRead?.value ?? null, otherRules = otherOverview?.rules ?? [], otherById = new Map(otherRules.map(r => [r.ruleId, r]));
+  const otherLive = otherRules.filter(r => r.state !== 'ARCHIVED'), otherArchived = otherRules.filter(r => r.state === 'ARCHIVED');
+  const walletOf = (wallet: WorkflowOwner) => [wallet.namespace === 'solana' ? 'Solana' : 'EVM', `${wallet.address.slice(0, 6)}…${wallet.address.slice(-4)}`] as const;
+  const otherKind_ = other ? walletOf(other) : null, ownerWallet = owner ? walletOf(owner) : null;
+  const otherLabel = otherKind_ ? t('Automations of your {0} wallet {1}', ...otherKind_) : '';
+  const ownerLabel = ownerWallet ? t('Automations of your {0} wallet {1}', ...ownerWallet) : '';
+  const otherPending = otherOverview?.pending ?? [];
+  // The other wallet's state is never an empty list while it is unknown: loading, a proof to give, or a read to retry.
+  const otherNotice = !other || !otherRead || otherRead.status === 'ok' ? null
+    : otherRead.status === 'loading' ? <p className="ux-panel-text" role="status">{t('Loading the automations of your {0} wallet {1}…', ...otherKind_!)}</p>
+      : otherRead.status === 'required' ? <div className="ux-list-empty"><p>{t('Verify your {0} wallet {1} to see its automations.', ...otherKind_!)}</p>
+        {otherWallet?.proof && <WalletProof namespace={other.namespace} proof={{ ...otherWallet.proof, proven: null }}/>}</div>
+        : <p className="ux-panel-text" role="alert">{t('The automations of your {0} wallet {1} could not be loaded. This is not a change to your automations.', ...otherKind_!)}{' '}
+          <button type="button" className="ux-button ux-button-small" onClick={reloadOther}>{t('Retry')}</button></p>;
   const choose = (kind: Kind, unconfirmed = false) => { setMode('CONFIRM'); setCreationDraft({}); setCreationStep(1); setCreating(kind); unconfirmedRoutine.current = unconfirmed; };
   // V2-QA-020: without the owner's overview (the wallet is not verified yet) the routines are offered as they are described; the deployment's
   // availability is read with the overview, and a routine chosen before it that turns out unavailable is closed again (effect above).
@@ -747,11 +813,13 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
             : !overview ? <div role="status"><p>{t(error ? 'Automations could not be loaded. Try again.' : 'Loading automations…')}</p>{error && <button type="button" className="ux-button ux-button-small" onClick={() => void refresh()}>{t('Retry')}</button>}</div> : <>
               {/* Board 12: "Waiting for you" opens the page only while something waits; empty, the page starts with creating. */}
               {showSignatures && recentPanel}
-              {overview.pending.length > 0 && <section className="ux-panel ux-panel-attention automation-waiting" aria-labelledby="automation-pending">
-                <div className="ux-panel-head"><div><h2 id="automation-pending">{t('Waiting for you')}</h2><span className="ux-count">{overview.pending.length}</span></div>
-                  <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => void refresh()}>{t('Refresh')}</button></div>
+              {overview.pending.length + otherPending.length > 0 && <section className="ux-panel ux-panel-attention automation-waiting" aria-labelledby="automation-pending">
+                <div className="ux-panel-head"><div><h2 id="automation-pending">{t('Waiting for you')}</h2><span className="ux-count">{overview.pending.length + otherPending.length}</span></div>
+                  <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => void refreshAll()}>{t('Refresh')}</button></div>
                 <div className="automation-list">{overview.pending.map(o => <PendingCard key={o.occurrenceId} o={o} rule={byId.get(o.ruleId)} highlighted={o.occurrenceId === highlight}
-                  capabilities={overview.capabilities} busy={busy} run={run} onPropose={command => onPropose?.(command)} owner={owner}/>)}</div>
+                  capabilities={overview.capabilities} busy={busy} run={run} onPropose={command => onPropose?.(command)} owner={owner}/>)}
+                  {other && otherOverview && otherPending.map(o => <PendingCard key={o.occurrenceId} o={o} rule={otherById.get(o.ruleId)} highlighted={o.occurrenceId === highlight}
+                    capabilities={otherOverview.capabilities} busy={busy} run={runOther} onPropose={command => onPropose?.(command)} owner={other}/>)}</div>
               </section>}
               <section className="ux-panel automation-create-section" aria-labelledby="automation-create">
                 <div className="ux-panel-head"><div><h2 id="automation-create">{t('Create an automation')}</h2></div>{creating && !canvas && <button type="button" className="ux-button ux-button-small" onClick={() => setCreating(null)}>{t('Close')}</button>}</div>
@@ -771,14 +839,20 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
                 </details>
               </section>
               <section className="ux-panel" aria-labelledby="automation-rules">
-                <div className="ux-panel-head"><div><h2 id="automation-rules">{t('Your automations')}</h2><span className="ux-count">{live.length}</span></div>
-                  {overview.pending.length === 0 && <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => void refresh()}>{t('Refresh')}</button>}</div>
+                <div className="ux-panel-head"><div><h2 id="automation-rules">{t('Your automations')}</h2><span className="ux-count">{live.length + otherLive.length}</span></div>
+                  {overview.pending.length + otherPending.length === 0 && <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => void refreshAll()}>{t('Refresh')}</button>}</div>
+                {live.length > 0 && otherLive.length > 0 && <p className="muted">{ownerLabel}</p>}
                 {live.length ? <div className="automation-list">{live.map(rule => <RuleCard key={rule.ruleId} rule={rule} busy={busy} run={run} owner={owner}
                   onHistory={() => void loadHistory(rule.ruleId)}/>)}</div>
-                  : <p className="ux-panel-text">{t('No automations yet. Choose a routine above.')}</p>}
-                {archived.length > 0 && <details className="ux-details automation-archived"><summary>{t('Archived ({0})', String(archived.length))}</summary>
+                  : !otherLive.length && !otherNotice && <p className="ux-panel-text">{t('No automations yet. Choose a routine above.')}</p>}
+                {other && otherLive.length > 0 && <><p className="muted">{otherLabel}</p><div className="automation-list">{otherLive.map(rule => <RuleCard key={rule.ruleId} rule={rule} busy={busy} run={runOther} owner={other}
+                  onHistory={() => void loadHistory(rule.ruleId, other)}/>)}</div></>}
+                {otherNotice}
+                {archived.length + otherArchived.length > 0 && <details className="ux-details automation-archived"><summary>{t('Archived ({0})', String(archived.length + otherArchived.length))}</summary>
                   <div className="automation-list">{archived.map(rule => <RuleCard key={rule.ruleId} rule={rule} busy={busy} run={run} owner={owner}
-                    onHistory={() => void loadHistory(rule.ruleId)}/>)}</div></details>}
+                    onHistory={() => void loadHistory(rule.ruleId)}/>)}
+                    {other && otherArchived.map(rule => <RuleCard key={rule.ruleId} rule={rule} busy={busy} run={runOther} owner={other}
+                      onHistory={() => void loadHistory(rule.ruleId, other)}/>)}</div></details>}
               </section>
               {history && <HistoryPanel history={history} onClose={() => setHistory(null)}/>}
               {delegationReady && <section className="ux-panel" aria-labelledby="automation-delegated">
@@ -789,7 +863,9 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
                 <DelegatedAuthorizations overview={delegation.overview!} owner={owner} busy={busy} run={run} onReview={setReview}/>
               </section>}
               {!showSignatures && recentPanel}
-              <details className="ux-details automation-notification-settings"><summary>{t('Notification settings')}</summary><Notifications overview={overview} owner={owner} busy={busy} run={run}/></details>
+              <details className="ux-details automation-notification-settings"><summary>{t('Notification settings')}</summary><Notifications overview={overview} owner={owner} busy={busy} run={run}
+                {...other && otherOverview && ownerWallet ? { wallet: t('Notifications for your {0} wallet {1}', ...ownerWallet) } : {}}/>{other && otherOverview && otherKind_ && <Notifications overview={otherOverview} owner={other} busy={busy} run={runOther}
+                  wallet={t('Notifications for your {0} wallet {1}', ...otherKind_)}/>}</details>
             </>}
   </section>;
 }

@@ -6,7 +6,7 @@ import { createAuthoredTransfer, transferDetails, TRANSFER_NETWORKS, type Transf
 import { classifyWalletEnvironment, type WalletEnvironment } from '../wallet/environment';
 import type { Workflow } from './initial-workflow';
 import { createSwapNode, swapDetails } from './swap-authoring';
-import { createSolanaSwapNode, solanaSwapDetails, type SolanaSwapInput } from './jupiter-authoring';
+import { createSolanaSwapNode, isSolanaTokenReference, solanaSwapDetails, type SolanaSwapInput } from './jupiter-authoring';
 import { createUniswapLiquidityNode, uniswapLiquidityDetails } from './uniswap-liquidity-authoring';
 import { createSolanaLiquidityNode, solanaLiquidityDetails } from './solana-liquidity-authoring';
 import { createAuthoredSupply, createAuthoredBorrow, createAuthoredRepay, createAuthoredWithdraw, supplyDetails, borrowDetails, repayDetails, withdrawDetails, lendingProfileFor, lendingProfileOfReserve, lendingNodeAsset, lendingReservesFor, lendingSelectable } from './supply-authoring';
@@ -59,9 +59,18 @@ const erc20Only = (action: CryptoAction) => action === 'swap' || action === 'poo
 /** Aave V3 actions: one reserve of the network's market, identified by the registry (chain + address + decimals), never by the token list. */
 export const lendingAction = (action: CryptoAction): action is 'supply' | 'borrow' | 'repay' | 'withdraw' =>
   action === 'supply' || action === 'borrow' || action === 'repay' || action === 'withdraw';
-/** A token of a profile: a shortcut, or (catalog networks) any ERC-20 the current catalog resolves. */
+/**
+ * BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P01): a swap side on a Solana runtime that routes unlisted mints (Jupiter, mainnet) may be one exact
+ * `mint@decimals` reference — the token picked from the verified Solana catalog search, the same reference Chat authors (CG-005). It is never a
+ * symbol guess: authoring re-checks it (`createSolanaSwapNode`) and Simulate verifies the mint, its decimals and its token program on chain.
+ */
+function solanaExactSwapSide(profile: CryptoPickerProfile, symbol: string, action: CryptoAction): boolean {
+  return action === 'swap' && isSolanaTokenReference(symbol) && SOLANA_SWAP_RUNTIMES.some(runtime => runtime.unlistedMints && runtime.chain === profile.chain);
+}
+/** A token of a profile: a shortcut, (catalog networks) any ERC-20 the current catalog resolves, or (Jupiter) an exact Solana mint reference. */
 function profileHasToken(profile: CryptoPickerProfile, symbol: string | undefined, action: CryptoAction): boolean {
   if (!symbol) return false;
+  if (solanaExactSwapSide(profile, symbol, action)) return true;
   // BUILD-FLOFI-BRIDGE-LIVE-FIX-003: a catalog network's native ETH is a swap side of its own (a native swap or a WETH9 wrap/unwrap), never WETH.
   const nativeSwap = (asset: ReturnType<typeof resolveNetworkAsset>) => action === 'swap' && asset?.kind === 'NATIVE' && asset.symbol === 'ETH';
   if (profile.tokens.includes(symbol)) { const asset = profile.catalog ? resolveNetworkAsset(profile.chain, { symbol }) : null;
@@ -317,6 +326,13 @@ export function selectCryptoToken(selection: CryptoSelection, side: 'source' | '
     if (!option) throw new Error('ACTION_TOKEN_UNSUPPORTED');
     return solanaSelection(selection.action as SolanaLendingAction, option);
   }
+  // P01: the verified Solana search names every token by `mint@decimals`; a listed token (USDC, USDT) stays its listed symbol, exactly as a
+  // node reads back (`solanaSwapDetails`), and a listed mint with other decimals is refused rather than corrected.
+  if (found && solanaExactSwapSide(found, token, selection.action)) {
+    const [mint, decimals] = token.split('@');
+    const listed = Object.entries(SOLANA_SWAP_RUNTIMES.find(runtime => runtime.chain === found.chain)?.tokens ?? {}).find(([, asset]) => asset.mint === mint);
+    if (listed) { if (listed[1].decimals !== Number(decimals)) throw new Error('ACTION_TOKEN_UNSUPPORTED'); token = listed[0]; }
+  }
   if (found?.catalog) {
     try { token = authoringAssetSymbol(found.chain, token); }
     catch (cause) {
@@ -325,7 +341,7 @@ export function selectCryptoToken(selection: CryptoSelection, side: 'source' | '
     }
   }
   // BUILD-BASE-001: on a catalog network a searched asset is valid for transfers too (their source asset), not only swaps and pools.
-  const searchable = found?.catalog && (erc20Only(selection.action) || (selection.action === 'transfer' && side === 'source'));
+  const searchable = (found?.catalog && (erc20Only(selection.action) || (selection.action === 'transfer' && side === 'source'))) || (found && solanaExactSwapSide(found, token, selection.action));
   if (!found || (!cryptoTokenOptions(selection, side).includes(token) && !(searchable && profileHasToken(found, token, selection.action))))
     throw new Error('ACTION_TOKEN_UNSUPPORTED');
   // KAN-39: a Send card's asset is its source token on every network, catalog or not (Solana's SOL / USDC / USDT shortcuts). Before, a

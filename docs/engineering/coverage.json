@@ -2822,6 +2822,10 @@
       "path": "apps/reference-dapp/src/app/conversation-action.test.ts",
       "stage": "unit"
     },
+    "app.app.api.conversations.read.route": {
+      "path": "apps/reference-dapp/src/app/api/conversations/read/route.test.ts",
+      "stage": "unit"
+    },
     "app.appv2.layout": {
       "path": "apps/reference-dapp/src/app/(product)/layout.test.tsx",
       "stage": "unit"
@@ -3593,7 +3597,8 @@
         "apps/reference-dapp/src/accounts/conversation-store.ts",
         "apps/reference-dapp/src/accounts/transfer-message-store.ts",
         "apps/reference-dapp/src/app/conversation-action.ts",
-        "apps/reference-dapp/src/app/transfer-message-action.ts"
+        "apps/reference-dapp/src/app/transfer-message-action.ts",
+        "apps/reference-dapp/src/app/api/conversations/read/route.ts"
       ],
       "suites": [
         "app.accounts.account-csp",
@@ -3661,6 +3666,7 @@
         "app.accounts.conversation-store.pg",
         "app.appv2.conversation-sync",
         "app.app.conversation-action",
+        "app.app.api.conversations.read.route",
         "app.accounts.conversation-seal",
         "app.accounts.conversation-store-page.pg",
         "app.accounts.transfer-message-store.pg",
