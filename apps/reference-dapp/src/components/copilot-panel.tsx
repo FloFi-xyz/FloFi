@@ -76,7 +76,7 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
   const planCard = presentation?.after ? <div key="plan-card" className="copilot-after" aria-live="off">{presentation.after}</div> : null;
   // UX-02: balance shortcuts only under FloFi's latest message when it is the structured amount question the engine still waits for, unchanged.
   const sameRequest = (request: AwaitingAmount | null | undefined, asked: AwaitingAmount | undefined) => !!request && !!asked && request.question === asked.question
-    && request.asset === asked.asset && request.network === asked.network;
+    && request.action === asked.action && request.asset === asked.asset && request.network === asked.network;
   // BTC-NATIVE-001: the Buy Bitcoin amount question offers the same shortcuts (its own open request, not the Copilot engine's).
   const openAmount = () => copilot.awaitingAmount?.() ?? conversation.buyBitcoinAwaiting?.() ?? null;
   const awaiting = last?.awaitingAmount ? openAmount() : null;
@@ -117,7 +117,7 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
           {message.question && <p className="conversation-question"><strong>{tr(message.question)}</strong></p>}
           {(message.review || message.question) && options && options.length > 0 && <ChatActions options={options} verbatim={message.verbatim} busy={busy} onPick={send}/>}
           {networks && <NetworkChoices options={networks} disabled={busy} onPick={send}/>}
-          {written === last && shortcuts && <AmountShortcuts request={shortcuts.request} evm={shortcuts.evm} solana={shortcuts.solana} workflow={shortcuts.workflow}
+          {written === last && shortcuts && <AmountShortcuts key={JSON.stringify([shortcuts.evm, shortcuts.solana, shortcuts.request])} request={shortcuts.request} evm={shortcuts.evm} solana={shortcuts.solana} workflow={shortcuts.workflow}
             disabled={busy || !interactive} stillOpen={stillOpen(shortcuts.request)} onPick={send}/>}
         </> : <p>{message.role === 'you' ? message.text : tr((index === 0 && copilot.enabled && copilotIntro(copilot.mode, conversation.direct)) || message.text, ...message.params ?? [])}</p>}
       </div>)];

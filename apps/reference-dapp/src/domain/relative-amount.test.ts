@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { relativeAmountIn, relativeBasisPoints } from './relative-amount';
+import { relativeAnswerIn, relativeAmountIn, relativeBasisPoints } from './relative-amount';
 import { relativeShortcut } from './amount-shortcuts';
 
 describe('relative amounts (BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001)', () => {
+  it.each(['tudo', 'máximo', 'max', 'all', 'everything', 'tudo de USDC', 'máximo do meu USDC'])('grounds %s in the open amount question', answer =>
+    expect(relativeAnswerIn(answer, 'USDC')).toEqual({ kind: 'ALL' }));
+  it('keeps a named share and rejects qualifiers, unrelated percentages and other assets', () => {
+    expect(relativeAnswerIn('12,5%', 'USDC')).toEqual({ kind: 'PERCENT', percent: '12.5' });
+    expect(relativeAmountIn('swap 50% of all my USDC to PEPE', 'USDC')).toEqual({ kind: 'PERCENT', percent: '50' });
+    expect(relativeAmountIn('all USDC except 1 USDC', 'USDC')).toBeNull();
+    expect(relativeAmountIn('swap all WETH', 'ETH')).toBeNull();
+    for (const reply of ['5% APY', 'all ETH', '101%', 'tudo bem', 'all except 1']) expect(relativeAnswerIn(reply, 'USDC')).toBeNull();
+  });
   it.each([
     ['Converta todo o USDC que tenho em ETH.', { kind: 'ALL' }], ['Troque toda a minha WETH por USDC', { kind: 'ALL' }],
     ['swap all my USDC to ETH on Base', { kind: 'ALL' }], ['bridge all of the USDC to Arbitrum', { kind: 'ALL' }],

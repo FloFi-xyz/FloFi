@@ -3,7 +3,10 @@
 // Discovery and CG-003 Token Intelligence; the chat engine, FloFi's workflow authoring, its commands and the editor are the real ones. No
 // transaction is simulated, signed or sent here: a proposal is a command the person applies, then Simulate, Review and the wallet decide.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
+import { readFileSync } from 'node:fs';
+import { amountShortcuts, amountSource } from './amount-shortcuts';
+import { awaitingAmount } from './copilot-conversation';
+import { parseEthereumTokenList, SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
 import { createCoinGeckoOnchainProvider } from '../server/coingecko-onchain';
 import { createMarketDiscovery, type DiscoveryRead } from '../server/market-discovery';
 import { createTokenIntelligence } from '../server/token-intelligence';
@@ -373,6 +376,37 @@ describe('Market Intelligence handoff to existing EVM authoring', () => {
     return s;
   };
   const base = known('eip155:8453', 'WETH');
+  it('keeps the selected PEPE contract and asks for the actual USDC balance on the chosen funding chain', () => {
+    const list = JSON.parse(readFileSync(new URL('../../../../packages/action-registry/test/fixtures/ethereum-token-list-fixture.json', import.meta.url), 'utf8'));
+    const address = '0x' + '7'.repeat(40);
+    list.tokens.push({ chainId: 1, symbol: 'PEPE', name: 'Pepe', decimals: 18, address });
+    registerNetworkCatalog(parseEthereumTokenList(JSON.stringify(list), '2026-10-11T21:36:16.041Z'));
+    for (const [key, amount] of [['25', '0.625'], ['50', '1.25'], ['75', '1.8750'], ['MAX', '2.5']] as const) {
+      const literal = session();
+      expect(literal.say('Swap USDC to PEPE on Ethereum')?.kind).toBe('CLARIFICATION');
+      expect(awaitingAmount(literal.state)).toMatchObject({ network: 'ETHEREUM', asset: 'USDC', canBridge: true });
+      const source = amountSource(awaitingAmount(literal.state)!)!;
+      const answer = amountShortcuts(2_500_000n, source).find(item => item.key === key)!.amount!;
+      expect(answer).toBe(amount);
+      expect(literal.say(answer)?.command).toMatchObject({ type: 'ADD_CRYPTO_ACTION', input: {
+        selection: { network: 'Ethereum', from: 'USDC', to: 'PEPE' }, amount: String(Number(amount)) } });
+    }
+    const s = selected(known('eip155:1', 'PEPE'));
+    expect(s.say('Swap USDC into the second token')?.kind).toBe('CLARIFICATION');
+    expect(awaitingAmount(s.state)).toMatchObject({ action: 'SWAP', network: 'ETHEREUM', asset: 'USDC' });
+    expect(s.say('tudo')?.kind).toBe('CLARIFICATION');
+    expect(awaitingAmount(s.state)?.relative).toEqual({ kind: 'ALL' });
+    expect(s.say('Use USDC from Base')?.kind).toBe('CLARIFICATION');
+    expect(awaitingAmount(s.state)).toMatchObject({ action: 'BRIDGE', network: 'BASE', asset: 'USDC' });
+    const edited = selected(known('eip155:1', 'PEPE'));
+    edited.state = s.state;
+    expect(edited.say('Use 5 USDC instead')?.command).toMatchObject({ type: 'ADD_UNIVERSAL_BRIDGE',
+      input: { source: 'base', destination: 'ethereum', outputAsset: address + '@18', amount: '5' } });
+    expect(s.say('50%')?.kind).toBe('CLARIFICATION');
+    expect(awaitingAmount(s.state)?.relative).toEqual({ kind: 'PERCENT', percent: '50' });
+    expect(s.say('1.234567')?.command).toMatchObject({ type: 'ADD_UNIVERSAL_BRIDGE',
+      input: { source: 'base', destination: 'ethereum', inputAsset: 'USDC', outputAsset: address + '@18', amount: '1.234567' } });
+  });
   it('uses the exact Base contract despite a spoofed label and preserves native ETH separately', () => {
     const s = selected({ ...base, symbol: 'ETH' });
     const answer = s.say('Swap 10 USDC into the second token on Base')!;

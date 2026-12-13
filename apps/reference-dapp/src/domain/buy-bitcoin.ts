@@ -17,7 +17,7 @@
  *    live quote at Review decides; FloFi says so when no verified route is offered.
  */
 import { bitcoinAddressRefusal, parseBitcoinAddress, UNIVERSAL_NETWORKS, UNIVERSAL_SOURCE_NETWORK_KEYS, type UniversalSourceNetworkKey } from '@defi-workflow-engine/workflow-contracts';
-import { relativeAmountIn, type RelativeAmount } from './relative-amount';
+import { relativeAnswerIn, relativeAmountIn, type RelativeAmount } from './relative-amount';
 import { resolveUniversalAsset, universalAssetReference, universalChatSentence, type UniversalBridgeInput } from './universal-bridge-authoring';
 import { networkIdentity } from './network-registry';
 import { DEFAULT_SLIPPAGE } from './slippage-policy';
@@ -181,9 +181,7 @@ export function answerBuyBitcoin(draft: BuyBitcoinDraft, field: BuyBitcoinField,
     const asset = assetKey(match[1]!), only = buyBitcoinNetworksFor(asset);
     return { ...draft, asset, source: draft.source && only.includes(draft.source) ? draft.source : only.length === 1 ? only[0]! : null };
   }
-  const percent = /^(\d{1,3}(?:[.,]\d{1,2})?)\s*%$/.exec(text);
-  const relative = /^(?:max|maximo|tudo|all)$/.test(text) ? { kind: 'ALL' as const } : percent ? Number(decimalOf(percent[1]!)) >= 100 ? { kind: 'ALL' as const }
-    : { kind: 'PERCENT' as const, percent: decimalOf(percent[1]!) } : relativeAmountIn(raw, draft.asset);
+  const relative = relativeAnswerIn(raw, draft.asset ?? '') ?? relativeAmountIn(raw, draft.asset);
   if (relative) return { ...draft, amount: { kind: 'RELATIVE', relative } };
   const usd = /^(?:\$|us\$)\s?(\d+(?:[.,]\d+)?)$|^(\d+(?:[.,]\d+)?)\s*(?:dolares|dolar|usd|dollars?)$/.exec(text);
   if (usd) {

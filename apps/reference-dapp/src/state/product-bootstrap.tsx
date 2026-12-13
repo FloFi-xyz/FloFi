@@ -33,6 +33,8 @@ export type ProductBootstrap = { readonly walletHint: readonly WalletHintEcosyst
    * only — it opens no page and authorizes nothing (every account page and action verifies the session again).
    */
   readonly accountPresence?: { readonly accounts: boolean; readonly signedIn: boolean } | null | undefined;
+  /** Only the initial Credentials document. Client-side revisits read the current session again. */
+  readonly credentialsAccount?: import('../app/account-action').AccountState | undefined;
   readonly publishedIntegrations?: readonly PublishedStudioIntegration[] | undefined;
 };
 const NONE: ProductBootstrap = Object.freeze({ walletHint: Object.freeze([]), copilotMode: null });

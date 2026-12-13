@@ -384,7 +384,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     rebind(snapshot);
     const state = conversation.current, request = engineAwaitingAmount(state);
     if (!request || !state.draft) return null;
-    return contextChange(state.draft.snapshot, snapshot) ? null : { request, evm: now.wallet.account, solana: now.orca.owner, workflow: store.state.workflow };
+    return contextChange(state.draft.snapshot, snapshot) ? null : { request, evm: now.wallet.account, solana: snapshot.solanaOwner, workflow: store.state.workflow };
   }, []);
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: FloFi just explained a DeFi concept, so "não entendi" refers to it (not to an execution blocker). */
   const explaining = useCallback(() => Boolean(conversation.current.concept), []);
@@ -588,7 +588,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     reset, proposalSentence, learning, refreshLearning, committed, clear, language, drafting, explaining, automationCreated: automationCreatedNow,
     awaitingAmount: awaitingAmountNow, restorable, restore,
     // BTC-NATIVE-001: the Solana owner the balance shortcuts read (the same one the Copilot's own amount question uses).
-    solanaOwner: () => latest.current.orca.owner,
+    solanaOwner: () => activeNetworkScope() === 'ENGINEERING' ? latest.current.orca.owner : positionOwners(latest.current).solana,
     // R09–R12: the account's saved recipients as this page holds them now (display only: the chat names a Batch Payment's recipients by label).
     savedRecipients: savedRecipientsNow };
 }

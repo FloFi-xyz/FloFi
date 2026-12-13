@@ -1589,7 +1589,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         && matchSavedRecipients(request, copilot.savedRecipients?.() ?? []).kind !== 'NONE';
       // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend sentence the grammar read and refused says why (EN/PT); "name the market" is
       // left to the Copilot, which asks with each market's button.
-      if (cause instanceof Error && !savedNames && (['SWAP_NATIVE_ASSET_UNSUPPORTED', 'WRAP_NETWORK_REQUIRED', 'SWAP_AMOUNT_REQUIRED'].includes(cause.message) || /^BATCH_PAYMENT_[A-Z_]+$/.test(cause.message)
+      if (cause instanceof Error && !savedNames && (['SWAP_NATIVE_ASSET_UNSUPPORTED', 'WRAP_NETWORK_REQUIRED'].includes(cause.message)
+        || cause.message === 'SWAP_AMOUNT_REQUIRED' && !copilot.mayInterpret || /^BATCH_PAYMENT_[A-Z_]+$/.test(cause.message)
         || /^SOLANA_LENDING_[A-Z_]+$/.test(cause.message) && cause.message !== 'SOLANA_LENDING_MARKET_REQUIRED')) {
         const code = cause.message;
         dismissProposal(); say(scope, language, language => copilotRejection(code, language).message, 'system'); return;

@@ -20,6 +20,7 @@ import { networkIdentity, networkOfCopilot } from './network-registry';
 import type { CopilotNetworkId } from './network-registry';
 import type { PortfolioNetworkId, WalletPortfolio } from './wallet-portfolio';
 import type { Workflow } from './initial-workflow';
+import { canonicalStablecoin, displayPriceAsset } from './price-assets';
 import { stepAssets } from './workflow-sequence';
 import { relativeBasisPoints, type RelativeAmount } from './relative-amount';
 
@@ -27,7 +28,7 @@ import { relativeBasisPoints, type RelativeAmount } from './relative-amount';
 export type AwaitingAmount = { readonly field: 'amount'; readonly action: 'SWAP' | 'BRIDGE' | 'TRANSFER' | 'SUPPLY'; readonly asset: string;
   readonly network: CopilotNetworkId; readonly question: string;
   /** BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001: the user already stated it relative to this balance ("all my USDC", "metade do meu SOL"). */
-  readonly relative?: RelativeAmount };
+  readonly relative?: RelativeAmount; readonly canBridge?: true };
 /** The exact asset whose balance the shortcuts read. */
 export type AmountSource = { readonly networkId: PortfolioNetworkId; readonly ecosystem: 'evm' | 'solana'; readonly chain: string; readonly symbol: string;
   readonly address: string | null; readonly decimals: number; readonly native: boolean;
@@ -70,6 +71,18 @@ export function amountSource(request: Pick<AwaitingAmount, 'asset' | 'network'>)
     listed: found.by !== 'ADDRESS' && networkIdentity(network.key)?.catalog === true };
 }
 
+/** Same economic asset on another mainnet, proven from the registry on both sides, never a ticker match alone. */
+export function alternativeSource(source: AmountSource, network: CopilotNetworkId): AmountSource | null {
+  const other = amountSource({ network, asset: source.symbol });
+  if (!other || other.chain === source.chain || source.native !== other.native || other.symbol !== source.symbol) return null;
+  const identity = (token: AmountSource) => token.address
+    ? canonicalStablecoin(token.chain, token.address, token.decimals)
+      ?? (token.symbol === 'WETH' ? displayPriceAsset({ chainId: token.chain, address: token.address, decimals: token.decimals }) : null)
+    : displayPriceAsset({ chainId: token.chain, nativeId: token.symbol, decimals: token.decimals });
+  const asset = identity(source);
+  return asset && asset === identity(other) ? other : null;
+}
+
 /**
  * Whether a step already in the workflow spends or delivers this asset on this network. The new step would then follow it (its amount can be
  * funded by, or compete with, that step's output), so today's wallet balance says nothing about what it can spend: no shortcut is offered.
@@ -88,7 +101,7 @@ export function workflowTouches(workflow: Workflow, source: Pick<AmountSource, '
 /** The raw balance of `source` in a portfolio read, or why it cannot be used (never a guessed zero). */
 export function amountBalance(portfolio: WalletPortfolio, source: AmountSource): AmountBalance {
   const network = portfolio.networks.find(entry => entry.id === source.networkId);
-  if (!network || network.chain !== source.chain) return { kind: 'UNAVAILABLE', code: 'AMOUNT_SHORTCUT_NETWORK_UNREAD' };
+  if (!network || network.chain !== source.chain || network.ecosystem !== source.ecosystem) return { kind: 'UNAVAILABLE', code: 'AMOUNT_SHORTCUT_NETWORK_UNREAD' };
   if (network.status !== 'READ') return { kind: 'UNAVAILABLE', code: network.code ?? `AMOUNT_SHORTCUT_NETWORK_${network.status}` };
   const same = (address: string | null) => address !== null && source.address !== null
     && (source.ecosystem === 'evm' ? address.toLowerCase() === source.address.toLowerCase() : address === source.address);
@@ -100,6 +113,7 @@ export function amountBalance(portfolio: WalletPortfolio, source: AmountSource):
       return { kind: 'READY', units: 0n, observedAt: network.observedAt };
     return { kind: 'UNAVAILABLE', code: 'AMOUNT_SHORTCUT_TOKEN_UNCHECKED' };
   }
+  if (holding.chain !== source.chain) return { kind: 'UNAVAILABLE', code: 'AMOUNT_SHORTCUT_NETWORK_UNREAD' };
   if (holding.decimals !== source.decimals) return { kind: 'UNAVAILABLE', code: 'AMOUNT_SHORTCUT_DECIMALS_MISMATCH' };
   // Scaled, interest-bearing or unreadable (confidential, rule read failed, decimals mismatch) Token-2022 balances spend raw units that do not
   // read as the typed amount: never offered.
@@ -162,7 +176,7 @@ export function relativeShortcut(units: bigint, source: Pick<AmountSource, 'deci
   if (relative.kind === 'PERCENT' && share > spendable || spendable === 0n) return none('RESERVE');
   const value = share <= spendable ? share : floor(spendable);
   const amount = shortcutAnswer(value, source.decimals);
-  return amount ? { units: value, amount, shortfall: null } : none(value === 0n ? 'ZERO' : 'UNREPRESENTABLE');
+  return amount ? { units: value, amount, shortfall: null } : none('UNREPRESENTABLE');
 }
 
 /**

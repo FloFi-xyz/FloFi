@@ -99,8 +99,11 @@ const chainOf = (token: Identity) => token.chain ?? SOLANA_MAINNET_CHAIN;
 const addressOf = (token: Identity) => chainOf(token) === SOLANA_MAINNET_CHAIN ? token.address : token.address.toLowerCase();
 const sameToken = (a: Identity, b: Identity) => chainOf(a) === chainOf(b) && addressOf(a) === addressOf(b);
 export function marketTokenNetwork(token: Identity): MarketFundsNetwork | null {
-  const identity = networkIdentity(chainOf(token));
-  return identity?.chain === chainOf(token) && identity.environment === 'MAINNET'
+  return marketFundsNetwork(chainOf(token));
+}
+export function marketFundsNetwork(chain: string): MarketFundsNetwork | null {
+  const identity = networkIdentity(chain);
+  return identity?.chain === chain && identity.environment === 'MAINNET'
     ? FUNDS_NETWORKS.find(id => identity.copilot === id) ?? null : null;
 }
 

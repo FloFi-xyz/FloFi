@@ -4554,12 +4554,14 @@
         "apps/reference-dapp/src/app/asset-catalog-action.ts",
         "apps/reference-dapp/src/app/solana-asset-catalog-action.ts",
         "apps/reference-dapp/src/app/solana-devnet-action.ts",
-        "apps/reference-dapp/src/app/portfolio-action.ts"
+        "apps/reference-dapp/src/app/portfolio-action.ts",
+        "apps/reference-dapp/src/app/api/dashboard/portfolio/route.ts"
       ],
       "suites": [
         "action-registry.asset-registry",
         "action-registry.engineering-regression",
         "action-registry.execution-capabilities",
+        "app.server.wallet-portfolio",
         "app.server.provider-boundary",
         "app.server.router-providers"
       ],

@@ -109,6 +109,20 @@ describe('useDestinationInventory: Privy and the account, across sessions', () =
   beforeEach(() => { vi.useFakeTimers(); harness = new HookHarness(); });
   afterEach(() => harness.unmount());
 
+  it('shares the Credentials refresh with wallet readers only for that session', async () => {
+    f.answers = [answer(view([wallet('solana', SOL_A)])), answer(view([wallet('solana', SOL_B)]))];
+    const credentials = m.refreshCredentialsAccount('did:privy:alice');
+    render();
+    await credentials;
+    await flush();
+    expect(solana(render())).toMatchObject({ kind: 'RESOLVED', wallet: { address: SOL_A } });
+    expect(f.calls).toBe(1);
+    f.privy = { ready: true, userId: 'did:privy:bob', embedded: [] };
+    expect(solana(render())).toEqual({ kind: 'LOADING' });
+    await flush();
+    expect(solana(render())).toMatchObject({ kind: 'RESOLVED', wallet: { address: SOL_B } });
+    expect(f.calls).toBe(2);
+  });
   it('Google/email account with embedded EVM + Solana: loading while read (never "missing"), then the Solana wallet resolves', async () => {
     f.privy = { ready: true, userId: 'did:privy:alice', embedded: [] };
     const read = deferred<unknown>(); f.answers = [() => read.promise];
