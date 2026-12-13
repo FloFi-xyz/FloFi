@@ -650,8 +650,8 @@ export function researchAnswer(view: MarketResearchView, language: Language, ric
   const blocks = [`### ${translate(language, '{0} on Solana · mint {1}', markdownText(tokenLabel(token, language)), `\`${r.identity.address}\``)}`];
   if (r.identity.chain !== SOLANA) blocks[0] = ['###', markdownText(tokenLabel(token, language)), '·', chainName(r.identity.chain), '·', r.identity.address].join(' ');
   if (view.kind === 'PARTIAL') blocks.push(translate(language, 'Partial research: some CoinGecko data is not available (see below).'));
-  // P10 (web): the token-level figures as FloFi's card and the price history read as a line (only candles CoinGecko returned); the list below
-  // stays the answer where a block cannot be drawn or would not pass the block's checks.
+  // P10 (web): the token-level figures as FloFi's card; the list below stays the answer where a block cannot be drawn or would not pass the
+  // block's checks. (No chart: the chat's research view carries the history summary, not its candles.)
   const card = rich && r.market ? visualFence({ type: 'card', title: translate(language, 'Token-level (CoinGecko)'),
     ...visualLabel(shownText(token.symbol, 20), 20) ? { asset: { symbol: visualLabel(shownText(token.symbol, 20), 20)!, ...r.identity.chain === SOLANA ? { mint: r.identity.address } : {} } } : {},
     items: [{ label: translate(language, 'Price'), value: r.market.priceUsd, format: 'usd' as const }, { label: translate(language, 'Market cap'), value: r.market.marketCapUsd, format: 'usd' as const },
@@ -659,11 +659,7 @@ export function researchAnswer(view: MarketResearchView, language: Language, ric
       { label: translate(language, '24h volume'), value: r.market.volume24hUsd, format: 'usd' as const },
       ...r.holders?.count != null ? [{ label: translate(language, 'Holders'), value: r.holders.count, format: 'number' as const }] : []],
     ...r.market.marketCapUsd === null ? { note: translate(language, 'Market cap: not verified by CoinGecko') } : {} }) : null;
-  const candles = r.history?.candles.slice(-30) ?? [];
-  const chart = rich && candles.length >= 2 ? visualFence({ type: 'line', title: translate(language, 'Price history (CoinGecko)'), format: 'usd',
-    points: candles.map(candle => ({ label: candle.time.slice(0, 10), value: candle.close })) }) : null;
   if (card) blocks.push(card);
-  if (chart) blocks.push(chart);
   if (r.market && !card) blocks.push(`**${translate(language, 'Token-level (CoinGecko)')}**\n${bullets([
     `${translate(language, 'Price')}: ${priceText(r.market.priceUsd, language)}`,
     `${translate(language, 'Market cap')}: ${r.market.marketCapUsd === null ? translate(language, 'not verified by CoinGecko') : usdText(r.market.marketCapUsd, language)}`,
@@ -796,7 +792,8 @@ export function comparisonAnswer(tokens: readonly MarketTokenRef[], facts: Copil
       return [`### ${translate(language, 'Side by side, from CoinGecko onchain data (FloFi does not rank or recommend):').replace(/:$/, '')}`, ...card ? [card] : [],
         ...indicators ? [indicators] : [], ...notes.length ? [bullets(notes)] : [],
         [translate(language, 'Token-level figures are CoinGecko\'s; history is each token\'s own chart window, holder shares are in beta.'), ...earliest ? [sourceLine(earliest, stale, language)] : []].join(' '),
-        `*${translate(language, 'An absent indicator is not evidence that a token is safe. Information only: not a recommendation, not an executable quote and not a safety assessment.')}*`].join('\n\n');
+        translate(language, 'An indicator that is absent or not stated is not evidence that the token is safe. Holder concentration includes exchanges, pools and treasuries, and does not by itself show fraud.'),
+        `*${informational(language)}*`].join('\n\n');
     }
   }
   const blocks = [`### ${translate(language, 'Side by side, from CoinGecko onchain data (FloFi does not rank or recommend):').replace(/:$/, '')}`,

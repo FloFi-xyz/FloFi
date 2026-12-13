@@ -271,6 +271,8 @@ describe('P10: the web chat\'s portfolio cards', () => {
       expect(reply.text).toContain('| # | Token | Balance | Value | Weight | 24h price |');
       expect(reply.text).toContain('| 1 | USDC \\(USD Coin\\) | 500 USDC | ≈ $499.95 | 38.8% | \\+0.01% |'.replace('≈ ', ''));
       expect(reply.text).toContain('NOPE \\(No Price\\): not valued: CoinGecko states no price for this mint');
+      // Native SOL says so (wrapped SOL is a token row of its own); no Network column on a single network.
+      expect(reply.text).toContain('| 2 | native SOL | 2 SOL |');
       expect(reply.text).toContain('Holdings without a value here: 1');
       expect(reply.text).toContain('Wallet balances only: DeFi positions');
       expect(reply.text).toContain('Balances read on chain');

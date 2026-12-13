@@ -107,8 +107,9 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: rich AI replies', () => {
 
   it('formats figures compactly without changing them, in the interface language', () => {
     expect(formatFigure(4_512_345.67, 'usd', undefined, 'EN')).toBe('$4.51M');
-    expect(formatFigure(1.2345, 'usd', undefined, 'EN')).toBe('$1.23');
-    expect(formatFigure(0.000012345, 'usd', undefined, 'EN')).toBe('$0.00001235');
+    expect(formatFigure(1.2345, 'usd', undefined, 'EN')).toBe('$1.2345');
+    expect(formatFigure(0.000012345, 'usd', undefined, 'EN')).toBe('$0.000012345');
+    expect(formatFigure(0.0000123456789, 'usd', undefined, 'EN')).toBe('$0.0000123457');
     expect(formatFigure(12.3456, 'percent', undefined, 'PT')).toBe('12,35%');
     expect(formatFigure(1.5, 'token', 'SOL', 'EN')).toBe('1.5 SOL');
     expect(formatFigure(19901, 'number', undefined, 'EN')).toBe('19,901');

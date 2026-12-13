@@ -136,7 +136,5 @@ export const portugueseMarketIntelligenceChat: Readonly<Record<string, string>> 
   'Market cap not verified by CoinGecko for: {0}.': 'Capitalização de mercado não verificada pela CoinGecko para: {0}.',
   'Not available for any token: {0}.': 'Indisponível para todos os tokens: {0}.',
   'Token-level figures are CoinGecko\'s; history is each token\'s own chart window, holder shares are in beta.': 'Os números por token são da CoinGecko; o histórico é a janela do gráfico de cada token, e a distribuição de holders está em beta.',
-  'An absent indicator is not evidence that a token is safe. Information only: not a recommendation, not an executable quote and not a safety assessment.': 'Um indicador ausente não é evidência de que um token é seguro. Apenas informação: não é recomendação, cotação executável nem avaliação de segurança.',
   'Market cap: not verified by CoinGecko': 'Capitalização de mercado: não verificada pela CoinGecko',
-  'Price history (CoinGecko)': 'Histórico de preço (CoinGecko)',
 });

@@ -11,6 +11,8 @@ import { defaultTheme, THEME_BOOTSTRAP } from '../accounts/account-theme';
 import { EDITOR_RESTORE_BOOTSTRAP } from '../domain/editor-persistence';
 import { CookieNotice } from '../components/cookie-notice';
 import { PerformanceInsights } from '../components/speed-insights';
+import { isAccountPage } from '../accounts/signer-pages';
+import { isWalletPath } from '../accounts/wallet-origin';
 import { cookieChoiceFromCookies, cookieNoticeShownOn } from '../domain/cookie-choice';
 import './base.css';
 import './fonts.css';
@@ -33,8 +35,10 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const migrate = !chosen && !englishPinnedPath(pathname);
   // BUILD-FLOFI-COPILOT-PRESENTATION-001: the compact cookie notice, until the visitor answers it (never on an embedded surface).
   const showCookieNotice = cookieNoticeShownOn(pathname) && cookieChoiceFromCookies(request.get('cookie')) === null;
-  // P11: Vercel Speed Insights on a Vercel deployment (its script and reports exist only there), never on the card entry page.
-  const speedInsights = process.env.VERCEL === '1' && pathname !== '/card-entry';
+  // P11: Vercel Speed Insights on a Vercel deployment (its script and reports exist only there). Never where only FloFi's own reviewed scripts
+  // may run (security review): the FloFi Wallet origin's pages (managed-wallet export and signing), the account pages that link or create
+  // sign-in methods and wallets, and the card entry page. An unknown path (no proxy header) gets none either.
+  const speedInsights = process.env.VERCEL === '1' && pathname !== null && pathname !== '/card-entry' && !isWalletPath(pathname) && !isAccountPage(pathname);
   return <html lang={documentLanguage(language)} className="flofi-fonts" data-theme={defaultTheme(pathname)} suppressHydrationWarning><head>
     {pathname !== '/card-entry' && <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP }}/>}
     {pathname === '/app' && <script nonce={nonce} dangerouslySetInnerHTML={{ __html: EDITOR_RESTORE_BOOTSTRAP }}/>}

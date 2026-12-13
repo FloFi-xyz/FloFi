@@ -500,6 +500,9 @@ function CredentialsWorkspace({ access }: { access?: DelegationAccess | undefine
   const [hydrated] = useState(() => hydrating && Boolean(bootstrap.credentialsAccount));
   const [account, setAccount] = useState<AccountState | null>(initial ?? null);
   const [accountLoaded, setAccountLoaded] = useState(Boolean(initial));
+  // Security review: a remembered account only shapes the page; deleting the account and its wallets' actions wait for this visit's own read
+  // (the server's read of this request at hydration, or the re-read below), since they act on whatever account the session cookie holds now.
+  const [confirmed, setConfirmed] = useState(hydrated);
   const [revision, setRevision] = useState(0);
   const loadAccount = useCallback(() => setRevision(previous => previous + 1), []);
   useEffect(() => {
@@ -514,7 +517,7 @@ function CredentialsWorkspace({ access }: { access?: DelegationAccess | undefine
     void refreshCredentialsAccount(sessionKey).catch(() => null).then(value => {
       if (!live) return;
       if (before !== undefined && (value?.account?.accountId ?? null) !== before) invalidateSavedRecipients();
-      setAccount(value); setAccountLoaded(true);
+      setAccount(value); setAccountLoaded(true); setConfirmed(true);
     });
     return () => { live = false; };
   }, [hydrated, revision, sessionKey, bootstrap.accountPresence?.signedIn]);
@@ -583,7 +586,7 @@ function CredentialsWorkspace({ access }: { access?: DelegationAccess | undefine
       {account?.availability.accounts && !account.account && <p className="ux-panel-text">{tr('Sign in to create or import FloFi wallets that stay with your account. Wallets added here are saved on this device only.')}{' '}
         <a href="/login?returnTo=%2Fapp%2Fcredentials">{tr('Sign in')}</a></p>}
       {entries.length ? <ul className="ux-list">{entries.map(entry => <li key={entry.key}><WalletCredentialCard
-        entry={entry} busy={busy} accountView={signedIn ? account : null} onConnect={target => void activate(target)} onDisconnect={() => disconnect(entry)} onSave={save}
+        entry={entry} busy={busy} accountView={signedIn && confirmed ? account : null} onConnect={target => void activate(target)} onDisconnect={() => disconnect(entry)} onSave={save}
         onStatus={setStatus} onAccountChanged={loadAccount}/></li>)}</ul>
         : walletsLoading ? <p className="ux-panel-text" role="status">{tr('Loading wallets…')}</p>
           : <p className="ux-panel-text">{tr("Add a wallet to save its public address here. FloFi never holds your keys.")}</p>}
@@ -612,7 +615,7 @@ function CredentialsWorkspace({ access }: { access?: DelegationAccess | undefine
     {/* BUILD-AUTOMATION-002: execution Credentials (only where delegated execution is enabled; otherwise nothing renders). */}
     <ExecutionCredentials access={access}/>
     {/* Board 13: deleting the account sits last, collapsed; its own confirmation and protections are unchanged. */}
-    {signedIn && <DangerZone state={account!}/>}
+    {signedIn && confirmed && <DangerZone state={account!}/>}
     {cardEntry && <CardEntryDialog onClose={() => setCardEntry(false)} onAdded={label => { setCardEntry(false); setStatus(`${label} added to Credentials.`); }}/>}
   </div>;
 }

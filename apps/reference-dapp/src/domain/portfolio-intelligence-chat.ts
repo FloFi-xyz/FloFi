@@ -338,11 +338,15 @@ const markOf = (asset: PortfolioAsset) => {
   return symbol ? { symbol, ...asset.chain === SOLANA ? { mint: asset.mint ?? WSOL } : {} } : undefined;
 };
 const shownText = (value: string | null) => shownInert(value, 20);
-/** A holding in a chart: its symbol, with its name when another holding shares the symbol, and its network in a multichain analysis. */
+/**
+ * A holding in a chart: its symbol, then its network in a multichain analysis (kept visible first on a narrow screen), then its name only when
+ * another holding on the same network shares the symbol.
+ */
 const barLabel = (asset: PortfolioAsset, multichain: boolean, all: readonly PortfolioAsset[]) => {
-  const symbol = shownText(asset.symbol) ?? '?', shared = all.filter(other => (shownText(other.symbol) ?? '?').toLowerCase() === symbol.toLowerCase()).length > 1;
+  const symbol = shownText(asset.symbol) ?? '?';
+  const shared = all.filter(other => other.chain === asset.chain && (shownText(other.symbol) ?? '?').toLowerCase() === symbol.toLowerCase()).length > 1;
   const name = shared ? shownInert(asset.name, 24) : null;
-  return visualLabel(`${symbol}${name ? ` (${name})` : ''}${multichain ? ` · ${networkName(asset.chain)}` : ''}`, 60) ?? '?';
+  return visualLabel(`${symbol}${multichain ? ` · ${networkName(asset.chain)}` : ''}${name ? ` (${name})` : ''}`, 60) ?? '?';
 };
 function metricsBlock(analysis: PortfolioAnalysis, language: Language, extra: readonly VisualFigure[] = []): string[] {
   const total = decimalNumber(analysis.valuation.totalUsd), c = analysis.concentration;
@@ -367,14 +371,17 @@ function holdingsTable(analysis: PortfolioAnalysis, language: Language, withChan
   if (!list.length) return [];
   const balance = (asset: PortfolioAsset) => asset.tokenUnits ? translate(language, '{0} underlying shares · {1} on-chain tokens', amount(asset, language),
     formatTokenAmount(asset.tokenUnits, asset.decimals, language)) : amount(asset, language);
+  // The token as one cell (frontend review: a narrow table on mobile): native coins say so, a name only when it adds something, and the network
+  // in a multichain analysis.
   const token = (asset: PortfolioAsset) => {
     const symbol = shownInert(asset.symbol, 20) ?? translate(language, 'unnamed token'), name = shownInert(asset.name, 24);
-    return name && name.toLowerCase() !== symbol.toLowerCase() ? `${symbol} (${name})` : symbol;
+    const base = asset.native ? identity(asset, language) : name && name.toLowerCase() !== symbol.toLowerCase() ? `${symbol} (${name})` : symbol;
+    return multichain ? `${base} · ${networkName(asset.chain)}` : base;
   };
-  const header = ['#', translate(language, 'Token'), ...multichain ? [translate(language, 'Network')] : [], translate(language, 'Balance'), translate(language, 'Value'),
+  const header = ['#', translate(language, 'Token'), translate(language, 'Balance'), translate(language, 'Value'),
     translate(language, 'Weight'), ...withChange ? [translate(language, '24h price')] : []];
-  const align: ('l' | 'r')[] = ['r', 'l', ...multichain ? ['l' as const] : [], 'r', 'r', 'r', ...withChange ? ['r' as const] : []];
-  const rows = list.map(asset => [asset.position === null ? '·' : String(asset.position), cell(token(asset)), ...multichain ? [cell(networkName(asset.chain))] : [],
+  const align: ('l' | 'r')[] = ['r', 'l', 'r', 'r', 'r', ...withChange ? ['r' as const] : []];
+  const rows = list.map(asset => [asset.position === null ? '·' : String(asset.position), cell(token(asset)),
     cell(balance(asset)), asset.valueUsd === null ? cell(translate(language, 'not valued')) : cell(usd(asset.valueUsd, language)),
     asset.valueUsd === null ? '—' : cell(formatAllocationShare(asset.perMille ?? 0, language)), ...withChange ? [cell(pctText(asset.change24h, language, true))] : []]);
   const unvalued = list.filter(asset => asset.valueUsd === null).map(asset => `${token(asset)}: ${translate(language, 'not valued: {0}', unvaluedText(asset, language))}`);
@@ -437,7 +444,7 @@ function performanceBlocks(view: PortfolioView, language: Language): string[] {
 /** One line of sources instead of a line per network: when balances and prices were read, and what else priced a holding. */
 function sourcesLine(analysis: PortfolioAnalysis, language: Language): string {
   const read = analysis.networks?.filter(n => n.status === 'READ').map(n => n.observedAt).filter((at): at is string => !!at).sort()[0] ?? analysis.observedAt;
-  const parts = [translate(language, 'Balances read on chain {0}.', when(read, language))];
+  const parts = [translate(language, 'Balances read on chain: {0}.', when(read, language))];
   if (analysis.prices.retrievedAt && analysis.assets.some(a => a.valueSource === 'COINGECKO')) parts.push(analysis.prices.stale
     ? translate(language, 'Prices: CoinGecko onchain reference, {0} (cached after a failed refresh); not executable quotes.', when(analysis.prices.retrievedAt, language))
     : translate(language, 'Prices: CoinGecko onchain reference, {0}; not executable quotes.', when(analysis.prices.retrievedAt, language)));

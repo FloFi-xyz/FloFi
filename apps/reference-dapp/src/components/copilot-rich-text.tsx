@@ -152,8 +152,9 @@ export function formatFigure(value: number, format: VisualFormat, unit: string |
   switch (format) {
     case 'usd':
       if (abs >= 1e4) return new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', notation: 'compact', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(value);
-      if (abs >= 1 || abs === 0) return new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }).format(value);
-      return new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', maximumSignificantDigits: 4 }).format(value);
+      // P10 (frontend review): the same precision as FloFi's own market answers (`priceText`): a card never shows a price less exactly.
+      if (abs >= 1 || abs === 0) return new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', maximumFractionDigits: 4 }).format(value);
+      return new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', maximumSignificantDigits: 6 }).format(value);
     case 'percent': return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(value)}%`;
     case 'token': return unit ? `${plainNumber(value, language)} ${unit}` : plainNumber(value, language);
     case 'number': return unit ? `${plainNumber(value, language)} ${unit}` : plainNumber(value, language);
