@@ -7624,7 +7624,8 @@
         "scripts/bootstrap-gitleaks.py",
         "scripts/gitleaks.toml",
         "scripts/secret_scan.py",
-        "scripts/public_evidence.py"
+        "scripts/public_evidence.py",
+        ".env.example"
       ],
       "suites": [
         "scripts.test_ci_agent_evolution",
@@ -11257,7 +11258,6 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
-        ".env.example",
         "apps/reference-dapp/src/domain/market-overview.ts",
         "apps/reference-dapp/src/domain/market-asset.ts",
         "apps/reference-dapp/src/server/market-overview.ts",
