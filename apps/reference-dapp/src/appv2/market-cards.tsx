@@ -139,6 +139,7 @@ export function MarketCardsView({ read }: { read: MarketRead }) {
         <p className={styles.attribution}>{tr('Index from')} CoinGecko</p>
       </div>
     </div>
-    {overview && <p className={styles.source}><a href={COINGECKO_API_URL} target="_blank" rel="noopener noreferrer">{tr('Market data from CoinGecko')}</a></p>}
+    {/* P01: the attribution line keeps its place while the overview loads (it is filled, not inserted, when the data arrives). */}
+    <p className={styles.source} aria-hidden={overview ? undefined : true}>{overview ? <a href={COINGECKO_API_URL} target="_blank" rel="noopener noreferrer">{tr('Market data from CoinGecko')}</a> : '\u00a0'}</p>
   </section>;
 }

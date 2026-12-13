@@ -75,4 +75,13 @@ describe('V2 start market cards', () => {
     expect(percent(-0.456, 'PT')).toBe('-0,46%');
     expect(price(0.5, 'EN')).toBe('$0.5000');
   });
+  // P01: while the overview loads (or is unavailable) the attribution line keeps its place, empty and hidden from assistive technology, so its
+  // arrival never inserts a row; each card keeps its loaded height in CSS (market-cards.module.css).
+  it('keeps the attribution line\'s slot while loading or unavailable, without any CoinGecko link or figure', () => {
+    for (const read of [{ state: 'loading' } as MarketRead, { state: 'done', overview: null } as MarketRead]) {
+      const html = render(read);
+      expect(html).toMatch(/<p class="[^"]*source[^"]*" aria-hidden="true">\u00a0<\/p>/);
+      expect(text(html)).not.toContain('Market data from CoinGecko');
+    }
+  });
 });

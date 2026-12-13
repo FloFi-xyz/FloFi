@@ -142,4 +142,25 @@ describe('saved recipients store', () => {
     expect(store.savedRecipientForAddress(BTC_P2PKH.toLowerCase(), [legacy])).toBeNull();
     expect(store.savedRecipientForAddress(BTC_P2WPKH, [maria, solana])).toBeNull();
   });
+
+  // P01 (BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001): a revisit of Credentials re-reads while the list already read stays shown.
+  it('revalidates a READY list without swapping it for LOADING, and reads normally when nothing is READY', async () => {
+    actions.list.mockResolvedValueOnce({ ok: true, value: [maria] });
+    await store.loadSavedRecipients();
+    let release!: (value: unknown) => void;
+    actions.list.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+    const pending = store.revalidateSavedRecipients();
+    expect(store.savedRecipientsSnapshot()).toEqual({ status: 'READY', recipients: [maria], code: null });
+    release({ ok: true, value: [maria, solana] });
+    expect(await pending).toEqual({ status: 'READY', recipients: [maria, solana], code: null });
+    // An ended session still empties it at once, as every read does.
+    actions.list.mockResolvedValueOnce({ ok: false, code: 'ACCOUNT_SESSION_REQUIRED' });
+    expect(await store.revalidateSavedRecipients()).toEqual({ status: 'SIGNED_OUT', recipients: [], code: 'ACCOUNT_SESSION_REQUIRED' });
+    // Nothing READY (an invalidation, another session): the ordinary read, LOADING first.
+    store.invalidateSavedRecipients();
+    actions.list.mockResolvedValueOnce({ ok: true, value: [solana] });
+    const read = store.revalidateSavedRecipients();
+    expect(store.savedRecipientsSnapshot().status).toBe('LOADING');
+    expect(await read).toEqual({ status: 'READY', recipients: [solana], code: null });
+  });
 });

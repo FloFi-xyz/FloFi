@@ -24,6 +24,7 @@
  *   - `savedRecipientForAddress(address, recipients)` — the saved recipient whose canonical address equals `address` exactly (display only:
  *     an address is never derived from a name), or null.
  *   - `invalidateSavedRecipients()` — drops the list (status `IDLE`); the next `loadSavedRecipients` reads the current session again.
+ *   - `revalidateSavedRecipients()` — reads again while a READY list of this session stays shown (P01).
  * Status: IDLE (not read for this session) → LOADING → READY | SIGNED_OUT (no account session: no recipients) | UNAVAILABLE (accounts or
  * migration 0028 are not available on this deployment: no recipients) | ERROR (`code` says why; recipients of THIS session already read are kept).
  */
@@ -94,6 +95,24 @@ export function useSavedRecipients(): SavedRecipientsState {
   return useSyncExternalStore(subscribeSavedRecipients, savedRecipientsSnapshot, () => IDLE);
 }
 
+/**
+ * P01 (BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001): reads this session's list again while the list already read for it stays shown
+ * (READY until the answer replaces it), so a revisit of Credentials does not swap the list for "Loading…" and back. Anything but a READY list of
+ * this session reads as `loadSavedRecipients` does. Another Privy user or account still drops the list first (`invalidateSavedRecipients`).
+ */
+export function revalidateSavedRecipients(): Promise<SavedRecipientsState> {
+  if (state.status !== 'READY') return loadSavedRecipients();
+  if (inflight && inflight.generation === generation) return inflight.promise;
+  const started = ++generation;
+  const promise = listSavedRecipients().catch(() => ({ ok: false as const, code: 'RECIPIENTS_REQUEST_FAILED' })).then(result => {
+    if (started !== generation) return state;
+    if (inflight?.generation === started) inflight = null;
+    readAt = Date.now();
+    return publish(result.ok ? { status: 'READY', recipients: result.value, code: null } : after(closed(result.code), state.recipients));
+  });
+  inflight = { generation: started, promise };
+  return promise;
+}
 export function loadSavedRecipients(options: { readonly ifStale?: boolean } = {}): Promise<SavedRecipientsState> {
   if (inflight && inflight.generation === generation) return inflight.promise;
   // Signed out or not available on this deployment: nothing to re-read until the session changes (sign-in invalidates the list).
