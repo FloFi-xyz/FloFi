@@ -497,6 +497,17 @@ describe('signature notifications from the verified overview', () => {
   const reply = (recent: unknown[]) => ({ ok: true, value: { ...overview, recent, rules: [{ ruleId: 'rule', executionMode: 'CONFIRM_EACH_TIME' }] } });
   const refresh = async () => undefined;
   const count = (wallet = owner, accountKey = 'alice') => host.render(() => usePendingSignatures(wallet, { accountKey, proven: wallet.address, refresh }, false, false)).count;
+  it('opens the actual unsigned runs when overlapping applied proposals share the newest match', async () => {
+    window.location.search = '?pending=signatures';
+    const newer = request('newer'), older = request('older');
+    older.approval.runs.unshift(...newer.approval.runs);
+    f.overview.mockResolvedValueOnce(reply([newer, older]));
+    work(); await flush(); work(); await flush();
+    const tree = work();
+    expect(textOf(tree)).toContain('Pending signatures');
+    expect(nodes(tree).filter(e => e.type === 'a' && textOf(e) === 'Open run').map(e => e.props.href))
+      .toEqual(['/app/dashboard/runs/newer', '/app/dashboard/runs/older']);
+  });
   it('deduplicates requests, clears on a wallet/account change, and expires without waiting for another read', async () => {
     vi.useFakeTimers();
     f.overview.mockResolvedValueOnce(reply([request('a'), request('a'), request('b')])).mockResolvedValueOnce(reply([request('c')]));

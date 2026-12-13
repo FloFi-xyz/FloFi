@@ -63,8 +63,10 @@ export function pendingSignatures(view: import('../automations/views').OverviewV
     if (rule?.executionMode !== 'CONFIRM_EACH_TIME' || occurrence.kind === 'WATCH' || !occurrence.action ||
         occurrence.state !== 'COMPLETED' || approval?.status !== 'APPLIED' || !approval.runsComplete || approval.runsTruncated ||
         seen.has(occurrence.occurrenceId)) return [];
-    const run = approval.runs[0], attempt = run?.attempts?.at(-1);
-    if (!run || runs.has(run.executionId) || run.terminal || run.reconciled || run.errorCode || run.needsObservation !== false ||
+    // Matching workflows can share the newest runs. Assign each once, newest occurrence first.
+    // A newer terminal or uncertain run still blocks any older attempt for that occurrence.
+    const run = approval.runs.find(candidate => !runs.has(candidate.executionId)), attempt = run?.attempts?.at(-1);
+    if (!run || run.terminal || run.reconciled || run.errorCode || run.needsObservation !== false ||
         !run.reviewExpiresAt || !attempt || attempt.transactionHash !== null || attempt.reconciled) return [];
     const signing = attempt.state === 'SIGNING' && run.status === 'SIGNING';
     if (!signing && canonicalRunLifecycle({ ...run, attempts: run.attempts ?? [] }).status !== 'AUTHORIZATION_PENDING') return [];

@@ -693,6 +693,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
     if (session !== reader.current || currentScope.current !== scope) return;
     if (result.ok) setHistory(result.value); else setError(result.code);
   };
+  const rules = overview?.rules ?? [], byId = new Map(rules.map(r => [r.ruleId, r]));
   const [fromSignatures, setFromSignatures] = useState(false);
   useEffect(() => { setFromSignatures(new URLSearchParams(window.location.search).get('pending') === 'signatures'); }, []);
   const signatures = overview && !error && fromSignatures ? pendingSignatures(overview, Date.now()) : [];
@@ -706,7 +707,6 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
               </section>;
   const delegationReady = delegation.overview?.availability.enabled === true;
   const delegationBlocked = delegation.overview?.availability.executor ?? delegation.code;
-  const rules = overview?.rules ?? [], byId = new Map(rules.map(r => [r.ruleId, r]));
   const live = rules.filter(r => r.state !== 'ARCHIVED'), archived = rules.filter(r => r.state === 'ARCHIVED');
   const choose = (kind: Kind, unconfirmed = false) => { setMode('CONFIRM'); setCreationDraft({}); setCreationStep(1); setCreating(kind); unconfirmedRoutine.current = unconfirmed; };
   // V2-QA-020: without the owner's overview (the wallet is not verified yet) the routines are offered as they are described; the deployment's
