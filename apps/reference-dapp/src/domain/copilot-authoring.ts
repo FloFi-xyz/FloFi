@@ -366,14 +366,16 @@ function numbersIn(text: string): Reading[] {
   const out: Reading[] = [...wordAmounts(clean)];
   for (const match of clean.matchAll(/(?<![A-Za-z0-9_.,])\d(?:[\d.,]*\d)?/g)) {
     const before = clean[match.index - 1], after = clean.slice(match.index + match[0].length);
-    for (const value of amountReadings(match[0])) out.push({ value, negative: before === '-' || before === '−', percent: /^\s?%/.test(after) });
+    for (const value of amountReadings(match[0])) out.push({ value, negative: before === '-' || before === '−', percent: /^\s*%/.test(after) });
   }
   return out;
 }
 /** Review (workflow): `value` appears in `text` only as a percentage ("25%", "100% of my USDC"): a share of a balance, never a token amount. */
 export function percentOnlyAmount(text: string, value: string): boolean {
   // "100 percent of my USDC" and "25 por cento do meu USDC" are the same share as "100%" (review: chat), as `relativeAmountIn` reads them.
-  const wanted = canonicalDecimal(value), readings = numbersIn(text.replace(/(\d)\s*(?:por\s*cento|percent)\b/gi, '$1%')).filter(reading => reading.value === wanted);
+  // The same digits in a slippage limit do not also state a token quantity.
+  const amounts = SLIPPAGE_FORMS.reduce((remaining, form) => remaining.replace(form, ' '), text);
+  const wanted = canonicalDecimal(value), readings = numbersIn(amounts.replace(/(\d)\s*(?:por\s*cento|percent)\b/gi, '$1%')).filter(reading => reading.value === wanted);
   return readings.length > 0 && readings.every(reading => reading.percent);
 }
 /**
@@ -1933,6 +1935,9 @@ export function planCopilotActions(actions: readonly CopilotAction[], compositio
     let action = g.policy.catalog && g.explicitAssets !== false ? groundExplicitAssets(actions[0]!, g.latest ?? g.text, g.lexicon, g.receiving === true) : actions[0]!;
     if (g.settled) action = writtenAssetsKept(action, g);
     fiatGuard(action, g);
+    // A percentage alone never grounds a model-supplied token quantity. A subsequent exact answer can have the same digits.
+    if ((action.type === 'SWAP' || action.type === 'BRIDGE' || action.type === 'SUPPLY') && action.amount !== null &&
+      !reallyCarried(g, 'amount') && percentOnlyAmount(g.text, action.amount)) action = { ...action, amount: null };
     if (g.policy.catalog && action.type === 'LIQUIDITY' && action.funding === 'SWAP_OUTPUT') return { kind: 'PLAN', plan: planSolanaComposition(null, action, g) };
     // BUILD-FLOFI-UX-FIX-003: "bridge ETH to 1 USDC" states what the user wants to receive. That number is never the amount sent (every provider
     // FloFi uses quotes the amount sent), so FloFi asks for the amount to send and says why it cannot target the received amount exactly.

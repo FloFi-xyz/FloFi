@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { relativeAmountIn, type RelativeAmount } from './relative-amount';
+import { relativeAnswerIn, relativeAmountIn, type RelativeAmount } from './relative-amount';
 import { visualPlaceholders } from './copilot-visuals';
 import { COPILOT_AGENT_LIMITS, COPILOT_AGENT_VERSION, type CopilotAgentFeedback, type CopilotAgentLifecycle, type CopilotAgentRequest, type CopilotAgentResult } from './copilot-agent';
 import { activeNetworkScope, introducedTestNetworks, mentionsTestNetwork, publicText, testNetworkMessage } from './network-scope';
@@ -26,7 +26,7 @@ import { answerDraftField, draftSlots, mergeDraftIntent, validatedDraftFields, t
 import { applyRangeAnswer, readRangeAnswer, type RangeHold } from './copilot-range-dialogue';
 import type { PoolPriceRead, PoolRef } from './pool-range';
 import { canonicalSymbol } from './asset-catalogs';
-import { networkIdentity, networkOfCopilot } from './network-registry';
+import { catalogNetworkOfChatName, NETWORKS, networkIdentity, networkOfCopilot } from './network-registry';
 import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
 import { defaultUniversalOutput, resolveUniversalAsset } from './universal-bridge-authoring';
 import { ROUTER_NETWORK_OPTIONS, routerNetworkOfInput } from './router-authoring';
@@ -50,7 +50,7 @@ import { marketMonitorAmbiguous, marketMonitorAnswer, marketMonitorAskText, mark
   type MonitorPending } from './market-monitoring-chat';
 import { portfolioOwner, portfolioOwnerMatches, portfolioAnswer, portfolioLocalTurn, portfolioRequestLanguage, portfolioUnsupportedText, portfolioWalletRequiredText } from './portfolio-intelligence-chat';
 import { marketDecimalsText, marketExecutionAmbiguous, marketExecutionNotes, marketExecutionRead, marketExecutionUnsupportedText, marketRequestLanguage, marketSellAssetText, marketSellText,
-  marketAssetFailure, marketStrategyAsset, marketTokenNetwork, type MarketOrderMemory } from './market-execution';
+  marketAssetFailure, marketStrategyAsset, marketFundsNetwork, marketTokenNetwork, type MarketOrderMemory } from './market-execution';
 import type { SolanaLendingAction } from './solana-lending-authoring';
 import { lexiconAssets, lexiconNetworks, lexiconSuggestions, LEXICON_LIMITS, mergeLexicon, parseLexicon, parseMemoryStatement, statedSource, type LexiconEntry,
   type LexiconTarget, type MemoryStatement } from './copilot-lexicon';
@@ -59,7 +59,7 @@ import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
 import { workflowSequence } from './workflow-sequence';
 import { networkCapabilityProfile } from './intelligence/capability-api';
 import { lookupAsset } from './intelligence/asset-resolution';
-import type { AwaitingAmount } from './amount-shortcuts';
+import { alternativeSource, amountSource, type AwaitingAmount } from './amount-shortcuts';
 import { intelligenceCopy } from './intelligence/copy';
 import { planGoal, type Goal, type GoalField, type GoalPlan, type GoalStep } from './intelligence/goal-planner';
 import { copilotNetworksFor, lendingOffers, solanaLendingOffers } from './authoring-capabilities';
@@ -1214,6 +1214,7 @@ export function awaitingAmount(state: CopilotConversation): AwaitingAmount | nul
   // Aave: only a reserve this market lists for supplying on that network (FloFi would otherwise refuse after the amount).
   if (spent.kind === 'SUPPLY' && !lendingOffers('supply').some(offer => offer.network.copilot === spent.network && offer.asset.toLowerCase() === spent.asset!.toLowerCase())) return null;
   return { field: 'amount', action: spent.kind, asset: spent.asset, network: spent.network as CopilotNetworkId, question: draft.question,
+    ...action.type === 'SWAP' && action.outputAsset && action.outputAsset !== 'OTHER' && settled('outputAsset', action.outputAsset) ? { canBridge: true as const } : {},
     ...draft.relative ? { relative: draft.relative } : {} };
 }
 /** A reply that is only a number answers Flofi's amount question, when it has exactly one reading. */
@@ -1790,11 +1791,50 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
     const executed = marketExecutionTurn(state, text, env, assistLanguage, marketOrder);
     if (executed) return executed;
   }
+  // The exact web grammar reports SWAP_AMOUNT_REQUIRED. Keep the two stated symbols and network in a
+  // structured draft so that a balance choice can complete it without a model inventing an amount.
+  if (!answered && (env.surface ?? 'WEB') === 'WEB') {
+    const swap = /^swap ([a-z][\w.$]*) (?:for|to|into) ([a-z][\w.$]*) on ([a-z ]+?)(?: (?:with )?slippage (\d+) bps)?$/i.exec(text);
+    const network = swap && catalogNetworkOfChatName(swap[3]!);
+    if (swap && network?.copilot && network.environment === 'MAINNET') {
+      const intent: CopilotIntentV2 = { version: '2', kind: 'ACTION', language: assistLanguage, reuse: null,
+        action: { type: 'SWAP', inputAsset: canonicalSymbol(network.chain, swap[1]!) ?? swap[1]!,
+          outputAsset: canonicalSymbol(network.chain, swap[2]!) ?? swap[2]!, network: network.copilot, amount: null, slippageBps: swap[4] ?? null } };
+      return { kind: 'LOCAL', ...tallied(resolveIntent(intent, withUser(closeSegment(state), text), env, null, {}), env) };
+    }
+  }
   const draft = state.draft, picked = answered ? answered.pick : text;
   if (draft) {
     const changed = contextChange(draft.snapshot, snapshotOf(env));
     // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: an open position choice says which change ended it (another wallet's positions are read again on request).
     if (changed) return { kind: 'LOCAL', ...failedWith(closeSegment(state), m, draft.intent.kind === 'POSITION' ? m.lifecycle.stale(changed) : m.draftStale, 'COPILOT_CONTEXT_CHANGED') };
+    const waiting = awaitingAmount(state);
+    if (waiting && draft.question && (env.surface ?? 'WEB') === 'WEB') {
+      const relative = relativeAnswerIn(text, waiting.asset);
+      if (relative) return { kind: 'LOCAL', reply: reply('CLARIFICATION', draft.question, { options: [] }),
+        next: { ...withUser(state, text), draft: { ...draft, relative } } };
+      // An explicit choice changes only the funding side. Keep the requested output on the original chain and
+      // let the existing universal bridge planner ask for a fresh source amount and validate the route.
+      const funding = /^(?:use (\w+) from|usar (\w+) (?:da|de)) (.+)$/i.exec(text);
+      if (waiting.canBridge && funding && draft.intent.kind === 'ACTION' && draft.intent.action.type === 'SWAP') {
+        const swap = draft.intent.action, source = amountSource(waiting);
+        const chain = NETWORKS.find(item => item.name.toLowerCase() === funding[3]!.toLowerCase())?.chain;
+        const network = chain && marketFundsNetwork(chain);
+        const other = source && network && alternativeSource(source, network);
+        if (other && network && other.symbol === (funding[1] ?? funding[2])?.toUpperCase()) {
+          const intent = { ...draft.intent, action: { type: 'BRIDGE' as const, sourceNetwork: network, destinationNetwork: waiting.network,
+            asset: other.symbol, outputAsset: swap.outputAsset, amount: null, slippageBps: swap.slippageBps, routing: null, recipient: null } };
+          const extras: Extras = { ...draft.extras, carried: ['destinationNetwork', 'outputAsset', 'sourceNetwork', 'asset'] };
+          const order = state.marketOrder;
+          const routed = { ...withUser(state, text), clarifications: 0, marketOrder: draft.extras?.market && order?.direction === 'BUY'
+            ? { ...order, crossChain: true, network, asset: other.symbol, amount: null } : null };
+          const result = tallied(resolveIntent(intent, routed, env, null, extras), env);
+          if (waiting.relative && result.next.draft && awaitingAmount(result.next)?.action === 'BRIDGE')
+            return { kind: 'LOCAL', ...result, next: { ...result.next, draft: { ...result.next.draft, relative: waiting.relative } } };
+          return { kind: 'LOCAL', ...result };
+        }
+      }
+    }
     // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (R09–R12): the address FloFi asked for a name that is not a saved recipient.
     const addressed = batchAddressAnswer(state, draft, text, env, m);
     if (addressed) return addressed;

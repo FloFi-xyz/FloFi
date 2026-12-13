@@ -111,12 +111,27 @@ function hookOnline(): void {
 export function invalidateAccountWallets(): void { accountRead = null; for (const listener of accountListeners) listener('invalidate'); }
 /** The owner's explicit retry after FloFi's own attempts failed (same as an invalidation: one new bounded read for every reader). */
 export const retryAccountWallets = invalidateAccountWallets;
-function readAccountWallets(key: string, now = Date.now()): Promise<AccountRead> {
+// A client visit or mutation in Credentials refreshes the account and its destination wallets together.
+// Never associate a response with an unknown session while Privy is restoring.
+export function refreshCredentialsAccount(sessionKey: string | null) {
+  invalidateAccountWallets();
+  const request = accountState();
+  if (sessionKey !== null) void readAccountWallets(sessionKey, request);
+  return request;
+}
+function readAccountWallets(key: string, first?: ReturnType<typeof accountState>): Promise<AccountRead> {
+  const now = Date.now();
   if (accountRead?.key === key && now - accountRead.at < ACCOUNT_WALLETS_FRESH_MS) return accountRead.promise;
   const entry: { key: string; at: number; promise: Promise<AccountRead> } = { key, at: now, promise: Promise.resolve({ failed: false, wallets: [] }) };
   // A read superseded by another session's or by an invalidation stops retrying; its answer reaches no reader of another session (each reader
   // checks its own session before using it).
-  entry.promise = fetchAccountWallets(accountState, { stale: () => accountRead !== entry, signedIn: key !== 'signed-out' }).then(read => {
+  const readState = () => {
+    if (!first) return accountState();
+    const request = first;
+    first = undefined;
+    return request;
+  };
+  entry.promise = fetchAccountWallets(readState, { stale: () => accountRead !== entry, signedIn: key !== 'signed-out' }).then(read => {
     // A failure is forgotten at once: the next reader asks again instead of reusing "no wallets" for a minute.
     if (accountRead === entry) {
       // Wallet-execution review: a read that succeeds after another reader's failed one updates EVERY reader (each re-reads this fresh answer

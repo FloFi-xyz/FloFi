@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
+import { useProductBootstrap } from '../state/product-bootstrap';
 import { useLocale } from '../i18n/locale';
 import type { ShellView } from '../components/app-shell';
 import type { DashboardOverview } from '../components/dashboard/dashboard-view';
@@ -43,9 +44,12 @@ function usePositions(evm: string | null, solana: string | null, chosen: string 
     window.addEventListener(WALLET_PROOF_CHANGED, changed);
     return () => window.removeEventListener(WALLET_PROOF_CHANGED, changed);
   }, []);
-  const key = JSON.stringify([evm, solana, version]);
+  // Wait for connector restoration before starting a scan. Discard both reads on wallet or session changes.
+  const { conversationScope } = useProductBootstrap();
+  const key = evm || solana ? JSON.stringify([conversationScope, evm?.toLowerCase(), solana, version]) : null;
   const [directory, setDirectory] = useState<{ readonly key: string; readonly wallets: readonly PositionWallet[] | null } | null>(null);
   useEffect(() => {
+    if (!key) return;
     const controller = new AbortController();
     void readPositions<readonly PositionWallet[]>(controller.signal).then(
       wallets => { if (!controller.signal.aborted) setDirectory({ key, wallets }); },
@@ -146,13 +150,13 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
   }, [positions.scans, now]);
 
   const { portfolio } = balances;
-  const summary = portfolio ? portfolioSummary(portfolio) : null;
+  const summary = useMemo(() => portfolio ? portfolioSummary(portfolio) : null, [portfolio]);
   const holdings = summary?.holdings ?? [];
   const addressOf = (holding: PortfolioHolding) => {
     const ecosystem = portfolio?.networks.find(network => network.id === holding.networkId)?.ecosystem;
     return portfolio?.accounts.find(account => account.ecosystem === ecosystem)?.address ?? null;
   };
-  const groups = positions.scans ? groupsOf(positions.scans) : [];
+  const groups = useMemo(() => positions.scans ? groupsOf(positions.scans) : [], [positions.scans]);
   const held = groups.flatMap(group => heldValues(group.rows, now)), heldPriced = held.filter(value => value !== null).length;
   const inPositions = heldPriced ? sumUsd(held) : null;
   // Only positions the wallet holds are drawn. A protocol or network that could not be read gets no card of its own: one line says the scan is

@@ -425,15 +425,22 @@ async function readSnapshot(accounts: readonly PortfolioAccount[], env: Env, sea
     const mode = modes[i]!;
     if (mode === 'off') return { network: unreadNetwork(id, 'NOT_ENABLED', 'NETWORK_NOT_ENABLED', null), holdings: [], unlisted: 0 };
     const work = id === 'solana' ? readSolanaNetwork(mode, solana!, env, seams, now) : readEvmNetwork(id, mode, evm!, env, seams, now);
-    try { return await withDeadline(work, remaining(), 'PORTFOLIO_READ_TIMEOUT'); }
-    catch (error) {
+    try {
+      const read = await withDeadline(work, remaining(), 'PORTFOLIO_READ_TIMEOUT');
+      // Don't wait for a slower chain before requesting a verified price for this holding.
+      for (const holding of read.holdings) if (holding.priceAsset && holding.displayUnits !== null) observe(holding.priceAsset);
+      return read;
+    } catch (error) {
       return { network: unreadNetwork(id, 'UNAVAILABLE', codeOf(error, 'PORTFOLIO_NETWORK_UNAVAILABLE'), mode === 'harness' ? 'MOCKED' : 'PUBLIC_MAINNET'), holdings: [], unlisted: 0 };
     }
   }));
-  const needed = [...new Set(reads.flatMap(read => read.holdings).flatMap(holding => holding.priceAsset && holding.displayUnits !== null ? [holding.priceAsset] : []))];
-  const observing = Promise.all(needed.map(async asset => [asset, await observe(asset)] as const));
-  const observed = new Map<PortfolioPriceAsset, PriceObservation>((await withDeadline(observing, remaining(), 'PRICE_TIMEOUT').catch(() => []))
-    .flatMap(([asset, observation]) => observation ? [[asset, observation] as const] : []));
+  // Each feed has the remaining snapshot budget. A timeout must not erase the other networks' prices.
+  const observed = new Map<PortfolioPriceAsset, PriceObservation>();
+  await Promise.all([...observations].map(async ([asset, work]) => {
+    if (!reads.some(read => read.holdings.some(holding => holding.priceAsset === asset && holding.displayUnits !== null))) return;
+    const observation = await withDeadline(work, remaining(), 'PRICE_TIMEOUT').catch(() => null);
+    if (observation) observed.set(asset, observation);
+  }));
   const holdings: PortfolioHolding[] = reads.flatMap(read => read.holdings).map(({ priceAsset, ...holding }) => {
     // The value follows the shown balance (underlying shares, scaled or accrued amount); a balance that cannot be shown has no value.
     const observation = priceAsset && holding.displayUnits !== null ? observed.get(priceAsset) : undefined;

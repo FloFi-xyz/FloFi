@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AAVE_V3_MARKETS, toChecksumAddress, type AssetCatalog, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import { base58Decode, base58Encode, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import type { PriceFeedAsset, PriceSource } from '../automations/price-source.ts';
@@ -141,6 +141,16 @@ describe('wallet portfolio: EVM reads through one Multicall3 aggregate', () => {
     const none = await readWalletPortfolio({ evm: OWNER, solana: null }, {}, seams({ modes: { base: 'live' }, chains: { base: base({ [WETH]: 10n ** 18n }, 10n ** 18n) } }));
     expect(none).toMatchObject({ pricedTotalUsd: null, priceSource: null, unpricedCount: 2, mocked: false });
     expect(none.holdings.every(h => h.price === null && h.valueUsd === null)).toBe(true);
+  });
+  it('keeps verified values when a different price feed times out', async () => {
+    const coin = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+    const source = prices({ USDC: '1' });
+    const read = await readWalletPortfolio({ evm: OWNER, solana: null }, {}, seams({ modes: { base: 'live' }, budgetMs: 40,
+      catalogs: { base: catalog('base', [asset('base', 'USDC', coin, 6, 'STABLECOIN')]) },
+      chains: { base: base({ [coin]: 4_000_000n }, 10n ** 18n) },
+      prices: { ...source, observe: (asset, now) => asset === 'ETH' ? new Promise<never>(() => {}) : source.observe(asset, now) } }));
+    expect(read).toMatchObject({ pricedTotalUsd: '4.00', unpricedCount: 1 });
+    expect(source.observed).toEqual(['USDC']);
   });
   it('values canonical USDC and USDT only from their own verified feeds, observed only when such a holding exists', async () => {
     const BASE_USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', ETH_USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', BRIDGED_USDT = address(0xb7);
@@ -433,4 +443,20 @@ describe('wallet portfolio: input, enablement and cache', () => {
     expect(log.filter(entry => entry.method === 'eth_chainId')).toHaveLength(1);
     expect([...cache.values()][0]!.ttlMs).toBe(30_000);
   });
+});
+
+it('shares the guarded Portfolio reader on same-origin requests without caching addresses in URLs or responses', async () => {
+  const walletPortfolio = vi.fn().mockResolvedValue({ ok: false, code: 'PORTFOLIO_BUSY' });
+  vi.doMock('../app/portfolio-action', () => ({ walletPortfolio }));
+  try {
+    const { GET } = await import('../app/api/dashboard/portfolio/route');
+    const url = 'http://localhost/api/dashboard/portfolio';
+    expect((await GET(new Request(url, { headers: { 'sec-fetch-site': 'cross-site' } }))).status).toBe(403);
+    expect((await GET(new Request(url + '?evm=example'))).status).toBe(400);
+    expect(walletPortfolio).not.toHaveBeenCalled();
+    const response = await GET(new Request(url, { headers: { 'sec-fetch-site': 'same-origin', 'x-flofi-evm': OWNER, 'x-flofi-solana': SOL_OWNER } }));
+    expect(walletPortfolio).toHaveBeenCalledWith({ evm: OWNER, solana: SOL_OWNER });
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(await response.json()).toEqual({ ok: false, code: 'PORTFOLIO_BUSY' });
+  } finally { vi.doUnmock('../app/portfolio-action'); }
 });

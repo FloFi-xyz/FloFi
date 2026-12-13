@@ -93,6 +93,7 @@ describe('amount shortcuts: only an authoritative raw balance of the exact asset
     // Native ETH is never WETH (or any token), and the other way round.
     expect(amountBalance(portfolio([network()], [holding({ native: true, address: null, symbol: 'ETH', decimals: 18, units: '7' })]), USDC_BASE)).toMatchObject({ units: 0n });
     expect(amountBalance(portfolio([network()], [holding({ displayBasis: 'SCALED_UI_AMOUNT' })]), USDC_BASE)).toEqual({ kind: 'UNAVAILABLE', code: 'AMOUNT_SHORTCUT_BALANCE_NOT_RAW' });
+    expect(amountBalance(portfolio([network()], [holding({ chain: 'eip155:1' })]), USDC_BASE)).toMatchObject({ kind: 'UNAVAILABLE' });
     expect(amountBalance(portfolio([network()], [holding({ decimals: 18 })]), USDC_BASE)).toEqual({ kind: 'UNAVAILABLE', code: 'AMOUNT_SHORTCUT_DECIMALS_MISMATCH' });
     // Token-2022 balances the portfolio could not read (confidential, rule read failed, decimals mismatch) are never a number.
     expect(amountBalance(portfolio([network()], [holding({ displayBasis: 'RAW', displayUnits: null, unavailableCode: 'SOLANA_TOKEN_MINT_UNAVAILABLE' })]), USDC_BASE))
@@ -121,6 +122,14 @@ describe('amount shortcuts: only an authoritative raw balance of the exact asset
 });
 
 describe('the structured question a shortcut answers', () => {
+  it.each(['Swap 50% USDC to ETH on Base', 'Swap 50  % USDC to ETH on Base', 'Swap 50% USDC to ETH on Base with slippage 50 bps'])(
+    'never treats a percentage interpreted by the model as a token quantity in %s', text => {
+    const s = new CopilotSession();
+    const swap = act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH', amount: '50' });
+    expect(s.say(text, intent.action(swap))?.kind).toBe('CLARIFICATION');
+    expect(awaitingAmount(s.state)?.relative).toEqual({ kind: 'PERCENT', percent: '50' });
+    expect(s.say('50')?.command).toMatchObject({ input: { amount: '50' } });
+  });
   it('is FloFi\'s own amount question for one single action, with its asset and network', () => {
     const s = new CopilotSession();
     s.say('bridge eth from base to 1 usdc on arbitrum', intent.action(act.bridge({ sourceNetwork: 'BASE', destinationNetwork: 'ARBITRUM', asset: 'ETH', outputAsset: 'USDC', amount: '1' })));

@@ -71,13 +71,16 @@ export default async function ProductLayout({ children }: { children: ReactNode 
   const initialWorkflowId = `workflow-${randomUUID()}`;
   const jar = await cookies();
   const configured = copilotConfiguredMode(process.env);
-  const account = await currentAccountBootstrap(process.env, true);
+  const credentials = (await headers()).get('x-flofi-pathname') === '/app/credentials';
+  const [account, engineeringEnabled, { language }] = await Promise.all([
+    currentAccountBootstrap(process.env, true, credentials), engineeringUiAllowed(), requestLanguage(),
+  ]);
   const bootstrap = { walletHint: parseWalletHint(jar.get(WALLET_HINT_COOKIE)?.value), copilotMode: configured,
     loginWallet: account.loginWallet, selectedWallet: parseSelectedWallet(jar.get(SELECTED_WALLET_COOKIE)?.value),
     // HOTFIX-P1-CHAT-RECOVERY: the signed-in account's opaque chat scope (null: memory only), so a reload keeps this account's conversation.
     conversationScope: account.conversationScope,
     // BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: the Settings menu's account presence from the same verified-session read (null: unknown).
-    accountPresence: account.accountPresence,
+    accountPresence: account.accountPresence, credentialsAccount: account.credentialsAccount,
     publishedIntegrations: account.publishedIntegrations,
     privacyNotice: parsePrivacyNotice(jar.get(PRIVACY_NOTICE_COOKIE)?.value) ?? 'UNANSWERED' as const,
     // BUILD-FLOFI-UX-FIX-003: what `learningAvailability()` returns, known with the page instead of asked when Settings first opens.
@@ -85,8 +88,8 @@ export default async function ProductLayout({ children }: { children: ReactNode 
     platformFeeCollection: platformFeeActivation(process.env).collection.active };
   // BUILD-FLOFI-PRIVY-UX-001: the person's Privy wallets sign here (with Privy's own confirmation), and Disconnect logs out of Privy. The page
   // runs under the proxy's nonce policy (account-csp.ts productPagePolicy): Next.js puts the nonce on its own scripts.
-  const workspace = { initialWorkflowId, engineeringEnabled: await engineeringUiAllowed(), networkScope: networkScope(), bootstrap };
-  const privy = privyBrowserConfig(process.env), accounts = Boolean(process.env.DATABASE_URL), language = (await requestLanguage()).language;
+  const workspace = { initialWorkflowId, engineeringEnabled, networkScope: networkScope(), bootstrap };
+  const privy = privyBrowserConfig(process.env), accounts = Boolean(process.env.DATABASE_URL);
   const previous = <FloFiPrivyProvider config={privy} accounts={accounts}><SessionGuard/>
     <ProductWorkspace {...workspace}/>{children}
   </FloFiPrivyProvider>;

@@ -4,7 +4,8 @@ import { WalletAddress } from './wallet-address';
 import { useLocale } from '../i18n/locale';
 import { BITCOIN_MARK } from '../domain/network-registry';
 
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useProductBootstrap } from '../state/product-bootstrap';
+import { useCallback, useSyncExternalStore, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { SecondaryWorkspace } from '../domain/secondary-workspaces';
 import { useBuild009Wallet } from '../state/build009-wallet-store';
 import { YourWorkflows, type WorkflowNavigation } from './saved-workflows';
@@ -24,14 +25,15 @@ import { parseCardFrameMessage, type CardParentMessage } from './card-frame-prot
 import { DeleteAccount, ExportWalletDialog, isPrivyExportPending } from './account/account-wallets';
 import { BitcoinWallet } from './dashboard/bitcoin-wallet';
 import { accountMessage } from './account/account-messages';
-import { accountState, removeAccountWallet, renameAccountWallet, type AccountState } from '../app/account-action';
+import { removeAccountWallet, renameAccountWallet, type AccountState } from '../app/account-action';
 import { exportActions, isLegacyWallet, WALLET_LABEL_MAX } from '../accounts/account-model';
 import { walletInventory, walletStatus, type WalletInventoryEntry } from '../domain/wallet-inventory';
 import { floFiWalletProviderKey, isFloFiWalletChoice } from '../wallet/flofi-wallet-sync';
 import { StatusTag } from './dashboard/dashboard-status';
 import { assistantConnections, type AssistantConnections } from '../app/connections-action';
 import { ASSISTANT_PROVIDERS, ASSISTANT_SETUP, FLOFI_MCP_ENDPOINT, type AssistantProvider } from '../domain/assistant-connections';
-import { invalidateAccountWallets } from '../state/destination-wallets';
+import { useFloFiPrivy } from '../accounts/privy-context';
+import { refreshCredentialsAccount } from '../state/destination-wallets';
 import { ecosystemOfAddress, SAVED_RECIPIENT_ECOSYSTEM_NAME, SAVED_RECIPIENT_LIMITS, type SavedRecipientEcosystem, type SavedRecipientStatus,
   type SavedRecipientView } from '../domain/saved-recipients';
 import { invalidateSavedRecipients, loadSavedRecipients, removeRecipientReference, renameRecipientReference, saveRecipientReference,
@@ -469,6 +471,11 @@ function SavedRecipientRow({ recipient, onStatus }: { recipient: SavedRecipientV
   </article>;
 }
 
+function ScopedCredentials({ access }: { access?: DelegationAccess | undefined }) {
+  const { conversationScope } = useProductBootstrap();
+  return <CredentialsWorkspace key={conversationScope} access={access}/>;
+}
+const noChanges = () => () => undefined;
 function CredentialsWorkspace({ access }: { access?: DelegationAccess | undefined }) {
   const { t: tr } = useLocale();
   const evm = useBuild009Wallet();
@@ -477,16 +484,26 @@ function CredentialsWorkspace({ access }: { access?: DelegationAccess | undefine
   const connection = useWalletConnection();
   const [status, setStatus] = useState('');
   const [cardEntry, setCardEntry] = useState(false);
-  // BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001 (P1-03): the signed-in account's wallets join this one section (read after load, public data only).
-  const [account, setAccount] = useState<AccountState | null>(null);
-  const [accountLoaded, setAccountLoaded] = useState(false);
-  // BUILD-FLOFI-MAINNET-EXEC-002 (review round 2): a wallet linked, removed or renamed here also refreshes the bridge destination resolution.
-  // BUILD-FLOFI-UNIFIED-COPILOT-001: saved recipients are re-read with the account too (statuses follow the account's wallets; never another session's list).
-  const loadAccount = useCallback(() => {
-    invalidateAccountWallets(); invalidateSavedRecipients();
-    void accountState().then(setAccount, () => setAccount(null)).finally(() => setAccountLoaded(true));
-  }, []);
-  useEffect(() => { loadAccount(); }, [loadAccount]);
+  // The shared layout persists across navigation. Only hydrate from its initial account once, never on a later visit.
+  const hydrating = useSyncExternalStore(noChanges, () => false, () => true);
+  const bootstrap = useProductBootstrap();
+  const privy = useFloFiPrivy();
+  const sessionKey = privy && !privy.ready ? null : privy?.userId ?? 'signed-out';
+  const [initial] = useState(() => hydrating ? bootstrap.credentialsAccount : undefined);
+  const [account, setAccount] = useState<AccountState | null>(initial ?? null);
+  const [accountLoaded, setAccountLoaded] = useState(Boolean(initial));
+  const [revision, setRevision] = useState(0);
+  const loadAccount = useCallback(() => setRevision(previous => previous + 1), []);
+  useEffect(() => {
+    if (initial && !revision) return;
+    // A client navigation can follow a session change in another tab.
+    invalidateSavedRecipients();
+    let live = true;
+    void refreshCredentialsAccount(sessionKey).catch(() => null).then(value => {
+      if (live) { setAccount(value); setAccountLoaded(true); }
+    });
+    return () => { live = false; };
+  }, [initial, revision, sessionKey]);
   // A Google/Apple/email link that failed returns here with a classified code.
   useEffect(() => {
     const code = new URLSearchParams(window.location.search).get('account_error');
@@ -669,7 +686,7 @@ export function SecondaryProductWorkspace({ workspace, workflows, automations, p
   if (workspace === 'workflows' && presentation?.workflows) return <>{presentation.workflows({ ...workflows, create: workflows?.create ?? automations?.openChat })}</>;
   // Board 11: Your workflows' "Create workflow" opens the Chat entry (the shell's own open-chat callback, also used by Automations).
   return workspace === 'workflows' ? <YourWorkflows {...workflows} create={workflows?.create ?? automations?.openChat}/> : workspace === 'automations' ? <AutomationsWorkspace {...automations}/>
-    : workspace === 'credentials' ? <CredentialsWorkspace access={access}/> : workspace === 'agents' ? <AgentsWorkspace/>
+    : workspace === 'credentials' ? <ScopedCredentials access={access}/> : workspace === 'agents' ? <AgentsWorkspace/>
       // BUILD-CHAT-LEARNING-002: the Copilot's privacy controls, reached from Settings.
       : workspace === 'privacy' ? <PrivacyControls proof={automations?.proof}/> : <PasskeysWorkspace access={access}/>;
 }

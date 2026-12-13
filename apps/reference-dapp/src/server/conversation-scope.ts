@@ -8,6 +8,7 @@
  */
 import { createHmac, hkdfSync } from 'node:crypto';
 import { walletSessionKey } from './wallet-session.ts';
+import type { AccountState } from '../app/account-action';
 import type { PublishedStudioIntegration } from '../platform/studio-catalog.ts';
 import type { WalletHintEcosystem } from '../wallet/wallet-hint.ts';
 
@@ -27,7 +28,7 @@ export async function currentConversationScope(env: Env = process.env): Promise<
  * with the page's first HTML instead of after a request queued behind the page's Server Actions. `accountPresence` null: not known (a failed
  * read), and the menu reads it itself as before. On the product page, a wallet sign-in also names the exact public wallet for the header.
  */
-export async function currentAccountBootstrap(env: Env = process.env, includeStudio = false): Promise<{ readonly conversationScope: string | null;
+export async function currentAccountBootstrap(env: Env = process.env, includeStudio = false, includeCredentials = false): Promise<{ readonly credentialsAccount?: AccountState; readonly conversationScope: string | null;
   readonly accountPresence: { readonly accounts: boolean; readonly signedIn: boolean } | null;
   readonly loginWallet?: { readonly ecosystem: WalletHintEcosystem; readonly address?: string };
   readonly publishedIntegrations?: readonly PublishedStudioIntegration[] }> {
@@ -36,6 +37,8 @@ export async function currentAccountBootstrap(env: Env = process.env, includeStu
     const [{ accountHost, currentAccountSession }, { platformStateHost }] = await Promise.all([import('../accounts/account-host.ts'), import('./platform-state-host.ts')]);
     const host = await accountHost(env);
     const session = host ? await currentAccountSession(host, env) : null;
+    // Only Credentials needs the public account view. Use this request's verified session, in parallel with the studio read.
+    const credentials = includeCredentials && host && session ? host.service.view(session).catch(() => null) : null;
     const state = session || includeStudio ? await platformStateHost(env).catch(() => null) : null;
     // BUILD-FLOFI-STUDIO-UNIVERSAL-002: PUBLIC Studio metadata does not depend on accounts; PRIVATE entries need the verified account session.
     const publishedIntegrations = includeStudio && state ? await import('../platform/studio-catalog.ts')
@@ -49,6 +52,8 @@ export async function currentAccountBootstrap(env: Env = process.env, includeStu
     try { if (state) conversationScope = conversationScopeOf(conversationScopeKey(env), state.tenantId, session.accountId); } catch { conversationScope = null; }
     const ecosystem = session.method === 'solana' ? 'solana' : session.method === 'eip155' ? 'evm' : null;
     const loginWallet = ecosystem ? { ecosystem, ...session.loginWallet ? { address: session.loginWallet } : {} } as const : null;
-    return { conversationScope, accountPresence: { accounts: true, signedIn: true }, ...loginWallet ? { loginWallet } : {}, ...studio };
+    const account = await credentials;
+    const credentialsAccount = account ? { account, availability: (await import('../accounts/account-host.ts')).accountAvailability(env, host), privy: host.privy } : null;
+    return { conversationScope, ...credentialsAccount ? { credentialsAccount } : {}, accountPresence: { accounts: true, signedIn: true }, ...loginWallet ? { loginWallet } : {}, ...studio };
   } catch { return { conversationScope: null, accountPresence: null }; }
 }
