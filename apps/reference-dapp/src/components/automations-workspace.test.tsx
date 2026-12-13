@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { HookHarness, deferred } from '../test-utils/hook-harness';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
-import { AutomationInbox, AutomationsWorkspace, CreateForm, bpsToPercent, percentToBps, type RouteWallet } from './automations-workspace';
+import { usePendingSignatures, AutomationInbox, AutomationsWorkspace, CreateForm, bpsToPercent, percentToBps, type RouteWallet } from './automations-workspace';
 import { WalletProof } from './wallet-proof';
 import type { CapabilityView, OverviewView } from '../automations/views';
 const f = vi.hoisted(() => ({ overview: vi.fn(), create: vi.fn(), history: vi.fn(), enabled: true, availability: null as null | { enabled: boolean; code: string | null } | Error,
@@ -486,5 +486,40 @@ describe('BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a route of the other wallet ki
     // A disconnect (no wallet shown) drops it too.
     open(''); expect(drafted('')).toBe(true);
     page(null, ''); await flush(); page(owner, ''); await flush(); expect(drafted('')).toBe(false);
+  });
+});
+
+describe('signature notifications from the verified overview', () => {
+  const request = (id: string, state = 'PREPARED') => ({ occurrenceId: id, ruleId: 'rule', kind: 'SCHEDULE', state: 'COMPLETED', action: {},
+    expiresAt: new Date(Date.now() + 120_000).toISOString(), approval: { status: 'APPLIED', runsComplete: true, runs: [{ executionId: id,
+      status: 'AUTHORIZED', needsObservation: false, reviewExpiresAt: new Date(Date.now() + 10_000).toISOString(),
+      attempts: [{ step: 'SWAP', state, transactionHash: null, reconciled: false }] }] } });
+  const reply = (recent: unknown[]) => ({ ok: true, value: { ...overview, recent, rules: [{ ruleId: 'rule', executionMode: 'CONFIRM_EACH_TIME' }] } });
+  const refresh = async () => undefined;
+  const count = (wallet = owner, accountKey = 'alice') => host.render(() => usePendingSignatures(wallet, { accountKey, proven: wallet.address, refresh }, false, false)).count;
+  it('deduplicates requests, clears on a wallet/account change, and expires without waiting for another read', async () => {
+    vi.useFakeTimers();
+    f.overview.mockResolvedValueOnce(reply([request('a'), request('a'), request('b')])).mockResolvedValueOnce(reply([request('c')]));
+    expect(count()).toBe(0);
+    await flush(); expect(count()).toBe(2);
+    expect(count(other)).toBe(0);
+    await flush(); expect(count(other)).toBe(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(count(other)).toBe(0);
+    f.overview.mockResolvedValueOnce(reply([request('d')]));
+    focus(); await flush(); expect(count(other)).toBe(1);
+    expect(count(other, 'bob')).toBe(0);
+  });
+  it('refreshes on visibility, hides failed reads and excludes submitted, uncertain or declined requests', async () => {
+    vi.useFakeTimers();
+    f.overview.mockResolvedValueOnce(reply([])).mockImplementationOnce(async () => reply([request('a')])).mockResolvedValueOnce(reply(
+      ['CANCELLED', 'EXPIRED', 'REFUSED', 'SUBMITTED', 'PENDING', 'SIGNED', 'CONFIRMED', 'UNKNOWN'].map(state => request(state, state))));
+    count(); await flush(); expect(count()).toBe(0);
+    await vi.advanceTimersByTimeAsync(30_000); expect(count()).toBe(1);
+    visibility('hidden'); expect(count()).toBe(0);
+    visibility('visible'); await flush(); expect(count()).toBe(0);
+    f.overview.mockResolvedValueOnce(reply([request('x')])).mockRejectedValueOnce(Error('offline'));
+    await vi.advanceTimersByTimeAsync(300); focus(); await flush(); expect(count()).toBe(1);
+    await vi.advanceTimersByTimeAsync(300); focus(); await flush(); expect(count()).toBe(0);
   });
 });

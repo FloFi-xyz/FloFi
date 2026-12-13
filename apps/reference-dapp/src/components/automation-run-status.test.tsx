@@ -119,3 +119,21 @@ describe('Issue #149: automation run facts are read once, as the owner, and redu
       .toEqual({ needsObservation: null, attempts: null });
   });
 });
+
+it('requires matching durable authorization, unsigned contents and a non-observing projection', async () => {
+  const id = 'execution', owner = 'owner', expiresAt = '2026-12-13T14:00:00Z';
+  const facts = (state: string, value: unknown, needsObservation = false) => recordedRunFacts({
+    run: async () => ({ ok: true, value: { runId: id, ownerAccount: owner, attempts: [a('SWAP', state)], needsObservation } }),
+    record: async () => ({ ok: true, value }),
+  } as unknown as EngineRuntime, id, owner);
+  const solana = { id, format: 'gryloo.jupiter-run.v1', verdict: 'PENDING', review: { owner, commitment: 'hash', expiresAt }, authorization: 'hash',
+    attempt: { state: 'PREPARED', signature: null, transaction: null } };
+  expect((await facts('PREPARED', solana)).reviewExpiresAt).toBe(expiresAt);
+  expect((await facts('PREPARED', { ...solana, authorization: null })).reviewExpiresAt).toBeUndefined();
+  expect((await facts('PREPARED', { ...solana, attempt: { ...solana.attempt, state: 'CANCELLED' } })).reviewExpiresAt).toBeUndefined();
+  const trade = { executionId: id, account: owner, manifestHash: 'hash', state: 'SIGNING', txHash: null, submittedAt: null, signedAt: null };
+  const evm = { quote: { executionId: id, manifestHash: 'hash', expiresAt }, reviewedManifestHash: 'hash', gasless: [trade] };
+  expect((await facts('SIGNING', evm)).reviewExpiresAt).toBe(expiresAt);
+  expect((await facts('SIGNING', { ...evm, gasless: [{ ...trade, signedAt: expiresAt }] })).reviewExpiresAt).toBeUndefined();
+  expect((await facts('PREPARED', { ...evm, gasless: [], attempts: [{ ...trade, state: 'PREPARED' }] }, true)).reviewExpiresAt).toBeUndefined();
+});

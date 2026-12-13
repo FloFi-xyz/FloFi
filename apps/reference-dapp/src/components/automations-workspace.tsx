@@ -16,7 +16,7 @@ import type { CapabilityView, HistoryEntryView, LinkCodeView, ObservationView, O
 import type { Command } from '../domain/commands';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { useLocale } from '../i18n/locale';
-import { automationRunLabel } from './automation-run-status';
+import { automationRunLabel, pendingSignatures } from './automation-run-status';
 import { WalletProof, type useWalletProof } from './wallet-proof';
 import type { ReviewView } from '../delegation/views';
 import { AuthorizationReview, DelegatedAuthorizations, DelegatedCreate, DELEGATION_ERROR_TEXT, useDelegation } from './delegated-automations';
@@ -31,7 +31,7 @@ import { StatusTag } from './dashboard/dashboard-status';
 // The label maps and the schedule / condition / action text are shared with the Copilot, Telegram and MCP (`automations/explain.ts`).
 import { actionText, conditionText, ERROR_TEXT, KIND_LABEL, OCCURRENCE_LABEL, OUTCOME_LABEL, scheduleText, STATE_LABEL, tokenLabel, usd, WEEKDAYS } from '../automations/explain';
 
-export type AutomationNavigation = { readonly owner: WorkflowOwner | null; readonly proof: ReturnType<typeof useWalletProof>; readonly onPropose: (command: Command) => void;
+export type AutomationNavigation = { readonly onOverview?: (value: OverviewView | null) => void; readonly owner: WorkflowOwner | null; readonly proof: ReturnType<typeof useWalletProof>; readonly onPropose: (command: Command) => void;
   /** BUILD-AUTOMATION-002: "Automate this workflow" — the exact Canvas workflow, when the owner came from the Canvas. */
   readonly openChat?: () => void; readonly canvas?: CanvasAutomationDraft | null; readonly restoring?: boolean;
   /** BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the person's wallet of the other kind (connected in this page, or none) and its proof (see `RouteWallet`). */
@@ -443,7 +443,68 @@ function useStableOwner(owner: WorkflowOwner | null | undefined): WorkflowOwner 
   return useMemo(() => owner ? { namespace: owner.namespace, address: owner.address } : null, [key]);
 }
 
-export function AutomationsWorkspace({ owner: ownerProp, proof, onPropose, openChat, canvas = null, restoring = false, otherWallet = null }: Partial<AutomationNavigation>) {
+/** The V2 sidebar and chat use one owner-verified overview. On Automations the workspace
+ * supplies it directly, including its mutation refreshes. No count survives a scope change. */
+export function usePendingSignatures(ownerProp: WorkflowOwner | null, proof: Pick<AutomationNavigation['proof'], 'proven' | 'accountKey' | 'refresh'>,
+  workspace: boolean, plans: boolean) {
+  const owner = useStableOwner(ownerProp);
+  const scope = useMemo(() => ({ owner, workspace, plans }), [owner, proof.refresh, proof.proven, proof.accountKey, workspace, plans]);
+  const [result, setResult] = useState<{ scope: typeof scope; count: number; rules?: OverviewView['rules'] } | null>(null);
+  const expiry = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const publish = useCallback((view: OverviewView | null) => {
+    if (expiry.current) clearTimeout(expiry.current);
+    if (!scope.owner) return;
+    const deadlines = view ? pendingSignatures(view, Date.now()).map(item => item.expires) : [];
+    const update = () => {
+      const remaining = deadlines.filter(time => time > Date.now());
+      const count = remaining.length, rules = scope.plans ? view?.rules : undefined;
+      setResult(old => old?.scope === scope && old.count === count && old.rules === rules ? old : { scope, count, ...rules && { rules } });
+      if (count) expiry.current = setTimeout(update, Math.max(0, Math.min(...remaining) - Date.now()));
+    };
+    update();
+  }, [scope]);
+  useEffect(() => {
+    if (!scope.owner) return;
+    const selected = scope.owner;
+    let active = true, pending: AbortController | null = null, lastWake = -Infinity;
+    const clear = () => { pending?.abort(); pending = null; publish(null); };
+    const load = () => {
+      if (scope.workspace || pending || document.visibilityState !== 'visible') return;
+      const controller = new AbortController();
+      pending = controller;
+      void automationSnapshot(selected, 'overview', controller.signal).then(result => {
+        if (active && pending === controller) publish(result.overview?.ok ? result.overview.value : null);
+      }, () => { if (active && pending === controller) publish(null); }).finally(() => { if (pending === controller) pending = null; });
+    };
+    const wake = () => {
+      if (document.visibilityState !== 'visible') { lastWake = -Infinity; clear(); return; }
+      if (Date.now() - lastWake < 250) return;
+      lastWake = Date.now();
+      load();
+    };
+    const changed = (event: Event) => {
+      if ((event as CustomEvent<{ namespace?: string }>).detail?.namespace === selected.namespace) { clear(); load(); }
+    };
+    load();
+    const timer = scope.workspace ? undefined : setInterval(load, 30_000);
+    window.addEventListener(WALLET_PROOF_CHANGED, changed);
+    window.addEventListener('focus', wake);
+    document.addEventListener('visibilitychange', wake);
+    return () => {
+      active = false;
+      pending?.abort();
+      if (expiry.current) clearTimeout(expiry.current);
+      clearInterval(timer);
+      window.removeEventListener(WALLET_PROOF_CHANGED, changed);
+      window.removeEventListener('focus', wake);
+      document.removeEventListener('visibilitychange', wake);
+    };
+  }, [scope, publish]);
+  const current = scope.owner && result?.scope === scope ? result : null;
+  return { count: current?.count ?? 0, publish, rules: current?.rules };
+}
+
+export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPropose, openChat, canvas = null, restoring = false, otherWallet = null }: Partial<AutomationNavigation>) {
   const { t } = useLocale(), text = useAutomationText();
   const owner = useStableOwner(ownerProp);
   const ownerKey = owner ? `${owner.namespace}:${owner.address}` : null;
@@ -454,7 +515,7 @@ export function AutomationsWorkspace({ owner: ownerProp, proof, onPropose, openC
   // The proof reader changes when the connected wallet or signed-in FloFi account changes.
   const proofReader = proof?.refresh;
   const [sessionRevision, setSessionRevision] = useState(0);
-  const scope = useMemo(() => ({ owner, proofReader, proofGeneration, sessionRevision }), [owner, proofReader, proofGeneration, sessionRevision]);
+  const scope = useMemo(() => ({ owner, proofReader, proofGeneration, sessionRevision }), [owner, proofReader, proofGeneration, sessionRevision, proof?.accountKey]);
   const currentScope = useRef(scope);
   currentScope.current = scope;
   const reader = useRef<{ scope: typeof scope; pending: { promise: Promise<void>; controller: AbortController } | null; queued: Promise<void> | null } | null>(null);
@@ -474,6 +535,7 @@ export function AutomationsWorkspace({ owner: ownerProp, proof, onPropose, openC
   const delegation = useDelegation(enabled ? owner : null, proven, scope);
   const refreshDelegation = delegation.refresh;
   const overview = snapshot?.scope === scope ? snapshot.value : null;
+  useEffect(() => { onOverview?.(error ? null : overview); }, [onOverview, overview, error]);
   const verificationRequired = access?.scope === scope && access.required;
   useEffect(() => { try { setHighlight(new URLSearchParams(window.location.search).get('occurrence')); } catch { /* no query */ } }, []);
   // BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001 (Automations loading): availability and the owner's overview are read in ONE parallel GET
@@ -631,6 +693,17 @@ export function AutomationsWorkspace({ owner: ownerProp, proof, onPropose, openC
     if (session !== reader.current || currentScope.current !== scope) return;
     if (result.ok) setHistory(result.value); else setError(result.code);
   };
+  const [fromSignatures, setFromSignatures] = useState(false);
+  useEffect(() => { setFromSignatures(new URLSearchParams(window.location.search).get('pending') === 'signatures'); }, []);
+  const signatures = overview && !error && fromSignatures ? pendingSignatures(overview, Date.now()) : [];
+  const showSignatures = signatures.length > 0;
+  const recent = showSignatures ? signatures.map(({ occurrence, run }) => ({ ...occurrence, approval: { ...occurrence.approval!, runs: [run] } })) : overview?.recent ?? [];
+  const recentPanel = recent.length > 0 && <section className="ux-panel" aria-labelledby="automation-recent">
+                <div className="ux-panel-head"><div><h2 id="automation-recent">{t(showSignatures ? 'Pending signatures' : 'Recent proposals')}</h2></div></div>
+                <ul className="automation-history-list">{recent.map(o => <li key={o.occurrenceId}>{o.ruleName} · <When iso={o.dueAt} zone={byId.get(o.ruleId)?.timezone ?? 'UTC'}/> · {t(OCCURRENCE_LABEL[o.state] ?? o.state)}
+                  {o.approval?.status === 'APPLIED' && o.approval.runsComplete === false && <> · {t('Run status could not be read now — not evidence that nothing was sent')}</>}
+                  {o.approval?.runs.map(r => <span key={r.executionId}> · {t(automationRunLabel(r))} · <a href={`/app/dashboard/runs/${encodeURIComponent(r.executionId)}`}>{t('Open run')}</a></span>)}</li>)}</ul>
+              </section>;
   const delegationReady = delegation.overview?.availability.enabled === true;
   const delegationBlocked = delegation.overview?.availability.executor ?? delegation.code;
   const rules = overview?.rules ?? [], byId = new Map(rules.map(r => [r.ruleId, r]));
@@ -673,6 +746,7 @@ export function AutomationsWorkspace({ owner: ownerProp, proof, onPropose, openC
             </>
             : !overview ? <div role="status"><p>{t(error ? 'Automations could not be loaded. Try again.' : 'Loading automations…')}</p>{error && <button type="button" className="ux-button ux-button-small" onClick={() => void refresh()}>{t('Retry')}</button>}</div> : <>
               {/* Board 12: "Waiting for you" opens the page only while something waits; empty, the page starts with creating. */}
+              {showSignatures && recentPanel}
               {overview.pending.length > 0 && <section className="ux-panel ux-panel-attention automation-waiting" aria-labelledby="automation-pending">
                 <div className="ux-panel-head"><div><h2 id="automation-pending">{t('Waiting for you')}</h2><span className="ux-count">{overview.pending.length}</span></div>
                   <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => void refresh()}>{t('Refresh')}</button></div>
@@ -714,12 +788,7 @@ export function AutomationsWorkspace({ owner: ownerProp, proof, onPropose, openC
                 {review && <AuthorizationReview key={review.challenge} review={review} owner={owner} busy={busy} run={run} onDone={() => setReview(null)}/>}
                 <DelegatedAuthorizations overview={delegation.overview!} owner={owner} busy={busy} run={run} onReview={setReview}/>
               </section>}
-              {overview.recent.length > 0 && <section className="ux-panel" aria-labelledby="automation-recent">
-                <div className="ux-panel-head"><div><h2 id="automation-recent">{t('Recent proposals')}</h2></div></div>
-                <ul className="automation-history-list">{overview.recent.map(o => <li key={o.occurrenceId}>{o.ruleName} · <When iso={o.dueAt} zone={byId.get(o.ruleId)?.timezone ?? 'UTC'}/> · {t(OCCURRENCE_LABEL[o.state] ?? o.state)}
-                  {o.approval?.status === 'APPLIED' && o.approval.runsComplete === false && <> · {t('Run status could not be read now — not evidence that nothing was sent')}</>}
-                  {o.approval?.runs.map(r => <span key={r.executionId}> · {t(automationRunLabel(r))} · <a href={`/app/dashboard/runs/${encodeURIComponent(r.executionId)}`}>{t('Open run')}</a></span>)}</li>)}</ul>
-              </section>}
+              {!showSignatures && recentPanel}
               <details className="ux-details automation-notification-settings"><summary>{t('Notification settings')}</summary><Notifications overview={overview} owner={owner} busy={busy} run={run}/></details>
             </>}
   </section>;

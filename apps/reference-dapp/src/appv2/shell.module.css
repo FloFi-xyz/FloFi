@@ -260,3 +260,11 @@
 /* Privacy & memory reached by its address: Conversation history aligned with the existing page's own content below it. */
 .privacyHistory { max-width: 960px; padding: 40px 28px 0; }
 @media (max-width: 760px) { .privacyHistory { padding: 24px 16px 0; } }
+
+.navItem { position: relative; }
+.signatureCount {
+  margin-inline-start: auto; flex: none; min-width: 20px; padding: 0 5px;
+  border-radius: var(--v2-radius-pill); background: var(--v2-blue-soft); color: var(--v2-blue-ink);
+  text-align: center; font: 600 12px/20px var(--v2-font-sans);
+}
+.root[data-rail] .signatureCount { position: absolute; inset: 0 0 auto auto; font-size: 10px; line-height: 16px; min-width: 16px; }

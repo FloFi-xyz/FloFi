@@ -146,7 +146,7 @@ import type { DashboardPresentation } from './dashboard/dashboard-view';
 import { dashboardRoute as resolveDashboardRoute } from '../lib/dashboard/routes';
 import { secondaryWorkspaceRoute, type SecondaryWorkspace } from '../domain/secondary-workspaces';
 import { SecondaryProductWorkspace, type SecondaryPresentation } from './secondary-product-workspace';
-import { AutomationInbox } from './automations-workspace';
+import { AutomationInbox, usePendingSignatures } from './automations-workspace';
 import { automationsAvailability } from '../app/automation-action';
 
 import { useSavedWorkflows } from '../state/saved-workflows';
@@ -192,6 +192,7 @@ type ProductNavigation = { engineering?: boolean; pathname?: string | null; navi
   presentation?: ShellPresentation | undefined };
 export type ShellArea = 'secondary' | 'dashboard' | 'chat' | 'incomplete' | 'editor';
 export type ShellView = {
+  readonly pendingSignatures?: number;
   readonly area: ShellArea; readonly interactive: boolean; readonly pathname: string | null; readonly tab: ProductSection;
   readonly workflowName: string; readonly steps: number;
   /** The workflow's steps in order, each as its Canvas card states it (`composerSummary`): the action, its provider and network, the amount and the pair. */
@@ -217,7 +218,7 @@ export type ShellView = {
   readonly draft: string; setDraft(value: string): void; readonly walletNetwork: string | null;
   /** The addresses of the wallets connected in this page (the same two the Dashboard's wallet reads; null: none). */
   readonly wallets: { readonly evm: string | null; readonly solana: string | null };
-  readonly savedPlans: { readonly items: readonly { readonly workflowId: string; readonly name: string | null }[] | null; readonly loading: boolean; open(workflowId: string): void;
+  readonly savedPlans: { readonly automationRules?: readonly import('../automations/views').RuleView[] | null; readonly items: readonly { readonly workflowId: string; readonly name: string | null }[] | null; readonly loading: boolean; open(workflowId: string): void;
     /** The same reopen, answering whether the plan was restored (false: its read failed and nothing changed). */
     reopen(workflowId: string): Promise<boolean>;
     /** Whose plans these are (the same owner every saved-plan read is asked for; null: no wallet), and a plan's steps as the Editor's own overview states them. */
@@ -380,6 +381,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // BUILD-AUTOMATION-002: "Automate this workflow" is offered only where automations run; it carries the exact Canvas workflow (shared state).
   const [automationsReady, setAutomationsReady] = useState(false), [automateCanvas, setAutomateCanvas] = useState(false);
   useEffect(() => { void automationsAvailability().then(r => setAutomationsReady(r.enabled)).catch(() => setAutomationsReady(false)); }, []);
+  const signatures = usePendingSignatures(presentation && surface === 'workspace' && automationsReady && (pageProof.accountKey || pageProof.proven)
+    ? pageOwner : null, pageProof, secondaryRoute?.id === 'automations', secondaryRoute?.id === 'workflows');
   const library = useSavedWorkflows(owner);
   const refreshLibrary = library.refresh;
   useEffect(() => { if (proof.proven === owner?.address) refreshLibrary(); }, [proof.proven, owner?.address, refreshLibrary]);
@@ -1333,7 +1336,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       records: id === 'workflows' && pageOwner ? <DashboardWorkspace mode="records" workflowName={workflowName} progress={executionProgress} recovery={executionProgress.recovery} workflowProgress={workflowProgress}
         wallet={{ ...reviewBinding.wallet, account: pageOwner.address }} context={context} runId={null} build={() => setTab('Build')} execute={() => setTab('Execute')} navigate={navigate ?? (() => undefined)}
         openWorkflow={{ names: new Map(pageLibrary.list?.items.map(item => [item.workflowId, item.name] as const) ?? []), open: id => { void reopenWorkflow(id, pageLibrary); } }} signInPrompt={pageLibrary.error === 'WALLET_SESSION_REQUIRED'}/> : undefined }}
-      automations={{ owner: pageOwner, restoring: pageRestoring, proof: pageProof, otherWallet: { kind: otherKind, owner: otherOwner, proof: otherProof },
+      automations={{ onOverview: signatures.publish, owner: pageOwner, restoring: pageRestoring, proof: pageProof, otherWallet: { kind: otherKind, owner: otherOwner, proof: otherProof },
         openChat: () => setTab(BUILD_ENTRY), onPropose: command => { propose(command); setTab('Build'); },
         canvas: automateCanvas ? { workflow: state.workflow, name: workflowName, dismiss: () => setAutomateCanvas(false) } : null }}/>;
   // APPV2: what an optional presentation receives (see `ShellView`). Built only when one is given; nothing below changes without it.
@@ -1344,11 +1347,12 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       return { nodeId: node.nodeId, action: card.action, provider: card.provider, chain: card.chain, amount: card.amount, pair: card.detail ?? card.bridgePair }; }),
     newConversation: startNewChatWorkflow, saveWorkflow: () => void saveCurrentWorkflow(), navigate: path => navigate?.(path), setTab,
     topBar: wallet => <TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow} wallet={wallet}/>,
-    notices: <>{betaNotice}{area === 'editor' && flightNoticeView}{(area === 'chat' || area === 'editor') && <AutomationInbox owner={owner} proven={Boolean(owner && proof.proven === owner.address)} open={() => navigate?.('/app/automations')}/>}</>,
+    pendingSignatures: signatures.count,
+    notices: <>{betaNotice}{area === 'editor' && flightNoticeView}</>,
     body, page: secondaryPage, conversation, workflow: state.workflow, proposal, draft: entryDraft, setDraft: setEntryDraft,
     walletNetwork: reviewBinding.wallet.chain ? shellChainLabel(reviewBinding.wallet.chain) : null,
     wallets: { evm: connectedWallet.account, solana: solanaSession?.account.address ?? null },
-    savedPlans: { items: pageLibrary.list?.items ?? null, loading: pageLibrary.loading, open: pageWorkflows.open, reopen: (id: string) => reopenWorkflow(id, pageLibrary), owner: pageOwner ?? null,
+    savedPlans: { ...automationsReady && (pageProof.accountKey || pageProof.proven) ? { automationRules: signatures.rules ?? null } : {}, items: pageLibrary.list?.items ?? null, loading: pageLibrary.loading, open: pageWorkflows.open, reopen: (id: string) => reopenWorkflow(id, pageLibrary), owner: pageOwner ?? null,
       overview: workflow => editorOverview(workflow as Workflow, context, null) },
     // Review CHAT-1: the same as the reopen above (another plan ends the previous plan's chat follow-ups; inert on /app).
     restoreWorkflow: (workflow, name) => { conversation.endFollowUps(workflow.workflowId); restoreWorkflow(workflow); setWorkflowName(name); setTab('Build'); },

@@ -14,7 +14,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
 import { composeStrategy } from '../engine/strategy-engine';
 import { applyApproval, claimApproval, PlatformRefusal, resumeApproval, viewApproval, type WalletRef } from '../platform/index.ts';
-import { automationHarness, OWNER_A, OWNER_B, weeklyDca, type Harness } from './automation.test-harness.ts';
+import { createAutomationService } from './service.ts';
+import { pendingSignatures } from '../components/automation-run-status';
+import { enabledRuntime, automationHarness, OWNER_A, OWNER_B, weeklyDca, type Harness } from './automation.test-harness.ts';
 import { dispatchAutomations } from './dispatch.ts';
 
 let t: TestDatabase;
@@ -130,6 +132,33 @@ describe('BUILD-AUTOMATION-001 occurrence → shared approval → the owner’s 
     expect((await applyApproval(h.surface(), secret, [wallet(OWNER_A)], canonicalSwap().workflow, h.now())).status).toBe('APPLIED');
   };
   const stateOf = async (occurrenceId: string) => (await t.db.query(`SELECT state, outcome FROM automation_occurrences WHERE occurrence_id = $1`, [occurrenceId])).rows[0];
+
+  it('only counts a verified applied occurrence with a live unsigned attempt, isolated to its claimant', async () => {
+    const h = automationHarness(t.db), { occurrence } = await pending(h);
+    const count = async (owner = OWNER_A) => pendingSignatures(await service.overview(owner), h.now().getTime()).length;
+    const runId = 'pub-' + 'a'.repeat(24), ownerAccount = OWNER_A.address, flow = 'base-sepolia-swap';
+    const createdAt = h.now().toISOString(), expiresAt = new Date(h.now().getTime() + 60_000).toISOString();
+    let state = 'PREPARED', projected = 'PREPARED';
+    const service = createAutomationService({ ...h, db: t.db, allow: async () => true, telegramAvailable: false, newId: () => 'unused', price: h.prices.source,
+      runtime: { ...enabledRuntime, runs: async () => ({ ok: true, value: [{ runId, flow, ownerAccount, status: projected, updatedAt: createdAt, hasEvidence: false }] }),
+        run: async () => ({ ok: true, value: { runId, flow, ownerAccount, status: projected, createdAt, updatedAt: createdAt, workflowId: 'w',
+          hasEvidence: false, attentionRequired: false, needsObservation: false, provenance: 'MOCKED', errorCode: null,
+          attempts: [{ step: 'SWAP', state: projected, transactionHash: null, reconciled: false }] } }),
+        record: async () => ({ ok: true, value: { workflow: canonicalSwap().workflow, reviewedManifestHash: 'manifest',
+          quote: { executionId: runId, expiresAt, manifestHash: 'manifest' }, attempts: [{ executionId: runId, account: ownerAccount,
+            state, manifestHash: 'manifest', submittedAt: null, txHash: null }] } }) } });
+    expect(await count()).toBe(0);
+    await applyOccurrence(h, occurrence.occurrenceId);
+    expect(await count()).toBe(1);
+    expect(await count(OWNER_B)).toBe(0);
+    state = 'REJECTED';
+    expect(await count()).toBe(0); // the durable record advanced before the projection
+    projected = state;
+    expect(await count()).toBe(0);
+    projected = state = 'PREPARED';
+    h.advance(60_000);
+    expect(await count()).toBe(0);
+  });
 
   it('one occurrence yields at most one applied proposal: reopening after Add to my workflow completes it instead', async () => {
     const h = automationHarness(t.db), { occurrence } = await pending(h);

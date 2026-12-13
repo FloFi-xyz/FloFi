@@ -87,8 +87,8 @@
   transition: border-color 120ms ease, color 120ms ease;
 }
 .chip { border: 2px solid var(--v2-line); background: var(--v2-paper); }
-.chipDashed { border: 1px dashed color-mix(in srgb, var(--v2-muted) 45%, var(--v2-line)); background: transparent; }
-.chip:hover:enabled, .chipDashed:hover:enabled { border-color: var(--v2-blue-light); color: var(--v2-blue-ink); }
+.chipDashed { text-decoration: none; border: 1px dashed color-mix(in srgb, var(--v2-muted) 45%, var(--v2-line)); background: transparent; }
+.chip:hover:enabled, .chipDashed:hover:not(:disabled) { border-color: var(--v2-blue-light); color: var(--v2-blue-ink); }
 .chip:disabled, .chipDashed:disabled { opacity: .5; cursor: default; }
 
 .disclaimer { flex: none; margin: 0; max-width: 760px; text-align: center; font: 400 12px/1.5 var(--v2-font-sans); color: var(--v2-muted); text-wrap: balance; }
