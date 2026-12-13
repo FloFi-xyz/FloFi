@@ -180,7 +180,7 @@ describe('V2 signature shortcuts', () => {
       const label = language === 'PT' ? ['1 assinatura pendente', '2 assinaturas pendentes'] : ['1 pending signature', '2 pending signatures'];
       const href = 'href="/app/automations?pending=signatures"';
       if (pendingSignatures === 0) { expect(html).not.toContain(href); expect(html).not.toContain(label[0]); continue; }
-      expect(html).toContain(href);
+      expect(html.split(href)).toHaveLength(3);
       expect(html).toContain('aria-label="' + label[pendingSignatures - 1] + '">' + pendingSignatures + '</span>');
       expect(html).toContain('>' + label[pendingSignatures - 1] + '</a>');
     }

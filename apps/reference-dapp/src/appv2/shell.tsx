@@ -321,7 +321,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
         {/* The existing "New workflow": a clean conversation on a new workflow, opening on the chat (it navigates there itself). */}
         <button type="button" className={styles.newConversation} data-active={view.area === 'chat' || undefined} title={rail ? tr('New conversation') : undefined}
           onClick={() => { newConversation(); closeDrawer(); }}><Icon stroke={1.9}>{paths.plus}</Icon>{label(tr('New conversation'))}</button>
-        {NAV.map(item => <Link key={item.id} href={routePath(item.href)} className={styles.navItem} aria-current={active === item.id ? 'page' : undefined}
+        {NAV.map(item => <Link key={item.id} href={routePath(item.id === 'automations' && view.pendingSignatures ? '/app/automations?pending=signatures' : item.href)} className={styles.navItem} aria-current={active === item.id ? 'page' : undefined}
           title={rail ? tr(item.label) : undefined} onClick={() => closeDrawer()}><Icon>{item.icon}</Icon>{label(tr(item.label))}
           {item.id === 'automations' && !!view.pendingSignatures && <span className={styles.signatureCount} aria-label={tr(view.pendingSignatures === 1 ? '1 pending signature' : '{0} pending signatures', String(view.pendingSignatures))}>{view.pendingSignatures}</span>}</Link>)}
       </nav>

@@ -8,6 +8,7 @@ import { WalletProof } from './wallet-proof';
 import type { CapabilityView, OverviewView } from '../automations/views';
 const f = vi.hoisted(() => ({ overview: vi.fn(), create: vi.fn(), history: vi.fn(), enabled: true, availability: null as null | { enabled: boolean; code: string | null } | Error,
   reads: [] as string[], signals: [] as (AbortSignal | undefined)[] }));
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(window.location.search) }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 // BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: the reads go through ONE GET (`app/automation-reads.ts`): availability (first read only) and the
 // owner's overview together. This stand-in answers them from the same fixtures the Server Actions used to.
@@ -497,12 +498,19 @@ describe('signature notifications from the verified overview', () => {
   const reply = (recent: unknown[]) => ({ ok: true, value: { ...overview, recent, rules: [{ ruleId: 'rule', executionMode: 'CONFIRM_EACH_TIME' }] } });
   const refresh = async () => undefined;
   const count = (wallet = owner, accountKey = 'alice') => host.render(() => usePendingSignatures(wallet, { accountKey, proven: wallet.address, refresh }, false, false)).count;
+  it('keeps waiting proposals separate without a second overview read', async () => {
+    const tree = host.render(() => AutomationInbox({ owner, proven: true, sharedCount: 1, open: vi.fn() }));
+    await flush();
+    expect(textOf(tree)).toContain('1 automation proposal is waiting for you.');
+    expect(f.reads).toEqual([]);
+  });
   it('opens the actual unsigned runs when overlapping applied proposals share the newest match', async () => {
-    window.location.search = '?pending=signatures';
     const newer = request('newer'), older = request('older');
     older.approval.runs.unshift(...newer.approval.runs);
     f.overview.mockResolvedValueOnce(reply([newer, older]));
     work(); await flush(); work(); await flush();
+    expect(textOf(work())).toContain('Recent proposals');
+    window.location.search = '?pending=signatures';
     const tree = work();
     expect(textOf(tree)).toContain('Pending signatures');
     expect(nodes(tree).filter(e => e.type === 'a' && textOf(e) === 'Open run').map(e => e.props.href))

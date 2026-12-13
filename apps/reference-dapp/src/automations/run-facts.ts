@@ -73,10 +73,10 @@ export async function recordedRunFacts(reads: Pick<EngineRuntime, 'run' | 'recor
   // review can establish the lifetime of an unsigned request. Reuse sharedRunsRead's cached record.
   const state = attempts.at(-1)?.state;
   if (reads.record && all.length === run.attempts.length && (state === 'PREPARED' || state === 'SIGNING') &&
-      !run.attentionRequired && !run.needsObservation && !run.hasEvidence && run.ownerAccount === owner) {
+      !run.attentionRequired && run.needsObservation === false && !run.hasEvidence && run.ownerAccount === owner) {
     const result = await reads.record(run.flow as Parameters<typeof reads.record>[0], executionId, owner);
     const deadline = result.ok ? unsignedDeadline(result.value, owner, executionId, state) : undefined;
-    if (typeof deadline === 'string' && Number.isFinite(Date.parse(deadline))) return { needsObservation: run.needsObservation === true, attempts, reviewExpiresAt: deadline };
+    if (typeof deadline === 'string' && Number.isFinite(Date.parse(deadline))) return { needsObservation: false, attempts, reviewExpiresAt: deadline };
   }
   return { needsObservation: run.needsObservation === true, attempts };
 }

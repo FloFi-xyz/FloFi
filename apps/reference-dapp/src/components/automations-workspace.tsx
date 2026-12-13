@@ -6,6 +6,7 @@
  * (/approve → fresh simulation → Strategy Manifest Review → own wallet signature). Nothing here signs, submits or approves: every
  * server action re-verifies the owner's wallet session, and the only way forward from a proposal is the shared approval flow.
  */
+import { useSearchParams } from 'next/navigation';
 import { COINGECKO_API_URL } from '../domain/market-overview';
 import { cloneElement, isValidElement, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { automationHistory, automationOverview, changeAutomationState, createAutomation, createTelegramLinkCode, dismissAutomationOccurrence,
@@ -449,7 +450,7 @@ export function usePendingSignatures(ownerProp: WorkflowOwner | null, proof: Pic
   workspace: boolean, plans: boolean) {
   const owner = useStableOwner(ownerProp);
   const scope = useMemo(() => ({ owner, workspace, plans }), [owner, proof.refresh, proof.proven, proof.accountKey, workspace, plans]);
-  const [result, setResult] = useState<{ scope: typeof scope; count: number; rules?: OverviewView['rules'] } | null>(null);
+  const [result, setResult] = useState<{ scope: typeof scope; count: number; proposals: number; rules?: OverviewView['rules'] } | null>(null);
   const expiry = useRef<ReturnType<typeof setTimeout> | null>(null);
   const publish = useCallback((view: OverviewView | null) => {
     if (expiry.current) clearTimeout(expiry.current);
@@ -457,8 +458,8 @@ export function usePendingSignatures(ownerProp: WorkflowOwner | null, proof: Pic
     const deadlines = view ? pendingSignatures(view, Date.now()).map(item => item.expires) : [];
     const update = () => {
       const remaining = deadlines.filter(time => time > Date.now());
-      const count = remaining.length, rules = scope.plans ? view?.rules : undefined;
-      setResult(old => old?.scope === scope && old.count === count && old.rules === rules ? old : { scope, count, ...rules && { rules } });
+      const count = remaining.length, proposals = view?.pending.length ?? 0, rules = scope.plans ? view?.rules : undefined;
+      setResult(old => old?.scope === scope && old.count === count && old.proposals === proposals && old.rules === rules ? old : { scope, count, proposals, ...rules && { rules } });
       if (count) expiry.current = setTimeout(update, Math.max(0, Math.min(...remaining) - Date.now()));
     };
     update();
@@ -501,7 +502,7 @@ export function usePendingSignatures(ownerProp: WorkflowOwner | null, proof: Pic
     };
   }, [scope, publish]);
   const current = scope.owner && result?.scope === scope ? result : null;
-  return { count: current?.count ?? 0, publish, rules: current?.rules };
+  return { count: current?.count ?? 0, proposals: current?.proposals ?? 0, publish, rules: current?.rules };
 }
 
 export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPropose, openChat, canvas = null, restoring = false, otherWallet = null }: Partial<AutomationNavigation>) {
@@ -694,8 +695,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
     if (result.ok) setHistory(result.value); else setError(result.code);
   };
   const rules = overview?.rules ?? [], byId = new Map(rules.map(r => [r.ruleId, r]));
-  const [fromSignatures, setFromSignatures] = useState(false);
-  useEffect(() => { setFromSignatures(new URLSearchParams(window.location.search).get('pending') === 'signatures'); }, []);
+  const fromSignatures = useSearchParams()?.get('pending') === 'signatures';
   const signatures = overview && !error && fromSignatures ? pendingSignatures(overview, Date.now()) : [];
   const showSignatures = signatures.length > 0;
   const recent = showSignatures ? signatures.map(({ occurrence, run }) => ({ ...occurrence, approval: { ...occurrence.approval!, runs: [run] } })) : overview?.recent ?? [];
@@ -795,11 +795,14 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
 }
 
 /** The in-app notice of proposals waiting for the owner, shown on the product stages while there are any. */
-export function AutomationInbox({ owner: ownerProp, proven, open }: { owner: WorkflowOwner | null; proven: boolean; open: () => void }) {
+export function AutomationInbox({ owner: ownerProp, proven, open, sharedCount }: { sharedCount?: number; owner: WorkflowOwner | null; proven: boolean; open: () => void }) {
   const { t } = useLocale();
   const owner = useStableOwner(ownerProp);
-  const [count, setCount] = useState(0);
+  const [localCount, setCount] = useState(0);
+  const count = sharedCount ?? localCount;
+  const shared = sharedCount !== undefined;
   useEffect(() => {
+    if (shared) return;
     if (!owner || !proven) { setCount(0); return; }
     let live = true;
     // One GET outside the Server Action queue: availability alone until the deployment is known to serve automations (a deployment without them
@@ -817,7 +820,7 @@ export function AutomationInbox({ owner: ownerProp, proven, open }: { owner: Wor
     void load();
     const timer = setInterval(() => { if (document.visibilityState === 'visible') void load(); }, 60_000);
     return () => { live = false; clearInterval(timer); };
-  }, [owner, proven]);
+  }, [owner, proven, shared]);
   if (!count) return null;
   return <div className="automation-inbox" role="status"><span>{t(count === 1 ? '1 automation proposal is waiting for you.' : '{0} automation proposals are waiting for you.', String(count))}</span>
     <button type="button" className="workspace-action" onClick={open}>{t('Open Automations')}</button></div>;
