@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { clearSolanaDisplayCatalog, registerSolanaDisplayCatalog } from './solana-asset-catalog';
 import { displaySymbolFor, solanaTokenDisplayLabel } from './token-display';
-import { solanaTokenLabel } from './jupiter-authoring';
+import { solanaSideShown, solanaTokenLabel } from './jupiter-authoring';
 
 const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', COPY = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', FAKE_USDC = 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm';
 const UNKNOWN = '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin', USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -29,5 +29,9 @@ describe('solana token labels', () => {
     expect(displaySymbolFor(UNKNOWN, 'DezX…B263')).toBe('DezX…B263');
     expect(solanaTokenLabel('Solana', `${BONK}@5`)).toBe('BONK');
     expect(solanaTokenLabel('Solana', 'USDC')).toBe('USDC');
+    // Cards and summaries relabel only an exact reference; a listed symbol (mainnet or Devnet) stays exactly as before.
+    expect(solanaSideShown(`${BONK}@5`)).toBe('BONK');
+    expect(solanaSideShown('SOL')).toBe('SOL');
+    expect(solanaSideShown('devUSDC')).toBe('devUSDC');
   });
 });

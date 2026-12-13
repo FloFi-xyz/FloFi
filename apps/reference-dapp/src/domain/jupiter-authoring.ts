@@ -42,6 +42,14 @@ export function solanaTokenLabel(network: SolanaNetwork, symbol: string): string
   if (reference) return solanaTokenDisplayLabel(reference[1]!);
   return runtimeFor(network)?.tokens[symbol]?.label ?? symbol;
 }
+/**
+ * P07: a swap side as the cards, canvas and summaries show it: an exact `mint@decimals` reference by its verified label (`token-display.ts`), any
+ * listed symbol exactly as before. Presentation only.
+ */
+export function solanaSideShown(side: string): string {
+  const reference = TOKEN_REFERENCE.exec(side);
+  return reference ? solanaTokenDisplayLabel(reference[1]!) : side;
+}
 export function solanaTokenMint(network: SolanaNetwork, symbol: string): string {
   const runtime = runtimeFor(network);
   return runtime ? swapToken(runtime, symbol)?.mint ?? 'unsupported' : 'unsupported';

@@ -12,7 +12,7 @@ import { lendingDetails, lendingCanvasEdges } from './lending-authoring';
 import { bridgeDetails } from './bridge-authoring';
 import { routerDetails } from './router-authoring';
 import { universalBridgeDetails } from './universal-bridge-authoring';
-import { solanaSwapDetails, solanaSwapLabels, solanaTokenLabel } from './jupiter-authoring';
+import { solanaSwapDetails, solanaSwapLabels, solanaSideShown } from './jupiter-authoring';
 import { solanaLiquidityDetails } from './solana-liquidity-authoring';
 import { uniswapLiquidityDetails } from './uniswap-liquidity-authoring';
 import { robinhoodLiquidityDetails } from './robinhood-liquidity-authoring';
@@ -132,11 +132,11 @@ export function composerSummary(workflow: Workflow, node: Workflow['nodes'][numb
   const linked = node.inputs.some(input => input.kind === 'OUTPUT_REFERENCE');
   const amount = lending ? `${node.actionType === 'supply' ? lending.supply : lending.borrow} USDC` : money ? `${money.amount} ${money.asset}` :
     solanaLending ? `${solanaLending.amount} ${solanaLending.asset.symbol}` : transfer ? `${transfer.amount} ${transfer.asset}` : batch ? `${batch.total} ${batch.asset}` : universal ? `${universal.amount} ${universal.inputSymbol}` : router ? `${router.amount} ${router.token}` : bridge ? `${bridge.amount} USDC` :
-    solana ? `${solana.amount} ${solanaTokenLabel(solana.network, solana.from)}` : swap ? `${swap.amount} ${swap.from}` : catalogSwap ? `${catalogSwap.amount} ${catalogSwap.from}` :
+    solana ? `${solana.amount} ${solanaSideShown(solana.from)}` : swap ? `${swap.amount} ${swap.from}` : catalogSwap ? `${catalogSwap.amount} ${catalogSwap.from}` :
     uni ? `${uni.maxUsdc} USDC + ${uni.maxWeth} WETH` : rhPool ? `${rhPool.amountA} ${rhPool.tokenA} + ${rhPool.amountB} ${rhPool.tokenB}` : orca ? orcaAmount(orca) :
     position ? `${formatHumanAmount(position.amountWeth, 'WETH', context)} WETH + ${formatHumanAmount(position.amountUsdc, 'USDC', context)} USDC` :
     linked ? 'Amount from linked step' : 'Amount not available';
-  const detail = batch ? `${batch.payments.length} recipients` : solanaLending ? solanaLendingDetailLine(solanaLending, `${solanaLending.amount} ${solanaLending.asset.symbol}`, solanaLending.label) : solana ? `${solanaTokenLabel(solana.network, solana.from)} → ${solanaTokenLabel(solana.network, solana.to)}` : swap ? `${swap.from} → ${swap.to}` : catalogSwap ? `${catalogSwap.from} → ${catalogSwap.to}` :
+  const detail = batch ? `${batch.payments.length} recipients` : solanaLending ? solanaLendingDetailLine(solanaLending, `${solanaLending.amount} ${solanaLending.asset.symbol}`, solanaLending.label) : solana ? `${solanaSideShown(solana.from)} → ${solanaSideShown(solana.to)}` : swap ? `${swap.from} → ${swap.to}` : catalogSwap ? `${catalogSwap.from} → ${catalogSwap.to}` :
     lending && node.actionType === 'asset.swap.exact-input' ? 'Borrowed USDC → WETH' :
     uni ? 'USDC / WETH' : rhPool ? `${rhPool.tokenA} / ${rhPool.tokenB}` : orca ? `SOL / ${orca.tokenB}` : position ? 'WETH / USDC' : undefined;
   // The router pair names both assets (BUILD-RH-002: USDC → USDG into Robinhood Chain); legacy bridge readers describe USDC on both ends.

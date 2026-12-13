@@ -34,7 +34,7 @@ import { RepayAuthoringForm } from './repay-panel';
 import { BorrowAuthoringForm } from './borrow-panel';
 import { SupplyAuthoringForm } from './supply-panel';
 import { SolanaSwapForm, useJupiterSlippageChoices } from './jupiter-panel';
-import { solanaSwapDetails, solanaSwapLabels, solanaTokenLabel } from '../domain/jupiter-authoring';
+import { solanaSwapDetails, solanaSwapLabels, solanaSideShown } from '../domain/jupiter-authoring';
 import { solanaLiquidityDetails } from '../domain/solana-liquidity-authoring';
 import { SolanaLiquidityForm } from './solana-liquidity-panel';
 import { UniswapLiquidityForm } from './uniswap-liquidity-panel';
@@ -355,7 +355,7 @@ function CanonicalArtifactInspector({ selectedId, select }: InspectorProps) {
       {lending&&<LendingNodeEditor key={`${node.nodeId}:${state.workflow.revision}`} nodeId={node.nodeId} {...(supply || node.actionType === 'borrow' ? { reviewFormId: supplyReviewFormId(node.nodeId) } : {})}/>}
       {!lending&&!lendingDraft&&aave&&node.actionType==='borrow'&&<BorrowAuthoringForm key={node.nodeId+':'+state.workflow.revision} nodeId={node.nodeId} reviewFormId={supplyReviewFormId(node.nodeId)}/>}
       {!lending && !lendingDraft && aave && supply && <SupplyAuthoringForm key={node.nodeId + ':' + state.workflow.revision} nodeId={node.nodeId} reviewFormId={supplyReviewFormId(node.nodeId)}/>}
-      {solana && !cryptoSwap && <><p className="muted">{tr(solana.network)} {tr(solanaTokenLabel(solana.network, solana.from))} → {tr(solanaTokenLabel(solana.network, solana.to))}{tr(" via ")}{tr(solanaSwapLabels(solana.network).provider)}{tr(solanaSwapLabels(solana.network).testTokens ? ' · valueless test tokens' : '')}{tr(" · simulate for a live quote. Changes require review.")}</p><SolanaSwapForm key={settingsKeyOf(node)} nodeId={node.nodeId}/></>}
+      {solana && !cryptoSwap && <><p className="muted">{tr(solana.network)} {tr(solanaSideShown(solana.from))} → {tr(solanaSideShown(solana.to))}{tr(" via ")}{tr(solanaSwapLabels(solana.network).provider)}{tr(solanaSwapLabels(solana.network).testTokens ? ' · valueless test tokens' : '')}{tr(" · simulate for a live quote. Changes require review.")}</p><SolanaSwapForm key={settingsKeyOf(node)} nodeId={node.nodeId}/></>}
       {cryptoSwap && selection && <form className="inspector-form" aria-label={tr("Swap amount")} onSubmit={event => { event.preventDefault(); setError(commitCanvasAmount(node.nodeId) ?? ''); }}>
         <label>{tr("Input amount (")}{tr(selection.from)})<TokenAmountInput value={amountInputs[node.nodeId] ?? cryptoSwap.amount} aria-invalid={Boolean(error) || undefined} onValueChange={value => { setError(''); editCanvasAmount(node.nodeId, value); }}/></label>
         {amountInputs[node.nodeId] !== undefined && <p className="muted">{tr("Press Enter to apply the amount.")}</p>}
