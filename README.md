@@ -150,6 +150,41 @@ python3 scripts/governance_lite.py      # repository safety checks
 
 Browser, PostgreSQL and fork suites need extra local tooling; see the [certification guide](docs/engineering/CI.md).
 
+## CoinGecko and Solana market intelligence
+
+FloFi’s feature for the [Superteam Trading & Financial Markets track](https://superteam.fun/earn/listing/long-tail-trading-and-financial-markets-with-coingecko-data) gives traders a new way to investigate a token before building a workflow. A trader can start with a trending pool, inspect the token behind it, compare it with another mint and carry that exact identity into a swap proposal.
+
+### What was built from December 1, 2026
+
+FloFi already had workflow authoring, Jupiter swaps, Automations and wallet authorization before December. The dates below describe additions to that product.
+
+- **December 7** — The V2 home screen gained global market cards, chart links and a token selector preview.
+- **December 10** — [#283](https://github.com/FloFi-xyz/FloFi/pull/283) added the onchain reader, discovery and research (CG-001–003), chat and exact-mint swap composition (CG-004–005), portfolio analysis, MCP reads and token monitoring (CG-006–008). CG-009 covered regression tests and fixes.
+- **December 12** — [#287](https://github.com/FloFi-xyz/FloFi/pull/287) gave the web agent market tools and added rich replies.
+- **December 13** — [#294](https://github.com/FloFi-xyz/FloFi/pull/294) extended market intelligence to Base, Ethereum, Arbitrum One and Robinhood Chain. [#295](https://github.com/FloFi-xyz/FloFi/pull/295) shared portfolio reads across the interface.
+
+### How the CoinGecko API is used
+
+The server reads trending, new and matching pools, then looks up tokens by network and address. Pool liquidity and volume describe a particular pool. Token research reports broader figures, holder concentration, history and available risk indicators. Missing indicators give no assurance of safety. Chat and [MCP](docs/deploy/MCP.md) use the same services. Token watches can check a reference price periodically. Portfolio analysis separates current holdings, price changes and the provider's optional wallet PnL. Coverage depends on the network and [API plan](docs/deploy/RELEASE-COINGECKO-MARKET-INTELLIGENCE.md). Powered by [CoinGecko API](https://www.coingecko.com/en/api).
+
+### How Solana is used
+
+On Solana Mainnet, a mint distinguishes tokens even when their tickers match. FloFi reads balances via RPC. For a supported swap, Jupiter supplies the quote and FloFi checks the mint and decimals and requests simulation. A price alert or quote grants no spending permission. Execution requires review and the applicable wallet signature.
+
+### Run the market flow locally
+
+Follow [Run FloFi locally](#run-flofi-locally) above. Before starting the dev server, run `cp -n .env.example apps/reference-dapp/.env.local` from the repository root. Set `COINGECKO_API_KEY` locally and match `COINGECKO_API_PLAN` to the key (`demo` or `pro`). Restart the server after editing. Keep secrets server-side.
+
+Open [the app](http://127.0.0.1:3000/app), check the market cards and ask “What is trending on Solana right now?”, then “Research the first token” or “Compare 1 and 2”. Check the mint, pool coverage and retrieval time. For wallet reads, Jupiter simulation or monitoring, follow the separate [environment requirements](docs/deploy/ENVIRONMENT.md). No signature is needed for public market research.
+
+### Mainnet screenshots
+
+Captured on the public app on December 13, 2026. Data at the times shown was provided by [CoinGecko API](https://www.coingecko.com/en/api).
+
+![Solana trending pools in FloFi chat](docs/images/solana-trending.png)
+
+![BONK and JUP compared by mint, including holder concentration and authorities](docs/images/solana-comparison.png)
+
 ## Contributing
 
 Contributions follow [GOVERNANCE-LITE](docs/SCOPE_GUARD.md): branch → change → tests → pull request → CI → maintainer review and merge. Keep wallet authority, fail-closed checks, evidence levels, dependency integrity and attribution intact, and say in your PR what you did not test. Questions and bugs: [GitHub issues](https://github.com/FloFi-xyz/FloFi/issues).

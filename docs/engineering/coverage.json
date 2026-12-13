@@ -11245,6 +11245,7 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
+        ".env.example",
         "apps/reference-dapp/src/domain/market-overview.ts",
         "apps/reference-dapp/src/domain/market-asset.ts",
         "apps/reference-dapp/src/server/market-overview.ts",

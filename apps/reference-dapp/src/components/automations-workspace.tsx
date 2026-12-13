@@ -6,6 +6,7 @@
  * (/approve → fresh simulation → Strategy Manifest Review → own wallet signature). Nothing here signs, submits or approves: every
  * server action re-verifies the owner's wallet session, and the only way forward from a proposal is the shared approval flow.
  */
+import { COINGECKO_API_URL } from '../domain/market-overview';
 import { cloneElement, isValidElement, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { automationHistory, automationOverview, changeAutomationState, createAutomation, createTelegramLinkCode, dismissAutomationOccurrence,
   openAutomationOccurrence, prepareWatchProposal, rebindAutomation, unlinkTelegram } from '../app/automation-action';
@@ -79,7 +80,7 @@ function Observation({ o }: { o: ObservationView }) {
   const subject = o.asset === 'TOKEN' && o.token ? tokenLabel(o.token) : o.asset;
   if (!('priceUsd' in o)) return <span className="automation-observation">{subject} · {t('not observed')} ({o.code})</span>;
   const change = changeOf(o);
-  const source = o.source === 'CHAINLINK' ? 'Chainlink' : o.source === 'COINGECKO' ? t('CoinGecko reference price') : t('fixture');
+  const source = o.source === 'CHAINLINK' ? 'Chainlink' : o.source === 'COINGECKO' ? <a href={COINGECKO_API_URL} target="_blank" rel="noopener noreferrer">{t('CoinGecko reference price')}</a> : t('fixture');
   return <span className="automation-observation"><strong>{subject}</strong> {usd(o.priceUsd)}{change && <> · {t('{0} since the last round', change)}</>} · {source}{o.evidence === 'MOCKED' ? ' · MOCKED' : ''}</span>;
 }
 

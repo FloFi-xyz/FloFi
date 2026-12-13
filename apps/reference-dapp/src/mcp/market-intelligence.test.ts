@@ -138,7 +138,7 @@ describe('CG-007 market tools on the public MCP server', () => {
     expect(result.isError, result.text).toBe(false);
     const out = result.output as { pools: { address: string; baseToken: Record<string, unknown>; quoteToken: Record<string, unknown> }[]; tokens: Record<string, unknown>[] } & Record<string, unknown>;
     expect(out).toMatchObject({ ok: true, readOnly: true, mode: 'trending', outcome: 'OK', network: 'solana', stale: false, degraded: false,
-      source: { provider: 'coingecko', api: 'onchain' }, coverage: { kind: 'UNFILTERED_LIST', comprehensive: false } });
+      source: { provider: 'coingecko', api: 'onchain', url: 'https://www.coingecko.com/en/api' }, coverage: { kind: 'UNFILTERED_LIST', comprehensive: false } });
     expect(typeof out.retrievedAt).toBe('string');
     expect(out.pools.map(item => item.address)).toEqual([P[0], P[1], P[2]]);
     expect(out.pools[0]!.baseToken).toEqual({ network: 'solana', chain: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', mint: WOJAK, symbol: 'WOJAK', name: 'Wojak',

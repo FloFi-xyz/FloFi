@@ -19,7 +19,7 @@
  */
 import { Value } from '@sinclair/typebox/value';
 import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
-import { comparisonEntry, discoveryOutput, MARKET_NOTES, MarketSchemas, MultichainMarketSchemas, marketChain, marketTokenInput, researchOutput, type MarketReadPort } from '../mcp/market.ts';
+import { comparisonEntry, discoveryOutput, MARKET_SOURCE, MARKET_NOTES, MarketSchemas, MultichainMarketSchemas, marketChain, marketTokenInput, researchOutput, type MarketReadPort } from '../mcp/market.ts';
 import { discoveryCriteria, discoverySort, type DiscoveryMode } from '../domain/market-discovery.ts';
 import type { CopilotExtraTools, CopilotToolResult } from '../platform/copilot-tools.ts';
 import type { TokenResearchOutcome } from './token-intelligence.ts';
@@ -246,7 +246,7 @@ export function copilotMarketTools(deps: CopilotMarketDeps): CopilotExtraTools {
         });
         const read = tokens.filter(token => token.outcome === 'OK' || token.outcome === 'PARTIAL');
         if (!read.length) return { ok: false, code: (tokens[0] as { code?: string }).code ?? 'MARKET_DATA_UNAVAILABLE', tokens };
-        const out = { ok: true, readOnly: true, complete: tokens.every(token => token.outcome === 'OK'), tokens, source: { provider: 'coingecko', api: 'onchain' },
+        const out = { ok: true, readOnly: true, complete: tokens.every(token => token.outcome === 'OK'), tokens, source: MARKET_SOURCE,
           notes: withNotes([], ['Each figure is the token\'s own research as CoinGecko states it; FloFi compares nothing beyond placing them side by side.']) };
         return size(out) <= COPILOT_MARKET_LIMITS.maxOutputBytes ? out : { ok: false, code: 'TOOL_OUTPUT_TOO_LARGE' };
       }

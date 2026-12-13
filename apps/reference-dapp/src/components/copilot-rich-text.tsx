@@ -10,6 +10,7 @@
  * chat's own theme; a block that does not parse here is not shown. Streaming: the same renderer draws each snapshot, so a half-written block
  * (which the server never sends) or list simply grows.
  */
+import { COINGECKO_API_URL } from '../domain/market-overview';
 import { Fragment, type ReactNode } from 'react';
 import { useLocale } from '../i18n/locale';
 import { parseVisual, VISUAL_LANGUAGE, type Visual, type VisualAsset, type VisualFigure, type VisualFormat } from '../domain/copilot-visuals';
@@ -105,8 +106,19 @@ export const internalPath = (href: string): boolean => /^\/(?:app|connections|pr
 // BUILD-FLOFI-UX-AUTOMATION-001: a backslash before a Markdown character writes that character (standard Markdown escapes), so data FloFi shows
 // inside its own Markdown (a token name from a provider) is always text, never formatting, a link or a table break.
 const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+?\*\*|__[^_\n]+?__)|(\[[^\]\n]{1,200}\]\([^)\s]{1,300}\))|(~~[^~\n]+?~~)|((?<![\p{L}\p{N}*\\])\*[^*\s\n](?:[^*\n]*?[^*\s\\])?\*(?![\p{L}\p{N}*])|(?<![\p{L}\p{N}_\\])_[^_\s\n](?:[^_\n]*?[^_\s\\])?_(?![\p{L}\p{N}_]))|(\\[\\`*_[\]~|()#>!+-])/u;
+// FloFi owns this destination. Never turn a URL from Markdown or a token label into a provider link.
+const providerLine = /^(?:Source: |Fonte: (?:dados (?:onchain|de mercado) da |preço da moeda na )?|Prices: |Preços: preços de referência onchain da |Native ETH uses the |O ETH nativo usa o preço de referência do Ether da )CoinGecko\b/m;
+export function providerCredit(text: string, rich = false) {
+  const match = providerLine.exec(text);
+  if (!match) return null;
+  const end = match.index + match[0].length;
+  return <>{text.slice(0, end - 'CoinGecko'.length)}<a className={styles.link} href={COINGECKO_API_URL} target="_blank" rel="noopener noreferrer">CoinGecko</a>{rich ? inline(text.slice(end)) : text.slice(end)}</>;
+}
+
 /** Inline Markdown as React nodes (text is always rendered as text). */
 export function inline(text: string, key = 'i'): ReactNode[] {
+  const credit = providerCredit(text, true);
+  if (credit) return [<Fragment key={key}>{credit}</Fragment>];
   const out: ReactNode[] = [];
   let rest = text, index = 0;
   while (rest) {

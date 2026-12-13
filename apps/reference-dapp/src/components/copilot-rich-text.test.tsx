@@ -15,6 +15,18 @@ const SOL_MINT = 'So11111111111111111111111111111111111111112', OTHER = 'DezXAZ8
 const block = (value: unknown) => `\`\`\`flofi\n${JSON.stringify(value)}\n\`\`\``;
 
 describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: rich AI replies', () => {
+  it('links only the fixed provider credit for market and portfolio sources in both languages', () => {
+    for (const source of ['- Source: CoinGecko onchain data', 'Fonte: dados onchain da CoinGecko', 'Preços: preços de referência onchain da CoinGecko']) {
+      const out = html(source + ' [site](https://example.org)');
+      expect(out).toContain('href="https://www.coingecko.com/en/api"');
+      expect(out).not.toContain('example.org');
+    }
+    const plain = renderToStaticMarkup(createElement(CopilotMessage, { text: '**token**\nPrices: CoinGecko onchain reference prices',
+      disabled: false, onPick: () => undefined }));
+    expect(plain).toContain('**token**');
+    expect(plain).toContain('href="https://www.coingecko.com/en/api"');
+    expect(html('Source: Chainlink')).not.toContain('href=');
+  });
   it('renders Markdown without showing its syntax: headings, emphasis, lists, tables, separators, code and quotes', () => {
     const out = html([
       '## Market today', '', 'The **highest** pool volume is *in a sample*, ~~not~~ the whole market. Use `screen`.', '',

@@ -4,7 +4,7 @@ import { chatTransferMessage } from '../domain/transfer-message';
 import { setPendingChatMessage } from '../state/transfer-message-draft';
 import { FLOFI_WELCOME, FLOFI_WELCOME_COMMANDS, FLOFI_WELCOME_REPLAY } from '../domain/assistant-welcome';
 import { useLocale } from '../i18n/locale';
-import { RichReply } from './copilot-rich-text';
+import { providerCredit, RichReply } from './copilot-rich-text';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { copilotAgent, copilotInterpret, copilotStatus, copilotTurnReport } from '../app/copilot-action';
@@ -667,7 +667,7 @@ export function CopilotMessage({ text, notes, options, link, explorer, verbatim,
   disabled: boolean; onPick(option: string): void }) {
   const { t: tr } = useLocale();
   return <>
-    {rich ? <RichReply text={text} busy={disabled} onAction={actions ? onPick : undefined}/> : <p>{tr(text)}</p>}
+    {rich ? <RichReply text={text} busy={disabled} onAction={actions ? onPick : undefined}/> : <p>{providerCredit(tr(text)) ?? tr(text)}</p>}
     {notes && notes.length > 0 && <ul className="copilot-notes">{notes.map((note, index) => <li key={index}>{tr(note)}</li>)}</ul>}
     {link && /^\/(?:app|connections)(?:\/[a-z-]+)*$/.test(link.path) && <p className="copilot-link"><a href={link.path}>{tr(link.label)} →</a></p>}
     {explorer?.filter(item => /^https:\/\//.test(item.url)).map(item => <p key={item.url} className="copilot-link copilot-explorer-link">

@@ -18,7 +18,7 @@ import { platformAnswer } from '../domain/intelligence/platform-guide.ts';
 import { translate } from '../i18n/translate.ts';
 import { refuse } from '../platform/refusal.ts';
 import type { McpWalletOwner } from './config.ts';
-import { untrustedText } from './market.ts';
+import { MARKET_SOURCE, untrustedText } from './market.ts';
 import { budgetTransport, DeadlineError, isDeadlineError, MCP_UPSTREAM_TIMEOUTS, withinBudget, type RequestBudget } from './deadline.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -74,7 +74,7 @@ export const MARKET_MONITORING: Readonly<Record<Language, Readonly<Record<string
 /** What FloFi's automations are and how each occurrence is authorized. No user data, no network. */
 export function automationTypes(language: Language) {
   return {
-    marketMonitoring: { priceSource: { provider: 'coingecko', api: 'onchain', referencePrice: true, realTime: false, maxAgeSeconds: 300 }, ...MARKET_MONITORING[language] },
+    marketMonitoring: { priceSource: { ...MARKET_SOURCE, referencePrice: true, realTime: false, maxAgeSeconds: 300 }, ...MARKET_MONITORING[language] },
     kinds: AUTOMATION_KINDS.map(kind => ({ kind, label: translate(language, KIND_LABEL[kind]), description: translate(language, KIND_DESCRIPTION[kind]) })),
     executionMode: { mode: EXECUTION_MODE, label: translate(language, 'Ask me before every execution'), description: automationFaq('AUTHORIZATION', language) },
     delegatedExecution: { available: false as const, reason: 'EXECUTOR_FUNDED_GAS_RETIRED' as const, description: automationFaq('DELEGATION_STATUS', language) },
@@ -105,7 +105,7 @@ function marketOf(rule: RuleView) {
   if (!tokens.length) return {};
   // A Solana token by its mint; an EVM token by its contract `address` only (`mint` is Solana's). The stored label is display text, bounded.
   return { market: { tokens: tokens.map(token => ({ network: token.network, decimals: token.decimals, symbol: untrustedText(token.symbol, 20),
-    ...token.network === 'solana' ? { mint: token.mint, strategyAsset: `${token.mint}@${token.decimals}` } : { address: token.mint } })), priceSource: { provider: 'coingecko', api: 'onchain', referencePrice: true, realTime: false, maxAgeSeconds: 300 },
+    ...token.network === 'solana' ? { mint: token.mint, strategyAsset: `${token.mint}@${token.decimals}` } : { address: token.mint } })), priceSource: { ...MARKET_SOURCE, referencePrice: true, realTime: false, maxAgeSeconds: 300 },
     checkEveryMinutes: rule.condition?.checkEveryMinutes ?? null, lastObservation: rule.lastObservation } };
 }
 type Read<T> = { readonly owner: McpWalletOwner; readonly result: AutomationRead<T> };

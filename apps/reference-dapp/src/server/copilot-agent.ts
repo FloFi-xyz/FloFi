@@ -566,18 +566,22 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   // return in this turn. A channel shows plain text: no blocks at all.
   const figures: number[] = [...messages.flatMap(message => message.role === 'user' ? numbersInText(message.text) : []), ...numbersInJson(JSON.stringify(context.card ?? null))];
   const replyMax = surface === 'WEB' ? COPILOT_AGENT_LIMITS.maxReplyLength : COPILOT_AGENT_LIMITS.maxChannelReplyLength;
-  const shownReply = (raw: unknown) => {
-    const reply = agentReplyText(raw, facts, replyMax);
+  const shownReply = (raw: unknown, reserve = 0) => {
+    const reply = agentReplyText(raw, facts, replyMax - reserve);
     return { ...reply, text: surface === 'WEB' ? groundedVisuals(reply.text, figures) : withoutVisuals(reply.text) };
   };
   let response: CopilotHttpResponse | null = null, partial = '';
   const left = () => budget.deadlineMs + COPILOT_AGENT_FINAL_GRACE_MS - (now() - started);
+  let marketData = false;
   const usedTools = new Set<string>();
   const done = (text: string, terminal: Terminal | null, truncated: boolean): CopilotAgentResult => {
-    const reply = shownReply(text);
+    let reply = shownReply(text);
     if (!reply.text && !terminal) return fail('COPILOT_RESPONSE_INVALID');
     report('OK', terminal ? terminal.kind === 'INTENT' ? terminal.intent.kind : 'LIFECYCLE' : 'TEXT');
-    return { ok: true, text: reply.text, intent: terminal?.kind === 'INTENT' ? terminal.intent : null, lifecycle: terminal?.kind === 'LIFECYCLE' ? terminal.step : null,
+    const credit = surface === 'WEB' && marketData && reply.text && !/^(?:Source|Fonte): .*CoinGecko/m.test(reply.text)
+      ? language === 'PT' ? '\n\nFonte: dados de mercado da CoinGecko.' : '\n\nSource: CoinGecko market data.' : '';
+    if (credit && reply.text.length + credit.length > replyMax) reply = shownReply(text, credit.length);
+    return { ok: true, text: reply.text + credit, intent: terminal?.kind === 'INTENT' ? terminal.intent : null, lifecycle: terminal?.kind === 'LIFECYCLE' ? terminal.step : null,
       ...truncated || reply.cut ? { truncated: true } : {}, ...context.key ? { contextKey: context.key } : {}, ...usedTools.size ? { tools: [...usedTools] } : {} };
   };
   try {
@@ -631,7 +635,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       if (admitted.length) deps.onEvent?.({ type: 'progress', step: 'TOOLS', tools: [...new Set(admitted.map(call => call.name))] });
       const toolsStarted = now();
       await within(Promise.all(admitted.map(async call => {
-        let output: string;
+        let output: string, marketRead = false;
         if (call.name === 'flofi_reference') {
           const found = referenceLookup(call.arguments, language, surface);
           trace.calls += 1; trace.categories.add('REFERENCE'); if (found.ok !== true) trace.failures += 1;
@@ -639,9 +643,11 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         } else if (toolkit) {
           const result = await toolkit.run(call.name, call.arguments, { card: context.card, language });
           trace.calls += 1; if (result.category) trace.categories.add(result.category); if (result.outcome !== 'OK') trace.failures += 1;
+          marketRead = result.category === 'MARKET_DATA' && result.outcome === 'OK';
           output = JSON.stringify(result.output);
         } else { trace.calls += 1; trace.failures += 1; output = JSON.stringify({ ok: false, code: 'TOOL_UNKNOWN' }); }
         if (trace.bytes + Buffer.byteLength(output, 'utf8') > budget.maxToolOutputBytes) output = JSON.stringify({ ok: false, code: 'TOOL_BUDGET_EXHAUSTED' });
+        else if (marketRead) marketData = true;
         trace.bytes += Buffer.byteLength(output, 'utf8'); facts.push(...addressValuesIn(output)); figures.push(...numbersInJson(output));
         outputs.set(call.call_id, output);
       })), left());

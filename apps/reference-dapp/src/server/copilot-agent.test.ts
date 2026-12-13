@@ -38,6 +38,19 @@ const opens = calls({ name: 'open_workflow_capabilities', args: {}, id: 'call_op
 const WORKFLOW_NAMES = ['propose_workflow_steps', 'change_workflow_step', 'remove_workflow_step', 'plan_workflow_for_goal', 'manage_liquidity_position', 'propose_automation', 'manage_automation'];
 
 describe('the agent request', () => {
+  it('reserves space for a credit only for successful market data reads', async () => {
+    const name = 'discover_tokens';
+    for (const outcome of ['OK', 'MARKET_DATA_UNAVAILABLE']) {
+      const { transport } = scripted([calls({ name, args: {} }), say('market '.repeat(1000))]);
+      const result = await runCopilotAgent(request('trending'), { transport, settings, toolkit: {
+        definitions: [{ name, type: 'function' }], run: async () => ({ name, category: 'MARKET_DATA', outcome, output: { ok: outcome === 'OK' } }) } });
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.text.length).toBeLessThanOrEqual(COPILOT_AGENT_LIMITS.maxReplyLength);
+        expect(result.text.includes('Source: CoinGecko')).toBe(outcome === 'OK');
+      }
+    }
+  });
   it('asks for natural language: no output schema, agent instructions, the conversation before the volatile notes', () => {
     const body = buildAgentRequest(settings, [{ role: 'user', text: 'oi' }, { role: 'assistant', text: 'Olá!' }, { role: 'user', text: 'o que é slippage?' }],
       { surface: 'WEB', tools: agentToolDefinitions({ surface: 'WEB', workflow: true }), replyLanguage: 'PT', card: { workflow: [] }, glossary: 'Glossary:\nx' });

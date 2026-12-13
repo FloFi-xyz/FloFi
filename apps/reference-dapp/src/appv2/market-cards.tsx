@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useLocale } from '../i18n/locale';
 import { TokenBrandIcon } from '../components/brand-icon';
-import { MARKET_ASSETS, marketOverviewFrom, type FearGreedSentiment, type MarketAssetSymbol, type MarketOverview } from '../domain/market-overview';
+import { COINGECKO_API_URL, MARKET_ASSETS, marketOverviewFrom, type FearGreedSentiment, type MarketAssetSymbol, type MarketOverview } from '../domain/market-overview';
 import { Icon, paths } from './icons';
 import styles from './market-cards.module.css';
 
@@ -139,6 +139,6 @@ export function MarketCardsView({ read }: { read: MarketRead }) {
         <p className={styles.attribution}>{tr('Index from')} CoinGecko</p>
       </div>
     </div>
-    <p className={styles.source}>{tr('Market data from CoinGecko')}</p>
+    {overview && <p className={styles.source}><a href={COINGECKO_API_URL} target="_blank" rel="noopener noreferrer">{tr('Market data from CoinGecko')}</a></p>}
   </section>;
 }
