@@ -96,4 +96,3 @@ describe('prepareCatalogsForText', () => {
     expect(registered.log).toEqual([]);
   });
 });
-
