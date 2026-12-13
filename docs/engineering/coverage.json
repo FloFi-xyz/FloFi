@@ -3124,6 +3124,14 @@
     "app.mcp.request-facts": {
       "path": "apps/reference-dapp/src/mcp/request-facts.test.ts",
       "stage": "unit"
+    },
+    "app.components.privacy-notice": {
+      "path": "apps/reference-dapp/src/components/privacy-notice.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.speed-insights": {
+      "path": "apps/reference-dapp/src/components/speed-insights.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -4381,7 +4389,8 @@
         "apps/reference-dapp/src/app/opengraph-image.alt.txt",
         "apps/reference-dapp/src/app/(dev-preview)/approve-preview/preview.tsx",
         "apps/reference-dapp/src/app/(dev-preview)/approve-preview/page.tsx",
-        "apps/reference-dapp/src/app/(dev-preview)/approve-preview/layout.tsx"
+        "apps/reference-dapp/src/app/(dev-preview)/approve-preview/layout.tsx",
+        "apps/reference-dapp/src/components/speed-insights.tsx"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
@@ -4398,7 +4407,8 @@
         "app.e2e.chat-message-wrapping",
         "app.e2e.dashboard-productization",
         "app.app.link-preview",
-        "app.app.dev-preview.approve-preview"
+        "app.app.dev-preview.approve-preview",
+        "app.components.speed-insights"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps."
@@ -5512,7 +5522,8 @@
         "cloud-runtime.tenancy.pg",
         "app.e2e.privacy-notice",
         "app.domain.cookie-choice",
-        "app.e2e.cookie-notice"
+        "app.e2e.cookie-notice",
+        "app.components.privacy-notice"
       ],
       "gaps": [
         "Disposable PostgreSQL does not establish hosted Neon operational compatibility, retention operations or legal LGPD compliance."
