@@ -138,6 +138,7 @@ import { RouterPanel } from './router-panel';
 import { useRouter } from '../state/router-store';
 import { UniversalBridgePanel } from './universal-bridge-panel';
 import { useUniversalRouter } from '../state/universal-router-store';
+import { prefetchOverview } from '../state/dashboard-overview';
 import { DashboardWorkspace } from './dashboard/dashboard-workspace';
 import { PortfolioWidget } from './dashboard/portfolio-widget';
 import { BitcoinWallet } from './dashboard/bitcoin-wallet';
@@ -572,6 +573,10 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     : { kind: 'fork-swap', state: modeA };
   const authoredStepChain = runtimeWorkflow.nodes.find(node => !node.actionType.startsWith('mock-'))?.chainId ?? null;
   const reviewBinding = useReviewAuthorization(simulationSource.kind, authoredStepChain);
+  // P01 (BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001): the wallet's first page of history (the Portfolio's "Needs you") is read as soon as
+  // the wallet is known, on any page, so the Portfolio draws it with its balances instead of inserting it above them; the page joins this read.
+  const historyWallet = reviewBinding.wallet.account;
+  useEffect(() => { prefetchOverview(historyWallet); }, [historyWallet]);
   const stepChain = authoredStepChain ?? reviewBinding.authorization.chain;
   // P0 (owner test 2026-11-12): the Flight decision for the signing wallet, read before each simulation (`flightWalletAccess`). A refusal is shown
   // as this simulation's own classified blocker ("Wallet not linked to your FloFi account"), never as a failed simulation; it applies only while

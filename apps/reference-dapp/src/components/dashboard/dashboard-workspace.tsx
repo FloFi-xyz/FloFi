@@ -16,6 +16,7 @@ import type { DashboardDetailResponse, DashboardRun, DashboardSnapshot } from '.
 import { DashboardView, type DashboardPresentation, type OpenWorkflow } from './dashboard-view';
 import { WALLET_PROOF_CHANGED } from '../../domain/wallet-proof-events';
 import { RunDetailView } from './run-detail-view';
+import { forgetOverview, peekOverview, readOverview } from '../../state/dashboard-overview';
 
 const runReturnPath = () => window.location.hash === '#from-workflows' ? '/app/workflows' as const : '/app/dashboard' as const;
 
@@ -30,14 +31,8 @@ function rememberListed(account: string, runs: readonly DashboardRun[], extend: 
   const kept = extend && listedSummaries?.account === account ? [...listedSummaries.runs] : [];
   listedSummaries = { account, runs: new Map([...kept, ...runs.filter(run => sameOwner(run.ownerAccount, account)).map(run => [run.runId, run] as const)]) };
 }
-/**
- * P01 (BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001): the first page of this wallet's history this tab last read (memory only, never
- * persisted; dropped with the listed summaries on a proof or history change). A later visit to the Portfolio or Your workflows draws it at once,
- * so "Needs you" is not inserted above the balances when the read answers; the page reads again on every visit and that answer replaces it.
- */
-let overviewMemory: { readonly account: string; readonly snapshot: DashboardSnapshot } | null = null;
 function forgetListed(runId?: string) {
-  overviewMemory = null;
+  forgetOverview();
   if (!runId || !listedSummaries) { listedSummaries = null; return; }
   const runs = new Map(listedSummaries.runs); runs.delete(runId); listedSummaries = { account: listedSummaries.account, runs };
 }
@@ -105,7 +100,8 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, h
   const currentDisposition = currentVisibility?.key === currentKey ? currentVisibility.disposition : null;
   const visibleCurrent = currentDisposition === 'VISIBLE' && !(removed?.owner === account && removed.ids.includes(ownedCurrent?.run.runId ?? '')) ? ownedCurrent : null;
   const [loaded, setLoaded] = useState<{ key: string; snapshot?: DashboardSnapshot; response?: DashboardDetailResponse } | null>(() =>
-    !runId && account && overviewMemory && sameOwner(overviewMemory.account, account) ? { key: JSON.stringify([account, runId, 0]), snapshot: overviewMemory.snapshot } : null);
+    // P01: the first page this wallet's read (the shell's, started as soon as the wallet was known, or an earlier visit's) already answered.
+    !runId && account && peekOverview(account) ? { key: JSON.stringify([account, runId, 0]), snapshot: peekOverview(account)! } : null);
   const [verifying, setVerifying] = useState(false);
   const [pageState, setPageState] = useState<{ key: string; loading: boolean; issue: string | null } | null>(null);
   const [verificationIssue, setVerificationIssue] = useState<{ account: string; message: string } | null>(null);
@@ -117,7 +113,7 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, h
     if (!account || isCurrent || runId && !returnTo) return;
     let cancelled = false;
     const abort = new AbortController();
-    const request = runId ? dashboardRunDetail(account, runId, abort.signal).then(response => ({ key, response })) : dashboardSnapshot(account, null, abort.signal).then(snapshot => ({ key, snapshot }));
+    const request = runId ? dashboardRunDetail(account, runId, abort.signal).then(response => ({ key, response })) : readOverview(account, { force: version > 0 }).then(snapshot => ({ key, snapshot }));
     request.then(value => {
       if (cancelled) return;
       // A listing of this wallet replaces the summaries; any other answer (signed out, unavailable, another wallet) drops them. A record the
@@ -125,7 +121,6 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, h
       if ('snapshot' in value) {
         if (value.snapshot.connection === 'CONNECTED' && sameOwner(value.snapshot.account, account)) {
           rememberListed(account, value.snapshot.runs, false);
-          overviewMemory = { account, snapshot: value.snapshot };
         } else forgetListed();
       } else if (!value.response.detail && value.response.connection !== 'UNAVAILABLE') forgetListed(value.response.connection === 'NOT_FOUND' ? runId ?? undefined : undefined);
       setLoaded(value);
@@ -134,7 +129,7 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, h
         : { key, snapshot: { connection: 'UNAVAILABLE', account, runs: [], hasMore: false } });
     });
     return () => { cancelled = true; abort.abort(); };
-  }, [account, evm, isCurrent, key, returnTo, runId]);
+  }, [account, evm, isCurrent, key, returnTo, runId, version]);
   const visible = loaded?.key === key ? loaded : null;
   const loading = Boolean(account && (!isCurrent && !visible || ownedCurrent && currentDisposition === null));
   const snapshot = visible?.snapshot;

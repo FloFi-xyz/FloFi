@@ -10,9 +10,7 @@ import { requestLanguage } from '../server/request-language';
 import { defaultTheme, THEME_BOOTSTRAP } from '../accounts/account-theme';
 import { EDITOR_RESTORE_BOOTSTRAP } from '../domain/editor-persistence';
 import { CookieNotice } from '../components/cookie-notice';
-import { PerformanceInsights } from '../components/speed-insights';
-import { isSignerPage } from '../accounts/signer-pages';
-import { isWalletPath } from '../accounts/wallet-origin';
+import { PerformanceInsights, speedInsightsRoute } from '../components/speed-insights';
 import { cookieChoiceFromCookies, cookieNoticeShownOn } from '../domain/cookie-choice';
 import './base.css';
 import './fonts.css';
@@ -35,12 +33,9 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const migrate = !chosen && !englishPinnedPath(pathname);
   // BUILD-FLOFI-COPILOT-PRESENTATION-001: the compact cookie notice, until the visitor answers it (never on an embedded surface).
   const showCookieNotice = cookieNoticeShownOn(pathname) && cookieChoiceFromCookies(request.get('cookie')) === null;
-  // P11: Vercel Speed Insights on a Vercel deployment (its script and reports exist only there). The npm package is a loader: the script that
-  // runs is served by Vercel at runtime, outside the lockfile and review. So it never runs where only FloFi's own scripts may (security and
-  // infrastructure reviews; accounts/account-csp.ts): the pages hosting the Privy signer (account pages, /app, /approve, /connections,
-  // /mcp/approve), the FloFi Wallet origin's pages, the card entry page, or an unknown path. Measuring the signer pages needs the owner's
-  // explicit acceptance of that exception first. A client navigation into a signer page reloads the document (FloFiPrivyProvider).
-  const speedInsights = process.env.VERCEL === '1' && pathname !== null && pathname !== '/card-entry' && !isWalletPath(pathname) && !isSignerPage(pathname);
+  // P11: Vercel Speed Insights on a Vercel deployment (its script and reports exist only there), on the public pages and the /app workspace
+  // (owner-authorized; accounts/account-csp.ts), never on the wallet origin, account, approval, connection or card entry pages.
+  const speedInsights = process.env.VERCEL === '1' && speedInsightsRoute(pathname);
   return <html lang={documentLanguage(language)} className="flofi-fonts" data-theme={defaultTheme(pathname)} suppressHydrationWarning><head>
     {pathname !== '/card-entry' && <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP }}/>}
     {pathname === '/app' && <script nonce={nonce} dangerouslySetInnerHTML={{ __html: EDITOR_RESTORE_BOOTSTRAP }}/>}

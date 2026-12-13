@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { speedInsightsUrl } from './speed-insights';
+import { speedInsightsRoute, speedInsightsUrl } from './speed-insights';
 
 describe('P11: Speed Insights reports carry no query or fragment', () => {
   it('keeps origin and path only, so one-time secrets in a fragment or query never leave', () => {
@@ -17,5 +17,10 @@ describe('P11: Speed Insights reports carry no query or fragment', () => {
     expect(speedInsightsUrl('https://flofi.xyz/app/credentials', '/app/credentials')).toBe('https://flofi.xyz/app/credentials');
     expect(speedInsightsUrl('https://flofi.xyz/card/xyz', '/card/xyz')).toBe('https://flofi.xyz/card/[id]');
     expect(speedInsightsUrl('https://flofi.xyz/app', '/app?secret=1')).toBe('https://flofi.xyz/app');
+  });
+  it('runs on the public pages and the /app workspace, never on wallet, account, approval, connection or card entry pages', () => {
+    for (const path of ['/', '/docs', '/app', '/app/dashboard', '/app/automations', '/app/credentials']) expect(speedInsightsRoute(path)).toBe(true);
+    for (const path of ['/wallet', '/wallet/done', '/login', '/onboarding', '/onboarding/wallets/import/evm', '/account/sign-in-methods', '/approve', '/mcp/approve',
+      '/connections', '/card-entry', null]) expect(speedInsightsRoute(path)).toBe(false);
   });
 });

@@ -5641,7 +5641,8 @@
         "apps/reference-dapp/src/components/technical-body.tsx",
         "apps/reference-dapp/src/components/token-amount-text.tsx",
         "apps/reference-dapp/src/components/wallet-address.tsx",
-        "apps/reference-dapp/src/components/batch-payment-fields.tsx"
+        "apps/reference-dapp/src/components/batch-payment-fields.tsx",
+        "apps/reference-dapp/src/state/dashboard-overview.ts"
       ],
       "suites": [
         "app.components.canvas-panel-reveal",
